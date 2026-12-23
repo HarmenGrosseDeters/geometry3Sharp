@@ -523,7 +523,7 @@ namespace geometry3Sharp.Tests
                 if (!forced && e < -1028) continue;         // (the narrow columns coincide)
                 double[] ys = { 0, 1, 1 + ExactPoint3.ScaleB(1, second), 1.75, 2.52 }; DMesh3 m = Sheet(xs.Select(x => ExactPoint3.ScaleB(x, e)).ToArray(), ys.Select(y => ExactPoint3.ScaleB(y, e)).ToArray(), 0, out _);
                 foreach (int s in m.VertexIndices()) {
-                    var g = forced ? Forced(m) : new PolyhedralGeodesicDistance(m); g.Compute(new[] { s });
+                    var g = forced ? Forced(m) : new PolyhedralGeodesicDistance(m) { AbsorbCopies = false }; g.Compute(new[] { s });      // (with the absorption of #3346 the first run refuses fewer)
                     if (!g.Proven) continue;
                     ++proven; BigInteger bound = Steps(g.MaxErrorBound);
                     foreach (int v in m.VertexIndices()) {

@@ -33,8 +33,8 @@ namespace g3
         public double MaxTime = double.PositiveInfinity;
 
         /// <summary>
-        /// Deterministic global work cap (Class C solver-defined work charge: total priority-queue event pops plus
-        /// active-edge probes during reflex split-cache refills, including initialization).
+        /// Deterministic global work cap (Class C solver-defined work charge: total priority-queue event pops,
+        /// dual-plane BVH node visits, and active-edge probes during reflex split-cache refills, including initialization).
         /// <c>0</c> (default) uses an input-scaled deterministic budget <c>max(2_000_000, 40_000 * n)</c>.
         /// </summary>
         public int MaxWorkSteps = 0;
@@ -148,7 +148,7 @@ namespace g3
         public double MaxSkeletonTime { get; }
         /// <summary>
         /// Deterministic global work count charged against <see cref="StraightSkeleton2dOptions.MaxWorkSteps"/>
-        /// (priority-queue event pops plus active-edge probes in reflex split-cache refills).
+        /// (priority-queue event pops, dual-plane BVH node visits, and active-edge probes in reflex split-cache refills).
         /// </summary>
         public long WorkSteps { get; }
 
@@ -253,9 +253,62 @@ namespace g3
             InputEdge[] inputEdges;
             readonly List<RoofPlane> allPlanes = new List<RoofPlane>();
             readonly List<StraightSkeleton2dNode> nodes = new List<StraightSkeleton2dNode>();
+            readonly List<CompactNodeRef> nodeRefs = new List<CompactNodeRef>();
             readonly List<StraightSkeleton2dArc> arcs = new List<StraightSkeleton2dArc>();
             readonly List<WaveVertex> allVertices = new List<WaveVertex>();
             readonly List<WaveSegment> allSegments = new List<WaveSegment>();
+
+            int[] coplanarParent;
+            List<DeferredCollinearCut> deferredCuts;
+
+            readonly struct CompactNodeRef
+            {
+                public readonly ExactNodeKind Kind;
+                public readonly sbyte SignM;
+                public readonly int PlaneA;
+                public readonly int PlaneB;
+                public readonly int PlaneC;
+                public readonly double X;
+                public readonly double Y;
+
+                CompactNodeRef(ExactNodeKind kind, sbyte signM, int planeA, int planeB, int planeC, double x, double y)
+                {
+                    Kind = kind;
+                    SignM = signM;
+                    PlaneA = planeA;
+                    PlaneB = planeB;
+                    PlaneC = planeC;
+                    X = x;
+                    Y = y;
+                }
+
+                public static CompactNodeRef FromInput(Vector2d normPos)
+                    => new CompactNodeRef(ExactNodeKind.Input, 0, -1, -1, -1, normPos.x, normPos.y);
+
+                public static CompactNodeRef FromEvent(in EventTriple ev)
+                    => new CompactNodeRef(ExactNodeKind.Event, (sbyte)ev.SignM, ev.Pi.Id, ev.Pj.Id, ev.Pk.Id, 0.0, 0.0);
+
+                public static CompactNodeRef FromTruncation(RoofPlane pA, RoofPlane pB, double tNorm)
+                    => new CompactNodeRef(ExactNodeKind.Truncation, 0, pA.Id, pB.Id, -1, tNorm, 0.0);
+            }
+
+            readonly struct DeferredCollinearCut
+            {
+                public readonly int LeftInputEdgeId;
+                public readonly int RightInputEdgeId;
+                public readonly int MergeNodeId;
+                public readonly EventTriple MergeEvent;
+                public readonly RoofPlane EdgePlane;
+
+                public DeferredCollinearCut(int leftEdgeId, int rightEdgeId, int mergeNodeId, in EventTriple mergeEvent, RoofPlane edgePlane)
+                {
+                    LeftInputEdgeId = leftEdgeId;
+                    RightInputEdgeId = rightEdgeId;
+                    MergeNodeId = mergeNodeId;
+                    MergeEvent = mergeEvent;
+                    EdgePlane = edgePlane;
+                }
+            }
 
             double bboxMinX, bboxMaxX, bboxMinY, bboxMaxY;
             double tGlobalMax;
@@ -274,7 +327,71 @@ namespace g3
             bool budgetExceeded;
             string undecidableReason;
 
-            const int SplitCacheCapacity = 8;
+            const int SplitCacheCapacity = 1;
+            const int SplitBvhLeafSize = 8;
+
+            struct SplitBvhNode
+            {
+                public ExactInterval BoxA;
+                public ExactInterval BoxB;
+                public ExactInterval BoxCLocal; // union of (a_k * AnchorX + b_k * AnchorY + c_k)
+                public double AnchorX;
+                public double AnchorY;
+                public int Left;       // child node index if Right >= 0; start offset in bvhEdgeOrder if Right < 0
+                public int Right;      // child node index if >= 0; -(leafCount) if leaf
+                public int Parent;     // parent node index (-1 for root)
+                public int AliveCount; // count of input edges in subtree with ActiveSegments.Count > 0
+            }
+
+            readonly struct BvhQueueItem
+            {
+                public readonly double TLo;
+                public readonly int NodeIdx;
+
+                public BvhQueueItem(double tLo, int nodeIdx)
+                {
+                    TLo = tLo;
+                    NodeIdx = nodeIdx;
+                }
+            }
+
+            readonly struct DeferredSplitCandidate
+            {
+                public readonly WaveVertex Vertex;
+                public readonly EventTriple Triple;
+
+                public DeferredSplitCandidate(WaveVertex vertex, in EventTriple triple)
+                {
+                    Vertex = vertex;
+                    Triple = triple;
+                }
+            }
+
+            readonly struct RefillDeferredEntry
+            {
+                public readonly int EdgeId;
+                public readonly EventTriple Triple;
+
+                public RefillDeferredEntry(int edgeId, in EventTriple triple)
+                {
+                    EdgeId = edgeId;
+                    Triple = triple;
+                }
+            }
+
+            SplitBvhNode[] bvhNodes;
+            int[] bvhEdgeOrder;
+            int[] bvhLeafOfEdge;
+            BvhQueueItem[] bvhHeap;
+            int bvhHeapCount;
+
+            // Idea A: reusable buffers for deferred split parking and per-batch changed-edge wake-up
+            readonly List<RefillDeferredEntry> refillDeferred = new List<RefillDeferredEntry>(32);
+            readonly List<int> batchChangedEdgeIds = new List<int>(16);
+            readonly HashSet<int> batchChangedEdgeSet = new HashSet<int>();
+            readonly List<DeferredSplitCandidate> wakeDrainBuffer = new List<DeferredSplitCandidate>(32);
+            readonly HashSet<int> wakeSeenVertices = new HashSet<int>();
+            bool trackBatchEdgeChanges;
 
             sealed class InputEdge
             {
@@ -285,6 +402,7 @@ namespace g3
                 public readonly int EndNodeId;
                 public readonly RoofPlane Plane;
                 public readonly List<WaveSegment> ActiveSegments = new List<WaveSegment>(2);
+                public List<DeferredSplitCandidate> DeferredSplits;
 
                 public InputEdge(int id, int ringIndex, int origEdgeIndex, int startNodeId, int endNodeId, RoofPlane plane)
                 {
@@ -315,10 +433,10 @@ namespace g3
                 }
             }
 
-            readonly struct SplitCandidate
+            struct SplitCandidate
             {
                 public readonly int TargetEdgeId;
-                public readonly EventTriple Triple;
+                public EventTriple Triple;
 
                 public SplitCandidate(int targetEdgeId, in EventTriple triple)
                 {
@@ -341,7 +459,13 @@ namespace g3
                 public EventTriple BirthEvent;
                 public int TruncNodeId = -1;
 
+                // Cached certified 2D motion ray for Idea A (lazily computed at most once per vertex)
+                public bool HasCornerRay;
+                public CornerRay CornerRay;
+
                 // Lazy split-candidate state (O(1) memory per reflex vertex)
+                public bool HasSplitPrecomp;
+                public SplitVertexPrecomp SplitPrecomp;
                 public List<SplitCandidate> SplitCache;
                 public int SplitCachePos;
                 public bool HasSplitCursor;
@@ -373,16 +497,17 @@ namespace g3
                 Split = 1
             }
 
-            readonly struct QueueEvent
+            struct QueueEvent
             {
                 public readonly QueueEventKind Kind;
                 public readonly int SeqId;
-                public readonly EventTriple Triple;
+                public EventTriple Triple;
                 public readonly WaveSegment Segment;      // Edge event
                 public readonly WaveVertex ExpectedStart; // Edge event staleness check
                 public readonly WaveVertex ExpectedEnd;   // Edge event staleness check
                 public readonly WaveVertex ReflexVertex;  // Split event
                 public readonly int TargetInputEdgeId;    // Split event
+                public readonly bool IsWokenSplit;        // True for deferred splits woken by a target edge corner change
 
                 public QueueEvent(int seqId, in EventTriple triple, WaveSegment seg)
                 {
@@ -394,9 +519,10 @@ namespace g3
                     ExpectedEnd = seg.End;
                     ReflexVertex = null;
                     TargetInputEdgeId = -1;
+                    IsWokenSplit = false;
                 }
 
-                public QueueEvent(int seqId, in EventTriple triple, WaveVertex reflexVertex, int targetInputEdgeId)
+                public QueueEvent(int seqId, in EventTriple triple, WaveVertex reflexVertex, int targetInputEdgeId, bool isWokenSplit = false)
                 {
                     Kind = QueueEventKind.Split;
                     SeqId = seqId;
@@ -406,32 +532,40 @@ namespace g3
                     ExpectedEnd = null;
                     ReflexVertex = reflexVertex;
                     TargetInputEdgeId = targetInputEdgeId;
+                    IsWokenSplit = isWokenSplit;
                 }
             }
 
             sealed class EventMinHeap
             {
-                readonly List<QueueEvent> items = new List<QueueEvent>();
+                QueueEvent[] items = new QueueEvent[64];
+                int count;
                 readonly Solver owner;
 
                 public EventMinHeap(Solver owner) { this.owner = owner; }
-                public int Count { get { return items.Count; } }
-                public bool IsEmpty { get { return items.Count == 0; } }
-                public QueueEvent Peek() { return items[0]; }
+                public int Count { get { return count; } }
+                public bool IsEmpty { get { return count == 0; } }
+                public ref QueueEvent PeekRef() { return ref items[0]; }
 
                 public void Push(in QueueEvent item)
                 {
-                    items.Add(item);
-                    SiftUp(items.Count - 1);
+                    if (count == items.Length)
+                        Array.Resize(ref items, items.Length * 2);
+                    items[count] = item;
+                    SiftUp(count++);
                 }
 
                 public QueueEvent Pop()
                 {
                     QueueEvent root = items[0];
-                    int last = items.Count - 1;
-                    items[0] = items[last];
-                    items.RemoveAt(last);
-                    if (items.Count > 0) SiftDown(0);
+                    int last = --count;
+                    if (last > 0) {
+                        items[0] = items[last];
+                        items[last] = default(QueueEvent);
+                        SiftDown(0);
+                    } else {
+                        items[0] = default(QueueEvent);
+                    }
                     return root;
                 }
 
@@ -439,7 +573,7 @@ namespace g3
                 {
                     while (i > 0) {
                         int parent = (i - 1) >> 1;
-                        if (owner.CompareQueueEvents(items[i], items[parent]) < 0) {
+                        if (owner.CompareQueueEvents(ref items[i], ref items[parent]) < 0) {
                             QueueEvent tmp = items[i];
                             items[i] = items[parent];
                             items[parent] = tmp;
@@ -452,15 +586,15 @@ namespace g3
 
                 void SiftDown(int i)
                 {
-                    int n = items.Count;
+                    int n = count;
                     while (true) {
                         int left = (i << 1) + 1;
                         if (left >= n) break;
                         int smallest = left;
                         int right = left + 1;
-                        if (right < n && owner.CompareQueueEvents(items[right], items[left]) < 0)
+                        if (right < n && owner.CompareQueueEvents(ref items[right], ref items[left]) < 0)
                             smallest = right;
-                        if (owner.CompareQueueEvents(items[smallest], items[i]) < 0) {
+                        if (owner.CompareQueueEvents(ref items[smallest], ref items[i]) < 0) {
                             QueueEvent tmp = items[i];
                             items[i] = items[smallest];
                             items[smallest] = tmp;
@@ -553,9 +687,9 @@ namespace g3
                 this.maxRadicalBits = options.MaxRadicalBits >= 64 ? options.MaxRadicalBits : 4096;
             }
 
-            int CompareQueueEvents(in QueueEvent a, in QueueEvent b)
+            int CompareQueueEvents(ref QueueEvent a, ref QueueEvent b)
             {
-                ExactSignResult cmp = CompareEventTimes(a.Triple, b.Triple, maxRadicalBits);
+                ExactSignResult cmp = CompareEventTimes(ref a.Triple, ref b.Triple, maxRadicalBits);
                 if (cmp == ExactSignResult.Undecidable) {
                     predicateUndecidable = true;
                     undecidableReason = "Exact event-time comparison exceeded radical precision budget.";
@@ -694,7 +828,7 @@ namespace g3
                     int m = ring.NormVerts.Length;
                     var ringNodeIds = new int[m];
                     for (int i = 0; i < m; ++i) {
-                        ringNodeIds[i] = AddNode(ring.WorldVerts[i], 0.0, isInput: true, ring.RingIndex, ring.OrigVertIndices[i]);
+                        ringNodeIds[i] = AddInputNode(ring.WorldVerts[i], ring.NormVerts[i], ring.RingIndex, ring.OrigVertIndices[i]);
                     }
 
                     var ringSegs = new WaveSegment[m];
@@ -738,10 +872,13 @@ namespace g3
                         return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, undecidableReason ?? "Undecidable initial edge event.", workSteps);
                 }
 
+                // Build certified 3D dual-plane BVH once over all input edges (O(n log n))
+                BuildSplitPlaneBvh();
+
                 for (int i = 0; i < allVertices.Count; ++i) {
                     WaveVertex v = allVertices[i];
                     if (v.IsReflex) {
-                        if (!AdvanceAndScheduleNextSplit(v, out _, checkSameTime: false, default(EventTriple))) {
+                        if (!AdvanceAndScheduleNextSplit(v)) {
                             if (budgetExceeded)
                                 return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.BudgetExceeded, $"Exceeded global work budget ({maxWorkSteps} steps) during initialization.", workSteps);
                             return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, undecidableReason ?? "Undecidable initial split event.", workSteps);
@@ -968,11 +1105,59 @@ namespace g3
                 return p;
             }
 
-            int AddNode(Vector2d worldPos, double worldTime, bool isInput, int sourceRing = -2, int sourceVert = -1)
+            int AddInputNode(Vector2d worldPos, Vector2d normPos, int sourceRing, int sourceVert)
             {
                 int id = nodes.Count;
-                nodes.Add(new StraightSkeleton2dNode(id, worldPos, worldTime, isInput, sourceRing, sourceVert));
+                nodes.Add(new StraightSkeleton2dNode(id, worldPos, 0.0, true, sourceRing, sourceVert));
+                nodeRefs.Add(CompactNodeRef.FromInput(normPos));
                 return id;
+            }
+
+            int AddEventNode(Vector2d worldPos, double worldTime, in EventTriple ev)
+            {
+                int id = nodes.Count;
+                nodes.Add(new StraightSkeleton2dNode(id, worldPos, worldTime, false, -2, -1));
+                nodeRefs.Add(CompactNodeRef.FromEvent(ev));
+                return id;
+            }
+
+            int AddTruncationNode(Vector2d worldPos, double worldTime, RoofPlane pA, RoofPlane pB, double tNorm)
+            {
+                int id = nodes.Count;
+                nodes.Add(new StraightSkeleton2dNode(id, worldPos, worldTime, false, -2, -1));
+                nodeRefs.Add(CompactNodeRef.FromTruncation(pA, pB, tNorm));
+                return id;
+            }
+
+            int AddCutHitNode(Vector2d worldPos, double worldTime)
+            {
+                int id = nodes.Count;
+                nodes.Add(new StraightSkeleton2dNode(id, worldPos, worldTime, false, -2, -1));
+                nodeRefs.Add(default(CompactNodeRef));
+                return id;
+            }
+
+            int FindCoplanar(int edgeId)
+            {
+                if (coplanarParent == null) return edgeId;
+                while (coplanarParent[edgeId] != edgeId) {
+                    coplanarParent[edgeId] = coplanarParent[coplanarParent[edgeId]];
+                    edgeId = coplanarParent[edgeId];
+                }
+                return edgeId;
+            }
+
+            void UnionCoplanar(int a, int b)
+            {
+                if (coplanarParent == null) {
+                    coplanarParent = new int[totalInputEdges];
+                    for (int i = 0; i < totalInputEdges; ++i) coplanarParent[i] = i;
+                }
+                int ra = FindCoplanar(a);
+                int rb = FindCoplanar(b);
+                if (ra == rb) return;
+                if (ra < rb) coplanarParent[rb] = ra;
+                else coplanarParent[ra] = rb;
             }
 
             void AddArc(int startNode, int endNode, int leftFace, int rightFace, bool isRidge, bool isTruncation)
@@ -981,11 +1166,21 @@ namespace g3
                 arcs.Add(new StraightSkeleton2dArc(arcs.Count, startNode, endNode, leftFace, rightFace, isRidge, isTruncation));
             }
 
+            void MarkInputEdgeChanged(int inputEdgeId)
+            {
+                if (trackBatchEdgeChanges && batchChangedEdgeSet.Add(inputEdgeId))
+                    batchChangedEdgeIds.Add(inputEdgeId);
+            }
+
             WaveSegment CreateSegment(int inputEdgeId)
             {
                 var seg = new WaveSegment(allSegments.Count, inputEdgeId, inputEdges[inputEdgeId].Plane);
                 allSegments.Add(seg);
-                inputEdges[inputEdgeId].ActiveSegments.Add(seg);
+                List<WaveSegment> active = inputEdges[inputEdgeId].ActiveSegments;
+                active.Add(seg);
+                if (active.Count == 1 && bvhNodes != null)
+                    UpdateBvhEdgeAlive(inputEdgeId, +1);
+                MarkInputEdgeChanged(inputEdgeId);
                 return seg;
             }
 
@@ -993,7 +1188,11 @@ namespace g3
             {
                 if (!seg.Alive) return;
                 seg.Alive = false;
-                inputEdges[seg.InputEdgeId].ActiveSegments.Remove(seg);
+                List<WaveSegment> active = inputEdges[seg.InputEdgeId].ActiveSegments;
+                active.Remove(seg);
+                if (active.Count == 0 && bvhNodes != null)
+                    UpdateBvhEdgeAlive(seg.InputEdgeId, -1);
+                MarkInputEdgeChanged(seg.InputEdgeId);
             }
 
             WaveVertex CreateVertex(int startNodeId)
@@ -1020,7 +1219,7 @@ namespace g3
                 int dEnd = Det2Sign(pEdge, pEnd);
                 if (dStart == 0 || dEnd == 0) return true;
 
-                ExactSignResult mSign = TryCreateEventTriple(pStart, pEdge, pEnd, maxRadicalBits, out EventTriple triple);
+                ExactSignResult mSign = TryCreateEventTriple(pStart, pEdge, pEnd, maxRadicalBits, out EventTriple triple, computeXY: false);
                 if (mSign == ExactSignResult.Undecidable) {
                     predicateUndecidable = true;
                     undecidableReason = "Exact denominator sign for edge event exceeded radical precision budget.";
@@ -1033,7 +1232,7 @@ namespace g3
                 if ((int)mSign != wantSignM) return true; // edge is growing
 
                 // Must be >= current simulation time (and <= tGlobalMax)
-                ExactSignResult cmpNow = CompareToCurrentTime(triple);
+                ExactSignResult cmpNow = CompareToCurrentTime(ref triple);
                 if (cmpNow == ExactSignResult.Undecidable) {
                     predicateUndecidable = true;
                     undecidableReason = "Comparing edge event time to current time exceeded radical precision budget.";
@@ -1047,11 +1246,17 @@ namespace g3
                 return !predicateUndecidable;
             }
 
-            ExactSignResult CompareToCurrentTime(in EventTriple t)
+            ExactSignResult CompareToCurrentTime(ref EventTriple t)
             {
                 if (!hasCurrentTime)
                     return CompareEventTimeToDouble(t, 0.0, maxRadicalBits);
-                return CompareEventTimes(t, currentTimeEvent, maxRadicalBits);
+                return CompareEventTimes(ref t, ref currentTimeEvent, maxRadicalBits);
+            }
+
+            bool AdvanceAndScheduleNextSplit(WaveVertex v)
+            {
+                EventTriple unused = default(EventTriple);
+                return AdvanceAndScheduleNextSplit(v, out _, checkSameTime: false, ref unused);
             }
 
             /// <summary>
@@ -1064,7 +1269,7 @@ namespace g3
                 WaveVertex v,
                 out QueueEvent? sameTimeEvent,
                 bool checkSameTime,
-                in EventTriple batchTime)
+                ref EventTriple batchTime)
             {
                 sameTimeEvent = null;
                 if (!v.Alive || !v.IsReflex || v.SplitExhausted) return true;
@@ -1087,16 +1292,16 @@ namespace g3
                     if (inputEdges[cand.TargetEdgeId].ActiveSegments.Count == 0)
                         continue;
 
-                    var qev = new QueueEvent(nextEventSeq++, cand.Triple, v, cand.TargetEdgeId);
                     if (checkSameTime) {
-                        ExactSignResult cmp = CompareEventTimes(cand.Triple, batchTime, maxRadicalBits);
+                        ExactSignResult cmp = CompareEventTimes(ref cand.Triple, ref batchTime, maxRadicalBits);
                         if (cmp == ExactSignResult.Undecidable) {
                             predicateUndecidable = true;
                             undecidableReason = "Comparing rescan split event against current batch time exceeded radical precision budget.";
                             return false;
                         }
+                        v.SplitCursorTime = cand.Triple;
                         if (cmp == ExactSignResult.Zero) {
-                            sameTimeEvent = qev;
+                            sameTimeEvent = new QueueEvent(nextEventSeq++, cand.Triple, v, cand.TargetEdgeId);
                             return true;
                         }
                         if (cmp == ExactSignResult.Negative) {
@@ -1106,15 +1311,497 @@ namespace g3
                         }
                     }
 
-                    heap.Push(qev);
+                    heap.Push(new QueueEvent(nextEventSeq++, cand.Triple, v, cand.TargetEdgeId));
                     return !predicateUndecidable;
                 }
             }
 
+            // =========================================================================
+            // Certified 3D Dual-Plane BVH over Normalized Supporting Planes (#3441)
+            // =========================================================================
+
+            void BuildSplitPlaneBvh()
+            {
+                if (totalInputEdges <= SplitBvhLeafSize) {
+                    bvhNodes = null;
+                    return;
+                }
+
+                var iaArr = new ExactInterval[totalInputEdges];
+                var ibArr = new ExactInterval[totalInputEdges];
+                var icArr = new ExactInterval[totalInputEdges];
+                var midA = new double[totalInputEdges];
+                var midB = new double[totalInputEdges];
+                var midC = new double[totalInputEdges];
+                var midX = new double[totalInputEdges];
+                var midY = new double[totalInputEdges];
+                bvhEdgeOrder = new int[totalInputEdges];
+                bvhLeafOfEdge = new int[totalInputEdges];
+
+                for (int k = 0; k < totalInputEdges; ++k) {
+                    bvhEdgeOrder[k] = k;
+                    RoofPlane p = inputEdges[k].Plane;
+                    ExactInterval ia = p.iA / p.iL;
+                    ExactInterval ib = p.iB / p.iL;
+                    ExactInterval ic = p.iC / p.iL;
+
+                    double aLo = Math.Max(-1.0, ia.Lo), aHi = Math.Min(1.0, ia.Hi);
+                    if (double.IsNaN(aLo) || double.IsNaN(aHi) || aLo > aHi) { aLo = -1.0; aHi = 1.0; }
+                    ia = new ExactInterval(aLo, aHi);
+
+                    double bLo = Math.Max(-1.0, ib.Lo), bHi = Math.Min(1.0, ib.Hi);
+                    if (double.IsNaN(bLo) || double.IsNaN(bHi) || bLo > bHi) { bLo = -1.0; bHi = 1.0; }
+                    ib = new ExactInterval(bLo, bHi);
+
+                    if (double.IsNaN(ic.Lo) || double.IsNaN(ic.Hi) || ic.Lo > ic.Hi)
+                        ic = new ExactInterval(double.NegativeInfinity, double.PositiveInfinity);
+
+                    iaArr[k] = ia;
+                    ibArr[k] = ib;
+                    icArr[k] = ic;
+                    midA[k] = 0.5 * (ia.Lo + ia.Hi);
+                    midB[k] = 0.5 * (ib.Lo + ib.Hi);
+                    double mc = 0.5 * (ic.Lo + ic.Hi);
+                    midC[k] = MathUtil.IsFinite(mc) ? mc : 0.0;
+                    midX[k] = 0.5 * (p.U.x + p.V.x);
+                    midY[k] = 0.5 * (p.U.y + p.V.y);
+                }
+
+                var nodeList = new List<SplitBvhNode>((totalInputEdges / 4) + 16);
+
+                int BuildRecursive(int start, int count, int parent)
+                {
+                    int nodeIdx = nodeList.Count;
+                    nodeList.Add(default(SplitBvhNode));
+
+                    double aLo = double.PositiveInfinity, aHi = double.NegativeInfinity;
+                    double bLo = double.PositiveInfinity, bHi = double.NegativeInfinity;
+                    double minMa = double.PositiveInfinity, maxMa = double.NegativeInfinity;
+                    double minMb = double.PositiveInfinity, maxMb = double.NegativeInfinity;
+                    double minMc = double.PositiveInfinity, maxMc = double.NegativeInfinity;
+                    double minMx = double.PositiveInfinity, maxMx = double.NegativeInfinity;
+                    double minMy = double.PositiveInfinity, maxMy = double.NegativeInfinity;
+
+                    for (int i = start; i < start + count; ++i) {
+                        int e = bvhEdgeOrder[i];
+                        ExactInterval ia = iaArr[e], ib = ibArr[e];
+                        if (ia.Lo < aLo) aLo = ia.Lo; if (ia.Hi > aHi) aHi = ia.Hi;
+                        if (ib.Lo < bLo) bLo = ib.Lo; if (ib.Hi > bHi) bHi = ib.Hi;
+                        double ma = midA[e], mb = midB[e], mc = midC[e], mx = midX[e], my = midY[e];
+                        if (ma < minMa) minMa = ma; if (ma > maxMa) maxMa = ma;
+                        if (mb < minMb) minMb = mb; if (mb > maxMb) maxMb = mb;
+                        if (mc < minMc) minMc = mc; if (mc > maxMc) maxMc = mc;
+                        if (mx < minMx) minMx = mx; if (mx > maxMx) maxMx = mx;
+                        if (my < minMy) minMy = my; if (my > maxMy) maxMy = my;
+                    }
+
+                    // Reparameterize all supporting lines in this subtree around the subtree's 2D center (cx, cy):
+                    //   a_k * x + b_k * y + c_k == a_k * (x - cx) + b_k * (y - cy) + (a_k * cx + b_k * cy + c_k)
+                    // This eliminates interval dependency blow-up between (a_k, b_k) and c_k for spatially localized edges.
+                    double cx = 0.5 * (minMx + maxMx);
+                    double cy = 0.5 * (minMy + maxMy);
+                    if (!MathUtil.IsFinite(cx)) cx = 0.0;
+                    if (!MathUtil.IsFinite(cy)) cy = 0.0;
+                    ExactInterval iCx = ExactInterval.Of(cx);
+                    ExactInterval iCy = ExactInterval.Of(cy);
+
+                    double cLocLo = double.PositiveInfinity, cLocHi = double.NegativeInfinity;
+                    for (int i = start; i < start + count; ++i) {
+                        int e = bvhEdgeOrder[i];
+                        RoofPlane pe = inputEdges[e].Plane;
+                        ExactInterval cLoc = !pe.IsVertical
+                            ? (iaArr[e] * (iCx - ExactInterval.Of(pe.U.x)) + ibArr[e] * (iCy - ExactInterval.Of(pe.U.y)))
+                            : (iaArr[e] * iCx + ibArr[e] * iCy + icArr[e]);
+                        if (cLoc.Lo < cLocLo) cLocLo = cLoc.Lo;
+                        if (cLoc.Hi > cLocHi) cLocHi = cLoc.Hi;
+                    }
+                    if (double.IsNaN(cLocLo) || double.IsNaN(cLocHi) || cLocLo > cLocHi) {
+                        cLocLo = double.NegativeInfinity;
+                        cLocHi = double.PositiveInfinity;
+                    }
+
+                    var node = new SplitBvhNode {
+                        BoxA = new ExactInterval(aLo, aHi),
+                        BoxB = new ExactInterval(bLo, bHi),
+                        BoxCLocal = new ExactInterval(cLocLo, cLocHi),
+                        AnchorX = cx,
+                        AnchorY = cy,
+                        Parent = parent,
+                        AliveCount = count
+                    };
+
+                    if (count <= SplitBvhLeafSize) {
+                        node.Left = start;
+                        node.Right = -count;
+                        nodeList[nodeIdx] = node;
+                        for (int i = start; i < start + count; ++i)
+                            bvhLeafOfEdge[bvhEdgeOrder[i]] = nodeIdx;
+                        return nodeIdx;
+                    }
+
+                    double spanA = maxMa - minMa;
+                    double spanB = maxMb - minMb;
+                    double spanC = maxMc - minMc;
+                    double[] keys = (spanA >= spanB && spanA >= spanC)
+                        ? midA
+                        : (spanB >= spanC ? midB : midC);
+
+                    Array.Sort(bvhEdgeOrder, start, count, Comparer<int>.Create((x, y) => {
+                        int cmp = keys[x].CompareTo(keys[y]);
+                        return cmp != 0 ? cmp : x.CompareTo(y);
+                    }));
+
+                    int leftCount = count >> 1;
+                    int leftChild = BuildRecursive(start, leftCount, nodeIdx);
+                    int rightChild = BuildRecursive(start + leftCount, count - leftCount, nodeIdx);
+                    node.Left = leftChild;
+                    node.Right = rightChild;
+                    nodeList[nodeIdx] = node;
+                    return nodeIdx;
+                }
+
+                BuildRecursive(0, totalInputEdges, -1);
+                bvhNodes = nodeList.ToArray();
+                bvhHeap = new BvhQueueItem[Math.Max(16, bvhNodes.Length)];
+                bvhHeapCount = 0;
+            }
+
+            void UpdateBvhEdgeAlive(int edgeId, int delta)
+            {
+                int cur = bvhLeafOfEdge[edgeId];
+                while (cur >= 0) {
+                    bvhNodes[cur].AliveCount += delta;
+                    cur = bvhNodes[cur].Parent;
+                }
+            }
+
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+            void BvhHeapPush(double tLo, int nodeIdx)
+            {
+                if (bvhHeapCount == bvhHeap.Length)
+                    Array.Resize(ref bvhHeap, bvhHeap.Length * 2);
+                int i = bvhHeapCount++;
+                while (i > 0) {
+                    int parent = (i - 1) >> 1;
+                    BvhQueueItem p = bvhHeap[parent];
+                    if (tLo < p.TLo || (tLo == p.TLo && nodeIdx < p.NodeIdx)) {
+                        bvhHeap[i] = p;
+                        i = parent;
+                    } else {
+                        break;
+                    }
+                }
+                bvhHeap[i] = new BvhQueueItem(tLo, nodeIdx);
+            }
+
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+            BvhQueueItem BvhHeapPop()
+            {
+                BvhQueueItem root = bvhHeap[0];
+                int n = --bvhHeapCount;
+                if (n > 0) {
+                    BvhQueueItem last = bvhHeap[n];
+                    int i = 0;
+                    while (true) {
+                        int left = (i << 1) + 1;
+                        if (left >= n) break;
+                        int smallest = left;
+                        int right = left + 1;
+                        if (right < n) {
+                            BvhQueueItem rl = bvhHeap[left], rr = bvhHeap[right];
+                            if (rr.TLo < rl.TLo || (rr.TLo == rl.TLo && rr.NodeIdx < rl.NodeIdx))
+                                smallest = right;
+                        }
+                        BvhQueueItem sm = bvhHeap[smallest];
+                        if (sm.TLo < last.TLo || (sm.TLo == last.TLo && sm.NodeIdx < last.NodeIdx)) {
+                            bvhHeap[i] = sm;
+                            i = smallest;
+                        } else {
+                            break;
+                        }
+                    }
+                    bvhHeap[i] = last;
+                }
+                return root;
+            }
+
             /// <summary>
-            /// Scans all currently alive input edges using ONLY invariant supporting-line conditions (fixing Felkel Errors 1-3)
-            /// and retains up to <see cref="SplitCacheCapacity"/> earliest candidates (plus any exact ties at the boundary)
-            /// ordered strictly by <c>(exact time, targetEdgeId)</c>.
+            /// Evaluates sound certified interval bounds for dual-plane BVH node <paramref name="node"/> against reflex
+            /// vertex <paramref name="pre"/> on <c>[tMinLo, tMaxHi]</c>. Returns false iff every edge in the subtree is
+            /// mathematically proven dead, non-approaching (<c>M &gt;= 0</c>), or outside <c>[tMinLo, tMaxHi]</c>.
+            /// </summary>
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+            static bool TryBoundBvhNode(
+                in SplitBvhNode node,
+                in SplitVertexPrecomp pre,
+                double tMinLo,
+                double tMaxHi,
+                in ExactInterval iXMin, in ExactInterval iYMin,
+                in ExactInterval iXMax, in ExactInterval iYMax,
+                out double tNodeLo)
+            {
+                tNodeLo = tMinLo;
+                if (node.AliveCount <= 0) return false;
+
+                // Approaching rate R_k = 1 - (a_k * vx + b_k * vy) > 0 <=> M_ijk < 0 (since L_k > 0 and D_ij < 0)
+                ExactInterval iR = ExactInterval.Of(1.0) - (node.BoxA * pre.Vx + node.BoxB * pre.Vy);
+                if (iR.Hi <= 0.0) return false;
+
+                // Signed distance at tMinLo via exact local anchor identity:
+                //   D_k(t) = a_k * (x(t) - AnchorX) + b_k * (y(t) - AnchorY) + cLocal_k - t
+                ExactInterval iDxMin = iXMin - ExactInterval.Of(node.AnchorX);
+                ExactInterval iDyMin = iYMin - ExactInterval.Of(node.AnchorY);
+                ExactInterval iDMin = node.BoxA * iDxMin + node.BoxB * iDyMin + node.BoxCLocal - ExactInterval.Of(tMinLo);
+                if (iDMin.Hi < 0.0) return false;
+
+                // Certified lower bound on earliest hit time t_k = tMinLo + D_k(tMinLo) / R_k
+                if (iDMin.Lo > 0.0 && MathUtil.IsFinite(iDMin.Lo) && MathUtil.IsFinite(iR.Hi)) {
+                    double dtLo = ExactInterval.Down(iDMin.Lo / iR.Hi);
+                    if (!double.IsNaN(dtLo) && dtLo > 0.0) {
+                        double candLo = ExactInterval.Down(tMinLo + dtLo);
+                        if (!double.IsNaN(candLo) && candLo > tNodeLo)
+                            tNodeLo = candLo;
+                    }
+                    if (tNodeLo > tMaxHi) return false;
+                }
+
+                // Signed distance D_k(tMaxHi) > 0 certifies every approaching edge hits strictly after tMaxHi
+                if (MathUtil.IsFinite(tMaxHi)) {
+                    ExactInterval iDxMax = iXMax - ExactInterval.Of(node.AnchorX);
+                    ExactInterval iDyMax = iYMax - ExactInterval.Of(node.AnchorY);
+                    ExactInterval iDMax = node.BoxA * iDxMax + node.BoxB * iDyMax + node.BoxCLocal - ExactInterval.Of(tMaxHi);
+                    if (iDMax.Lo > 0.0) return false;
+                }
+
+                return true;
+            }
+
+            bool EnsureCornerRay(WaveVertex u)
+            {
+                if (u.HasCornerRay)
+                    return u.CornerRay.HasFiniteRay;
+                u.HasCornerRay = true;
+                if (u.IsAntiparallel || u.InSeg == null || u.OutSeg == null) {
+                    u.CornerRay = default(CornerRay);
+                    return false;
+                }
+                if (u.HasSplitPrecomp) {
+                    u.CornerRay = new CornerRay(
+                        u.SplitPrecomp.X0, u.SplitPrecomp.Y0,
+                        u.SplitPrecomp.Vx, u.SplitPrecomp.Vy,
+                        u.SplitPrecomp.HasFiniteRay);
+                    return u.CornerRay.HasFiniteRay;
+                }
+                u.CornerRay = ComputeCornerRay(u.PlaneForOutSegStart(), u.OutSeg.Plane, maxRadicalBits);
+                return u.CornerRay.HasFiniteRay;
+            }
+
+            /// <summary>
+            /// Returns true iff candidate split <paramref name="triple"/> (on supporting line of <paramref name="edgeId"/>)
+            /// is mathematically certified to miss every currently active segment of <paramref name="edgeId"/> at event
+            /// time <c>triple.TimeInterval</c>, assuming no corner or segment of <paramref name="edgeId"/> changes before
+            /// that time (Idea A: A.1 convex-bounded slab fast path + A.2 velocity-bounded 2D segment AABB).
+            /// Never has false positives while endpoints of <paramref name="edgeId"/> remain unchanged.
+            /// </summary>
+            bool CanCertifySplitMissesEdge(int edgeId, in EventTriple triple)
+            {
+                List<WaveSegment> segs = inputEdges[edgeId].ActiveSegments;
+                if (segs.Count == 0) return false;
+
+                ComputeEventXY(triple, out ExactInterval xIv, out ExactInterval yIv);
+                if (!MathUtil.IsFinite(xIv.Lo) || !MathUtil.IsFinite(xIv.Hi) ||
+                    !MathUtil.IsFinite(yIv.Lo) || !MathUtil.IsFinite(yIv.Hi))
+                    return false;
+
+                RoofPlane pk = inputEdges[edgeId].Plane;
+                ExactInterval tHit = triple.TimeInterval;
+                bool finiteT = MathUtil.IsFinite(tHit.Lo) && MathUtil.IsFinite(tHit.Hi);
+
+                bool hasSHit = false;
+                ExactInterval sHit = default(ExactInterval);
+                ExactInterval ux = ExactInterval.Of(pk.U.x);
+                ExactInterval uy = ExactInterval.Of(pk.U.y);
+
+                for (int i = 0; i < segs.Count; ++i) {
+                    WaveSegment seg = segs[i];
+                    if (!seg.Alive) continue;
+                    WaveVertex uS = seg.Start;
+                    WaveVertex uE = seg.End;
+                    if (uS == null || uE == null || uS.IsAntiparallel || uE.IsAntiparallel)
+                        return false;
+
+                    // A.1 fast path: when both endpoints are non-reflex (convex or collinear), uS moves monotonically
+                    // in +d_k and uE in -d_k, so seg(t) stays inside its birth slab for all t >= t_birth until a corner changes.
+                    if (!uS.IsReflex && !uE.IsReflex) {
+                        if (!hasSHit) {
+                            sHit = pk.iB * (xIv - ux) - pk.iA * (yIv - uy);
+                            hasSHit = true;
+                        }
+                        ExactInterval sSB;
+                        if (uS.HasBirthEvent) {
+                            ComputeEventXY(uS.BirthEvent, out ExactInterval bx, out ExactInterval by);
+                            if (!uS.BirthEvent.HasXY) uS.BirthEvent = WithEventXY(uS.BirthEvent, bx, by);
+                            sSB = pk.iB * (bx - ux) - pk.iA * (by - uy);
+                        } else {
+                            CompactNodeRef crS = nodeRefs[uS.StartNodeId];
+                            if (crS.X == pk.U.x && crS.Y == pk.U.y)
+                                sSB = ExactInterval.Of(0.0);
+                            else
+                                sSB = pk.iB * (ExactInterval.Of(crS.X) - ux) - pk.iA * (ExactInterval.Of(crS.Y) - uy);
+                        }
+                        ExactInterval sEB;
+                        if (uE.HasBirthEvent) {
+                            ComputeEventXY(uE.BirthEvent, out ExactInterval bx, out ExactInterval by);
+                            if (!uE.BirthEvent.HasXY) uE.BirthEvent = WithEventXY(uE.BirthEvent, bx, by);
+                            sEB = pk.iB * (bx - ux) - pk.iA * (by - uy);
+                        } else {
+                            CompactNodeRef crE = nodeRefs[uE.StartNodeId];
+                            if (crE.X == pk.V.x && crE.Y == pk.V.y)
+                                sEB = ExactInterval.Square(pk.iB) + ExactInterval.Square(pk.iA);
+                            else
+                                sEB = pk.iB * (ExactInterval.Of(crE.X) - ux) - pk.iA * (ExactInterval.Of(crE.Y) - uy);
+                        }
+                        if (sHit.Hi < sSB.Lo || sHit.Lo > sEB.Hi)
+                            continue;
+                    }
+
+                    // A.2 velocity-bounded 2D segment AABB at exact hit time t* in tHit:
+                    // seg(t*) is the closed segment [uS(t*), uE(t*)], which lies strictly inside the bounding box of
+                    // the certified endpoint enclosures uS.CornerRay(tHit) and uE.CornerRay(tHit) until a corner changes.
+                    if (!finiteT || !EnsureCornerRay(uS) || !EnsureCornerRay(uE))
+                        return false;
+
+                    ExactInterval xSH = uS.CornerRay.X0 + tHit * uS.CornerRay.Vx;
+                    ExactInterval xEH = uE.CornerRay.X0 + tHit * uE.CornerRay.Vx;
+                    if (!double.IsNaN(xSH.Lo) && !double.IsNaN(xEH.Lo) && !double.IsNaN(xSH.Hi) && !double.IsNaN(xEH.Hi)) {
+                        double xMin = xSH.Lo < xEH.Lo ? xSH.Lo : xEH.Lo;
+                        double xMax = xSH.Hi > xEH.Hi ? xSH.Hi : xEH.Hi;
+                        if (xIv.Hi < xMin || xIv.Lo > xMax)
+                            continue;
+                    }
+
+                    ExactInterval ySH = uS.CornerRay.Y0 + tHit * uS.CornerRay.Vy;
+                    ExactInterval yEH = uE.CornerRay.Y0 + tHit * uE.CornerRay.Vy;
+                    if (!double.IsNaN(ySH.Lo) && !double.IsNaN(yEH.Lo) && !double.IsNaN(ySH.Hi) && !double.IsNaN(yEH.Hi)) {
+                        double yMin = ySH.Lo < yEH.Lo ? ySH.Lo : yEH.Lo;
+                        double yMax = ySH.Hi > yEH.Hi ? ySH.Hi : yEH.Hi;
+                        if (yIv.Hi < yMin || yIv.Lo > yMax)
+                            continue;
+                    }
+
+                    return false;
+                }
+
+                return true;
+            }
+
+            void RegisterRefillDeferred(WaveVertex v, double tMaxHi)
+            {
+                for (int i = 0; i < refillDeferred.Count; ++i) {
+                    RefillDeferredEntry e = refillDeferred[i];
+                    // Any deferred split with t_hit > tMaxHi lies strictly beyond v.SplitCache[last]; if v survives
+                    // past v.SplitCache[last], RefillSplitCache will revisit e.EdgeId with its updated corners.
+                    if (MathUtil.IsFinite(tMaxHi) && e.Triple.TimeInterval.Lo > tMaxHi)
+                        continue;
+                    InputEdge ie = inputEdges[e.EdgeId];
+                    if (ie.DeferredSplits == null)
+                        ie.DeferredSplits = new List<DeferredSplitCandidate>(4);
+                    ie.DeferredSplits.Add(new DeferredSplitCandidate(v, e.Triple));
+                }
+                refillDeferred.Clear();
+            }
+
+            /// <summary>
+            /// Re-evaluates deferred split candidates on every input edge whose active segments or endpoints changed
+            /// during the current simultaneous batch at <c>currentTimeEvent</c>, bringing back any candidate that is
+            /// no longer certified outside the edge (Idea A corner-change wake-up).
+            /// </summary>
+            bool WakeDeferredSplitsForChangedEdges()
+            {
+                if (batchChangedEdgeIds.Count == 0)
+                    return true;
+
+                for (int ei = 0; ei < batchChangedEdgeIds.Count; ++ei) {
+                    int edgeId = batchChangedEdgeIds[ei];
+                    InputEdge ie = inputEdges[edgeId];
+                    List<DeferredSplitCandidate> list = ie.DeferredSplits;
+                    if (list == null || list.Count == 0)
+                        continue;
+
+                    wakeDrainBuffer.Clear();
+                    wakeDrainBuffer.AddRange(list);
+                    list.Clear();
+
+                    if (ie.ActiveSegments.Count == 0)
+                        continue;
+
+                    wakeSeenVertices.Clear();
+                    for (int i = 0; i < wakeDrainBuffer.Count; ++i) {
+                        DeferredSplitCandidate dc = wakeDrainBuffer[i];
+                        WaveVertex v = dc.Vertex;
+                        if (!v.Alive || !v.IsReflex || !wakeSeenVertices.Add(v.Id))
+                            continue;
+
+                        if (++workSteps > maxWorkSteps) {
+                            budgetExceeded = true;
+                            return false;
+                        }
+
+                        EventTriple triple = dc.Triple;
+                        // At the instant t* of a corner/segment change, seg(t*) still equals its pre-change point set,
+                        // so any candidate certified outside seg at t_hit <= t* cannot hit seg at or before t*.
+                        ExactSignResult cmpNow = CompareToCurrentTime(ref triple);
+                        if (cmpNow == ExactSignResult.Undecidable) {
+                            predicateUndecidable = true;
+                            undecidableReason = "Exact wake-up time comparison exceeded radical precision budget.";
+                            return false;
+                        }
+                        if (cmpNow != ExactSignResult.Positive)
+                            continue;
+
+                        // Still certified outside all updated segments of edgeId? Re-park without pushing to heap.
+                        if (CanCertifySplitMissesEdge(edgeId, triple)) {
+                            ie.DeferredSplits.Add(new DeferredSplitCandidate(v, triple));
+                            continue;
+                        }
+
+                        // No longer certified outside: bring candidate back!
+                        bool needsDirectWakePush = v.SplitExhausted;
+                        if (!needsDirectWakePush && v.HasSplitCursor) {
+                            ExactSignResult cmpCur = CompareEventTimes(ref triple, ref v.SplitCursorTime, maxRadicalBits);
+                            if (cmpCur == ExactSignResult.Undecidable) {
+                                predicateUndecidable = true;
+                                undecidableReason = "Exact wake-up cursor comparison exceeded radical precision budget.";
+                                return false;
+                            }
+                            if (cmpCur == ExactSignResult.Negative || (cmpCur == ExactSignResult.Zero && edgeId <= v.SplitCursorEdgeId))
+                                needsDirectWakePush = true;
+                        }
+
+                        if (needsDirectWakePush) {
+                            // Main cursor already passed (t_hit, edgeId) or v was exhausted: push directly onto heap.
+                            heap.Push(new QueueEvent(nextEventSeq++, triple, v, edgeId, isWokenSplit: true));
+                            if (predicateUndecidable)
+                                return false;
+                        } else if (v.SplitCache != null) {
+                            // Still strictly after v's pending split cursor: invalidate cached suffix so v refills past cursor.
+                            v.SplitCachePos = v.SplitCache.Count;
+                        }
+                    }
+                }
+
+                batchChangedEdgeIds.Clear();
+                batchChangedEdgeSet.Clear();
+                return true;
+            }
+
+            /// <summary>
+            /// Finds up to <see cref="SplitCacheCapacity"/> earliest alive input-edge split candidates (plus all exact
+            /// ties at the boundary) ordered strictly by <c>(exact time, targetEdgeId)</c>, using invariant
+            /// supporting-line conditions (fixing Felkel Errors 1-3) plus Idea A certified segment-extent rejection
+            /// with exact corner-change wake-up. Uses the certified best-first dual-plane BVH when
+            /// <c>totalInputEdges &gt; SplitBvhLeafSize</c>, producing canonical exact-bit identical skeleton nodes,
+            /// faces, truncation loops, and 3D roof meshes as an exhaustive scan.
             /// </summary>
             bool RefillSplitCache(WaveVertex v)
             {
@@ -1126,120 +1813,241 @@ namespace g3
                 if (v.SplitCache == null) v.SplitCache = new List<SplitCandidate>(SplitCacheCapacity + 2);
                 else v.SplitCache.Clear();
                 v.SplitCachePos = 0;
+                refillDeferred.Clear();
 
-                var pre = new SplitVertexPrecomp(pi, pj);
+                if (!v.HasSplitPrecomp) {
+                    v.SplitPrecomp = new SplitVertexPrecomp(pi, pj, bboxMinX, bboxMaxX, bboxMinY, bboxMaxY, maxRadicalBits);
+                    v.HasSplitPrecomp = true;
+                }
+                SplitVertexPrecomp pre = v.SplitPrecomp;
+
                 double tMinLo = v.HasSplitCursor
                     ? (MathUtil.IsFinite(v.SplitCursorTime.TimeInterval.Lo) ? Math.Max(0.0, v.SplitCursorTime.TimeInterval.Lo) : 0.0)
                     : (hasCurrentTime && MathUtil.IsFinite(currentTimeEvent.TimeInterval.Lo) ? Math.Max(0.0, currentTimeEvent.TimeInterval.Lo) : 0.0);
                 double tMaxHi = tGlobalMax;
+                if (pre.TRayExitHi < tMaxHi)
+                    tMaxHi = pre.TRayExitHi;
 
-                for (int k = 0; k < totalInputEdges; ++k) {
-                    if (k == inEdgeId || k == outEdgeId) continue;
-                    InputEdge target = inputEdges[k];
-                    if (target.ActiveSegments.Count == 0) continue;
+                if (bvhNodes == null || !pre.HasFiniteRay) {
+                    for (int k = 0; k < totalInputEdges; ++k) {
+                        if (!TryProcessSplitEdgeCandidate(v, pi, pj, pre, inEdgeId, outEdgeId, k, tMinLo, ref tMaxHi))
+                            return false;
+                    }
+                    RegisterRefillDeferred(v, tMaxHi);
+                    return true;
+                }
+
+                ExactInterval iTMin = ExactInterval.Of(tMinLo);
+                ExactInterval iXMin = pre.X0 + iTMin * pre.Vx;
+                ExactInterval iYMin = pre.Y0 + iTMin * pre.Vy;
+
+                double boundTMaxHi = tMaxHi;
+                ExactInterval iTMax = ExactInterval.Of(boundTMaxHi);
+                ExactInterval iXMax = MathUtil.IsFinite(boundTMaxHi) ? (pre.X0 + iTMax * pre.Vx) : default(ExactInterval);
+                ExactInterval iYMax = MathUtil.IsFinite(boundTMaxHi) ? (pre.Y0 + iTMax * pre.Vy) : default(ExactInterval);
+
+                bvhHeapCount = 0;
+                if (TryBoundBvhNode(bvhNodes[0], pre, tMinLo, tMaxHi, iXMin, iYMin, iXMax, iYMax, out double rootTLo))
+                    BvhHeapPush(rootTLo, 0);
+
+                while (bvhHeapCount > 0) {
+                    BvhQueueItem item = BvhHeapPop();
+                    if (item.TLo > tMaxHi)
+                        break; // certified: every remaining node in heap has tLo >= item.TLo > tMaxHi
 
                     if (++workSteps > maxWorkSteps) {
                         budgetExceeded = true;
                         return false;
                     }
 
-                    RoofPlane pk = target.Plane;
+                    ref readonly SplitBvhNode node = ref bvhNodes[item.NodeIdx];
+                    if (node.AliveCount <= 0) continue;
 
-                    // O(1) certified double-interval rejection (no division, no BigInteger, zero false positives)
-                    if (pre.CanCertifyRejectSplit(pk, tMinLo, tMaxHi))
-                        continue;
+                    // Re-check upper-time distance bound whenever tMaxHi tightened after this node was queued
+                    if (tMaxHi < boundTMaxHi) {
+                        boundTMaxHi = tMaxHi;
+                        iTMax = ExactInterval.Of(boundTMaxHi);
+                        iXMax = pre.X0 + iTMax * pre.Vx;
+                        iYMax = pre.Y0 + iTMax * pre.Vy;
+                    }
+                    if (MathUtil.IsFinite(boundTMaxHi)) {
+                        ExactInterval iDxMax = iXMax - ExactInterval.Of(node.AnchorX);
+                        ExactInterval iDyMax = iYMax - ExactInterval.Of(node.AnchorY);
+                        ExactInterval iDMax = node.BoxA * iDxMax + node.BoxB * iDyMax + node.BoxCLocal - iTMax;
+                        if (iDMax.Lo > 0.0) continue;
+                    }
 
-                    // Necessary condition for reflex vertex v = (pi, pj) (D_ij < 0) approaching edge pk from its inward side:
-                    // n_k . v - 1 = -M_ijk / (L_k * D_ij) < 0  <=>  M_ijk < 0.
-                    ExactSignResult mSign = TryCreateEventTriple(pi, pj, pk, maxRadicalBits, out EventTriple triple);
-                    if (mSign == ExactSignResult.Undecidable) {
+                    if (node.Right >= 0) {
+                        int lc = node.Left;
+                        if (bvhNodes[lc].AliveCount > 0 &&
+                            TryBoundBvhNode(bvhNodes[lc], pre, tMinLo, tMaxHi, iXMin, iYMin, iXMax, iYMax, out double lTLo))
+                            BvhHeapPush(lTLo, lc);
+
+                        int rc = node.Right;
+                        if (bvhNodes[rc].AliveCount > 0 &&
+                            TryBoundBvhNode(bvhNodes[rc], pre, tMinLo, tMaxHi, iXMin, iYMin, iXMax, iYMax, out double rTLo))
+                            BvhHeapPush(rTLo, rc);
+                    } else {
+                        int start = node.Left;
+                        int end = start - node.Right;
+                        for (int idx = start; idx < end; ++idx) {
+                            int k = bvhEdgeOrder[idx];
+                            if (!TryProcessSplitEdgeCandidate(v, pi, pj, pre, inEdgeId, outEdgeId, k, tMinLo, ref tMaxHi))
+                                return false;
+                        }
+                    }
+                }
+
+                RegisterRefillDeferred(v, tMaxHi);
+                return true;
+            }
+
+            bool TryProcessSplitEdgeCandidate(
+                WaveVertex v,
+                RoofPlane pi, RoofPlane pj,
+                in SplitVertexPrecomp pre,
+                int inEdgeId, int outEdgeId, int k,
+                double tMinLo, ref double tMaxHi)
+            {
+                if (k == inEdgeId || k == outEdgeId) return true;
+                InputEdge target = inputEdges[k];
+                if (target.ActiveSegments.Count == 0) return true;
+
+                if (++workSteps > maxWorkSteps) {
+                    budgetExceeded = true;
+                    return false;
+                }
+
+                RoofPlane pk = target.Plane;
+
+                // Fused O(1) certified rejection + time-only EventTriple creation (reuses pre.Ux/Uy/UL/X0/Y0 once,
+                // skips X/Y interval divisions until needed).
+                ExactSignResult mSign = TryCreateSplitEventTriple(pre, pk, tMinLo, tMaxHi, maxRadicalBits, out EventTriple triple);
+                if (mSign == ExactSignResult.Undecidable) {
+                    predicateUndecidable = true;
+                    undecidableReason = "Exact split-event denominator exceeded radical precision budget.";
+                    return false;
+                }
+                if (mSign != ExactSignResult.Negative) return true;
+
+                // Global upper bound & outer bounding-box filter (100% conservative using certified intervals)
+                if (triple.TimeInterval.Lo > tGlobalMax) return true;
+                if (pre.HasFiniteRay) {
+                    ExactInterval xIv = pre.X0 + triple.TimeInterval * pre.Vx;
+                    ExactInterval yIv = pre.Y0 + triple.TimeInterval * pre.Vy;
+                    if (xIv.Hi < bboxMinX || xIv.Lo > bboxMaxX ||
+                        yIv.Hi < bboxMinY || yIv.Lo > bboxMaxY)
+                        return true;
+                    triple = WithEventXY(triple, xIv, yIv);
+                } else {
+                    ComputeEventXY(triple, out ExactInterval xIv, out ExactInterval yIv);
+                    if (xIv.Hi < bboxMinX || xIv.Lo > bboxMaxX ||
+                        yIv.Hi < bboxMinY || yIv.Lo > bboxMaxY)
+                        return true;
+                    triple = WithEventXY(triple, xIv, yIv);
+                }
+
+                // Must be >= birth time / current time, and strictly after cursor (SplitCursorTime, SplitCursorEdgeId)
+                if (v.HasSplitCursor) {
+                    ExactSignResult cmpCur = CompareEventTimes(ref triple, ref v.SplitCursorTime, maxRadicalBits);
+                    if (cmpCur == ExactSignResult.Undecidable) {
                         predicateUndecidable = true;
-                        undecidableReason = "Exact split-event denominator exceeded radical precision budget.";
+                        undecidableReason = "Exact split cursor comparison exceeded radical precision budget.";
                         return false;
                     }
-                    if (mSign != ExactSignResult.Negative) continue;
-
-                    // Global upper bound & outer bounding-box filter (100% conservative using certified intervals)
-                    if (triple.TimeInterval.Lo > tGlobalMax) continue;
-                    if (triple.XInterval.Hi < bboxMinX || triple.XInterval.Lo > bboxMaxX ||
-                        triple.YInterval.Hi < bboxMinY || triple.YInterval.Lo > bboxMaxY)
-                        continue;
-
-                    // Must be >= birth time / current time, and strictly after cursor (SplitCursorTime, SplitCursorEdgeId)
-                    if (v.HasSplitCursor) {
-                        ExactSignResult cmpCur = CompareEventTimes(triple, v.SplitCursorTime, maxRadicalBits);
-                        if (cmpCur == ExactSignResult.Undecidable) {
-                            predicateUndecidable = true;
-                            undecidableReason = "Exact split cursor comparison exceeded radical precision budget.";
-                            return false;
-                        }
-                        if (cmpCur == ExactSignResult.Negative) continue;
-                        if (cmpCur == ExactSignResult.Zero && k <= v.SplitCursorEdgeId) continue;
-                    } else {
-                        ExactSignResult cmpNow = CompareToCurrentTime(triple);
-                        if (cmpNow == ExactSignResult.Undecidable) {
-                            predicateUndecidable = true;
-                            undecidableReason = "Exact split time comparison to current time exceeded radical precision budget.";
-                            return false;
-                        }
-                        // At the time of its birth a corner lies at its birth point, whose event is already resolved: taking a split there again would never end
-                        if (cmpNow == ExactSignResult.Negative || (v.HasBirthEvent && cmpNow == ExactSignResult.Zero)) continue;
+                    if (cmpCur == ExactSignResult.Negative) return true;
+                    if (cmpCur == ExactSignResult.Zero && k <= v.SplitCursorEdgeId) return true;
+                } else {
+                    ExactSignResult cmpNow = CompareToCurrentTime(ref triple);
+                    if (cmpNow == ExactSignResult.Undecidable) {
+                        predicateUndecidable = true;
+                        undecidableReason = "Exact split time comparison to current time exceeded radical precision budget.";
+                        return false;
                     }
+                    // At the time of its birth a corner lies at its birth point, whose event is already resolved: taking a split there again would never end
+                    if (cmpNow == ExactSignResult.Negative || (v.HasBirthEvent && cmpNow == ExactSignResult.Zero)) return true;
+                }
 
-                    // If cache is already full, reject immediately if strictly later than the worst cached entry
-                    if (v.SplitCache.Count >= SplitCacheCapacity) {
-                        SplitCandidate worst = v.SplitCache[v.SplitCache.Count - 1];
-                        ExactSignResult cmpWorst = CompareEventTimes(triple, worst.Triple, maxRadicalBits);
-                        if (cmpWorst == ExactSignResult.Undecidable) {
-                            predicateUndecidable = true;
-                            undecidableReason = "Exact split cache comparison exceeded radical precision budget.";
-                            return false;
-                        }
-                        if (cmpWorst == ExactSignResult.Positive) continue;
+                // If cache is already full, reject immediately if strictly later than the worst cached entry
+                if (v.SplitCache.Count >= SplitCacheCapacity) {
+                    int lastIdx = v.SplitCache.Count - 1;
+                    SplitCandidate worst = v.SplitCache[lastIdx];
+                    bool worstWasTight = worst.Triple.IsTimeTightened;
+                    ExactSignResult cmpWorst = CompareEventTimes(ref triple, ref worst.Triple, maxRadicalBits);
+                    if (!worstWasTight && worst.Triple.IsTimeTightened) {
+                        v.SplitCache[lastIdx] = worst;
+                        double wHi = worst.Triple.TimeInterval.Hi;
+                        if (MathUtil.IsFinite(wHi) && wHi < tMaxHi)
+                            tMaxHi = wHi;
                     }
+                    if (cmpWorst == ExactSignResult.Undecidable) {
+                        predicateUndecidable = true;
+                        undecidableReason = "Exact split cache comparison exceeded radical precision budget.";
+                        return false;
+                    }
+                    if (cmpWorst == ExactSignResult.Positive) return true;
+                }
 
-                    // Insert in exact sorted order by (Triple, TargetEdgeId)
-                    var cand = new SplitCandidate(k, triple);
-                    int pos = v.SplitCache.Count;
-                    while (pos > 0) {
-                        SplitCandidate prev = v.SplitCache[pos - 1];
-                        ExactSignResult cmp = CompareEventTimes(cand.Triple, prev.Triple, maxRadicalBits);
-                        if (cmp == ExactSignResult.Undecidable) {
+                // Idea A: if certified outside every currently active segment of edge k at t_hit, defer and wake on corner change
+                if (CanCertifySplitMissesEdge(k, triple)) {
+                    refillDeferred.Add(new RefillDeferredEntry(k, triple));
+                    return true;
+                }
+
+                // Insert in exact sorted order by (Triple, TargetEdgeId)
+                var cand = new SplitCandidate(k, triple);
+                int pos = v.SplitCache.Count;
+                while (pos > 0) {
+                    SplitCandidate prev = v.SplitCache[pos - 1];
+                    bool prevWasTight = prev.Triple.IsTimeTightened;
+                    ExactSignResult cmp = CompareEventTimes(ref cand.Triple, ref prev.Triple, maxRadicalBits);
+                    if (!prevWasTight && prev.Triple.IsTimeTightened)
+                        v.SplitCache[pos - 1] = prev;
+                    if (cmp == ExactSignResult.Undecidable) {
+                        predicateUndecidable = true;
+                        undecidableReason = "Exact split cache sort exceeded radical precision budget.";
+                        return false;
+                    }
+                    if (cmp == ExactSignResult.Negative || (cmp == ExactSignResult.Zero && cand.TargetEdgeId < prev.TargetEdgeId))
+                        pos--;
+                    else
+                        break;
+                }
+                v.SplitCache.Insert(pos, cand);
+
+                // Trim excess entries strictly later than SplitCacheCapacity-th entry (keep all exact ties at the cut)
+                if (v.SplitCache.Count > SplitCacheCapacity) {
+                    SplitCandidate cut = v.SplitCache[SplitCacheCapacity - 1];
+                    bool cutWasTight = cut.Triple.IsTimeTightened;
+                    while (v.SplitCache.Count > SplitCacheCapacity) {
+                        int tailIdx = v.SplitCache.Count - 1;
+                        SplitCandidate tail = v.SplitCache[tailIdx];
+                        bool tailWasTight = tail.Triple.IsTimeTightened;
+                        ExactSignResult cmpTail = CompareEventTimes(ref tail.Triple, ref cut.Triple, maxRadicalBits);
+                        if (!cutWasTight && cut.Triple.IsTimeTightened) {
+                            v.SplitCache[SplitCacheCapacity - 1] = cut;
+                            cutWasTight = true;
+                        }
+                        if (cmpTail == ExactSignResult.Undecidable) {
                             predicateUndecidable = true;
-                            undecidableReason = "Exact split cache sort exceeded radical precision budget.";
+                            undecidableReason = "Exact split cache trim exceeded radical precision budget.";
                             return false;
                         }
-                        if (cmp == ExactSignResult.Negative || (cmp == ExactSignResult.Zero && cand.TargetEdgeId < prev.TargetEdgeId))
-                            pos--;
-                        else
+                        if (cmpTail == ExactSignResult.Positive) {
+                            v.SplitCache.RemoveAt(tailIdx);
+                        } else {
+                            if (!tailWasTight && tail.Triple.IsTimeTightened)
+                                v.SplitCache[tailIdx] = tail;
                             break;
-                    }
-                    v.SplitCache.Insert(pos, cand);
-
-                    // Trim excess entries strictly later than SplitCacheCapacity-th entry (keep all exact ties at the cut)
-                    if (v.SplitCache.Count > SplitCacheCapacity) {
-                        SplitCandidate cut = v.SplitCache[SplitCacheCapacity - 1];
-                        while (v.SplitCache.Count > SplitCacheCapacity) {
-                            SplitCandidate tail = v.SplitCache[v.SplitCache.Count - 1];
-                            ExactSignResult cmpTail = CompareEventTimes(tail.Triple, cut.Triple, maxRadicalBits);
-                            if (cmpTail == ExactSignResult.Undecidable) {
-                                predicateUndecidable = true;
-                                undecidableReason = "Exact split cache trim exceeded radical precision budget.";
-                                return false;
-                            }
-                            if (cmpTail == ExactSignResult.Positive)
-                                v.SplitCache.RemoveAt(v.SplitCache.Count - 1);
-                            else
-                                break;
                         }
                     }
+                }
 
-                    // Tighten the certified upper-bound window once the cache is full
-                    if (v.SplitCache.Count >= SplitCacheCapacity) {
-                        double worstHi = v.SplitCache[v.SplitCache.Count - 1].Triple.TimeInterval.Hi;
-                        if (MathUtil.IsFinite(worstHi) && worstHi < tMaxHi)
-                            tMaxHi = worstHi;
-                    }
+                // Tighten the certified upper-bound window once the cache is full
+                if (v.SplitCache.Count >= SplitCacheCapacity) {
+                    double worstHi = v.SplitCache[v.SplitCache.Count - 1].Triple.TimeInterval.Hi;
+                    if (MathUtil.IsFinite(worstHi) && worstHi < tMaxHi)
+                        tMaxHi = worstHi;
                 }
 
                 return true;
@@ -1273,7 +2081,7 @@ namespace g3
                     }
 
                     // Enforce exact time monotonicity
-                    ExactSignResult cmpMono = CompareToCurrentTime(first.Triple);
+                    ExactSignResult cmpMono = CompareToCurrentTime(ref first.Triple);
                     if (cmpMono == ExactSignResult.Undecidable)
                         return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, "Event time monotonicity check exceeded radical precision budget.", workSteps);
                     if (cmpMono == ExactSignResult.Negative)
@@ -1282,19 +2090,19 @@ namespace g3
                     // Collect ALL simultaneous events at exact time t* = first.Triple
                     var batch = new List<QueueEvent>(4) { first };
                     while (!heap.IsEmpty) {
-                        QueueEvent next = heap.Peek();
-                        ExactSignResult cmpBatch = CompareEventTimes(next.Triple, first.Triple, maxRadicalBits);
+                        ref QueueEvent next = ref heap.PeekRef();
+                        ExactSignResult cmpBatch = CompareEventTimes(ref next.Triple, ref first.Triple, maxRadicalBits);
                         if (cmpBatch == ExactSignResult.Undecidable)
                             return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, "Simultaneous batch comparison exceeded radical precision budget.", workSteps);
                         if (cmpBatch == ExactSignResult.Positive) break;
 
-                        heap.Pop();
+                        QueueEvent popped = heap.Pop();
                         if (++workSteps > maxWorkSteps)
                             return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.BudgetExceeded, $"Exceeded global work budget ({maxWorkSteps} event pops).", workSteps);
                         if (predicateUndecidable)
                             return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, undecidableReason, workSteps);
-                        if (!IsStale(next))
-                            batch.Add(next);
+                        if (!IsStale(popped))
+                            batch.Add(popped);
                     }
 
                     // Classify every event in the batch; advance phantom splits immediately so any real split at t* joins the batch
@@ -1324,9 +2132,9 @@ namespace g3
                                 }
                             }
 
-                            if (!hitAny) {
+                            if (!hitAny && !ev.IsWokenSplit) {
                                 // Phantom split event: advance reflex vertex to next candidate in (t, k) order
-                                if (!AdvanceAndScheduleNextSplit(ev.ReflexVertex, out QueueEvent? sameTimeNext, checkSameTime: true, first.Triple)) {
+                                if (!AdvanceAndScheduleNextSplit(ev.ReflexVertex, out QueueEvent? sameTimeNext, checkSameTime: true, ref first.Triple)) {
                                     if (budgetExceeded)
                                         return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.BudgetExceeded, $"Exceeded global work budget ({maxWorkSteps} steps).", workSteps);
                                     return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, undecidableReason ?? "Phantom split advancement undecidable.", workSteps);
@@ -1383,12 +2191,18 @@ namespace g3
                     return SplitHitKind.None;
                 }
 
-                ExactSignResult sStartRaw = EvaluatePlaneAtEvent(pStart, ev, maxRadicalBits);
+                EventTriple evXY = ev;
+                if (!evXY.HasXY) {
+                    ComputeEventXY(evXY, out ExactInterval ex, out ExactInterval ey);
+                    evXY = WithEventXY(evXY, ex, ey);
+                }
+
+                ExactSignResult sStartRaw = EvaluatePlaneAtEvent(pStart, evXY, maxRadicalBits);
                 if (sStartRaw == ExactSignResult.Undecidable) { undecidable = true; return SplitHitKind.None; }
                 int sStart = (int)sStartRaw * dStart;
                 if (sStart < 0) return SplitHitKind.None;
 
-                ExactSignResult sEndRaw = EvaluatePlaneAtEvent(pEnd, ev, maxRadicalBits);
+                ExactSignResult sEndRaw = EvaluatePlaneAtEvent(pEnd, evXY, maxRadicalBits);
                 if (sEndRaw == ExactSignResult.Undecidable) { undecidable = true; return SplitHitKind.None; }
                 int sEnd = (int)sEndRaw * dEnd;
                 if (sEnd < 0) return SplitHitKind.None;
@@ -1406,6 +2220,9 @@ namespace g3
                 List<QueueEvent> validEdgeEvents,
                 List<ResolvedSplitHit> validSplitHits)
             {
+                batchChangedEdgeIds.Clear();
+                batchChangedEdgeSet.Clear();
+                trackBatchEdgeChanges = true;
                 var clusters = new List<EventCluster>(validEdgeEvents.Count + validSplitHits.Count);
 
                 EventCluster FindOrCreateCluster(in EventTriple triple, out bool undec)
@@ -1476,7 +2293,7 @@ namespace g3
                     EventCluster c = clusters[ci];
                     if (!TryRoundEventPosition(c.Rep, frame, maxRadicalBits, out Vector2d worldPos, out double worldTime))
                         return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.RoundingFailed, "Failed to round skeleton event node to finite double coordinates.", workSteps);
-                    c.NodeId = AddNode(worldPos, worldTime, isInput: false);
+                    c.NodeId = AddEventNode(worldPos, worldTime, c.Rep);
                 }
 
                 // 5. Subdivide any non-collapsing active segment split in its strict interior by >= 1 clusters at t*
@@ -1630,7 +2447,15 @@ namespace g3
 
                 // 7. Immediately resolve all same-edge collinear reunions and 0-degree antiparallel pairs (horizontal ridges) at time t*
                 StraightSkeleton2dResult apErr = ResolveAntiparallelQueue(antiparallelQueue, sameEdgeMergeQueue, newlyCreatedVerts, mergedSegments);
+                trackBatchEdgeChanges = false;
                 if (apErr != null) return apErr;
+
+                // 7b. Idea A: wake deferred split candidates on any input edge whose segments or endpoints changed at t*
+                if (!WakeDeferredSplitsForChangedEdges()) {
+                    if (budgetExceeded)
+                        return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.BudgetExceeded, $"Exceeded global work budget ({maxWorkSteps} steps).", workSteps);
+                    return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, undecidableReason ?? "Wake-up of deferred split candidates exceeded precision budget.", workSteps);
+                }
 
                 // 8. Schedule edge events and reflex split events for all newly created alive vertices and merged segments
                 var scheduledEdgeSegs = new HashSet<int>();
@@ -1654,7 +2479,7 @@ namespace g3
                             return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, undecidableReason ?? "Undecidable edge event after batch.", workSteps);
                     }
                     if (v.IsReflex) {
-                        if (!AdvanceAndScheduleNextSplit(v, out _, checkSameTime: false, default(EventTriple))) {
+                        if (!AdvanceAndScheduleNextSplit(v)) {
                             if (budgetExceeded)
                                 return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.BudgetExceeded, $"Exceeded global work budget ({maxWorkSteps} steps).", workSteps);
                             return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, undecidableReason ?? "Undecidable split event for new reflex vertex.", workSteps);
@@ -1679,6 +2504,8 @@ namespace g3
                 newV.BirthEvent = birthEvent;
                 sIn.End = newV;
                 sOut.Start = newV;
+                MarkInputEdgeChanged(sIn.InputEdgeId);
+                MarkInputEdgeChanged(sOut.InputEdgeId);
 
                 int dSign = Det2Sign(sIn.Plane, sOut.Plane);
                 if (dSign != 0) {
@@ -1695,24 +2522,27 @@ namespace g3
                 }
 
                 // Mid-propagation 180-degree collinear merge (same direction, same supporting line).
-                // Case 1: Two wavefront fragments of the EXACT SAME input edge reuniting after a reflex pocket vanished.
-                // No vertical bisector arc exists between them; merge sOut back into sIn once all batch corners are wired.
-                if (sIn.InputEdgeId == sOut.InputEdgeId) {
+                // Case 1: Two wavefront fragments of the same input edge (or already unified coplanar component)
+                // reuniting after a reflex pocket vanished. No new vertical bisector arc is needed; merge sOut into sIn.
+                if (sIn.InputEdgeId == sOut.InputEdgeId || FindCoplanar(sIn.InputEdgeId) == FindCoplanar(sOut.InputEdgeId)) {
                     sameEdgeMergeQueue.Enqueue(newV);
                     return null;
                 }
 
                 // Case 2: Two distinct collinear input edges meeting mid-propagation.
-                // Construct exact vertical bisector plane if the event point is rational (e.g. axis-aligned notch);
-                // otherwise refuse explicitly rather than approximating.
-                if (!TryCreateExactRationalVerticalPlane(birthEvent, sOut.Plane, out RoofPlane piPerp)) {
-                    return StraightSkeleton2dResult.Failed(
-                        StraightSkeleton2dStatus.UndecidableEvent,
-                        "Mid-propagation 180-degree collinear merge at irrational coordinates is not supported.",
-                        workSteps);
+                // Prefer an exact dyadic vertical bisector plane when the along-edge projection is rational (P / Q);
+                // otherwise unify their identical roof plane during propagation (Held & Palfrader 2016) and resolve
+                // the exact perpendicular bisector chord post-propagation without altering any wavefront event (#3451).
+                if (TryCreateExactRationalVerticalPlane(birthEvent, sOut.Plane, out RoofPlane piPerp)) {
+                    newV.CollinearPlane = piPerp;
+                    newlyCreatedVerts.Add(newV);
+                    return null;
                 }
-                newV.CollinearPlane = piPerp;
-                newlyCreatedVerts.Add(newV);
+
+                UnionCoplanar(sIn.InputEdgeId, sOut.InputEdgeId);
+                if (deferredCuts == null) deferredCuts = new List<DeferredCollinearCut>(4);
+                deferredCuts.Add(new DeferredCollinearCut(sIn.InputEdgeId, sOut.InputEdgeId, nodeId, birthEvent, sIn.Plane));
+                sameEdgeMergeQueue.Enqueue(newV);
                 return null;
             }
 
@@ -1751,6 +2581,7 @@ namespace g3
                         m.Alive = false;
                         msIn.End = mw;
                         mw.InSeg = msIn;
+                        MarkInputEdgeChanged(msIn.InputEdgeId);
                         KillSegment(msOut);
                         mergedSegments.Add(msIn);
                     }
@@ -1983,7 +2814,7 @@ namespace g3
                     return StraightSkeleton2dStatus.RoundingFailed;
                 }
 
-                nodeId = AddNode(worldPos, worldTime, isInput: false);
+                nodeId = AddEventNode(worldPos, worldTime, farEvent);
                 AddArc(farVert.StartNodeId, nodeId, farVert.InSeg.InputEdgeId, farVert.OutSeg.InputEdgeId, isRidge: false, isTruncation: false);
                 return StraightSkeleton2dStatus.Success;
             }
@@ -2003,7 +2834,7 @@ namespace g3
                     if (!TryRoundVertexAtTime(pA, pB, maxTimeNorm, frame, maxRadicalBits, out Vector2d worldPos))
                         return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.RoundingFailed, "Failed to round bevel truncation vertex at MaxTime.", workSteps);
 
-                    int tid = AddNode(worldPos, maxTimeWorld, isInput: false);
+                    int tid = AddTruncationNode(worldPos, maxTimeWorld, pA, pB, maxTimeNorm);
                     v.TruncNodeId = tid;
                     AddArc(v.StartNodeId, tid, v.InSeg.InputEdgeId, v.OutSeg.InputEdgeId, isRidge: false, isTruncation: false);
                 }
@@ -2018,6 +2849,615 @@ namespace g3
                 }
 
                 return null;
+            }
+
+            // =========================================================================
+            // Phase 3b: Exact Post-Propagation Chord Split for Irrational Collinear Merges (#3451)
+            // =========================================================================
+
+            readonly struct DirectedNodePair : IEquatable<DirectedNodePair>
+            {
+                public readonly int U;
+                public readonly int V;
+                public DirectedNodePair(int u, int v) { U = u; V = v; }
+                public bool Equals(DirectedNodePair other) => U == other.U && V == other.V;
+                public override bool Equals(object obj) => obj is DirectedNodePair o && Equals(o);
+                public override int GetHashCode() => unchecked((U * 397) ^ V);
+            }
+
+            sealed class ArcSplitRecord
+            {
+                public int NodeId;
+                public readonly CutHitExact Hit;
+                public readonly int GroupId;
+                public readonly int ChordIndex;
+
+                public ArcSplitRecord(int nodeId, in CutHitExact hit, int groupId, int chordIndex)
+                {
+                    NodeId = nodeId;
+                    Hit = hit;
+                    GroupId = groupId;
+                    ChordIndex = chordIndex;
+                }
+            }
+
+            struct ResolvedChord
+            {
+                public int StartNode;
+                public int EndNode;
+                public int LeftFace;
+                public int RightFace;
+            }
+
+            readonly struct UnionHalfEdge
+            {
+                public readonly int From;
+                public readonly int To;
+                public readonly int ArcIndex;   // -1 for input boundary edge, >= 0 for arc index
+                public readonly bool IsForward; // true if arc runs From -> To (LeftFace side), false if To -> From (RightFace side)
+                public readonly int OtherFace;  // -1 for truncation or input edge
+                public readonly bool IsTruncation;
+
+                public UnionHalfEdge(int from, int to, int arcIndex, bool isForward, int otherFace, bool isTruncation)
+                {
+                    From = from;
+                    To = to;
+                    ArcIndex = arcIndex;
+                    IsForward = isForward;
+                    OtherFace = otherFace;
+                    IsTruncation = isTruncation;
+                }
+            }
+
+            bool TryMaterializeNodeRef(int nodeId, Dictionary<int, ExactNodeRef> cache, out ExactNodeRef result)
+            {
+                if (cache.TryGetValue(nodeId, out result))
+                    return true;
+                CompactNodeRef cr = nodeRefs[nodeId];
+                if (cr.Kind == ExactNodeKind.Input) {
+                    result = ExactNodeRef.FromInput(new Vector2d(cr.X, cr.Y));
+                } else if (cr.Kind == ExactNodeKind.Truncation) {
+                    result = ExactNodeRef.FromTruncation(allPlanes[cr.PlaneA], allPlanes[cr.PlaneB], cr.X);
+                } else {
+                    ExactSignResult ms = TryCreateEventTriple(
+                        allPlanes[cr.PlaneA], allPlanes[cr.PlaneB], allPlanes[cr.PlaneC],
+                        maxRadicalBits, out EventTriple ev, computeXY: true);
+                    if (ms == ExactSignResult.Undecidable || ms == ExactSignResult.Zero) {
+                        result = default(ExactNodeRef);
+                        return false;
+                    }
+                    result = ExactNodeRef.FromEvent(ev);
+                }
+                cache[nodeId] = result;
+                return true;
+            }
+
+            StraightSkeleton2dResult ResolveDeferredCollinearCuts(List<int[]> truncLoops)
+            {
+                // Lazily materialized ExactNodeRefs for nodes participating in coplanar union boundaries
+                var exactNodeCache = new Dictionary<int, ExactNodeRef>(deferredCuts.Count * 8);
+
+                // Group deferred cuts and input edges by canonical coplanar root g in ascending order (deterministic)
+                var cutsByGroup = new Dictionary<int, List<DeferredCollinearCut>>();
+                var edgesByGroup = new Dictionary<int, List<int>>();
+                var activeGroups = new List<int>();
+                for (int i = 0; i < deferredCuts.Count; ++i) {
+                    DeferredCollinearCut dc = deferredCuts[i];
+                    int g = FindCoplanar(dc.LeftInputEdgeId);
+                    if (!cutsByGroup.TryGetValue(g, out List<DeferredCollinearCut> list)) {
+                        list = new List<DeferredCollinearCut>(2);
+                        cutsByGroup[g] = list;
+                        edgesByGroup[g] = new List<int>(2);
+                        activeGroups.Add(g);
+                    }
+                    list.Add(dc);
+                }
+                activeGroups.Sort();
+                for (int e = 0; e < totalInputEdges; ++e) {
+                    int g = FindCoplanar(e);
+                    if (edgesByGroup.TryGetValue(g, out List<int> elist))
+                        elist.Add(e);
+                }
+
+                var resolvedChordsByGroup = new Dictionary<int, List<ResolvedChord>>(activeGroups.Count);
+                var preExistingInternalArcs = new HashSet<int>();
+                var preExistingChordsByGroup = new Dictionary<int, List<(int U, int V)>>();
+                var splitsByArc = new Dictionary<int, List<ArcSplitRecord>>();
+
+                // 1. For each active coplanar group, trace its outer union boundary cycle on original arcs
+                //    and locate the exact first exit hit q* along sigma = sigma(p*) strictly above t(p*).
+                for (int gi = 0; gi < activeGroups.Count; ++gi) {
+                    int g = activeGroups[gi];
+                    List<int> groupEdges = edgesByGroup[g];
+                    List<DeferredCollinearCut> groupCuts = cutsByGroup[g];
+                    var groupPreChords = new List<(int U, int V)>();
+
+                    if (!TryTraceUnionBoundaryCycle(g, groupEdges, arcs, out List<UnionHalfEdge> boundary, groupPreChords, preExistingInternalArcs, out string traceErr))
+                        return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.TopologyInvariantFailed, traceErr, workSteps);
+                    preExistingChordsByGroup[g] = groupPreChords;
+
+                    int bn = boundary.Count;
+                    var groupChords = new List<ResolvedChord>(groupCuts.Count);
+                    resolvedChordsByGroup[g] = groupChords;
+
+                    for (int ci = 0; ci < groupCuts.Count; ++ci) {
+                        DeferredCollinearCut cut = groupCuts[ci];
+
+                        // Cache exact along-edge comparison sign(sigma(v) - sigma(cut)) for every vertex on the union boundary
+                        var sigmaCache = new Dictionary<int, ExactSignResult>(bn);
+                        for (int bi = 0; bi < bn; ++bi) {
+                            if (++workSteps > maxWorkSteps)
+                                return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.BudgetExceeded, $"Exceeded global work budget ({maxWorkSteps} steps) during collinear cut resolution.", workSteps);
+                            int nid = boundary[bi].From;
+                            if (!sigmaCache.ContainsKey(nid)) {
+                                if (nid == cut.MergeNodeId) {
+                                    sigmaCache[nid] = ExactSignResult.Zero;
+                                } else {
+                                    if (!TryMaterializeNodeRef(nid, exactNodeCache, out ExactNodeRef nRef))
+                                        return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, "Reconstructing exact union-face boundary node exceeded radical precision budget.", workSteps);
+                                    ExactSignResult s = CompareExactNodeAlongEdge(nRef, cut.MergeEvent, cut.EdgePlane, maxRadicalBits);
+                                    if (s == ExactSignResult.Undecidable)
+                                        return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, "Comparing union-face vertex along collinear cut ray exceeded radical precision budget.", workSteps);
+                                    sigmaCache[nid] = s;
+                                }
+                            }
+                        }
+
+                        bool hasBest = false;
+                        bool bestIsExistingVertex = false;
+                        int bestVertexNodeId = -1;
+                        int bestArcIdx = -1;
+                        CutHitExact bestHit = default(CutHitExact);
+
+                        for (int bi = 0; bi < bn; ++bi) {
+                            UnionHalfEdge edge = boundary[bi];
+                            int u = edge.From;
+                            int v = edge.To;
+                            ExactSignResult sU = sigmaCache[u];
+                            ExactSignResult sV = sigmaCache[v];
+
+                            // Case A: Existing boundary vertex hit at v (sigma(v) == sigma(cut), t(v) > t(cut)),
+                            // including upper crossings (+, -), vertical-edge junctions, and side-grazing pinches
+                            // (+, +) or (-, -) where one of the merged collinear edges collapses to zero length at sigma*.
+                            // Bottom-pinch pocket closures (-, +) are excluded (an exit must strictly precede them).
+                            if (sV == ExactSignResult.Zero && v != cut.MergeNodeId) {
+                                UnionHalfEdge nextEdge = boundary[(bi + 1) % bn];
+                                ExactSignResult sW = sigmaCache[nextEdge.To];
+                                bool isUpperOrGrazingVertex =
+                                    !(sU == ExactSignResult.Negative && sW == ExactSignResult.Positive);
+                                if (isUpperOrGrazingVertex) {
+                                    if (!TryMaterializeNodeRef(v, exactNodeCache, out ExactNodeRef vRef))
+                                        return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, "Reconstructing exact union-face vertex exceeded radical precision budget.", workSteps);
+                                    ExactSignResult cmpTime = CompareExactNodeTimeToEvent(vRef, cut.MergeEvent, maxRadicalBits);
+                                    if (cmpTime == ExactSignResult.Undecidable)
+                                        return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, "Comparing union-face vertex time to collinear merge exceeded radical precision budget.", workSteps);
+                                    if (cmpTime == ExactSignResult.Positive) {
+                                        bool isEarlier;
+                                        if (!hasBest) {
+                                            isEarlier = true;
+                                        } else if (bestIsExistingVertex) {
+                                            if (bestVertexNodeId == v) {
+                                                isEarlier = false;
+                                            } else {
+                                                if (!TryMaterializeNodeRef(bestVertexNodeId, exactNodeCache, out ExactNodeRef bestVRef))
+                                                    return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, "Reconstructing exact union-face vertex exceeded radical precision budget.", workSteps);
+                                                ExactSignResult c = CompareExactNodesTime(vRef, bestVRef);
+                                                if (c == ExactSignResult.Undecidable)
+                                                    return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, "Comparing collinear cut vertex hit times exceeded radical precision budget.", workSteps);
+                                                isEarlier = c == ExactSignResult.Negative;
+                                            }
+                                        } else {
+                                            ExactSignResult c = CompareCutHitToNodeTime(bestHit, vRef, maxRadicalBits);
+                                            if (c == ExactSignResult.Undecidable)
+                                                return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, "Comparing collinear cut hit times exceeded radical precision budget.", workSteps);
+                                            // Prefer existing vertex on exact tie (c >= 0 means bestHit >= v)
+                                            isEarlier = c != ExactSignResult.Negative;
+                                        }
+                                        if (isEarlier) {
+                                            hasBest = true;
+                                            bestIsExistingVertex = true;
+                                            bestVertexNodeId = v;
+                                            bestArcIdx = -1;
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Case B: Strict upper-boundary edge crossing (right-to-left: sigma(u) > sigma* > sigma(v))
+                            if (edge.ArcIndex >= 0 && sU == ExactSignResult.Positive && sV == ExactSignResult.Negative) {
+                                RoofPlane otherPlane = edge.IsTruncation ? null : inputEdges[edge.OtherFace].Plane;
+                                if (!TryCreateCutHitOnArc(cut.MergeEvent, cut.EdgePlane, otherPlane, edge.IsTruncation, maxTimeNorm, maxRadicalBits, out CutHitExact candHit, out bool hitUndec)) {
+                                    if (hitUndec)
+                                        return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, "Computing exact collinear cut intersection exceeded radical precision budget.", workSteps);
+                                    continue;
+                                }
+
+                                bool isEarlier;
+                                if (!hasBest) {
+                                    isEarlier = true;
+                                } else if (bestIsExistingVertex) {
+                                    if (!TryMaterializeNodeRef(bestVertexNodeId, exactNodeCache, out ExactNodeRef bestVRef))
+                                        return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, "Reconstructing exact union-face vertex exceeded radical precision budget.", workSteps);
+                                    ExactSignResult c = CompareCutHitToNodeTime(candHit, bestVRef, maxRadicalBits);
+                                    if (c == ExactSignResult.Undecidable)
+                                        return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, "Comparing collinear cut hit to vertex time exceeded radical precision budget.", workSteps);
+                                    isEarlier = c == ExactSignResult.Negative;
+                                } else {
+                                    ExactSignResult c = CompareCutHitTimes(candHit, bestHit, maxRadicalBits);
+                                    if (c == ExactSignResult.Undecidable)
+                                        return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, "Comparing two collinear cut hit times exceeded radical precision budget.", workSteps);
+                                    isEarlier = c == ExactSignResult.Negative;
+                                }
+                                if (isEarlier) {
+                                    hasBest = true;
+                                    bestIsExistingVertex = false;
+                                    bestVertexNodeId = -1;
+                                    bestArcIdx = edge.ArcIndex;
+                                    bestHit = candHit;
+                                }
+                            }
+                        }
+
+                        if (!hasBest)
+                            return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.TopologyInvariantFailed, $"Could not locate an upper boundary exit hit for collinear merge node {cut.MergeNodeId}.", workSteps);
+
+                        int qNodeId;
+                        int chordIdx = groupChords.Count;
+                        if (bestIsExistingVertex) {
+                            qNodeId = bestVertexNodeId;
+                        } else {
+                            qNodeId = -1; // assigned after exact hit sorting and deduplication in step 2
+                            if (!splitsByArc.TryGetValue(bestArcIdx, out List<ArcSplitRecord> sList)) {
+                                sList = new List<ArcSplitRecord>(2);
+                                splitsByArc[bestArcIdx] = sList;
+                            }
+                            sList.Add(new ArcSplitRecord(-1, bestHit, g, chordIdx));
+                        }
+
+                        groupChords.Add(new ResolvedChord {
+                            StartNode = cut.MergeNodeId,
+                            EndNode = qNodeId,
+                            LeftFace = -1,
+                            RightFace = -1
+                        });
+                    }
+                }
+
+                // 2. Globally subdivide every hit arc on BOTH sides (and splice into TruncationLoops) in canonical arc order
+                var subdividedArcs = new List<StraightSkeleton2dArc>(arcs.Count + deferredCuts.Count);
+                var truncEdgeSplits = new Dictionary<DirectedNodePair, List<int>>();
+
+                for (int ai = 0; ai < arcs.Count; ++ai) {
+                    StraightSkeleton2dArc a = arcs[ai];
+                    if (preExistingInternalArcs.Contains(ai)) continue;
+
+                    if (!splitsByArc.TryGetValue(ai, out List<ArcSplitRecord> sList) || sList.Count == 0) {
+                        subdividedArcs.Add(new StraightSkeleton2dArc(subdividedArcs.Count, a.StartNode, a.EndNode, a.LeftFace, a.RightFace, a.IsRidge, a.IsTruncationEdge));
+                        continue;
+                    }
+
+                    bool isHorizontal = a.IsTruncationEdge || a.IsRidge;
+                    RoofPlane dirPlane = isHorizontal ? inputEdges[a.RightFace].Plane : null;
+                    int arcDirSign = 1;
+                    if (isHorizontal) {
+                        if (!TryMaterializeNodeRef(a.EndNode, exactNodeCache, out ExactNodeRef endRef) ||
+                            !TryMaterializeNodeRef(a.StartNode, exactNodeCache, out ExactNodeRef startRef))
+                            return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, "Reconstructing horizontal arc endpoints during collinear cut subdivision exceeded radical precision budget.", workSteps);
+                        ExactSignResult ds = CompareExactNodesAlongEdge(endRef, startRef, dirPlane, maxRadicalBits);
+                        if (ds == ExactSignResult.Undecidable)
+                            return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, "Determining horizontal arc orientation during collinear cut subdivision exceeded radical precision budget.", workSteps);
+                        if (ds == ExactSignResult.Zero)
+                            return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.TopologyInvariantFailed, "Zero-length horizontal arc encountered during collinear cut subdivision.", workSteps);
+                        arcDirSign = (int)ds;
+                    }
+
+                    // Deterministic exact insertion sort along a.StartNode -> a.EndNode
+                    for (int i = 1; i < sList.Count; ++i) {
+                        ArcSplitRecord key = sList[i];
+                        int j = i - 1;
+                        while (j >= 0) {
+                            ExactSignResult cmp;
+                            if (isHorizontal) {
+                                cmp = CompareEventPointsAlongEdge(sList[j].Hit.CutEvent, key.Hit.CutEvent, dirPlane, maxRadicalBits);
+                                if (cmp != ExactSignResult.Undecidable && arcDirSign < 0)
+                                    cmp = cmp == ExactSignResult.Positive ? ExactSignResult.Negative : cmp == ExactSignResult.Negative ? ExactSignResult.Positive : ExactSignResult.Zero;
+                            } else {
+                                cmp = CompareCutHitTimes(sList[j].Hit, key.Hit, maxRadicalBits);
+                            }
+                            if (cmp == ExactSignResult.Undecidable)
+                                return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, "Sorting multiple collinear cut hits along a shared arc exceeded radical precision budget.", workSteps);
+                            if (cmp == ExactSignResult.Positive) {
+                                sList[j + 1] = sList[j];
+                                j--;
+                            } else {
+                                break;
+                            }
+                        }
+                        sList[j + 1] = key;
+                    }
+
+                    // Deduplicate any exact coincident hits along the same arc and allocate each distinct node once
+                    var splitNodeChain = new List<int>(sList.Count);
+                    for (int i = 0; i < sList.Count; ++i) {
+                        int assignedNodeId;
+                        if (i > 0) {
+                            ExactSignResult cmpPrev = isHorizontal
+                                ? CompareEventPointsAlongEdge(sList[i - 1].Hit.CutEvent, sList[i].Hit.CutEvent, dirPlane, maxRadicalBits)
+                                : CompareCutHitTimes(sList[i - 1].Hit, sList[i].Hit, maxRadicalBits);
+                            if (cmpPrev == ExactSignResult.Undecidable)
+                                return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, "Deduplicating collinear cut hits exceeded radical precision budget.", workSteps);
+                            if (cmpPrev == ExactSignResult.Zero) {
+                                assignedNodeId = splitNodeChain[splitNodeChain.Count - 1];
+                                sList[i].NodeId = assignedNodeId;
+                                List<ResolvedChord> gChordsDup = resolvedChordsByGroup[sList[i].GroupId];
+                                ResolvedChord chDup = gChordsDup[sList[i].ChordIndex];
+                                chDup.EndNode = assignedNodeId;
+                                gChordsDup[sList[i].ChordIndex] = chDup;
+                                continue;
+                            }
+                        }
+
+                        if (!TryRoundCutHitPosition(sList[i].Hit, frame, maxTimeWorld, maxRadicalBits, out Vector2d qPos, out double qTime))
+                            return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.RoundingFailed, "Failed to round exact collinear cut hit coordinates.", workSteps);
+                        assignedNodeId = AddCutHitNode(qPos, qTime);
+                        sList[i].NodeId = assignedNodeId;
+                        List<ResolvedChord> gChords = resolvedChordsByGroup[sList[i].GroupId];
+                        ResolvedChord ch = gChords[sList[i].ChordIndex];
+                        ch.EndNode = assignedNodeId;
+                        gChords[sList[i].ChordIndex] = ch;
+                        splitNodeChain.Add(assignedNodeId);
+                    }
+
+                    int prevNode = a.StartNode;
+                    for (int i = 0; i < splitNodeChain.Count; ++i) {
+                        int curNode = splitNodeChain[i];
+                        subdividedArcs.Add(new StraightSkeleton2dArc(subdividedArcs.Count, prevNode, curNode, a.LeftFace, a.RightFace, a.IsRidge, a.IsTruncationEdge));
+                        prevNode = curNode;
+                    }
+                    subdividedArcs.Add(new StraightSkeleton2dArc(subdividedArcs.Count, prevNode, a.EndNode, a.LeftFace, a.RightFace, a.IsRidge, a.IsTruncationEdge));
+
+                    if (a.IsTruncationEdge)
+                        truncEdgeSplits[new DirectedNodePair(a.StartNode, a.EndNode)] = splitNodeChain;
+                }
+
+                // Splice split nodes into matching truncation loops so flat-top cap shares every vertex (zero T-junctions)
+                if (truncEdgeSplits.Count > 0) {
+                    for (int li = 0; li < truncLoops.Count; ++li) {
+                        int[] oldLoop = truncLoops[li];
+                        var expanded = new List<int>(oldLoop.Length + 4);
+                        for (int k = 0; k < oldLoop.Length; ++k) {
+                            int u = oldLoop[k];
+                            int v = oldLoop[(k + 1) % oldLoop.Length];
+                            expanded.Add(u);
+                            if (truncEdgeSplits.TryGetValue(new DirectedNodePair(u, v), out List<int> mids)) {
+                                for (int mi = 0; mi < mids.Count; ++mi)
+                                    expanded.Add(mids[mi]);
+                            }
+                        }
+                        truncLoops[li] = expanded.ToArray();
+                    }
+                }
+
+                // 3. Split each active coplanar union face cycle along its vertical chords and relabel incident arc faces
+                var newLeftFace = new int[subdividedArcs.Count];
+                var newRightFace = new int[subdividedArcs.Count];
+                for (int i = 0; i < subdividedArcs.Count; ++i) {
+                    newLeftFace[i] = subdividedArcs[i].LeftFace;
+                    newRightFace[i] = subdividedArcs[i].RightFace;
+                }
+
+                var finalChordArcs = new List<StraightSkeleton2dArc>(deferredCuts.Count);
+
+                for (int gi = 0; gi < activeGroups.Count; ++gi) {
+                    int g = activeGroups[gi];
+                    List<int> groupEdges = edgesByGroup[g];
+                    List<ResolvedChord> groupChords = resolvedChordsByGroup[g];
+                    List<(int U, int V)> preChords = preExistingChordsByGroup[g];
+
+                    if (!TryTraceUnionBoundaryCycle(g, groupEdges, subdividedArcs, out List<UnionHalfEdge> subBoundary, null, null, out string subErr))
+                        return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.TopologyInvariantFailed, subErr, workSteps);
+
+                    // EdgeTag >= 0: index into subBoundary; EdgeTag <= -1: encoded chord -(2*ci+1) fwd, -(2*ci+2) rev
+                    var initialCycle = new List<(int From, int To, int Tag)>(subBoundary.Count);
+                    for (int bi = 0; bi < subBoundary.Count; ++bi)
+                        initialCycle.Add((subBoundary[bi].From, subBoundary[bi].To, bi));
+
+                    for (int pi = 0; pi < preChords.Count; ++pi) {
+                        groupChords.Add(new ResolvedChord {
+                            StartNode = preChords[pi].U,
+                            EndNode = preChords[pi].V,
+                            LeftFace = -1,
+                            RightFace = -1
+                        });
+                    }
+
+                    var activeCycles = new List<List<(int From, int To, int Tag)>> { initialCycle };
+                    for (int ci = 0; ci < groupChords.Count; ++ci) {
+                        ResolvedChord ch = groupChords[ci];
+                        int p = ch.StartNode, q = ch.EndNode;
+                        if (p == q)
+                            return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.TopologyInvariantFailed, "Collinear cut collapsed to a zero-length chord.", workSteps);
+
+                        int targetIdx = -1, idxP = -1, idxQ = -1;
+                        for (int cyi = 0; cyi < activeCycles.Count; ++cyi) {
+                            List<(int From, int To, int Tag)> cy = activeCycles[cyi];
+                            int fp = -1, fq = -1;
+                            for (int k = 0; k < cy.Count; ++k) {
+                                if (cy[k].From == p) fp = k;
+                                if (cy[k].From == q) fq = k;
+                            }
+                            if (fp >= 0 && fq >= 0 && fp != fq) {
+                                targetIdx = cyi;
+                                idxP = fp;
+                                idxQ = fq;
+                                break;
+                            }
+                        }
+                        if (targetIdx < 0)
+                            return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.TopologyInvariantFailed, $"Could not locate active union cycle containing collinear chord ({p} -> {q}).", workSteps);
+
+                        List<(int From, int To, int Tag)> orig = activeCycles[targetIdx];
+                        int m = orig.Count;
+                        int fwdTag = -(2 * ci + 1);
+                        int revTag = -(2 * ci + 2);
+
+                        var cy1 = new List<(int From, int To, int Tag)>();
+                        for (int k = idxQ; k != idxP; k = (k + 1) % m)
+                            cy1.Add(orig[k]);
+                        cy1.Add((p, q, fwdTag));
+
+                        var cy2 = new List<(int From, int To, int Tag)>();
+                        for (int k = idxP; k != idxQ; k = (k + 1) % m)
+                            cy2.Add(orig[k]);
+                        cy2.Add((q, p, revTag));
+
+                        activeCycles[targetIdx] = cy1;
+                        activeCycles.Add(cy2);
+                    }
+
+                    if (activeCycles.Count != groupEdges.Count)
+                        return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.TopologyInvariantFailed, $"Collinear union split produced {activeCycles.Count} cycles for {groupEdges.Count} input edges.", workSteps);
+
+                    // Match each resulting cycle to its unique input edge in groupEdges
+                    var inputEdgeByNodes = new Dictionary<DirectedNodePair, int>(groupEdges.Count);
+                    for (int ei = 0; ei < groupEdges.Count; ++ei) {
+                        int eid = groupEdges[ei];
+                        inputEdgeByNodes[new DirectedNodePair(inputEdges[eid].StartNodeId, inputEdges[eid].EndNodeId)] = eid;
+                    }
+
+                    var assignedEdges = new HashSet<int>();
+                    for (int cyi = 0; cyi < activeCycles.Count; ++cyi) {
+                        List<(int From, int To, int Tag)> cy = activeCycles[cyi];
+                        int owner = -1;
+                        for (int k = 0; k < cy.Count; ++k) {
+                            if (inputEdgeByNodes.TryGetValue(new DirectedNodePair(cy[k].From, cy[k].To), out int foundE)) {
+                                if (owner >= 0 && owner != foundE)
+                                    return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.TopologyInvariantFailed, "Split collinear face cycle owns more than one input edge.", workSteps);
+                                owner = foundE;
+                            }
+                        }
+                        if (owner < 0 || !assignedEdges.Add(owner))
+                            return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.TopologyInvariantFailed, "Split collinear face cycle failed unique input-edge assignment.", workSteps);
+
+                        for (int k = 0; k < cy.Count; ++k) {
+                            int tag = cy[k].Tag;
+                            if (tag >= 0) {
+                                UnionHalfEdge uhe = subBoundary[tag];
+                                if (uhe.ArcIndex >= 0) {
+                                    if (uhe.IsForward) newLeftFace[uhe.ArcIndex] = owner;
+                                    else newRightFace[uhe.ArcIndex] = owner;
+                                }
+                            } else {
+                                int enc = -tag - 1;
+                                int ci = enc >> 1;
+                                bool isFwd = (enc & 1) == 0;
+                                ResolvedChord ch = groupChords[ci];
+                                if (isFwd) ch.LeftFace = owner;
+                                else ch.RightFace = owner;
+                                groupChords[ci] = ch;
+                            }
+                        }
+                    }
+
+                    for (int ci = 0; ci < groupChords.Count; ++ci) {
+                        ResolvedChord ch = groupChords[ci];
+                        if (ch.LeftFace < 0 || ch.RightFace < 0)
+                            return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.TopologyInvariantFailed, "Resolved collinear chord missing incident face owner.", workSteps);
+                        finalChordArcs.Add(new StraightSkeleton2dArc(0, ch.StartNode, ch.EndNode, ch.LeftFace, ch.RightFace, isRidge: false, isTruncationEdge: false));
+                    }
+                }
+
+                // 4. Replace arcs with the subdivided, relabeled arcs plus all resolved vertical chord arcs
+                arcs.Clear();
+                for (int i = 0; i < subdividedArcs.Count; ++i) {
+                    StraightSkeleton2dArc a = subdividedArcs[i];
+                    arcs.Add(new StraightSkeleton2dArc(arcs.Count, a.StartNode, a.EndNode, newLeftFace[i], newRightFace[i], a.IsRidge, a.IsTruncationEdge));
+                }
+                for (int i = 0; i < finalChordArcs.Count; ++i) {
+                    StraightSkeleton2dArc c = finalChordArcs[i];
+                    arcs.Add(new StraightSkeleton2dArc(arcs.Count, c.StartNode, c.EndNode, c.LeftFace, c.RightFace, isRidge: false, isTruncationEdge: false));
+                }
+
+                return null;
+            }
+
+            bool TryTraceUnionBoundaryCycle(
+                int groupRoot,
+                List<int> groupEdges,
+                List<StraightSkeleton2dArc> arcList,
+                out List<UnionHalfEdge> orderedBoundary,
+                List<(int U, int V)> preExistingChords,
+                HashSet<int> preExistingArcIndices,
+                out string error)
+            {
+                orderedBoundary = null;
+                error = null;
+                var halfEdges = new List<UnionHalfEdge>(groupEdges.Count * 4);
+
+                for (int i = 0; i < groupEdges.Count; ++i) {
+                    int eid = groupEdges[i];
+                    halfEdges.Add(new UnionHalfEdge(inputEdges[eid].StartNodeId, inputEdges[eid].EndNodeId, -1, true, -1, false));
+                }
+
+                for (int ai = 0; ai < arcList.Count; ++ai) {
+                    StraightSkeleton2dArc a = arcList[ai];
+                    bool leftIn = a.LeftFace >= 0 && FindCoplanar(a.LeftFace) == groupRoot;
+                    bool rightIn = a.RightFace >= 0 && FindCoplanar(a.RightFace) == groupRoot;
+                    if (leftIn && rightIn) {
+                        if (preExistingChords != null) preExistingChords.Add((a.StartNode, a.EndNode));
+                        if (preExistingArcIndices != null) preExistingArcIndices.Add(ai);
+                        continue;
+                    }
+                    if (leftIn)
+                        halfEdges.Add(new UnionHalfEdge(a.StartNode, a.EndNode, ai, isForward: true, a.RightFace, isTruncation: false));
+                    else if (rightIn)
+                        halfEdges.Add(new UnionHalfEdge(a.EndNode, a.StartNode, ai, isForward: false, a.LeftFace, isTruncation: a.IsTruncationEdge));
+                }
+
+                var nextByNode = new Dictionary<int, UnionHalfEdge>(halfEdges.Count);
+                for (int i = 0; i < halfEdges.Count; ++i) {
+                    UnionHalfEdge he = halfEdges[i];
+                    if (he.From == he.To) {
+                        error = $"Collinear union group {groupRoot} contains zero-length self-edge at node {he.From}.";
+                        return false;
+                    }
+                    if (nextByNode.ContainsKey(he.From)) {
+                        error = $"Collinear union group {groupRoot} has branching out-degree > 1 at node {he.From}.";
+                        return false;
+                    }
+                    nextByNode[he.From] = he;
+                }
+
+                int startNode = inputEdges[groupEdges[0]].StartNodeId;
+                orderedBoundary = new List<UnionHalfEdge>(halfEdges.Count);
+                int cur = startNode;
+                for (int step = 0; step < halfEdges.Count; ++step) {
+                    if (!nextByNode.TryGetValue(cur, out UnionHalfEdge he)) {
+                        error = $"Collinear union group {groupRoot} boundary broke at node {cur}.";
+                        return false;
+                    }
+                    orderedBoundary.Add(he);
+                    cur = he.To;
+                }
+                if (cur != startNode) {
+                    error = $"Collinear union group {groupRoot} boundary is not a single closed cycle.";
+                    return false;
+                }
+                return true;
+            }
+
+            ExactSignResult CompareExactNodesTime(in ExactNodeRef a, in ExactNodeRef b)
+            {
+                if (b.Kind == ExactNodeKind.Event)
+                    return CompareExactNodeTimeToEvent(a, b.Event, maxRadicalBits);
+                if (a.Kind == ExactNodeKind.Event) {
+                    ExactSignResult r = CompareExactNodeTimeToEvent(b, a.Event, maxRadicalBits);
+                    return r == ExactSignResult.Positive ? ExactSignResult.Negative : r == ExactSignResult.Negative ? ExactSignResult.Positive : r;
+                }
+                double ta = a.Kind == ExactNodeKind.Input ? 0.0 : a.TruncTimeNorm;
+                double tb = b.Kind == ExactNodeKind.Input ? 0.0 : b.TruncTimeNorm;
+                int c = ta.CompareTo(tb);
+                return c > 0 ? ExactSignResult.Positive : c < 0 ? ExactSignResult.Negative : ExactSignResult.Zero;
             }
 
             // =========================================================================
@@ -2060,6 +3500,12 @@ namespace g3
                         if (allSegments[i].Alive)
                             return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.TopologyInvariantFailed, "Wavefront propagation terminated with active segments remaining.", workSteps);
                     }
+                }
+
+                // 1b. Resolve any deferred irrational collinear merges via exact post-propagation vertical chord splitting (#3451)
+                if (deferredCuts != null && deferredCuts.Count > 0) {
+                    StraightSkeleton2dResult cutErr = ResolveDeferredCollinearCuts(truncLoops);
+                    if (cutErr != null) return cutErr;
                 }
 
                 // 2. Verify all nodes finite and non-negative time
