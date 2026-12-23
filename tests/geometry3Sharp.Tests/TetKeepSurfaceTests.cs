@@ -91,8 +91,8 @@ namespace geometry3Sharp.Tests
         {
             var p = new List<Vector2d> { Vector2d.Zero }; var caps = new List<int>();
             for (int i = 0; i < blades; ++i) {
-                double a = 2 * i * angle, b = a + angle, l = Math.Pow(ratio, i); p.Add(new Vector2d(Math.Cos(a), Math.Sin(a)) * l); p.Add(new Vector2d(Math.Cos(b), Math.Sin(b)) * l * 0.9);
-                if (i + 1 < blades) p.Add(new Vector2d(Math.Cos(b + angle / 2), Math.Sin(b + angle / 2)) * 0.1 * Math.Pow(ratio, i));
+                double a = 2 * i * angle, b = a + angle, l = Math.Pow(ratio, i); p.Add(new Vector2d(g3.CoreMathPort.CoreMath.Cos(a), g3.CoreMathPort.CoreMath.Sin(a)) * l); p.Add(new Vector2d(g3.CoreMathPort.CoreMath.Cos(b), g3.CoreMathPort.CoreMath.Sin(b)) * l * 0.9);
+                if (i + 1 < blades) p.Add(new Vector2d(g3.CoreMathPort.CoreMath.Cos(b + angle / 2), g3.CoreMathPort.CoreMath.Sin(b + angle / 2)) * 0.1 * Math.Pow(ratio, i));
             }
             for (int i = 1; i + 1 < p.Count; ++i) caps.AddRange(new[] { 0, i, i + 1 });
             return Prism(p.ToArray(), caps.ToArray(), height);
@@ -387,11 +387,12 @@ namespace geometry3Sharp.Tests
             Assert.InRange(got / SignedVolume(plate), 1 - 1e-5, 1 + 1e-5);
         }
 
-        [Theory, InlineData(0.05, false), InlineData(0.12, true)]
+        [Theory, InlineData(0.03, false), InlineData(0.08, true)]
         public void ARetryCountsOnlyIfItReachesTheTarget(double angle, bool kept)
         {
-            // blades at 1.4 and 7 degrees: the narrow ones stay below 5 degrees with needles split too, then the first mesh counts
-            MeshTetrahedralization tm = Run(Fan(angle, 1.3, 0.5, 2)); AssertKept(tm); Assert.Equal(1, tm.Counts["keep_surface_retry"]);
+            // blades at 1.7 and 4.6 degrees. The narrow ones stay below 5 degrees with needles split too, then the first mesh counts. Both are clear of the target, whatever
+            // the last bits of the coordinates and of the platform's atan2 are: 1st percentile 0.9 to 1.6 (both meshes), and 2.6 to 3.4 (first), 6.1 to 6.3 (second)
+            MeshTetrahedralization tm = Run(Fan(angle, 1, 0.5, 2)); AssertKept(tm); Assert.Equal(1, tm.Counts["keep_surface_retry"]);
             Assert.Equal(kept, tm.Counts.ContainsKey("keep_surface_retry_kept")); Assert.Equal(kept, tm.Counts["surface_splits"] > 0); Assert.Equal(kept, TetMeshQuality.Measure(tm.Result).MinDihedral.Worst1Percent >= 5);
         }
 
