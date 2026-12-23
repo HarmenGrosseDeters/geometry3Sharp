@@ -55,6 +55,26 @@ namespace geometry3Sharp.Tests
             Assert.False(f.LostVolume);
         }
 
+        // the volume of a thin shell comes close to zero while it collapses: that is a loss, not two volumes that cancel
+        [Theory]
+        [InlineData(0.0145, false)]
+        [InlineData(0.0145, true)]
+        [InlineData(0.02, false)]
+        public void CollapsedShell_IsMarked(double wall, bool checkedPasses)
+        {
+            DMesh3 m = Sphere(1), inner = Sphere(1 - wall);
+            inner.ReverseOrientation();
+            new MeshEditor(m).AppendMesh(inner);
+            double before = Volume(m);
+            Remesher r = Make(m, 0.3);
+            r.CheckedPasses = checkedPasses;
+            for (int k = 0; k < 15; ++k) {
+                Passes(r, 1);
+                Assert.Equal(Volume(m) / before, r.ClosedVolumeRatio, 9);
+                Assert.Equal(Math.Abs(Volume(m) / before - 1) > 0.25, r.LostVolume);
+            }
+        }
+
         [Fact]
         public void ChangesByTheCallerBetweenPasses_DoNotCount()
         {

@@ -27,20 +27,28 @@ namespace g3 {
         ComponentSigns signsCached;
         int signsTimestamp = -1;
 
-        double volumeRatio = 1;
-        // volumeRatio stands for something: 0 no pass measured yet, 1 yes, -1 a pass started with closed components whose volumes cancel each other
+        double volumeRatio = 1, volumeFirst;      // the ratio so far, and the volume it is relative to
+        ComponentSigns volumeLast;                // the volumes after the last pass: a pass that starts with others follows a change by the caller
+        // volumeRatio stands for something: 0 no pass measured yet, 1 yes, -1 the first pass (or one after a change by the caller) started with closed components whose volumes cancel each other
         int volumeMeasured;
 
         void count_volume(ComponentSigns before, ComponentSigns after)
         {
-            // eg two equal parts with opposite orientation: the sum is rounding, so a ratio of it says nothing
-            if (Math.Abs(before.Volume) < 1e-3 * before.AbsVolume) {
-                volumeMeasured = -1;
-                return;
+            // eg two equal parts with opposite orientation: the sum is rounding, so a ratio of it says nothing. (Not asked between two passes: the volume of
+            // a thin shell that collapses comes close to zero too, and that is a loss)
+            bool cancels = Math.Abs(before.Volume) < 1e-3 * before.AbsVolume;
+            if (volumeMeasured == 0) {
+                volumeMeasured = cancels ? -1 : 1;
+                volumeFirst = before.Volume;
+            } else if (volumeMeasured > 0 && ReferenceEquals(before, volumeLast) == false) {
+                if (cancels || volumeRatio == 0)
+                    volumeMeasured = -1;
+                else
+                    volumeFirst = before.Volume / volumeRatio;
             }
-            volumeRatio *= after.Volume / before.Volume;
-            if (volumeMeasured == 0)
-                volumeMeasured = 1;
+            volumeLast = after;
+            if (volumeMeasured > 0)
+                volumeRatio = after.Volume / volumeFirst;
         }
 
         /// <summary>
