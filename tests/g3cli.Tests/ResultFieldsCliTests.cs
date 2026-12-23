@@ -466,6 +466,7 @@ namespace g3cli.Tests
                 Assert.True(Commands.ReasonCode((string)f.GetRawConstantValue()) != null, "MeshRobustRepair." + f.Name + " has no code in Commands.ReasonCode");
             Assert.Equal("nesting_ambiguous", S(Commands.ReasonCode(MeshRobustRepair.NestingAmbiguous)));
             Assert.Equal("hollow_filled", S(Commands.ReasonCode(MeshRobustRepair.HollowFilled)));
+            Assert.Equal("inside_out_part_lost", S(Commands.ReasonCode(MeshRobustRepair.InsideOutPartLost)));
             Assert.Equal("hollow_filled", S(Commands.ReasonCode(MeshRobustRepair.HollowFilled + "; " + MeshRobustRepair.LostHollowSpace)));
             Assert.Equal("thin_shell_wrap", S(Commands.ReasonCode(MeshRobustRepair.ThinShellWrap)));
             Assert.Equal("solidify_too_coarse", S(Commands.ReasonCode(MeshRobustRepair.SolidifyTooCoarse)));
