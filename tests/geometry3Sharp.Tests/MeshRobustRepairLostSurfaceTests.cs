@@ -638,6 +638,23 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the resolves that an Apply() keeps are gone before the attempts start: the same result as without keeping any
+        [Fact]
+        public void KeptResolves_DoNotChangeWhatTheOptionTakes()
+        {
+            MeshRobustRepair kept = Run(BlockWithSheet(), true), again;
+            MeshRobustRepair.DisableApplyCacheOnThisThread = true;
+            try {
+                again = Run(BlockWithSheet(), true);
+            } finally {
+                MeshRobustRepair.DisableApplyCacheOnThisThread = false;
+            }
+            Assert.NotEqual(MeshRobustRepair.LostSurfaceAttempts.None, kept.LostSurfaceAttempt);
+            Assert.Equal(again.LostSurfaceAttempt, kept.LostSurfaceAttempt);
+            Assert.Equal(Bits(again.Mesh), Bits(kept.Mesh));
+            Assert.Equal(again.ResultLosses, kept.ResultLosses);
+        }
+
         // measured on the result that the option took, and it changes no result
         [Fact]
         public void AddedSurface_IsThatOfTheReplacement_AndChangesNothing()

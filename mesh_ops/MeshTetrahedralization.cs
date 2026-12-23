@@ -564,6 +564,16 @@ namespace gs
         /// </summary>
         public bool Compute()
         {
+            SurfaceToleranceRefusal = null;
+            if (KeepInputSurface || !LimitOn(SurfaceTolerance)) return ComputeJudged();
+            if (ComputeWithinTolerance()) return true;
+            if (Status == TetStatus.Cancelled) return false;
+            bool ok = ComputeJudged();
+            Counts["surface_tolerance_fallback"] = 1;
+            return ok;
+        }
+        bool ComputeJudged()
+        {
             Fidelity = null;
             bool ok = ComputeCanonical();
             if (Result != null && Mesh != null)

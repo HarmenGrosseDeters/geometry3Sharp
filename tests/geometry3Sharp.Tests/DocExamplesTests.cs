@@ -1140,6 +1140,15 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TetSurfaceToleranceExample_FillsTheBallWithinTheTolerance()
+        {
+            TetMesh3 tets = TetSurfaceToleranceExample.Run(out bool usedFallback);
+            Assert.NotNull(tets); Assert.False(usedFallback);
+            Assert.Null(TetMeshQuality.NotValidReason(tets));
+            Assert.InRange(tets.Tets.Count, 1, 5000);
+        }
+
+        [Fact]
         public void VolumetricUntanglerExample_UntanglesTangledTetGrid()
         {
             VolumetricUntangleResult res = VolumetricUntanglerExample.Run();
