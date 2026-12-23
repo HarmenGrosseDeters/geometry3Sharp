@@ -67,21 +67,31 @@ namespace gs
                 };
             }
 
-            /// <summary> the indices 0 .. tris.Length - 1 ordered by the block of each triangle's centre, so that a list is made about once </summary>
+            /// <summary> the indices 0 .. tris.Length - 1, ordered by the group of 4 x 4 x 4 blocks that a triangle's centre is in: those that a thread keeps, so a list is
+            /// made about once. In a group they stay in their order, in which the next one is mostly a neighbour (so it is on the same side of the input) </summary>
             public static int[] ByBlock(DMesh3 surface, int[] tris, double size)
             {
                 int[] order = new int[tris.Length];
-                ulong[] key = new ulong[tris.Length];
+                GroupKey[] key = new GroupKey[tris.Length];
                 Vector3d min = surface.CachedBounds.Min;
+                double group = 4 * size;
+                min = new Vector3d(Math.Floor(min.x / group), Math.Floor(min.y / group), Math.Floor(min.z / group));
                 for (int i = 0; i < order.Length; ++i) {
-                    Vector3d c = (surface.GetTriCentroid(tris[i]) - min) / size;
+                    Vector3d c = surface.GetTriCentroid(tris[i]) / group - min;
                     order[i] = i;
-                    key[i] = (block_key(c.x) << 42) | (block_key(c.y) << 21) | block_key(c.z);
+                    key[i] = new GroupKey { Group = (number(c.x) << 42) | (number(c.y) << 21) | number(c.z), Index = i };
                 }
                 Array.Sort(key, order);
                 return order;
             }
-            static ulong block_key(double x) { return (x > 0) ? (ulong)Math.Min(x, 2097151.0) : 0; }
+            static ulong number(double x) { return (x > 0) ? (ulong)Math.Min(x, 2097151.0) : 0; }
+
+            struct GroupKey : IComparable<GroupKey>
+            {
+                public ulong Group;
+                public int Index;
+                public int CompareTo(GroupKey o) { return (Group != o.Group) ? Group.CompareTo(o.Group) : Index.CompareTo(o.Index); }
+            }
 
             void add(int tid)
             {
