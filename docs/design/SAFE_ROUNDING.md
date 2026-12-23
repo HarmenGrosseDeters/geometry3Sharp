@@ -1523,16 +1523,45 @@ directions and sizes room times powers of two, so a 2^k scale gives the same res
 - `MeshRobustRepair`, `MeshConvexDecomposition`, `MeshSheetExtension`, `ExactMeshMinkowskiSum`: off, because they go on from an unclean union in another way. `ExactMeshSweptVolume` has no such way (an unclean union is its failure), so it is on.
 
 **Result.** The terrain replay (`benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv --survey`): 6 failed chunks before, 2 after. The two are other causes:
-- A zero-length edge in the neck of a handle (9.1.2): two vertices are not enough, a search with three or four found clean positions (repaired by 9.3).
+- A zero-length edge in the neck of a handle (9.1.2): two vertices are not enough, a search with three or four found clean positions (repaired by 9.4).
 - A chunk whose three booleans are exact to 1e-10 m3 before the repair; the repair contracts an edge of 4.5e-5 m within the bound of 2.0e-4 m, which moves the volume by 6.0e-4 m3, more than the 1e-6 relative the survey check allows.
 
-### 9.3 The joint sample: several vertices at once (#2978, 2026-12-23)
+### 9.3 Crossed contacts: two sheets that cross in the edge where the solid touches itself (#3379, 2026-12-22)
+
+**The defect.** Where the exact solid touches itself along an edge, the mesh has that edge twice or more, at equal positions; around it inside and
+outside alternate. The rounding, or an edit of the repair, can turn two nearly coplanar triangles at such an edge past each other. The sheets then
+cross in the edge itself, and a thin zone beside it has the winding number 2 or -1. No two triangles meet beyond what they share, so the pair test has
+nothing to report, and `IsClean` was true.
+
+**The test.** For every edge (by position) with more than two triangles: the triangles sorted around the edge with exact `Orient3d`, those in one
+half-plane together, and the running sum of their directions. It must take two neighbouring values only. Edges of open sheets are left out (the
+directions do not cancel).
+
+**The stage** (`MeshRoundingRepair.ContactOrder.cs`), at the very end of `Apply`, after the measured drift:
+
+- *When:* the exact points are known (`PointIdF`, a Boolean), and no crossing, degenerate triangle or false contact is left.
+- *Its moves:* one position near a crossed edge: the far corners of its triangles and its two ends, free vertices first. From one unit in the last place
+  of the position, times 4, up to the bound, along the 26 directions of the position search. Where two vertices are at the position, both move
+  together as one edit, so the contact stays; positions with three or more are left alone.
+- *What is accepted:* a move that lowers the number of crossed edges and that `improves` accepts like every edit (drift, no crossing, no degenerate
+  triangle, no new contact). So the count falls with every move, and nothing else gets worse.
+- *Cost:* at most 1024 evaluations per crossed edge, and every test of an edge for a proposal counts as a pair test, up to 15/16 of the budget of
+  the repair. A move changes one position: only the edges with a corner there are tested again. A position that no move from it helps is searched
+  again only after a move that reaches the triangles its search looked at; elsewhere the answer is the same. So the work grows with the number of
+  crossed edges, not with its square. Without a crossed edge it is one pass over the edges at shared positions.
+- *What is left* is counted (`RemainingCrossedContacts`); `IsClean` does not look at it. In a result that is not clean the stage does not run and
+  both counts are 0: nothing was looked at.
+
+**Measured** (generated solids of `ExactBooleanManySolidsTests`, 56,148 results): 19 had crossed edges, 17 are solved, with one move each in most cases. The
+other two stay as they were: every move makes another crossing. The other results are the same bit for bit. **Not known:** the rate on real models.
+
+### 9.4 The joint sample: several vertices at once (#2978, 2026-12-23)
 
 **Why pairs are not enough.** In the neck of a handle (9.1.2) and where three sheets lie close together, two vertices moved together never remove the defect. Measured on known repairs: on the way to one the number of crossings first rises (2 defects, 7 crossings after the
 first vertex, 0 after the last). So neither a search that adds the vertex with the fewest conflicts (tried: 1 of 19 failures repaired) nor a fixed list of triples (stopped at 50 000 evaluations) finds it.
 
 **The rule** (`MeshRoundingRepairJointSample.cs`, `joint_sample_stage`; with `ConflictSearch`):
-- *When:* last of all, after the measured drift and the removal of corners (what they repair keeps its bits), where a crossing or a degenerate triangle is left. With `RoundingRetryOrders` of the boolean not for degenerate triangles alone: the other edit orders answer those, and a call that they answer keeps its result. Not in a closed component that is inside out.
+- *When:* after the measured drift and the removal of corners (what they repair keeps its bits), before the crossed contacts of 9.3, where a crossing or a degenerate triangle is left. With `RoundingRetryOrders` of the boolean not for degenerate triangles alone: the other edit orders answer those, and a call that they answer keeps its result. Not in a closed component that is inside out.
 - *Proposal:* one corner of the defect and up to 7 more vertices of its triangles and their neighbours. Each moves by its room / 2^j (j from 0 to 7) times a point of the cube [-0.5, 0.5]^3. No boundary vertex, bowtie or hard-fixed vertex.
 - *Choice:* a fixed number sequence (a linear congruential generator that starts at the same state for each defect), no seed from outside.
 - *Accepted:* the first proposal that leaves fewer defects at the moved triangles, and neither more crossings nor more degenerate triangles; no moved vertex on another vertex; every triangle and ghost within the drift bound. The mesh is changed only then.

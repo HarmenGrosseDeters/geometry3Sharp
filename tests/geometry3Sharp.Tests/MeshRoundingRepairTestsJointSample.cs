@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The joint sample stage of MeshRoundingRepair (#2978, docs/design/SAFE_ROUNDING.md section 9.3): several vertices around a defect moved at once,
+    /// The joint sample stage of MeshRoundingRepair (#2978, docs/design/SAFE_ROUNDING.md section 9.4): several vertices around a defect moved at once,
     /// where no single move and no pair of the conflict stage repairs it. The states are differences of a terrain block and the same block after a few
     /// cuts (nearly coplanar everywhere), generated here and found by a search over seeds; the survey's bound of 1e-6
     /// </summary>
@@ -184,6 +184,8 @@ namespace geometry3Sharp.Tests
             Assert.InRange(r.JointSampleMoves, moved, MeshRoundingRepair.JointSampleVertices * r.JointSampleRepairs);
             Assert.True(moved > 1);
             Assert.Equal(off.Rounding.Moves + r.JointSampleMoves, r.Moves);
+            // (the drift of the moves is recorded)
+            Assert.All(y.VertexIndices(), v => Assert.True(r.TrianglesBoundForTests(v, y.GetVertex(v)) <= r.MaxDrift));
             // what is taken off and what stays make up the first solid, within the bound over the surface
             DMesh3[] ab = Case(seed);
             var both = new ExactMeshBoolean(ab[0], ab[1], ExactMeshBoolean.Operations.Intersection);

@@ -633,6 +633,8 @@ namespace g3
         /// the wrong orientation (MeshRoundingRepair.remove_tiny_components, #1067). Seen at coarse coordinates (eg millimetre
         /// parts at UTM coordinates) and with inputs a few units in the last place apart
         /// (docs/research/EXACT_BOOLEAN_FUZZ_2026-11.md, section 5.1). Where the orientation matters, check NotCleanReason too.
+        /// Nor does it say that no two sheets cross in an edge where the solid touches itself: the rounding repairs most of these and counts
+        /// the rest in Rounding.RemainingCrossedContacts (rare; the overlap is within the bound; #3379).
         /// </summary>
         public bool RoundingClean { get { return Rounding != null && (Rounding.IsClean || roundingAcceptedThin); } }
 
@@ -1597,6 +1599,7 @@ namespace g3
                 Counts["rounding_removed_resolvable"] = Rounding.RemovedResolvable;
                 Counts["rounding_vertex_removals"] = Rounding.VertexRemovals;
                 Counts["rounding_false_contacts"] = Rounding.InitialFalseContacts;
+                Counts["rounding_crossed_contacts"] = Rounding.InitialCrossedContacts;
                 Counts["rounding_scale_disparity"] = Rounding.ScaleDisparity;
                 Counts["rounding_scale_not_finite"] = Rounding.ScaleNotFinite ? 1 : 0;
                 Counts["rounding_outside_range"] = Rounding.OutsideRange ? 1 : 0;

@@ -101,7 +101,7 @@ namespace g3
     /// The same for a crossing, or a contact the rounding made, that is still left (ConflictSearch, ConflictMoves; docs/design/SAFE_ROUNDING.md
     /// section 9.2): on a thin sheet every single move that removes it makes a crossing with the next triangle, so the vertex moves together
     /// with a corner of that crossing, as one edit of the same rule. What even that leaves, degenerate triangles included, is tried with up to
-    /// eight vertices around the defect moved at once (MeshRoundingRepairJointSample.cs, JointSampleRepairs; section 9.3).
+    /// eight vertices around the defect moved at once (MeshRoundingRepairJointSample.cs, JointSampleRepairs; section 9.4).
     ///
     /// Where defects are left even then, the drift around them is measured (MeshRoundingRepairMeasuredDrift.cs, measured_stage): the carried bounds
     /// add up displacements, and a vertex that slid along a flat crease has used up its bound although the surface has not moved. The distance
@@ -1207,6 +1207,7 @@ namespace g3
             JointSampleRepairs = JointSampleMoves = 0;
             JointSampleProposals = 0;
             JointSampleLastTry = -1;
+            InitialCrossedContacts = RemainingCrossedContacts = ContactOrderMoves = 0;
             JointProbes = 0;
             PositionSearchProposals = 0;
             MaxDrift = 0;
@@ -1515,6 +1516,9 @@ namespace g3
             if (ConflictSearch && NoConflictSearchOnThisThread == false && NoJointSampleOnThisThread == false && MaxPasses > 0 && stopped == false
                 && (pairs.Count > 0 || (bad.Count > 0 && (JointSampleDegenerateOnly || (InitialFalseContacts > 0 && false_contacts().Count > 0)))))
                 joint_sample_stage(ref pairs, ref bad);
+            // edges where the solid touches itself with the sheets crossed in the edge: only in a result that is clean otherwise
+            if (PointIdF != null && atPosition != null && pairs.Count == 0 && bad.Count == 0 && false_contacts().Count == 0)
+                contact_order_stage();
             // (a measurement never asked for: dropped with its copy; with CheckOnThisThread taken now and compared)
             if (check)
                 measure_now();
@@ -5138,7 +5142,7 @@ namespace g3
                 foreach (int u in there)
                     if (u != saveV && u != saveV2)
                         return false;
-            if (saveV2 >= 0 && key(savePos) == key(savePos2))
+            if (saveV2 >= 0 && movedTogether == false && key(savePos) == key(savePos2))
                 return false;
             // the cheap tests first: degenerate triangles and orientation, then the intersections
             movedV = movedV2 = -1;
@@ -6842,7 +6846,7 @@ namespace g3
         {
             // (the bound of an edit is that of the component of its first removed triangle, see improves: both vertices must be in it. The
             // callers pass two corners of one triangle; a pair of two components is refused)
-            if (u != w && componentOf != null && u < componentOf.Length && w < componentOf.Length && componentOf[u] != componentOf[w])
+            if (movedTogether == false && u != w && componentOf != null && u < componentOf.Length && w < componentOf.Length && componentOf[u] != componentOf[w])
                 return false;
             if (u == w || pu == Mesh.GetVertex(u) || pw == Mesh.GetVertex(w) || double.IsNaN(pu.x + pu.y + pu.z) || double.IsNaN(pw.x + pw.y + pw.z)
                 || hard_fixed(u) || hard_fixed(w))

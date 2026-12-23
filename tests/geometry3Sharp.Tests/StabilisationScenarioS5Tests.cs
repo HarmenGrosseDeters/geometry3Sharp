@@ -22,7 +22,8 @@ namespace geometry3Sharp.Tests
         static DMesh3 RemeshedPatch()
         {
             DMesh3 m = ScenarioInputs.HeightGridMesh(40, 2.0, Bump);
-            ScenarioInputs.Remesh(m, 0.04, 10, fixBoundary: true);
+            // (the old order: how far below the valence limit the stars of the 160 triangle case stop depends on the triangles; with separate sweeps at 166, star of 43)
+            ScenarioInputs.Remesh(m, 0.04, 10, fixBoundary: true, separateSweeps: false);
             return new DMesh3(m, true);
         }
 
