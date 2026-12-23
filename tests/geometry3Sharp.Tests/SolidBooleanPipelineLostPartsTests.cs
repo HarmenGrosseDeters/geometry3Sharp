@@ -335,7 +335,7 @@ namespace geometry3Sharp.Tests
                 double want = 100 * Cut - (kind == "outward" ? 0 : 1.9 * 1.9 * (Cut - 4.1)), v = Invariance.Volume(p.Result);
                 Assert.True(Math.Abs(v - want) < 1e-9 * want, "volume " + v + " instead of " + want + ", method " + rep.Method + ", put back " + rep.HollowSpacesPutBack);
                 Assert.False(p.Report.RepairVolumeNotConfirmed);
-                if (onRefusal)
+                if (way != "auto")
                     Assert.Equal(rep.HollowSpacesPutBack, kind == "hole");
             }
         }
