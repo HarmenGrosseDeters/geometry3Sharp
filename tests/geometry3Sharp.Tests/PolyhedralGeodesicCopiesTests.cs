@@ -227,6 +227,14 @@ namespace geometry3Sharp.Tests
             Assert.True(a > 10 && b > 10, $"{a}, {b}");
         }
 
+        // Two windows that are not joined because an end of the edge would have to emit again both stay whole: no piece of the new one is lost (the window count is pinned, since the
+        // stored window is nearly the same as the piece and no distance shows the loss)
+        [Fact]
+        public void WindowsThatAreNotJoined_StayWhole()
+        {
+            var g = Limited(Strip(true)); g.MaxWindows = 0; Assert.Equal(Ok, g.Compute(new[] { 1 })); Assert.Equal((160L, 5L), (g.Windows, g.Absorbed));      // (159 windows with the piece lost)
+        }
+
         // after a finished run every vertex has emitted with the bound for "too long" that it has at the end, or more, also after small raises (review of #3597)
         [Fact]
         public void EveryEmission_CarriesTheRaisedCover()
