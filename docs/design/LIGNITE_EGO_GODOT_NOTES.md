@@ -23,6 +23,15 @@ Other causes, read from the code:
 - The motion thread sees a height-grid snapshot, while the truth is an exact solid. The two can disagree.
 - The default time scale was 60x, so small key presses moved the machine a long way (now 10x).
 
+Faster reaction alone did not cure the feeling. Tried on real terrain, digging then stopped showing altogether:
+
+- The wheel sent four sweeps per simulated second and the worker cut them one batch after the other, so the queue
+  grew into thousands. Bound the queue: join waiting sweeps, and let the machine wait for the ground.
+- A cut over already dug ground removes nothing but adds triangles, until one cut takes a minute. Do not cut where
+  nothing stands above the wheel.
+- The real capacity as a speed limit left 1 % of key speed in a face. Show the load instead.
+- A stopped or slow simulation looked like a working one. Say it on screen.
+
 ## Rules that do not depend on WPF
 
 | Quantity | Value |
