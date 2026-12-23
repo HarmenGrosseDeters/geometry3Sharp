@@ -60,7 +60,8 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = which == "strip" ? PolyhedralGeodesicChordKeepTests.Strip(1e-8, 9, 5, true) : PolyhedralGeodesicWindowLimitTests.Family("saddle");
             int src = which == "strip" ? 0 : PolyhedralGeodesicWindowLimitTests.Centre;
-            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, RecordStopState = true, MaxWindows = which == "strip" ? 0 : 20000 };
+            // (without the absorption of #3346, with which the strip is answered)
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, AbsorbCopies = false, RecordStopState = true, MaxWindows = which == "strip" ? 0 : 20000 };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { src }));
             Assert.Equal(16 * Eps * (which == "strip" ? 2 : 1.0), g.StopChordSlack);      // 16 Eps times the extent
             int keep = 0, chord = 0, reached = 0;
