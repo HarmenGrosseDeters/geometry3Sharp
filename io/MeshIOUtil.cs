@@ -68,6 +68,13 @@ namespace g3
             return FormatFixedExact(v, decimals);
         }
 
+        /// <summary>
+        /// A vertex coordinate of ascii STL and OFF: from 15 digits on (the default of WriteOptions) the shortest text that reads
+        /// back as v (FormatDouble, with an exponent where that is shorter), as 15 fixed decimals cut digits off small values
+        /// (#3429); fewer digits are a request to round, and give that many fixed decimals.
+        /// </summary>
+        internal static string FormatCoordinate(double v, int digits) => digits >= 15 ? FormatDouble(v) : FormatFixed(v, digits);
+
         /// <summary> FormatFixed takes the platform's "F": it is exact (probed) and the tests do not force the exact path </summary>
         internal static bool UsesPlatformFixedFormat => PlatformFixedFormatIsExact && !ForceExactFixedFormat;
 

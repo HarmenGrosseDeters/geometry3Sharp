@@ -27,7 +27,11 @@ It answers 99.8 % of 16,170 such runs on generated sheets with gaps of 1e-12 to 
 
 On meshes with a triangle height of at most 1e-9 of the extent, a finished run can in rare cases be far too long, so it is compared with proven distances. On every mesh, a run in which two distances differ by more than the edge between them allows is refused and computed again ([details](../design/GEODESICS.md#a14-finished-runs-checked-with-the-proven-bounds-3424)).
 
-How to see it: `Proven` is true where the reported distances come from the second attempt, because the first run had no answer or was contradicted; `TracePath` then gives `NotComputed`. `DegenerateTriangles` means that no answer could be trusted, and every distance is NaN. `Proven` false with `Ok` is the first run, unchanged; on such meshes nothing contradicted it.
+A finished run whose `MaxErrorBound` is above 1e-4 of the extent is replaced by proven distances as well, on every mesh ([details](../design/GEODESICS.md#a15-two-errors-two-bounds-3492)).
+
+How to see it: `Proven` is true where the reported distances come from the second attempt, because the first run had no answer, was contradicted or stated a large error; `TracePath` then gives `NotComputed`. `DegenerateTriangles` means that no answer could be trusted, and every distance is NaN. `Proven` false with `Ok` is the first run, unchanged; on such meshes nothing contradicted it.
+
+`MaxErrorBound` says how far any distance can be off: about 1e-8 of the extent or less on ordinary meshes (1e-8 on a model of 27,000 vertices), up to about 1e-5 next to needle triangles. A value above 1e-4 of the extent is left only where the second attempt found no answer or is switched off; treat such distances as unreliable.
 
 **Needle triangles.** Meshes with edges far below their size, such as `MarchingCubes` output, can run for minutes before the second attempt starts. `PolyhedralGeodesicDistance.MergeShortEdges(mesh, maxLength, out map, out shift)` returns a copy with such edges collapsed and flat triangles flipped where that is safe (try `1e-6` of the extent); compute on the copy and read vertex `v` at `map[v]`. The surface moves by at most `shift` (up to twice `maxLength`); a distance can change by more, one merged spot after another. It is an approximation, and the caller's choice.
 

@@ -46,10 +46,26 @@ namespace TetCdtReference
             int before = tris.Count;
             tris = tris.Where(t => t.Item1 != t.Item2 && t.Item2 != t.Item3 && t.Item1 != t.Item3).ToList();
             dropped = before - tris.Count;   // triangles with a repeated vertex after welding, reported in the row
-            var segSet = new HashSet<(int, int)>();
-            foreach (var (a, b, c) in tris) foreach (var (u, v) in new[] { (a, b), (b, c), (c, a) }) segSet.Add(u < v ? (u, v) : (v, u));
-            var segs = segSet.OrderBy(x => x).ToList();
-            if (raw.Count > maxVerts) { Emit(Row("SKIP_BIG", raw.Count, tris.Count, segs.Count, 0, 0, 0, 0, "", "", 0, 0, 0)); return 0; }
+            // #3297: flat faces recut to planar Delaunay first (G3_FLIP: flat within this share of the diagonal), then needle triangles split until
+            // longest / shortest edge <= G3_REFINE, at most G3_REFINE_CAP splits (more: no mesh, row REFINE_CAP). A recut that makes faces cross is dropped.
+            int inputVerts = raw.Count;
+            string flip = Environment.GetEnvironmentVariable("G3_FLIP"), refine = Environment.GetEnvironmentVariable("G3_REFINE");
+            if (flip != null && raw.Count <= maxVerts)
+            {
+                var inv = System.Globalization.CultureInfo.InvariantCulture;
+                var p2 = new List<double[]>(raw); var t2 = new List<(int, int, int)>(tris);
+                var ff = new FlatFlips(p2, t2, double.Parse(flip, inv)); ff.FlipAll();
+                int cap = int.Parse(Environment.GetEnvironmentVariable("G3_REFINE_CAP") ?? "500", inv);
+                if (refine != null) ff.Refine(double.Parse(refine, inv), cap + 1);
+                if (ff.Splits > cap) { Emit(Row("REFINE_CAP", raw.Count, tris.Count, 0, 0, 0, 0, 0, "", "more than " + cap + " surface splits", 0, 0, 0)); return 0; }
+                bool ok = true;
+                try { Facets.CheckPlc(Scale(p2, out _), Segments(t2), t2); } catch (InvalidPlc) { ok = false; }
+                catch (DeadlineExceeded) { Emit(Row("TIMEOUT_PLC", raw.Count, tris.Count, 0, 0, 0, 0, 0, "", "deadline in the PLC check", 0, 0, 0)); return 0; }
+                Console.Error.WriteLine("flips," + id + "," + ff.Flips + "," + ff.Splits + "," + (ok ? "used" : "dropped") + "," + ff.MaxHeight.ToString("E1", inv) + "," + (FlatFlips.Volume(p2, t2) / FlatFlips.Volume(raw, tris) - 1).ToString("E1", inv));
+                if (ok) { raw = p2; tris = t2; }
+            }
+            var segs = Segments(tris);
+            if (inputVerts > maxVerts) { Emit(Row("SKIP_BIG", raw.Count, tris.Count, segs.Count, 0, 0, 0, 0, "", "", 0, 0, 0)); return 0; }
             var pts = Scale(raw, out int bits);
             Recovery.Stage = "plc-check";
             try { Facets.CheckPlc(pts, segs, tris); }
@@ -76,8 +92,18 @@ namespace TetCdtReference
             catch (DeadlineExceeded) { Emit(Row("TIMEOUT_VERIFY", raw.Count, tris.Count, segs.Count, seg.Steiner, cr.Present, cr.Recovered, cr.Failed.Count, "", "deadline in the verification", segMs, cavMs, bits)); return 0; }
             string status = cr.Failed.Count > 0 ? "FAIL_FACETS" : bad.Count > 0 ? "VERIFY_FAIL" : "OK";
             string why = cr.Failed.Count > 0 ? string.Join(" | ", cr.FailReasons.GroupBy(x => x).Select(g => g.Key + " x" + g.Count())) : string.Join(" | ", bad.Take(3));
+            if (status == "OK" && Environment.GetEnvironmentVariable("G3_QUALITY") != null) Console.Error.WriteLine(CdtQuality.Row(id, cr.Points, tris, cr.Cells));
+            string export = Environment.GetEnvironmentVariable("G3_EXPORT");
+            if (status == "OK" && export != null) CdtQuality.Export(export, cr.Points, tris, cr.Cells);
             Emit(Row(status, raw.Count, tris.Count, segs.Count, seg.Steiner, cr.Present, cr.Recovered, cr.Failed.Count, bad.Count == 0 ? "ok" : "bad", why, segMs, cavMs, bits));
             return 0;
+        }
+
+        internal static List<(int, int)> Segments(List<(int, int, int)> tris)
+        {
+            var set = new HashSet<(int, int)>();
+            foreach (var (a, b, c) in tris) foreach (var (u, v) in new[] { (a, b), (b, c), (c, a) }) set.Add(u < v ? (u, v) : (v, u));
+            return set.OrderBy(x => x).ToList();
         }
 
         static List<float[]> Read(string file, out string note)
@@ -118,7 +144,7 @@ namespace TetCdtReference
         }
 
         /// <summary>Exact integer image of the points: every coordinate m 2^e (m integer) is multiplied by 2^s, s the largest shift needed by any coordinate.</summary>
-        static List<Pt> Scale(List<double[]> v, out int maxBits)
+        internal static List<Pt> Scale(List<double[]> v, out int maxBits)
         {
             int minExp = 0; bool any = false;
             foreach (var p in v) foreach (double d in p) { if (d == 0) continue; var (m, e) = Decompose(d); if (!any || e < minExp) { minExp = e; any = true; } }

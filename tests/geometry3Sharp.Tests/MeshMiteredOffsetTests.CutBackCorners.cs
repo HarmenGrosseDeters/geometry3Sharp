@@ -65,10 +65,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, op.RunsWithoutBladeJoins);
         }
 
-        // DoubleSided: a corner that no plane bounds is rejected before its tips are cut at the natural miter, the cut must not make it acceptable. An open star whose vertex lies next to a narrow
-        // flat strip, so that no rim plane holds the corner.
+        // DoubleSided: an open star whose vertex lies next to a narrow flat strip, so that no plane of its umbrella bounds the corner. The rim behind the strip (0.0057 away) ends it flush, the natural
+        // miter alone would let it stand out past the sheet by nearly d (#2363; before, the corner was left out).
         [Fact]
-        public void DoubleSided_UnboundedCornerIsRejectedBeforeItsTipsAreCut()
+        public void DoubleSided_UnboundedCornerNextToTheRimEndsFlush()
         {
             var m = new DMesh3();
             foreach (var v in new[] { Vector3d.Zero, new Vector3d(0.502476, 0, 0), new Vector3d(0.755228, 0.904594, -0.154712), new Vector3d(-0.761632, 1.086087, -0.185753), new Vector3d(-1.921363, -0.000277, 0), new Vector3d(-0.314366, -0.005684, 0) })
@@ -77,7 +77,12 @@ namespace geometry3Sharp.Tests
                 m.AppendTriangle(t);
             var op = new MeshMiteredOffset { Mesh = m, Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = 0.02708, MiterLimit = 1.2 };
             Assert.True(op.Compute(), op.Error);
-            Assert.Equal(0, op.CutBackCornerCount);
+            Assert.Equal(1, op.CutBackCornerCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
+            foreach (int v in op.Result.VertexIndices()) {
+                Vector3d p = op.Result.GetVertex(v);
+                if (p.Length < 6 * op.Distance) Assert.True(p.y > -0.0058 - 0.2 * op.Distance, "a vertex " + -p.y / op.Distance + " d beyond the ridge");
+            }
         }
 
         // The cutting plane of a tip is the offset plane of the face across the edge opposite to the vertex: it holds the points of that face moved out by d. No plane where the vertex lies
