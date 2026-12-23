@@ -76,6 +76,7 @@ Reads STL, OBJ, 3MF, PLY, OFF and glTF, repairs the model and writes one part in
 file's size counts, read as mm. Walls below 0.4 mm are thickened at that size, and open surfaces
 get a closed skin 0.21 mm outside them. Without `--size` a part is also scaled up, at most to 200 mm, if that is what it takes.
 An open file that is mostly sheets (less than half of its visible surface bounds a solid) gets the skin first, and the repair only if no skin passes.
+If the file could be read as solid but has gaps, the skin goes in and the part is hollow; the message then has a warning.
 A model that does not pass the check is not written, and the message says why.
 
 ## Run a Sweep on GitHub Actions

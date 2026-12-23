@@ -35,10 +35,7 @@ public static class VisibleSurface
     /// </summary>
     public static double SolidShare(DMesh3 input, int samples = Samples)
     {
-        DMesh3 welded = Weld(input);
-        new MeshRepairOrientation(welded).OrientComponents();
-        var tree = new DMeshAABBTree3(welded, true);
-        tree.FastWindingNumber(Vector3d.Zero);   // builds its cache before the parallel use
+        (DMesh3 welded, DMeshAABBTree3 tree) = Oriented(input);
         double offset = 1e-5 * welded.GetBounds().DiagonalLength;
         double[] bounds = OfVisible(welded, (p, n) =>
         {
@@ -46,6 +43,28 @@ public static class VisibleSurface
             return Math.Min(a, b) <= 0.25 && Math.Max(a, b) >= 0.75 ? 1 : 0;
         }, samples: samples);
         return bounds.Length == 0 ? 0 : bounds.Average();
+    }
+
+    /// <summary>
+    /// The volume that the input surely encloses (winding number at least 0.75, without its sign, as in <see cref="SolidShare"/>) and that is empty in the result:
+    /// as a share of that volume, and in units of the result's own volume. 0 and 0 if the input encloses nothing.
+    /// </summary>
+    public static (double OfInput, double ToResult) Emptied(DMesh3 input, DMesh3 result)
+    {
+        DMeshAABBTree3 tree = Oriented(input).Tree;
+        AxisAlignedBox3d box = input.GetBounds();
+        box.Contain(result.GetBounds());
+        MeshRepairMetrics.VolumeIoU(p => Math.Abs(tree.FastWindingNumber(p)) >= 0.75, box, result, out double missing, out double extra, samples: 20000);
+        return missing > 0 ? (missing, missing / Math.Max(1 - missing + extra, 1e-9)) : (0, 0);   // (not for NaN)
+    }
+
+    private static (DMesh3 Welded, DMeshAABBTree3 Tree) Oriented(DMesh3 input)
+    {
+        DMesh3 welded = Weld(input);
+        new MeshRepairOrientation(welded).OrientComponents();
+        var tree = new DMeshAABBTree3(welded, true);
+        tree.FastWindingNumber(Vector3d.Zero);   // builds its cache before the parallel use
+        return (welded, tree);
     }
 
     // Joins triangles at equal positions whatever their direction (MergeCoincidentEdges needs opposite edges): a glTF file repeats vertices where

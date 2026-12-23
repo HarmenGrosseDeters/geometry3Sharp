@@ -159,6 +159,7 @@ public class PreparationTests
         IsPlaced(sizeMm == 300 ? Cards(1, 0.6, 0.3) : Cards(1), r, 0.25);
         Assert.Contains("closed skin", r.Message);
         Assert.DoesNotContain("hidden inside", r.Message);
+        Assert.DoesNotContain("Warning", r.Message);
         Assert.InRange(Size(r.Part!).x, expected - 0.03, expected + 0.02);
         Assert.Equal(Size(r.Part!).x, r.SizeMm, 9);
     }
@@ -229,6 +230,24 @@ public class PreparationTests
             cards.AppendTriangle(a, c, e);
         }
         return cards;
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]      // the skin goes in where a side is missing, and lines the inside
+    [InlineData(true, 10)]     // the same after it was scaled up from 6 mm
+    public void APartThatIsHollowInsteadOfSolidSaysSo(bool open, double shrink)
+    {
+        double unit = shrink == 0 ? 1 : 1 / shrink;
+        DMesh3 box = Box(60 * unit, 40 * unit, 40 * unit);
+        if (open)
+            foreach (int t in box.TriangleIndices().Where(t => box.GetTriNormal(t).x > 0.9).ToArray()) box.RemoveTriangle(t);
+        PartPreparation.Result r = PartPreparation.Prepare(box, 0, _ => new RepairResult(false, null, default, "no repair", "", 0, 0, 0, 0, false, null));
+        IsGoodPart(r);
+        Assert.Contains("closed skin", r.Message);
+        double full = Size(r.Part!).x * Size(r.Part!).y * Size(r.Part!).z, volume = MeshMeasurements.VolumeArea(r.Part!, r.Part!.TriangleIndices(), r.Part!.GetVertex).x;
+        Assert.Equal(open, volume < 0.2 * full);
+        Assert.Equal(open, r.Message.Contains("Warning: the part is hollow"));
     }
 
     // The repair takes the most time and gives no part for sheets: they get the skin first, and the repair only if no skin passes
