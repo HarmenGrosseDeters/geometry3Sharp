@@ -262,6 +262,59 @@ namespace geometry3Sharp.Tests
                     Assert.True(Math.Abs(Winding(m, x, net.Weights) - Winding(cycle, x)) < 1e-6, x.ToString());
         }
 
+        /// <summary>
+        /// coordinates whose products underflow (2^-540): the tests in the plane are still exact, so the net is the scaled net of the case near 1,
+        /// and a plane with too many slivers with an area keeps its triangles at both sizes
+        /// </summary>
+        [Theory]
+        [InlineData(0, 0)]
+        [InlineData(211, 0)]
+        [InlineData(211, 2)]
+        public void Apply_ProductsUnderflow_IsTheScaledNet(double angleDeg, int tooOblique)
+        {
+            DMesh3 stack = TurnedComb(8, angleDeg);
+            for (int i = 1; i < 4; ++i) {
+                DMesh3 moved = TurnedComb(8, angleDeg);
+                MeshTransforms.Translate(moved, new Vector3d(0.25 * i, 0.125 * i, 0));
+                MeshEditor.Append(stack, moved);
+            }
+            double s = Math.Pow(2, -540);
+            var small = new DMesh3(stack);
+            MeshTransforms.Scale(small, s);
+            var nets = new[] { new ExactMeshPlaneNet(), new ExactMeshPlaneNet() };
+            if (tooOblique == 0) nets[0].MinTrianglesPerSliver = nets[1].MinTrianglesPerSliver = 0;
+            DMesh3 a = nets[0].Apply(stack), b = nets[1].Apply(small);
+            Assert.Equal(tooOblique, nets[0].PlanesTooOblique);
+            Assert.True(nets[0].PlanesReplaced >= (tooOblique == 0 ? 2 : 0));
+            Assert.Equal(nets[0].Planes, nets[1].Planes);
+            Assert.Equal(nets[0].PlanesReplaced, nets[1].PlanesReplaced);
+            Assert.Equal(nets[0].PlanesTooOblique, nets[1].PlanesTooOblique);
+            Assert.Equal(nets[0].Weights, nets[1].Weights);
+            var back = new DMesh3(b);
+            MeshTransforms.Scale(back, 1 / s);
+            AssertSameMesh(a, back);
+        }
+
+        /// <summary> faces along no axis are not taken for walls along one, also where the products of the coordinates underflow </summary>
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-540)]
+        public void Apply_FacesAlongNoAxis_AreNoWalls(int exponent)
+        {
+            double s = Math.Pow(2, exponent);
+            Vector3d a = Vector3d.Zero, b = new Vector3d(s, 0.25 * s, 0), c = new Vector3d(0.25 * s, s, 0), d = new Vector3d(0.375 * s, 0.4375 * s, s);
+            var cycle = new DMesh3();
+            for (int i = 0; i < 20; ++i)
+                foreach (var t in new[] { (a, c, b), (a, b, d), (b, c, d), (c, a, d) })
+                    cycle.AppendTriangle(cycle.AppendVertex(t.Item1), cycle.AppendVertex(t.Item2), cycle.AppendVertex(t.Item3));
+            var net = new ExactMeshPlaneNet();
+            DMesh3 m = net.Apply(cycle);
+            Assert.Equal(1, net.Planes);        // (the base)
+            Assert.Equal(1, net.PlanesReplaced);
+            Assert.Equal(61, m.TriangleCount);
+            Assert.True(ExactMeshBoolean.IsWindingClosed(m, net.Weights));
+        }
+
         [Fact]
         public void Apply_IsCancelled()
         {
@@ -312,13 +365,14 @@ namespace geometry3Sharp.Tests
         /// their triangles. The same comb with its edges along the axes is merged, and every cell is cut once, not once per layer
         /// </summary>
         [Theory]
-        [InlineData(0, true)]
-        [InlineData(211, false)]
-        public void Sweep_DeepCaps_AreMergedUnlessTheirEdgesAreOblique(double angleDeg, bool merged)
+        [InlineData(0, 7, true)]
+        [InlineData(45, 5, true)]       // (12 % slivers: still faster)
+        [InlineData(211, 7, false)]
+        public void Sweep_DeepCaps_AreMergedUnlessTheirEdgesAreOblique(double angleDeg, int ways, bool merged)
         {
             DMesh3 tool = TurnedComb(12, angleDeg);
             var path = new List<Vector3d>() { Vector3d.Zero };
-            for (int i = 0; i < 7; ++i) path.Add(path[i] + (i % 2 == 0 ? new Vector3d(0.25, 0, 0) : new Vector3d(0, 0.25, 0)));
+            for (int i = 0; i < ways; ++i) path.Add(path[i] + (i % 2 == 0 ? new Vector3d(0.25, 0, 0) : new Vector3d(0, 0.25, 0)));
             var plain = new ExactMeshSweptVolume(tool, path.ToArray());
             var op = new ExactMeshSweptVolume(tool, path.ToArray()) { MergePlanes = true };
             long[] pieces = new long[2];

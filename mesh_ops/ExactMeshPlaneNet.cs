@@ -29,9 +29,9 @@ namespace g3
         /// <summary>
         /// a plane keeps its triangles if more than one in so many triangles of its net is a sliver with an area (0: no limit). Such slivers come from rounded crossings:
         /// the straight edges of the walls miss the rounded edges of the net by almost nothing and cut the triangles and slivers there into tiny pieces, which costs
-        /// more than the net saves. Measured: up to 9 % slivers the net was faster, from 14 % on slower
+        /// more than the net saves. Measured on random prisms: up to 12.5 % slivers the net was faster, from about 14 % on slower
         /// </summary>
-        public int MinTrianglesPerSliver = 10;
+        public int MinTrianglesPerSliver = 8;
         public CancellationToken Cancellation = default(CancellationToken);
 
         /// <summary> per vertex of the result: it is at none of the input's vertices (null if no plane was replaced) </summary>
@@ -139,7 +139,7 @@ namespace g3
             int x = (k + 1) % 3, y = (k + 2) % 3;
             Vector2d p = new Vector2d(a[x], a[y]), q = new Vector2d(b[x], b[y]), r = new Vector2d(c[x], c[y]);
             from = p; to = p;
-            if (AdaptivePredicates.Orient2d(p.x, p.y, q.x, q.y, r.x, r.y) != 0) return false;
+            if (ExactPredicates.Orient2d(p, q, r) != 0) return false;
             foreach (Vector2d v in new[] { q, r }) {
                 if (v.x < from.x || (v.x == from.x && v.y < from.y)) from = v;
                 if (v.x > to.x || (v.x == to.x && v.y > to.y)) to = v;
@@ -232,7 +232,7 @@ namespace g3
             int slivers = result.Count, withArea = 0;
             foreach (var s in result) {
                 Vector2d a = uv(s.t.a), b = uv(s.t.b), c = uv(s.t.c);
-                if (AdaptivePredicates.Orient2d(a.x, a.y, b.x, b.y, c.x, c.y) != 0) withArea++;
+                if (ExactPredicates.Orient2d(a, b, c) != 0) withArea++;
             }
             // how often the chains cover each triangle: 0 outside, and across an edge it changes by what runs along the edge
             int nt = mesh.Triangles.Count;
