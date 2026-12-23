@@ -577,7 +577,7 @@ helper point survives is not proved (OPEN).
 - Triangles the repair did not touch are the exact result, rounded. Every accepted edit moved the surface by at most `maxLength` (Hausdorff, two-sided; removed closed components excepted).
 - The defect count `D = degenerate triangles + intersecting pairs + false contacts` never rises and falls with every accepted edit.
 - Clean: `Rounding.IsClean` = no remaining intersections, no degenerate triangles, no false contacts, no scale problem (`OutsideRange`: 2^-200 to 2^200; `ScaleDisparity`), no removed component thicker than 256 ulps and 1e-3 of `maxLength`. `RoundingClean` can be true with `IsClean` false when only thin removed components remain and `AcceptThinRemovedThickness` (default 0) accepts them. Independent check: `MeshRobustRepair.NotCleanReason(mesh)` (also reports pinches at contacts as "self-intersections").
-- Diagnostics: `PhaseMilliseconds["rounding"]`; `Counts["rounding_intersections"|"rounding_degenerate"|"rounding_false_contacts"]` (initial), `["rounding_edits"]`, `["rounding_removed_resolvable"]`; `Rounding.MaxDrift`, `MaxLength`, `SmallestRejectedDrift`, `RemainingDegenerate`, `RemainingIntersections`, `VolumeChange`.
+- Diagnostics: `PhaseMilliseconds["rounding"]`; `Counts["rounding_intersections"|"rounding_degenerate"|"rounding_false_contacts"|"rounding_crossed_contacts"]` (initial), `["rounding_edits"]`, `["rounding_removed_resolvable"]`; `Rounding.MaxDrift`, `MaxLength`, `SmallestRejectedDrift`, `RemainingDegenerate`, `RemainingIntersections`, `VolumeChange`.
 
 **Algorithm**
 
