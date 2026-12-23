@@ -213,5 +213,92 @@ namespace geometry3Sharp.Tests
             Assert.Equal(EgoReasons.BoomAtTop, pose.LocalRefusalReason);
             Assert.Null(pose.RefusalSpot);
         }
+
+        // drives or swings with the boom lifted over an obstacle set, until a reason appears or the frames run out
+        static EgoPoseHandoff Hold(EgoKinematicsEngine engine, DgmTileStore store, ManualControlInput input, int frames, string until)
+        {
+            EgoPoseHandoff pose = engine.LatestPose;
+            for (int f = 0; f < frames && pose.LocalRefusalReason != until; ++f)
+                pose = engine.StepFrame(1f / 60f, 15f, input, store.LatestHeightSnapshot);
+            return pose;
+        }
+
+        static void Publish(EgoKinematicsEngine engine, EgoObstacles obstacles)
+            => engine.PublishFeedback(new ManualCutFeedback { Obstacles = obstacles });
+
+        [Fact]
+        public void TheBoomStopsBeforeAnotherMachine_AndMayLeaveAgain()
+        {
+            var m = Machine(-MathF.PI * 0.5f);   // boom south, over flat ground
+            // a machine on the circle the wheel runs on, a quarter turn further on
+            var other = new Vector2(m.engine.Pos.X + 85f, m.engine.Pos.Y);
+            Publish(m.engine, new EgoObstacles(Array.Empty<g3.Segment2d>(), new[] { (other, 30f) }));
+            Hold(m.engine, m.store, new ManualControlInput { PitchInput = 1f }, 100, null);
+            var pose = Hold(m.engine, m.store, new ManualControlInput { SlewInput = 1f }, 2000, EgoReasons.MachineInTheWay);
+            Assert.Equal(EgoReasons.MachineInTheWay, pose.LocalRefusalReason);
+            var hub = ExcavatorWheelKinematics.ComputeTransforms(ExcavatorSpec.Bagger288, ManualState(m.engine)).WheelHubCenter;
+            Assert.True(Vector2.Distance(other, new Vector2((float)hub.x, (float)hub.y)) > 20f);
+            float stopped = m.engine.BoomSlew;
+            Hold(m.engine, m.store, new ManualControlInput { SlewInput = 1f }, 100, null);
+            Assert.Equal(stopped, m.engine.BoomSlew);
+            Hold(m.engine, m.store, new ManualControlInput { SlewInput = -1f }, 100, null);
+            Assert.True(MathF.Abs(m.engine.BoomSlew - stopped) > 0.01f);
+        }
+
+        [Fact]
+        public void TheLoweredWheelStopsBeforeABelt_TheLiftedOnePasses()
+        {
+            foreach (bool lowered in new[] { true, false }) {
+                var m = Machine(-MathF.PI * 0.5f);
+                float x = m.engine.Pos.X + 60f, y = m.engine.Pos.Y;
+                var belt = new g3.Segment2d(new g3.Vector2d(x, y - 140.0), new g3.Vector2d(x, y - 40.0));
+                Publish(m.engine, new EgoObstacles(new[] { belt }, Array.Empty<(Vector2, float)>()));
+                Hold(m.engine, m.store, new ManualControlInput { PitchInput = lowered ? 1f : -1f }, 200, null);
+                var pose = Hold(m.engine, m.store, new ManualControlInput { SlewInput = 1f }, 600, EgoReasons.BeltInTheWay);
+                Assert.Equal(lowered, pose.LocalRefusalReason == EgoReasons.BeltInTheWay);
+            }
+        }
+
+        [Fact]
+        public void TheCounterweightStopsAtAHill()
+        {
+            var m = Machine(-MathF.PI * 0.5f);   // counterweight north
+            // a 40 m block where the counterweight swings to, west of the machine
+            var store = m.store;
+            int ts = DgmTileStore.TileSize;
+            var pos = m.engine.Pos;
+            for (int y = (int)pos.Y - 40; y <= (int)pos.Y + 40; ++y)
+                for (int x = (int)pos.X - 90; x <= (int)pos.X - 45; ++x)
+                    store.Tiles[0][(ts - 1 - y) * ts + x] = (ushort)((int)Math.Round((40.0 + 60.0) / 140.0 * 32767.0) << 1);
+            var snap = store.CaptureHeightSnapshot();
+            m.engine.Attach(m.unit, 0, snap);
+            Hold(m.engine, store, new ManualControlInput { PitchInput = -1f }, 100, null);
+            var pose = Hold(m.engine, store, new ManualControlInput { SlewInput = 1f }, 2000, EgoReasons.BodyHitsGround);
+            Assert.Equal(EgoReasons.BodyHitsGround, pose.LocalRefusalReason);
+            Assert.True(pose.RefusalSpot.Value.X < pos.X - 40f);
+        }
+
+        [Fact]
+        public void TheTurningWheelDoesNotEnterAFaceHigherThanItself()
+        {
+            var m = Machine(-MathF.PI * 0.5f);   // boom south, over flat ground
+            var store = m.store;
+            int ts = DgmTileStore.TileSize;
+            var pos = m.engine.Pos;
+            for (int y = 0; y < 420; ++y)   // a 45 m block east of the machine, on the circle of the wheel
+                for (int x = (int)pos.X + 80; x < (int)pos.X + 110; ++x)
+                    store.Tiles[0][(ts - 1 - y) * ts + x] = (ushort)((int)Math.Round((45.0 + 60.0) / 140.0 * 32767.0) << 1);
+            var snap = store.CaptureHeightSnapshot();
+            m.engine.Attach(m.unit, 0, snap);
+            m.engine.LimitDigRate = false;
+            Hold(m.engine, store, new ManualControlInput { PitchInput = 1f }, 100, null);
+            var pose = Hold(m.engine, store, new ManualControlInput { SlewInput = 1f, WheelOn = true }, 3000, EgoReasons.WheelTooHigh);
+            Assert.Equal(EgoReasons.WheelTooHigh, pose.LocalRefusalReason);
+            var tf = ExcavatorWheelKinematics.ComputeTransforms(ExcavatorSpec.Bagger288, ManualState(m.engine));
+            Assert.True(ExcavatorWheelKinematics.SampleWheelTerrainPeak(snap, ExcavatorSpec.Bagger288, ManualState(m.engine)) <= tf.TopBucketZ + 0.1);
+        }
+
+        static ExcavatorPoseState ManualState(EgoKinematicsEngine e)
+            => new ExcavatorPoseState(e.Pos, e.Z, e.Yaw, e.GroundPitch, e.GroundRoll, e.BoomSlew, e.BoomPitch, e.WheelSpin);
     }
 }

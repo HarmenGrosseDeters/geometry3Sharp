@@ -76,6 +76,7 @@ namespace LigniteDesktop
         public double ActiveStripBankM3 { get; init; }
         public double CapBankPerSec { get; init; }
         public string SimRefusalReason { get; init; } = "";
+        public EgoObstacles Obstacles { get; init; } = EgoObstacles.None;
     }
 
     /// <summary> Every reason the ego mode can give for doing nothing, with the sentence the operator reads. </summary>
@@ -98,6 +99,10 @@ namespace LigniteDesktop
         public const string WheelInAir = "wheel in air — drive closer (W) or dip boom ↓";
         public const string AtCapacityPrefix = "wheel is digging at full capacity";
         public const string KeysNotReaching = "keys not reaching the 3D view";
+        public const string BodyHitsGround = "boom or counterweight would hit the ground";
+        public const string WheelTooHigh = "face higher than the wheel reaches";
+        public const string BeltInTheWay = "conveyor belt in the way";
+        public const string MachineInTheWay = "another machine in the way";
 
         static readonly Dictionary<string, (string En, string De)> Texts = new Dictionary<string, (string En, string De)>(StringComparer.Ordinal) {
             [MachineDown] = ("The excavator has broken down and waits for repair.", "Der Bagger ist ausgefallen und wartet auf die Reparatur."),
@@ -115,6 +120,10 @@ namespace LigniteDesktop
             [WouldOverhang] = ("Cutting here would leave an overhang. Swing back or lift the boom (↑).", "Hier zu schneiden ließe einen Überhang. Zurückschwenken oder Ausleger heben (↑)."),
             [Digesting] = ("The machine is still carrying away the last cut.", "Die Maschine fördert noch den letzten Schnitt ab."),
             [WheelInAir] = ("The wheel is turning in the air. Drive closer (W) or lower the boom (↓).", "Das Rad dreht in der Luft. Näher heranfahren (W) oder Ausleger senken (↓)."),
+            [BodyHitsGround] = ("The boom or the counterweight would hit the slope.", "Ausleger oder Gegengewicht würden in die Böschung schlagen."),
+            [WheelTooHigh] = ("The face is higher than the wheel reaches. Lift the boom (↑) or take the top off first.", "Die Wand ist höher als das Rad reicht. Ausleger heben (↑) oder erst oben abtragen."),
+            [BeltInTheWay] = ("A conveyor belt is in the way.", "Ein Förderband ist im Weg."),
+            [MachineInTheWay] = ("Another machine is in the way.", "Eine andere Maschine ist im Weg."),
             [KeysNotReaching] = ("Keys are not reaching the machine. Click into the 3D view.", "Die Tasten kommen nicht an. Klick in die 3D-Ansicht."),
         };
 
@@ -555,6 +564,11 @@ namespace LigniteDesktop
                         }
                     }
 
+                    if (moveAllowed && !reallyFun) {
+                        var cand = new ExcavatorPoseState(candPos, heightSnap.SampleHeight(candPos.X, candPos.Y), candYaw, GroundPitch, GroundRoll, Wrap(BoomSlew - dYaw), BoomPitch, WheelSpin);
+                        moveAllowed = !Blocks(heightSnap, CurrentPoseState(), cand, input.WheelOn, fb.Obstacles, ref localRefusal);
+                    }
+
                     if (moveAllowed && metered) {
                         var cand = new ExcavatorPoseState(candPos, heightSnap.SampleHeight(candPos.X, candPos.Y), candYaw, GroundPitch, GroundRoll, Wrap(BoomSlew - dYaw), BoomPitch, WheelSpin);
                         float share = TakeDigCredit(heightSnap, CurrentPoseState(), cand);
@@ -590,7 +604,7 @@ namespace LigniteDesktop
                 heightSnap.FootprintPlaneSlope(Pos, candHeading, width, out _, out double newCross, out _, out _);
                 if (!reallyFun && newCross > maxAllowedCross && newCross > CrossSlopeDeg + 1e-6 && (!AutoPlanumAssist || newCross > MaxDozerMicroSlopeDeg)) {
                     localRefusal = EgoReasons.Slope;
-                } else {
+                } else if (reallyFun || !Blocks(heightSnap, CurrentPoseState(), new ExcavatorPoseState(Pos, Z, candYaw, GroundPitch, GroundRoll, Wrap(BoomSlew - dYaw), BoomPitch, WheelSpin), input.WheelOn, fb.Obstacles, ref localRefusal)) {
                     Yaw = candYaw;
                     BoomSlew = Wrap(BoomSlew - dYaw);
                     ComputeGroundTilt(heightSnap, Pos, Yaw, out float gp1, out float gr1);
@@ -633,6 +647,8 @@ namespace LigniteDesktop
                 } else {
                     BoomPitch = candPitch;
                 }
+                if (!reallyFun && BoomPitch != prePitchPose.BoomPitch && Blocks(heightSnap, prePitchPose, CurrentPoseState(), input.WheelOn, fb.Obstacles, ref localRefusal))
+                    BoomPitch = prePitchPose.BoomPitch;
                 if (metered && BoomPitch > prePitchPose.BoomPitch) {
                     var cand = CurrentPoseState();
                     float share = TakeDigCredit(heightSnap, prePitchPose, cand);
@@ -660,7 +676,7 @@ namespace LigniteDesktop
                         if (nextWheelPeakZ > curFloorZ + 1.5 && nextWheelPeakZ >= curWheelPeakZ - 0.5) {
                             localRefusal = EgoReasons.BoomCollision;
                             RefusalSpot = WheelSpot(probePose);
-                        } else {
+                        } else if (!Blocks(heightSnap, curPose, new ExcavatorPoseState(Pos, Z, Yaw, GroundPitch, GroundRoll, candSlew, BoomPitch, WheelSpin), false, fb.Obstacles, ref localRefusal)) {
                             BoomSlew = candSlew;
                         }
                     } else {
@@ -703,7 +719,9 @@ namespace LigniteDesktop
                     RefusalSpot = WheelSpot(CurrentPoseState());
                 } else {
                     float dSlew = slewIn * ManualExcavatorController.SlewRateRadPerS * rateScale * dt;
-                    if (metered) {
+                    if (!reallyFun && Blocks(heightSnap, CurrentPoseState(), new ExcavatorPoseState(Pos, Z, Yaw, GroundPitch, GroundRoll, Wrap(BoomSlew + dSlew), BoomPitch, WheelSpin), true, fb.Obstacles, ref localRefusal)) {
+                        dSlew = 0f;
+                    } else if (metered) {
                         var before = CurrentPoseState();
                         var cand = new ExcavatorPoseState(Pos, Z, Yaw, GroundPitch, GroundRoll, Wrap(BoomSlew + dSlew), BoomPitch, WheelSpin);
                         dSlew *= TakeDigCredit(heightSnap, before, cand);
@@ -801,6 +819,32 @@ namespace LigniteDesktop
                     volume += Math.Abs(forward) * 2.0 * w * depth;
             }
             return volume;
+        }
+
+        /// <summary>
+        /// True if the move takes a part further into the ground, a belt or a machine; a move that leaves such a place is always
+        /// allowed. A turning wheel may enter ground it can cut, but not where the ground stands higher than its top.
+        /// </summary>
+        bool Blocks(DgmTileStore.TerrainHeightSnapshot snap, in ExcavatorPoseState from, in ExcavatorPoseState to, bool wheelOn, EgoObstacles obstacles, ref string refusal)
+        {
+            const double slack = 0.02;
+            var a = EgoContact.Measure(snap, Spec, from, obstacles, wheelToo: !wheelOn);
+            var b = EgoContact.Measure(snap, Spec, to, obstacles, wheelToo: !wheelOn);
+            string why = null;
+            Vector3 at = default;
+            if (b.Machine > a.Machine + slack) { why = EgoReasons.MachineInTheWay; at = b.MachineAt; }
+            else if (b.Belt > a.Belt + slack) { why = EgoReasons.BeltInTheWay; at = b.BeltAt; }
+            else if (b.Ground > Math.Max(a.Ground, 0.0) + slack) { why = EgoReasons.BodyHitsGround; at = b.GroundAt; }
+            else if (b.Wheel > Math.Max(a.Wheel, 0.5) + slack) { why = EgoReasons.BoomWouldHit; at = b.WheelAt; }
+            else if (wheelOn) {
+                double over = ExcavatorWheelKinematics.SampleWheelTerrainPeak(snap, Spec, to) - ExcavatorWheelKinematics.ComputeTransforms(Spec, to).TopBucketZ;
+                double overBefore = ExcavatorWheelKinematics.SampleWheelTerrainPeak(snap, Spec, from) - ExcavatorWheelKinematics.ComputeTransforms(Spec, from).TopBucketZ;
+                if (over > Math.Max(overBefore, 0.0) + slack) { why = EgoReasons.WheelTooHigh; at = WheelSpot(to); }
+            }
+            if (why == null) return false;
+            refusal = why;
+            RefusalSpot = at;
+            return true;
         }
 
         Vector3 WheelSpot(in ExcavatorPoseState pose)

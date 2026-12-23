@@ -819,4 +819,97 @@ namespace LigniteDesktop
                 m.ReverseOrientation();
         }
     }
+
+    /// <summary> What the machine must not drive or swing into, besides the ground: belts as ground segments, other machines as upright cylinders. </summary>
+    public sealed class EgoObstacles
+    {
+        public static readonly EgoObstacles None = new EgoObstacles(Array.Empty<g3.Segment2d>(), Array.Empty<(Vector2, float)>());
+        public readonly IReadOnlyList<g3.Segment2d> Belts;
+        public readonly IReadOnlyList<(Vector2 Pos, float Radius)> Machines;
+        public EgoObstacles(IReadOnlyList<g3.Segment2d> belts, IReadOnlyList<(Vector2, float)> machines)
+        {
+            Belts = belts;
+            Machines = machines;
+        }
+    }
+
+    /// <summary>
+    /// How far the solid parts of the excavator are inside the ground, a belt or another machine at one pose. The parts follow the
+    /// rendered machine (boom truss from the pivot to the wheel, counterweight boom, machinery deck, crawler footprint). The ground is
+    /// read from the height grid, which needs no rebuild after a cut.
+    /// </summary>
+    public static class EgoContact
+    {
+        public enum Part { Wheel, Boom, Counterweight, Deck, Crawlers }
+        public const float BeltClearHeightM = 5f;
+        public const float BeltHalfWidthM = 3f;
+        public const float MachineHeightM = 40f;
+
+        public struct Depth
+        {
+            public double Ground;      // metres the boom, counterweight or deck is below the ground surface
+            public double Wheel;       // metres the wheel is below it (measured only for a standing wheel)
+            public Vector3 WheelAt;
+            public double Belt;        // metres a part is inside the belt's strip
+            public double Machine;     // metres a part is inside another machine
+            public Vector3 GroundAt, BeltAt, MachineAt;
+        }
+
+        /// <summary> Depths of the boom, counterweight and deck (and the crawlers for belts and machines); the wheel is included only when <paramref name="wheelToo"/>. </summary>
+        public static Depth Measure(DgmTileStore.TerrainHeightSnapshot snap, ExcavatorSpec spec, in ExcavatorPoseState pose, EgoObstacles obstacles, bool wheelToo)
+        {
+            var tf = ExcavatorWheelKinematics.ComputeTransforms(spec, pose);
+            var d = new Depth();
+            // boom truss: from the pivot to where the wheel begins
+            Vector3 hubRel = ExcavatorWheelKinematics.WheelHubRelBoom(spec);
+            float boomEnd = Math.Max(0f, 1f - 1.2f * (float)tf.WheelRadius / hubRel.Length());
+            for (float t = 0.15f; t <= boomEnd + 1e-3f; t += 0.1f)
+                Add(ref d, snap, obstacles, Vector3.Transform(hubRel * t, tf.BoomWorld), 1.6f, ground: true);
+            foreach (float y in stackalloc float[] { -7f, 0f, 7f }) {
+                foreach (float x in stackalloc float[] { -70f, -58f, -46f })
+                    Add(ref d, snap, obstacles, Vector3.Transform(new Vector3(x, y, 26f), tf.SuperstructureWorld), 0f, ground: true);
+                foreach (float x in stackalloc float[] { -29f, -6f, 17f })
+                    Add(ref d, snap, obstacles, Vector3.Transform(new Vector3(x, 2f * y, 11f), tf.SuperstructureWorld), 0f, ground: true);
+            }
+            // crawlers stand on the ground (the slope limits guard that): only belts and machines
+            foreach (float x in stackalloc float[] { -22f, 0f, 22f })
+                foreach (float y in stackalloc float[] { -18f, 18f })
+                    Add(ref d, snap, obstacles, Vector3.Transform(new Vector3(x, y, 2f), tf.UndercarriageWorld), 0f, ground: false);
+            if (wheelToo) {
+                double r = tf.WheelRadius;
+                for (int i = -3; i <= 3; ++i) {
+                    double lx = 0.3 * i * r;
+                    double lz = -Math.Sqrt(r * r - lx * lx);
+                    foreach (float side in stackalloc float[] { -1f, 1f }) {
+                        var p = tf.TransformWheelHubPoint(lx, side * tf.WheelHalfWidth, lz);
+                        var at = new Vector3((float)p.x, (float)p.y, (float)p.z);
+                        float floor = snap.SampleHeight(at.X, at.Y);
+                        if (floor - at.Z > d.Wheel) { d.Wheel = floor - at.Z; d.WheelAt = new Vector3(at.X, at.Y, floor); }
+                        Add(ref d, snap, obstacles, at, 0f, ground: false);
+                    }
+                }
+            }
+            return d;
+        }
+
+        static void Add(ref Depth d, DgmTileStore.TerrainHeightSnapshot snap, EgoObstacles obstacles, Vector3 p, float radius, bool ground)
+        {
+            double floor = snap.SampleHeight(p.X, p.Y);
+            double bottom = p.Z - radius;
+            if (ground && floor - bottom > d.Ground) { d.Ground = floor - bottom; d.GroundAt = new Vector3(p.X, p.Y, (float)floor); }
+            var q = new g3.Vector2d(p.X, p.Y);
+            if (bottom < floor + BeltClearHeightM) {
+                foreach (var belt in obstacles.Belts) {
+                    double inside = BeltHalfWidthM + radius - Math.Sqrt(belt.DistanceSquared(q));
+                    if (inside > d.Belt) { d.Belt = inside; d.BeltAt = p; }
+                }
+            }
+            if (bottom < floor + MachineHeightM) {
+                foreach (var (pos, machineRadius) in obstacles.Machines) {
+                    double inside = machineRadius + radius - Vector2.Distance(pos, new Vector2(p.X, p.Y));
+                    if (inside > d.Machine) { d.Machine = inside; d.MachineAt = p; }
+                }
+            }
+        }
+    }
 }

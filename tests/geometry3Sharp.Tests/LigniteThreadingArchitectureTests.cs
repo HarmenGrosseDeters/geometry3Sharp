@@ -512,6 +512,9 @@ namespace g3.Tests
             var ctrl = new ManualExcavatorController();
             ctrl.Attach(unit);
 
+            // wheel lifted over the face, so that the slope limit is what stops the machine and not the wheel against the wall
+            for (int f = 0; f < 60; ++f) engine.StepFrame(1f / 60f, 30f, new ManualControlInput { PitchInput = -1f }, snap);
+
             bool sawMicroBumpOrDozerLookahead = false;
             bool blockedBeforeY360 = false;
             bool sawWallLookahead = false;
@@ -674,6 +677,9 @@ namespace g3.Tests
             // Warm up JIT once (including StepCanonicalTick & ComputeTransforms) so steady-state frame step timing is measured accurately
             engine.StepFrame(1f / 60f, 15f, new ManualControlInput { SlewInput = 1f }, snap);
             engine.Attach(unit, 0, snap);
+
+            // wheel lifted over the face, so that the slope limit is what stops the machine and not the wheel against the wall
+            for (int f = 0; f < 60; ++f) engine.StepFrame(1f / 60f, 30f, new ManualControlInput { PitchInput = -1f }, snap);
 
             // At 360x (60 FPS -> 6.0 s simDt/frame), 10 frames = 60 s -> ~7.2 m travel (far faster than old 1.5 s/frame cap = 1.8 m)
             float y0 = engine.Pos.Y;

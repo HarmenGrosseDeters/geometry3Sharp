@@ -219,6 +219,9 @@ namespace LigniteDesktop
         /// meters already-cut material through <see cref="ConveyorNetwork.ReleaseWheelFeed"/>, drains queued
         /// <see cref="ManualCutRequest"/>s in strict FIFO sequence order, and publishes updated <see cref="ManualCutFeedback"/> back.
         /// </summary>
+        /// <summary> Belts and other machines around the driven excavator, handed to the kinematics with the next feedback. </summary>
+        public EgoObstacles Obstacles { get; set; } = EgoObstacles.None;
+
         public ManualStepResult ProcessEgoEngineStep(
             AutoExcavatorUnit unit,
             EgoKinematicsEngine egoEngine,
@@ -386,7 +389,8 @@ namespace LigniteDesktop
                 RemainingDigestBankM3 = remainingDigest,
                 ActiveStripBankM3 = activeStripVol,
                 CapBankPerSec = capBankPerSec,
-                SimRefusalReason = reallyFun ? "" : simRefusal
+                SimRefusalReason = reallyFun ? "" : simRefusal,
+                Obstacles = Obstacles
             });
 
             _lastSpeedMs = pose?.SpeedMs ?? 0f;

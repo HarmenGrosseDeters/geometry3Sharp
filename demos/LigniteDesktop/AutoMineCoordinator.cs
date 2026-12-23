@@ -2076,6 +2076,22 @@ namespace LigniteDesktop
         public EgoKinematicsEngine EgoEngine { get; set; }
         /// <summary> Background route-planning worker pool with deterministic fixed-order tile-version commit. </summary>
         public SimBackgroundPlanner BackgroundPlanner { get; } = new SimBackgroundPlanner();
+        /// <summary> What the hand-driven excavator <paramref name="driven"/> can run into: every belt and every other machine. </summary>
+        internal EgoObstacles ObstaclesAround(AutoExcavatorUnit driven, ConveyorNetwork net)
+        {
+            var belts = new List<g3.Segment2d>();
+            if (net != null)
+                foreach (var seg in net.Segments)
+                    for (int i = 1; i < seg.Points.Count; ++i)
+                        belts.Add(new g3.Segment2d(new g3.Vector2d(seg.Points[i - 1].X, seg.Points[i - 1].Y), new g3.Vector2d(seg.Points[i].X, seg.Points[i].Y)));
+            var machines = new List<(Vector2, float)>();
+            foreach (var ex in Excavators)
+                if (ex != driven) machines.Add((ex.Pos, 30f));
+            foreach (var sp in Spreaders)
+                machines.Add((sp.agent.Pos, 30f));
+            return new EgoObstacles(belts, machines);
+        }
+
         /// <summary> Telemetry returned by the most recent manual step. </summary>
         public ManualStepResult LastManualStep { get; private set; }
 
@@ -3080,6 +3096,7 @@ namespace LigniteDesktop
                     if (ex.ControlMode == ControlMode.Manual) {
                         using (SimPerfCensus.Measure("ManualStep")) {
                             if (EgoEngine != null && EgoEngine.IsActive && EgoEngine.UnitId == ex.Id) {
+                                ManualController.Obstacles = ObstaclesAround(ex, net);
                                 LastManualStep = ManualController.ProcessEgoEngineStep(ex, EgoEngine, simDt, realDt, store, net, touched, coalAssayFn);
                             } else {
                                 var coordInput = ManualInput;
@@ -3260,6 +3277,7 @@ namespace LigniteDesktop
                     if (ex.ControlMode == ControlMode.Manual) {
                         using (SimPerfCensus.Measure("ManualStep")) {
                             if (EgoEngine != null && EgoEngine.IsActive && EgoEngine.UnitId == ex.Id) {
+                                ManualController.Obstacles = ObstaclesAround(ex, net);
                                 LastManualStep = ManualController.ProcessEgoEngineStep(ex, EgoEngine, simDt, realDt, store, net, touched, coalAssayFn);
                             } else {
                                 var coordInput = ManualInput;
