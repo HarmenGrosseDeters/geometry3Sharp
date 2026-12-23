@@ -122,6 +122,7 @@ public static class Stage2Runner
     /// </summary>
     public static void Correct(Stage2Record rec, DMesh3 input, DMesh3? repaired, PrintableCheck.Result? r)
     {
+        if (repaired != null && r is { Reason: "large_cap" }) Guarded(() => rec.PrintableFlatCap = FlatCap.IsAllThatIsWrong(input, repaired, r), _ => rec.PrintableFlatCap = false);
         if (repaired != null && r is { Reason: "too_thin" })
         {
             Guarded(() =>

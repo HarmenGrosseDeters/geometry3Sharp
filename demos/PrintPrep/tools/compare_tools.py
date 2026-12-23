@@ -449,7 +449,7 @@ BEST = {"MeshFix, best of its ways": ("meshfix", "meshfix all parts", "meshfix f
 
 
 def best_of(rows):
-    order = ["", "hidden_lost", "too_thin", "large_cap", "shape_added", "detail_lost", "shape_lost", "not_clean"]
+    order = ["", "hidden_lost", "unclear", "hollow", "too_thin", "large_cap", "shape_added", "detail_lost", "shape_lost", "not_clean"]
     out = []
     for group, model in dict.fromkeys((r["set"], r["model"]) for r in rows):
         for title, tools in BEST.items():

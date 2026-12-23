@@ -16,7 +16,7 @@ public static class LostVolume
     public const double MaxLost = 0.05;
 
     private const double Solid = 0.75, Open = 0.25;
-    private const int Rays = 64, MinHits = 58, SomeHits = 48, FewHits = 32, BatchSide = 30, MaxBatches = 60, EnoughSolid = 2000, RayPoints = 20000;
+    private const int Rays = 64, MinHits = 58, SomeHits = 48, FewHits = 32, BatchSide = 30, MaxBatches = 60, EnoughSolid = 2000, EnoughOfPart = 20000, RayPoints = 20000;
 
     /// <summary>
     /// OfSolid: the lost share of the solid points. OfPossible: the same with the possibly solid ones that are lost added to both. ToPart, PossibleToPart: the lost volumes in units of the part's own.
@@ -54,9 +54,11 @@ public static class LostVolume
             return left;
         }
 
-        // evenly spread points, one at a random place of each cell; more of them while the solid is only a small part of the box
+        double own = Math.Abs(MeshMeasurements.VolumeArea(skin, skin.TriangleIndices(), skin.GetVertex).x);
+        // evenly spread points, one at a random place of each cell; more of them while the solid is only a small part of the box,
+        // until the part itself has so many that 5 % of it are 1,000: a solid with fewer than that cannot decide
         long solid = 0, lost = 0, possible = 0, open = 0, points = 0;
-        for (int batch = 0; batch < MaxBatches && solid < EnoughSolid; batch++)
+        for (int batch = 0; batch < MaxBatches && solid < EnoughSolid && points * own < EnoughOfPart * box.Volume; batch++)
         {
             Vector3d[] at = Points(box, BatchSide, seed: batch + 1);
             points += at.Length;
@@ -87,7 +89,7 @@ public static class LostVolume
             Interlocked.Increment(ref rayInside);
             if (Lost(few[i])) Interlocked.Increment(ref rayLost);
         });
-        double each = box.Volume / points, own = Math.Abs(MeshMeasurements.VolumeArea(skin, skin.TriangleIndices(), skin.GetVertex).x);
+        double each = box.Volume / points;
         return new Result(Share(lost, solid), lost * each / own, Share(lost + possible, solid + possible), (lost + possible) * each / own, solid * each / own, Share(rayLost, rayInside), (int)solid, open * each / own);
     }
 

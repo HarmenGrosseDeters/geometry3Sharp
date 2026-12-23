@@ -49,6 +49,8 @@ public static class CompareCommand
         PrintableCheck.Result r = PrintableCheck.Judge(input, result, mmPerUnit: mmPerUnit);
         string reason = r.Reason;
         if (reason is "shape_lost" or "detail_lost" && WrapCorrection.OnlyHiddenIsLost(input, result, r, mmPerUnit)) reason = "hidden_lost";
+        // (#3248, comment 7981972918: the surface can be all there and the solid empty)
+        if (reason is "" or "hidden_lost" && LostVolume.Measure(input, result) is { Verdict: not "kept" } lost) reason = lost.Verdict;
         return new Verdict(reason, reason == "not_clean" ? MeshCleanlinessOracle.Check(result).Reason : "", result.TriangleCount, Number(r.InputKept), Number(r.InputKeptFine), Number(r.VisibleKept), Number(r.ResultNearInput), Number(r.ThinArea));
     }
 

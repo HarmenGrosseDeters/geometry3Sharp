@@ -274,6 +274,10 @@ public sealed class Stage2Record
     [JsonPropertyName("scaled_wrapped_visible_kept_strict")]
     public bool? ScaledWrappedVisibleKeptStrict { get; set; }
 
+    // refused only for a large cap, and that is one flat outer side the file lacks (FlatCap); absent for every other reason
+    [JsonPropertyName("printable_flat_cap")]
+    public bool? PrintableFlatCap { get; set; }
+
     // how much of the file's solid is empty in the skin (LostVolume); only for a skin that passed, no part of its verdict
     [JsonPropertyName("wrapped_volume")]
     public LostVolumeRow? WrappedVolume { get; set; }
