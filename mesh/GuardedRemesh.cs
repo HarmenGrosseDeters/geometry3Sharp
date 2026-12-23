@@ -28,17 +28,35 @@ namespace g3
         public int SelfIntersectionsRejected;
         /// <summary> Remesher.InvertingPassesRejected of the kept run </summary>
         public int InvertingPassesRejected;
+        /// <summary> Remesher.InvertingPartsHeld of the kept run: closed parts that stayed as they were from some pass on, because remeshing turned them inside out </summary>
+        public int InvertingPartsHeld;
+        /// <summary> the result is the input (same vertices and triangles), eg because every pass was undone (InvertingPassesRejected) or nothing had to be done </summary>
+        public bool Unchanged;
         /// <summary> the kept run had the area floor on, because the first run left a degenerate triangle </summary>
         public bool AreaFloorUsed;
+        /// <summary> with redoCollapsedParts: closed input parts that the kept result still loses, turns inside out or shrinks below half their volume (else 0) </summary>
+        public int CollapsedParts;
+        /// <summary> with redoCollapsedParts: the finer runs whose result replaced the one before (else 0) </summary>
+        public int PartRedoRounds;
+        /// <summary>
+        /// what the kept result has lost of the input (RemeshLoss, with the target edge length MaxEdgeLength / 1.33). Loss.SurfaceLost marks results that are
+        /// clean but no longer the input's shape, eg a thin wall eaten away from its edges because the remesher of make keeps no features.
+        /// A remesher without a largest edge length (MaxEdgeLength infinite or 0, eg collapses only) gives no length to judge by: SurfaceLost is set
+        /// and both numbers are NaN; call RemeshLoss.Compute with a length of your own.
+        /// The numbers per part follow the vertex ids, so the run must not renumber the vertices (eg compact the mesh)
+        /// </summary>
+        public RemeshLoss Loss;
     }
 
     /// <summary>
     /// Remeshing with the self-intersection guard only where it is needed (issue #2664, "option C"): run the remesher without
     /// PreventSelfIntersections, test the result exactly (MeshRepairMetrics.SelfIntersections, about 6 % of the time of the run
     /// on Thingi10K), and only if it has a crossing that the input did not have, remesh the input again with the guard.
-    /// The guard costs about 5 to 8 times the time of the run without it (benchmarks/RealDataModulesThingi, remesh module); on the
-    /// Thingi10K models most results are clean without it only in 57 % (default recipe, creases 30 degrees, projection), on ABC
-    /// models in 99 %. The result of a rerun is the result PreventSelfIntersections gives: bit-identical to a Remesher with the guard on.
+    /// The first result is free of crossings on 57 % of the Thingi10K models (default recipe, creases 30 degrees, projection) and on 99 % of the ABC models.
+    /// The guard on everywhere costs about 5 to 8 times the time of the run without it, and less than one operation in a thousand needs it. The rerun
+    /// therefore tests the whole mesh after each pass and repeats a pass that made crossings with the guard near them (Remesher.CheckedPasses): no pass
+    /// ends with a crossing or with a closed part on another side of another one. Its result is not the one PreventSelfIntersections
+    /// gives. The rerun of a subclass of Remesher has the guard on everywhere, as PreventSelfIntersections.
     /// The rerun is stopped at a work budget (DefaultMaxRerunWork: exact pair tests, the same on every run; 40 of 3129 Thingi10K models took more
     /// than 20 s with the guard always on, 2 with the budget); a size limit (maxRerunTriangles) is optional.
     /// A rerun that the budget stopped is followed by up to MaxRegionRounds region reruns: the guard only tests against the mesh near the crossing
@@ -49,7 +67,7 @@ namespace g3
     /// Remesher.MinTriangleAreaRelative = 1e-12. That result replaces the first only if it has no degenerate triangle, no defect that neither the
     /// input nor the first result has, lies at most MaxEdgeLength farther from the input than the first, and has no crossings if the first has none.
     /// </summary>
-    public static class GuardedRemesh
+    public static partial class GuardedRemesh
     {
         /// <summary>
         /// Default of the work budget of the rerun: exact triangle pair tests of its edge operations (Remesher.GuardWork), the 95th percentile of the
@@ -96,14 +114,49 @@ namespace g3
             return run_kept(mesh, make, run, maxRerunTriangles, maxRerunWork, out rerunWork, out Remesher _);
         }
 
+        static bool same_mesh(DMesh3 a, DMesh3 b)
+        {
+            if (a.VertexCount != b.VertexCount || a.TriangleCount != b.TriangleCount || a.MaxVertexID != b.MaxVertexID || a.MaxTriangleID != b.MaxTriangleID)
+                return false;
+            foreach (int v in a.VertexIndices())
+                if (b.IsVertex(v) == false || a.GetVertex(v) != b.GetVertex(v))
+                    return false;
+            foreach (int t in a.TriangleIndices())
+                if (b.IsTriangle(t) == false || a.GetTriangle(t) != b.GetTriangle(t))
+                    return false;
+            return true;
+        }
+
+        // a remesher without a largest edge length (collapses only: infinite, or 0) gives no length to judge by: not shown to be kept
+        static RemeshLoss loss_of(DMesh3 original, DMesh3 mesh, double length)
+        {
+            if (length > 0 && !double.IsInfinity(length))
+                return RemeshLoss.Compute(original, mesh, length);
+            return new RemeshLoss { InputDistanceFound = double.NaN, VolumeRatio = double.NaN, WorstPartVolumeRatio = double.NaN, WorstPartAreaRatio = double.NaN, SurfaceLost = true };
+        }
+
         /// <summary> As above; <paramref name="report"/> holds the counters of the run whose result mesh holds </summary>
         public static GuardedRemeshStatus Run(DMesh3 mesh, Func<DMesh3, Remesher> make, Action<Remesher> run, int maxRerunTriangles, long maxRerunWork, out long rerunWork, out GuardedRemeshReport report)
         {
-            GuardedRemeshStatus status = run_kept(mesh, make, run, maxRerunTriangles, maxRerunWork, out rerunWork, out Remesher kept, out bool floorRepeatKept);
+            if (mesh == null) throw new ArgumentNullException(nameof(mesh));
+            DMesh3 original = new DMesh3(mesh);
+            if (make == null) throw new ArgumentNullException(nameof(make));
+            var parts = new ClosedParts(original);
+            Remesher tracked(DMesh3 m) {
+                Remesher r = make(m);
+                parts.Track(r, new double[0]);
+                return r;
+            }
+            GuardedRemeshStatus status = run_kept(mesh, tracked, run, maxRerunTriangles, maxRerunWork, out rerunWork, out Remesher kept, out bool floorRepeatKept);
+            RemeshLoss loss = loss_of(original, mesh, kept.MaxEdgeLength / 1.33);
+            parts.AddTo(ref loss, original, mesh, kept.PartOfVertex);
             report = new GuardedRemeshReport {
                 SelfIntersectionsRejected = kept.SelfIntersectionsRejected,
                 InvertingPassesRejected = kept.InvertingPassesRejected,
-                AreaFloorUsed = floorRepeatKept
+                InvertingPartsHeld = kept.InvertingPartsHeld,
+                Unchanged = same_mesh(original, mesh),
+                AreaFloorUsed = floorRepeatKept,
+                Loss = loss
             };
             return status;
         }
@@ -171,6 +224,7 @@ namespace g3
             DMesh3 again = new DMesh3(original);
             Remesher r2 = make(again);
             r2.PreventSelfIntersections = true;
+            r2.CheckedPasses = r2.GetType() == typeof(Remesher);      // (a subclass can keep state that a repeated pass would not restore)
             if (maxRerunWork > 0)
                 r2.Progress = new ProgressCancel(() => r2.GuardWork > maxRerunWork);
             run(r2);

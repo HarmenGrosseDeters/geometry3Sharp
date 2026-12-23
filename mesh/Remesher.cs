@@ -20,7 +20,10 @@ namespace g3 {
 	/// shape-preserving remeshing call SetProjectionTarget(MeshProjectionTarget.Auto(originalMesh)). Boundary
 	/// edges and vertices are split, collapsed and smoothed like interior ones unless constrained, use
 	/// <see cref="MeshConstraintUtil"/> (FixAllBoundaryEdges, PreserveBoundaryLoops, PreserveBoundaryAndFeatures)
-	/// or SetExternalConstraints(). PreventNormalFlips is off by default. The default (buffered) parallel smoothing
+	/// or SetExternalConstraints(). **Without kept features and boundaries thin parts are eaten away from their edges**: ten Thingi10K models with
+	/// walls thinner than the target edge length lost 28 to 98 % of their volume in 7 passes, also with a projection target, three of them without
+	/// any defect in the result (#3454). Use PreserveBoundaryAndFeatures(remesher, 30), which kept 93 % or more, and check with
+	/// <see cref="gs.RemeshLoss"/>. PreventNormalFlips is off by default. The default (buffered) parallel smoothing
 	/// gives the same result as the serial one; only EnableSmoothInPlace with parallel smoothing depends on the
 	/// thread timing.
 	///
@@ -41,6 +44,25 @@ namespace g3 {
 		public bool EnableCollapses = true;
 		/// <summary> allow splits of edges longer than MaxEdgeLength </summary>
 		public bool EnableSplits = true;
+		/// <summary>
+		/// Each pass does all splits, then all collapses, then all flips, each over all edges, as Botsch and Kobbelt's remeshing does, and a
+		/// collapse that would leave an edge longer than MaxEdgeLength is refused. The default since #2229 (before: false). False: one walk over the
+		/// edges that does the first of collapse, flip and split that applies to each, without that limit. A collapse to a long edge cuts across
+		/// thin walls and bends, and is split again later: with separate sweeps the result has fewer self-intersections, lies closer to the input
+		/// and has fewer edges that are too short after the same number of passes, and needs fewer passes.
+		/// With MinTriangleQuality an edge beside a longer edge that may not be split (a coarse fixed border) is not split if that only flattens the
+		/// triangle there. RegionRemesher, EdgeLoopRemesher and
+		/// RemesherPro (whose own passes keep their queue) start with false: they were not measured with it.
+		/// </summary>
+		public bool SeparateSweeps = true;
+		/// <summary>
+		/// Stay closer to the surface, so that narrow gaps stay open and thin walls keep their thickness (#2229). The default since 2026-12-23 (before: false; owner decision). Smoothing (with
+		/// SmoothType, not with a CustomSmoothF) moves a vertex only within its tangent plane; a collapse goes to one of the two vertices instead of
+		/// the middle of the edge, and is refused if it would turn a triangle by more than 20 degrees; a flip is refused if a new triangle turns by more than 30 degrees from both old ones. A vertex
+		/// on a knife edge, where two sides meet at less than about 26 degrees (the rim of a flat lens), is not smoothed and does not collapse onto a vertex beside it; one on a crease (two of its edges bend by more than 45 degrees the same way) moves only along it. Needs about an eighth more triangles, as
+		/// some short edges at bends stay. RegionRemesher, EdgeLoopRemesher and RemesherPro start with false: they were not measured with it. No guarantee: count the crossings, or measure the distance, to be sure.
+		/// </summary>
+		public bool KeepNarrowGaps = true;
 		/// <summary> run a smoothing pass after the edge operations of each pass </summary>
 		public bool EnableSmoothing = true;
 
@@ -136,11 +158,11 @@ namespace g3 {
         /// vertices had before, by vertex id (a volume within 1e-9 area^1.5 of zero counts as neither, so a component flattened to
         /// zero volume is rolled back too). This happens when the target edge length
         /// is far above the wall thickness (the walls are folded through each other), with or without
-        /// MinTriangleQuality. The mesh and the constraints are restored to their state before the pass and
-        /// InvertingPassesRejected is incremented; the next pass starts from there again (and is usually rolled back
+        /// MinTriangleQuality. The mesh and the constraints are restored to their state before the pass. If the mesh has other parts, the pass is
+        /// then repeated with the components that turned kept as they are, also in the next passes (InvertingPartsHeld), so one small part does
+        /// not stop the remeshing of the others. Else InvertingPassesRejected is incremented; the next pass starts from there again (and is usually rolled back
         /// too, so the result stays at the last pass that kept the orientation). Costs a copy of the mesh and the
-        /// constraints per pass if the mesh has a closed component. The rollback is for the whole mesh: one small part
-        /// that keeps inverting (eg a coarse cone among finer parts) stops the remeshing of all other parts too. In
+        /// constraints per pass if the mesh has a closed component. In
         /// RemesherPro.FastestRemesh a rolled-back last iteration leaves the state after an iteration without
         /// projection. Not guarded: the other passes (FullSmoothPass, FullProjectionPass,
         /// RemesherPro.FastSplitIteration, TrackedFaceProjectionPass) and a cancelled pass. The ids of the vertices that a
@@ -150,7 +172,10 @@ namespace g3 {
         /// </summary>
         public bool RejectInvertingPasses = true;
 
-        /// <summary> status: the number of passes rolled back by RejectInvertingPasses so far </summary>
+        /// <summary>
+        /// status: the number of passes rolled back by RejectInvertingPasses so far and not repeated without the parts that turned (InvertingPartsHeld). With GuardedRemesh also those undone because a self-intersection was
+        /// left or a part had passed through another one
+        /// </summary>
         public int InvertingPassesRejected = 0;
 
         /// <summary>
@@ -209,7 +234,8 @@ namespace g3 {
         /// make edges shorter than the global target (eg below the local wall thickness: RemeshSizing.FromWallThickness).
         /// A non-finite or non-positive value means the global target. RemesherPro queues edges by these local lengths
         /// too; its tracked passes call the field in parallel, so it must be thread-safe (RemeshSizing's fields are).
-        /// Called once per processed edge (and per queued edge in RemesherPro): its cost adds to every pass.
+        /// Called about once per edge and pass, where its value can decide something (and per queued edge in RemesherPro): its cost adds to every pass.
+        /// It must give the same value for the same point during a pass.
         /// </summary>
         public Func<Vector3d, double> TargetEdgeLengthF = null;
 
@@ -219,11 +245,7 @@ namespace g3 {
             minLen = MinEdgeLength; maxLen = MaxEdgeLength;
             if (TargetEdgeLengthF == null)
                 return;
-            double t = TargetEdgeLengthF(0.5 * (vA + vB));
-            if (!(t > 0) || double.IsInfinity(t))
-                return;
-            minLen = Math.Min(minLen, 0.66 * t);
-            maxLen = Math.Min(maxLen, 1.33 * t);
+            cap_by_field(TargetEdgeLengthF(0.5 * (vA + vB)), ref minLen, ref maxLen);
         }
 
         /// <summary> status: edge operations and vertex moves rejected by PreventSelfIntersections so far </summary>
@@ -236,7 +258,6 @@ namespace g3 {
         /// GuardedRemesh uses it as a budget.
         /// </summary>
         public long GuardWork { get; private set; }
-        bool countGuardWork;
 
         /// <summary>
         /// Opt-in band (default 0 = off, docs/design/CERTIFIED_REMESHING.md section 10): if positive, every triangle a

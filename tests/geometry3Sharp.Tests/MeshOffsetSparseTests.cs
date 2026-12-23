@@ -15,7 +15,7 @@ namespace geometry3Sharp.Tests
     {
         // (tests of what the grids decide switch off the proof on cubes, which would give Empty before them: MeshOffsetEmptyProofTests)
         static void GridsAlone() { MeshOffset.SkipCubeProofForTests = true; }
-        public void Dispose() { MeshOffset.SkipCubeProofForTests = false; }
+        public void Dispose() { MeshOffset.SkipCubeProofForTests = false; MeshOffset.PreferSparseNodes = 0; }
 
         static DMesh3 Box() => DegenerateFamilies.Box(new Vector3d(0, 0, 0), new Vector3d(1, 0.7, 0.5));
 
@@ -472,6 +472,138 @@ namespace geometry3Sharp.Tests
             Assert.False(MeshOffset.ChildrenArrayTooLarge(1L << 24));
             Assert.True(MeshOffset.ChildrenArrayTooLarge((1L << 24) + 1));
             Assert.False(MeshOffset.ChildrenArrayTooLarge(0));
+        }
+
+        // a dense grid of many nodes runs on the sparse grid (#3201): the result of the dense grid, twice on one instance, serial and parallel
+        [Theory]
+        [InlineData("box", 0.2, 0.25)]
+        [InlineData("box", -0.2, 0.25)]
+        [InlineData("sphere", -0.2, 0.25)]
+        [InlineData("hollow", 0.2, 0.5)]
+        [InlineData("hollow", -0.2, 0.5)]
+        public void LargeDenseGrid_RunsOnTheSparseGrid_WithTheSameResult(string shape, double d, double rc)
+        {
+            DMesh3 m = Shape(shape);
+            MeshOffset dense = Run(m, d, rc, false);
+            Assert.False(dense.UsedSparseGrid);
+            Assert.Equal(MeshOffset.Status.Success, dense.ResultStatus);
+            MeshOffset.PreferSparseNodes = 1;
+            foreach (bool parallel in new[] { false, true }) {
+                MeshOffset o = Run(m, d, rc, false, parallel);
+                for (int twice = 0; twice < 2; ++twice) {
+                    Assert.True(o.UsedSparseGrid);
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result) ?? "");
+                    AssertSame(dense, o);
+                    if (twice == 0) o.Compute();
+                }
+            }
+        }
+
+        // the limit is on the nodes of the dense grid, which fits: 4 million by default
+        [Fact]
+        public void LargeDenseGrid_TheLimitIsFourMillionNodes()
+        {
+            Assert.Equal(4000000, MeshOffset.PreferSparseNodes);
+            DMesh3 m = Box();
+            MeshOffset dense = RunKeeping(m, 0.2, 0.25, false);
+            Vector3i n = dense.FieldDimsForTests;
+            long nodes = (long)n.x * n.y * n.z;
+            MeshOffset.PreferSparseNodes = nodes;
+            Assert.False(Run(m, 0.2, 0.25, false).UsedSparseGrid);
+            MeshOffset.PreferSparseNodes = nodes - 1;
+            Assert.True(Run(m, 0.2, 0.25, false).UsedSparseGrid);
+        }
+
+        [Fact]
+        public void LargeDenseGrid_OnTheSparseGrid_IsScaleInvariant()
+        {
+            MeshOffset.PreferSparseNodes = 1;
+            MeshOffset at1 = Run(Box(), -0.2, 0.25, false);
+            foreach (Similarity sim in Similarity.All()) {
+                DMesh3 m = Invariance.Transformed(Box(), sim);
+                MeshOffset.PreferSparseNodes = long.MaxValue;
+                MeshOffset dense = Run(m, sim.ApplyLength(-0.2), 0.25, false);
+                MeshOffset.PreferSparseNodes = 1;
+                MeshOffset sparse = Run(m, sim.ApplyLength(-0.2), 0.25, false);
+                Assert.False(dense.UsedSparseGrid, sim.Name);
+                Assert.True(sparse.UsedSparseGrid, sim.Name);
+                Assert.True(sparse.ResultStatus == MeshOffset.Status.Success, sim.Name);
+                AssertSame(dense, sparse);
+                if (sim.IsExact) Assert.Equal("", Invariance.Difference(at1.Result, Invariance.MappedBack(sparse.Result, sim)));
+            }
+        }
+
+        // more stored nodes than MaxStoredNodes: the dense grid runs, as without the preference (not GridTooLarge)
+        [Fact]
+        public void LargeDenseGrid_WhoseBandIsTooLarge_RunsDense()
+        {
+            DMesh3 m = Box();
+            MeshOffset dense = Run(m, 0.2, 0.25, false, true, o => o.MaxStoredNodes = 100);
+            MeshOffset.PreferSparseNodes = 1;
+            MeshOffset o1 = Run(m, 0.2, 0.25, false, true, o => o.MaxStoredNodes = 100);
+            Assert.False(o1.UsedSparseGrid);
+            Assert.Equal(MeshOffset.Status.Success, o1.ResultStatus);
+            AssertSame(dense, o1);
+        }
+
+        // insets that leave little or nothing, with the grids alone and all their next steps (halving, retry, none): the verdict, the cell and the reports
+        // of the dense grid. The box is 0.5 thin, so 0.25 is the depth where nothing is left
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void LargeDenseGrid_NothingFound_KeepsTheVerdictOfTheDenseGrid(bool retry)
+        {
+            GridsAlone();
+            DMesh3 m = Box();
+            var seen = new HashSet<MeshOffset.Status>();
+            foreach (double d in new[] { -0.235, -0.248, -0.2525, -0.255, -0.26, -0.27, -0.28, -0.29, -0.3, -0.35 })
+                foreach (int halvings in new[] { 0, 1, -1 }) {         // (-1: one halving, with less room than the grid that found nothing stores)
+                    Action<MeshOffset> set = o => { o.MaxCellRefinements = Math.Abs(halvings); o.RetryAtSuggestedCell = retry; if (halvings < 0) o.MaxRefinementNodes = 300; };
+                    MeshOffset.PreferSparseNodes = long.MaxValue;
+                    MeshOffset dense = Run(m, d, 0.25, false, true, set);
+                    MeshOffset.PreferSparseNodes = 1;
+                    MeshOffset sparse = Run(m, d, 0.25, false, true, set);
+                    string at = d + " " + halvings;
+                    Assert.True(dense.ResultStatus == sparse.ResultStatus, at + ": " + dense.ResultStatus + ", " + sparse.ResultStatus);
+                    AssertSame(dense, sparse);
+                    Assert.True(dense.SuggestedCellSize == sparse.SuggestedCellSize && dense.RetriedAtSuggestedCell == sparse.RetriedAtSuggestedCell
+                                && dense.RefinementLimited == sparse.RefinementLimited, at);
+                    seen.Add(dense.ResultStatus);
+                }
+            Assert.Contains(MeshOffset.Status.Empty, seen);
+            Assert.Contains(MeshOffset.Status.NotResolved, seen);
+            Assert.Contains(MeshOffset.Status.Success, seen);
+        }
+
+        // a halving that does not fit: the report names the grid that ran before it
+        [Fact]
+        public void LargeDenseGrid_TheHalvingDoesNotFit_ReportsTheSparseGridThatRan()
+        {
+            GridsAlone();
+            Action<MeshOffset> set = o => { o.MaxCellRefinements = 1; o.RetryAtSuggestedCell = false; o.MaxRefinementNodes = 1; };
+            MeshOffset dense = Run(Box(), -0.2525, 0.25, false, true, set);
+            MeshOffset.PreferSparseNodes = 1;
+            MeshOffset sparse = Run(Box(), -0.2525, 0.25, false, true, set);
+            Assert.Equal(MeshOffset.Status.NotResolved, dense.ResultStatus);
+            AssertSame(dense, sparse);
+            Assert.True(dense.RefinementLimited && sparse.RefinementLimited);
+            Assert.False(dense.UsedSparseGrid);
+            Assert.True(sparse.UsedSparseGrid);
+            Assert.True(sparse.SparseStoredNodes > 0);
+        }
+
+        // the halving is chosen as for the dense grid, not by the nodes that the sparse one stored: with these limits it would be left out, and the cell stay twice as large
+        [Fact]
+        public void LargeDenseGrid_NothingFound_HalvesAsTheDenseGrid()
+        {
+            GridsAlone();
+            Action<MeshOffset> set = o => { o.MaxCellRefinements = 1; o.RetryAtSuggestedCell = false; o.MaxRefinementNodes = 800; };
+            MeshOffset dense = Run(Box(), -0.248, 0.5, false, true, set);
+            MeshOffset.PreferSparseNodes = 1;
+            MeshOffset sparse = Run(Box(), -0.248, 0.5, false, true, set);
+            Assert.Equal(0.25 * 0.248, dense.UsedCellSize, 12);
+            AssertSame(dense, sparse);
+            Assert.Equal(dense.RefinementLimited, sparse.RefinementLimited);
         }
 
         // the reports of a run do not outlive it: a sparse run, then a dense one on the same instance

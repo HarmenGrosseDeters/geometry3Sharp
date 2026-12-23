@@ -44,7 +44,8 @@ namespace g3
     public struct HeightGridReadResult
     {
         public HeightGridStatus Status;
-        /// <summary> what is wrong, with the line number where there is one; "" if Ok </summary>
+        /// <summary> what is wrong, with the line number where there is one. If Ok: "", or what a caller should know about the
+        /// grid (no node has a height, content of the file that was not used); several notes are separated by "; " </summary>
         public string Message;
         /// <summary> the grid if Status is Ok, else null </summary>
         public HeightGrid Grid;
@@ -53,6 +54,16 @@ namespace g3
         public static HeightGridReadResult Fail(HeightGridStatus status, string message)
         {
             return new HeightGridReadResult() { Status = status, Message = message };
+        }
+
+        /// <summary> an Ok result; the Message says if no node has a height, after the notes of the caller </summary>
+        internal static HeightGridReadResult Success(HeightGrid grid, double[] z, string notes = "")
+        {
+            bool empty = true;
+            for (int k = 0; k < z.Length && empty; ++k) empty = double.IsNaN(z[k]);
+            if (empty)
+                notes = (notes.Length == 0 ? "" : notes + "; ") + "no node has a height: all " + z.Length + " values are no data";
+            return new HeightGridReadResult() { Status = HeightGridStatus.Ok, Message = notes, Grid = grid };
         }
     }
 
@@ -211,7 +222,7 @@ namespace g3
                 seen[idx] = true;
                 zs[idx] = pz[k];
             }
-            return new HeightGridReadResult() { Status = HeightGridStatus.Ok, Message = "", Grid = new HeightGrid(zs, nx, ny, x0, y0, nx >= ny ? dx : dy) };
+            return HeightGridReadResult.Success(new HeightGrid(zs, nx, ny, x0, y0, nx >= ny ? dx : dy), zs);
         }
 
         /// <summary>
@@ -439,7 +450,7 @@ namespace g3
             double[] z = new double[nodes];
             for (int r = 0; r < ny; ++r)                  // the file starts with the north row
                 vals.CopyTo(r * nx, z, nx * (ny - 1 - r), nx);
-            return new HeightGridReadResult() { Status = HeightGridStatus.Ok, Message = "", Grid = new HeightGrid(z, nx, ny, x0, y0, cell) };
+            return HeightGridReadResult.Success(new HeightGrid(z, nx, ny, x0, y0, cell), z);
         }
     }
 }

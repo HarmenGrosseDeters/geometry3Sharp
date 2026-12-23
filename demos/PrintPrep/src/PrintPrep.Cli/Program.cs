@@ -1,4 +1,5 @@
 using g3;
+using gs;
 using g3.Clipper2;
 using PrintPrep.Core;
 using PrintPrep.Core.Canaries;
@@ -10,6 +11,7 @@ using PrintPrep.Core.Slicing;
 
 string command = args.Length > 0 ? args[0].ToLowerInvariant() : "canary";
 if (command == "prepare") return PrepareCommand.Run(args[1..], Console.Out, Console.Error);   // the tool itself: needs no registered run
+if (command == "compare") return CompareCommand.Run(args[1..], Console.Out, Console.Error);
 string? manifestPath = GetArg(args, "--manifest") ?? PreregistrationConfig.FindDefaultPath();
 if (manifestPath == null)
 {
@@ -32,7 +34,7 @@ return command switch
 
 static int UnknownCommand(string command)
 {
-    Console.Error.WriteLine($"Unknown command '{command}'. Supported: prepare, canary, smoke, run-stage1, run-stage2, read-check, inscribed-canary");
+    Console.Error.WriteLine($"Unknown command '{command}'. Supported: prepare, compare, canary, smoke, run-stage1, run-stage2, read-check, inscribed-canary");
     return 2;
 }
 
@@ -357,7 +359,15 @@ static bool RunPrintableCanary(PreregistrationConfig cfg)
     DMesh3 table = CanaryGenerators.CreateTable();
     Stage2Record good = Stage2Runner.RunMesh("table", "canary", table, cfg, 8);
     Stage2Record old = Stage2Runner.RunMesh("table", "canary", table, cfg, 8, FixturePlacementMode.BoundingBoxCentre);
-    bool pass = thin.Reason == "too_thin" && good.Printable && good.Overall == CheckStatus.Pass && old.Overall == CheckStatus.Unusable;
+    // a skin goes into a box of loose plates, which leaves a shell; with plates that meet it stays outside
+    string leakyVolume = Skinned(CanaryGenerators.CreateBoxOfPlates(40)), closedVolume = Skinned(CanaryGenerators.CreateBoxOfPlates(40, share: 1));
+    static string Skinned(DMesh3 m)
+    {
+        var wrap = new MeshAlphaWrap(m) { Alpha = 0.35, Offset = 0.15 };
+        return wrap.Compute() ? LostVolume.Measure(m, wrap.Result).Verdict : "no skin";
+    }
+    Console.WriteLine($"[SkinVolume] box of loose plates: {leakyVolume} | plates that meet: {closedVolume}");
+    bool pass = leakyVolume == "hollow" && closedVolume == "kept" && thin.Reason == "too_thin" && good.Printable && good.Overall == CheckStatus.Pass && old.Overall == CheckStatus.Unusable;
     Console.WriteLine($"[Printable] {(pass ? "PASS" : "FAIL")} | plate 0.2 mm: {thin.Reason} | table: printable={good.Printable} overall={good.Overall} {good.FailureSignature} | old placement: {old.Overall} {old.FailureSignature}");
     return pass;
 }

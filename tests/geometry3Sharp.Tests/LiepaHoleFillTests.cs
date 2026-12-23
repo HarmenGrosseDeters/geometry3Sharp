@@ -565,21 +565,30 @@ namespace geometry3Sharp.Tests
             Assert.True(rhShape < 5.0, $"expected well-shaped short diagonal (~4.25), got worst shape {rhShape:F3}");
         }
 
-        [Fact]
-        public void LargeLoopNearMaxLoopVertices_FillsWithinTimeBound()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+LiepaHoleFillTests.`) still select them
+        public class WallClock
         {
-            // Class 10 performance bound near MaxLoopVertices (240 vertices -> 238 triangles)
-            DMesh3 m = Annulus(240);
-            EdgeLoop loop = InnerLoop(m);
-            Assert.Equal(240, loop.VertexCount);
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            var fill = new LiepaHoleFill(m, loop);
-            Assert.True(fill.Apply(), fill.FailureReason);
-            sw.Stop();
-            Assert.Equal(238, fill.FillTriangles.Length);
-            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
-            Assert.True(Invariance.AllFinite(m));
-            Assert.True(sw.ElapsedMilliseconds < 10000, $"240-vertex loop took {sw.ElapsedMilliseconds} ms");
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class LiepaHoleFillTests
+            {
+                [Fact]
+                public void LargeLoopNearMaxLoopVertices_FillsWithinTimeBound()
+                {
+                    // Class 10 performance bound near MaxLoopVertices (240 vertices -> 238 triangles)
+                    DMesh3 m = Annulus(240);
+                    EdgeLoop loop = InnerLoop(m);
+                    Assert.Equal(240, loop.VertexCount);
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    var fill = new LiepaHoleFill(m, loop);
+                    Assert.True(fill.Apply(), fill.FailureReason);
+                    sw.Stop();
+                    Assert.Equal(238, fill.FillTriangles.Length);
+                    Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+                    Assert.True(Invariance.AllFinite(m));
+                    Assert.True(sw.ElapsedMilliseconds < 10000, $"240-vertex loop took {sw.ElapsedMilliseconds} ms");
+                }
+            }
         }
 
         [Fact]

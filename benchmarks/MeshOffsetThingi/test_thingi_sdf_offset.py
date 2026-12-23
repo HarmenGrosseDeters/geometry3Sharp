@@ -65,6 +65,17 @@ class Summary(unittest.TestCase):
         self.assertIn("| 4 | 100 | Outward | 0.02 | repair-failed |  | 22000 |", s)
         self.assertIn("| 6 | 100 | Outward | 0.02 | timeout |", s)
 
+    def test_missing_surface_table(self):
+        s = self.run_summary([
+            row(1, "ok", status="Success", ms=100, band_certified=True, uncertified_tris=0, surface_complete=True, missing_distance_over_d=0.0, centre_over_extent=16.0),
+            row(2, "defect", status="Success", ms=100, band_certified=False, uncertified_tris=0, surface_complete=False, missing_distance_over_d=0.9, defects="missing-surface",
+                peak_mb=100, centre_over_extent=16.5, rm_ms=250, rm_peak_mb=200, rm_surface_complete=True, rm_band_certified=True, rm_missing_distance_over_d=0.0),
+            row(3, "defect", status="Success", ms=100, band_certified=False, uncertified_tris=4, surface_complete=False, missing_distance_over_d=0.8, defects="band-uncertified,missing-surface",
+                peak_mb=100, rm_ms=150, rm_status="Cancelled"),
+        ])
+        self.assertIn("| Outward | 0.02 | 3 | 1 | 2 | 2 | 2 | 1 | 1 | 2 | 2.5 | 2.5 | 100 / 200 |", s)
+        self.assertIn("computed around the origin): 1", s)
+
     def test_all_empty_group(self):
         s = self.run_summary([row(1, "empty", status="Empty", ms=10)])
         self.assertIn("| Outward | 0.02 | - | - | 0 | 10 | 0 |", s)

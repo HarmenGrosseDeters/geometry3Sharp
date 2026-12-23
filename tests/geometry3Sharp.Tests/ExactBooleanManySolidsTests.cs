@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using g3;
+using gs;
 using Xunit;
 using Xunit.Abstractions;
 using Ops = g3.ExactMeshBoolean.Operations;
@@ -75,9 +76,11 @@ namespace geometry3Sharp.Tests
         {
             string closed = Closed(b.Result);
             if (closed != "") return closed;
+            // (the rounding can turn two triangles past each other at an edge where solids touch; it repairs most of them, the rest is not clean: #3379)
+            int crossed = b.RoundingClean || b.Rounding.RemainingCrossedContacts > 0 ? ContactEdgeOrder.WrongEdges(b.Result) : 0;
+            if (crossed != b.Rounding.RemainingCrossedContacts) return $"{crossed} crossed contact edges, {b.Rounding.RemainingCrossedContacts} reported";
+            if (crossed > 0) ++crossedContacts;
             if (!b.RoundingClean) { ++notClean; return ""; }
-            // (the rounding can turn two triangles past each other at an edge where solids touch: #3379, counted)
-            if (ContactEdgeOrder.WrongEdges(b.Result) > 0) ++crossedContacts;
             double diagonal = Diagonal(solids), bound = Bound(b, solids);
             double area = solids.Sum(m => m.TriangleIndices().Sum(t => m.GetTriArea(t)));
             double tolerance = 4 * bound * area + 1e-9 * diagonal * diagonal * diagonal, v = BooleanOracle.Volume(b.Result);
@@ -162,7 +165,7 @@ namespace geometry3Sharp.Tests
             output.WriteLine($"{family} {from}..{from + count - 1}: {judged} Booleans judged, {faults.Count} wrong; {notClean} reported not clean, {crossedContacts} with crossed contacts (#3379), {points} points, {rejected} cases rejected; cases with 2 to 5 solids: {string.Join(" ", withSolids.Skip(2))}");
             Assert.True(judged >= 4 * count, "too few cases judged: " + judged);
             Assert.True(notClean <= judged / 20, "too many results not clean: " + notClean);
-            Assert.True(crossedContacts <= judged / 200, "too many crossed contacts: " + crossedContacts);
+            Assert.True(crossedContacts <= judged / 500, "too many crossed contacts: " + crossedContacts);
             return string.Join("\n", faults.Take(5));
         }
 
@@ -225,6 +228,10 @@ namespace geometry3Sharp.Tests
                 else {
                     b = Run(pair, rule, op, false);
                     fault = RoundedFault(r, b, pair, rule, truth.Volume());
+                    if (fault == "" && b.Rounding.RemainingCrossedContacts > 0) {
+                        if (KnownCrossed.Contains((seed, k))) ++knownCrossed;
+                        fault = CrossedFault(b, pair, op, truth.Volume());
+                    }
                 }
                 if (fault != "") {
                     // (the two solids as code: a step of a chain cannot be made from the seed alone)
@@ -248,13 +255,31 @@ namespace geometry3Sharp.Tests
             return "";
         }
 
+        // known defect (#3379): steps (chain, step) whose sheets stay crossed, because no move of the rounding repair puts them right. About 1 in 44,000
+        // steps of such chains. Every other one counts against the limit
+        static readonly HashSet<(int Chain, int Step)> KnownCrossed = new HashSet<(int, int)> { (1003, 9) };
+        int knownCrossed;
+
+        // a step that stays crossed, known or not: it says that it is not clean, and SolidBooleanPipeline gives the right solid or none
+        static string CrossedFault(ExactMeshBoolean b, DMesh3[] pair, Ops op, double volume)
+        {
+            if (b.RoundingClean) return "crossed contact edges in a result that is called clean";
+            var pipeline = new SolidBooleanPipeline(new DMesh3(pair[0]), new DMesh3(pair[1]), op);
+            if (!pipeline.Compute()) return "";
+            string fault = BooleanOracle.CleanReason(pipeline.Result);
+            if (fault == "" && ContactEdgeOrder.WrongEdges(pipeline.Result) > 0) fault = "crossed contact edges";
+            double v = BooleanOracle.Volume(pipeline.Result);
+            if (fault == "" && Math.Abs(v - volume) > 1e-5 * volume) fault = FormattableString.Invariant($"volume {v:R}, exact {volume:R}");
+            return fault == "" ? "" : "SolidBooleanPipeline: " + fault;
+        }
+
         string RunChains(int from, int count, int most)
         {
             string faults = string.Join("\n", Enumerable.Range(from, count).Select(seed => RunChain(seed, most)).Where(f => f != "").Take(5));
-            output.WriteLine($"chains {from}..{from + count - 1}: {judged} steps judged, {notClean} reported not clean, {crossedContacts} with crossed contacts (#3379), {points} points");
+            output.WriteLine($"chains {from}..{from + count - 1}: {judged} steps judged, {notClean} reported not clean, {crossedContacts} with crossed contacts (#3379, known {knownCrossed}), {points} points");
             Assert.True(judged >= 2 * count, "too few steps judged: " + judged);
             Assert.True(notClean <= judged / 20, "too many results not clean: " + notClean);
-            Assert.True(crossedContacts <= judged / 200, "too many crossed contacts: " + crossedContacts);
+            Assert.True(crossedContacts - knownCrossed <= judged / 500, $"too many crossed contacts: {crossedContacts}, known {knownCrossed}");
             return faults;
         }
 

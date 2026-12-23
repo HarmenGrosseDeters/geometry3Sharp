@@ -187,6 +187,12 @@ Implemented from the papers, no code taken over. Hu et al.'s implementation buil
 | The remesher the guard runs in (splits, collapses, flips, tangential smoothing, projection) | M. Botsch, L. Kobbelt, *A Remeshing Approach to Multiresolution Modeling*, SGP 2004 (the upstream `Remesher`) |
 | The band test of new triangles, the certified Hausdorff distance, the exact self-intersection count, the topology and nesting reading | this library (`TriangleDeviationBounds.IsWithin` as in `Reducer.MaxDeviation`, `MeshHausdorffDistance.CertifiedUpper` #742, `MeshRepairMetrics.SelfIntersections`, `MeshTopologySummary`, `MeshPostRepairCleanup`); the plan: [design/CERTIFIED_REMESHING.md](../design/CERTIFIED_REMESHING.md) section 10 |
 
+`Remesher.SeparateSweeps`: the order of the steps (split, collapse, flip, relax, project) is that of M. Botsch, L. Kobbelt, *A Remeshing Approach to Multiresolution Modeling*, SGP 2004; the test that a collapse leaves no edge above the split length is part of the usual textbook form of that method (M. Botsch et al., *Polygon Mesh Processing*, 2010; cited from memory, not read again). Written for this library's edge loop, no code taken over.
+
+`Remesher.KeepNarrowGaps`: smoothing within the tangent plane is the tangential relaxation of the same paper; a limit on the turn of the normals in a collapse is common in mesh simplification (eg J. Cohen et al., *Simplification Envelopes*, SIGGRAPH 1996, and the flip test of M. Garland, P. S. Heckbert, SIGGRAPH 1997; cited from memory, not read again). The angle of 20 degrees was chosen on ten models and checked on 200.
+
+The rerun of `GuardedRemesh` (run a pass, test the whole mesh, undo and repeat it with the guard near the crossings) is this library's own. Related: *PaMO: Parallel Mesh Optimization for Intersection-Free Low-Poly Modeling on the GPU*, arXiv 2509.05595, 2025, undoes the edge collapses of a parallel step that made crossings and tests again until none is left; only the paper was looked at.
+
 ## Curvature-adaptive remesh sizing (`RemeshSizing.FromCurvature`)
 
 Papers only.
@@ -231,6 +237,8 @@ fTetWild is run as a black box only (`.github/workflows/tet-compare.yml` and, as
 | Stage 2 additions (`TetMeshImprover`, TET_MESHING.md section 16): edge splits with roll-back (interior edges, boundary edges in place, the new vertex smoothed, undone unless the neighbourhood's worst angle rises) and contraction of an interior vertex into a neighbour under the link condition; the shape classes of the diagnosis | Vertex insertion with roll-back: B. M. Klingner, J. R. Shewchuk, *Aggressive tetrahedral mesh improvement*, IMR 2007 (paper only; Stellar not read). Link condition: T. K. Dey, H. Edelsbrunner, S. Guha, D. V. Nekhayev, *Topology preserving edge contraction*, Publ. Inst. Math. (Beograd) 66, 1999. Shape classes: S.-W. Cheng, T. K. Dey, H. Edelsbrunner, M. A. Facello, S.-H. Teng, *Sliver exudation*, J. ACM 2000 |
 | Stage 2 rescue phase (`TetMeshImprover`, TET_MESHING.md section 17.11): smoothing along the active-set direction, the least-norm point of the convex hull of the near-worst tets' gradients (Gilbert's iteration) | L. A. Freitag, M. T. Jones, P. E. Plassmann, *An efficient parallel algorithm for mesh smoothing*, IMR 1995; E. G. Gilbert, *An iterative procedure for computing the minimum of a quadratic form on a convex set*, SIAM J. Control 4, 1966 |
 | Stage 2 option `MaxDihedralDegrees` (`TetMeshImprover`): the objective min(smallest dihedral, F + G - largest dihedral) on both ends of the dihedral range | B. M. Klingner, *Tetrahedral Mesh Improvement*, PhD thesis, UC Berkeley, 2009, ch. 3-5 (paper only; Stellar not read); the guard and the staged first phase are our own |
+| Prototype options `InPlaneInsertion`, `StopAtFirstPercentile` (`TetMeshImprover`, internal, off): a point on a boundary edge, a boundary face or inside a bad tet, with a cavity grown while the worst new tet improves | B. M. Klingner, J. R. Shewchuk, *Aggressive tetrahedral mesh improvement*, IMR 2007 (paper only; Stellar not read); the stop at the target is our own |
+| Recut of flat faces before the exact mesher (`benchmarks/TetCdtReference/FlatFlips.cs`): Delaunay flips inside flat regions, longest-edge splits of needle triangles | C. L. Lawson, *Software for C1 surface interpolation*, 1977; M.-C. Rivara, *New longest-edge algorithms for the refinement and/or improvement of unstructured triangulations*, IJNME 40, 1997 (method known from the literature, papers not read in full) |
 | Sliver removal | S.-W. Cheng, T. K. Dey, H. Edelsbrunner, M. A. Facello, S.-H. Teng, *Sliver exudation*, J. ACM 2000; J. Tournois, R. Srinivasan, P. Alliez, *Perturbing slivers in 3D Delaunay meshes*, IMR 2009; J. Tournois, C. Wormser, P. Alliez, M. Desbrun, *Interleaving Delaunay refinement and optimization for practical isotropic tetrahedron mesh generation*, ACM TOG 28(3), 2009; B. M. Klingner, J. R. Shewchuk, *Aggressive tetrahedral mesh improvement*, IMR 2007; J. R. Shewchuk, *Two discrete optimization algorithms for the topological improvement of tetrahedral meshes* |
 | Envelope and lattice approaches | Y. Hu et al., *Tetrahedral meshing in the wild*, ACM TOG 37(4), 2018; Y. Hu, T. Schneider, B. Wang, D. Zorin, D. Panozzo, *Fast tetrahedral meshing in the wild*, ACM TOG 39(4), 2020 (arXiv 1908.03581, abstract read); F. Labelle, J. R. Shewchuk, *Isosurface stuffing: fast tetrahedral meshes with good dihedral angles*, ACM TOG 26(3), 2007 (read in full 2026-11-22; the benchmark prototype `benchmarks/TetMeshBenchmark/Stuffing.cs` is written from its sections 3.1-3.3) |
 | Dihedral-floor spike (research/TET_DIHEDRAL_FLOOR_SPIKE_2026-11.md; no library code) | L. Diazzi, J. Dai, D. Panozzo, M. Attene, *Surface chamfering for robust tetrahedral meshing*, ACM TOG 45(4), 2026, DOI 10.1145/3811395 (paper only; its reference implementation was not opened) |
@@ -603,6 +611,25 @@ Design and measured metrics: [design/POLYHEDRAL_CUT_CELL_MESHING.md](../design/P
 | Output-sensitive box intersection, the lowest-corner rule of duplicate avoidance (held) | A. Zomorodian, H. Edelsbrunner, *Fast software for box intersections*, IJCGA 12(1-2):143-172, 2002 (abstract; no library code read) |
 | The exact sweep on the sphere around the hub (held; the predicate degrees in the GX brainstorm of #2230) | J.-D. Boissonnat, F. P. Preparata, *Robust plane sweep for intersecting segments*, SIAM J. Comput. 29(5):1401-1421, 2000; I. J. Balaban, *An optimal algorithm for finding segments intersections*, SoCG 1995, 211-219 (records and abstracts only) |
 
+## Tets on the input surface (`MeshTetrahedralization.KeepInputSurface`, `mesh_ops/ExactMeshTetCdt*.cs`, #3297)
+
+Own code, written after the reference below; papers only, no external code read or ported (TetGen, CGAL and the CDT of Diazzi et al. are GPL / AGPL / LGPL).
+
+| Part | Source |
+|---|---|
+| Incremental Delaunay tetrahedralization | Bowyer 1981 and Watson 1981 (as in the reference below) |
+| Split points of edges that share a vertex on common shells (distances that are powers of two) | J. R. Shewchuk, *Delaunay refinement algorithms for triangular mesh generation*, Comput. Geom. 22(1-3):21-74, 2002 (concentric shells after J. Ruppert, J. Algorithms 18(3), 1995) |
+| Edges by splitting, faces by filling the hole of the crossed cells on both sides | H. Si, K. Gaertner, IMR 14, 2005, through the design note [TET_CDT_DESIGN.md](../design/TET_CDT_DESIGN.md) |
+| Inside cells: winding number by walking over the cells and counting input triangles crossed | own; the definition as in A. Jacobson, L. Kavan, O. Sorkine-Hornung, *Robust inside-outside segmentation using generalized winding numbers*, ACM TOG 32(4), 2013 |
+| Point insertion on faces and edges in the improver | B. M. Klingner, J. R. Shewchuk, *Aggressive tetrahedral mesh improvement*, IMR 16, 2007 |
+
+## Tets within a tolerance of the input (`MeshTetrahedralization.SurfaceTolerance`, #2964)
+
+| Part | Source |
+|---|---|
+| The surface may move within a small envelope, so that slivers at it can be cured | idea from Y. Hu, T. Schneider, B. Wang, D. Zorin, D. Panozzo, *Fast tetrahedral meshing in the wild*, ACM TOG 39(4), 2020; paper only, its code was run as a black box for comparison and not read |
+| Everything else | own parts of the library: exact union, `Reducer` and `RemeshQualityPass` within a tolerance, `KeepInputSurface`, `TriangleDeviationBounds` |
+
 ## Exact CDT reference for tetrahedral meshing (`benchmarks/TetCdtReference`, #2736)
 
 | Part | Source |
@@ -635,6 +662,7 @@ Implemented from published papers only; **no external code read or ported**. Reu
 |---|---|
 | Collision-aware concavity `max(H_b, k * R_v)`, MCTS look-ahead cutting-plane search (Algorithm 2), ternary plane refinement, and greedy hull merging | X. Wei, M. Liu, Z. Ling, H. Su, *Approximate Convex Decomposition for 3D Meshes with Collision-Aware Concavity and Tree Search* (CoACD), ACM TOG 41(4), SIGGRAPH 2022, arXiv:2205.02961 |
 | Axis-aligned hierarchical plane decomposition baseline and vertex-capped bounding hull concept | K. Mamou, E. Lengyel, A. Peters, *Volumetric Hierarchical Approximate Convex Decomposition* (V-HACD), Game Engine Gems 3, 2016 |
+| Search score with the total excess volume of the hulls, a term for the section area and one for the balance of the volumes (#3130) | own choice after measurements ([CONVEX_DECOMPOSITION.md](../design/CONVEX_DECOMPOSITION.md) section 5); volume, balance and symmetry terms as such are known from V-HACD (row above) |
 | Concave-edge cutting-plane proposals for ACD | D. Thul, S. Ladický, M. Pollefeys, *Approximate Convex Decomposition and Transfer for Animated Meshes*, ACM TOG 37(6), 2018 |
 | Exact 3D Quickhull (reused via `g3.ConvexHull3`) | C. B. Barber, D. P. Dobkin, H. Huhdanpaa, *The Quickhull Algorithm for Convex Hulls*, ACM TOMS 22(4):469-483, 1996 |
 | Certified boundary Hausdorff distance (`MeshHausdorffDistance.CertifiedUpper`) | L. Sacht, A. Jacobson, *Cascading Upper Bounds for Triangle Soup Pompeiu-Hausdorff Distance*, SGP 2024 |

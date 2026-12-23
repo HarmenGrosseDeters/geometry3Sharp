@@ -30,7 +30,7 @@ static partial class Program
     {
         CultureInfo.DefaultThreadCurrentCulture = ci;
         CultureInfo.CurrentCulture = ci;
-        if (args.Length < 2 || args.Length > 3) { Console.Error.WriteLine("usage: RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|repair|sweep|convex> [budget_s]"); return 1; }
+        if (args.Length < 2 || args.Length > 3) { Console.Error.WriteLine("usage: RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|repair|sweep|sweep_planes|convex> [budget_s]"); return 1; }
         string id = Path.GetFileNameWithoutExtension(args[0]);
         string module = args[1];
         if (args.Length > 2) budgetS = double.Parse(args[2], ci);
@@ -42,7 +42,8 @@ static partial class Program
         row["tris_in"] = mesh.TriangleCount; row["verts_in"] = mesh.VertexCount; row["diag"] = diag;
         var cc = new MeshConnectedComponents(mesh); cc.FindConnectedT();
         row["parts_in"] = cc.Components.Count;
-        ulong seed = SeedOf(id, module);
+        sweepPlanes = module == "sweep_planes";
+        ulong seed = SeedOf(id, sweepPlanes ? "sweep" : module);
         try {
             switch (module) {
                 case "geodesic": Geodesic(mesh, diag, seed); break;
@@ -57,7 +58,7 @@ static partial class Program
                 case "slice2d": Slice2d(mesh, diag, seed); break;
                 case "repair": RepairModule(mesh, diag, seed); break;
                 case "alphawrap_frame": AlphaFrame(mesh, diag, seed); break;
-                case "sweep": Sweep(mesh, diag, seed, id); break;
+                case "sweep": case "sweep_planes": Sweep(mesh, diag, seed, id); break;
                 case "convex": Convex(mesh); break;
                 default: Console.Error.WriteLine("unknown module"); return 1;
             }
@@ -487,8 +488,8 @@ static partial class Program
                             minimalReason = f.FailureReason;
                             break;
                         }
-                        case "smoothed": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; row[k + "_guard_retried"] = f.VolumeGuardRetried; row[k + "_guard_change"] = f.VolumeChange; row[k + "_fallback"] = f.ConstrainedFallbackUsed; break; }
-                        case "smoothed0": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge, VolumeGuard = 0, FallBackToConstrained = false }; ok = f.Apply(); fillTris = f.FillTriangles; break; }
+                        case "smoothed": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; row[k + "_guard_retried"] = f.VolumeGuardRetried; row[k + "_guard_change"] = f.VolumeChange; row[k + "_fallback"] = f.ConstrainedFallbackUsed; row[k + "_remeshed"] = f.SurroundingsRemeshed; break; }
+                        case "smoothed0": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge, KeepSurroundings = false, VolumeGuard = 0, FallBackToConstrained = false }; ok = f.Apply(); fillTris = f.FillTriangles; break; }
                         case "liepa": { var f = new LiepaHoleFill(m, lp); ok = f.Apply(); fillTris = f.FillTriangles; break; }
                         case "biharmonic": { var f = new BiharmonicHoleFill(m, lp) { MaxFillTriangles = 200000 }; ok = f.Apply(); fillTris = f.FillTriangles; if (!ok) row[k + "_reason"] = Head(f.FailureReason); break; }
                         default: { var f = new AutoHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; row[k + "_used"] = f.UsedFill; break; }
@@ -563,7 +564,7 @@ static partial class Program
                 }
                 double fillArea = fillTris.Sum(t => m.GetTriArea(t));
                 // (#2749, owner OK 2026-12-17: the area of the fill is judged against the surface it replaces: the removed hole plus the triangles of the punched mesh that the filler
-                // took away with it (SmoothedHoleFill remeshes the ring around the hole unless ConstrainToHoleInterior is set; against the removed area alone every small hole "blew up", about 10x at 20 triangles).
+                // took away with it (SmoothedHoleFill with KeepSurroundings = false remeshes the ring around the hole; against the removed area alone every small hole "blew up", about 10x at 20 triangles).
                 // The raw ratio stays in the row as _area_ratio_raw)
                 double replacedOld = 0;
                 {

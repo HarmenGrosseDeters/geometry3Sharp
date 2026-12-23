@@ -382,15 +382,15 @@ namespace geometry3Sharp.Tests
         {
             // a unit box with an open sheet through its top face, half of it outside: the box is the result
             DMesh3 input = MeshRobustRepairLostOutsideTests.BoxWithSheetThroughTop();
-            bool wallLost;
+            bool wallLost, sheetLost;
             double lostShare;
-            DMesh3 result = MeshRepairExample.RepairAndCheckWalls(input, out wallLost, out lostShare);
+            DMesh3 result = MeshRepairExample.RepairAndCheckWalls(input, out wallLost, out sheetLost, out lostShare);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(result));
             Assert.InRange(Volume(result), 1 - 1e-9, 1 + 1e-9);
-            Assert.True(wallLost);
+            Assert.True(sheetLost && !wallLost);
             Assert.InRange(lostShare, 0.05, 0.056);
-            MeshRepairExample.RepairAndCheckWalls(Sphere(1, Vector3d.Zero), out wallLost, out lostShare);
-            Assert.False(wallLost);
+            MeshRepairExample.RepairAndCheckWalls(Sphere(1, Vector3d.Zero), out wallLost, out sheetLost, out lostShare);
+            Assert.False(wallLost || sheetLost);
             Assert.Equal(0.0, lostShare);
         }
 
@@ -1112,6 +1112,24 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TetKeepSurfaceExample_FillsThePlateItself()
+        {
+            TetMesh3 tets = TetKeepSurfaceExample.Run(out double drift);
+            Assert.NotNull(tets);
+            Assert.Null(TetMeshQuality.NotValidReason(tets));
+            Assert.InRange(System.Math.Abs(drift), 0, 1e-12);
+        }
+
+        [Fact]
+        public void TetSurfaceToleranceExample_FillsTheBallWithinTheTolerance()
+        {
+            TetMesh3 tets = TetSurfaceToleranceExample.Run(out bool usedFallback);
+            Assert.NotNull(tets); Assert.False(usedFallback);
+            Assert.Null(TetMeshQuality.NotValidReason(tets));
+            Assert.InRange(tets.Tets.Count, 1, 5000);
+        }
+
+        [Fact]
         public void VolumetricUntanglerExample_UntanglesTangledTetGrid()
         {
             VolumetricUntangleResult res = VolumetricUntanglerExample.Run();
@@ -1586,6 +1604,20 @@ namespace geometry3Sharp.Tests
             Assert.Single(pipe.Report.RepairedInputs);
             Assert.Equal("MeshMiteredOffset", pipe.Report.RepairedInputs[0].Method);
             Assert.Equal(4.3225, Volume(pipe.Result), 4);
+        }
+
+        [Fact]
+        public void SolidFractureExample_BreaksABoxIntoCleanPieces()
+        {
+            SolidFracture f = SolidFractureExample.BreakABox();
+            Assert.True(f.Status == SolidFractureStatus.Success, f.Error);
+            Assert.True(f.Pieces.Count > 10);
+            double sum = 0;
+            foreach (SolidFracture.Piece p in f.Pieces) {
+                Assert.True(p.Mesh.IsClosed());
+                sum += p.Volume;
+            }
+            Assert.InRange(sum, 16 - 1e-9, 16 + 1e-9);
         }
 
         [Fact]

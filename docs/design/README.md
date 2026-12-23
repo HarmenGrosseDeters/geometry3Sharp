@@ -52,6 +52,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [EXACT_BOOLEAN_OWN_MESH_CERTIFICATE.md](EXACT_BOOLEAN_OWN_MESH_CERTIFICATE.md) | Own-mesh open classification: footprint filter (B1) versus per-triangle certificate (B2), ranked |
 | [EXACT_IMPRINT.md](EXACT_IMPRINT.md) | Exact surface imprinting (`ExactMeshImprint`) without classification |
 | [EXACT_MESH_PARTITION.md](EXACT_MESH_PARTITION.md) | Patch cell-graph DFS (`4A-1`) & multi-material cellular complexes (`2B` `ExactMeshPartition`, Policy R2 coupled rounding) |
+| [SOLID_FRACTURE.md](SOLID_FRACTURE.md) | Breaking a solid into pieces that fit (`SolidFracture`): cell construction, why there are no gaps, registered checks and real-data results |
 | [EXACT_PARTITION_COUPLED_ROUNDING.md](EXACT_PARTITION_COUPLED_ROUNDING.md) | Complex-aware coupled rounding escalation in `ExactMeshPartition` (on by default, public `EnableCoupledEscalation` opt-out): ablation (`B0`–`B3`, no LP, no cap flips), blind verification, and Tier-L non-inversion, drift, anti-tunneling & termination proofs |
 | [TOLERANCE_BAND_BOOLEAN.md](TOLERANCE_BAND_BOOLEAN.md) | Certified 3-valued tolerance-band / interval-solid booleans (`ToleranceBandBoolean`) via `ExactMeshPartition`, supervaluation + Kleene `K_3` fallback cap, surface-profile scope, and `#2080` dual baseline |
 | [EXACT_MINKOWSKI_SUM.md](EXACT_MINKOWSKI_SUM.md) | Exact 3D Minkowski sum (`ExactMeshMinkowskiSum`): Path 1 convex⊕convex (exact integer 3D Quickhull) and Path 2b general⊕convex (coplanar convex patch sweep + `ExactMeshBoolean` union), pre/post-rounding volumes, support & membership oracles |
@@ -198,6 +199,8 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 |---|---|
 | [TET_MESHING.md](TET_MESHING.md) | Tetrahedral meshing (`MeshTetrahedralization`, `TetMeshWriter`, stages P1–P5) |
 | [TET_CDT_DESIGN.md](TET_CDT_DESIGN.md) | P4(c) design study (2026-12-13): input-conforming exact CDT after Diazzi et al. 2023, kernel gap, optional exact-resolve repair, quality after the CDT, cost, staged spike with stop rules (#2736) |
+| [TET_SURFACE_TOLERANCE.md](TET_SURFACE_TOLERANCE.md) | Tets of a simplified copy within a tolerance of the input, the wrap as fallback (`SurfaceTolerance`, opt-in, #2964): steps, limits, measurements |
+| [TET_KEEP_SURFACE.md](TET_KEEP_SURFACE.md) | Tet meshes that keep the input surface (`KeepInputSurface`, opt-in, #3297): steps, API, refusals, acceptance rule |
 | [POLYHEDRAL_CUT_CELL_MESHING.md](POLYHEDRAL_CUT_CELL_MESHING.md) | Exact symbolic polyhedral & cut-cell volumetric meshing from `ExactMeshPartition` (`PolyhedralMesh3`, `PolyhedralCutCellMesher`) |
 | [QUAD_REMESHING.md](QUAD_REMESHING.md) | Quad remeshing (`CrossField`, `PositionField`, `QuadRemesher`, `DPolyMesh`) |
 | [QUAD_REMESHER_ALGORITHM.md](QUAD_REMESHER_ALGORITHM.md) | High-level algorithm of `QuadRemesher` (Q0–Q6: `CrossField`, `IntegrableFrames`, `PositionField`, extraction/repairs, `QuadFlowRepair`, `QuadHoleFill`, retry ladder, Thingi10K `#2535` limits) |

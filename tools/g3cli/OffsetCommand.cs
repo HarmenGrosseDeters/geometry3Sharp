@@ -10,7 +10,7 @@ namespace g3cli
     /// <summary>
     /// offset: the offset surface of a closed mesh by marching cubes on a signed distance grid (docs/design/CLI_MCP_UPDATE.md section 1,
     /// owner decision Q1: LinearEdges as an option, enclosure_claim "none"), or, opt-in with method mesh_offset, by gs.MeshOffset
-    /// (docs/design/MESH_OFFSET.md section 10: a one-sided band certificate, enclosure_claim "band"; coordinator decision 2026-11-13,
+    /// (docs/design/MESH_OFFSET.md section 10: a band certificate, enclosure_claim "band"; coordinator decision 2026-11-13,
     /// the default stays sdf_mc).
     /// </summary>
     public static partial class Commands
@@ -29,10 +29,10 @@ namespace g3cli
                     "The result states enclosure_claim \"none\": this command promises nothing about the offset surface enclosing the input; the signed distance of a mesh is sampled in float and is " +
                     "not the exact 1-Lipschitz field the enclosure recipe (docs/design/CONSERVATIVE_MC_AUDIT.md) assumes. Inputs that are not closed, or whose triangles face inward (negative volume), are refused (the sign comes from the inside test; a mesh with some components inside out is not detected). " +
                     "method mesh_offset (opt-in) uses MeshOffset instead: dual contouring of the exact distance field with sharp creases where offset sheets meet, the self-intersection test decided exactly " +
-                    "(self_intersection_free), and a proven one-sided band (band_deviation: every point of the result has a signed distance within that of distance; band_certified: within half a cell); " +
+                    "(self_intersection_free), and a proven band (band_deviation: every point of the result has a signed distance within that of distance; missing_bound: every point of the offset surface is within that of the result; band_certified: both within half a cell, so no part of the offset surface is missing); " +
                     "enclosure_claim is then \"band\". It needs a cell of at most half of |distance| (cell_size or relative_cell_size as for sdf_mc; default |distance| / 4), max_cells bounds its grid nodes, root_mode other than " +
                     "single_lerp and root_steps are refused, and the input must also be free of self-intersections (not checked; the inside test assumes it). " +
-                    "Its result reports band_deviation, band_certified, uncertified_triangles and self_intersection_free (with a warning when one of them is not clean; " +
+                    "Its result reports band_deviation, band_certified, uncertified_triangles, surface_complete, missing_bound, missing_points and self_intersection_free (with a warning when one of them is not clean; " +
                     "enclosure_claim is \"none\" if the band bound is not finite) instead of the sdf_mc fields cells, grid_cells, root_mode and root_steps; both report method.",
             };
             c.Params.Add(Input());
@@ -47,6 +47,7 @@ namespace g3cli
                 "(about 17 bytes each: 16 million nodes are about 270 MB; MeshOffset's own limit of 2^28 nodes applies above)"));
             c.Params.Add(new Param("refine_uncertified", ParamType.Boolean, "method mesh_offset: contour the cells around uncertified triangles again at finer cells (MeshOffset.RefineUncertified); changes only results that are not certified") { Default = false });
             c.Params.Add(new Param("fallback_to_finer_cell", ParamType.Boolean, "method mesh_offset: compute a result that is still not certified once more at half the cell (MeshOffset.FallbackToFinerCell, up to 8 times the grid nodes, within max_cells)") { Default = false });
+            c.Params.Add(new Param("refine_missing_surface", ParamType.Boolean, "method mesh_offset: where a part of the offset surface is missing (thinner than about a cell), contour the cells around it again at finer cells (MeshOffset.RefineMissingSurface); changes only results with surface_complete false") { Default = false });
             c.Params.Add(new Param("parallel", ParamType.Boolean, "use all cores (the result does not depend on it)") { Default = true });
             c.Params.Add(SelfIntersections());
             c.Params.Add(Binary());
@@ -65,8 +66,8 @@ namespace g3cli
                 bool meshOffset = args.String("method") == "mesh_offset";
                 if (meshOffset && (rootMode != "single_lerp" || args.Has("root_steps")))
                     throw new CommandException(ResultCodes.InvalidArguments, "root_mode and root_steps are options of method sdf_mc (mesh_offset places its vertices by dual contouring)");
-                if (!meshOffset && (args.Bool("refine_uncertified") || args.Bool("fallback_to_finer_cell")))
-                    throw new CommandException(ResultCodes.InvalidArguments, "refine_uncertified and fallback_to_finer_cell are options of method mesh_offset");
+                if (!meshOffset && (args.Bool("refine_uncertified") || args.Bool("fallback_to_finer_cell") || args.Bool("refine_missing_surface")))
+                    throw new CommandException(ResultCodes.InvalidArguments, "refine_uncertified, fallback_to_finer_cell and refine_missing_surface are options of method mesh_offset");
                 if (args.Has("root_steps")) {
                     if (rootMode != "lerp_steps" && rootMode != "bisection")
                         throw new CommandException(ResultCodes.InvalidArguments, "'root_steps' is an option of root_mode lerp_steps and bisection");
@@ -167,7 +168,8 @@ namespace g3cli
                     $"method mesh_offset needs a cell of at most half of |distance| (cell {cell:G4}, distance {distance:G4}): use a smaller cell_size or relative_cell_size");
             long maxNodes = Math.Min(maxCells, 1L << 28);   // MeshOffset refuses grids above 2^28 nodes whatever MaxGridNodes says
             var o = new gs.MeshOffset(input, distance) { CellSize = cell, MaxGridNodes = maxNodes, UseParallel = args.Bool("parallel"),
-                RefineUncertified = args.Bool("refine_uncertified"), FallbackToFinerCell = args.Bool("fallback_to_finer_cell") };
+                RefineUncertified = args.Bool("refine_uncertified"), FallbackToFinerCell = args.Bool("fallback_to_finer_cell"),
+                RefineMissingSurface = args.Bool("refine_missing_surface") };
             o.MaxStoredNodes = Math.Min(o.MaxStoredNodes, maxNodes);   // the sparse grid (where the dense one exceeds the limit) is bounded by the same --max-cells
             try {
                 o.Compute();
@@ -206,25 +208,30 @@ namespace g3cli
             bool bandFinite = double.IsFinite(o.BandDeviation);
             if (!bandFinite)
                 warnings.Add("the band bound is not finite (a triangle bound was not finite): enclosure_claim none");
-            else if (!o.BandCertified)
+            else if (o.UncertifiedTriangles > 0 || (!o.BandCertified && o.SurfaceComplete))
             {
-                // name the options that certify most of these results, as long as one is off
+                // name the options that bring most of these results within the band, as long as one is off
                 var options = new List<string>();
                 if (!args.Bool("refine_uncertified")) options.Add("refine_uncertified");
                 if (!args.Bool("fallback_to_finer_cell")) options.Add("fallback_to_finer_cell");
-                warnings.Add($"the band is not certified within half a cell: {o.UncertifiedTriangles} triangles exceed it, the proven bound is band_deviation"
-                    + (options.Count == 2 ? $"; {options[0]} and {options[1]} certify most such results (slower)"
-                        : options.Count == 1 ? $"; {options[0]} certifies most such results (slower)" : "")
+                warnings.Add($"the result is not proven to be within half a cell of the offset distance: {o.UncertifiedTriangles} triangles exceed it, the proven bound is band_deviation"
+                    + (options.Count == 2 ? $"; {options[0]} and {options[1]} bring most such results within it (slower)"
+                        : options.Count == 1 ? $"; {options[0]} brings most such results within it (slower)" : "")
                     + (o.FinerCellTried && o.FinerCellStatus == gs.MeshOffset.Status.GridTooLarge
                         ? "; the finer grid of fallback_to_finer_cell did not fit the node limits (max_cells; at most 10 million stored nodes)" : ""));
             }
             if (!o.SelfIntersectionFree)
                 warnings.Add("the result has self-intersections that the repair could not remove");
+            if (!o.SurfaceComplete)
+                warnings.Add((o.MissingPoints > 0 ? "a part of the offset surface is missing in the result (thinner than about a cell): it is up to missing_bound away"
+                        : "the result is not proven to hold all of the offset surface: a part of it can be up to missing_bound away")
+                    + (args.Bool("refine_missing_surface") ? "; a smaller cell_size can bring it back" : "; refine_missing_surface brings most such parts back (slower)"));
             MeshFiles.Write(args.String("output"), o.Result, args.Bool("binary"), warnings: warnings);
             var r = new JsonObject() {
                 ["input"] = args.String("input"), ["output"] = args.String("output"), ["offset_status"] = "ok", ["method"] = "mesh_offset",
                 ["distance"] = distance, ["cell_size"] = o.UsedCellSize,
                 ["band_deviation"] = MeshReport.Num(o.BandDeviation), ["band_certified"] = o.BandCertified, ["uncertified_triangles"] = o.UncertifiedTriangles,
+                ["surface_complete"] = o.SurfaceComplete, ["missing_bound"] = MeshReport.Num(o.MissingBound), ["missing_points"] = o.MissingPoints,
                 ["self_intersection_free"] = o.SelfIntersectionFree, ["enclosure_claim"] = bandFinite ? "band" : "none",
             };
             r["input_mesh"] = inputMetrics;

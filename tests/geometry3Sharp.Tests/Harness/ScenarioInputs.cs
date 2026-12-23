@@ -42,9 +42,9 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary> the plain Remesher of RemeshExample, projected onto a copy of the input; boundary edges fixed if asked </summary>
-        public static void Remesh(DMesh3 m, double edgeLength, int passes, bool fixBoundary)
+        public static void Remesh(DMesh3 m, double edgeLength, int passes, bool fixBoundary, bool separateSweeps = true)
         {
-            var r = new Remesher(m) { MinTriangleQuality = 0 };
+            var r = new Remesher(m) { MinTriangleQuality = 0, SeparateSweeps = separateSweeps, KeepNarrowGaps = separateSweeps };
             r.SetTargetEdgeLength(edgeLength);
             r.SetProjectionTarget(MeshProjectionTarget.Auto(m));
             if (fixBoundary) MeshConstraintUtil.FixAllBoundaryEdges(r);

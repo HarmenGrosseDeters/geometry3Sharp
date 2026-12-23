@@ -97,6 +97,19 @@ namespace gs
         public bool ClosedSurface;
         /// <summary> with RepairOnRefusal: SolidBooleanPipeline.OpenShare of the input (NaN for a repair by InputRepair). VolumeIoU compares the copy with what the winding number makes of the open input, so it does not show a large missing part; this does </summary>
         public double OpenShare = double.NaN;
+        /// <summary>
+        /// with MeshAutoRepair: components that run against the solid around them in the input, as the wall of a hollow space does, but of which the repair kept half or less, so that the input does not
+        /// say what they were. They are filled, and Report.RepairVolumeNotConfirmed is set
+        /// </summary>
+        public int UnclearHollowSpaces;
+        /// <summary>
+        /// with MeshRobustRepair: the shells inside the solid of the input that run the same way as it (MeshRobustRepair.UnclearShellsFilled), eg the wall of a hollow space with the wrong
+        /// orientation. The input does not say which it is; they are taken for solid (nonzero rule), so a cut does not open them. For an input that needs no repair see
+        /// SolidBooleanReport.InputsWithWindingOutsideZeroOne. Not a fault by itself
+        /// </summary>
+        public int UnclearShellsFilled;
+        /// <summary> with MeshRobustRepair: the repair had filled a hollow space and its wall was put back (MeshRobustRepair.HollowSpacesPutBack) </summary>
+        public bool HollowSpacesPutBack;
         /// <summary> with RepairOnRefusal: the copy was taken from RepairOnRefusalCache, no repair ran </summary>
         public bool Reused;
     }
@@ -359,7 +372,7 @@ namespace gs
         /// <summary>
         /// with RepairOnRefusal: the result was made from repaired copies and differs from the operation on the inputs as given (RepairResultError, SolidBooleanPipeline.RepairOnRefusalMaxResultError) or lost a part of them (RepairLostParts),
         /// or an input was open so wide that nobody can know the missing part (RepairOnRefusalMarkOpenShare), or the step
-        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair): look at the result. Not a refusal
+        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces) or the result with its copy may differ from the operation on the inputs as given: look at the result. Not a refusal
         /// </summary>
         public bool RepairVolumeNotConfirmed;
         /// <summary>
@@ -636,11 +649,13 @@ namespace gs
             /// is used as before; the check runs only for repaired inputs). That also refuses a flat sheet, whose fill lies on it
             /// (coincident faces count). A sheet whose fill neither crosses nor touches it (eg a U-shaped sheet, whose fill closes
             /// its opening) still gives a closed copy that encloses the wrong solid, with Status Success. Use it only for
-            /// inputs known to be solids with small holes
+            /// inputs known to be solids with small holes. MeshAutoRepair orients every component outward; the pipeline turns the walls of
+            /// hollow spaces back as the input as given has them, and counts those of which too little is left to say what they were (SolidBooleanInputRepair.UnclearHollowSpaces). Each copy is compared with the input
+            /// by sample points: one that clearly lost or added more than RepairOnRefusalMaxResultError of the solid is used only if no wider weld gives a better one. The result is compared so with the inputs as given: OpenInput where it is clearly wrong (#3414)
             /// </summary>
             AutoRepair = 1,
             /// <summary>
-            /// MeshAutoRepair, and if the copy is still not closed, MeshRobustRepair of the input (it may solidify or wrap: the geometry
+            /// MeshAutoRepair, and if the copy is still not closed, or lost a part of the solid and the run with it fails, MeshRobustRepair of the input (it may solidify or wrap: the geometry
             /// can change). A MeshRobustRepair result is used only if its Apply() is true: a refused one (false, eg an unclean solidify or wrap such as self-intersections, ThinShellWrap, a lost part,
             /// NestingAmbiguous, ScaleDisparity (a clean mesh flagged only by the degenerate-area diagnostic, components far apart compared with their size); the mesh may be closed but is not a clean repair of the input) is not used and the run fails with Status OpenInput,
             /// Error naming the ResultReason. A MeshAutoRepair copy that self-intersects where the input does not is refused as with AutoRepair
@@ -1248,7 +1263,7 @@ namespace gs
         Vector3d lastRoundingDefectAt;
         int lastRoundingRemainingIntersections;
         int lastRoundingRemainingDegenerate;
-        int lastRoundingRemainingFalseContacts;
+        int lastRoundingRemainingFalseContacts, lastRoundingRemainingCrossedContacts;
         List<int> lastInsideOutInputs;
         VerificationModes failedVerificationChecks;
         bool failedIntentEmptyAfterRounding;
@@ -1269,13 +1284,15 @@ namespace gs
             lastRoundingDefectAt = Vector3d.Zero;
             lastRoundingRemainingIntersections = 0;
             lastRoundingRemainingDegenerate = 0;
-            lastRoundingRemainingFalseContacts = 0;
+            lastRoundingRemainingFalseContacts = lastRoundingRemainingCrossedContacts = 0;
             lastInsideOutInputs = null;
             failedVerificationChecks = VerificationModes.None;
             failedIntentEmptyAfterRounding = false;
             lastSheetHasWitnessPoint = false;
             lastSheetWitnessPoint = Vector3d.Zero;
-            lastOpenRepairFailedInput = -1;
+            lastOpenRepairFailedInput = lastClosedInput = -1;
+            newSurface = false;
+            lossyCopy = null;
             lastAutoSheetDiagInputs = null;
         }
 
@@ -1283,7 +1300,7 @@ namespace gs
         {
             public bool RoundingOutsideRange, RoundingScaleNotFinite, RoundingHasDefectAt, SheetHasWitnessPoint;
             public Vector3d RoundingDefectAt, SheetWitnessPoint;
-            public int RoundingIntersections, RoundingDegenerate, RoundingFalseContacts, RefusedInput;
+            public int RoundingIntersections, RoundingDegenerate, RoundingFalseContacts, RoundingCrossedContacts, RefusedInput;
         }
 
         RemediationSnapshot captureRemediationContext()
@@ -1296,6 +1313,7 @@ namespace gs
                 RoundingIntersections = lastRoundingRemainingIntersections,
                 RoundingDegenerate = lastRoundingRemainingDegenerate,
                 RoundingFalseContacts = lastRoundingRemainingFalseContacts,
+                RoundingCrossedContacts = lastRoundingRemainingCrossedContacts,
                 SheetHasWitnessPoint = lastSheetHasWitnessPoint,
                 SheetWitnessPoint = lastSheetWitnessPoint,
                 RefusedInput = refusedInput
@@ -1311,6 +1329,7 @@ namespace gs
             lastRoundingRemainingIntersections = s.RoundingIntersections;
             lastRoundingRemainingDegenerate = s.RoundingDegenerate;
             lastRoundingRemainingFalseContacts = s.RoundingFalseContacts;
+            lastRoundingRemainingCrossedContacts = s.RoundingCrossedContacts;
             lastSheetHasWitnessPoint = s.SheetHasWitnessPoint;
             lastSheetWitnessPoint = s.SheetWitnessPoint;
             refusedInput = s.RefusedInput;
@@ -1325,9 +1344,10 @@ namespace gs
             lastRoundingRemainingIntersections = r.RemainingIntersections;
             lastRoundingRemainingDegenerate = r.RemainingDegenerate;
             lastRoundingRemainingFalseContacts = r.RemainingFalseContacts;
+            lastRoundingRemainingCrossedContacts = r.RemainingCrossedContacts;
             // (a repair that stopped at its effort limit never comes to the search: the run with it would be this one again, bit for bit)
             conflictLeft |= (r.RemainingIntersections > 0 || r.RemainingFalseContacts > 0) && !r.EvaluationLimitReached;
-            lastRoundingHasDefectAt = IsFiniteVec(r.RemainingDefectAt) && (r.RemainingIntersections > 0 || r.RemainingDegenerate > 0 || r.RemainingFalseContacts > 0);
+            lastRoundingHasDefectAt = IsFiniteVec(r.RemainingDefectAt) && (r.RemainingIntersections > 0 || r.RemainingDegenerate > 0 || r.RemainingFalseContacts > 0 || r.crossed_left() > 0);
             lastRoundingDefectAt = lastRoundingHasDefectAt ? r.RemainingDefectAt : Vector3d.Zero;
         }
 

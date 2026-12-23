@@ -43,9 +43,12 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        static Remesher FlipsOnly(DMesh3 m, double rel)
+        sealed class SubclassedRemesher : Remesher { public SubclassedRemesher(DMesh3 m) : base(m) { } }
+
+        static Remesher FlipsOnly(DMesh3 m, double rel, Remesher r = null)
         {
-            var r = new Remesher(m) { MinTriangleAreaRelative = rel, MinTriangleQuality = 0, PreventNormalFlips = false };
+            r = r ?? new Remesher(m) { KeepNarrowGaps = false };
+            r.MinTriangleAreaRelative = rel; r.MinTriangleQuality = 0; r.PreventNormalFlips = false;
             r.EnableSplits = false; r.EnableCollapses = false; r.EnableSmoothing = false;
             r.SetTargetEdgeLength(10);
             return r;
@@ -91,7 +94,7 @@ namespace geometry3Sharp.Tests
         {
             Assert.Equal(0, new Remesher(new DMesh3()).MinTriangleAreaRelative);
             DMesh3 m = Bipyramid();
-            var r = new Remesher(m) { MinTriangleQuality = 0 };
+            var r = new Remesher(m) { MinTriangleQuality = 0, KeepNarrowGaps = false };
             r.EnableSplits = false; r.EnableCollapses = false; r.EnableSmoothing = false; r.SetTargetEdgeLength(10);
             for (int i = 0; i < 3; i++) r.BasicRemeshPass();
             Assert.Equal("", Invariance.Difference(m, Run(0)));
@@ -254,7 +257,7 @@ namespace geometry3Sharp.Tests
         {
             Func<double, int> trianglesAfter = rel => {
                 DMesh3 m = CollapsePatch();
-                var r = new Remesher(m) { MinTriangleAreaRelative = rel, MinTriangleQuality = 0.2 };
+                var r = new Remesher(m) { MinTriangleAreaRelative = rel, MinTriangleQuality = 0.2, KeepNarrowGaps = false };
                 r.EnableSplits = false; r.EnableFlips = false; r.EnableSmoothing = false;
                 r.MinEdgeLength = 2.5; r.MaxEdgeLength = 100;
                 // only the edge uv is short enough to collapse: the field asks for a tiny length everywhere else
@@ -299,7 +302,8 @@ namespace geometry3Sharp.Tests
                 if (calls.Count == 2) r.Mesh.SetVertex(0, new Vector3d(0, 0, -3));      // (the unguarded floored run ends with crossings)
                 r.MinTriangleAreaRelative = floor;
             };
-            var st = GuardedRemesh.Run(m, x => FlipsOnly(x, callersFloor), run, 0, 0, out long work, out GuardedRemeshReport report);
+            // (a subclass: its rerun has the guard on everywhere, so there is work to count)
+            var st = GuardedRemesh.Run(m, x => FlipsOnly(x, callersFloor, new SubclassedRemesher(x) { KeepNarrowGaps = false }), run, 0, 0, out long work, out GuardedRemeshReport report);
             Assert.Equal(GuardedRemeshStatus.GuardedRerun, st);      // (the status and the work are those of the floored procedure)
             Assert.True(work > 0);
             double used = Math.Max(callersFloor, 1e-12);
@@ -315,7 +319,7 @@ namespace geometry3Sharp.Tests
             var m = new DMesh3();
             int ia = m.AppendVertex(a), ib = m.AppendVertex(b), ic = m.AppendVertex(c), id = m.AppendVertex(d);
             m.AppendTriangle(ia, ib, ic); m.AppendTriangle(ib, ia, id);
-            var r = new Remesher(m) { MinTriangleAreaRelative = 0 };
+            var r = new Remesher(m) { MinTriangleAreaRelative = 0, KeepNarrowGaps = false };
             r.MinCollapseTriangleArea = floor;
             return r.flip_area_rejects(ref a, ref b, ic, id);
         }

@@ -95,15 +95,15 @@ namespace g3
         /// <summary>Union strategy for <see cref="ExecutionPaths.BoundaryPatchSweep"/>.</summary>
         public UnionModes UnionMode = UnionModes.Auto;
         /// <summary>Batch size (clamped to at least 2) for <see cref="UnionModes.HierarchicalTree"/>.</summary>
-        public int TreeGroupSize = 8;
+        public int TreeGroupSize = 4;
         /// <summary>Maximum patch count for <see cref="UnionModes.SingleArrangement"/> when <see cref="UnionMode"/> is <see cref="UnionModes.Auto"/>.</summary>
         public int SingleArrangementPatchLimit = 32;
         /// <summary>Maximum exact vertex-sum pairs evaluated on a single convex hull (returns <see cref="MinkowskiStatus.BudgetExceeded"/> if exceeded).</summary>
         public int MaxConvexPointPairs = 2000000;
         /// <summary>Maximum coplanar convex patches allowed in <see cref="ExecutionPaths.BoundaryPatchSweep"/> (returns <see cref="MinkowskiStatus.BudgetExceeded"/> if exceeded). Note: patch count alone does not bound union time (<c>r = 0.793</c>); use <see cref="MaxArrangementPieces"/> for deterministic union work bounds and <see cref="Cancellation"/> for wall-clock limits.</summary>
-        public int MaxPatchHulls = 3000;
-        /// <summary>Cumulative arrangement-piece <b>work budget</b> across all <see cref="ExactMeshBoolean"/> union calls in <see cref="ExecutionPaths.BoundaryPatchSweep"/> (<c>0</c> = unlimited; enables <see cref="ExactMeshBoolean.EnableEarlyPieceBudgetCheck"/>). Defaults to 900,000, calibrated across 35 Thingi10K models and validated on 60 held-out models (<c>0</c> <c>&gt; 20 s</c> successes, max <c>16.6 s</c>). In parallel tree levels, workers share a read-only level-wide snapshot of remaining pieces before canonical reduction (so up to <c>B × remaining</c> in-flight work may run before reduction refuses, preserving deterministic status and piece counts on both success and failure paths). This is a deterministic work budget, <b>not</b> a 20 s wall-clock time bound: cost per piece varies 2–3× (<c>~10–39 µs/piece</c>) and cumulative refusals happen mid-tree/pre-root after <c>~11–15 s</c>. Pass <see cref="Cancellation"/> for strict wall-clock limits.</summary>
-        public long MaxArrangementPieces = 900000;
+        public int MaxPatchHulls = 6000;
+        /// <summary>Cumulative arrangement-piece <b>work budget</b> across all <see cref="ExactMeshBoolean"/> union calls in <see cref="ExecutionPaths.BoundaryPatchSweep"/> (<c>0</c> = unlimited; enables <see cref="ExactMeshBoolean.EnableEarlyPieceBudgetCheck"/>). Defaults to 4,000,000, about twice the largest number that any of 20 random Thingi10K models with two small convex tools needed (1.9 million; at most 9.8 s and 1.3 GB). In parallel tree levels, workers share a read-only level-wide snapshot of remaining pieces before canonical reduction (so up to <c>B × remaining</c> in-flight work may run before reduction refuses, preserving deterministic status and piece counts on both success and failure paths). This is a deterministic work budget, <b>not</b> a 20 s wall-clock time bound: the cost per piece varies several times over, and a sum just below the limits takes up to about 30 s on 4 cores and over 2 GB of memory. Set a lower limit where that is too much. Pass <see cref="Cancellation"/> for strict wall-clock limits.</summary>
+        public long MaxArrangementPieces = 4000000;
         /// <summary>Cancellation token checked between exact phases and inside hull/union loops.</summary>
         public CancellationToken Cancellation = default(CancellationToken);
 
@@ -151,6 +151,8 @@ namespace g3
         public Dictionary<string, long> Counts { get; private set; } = new Dictionary<string, long>();
         /// <summary>Per-phase wall timings in milliseconds.</summary>
         public Dictionary<string, long> PhaseMilliseconds { get; private set; } = new Dictionary<string, long>();
+        // tests: the comparer of PhaseMilliseconds in the next Compute (as in ExactMeshBoolean)
+        internal IEqualityComparer<string> PhaseNamesForTests;
 
         internal ExactRational ExactVolumeRational { get; private set; } = ExactRational.Zero;
         internal ExactRational RoundedVolumeRational { get; private set; } = ExactRational.Zero;
@@ -198,7 +200,7 @@ namespace g3
             ExactVolumeRational = ExactRational.Zero;
             RoundedVolumeRational = ExactRational.Zero;
             Counts = new Dictionary<string, long>();
-            PhaseMilliseconds = new Dictionary<string, long>();
+            PhaseMilliseconds = new Dictionary<string, long>(PhaseNamesForTests);
             CommonScaleExp = 0;
             TotalCenterShift = ExactInt3.Zero;
             ExactOrient3dCalls = 0;
@@ -291,6 +293,8 @@ namespace g3
 
             Counts["exact_orient3d_calls"] = ExactOrient3dCalls;
             Counts["bigint_orient3d_calls"] = BigIntOrient3dCalls;
+            if (ExecutionPath == ExecutionPaths.BoundaryPatchSweep && RoundingClean == false && (ok || Status == MinkowskiStatus.RoundingNotClean))
+                ok = retry_with_single_patches(ok);
             PhaseMilliseconds["total"] = swTotal.ElapsedMilliseconds;
             return ok;
         }

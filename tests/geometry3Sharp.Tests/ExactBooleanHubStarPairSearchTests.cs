@@ -171,23 +171,6 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        sealed class CancelAtLap : IEqualityComparer<string>
-        {
-            readonly string name;
-            readonly CancellationTokenSource cts;
-            public int Hits;
-            public CancelAtLap(string name, CancellationTokenSource cts) { this.name = name; this.cts = cts; }
-            public bool Equals(string x, string y) => x == y;
-            public int GetHashCode(string s)
-            {
-                if (s == name) {
-                    Hits++;
-                    cts.Cancel();
-                }
-                return s.GetHashCode();
-            }
-        }
-
         static string MeshDigest(DMesh3 m) => RoundingDirtyTreeTests.Print(m);
 
         [Fact]

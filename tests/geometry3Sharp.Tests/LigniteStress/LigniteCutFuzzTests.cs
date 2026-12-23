@@ -33,20 +33,15 @@ namespace geometry3Sharp.Tests
         {
             var w = World();
             int n = cls == CutClass.Huge ? Math.Min(3, CutsPerClass) : CutsPerClass;
-            int bad = 0, refused = 0, exact = 0, knownFallbacks = 0;
+            int bad = 0, refused = 0, exact = 0;
             foreach (var c in LigniteCutFuzz.Sequence(cls, Seed, n, w)) {
                 var verdict = LigniteCutOracle.Run(w.Store, w.FA.Apply(c));
                 if (verdict.Record != null && verdict.Record.Refused) ++refused; else if (verdict.Record != null && verdict.Record.UsedMode == DigMode.ExactBoolean) ++exact;
                 if (!verdict.Ok) {
-                    // known finding (issue 3000 part 2, filed as its own issue): a cutter face on or within 1e-6 m of a chunk seam plane makes the exact path fall back to the grid
-                    // (seam mismatch or crossings the rounding repair cannot remove). The class is counted and printed, every other violation fails.
-                    bool onlyKnown = cls == CutClass.Seam && verdict.Record != null && verdict.Record.FellBack && verdict.Violations.Count == 1
-                        && (verdict.Record.Reason.Contains("seam mismatch") || verdict.Record.Reason.Contains("crossing pairs after the rounding"));
-                    if (onlyKnown) { ++knownFallbacks; _out.WriteLine("known fall-back: " + verdict); continue; }
                     ++bad; _out.WriteLine(verdict.ToString());
                 }
             }
-            _out.WriteLine($"{cls}: {n} cuts, {exact} exact, {refused} refused, {bad} with violations ({knownFallbacks} of them known fall-backs); seed {Seed}");
+            _out.WriteLine($"{cls}: {n} cuts, {exact} exact, {refused} refused, {bad} with violations; seed {Seed}");
             Assert.Equal(0, bad);
         }
 
@@ -70,6 +65,181 @@ namespace geometry3Sharp.Tests
             Assert.Equal(DigMode.ExactBoolean, rec.UsedMode);
             Assert.True(rec.OneSidedWalls >= 3, "the cut leaves one-sided walls on the seam planes");
             Assert.Null(LigniteCutOracle.CheckIndependent(s, (x, y) => before.CellHeight(x, y), cs, rec.ExactRemovedM3));
+        }
+
+        // #3003, #2904: the first cut lays a wall open in the seam plane, the second takes a part of that wall and of the ground on both sides of the seam. Rule (2c) accepts it; without the
+        // rule it fell back to the grid. The surface of the ground is closed but for the wall that the two cuts laid open
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ACutThroughAWallThatAnEarlierCutLaidOpen_IsExact(bool rule)
+        {
+            var w = World();
+            w.Store.EnsureExactWorld().AcceptCutOpenWallForTests = rule;
+            var first = SeamFaceCut(w, 0.0);
+            var second = w.FA.Apply(new LigniteCut("seam-again", 20 * 16 + 2.75, 22 * 16 + 0.25, 0.3, 0.7, 0.8, 2, 11, LigniteCutFuzz.GroundAt(w, 20 * 16 + 0.75, 22 * 16 + 0.5) - 3, 9, 1.0));
+            var cutters = new DMesh3();
+            var verdict = LigniteCutOracle.Run(w.Store, first);
+            Assert.True(verdict.Ok, verdict.ToString());
+            new MeshEditor(cutters).AppendMesh(LigniteSurfaceClosure.CutterOf(w.Store, verdict.Record));
+            verdict = LigniteCutOracle.Run(w.Store, second);
+            Assert.False(verdict.Record.Refused, verdict.ToString());
+            Assert.Equal(!rule, verdict.Record.FellBack);
+            if (!rule) { Assert.Contains("seam mismatch", verdict.Record.Reason); return; }
+            Assert.True(verdict.Ok, verdict.ToString());
+            Assert.Equal(DigMode.ExactBoolean, verdict.Record.UsedMode);
+            new MeshEditor(cutters).AppendMesh(LigniteSurfaceClosure.CutterOf(w.Store, verdict.Record));
+            Assert.Null(LigniteSurfaceClosure.Check(w.Store, LigniteCutOracle.RegionOf(w.Store, second), cutters));
+        }
+
+        // #3415: the second cut takes a sheet of ground off a face, thinner than the distance of the booking's columns. It was booked as nothing (or too much), without a warning
+        [Theory]
+        [InlineData(0.3)]       // no column of the 1 m cells meets it, the 4 x 4 columns do
+        [InlineData(0.9)]       // the 1 m columns count it as a full metre or not at all
+        [InlineData(0.01)]      // thinner than the distance of the 4 x 4 columns: booked at the centroid
+        [InlineData(1e-3)]
+        public void AThinSheet_IsBookedWithItsExactVolume(double thickness)
+        {
+            var w = World();
+            foreach (double at in new[] { 0.0, -0.37 }) {      // (on the chunk seam, and beside it)
+                DgmTileStore s = w.Store.Clone(); s.DigMode = DigMode.ExactBoolean;
+                LigniteCut first = SeamFaceCut(w, at), second = SeamFaceCut(w, at - thickness).With(floorZ: first.FloorZ);
+                foreach (LigniteCut c in new[] { first, second }) {
+                    double classes = s.RemovedByClass.Sum(), excavated = s.ExcavatedM3;
+                    s.Carve(c.Px, c.Py, c.Axis, c.Lo, c.Hi, c.RIn, c.ROut, c.FloorZ, c.Window, c.TanB, out double removed);
+                    DigCutRecord r = s.DigLog[^1];
+                    Assert.True(r.UsedMode == DigMode.ExactBoolean && !r.Refused && !r.FellBack, r.Reason);
+                    Assert.True(r.ExactRemovedM3 > 20 * thickness, $"{r.ExactRemovedM3}");
+                    double tol = 1e-9 * r.ExactRemovedM3 + 1e-4;
+                    Assert.InRange(r.BookedM3, r.ExactRemovedM3 - tol, r.ExactRemovedM3 + tol);
+                    Assert.InRange(removed, r.ExactRemovedM3 - tol, r.ExactRemovedM3 + tol);
+                    Assert.InRange(s.ExcavatedM3 - excavated, r.ExactRemovedM3 - tol, r.ExactRemovedM3 + tol);
+                    Assert.InRange(s.RemovedByClass.Sum() - classes, r.ExactRemovedM3 - 1e-6 * r.ExactRemovedM3 - tol, r.ExactRemovedM3 + 1e-6 * r.ExactRemovedM3 + tol);
+                }
+            }
+        }
+
+        const double SheetX0 = 7104.5, SheetY0 = 5600.5, SheetBottom = -300, SheetTop = 100;
+
+        // a box about the point at, turned by the angle about z, with the lengths along its own axes and a top that rises by slope along the first of them
+        static DMesh3 SheetBox(Vector3d at, double angle, double length, double width, double height, double slope = 0)
+        {
+            var g = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, 0.5 * new Vector3d(length, width, height)) }; g.Generate(); DMesh3 m = g.MakeDMesh();
+            double c = Math.Cos(angle), s = Math.Sin(angle);
+            foreach (int v in m.VertexIndices().ToList()) {
+                Vector3d p = m.GetVertex(v);
+                if (p.z > 0) p.z += slope * p.x;
+                m.SetVertex(v, at + new Vector3d(c * p.x - s * p.y, s * p.x + c * p.y, p.z));
+            }
+            if (ExactDigWorld.SignedVolume(m) < 0) m.ReverseOrientation();
+            return m;
+        }
+
+        static DMesh3 SheetChunk(double width)
+        {
+            return SheetBox(new Vector3d(SheetX0 + width / 2, SheetY0 + 8, 0.5 * (SheetBottom + SheetTop)), 0, width, 16, SheetTop - SheetBottom);
+        }
+
+        // the columns book the exact volume, and as much of it above every height as was removed there
+        static void AssertBooksByHeight(DMesh3 before, DMesh3 after, double volume, Func<double, double> removedAbove)
+        {
+            var (columns, area) = ExactDigWorld.RemovedColumns(before, after, new List<(double, double, double, double)>(), volume);
+            Assert.InRange(columns.Sum(c => c.zTop - c.zBot) * area, volume * (1 - 1e-12), volume * (1 + 1e-12));
+            for (double z = SheetBottom + 0.1; z < SheetTop + 20; z += 3.7) {
+                double booked = columns.Sum(c => Math.Max(0, c.zTop - Math.Max(z, c.zBot))) * area, step = removedAbove(z - ExactDigWorld.ProfileStepM) - removedAbove(z + ExactDigWorld.ProfileStepM);
+                Assert.InRange(booked, removedAbove(z) - step - 1e-6 * volume, removedAbove(z) + step + 1e-6 * volume);
+            }
+        }
+
+        // the columns of a sheet taken off a 16 m chunk, far from the origin: they lie in the sheet and reach over its whole height, so that every layer gets its share
+        [Theory]
+        [InlineData(0.3, 0)]        // missed by the 1 m columns
+        [InlineData(0.3, 1.0)]      // the 1 m columns count it as a full metre
+        [InlineData(0.8, 0.8)]      // the 1 m columns are near enough: they are kept, scaled
+        [InlineData(0.01, 0)]
+        [InlineData(1e-4, 0)]
+        public void RemovedColumns_LieInTheSheet_AndStandForItsVolume(double thickness, double coarseWidth)
+        {
+            DMesh3 before = SheetChunk(16), after = SheetChunk(16 - thickness);
+            double volume = ExactDigWorld.SignedVolume(before) - ExactDigWorld.SignedVolume(after);
+            var coarse = coarseWidth == 0 ? new List<(double, double, double, double)>()
+                : Enumerable.Range(0, 16).Select(i => (SheetX0 + 16 - 0.1, SheetY0 + i + 0.3, SheetTop, coarseWidth == 1.0 ? SheetBottom : SheetTop - 1)).ToList();
+            var (columns, area) = ExactDigWorld.RemovedColumns(before, after, coarse, coarseWidth == 0.8 ? 14.0 : volume);
+            if (coarseWidth == 0.8) { Assert.Same(coarse, columns); Assert.Equal(14.0 / 16, area, 12); return; }
+            Assert.Equal(volume, columns.Sum(c => c.zTop - c.zBot) * area, 8);
+            Assert.InRange(columns.Max(c => c.zTop), SheetTop - 1e-3, SheetTop + 1e-3);
+            Assert.InRange(columns.Min(c => c.zBot), SheetBottom - 1e-3, SheetBottom + 1e-3);
+            foreach (var (x, y, _, _) in columns) {
+                Assert.InRange(x, SheetX0 + 16 - thickness - 1e-3, SheetX0 + 16 + 1e-3);
+            }
+            // (a quarter of the volume in the middle of each 4 m tile)
+            Assert.Equal(new[] { 2.0, 6.0, 10.0, 14.0 }, columns.Select(c => Math.Round(c.y - SheetY0, 2)).Distinct().OrderBy(y => y));
+            foreach (var tile in columns.GroupBy(c => Math.Round(c.y - SheetY0, 2))) Assert.Equal(volume / 4, tile.Sum(c => c.zTop - c.zBot) * area, 7);
+            AssertBooksByHeight(before, after, volume, z => volume * Math.Clamp((SheetTop - z) / (SheetTop - SheetBottom), 0, 1));
+            Assert.Empty(ExactDigWorld.RemovedColumns(before, before, coarse, 0).columns);
+            Assert.Empty(ExactDigWorld.RemovedColumns(before, before, coarse, -1e-3).columns);
+        }
+
+        // sheets of 1 mm to 0.3 m at random angles and places, with a level and with a sloping top: samples at fixed places miss many of them (review of #3458). Every height gets its volume
+        [Fact]
+        public void RemovedColumns_SheetsAtRandomAngles_EveryHeightGetsItsVolume()
+        {
+            var rnd = new Random(3458);
+            for (int k = 0; k < 200; ++k) {
+                double length = new[] { 1.0, 4.0, 11.0 }[k % 3], thickness = new[] { 0.001, 0.02, 0.06, 0.12, 0.3 }[k % 5], height = 5 + 90 * rnd.NextDouble(), angle = Math.PI * rnd.NextDouble();
+                double slope = k % 2 == 0 ? 0 : 0.7 * (2 * rnd.NextDouble() - 1);
+                var at = new Vector3d(SheetX0 + 8 + 2 * rnd.NextDouble(), SheetY0 + 8 - 2 * rnd.NextDouble(), 20 * rnd.NextDouble() - 100);
+                DMesh3 after = SheetBox(new Vector3d(SheetX0 + 8, SheetY0 + 8, SheetBottom + 5), 0, 16, 16, 10), before = new DMesh3(after);
+                new MeshEditor(before).AppendMesh(SheetBox(at, angle, length, thickness, height, slope));
+                // (above z: the part of the length whose top is above z, up to there; summed in 2,000 slices)
+                double Above(double z) {
+                    double sum = 0;
+                    for (int i = 0; i < 2000; ++i) sum += Math.Max(0, at.z + height / 2 + slope * length * ((i + 0.5) / 2000 - 0.5) - Math.Max(z, at.z - height / 2));
+                    return sum / 2000 * length * thickness;
+                }
+                AssertBooksByHeight(before, after, length * thickness * height, Above);
+                // (and in the sheet itself)
+                var (columns, area) = ExactDigWorld.RemovedColumns(before, after, new List<(double, double, double, double)>(), length * thickness * height);
+                Vector2d along = new Vector2d(Math.Cos(angle), Math.Sin(angle));
+                double outside = columns.Where(c => { var d = new Vector2d(c.x - at.x, c.y - at.y); return Math.Abs(d.Dot(along)) > length / 2 + 1e-3 || Math.Abs(d.Dot(along.Perp)) > thickness / 2 + 1e-3; }).Sum(c => c.zTop - c.zBot) * area;
+                Assert.InRange(outside, 0, 1e-6 * length * thickness * height);
+            }
+        }
+
+        // a layer border that rises by 10 % along a sheet of 16 m and leaves it in the middle: half of the sheet has none of the upper layer, the other half up to 0.8 m
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void RemovedColumns_ABorderThatDipsAlongTheSheet_IsReadPerTile(bool alongX)
+        {
+            const double thickness = 0.4;
+            var chunk = new Vector3d(SheetX0 + 8, SheetY0 + 8, 0.5 * (SheetBottom + SheetTop));
+            DMesh3 before = SheetBox(chunk, 0, 16, 16, SheetTop - SheetBottom);
+            DMesh3 after = alongX ? SheetBox(chunk - new Vector3d(0, thickness / 2, 0), 0, 16, 16 - thickness, SheetTop - SheetBottom) : SheetBox(chunk - new Vector3d(thickness / 2, 0, 0), 0, 16 - thickness, 16, SheetTop - SheetBottom);
+            var (columns, area) = ExactDigWorld.RemovedColumns(before, after, new List<(double, double, double, double)>(), 16 * thickness * (SheetTop - SheetBottom));
+            double upper = columns.Sum(c => Math.Max(0, c.zTop - Math.Max(c.zBot, SheetTop + 0.1 * (alongX ? c.x - chunk.x : c.y - chunk.y)))) * area;
+            Assert.InRange(upper, 0.9 * 0.2 * 16 * thickness, 1.1 * 0.2 * 16 * thickness);
+        }
+
+        // ground that the cut left alone but that got other triangles, sloping, does not count: its parts cancel
+        [Fact]
+        public void VolumeAbove_IsTheSameForAnotherTriangulation()
+        {
+            DMesh3 m = SheetBox(new Vector3d(SheetX0 + 8, SheetY0 + 8, 0), 0.3, 16, 16, 40, 0.4), split = new DMesh3(m);
+            var rnd = new Random(1);
+            for (int k = 0; k < 60; ++k) {
+                var tris = split.TriangleIndices().ToList();
+                Assert.Equal(MeshResult.Ok, split.PokeTriangle(tris[rnd.Next(tris.Count)], out _));
+            }
+            // (the sum over the tiles; the tiles alone agree too)
+            var o = new Vector3d(m.CachedBounds.Min.x, m.CachedBounds.Min.y, -30);
+            double[] Total(DMesh3 mesh) { double[] tiles = ExactDigWorld.VolumeAbove(mesh, o, 5, 6, 300).above; return Enumerable.Range(0, 300).Select(k => Enumerable.Range(0, 30).Sum(tile => tiles[tile * 300 + k])).ToArray(); }
+            double[] one = ExactDigWorld.VolumeAbove(m, o, 5, 6, 300).above, other = ExactDigWorld.VolumeAbove(split, o, 5, 6, 300).above;
+            for (int k = 0; k < one.Length; ++k) Assert.InRange(one[k] - other[k], -1e-8, 1e-8);
+            double[] a = Total(m), b = Total(split);
+            Assert.Equal(ExactDigWorld.SignedVolume(m), a[0], 6);
+            Assert.Equal(0, a[299]);
+            for (int k = 0; k < 300; ++k) Assert.InRange(a[k] - b[k], -1e-8, 1e-8);
         }
 
         // CONSTRUCTED STATE, not reachable by real cuts: the speculative context's overlay holds lower ground along the cutter's in-plane face than the chunks that were built before it. The
@@ -142,16 +312,39 @@ namespace geometry3Sharp.Tests
             Assert.Contains("seam mismatch", verdict.Record.Reason);
         }
 
-        // the near-plane class (cutter face 1e-9 m inside the chunk below the plane) cuts the larger side's wall as well, so it is NOT a one-sided wall: still a fall-back (its own open defect, #3003)
+        // a cutter face beside the seam plane by less than the seam snap (1e-6 m), on either side, is put on the plane: the cut of the plane itself, bit for bit (#3003). Before that the
+        // snap pressed a pocket or a sheet of that thickness onto the seam: crossings or a seam mismatch, and the cut fell back to the grid
         [Theory]
         [InlineData(-1e-12)]
+        [InlineData(1e-12)]
         [InlineData(-1e-9)]
-        public void CutterFaceJustInsideTheChunk_StillFallsBack_OpenDefect(double offset)
+        [InlineData(1e-9)]
+        [InlineData(-9.5e-7)]
+        [InlineData(9.5e-7)]
+        public void CutterFaceBesideTheSeamPlane_WithinTheSnap_IsTheCutOnThePlane(double offset)
         {
-            var w = World();
+            LignitePatchWorld w = World(), on = World();
             var verdict = LigniteCutOracle.Run(w.Store, SeamFaceCut(w, offset));
-            Assert.True(verdict.Record.FellBack, "the near-plane class appears fixed: " + verdict);
-            Assert.Contains("seam mismatch", verdict.Record.Reason);
+            var reference = LigniteCutOracle.Run(on.Store, SeamFaceCut(on, 0.0));
+            Assert.False(verdict.Record.FellBack, verdict.Record.Reason);
+            Assert.Equal(DigMode.ExactBoolean, verdict.Record.UsedMode);
+            Assert.Equal(reference.Record.Py, verdict.Record.Py);
+            Assert.Equal(reference.Record.OneSidedWalls, verdict.Record.OneSidedWalls);
+            Assert.Equal(reference.Record.TrisAfter, verdict.Record.TrisAfter);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(reference.Record.ExactRemovedM3), BitConverter.DoubleToInt64Bits(verdict.Record.ExactRemovedM3));
+            Assert.Equal(on.Store.ExactWorld.TotalTriangles, w.Store.ExactWorld.TotalTriangles);
+        }
+
+        [Fact]
+        public void SeamCoordinate_MovesOnlyWithinTheSnap()
+        {
+            double plane = 22 * ExactDigWorld.ChunkCells + 0.5;
+            foreach (double d in new[] { 0.0, 1e-12, 1e-9, 9.9e-7 })
+                foreach (double p in new[] { plane + d, plane - d }) Assert.Equal(plane, ExactDigWorld.SeamCoordinate(p));
+            Assert.Equal(0.5, ExactDigWorld.SeamCoordinate(0.5 - 1e-9));
+            foreach (double p in new[] { plane + 1.1e-6, plane - 1.1e-6, plane + 1, plane + ExactDigWorld.ChunkCells / 2.0, -0.25, 1e300 })
+                Assert.Equal(BitConverter.DoubleToInt64Bits(p), BitConverter.DoubleToInt64Bits(ExactDigWorld.SeamCoordinate(p)));
+            Assert.True(double.IsNaN(ExactDigWorld.SeamCoordinate(double.NaN)));
         }
 
         // the independent check (no use of the cut's own Boolean): ground before minus ground after, by SurveyReconciliation's Booleans and its prism reference

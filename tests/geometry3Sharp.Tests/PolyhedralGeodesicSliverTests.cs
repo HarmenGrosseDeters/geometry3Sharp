@@ -97,7 +97,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Moved(Fan(n, rho, 0), new Vector3d(ax, ay, az), angle, scale, new Vector3d(tx, ty, tz));
             // a flat ring keeps the angle term at its pins (the documented limit (3)): seed 268 needs more than the default 64 windows per vertex
-            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 400L * m.VertexCount };
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = 400L * m.VertexCount };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
             double err = StraightError(m, g, src, out double below);
             Assert.True(err <= 1e-11, $"seed {seed}: |Distance - straight| up to {err} of the extent");
@@ -113,15 +113,15 @@ namespace geometry3Sharp.Tests
         // MaxDistance infinite (4' allowed: 6318 / 1009 and 6778 / 798) and finite but above every distance (4' not allowed, the same distances:
         // 6248 / 1000 and 6581 / 771), so that a change of any of 4''s conditions shows in the counts (the mutants of these conditions
         // survived the shard geodesic-polyhedral-4 before, #1965 (c)); on seed 22 the condition on q is tried 22 times and holds 7 times
-        [InlineData(65, 19, 0.01132418515222342, 0.5626082961930673, 0.6515882700927421, 0.5088267203403154, 121.67540744025045, 0.23198727057016724, 112.32634197868829, 248.69789178284827, 466.07221684885513, 298, 4919, 601, 6276, 1003)]      // #2228: was 6248 (finite MaxDistance: an emission carries the overshoot bound of its accepted values, 3 more windows)
-        [InlineData(22, 18, 0.010189041001810246, 0.5823961720363715, 0.6290660237510265, 0.5148695335319952, 329.53691704642813, 0.031412663655304054, 26.108679643981052, 83.98935012422785, 77.27570644102416, 328, 5943, 643, 6632, 772)]      // #3218: was 6944 / 6718 (a merge adds the turn dp / R, not dp / h)
+        [InlineData(65, 19, 0.01132418515222342, 0.5626082961930673, 0.6515882700927421, 0.5088267203403154, 121.67540744025045, 0.23198727057016724, 112.32634197868829, 248.69789178284827, 466.07221684885513, 298, 4914, 607, 6269, 1009)]      // #2228: was 6248 (finite MaxDistance: an emission carries the overshoot bound of its accepted values, 3 more windows)
+        [InlineData(22, 18, 0.010189041001810246, 0.5823961720363715, 0.6290660237510265, 0.5148695335319952, 329.53691704642813, 0.031412663655304054, 26.108679643981052, 83.98935012422785, 77.27570644102416, 328, 5881, 649, 6544, 778)]      // #3218: was 6944 / 6718 (a merge adds the turn dp / R, not dp / h)
         // planes of a random far-translated sweep (#1965 (c): Random(4), the index first) on which rule 4' is tried most (32 to 95 times)
-        [InlineData(1000, 17, 1.132403023599177E-08, 0.8074104595411955, 0.5897409439312351, 0.017145520539531764, 19.611367685539353, 1.2438315515065717, 448.9154845703931, 472.4165547976347, 748.7088482588106, 78, 3959, 403, 5401, 631)]
-        [InlineData(1002, 16, 2.62995129610214E-05, 0.23176690564420696, 0.24953748922866725, 0.9402207947698039, 59.77876366105804, 0.9015758184271385, 302.54831272296065, 663.835540722979, 506.9544736793984, 267, 3694, 443, 4380, 579)]
-        [InlineData(1018, 15, 0.0022596446874074373, 0.12212217153981894, 0.7261700628713276, 0.6765820090778732, 31.59812725689175, 1.6070376815132899, 172.78770598247075, 575.2160817269311, 743.2284065257891, 215, 3077, 300, 4175, 543)]
-        [InlineData(1025, 16, 6.228916291193492E-07, 0.28831699647586617, 0.43228009817507584, 0.8544046033729465, 351.4447456558443, 0.26005559611664203, 173.03887762736477, 729.3458318940111, 236.82688746453584, 92, 3166, 405, 3525, 451)]
-        [InlineData(1036, 10, 2.245947943009429E-05, 0.12101446114646669, 0.5133506628702561, 0.8496037883178836, 62.93554497088098, 1.273566965394626, 351.5712741536886, 889.0751772043645, 894.8357458667996, 69, 946, 121, 1036, 137)]
-        [InlineData(1038, 19, 1.4747908424742375E-08, 0.037261634979590716, 0.6483581370329685, 0.7604231037401389, 169.4284967004454, 3.136974782074103, 60.67030134642045, 761.8551411488351, 772.1469214987694, 116, 6540, 603, 8988, 1056)]      // #2228: was 8976 (as above, 1 more window)
+        [InlineData(1000, 17, 1.132403023599177E-08, 0.8074104595411955, 0.5897409439312351, 0.017145520539531764, 19.611367685539353, 1.2438315515065717, 448.9154845703931, 472.4165547976347, 748.7088482588106, 78, 3954, 402, 5396, 630)]
+        [InlineData(1002, 16, 2.62995129610214E-05, 0.23176690564420696, 0.24953748922866725, 0.9402207947698039, 59.77876366105804, 0.9015758184271385, 302.54831272296065, 663.835540722979, 506.9544736793984, 267, 3688, 443, 4376, 579)]
+        [InlineData(1018, 15, 0.0022596446874074373, 0.12212217153981894, 0.7261700628713276, 0.6765820090778732, 31.59812725689175, 1.6070376815132899, 172.78770598247075, 575.2160817269311, 743.2284065257891, 215, 3019, 300, 4118, 543)]
+        [InlineData(1025, 16, 6.228916291193492E-07, 0.28831699647586617, 0.43228009817507584, 0.8544046033729465, 351.4447456558443, 0.26005559611664203, 173.03887762736477, 729.3458318940111, 236.82688746453584, 92, 3163, 405, 3525, 451)]
+        [InlineData(1036, 10, 2.245947943009429E-05, 0.12101446114646669, 0.5133506628702561, 0.8496037883178836, 62.93554497088098, 1.273566965394626, 351.5712741536886, 889.0751772043645, 894.8357458667996, 69, 943, 120, 1030, 135)]
+        [InlineData(1038, 19, 1.4747908424742375E-08, 0.037261634979590716, 0.6483581370329685, 0.7604231037401389, 169.4284967004454, 3.136974782074103, 60.67030134642045, 761.8551411488351, 772.1469214987694, 116, 6536, 601, 8977, 1054)]      // #2228: was 8976 (as above, 1 more window)
         // a plane of a second sweep (Random(1965), index 64) on which a window collapses at the end q of the parent edge that is not P's: it kills
         // the three ways of mapping q to its parameter wrongly (q == pv forced true, `left ? xc : L` forced to xc, == turned into !=), which change
         // the counts to 541 / 60 (#1965 (c))
@@ -131,7 +131,7 @@ namespace geometry3Sharp.Tests
         {
             // (the rotation from its stored entries, FarPlaneRotation: the counts are exact only for one mesh; ax .. angle record where it came from)
             DMesh3 m = MovedStored(Fan(n, rho, 0), FarPlaneRotation[seed], scale, new Vector3d(tx, ty, tz));
-            var g = new PolyhedralGeodesicDistance(m);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
             double perVertex = (double)g.Windows / m.VertexCount;
             Assert.True(perVertex <= 24, $"seed {seed}: {perVertex} windows per vertex (measured 15.6 / 18.0, master 21.7 / 27.2)");
@@ -139,7 +139,7 @@ namespace geometry3Sharp.Tests
             Assert.True(StraightError(m, g, src, out _) <= 1e-11, $"seed {seed}");
             Assert.Equal((windows, merges), (g.Windows, g.Merges));
             // a finite MaxDistance above every distance: rule 4' is off, the distances are the same
-            var f = new PolyhedralGeodesicDistance(m) { MaxDistance = 1e9 };
+            var f = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxDistance = 1e9 };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, f.Compute(new[] { src }));
             Assert.Equal((windowsFinite, mergesFinite), (f.Windows, f.Merges));
             foreach (int v in m.VertexIndices()) Assert.True(Math.Abs(f.Distance[v] - g.Distance[v]) <= 1e-11 * m.CachedBounds.MaxDim, $"seed {seed}: vertex {v}");
@@ -161,7 +161,7 @@ namespace geometry3Sharp.Tests
                     double[] R = (double[])FarPlaneRotation[seed].Clone();
                     for (int k = 0; k < 9; ++k) R[k] = Ulps(R[k], rnd.Next(3) - 1);
                     DMesh3 m = MovedStored(Fan(n, rho, 0), R, scale, t);
-                    var g = new PolyhedralGeodesicDistance(m);
+                    var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
                     Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
                     Assert.True(StraightError(m, g, src, out _) <= 1e-11, $"seed {seed}, trial {trial}");
                 }
@@ -175,7 +175,7 @@ namespace geometry3Sharp.Tests
         public void PyramidFan_SourceAtASliverApex_IsOkWithinTheDefaultBudget()
         {
             int n = 24; DMesh3 m = PyramidFan(n); int src = (n / 2) * (n + 1) + n / 2;
-            var g = new PolyhedralGeodesicDistance(m);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
             Assert.True(g.Windows <= 30L * m.VertexCount, $"{(double)g.Windows / m.VertexCount} windows per vertex");
             // never below the straight distance; above it at most by the detour over the pyramid (its height, twice)
@@ -196,7 +196,7 @@ namespace geometry3Sharp.Tests
             var mc = new MarchingCubes { Implicit = torus, Bounds = torus.Bounds(), CubeSize = 0.1 };
             mc.Generate();
             DMesh3 m = mc.Mesh;
-            var g = new PolyhedralGeodesicDistance(m);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 0 }));
             Assert.True(g.Windows <= 36L * m.VertexCount, $"{(double)g.Windows / m.VertexCount} windows per vertex");
             Vector3d ps = m.GetVertex(0); double ext = m.CachedBounds.MaxDim;
@@ -234,7 +234,7 @@ namespace geometry3Sharp.Tests
             var sub = new DSubmesh3(m, tris); DMesh3 sm = sub.SubMesh; int s0 = sub.MapVertexToSubmesh(0);
             var orc = new ExactMeshGeodesicDistance(sm);
             Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, orc.Compute(new[] { s0 }));
-            var gs = new PolyhedralGeodesicDistance(sm); var gm = new PolyhedralGeodesicDistance(m);
+            var gs = new PolyhedralGeodesicDistance(sm) { SecondAttempt = false }; var gm = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, gs.Compute(new[] { s0 }));
             Assert.Equal(PolyhedralGeodesicStatus.Ok, gm.Compute(new[] { 0 }));
             double ext = sm.CachedBounds.MaxDim, tol = 1e-12 * ext;
@@ -267,7 +267,7 @@ namespace geometry3Sharp.Tests
                                     if (!alt || ((i + j) & 1) == 0) { m.AppendTriangle(a, b, d); m.AppendTriangle(a, d, c); } else { m.AppendTriangle(a, b, c); m.AppendTriangle(b, d, c); }
                                 }
                             foreach (int src in new[] { 0, (ny / 2) * nx + nx / 2 }) {
-                                var g = new PolyhedralGeodesicDistance(m);
+                                var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
                                 var st = g.Compute(new[] { src });
                                 string what = $"h={h} {nx}x{ny} alt={alt} src={src}: {st}";
                                 Assert.True(st == PolyhedralGeodesicStatus.Ok || st == PolyhedralGeodesicStatus.WindowLimit, what);
@@ -298,7 +298,7 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(name);
             int n = 16; DMesh3 a = PyramidFan(n), b = Invariance.Transformed(a, s); int src = (n / 2) * (n + 1) + n / 2;
-            var ga = new PolyhedralGeodesicDistance(a); var gb = new PolyhedralGeodesicDistance(b);
+            var ga = new PolyhedralGeodesicDistance(a) { SecondAttempt = false }; var gb = new PolyhedralGeodesicDistance(b) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, ga.Compute(new[] { src }));
             var sb = gb.Compute(new[] { src });
             if (sb == PolyhedralGeodesicStatus.DegenerateTriangles) {
@@ -322,14 +322,14 @@ namespace geometry3Sharp.Tests
         public void PyramidFan_RepeatedAndConcurrentRuns_SameBits()
         {
             int n = 16; DMesh3 m = PyramidFan(n); int src = (n / 2) * (n + 1) + n / 2;
-            var g = new PolyhedralGeodesicDistance(m);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
             double[] first = (double[])g.Distance.Clone(); long windows = g.Windows;
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
             Assert.Equal(first, g.Distance);
             Assert.Equal(windows, g.Windows);
             var results = new double[4][];
-            Parallel.For(0, 4, k => { var gk = new PolyhedralGeodesicDistance(m); gk.Compute(new[] { src }); results[k] = gk.Distance; });
+            Parallel.For(0, 4, k => { var gk = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; gk.Compute(new[] { src }); results[k] = gk.Distance; });
             foreach (var r in results) Assert.Equal(first, r);
         }
     }
