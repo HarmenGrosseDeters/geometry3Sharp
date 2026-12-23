@@ -75,7 +75,7 @@ namespace gs
             }
         }
 
-        sealed class PatchSearch
+        internal sealed class PatchSearch
         {
             readonly DMeshAABBTree3 input, result;
             readonly double d, ad, h, tol, step, slack;
