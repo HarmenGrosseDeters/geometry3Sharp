@@ -588,6 +588,68 @@ namespace geometry3Sharp.Tests
             Assert.Equal(parallel.Normals, again.Normals);
         }
 
+        // a hollow ball, wall 0.3, with 8 % of the points on the outer side: the wrap is chosen for the dense inner side, and the inner
+        // points pass their probes as if they bounded a solid ball (#3465: Success with all signs wrong)
+        [Theory]
+        [MemberData(nameof(SimilarityNames))]
+        public void SparseOuterSide_IsNotASuccess(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            var rnd = new Random(1);
+            var pts = new List<Vector3d>();
+            for (int i = 0; i < 8000; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 2 * Math.PI * rnd.NextDouble(), r = Math.Sqrt(1 - z * z);
+                var d = new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z);
+                pts.Add(s.Apply(rnd.NextDouble() < 0.08 ? d : 0.7 * d));
+            }
+            var pn = new PointCloudNormals(pts);
+            Assert.False(pn.Compute());
+            Assert.Equal(PointCloudNormals.NormalsStatus.AmbiguousOrientation, pn.Status);
+            Assert.True(pn.ConfidentFraction >= pn.MinConfidentFraction, "refused by the count of the points alone: the test does not reach the area check");
+        }
+
+        // stray points all around a solid: they are never confident and far from everything, but they stand for no area
+        [Theory]
+        [InlineData(0.03)]
+        [InlineData(0.05)]
+        [InlineData(0.1)]
+        public void StrayPoints_DoNotCountAsArea(double strays)
+        {
+            var rnd = new Random(1);
+            var pts = new List<Vector3d>();
+            for (int i = 0; i < 6000; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 2 * Math.PI * rnd.NextDouble(), r = Math.Sqrt(1 - z * z);
+                pts.Add(new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z));
+            }
+            for (int i = 0; i < 6000 * strays; ++i)
+                pts.Add(new Vector3d(3 * rnd.NextDouble() - 1.5, 3 * rnd.NextDouble() - 1.5, 3 * rnd.NextDouble() - 1.5));
+            var pn = new PointCloudNormals(pts);
+            Assert.True(pn.Compute(), pn.Status.ToString());
+            for (int i = 0; i < 6000; ++i)
+                Assert.True(pn.Normals[i].Dot(pts[i]) > 0);
+        }
+
+        // few points and stray points beside them: the neighbours of a stray point lie on a small patch of the body and look flat,
+        // the point is still far from them on their own spacing
+        [Theory]
+        [InlineData(0.04)]
+        [InlineData(0.08)]
+        public void StrayPoints_BesideFewPoints_DoNotCountAsArea(double strays)
+        {
+            var rnd = new Random(100);
+            var pts = new List<Vector3d>();
+            for (int i = 0; i < 500; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 6.283185307 * rnd.NextDouble(), h = Math.Sqrt(1 - z * z);
+                pts.Add(new Vector3d(h * Math.Cos(a), h * Math.Sin(a), z));
+            }
+            for (int i = 0; i < 500 * strays; ++i)
+                pts.Add(2 * new Vector3d(2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1));
+            var pn = new PointCloudNormals(pts);
+            Assert.True(pn.Compute(), pn.Status.ToString());
+            for (int i = 0; i < 500; ++i)
+                Assert.True(pn.Normals[i].Dot(pts[i]) > 0);
+        }
+
         [Fact]
         public void PointTree_NearestMatchesBruteForce()
         {
