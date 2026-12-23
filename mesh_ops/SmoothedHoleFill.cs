@@ -14,11 +14,12 @@ namespace gs
     ///
     /// Gives a smooth, evenly tessellated patch with new interior vertices (prefer MinimalHoleFill for flat
     /// or CAD-like holes). The mesh is modified in place. TargetEdgeLength is absolute (model units) and its
-    /// default of 2.5 is arbitrary: set it, eg to the average edge length of the hole boundary. With
-    /// ConstrainToHoleInterior = false (default) triangles around the hole are remeshed too. Apply() returns
+    /// default of 2.5 is arbitrary: set it, eg to the average edge length of the hole boundary. The surface
+    /// around the hole is not changed (KeepSurroundings, on by default) unless no fill that stays inside the hole is possible
+    /// (SurroundingsRemeshed) or OffsetDistance is set: then two rings of triangles around the hole are remeshed too. Apply() returns
     /// false if no loop was found or the initial fan fill failed.
     ///
-    /// With ConstrainToHoleInterior = true (and OffsetDistance = 0) the fill is checked: no fill triangle lies back over
+    /// Inside the hole (KeepSurroundings or ConstrainToHoleInterior, and OffsetDistance = 0) the fill is checked: no fill triangle lies back over
     /// its neighbour across the seam (normals more than 170 degrees apart) or intersects another triangle of the mesh
     /// (exactly; intersections the input has are not counted). If it does not hold, the hole is reopened and filled again
     /// with TargetEdgeLength 0.75, 1 and 0.5 times the mean boundary edge length (an edge length well above the boundary's
@@ -57,11 +58,24 @@ namespace gs
         // [TODO] currently only has effect if ConstrainToHoleInterior==true  (otherwise ROI expands each iteration...)
         public int SmoothSolveIterations = 1;
 
-        /// <summary>If this is true, we don't modify any triangles outside hole (often results in lower-quality fill)</summary>
+        /// <summary>
+        /// If this is true, we don't modify any triangles outside hole, and Apply() returns false where no such fill is possible. With false, KeepSurroundings decides
+        /// </summary>
         public bool ConstrainToHoleInterior = false;
 
         /// <summary>
-        /// Volume guard of the unconstrained fill (#2749, default on, 0 switches it off). The remeshing of the triangles around the hole can
+        /// Try the fill that stays inside the hole first (as with ConstrainToHoleInterior), and remesh the triangles around the hole only where that fill is not possible
+        /// (<see cref="SurroundingsRemeshed"/>). Default true: remeshing them cuts off corners and edges next to the hole. On 17 holes of real models that surface moved by
+        /// up to 13 percent of the hole's diameter, and the fill inside the hole was closer to the removed surface on all of them (#2749). false: the triangles around
+        /// the hole are always remeshed, limited by VolumeGuard. Not used with an offset, whose fill is meant to change the surface.
+        /// </summary>
+        public bool KeepSurroundings = true;
+
+        /// <summary> output: the last successful Apply() remeshed triangles around the hole, so the surface there can have moved </summary>
+        public bool SurroundingsRemeshed { get; private set; }
+
+        /// <summary>
+        /// Volume guard of the unconstrained fill (KeepSurroundings = false; #2749, default on, 0 switches it off). The remeshing of the triangles around the hole can
         /// remove volume (the median loss was 2 to 10 percent of the cube of the hole's diameter on a third of the holes of real models, up to 70 percent). The change of
         /// the enclosed volume between the first fill of the hole and the final fill (the triangles of the remeshed region and 6 rings around it)
         /// is measured; when it is below -VolumeGuard times the cube of the diameter of the hole's bounding box, the fill is undone and the hole is
@@ -72,7 +86,7 @@ namespace gs
 
         /// <summary>
         /// When no attempt of the unconstrained fill passes the fold and intersection checks, the hole is filled with ConstrainToHoleInterior = true
-        /// instead of returning false (#3208). Default true; false gives the old failure. <see cref="ConstrainedFallbackUsed"/> tells which fill was made.
+        /// instead of returning false (#3208). Default true; false gives the old failure (with KeepSurroundings = false: otherwise that fill was tried first). <see cref="ConstrainedFallbackUsed"/> tells which fill was made.
         /// </summary>
         public bool FallBackToConstrained = true;
 
@@ -118,7 +132,7 @@ namespace gs
          *  Outputs
          */
 
-        /// <summary> Final fill triangles. May include triangles outside initial fill loop, if ConstrainToHoleInterior=false </summary>
+        /// <summary> Final fill triangles. May include triangles outside initial fill loop, if SurroundingsRemeshed </summary>
         public int[] FillTriangles;
 
         /// <summary> Final fill vertices </summary>
@@ -146,6 +160,7 @@ namespace gs
         /// <returns>false if the mesh has no boundary loop, the initial fill (or offset extrusion) failed, or no attempt gave a fill without a fold or intersection (the mesh is then unchanged, in either mode, #1830: the unconstrained fill keeps the input triangles and vertices it works on and restores them; a <see cref="ConfigureRemesherF"/> that changes the mesh beyond the region it is given is not covered); true otherwise</returns>
         public bool Apply()
         {
+            SurroundingsRemeshed = false;
             FlatTriangleCount = 0;
             RefinedAndFaired = false;
             EdgeLoop useLoop = null;
@@ -173,6 +188,17 @@ namespace gs
             VolumeGuardRetried = false;
             ConstrainedFallbackUsed = false;
             VolumeChange = 0;
+            // the fill that leaves the surroundings alone first; it leaves the mesh as it found it where it is declined
+            insideDeclined = false;
+            if (KeepSurroundings && !ConstrainToHoleInterior && !(OffsetDistance > 0) && useLoop.Vertices.Length > 3) {
+                SmoothedHoleFill inside = constrained_copy(useLoop);
+                if (!DeclineConstrainedForTests && inside.Apply()) {
+                    take_outputs(inside);
+                    return true;
+                }
+                AttemptCount = inside.AttemptCount;
+                insideDeclined = true;
+            }
             Dictionary<int, Vector3f> savedNormals = (guarded && Mesh.HasVertexNormals) ? save_normals_near(useLoop) : null;
             // the unconstrained fill remeshes triangles of the input around the hole, which undo_fill cannot bring back (#1830):
             // keep the triangles and vertices around the hole for a failed Apply: only the region the remeshing reaches, not the mesh
@@ -227,10 +253,12 @@ namespace gs
                     if (snapshot != null) {
                         double change = guard_change();
                         if (!double.IsNaN(change)) VolumeChange = change;
-                        if (!double.IsNaN(change) && change < -VolumeGuard && snapshot.Covers(FillTriangles))
+                        if (insideDeclined) { }     // (no other fill to take)
+                        else if (!double.IsNaN(change) && change < -VolumeGuard && snapshot.Covers(FillTriangles))
                             VolumeGuardRetried = guard_refill(useLoop, snapshot);
                         else if (FallBackToConstrained && snapshot.Covers(FillTriangles) && !whole_fill_is_sound(snapshot))
                             ConstrainedFallbackUsed = guard_refill(useLoop, snapshot);
+                        SurroundingsRemeshed = !VolumeGuardRetried && !ConstrainedFallbackUsed;
                     }
                     if (guarded && RefineAndFair && FillVertices.Length > 0)
                         RefinedAndFaired = refine_and_fair(useLoop, savedNormals);
@@ -243,14 +271,11 @@ namespace gs
             if (snapshot != null)
                 RestoreIncomplete = !snapshot.Restore(useLoop, FillTriangles);
             // no unconstrained attempt passed the checks (#3208): the constrained fill, which stays inside the hole, may still fill it
-            if (FallBackToConstrained && snapshot != null && !RestoreIncomplete && OffsetDistance <= 0 && useLoop.Vertices.Length > 3) {
+            if (FallBackToConstrained && !insideDeclined && snapshot != null && !RestoreIncomplete && OffsetDistance <= 0 && useLoop.Vertices.Length > 3) {
                 SmoothedHoleFill c = constrained_copy(useLoop);
                 if (c.Apply()) {
-                    AttemptCount += c.AttemptCount;
-                    FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
+                    take_outputs(c);
                     ConstrainedFallbackUsed = true;
-                    FlatTriangleCount = c.FlatTriangleCount;
-                    RefinedAndFaired = c.RefinedAndFaired;
                     return true;
                 }
                 AttemptCount += c.AttemptCount;
@@ -263,6 +288,17 @@ namespace gs
             FillTriangles = new int[0];
             FillVertices = new int[0];
             return false;
+        }
+
+        // the fill inside the hole was tried first and is not possible: no second try from the guard or the fallback
+        bool insideDeclined;
+
+        void take_outputs(SmoothedHoleFill c)
+        {
+            AttemptCount += c.AttemptCount;
+            FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
+            FlatTriangleCount = c.FlatTriangleCount;
+            RefinedAndFaired = c.RefinedAndFaired;
         }
 
         // FillTriangles are the triangles of the last remeshing. The region is trimmed before it (LocalOptimize), so on a thin part it can miss triangles that the first

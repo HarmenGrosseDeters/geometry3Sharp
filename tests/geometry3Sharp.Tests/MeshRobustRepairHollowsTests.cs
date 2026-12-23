@@ -935,8 +935,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ACancelDuringThePutBack_IsACancel()
         {
-            // (without the refusal, which would give false too)
-            Func<MeshRobustRepair> repair = () => new MeshRobustRepair(TwoHollows()) { ExactResolve = false, SolidifyResolution = 32, RefuseFilledHollows = false };
+            // (without the refusal, which would give false too, and without the mark of lost surface, where a cancel ends only the mark)
+            Func<MeshRobustRepair> repair = () => new MeshRobustRepair(TwoHollows()) { ExactResolve = false, SolidifyResolution = 32, RefuseFilledHollows = false, MarkLostSurface = false };
             int polls = 0;
             MeshRobustRepair whole = repair();
             whole.CancelF = () => { System.Threading.Interlocked.Increment(ref polls); return false; };
@@ -976,6 +976,186 @@ namespace geometry3Sharp.Tests
             AssertClean(back);
             Assert.Equal(1000 - 16 * thickness, Invariance.Volume(back), 9);
             Assert.Equal(input.TriangleCount, back.TriangleCount);
+        }
+
+        static DMesh3 TiltedGap(double thickness)
+        {
+            DMesh3 gap = Outward(new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(2, 2, thickness / 2)), EdgeVertices = 3, NoSharedVertices = false }.Generate().MakeDMesh());
+            MeshTransforms.Rotate(gap, Vector3d.Zero, new Quaterniond(new Vector3d(1, 2, 0.5).Normalized, 40));
+            gap.ReverseOrientation();
+            return gap;
+        }
+        static string Thin(DMesh3 input, DMesh3 result, bool parallel = true)
+        {
+            MeshRobustRepairHollows.Counts c = MeshRobustRepairHollows.Count(input, input, result, parallel);
+            return c.Filled + " " + c.Thin;
+        }
+
+        // the limit is 1e-5 of the body (10), so 1e-4 (owner 2026-12-23)
+        [Theory]
+        [InlineData(0.9e-4, true)]
+        [InlineData(1.1e-4, false)]
+        public void AGapAtRoundingLevel_IsCounted_NotRefused(double thickness, bool passes)
+        {
+            var r = new MeshRobustRepair(Joined(Box(0, 5, 4), TiltedGap(thickness))) { ExactResolve = false, SolidifyResolution = 48, NoHollowsPutBack = true };
+            for (int run = 0; run < 2; ++run) {
+                r.Mesh = Joined(Box(0, 5, 4), Ball(4.8, 0.5, true), TiltedGap(thickness));
+                Assert.True(passes == r.Apply(), r.ResultReason);
+                Assert.Equal(passes ? "" : MeshRobustRepair.HollowFilled, r.ResultReason);
+                Assert.Equal("1 " + (passes ? 1 : 0), r.HollowSpacesFilled + " " + r.ThinHollowSpacesFilled);
+                AssertClean(r.Mesh);
+            }
+            // a real hollow space beside it still refuses, and the next call starts again
+            r.Mesh = Joined(Box(0, 5, 4), Ball(4.8, 0.5, true), TiltedGap(thickness), Ball(-3.5, 0.05, false));
+            Assert.False(r.Apply());
+            Assert.Equal("2 " + (passes ? 1 : 0), r.HollowSpacesFilled + " " + r.ThinHollowSpacesFilled);
+            r.Mesh = Box(0, 5, 4);
+            Assert.True(r.Apply());
+            Assert.Equal("0 0", r.HollowSpacesFilled + " " + r.ThinHollowSpacesFilled);
+        }
+
+        [Fact]
+        public void TheLimitForAGap_IsOfTheBodyAroundIt()
+        {
+            DMesh3 body = Box(0, 5, 4), gap = TiltedGap(2e-4);
+            // a part far away, a large one beside, and a larger body around the space that the body is in
+            Assert.Equal("1 0", Thin(Joined(body, gap, Box(1e4, 5, 2)), Joined(body, Box(1e4, 5, 2))));
+            Assert.Equal("1 0", Thin(Joined(body, gap, Box(1100, 1000, 2)), Joined(body, Box(1100, 1000, 2))));
+            DMesh3 space = Box(0, 50, 2);
+            space.ReverseOrientation();
+            Assert.Equal("1 0", Thin(Joined(Box(0, 100, 2), space, body, gap), Joined(Box(0, 100, 2), space, body)));
+            Assert.Equal("1 1", Thin(Joined(Box(0, 100, 2), gap), Box(0, 100, 2)));
+            // small bodies of the input that overlap are one body in the result
+            DMesh3 row = Joined(body, Box(8, 5, 4), Box(16, 5, 4), gap), bar = Bar(new Vector3d(8, 0, 0), new Vector3d(13, 5, 5));
+            Assert.Equal("1 1", Thin(row, bar));
+            Assert.Equal("1 0", Thin(row, Joined(body, Box(16, 5, 4))));
+            // a small body whose box has the gap in it, but that does not enclose it
+            DMesh3 beside = Bar(Vector3d.Zero, new Vector3d(5, 0.05, 0.05));
+            MeshTransforms.Rotate(beside, Vector3d.Zero, new Quaterniond(Vector3d.AxisX, Vector3d.One.Normalized));
+            MeshTransforms.Translate(beside, 0.85, -0.85, 0);
+            Assert.True(beside.CachedBounds.Contains(gap.CachedBounds.Center));
+            Assert.Equal("1 1", Thin(Joined(Box(0, 100, 2), gap), Joined(Box(0, 100, 2), beside)));
+        }
+
+        [Fact]
+        public void AShellThatCrossesItself_IsAsThickAsItsLobes()
+        {
+            // a bow tie: the lobes run against each other, the signed volume is 0
+            var bow = new DMesh3();
+            var at = new[] { new Vector2d(-1, -0.5), new Vector2d(1, 0.5), new Vector2d(1, -0.5), new Vector2d(-1, 0.5) };
+            foreach (double z in new[] { -1.0, 1.0 })
+                foreach (Vector2d p in at) bow.AppendVertex(new Vector3d(p.x, p.y, z));
+            bow.AppendVertex(new Vector3d(0, 0, -1));
+            bow.AppendVertex(new Vector3d(0, 0, 1));
+            for (int i = 0; i < 4; ++i) {
+                int j = (i + 1) % 4;
+                bow.AppendTriangle(i, j, 4 + j);
+                bow.AppendTriangle(i, 4 + j, 4 + i);
+                bow.AppendTriangle(j, i, 8);
+                bow.AppendTriangle(4 + i, 4 + j, 9);
+            }
+            Assert.True(bow.IsClosed());
+            Assert.Equal(0, Invariance.Volume(bow), 12);
+            DMesh3 body = Box(0, 5, 4);
+            Assert.Equal("1 0", Thin(Joined(body, bow), body));
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void AGapWithOneThickPlace_IsNotThin(int first)
+        {
+            // thin at every centre, thick towards one corner of a face: the order of the corners says nothing
+            const double t = 2e-5;       // (the thick place: 1.3e-4 at the corner, 1.08e-4 where it is asked, 0.93e-4 at most at the centres)
+            var gap = new DMesh3();
+            foreach (var p in new[] { new Vector2d(-2, -2), new Vector2d(2, -2), new Vector2d(0, 2) })
+                foreach (double z in new[] { -t / 2, t / 2 }) gap.AppendVertex(new Vector3d(p.x, p.y, z + (p.y > 0 && z > 0 ? 1.1e-4 : 0)));
+            void Tri(int a, int b, int c) { int[] v = { a, b, c }; gap.AppendTriangle(v[first], v[(first + 1) % 3], v[(first + 2) % 3]); }
+            Tri(0, 2, 4); Tri(1, 5, 3);
+            foreach (var e in new[] { new Index2i(0, 2), new Index2i(2, 4), new Index2i(4, 0) }) { Tri(e.a, e.a + 1, e.b); Tri(e.b, e.a + 1, e.b + 1); }
+            Assert.True(gap.IsClosed());
+            DMesh3 body = Box(0, 5, 4);
+            Assert.Equal("1 0", Thin(Joined(body, gap), body));
+            foreach (int v in gap.VertexIndices()) {        // (without the thick place)
+                Vector3d p = gap.GetVertex(v);
+                gap.SetVertex(v, new Vector3d(p.x, p.y, v % 2 == 0 ? -t / 2 : t / 2));
+            }
+            Assert.Equal("1 1", Thin(Joined(body, gap), body));
+        }
+
+        [Fact]
+        public void ABentGap_IsAsThinAsItsArms()
+        {
+            // a U in the plane, 2 long and 5e-5 thick: between the arms, outside of the gap, there is much room
+            const double t = 5e-5;
+            var at = new[] { new Vector2d(0, 0), new Vector2d(2, 0), new Vector2d(2, 2), new Vector2d(2 - t, 2), new Vector2d(2 - t, t), new Vector2d(t, t), new Vector2d(t, 2), new Vector2d(0, 2) };
+            var gap = new DMesh3();
+            foreach (double z in new[] { -1.0, 1.0 })
+                foreach (Vector2d p in at) gap.AppendVertex(new Vector3d(p.x, p.y, z));
+            for (int i = 0; i < 8; ++i) {
+                int j = (i + 1) % 8;
+                gap.AppendTriangle(i, 8 + j, j);
+                gap.AppendTriangle(i, 8 + i, 8 + j);
+            }
+            foreach (Index3i c in new[] { new Index3i(4, 1, 2), new Index3i(4, 2, 3), new Index3i(5, 0, 1), new Index3i(5, 1, 4), new Index3i(5, 6, 7), new Index3i(5, 7, 0) }) {
+                gap.AppendTriangle(c.a, c.b, c.c);
+                gap.AppendTriangle(8 + c.a, 8 + c.c, 8 + c.b);
+            }
+            Assert.True(gap.IsClosed());
+            DMesh3 body = Box(0, 5, 4);
+            Assert.Equal("1 1", Thin(Joined(body, gap), body));
+        }
+
+        [Fact]
+        public void TheLimitForAGap_InEveryFrame_AndSerial()
+        {
+            DMesh3 body = Box(0, 5, 4), input = Joined(body, TiltedGap(0.8e-4));
+            foreach (Similarity sim in Similarity.All())
+                Assert.Equal(sim.Name + " 1 1", sim.Name + " " + Thin(Invariance.Transformed(input, sim), Invariance.Transformed(body, sim)));
+            Assert.Equal("1 1", Thin(input, body, false));
+        }
+
+        [Fact]
+        public void TheHollowSpaces_AreAskedOnce_IfNothingIsPutBack()
+        {
+            var r = new MeshRobustRepair(TwoHollows()) { ExactResolve = false, SolidifyResolution = 48 };
+            Check(0, 0, r);
+            Assert.True(r.HollowsAskedTwice);
+            r.Mesh = Joined(Box(0, 5, 6), Ball(2.5, 2, false), Ball(-2.5, 1, true), Box(5, 1, 3));
+            Check(0, 1, r);
+            Assert.False(r.HollowsAskedTwice || r.HollowSpacesPutBack);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AShellThatSticksOutALittle_IsStillLookedAt(bool sameWay)
+        {
+            // at each side of the body, a sixteenth of each shell is outside
+            var input = Joined(Box(0, 5, 6), Diagonal());
+            foreach (Vector3d side in new[] { Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ, -Vector3d.AxisX, -Vector3d.AxisY, -Vector3d.AxisZ }) {
+                for (int k = 0; k < 4; ++k) {
+                    Vector3d along = side.Cross(new Vector3d(side.y, side.z, side.x));
+                    DMesh3 shell = Bar(4.125 * side + (k < 2 ? 2 : -2) * along + (k % 2 == 0 ? 2 : -2) * side.Cross(along), new Vector3d(1, 1, 1));
+                    if (sameWay == false) shell.ReverseOrientation();
+                    MeshEditor.Append(input, shell);
+                }
+            }
+            Assert.Equal(sameWay ? "0 24" : "24 0", Count(input, Box(0, 9, 2)));
+        }
+
+        [Fact]
+        public void AShellMostlyOutside_IsNoHollowSpace_WhateverIsSolidThere()
+        {
+            // a third of the shell is in the body, the rest beside it, within the box of a loose triangle
+            DMesh3 body = Box(0, 4.5, 6), shell = Box(5.5, 1.5, 3);
+            shell.ReverseOrientation();
+            DMesh3 input = Joined(body, Diagonal(), shell);
+            Assert.True(MeshRobustRepairHollows.HasInnerShell(input));
+            Assert.Equal("0 0", Count(input, Box(0, 9, 2)));
+            shell.ReverseOrientation();
+            Assert.Equal("0 0", Count(Joined(body, Diagonal(), shell), Box(0, 9, 2)));
         }
 
         [Fact]

@@ -1,0 +1,232 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+using static geometry3Sharp.Tests.SmoothedHoleFillSurroundingsBaseTests;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary> SmoothedHoleFill.KeepSurroundings and SurroundingsRemeshed (#2749) </summary>
+    public class SmoothedHoleFillKeepSurroundingsTests
+    {
+        static SmoothedHoleFill Fill(DMesh3 m, EdgeLoop l) => new SmoothedHoleFill(m, l) { TargetEdgeLength = SmoothedHoleFillLiepaStartBaseTests.MeanEdge(l) };
+
+        static void SameMesh(DMesh3 a, DMesh3 b, Func<Vector3d, Vector3d> map = null)
+        {
+            Assert.Equal(a.TriangleIndices(), b.TriangleIndices());
+            Assert.Equal(a.VertexIndices(), b.VertexIndices());
+            foreach (int t in a.TriangleIndices()) Assert.Equal(a.GetTriangle(t), b.GetTriangle(t));
+            foreach (int v in a.VertexIndices()) Assert.Equal(map == null ? a.GetVertex(v) : map(a.GetVertex(v)), b.GetVertex(v));
+        }
+
+        [Fact]
+        public void TheOutputs_AreThoseOfTheFillInsideTheHole()
+        {
+            DMesh3 a = BoxHoleNextToACorner(out EdgeLoop la), b = BoxHoleNextToACorner(out EdgeLoop lb);
+            SmoothedHoleFill f = Fill(a, la), inside = Fill(b, lb);
+            inside.ConstrainToHoleInterior = true;
+            Assert.True(f.KeepSurroundings);
+            Assert.True(f.Apply() && inside.Apply());
+            SameMesh(a, b);
+            Assert.Equal(inside.FillTriangles, f.FillTriangles);
+            Assert.Equal(inside.FillVertices, f.FillVertices);
+            Assert.NotEmpty(f.FillVertices);
+            Assert.Equal(inside.AttemptCount, f.AttemptCount);
+            Assert.False(f.SurroundingsRemeshed || inside.SurroundingsRemeshed || f.ConstrainedFallbackUsed || f.VolumeGuardRetried);
+        }
+
+        [Fact]
+        public void SwitchedOff_TheSurroundingsAreRemeshed_AndTheResultSaysSo()
+        {
+            DMesh3 m = BoxHoleNextToACorner(out EdgeLoop loop);
+            var before = new DMesh3(m);
+            SmoothedHoleFill f = Fill(m, loop);
+            f.KeepSurroundings = false; f.VolumeGuard = 0; f.FallBackToConstrained = false;
+            Assert.True(f.Apply());
+            Assert.True(f.SurroundingsRemeshed);
+            Assert.Contains(before.TriangleIndices(), t => !m.IsTriangle(t) || m.GetTriangle(t) != before.GetTriangle(t));
+        }
+
+        [Fact]
+        public void SwitchedOff_AFillThatTheGuardOrTheFallbackReplaced_DidNotRemeshThem()
+        {
+            int guard = 0, fallback = 0, kept = 0;
+            // (73, 130, 190: the fill crosses itself in triangles that its own check does not see, and the inner fill replaces it)
+            foreach (int seed in Enumerable.Range(0, 30).Concat(new[] { 73, 130, 190 })) {
+                DMesh3 m = SmoothedHoleFillUnevenHoleTests.UnevenBox(seed, out EdgeLoop loop);
+                var before = new DMesh3(m);
+                SmoothedHoleFill f = Fill(m, loop);
+                f.KeepSurroundings = false;
+                Assert.True(f.Apply());
+                Assert.Equal(f.VolumeGuardRetried || f.ConstrainedFallbackUsed, !f.SurroundingsRemeshed);
+                if (!f.SurroundingsRemeshed) KeepsAll(before, m);
+                if (f.VolumeGuardRetried) ++guard; else if (f.ConstrainedFallbackUsed) ++fallback; else ++kept;
+            }
+            Assert.True(guard > 0 && fallback >= 3 && kept > 0, $"{guard} {fallback} {kept}");
+        }
+
+        // where no fill inside the hole is possible, the old way fills it (as it did), and the result says so
+        [Fact]
+        public void NoFillInsideTheHole_TheSurroundingsAreRemeshed()
+        {
+            DMesh3 a = BoxHoleNextToACorner(out EdgeLoop la), b = BoxHoleNextToACorner(out EdgeLoop lb);
+            SmoothedHoleFill f = Fill(a, la), old = Fill(b, lb);
+            f.DeclineConstrainedForTests = true;
+            old.KeepSurroundings = false; old.VolumeGuard = 0; old.FallBackToConstrained = false;
+            Assert.True(f.Apply() && old.Apply());
+            Assert.True(f.SurroundingsRemeshed);
+            Assert.False(f.VolumeGuardRetried || f.ConstrainedFallbackUsed);
+            Assert.NotEqual(0, f.VolumeChange);
+            SameMesh(b, a);
+        }
+
+        // ten triangles are left of this box: the hole is all around them, and every fill inside it cuts them
+        [Fact]
+        public void AHoleThatIsMostOfTheSolid_IsFilledTheOldWay()
+        {
+            DMesh3 m = SmoothedHoleFillUnevenHoleTests.UnevenBox(52, out EdgeLoop loop), n = new DMesh3(m);
+            SmoothedHoleFill f = Fill(m, loop), inside = Fill(n, new EdgeLoop(n, loop.Vertices, loop.Edges, false));
+            inside.ConstrainToHoleInterior = true; inside.declineSlivers = true;
+            Assert.False(inside.Apply());
+            Assert.True(f.Apply());
+            Assert.True(f.SurroundingsRemeshed);
+            Assert.Equal(inside.AttemptCount + 1, f.AttemptCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
+            // the same instance on another hole: the inner fill is tried again, by the guard and the fallback too
+            f.Mesh = SmoothedHoleFillUnevenHoleTests.UnevenBox(73, out EdgeLoop second);
+            f.FillLoop = second; f.TargetEdgeLength = SmoothedHoleFillLiepaStartBaseTests.MeanEdge(second); f.KeepSurroundings = false;
+            Assert.True(f.Apply());
+            Assert.True(f.ConstrainedFallbackUsed && !f.SurroundingsRemeshed);
+        }
+
+        // the guard's only remedy is the inner fill, which was declined already
+        [Fact]
+        public void AfterADeclinedInnerFill_TheGuardDoesNotTryItAgain()
+        {
+            DMesh3 m = SmoothedHoleFillUnevenHoleTests.UnevenBox(178, out EdgeLoop loop), n = SmoothedHoleFillUnevenHoleTests.UnevenBox(178, out EdgeLoop other);
+            SmoothedHoleFill f = Fill(m, loop), inside = Fill(n, other);
+            f.VolumeGuard = 1e-6;
+            inside.ConstrainToHoleInterior = true; inside.declineSlivers = true;
+            Assert.False(inside.Apply());
+            Assert.True(f.Apply() && f.SurroundingsRemeshed);
+            Assert.True(f.VolumeChange < -1e-6);
+            Assert.Equal(inside.AttemptCount + 1, f.AttemptCount);
+        }
+
+        // neither way fills this hole: each is tried once, the inner fill not again as the fallback
+        [Fact]
+        public void NeitherWay_TheInnerFillIsTriedOnce()
+        {
+            DMesh3 a = SmoothedHoleFillUnevenHoleTests.UnevenBox(235, out EdgeLoop la), b = SmoothedHoleFillUnevenHoleTests.UnevenBox(235, out EdgeLoop lb);
+            DMesh3 c = SmoothedHoleFillUnevenHoleTests.UnevenBox(235, out EdgeLoop lc);
+            var before = new DMesh3(a);
+            SmoothedHoleFill f = Fill(a, la), inside = Fill(b, lb), old = Fill(c, lc);
+            inside.ConstrainToHoleInterior = true; inside.declineSlivers = true;
+            old.KeepSurroundings = false; old.FallBackToConstrained = false;
+            Assert.False(f.Apply() || inside.Apply() || old.Apply());
+            Assert.True(inside.AttemptCount > 0 && old.AttemptCount > 0);
+            Assert.Equal(inside.AttemptCount + old.AttemptCount, f.AttemptCount);
+            Assert.False(f.SurroundingsRemeshed || f.RestoreIncomplete);
+            Assert.Equal((before.TriangleCount, before.VertexCount), (a.TriangleCount, a.VertexCount));
+            KeepsAll(before, a);
+        }
+
+        // a stray triangle through the hole: every fill cuts it, in either way
+        [Fact]
+        public void NoFillAtAll_LeavesTheMeshAsItWas()
+        {
+            DMesh3 m = BoxHoleNextToACorner(out EdgeLoop loop);
+            m.AppendTriangle(m.AppendVertex(new Vector3d(0.5, 0.5, 0.5)), m.AppendVertex(new Vector3d(1.5, 0.5, 0.6)), m.AppendVertex(new Vector3d(1.5, 0.6, 0.5)));
+            var before = new DMesh3(m);
+            SmoothedHoleFill f = Fill(m, loop);
+            Assert.False(f.Apply());
+            Assert.False(f.SurroundingsRemeshed || f.RestoreIncomplete);
+            Assert.Empty(f.FillTriangles);
+            Assert.Equal((before.TriangleCount, before.VertexCount), (m.TriangleCount, m.VertexCount));
+            KeepsAll(before, m);
+        }
+
+        // the fill with an offset is meant to change the surface: as with the switch off
+        [Fact]
+        public void WithAnOffset_ItIsNotUsed()
+        {
+            DMesh3 a = BoxHoleNextToACorner(out EdgeLoop la), b = BoxHoleNextToACorner(out EdgeLoop lb);
+            SmoothedHoleFill f = Fill(a, la), old = Fill(b, lb);
+            old.KeepSurroundings = false;
+            foreach (SmoothedHoleFill x in new[] { f, old }) { x.OffsetDistance = 0.3; x.OffsetDirection = Vector3d.AxisX; }
+            Assert.True(f.Apply() && old.Apply());
+            Assert.True(f.SurroundingsRemeshed && old.SurroundingsRemeshed);
+            SameMesh(b, a);
+        }
+
+        [Fact]
+        public void Reuse_TheOutputsAreThoseOfTheLastApply()
+        {
+            DMesh3 a = BoxHoleNextToACorner(out EdgeLoop la), b = BoxHoleNextToACorner(out EdgeLoop lb), c = BoxHoleNextToACorner(out EdgeLoop lc);
+            SmoothedHoleFill f = Fill(a, la);
+            f.KeepSurroundings = false; f.VolumeGuard = 0; f.FallBackToConstrained = false;
+            Assert.True(f.Apply() && f.SurroundingsRemeshed);
+            f.Mesh = b; f.FillLoop = lb; f.KeepSurroundings = true;
+            Assert.True(f.Apply());
+            Assert.False(f.SurroundingsRemeshed);
+            Assert.Equal(0, f.VolumeChange);
+            Assert.True(Fill(c, lc).Apply());
+            SameMesh(c, b);
+            // (declined once: the next call tries the fill inside the hole again)
+            DMesh3 d = BoxHoleNextToACorner(out EdgeLoop ld), e = BoxHoleNextToACorner(out EdgeLoop le);
+            f.Mesh = d; f.FillLoop = ld; f.DeclineConstrainedForTests = true;
+            Assert.True(f.Apply() && f.SurroundingsRemeshed);
+            f.Mesh = e; f.FillLoop = le; f.DeclineConstrainedForTests = false;
+            Assert.True(f.Apply() && !f.SurroundingsRemeshed);
+            SameMesh(c, e);
+        }
+
+        [Fact]
+        public void AHoleOfOneTriangle_IsFilledByIt()
+        {
+            DMesh3 m = BoxHoleNextToACorner(out EdgeLoop loop);
+            Assert.True(new LiepaHoleFill(m, loop).Apply());
+            m.RemoveTriangle(m.TriangleIndices().First(), true, false);
+            SmoothedHoleFill f = Fill(m, new MeshBoundaryLoops(m).Loops.Single());
+            Assert.True(f.Apply());
+            Assert.False(f.SurroundingsRemeshed);
+            Assert.Single(f.FillTriangles);
+        }
+
+        [Fact]
+        public void RefineAndFair_IsUsedByTheDefault()
+        {
+            DMesh3 m = BoxHoleNextToACorner(out EdgeLoop loop);
+            var before = new DMesh3(m);
+            SmoothedHoleFill f = Fill(m, loop);
+            f.RefineAndFair = true;
+            Assert.True(f.Apply());
+            Assert.True(f.RefinedAndFaired && !f.SurroundingsRemeshed);
+            KeepsAll(before, m);
+        }
+
+        public static IEnumerable<object[]> Frames() => Similarity.All().Select(s => new object[] { s.Name });
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void IsInvariantUnderSimilarities(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 a = BoxHoleNextToACorner(out EdgeLoop la), b = BoxHoleNextToACorner(out EdgeLoop lb);
+            double edge = SmoothedHoleFillLiepaStartBaseTests.MeanEdge(la);
+            foreach (int v in b.VertexIndices().ToList()) b.SetVertex(v, s.Apply(b.GetVertex(v)));
+            var before = new DMesh3(b);
+            SmoothedHoleFill fa = Fill(a, la), fb = Fill(b, lb);
+            fb.TargetEdgeLength = s.ApplyLength(edge);
+            Assert.True(fa.Apply() && fb.Apply());
+            Assert.False(fa.SurroundingsRemeshed || fb.SurroundingsRemeshed);
+            KeepsAll(before, b);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(b, true));
+            if (s.IsExact) SameMesh(a, b, s.Apply);
+            double k = s.ApplyLength(1);
+            Assert.InRange(b.TriangleIndices().Sum(t => b.GetTriArea(t)) / (k * k), 24 - 0.01, 24 + 0.01);
+        }
+    }
+}

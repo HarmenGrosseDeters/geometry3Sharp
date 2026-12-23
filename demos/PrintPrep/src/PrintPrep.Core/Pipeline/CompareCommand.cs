@@ -17,7 +17,7 @@ public static class CompareCommand
 {
     public const string Usage = "Usage: compare input <model> <input.obj> | compare run repair|wrap|prepare <model> <result.obj> | compare judge <input.obj> <result.obj>";
 
-    /// <summary>What a judge row says: "" printable; "too_thin" clean and the right shape; "hidden_lost" clean, and only surface hidden inside is gone.</summary>
+    /// <summary>What a judge row says: "" printable; "too_thin" clean and the right shape; "hidden_lost" clean, and only surface hidden inside is gone; "flat_side" printable but for one flat side that the file lacks (FlatCap).</summary>
     public sealed record Verdict(string Reason, string NotClean, int Triangles, double Kept, double KeptFine, double VisibleKept, double NearInput, double ThinArea);
 
     public static int Run(string[] args, TextWriter output, TextWriter error)
@@ -49,6 +49,9 @@ public static class CompareCommand
         PrintableCheck.Result r = PrintableCheck.Judge(input, result, mmPerUnit: mmPerUnit);
         string reason = r.Reason;
         if (reason is "shape_lost" or "detail_lost" && WrapCorrection.OnlyHiddenIsLost(input, result, r, mmPerUnit)) reason = "hidden_lost";
+        if (FlatCap.IsAllThatIsWrong(input, result, r)) reason = "flat_side";
+        // (#3248, comment 7981972918: the surface can be all there and the solid empty)
+        if (reason is "" or "hidden_lost" && LostVolume.Measure(input, result) is { Verdict: not "kept" } lost) reason = lost.Verdict;
         return new Verdict(reason, reason == "not_clean" ? MeshCleanlinessOracle.Check(result).Reason : "", result.TriangleCount, Number(r.InputKept), Number(r.InputKeptFine), Number(r.VisibleKept), Number(r.ResultNearInput), Number(r.ThinArea));
     }
 

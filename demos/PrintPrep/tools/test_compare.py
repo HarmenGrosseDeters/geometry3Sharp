@@ -145,9 +145,9 @@ class Report(unittest.TestCase):
         return code, out.getvalue()
 
     def test_counts(self):
-        code, text = self.report("large_cap")
+        code, text = self.report("flat_side")
         self.assertEqual(code, 0)
-        self.assertIn("| meshfix | 3 | 2 | 1 | 1 | - | 1.00 | 1.0 | - | - |", text)
+        self.assertIn("| meshfix | 3 | 2 | 1 | 1 | 1 | - | 1.00 | 1.0 | - | - |", text)
         self.assertIn("not_clean (self-intersections) 1", text)
         self.assertIn("0 of 1 right", text)
 
@@ -170,15 +170,19 @@ class Report(unittest.TestCase):
         self.assertEqual(last("too_thin", {"seconds": 4})["one_thread"], {"seconds": 305})
         self.assertEqual(last("", {"seconds": 4})["seconds"], 2)
 
+    def test_a_closed_flat_side_is_a_number_of_its_own(self):
+        rows = [{"set": "a", "model": "1", "tool": t, "reason": r, "seconds": 2, "wall": 3} for t, r in (("printprep repair", "flat_side"), ("printprep wrap", "hollow"))]
+        self.assertEqual([(r["reason"], r["seconds"]) for r in c.best_of(rows)][-1], ("flat_side", 2))
+
     def test_a_wrong_canary_fails(self):
         self.assertEqual(self.report("")[0], 1)
 
     def test_the_second_judge_has_control_cases_too(self):
-        code, text = self.report("large_cap", ["", "shape_lost", "", "not_solid"])
+        code, text = self.report("flat_side", ["", "shape_lost", "", "not_solid"])
         self.assertEqual(code, 0)
         self.assertIn("disagree on 1 of 4 results\n- 1 meshfix: too_thin, second judge printable", text)
-        self.assertEqual(self.report("large_cap", ["not_solid", "shape_lost"])[0], 1)      # refuses a clean cube
-        self.assertEqual(self.report("large_cap", ["", ""])[0], 1)                         # takes everything
+        self.assertEqual(self.report("flat_side", ["not_solid", "shape_lost"])[0], 1)      # refuses a clean cube
+        self.assertEqual(self.report("flat_side", ["", ""])[0], 1)                         # takes everything
 
     def test_a_file_our_reader_cannot_read_is_run_and_counts_against_us(self):
         with tempfile.TemporaryDirectory() as d:
