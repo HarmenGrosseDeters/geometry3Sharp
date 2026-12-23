@@ -107,11 +107,12 @@ namespace gs
             public Func<Vector3d, bool> Nearby;      // (if set: only the patches there are searched, the others are known to be covered)
             public bool Cancelled;
             readonly long limit;
+            public long ThinLimit;                   // patches of thin_open; what is not decided then counts as missing
             readonly Func<bool> cancelF;
 
             public PatchSearch(DMeshAABBTree3 input, DMeshAABBTree3 result, double d, double h, double tol, long limit, Func<bool> cancelF)
             {
-                this.limit = limit; this.cancelF = cancelF;
+                this.limit = ThinLimit = limit; this.cancelF = cancelF;
                 this.input = input; this.result = result; this.d = d; this.h = h; this.tol = tol;
                 ad = Math.Abs(d); step = MissingMinDepth * h; slack = 1e-11 * (1 + ad); side = d < 0; Bound = tol;
             }
@@ -131,8 +132,9 @@ namespace gs
                 if (r < tol && result.FindNearestTriangle(y, tol - r) != DMesh3.InvalidID) return false;
                 double deep = ad + 0.5 * step, r2 = r * (1 + step / ad);
                 Vector3d y2 = p + (ad + step) * n;
-                // (a thinner part can be there only for r < 1.5 step; all_near below sees it on a much larger patch)
-                if (deep > r2 && input.FindNearestTriangle(y2, deep - r2) != DMesh3.InvalidID) return false;
+                // (no part of that depth. A thinner one can be there only for r < 1.5 step: a large face shows it to all_near below on a much larger patch, a small one starts here)
+                if (deep > r2 && input.FindNearestTriangle(y2, deep - r2) != DMesh3.InvalidID)
+                    return r < 1.5 * step && thin_open(p, n, size, error, onPatch, ref known);
                 // (also over a face the point can be on the other side: where a part touches or comes very near this one, inside that part)
                 // (that the input is not nearer to y2 than deep - r2 leaves the ball of a patch below a quarter of |d| free of it: its parts are on the side of its centre)
                 if (!sided && r < 0.25 * ad) {
@@ -182,12 +184,20 @@ namespace gs
                 if (at != DMesh3.InvalidID && all_near(at, 0, ad, error)) return false;
                 int behind = input.FindNearestTriangle(p + (ad + tiny) * n, ad + 0.5 * tiny);
                 if (behind != DMesh3.InvalidID && all_near(behind, tiny, ad + 0.5 * tiny, error)) return false;
-                bool last = size <= MissingMinRadius * h || thinPatches > limit;
-                if (onPatch && (known & Known.Side) != 0 && at == DMesh3.InvalidID && behind == DMesh3.InvalidID && (last || size <= 0.75 * h)) {
-                    result.FindNearestTriangle(y, out sq);
-                    if (Math.Sqrt(sq) > tol * (1 + 1e-9)) { Thin.Add(new ThinPatch { At = y, Radius = r }); return false; }
+                bool last = size <= MissingMinRadius * h, capped = thinPatches > ThinLimit;
+                if (capped || (onPatch && at == DMesh3.InvalidID && behind == DMesh3.InvalidID && (last || size <= 0.75 * h))) {
+                    // (y is no nearer to the input than ad - r, so the ball is free of it: as in open)
+                    if ((known & Known.Side) == 0 && r < 0.25 * ad) {
+                        if (input.IsInside(y) != side) return false;
+                        known |= Known.Side;
+                    }
+                    // (out of work: a patch that is not decided counts as missing where it is far from the result)
+                    if (capped || (known & Known.Side) != 0) {
+                        result.FindNearestTriangle(y, out sq);
+                        if (Math.Sqrt(sq) > tol * (1 + 1e-9)) { Thin.Add(new ThinPatch { At = y, Radius = r }); return false; }
+                    }
                 }
-                return !last;       // (the last: narrower than about a 32nd of a cell)
+                return !last && !capped;       // (the last: narrower than about a 32nd of a cell)
             }
 
             // The patch in work: the points of the input under its corners, the directions there, and how far it bulges out of the hull of the corners at |d|.
@@ -291,7 +301,7 @@ namespace gs
         static double face_error(double error, double ad, double longest) { return 3 * error * (ad + 2 * longest) + 1e-15 * longest + 1e-14 * ad; }
         const double NeedleError = 1.0 / 2048;      // (in cells: small against the smallest patch)
 
-        internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, Func<Vector3d, bool> nearby = null, double block = 512)
+        internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, Func<Vector3d, bool> nearby = null, double block = 512, long thinLimit = -1)
         {
             double ad = Math.Abs(d), sign = d < 0 ? -1 : 1;
             var resultTree = new DMeshAABBTree3(result, true);
@@ -322,6 +332,7 @@ namespace gs
             Action<int> one = (blk) => {
                 if (cancelF()) return;
                 var s = new PatchSearch(tree, resultTree, d, h, tol, limit, cancelF) { Nearby = nearby };
+                if (thinLimit >= 0) s.ThinLimit = thinLimit;
                 for (int k = starts[blk]; k < starts[blk + 1]; ++k) {
                     PatchRows w = items[k];
                     if (w.Element < nt) cover_face(input, tids[w.Element], sign, ad, h, w.From, w.To, s);
