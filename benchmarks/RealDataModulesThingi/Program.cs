@@ -30,7 +30,7 @@ static partial class Program
     {
         CultureInfo.DefaultThreadCurrentCulture = ci;
         CultureInfo.CurrentCulture = ci;
-        if (args.Length < 2 || args.Length > 3) { Console.Error.WriteLine("usage: RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|repair|sweep|convex> [budget_s]"); return 1; }
+        if (args.Length < 2 || args.Length > 3) { Console.Error.WriteLine("usage: RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|repair|sweep|sweep_planes|convex> [budget_s]"); return 1; }
         string id = Path.GetFileNameWithoutExtension(args[0]);
         string module = args[1];
         if (args.Length > 2) budgetS = double.Parse(args[2], ci);
@@ -42,7 +42,8 @@ static partial class Program
         row["tris_in"] = mesh.TriangleCount; row["verts_in"] = mesh.VertexCount; row["diag"] = diag;
         var cc = new MeshConnectedComponents(mesh); cc.FindConnectedT();
         row["parts_in"] = cc.Components.Count;
-        ulong seed = SeedOf(id, module);
+        sweepPlanes = module == "sweep_planes";
+        ulong seed = SeedOf(id, sweepPlanes ? "sweep" : module);
         try {
             switch (module) {
                 case "geodesic": Geodesic(mesh, diag, seed); break;
@@ -57,7 +58,7 @@ static partial class Program
                 case "slice2d": Slice2d(mesh, diag, seed); break;
                 case "repair": RepairModule(mesh, diag, seed); break;
                 case "alphawrap_frame": AlphaFrame(mesh, diag, seed); break;
-                case "sweep": Sweep(mesh, diag, seed, id); break;
+                case "sweep": case "sweep_planes": Sweep(mesh, diag, seed, id); break;
                 case "convex": Convex(mesh); break;
                 default: Console.Error.WriteLine("unknown module"); return 1;
             }

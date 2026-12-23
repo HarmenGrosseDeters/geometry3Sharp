@@ -127,7 +127,9 @@ g3cli remesh part.stl part_remeshed.obj --sharp-vertex-angle 0   # disable sharp
 - `--sharp-vertex-angle` defaults to `75` degrees (`sharp_vertices_pinned` in output).
 - Without `--safe` the remesh runs without the self-intersection guard and tests the result; only if it has a crossing the input did not have, the input is remeshed again with a test after each pass and the guard near the crossings a pass made, within a work budget of 19.4M exact tests (`GuardedRemesh`; `self_intersection_guard` in the output: `Unguarded`, `GuardedRerun`, `GuardedRegionRerun`, `RerunBudgetExceeded`, `InputIntersecting`; a warning for the last two).
 - A rerun stopped by the budget is followed by reruns with the guard only near the crossings, kept only if clean and not much farther from the input. `--guard-work-budget N` changes the budget (0 = none); `--guard-fallback false` switches the check and rerun off.
+- `--keep-gaps` enables `Remesher.KeepNarrowGaps`: narrow gaps stay open and thin walls keep their thickness more often, with about 12 % more triangles (`keep_gaps` in the output).
 - `--safe` enables `Remesher.ApplySafePreset()` (`MinTriangleQuality = 0.2` + `PreventSelfIntersections`; reports `self_intersections_rejected`).
+- `input_distance_found` (the largest distance found from the input to the result), `volume_ratio` (closed meshes, else null), `worst_part_volume_ratio`, `parts_lost`, `parts_not_measured` (closed parts) and `surface_lost` say whether the result still has the input's shape (`RemeshLoss`). A warning follows unless every point of the input is shown to lie within one edge length of the result, or if the volume of the mesh or of a closed part changed by more than 25 %, eg with `--crease-angle 0` on a thin plate. The exit code stays 0.
 - Passes that would turn a closed component inside out are rolled back (`rejected_passes`); warns if target edge length exceeds `4×` estimated wall thickness.
 
 ---
