@@ -702,16 +702,18 @@ namespace geometry3Sharp.Tests
         }
 
         // the scanner orients both sheets of a hollow ball, so there is nothing to warn about
-        [Fact]
-        public void SecondSheet_IsNotSuspected_WithScannerPositions()
+        [Theory]
+        [InlineData(0.5, 0.15)]     // points deep inside the wrap without the scanner
+        [InlineData(0.15, 0.05)]    // points off the plane of their neighbours without the scanner
+        public void SecondSheet_IsNotSuspected_WithScannerPositions(double outer, double wall)
         {
-            var pts = TwoSheets(1, 6000, 0.5, 0.15, Similarity.ByName("identity"));
+            var pts = TwoSheets(1, 6000, outer, wall, Similarity.ByName("identity"));
             var pn = new PointCloudNormals(pts) {
-                ScannerPositions = pts.ConvertAll(q => q.Length > 0.9 ? q + 5 * q.Normalized : 0.5 * q),
+                ScannerPositions = pts.ConvertAll(q => q.Length > 1 - wall / 2 ? q + 5 * q.Normalized : 0.5 * q),
                 CheckScannerAgainstProbes = false
             };
             Assert.True(pn.Compute(), pn.Status.ToString());
-            for (int i = 0; i < pts.Count; ++i) Assert.True(pn.Normals[i].Dot(pts[i]) * (pts[i].Length > 0.9 ? 1 : -1) > 0);
+            for (int i = 0; i < pts.Count; ++i) Assert.True(pn.Normals[i].Dot(pts[i]) * (pts[i].Length > 1 - wall / 2 ? 1 : -1) > 0);
             Assert.False(pn.SecondSheetSuspected);
         }
 
