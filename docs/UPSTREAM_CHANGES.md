@@ -463,3 +463,5 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
   - New public: `MeshRoundingRepair.InitialCrossedContacts`, `RemainingCrossedContacts`, `ContactOrderMoves`. No API break. Design: [SAFE_ROUNDING.md](design/SAFE_ROUNDING.md) section 9.3.
 - `MeshRobustRepair` (fork-only; #3248): opt-in `MarkLostSurface` (default `false`) marks a result that lost surface on the outside in the new `ResultLosses`: `Losses.OuterSurface` for the surface of a solid, eg a thin wall, `Losses.OpenSurface` for an open sheet; no other output changes.
   - New public: `MarkLostSurface`, `LostSurfaceMarkTolerance` (1e-3 of the largest part's diagonal), `LostSurfaceMarkShare` (0.01), `Losses`, `ResultLosses`, `LostSurfaceShare`, `LostOpenSurfaceShare`.
+- `MeshRobustRepair` (fork-only; #3248): opt-in `RepairLostSurface` (default `false`) makes two more attempts where a result lost surface, and takes one only if it keeps the shape better. No output changes while it is off.
+  - New public: `RepairLostSurface`, `LostSurfaceAttempts`, `LostSurfaceAttempt`.

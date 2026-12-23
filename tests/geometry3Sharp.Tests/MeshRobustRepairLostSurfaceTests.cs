@@ -252,6 +252,16 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void BuriedShare_IsNotSurfaceThatIsGone()
+        {
+            DMesh3 a = Tube(0.2, true), far = new DMesh3(a);
+            MeshTransforms.Translate(far, 5, 0, 0);
+            DMesh3 both = new DMesh3(a);
+            MeshEditor.Append(both, far);
+            Assert.Equal(0, new MeshRobustRepairFilledSpace(both, both).BuriedShare(a));
+        }
+
+        [Fact]
         public void BuriedShare_IsNotTheWallBetweenOverlappingBodies()
         {
             DMesh3 a = Tube(0.2, true), b = new DMesh3(a);

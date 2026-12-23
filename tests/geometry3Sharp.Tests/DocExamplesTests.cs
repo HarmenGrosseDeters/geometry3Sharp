@@ -377,6 +377,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, MeshRepairExample.LostAreaShare(Sphere(1, Vector3d.Zero), out lost, out maxDistance));
         }
 
+        static DMesh3 Repaired(DMesh3 input)
+        {
+            var repair = new MeshRobustRepair(new DMesh3(input));
+            Assert.True(repair.Apply());
+            return repair.Mesh;
+        }
+
+        [Fact]
+        public void MeshRepairExample_RepairKeepingWalls_LeavesARightResultAlone()
+        {
+            bool triedAgain, stillLost;
+            DMesh3 input = Sphere(1, Vector3d.Zero);
+            DMesh3 result = MeshRepairExample.RepairKeepingWalls(input, out triedAgain, out stillLost);
+            Assert.NotNull(result);
+            Assert.False(triedAgain);
+            Assert.False(stillLost);
+            Assert.Equal("", Invariance.Difference(Repaired(input), result));
+        }
+
         [Fact]
         public void MeshRepairExample_RepairAndCheckWalls_MarksAnOpenSheetThatIsLost()
         {

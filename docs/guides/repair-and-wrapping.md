@@ -171,6 +171,20 @@ Both flags need `MarkLostSurface = true` (off by default) and are set where more
 - **Cost:** a copy of the input and one lost-area report for the triangles that are not in the result unchanged. `Mesh`, `ResultReason` and the other outputs are bit for bit the same with and without it. A cancel during the report makes `Apply()` false.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairAndCheckWalls`).
 
+### Try again where surface was lost (`RepairLostSurface`)
+
+`RepairLostSurface = true` (off by default) acts on a successful result that `ResultLosses` marks; it measures the mark itself. Every other result stays bit for bit as it is. Two more attempts are made, and `LostSurfaceAttempt` says which one gave the result:
+
+- **`WithoutVolumeCheck`:** the repaired or exactly resolved mesh that the volume check had refused. It keeps the triangles of the file.
+- **`WrapOfInput`:** the alpha wrap of the input as given, not of its repaired copy, which can lack triangles already. Needs `AlphaWrapFallback`. A wrap that leaves out more than 5 % of the solid is made again with alpha x2 and x4.
+
+An attempt replaces the result only if it is clean and loses at most half as much surface. It may also be at most 1 point worse in each of four shares: missing solid, filled empty space, inner walls that end up inside the solid (a room or a bore that was filled; they also count as lost surface), and added surface. If both pass, the smaller sum wins.
+
+- **Limits:** a wrap has many more triangles (about 10,000 to 200,000), rounds edges by its offset and closes gaps narrower than alpha. A closed room behind single sheets, eg windows, is filled by a wrap, so there the first result stays. A part that is inside out and overlaps another part reads as a hollow; that also keeps the first result.
+- **Not seen:** the shares are taken over the whole input, so a change of a small part of a large scene can stay below 1 point. Hollows closer to the wall than 0.5 % of the diagonal are not seen as filled.
+- **Cost:** about the time of the repair again, only for the marked results.
+- **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairKeepingWalls`).
+
 ---
 
 ## Hole Filling
