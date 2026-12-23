@@ -168,6 +168,20 @@ namespace g3
         /// </summary>
         public double DegenerateArea = 1e-12;
         /// <summary>
+        /// above 0: DegenerateArea is relative to this diagonal instead of that of the mesh as it is when Apply starts (the mesh is a part of something larger, and is judged as that)
+        /// </summary>
+        internal double DegenerateAreaDiagonal = 0;
+        // DegenerateArea with that in it, for the diagonals of component_scales; set at the start of apply
+        double relativeDegenerateArea = 1e-12;
+        double relative_degenerate_area()
+        {
+            double diagonal = DegenerateAreaDiagonal > 0 ? triangle_bounds().DiagonalLength : 0;
+            if (!(diagonal > 0))
+                return DegenerateArea;
+            double sizes = DegenerateAreaDiagonal / diagonal;
+            return DegenerateArea * (sizes * sizes);
+        }
+        /// <summary>
         /// longest edge contracted and farthest vertex move, relative to the diagonal of the largest connected component
         /// (see DegenerateArea); also the bound on how far the surface moves in all edits together (see the class comment,
         /// MaxDrift)
@@ -1184,6 +1198,7 @@ namespace g3
             FastFlaggedInvertedCalls = 0;
             RemovedComponentInfos = new List<RemovedComponentInfo>();
             RemovedResolvable = 0;
+            relativeDegenerateArea = relative_degenerate_area();
             MeasuredBefore = -1;
             beforeOfVertex = null;
             befores = null;
@@ -1687,8 +1702,8 @@ namespace g3
             for (int c = 0; c < boxes.Count; ++c) {
                 AxisAlignedBox3d bounds = boxes[c];
                 double diag = size;
-                areaEpsC[c] = DegenerateArea * areaSize * areaSize;
-                sizeAreaC[c] = DegenerateArea * diag * diag;
+                areaEpsC[c] = relativeDegenerateArea * areaSize * areaSize;
+                sizeAreaC[c] = relativeDegenerateArea * diag * diag;
                 // (ulp of the largest absolute coordinate, a power of two: 2^k scales keep the same result, bit for bit;
                 // a bound that is not finite has no ulp term)
                 double largest = Math.Max(bounds.Min.MaxAbs, bounds.Max.MaxAbs);
@@ -3474,6 +3489,10 @@ namespace g3
             ExactPairTests = ExactPairTestsOld = ExactPairTestsAdded = 0;
             CountRejections = CountRejectionTests = CountRejectionFewestTests = 0;
             WitnessTests = WitnessHits = WitnessExits = TieExits = 0;
+            BlockerTests = BlockerHits = 0;
+            blockers.Clear();
+            refusedInARow = blockedEnough = 0;
+            useBlockers = NoBlockersOnThisThread == false && legacyEffort == false;
             Array.Clear(CountRejectionRatios, 0, CountRejectionRatios.Length);
             enumeratedNeighbours = 0;
             scanUnits = 0;
@@ -3750,15 +3769,15 @@ namespace g3
             bool starI = addedStar != null && addedStar[i];
             for (int j = i + 1; j < added.Count; ++j)
                 if (degen[j] == false && (starI == false || addedStar[j] == false) && count_added_test() && intersects(t, ref tris[i], added[j], ref tris[j])) {
-                    if (++newI > limit) return false;
-                    if (usePartners) recordPairs.Add(new Index2i(i, ~j));
+                    if (++newI > limit) { keep_blockers(i, ~j); return false; }
+                    if (recording) recordPairs.Add(new Index2i(i, ~j));
                 }
             if (starI)
                 for (int k = addedCandStart[i]; k < addedCandStart[i + 1]; ++k) {
                     int j = addedCandList[k];
                     if (count_added_test() && intersects(t, ref tris[i], added[j], ref tris[j])) {
-                        if (++newI > limit) return false;
-                        if (usePartners) recordPairs.Add(new Index2i(i, ~j));
+                        if (++newI > limit) { keep_blockers(i, ~j); return false; }
+                        if (recording) recordPairs.Add(new Index2i(i, ~j));
                     }
                 }
             return true;
@@ -4011,16 +4030,103 @@ namespace g3
                             WitnessExits++;
                             return false;
                         }
-                        if (usePartners) recordPairs.Add(new Index2i(i, x));
+                        if (recording) recordPairs.Add(new Index2i(i, x));
                     }
                 }
             }
             return true;
         }
 
+        // The last blockers first (#3384). The searches propose hundreds of moves of the same one or two vertices, and mostly the same pairs of
+        // triangles refuse them: an added triangle (its index in the edit) with a triangle of the mesh, or with another added one (~index).
+        // The last such pairs are kept, the newest first, and tested before everything else: an edit that has enough intersections among them
+        // is refused at once. The decision is that of the full count, which would find these intersections too. Nothing has to be forgotten
+        // after an edit: a kept pair is only a guess what to test first.
+        // Effort: a refusal here counts the fewest tests that the full count could refuse with (a hit each), and an evaluation that is not refused
+        // here counts nothing for them (they are at most BlockersKept per evaluation, and the evaluations are bounded themselves). So no
+        // evaluation counts more than without them: a run that stops on the pair-test budget stops no earlier, any other makes the same edits
+        // They are tested only in a series of refusals, after BlockersAfter evaluations in a row that were refused on the count: where the edits
+        // are mostly accepted the tests would be for nothing
+        const int BlockersKept = 16, BlockersAfter = 2;
+        int refusedInARow;
+        // (CheckOnThisThread: the full count after a refusal by kept pairs, which must refuse too. It charges and keeps what the refusal alone
+        // does, so that a checked run stops where the run stops: the intersections the refusal found, 0 outside, and the effort before it)
+        int blockedEnough;
+        long blockedPairTests, blockedAddedTests, blockedNeighbours, blockedScanUnits, blockedWitnessTests, blockedWitnessHits, blockedWitnessExits;
+        readonly List<Index2i> blockers = new List<Index2i>(BlockersKept);
+        bool useBlockers = true;
+        // (the intersecting pairs of an evaluation are kept for the partner lists or for the blockers)
+        bool recording { get { return usePartners || useBlockers; } }
+        // for tests and measurements: Apply without them on this thread; the tests of kept pairs, and the edits they refused
+        [ThreadStatic] internal static bool NoBlockersOnThisThread;
+        internal long BlockerTests, BlockerHits;
+
+        // after a refusal on the count: the pairs that made it, the last one in front
+        void keep_blockers(int i, int x)
+        {
+            if (blockedEnough > 0)
+                return;
+            for (int k = Math.Max(0, recordPairs.Count - BlockersKept + 1); k < recordPairs.Count; ++k)
+                keep_blocker(recordPairs[k]);
+            keep_blocker(new Index2i(i, x));
+        }
+
+        void keep_blocker(Index2i pair)
+        {
+            blockers.Remove(pair);
+            if (blockers.Count == BlockersKept)
+                blockers.RemoveAt(BlockersKept - 1);
+            blockers.Insert(0, pair);
+        }
+
+        // are enough of the kept pairs intersections of the proposed edit
+        bool blocked_again(Triangle3d[] tris, bool[] degen, HashSet<int> removedSet, int enough)
+        {
+            int hits = 0;
+            for (int k = 0; k < blockers.Count && hits + blockers.Count - k >= enough; ++k) {
+                Index2i pair = blockers[k];
+                int i = pair.a, x = pair.b;
+                if (i >= tris.Length || degen[i])
+                    continue;
+                Index3i u;
+                Triangle3d U;
+                if (x < 0) {
+                    if (~x >= tris.Length || degen[~x])
+                        continue;
+                    u = added[~x];
+                    U = tris[~x];
+                } else {
+                    if (Mesh.IsTriangle(x) == false || removedSet.Contains(x))
+                        continue;
+                    u = Mesh.GetTriangle(x);
+                    U = triangle(u);
+                    if (ExactTriangleIntersection.IsDegenerate(ref U))
+                        continue;
+                }
+                BlockerTests++;
+                if (intersects(added[i], ref tris[i], u, ref U) && ++hits == enough) {
+                    BlockerHits++;
+                    keep_blocker(pair);
+                    return true;
+                }
+            }
+            return false;
+        }
+
         // the exit of improves on the count (newI > oldI, or newI == oldI at the tie exit): its counters, then false
         bool count_exit(int oldI, int newI, bool tieExit)
         {
+            refusedInARow++;
+            if (blockedEnough > 0) {
+                newSideStart = blockedPairTests;
+                ExactPairTests = blockedPairTests + blockedEnough;
+                ExactPairTestsAdded = blockedAddedTests;
+                enumeratedNeighbours = blockedNeighbours;
+                scanUnits = blockedScanUnits;
+                WitnessTests = blockedWitnessTests; WitnessHits = blockedWitnessHits; WitnessExits = blockedWitnessExits;
+                newI = blockedEnough;
+                blockedEnough = 0;
+            }
             if (tieExit && newI == oldI)
                 TieExits++;
             // (diagnostics: at the tie exit the edit adds no intersection, past it one more than it removes)
@@ -5240,6 +5346,23 @@ namespace g3
                 rejectedBy = RejectNoGain;
                 return false;
             }
+            // (the pairs that refused the last edits, before anything else)
+            bool tieRefused = useTieExit && TieCannotBeAccepted(newB, oldB, removesContact, neutral);
+            int enough = tieRefused ? oldI : oldI + 1;
+            bool blocked = useBlockers && refusedInARow >= BlockersAfter && blockers.Count >= enough && blocked_again(tris, degen, removedSet, enough);
+            if (blocked && check == false) {
+                newSideStart = ExactPairTests;
+                ExactPairTests += enough;
+                return count_exit(oldI, enough, tieRefused);
+            }
+            if (blocked) {
+                blockedEnough = enough;
+                blockedPairTests = ExactPairTests;
+                blockedAddedTests = ExactPairTestsAdded;
+                blockedNeighbours = enumeratedNeighbours;
+                blockedScanUnits = scanUnits;
+                blockedWitnessTests = WitnessTests; blockedWitnessHits = WitnessHits; blockedWitnessExits = WitnessExits;
+            }
             added_star_pairs(tris, degen);
             if (check && addedStar != null)
                 check_added_star_pairs(tris, degen);
@@ -5342,8 +5465,8 @@ namespace g3
                     log_test(x);
                     hubTestLog?.Add(new Index2i((int)hubQueries, x));
                     if (intersects(t, ref tris[i], u, ref U)) {
-                        if (++newI > limit) return count_exit(oldI, newI, tieExit);
-                        if (usePartners) recordPairs.Add(new Index2i(i, x));
+                        if (++newI > limit) { keep_blockers(i, x); return count_exit(oldI, newI, tieExit); }
+                        if (recording) recordPairs.Add(new Index2i(i, x));
                     }
                 }
                 if (check && legacyEffort == false && nearListed == false)
@@ -5357,8 +5480,8 @@ namespace g3
                         log_test(x);
                         hubTestLog?.Add(new Index2i((int)hubQueries, x));
                         if (intersects(t, ref tris[i], u, ref U)) {
-                            if (++newI > limit) return count_exit(oldI, newI, tieExit);
-                            if (usePartners) recordPairs.Add(new Index2i(i, x));
+                            if (++newI > limit) { keep_blockers(i, x); return count_exit(oldI, newI, tieExit); }
+                            if (recording) recordPairs.Add(new Index2i(i, x));
                         }
                     }
                 }
@@ -5367,9 +5490,12 @@ namespace g3
             }
             // (an edit that removes a contact may keep the counts)
             bool better = newI + newB < oldI + oldB;
+            refusedInARow = 0;
             lastAcceptWasNeutral = better == false && neutral && removesContact == false && newI + newB <= oldI + oldB;
             // (here newI and newB are at most oldI and oldB: a rejection removes no defect and adds none)
             rejectedBy = RejectNoGain;
+            if (blocked)
+                throw new InvalidOperationException("MeshRoundingRepair check: a kept pair refuses an edit that the full count does not");
             return Accepts(newI, newB, oldI, oldB, removesContact, neutral);
         }
 

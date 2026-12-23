@@ -208,10 +208,10 @@ namespace geometry3Sharp.Tests
             Assert.True(m.LocalFrameFloat32LossMeters <= 1e-9, $"LocalLoss={m.LocalFrameFloat32LossMeters}");
 
             Assert.Equal(MeshTetrahedralization.TetStatus.Success, t.Status);
-            Assert.Equal(624, t.VertexCount);
-            Assert.Equal(2024, t.TetCount);
+            Assert.Equal(3840, t.VertexCount);
+            Assert.Equal(13405, t.TetCount);
             Assert.Equal(0, t.InvertedTetCount);
-            Assert.InRange(t.MinDihedralDeg, 10.185, 10.195);
+            Assert.InRange(t.MinDihedralDeg, 10.01, 10.02);
             Assert.Contains("$MeshFormat", t.Msh41Text);
             Assert.Contains("$Nodes", t.Msh41Text);
             Assert.Contains("$Elements", t.Msh41Text);

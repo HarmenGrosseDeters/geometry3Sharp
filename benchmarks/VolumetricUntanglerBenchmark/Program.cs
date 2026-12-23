@@ -775,7 +775,7 @@ namespace VolumetricUntanglerBenchmark
                     if (!(diag > 0) || !double.IsFinite(diag)) {
                         prepErr = "degenerate bounds";
                     } else {
-                        var mesher = new MeshTetrahedralization(m) {
+                        var mesher = new MeshTetrahedralization(m) { MaxVolumeError = 0, RequireSameTopology = false,
                             TargetEdgeLength = diag / 15.0,
                             RelativeAlpha = 8,
                             RelativeOffset = 200,
