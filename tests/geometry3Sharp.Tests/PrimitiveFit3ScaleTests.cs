@@ -130,6 +130,32 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // far from the origin a step of the axis or apex position was lost in the rounding of the coordinates
+        public static IEnumerable<object[]> FarAway()
+        {
+            foreach (double distance in new[] { 1e8, 1e10, 1e11 })
+                foreach (int seed in new[] { 1054, 1055, 1214, 3959 })
+                    foreach (bool givenNormals in new[] { false, true })
+                        yield return new object[] { distance, seed, givenNormals };
+        }
+
+        [Theory]
+        [MemberData(nameof(FarAway))]
+        public void FarFromTheOrigin_FitsAsCloselyAsNearIt(double distance, int seed, bool givenNormals)
+        {
+            Scene s = Make(seed);
+            var near = Fit(s, seed, givenNormals: givenNormals);
+            Assert.True(near.Compute());
+            var shift = new Vector3d(distance, -0.7 * distance, 0.3 * distance) * s.InlierDistance * 100;
+            s.Points = s.Points.Select(p => p + shift).ToList();
+            var far = Fit(s, seed, givenNormals: givenNormals);
+            Assert.True(far.Compute());
+            Assert.True(OnShape(s, far) > 0.9 * s.Surface, OnShape(s, far) + " of " + s.Surface);
+            // the coordinates themselves are rounded by about 1e-16 of their size
+            double rounding = 1e-15 * shift.Length;
+            Assert.True(far.RMSError < 1.05 * near.RMSError + rounding, far.RMSError + " against " + near.RMSError);
+        }
+
         // one point far away must not spoil the least squares step: the size it works with is that of the inliers
         [Theory]
         [InlineData(1054)]
