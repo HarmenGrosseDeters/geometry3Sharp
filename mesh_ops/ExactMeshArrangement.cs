@@ -2869,6 +2869,15 @@ namespace g3
             // (cancelled: Compute stops after this phase, with no intersections)
             if (Cancellation.IsCancellationRequested)
                 return;
+            CoversDoNotPay = has_covers && covers_pay(pairs) == false;
+            if (CoversDoNotPay || (OnlyAskCovers && has_covers))
+                return;
+            if (has_covers) {
+                cull_core(pairs);
+                clock.Lap("intersections.core");
+                if (Cancellation.IsCancellationRequested)
+                    return;
+            }
             // planes of the triangles involved (computed once, before the parallel use)
             if (KeepCandidatePairs) {
                 NeededExtraList = new List<int>();
@@ -2885,9 +2894,6 @@ namespace g3
             if (extraPoints != null)
                 foreach (Index2i ep in extraPoints)
                     needed[ep.a] = true;
-            CoversDoNotPay = has_covers && covers_pay(pairs) == false;
-            if (CoversDoNotPay || (OnlyAskCovers && has_covers))
-                return;
             // (the cover triangles are in no pair, their planes are compared with those of the others; a degenerate one has none)
             for (int ti = coverFirst; ti >= 0 && ti < Triangles.Count; ++ti)
                 needed[ti] = triDegenerate[ti] == false;
@@ -3137,6 +3143,35 @@ namespace g3
         internal int CullTests;
         // the input triangles that were triangulated (split into pieces) in the last Compute
         internal int TriangulatedTriangles;
+        // (#3507) what the cull left out: its triangles, plus the triangles of other meshes whose boxes meet theirs (a pair of
+        // two culled triangles once). Counting stops once it reaches limit. Serial; needs Trees
+        internal long LeftOutByCull(double limit)
+        {
+            long n = 0;
+            var hits = new List<int>();
+            for (int m = 0; m < Meshes.Count && n < limit; ++m) {
+                foreach (int ti in MeshTriangles[m]) {
+                    if (n >= limit)
+                        break;
+                    if (Culled[ti] == false || Triangles[ti].Degenerate)
+                        continue;
+                    n++;
+                    AxisAlignedBox3d box = triangle_box(Triangles[ti]);
+                    for (int other = 0; other < Meshes.Count; ++other) {
+                        if (other == m)
+                            continue;
+                        hits.Clear();
+                        Trees[other].Query(box, hits);
+                        foreach (int k in hits) {
+                            int ui = MeshTriangles[other][k];
+                            if (Culled[ui] == false || ti < ui)
+                                n++;
+                        }
+                    }
+                }
+            }
+            return n;
+        }
 
         // the candidate pairs of triangle ka of mesh ma with the triangles of mesh mb (tree) whose boxes overlap box,
         // appended to found (created when needed); hits: a buffer. Returns the number of pairs within one mesh.

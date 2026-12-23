@@ -7,7 +7,7 @@ namespace g3
     /// <summary> The outcome of <see cref="PolyhedralGeodesicDistance.Compute"/>. </summary>
     /// <summary> PartiallyReached: the run finished, but a vertex of a source's connected component (reachable over the edges) has no distance
     /// (MaxDistance infinite); the reached values are in Distance, UnreachedVertices counts the rest. Seen on triangles of aspect ratio beyond about 1e5. </summary>
-    /// <summary> DegenerateTriangles: a triangle without area, and also edge lengths more than 2^200 apart (the shortest non-zero edge below 2^-200 of the longest: the products of four lengths of the geometry would leave the double range). </summary>
+    /// <summary> DegenerateTriangles: a triangle without area, and also edge lengths more than 2^200 apart (the shortest non-zero edge below 2^-200 of the longest: the products of four lengths of the geometry would leave the double range), or needle triangles next to which no distances within 1e-4 of the extent could be found. </summary>
     public enum PolyhedralGeodesicStatus { NotComputed, Ok, NoSource, NonManifoldInput, DegenerateTriangles, WindowLimit, Cancelled, PartiallyReached }
 
     /// <summary>
@@ -43,8 +43,8 @@ namespace g3
         /// bound xi (measured: 0.4 % on a MarchingCubes torus, #1850); with up to 64 sources such a value is raised to the straight distance to the nearest one (#3320). Ok guarantees a distance for every vertex of the sources' components when MaxDistance is infinite.</para>
     /// <para><b>Paths.</b> <see cref="TracePath(int)"/> returns the shortest path from the nearest source to a vertex (or, with a barycentric point, to a point in a triangle) as a polyline on the
     /// surface, by backtracing through the unfolded origin images (GEODESICS.md A.8); its length equals the distance of the run to 1e-14 relative on the tested families (measured at most 6.0e-15, growing with the number of triangles crossed).</para>
-    /// <para>Memory: a window is a 72-byte struct; a run holds at most about 128 bytes x (MaxWindows + 2 x the largest vertex
-    /// valence) plus about 97 bytes per vertex (see the design note; 8 of them the overshoot bound of #2228; 32 of them are the record of how a vertex's distance arose, for <see cref="TracePath(int)"/>)
+    /// <para>Memory: a window is an 80-byte struct; a run holds at most about 136 bytes x (MaxWindows + 2 x the largest vertex
+    /// valence) plus about 105 bytes per vertex (see the design note; 16 of them the overshoot bound of #2228 and the fans of #3492; 32 of them are the record of how a vertex's distance arose, for <see cref="TracePath(int)"/>)
     /// plus transient storage for precomputed side frames (80 bytes per edge) and the edge-side window index
     /// (10 bytes per edge, fewer than two 96-byte records per 16 windows, plus capacity slack).
     /// Serial (one Compute at a time per instance) and deterministic: every operation is IEEE
@@ -66,8 +66,9 @@ namespace g3
         /// <summary> optional, polled between steps; returning true ends Compute with Cancelled and NaN arrays </summary>
         public Func<bool> CancelRequested;
         public PolyhedralGeodesicStatus Status { get; private set; }
-        /// <summary> after Ok or PartiallyReached: the largest error bound of a reported distance (GEODESICS.md A.7), NaN otherwise. Small on meshes without
-        /// slivers; next to slivers a distance can lie that far below the true one </summary>
+        /// <summary> after Ok or PartiallyReached: every reported distance is within this of the true one (GEODESICS.md A.7 and A.15, with the gap named there; proven where <see cref="Proven"/> is true), NaN otherwise.
+        /// About 1e-8 of the extent or less on ordinary meshes. Never above 1e-4 of the extent: a run that cannot state less, next to needle triangles, gets the
+        /// distances of <see cref="SecondAttempt"/> or ends with DegenerateTriangles (#3492) </summary>
         public double MaxErrorBound { get; private set; } = double.NaN;
         /// <summary> per vertex id: the distance to the nearest source; NaN for unused ids, unreached vertices, every vertex unless Status is Ok, PartiallyReached or WindowLimit, and at WindowLimit every vertex where the keep test of GEODESICS.md A.11 fails </summary>
         public double[] Distance { get; private set; }
@@ -84,7 +85,7 @@ namespace g3
         internal bool UseFullWindowScan { get; set; }
         /// <summary> merges of windows in the last Compute (diagnostics) </summary>
         internal long Merges { get; private set; }
-        /// <summary> for the tests: when set before Compute, each emission's vertex, distance, the bound it carries (#2228: max(xiV, cov)), R's xiV, and the
+        /// <summary> for the tests: when set before Compute, each emission's vertex, distance, C's bound it carries (#2228, #3492: cov and the fan), R's xiV, and the
         /// bound its edge steps and its windows carry less their own slack (DropSlack cEps each), scaled back like Distance </summary>
         internal List<(int Vertex, double Sigma, double Xi, double XiV, double EdgeXi, double WindowXi)> EmissionLog { get; set; }
 
@@ -98,14 +99,15 @@ namespace g3
 
         // ------------------------------------------------------------------ data
 
-        // 72 bytes: the sign bit of Side is the "propagated" flag (Side = ~side), a window with B1 <= B0 is dead
+        // 80 bytes: the sign bit of Side is the "propagated" flag (Side = ~side), a window with B1 <= B0 is dead
         struct Window
         {
             public int Side, Origin;
             public double B0, B1;       // outer interval along the edge from its first vertex
             public double Sx, Sy;       // the unfolded origin in the frame of the edge (a at 0, b at +x), Sy <= 0
             public double Sigma;        // distance of the origin
-            public double Xi;           // accumulated distance error
+            public double Xi;           // realisability: the true distance of a point of the interval is at most f + Xi (holds the openings)
+            public double Cover;        // coverage: where the window covers a shortest path, f is at most the true distance + Cover (no openings, #3492)
             public double E;            // angular error radius (radians) of the rays of the window; the error of an end on the edge is E x R^2 / h (EP)
             public double P;            // position error bound of (Sx, Sy): the true unfolded origin is within P of it (#1792; Xi is a distance error, which also holds the openings)
         }
@@ -180,7 +182,7 @@ namespace g3
             Distance = new double[n]; NearestSource = new int[n];
             for (int v = 0; v < n; ++v) { Distance[v] = double.NaN; NearestSource[v] = -1; }
             Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0; MaxErrorBound = double.NaN;
-            StopKey = StopMaxXi = StopWindowsXi = StopXiSeen = StopChordSlack = double.NaN; ReachedAtStop = XiAtStop = CovAtStop = ChordAtStop = null;
+            StopKey = StopMaxXi = StopWindowsXi = StopXiSeen = StopChordSlack = double.NaN; ReachedAtStop = XiAtStop = CovAtStop = FanAtStop = ChordAtStop = null;
             try {
                 Proven = FirstRunReplaced = false; LastCheck = null; SecondWork = 0; kind = null; flat = null;
                 Status = Run(sourceVertices);
@@ -231,7 +233,7 @@ namespace g3
             foreach (int e in Mesh.EdgeIndices()) { Index2i ev = Mesh.GetEdgeV(e); elen[e] = Len(ev.a, ev.b); }
             foreach (int e in Mesh.EdgeIndices()) { Index2i ev = Mesh.GetEdgeV(e); bool vanished = elen[e] == 0 && (vx[ev.a] != vx[ev.b] || vy[ev.a] != vy[ev.b] || vz[ev.a] != vz[ev.b]); if (vanished || (elen[e] > 0 && elen[e] < DisparityLimit)) return PolyhedralGeodesicStatus.DegenerateTriangles; }     // edge lengths more than 2^200 apart
             vrec = new VRec[n];
-            dist = new double[n]; xiV = new double[n]; cov = new double[n]; xiSeen = 0; emitted = new double[n]; root = new int[n]; kind = new byte[n]; vpos = new int[n];
+            dist = new double[n]; xiV = new double[n]; cov = new double[n]; fan = new double[n]; xiSeen = 0; emitted = new double[n]; root = new int[n]; kind = new byte[n]; vpos = new int[n];
             for (int v = 0; v < n; ++v) { dist[v] = emitted[v] = double.PositiveInfinity; root[v] = -1; vpos[v] = -1; }
             var oracle = new ExactMeshGeodesicDistance(Mesh);
             flat = new bool[n];
@@ -251,14 +253,14 @@ namespace g3
             // an origin that close to a vertex looks "on the line" of edges through it, and rule 4 drops the whole fan behind that vertex.
             // Every emission is a path on the surface, so this only adds cover
             double thin = DropHeight * cEps;
-            hasThin = false; hasNarrow = false;
+            hasNarrow = false;
             foreach (int t in Mesh.TriangleIndices()) {
                 Index3i tri = Mesh.GetTriangle(t);
                 Vector3d a = InFrame(Mesh.GetVertex(tri.a)), b = InFrame(Mesh.GetVertex(tri.b)), c = InFrame(Mesh.GetVertex(tri.c));
                 double longest = Math.Max(Len(tri.a, tri.b), Math.Max(Len(tri.b, tri.c), Len(tri.c, tri.a)));
                 double area2 = (b - a).Cross(c - a).Length;
                 if (area2 <= NarrowHeight * extent * longest) hasNarrow = true;
-                if (area2 <= thin * longest) { hasThin = true; for (int k = 0; k < 3; ++k) { kind[tri[k]] = 1; flat[tri[k]] = false; } }
+                if (area2 <= thin * longest) { for (int k = 0; k < 3; ++k) { kind[tri[k]] = 1; flat[tri[k]] = false; } }
             }
             head = new int[2 * me]; for (int i = 0; i < head.Length; ++i) head[i] = -1;
             ungrouped = new byte[head.Length];
@@ -307,12 +309,13 @@ namespace g3
             // (only after a complete run: the early returns above, WindowLimit and Cancelled, leave dead windows linked, which
             // nothing reads: WindowLimit's kept distances are read before it returns, and TracePath needs Ok)
             CompactWindowLists();
-            double worst = 0;
-            for (int v = 0; v < n; ++v)
-                if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity) worst = Math.Max(worst, Math.Max(xiV[v], cov[v]));
-            // next to triangles below the resolution a distance can be far too short (within its own bound): such a mesh is answered only where the
-            // bound shows every distance within BoundLimit of the extent (#3306)
-            if (hasThin && worst > BoundLimit * extent) return PolyhedralGeodesicStatus.DegenerateTriangles;
+            AroundLimit?.Invoke(false, dist, xiV, cov);
+            LimitByPaths();
+            AroundLimit?.Invoke(true, dist, xiV, cov);
+            double worst = WorstBound();
+            // next to needle triangles a distance can be far too short, within its own bound: a run is answered only where the bound shows every distance within
+            // BoundLimit of the extent (#3306 for triangles below the resolution, on every mesh since #3492; owner's decision of 2026-12-23)
+            if (worst > BoundLimit * extent) return PolyhedralGeodesicStatus.DegenerateTriangles;
             BeforeEdges?.Invoke(dist);
             if (AnEdgeContradicts(worst)) return PolyhedralGeodesicStatus.DegenerateTriangles;
             MaxErrorBound = Up(worst);
@@ -333,8 +336,30 @@ namespace g3
             return PolyhedralGeodesicStatus.Ok;
         }
 
+        // The end vertex q0 of an edge carries the fan that rule 4 drops there: the way over q0 is up to detour = h + 2 P_c longer. Within DropSlack every emission holds that; beyond
+        // (a position error above 1e-12 of the extent, next to triangles near the resolution) q0's windows carry it in Cover, and a q0 that has emitted does so again (#3492).
+        // Four times the detour, so that slowly growing detours do not emit every time
+        double[] fan;
+        void CarryFan(int q0, double detour)
+        {
+            if (detour <= DropSlack * cEps || detour <= fan[q0]) return;
+            fan[q0] = 4 * detour;
+            if (kind[q0] != 1 || !(emitted[q0] < double.PositiveInfinity)) return;
+            emitted[q0] = double.PositiveInfinity; Push(~q0, dist[q0]);
+        }
+
+        double WorstBound()
+        {
+            double worst = 0;
+            for (int v = 0; v < dist.Length; ++v)
+                if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity) worst = Math.Max(worst, Math.Max(xiV[v], cov[v]));
+            return worst;
+        }
+
         // the edge between two vertices is a path, so their distances differ by at most its length and the error of each. A larger difference proves that a
         // distance is wrong by more than its bound: the way behind a flat vertex was lost, whose own value was too short by more than its bound (#3424)
+        internal Action<double[]> BeforeStop;               // (the same at a stop, before the values to keep are chosen)
+        internal Action<bool, double[], double[], double[]> AroundLimit;       // (before and after LimitByPaths: the distances and both bounds)
         internal Action<double[]> BeforeEdges;              // (for the tests: a planted error, in the units of the run)
         // (for the tests: at both ends of every window of the last run, the largest distance that its value and its error allow)
         internal IEnumerable<(int EdgeStart, int EdgeEnd, double B, double Largest)> WindowEnds()
@@ -382,27 +407,28 @@ namespace g3
         double xiSeen;
 
         // At WindowLimit: keep the distances that pass the keep test (GEODESICS.md A.11). K is the smallest key in the heap (a stale key of a cut or dead
-        // window is lower than its window's, which only keeps fewer), X the largest xi of a window or ever given to a vertex. A vertex whose
+        // window is lower than its window's, which only keeps fewer), X the largest Cover of a window or ever given to a vertex. A vertex whose
         // dist + xiV + X lies below K, by the rounding factor of the keys, has the bounds of an Ok run: R bounds it from below, and coverage C
         // has reached it, since the pending item where C would stop has a key of at most d(v) + X (+ its rounding) < K (C has a known gap, #2244).
         // A vertex that fails it is still kept where the chord test holds (A.11, the chord rule, #2208): its value is at most cEps above the
         // straight distance to the nearest source, a lower bound of d(v), so it is at most cEps above d(v) without C.
         void KeepFinalAtStop(int n)
         {
+            BeforeStop?.Invoke(dist);
             double K = hkey[0], X = 0;      // (the heap is not empty: the run stops between steps of the loop while (hn > 0))
-            for (int i = 0; i < wcount; ++i) X = Math.Max(X, W(i).Xi);
+            for (int i = 0; i < wcount; ++i) X = Math.Max(X, W(i).Cover);
             if (RecordStopState) { StopWindowsXi = Up(X); StopXiSeen = Up(xiSeen); }
             X = Math.Max(X, xiSeen);
-            for (int v = 0; v < n; ++v) if (cov[v] > X) X = cov[v];      // (#2228: C's overshoot bound of a frontier vertex, A.11 (4))
+            for (int v = 0; v < n; ++v) if (cov[v] + fan[v] > X) X = cov[v] + fan[v];      // (#2228: C's overshoot bound of a frontier vertex, A.11 (4))
             bool chord = ChordRule && sources.Length <= ChordSourceLimit;
-            if (RecordStopState) { StopKey = Up(K); StopMaxXi = Up(X); StopChordSlack = Up(cEps); ReachedAtStop = new double[n]; XiAtStop = new double[n]; CovAtStop = new double[n]; ChordAtStop = new double[n]; }
+            if (RecordStopState) { StopKey = Up(K); StopMaxXi = Up(X); StopChordSlack = Up(cEps); ReachedAtStop = new double[n]; XiAtStop = new double[n]; CovAtStop = new double[n]; FanAtStop = new double[n]; ChordAtStop = new double[n]; }
             for (int v = 0; v < n; ++v) {
                 bool reached = Mesh.IsVertex(v) && dist[v] < double.PositiveInfinity;
                 // (beyond MaxDistance C does not hold, and a piece of a window cut by the trims can enter the heap with a key above it)
                 bool candidate = reached && dist[v] <= maxDistU, keep = candidate && IsFinalAtStop(dist[v], xiV[v], X, K);
                 // (the chord bound only where the keep test fails, or for the recorded state)
                 double L = reached && chord && (RecordStopState || (candidate && !keep)) ? ChordLower(v) : double.NaN;
-                if (RecordStopState) { ReachedAtStop[v] = reached ? Up(dist[v]) : double.NaN; XiAtStop[v] = reached ? Up(xiV[v]) : double.NaN; CovAtStop[v] = reached ? Up(cov[v]) : double.NaN; ChordAtStop[v] = Up(L); }
+                if (RecordStopState) { ReachedAtStop[v] = reached ? Up(dist[v]) : double.NaN; XiAtStop[v] = reached ? Up(xiV[v]) : double.NaN; CovAtStop[v] = reached ? Up(cov[v]) : double.NaN; FanAtStop[v] = reached ? Up(fan[v]) : double.NaN; ChordAtStop[v] = Up(L); }
                 if (candidate && !keep && chord) keep = IsChordFinal(dist[v], L, cEps);
                 // the keep test says no later window lowers d, not that d is accurate: a value past narrow triangles carries a large bound of its
                 // own and can be far too short (#3336). It is kept only within BoundLimit, or where it is the straight line's lower bound
@@ -414,8 +440,7 @@ namespace g3
         }
 
         int[] sources;
-        bool hasThin;       // a triangle of this run has a height below the arithmetic's resolution (#3306)
-        bool hasNarrow;     // or one of at most NarrowHeight (#3357)
+        bool hasNarrow;     // a triangle of this run has a height of at most NarrowHeight (#3357)
         // the chord rule tests every source: a run with more sources keeps by the keep test alone (the cost is one pass over the reached vertices per source)
         internal const int ChordSourceLimit = 64;
 
@@ -447,6 +472,7 @@ namespace g3
         internal double[] ReachedAtStop { get; private set; }
         internal double[] XiAtStop { get; private set; }
         internal double[] CovAtStop { get; private set; }
+        internal double[] FanAtStop { get; private set; }      // (the detour the vertex carries for dropped fans, part of its next emission's cover)
         internal double[] ChordAtStop { get; private set; }
         internal double StopChordSlack { get; private set; }
         /// <summary> for the tests of the keep test alone (A.11): false turns the chord rule off </summary>
@@ -542,14 +568,14 @@ namespace g3
         struct VRec { public double X, Y; public int E, Side, Org; public byte Kind; }      // 32 bytes
         VRec[] vrec;
 
-        void SetDist(int v, double d, int rootSource, double xi, byte how = 0, int e = -1, int side = -1, int origin = -1, double ox = 0, double oy = 0)
+        void SetDist(int v, double d, int rootSource, double xi, double cover, byte how = 0, int e = -1, int side = -1, int origin = -1, double ox = 0, double oy = 0)
         {
             // (A.11: X must bound the xi of whichever candidate covers v, accepted or not; a candidate can cover only if d - xi <= d(v) <= dist + xiV, by R;
             // the factor keeps a covering candidate within the rounding of the two sums)
-            if (xi > xiSeen && MayCover(d, xi, dist[v], xiV[v])) xiSeen = xi;
+            if (cover > xiSeen && MayCover(d, cover, dist[v], xiV[v])) xiSeen = cover;
             if (d < dist[v] || (d == dist[v] && rootSource >= 0 && rootSource < root[v])) {
                 bool lower = d < dist[v];
-                cov[v] = CoverAfterAccept(cov[v], dist[v], d, xi);
+                cov[v] = CoverAfterAccept(cov[v], dist[v], d, cover);
                 dist[v] = d; root[v] = rootSource; xiV[v] = xi;
                 ref VRec vr = ref vrec[v]; vr.Kind = how; vr.E = e; vr.Side = side; vr.Org = origin; vr.X = ox; vr.Y = oy;
                 if (lower && kind[v] == 1 && d <= maxDistU) Push(~v, d);
@@ -571,8 +597,8 @@ namespace g3
         {
             double sl = dist[v]; emitted[v] = sl;
             // the bound the emission carries: R's undercut xiV and C's overshoot cov (#2228)
-            double xe = Math.Max(xiV[v], cov[v]), xEdge = xe + EdgeSlack * cEps, winCarried = double.PositiveInfinity;
-            foreach (int nb in Mesh.VtxVerticesItr(v)) SetDist(nb, sl + Len(v, nb), root[v], xEdge, 2, -1, -1, v);
+            double xe = cov[v] + fan[v], xEdge = xe + EdgeSlack * cEps, winCarried = double.PositiveInfinity;
+            foreach (int nb in Mesh.VtxVerticesItr(v)) SetDist(nb, sl + Len(v, nb), root[v], xiV[v] + EdgeSlack * cEps, xEdge, 2, -1, -1, v);
             foreach (int t in Mesh.VtxTrianglesItr(v)) {
                 Index3i tri = Mesh.GetTriangle(t);
                 int a = -1, b = -1; for (int k = 0; k < 3; ++k) if (tri[k] != v) { if (a < 0) a = tri[k]; else b = tri[k]; }
@@ -582,8 +608,8 @@ namespace g3
                 double L = elen[e];
                 // (the origin is the placed third vertex: its position error, GEODESICS.md A.10 (5), is also the error of f = sigma + |x - S|)
                 double pe = EmissionError(sideCx[sIn], sideCy[sIn], cEps);
-                var w = new Window { Side = sIn ^ 1, Origin = v, B0 = 0, B1 = L, Sx = sideCx[sIn], Sy = -sideCy[sIn], Sigma = sl, Xi = xe + pe + DropSlack * cEps, E = 8 * Eps, P = pe };
-                if (EmissionLog != null) winCarried = Math.Min(winCarried, w.Xi - pe - DropSlack * cEps);
+                var w = new Window { Side = sIn ^ 1, Origin = v, B0 = 0, B1 = L, Sx = sideCx[sIn], Sy = -sideCy[sIn], Sigma = sl, Xi = xiV[v] + pe + DropSlack * cEps, Cover = xe + pe + DropSlack * cEps, E = 8 * Eps, P = pe };
+                if (EmissionLog != null) winCarried = Math.Min(winCarried, w.Cover - pe - DropSlack * cEps);
                 Add(ref w);
             }
             EmissionLog?.Add((v, Up(sl), Up(xe), Up(xiV[v]), Up(xEdge - EdgeSlack * cEps), Up(winCarried)));
@@ -650,7 +676,7 @@ namespace g3
             int side = win.Side, e = side >> 1;
             if (!(win.B1 > win.B0) || LowerKey(win) > maxDistU) return;
             double L = elen[e];
-            double xiM = win.Xi, margin = 4 * cEps;
+            double margin = 4 * cEps;
             // segments of the new window that survive; the first version keeps one, cuts happen at the ends
             double l0 = Math.Max(0, win.B0), r0 = Math.Min(L, win.B1);
             if (!(r0 > l0)) return;
@@ -699,7 +725,6 @@ namespace g3
         {
             ++WindowVisits;
             int side = win.Side, e = side >> 1;
-            double xiM = win.Xi;
             ref Window b = ref W(cur);
             if (!(b.B1 > b.B0)) return false;
             double segL = segs[0].l, segR = segs[segs.Count - 1].r;
@@ -707,15 +732,15 @@ namespace g3
             // merging (A.7): one origin, nearly the same position and sigma, pending partner, touching intervals
             if (b.Origin == win.Origin && b.Side >= 0) {
                 double dp = Hyp(b.Sx - win.Sx, b.Sy - win.Sy), ds = Math.Abs(b.Sigma - win.Sigma);
-                double nxi = Math.Max(b.Xi, win.Xi + dp + ds);
-                if (dp <= delta && ds <= delta && nxi <= xiCap) {
+                double nxi = Math.Max(b.Xi, win.Xi + dp + ds), ncover = Math.Max(b.Cover, win.Cover + dp + ds);
+                if (dp <= delta && ds <= delta && nxi <= xiCap && ncover <= xiCap) {
                     var keep = segB; keep.Clear(); bool merged = false;
                     foreach (var sg in segs) {
                         if (sg.l <= b.B1 && sg.r >= b.B0) { b.B0 = Math.Min(b.B0, sg.l); b.B1 = Math.Max(b.B1, sg.r); merged = true; }
                         else keep.Add(sg);
                     }
                     if (merged) {
-                        ++Merges; b.Xi = nxi; b.E = MergedEndError(in b, in win, elen[e], dp, cEps); b.P = Math.Max(b.P, win.P + dp);
+                        ++Merges; b.Xi = nxi; b.Cover = ncover; b.E = MergedEndError(in b, in win, elen[e], dp, cEps); b.P = Math.Max(b.P, win.P + dp);
                         Push(cur, LowerKey(b));
                         RecordEnds(ref b, e, side);
                     }
@@ -726,13 +751,13 @@ namespace g3
             // w certainly worse than b over a piece: drop it (the margins make a near tie stay)
             {
                 var rem = remM; rem.Clear();
-                foreach (var sg in segs) { double l = Math.Max(sg.l, b.B0), r = Math.Min(sg.r, b.B1); if (r > l) Dominated(in win, in b, l, r, rem, xiM + b.Xi + margin); }
+                foreach (var sg in segs) { double l = Math.Max(sg.l, b.B0), r = Math.Min(sg.r, b.B1); if (r > l) Dominated(in win, in b, l, r, rem, win.Cover + b.Xi + margin); }
                 if (rem.Count > 0) { var res = segB; Minus(segs, rem, res); segB = segs; segA = res; segs = res; if (segs.Count == 0) return false; }
             }
             // b certainly worse than w over a piece: cut b's ends (a piece in the middle of b stays: splitting b makes more windows than it saves)
             {
                 var rb = remM; rb.Clear();
-                foreach (var sg in segs) { double l = Math.Max(sg.l, b.B0), r = Math.Min(sg.r, b.B1); if (r > l) Dominated(in b, in win, l, r, rb, xiM + b.Xi + margin); }
+                foreach (var sg in segs) { double l = Math.Max(sg.l, b.B0), r = Math.Min(sg.r, b.B1); if (r > l) Dominated(in b, in win, l, r, rb, b.Cover + win.Xi + margin); }
                 if (rb.Count > 0) {
                     CutEnds(rb, b.B0, b.B1, out double lo, out double hi);
                     if (lo == b.B0 && hi == b.B1) return false;
@@ -772,7 +797,7 @@ namespace g3
         struct WindowBlock
         {
             public int First, Newer, Older, Next, Size;
-            public double L, R, SxMin, SxMax, AbsSyMin, AbsSyMax, SigmaMin, SigmaMax, MinXi;
+            public double L, R, SxMin, SxMax, AbsSyMin, AbsSyMax, SigmaMin, SigmaMax, MinXi, MinCover;
 
             public WindowBlock(int first)
             {
@@ -783,7 +808,7 @@ namespace g3
 
             public void ResetBounds()
             {
-                L = SxMin = AbsSyMin = SigmaMin = MinXi = double.PositiveInfinity;
+                L = SxMin = AbsSyMin = SigmaMin = MinXi = MinCover = double.PositiveInfinity;
                 R = SxMax = AbsSyMax = SigmaMax = double.NegativeInfinity;
             }
 
@@ -794,7 +819,7 @@ namespace g3
                 double y = Math.Abs(window.Sy);
                 AbsSyMin = Math.Min(AbsSyMin, y); AbsSyMax = Math.Max(AbsSyMax, y);
                 SigmaMin = Math.Min(SigmaMin, window.Sigma); SigmaMax = Math.Max(SigmaMax, window.Sigma);
-                MinXi = Math.Min(MinXi, window.Xi);
+                MinXi = Math.Min(MinXi, window.Xi); MinCover = Math.Min(MinCover, window.Cover);
             }
 
             public void Include(in WindowBlock block)
@@ -803,7 +828,7 @@ namespace g3
                 SxMin = Math.Min(SxMin, block.SxMin); SxMax = Math.Max(SxMax, block.SxMax);
                 AbsSyMin = Math.Min(AbsSyMin, block.AbsSyMin); AbsSyMax = Math.Max(AbsSyMax, block.AbsSyMax);
                 SigmaMin = Math.Min(SigmaMin, block.SigmaMin); SigmaMax = Math.Max(SigmaMax, block.SigmaMax);
-                MinXi = Math.Min(MinXi, block.MinXi);
+                MinXi = Math.Min(MinXi, block.MinXi); MinCover = Math.Min(MinCover, block.MinCover);
             }
         }
 
@@ -831,7 +856,7 @@ namespace g3
             double l = Math.Max(block.L, segs[0].l), r = Math.Min(block.R, segs[segs.Count - 1].r);
             if (r < l) return false;
             // Merge requires both Xi values to be at most xiCap. Dominance has its own check below.
-            if (Math.Max(win.Xi, block.MinXi) > xiCap && NeitherDominates(in win, in block, l, r, margin))
+            if (Math.Max(Math.Max(win.Xi, win.Cover), Math.Max(block.MinXi, block.MinCover)) > xiCap && NeitherDominates(in win, in block, l, r, margin))
                 return false;
             bool changed = false;
             if (block.First >= 0) {
@@ -871,7 +896,7 @@ namespace g3
                 ref Window w = ref W(cur);
                 if (w.B1 > w.B0 && !(block.L <= w.B0 && block.R >= w.B1 && block.SxMin <= w.Sx && block.SxMax >= w.Sx
                     && block.AbsSyMin <= Math.Abs(w.Sy) && block.AbsSyMax >= Math.Abs(w.Sy)
-                    && block.SigmaMin <= w.Sigma && block.SigmaMax >= w.Sigma && block.MinXi <= w.Xi))
+                    && block.SigmaMin <= w.Sigma && block.SigmaMax >= w.Sigma && block.MinXi <= w.Xi && block.MinCover <= w.Cover))
                     return false;
                 cur = Next(cur);
             }
@@ -881,7 +906,7 @@ namespace g3
         static bool Encloses(in WindowBlock outer, in WindowBlock inner) =>
             !(inner.R >= inner.L) || (outer.L <= inner.L && outer.R >= inner.R && outer.SxMin <= inner.SxMin && outer.SxMax >= inner.SxMax
             && outer.AbsSyMin <= inner.AbsSyMin && outer.AbsSyMax >= inner.AbsSyMax && outer.SigmaMin <= inner.SigmaMin
-            && outer.SigmaMax >= inner.SigmaMax && outer.MinXi <= inner.MinXi);
+            && outer.SigmaMax >= inner.SigmaMax && outer.MinXi <= inner.MinXi && outer.MinCover <= inner.MinCover);
 
         void RebuildLeaf(ref WindowBlock block)
         {
@@ -917,17 +942,16 @@ namespace g3
             double far = Math.Max(Math.Abs(l - block.SxMax), Math.Abs(r - block.SxMin));
             double low = block.SigmaMin + Hyp(near, block.AbsSyMin);
             double high = block.SigmaMax + Hyp(far, block.AbsSyMax);
-            double m = win.Xi + block.MinXi + margin;
-            return FMax(in win, l, r) <= low + m && high <= FMin(in win, l, r) + m;
+            return FMax(in win, l, r) <= low + (win.Cover + block.MinXi + margin) && high <= FMin(in win, l, r) + (block.MinCover + win.Xi + margin);
         }
 
         /// <summary> for the tests: whether the block skip of the windows <paramref name="members"/> (Sx, Sy, Sigma, Xi, B0, B1) against the window
         /// (sx, sy, sigma, xi) on [l, r] holds (NeitherDominates); a skip is sound when no member and the window dominate each other anywhere </summary>
-        internal static bool NeitherDominatesForTests(double sx, double sy, double sigma, double xi, (double sx, double sy, double sigma, double xi, double b0, double b1)[] members, double l, double r, double margin)
+        internal static bool NeitherDominatesForTests(double sx, double sy, double sigma, double xi, double cover, (double sx, double sy, double sigma, double xi, double cover, double b0, double b1)[] members, double l, double r, double margin)
         {
-            var win = new Window { Sx = sx, Sy = sy, Sigma = sigma, Xi = xi };
+            var win = new Window { Sx = sx, Sy = sy, Sigma = sigma, Xi = xi, Cover = cover };
             var block = new WindowBlock(-1);
-            foreach (var mb in members) block.Include(new Window { Sx = mb.sx, Sy = mb.sy, Sigma = mb.sigma, Xi = mb.xi, B0 = mb.b0, B1 = mb.b1 });
+            foreach (var mb in members) block.Include(new Window { Sx = mb.sx, Sy = mb.sy, Sigma = mb.sigma, Xi = mb.xi, Cover = mb.cover, B0 = mb.b0, B1 = mb.b1 });
             return NeitherDominates(in win, in block, Math.Max(l, block.L), Math.Min(r, block.R), margin);
         }
 
@@ -936,7 +960,7 @@ namespace g3
         {
             if (!(dist[v] < double.PositiveInfinity)) return false;
             double far = Math.Max(Hyp(vx0 - l, vy0), Hyp(vx0 - r, vy0));
-            return FMin(w, l, r) - w.Xi > dist[v] + xiV[v] + far + margin;
+            return FMin(w, l, r) - w.Cover > dist[v] + xiV[v] + far + margin;
         }
 
         void TrimByVertex(in Window w, List<(double l, double r)> segs, double vx0, double vy0, int v, double margin)
@@ -1032,8 +1056,8 @@ namespace g3
             int r = root[w.Origin];
             // (a vertex beyond the interval, within the end error EP, may not be reached by the window's rays: its xi carries the excess of the
             // real path through the interval's end, #1936)
-            if (w.B0 <= EP(w, 0, L)) SetDist(va, FAt(w, 0), r, w.Xi + BeyondExcess(w.Sx, w.Sy, w.Sy, 0, w.B0, w.B1, 0, 0), 3, e, side, w.Origin, w.Sx, w.Sy);
-            if (w.B1 >= L - EP(w, L, L)) SetDist(vb, FAt(w, L), r, w.Xi + BeyondExcess(w.Sx, w.Sy, w.Sy, L, w.B0, w.B1, L, 0), 3, e, side, w.Origin, w.Sx, w.Sy);
+            if (w.B0 <= EP(w, 0, L)) SetDist(va, FAt(w, 0), r, w.Xi + BeyondExcess(w.Sx, w.Sy, w.Sy, 0, w.B0, w.B1, 0, 0), w.Cover, 3, e, side, w.Origin, w.Sx, w.Sy);
+            if (w.B1 >= L - EP(w, L, L)) SetDist(vb, FAt(w, L), r, w.Xi + BeyondExcess(w.Sx, w.Sy, w.Sy, L, w.B0, w.B1, L, 0), w.Cover, 3, e, side, w.Origin, w.Sx, w.Sy);
         }
 
         // ------------------------------------------------------------------ propagation
@@ -1046,13 +1070,15 @@ namespace g3
             int va = edgeA[e], c = sideOpp[side];
             double cx = sideCx[side], cy = sideCy[side];
             double sx = w.Sx, sy = Math.Min(w.Sy, 0);
-            double xc = sx + (cx - sx) * (-sy) / (cy - sy);
+            // (the origin and c can both be rounded onto the line of the edge, heights below 1e-16 of the extent: then every crossing between them is as good, and the ends' errors hold it.
+            // 0 / 0 gave no child at all, and with it the origin's straight view across c's face was lost, #3492)
+            double xc = cy - sy > 0 ? sx + (cx - sx) * (-sy) / (cy - sy) : sx;
             double E = EP(w, xc, L);
             int r = root[w.Origin];
             if (xc >= w.B0 - E && xc <= w.B1 + E) {
                 // (as in RecordEnds; the pivot's length with the stored Sy, which realisability at the pivot uses, the record's with the clamped)
                 double ex = BeyondExcess(sx, w.Sy, sy, xc, w.B0, w.B1, cx, cy);
-                SetDist(c, w.Sigma + Hyp(cx - sx, cy - sy), r, w.Xi + ex, 3, e, side, w.Origin, w.Sx, w.Sy);
+                SetDist(c, w.Sigma + Hyp(cx - sx, cy - sy), r, w.Xi + ex, w.Cover, 3, e, side, w.Origin, w.Sx, w.Sy);
             }
             // at a flat vertex the clips are closed (they carry the ray through it, A.6); elsewhere they are the plain clips
             double Es = flat[c] ? E : 0;
@@ -1096,7 +1122,11 @@ namespace g3
             // Every dropped ray crosses the edge at some X_u; the path q -> X_u (along the edge) -> on along the ray is at most
             // g(u) = |Sq| + u - |S X_u| <= h longer (g grows with u towards |Sq| - d <= h, d = the projection's distance from q), so q's
             // windows cover the dropped fan within h + 2 Pc (the positions), which the slack DropSlack cEps of every emission (at least PinSlack) covers.
-            bool collapse = h <= tolS;
+            // Rule 4 itself keeps only the ray along the edge and leaves the rest of the fan to the end vertex q0, as rule 4' does. That needs (#3492) an origin that projects outside
+            // the edge: the way over q0 is then longer by up to h + 2 P_c. An origin beside the interior sees every point of the edge directly.
+            // An edge so short that a detour over its end (up to 2 len) is within the slack of every emission is always left to its end: its direction is hardly known, and with it the origin
+            bool shortEdge = 2 * (len + cEps) <= DropSlack * cEps;
+            bool collapse = shortEdge || (h <= tolS && (csx <= 0 || csx >= len));
             if (!collapse && h <= w.Xi + 8 * cEps && h + 2 * Pc <= PinSlack * cEps && double.IsPositiveInfinity(maxDistU)) {
                 int q = csx <= 0 ? edgeA[e2] : (csx >= len ? edgeB[e2] : -1);
                 // (and w reaches q: the proof needs q's recorded distance sigma + |Sq|, which a q outside w's clip does not have from w)
@@ -1119,6 +1149,7 @@ namespace g3
                     kind[q0] = 1;
                     if (dist[q0] <= maxDistU && dist[q0] < double.PositiveInfinity) Push(~q0, dist[q0]);
                 }
+                if (!shortEdge) CarryFan(q0, h + 2 * Pc);
                 if (!(xq >= t0 - Eq && xq <= t1 + Eq)) return;
                 double qxp = atP ? Px : Qx, qyp = atP ? Py : Qy;
                 // (q may lie beyond the clip, within the end error EP: then the window's rays may not reach it, and the collapsed window's xi carries
@@ -1130,8 +1161,8 @@ namespace g3
                 CollapseErrors(Ax, Ay, Bx, By, sq, sigq, cEps, out double qPos, out double qXi);
                 // where q's own windows cover the dropped fan, the collapsed window only repeats their rays: add nothing
                 // (GEODESICS.md A.7 "Rule 4''"; q's distance is already recorded from w, as rule 4' requires; descendants of such windows were 94 % of the narrow windows of #3249)
-                if (double.IsPositiveInfinity(maxDistU) && CoveredByEnd(qIsA, csx, len, h, Pc, kind[qIsA ? edgeA[e2] : edgeB[e2]], cEps)) return;
-                var cw = new Window { Side = s2 < 0 ? 0 : s2, Origin = w.Origin, Sx = qIsA ? 0 : len, Sy = 0, Sigma = sigq, Xi = w.Xi + qXi + qex, E = w.E + 16 * Eps, P = qPos };
+                if (double.IsPositiveInfinity(maxDistU) && (shortEdge ? kind[q0] == 1 : CoveredByEnd(qIsA, csx, len, h, Pc, kind[q0], cEps))) return;
+                var cw = new Window { Side = s2 < 0 ? 0 : s2, Origin = w.Origin, Sx = qIsA ? 0 : len, Sy = 0, Sigma = sigq, Xi = w.Xi + qXi + qex, Cover = w.Cover + qXi, E = w.E + 16 * Eps, P = qPos };
                 double ww = Math.Min(len, Math.Max(8 * cEps, Math.Min(Math.Max(tolS, h), 1e-9 * extent)));
                 if (qIsA) { cw.B0 = len - ww; cw.B1 = len; } else { cw.B0 = 0; cw.B1 = ww; }
                 Finish(ref cw, e2, s2);
@@ -1197,7 +1228,7 @@ namespace g3
             }
             double o0, o1;
             if (aIsP) { o0 = u0; o1 = u1; } else { o0 = len - u1; o1 = len - u0; }
-            var cw2 = new Window { Side = s2 < 0 ? 0 : s2, Origin = w.Origin, B0 = o0, B1 = o1, Sx = csx, Sy = csy, Sigma = w.Sigma, Xi = w.Xi + open + dHop + cEps + Math.Max(w.Sy, 0) + pinXi, E = Ec, P = Pc };
+            var cw2 = new Window { Side = s2 < 0 ? 0 : s2, Origin = w.Origin, B0 = o0, B1 = o1, Sx = csx, Sy = csy, Sigma = w.Sigma, Xi = w.Xi + open + dHop + cEps + Math.Max(w.Sy, 0) + pinXi, Cover = w.Cover + dHop + cEps + Math.Max(w.Sy, 0) + pinXi, E = Ec, P = Pc };
             Finish(ref cw2, e2, s2);
         }
 

@@ -379,7 +379,8 @@ namespace g3
         public BooleanStatus Status = BooleanStatus.NotComputed;
         /// <summary>
         /// pairs of triangles of different meshes that intersect (in the arrangement: for Difference and Intersection with a
-        /// closed first mesh, without the triangles of the other meshes that lie wholly outside it, which are left out)
+        /// closed first mesh, without the triangles of the other meshes that lie wholly outside it, which are left out; where the run
+        /// drops that cull, #3507, they are counted too, here, in SelfIntersectingPairs and in Patches)
         /// </summary>
         public int IntersectingPairs;
         /// <summary>
@@ -737,6 +738,17 @@ namespace g3
         // wholly outside it are culled from the arrangement (ExactMeshArrangement.CullOutsideOf; the same exact solid);
         // for tests
         internal bool CullOutsideA = true;
+        // (#3507) the cull and the cell graph exclude each other: the cell graph needs every wall. Where the culled run would
+        // cast one ray per patch and those rays cost more than CullDropSidesPerPiece plane sides per arrangement piece (long
+        // triangles and many patches: n-ary intersections), Compute() drops the cull and runs again with the cell graph
+        // (CullDropped). The result is the same, bit for bit, either way; the choice reads counts only. Not with MaxPieces:
+        // the arrangement without the cull has more pieces and could exceed it. For tests
+        internal long CullDropSidesPerPiece = 100;
+        // (#3507) what one triangle or box pair left out by the cull costs the run without it, in plane sides (measured about
+        // 0.6 us against 30 ns)
+        internal const long CullLeftOutSides = 20;
+        internal bool CullDropped;
+        bool dropCull;
         // for tests and benchmarks: per input mesh after Compute, the number of its boundary segments (BoundarySegments),
         // -1 for a mesh with exact winding numbers, -2 for an open mesh with AntipodalMaxTriangles triangles or more (not
         // counted: it goes to fast winding numbers whatever its boundary)
@@ -1086,6 +1098,16 @@ namespace g3
         /// guarantees it (each is part of the operands, and no operand has a negative winding number there). Null (default), or an input that is not closed: the arrangement is complete.
         /// </summary>
         internal DMesh3 CoverMesh;
+        /// <summary>
+        /// ExactMeshArrangement.CoverCore, used with CoverMesh only: a part of space in which no point of the result's boundary is expected. If the result, before its rounding, is not closed,
+        /// or empty, that was wrong, and Compute starts again without (CoreFellBack)
+        /// </summary>
+        internal Func<int, Func<Vector3d, Vector3d, int>> CoverCore;
+        /// <summary> with CoverCore: whether the result, closed and before its rounding, is right although the core was left out. If not, Compute starts again without too </summary>
+        internal Func<DMesh3, bool> CoreAgrees;
+        /// <summary> of the last Compute: ExactMeshArrangement.UsedCore and CoreCulled, of the run whose result it returned, and whether a run before it was given up </summary>
+        internal bool UsedCore, CoreFellBack;
+        internal int CoreCulled;
         /// <summary> (tests) ExactMeshArrangement.CoverFacets and CoverCellDepth: without the outer planes of the covers, without the open cells </summary>
         internal bool CoverFacets = true;
         internal int CoverCellDepth = ExactMeshArrangement.DefaultCoverCellDepth;
@@ -1117,10 +1139,36 @@ namespace g3
             }
         }
 
+        // the same boolean as with CoverCore null, bit for bit
+        bool compute_without_core()
+        {
+            Func<int, Func<Vector3d, Vector3d, int>> core = CoverCore;
+            CoverCore = null;
+            try {
+                return Compute();
+            } finally {
+                CoverCore = core;
+                CoreFellBack = true;
+            }
+        }
+
+        // the same boolean as with CullOutsideA, bit for bit (#3507)
+        bool compute_without_cull()
+        {
+            CullOutsideA = false;
+            try {
+                bool ok = Compute();
+                CullDropped = true;
+                return ok;
+            } finally {
+                CullOutsideA = true;
+            }
+        }
+
         ExactMeshArrangement new_arrangement(List<DMesh3> inputs)
         {
             return new ExactMeshArrangement(inputs) {
-                CoverMesh = CoverMesh, CoversMayBeNegative = CoversMayBeNegative, OnlyAskCovers = OnlyAskCovers, CoverFacets = CoverFacets, CoverCellDepth = CoverCellDepth, CoverMinCrossings = CoverMinCrossings, CoverMaxCrossings = CoverMaxCrossings,
+                CoverMesh = CoverMesh, CoverCore = CoverMesh != null && SkipMeshOutput == false ? CoverCore : null, CoversMayBeNegative = CoversMayBeNegative, OnlyAskCovers = OnlyAskCovers, CoverFacets = CoverFacets, CoverCellDepth = CoverCellDepth, CoverMinCrossings = CoverMinCrossings, CoverMaxCrossings = CoverMaxCrossings,
                 SkipSelfPairs = skip_self_pairs_of(inputs), SelfIntersections = true, DisableFilters = DisableFilters, CandidateBatchSize = CandidateBatchSize,
                 FixedWidthPoints = FixedWidthPoints, MaxPieces = MaxPieces, Cancellation = Cancellation, LocalFilters = LocalTriangulationFilters,
                 HashSalt = ArrangementHashSalt, SingleShard = ArrangementSingleShard, PreDecideCoplanar = ArrangementPreDecideCoplanar,
@@ -1183,7 +1231,10 @@ namespace g3
             SimplifyKernelFallbacks = SimplifyRemoveDegreeSum = SimplifyDelaunayScans = 0;
             ArrangementPreDecidedPairs = ArrangementUsedPrecomputedSelfPairs = 0;
             UsedCellGraph = UsedCovers = false;
+            CullDropped = dropCull = false;
             CoverCrossings = CoverDeepCrossings = 0;
+            CoreCulled = 0;
+            UsedCore = CoreFellBack = false;
             CellGraphPatches = CellGraphCells = CellGraphAnchorRays = CellGraphChainReused = CellGraphFastCase1 = CellGraphFastCase2 = CellGraphRadialFallbacks = 0;
             fullVertexCopies = null;
             SplitBowtieVertices = 0;
@@ -1204,6 +1255,9 @@ namespace g3
             PhaseAllocatedBytes = new Dictionary<string, long>();
             Counts = new Dictionary<string, long>();
             var inputClock = new PhaseClock(PhaseMilliseconds, PhaseAllocatedBytes);
+            // (the whole run, for the phase "cull_dropped" where it is thrown away)
+            Dictionary<string, long> runMilliseconds = new Dictionary<string, long>(), runBytes = new Dictionary<string, long>();
+            var runClock = new PhaseClock(runMilliseconds, runBytes);
             arr = null;
             bounds.Clear();
             windingTrees.Clear();
@@ -1381,6 +1435,8 @@ namespace g3
             if (CoverMesh != null) {
                 CoverCrossings = arr.CoverCrossings;
                 CoverDeepCrossings = arr.CoverDeepCrossings;
+                CoreCulled = arr.CoreCulled;
+                UsedCore = arr.UsedCore;
             }
             if (arr.CoversDoNotPay) {
                 return compute_with_all_lines();        // (nothing is cut yet)
@@ -1438,6 +1494,13 @@ namespace g3
             bool[] keep, flip;
             windingSides = windingExactSides = 0;
             classify(out keep, out flip);
+            if (dropCull) {
+                runClock.Lap("cull_dropped");
+                bool ran = compute_without_cull();
+                PhaseMilliseconds["cull_dropped"] = runMilliseconds["cull_dropped"];
+                PhaseAllocatedBytes["cull_dropped"] = runBytes["cull_dropped"];
+                return ran;
+            }
             if (SheetReason != SheetRefusal.None) {
                 Result = null;
                 return fail(BooleanStatus.SheetRefused, SheetError);
@@ -1530,6 +1593,9 @@ namespace g3
             }
             currentPrepared = prepared;
             Result = assemble(keep, flip);
+            // (an empty result has nothing open, but only CoreAgrees can tell it from a core that took everything)
+            if (UsedCore && ((Result.TriangleCount > 0 || CoreAgrees is null) && Result.IsClosed() == false || CoreAgrees is not null && CoreAgrees(Result) == false) && Cancellation.IsCancellationRequested == false)
+                return compute_without_core();
             if (RecordCertificate)
                 CertificateAssembled = new DMesh3(Result, false, MeshComponents.None);
             clock.Lap("assembly");
