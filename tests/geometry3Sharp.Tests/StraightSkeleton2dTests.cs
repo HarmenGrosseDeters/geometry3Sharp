@@ -1507,6 +1507,26 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Kernel_TightenedTimeOfAPastEvent_KeepsItsSign()
+        {
+            // The three roof planes meet at a negative time, once with M < 0 (reflex) and once with M > 0 (convex).
+            foreach (double dy in new[] { -3.0, 3.0 }) {
+                var pi = new RoofPlane(0, new Vector2d(0, 0), new Vector2d(10, 0), isVertical: false);
+                var pj = new RoofPlane(1, new Vector2d(10, 0), new Vector2d(18, dy), isVertical: false);
+                var pk = new RoofPlane(2, new Vector2d(25, -14), new Vector2d(5, -16), isVertical: false);
+                ExactSignResult m = TryCreateEventTriple(pi, pj, pk, 512, out EventTriple ev);
+                Assert.Equal(dy < 0 ? ExactSignResult.Negative : ExactSignResult.Positive, m);
+                Assert.Equal(ExactSignResult.Negative, CompareEventTimeToDouble(ev, 0.0, 512));
+                ExactInterval tight = TryTightenEventTimeIntervalP128(
+                    pi, pj, pk, ev.SignM, new ExactInterval(double.NegativeInfinity, double.PositiveInfinity),
+                    hasP128M: false, BigInteger.Zero, BigInteger.Zero, 0);
+                Assert.True(tight.Hi < 0.0, $"[{tight.Lo:R}, {tight.Hi:R}]");
+                Assert.NotEqual(ExactSignResult.Negative, CompareEventTimeToDouble(ev, tight.Lo, 512));
+                Assert.NotEqual(ExactSignResult.Positive, CompareEventTimeToDouble(ev, tight.Hi, 512));
+            }
+        }
+
+        [Fact]
         public void Kernel_TryTightenEventTimeIntervalP128_TRayExitHi_And_PrimitiveRadicand_KillsM9()
         {
             // 1. Near-180-degree reflex corner (turning slightly right: (0,0)->(10,0)->(20,-1e-6)) where
