@@ -129,7 +129,8 @@ namespace gs
             bool taken = false;
             modified_edges_lock.Enter(ref taken);
 
-            modified_edges.Add(eid);
+            if (modified_edges != null)         // (null after an undone pass: the next iteration takes all edges)
+                modified_edges.Add(eid);
 
             modified_edges_lock.Exit();
         }

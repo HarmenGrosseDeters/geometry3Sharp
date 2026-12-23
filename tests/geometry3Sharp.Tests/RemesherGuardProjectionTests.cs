@@ -133,7 +133,46 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // a fixed vertex and one that must not be projected stay where they are, also if no triangle around them faces the target
+        // the target is the sphere turned inside out, so that no triangle faces it: the smoothing step is taken back completely, but not at a vertex that must not be projected
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void FaceAlignedProjection_NothingFacesTheTarget_SmoothingIsTakenBack(bool noProject)
+        {
+            DMesh3 input = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 6 }.Generate().MakeDMesh();
+            new MergeCoincidentEdges(input).Apply();
+            var turned = new DMesh3(input);
+            turned.ReverseOrientation();
+            var mesh = new DMesh3(input);
+            var r = new RemesherPro(mesh) { SmoothSpeedT = 0.5, PreventSelfIntersections = true, UseFaceAlignedProjection = true, EnableSplits = false, EnableCollapses = false, EnableFlips = false };
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(turned));
+            if (noProject)
+                r.VertexControlF = v => Remesher.VertexControl.NoProject;
+            r.RemeshIteration();
+            foreach (int v in input.VertexIndices())
+                Assert.True((input.GetVertex(v) == mesh.GetVertex(v)) == !noProject, $"{v}");
+        }
+
+        // the last remesh pass is undone (the plate would be eaten up): the tuning passes after it queue edges although there is no queue
+        [Fact]
+        public void SharpEdgeRemesh_UndonePass_DoesNotThrow()
+        {
+            int undone = 0;
+            foreach (double thickness in new[] { 0.01, 0.02, 0.05 })
+                foreach (double edge in new[] { 0.6, 0.8, 1.0, 1.2 })
+                    for (int passes = 2; passes < 8; ++passes) {
+                        DMesh3 m = new GridBox3Generator { EdgeVertices = 7, NoSharedVertices = false, Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.5, thickness / 2)) }.Generate().MakeDMesh();
+                        var r = new RemesherPro(m) { SmoothSpeedT = 0.5, PreventSelfIntersections = true };
+                        r.SetProjectionTarget(MeshProjectionTarget.Auto(new DMesh3(m)));
+                        r.SetTargetEdgeLength(edge);
+                        r.SharpEdgeReprojectionRemesh(passes, 4);
+                        Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
+                        undone += r.InvertingPassesRejected;
+                    }
+            Assert.True(undone > 0);
+        }
+
+        // a pinned vertex stays where it is, also if no triangle around it faces the target
         [Fact]
         public void FaceAlignedProjection_LeavesFixedVerticesAlone()
         {
