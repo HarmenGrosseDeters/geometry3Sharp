@@ -336,5 +336,17 @@ namespace geometry3Sharp.Tests
             Assert.DoesNotContain(EgoReasons.WheelInAir, reasons);
         }
 
+
+        [Fact]
+        public void SlewingInFreeAir_IsNotCutting()
+        {
+            var m = Machine(-MathF.PI * 0.5f);
+            for (int f = 1; f <= 120; ++f) {
+                m.engine.StepFrame(1f / 60f, 6f, new ManualControlInput { SlewInput = 1f, WheelOn = true }, m.store.LatestHeightSnapshot);
+                if (f % 2 == 0) m.ctrl.ProcessEgoEngineStep(m.unit, m.engine, 0.2f, 1f / 30f, m.store, m.net, new HashSet<int>());
+            }
+            Assert.False(m.unit.IsCuttingNow);
+        }
+
     }
 }

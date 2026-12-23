@@ -129,6 +129,7 @@ namespace LigniteDesktop
         public void Attach(AutoExcavatorUnit unit)
         {
             _held.Clear();
+            _holdingInGround = false;
             _rawSweeps.Clear();
             _emptySweeps.Clear();
             if (unit == null) return;
@@ -370,8 +371,10 @@ namespace LigniteDesktop
                         simRefusal = EgoReasons.Overhang;
                         _stickyWheelHint = simRefusal;
                     } else if (cutAny || holding) {
+                        _holdingInGround = holding;
                         _stickyWheelHint = "";   // held pieces are in the ground, not in the air
                     } else if (wheelOn) {
+                        _holdingInGround = false;
                         _stickyWheelHint = EgoReasons.WheelInAir;
                     }
 
@@ -403,7 +406,7 @@ namespace LigniteDesktop
             if (!reallyFun && string.IsNullOrEmpty(simRefusal) && wheelOn && !string.IsNullOrEmpty(_stickyWheelHint))
                 simRefusal = _stickyWheelHint;
 
-            unit.SetManualCuttingState(cutAny || _held.Count > 0 && wheelOn || (wheelFeedBusy && !beltFull) || (reallyFun && wheelOn), blockedDownstream: !reallyFun && (beltFull || !bridgeConnected));
+            unit.SetManualCuttingState(cutAny || (_holdingInGround && wheelOn && !isDown && bridgeConnected) || (wheelFeedBusy && !beltFull) || (reallyFun && wheelOn), blockedDownstream: !reallyFun && (beltFull || !bridgeConnected));
             unit.LastManualRefusalReason = reallyFun ? "" : (!string.IsNullOrEmpty(simRefusal) ? simRefusal : (pose?.LocalRefusalReason ?? ""));
 
             double beltFillPct = 0.0;
@@ -742,6 +745,7 @@ namespace LigniteDesktop
         /// <summary> A cut is made once it takes off at least this much (estimated on the height grid). </summary>
         public const double MinBiteM3 = 5.0;
         const int MaxHeldSweeps = 48;
+        bool _holdingInGround;
         readonly List<WheelSweepSegment> _held = new List<WheelSweepSegment>();
 
         readonly HashSet<(int, int, int, int, int, int, int, int, int, int)> _emptySweeps = new HashSet<(int, int, int, int, int, int, int, int, int, int)>();
