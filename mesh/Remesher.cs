@@ -63,6 +63,15 @@ namespace g3 {
         /// </remarks>
         public bool PreventNormalFlips = false;
 
+        /// <summary>
+        /// Area floor, relative to the squared diagonal of the bounds of the mesh at the start of each pass (default 0 = off; 1e-12 is the "degenerate
+        /// triangles" threshold of MeshRobustRepair.NotCleanReason). An edge flip that would make a triangle below the floor
+        /// and smaller than the smaller triangle of the pair it replaces is refused, and so is a collapse (with PreventNormalFlips or
+        /// MinTriangleQuality) by the same rule as Reducer.MinCollapseTriangleAreaRelative. A quality ratio is scale free and does not see a
+        /// small well-shaped triangle in a cluster of nearly coincident vertices; the area does (#2229).
+        /// </summary>
+        public double MinTriangleAreaRelative = 0;
+
 		/// <summary> edges shorter than this are collapsed. Usually set with SetTargetEdgeLength() </summary>
 		public double MinEdgeLength = 0.001f;
 		/// <summary> edges longer than this are split. Usually set with SetTargetEdgeLength() </summary>
@@ -141,7 +150,10 @@ namespace g3 {
         /// </summary>
         public bool RejectInvertingPasses = true;
 
-        /// <summary> status: the number of passes rolled back by RejectInvertingPasses so far </summary>
+        /// <summary>
+        /// status: the number of passes rolled back by RejectInvertingPasses so far. With GuardedRemesh also those undone because a self-intersection was
+        /// left or a part had passed through another one
+        /// </summary>
         public int InvertingPassesRejected = 0;
 
         /// <summary>
@@ -227,7 +239,6 @@ namespace g3 {
         /// GuardedRemesh uses it as a budget.
         /// </summary>
         public long GuardWork { get; private set; }
-        bool countGuardWork;
 
         /// <summary>
         /// Opt-in band (default 0 = off, docs/design/CERTIFIED_REMESHING.md section 10): if positive, every triangle a

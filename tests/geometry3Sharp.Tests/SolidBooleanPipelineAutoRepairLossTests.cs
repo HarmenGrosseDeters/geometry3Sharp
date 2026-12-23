@@ -35,9 +35,11 @@ namespace geometry3Sharp.Tests
             return c;
         }
 
-        static DMesh3 Far()
+        static DMesh3 Far() { return Box(100, 0.5); }
+
+        static DMesh3 Box(double center, double half)
         {
-            DMesh3 m = new TrivialBox3Generator { Box = new Box3d(new Vector3d(100, 100, 100), new Vector3d(0.5, 0.5, 0.5)), NoSharedVertices = false }.Generate().MakeDMesh();
+            DMesh3 m = new TrivialBox3Generator { Box = new Box3d(new Vector3d(center, center, center), new Vector3d(half, half, half)), NoSharedVertices = false }.Generate().MakeDMesh();
             if (Invariance.Volume(m) < 0)
                 m.ReverseOrientation();
             return m;
@@ -89,26 +91,91 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // cracks wider than every weld: no copy is the solid. AutoRepair says why, AutoRepairThenRobust goes on
-        [Fact]
-        public void WhereEveryCopyLostTheSolid_ItIsRefusedWithTheReason()
+        // a ball whose cracks are wider than every weld, and a whole box beside it: each copy has the box alone. The result decides: refused where the ball is missing, else right and marked
+        public static IEnumerable<object[]> Frames() { return Similarity.All().Select(s => new object[] { s.Name }); }
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void WhereEveryCopyLostTheSolid_TheResultDecides(string frame)
         {
-            bool said = false;
-            for (int seed = 0; seed < 20 && !said; ++seed) {
-                DMesh3 file = Cracked(Ball(), 6e-5, seed);
-                var p = new SolidBooleanPipeline(file, Far(), Ops.Union) { InputRepair = Modes.AutoRepair };
-                Assert.False(p.Compute());
-                Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
-                Assert.Empty(p.Report.RepairedInputs);
-                said = p.Error.Contains("another solid than the input");
-                if (said) {
-                    p.InputRepair = Modes.AutoRepairThenRobust;
-                    Assert.True(p.Compute(), p.Error);
-                    Assert.Equal("MeshRobustRepair", p.Report.RepairedInputs.Single().Method);
-                    Assert.True(Math.Abs(Invariance.Volume(p.Result) - 1 - Invariance.Volume(Ball())) < 0.01 * Invariance.Volume(Ball()));
+            DMesh3 file = Cracked(Ball(), 1e-3, 1);
+            MeshEditor.Append(file, Box(30, 3));
+            {
+                Similarity s = Similarity.All().Single(x => x.Name == frame);
+                Func<DMesh3, DMesh3, Ops, SolidBooleanPipeline> make = (a, b, op) => new SolidBooleanPipeline(Invariance.Transformed(a, s), Invariance.Transformed(b, s), op) { InputRepair = Modes.AutoRepair };
+                foreach (SolidBooleanPipeline p in new[] { make(file, Far(), Ops.Union), make(Far(), file, Ops.Union), make(file, Box(30, 1), Ops.Difference), make(Box(0, 5), file, Ops.Intersection), make(Box(0, 5), file, Ops.Difference) }) {
+                    Assert.False(p.Compute());
+                    Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
+                    Assert.Contains("another solid than the input", p.Error);
+                    Assert.Null(p.Result);
+                    Assert.Contains(p.Report.Route, r => r.Name == "Refused" && r.Input == (p.Inputs[0].TriangleCount == file.TriangleCount ? 0 : 1));
                 }
+                // (the volume that the ball has no part in)
+                foreach ((SolidBooleanPipeline p, double volume) in new[] { (make(Far(), file, Ops.Difference), 1.0), (make(file, Box(33, 3), Ops.Intersection), 27), (make(Far(), file, Ops.Intersection), 0) })
+                    for (int run = 0; run < 2; ++run) {
+                        Assert.True(p.Compute(), s.Name + " " + p.Error);
+                        Assert.True(p.Report.RepairVolumeNotConfirmed, s.Name);
+                        Assert.Contains(p.Report.Route, r => r.Name == "InputRepair" && r.Change.Contains("another solid than the input"));
+                        if (volume > 0)
+                            Assert.Equal("", MeshRobustRepair.NotCleanReason(p.Result));
+                        Assert.Equal(volume, Invariance.Volume(p.Result) / Math.Pow(s.Scale, 3), 5);
+                    }
             }
-            Assert.True(said);
+        }
+
+        // the marks and reasons of one run do not stay for the next, a cutting surface is no way around the refusal, and MeshRobustRepair goes first where it is allowed
+        [Fact]
+        public void WhereEveryCopyLostTheSolid_OtherWays()
+        {
+            DMesh3 file = Cracked(Ball(), 1e-3, 1);
+            MeshEditor.Append(file, Box(30, 3));
+            var p = new SolidBooleanPipeline(Far(), file, Ops.Difference) { InputRepair = Modes.AutoRepair };
+            Assert.True(p.Compute(), p.Error);
+            p.Inputs[1] = Box(100, 0.25);
+            Assert.True(p.Compute(), p.Error);
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+            var sheet = new DMesh3();
+            foreach (Vector3d v in new[] { new Vector3d(-20, -20, 30), new Vector3d(50, -20, 30), new Vector3d(50, 50, 30), new Vector3d(-20, 50, 30) })
+                sheet.AppendVertex(v);
+            sheet.AppendTriangle(0, 1, 2);
+            sheet.AppendTriangle(0, 2, 3);
+            p = new SolidBooleanPipeline(file, sheet, Ops.Difference) { InputRepair = Modes.AutoRepair, InputRoles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet } };
+            Assert.False(p.Compute());
+            p = new SolidBooleanPipeline(file, Far(), Ops.Union) { InputRepair = Modes.AutoRepairThenRobust };
+            Assert.True(p.Compute(), p.Error);
+            Assert.Equal("MeshRobustRepair", p.Report.RepairedInputs.Single().Method);
+            double expected = 1 + 216 + Invariance.Volume(Ball());
+            Assert.True(Math.Abs(Invariance.Volume(p.Result) - expected) < 0.01 * expected);
+        }
+
+        // one ball whose cracks only a wider weld closes, and one that no weld closes: the copy that lost less is used
+        [Fact]
+        public void OfTheCopiesThatLostAPart_TheBestIsUsed()
+        {
+            DMesh3 near = Cracked(Ball(), 1e-6, 1), lost = Cracked(Ball(), 1e-3, 2);
+            MeshTransforms.Translate(lost, new Vector3d(-40, 0, 0));
+            MeshEditor.Append(near, lost);
+            MeshEditor.Append(near, Box(30, 3));
+            var p = new SolidBooleanPipeline(Box(0, 2), near, Ops.Intersection) { InputRepair = Modes.AutoRepair };
+            Assert.True(p.Compute(), p.Error);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+            Assert.Equal(64, Invariance.Volume(p.Result), 4);
+        }
+
+        // a bowl is unclear near its opening: the samples go on until the clear ones decide. And where they show an error, no lost part is looked for
+        [Fact]
+        public void TheCheck_GoesOnUntilTheClearPointsDecide()
+        {
+            DMesh3 bowl = Ball(), nothing = Far();
+            foreach (int t in bowl.TriangleIndices().ToList())
+                if (bowl.GetTriCentroid(t).z > 4)
+                    bowl.RemoveTriangle(t);
+            Func<DMesh3, bool, SolidBooleanPipeline.ResultCheck> run = (copy, clear) => SolidBooleanPipeline.ResultCheck.Run(new List<DMesh3> { bowl }, Ops.Union, copy, 0.01, default, false, clear);
+            SolidBooleanPipeline.ResultCheck early = run(Ball(), false), late = run(Ball(), true);
+            Assert.True(late.ClearSolid > early.ClearSolid, late.ClearSolid + " " + early.ClearSolid);
+            Assert.True(run(nothing, false).LostParts > 0);
+            Assert.True(run(nothing, true).ClearlyExceeds(0.01));
+            Assert.Equal(0, run(nothing, true).LostParts);
         }
 
         // what the check says: a part that is gone, one that was added, one that ran the other way in the file, and nothing where the file is not clear

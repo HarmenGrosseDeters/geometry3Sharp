@@ -318,11 +318,12 @@ namespace geometry3Sharp.Tests
             var full = new ExactMeshBoolean(new DMesh3(m), new DMesh3(), ExactMeshBoolean.Operations.Union) { StrictRounding = true };
             // (the joint move of #1465, the repair's last stage, repairs the degenerate triangle this cluster is left with: off here, so that
             // the state of this test, a cluster that stays unclean without the limit, is the one it was written for)
-            MeshRoundingRepair.NoJointSearchOnThisThread = true;
+            // (and the removal of a corner of valence 3, #2979, for the same reason)
+            MeshRoundingRepair.NoJointSearchOnThisThread = MeshRoundingRepair.NoCornerRemovalOnThisThread = true;
             try {
                 Assert.False(full.Compute());
             } finally {
-                MeshRoundingRepair.NoJointSearchOnThisThread = false;
+                MeshRoundingRepair.NoJointSearchOnThisThread = MeshRoundingRepair.NoCornerRemovalOnThisThread = false;
             }
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, full.Status);
             Assert.False(full.Rounding.EvaluationLimitReached);

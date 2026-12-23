@@ -643,7 +643,7 @@ namespace gs
             /// its opening) still gives a closed copy that encloses the wrong solid, with Status Success. Use it only for
             /// inputs known to be solids with small holes. MeshAutoRepair orients every component outward; the pipeline turns the walls of
             /// hollow spaces back as the input as given has them, and counts those of which too little is left to say what they were (SolidBooleanInputRepair.UnclearHollowSpaces). Each copy is compared with the input
-            /// by sample points: one that clearly lost or added more than RepairOnRefusalMaxResultError of the solid is not used, and wider welds are tried (#3414)
+            /// by sample points: one that clearly lost or added more than RepairOnRefusalMaxResultError of the solid is used only if no wider weld gives a better one and the result agrees with the inputs as given (#3414)
             /// </summary>
             AutoRepair = 1,
             /// <summary>
@@ -1282,7 +1282,7 @@ namespace gs
             failedIntentEmptyAfterRounding = false;
             lastSheetHasWitnessPoint = false;
             lastSheetWitnessPoint = Vector3d.Zero;
-            lastOpenRepairFailedInput = -1;
+            lastOpenRepairFailedInput = lastLossyInput = -1;
             lastAutoSheetDiagInputs = null;
         }
 
