@@ -2022,6 +2022,8 @@ The record at c carried the cost of that (`BeyondExcess`, #1936), the child wind
 - the last ray ends before c (left child, xc > B1; right child, xc < B0): only this case was counted before #3424, and only for one of the two ends;
 - no ray reaches the child (left child, xc < B0; right child, xc > B1): here xc without its surcharge won against the pivot B.
 
+Not proven: where xc also lies outside the parent's edge, S and B can lie on opposite sides of the child's line, and E_B can peak inside the child instead of at an end. In constructed children the charge was then short by at most 6e-9 of the extent for a parent error E up to 1e-3 (none up to 1e-7); in 183 million children of real runs of the review it never was.
+
 *The bound by the nearest ray.* The charge is cut at 2 errU, which needs a ray of the window within errU of every point of the child. Outside the interval that is missing (`BeyondLastRay`):
 
 - First case: the last ray meets the child's edge between P and Q, and only the points from there to c have no ray. E_B grows towards c there, so E_B(c) bounds them: the cut is at 2 errU + E_B(c). On ordinary meshes the gap is rounding and E_B(c) is of second order in it.
