@@ -450,7 +450,7 @@ namespace gs
                             g.Reach.Expand(LooseReach * g.Size);
                     var known = new HashSet<(List<int>, int)>(merged.ConvertAll(g => (first(g), g.Parts.Count)));
                     foreach (Group g in Merged(open, MaxBoxTests))
-                        if (g.Parts.Count > 1 && !known.Contains((first(g), g.Parts.Count)))
+                        if (!known.Contains((first(g), g.Parts.Count)))
                             groups.Add(g);
                 }
                 return groups;

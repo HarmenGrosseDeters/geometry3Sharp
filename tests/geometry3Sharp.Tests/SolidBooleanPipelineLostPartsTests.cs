@@ -103,7 +103,7 @@ namespace geometry3Sharp.Tests
         {
             var at = new Vector3d(12, 5, 5);
             DMesh3 big = Box(0, 10), kept = Join(Box(0, 10), Box(at - 0.5 * Vector3d.One, at + 0.5 * Vector3d.One));
-            foreach (double gap in new[] { 0.001, 0.03, 0.05 }) {
+            foreach (double gap in new[] { 0.001, 0.03, 0.06 }) {
                 DMesh3 given = Join(Box(0, 10), Walls(at, 0.5, gap));
                 foreach (Similarity s in Similarity.All()) {
                     DMesh3 g = Invariance.Transformed(given, s), t = Invariance.Transformed(Tool(), s);
@@ -113,6 +113,19 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(Run(given, big, Ops.Intersection).LostParts, Run(given, big, Ops.Intersection, null, true).LostParts);
             }
             Assert.Equal(0, Run(Join(Box(0, 10), Walls(at, 0.5, 0.1, 1)), big, Ops.Intersection).LostParts);
+        }
+
+        // the walls by themselves and once together, whether they are close or not; other open parts are not joined across such a gap
+        [Fact]
+        public void Groups_JoinSeparateWallsOnce()
+        {
+            foreach (double gap in new[] { 0.001, 0.06 }) {
+                List<Check.Group> g = Check.Groups(Walls(Vector3d.Zero, 0.5, gap), true);
+                Assert.Equal(7, g.Count);
+                Assert.Single(g, x => x.Parts.Count == 6);
+            }
+            Assert.Single(Check.Groups(Walls(Vector3d.Zero, 0.5, 0.06, 1), true));
+            Assert.Equal(2, Check.Groups(Join(Open(Box(0, 1)), Open(Box(new Vector3d(1.2, 0, 0), new Vector3d(2.2, 1, 1)))), true).Count);
         }
 
         // a small solid beside a large one, and one that the operation does not show: inside other material, or cut away
