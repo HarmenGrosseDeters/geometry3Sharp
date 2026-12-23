@@ -30,8 +30,9 @@ namespace gs
         {
             public double Diagonal;
             public Vector3d[] Samples;
-            /// <summary> a triangle of the part has a boundary edge (reported as MeshRobustRepair.LostFarOpenPart, else LostFarPart or LostSeparatePart) </summary>
-            public bool Open;
+            public AxisAlignedBox3d Bounds;
+            /// <summary> the part's triangles (ids of the input) </summary>
+            public List<int> Triangles;
         }
 
         /// <summary>
@@ -83,7 +84,7 @@ namespace gs
             var partBoxes = new List<AxisAlignedBox3d>();
             var partTris = new List<int>();
             var partVerts = new List<List<int>>();
-            var partOpen = new List<bool>();
+            var partIds = new List<List<int>>();
             var seen = new bool[input.MaxVertexID];
             foreach (int t in input.TriangleIndices()) {
                 Index3i tv = input.GetTriangle(t);
@@ -93,13 +94,11 @@ namespace gs
                     partBoxes.Add(AxisAlignedBox3d.Empty);
                     partTris.Add(0);
                     partVerts.Add(new List<int>());
-                    partOpen.Add(false);
+                    partIds.Add(new List<int>());
                 }
-                Index3i te = input.GetTriEdges(t);
-                if (input.IsBoundaryEdge(te.a) || input.IsBoundaryEdge(te.b) || input.IsBoundaryEdge(te.c))
-                    partOpen[p] = true;
                 AxisAlignedBox3d b = partBoxes[p];
                 partTris[p]++;
+                partIds[p].Add(t);
                 for (int k = 0; k < 3; ++k) {
                     b.Contain(input.GetVertex(tv[k]));
                     if (seen[tv[k]] == false) {
@@ -123,7 +122,7 @@ namespace gs
                 var samples = new List<Vector3d>();
                 for (int k = 0; k < vs.Count; k += stride)
                     samples.Add(input.GetVertex(vs[k]));
-                parts.Add(new Part() { Diagonal = diag, Samples = samples.ToArray(), Open = partOpen[p] });
+                parts.Add(new Part() { Diagonal = diag, Samples = samples.ToArray(), Bounds = partBoxes[p], Triangles = partIds[p] });
             }
             skipped = parts.Count > 0 ? "" : "no part judged";
             return parts.Count > 0 ? parts : null;
@@ -143,21 +142,33 @@ namespace gs
             if (result.TriangleCount == 0)
                 return parts[0];
             var tree = new DMeshAABBTree3(result, true);
-            foreach (Part part in parts) {
-                double reach = PresentDistance * part.Diagonal;
-                bool present = false;
-                foreach (Vector3d p in part.Samples) {
-                    // (the distance itself, not its square against reach^2: for a part far below the largest that square underflows)
-                    double dsq;
-                    if (tree.FindNearestTriangle(p, out dsq) != DMesh3.InvalidID && Math.Sqrt(dsq) < reach) {
-                        present = true;
-                        break;
-                    }
-                }
-                if (present == false)
+            foreach (Part part in parts)
+                if (present(part, tree) == false)
                     return part;
-            }
             return null;
+        }
+
+        /// <summary> every part that the result does not reach (see AnyLost), in the order of their first triangles; empty if none </summary>
+        public static List<Part> AllLost(List<Part> parts, DMesh3 result)
+        {
+            if (parts == null)
+                return new List<Part>();
+            DMeshAABBTree3 tree = result.TriangleCount > 0 ? new DMeshAABBTree3(result, true) : null;
+            return parts.FindAll(part => tree == null || present(part, tree) == false);
+        }
+
+        static bool present(Part part, DMeshAABBTree3 tree)
+        {
+            double reach = PresentDistance * part.Diagonal;
+            // (nothing farther matters: the search stops there, a little beyond for its rounding; not where the square leaves the range)
+            double limit = reach > 1e-140 && reach < 1e140 ? 1.001 * reach : double.MaxValue;
+            foreach (Vector3d p in part.Samples) {
+                // (the distance itself, not its square against reach^2: for a part far below the largest that square underflows)
+                double dsq;
+                if (tree.FindNearestTriangle(p, out dsq, limit) != DMesh3.InvalidID && Math.Sqrt(dsq) < reach)
+                    return true;
+            }
+            return false;
         }
 
         // the box's diagonal without the underflow (and overflow) of the squares: scaled by the largest extent (AxisAlignedBox3d.DiagonalLength

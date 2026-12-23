@@ -6,8 +6,8 @@
 # Reproducible: the dataset revision is pinned, the metadata shards and the objects are drawn with fixed seeds.
 # Licenses: the collection is ODC-By; every object has its own license. Only CC0 and CC-BY objects are selected
 # (no NC, ND or SA variants). Attribution of CC-BY objects: see the manifest; nothing of this goes into the repository.
-# Options: --count N (objects), --shards N (metadata shards of 5000 objects to draw from), --seed N
-import argparse, csv, glob, gzip, json, os, random, re, urllib.request
+# Options: --count N (objects), --shards N (metadata shards of 5000 objects to draw from, default all 160), --seed N
+import argparse, csv, glob, gzip, json, os, random, re, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 REVISION = "556637099bf4fa79ea7b239d0d9c328b8a2e9ac8"     # allenai/objaverse, 2026-10-08
@@ -20,7 +20,7 @@ MIN_FACES, MAX_FACES = 500, 100000
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--count", type=int, default=300)
-ap.add_argument("--shards", type=int, default=4)
+ap.add_argument("--shards", type=int, default=160)     # (all of them; 4 repeats the selection of the published numbers)
 ap.add_argument("--seed", type=int, default=42)
 a = ap.parse_args()
 
@@ -33,7 +33,15 @@ os.makedirs(f"{root}/meshes", exist_ok=True)
 def fetch(url, path):
     if not os.path.exists(path):
         tmp = path + ".part"
-        urllib.request.urlretrieve(url, tmp)
+        for wait in (30, 60, 120, 240, 300, None):      # (160 metadata shards: huggingface answers 429 without a token)
+            try:
+                urllib.request.urlretrieve(url, tmp)
+                break
+            except OSError as e:
+                code = getattr(e, "code", None)      # (a missing file or a refused access does not heal by waiting)
+                if wait is None or (code is not None and code != 429 and code < 500):
+                    raise
+                time.sleep(wait)
         os.replace(tmp, path)
 
 # the metadata shards 000-000 .. 000-159 hold 5000 objects each, the glbs/<shard>/ folders the matching models
@@ -47,7 +55,10 @@ for sh in shards:
         # (uids are alphanumeric in the pinned revision; anything else would end up in a file path)
         if (re.fullmatch(r"[A-Za-z0-9]+", uid) and m.get("license") in LICENSES and not m.get("isAgeRestricted")
                 and MIN_FACES <= (m.get("faceCount") or 0) <= MAX_FACES):
-            candidates.append((sh, uid, m))
+            # (only what the manifest needs: with all 160 shards the whole entries would not fit in memory)
+            slim = {k: m[k] for k in ("license", "faceCount", "name", "viewerUrl") if k in m}      # (a missing key stays missing, not "None")
+            slim["user"] = {k: v for k, v in (m.get("user") or {}).items() if k in ("displayName", "username", "profileUrl")}
+            candidates.append((sh, uid, slim))
 chosen = rnd.sample(candidates, min(a.count, len(candidates)))
 print(f"{len(candidates)} CC0 / CC-BY objects with {MIN_FACES}..{MAX_FACES} faces (Sketchfab's faceCount) in shards {', '.join(shards)}; {len(chosen)} chosen")
 
