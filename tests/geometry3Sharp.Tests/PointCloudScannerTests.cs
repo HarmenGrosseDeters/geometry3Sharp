@@ -158,6 +158,94 @@ namespace geometry3Sharp.Tests
             Assert.Equal(blocked, parallel.BlockedCount);
         }
 
+        static List<Vector3d> Ball(int count)
+                {
+                    var rnd = new Random(1);
+                    return Enumerable.Range(0, count).Select(i => {
+                        double z = 2 * rnd.NextDouble() - 1, a = 2 * Math.PI * rnd.NextDouble(), r = Math.Sqrt(1 - z * z);
+                        return new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z);
+                    }).ToList();
+                }
+
+                /// <summary> positions that were never set (all zero, here inside the solid): every line of sight is free, and every normal would point inward </summary>
+                [Theory]
+                [InlineData(1.0)]
+                [InlineData(0.15)]
+                public void PositionsInsideTheSolid_AreRefused(double share)
+                {
+                    var pts = Ball(4000);
+                    var scanner = pts.Select((p, i) => i < share * pts.Count ? Vector3d.Zero : 4 * p).ToList();
+                    var pn = new PointCloudNormals(pts) { ScannerPositions = scanner };
+                    Assert.False(pn.Compute());
+                    Assert.Equal(PointCloudNormals.NormalsStatus.ScannerContradicts, pn.Status);
+                    Assert.False(new PointCloudSurface(pts) { ScannerPositions = scanner }.Compute());
+                }
+
+                /// <summary> the count of blocked points is the same on reuse; a repeated point counts each time, with its first position </summary>
+                [Fact]
+                public void BlockedCount_OnReuse_AndWithDuplicates()
+                {
+                    var pts = Ball(4000);
+                    var pn = new PointCloudNormals(pts) { ScannerPositions = pts.Select(p => -4 * p).ToList() };
+                    Assert.False(pn.Compute());
+                    int blocked = pn.BlockedCount;
+                    Assert.False(pn.Compute());
+                    Assert.Equal(blocked, pn.BlockedCount);
+
+                    // a blocked point, 401 times: more than 4 % of the points, at less than 4 % of the places
+                    var probe = Enumerable.Range(0, 4000).Select(i => i < 100 ? -4 * pts[i] : 4 * pts[i]).ToList();
+                    pn = new PointCloudNormals(pts) { ScannerPositions = probe };
+                    pn.Compute();
+                    int one = Enumerable.Range(0, 100).First(i => !pn.Confident[i]);
+                    var scanner = pts.Select(p => 4 * p).ToList();
+                    scanner[one] = -4 * pts[one];
+                    for (int k = 0; k < 400; ++k) { pts.Add(pts[one]); scanner.Add(4 * pts[one]); }
+                    pn = new PointCloudNormals(pts) { ScannerPositions = scanner };
+                    pn.Compute();
+                    Assert.Equal(401, pn.BlockedCount);
+                    Assert.Equal(PointCloudNormals.NormalsStatus.ScannerContradicts, pn.Status);
+                }
+
+                /// <summary> a scanner very far from its point or right at it; one at a distance that is no finite number is refused </summary>
+                [Fact]
+                public void FarAndNearScanners()
+                {
+                    var pts = Ball(4000);
+                    foreach (double d in new[] { 1e12, 1e200, 1.000001 }) {
+                        var pn = new PointCloudNormals(pts) { ScannerPositions = pts.Select(p => d * p).ToList() };
+                        Assert.True(pn.Compute(), d + " " + pn.Status);
+                        Assert.Equal(0, pn.BlockedCount);
+                        Assert.All(Enumerable.Range(0, pts.Count), i => Assert.True(pn.Normals[i].Dot(pts[i]) > 0));
+                    }
+                    var bad = new PointCloudNormals(pts.Select(p => 1e308 * p).ToList()) { ScannerPositions = pts.Select(p => -1.7e308 * p).ToList() };
+                    Assert.False(bad.Compute());
+                    Assert.Equal(PointCloudNormals.NormalsStatus.InvalidInput, bad.Status);
+                }
+
+        /// <summary> noise along the line of sight does not block it: the line starts beyond 4 NoiseSigma </summary>
+        [Theory]
+        [InlineData(0.03, 8000)]
+        [InlineData(0.03, 20000)]
+        public void NoisySurface_IsNotBlockedByItsOwnNoise(double noise, int count)
+        {
+            var rnd = new Random(2);
+            var pts = Ball(count).Select(p => p * (1 + noise * (2 * rnd.NextDouble() - 1))).ToList();
+            var pn = new PointCloudNormals(pts) { ScannerPositions = pts.Select(p => 4 * p).ToList() };
+            Assert.True(pn.Compute(), pn.Status + " " + pn.Error);
+            Assert.True(pn.BlockedCount < count / 100, pn.BlockedCount + " blocked");
+        }
+
+        /// <summary> from inside a cavity the scanner is right and the probes are not </summary>
+        [Fact]
+        public void CavityScannedFromInside_WithoutTheProbeCheck()
+        {
+            var pts = Ball(4000);
+            var pn = new PointCloudNormals(pts) { ScannerPositions = pts.Select(p => Vector3d.Zero).ToList(), CheckScannerAgainstProbes = false };
+            Assert.True(pn.Compute(), pn.Status + " " + pn.Error);
+            Assert.All(Enumerable.Range(0, pts.Count), i => Assert.True(pn.Normals[i].Dot(pts[i]) < 0));
+        }
+
+
         [Fact]
         public void PointTree_AnyNearSegmentMatchesBruteForce()
         {

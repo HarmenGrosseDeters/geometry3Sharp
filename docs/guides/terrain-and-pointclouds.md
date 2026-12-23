@@ -161,6 +161,7 @@ Read and write point sets via `StandardMeshReader` / `StandardMeshWriter` using 
 - **Diagnostics:** Reports `Confident[i]`, `ConfidentFraction`, `Spacing`, `NoiseSigma`, `DegenerateCount`, and `Status` (`AlphaBelowCondition`, `AmbiguousOrientation` for open sheets/thin walls, `DegenerateInput`, `WrapFailed`). Exact duplicate points are merged.
 - **Scanner positions (optional):** Set `ScannerPositions` (one per point: where the sensor stood when it measured the point) if the scanner reports them. Each normal is then turned towards its sensor instead of being decided by probes, so walls thinner than the probe distance are oriented too. `PointCloudSurface.ScannerPositions` passes them on.
 - **Positions that contradict the points:** If the line of sight from a point to its sensor passes through other points for more than `MaxBlockedFraction` of the points (`BlockedCount`), `Status` is `ScannerContradicts`: wrong poses or a swapped order. A wrong position that looks past every point is not detected, eg one behind a single-sided open sheet.
+- **Positions inside the solid:** Positions that were never set, or are in another unit than the points, can lie inside the solid, where no line of sight is blocked. They are refused where the probes against the alpha wrap clearly say the opposite. For a cavity scanned from inside, set `CheckScannerAgainstProbes = false` on `PointCloudNormals`; `PointCloudSurface` needs outward normals and keeps the check.
 
 ### 3. Detailed Surface Reconstruction (`PointCloudSurface`)
 
