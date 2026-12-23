@@ -1,7 +1,7 @@
 name: Real-data checks on a web sample from all of Objaverse
 
 # Issue #2729: the modules of benchmarks/RealDataModulesThingi on web models drawn from the committed random list over all 160 metadata shards
-# (objaverse_all_shards.csv; CC-BY and CC0 only). Manual only. The weekly run of real-data-scanned-sets.yml stays on shard 000-000. The models are fetched at run
+# (objaverse_all_shards.csv; CC-BY and CC0 only). Manual only; the weekly run of real-data-scanned-sets.yml draws from the same list. The models are fetched at run
 # time into a directory outside the repository; no model is committed or uploaded, a row holds no geometry. Read-only token, no secrets. Every run has a canary
 # case (union volume 1.5); the report fails when it is wrong or missing, and lib_sha.txt names the checked-out commit. A sample is reproduced by the same ref.
 on:

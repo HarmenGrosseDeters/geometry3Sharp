@@ -68,6 +68,9 @@ namespace g3
         }
 
 
+        // from this many triangles the growing takes the bucket queue (its tables are a few MB; SplitInTwo makes many small calls)
+        internal const int BucketQueueFrom = 20000;
+
         /// <summary>
         /// segments the triangles tris (any subset of the mesh) into at most maxCharts connected charts, with at
         /// least minCharts (if there are that many triangles per connected part); returns the chart count
@@ -75,6 +78,27 @@ namespace g3
         internal static int Segment(DMesh3 mesh, IList<int> tris, double maxNormalAngleDeg, int maxCharts, double compactness,
             int lloydIterations, int minCharts, out int[] labels, out double maxAngleDeg)
         {
+            State saved;
+            return Segment(mesh, tris, maxNormalAngleDeg, maxCharts, compactness, lloydIterations, minCharts, out labels, out maxAngleDeg,
+                null, 0, out saved);
+        }
+
+        /// <summary> the seeds and chart proxies when a segmentation first had a given number of charts </summary>
+        internal sealed class State
+        {
+            internal int[] Seeds;
+            internal Vector3d[] Normals, Centers;
+        }
+
+        /// <summary>
+        /// Segment, which can save and resume. saved: the state at saveAt charts (null if the segmentation stops
+        /// below). Passed as `from` to a call with maxCharts = saveAt and otherwise the same arguments, it gives the
+        /// result of that call without repeating the passes up to there.
+        /// </summary>
+        internal static int Segment(DMesh3 mesh, IList<int> tris, double maxNormalAngleDeg, int maxCharts, double compactness,
+            int lloydIterations, int minCharts, out int[] labels, out double maxAngleDeg, State from, int saveAt, out State saved)
+        {
+            saved = null;
             int n = tris.Count;
             var local = new Dictionary<int, int>();
             for (int k = 0; k < n; ++k) local[tris[k]] = k;
@@ -127,15 +151,21 @@ namespace g3
             var pN = new List<Vector3d>();
             var pC = new List<Vector3d>();
             foreach (int s in seeds) { pN.Add(nrm[s]); pC.Add(cen[s]); }
+            if (from != null) {
+                seeds = new List<int>(from.Seeds);
+                pN = new List<Vector3d>(from.Normals);
+                pC = new List<Vector3d>(from.Centers);
+            }
             Func<int, int, double> cost = (t, k) =>
                 Math.Max(area[t], minArea) * ((nrm[t] - pN[k]).LengthSquared + compactness * (cen[t] - pC[k]).LengthSquared / D2);
 
             // add charts one at a time with one Lloyd iteration each, then converge with the full iterations
             maxAngleDeg = 0;
-            bool final = false;
+            bool final = from != null;      // a saved state is at its chart limit: only the converging is left
+            var work = new GrowWork(n, n >= BucketQueueFrom);
             while (true) {
                 for (int iter = 0; iter < (final ? Math.Max(1, lloydIterations) : 1); ++iter) {
-                    grow(seeds, nbr, labels, cost);
+                    grow(seeds, nbr, labels, cost, work);
                     // update the proxies, then the seeds (triangle of least cost in each chart)
                     int K = seeds.Count;
                     var sumN = new Vector3d[K]; var sumC = new Vector3d[K]; var sumA = new double[K];
@@ -156,7 +186,7 @@ namespace g3
                         if (c < bestCost[labels[t]]) { bestCost[labels[t]] = c; seeds[labels[t]] = t; }
                     }
                 }
-                grow(seeds, nbr, labels, cost);
+                grow(seeds, nbr, labels, cost, work);
 
                 // worst triangle: largest normal deviation (ties, eg in a flat chart: farthest from the seed);
                 // slivers (eg from marching cubes) have arbitrary normals and do not count
@@ -174,6 +204,8 @@ namespace g3
                     }
                 maxAngleDeg = Math.Max(worstAngle, 0);
                 bool needMore = seeds.Count < minCharts || worstAngle > maxNormalAngleDeg;
+                if (saved == null && seeds.Count == saveAt)
+                    saved = new State { Seeds = seeds.ToArray(), Normals = pN.ToArray(), Centers = pC.ToArray() };
                 bool canAdd = seeds.Count < maxCharts && !seeds.Contains(worst) && !(seeds.Count >= minCharts && worstAngle < 1e-6);
                 if (!needMore || !canAdd) {
                     if (final) break;
@@ -199,39 +231,149 @@ namespace g3
 
         // flood from the seeds in order of cost; each triangle joins the chart that reaches it first
         // (a binary heap ordered by (cost, triangle, chart), the order of the Tuple<double, int, int> it replaces)
-        static void grow(List<int> seeds, int[][] nbr, int[] labels, Func<int, int, double> cost)
+        // the heap and the best entry of each triangle, kept between calls of grow
+        sealed class GrowWork
+        {
+            internal readonly GrowQueue Queue;
+            internal readonly double[] Cost;
+            internal readonly int[] Chart;
+            internal GrowWork(int n, bool buckets)
+            {
+                Queue = buckets ? (GrowQueue)new GrowBuckets() : new GrowHeap(Math.Max(16, n));
+                Cost = new double[n];
+                Chart = new int[n];
+            }
+        }
+
+        static void grow(List<int> seeds, int[][] nbr, int[] labels, Func<int, int, double> cost, GrowWork work)
         {
             int n = labels.Length;
-            for (int t = 0; t < n; ++t) labels[t] = -1;
-            var heap = new GrowHeap(Math.Max(16, 2 * n));
+            for (int t = 0; t < n; ++t) { labels[t] = -1; work.Chart[t] = -1; }
+            GrowQueue heap = work.Queue;
             for (int k = 0; k < seeds.Count; ++k) {
                 labels[seeds[k]] = k;
             }
             for (int k = 0; k < seeds.Count; ++k)
                 foreach (int m in nbr[seeds[k]])
-                    if (labels[m] < 0) heap.Push(cost(m, k), m, k);
+                    if (labels[m] < 0) push(work, cost(m, k), m, k);
             double c; int t0, k0;
             while (heap.Pop(out c, out t0, out k0)) {
                 if (labels[t0] >= 0) continue;
                 labels[t0] = k0;
                 foreach (int m in nbr[t0])
-                    if (labels[m] < 0) heap.Push(cost(m, k0), m, k0);
+                    if (labels[m] < 0 && work.Chart[m] != k0) push(work, cost(m, k0), m, k0);
+            }
+        }
+
+        // an entry that does not come before one already in the heap for the same triangle would never label it
+        static void push(GrowWork work, double cost, int tri, int chart)
+        {
+            int best = work.Chart[tri];
+            if (best >= 0) {
+                int r = cost.CompareTo(work.Cost[tri]);
+                if (r > 0 || (r == 0 && chart >= best))
+                    return;
+            }
+            work.Cost[tri] = cost;
+            work.Chart[tri] = chart;
+            work.Queue.Push(cost, tri, chart);
+        }
+
+        internal abstract class GrowQueue
+        {
+            internal abstract void Push(double cost, int tri, int chart);
+            internal abstract bool Pop(out double cost, out int tri, out int chart);
+        }
+
+        // The same order as GrowHeap, faster for long fronts: one small heap per range of costs (the exponent and the
+        // upper 8 mantissa bits, which grow with a nonnegative double), found through a two-level bit set.
+        internal sealed class GrowBuckets : GrowQueue
+        {
+            const int N = 1 << 19;
+            struct Entry { public double C; public int T, K; }
+            readonly Entry[][] heaps = new Entry[N][];
+            readonly int[] counts = new int[N];
+            readonly ulong[] used = new ulong[N >> 6], usedWords = new ulong[N >> 12];
+
+            static bool less(in Entry x, in Entry y) => GrowHeap.less(x.C, x.T, x.K, y.C, y.T, y.K);
+
+            // index of the lowest set bit (v != 0)
+            static int lowestBit(ulong v)
+            {
+                int i = 0;
+                if ((v & 0xffffffffUL) == 0) { i += 32; v >>= 32; }
+                if ((v & 0xffffUL) == 0) { i += 16; v >>= 16; }
+                if ((v & 0xffUL) == 0) { i += 8; v >>= 8; }
+                if ((v & 0xfUL) == 0) { i += 4; v >>= 4; }
+                if ((v & 0x3UL) == 0) { i += 2; v >>= 2; }
+                if ((v & 0x1UL) == 0) i += 1;
+                return i;
+            }
+
+            internal override void Push(double cost, int tri, int chart)
+            {
+                // NaN sorts first (double.CompareTo), so it goes into the first bucket, as does zero
+                int b = cost > 0 ? (int)(BitConverter.DoubleToInt64Bits(cost) >> 44) : 0;
+                Entry[] h = heaps[b];
+                int i = counts[b]++;
+                if (h == null) h = heaps[b] = new Entry[4];
+                else if (i == h.Length) { Array.Resize(ref h, 2 * i); heaps[b] = h; }
+                if (i == 0) { used[b >> 6] |= 1UL << (b & 63); usedWords[b >> 12] |= 1UL << ((b >> 6) & 63); }
+                var e = new Entry { C = cost, T = tri, K = chart };
+                while (i > 0) {
+                    int parent = (i - 1) >> 1;
+                    if (!less(e, h[parent])) break;
+                    h[i] = h[parent];
+                    i = parent;
+                }
+                h[i] = e;
+            }
+
+            internal override bool Pop(out double cost, out int tri, out int chart)
+            {
+                for (int j = 0; j < usedWords.Length; ++j) {
+                    if (usedWords[j] == 0) continue;
+                    int w = (j << 6) + lowestBit(usedWords[j]);
+                    int b = (w << 6) + lowestBit(used[w]);
+                    Entry[] h = heaps[b];
+                    cost = h[0].C; tri = h[0].T; chart = h[0].K;
+                    int count = --counts[b];
+                    if (count > 0) {
+                        Entry last = h[count];
+                        int i = 0;
+                        while (true) {
+                            int ch = 2 * i + 1;
+                            if (ch >= count) break;
+                            if (ch + 1 < count && less(h[ch + 1], h[ch])) ++ch;
+                            if (!less(h[ch], last)) break;
+                            h[i] = h[ch];
+                            i = ch;
+                        }
+                        h[i] = last;
+                    } else {
+                        used[w] &= ~(1UL << (b & 63));
+                        if (used[w] == 0) usedWords[j] &= ~(1UL << (w & 63));
+                    }
+                    return true;
+                }
+                cost = 0; tri = chart = -1;
+                return false;
             }
         }
 
         // min-heap of (cost, triangle, chart) in the order of Tuple.Create(cost, triangle, chart) (double.CompareTo, then ints)
-        internal sealed class GrowHeap
+        internal sealed class GrowHeap : GrowQueue
         {
             double[] c; int[] t, k; int count;
             internal GrowHeap(int capacity) { c = new double[capacity]; t = new int[capacity]; k = new int[capacity]; }
-            static bool less(double c1, int t1, int k1, double c2, int t2, int k2)
+            internal static bool less(double c1, int t1, int k1, double c2, int t2, int k2)
             {
                 int r = c1.CompareTo(c2);
                 if (r != 0) return r < 0;
                 if (t1 != t2) return t1 < t2;
                 return k1 < k2;
             }
-            internal void Push(double cost, int tri, int chart)
+            internal override void Push(double cost, int tri, int chart)
             {
                 if (count == c.Length) { Array.Resize(ref c, count * 2); Array.Resize(ref t, count * 2); Array.Resize(ref k, count * 2); }
                 int i = count++;
@@ -243,7 +385,7 @@ namespace g3
                 }
                 c[i] = cost; t[i] = tri; k[i] = chart;
             }
-            internal bool Pop(out double cost, out int tri, out int chart)
+            internal override bool Pop(out double cost, out int tri, out int chart)
             {
                 if (count == 0) { cost = 0; tri = chart = -1; return false; }
                 cost = c[0]; tri = t[0]; chart = k[0];

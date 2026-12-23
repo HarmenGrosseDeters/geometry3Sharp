@@ -60,6 +60,10 @@ namespace gs
     /// noise, and can end as Success with about half of its signs wrong. Spacing alone does not show this: the thickness of
     /// the thinnest wall has to be known from the object. Thin walls above the limit are mostly refused, not oriented.
     ///
+    /// A Success also needs the confident points to stand for at least 75 % of the area, each point counted with the square of the
+    /// distance to its 6th neighbour (at most 16 times the median's): a sparsely sampled part holds few points but much area
+    /// (AmbiguousOrientation, #3465).
+    ///
     /// Limits: a surface that is not the boundary of a solid has no outside (an open sheet, a wall thinner than about
     /// 2 * (Alpha + Offset) * ProbeFactor); its points are reported as not confident. Holes larger than Alpha that the wrap enters
     /// make the points near them not confident. Normals of points whose neighbourhood is degenerate (coincident or collinear
@@ -362,10 +366,51 @@ namespace gs
                 Error = againstProbes + " of " + n + " normals toward the scanner point into the solid that the points enclose";
             }
             else if (!AlphaConditionMet) Status = NormalsStatus.AlphaBelowCondition;
-            else if (ConfidentFraction < MinConfidentFraction) Status = NormalsStatus.AmbiguousOrientation;
+            else if (ConfidentFraction < MinConfidentFraction || toScanner == null
+                && ConfidentShareByArea(d6, map, tree, unit) < Math.Min(MinConfidentShareByArea, MinConfidentFraction))
+                Status = NormalsStatus.AmbiguousOrientation;
             else Status = NormalsStatus.Success;
             return Status == NormalsStatus.Success;
         }
+
+        // The share of the confident points with each point weighted by the area it stands for (the square of the distance to its 6th
+        // neighbour, at most AreaWeightCap times the median's). A sparsely sampled side of a wall holds few points but much area: the
+        // wrap is chosen for the dense side, goes through the sparse one and gives the dense side the signs of a solid body (#3465).
+        // A point that is not confident counts only if it lies flat with its 6 nearest neighbours: a sparse side does, a stray point
+        // off the surface stands for no area. The cap keeps a few far points that do pass for flat from deciding alone.
+        double ConfidentShareByArea(double[] d6, int[] map, PointTree tree, Vector3d[] unit)
+        {
+            double median = Median(d6.ToArray()), cap = AreaWeightCap * median * median, total = 0, confidentArea = 0;
+            Work work = new Work(SpacingNeighbour + 1);
+            for (int i = 0; i < map.Length; ++i) {
+                if (!Confident[i] && unit.Length >= 8 && IsStray(map[i], d6, tree, unit, work))
+                    continue;
+                double d = d6[map[i]], w = Math.Min(d * d, cap);
+                total += w;
+                if (Confident[i]) confidentArea += w;
+            }
+            return total > 0 ? confidentArea / total : 0;
+        }
+
+        // the point and its 6 nearest neighbours fill a volume rather than lie flat, or the point is far from most of them on their
+        // own spacing: a stray point beside a sparsely sampled body has its neighbours on a small patch of it, which looks flat
+        static bool IsStray(int i, double[] d6, PointTree tree, Vector3d[] unit, Work work)
+        {
+            tree.Nearest(i, SpacingNeighbour + 1, work.Index, work.Dist2);
+            PcaAxis(unit, work.Index, SpacingNeighbour + 1, work.Solver, out double lambdaMin, out bool degenerate);
+            if (!degenerate && lambdaMin > StrayFlatness * work.Dist2[SpacingNeighbour])
+                return true;
+            int far = 0;
+            for (int t = 0; t <= SpacingNeighbour; ++t) {
+                int j = work.Index[t];
+                if (j != i && unit[i].Distance(unit[j]) > StrayDistance * d6[j])
+                    ++far;
+            }
+            return far > SpacingNeighbour / 2;
+        }
+
+        const double StrayFlatness = 0.02, StrayDistance = 3;
+        const double AreaWeightCap = 16, MinConfidentShareByArea = 0.75;
 
         /// <summary> 2^e as a double, exact, for e in [-1023, 1023] </summary>
         static double PowerOfTwo(int e)

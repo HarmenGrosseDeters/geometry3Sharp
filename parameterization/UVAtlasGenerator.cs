@@ -36,6 +36,12 @@ namespace g3
     /// MaxConformalDistortion is split in two (MeshChartSegmentation.SplitInTwo) and both parts are flattened
     /// again, while there are fewer than MaxCharts charts. A chart that still overlaps then gets the
     /// flip-free SLIM map (from the Tutte embedding), or the Tutte embedding itself, so the atlas is overlap-free.
+    /// If the limit stops the splits with charts still over the distortion limits, on at most a quarter of a component's
+    /// surface, a second pass is made for the component: the segmentation takes only half of its charts, and the rest
+    /// goes to splitting the worst charts first (surface area times the excess over the limits). Its result replaces
+    /// the first only if it has less surface over the limits. That is the only measure compared: the replacing atlas
+    /// has no more surface over the limits, but can have more charts over them, higher mean distortion, less
+    /// coverage, longer seams and triangles further from their chart's normal.
     ///
     /// The result is a new mesh, AtlasMesh, with the input's triangles on vertices split along the seams
     /// (AtlasToInputVertex / AtlasToInputTriangle map back) and vertex UVs in [0,1]^2. The final checks
@@ -57,8 +63,12 @@ namespace g3
         public double MaxConformalDistortion = 1.2;
         /// <summary> charts: largest angle in degrees between a triangle normal and its chart normal </summary>
         public double MaxNormalAngle = 50;
-        /// <summary> chart budget; every component gets at least one chart, so meshes with more components get more </summary>
-        public int MaxCharts = 128;
+        /// <summary>
+        /// chart budget; every component gets at least one chart, so meshes with more components get more. It is a
+        /// limit, not a target: charts are only added where the normals or the distortion limits ask for them. More
+        /// charts mean longer seams and less coverage
+        /// </summary>
+        public int MaxCharts = 1024;
         /// <summary> seams prefer sharp edges (MeshDiscCut.FeatureWeight) </summary>
         public double FeatureWeight = 1;
         /// <summary> cones: see ConeFlattening.MaxScaleFactor and MaxCones </summary>
@@ -236,9 +246,12 @@ namespace g3
 
             List<List<int>> components = triangleComponents(work);
             ComponentCount = components.Count;
+            // the charts of the first pass of the components so far: the budget of a component does not depend on
+            // whether an earlier one kept its second pass
+            int firstPassCharts = 0;
             for (int ci = 0; ci < components.Count; ++ci) {
                 List<int> comp = components[ci];
-                int budget = Math.Max(1, MaxCharts - charts.Count - (components.Count - ci - 1));
+                int budget = Math.Max(1, MaxCharts - firstPassCharts - (components.Count - ci - 1));
                 if (Method == Methods.SingleChart) {
                     Chart c = flattenDisc(comp);
                     if (c == null)
@@ -247,6 +260,7 @@ namespace g3
                     if (c == null)
                         return fail(UVAtlasStatus.Failed, Error);
                     charts.Add(c);
+                    firstPassCharts++;
                     continue;
                 }
                 if (Method == Methods.Cones || Method == Methods.Auto) {
@@ -261,57 +275,144 @@ namespace g3
                         charts.Add(c);
                         ConeComponents++;
                         ConeCount += c.Info.Cones;
+                        firstPassCharts++;
                         continue;
                     }
                 }
-                if (!flattenCharts(comp, budget))
+                int used;
+                if (!flattenCharts(comp, budget, out used))
                     return fail(UVAtlasStatus.Failed, Error);
+                firstPassCharts += used;
             }
             assemble();
             return Status == UVAtlasStatus.Success;
         }
 
 
-        // segmentation, then each chart flattened and split while it is not good enough
-        bool flattenCharts(List<int> comp, int budget)
+        // a second pass is run only if at most this share of the component's surface is over the limits after the first
+        const double SecondPassShare = 0.25;
+
+        // the charts of a component; used: the number of charts of the first pass
+        bool flattenCharts(List<int> comp, int budget, out int used)
+        {
+            // the segmentation of the second pass is the first one stopped at half: it is resumed from there
+            MeshChartSegmentation.State half0 = null;
+            List<Chart> result = splitCharts(comp, budget, budget, false, null, budget - budget / 2, out half0);
+            used = 0;
+            if (result == null)
+                return false;
+            used = result.Count;
+            double over = areaOverLimits(result);
+            // where the limit stopped the splits, a second pass leaves half of the budget to them. Where most of the
+            // surface is over the limits it cannot close the gap, at several times the work of the first
+            if (over > 0 && used >= budget && budget > 1 && over <= SecondPassShare * areaOf(comp)) {
+                string error = Error;
+                MeshChartSegmentation.State unused;
+                List<Chart> half = splitCharts(comp, budget, budget - budget / 2, true, half0, 0, out unused);
+                if (half != null && areaOverLimits(half) < over)
+                    result = half;
+                Error = error;
+            }
+            charts.AddRange(result);
+            return true;
+        }
+
+        // segmentation into at most firstCharts charts, each flattened; then charts over the limits split while there
+        // are fewer than budget, the worst first or breadth first. null if a chart has no injective flattening
+        List<Chart> splitCharts(List<int> comp, int budget, int firstCharts, bool worstFirst,
+            MeshChartSegmentation.State from, int saveAt, out MeshChartSegmentation.State saved)
         {
             int[] labels;
             double maxAngle;
-            int n = MeshChartSegmentation.Segment(work, comp, MaxNormalAngle, budget, 0.1, 4, 1, out labels, out maxAngle);
+            int n = MeshChartSegmentation.Segment(work, comp, MaxNormalAngle, firstCharts, 0.1, 4, 1, out labels, out maxAngle,
+                from, saveAt, out saved);
             var regions = new List<int>[n];
             for (int k = 0; k < n; ++k) regions[k] = new List<int>();
             for (int i = 0; i < comp.Count; ++i) regions[labels[i]].Add(comp[i]);
-            var queue = new Queue<List<int>>();
-            foreach (var r in regions) if (r.Count > 0) queue.Enqueue(r);
-            int accepted = 0;
-            while (queue.Count > 0) {
-                List<int> region = queue.Dequeue();
+
+            // a chart, its region, and its place in the tree of splits: the initial chart it came from, then one step
+            // per split
+            var leaves = new List<(List<int> Region, Chart Chart, string Path)>();
+            // (-priority, place in the tree, index into leaves) of the charts over the limits
+            var open = new SortedSet<(double Key, string Path, int Index)>(Comparer<(double Key, string Path, int Index)>.Create(
+                (x, y) => x.Key != y.Key ? x.Key.CompareTo(y.Key) : compareInTree(x.Path, y.Path)));
+            Action<List<int>, string, int> flatten = (region, path, at) => {
                 Chart c = flattenDisc(region);
                 // BFF is conformal; where it folds (eg at sliver triangles) the flip-free SLIM may be good enough
                 if (c != null && !c.Injective) {
                     Chart s = slim(c);
                     if (s != null && s.Info.WithinLimits) c = s;
                 }
-                if (c != null && c.Info.WithinLimits) {
-                    charts.Add(c); accepted++;
+                if (at == leaves.Count) leaves.Add((region, c, path)); else leaves[at] = (region, c, path);
+                if (c == null || !c.Info.WithinLimits)
+                    open.Add((worstFirst ? -splitPriority(region, c) : 0, path, at));
+            };
+            foreach (var r in regions)
+                if (r.Count > 0)
+                    flatten(r, leaves.Count.ToString("D10", System.Globalization.CultureInfo.InvariantCulture), leaves.Count);
+
+            while (open.Count > 0 && leaves.Count < budget) {
+                var next = open.Min;
+                open.Remove(next);
+                List<int> region = leaves[next.Index].Region;
+                if (region.Count <= 1)
                     continue;
-                }
-                if (region.Count > 1 && accepted + queue.Count + 2 <= budget) {
-                    int[] split;
-                    if (MeshChartSegmentation.SplitInTwo(work, region, 0.1, out split) == 2) {
-                        var a = new List<int>(); var b = new List<int>();
-                        for (int i = 0; i < region.Count; ++i) (split[i] == 0 ? a : b).Add(region[i]);
-                        queue.Enqueue(a); queue.Enqueue(b);
-                        continue;
-                    }
-                }
-                if (c == null || !c.Injective)
-                    c = makeInjective(region, c);
-                if (c == null)
-                    return false;
-                charts.Add(c); accepted++;
+                int[] split;
+                if (MeshChartSegmentation.SplitInTwo(work, region, 0.1, out split) != 2)
+                    continue;
+                var a = new List<int>(); var b = new List<int>();
+                for (int i = 0; i < region.Count; ++i) (split[i] == 0 ? a : b).Add(region[i]);
+                flatten(a, next.Path + "0", next.Index);
+                flatten(b, next.Path + "1", leaves.Count);
             }
-            return true;
+
+            // by number of splits, then by place in the tree: the order does not depend on which chart was split first
+            leaves.Sort((x, y) => compareInTree(x.Path, y.Path));
+            var result = new List<Chart>(leaves.Count);
+            foreach (var leaf in leaves) {
+                Chart c = leaf.Chart;
+                if (c == null || !c.Injective)
+                    c = makeInjective(leaf.Region, c);
+                if (c == null)
+                    return null;
+                result.Add(c);
+            }
+            return result;
+        }
+
+        static int compareInTree(string x, string y)
+        {
+            return x.Length != y.Length ? x.Length.CompareTo(y.Length) : string.CompareOrdinal(x, y);
+        }
+
+        double areaOverLimits(List<Chart> atlasCharts)
+        {
+            double sum = 0;
+            foreach (Chart c in atlasCharts)
+                if (!c.Info.WithinLimits)
+                    foreach (int t in c.ToWorkT) sum += work.GetTriArea(t);
+            return sum;
+        }
+
+        double areaOf(List<int> tris)
+        {
+            double sum = 0;
+            foreach (int t in tris) sum += work.GetTriArea(t);
+            return sum;
+        }
+
+        // surface area times the excess over the limits, the excess capped at 10 (a chart that folds counts as 10)
+        double splitPriority(List<int> region, Chart c)
+        {
+            const double cap = 10;
+            double excess = cap;
+            if (c != null && c.Injective) {
+                double area = (c.Info.Distortion.MeanAreaDistortion - MaxAreaDistortion) / Math.Max(MaxAreaDistortion, 1e-3);
+                double conformal = (c.Info.Distortion.MeanConformal - MaxConformalDistortion) / Math.Max(MaxConformalDistortion - 1, 1e-3);
+                double e = Math.Max(area, conformal);
+                if (e < cap) excess = Math.Max(e, 1e-3);     // NaN and infinity stay at the cap
+            }
+            return areaOf(region) * excess;
         }
 
         // the triangles (of the work mesh) as a new mesh
