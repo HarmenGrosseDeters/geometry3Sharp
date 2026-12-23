@@ -3133,6 +3133,10 @@ namespace g3
             CulledCount = culled;
             CullTests = tests;
         }
+        // the number of CullTest calls of the last Compute (one per connected set)
+        internal int CullTests;
+        // the input triangles that were triangulated (split into pieces) in the last Compute
+        internal int TriangulatedTriangles;
         // (#3507) what the cull left out: its triangles, plus the triangles of other meshes whose boxes meet theirs (a pair of
         // two culled triangles once). Counting stops once it reaches limit. Serial; needs Trees
         internal long LeftOutByCull(double limit)
@@ -3162,10 +3166,6 @@ namespace g3
             }
             return n;
         }
-        // the number of CullTest calls of the last Compute (one per connected set)
-        internal int CullTests;
-        // the input triangles that were triangulated (split into pieces) in the last Compute
-        internal int TriangulatedTriangles;
 
         // the candidate pairs of triangle ka of mesh ma with the triangles of mesh mb (tree) whose boxes overlap box,
         // appended to found (created when needed); hits: a buffer. Returns the number of pairs within one mesh.
