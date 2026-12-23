@@ -115,11 +115,15 @@ code. Each rule below removes one cause; `MeshConvexDecompositionReliabilityTest
    that do not touch. Separate solids of the input still merge only where they touch.
 
 9. **Overlap step.** It may use `2 * MaxHulls` pieces, like the split. A cut that frees less than 2 % of the piece from the other hull is
-   the last resort: along the facets of a curved hull such cuts shaved off slivers until `MaxDepth`. Among the cuts that leave the same
+   not taken: along the facets of a curved hull such cuts shaved off slivers until `MaxDepth`. Among the cuts that leave the same
    number of overlapping pieces, one that keeps the pieces within `tau` comes first, then the one with the least volume still overlapping.
 10. **No refusal by an old failure.** A piece that a cut of the overlap step left above `tau` is split further after merging, and a budget
     that ended the overlap step counts only if hulls still overlap after merging. Before, both marks were final, and results
     with few hulls were refused (chains of two to four frames: 20 of 93 random ones, with 3 to 16 of 64 hulls used).
+11. **No hairs.** A cut takes a vertex closer to its plane than `1e-10` of the piece's diagonal as lying on it. The planes of the search
+    come from faces of the piece and are rounded, so a cut along an earlier face missed its corners by about `1e-11` and left a hair of that
+    thickness on one half. Later cuts met the hair and failed until the attempt limit, or split off hulls without volume. The vertices stay
+    in place, only the side changes. If such a cut fails (a half can be pinched at the vertex), the cut with the exact sides is made.
 
 Cost: the parts and concavities of a probe piece are kept while its search runs, since the tree and the rollouts evaluate the same
 planes many times; the exact hull uses a plane filter ([CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) section 4) and its exact volume is
@@ -145,7 +149,11 @@ fixed before the draw: 10 of 10 before and after, 224 to 124 hulls (#3130).
 
 153 unseen random models on GitHub runners with rules 1 to 8: 150 succeed (before 111) with no wrong result, but 19 of the 110 that succeed in both had
 more hulls (one 54 instead of 11), and one was lost. Rules 9 and 10 and the additions to rules 2 and 3 come from these models. On the 19 the hulls
-fell from 364 to 211 in total (246 before all rules). These models were used here, so a rate for the present state needs new ones (#3130).
+fell from 364 to 212 in total (246 before all rules). These models were used here, so a rate for the present state needs new ones (#3130).
+
+Rule 11 comes from generated chains of two to four frames. Of 390 such chains and 100 with other limits, rules 1 to 10 refused 8 that rules 1 to 8
+solved, and 15 of the results had a hull below `1e-7` of the volume. With rule 11 none of 662 generated inputs is lost and one result has such a hull;
+of 515 further chains all succeed, without such hulls.
 
 **Known limits.** Small parts at UTM coordinates (metres) can be refused as overlapping. The hulls are separate in the centred working frame, but
 writing them back rounds each coordinate by up to 5e-10 m, more than the contact tolerance (`1e-8` of the diameter). A plate with a hole is refused at

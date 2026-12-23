@@ -46,6 +46,33 @@ namespace gs
             double roundingMaxDisplacement = double.NaN,
             double roundingDegenerateArea = double.NaN)
         {
+            // A vertex closer to the plane than MaxCutCrossing counts as on it. A cut almost through an earlier face otherwise leaves a hair of
+            // that thickness on one half, and every later cut of the half meets the hair and fails or splits off dust.
+            double onPlane = piece == null || piece.TriangleCount == 0 ? 0.0 : MaxCutCrossing * UsedBounds(piece).DiagonalLength * normal.Length;
+            bool ok = ExactPlaneCut(piece, normal, offset, onPlane, out bool snapped, out neg, out pos, out nonSplitting, out error, out crossing,
+                roundingMaxDisplacement, roundingDegenerateArea);
+            if (ok || !snapped || nonSplitting)
+                return ok;
+            return ExactPlaneCut(piece, normal, offset, 0.0, out _, out neg, out pos, out nonSplitting, out error, out crossing,
+                roundingMaxDisplacement, roundingDegenerateArea);
+        }
+
+        // onPlane: vertices with a smaller plane value are moved onto the plane in the combinatorics (not in space); snapped: there was one.
+        static bool ExactPlaneCut(
+            DMesh3 piece,
+            Vector3d normal,
+            double offset,
+            double onPlane,
+            out bool snapped,
+            out DMesh3 neg,
+            out DMesh3 pos,
+            out bool nonSplitting,
+            out string error,
+            out double crossing,
+            double roundingMaxDisplacement,
+            double roundingDegenerateArea)
+        {
+            snapped = false;
             crossing = 0.0;
             neg = null;
             pos = null;
@@ -163,6 +190,10 @@ namespace gs
                     BigInteger ev = EvalPlaneExact(p, pAx, pAy, pAz, pD, eGrid);
                     exactPlaneValCache[vid] = ev;
                     s = (sbyte)ev.Sign;
+                }
+                if (s != 0 && onPlane > 0.0 && Math.Abs(normal.Dot(p) - offset) <= onPlane) {
+                    s = 0;
+                    snapped = true;
                 }
 
                 side[vid] = s;

@@ -238,6 +238,7 @@ namespace gs
         // Internal test hook (default null; zero effect on production behavior): replaces the ranked cutting planes of a
         // split before the exact cut, so tests can drive the per-split exact-cut attempt cap end to end through Compute().
         internal Func<List<CuttingPlane>, List<CuttingPlane>> RankedPlanesTestHook;
+        internal bool OverlapCertifyFailsTestHook;   // every certification in the overlap step fails
 
         bool IsCancelled()
         {
@@ -1042,7 +1043,7 @@ namespace gs
                     splitDone = TryCommitOverlapSplit(
                         leaves, pieceLimit, targetIdx, other.HullObj, candidates, liveCount,
                         tauWork, rootDiamWork, contactTol,
-                        MinSeparatedShare, out bool hitBudget, out bool splitCancel, ref exactCutAttempts);
+                        out bool hitBudget, out bool splitCancel, ref exactCutAttempts);
                     if (splitCancel) { cancelled = true; return; }
                     if (hitBudget) { overlapBudgetHit = true; return; }
                 }
@@ -1063,7 +1064,7 @@ namespace gs
                         splitDone = TryCommitOverlapSplit(
                             leaves, pieceLimit, targetIdx, other.HullObj, ranked, liveCount,
                             tauWork, rootDiamWork, contactTol,
-                            MinSeparatedShare, out bool hitBudget, out bool splitCancel, ref exactCutAttempts);
+                            out bool hitBudget, out bool splitCancel, ref exactCutAttempts);
                         if (splitCancel) { cancelled = true; return; }
                         if (hitBudget) { overlapBudgetHit = true; return; }
                     }
@@ -1079,21 +1080,11 @@ namespace gs
                             splitDone = TryCommitOverlapSplit(
                                 leaves, pieceLimit, otherIdx, target.HullObj, altCands, liveCount,
                                 tauWork, rootDiamWork, contactTol,
-                                MinSeparatedShare, out bool hitBudget, out bool splitCancel, ref exactCutAttempts);
+                                out bool hitBudget, out bool splitCancel, ref exactCutAttempts);
                             if (splitCancel) { cancelled = true; return; }
                             if (hitBudget) { overlapBudgetHit = true; return; }
                         }
                     }
-                }
-
-                if (!splitDone && candidates.Count > 0) {
-                    // (last resort: cuts that separate only a sliver)
-                    splitDone = TryCommitOverlapSplit(
-                        leaves, pieceLimit, targetIdx, other.HullObj, candidates, liveCount,
-                        tauWork, rootDiamWork, contactTol,
-                        0.0, out bool hitBudget, out bool splitCancel, ref exactCutAttempts);
-                    if (splitCancel) { cancelled = true; return; }
-                    if (hitBudget) { overlapBudgetHit = true; return; }
                 }
 
                 if (!splitDone)
@@ -1202,7 +1193,6 @@ namespace gs
             double tauWork,
             double rootDiamWork,
             double contactTol,
-            double minSeparatedShare,
             out bool hitBudget,
             out bool cancelled,
             ref long exactCutAttempts)
@@ -1269,7 +1259,7 @@ namespace gs
                     }
                 }
 
-                if (!childrenValid || ovWithOther >= childCount || (ovWithOther > 0 && ovVolume > (1.0 - minSeparatedShare) * target.PartVolume))
+                if (!childrenValid || ovWithOther >= childCount || (ovWithOther > 0 && ovVolume > (1.0 - MinSeparatedShare) * target.PartVolume))
                     continue;
 
                 // Pass 2: fast Dir1 probe concavity for candidate ranking.
@@ -1320,6 +1310,8 @@ namespace gs
                             wp.Part, wp.HullMesh, wp.HullVolume, wp.PartVolume,
                             VolumeWeight, tauWork, rootDiamWork,
                             out double hbLow, out double hbHigh, out double rv, out double conc, out _, IsCancelled);
+                        if (OverlapCertifyFailsTestHook)
+                            ok = false;
                         if (!ok) {
                             if (IsCancelled()) { cancelled = true; return false; }
                             wp.HbHigh = double.PositiveInfinity;

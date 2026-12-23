@@ -57,6 +57,8 @@ static partial class Program
         if (!ok) { refused = op.Status.ToString(); row["error"] = Head(op.Error); return; }
         var hulls = op.Pieces.Select(p => p.Hull).ToList();
         var parts = op.Pieces.Select(p => p.Part).ToList();
+        double solidVolume = MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex).x;
+        row["tiny_hulls"] = hulls.Count(h => MeshMeasurements.VolumeArea(h, h.TriangleIndices(), h.GetVertex).x < 1e-7 * solidVolume);   // (no defect)
         var judge = new ConvexJudge(mesh, op.ConcavityThreshold * op.ReferenceScale);
         sw.Restart();
         foreach (var (name, value) in judge.Check(hulls, parts))

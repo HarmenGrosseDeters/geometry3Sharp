@@ -125,18 +125,104 @@ namespace geometry3Sharp.Tests
             Assert.True(hull.Compute());
             var other = new ConvexHull3(MeshConvexDecompositionTests.MakeBox(0.7, 0.4, 0.2, cutAt, 1.5, 0.8)) { BuildMesh = true };
             Assert.True(other.Compute());
-            foreach (double share in new[] { MeshConvexDecomposition.MinSeparatedShare, 0.0 }) {
-                var leaves = new List<MeshConvexDecomposition.WorkingPiece> { new MeshConvexDecomposition.WorkingPiece {
-                    Part = l, HullObj = hull, HullMesh = hull.Result, HullVolume = hull.Volume, PartVolume = MeshConvexDecomposition.SignedVolume(l),
-                    Bounds = l.CachedBounds } };
-                var cut = new List<MeshConvexDecomposition.CuttingPlane> { new MeshConvexDecomposition.CuttingPlane(Vector3d.AxisX, cutAt, 0.0, false) };
-                long attempts = 0;
-                bool ok = new MeshConvexDecomposition(l).TryCommitOverlapSplit(leaves, 64, 0, other, cut, 2, 0.1, 2.8, 2.8e-9, share,
-                    out bool hitBudget, out bool cancelled, ref attempts);
-                Assert.False(hitBudget || cancelled);
-                Assert.Equal(taken || share == 0.0, ok);
-                Assert.Equal(ok ? 2 : 1, leaves.Count(p => p.Alive));
+            var leaves = new List<MeshConvexDecomposition.WorkingPiece> { new MeshConvexDecomposition.WorkingPiece {
+                Part = l, HullObj = hull, HullMesh = hull.Result, HullVolume = hull.Volume, PartVolume = MeshConvexDecomposition.SignedVolume(l),
+                Bounds = l.CachedBounds } };
+            var cut = new List<MeshConvexDecomposition.CuttingPlane> { new MeshConvexDecomposition.CuttingPlane(Vector3d.AxisX, cutAt, 0.0, false) };
+            long attempts = 0;
+            bool ok = new MeshConvexDecomposition(l).TryCommitOverlapSplit(leaves, 64, 0, other, cut, 2, 0.1, 2.8, 2.8e-9,
+                out bool hitBudget, out bool cancelled, ref attempts);
+            Assert.False(hitBudget || cancelled);
+            Assert.Equal(taken, ok);
+            Assert.Equal(ok ? 2 : 1, leaves.Count(p => p.Alive));
+        }
+
+        // A piece whose certification failed in the overlap step has only a sampled estimate: it is certified again, never returned with it.
+        [Theory]
+        [InlineData(1)]
+        [InlineData(4)]
+        public void OverlapStep_FailedCertification_IsNeverASuccessWithoutOne(int chain)
+        {
+            var d = new MeshConvexDecomposition(Chain(Chains[chain])) { ConcavityThreshold = 0.1, MctsIterations = 60, OverlapCertifyFailsTestHook = true };
+            if (d.Compute())
+                Assert.All(d.Pieces, p => Assert.True(p.ConcavityCertified));
+            Assert.True(d.Counts["overlap_splits"] > 0);
+        }
+
+        // A plane 1e-11 beside corners of the piece: without the rule that they count as on it, one half keeps a hair of that thickness.
+        [Theory]
+        [InlineData(1e-11)]
+        [InlineData(-1e-11)]
+        [InlineData(3e-12)]
+        public void ExactPlaneCut_BesideCorners_LeavesNoHair(double beside)
+        {
+            DMesh3 l = MeshConvexDecompositionReliabilityTests.Rotated(MeshConvexDecompositionTests.BuildLBracket(), 37);
+            Matrix3d rot = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37);
+            // the plane of the inner face x = 0.5, turned by a tiny angle about a line in it
+            Vector3d normal = (rot * new Vector3d(1, beside, 0)).Normalized;
+            double offset = normal.Dot(rot * new Vector3d(0.5, 1.0, 0));
+            foreach (double scale in new[] { 1.0, 1024.0 }) {
+                DMesh3 m = new DMesh3(l);
+                MeshTransforms.Scale(m, scale, scale, scale);
+                Assert.True(MeshConvexDecomposition.ExactPlaneCut(m, normal, scale * offset, out DMesh3 neg, out DMesh3 pos, out _, out string error), error);
+                foreach (DMesh3 half in new[] { neg, pos }) {
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(half, true));
+                    foreach (int a in half.VertexIndices())
+                        foreach (int b in half.VertexIndices())
+                            Assert.True(a == b || half.GetVertex(a).Distance(half.GetVertex(b)) > 1e-6 * scale, "two corners at one place");
+                }
+                Assert.Equal(MeshConvexDecomposition.SignedVolume(m), MeshConvexDecomposition.SignedVolume(neg) + MeshConvexDecomposition.SignedVolume(pos), 1e-9 * scale * scale * scale);
             }
+        }
+
+        // The cut takes nothing but a hair off, or the whole piece is as thin as the rule's distance: nothing to split.
+        [Fact]
+        public void ExactPlaneCut_OnlyAHair_IsNoSplit()
+        {
+            DMesh3 box = MeshConvexDecompositionTests.MakeBox(0, 0, 0, 1, 1, 1);
+            Assert.False(MeshConvexDecomposition.ExactPlaneCut(box, Vector3d.AxisX, 1e-11, out _, out _, out bool nonSplitting, out _));
+            Assert.True(nonSplitting);
+            DMesh3 foil = MeshConvexDecompositionTests.MakeBox(0, 0, 0, 1, 1, 5e-11);
+            Assert.False(MeshConvexDecomposition.ExactPlaneCut(foil, Vector3d.AxisZ, 2e-11, out _, out _, out nonSplitting, out _));
+            Assert.True(nonSplitting);
+            Assert.True(MeshConvexDecomposition.ExactPlaneCut(foil, Vector3d.AxisX, 0.5, out DMesh3 neg, out DMesh3 pos, out _, out string error), error);
+            Assert.Equal(2.5e-11, MeshConvexDecomposition.SignedVolume(neg), 1e-15);
+            Assert.Equal(2.5e-11, MeshConvexDecomposition.SignedVolume(pos), 1e-15);
+        }
+
+        // Chains whose cuts run almost through earlier faces: refused, or solved with hulls of a part below 1e-7 of the volume.
+        // (seeds of a generator, see RandomChain)
+        [Theory]
+        [InlineData(41)]
+        [InlineData(81)]
+        [InlineData(45)]
+        public void Chain_CutsBesideEarlierFaces_NoRefusalAndNoDust(int seed)
+        {
+            DMesh3 chain = RandomChain(seed);
+            MeshConvexDecomposition d = new MeshConvexDecomposition(chain);
+            Assert.True(d.Compute(), d.Error);
+            MeshConvexDecompositionOracleTests.AssertValidDecomposition(chain, d, checkCertifiedConcavity: false);
+            Assert.True(d.Pieces.Min(p => p.PartVolume) > 1e-7 * d.InputVolume, $"part of {d.Pieces.Min(p => p.PartVolume) / d.InputVolume:E1} of the volume");
+        }
+
+        static DMesh3 RandomChain(int seed)
+        {
+            var rnd = new Random(seed);
+            var all = new DMesh3();
+            int n = 2 + rnd.Next(3);
+            double spacing = 1.7 + 0.5 * rnd.NextDouble();
+            for (int i = 0; i < n; ++i) {
+                double l = 1 + rnd.NextDouble(), w = 0.5 * (1 + rnd.NextDouble()), t = 0.1 + 0.3 * rnd.NextDouble(), h = 0.5 * (0.1 + 0.5 * rnd.NextDouble());
+                DMesh3 frame = Moved(Difference(MeshConvexDecompositionTests.MakeBox(0, 0, 0, 2 * l, 2 * w, 2 * h),
+                    MeshConvexDecompositionTests.MakeBox(t, t, -1, 2 * l - t, 2 * w - t, 2 * h + 1)), Matrix3d.Identity, new Vector3d(-l, -w, -h));
+                if (seed % 2 == 1) {
+                    double angle = 10 * rnd.NextDouble() - 5;
+                    frame = Moved(frame, Matrix3d.AxisAngleD(new Vector3d(rnd.NextDouble(), rnd.NextDouble(), rnd.NextDouble()).Normalized, angle), Vector3d.Zero);
+                }
+                MeshEditor.Append(all, Moved(frame, i % 2 == 1 ? QuarterTurn : Matrix3d.Identity, new Vector3d(i * spacing, 0, 0)));
+            }
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(all, true));
+            return all;
         }
 
         static void AssertSameHulls(MeshConvexDecomposition expected, MeshConvexDecomposition actual, Func<DMesh3, DMesh3> back, string label)
