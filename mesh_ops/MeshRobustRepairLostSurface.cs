@@ -31,6 +31,10 @@ namespace gs
         bool marks_lost_surface { get { return MarkLostSurface || RepairLostSurface; } }
         // an attempt of RepairLostSurface: the stages up to the exact resolve only
         bool stopBeforeSolidify;
+        // surface that the first result has right may lie this many alphas from the attempt's (a wrap rounds inner corners by up to one)
+        internal const double KeptAlphas = 3;
+        // Losses.NarrowSpace: the depth inside the solid from which on surface counts, as a share of the diagonal (more than the offset of the wrap)
+        internal const double NarrowTolerance = 0.002;
 
         // how far a result is from the input, each a share (0 to 1)
         internal struct ShapeLoss
@@ -59,6 +63,7 @@ namespace gs
             if (shape_loss(given, reference, space, Mesh, LostSurfaceShare, out best) == false)
                 return false;
             ShapeLoss today = best;
+            var kept = new MeshRobustRepairKeptSurface(space, Mesh, KeptAlphas / WrapRelativeAlpha);
             MeshRobustRepair taken = null;
             LostSurfaceAttempts attempt = LostSurfaceAttempts.None;
             for (int i = 0; i < 2; ++i) {
@@ -75,7 +80,7 @@ namespace gs
                     continue;
                 if (shape_loss(given, reference, space, c.Mesh, c.LostSurfaceShare, out loss) == false)
                     return false;
-                if (loss.Improves(today) && (taken == null || loss.Sum < best.Sum)) {
+                if (loss.Improves(today) && (taken == null || loss.Sum < best.Sum) && kept.Keeps(c.Mesh)) {
                     best = loss;
                     taken = c;
                     attempt = i == 0 ? LostSurfaceAttempts.WithoutVolumeCheck : LostSurfaceAttempts.WrapOfInput;
@@ -86,6 +91,8 @@ namespace gs
                 return true;
             take_attempt(taken);
             LostSurfaceAttempt = attempt;
+            if (space.BuriedShare(Mesh, NarrowTolerance) > LostSurfaceMarkShare)
+                ResultLosses |= Losses.NarrowSpace;
             if (MeasureResultVolumeIoU)
                 ResultVolumeIoU = final_volume_iou(reference, Mesh);
             if (MeasureLostArea) {
@@ -207,8 +214,8 @@ namespace gs
         const int Grid = 24, Directions = 32;
 
         internal readonly double Tolerance;
-        readonly AxisAlignedBox3d box;
-        readonly DMeshAABBTree3 tree, referenceTree;
+        internal readonly AxisAlignedBox3d box;
+        internal readonly DMeshAABBTree3 tree, referenceTree;
         readonly sbyte[] empty = new sbyte[Grid * Grid * Grid];     // (0 not asked yet, 1 empty, -1 not)
         readonly Vector3d[] rays = MeshRobustRepairWrapVolume.directions();
 
@@ -251,20 +258,21 @@ namespace gs
             return s == 0 ? 0 : f / (double)s;
         }
 
-        // the surface of the input that has empty space on one side (low winding number, as above, right beside it) and lies farther than Tolerance inside the result's solid, as a share of
+        // the surface of the input that has empty space on one side (low winding number, as above, right beside it) and lies farther than a distance inside the result's solid, as a share of
         // the input's area: the walls of a room or a bore that the result fills. (the winding number of a wall between two overlapping bodies is high on both sides: dropped by design)
-        internal double BuriedShare(DMesh3 result)
+        internal double BuriedShare(DMesh3 result, double relativeTolerance = RelativeTolerance)
         {
             if (result.TriangleCount == 0 || samples().Length == 0)
                 return 0;
             var solid = MeshRobustRepairWrapVolume.tree(result, box.Center);
             var buried = new bool[points.Length];
+            double depth = relativeTolerance * box.DiagonalLength;
             // (each writes only its own flags, summed in order: deterministic)
             gParallel.ForEach(Interval1i.Range(points.Length), (i) => {
                 if (exposed[i] < 0)
                     return;
                 double d2;
-                if (solid.FindNearestTriangle(points[i], out d2, Tolerance) != DMesh3.InvalidID || !(solid.FastWindingNumber(points[i]) > 0.5))
+                if (solid.FindNearestTriangle(points[i], out d2, depth) != DMesh3.InvalidID || !(solid.FastWindingNumber(points[i]) > 0.5))
                     return;
                 if (exposed[i] == 0)
                     exposed[i] = is_exposed(i) ? (sbyte)1 : (sbyte)-1;
@@ -283,14 +291,13 @@ namespace gs
         double[] weights;
         sbyte[] exposed;        // (0 not asked yet, 1 exposed, -1 not)
 
-        Vector3d[] samples()
+        // centroids of equal sub-triangles, as in the lost-area report, with the triangle's normal and the area that each stands for
+        internal static void Sample(DMesh3 mesh, out Vector3d[] points, out Vector3d[] normals, out double[] weights, out int[] triangles)
         {
-            if (points != null)
-                return points;
             var p = new System.Collections.Generic.List<Vector3d>();
             var n = new System.Collections.Generic.List<Vector3d>();
             var w = new System.Collections.Generic.List<double>();
-            DMesh3 mesh = tree.Mesh;
+            var owner = new System.Collections.Generic.List<int>();
             int k = MeshRobustRepairLostArea.SubdivisionsFor(mesh.TriangleCount);
             double total = 0;
             foreach (int t in mesh.TriangleIndices())
@@ -309,22 +316,37 @@ namespace gs
                     p.Add(q);
                     n.Add(normal);
                     w.Add(area / of.Length);
+                    owner.Add(t);
                 }
             }
+            points = p.ToArray();
             normals = n.ToArray();
             weights = w.ToArray();
-            exposed = new sbyte[p.Count];
-            return points = p.ToArray();
+            triangles = owner.ToArray();
         }
 
+        Vector3d[] samples()
+        {
+            if (points != null)
+                return points;
+            int[] ofTriangle;
+            Sample(tree.Mesh, out points, out normals, out weights, out ofTriangle);
+            exposed = new sbyte[points.Length];
+            return points;
+        }
         // (inside is above 1/2; a sheet inside a body has 1/2 on one side and is not exposed)
         internal const double ExposedWinding = 0.45;
+        // the space at q is empty: in the file as given and in the oriented reference
+        internal bool IsLow(Vector3d q, double limit)
+        {
+            return Math.Abs(tree.FastWindingNumber(q)) <= limit && (referenceTree == tree || Math.Abs(referenceTree.FastWindingNumber(q)) <= limit);
+        }
+
         bool is_exposed(int i)
         {
             for (int side = -1; side <= 1; side += 2) {
                 Vector3d q = points[i] + side * 0.02 * Tolerance * normals[i];
-                if (Math.Abs(tree.FastWindingNumber(q)) <= ExposedWinding
-                    && (referenceTree == tree || Math.Abs(referenceTree.FastWindingNumber(q)) <= ExposedWinding))
+                if (IsLow(q, ExposedWinding))
                     return true;
             }
             return false;
@@ -332,10 +354,8 @@ namespace gs
 
         bool is_empty(Vector3d q)
         {
-            if (!(Math.Abs(tree.FastWindingNumber(q)) <= Winding))
-                return false;
             // (two bodies that overlap, one of them inside out, cancel in the file as given, not in the oriented reference)
-            if (referenceTree != tree && !(Math.Abs(referenceTree.FastWindingNumber(q)) <= Winding))
+            if (IsLow(q, Winding) == false)
                 return false;
             double d2;
             if (tree.FindNearestTriangle(q, out d2, Tolerance) != DMesh3.InvalidID)
@@ -349,6 +369,84 @@ namespace gs
             }
             // (open to the outside, or a closed hollow: a solid whose parts are turned both ways can have the winding number 0 too, but is left by odd numbers)
             return 4 * free >= rays.Length || 4 * odd <= rays.Length;
+        }
+    }
+
+    /// <summary>
+    /// What a repair result has right, and whether another result keeps it (MeshRobustRepair.RepairLostSurface). Shares over the whole input do not see that a small part beside large ones was filled or
+    /// emptied, so this is asked sample by sample. Surface is right if it lies on the input and has empty space of the input in front of it: it must be near the other result's surface, or that
+    /// result has filled the space (or lost the part). Behind it, where both the first result and the input are solid, the other result must be solid too, for most of each part
+    /// </summary>
+    internal sealed class MeshRobustRepairKeptSurface
+    {
+        const double OnInput = 0.001, Depth = 0.005, MaxEmptied = 0.2;
+        readonly Vector3d[] points, normals;
+        readonly double[] weights;
+        readonly int[] part;
+        readonly bool[] right, solid;
+        readonly int parts;
+        readonly double maxDistance, depth;
+        readonly Vector3d center;
+
+        // maxDistance: as a share of the input's diagonal
+        internal MeshRobustRepairKeptSurface(MeshRobustRepairFilledSpace input, DMesh3 first, double maxDistance)
+        {
+            double diagonal = input.box.DiagonalLength;
+            this.maxDistance = maxDistance * diagonal;
+            depth = Depth * diagonal;
+            center = input.box.Center;
+            int[] triangles;
+            MeshRobustRepairFilledSpace.Sample(first, out points, out normals, out weights, out triangles);
+            var components = new MeshConnectedComponents(first);
+            components.FindConnectedT();
+            parts = components.Count;
+            var of = new int[first.MaxTriangleID];
+            for (int c = 0; c < parts; ++c)
+                foreach (int t in components[c].Indices)
+                    of[t] = c;
+            part = new int[points.Length];
+            for (int i = 0; i < part.Length; ++i)
+                part[i] = of[triangles[i]];
+            right = new bool[points.Length];
+            solid = new bool[points.Length];
+            DMeshAABBTree3 tree = MeshRobustRepairWrapVolume.tree(first, center);
+            // (each writes only its own flags)
+            gParallel.ForEach(Interval1i.Range(points.Length), (i) => {
+                double d2;
+                if (input.tree.FindNearestTriangle(points[i], out d2, OnInput * diagonal) == DMesh3.InvalidID)
+                    return;
+                right[i] = input.IsLow(points[i] + 1e-4 * diagonal * normals[i], MeshRobustRepairFilledSpace.Winding);
+                Vector3d behind = points[i] - depth * normals[i];
+                solid[i] = right[i] && tree.FastWindingNumber(behind) > 0.5 && !input.IsLow(behind, 0.5);
+            });
+        }
+
+        internal bool Keeps(DMesh3 result)
+        {
+            if (result.TriangleCount == 0)
+                return false;
+            DMeshAABBTree3 tree = MeshRobustRepairWrapVolume.tree(result, center);
+            var gone = new bool[points.Length];
+            var emptied = new bool[points.Length];
+            gParallel.ForEach(Interval1i.Range(points.Length), (i) => {
+                double d2;
+                gone[i] = right[i] && tree.FindNearestTriangle(points[i], out d2, maxDistance) == DMesh3.InvalidID;
+                emptied[i] = solid[i] && !(tree.FastWindingNumber(points[i] - depth * normals[i]) > 0.5);
+            });
+            var all = new double[parts];
+            var lost = new double[parts];
+            for (int i = 0; i < points.Length; ++i) {
+                if (gone[i])
+                    return false;
+                if (solid[i])
+                    all[part[i]] += weights[i];
+                if (emptied[i])
+                    lost[part[i]] += weights[i];
+            }
+            for (int c = 0; c < parts; ++c)
+                if (lost[c] > MaxEmptied * all[c])
+                    return false;
+            return true;
         }
     }
 }

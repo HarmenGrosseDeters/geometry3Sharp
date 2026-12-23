@@ -251,6 +251,70 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        static DMesh3 Box(double size, double x, bool open = false)
+        {
+            DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(x, 0, 0), 0.5 * size * Vector3d.One) }.Generate().MakeDMesh();
+            if (open)
+                foreach (int t in new List<int>(box.TriangleIndices()))
+                    if (box.GetTriNormal(t).y > 0.9)
+                        box.RemoveTriangle(t);
+            return box;
+        }
+        static DMesh3 Together(params DMesh3[] parts)
+        {
+            var all = new DMesh3();
+            foreach (DMesh3 p in parts)
+                MeshEditor.Append(all, p);
+            return all;
+        }
+        static bool Keeps(DMesh3 given, DMesh3 first, DMesh3 other)
+        {
+            return new MeshRobustRepairKeptSurface(new MeshRobustRepairFilledSpace(given, given), first, 0.01).Keeps(other);
+        }
+
+        [Fact]
+        public void ASmallHole_BesideALargePart_IsKept()
+        {
+            // (the walls of the hole are less than 1 % of the surface, so no share sees them)
+            DMesh3 large = Box(6, 10), drilled = Tube(0.03, false), given = Together(large, drilled), filled = Together(large, Tube(0.03, true));
+            Assert.True(new MeshRobustRepairFilledSpace(given, given).BuriedShare(filled) < 0.01);
+            Assert.False(Keeps(given, given, filled));
+            foreach (double k in new[] { 1 / 64.0, 1024 }) {
+                DMesh3 g = new DMesh3(given), f = new DMesh3(filled);
+                MeshTransforms.Scale(g, k); MeshTransforms.Scale(f, k);
+                Assert.False(Keeps(g, g, f));
+                Assert.True(Keeps(g, g, g));
+            }
+            // a hole that the first result has filled already is not its to keep, and neither is a part that it lacks
+            Assert.True(Keeps(given, filled, filled));
+            Assert.True(Keeps(given, large, filled));
+            Assert.False(Keeps(given, given, large));
+        }
+
+        [Fact]
+        public void ASmallSolid_BesideALargePart_IsNotEmptied()
+        {
+            DMesh3 large = Box(6, 10), given = Together(large, Box(2, 0, true)), solid = Together(large, Box(2, 0));
+            // an open box as a wrap leaves it: a thin wall along its surface
+            DMesh3 outside = Box(2, 0, true), inside = new DMesh3(outside);
+            MeshTransforms.Scale(inside, 0.99);
+            inside.ReverseOrientation();
+            DMesh3 emptied = Together(large, outside, inside);
+            Assert.False(Keeps(given, solid, emptied));
+            Assert.True(Keeps(given, solid, solid));
+        }
+
+        [Fact]
+        public void SurfaceThatOnlyMoved_IsKept()
+        {
+            DMesh3 a = Box(2, 0), grown = Box(2.05, 0), far = Box(2.5, 0);      // (0.7 % and 7 % of the diagonal at the sides)
+            Assert.True(Keeps(a, a, grown));
+            Assert.False(Keeps(a, a, far));
+            Assert.False(Keeps(a, a, new DMesh3()));
+            // a first result that is not on the input has nothing to keep
+            Assert.True(Keeps(a, far, a));
+        }
+
         [Fact]
         public void BuriedShare_IsNotSurfaceThatIsGone()
         {

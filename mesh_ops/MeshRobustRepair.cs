@@ -537,7 +537,12 @@ namespace gs
             /// surface is gone that bounded no solid of the input, eg an open sheet or a fin: no closed result can keep it as it is (only with MarkLostSurface; its
             /// share is LostOpenSurfaceShare). The input's winding number decides, so in a file with contradictory orientations a solid's surface can count here
             /// </summary>
-            OpenSurface = 16
+            OpenSurface = 16,
+            /// <summary>
+            /// narrow space of the input is filled: more than LostSurfaceMarkShare of its surface had empty space beside it and lies inside the result's solid, eg the gap between two walls
+            /// that an alpha wrap closes (only for a result that RepairLostSurface took; LostSurfaceShare does not include it)
+            /// </summary>
+            NarrowSpace = 32
         }
         /// <summary> the known losses of the result of the last Apply() </summary>
         public Losses ResultLosses { get; private set; }
