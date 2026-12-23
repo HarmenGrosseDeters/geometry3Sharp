@@ -552,6 +552,17 @@ namespace gs
         public double LostSurfaceShare { get; private set; } = double.NaN;
         /// <summary> MarkLostSurface: the part of LostSurfaceShare that bounded no solid of the input, see Losses.OpenSurface (NaN if not measured) </summary>
         public double LostOpenSurfaceShare { get; private set; } = double.NaN;
+        /// <summary>
+        /// opt-in (default false): measure AddedSurfaceShare. Changes no result; costs one distance query per sample of the result's surface
+        /// </summary>
+        public bool MeasureAddedSurface = false;
+        /// <summary> MeasureAddedSurface: surface of the result counts as added from this distance to the input's surface on, as a share of the diagonal of the input's bounding box </summary>
+        public const double AddedSurfaceTolerance = 0.005;
+        /// <summary>
+        /// MeasureAddedSurface: the share (0 to 1) of the result's area that lies farther than AddedSurfaceTolerance from every triangle of the input, eg the lid over an opening that the repair
+        /// closed. A closed solid needs such surface wherever the input is open, so the number describes the result and does not judge it. NaN if not measured, if there is no result, or if cancelled
+        /// </summary>
+        public double AddedSurfaceShare { get; private set; } = double.NaN;
         /// <summary> the stage that produced the result in Mesh (ResultPath) </summary>
         public enum ResultPaths
         {
@@ -1117,10 +1128,14 @@ namespace gs
         // (MeshRobustRepairLoss). Only else the full reading runs, on a copy, and its result is taken if it is the better one
         bool apply_reported()
         {
-            DMesh3 lossInput = RepairLostSurface ? new DMesh3(Mesh) : null;
+            DMesh3 lossInput = RepairLostSurface || MeasureAddedSurface ? new DMesh3(Mesh) : null;
             bool ok = apply_readings();
-            if (ok && lossInput != null)
+            if (ok && RepairLostSurface)
                 repair_lost_surface(lossInput);     // (a cancel ends the attempts only: the first result is complete)
+            if (MeasureAddedSurface && ResultPath != ResultPaths.None && CancelF() == false) {
+                AddedSurfaceShare = added_surface_share(lossInput, Mesh, AddedSurfaceTolerance * MeshRepairMetrics.TriangleBounds(lossInput).DiagonalLength);
+                end_phase("added_surface");
+            }
             return ok;
         }
 
@@ -1150,6 +1165,7 @@ namespace gs
             c.MeasureResultVolumeIoU = MeasureResultVolumeIoU;
             c.MeasureLostArea = MeasureLostArea;
             c.MarkLostSurface = MarkLostSurface;
+            c.MeasureAddedSurface = MeasureAddedSurface;
             c.RepairLostSurface = RepairLostSurface;     // (its attempts run once, on the reading that is taken)
             c.FullReading = true;
             bool again = c.apply_one_reading();
@@ -1405,7 +1421,7 @@ namespace gs
             UsedLostAreaTolerance = LostArea = LostAreaShare = LostAreaMaxDistance = LostOutsideArea = LostOutsideShare = double.NaN;
             if (LostTriangleIds == null || LostTriangleIds.Count > 0)
                 LostTriangleIds = new List<int>();
-            LostSurfaceShare = LostOpenSurfaceShare = double.NaN;
+            LostSurfaceShare = LostOpenSurfaceShare = AddedSurfaceShare = double.NaN;
             LostSurfaceAttempt = LostSurfaceAttempts.None;
             ResultLosses = Losses.None;
             LostParts = new LostPart[0];
@@ -1790,6 +1806,7 @@ namespace gs
             c.MeasureLostArea = false;
             c.MarkLostSurface = false;
             c.RepairLostSurface = false;
+            c.MeasureAddedSurface = false;
             c.LostTriangleIds = new List<int>();
             c.ExactResolveSelfIntersections = new List<int>();
             c.ExactRoundingEdits = new List<Index2i>();

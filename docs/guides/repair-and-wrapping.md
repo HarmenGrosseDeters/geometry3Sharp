@@ -192,6 +192,10 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
 - **Cost:** about 5 % of the repair's time (median of 120 real files; one in ten above 15 %, and a clean input that is passed through takes about a quarter longer, a few ms), a copy of the input and one lost-area report for the triangles that are not in the result unchanged. `Mesh`, `ResultReason` and the other outputs are bit for bit the same with and without it. A cancel during this report ends only the report: `Apply()` keeps its value and `LostSurfaceShare` is `NaN`.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairAndCheckWalls`).
 
+### How much surface is new (`MeasureAddedSurface`)
+
+`MeasureAddedSurface = true` (off by default) sets `AddedSurfaceShare`: the share of the result's area that lies farther than 0.5 % of the diagonal (`AddedSurfaceTolerance`) from the input, eg the lid over an opening. It changes no result. The number describes and does not judge: a closed solid needs new surface wherever the input is open, and whether a lid belongs there depends on the object.
+
 ### Try again where surface was lost (`RepairLostSurface`)
 
 `RepairLostSurface = true` (off by default) acts on a successful result that `ResultLosses` marks; it measures the mark itself. Every other result stays bit for bit as it is. Two more attempts are made, and `LostSurfaceAttempt` says which one gave the result:

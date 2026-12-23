@@ -551,6 +551,47 @@ namespace geometry3Sharp.Tests
             Assert.True(Keeps(given, block, skins));        // (the rule that protects the first result does not see it)
         }
 
+        // a box without its top is closed with a flat lid: 1 of 6 faces is new. The same number in every frame, and again on the same instance
+        [Fact]
+        public void AddedSurface_IsTheLidOfAnOpenBox_InEveryFrame()
+        {
+            DMesh3 open = Box(Vector3d.Zero, Vector3d.One);
+            MeshEditor.RemoveTriangles(open, open.TriangleIndices().Where(t => open.GetTriNormal(t).z > 0.9).ToArray());
+            double first = double.NaN;
+            foreach (Similarity sim in Similarity.All()) {
+                var r = new MeshRobustRepair(Invariance.Transformed(open, sim)) { MeasureAddedSurface = true };
+                Assert.True(r.Apply(), r.ResultReason);
+                Assert.InRange(r.AddedSurfaceShare, 0.14, 1 / 6.0 + 1e-6);
+                if (double.IsNaN(first))
+                    first = r.AddedSurfaceShare;
+                if (sim.IsExact)
+                    Assert.Equal(first, r.AddedSurfaceShare);
+                Assert.True(r.MeasureAddedSurface);
+                // (the closed box adds nothing)
+                Assert.True(r.Apply());
+                Assert.Equal(0.0, r.AddedSurfaceShare);
+                r.MeasureAddedSurface = false;
+                Assert.True(r.Apply());
+                Assert.True(double.IsNaN(r.AddedSurfaceShare));
+            }
+        }
+
+        // measured on the result that the option took, and it changes no result
+        [Fact]
+        public void AddedSurface_IsThatOfTheReplacement_AndChangesNothing()
+        {
+            MeshRobustRepair without = Run(BlockWithSheet(), true), r = Run(BlockWithSheet(), true, x => x.MeasureAddedSurface = true);
+            Assert.NotEqual(MeshRobustRepair.LostSurfaceAttempts.None, r.LostSurfaceAttempt);
+            Assert.Equal(Bits(without.Mesh), Bits(r.Mesh));
+            Assert.True(double.IsNaN(without.AddedSurfaceShare));
+            DMesh3 given = BlockWithSheet();
+            double tolerance = MeshRobustRepair.AddedSurfaceTolerance * given.GetBounds().DiagonalLength;
+            foreach (bool parallel in new[] { false, true }) {
+                var report = MeshRobustRepairLostArea.Measure(r.Mesh, given, tolerance, parallel, outsideArea: false);
+                Assert.Equal(report.LostArea / report.InputArea, r.AddedSurfaceShare, 12);
+            }
+        }
+
         // the report describes the result that was taken, not the first one
         [Fact]
         public void TheReport_IsThatOfTheReplacement()

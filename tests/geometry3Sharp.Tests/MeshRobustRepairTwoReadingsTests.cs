@@ -257,9 +257,11 @@ namespace geometry3Sharp.Tests
             Assert.True(without.Apply(), without.ResultReason);
             Assert.True(without.UsedFullReading);
             Assert.NotEqual(MeshRobustRepair.Losses.None, without.ResultLosses);
-            var r = new MeshRobustRepair(new DMesh3(input)) { RepairLostSurface = true, WrapRelativeAlpha = 80, WrapRelativeOffset = 1200 };
+            var r = new MeshRobustRepair(new DMesh3(input)) { RepairLostSurface = true, MeasureAddedSurface = true, WrapRelativeAlpha = 80, WrapRelativeOffset = 1200 };
             Assert.True(r.Apply(), r.ResultReason);
             Assert.True(r.RepairLostSurface);
+            Assert.True(r.MeasureAddedSurface);
+            Assert.False(double.IsNaN(r.AddedSurfaceShare));
             Assert.NotEqual(MeshRobustRepair.LostSurfaceAttempts.None, r.LostSurfaceAttempt);
             Assert.Equal(r.LostSurfaceAttempt == MeshRobustRepair.LostSurfaceAttempts.WithoutVolumeCheck, r.UsedFullReading);
             Assert.True(r.LostSurfaceShare <= 0.5 * without.LostSurfaceShare, r.LostSurfaceShare + " of " + without.LostSurfaceShare);

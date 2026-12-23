@@ -207,13 +207,21 @@ namespace gs
             loss.FilledSpace = space.FilledShare(result);
             if (CancelF())
                 return false;
-            // (the lost-area report the other way round: surface of the result far from the input)
-            var added = MeshRobustRepairLostArea.Measure(result, given, space.Tolerance, true, CancelF, outsideArea: false);
-            if (added == null)
+            double added = added_surface_share(given, result, space.Tolerance);
+            if (double.IsNaN(added))
                 return false;
             loss.BuriedSurface = space.BuriedShare(result);
-            loss.AddedSurface = added.InputArea > 0 ? added.LostArea / added.InputArea : 0;
+            loss.AddedSurface = added;
             return true;
+        }
+
+        // the lost-area report the other way round: the share of the result's surface that is far from the input. NaN if cancelled
+        double added_surface_share(DMesh3 given, DMesh3 result, double tolerance)
+        {
+            var added = MeshRobustRepairLostArea.Measure(result, given, tolerance, true, CancelF, outsideArea: false);
+            if (added == null)
+                return double.NaN;
+            return added.InputArea > 0 ? added.LostArea / added.InputArea : 0;
         }
     }
 
