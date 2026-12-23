@@ -32,7 +32,7 @@ All types live in namespace `g3` (`comp_geom/ConvexHull3.cs` and `comp_geom/Conv
 | `Cancellation` | Cooperative `CancellationToken`; cancellation returns `Cancelled` |
 | `Compute()` / static `Compute(...)` | Instance returns `bool` and resets all output fields on reuse; statics return `DMesh3` or throw |
 | `HullVertices`, `HullVertexIndices` | Lexicographically sorted unique vertices (`-0.0` normalized to `+0.0`) and smallest original index / `vid`; with `MergeCoplanarFaces = false`, may include non-extreme coplanar boundary/edge vertices |
-| `HullTriangles`, `HullFacets` | Canonical outward-oriented triangles and CCW polygonal facets (3-tuples when merge is false) |
+| `HullTriangles`, `HullFacets` | Canonical outward-oriented triangles and CCW polygonal facets (3-tuples when merge is false; lazily materialized on first access when all facets are triangles) |
 | `Volume`, `SurfaceArea`, `ComputeExactVolume` | Correctly rounded volume (`ExactPoint3.ToDouble`), double surface area, and reduced `BigInteger` rational volume; all three are computed on first access |
 | `PointLocation(Vector3d)` | Exact `-1` (inside), `0` (boundary), or `+1` (outside) via `ExactPredicates.Orient3d` |
 | `SupportIndex(Vector3d)`, `Support(Vector3d)` | Index into `HullVertices` (smallest index on ties) and vertex maximizing `dir.Dot(v)` |
@@ -46,32 +46,44 @@ Both double-precision inputs (`DoubleKernel`) and arbitrary-precision integer-gr
 run the same private generic method `RunQuickhull<TKernel>` (Barber, Dobkin & Huhdanpaa 1996) specialized
 over `where TKernel : struct, IHullKernel`:
 
-1. **Canonical deduplication and sorting:** Inputs normalize `-0.0` to `+0.0`, sort lexicographically by
-   exact coordinate order `(x, y, z)`, and deduplicate keeping the smallest original index (or mesh `vid`).
-   This makes hull topology, facet order, vertex indices, and `Orient3dCalls` invariant under input
-   permutation.
-2. **Initial simplex selection:** `i0 = 0` and `i1 = n - 1` are exact distinct extremes after sorting.
-   `i2` maximizes the heuristic cross-product area squared subject to exact non-collinearity; `i3`
-   maximizes heuristic tetrahedron volume subject to exact `Orient3d(i0, i1, i2, i) != 0`. If no such
-   `i2` or `i3` exists, `Dimension` is reported as `0`, `1`, or `2` with `Status = Degenerate`.
-   If `Orient3d(i0, i1, i2, i3) > 0`, `i1` and `i2` are swapped so `i3` lies strictly behind outward CCW
-   face `(i0, i1, i2)`.
-3. **Conflict-list Quickhull loop:** Each active face stores strictly outside points (`Orient3d > 0`).
-   For each queued face, `PickFarthestPoint` chooses the farthest strictly outside apex (lowest canonical
-   index on ties), flood-fills all strictly visible faces via twin links, chains the boundary horizon into
-   one simple directed cycle starting at the smallest vertex index, builds cone faces `(u, v, apex)`, and
-   reassigns orphaned conflict points to the first strictly visible cone face. Faces live in arrays (three
-   corners and three twin half-edges each), conflict lists are linked through one array per point, and the
-   arrays are kept per thread for the next hull.
+1. **Canonical collection and zero-sort Quickhull (`N > 64`):** Inputs validate finiteness (single branchless
+   `x - x` check with exact error-index fallback on invalid input), normalize `-0.0` to `+0.0`, and compute
+   `eScale` from the single maximum coordinate magnitude `maxAbs`. Small clouds (`N <= 64`) and `GridIntKernel`
+   pre-sort and deduplicate upfront; larger double-precision clouds (`N > 64`) skip full `O(N log N)` input
+   sorting and instead preserve identical canonical order by breaking all ties (initial simplex extremes, cached
+   farthest apex, and horizon cycle start) via `kernel.IsBefore` (exact `(x, y, z)`, then smallest original
+   index or mesh `vid`). Exact duplicates follow the same face transitions as their earliest copy and are
+   dropped (`Orient3d == 0`) as soon as that copy enters the hull.
+2. **Initial simplex selection:** For `N <= 64`, `i0 = 0` and `i1 = n - 1` after sorting; for `N > 64`,
+   exact lexicographic min `i0` and max `i1` (breaking duplicates by smallest original index) are fused into
+   the `DoubleKernel` scaling pass. `i2` maximizes heuristic cross-product area squared subject to exact
+   non-collinearity (one exact check on the global maximum with exact fallback on collinear/underflow ties);
+   `i3` maximizes heuristic tetrahedron volume subject to exact `Orient3d(i0, i1, i2, i) != 0` (same fast-path
+   with exact fallback). If no such `i2` or `i3` exists, `Dimension` is reported as `0`, `1`, or `2` with
+   `Status = Degenerate`. If `Orient3d(i0, i1, i2, i3) > 0`, `i1` and `i2` are swapped so `i3` lies strictly
+   behind outward CCW face `(i0, i1, i2)`.
+3. **Conflict-list Quickhull loop and cache layout:** Each active face stores strictly outside points
+   (`Orient3d > 0`) linked through `NextPoint` and caches its farthest point (`BestPoint`/`BestDist`) in `O(1)`
+   as points are added. Faces live in a thread-pooled array of compact 104-byte AoS `HullFace` records
+   (`FacePlane`, `VisibleStamp`, and signed `FaceGen` in the first 64-byte cache line; corners, `(face << 2) | edge`
+   twin half-edges, and conflict-list heads in the second). Above `ReuseFaceThreshold = 512`, dead face slots
+   are recycled via a LIFO free list to keep peak memory near `2R` faces on large hulls; packing `FaceGen` into
+   `ActiveQueue` skips stale queue entries so exact FIFO order is preserved. Each iteration copies the `m` new
+   cone faces into dense L1-hot buffers before orphan reassignment so conflict-point tests stay in L1 cache even
+   when recycled slots span the face pool.
 4. **Coplanar facet merging and collinear removal:** When `MergeCoplanarFaces` is true, BFS across twin
-   edges groups connected coplanar faces using `kernel.Orient3d(seed.A, seed.B, seed.C, opp) == 0`
-   (always comparing against the seed triangle). Interior directed edges cancel to yield one simple CCW
-   boundary loop. An initial simplex vertex `refVert` in `{i0, i1, i2, i3}` strictly behind the seed plane
-   (`Orient3d < 0`) lets `Orient3d(prev, curr, next, refVert) == 0` identify collinear vertices exactly
-   without cross products or `BigInteger` in `DoubleKernel`.
-5. **Canonical output:** Surviving vertices are compacted in ascending canonical order. Each facet rotates
-   to start at its smallest compact vertex index and fan-triangulates `(v0, fk, fk+1)`. Both `HullFacets`
-   and `HullTriangles` (each rotated to its smallest index) are sorted lexicographically.
+   edges groups connected coplanar faces using `SidePt` against the seed triangle (`== 0`), reusing
+   `HullFace.VisibleStamp` above `lastStep + 1` as patch IDs without clearing. Interior directed edges cancel
+   to yield one simple CCW boundary loop. An initial simplex vertex `refVert` in `{i0, i1, i2, i3}` strictly
+   behind the seed plane (`Orient3d < 0`) lets `Orient3d(prev, curr, next, refVert) == 0` identify collinear
+   vertices exactly without cross products or `BigInteger` in `DoubleKernel`.
+5. **Canonical output:** Surviving vertices (`R <= N`) are collected in `O(R)` and sorted in `O(R log R)` by
+   exact `(x, y, z)` (preserving `O(N + R log R)` instead of `O(N log N)`). Each facet rotates to start at its
+   smallest compact vertex index and fan-triangulates `(v0, fk, fk+1)`. `HullTriangles` and `HullFacets` are
+   canonicalized by an `O(V + F)` single-pass bucket sort on their rotated minimum vertex (`<= 32` uses
+   `Array.Sort`). When all facets are triangles (`polyCount == 0`), `HullFacets` is materialized lazily on first
+   access from the immutable triangle snapshot via `Interlocked.CompareExchange` (matching `Volume` and
+   `SurfaceArea`), and `PointLocation` reads `HullTriangles` directly without forcing allocation.
 
 ---
 
