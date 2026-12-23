@@ -23,7 +23,7 @@ namespace gs
         internal List<Vector3i> FieldCellsForTests;
         internal Func<Vector3i, double> FieldValueForTests;
         internal Vector3i FieldDimsForTests;
-        /// <summary> the last Compute() ran on the narrow-band (sparse) grid, because the dense grid would have exceeded MaxGridNodes (#2624), or was the retry at the suggested cell (the same mesh either way, #3113) </summary>
+        /// <summary> the last Compute() ran on the narrow-band (sparse) grid, because the dense grid would have exceeded MaxGridNodes (#2624), or because it has more than 4 million nodes or was the retry at the suggested cell (the same mesh either way, in less time; #3201, #3113) </summary>
         public bool UsedSparseGrid;
         /// <summary> (tests) nodes stored by the sparse grid of the last Compute() (0 for the dense path) </summary>
         internal long SparseStoredNodes;

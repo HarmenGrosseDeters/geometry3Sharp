@@ -52,23 +52,19 @@ A fixed count of 7 passes is a good start for a target near the input's edge len
 
 ### Thin parts need kept features
 
-A plain `Remesher` without kept features and borders eats thin parts away from their edges, also with a projection target. Ten Thingi10K models with walls thinner than the target edge length lost 28 to 98 % of their volume in 7 passes, and three of the results had no defect that a check of the mesh could find (#3454). With `PreserveBoundaryAndFeatures` at 30 degrees all ten kept 93 % or more. The recipe, with the check:
+A plain `Remesher` without kept features and borders eats thin parts away from their edges, also with a projection target. Ten Thingi10K models with walls thinner than the target edge length lost 28 to 98 % of their volume in 7 passes, and three of the results had no defect that a check of the mesh could find (#3454). One call keeps them:
 
 ```csharp
-var input = new DMesh3(mesh);
-var status = GuardedRemesh.Run(mesh, m => {
-    var r = new Remesher(m) { SmoothSpeedT = 0.5 };
-    r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
-    MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
-    r.SetTargetEdgeLength(edgeLength);
-    return r;
-}, r => { for (int k = 0; k < 7; ++k) r.BasicRemeshPass(); }, 0, GuardedRemesh.DefaultMaxRerunWork, out long _, out GuardedRemeshReport report);
+GuardedRemesh.Remesh(mesh, edgeLength, out GuardedRemeshReport report);      // (in place)
 if (report.Loss.SurfaceLost)
     Console.WriteLine($"lost: distance {report.Loss.InputDistanceFound}, volume {report.Loss.VolumeRatio:P0}");
 ```
 
-- **`RemeshLoss.Compute(input, result, edgeLength)`** gives the same answer for any other remesher. `InputDistanceFound` is the largest distance found from the input to the result; `VolumeRatio` is for closed meshes (else NaN) and measures the whole mesh. Only `GuardedRemesh` also compares each closed part (`PartsLost`, `WorstPartVolumeRatio`), so that a small part that shrinks beside large ones is marked; `PartsNotMeasured` counts the parts where that is not possible, eg one that crosses itself.
-- **`SurfaceLost`** is set unless every point of the input, not only samples, is shown to lie within one target edge length of the result, or if the volume of a closed mesh or part changed by more than 25 %. It changes neither the result nor the status. It is also set, with NaN numbers, for a remesher without a largest edge length. A part much smaller than the edge length can still vanish unmarked: use `redoCollapsedParts` for those.
+- **What it sets:** borders and edges sharper than 30 degrees are held (`PreserveBoundaryAndFeatures`), `KeepNarrowGaps` is on, new vertices are projected on the input, 7 passes, smoothing 0.5, and `GuardedRemesh.Run` removes new crossings. `passes` and `creaseAngle` are parameters; use `Run` with your own `Remesher` for anything else.
+- **Measured (#3454):** on ten thin-walled Thingi10K models that were not used to choose the recipe, all ten results are clean and keep 91 to 101 % of the volume, with no input point more than 0.43 edge lengths away. The plain `Remesher` keeps 2 to 88 % of them. It needs about 12 % more triangles than the same recipe without `KeepNarrowGaps`.
+- **Limit:** round struts and pins thinner than an edge have no sharp edge to hold. Rods of 0.04 to 0.4 edge lengths radius kept 60 to 90 % of their volume, and one of 30 real models, built of such struts, kept 88 %. `SurfaceLost` is set only above 25 % loss, so look at `VolumeRatio` too (`WorstPartAreaRatio` for open parts: a disc smaller than an edge can end as one triangle), or use a shorter edge length there.
+- **`RemeshLoss.Compute(input, result, edgeLength)`** gives the same answer for any other remesher. `InputDistanceFound` is the largest distance found from the input to the result; `VolumeRatio` is for closed meshes (else NaN) and measures the whole mesh. Only `GuardedRemesh` also compares each part, closed ones by volume and open ones by area (`PartsLost`, `WorstPartVolumeRatio`, `WorstPartAreaRatio`), so that a small part that shrinks beside large ones is marked; `PartsNotMeasured` counts the parts where that is not possible, eg one that crosses itself.
+- **`SurfaceLost`** is set unless every point of the input, not only samples, is shown to lie within one target edge length of the result, or if the volume of a closed mesh or part, or the area of an open part, changed by more than 25 %. It changes neither the result nor the status. It is also set, with NaN numbers, for a remesher without a largest edge length. A part much smaller than the edge length can still vanish unmarked: use `redoCollapsedParts` for those.
 
 ### Safeguards & Sizing Options
 

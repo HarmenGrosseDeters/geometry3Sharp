@@ -115,7 +115,7 @@ namespace g3
         {
             if (length > 0 && !double.IsInfinity(length))
                 return RemeshLoss.Compute(original, mesh, length);
-            return new RemeshLoss { InputDistanceFound = double.NaN, VolumeRatio = double.NaN, WorstPartVolumeRatio = double.NaN, SurfaceLost = true };
+            return new RemeshLoss { InputDistanceFound = double.NaN, VolumeRatio = double.NaN, WorstPartVolumeRatio = double.NaN, WorstPartAreaRatio = double.NaN, SurfaceLost = true };
         }
 
         /// <summary> As above; <paramref name="report"/> holds the counters of the run whose result mesh holds </summary>
