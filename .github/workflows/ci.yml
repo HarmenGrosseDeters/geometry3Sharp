@@ -115,6 +115,9 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           BATCH: ${{ inputs.batch }}
         run: |
+          # (pipefail: master_batch.py exits 1 to make a batch red instead of skipping over a failed result, and tee must not
+          # swallow that, nor a crash)
+          set -o pipefail
           # a batch dispatch decides like the scheduled run
           if [ "$EVENT" = workflow_dispatch ] && [ "$BATCH" = true ]; then EVENT=schedule; fi
           case "$EVENT" in
@@ -132,9 +135,6 @@ jobs:
                 printf '### PR CI: quick stage\nThe full matrix runs with the label `full-ci` (the merge gate, commit status `full-ci`).\n' >> "$GITHUB_STEP_SUMMARY"
               fi ;;
             schedule)
-              # (pipefail: master_batch.py exits 1 to make this run red instead of skipping over a failed result, and tee must
-              # not swallow that, nor a crash)
-              set -o pipefail
               python3 tools/master_batch.py --repo "$REPO" --head "$HEAD_SHA" --run-id "$RUN_ID" --branch "$BRANCH" --summary "$GITHUB_STEP_SUMMARY" | tee -a "$GITHUB_OUTPUT" ;;
             *)
               echo "full=true" | tee -a "$GITHUB_OUTPUT" ;;
