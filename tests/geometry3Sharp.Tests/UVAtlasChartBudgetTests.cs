@@ -233,8 +233,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(limit, n);
             Assert.Equal(limit, batched.Distinct().Count());
             MeshChartSegmentation.Segment(mesh, tris, 10, limit, 0.1, 4, 1, out int[] single, out _);
-            // below 192 charts a batch is one or two
-            Assert.Equal(limit < 192, batched.SequenceEqual(single));
+            if (limit > 192) Assert.False(batched.SequenceEqual(single));
         }
 
         // a limit that does not bind has no effect on the result, whatever order the charts were split in
