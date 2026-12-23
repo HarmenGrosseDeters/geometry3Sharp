@@ -190,7 +190,7 @@ namespace gs
         public bool SelfIntersectionFree;
         /// <summary>
         /// Result and the offset surface are within BandTolerance of each other, proven both ways: BandDeviation &lt;= BandTolerance (Result is near the offset) and
-        /// SurfaceComplete (no part of the offset is missing in Result). If false on a Success, turn on RefineUncertified, FallbackToFinerCell and RefineMissingSurface (all off by default)
+        /// SurfaceComplete (no part of the offset is missing in Result). If false on a Success, turn on RefineUncertified and FallbackToFinerCell (off by default; RefineMissingSurface is on)
         /// </summary>
         public bool BandCertified;
         /// <summary> proven: |sd(x) - Distance| &lt;= BandDeviation for every point x of Result, in mesh units </summary>
@@ -797,11 +797,11 @@ namespace gs
             // the band certificate, on the scaled copy
             int unc;
             var badTriangles = (RefineUncertified && !suppressRefine) ? new List<int>() : null;
-            var coarseBad = badTriangles ?? (RefineMissingSurface ? new List<int>() : null);
-            double[] coarseDev = RefineMissingSurface ? new double[result.MaxTriangleID] : null;
+            var coarseBad = badTriangles ?? (RepairsMissing ? new List<int>() : null);
+            double[] coarseDev = RepairsMissing ? new double[result.MaxTriangleID] : null;
             double dev = band_deviation(mesh, tree, result, d, tol, MaxBandSplitDepth, UseParallel, out unc, coarseBad,
                 ExtraCertifyDepth, CancelF, coarseDev);
-            LocalBase localBase = RefineMissingSurface && dcLast != null ? new LocalBase { Coarse = result, CoarseBad = coarseBad, CoarseDev = coarseDev, CoarseFree = SelfIntersectionFree, Cells = cellsLast, Contour = (part) => contourLast(hLast, nodeValueLast, 1, part), Reversed = dcLast.ResultReversed } : null;
+            LocalBase localBase = RepairsMissing && dcLast != null ? new LocalBase { Coarse = result, CoarseBad = coarseBad, CoarseDev = coarseDev, CoarseFree = SelfIntersectionFree, Cells = cellsLast, Contour = (part) => contourLast(hLast, nodeValueLast, 1, part), Reversed = dcLast.ResultReversed } : null;
             phase("band");
             List<Vector3i> region = null;
             if (badTriangles != null && unc > 0 && dev > tol && dcLast != null && NonManifoldTriangles == 0 && !CancelF()) {
@@ -827,11 +827,11 @@ namespace gs
                 double m = Math.Max(Math.Abs(refPt.x), Math.Max(Math.Abs(refPt.y), Math.Abs(refPt.z))) + 2 * (s * extent) + ad;
                 wayBack = Math.Sqrt(3) * Pow2(Exponent(m) - 52);
             }
-            if (CheckMissingSurface || RefineMissingSurface) {
+            if (CheckMissingSurface) {
                 double near = Math.Max(0.5 * tol, tol - wayBack);
                 Cover cover = cover_offset(mesh, tree, result, d, h, near, UseParallel, CancelF);
                 phase("missing");
-                if (RefineMissingSurface && !suppressRefine && !suppressMissing && dcLast != null && NonManifoldTriangles == 0) {
+                if (RepairsMissing && !suppressRefine && !suppressMissing && dcLast != null && NonManifoldTriangles == 0) {
                     var badCells = new List<Vector3i>();
                     var again = new RejectedCells();
                     MissingRound finest = null;      // (the round at the finest cells, if it is kept)

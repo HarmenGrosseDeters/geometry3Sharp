@@ -73,7 +73,7 @@ namespace geometry3Sharp.Tests
             Assert.True(check.MissingDistance > 4 * Ad);
             Assert.Equal(1, check.MissingRefineFactor);
 
-            MeshOffset refined = Run(m, -Ad, false, true);
+            MeshOffset refined = Run(m, -Ad, true, true);
             Assert.Equal(0, refined.MissingPoints);
             Assert.Equal(0, refined.MissingDistance);
             Assert.True(refined.SurfaceComplete && refined.MissingBound <= 0.5 * H);
@@ -87,7 +87,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = BlockWithPlate(0.06);
             // (h / 32 would find it, with more cells than a tip may have)
-            MeshOffset check = Run(m, -Ad, true, false), refined = Run(m, -Ad, false, true);
+            MeshOffset check = Run(m, -Ad, true, false), refined = Run(m, -Ad, true, true);
             Assert.Equal("node limit", refined.RefineRejectReason);
             Assert.True(check.MissingPoints > 100);
             // (the finer cells show the wider rim where the sheet meets the block, not the sheet)
@@ -147,7 +147,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void TheCheckAlone_AndTheDefault_GiveTheSameMesh()
+        public void TheCheckAlone_DoesNotChangeTheMesh()
         {
             DMesh3 m = BlockWithPlate(0.4);
             MeshOffset off = Run(m, -Ad, false, false), check = Run(m, -Ad, true, false);
@@ -159,8 +159,28 @@ namespace geometry3Sharp.Tests
             Assert.True(double.IsPositiveInfinity(off.MissingBound));
             var defaults = new MeshOffset(m, -Ad);
             Assert.True(defaults.CheckMissingSurface);
-            Assert.False(defaults.RefineMissingSurface);
+            Assert.True(defaults.RefineMissingSurface);
             Assert.False(off.PhaseMilliseconds.ContainsKey("missing"));
+        }
+
+        // (Harmen 2026-12-23: repair by default, and mark what stays)
+        [Fact]
+        public void ByDefault_MissingSurfaceIsRepaired_AndWithoutTheCheckNothingIs()
+        {
+            DMesh3 m = BlockWithPlate(0.4);
+            MeshOffset plain = Run(m, -Ad, true, false), repaired = Run(m, -Ad, true, true), unchecked_ = Run(m, -Ad, false, true);
+            var defaults = new MeshOffset(m, -Ad);
+            Assert.True(defaults.Compute());
+            Assert.False(plain.SurfaceComplete);
+            Assert.True(defaults.SurfaceComplete && defaults.BandCertified && defaults.MissingRefineFactor > 1);
+            Assert.Equal("", Invariance.Difference(repaired.Result, defaults.Result));
+            Assert.Equal("", Invariance.Difference(plain.Result, unchecked_.Result));
+            Assert.False(unchecked_.BandCertified || unchecked_.SurfaceComplete);
+            // nothing missing: the mesh is the one without the option
+            DMesh3 whole = Box(0, 0, 0, 2, 2, 2);
+            var same = new MeshOffset(whole, -Ad);
+            Assert.True(same.Compute());
+            Assert.Equal("", Invariance.Difference(Run(whole, -Ad, true, false).Result, same.Result));
         }
 
         [Fact]

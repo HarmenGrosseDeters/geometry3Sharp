@@ -158,7 +158,7 @@ static class Program
     static MeshOffset RunOffset(DMesh3 input, double signedDistance, Dictionary<string, object> row, string p)
     {
         var sw = Stopwatch.StartNew();
-        var op = new MeshOffset(new DMesh3(input), signedDistance);
+        var op = new MeshOffset(new DMesh3(input), signedDistance) { RefineMissingSurface = false };      // (RefineMissing below runs the default)
         if (bandTolOverD > 0 && p == "") op.BandTolerance = bandTolOverD * Math.Abs(signedDistance);
         if (p == "") { op.RefineUncertified = optRefine; op.FallbackToFinerCell = optFallback; op.AllowCoarserCell = optCoarser; }
         bool ok = op.Compute();
@@ -221,7 +221,7 @@ static class Program
         return op;
     }
 
-    // #2623: the same case with RefineMissingSurface, where the default result does not hold all of the offset surface: what comes back, and its cost in the same process (rm_*)
+    // #2623: the same case with RefineMissingSurface, where the result without it does not hold all of the offset surface: what comes back, and its cost in the same process (rm_*)
     static void RefineMissing(DMesh3 input, MeshOffset plain, double signedDistance, Dictionary<string, object> row)
     {
         double dd = Math.Abs(signedDistance);

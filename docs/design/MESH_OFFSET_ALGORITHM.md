@@ -29,7 +29,7 @@ Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `
    |
  M5a RefineUncertified    (opt-in) local finer cells, inside one attempt, before the way back
    |
- M5d missing surface      cover of the offset surface against the result (`CheckMissingSurface`, on), finer cells around what is missing (opt-in `RefineMissingSurface`), inside one attempt
+ M5d missing surface      cover of the offset surface against the result (`CheckMissingSurface`, on), finer cells around what is missing (`RefineMissingSurface`, on), inside one attempt
    |
  M6 way back              translate and unscale; if the way back broke self-intersection freedom or left a degenerate triangle, repeat M0 to M6 (`compute_once`) with another grid shift
    |
