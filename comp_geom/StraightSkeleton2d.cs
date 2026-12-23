@@ -2986,6 +2986,8 @@ namespace g3
                         // Cache exact along-edge comparison sign(sigma(v) - sigma(cut)) for every vertex on the union boundary
                         var sigmaCache = new Dictionary<int, ExactSignResult>(bn);
                         for (int bi = 0; bi < bn; ++bi) {
+                            if (++workSteps > maxWorkSteps)
+                                return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.BudgetExceeded, $"Exceeded global work budget ({maxWorkSteps} steps) during collinear cut resolution.", workSteps);
                             int nid = boundary[bi].From;
                             if (!sigmaCache.ContainsKey(nid)) {
                                 if (nid == cut.MergeNodeId) {

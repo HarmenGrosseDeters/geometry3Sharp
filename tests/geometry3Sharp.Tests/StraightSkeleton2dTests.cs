@@ -2219,5 +2219,68 @@ namespace geometry3Sharp.Tests
             AssertFullAndBevelClean(poly, bevelFraction: 0.45);
             AssertEveryStartCornerAndMirrorMatch(poly, bevelFraction: 0.45, checkAllStarts: true);
         }
+
+        [Fact]
+        public void Kernel_DeferredCollinearCutPredicates_KillsM18()
+        {
+            // Direct exact kernel checks for #3451 deferred collinear cut predicates:
+            // Bottom edge e0 on y = 0, outward irrational pocket walls e1 = (8,0)->(9,-2) (sqrt(5)) and
+            // e2 = (9,-2)->(12,0) (sqrt(13)) meeting e0 at irrational cutEvent (x* ~ 10.685, y* = t* ~ 4.344).
+            var pts = new[] {
+                new Vector2d(0, 0), new Vector2d(8, 0), new Vector2d(9, -2),
+                new Vector2d(12, 0), new Vector2d(20, 0), new Vector2d(20, 14), new Vector2d(0, 14)
+            };
+            Assert.True(TryBuildFrame(pts, out NormalizedFrame frame, out _));
+            Vector2d N(double x, double y) => frame.ToNormalized(new Vector2d(x, y));
+
+            var pBot = new RoofPlane(0, N(0, 0), N(8, 0), isVertical: false);
+            var pL = new RoofPlane(1, N(8, 0), N(9, -2), isVertical: false);
+            var pR = new RoofPlane(2, N(9, -2), N(12, 0), isVertical: false);
+            var pTop = new RoofPlane(3, N(20, 14), N(0, 14), isVertical: false);
+            var pLowTop = new RoofPlane(4, N(20, 6), N(0, 6), isVertical: false);      // ridge at y = 3 < t* ~ 4.344
+            var pSlope = new RoofPlane(5, N(20, 12), N(0, 18), isVertical: false);    // sloped roof above t*
+
+            Assert.NotEqual(ExactSignResult.Zero, TryCreateEventTriple(pBot, pL, pR, 512, out EventTriple cutEv, computeXY: true));
+
+            // 1. Future-time guard (kills M18): a plane intersecting pBot at sigma* with t_hit <= t(cutEv) MUST be rejected
+            Assert.False(TryCreateCutHitOnArc(cutEv, pBot, pLowTop, isTruncation: false, 0.0, 512, out _, out bool undecLow));
+            Assert.False(undecLow);
+            Assert.False(TryCreateCutHitOnArc(cutEv, pBot, pL, isTruncation: false, 0.0, 512, out _, out bool undecEq));
+            Assert.False(undecEq);
+
+            // Truncation at t <= t(cutEv) rejected; truncation at t = 5.5 > t(cutEv) accepted
+            double tLowNorm = frame.ScaleTimeToNormalized(3.0);
+            double tMidNorm = frame.ScaleTimeToNormalized(5.5);
+            Assert.False(TryCreateCutHitOnArc(cutEv, pBot, null, isTruncation: true, tLowNorm, 512, out _, out _));
+            Assert.True(TryCreateCutHitOnArc(cutEv, pBot, null, isTruncation: true, tMidNorm, 512, out CutHitExact hitTrunc, out _));
+
+            // 2. Valid hits above t(cutEv): pTop (ridge at y = 7) and pSlope (sloped arc strictly above y = 7 at x* ~ 10.685)
+            Assert.True(TryCreateCutHitOnArc(cutEv, pBot, pTop, isTruncation: false, 0.0, 512, out CutHitExact hitTop, out _));
+            Assert.True(TryCreateCutHitOnArc(cutEv, pBot, pSlope, isTruncation: false, 0.0, 512, out CutHitExact hitSlope, out _));
+
+            // Ordering: hitTrunc (t=5.5) < hitTop (t=7.0) < hitSlope (t~7.35)
+            Assert.Equal(ExactSignResult.Negative, CompareCutHitTimes(hitTrunc, hitTop, 512));
+            Assert.Equal(ExactSignResult.Positive, CompareCutHitTimes(hitTop, hitTrunc, 512));
+            Assert.Equal(ExactSignResult.Negative, CompareCutHitTimes(hitTop, hitSlope, 512));
+            Assert.Equal(ExactSignResult.Positive, CompareCutHitTimes(hitSlope, hitTop, 512));
+            Assert.Equal(ExactSignResult.Zero, CompareCutHitTimes(hitTop, hitTop, 512));
+
+            // 3. Single-rounding world coordinates satisfy exact plane equations to <= 2 ulp
+            Assert.True(TryRoundEventPosition(cutEv, frame, 512, out Vector2d cutPos, out double cutTime));
+            Assert.True(TryRoundCutHitPosition(hitTop, frame, 0.0, 512, out Vector2d topPos, out double topTime));
+            Assert.Equal(7.0, topTime);
+            Assert.Equal(7.0, topPos.y);
+            Assert.True(Math.Abs(topPos.x - cutPos.x) <= 2.0 * StraightSkeletonJudge.DoubleUlp(16.0));
+
+            Assert.True(TryRoundCutHitPosition(hitTrunc, frame, 5.5, 512, out Vector2d truncPos, out double truncTime));
+            Assert.Equal(5.5, truncTime);
+            Assert.Equal(5.5, truncPos.y);
+            Assert.True(Math.Abs(truncPos.x - cutPos.x) <= 2.0 * StraightSkeletonJudge.DoubleUlp(16.0));
+
+            // 4. CompareExactNodeAlongEdge for Input nodes left/right of x* ~ 10.685
+            Assert.Equal(ExactSignResult.Negative, CompareExactNodeAlongEdge(ExactNodeRef.FromInput(N(8, 0)), cutEv, pBot, 512));
+            Assert.Equal(ExactSignResult.Positive, CompareExactNodeAlongEdge(ExactNodeRef.FromInput(N(12, 0)), cutEv, pBot, 512));
+            Assert.Equal(ExactSignResult.Zero, CompareExactNodeAlongEdge(ExactNodeRef.FromEvent(cutEv), cutEv, pBot, 512));
+        }
     }
 }
