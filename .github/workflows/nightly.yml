@@ -166,6 +166,38 @@ jobs:
           URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 -I tools/nightly_issues.py report nightly-replay.json "$GITHUB_SHA" "$URL"
 
+  # Random Boolean scenes with a new seed each night (benchmarks/BooleanBreeder, #3569). A report only: a find is a warning with its
+  # recipe in the log, not a failure. The job fails only when its canary does (a scene with a known result) or the tool breaks.
+  boolean-random:
+    needs: guard
+    if: ${{ needs.guard.outputs.run == 'true' && inputs.ref == '' && inputs.nightly_filter == '' && inputs.wholesim_steps == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        run: dotnet build benchmarks/BooleanBreeder -c Release
+      - name: Random scenes (10 CPU minutes)
+        shell: bash
+        env:
+          DOTNET_PROCESSOR_COUNT: 1
+        run: |
+          set -o pipefail
+          echo "commit=$(git rev-parse HEAD) seed=$GITHUB_RUN_NUMBER" | tee -a "$GITHUB_STEP_SUMMARY"
+          dotnet benchmarks/BooleanBreeder/bin/Release/net10.0/BooleanBreeder.dll nightly "$GITHUB_RUN_NUMBER" 600 boolean-random.log | tee nightly.txt
+          { echo '```'; cat nightly.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: boolean-random
+          path: boolean-random.log
+          if-no-files-found: ignore
+
   # Real cadastral tiles (ALKIS, Geobasis NRW, dl-de/zero-2-0), fetched at run time; nothing is committed. A fixed subset of the sample
   # of benchmarks/Meshing2Benchmark/corpus/alkis_sample.py (the first tile of each of the 10 strata): mesher and oracle on every
   # input, every run VALID except the findings listed in alkis_known.json (a ratchet). The prepared inputs (about 2 MB) are cached,
