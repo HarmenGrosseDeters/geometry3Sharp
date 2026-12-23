@@ -97,6 +97,8 @@ namespace g3
             report = new GuardedRemeshReport {
                 SelfIntersectionsRejected = kept.SelfIntersectionsRejected,
                 InvertingPassesRejected = kept.InvertingPassesRejected,
+                InvertingPartsHeld = kept.InvertingPartsHeld,
+                Unchanged = same_mesh(original, mesh),
                 AreaFloorUsed = floor,
                 CollapsedParts = collapsed.Count,
                 PartRedoRounds = rounds,

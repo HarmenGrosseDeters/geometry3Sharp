@@ -1603,15 +1603,17 @@ number of the surface there. It is counted exactly along a vertical ray (`Orient
   removes a crossing: a part with corners on both sides crosses the surface. Eight real models: 0.1 to 0.8 % of the time of a Boolean on seven of them, 2.2 %
   on one with many small parts.
 
-**Measured.** 308,000 Booleans of a turned block with thin small solids at its top (`ThinPartCases`): 124 wrong and called clean before, 7 after. The set of
+**Measured.** 308,000 Booleans of a turned block with thin small solids at its top (`ThinPartCases`): 117 wrong and called clean before, none after (counted
+again with exact places, `ExactPlaces`: the first count, 124 and 7, asked at middles of triangles rounded to doubles, which lie on either side of a surface
+less than a unit in the last place away). The set of
 `ExactBooleanManySolidsTests` (56,154 results): exactly the same results are clean, 6 of them differ, and none overlaps itself before or after (exact union of the
 result with itself). Ten real models united with nearly coincident copies of themselves (2,328 results): none wrong before, none changed; five of the models
 have results with a small part within the displacement bound of another one.
 
 **What is left.**
 
-- The coordinate rounding itself can put a part of less than a unit in the last place of thickness on the other side of the surface, with no edit at all (the
-  seven cases left). The repair does not look for it.
+- The coordinate rounding itself can put a part of less than a unit in the last place of thickness on the other side of the surface, with no edit at all:
+  section 9.6.
 - An edit that has to be refused can be the one that repairs a defect: 4 of the 308,000 results are no longer clean, 9 are newly clean.
 - A part that touches the surface with all its corners crosses nothing, so an edit that takes it inside is not seen: 1 of 28,900 solids rounded to a coarse
   grid (1e-9 to 1e-6), none of the Booleans.
@@ -1648,3 +1650,51 @@ Where a repair exists, 0.5 to 4 % of the proposals find one. A failing call take
 - A wall of almost no thickness that is not parallel to an axis: its front and back lie about 1e-11 m apart, with different triangles, and cross. A proposal that moves front and back apart along their normal repaired none.
 - A removed small part that counts as real (`RemovedResolvable`): no defect that a move could remove.
 - A small part that is not larger than the displacement bound: a proposal can turn it inside out, as every other edit can. The check of 9.4 does not see that.
+
+### 9.6 Thin parts that the rounding alone puts on the wrong side (#3463, 2026-12-23)
+
+**The defect.** A closed part far thinner than a unit in the last place, less than a unit away from the surface: the rounding of the coordinates turns it over,
+or puts it on the other side. No triangles meet and none is degenerate, so the repair found nothing to do, and never came to `remove_tiny_components`,
+which removes such parts where something else is repaired. The result overlapped itself and `IsClean` was true.
+
+**The step** (`MeshRoundingRepair.MisplacedParts.cs`), at the end of a repair that leaves no crossing, not even in a contact edge (section 9.3); only for `ExactMeshBoolean`, whose result is the
+boundary of a solid (`RemoveMisplacedParts`), and only if the mesh is closed. Each closed part thinner than 4 units in the last place (2 V / A, the
+`ResolutionUlps` of #1216) is asked for its place: a solid part belongs where the winding number of the rest is 0 or less, a hollow space where it is 1 or
+more. The corners decide, exactly; only if all of them lie on the surface, the rounded middles of the triangles do. If no corner is in the right place and one
+is certainly not, the part is removed and listed with the reason `WrongSide`. Nothing is refused, and the result stays clean.
+
+**Why it is removed and not moved back.** Its coordinates cannot tell its thickness from zero. Where a part is as thick as 4 units, the rounding, which moves
+a coordinate by half a unit, cannot turn it over or carry it through the surface.
+
+**Measured** (exact places, and the exact union of the result with itself; both agree on every case): 250,000 thin hollow spaces below a surface: 8
+wrong before, none after. 250,000 thin solids above one: 3 and none. 530,000 results of `ThinPartCases`: none before. All 11 parts were turned over and at most 0.11
+units thick. No other result changed. Nine Thingi10K models with touching or nearly coincident copies of themselves (1,540 results): none wrong before, none
+changed, 0.1 to 0.3 % of the time of the Booleans.
+
+**What is left.** Results of `ExactMeshImprint` and of a direct `MeshRoundingRepair` do not take the step (their mesh need not bound a solid). An open result has
+no sides and is not looked at.
+
+### 9.7 What lay inside of a removed part (#3609, 2026-12-23)
+
+**The defect.** `remove_tiny_components` removes the outer wall of a hollow plate that is too thin for the repair. It judged each closed component alone. The
+wall of the hollow space was not edited and is no residue, so it stayed: an inside-out part, and `IsClean` was true. The other direction as well: the
+wall of a thin hollow space goes, and a solid in it stays, now inside the solid around it.
+
+**The step** (`MeshRoundingRepair.EnclosedParts.cs`), before the components are removed, for every caller, only if the mesh is closed: each closed component in
+the box of a removed one is asked for its place as in section 9.6, with the removed components and without them. If it is in the right place with them and on the
+wrong side without, it goes too and is listed with the reason `EnclosingPartRemoved`. The largest volume is asked first, and each answer counts for the next: a
+solid inside the hollow space is right again when the hollow space has gone, and stays. Its volume lies inside a part that was judged already, so
+`Resolvable` is false and the result stays clean.
+
+**A result that is only such a plate.** With `KeepWhenEmptied` (an input that was thin itself, #985) the mesh is not emptied: if the wall and what goes with it
+are all of the mesh, everything stays and is counted in `ScaleDisparity`, so the result is not clean. Before, the inside-out wall alone was the result, and clean. The kept
+plate has the edits of the repair, so its volume can be far off: of 353 such results the median is 5.8 times the exact volume away, the worst 1.4e5 times.
+`VolumeChange` gives the difference; `SafeRounding = false` is within 1.1 % on all of them (median 5e-6). `NotCleanReason` of the repair names the kept parts.
+
+**Measured** (exact places and the exact union of the result with itself): random hollow plates, 1e-13 to 1e-7 thick, with a box apart from them, through them or
+around them, 154,332 results: 12,720 wrong and clean ones are right and clean now, 3,519 wrong and clean ones are kept whole and not clean. The other direction (a solid
+beside the hollow space of a plate), 31,936 results: 229 wrong and clean ones are right and clean, none is left. No right result changed. 44,760
+results of touching solids and 632 of six Thingi10K models with near copies of themselves: none changed. At most 0.3 % of the time of the Booleans of a model.
+
+**What is left.** 21 of the 154,332 are wrong and clean as before: the whole result is one tetrahedron thinner than a fifth of a unit in the last place, turned over by
+the rounding. Section 9.6 does not remove all of a mesh.

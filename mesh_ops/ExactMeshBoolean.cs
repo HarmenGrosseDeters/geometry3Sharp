@@ -456,6 +456,8 @@ namespace g3
         internal Action<int> CountRayObserverForTests;
         /// <summary>called once Patches is known, before the patches' winding numbers: a test cancels there</summary>
         internal Action PatchesReadyForTests;
+        /// <summary>called right before the loop of the pieces' open winding numbers: a test cancels there, and the loop skips every piece</summary>
+        internal Action OpenWindingStartForTests;
         /// <summary>
         /// compute InsideOutCells (default false: it stays 0). It costs a welding of the closed inputs' vertices, an edge table and
         /// a component traversal at their preparation, and one exact ray per component: measured up to about 10 percent of a
@@ -629,7 +631,10 @@ namespace g3
         /// rounding (exact check; contacts at duplicated vertices of one exact point, where solids touch, are not
         /// intersections; vertices of different exact points that the rounding put at one position are, until the repair
         /// separates them). False with Status Success means that defects remain (Rounding.RemainingIntersections,
-        /// RemainingDegenerate, RemainingFalseContacts, RemainingCrossedContacts: sheets that cross in an edge where the solid touches itself, #3379).
+        /// RemainingDegenerate, RemainingFalseContacts, RemainingCrossedContacts: sheets that cross in an edge where the solid touches itself, #3379),
+        /// that a part was kept that the repair took as too thin (Rounding.ScaleDisparity; without any defect left, but its volume can be many times the exact
+        /// one, Rounding.VolumeChange), that a part was removed that its coordinates resolve (Rounding.RemovedResolvable), or that the scale or the coordinates are
+        /// outside the range of the repair (ScaleNotFinite, OutsideRange). Rounding.NotCleanReason says which.
         /// It says nothing about the orientation of the components: a closed sliver of the exact result whose thickness is below
         /// the resolution of its coordinates can come out of the rounding inside out (the volume of its doubles is negative). It
         /// meets nothing and has no degenerate triangle, so RoundingClean is true, and MeshRobustRepair.NotCleanReason(Result)
@@ -1200,7 +1205,7 @@ namespace g3
                 UlpFactor = like.UlpFactor, AbsoluteTolerance = like.AbsoluteTolerance,
                 MaxDisplacement = like.MaxDisplacement, DegenerateArea = like.DegenerateArea, DegenerateAreaDiagonal = like.DegenerateAreaDiagonal, MaxPairTests = like.MaxPairTests,
                 PairTestsDefectScale = like.PairTestsDefectScale, PairTestsMaxGrowth = like.PairTestsMaxGrowth,
-                KeepWhenEmptied = like.KeepWhenEmptied, ConflictSearch = conflictSearch, OrderVariant = variant
+                KeepWhenEmptied = like.KeepWhenEmptied, RemoveMisplacedParts = like.RemoveMisplacedParts, ConflictSearch = conflictSearch, OrderVariant = variant
             };
         }
 
@@ -1637,6 +1642,7 @@ namespace g3
                 DMesh3 beforeRepair = RoundingRetryOrders > 0 ? new DMesh3(Result, false, MeshComponents.VertexNormals) : null;
                 Rounding = new MeshRoundingRepair(Result) {
                     SharedPositionsTouch = true, FixedVertexF = (v) => v < fixedV.Length && fixedV[v], FixedWhereCoarse = false,
+                    RemoveMisplacedParts = true,
                     PointIdF = (v) => v < pointId.Length ? pointId[v] : -1, ConflictSearch = RoundingConflictSearch ?? StrictRounding,
                     // (the input points are doubles, so the rounding leaves them where they are: the triangles with three
                     // of them are exact triangles of the arrangement)
