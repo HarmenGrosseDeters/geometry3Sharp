@@ -73,37 +73,42 @@ namespace geometry3Sharp.Tests
             Assert.Fail("the phases do not add up to the whole in any of " + misses.Count + " runs: " + string.Join("; ", misses));
         }
 
-        [Fact]
-        public void TheFinalChecksAndTheFrameArePhasesAndThePhasesAddUpToTheWhole()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
+        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        public class WallClock
         {
-            // (one untimed run first, a hypothesis for #2668: on net48 the first Apply() may jit glue code between the timed phases, which is in
-            // the whole but in no phase; the failing run missed the tolerance by 1 ms. The tolerance below is unchanged; a residual flake from
-            // millisecond truncation or scheduler pauses is possible)
-            Assert.True(new MeshRobustRepair(Scene(3, true)).Apply());
-            var repair = new MeshRobustRepair(Scene(3, true));
-            var sw = Stopwatch.StartNew();
-            bool ok = repair.Apply();
-            long total = sw.ElapsedMilliseconds;
-            var ph = repair.PhaseMilliseconds;
-            string keys = string.Join(", ", ph.Keys) + "; " + repair.ResultReason;
-            Assert.True(ok, keys);
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh, true));
-            Assert.True(repair.ComponentsFlippedByNesting > 0);
-            foreach (string k in new[] { "rest", "lost_parts", "nesting", "frame" })     // (frame: an extent of 18, scaled into [1, 2))
-                Assert.True(ph.ContainsKey(k), k + " missing: " + keys);
-            AssertPhasesAddUp(repair, total, () => new MeshRobustRepair(Scene(3, true)));
-        }
+            [Fact]
+            public void TheFinalChecksAndTheFrameArePhasesAndThePhasesAddUpToTheWhole()
+            {
+                // (one untimed run first, a hypothesis for #2668: on net48 the first Apply() may jit glue code between the timed phases, which is in
+                // the whole but in no phase; the failing run missed the tolerance by 1 ms. The tolerance below is unchanged; a residual flake from
+                // millisecond truncation or scheduler pauses is possible)
+                Assert.True(new MeshRobustRepair(Scene(3, true)).Apply());
+                var repair = new MeshRobustRepair(Scene(3, true));
+                var sw = Stopwatch.StartNew();
+                bool ok = repair.Apply();
+                long total = sw.ElapsedMilliseconds;
+                var ph = repair.PhaseMilliseconds;
+                string keys = string.Join(", ", ph.Keys) + "; " + repair.ResultReason;
+                Assert.True(ok, keys);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh, true));
+                Assert.True(repair.ComponentsFlippedByNesting > 0);
+                foreach (string k in new[] { "rest", "lost_parts", "nesting", "frame" })     // (frame: an extent of 18, scaled into [1, 2))
+                    Assert.True(ph.ContainsKey(k), k + " missing: " + keys);
+                AssertPhasesAddUp(repair, total, () => new MeshRobustRepair(Scene(3, true)));
+            }
 
-        // #2668: a run that misses by a stall is repeated; one that misses and is not repeated fails
-        [Fact]
-        public void AssertPhasesAddUp_RepeatsAMissingRun_AndFailsWhenNoRunAddsUp()
-        {
-            var stalled = new MeshRobustRepair(Scene(3, true));
-            Assert.True(stalled.Apply());
-            long sum = TopLevelSum(stalled.PhaseMilliseconds);
-            long total = sum + 100 + stalled.PhaseMilliseconds.Count;           // 100 ms in no phase, as in a stalled run
-            AssertPhasesAddUp(stalled, total, () => new MeshRobustRepair(Scene(3, true)));       // the repeat adds up
-            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertPhasesAddUp(stalled, total, () => new MeshRobustRepair(Scene(3, true)), 0));
+            // #2668: a run that misses by a stall is repeated; one that misses and is not repeated fails
+            [Fact]
+            public void AssertPhasesAddUp_RepeatsAMissingRun_AndFailsWhenNoRunAddsUp()
+            {
+                var stalled = new MeshRobustRepair(Scene(3, true));
+                Assert.True(stalled.Apply());
+                long sum = TopLevelSum(stalled.PhaseMilliseconds);
+                long total = sum + 100 + stalled.PhaseMilliseconds.Count;           // 100 ms in no phase, as in a stalled run
+                AssertPhasesAddUp(stalled, total, () => new MeshRobustRepair(Scene(3, true)));       // the repeat adds up
+                Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertPhasesAddUp(stalled, total, () => new MeshRobustRepair(Scene(3, true)), 0));
+            }
         }
 
         [Fact]

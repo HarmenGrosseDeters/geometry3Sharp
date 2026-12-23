@@ -349,34 +349,61 @@ namespace geometry3Sharp.Tests
             Assert.Equal(sphere.TriangleCount, rr.Mesh.TriangleCount);
         }
 
-        [Fact]
-        public void SmallAndLargeModel_SmoothedFill_SameRefinement()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
+        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        public class WallClock
         {
-            // https://github.com/pmp-library/pmp-library/issues/67: the refinement of a small hole fill on a small mesh
-            // added millions of vertices. Rebuilt: the smoothed hole fill of MeshAutoRepair on a sphere with a cap
-            // removed, 1e-3 and 1e3 in size, and 2^-10, 2^10 (compared with size 1 bit for bit). Correct: the fill's size
-            // is bounded by the hole, not by an absolute constant, so all sizes give the same triangles.
-            int count = -1;
-            DMesh3 unit = null;
-            foreach (double size in new[] { 1.0, 1e-3, 1e3, 1.0 / 1024, 1024 }) {
-                DMesh3 sphere = Sphere(Vector3d.Zero, 1, 8);
-                MeshTransforms.Scale(sphere, size);
-                DMesh3 input = Copy(sphere);
-                foreach (int t in sphere.TriangleIndices().ToArray())
-                    if (sphere.GetTriCentroid(t).Normalized.z > 0.8)
-                        input.RemoveTriangle(t, false);
-                var sw = Stopwatch.StartNew();
-                Expect(nameof(SmallAndLargeModel_SmoothedFill_SameRefinement), AutoOutcome(input, SphereVolume(sphere), 0.03, out DMesh3 repaired, MeshAutoRepair.HoleFillModes.Smoothed, sphere));
-                Assert.True(repaired.TriangleCount < 2 * sphere.TriangleCount, $"size {size}: {repaired.TriangleCount} triangles");
-                Assert.True(sw.Elapsed.TotalSeconds < 60, $"size {size}: {sw.Elapsed.TotalSeconds} s");
-                if (count < 0) count = repaired.TriangleCount;
-                Assert.Equal(count, repaired.TriangleCount);
-                if (size == 1) unit = repaired;
-                else if (size == 1.0 / 1024 || size == 1024) {
-                    DMesh3 back = Copy(repaired);
-                    MeshTransforms.Scale(back, 1 / size);
-                    Assert.Equal("", Invariance.Difference(unit, back));
+            [Fact]
+            public void SmallAndLargeModel_SmoothedFill_SameRefinement()
+            {
+                // https://github.com/pmp-library/pmp-library/issues/67: the refinement of a small hole fill on a small mesh
+                // added millions of vertices. Rebuilt: the smoothed hole fill of MeshAutoRepair on a sphere with a cap
+                // removed, 1e-3 and 1e3 in size, and 2^-10, 2^10 (compared with size 1 bit for bit). Correct: the fill's size
+                // is bounded by the hole, not by an absolute constant, so all sizes give the same triangles.
+                int count = -1;
+                DMesh3 unit = null;
+                foreach (double size in new[] { 1.0, 1e-3, 1e3, 1.0 / 1024, 1024 }) {
+                    DMesh3 sphere = Sphere(Vector3d.Zero, 1, 8);
+                    MeshTransforms.Scale(sphere, size);
+                    DMesh3 input = Copy(sphere);
+                    foreach (int t in sphere.TriangleIndices().ToArray())
+                        if (sphere.GetTriCentroid(t).Normalized.z > 0.8)
+                            input.RemoveTriangle(t, false);
+                    var sw = Stopwatch.StartNew();
+                    Expect(nameof(SmallAndLargeModel_SmoothedFill_SameRefinement), AutoOutcome(input, SphereVolume(sphere), 0.03, out DMesh3 repaired, MeshAutoRepair.HoleFillModes.Smoothed, sphere));
+                    Assert.True(repaired.TriangleCount < 2 * sphere.TriangleCount, $"size {size}: {repaired.TriangleCount} triangles");
+                    Assert.True(sw.Elapsed.TotalSeconds < 60, $"size {size}: {sw.Elapsed.TotalSeconds} s");
+                    if (count < 0) count = repaired.TriangleCount;
+                    Assert.Equal(count, repaired.TriangleCount);
+                    if (size == 1) unit = repaired;
+                    else if (size == 1.0 / 1024 || size == 1024) {
+                        DMesh3 back = Copy(repaired);
+                        MeshTransforms.Scale(back, 1 / size);
+                        Assert.Equal("", Invariance.Difference(unit, back));
+                    }
                 }
+            }
+
+            [Fact]
+            public void RingOfBoxes_LastNearlyCoincidesWithTheFirst()
+            {
+                // https://github.com/elalish/manifold/issues/1309: a ring of 9 boxes, each rotated about an axis by 45
+                // degrees more than the last, so the 9th matches the first only up to the rounding of the rotation; the
+                // near-duplicate overlapping shells made the cleanup hang or crash. Correct: a clean result of the union
+                // (the 8 boxes; the 9th adds only rounding).
+                var input = new DMesh3();
+                double single = 0;
+                for (int i = 0; i < 9; ++i) {
+                    DMesh3 box = Box(new Vector3d(3, -0.5, -0.5), new Vector3d(4, 0.5, 0.5));
+                    single = ResultChecks.Volume(box);
+                    var q = new Quaterniond(Vector3d.AxisZ, 45.0 * i);
+                    MeshTransforms.Rotate(box, Vector3d.Zero, q);
+                    new MeshEditor(input).AppendMesh(box);
+                }
+                var sw = Stopwatch.StartNew();
+                Expect(nameof(RingOfBoxes_LastNearlyCoincidesWithTheFirst), RobustOutcome(input, 8 * single, 1e-6, out var rr));
+                Assert.Equal(8, Components(rr.Mesh));
+                Assert.True(sw.Elapsed.TotalSeconds < 120);
             }
         }
 
@@ -453,28 +480,6 @@ namespace geometry3Sharp.Tests
             // moves the volume by about that much)
             Expect(nameof(TwoOpenBoxesTouchingAtAHoleCorner), RobustOutcome(input, 1 + 6, 1e-4, out var rr));
             Assert.Equal(2, Components(rr.Mesh));
-        }
-
-        [Fact]
-        public void RingOfBoxes_LastNearlyCoincidesWithTheFirst()
-        {
-            // https://github.com/elalish/manifold/issues/1309: a ring of 9 boxes, each rotated about an axis by 45
-            // degrees more than the last, so the 9th matches the first only up to the rounding of the rotation; the
-            // near-duplicate overlapping shells made the cleanup hang or crash. Correct: a clean result of the union
-            // (the 8 boxes; the 9th adds only rounding).
-            var input = new DMesh3();
-            double single = 0;
-            for (int i = 0; i < 9; ++i) {
-                DMesh3 box = Box(new Vector3d(3, -0.5, -0.5), new Vector3d(4, 0.5, 0.5));
-                single = ResultChecks.Volume(box);
-                var q = new Quaterniond(Vector3d.AxisZ, 45.0 * i);
-                MeshTransforms.Rotate(box, Vector3d.Zero, q);
-                new MeshEditor(input).AppendMesh(box);
-            }
-            var sw = Stopwatch.StartNew();
-            Expect(nameof(RingOfBoxes_LastNearlyCoincidesWithTheFirst), RobustOutcome(input, 8 * single, 1e-6, out var rr));
-            Assert.Equal(8, Components(rr.Mesh));
-            Assert.True(sw.Elapsed.TotalSeconds < 120);
         }
 
         // ---------------------------------------------------------------------------------------------------------------

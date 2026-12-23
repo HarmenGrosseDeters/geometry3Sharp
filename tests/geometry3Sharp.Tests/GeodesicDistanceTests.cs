@@ -254,27 +254,32 @@ namespace geometry3Sharp.Tests
             Assert.Single(path);
         }
 
-        [Fact]
-        public void IsolatedVertices_AreIgnored()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
+        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        public class WallClock
         {
-            DMesh3 mesh = Grid(-20, -20, 20, 20, 41, (x, y) => 0);
-            int iso = mesh.AppendVertex(new Vector3d(500, 500, 0));
-            int src = NearestVertex(mesh, Vector3d.Zero);
-            var geo = new MeshGeodesicDistance(mesh);
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            Assert.True(geo.Compute(new[] { src }));
-            // (stalled: 20000 iterations, minutes; the bound leaves room for a loaded machine)
-            Assert.True(sw.ElapsedMilliseconds < 30000, $"{sw.ElapsedMilliseconds} ms");
-            Assert.True(double.IsNaN(geo.Distance[iso]));
-            foreach (int vid in mesh.VertexIndices()) {
-                if (vid == iso) continue;
-                double exact = mesh.GetVertex(vid).Length;
-                Assert.True(Math.Abs(geo.Distance[vid] - exact) < 0.02 * exact + 0.5);
+            [Fact]
+            public void IsolatedVertices_AreIgnored()
+            {
+                DMesh3 mesh = Grid(-20, -20, 20, 20, 41, (x, y) => 0);
+                int iso = mesh.AppendVertex(new Vector3d(500, 500, 0));
+                int src = NearestVertex(mesh, Vector3d.Zero);
+                var geo = new MeshGeodesicDistance(mesh);
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                Assert.True(geo.Compute(new[] { src }));
+                // (stalled: 20000 iterations, minutes; the bound leaves room for a loaded machine)
+                Assert.True(sw.ElapsedMilliseconds < 30000, $"{sw.ElapsedMilliseconds} ms");
+                Assert.True(double.IsNaN(geo.Distance[iso]));
+                foreach (int vid in mesh.VertexIndices()) {
+                    if (vid == iso) continue;
+                    double exact = mesh.GetVertex(vid).Length;
+                    Assert.True(Math.Abs(geo.Distance[vid] - exact) < 0.02 * exact + 0.5);
+                }
+                // an isolated source does not disturb the others
+                Assert.True(geo.Compute(new[] { src, iso }));
+                Assert.Equal(0, geo.Distance[iso]);
+                Assert.True(Math.Abs(geo.Distance[NearestVertex(mesh, new Vector3d(10, 0, 0))] - 10) < 0.7);
             }
-            // an isolated source does not disturb the others
-            Assert.True(geo.Compute(new[] { src, iso }));
-            Assert.Equal(0, geo.Distance[iso]);
-            Assert.True(Math.Abs(geo.Distance[NearestVertex(mesh, new Vector3d(10, 0, 0))] - 10) < 0.7);
         }
 
         [Fact]

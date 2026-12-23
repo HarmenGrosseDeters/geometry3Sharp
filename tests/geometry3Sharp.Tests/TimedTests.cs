@@ -57,21 +57,37 @@ namespace geometry3Sharp.Tests
             } finally { Volatile.Write(ref stop, 1); }
         }
 
-        [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void BlockedWorker_TripsTheWallCeiling(bool beatsFirst)
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
+        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        public class WallClock
         {
-            var release = new ManualResetEventSlim();
-            try {
-                var sw = Stopwatch.StartNew();
-                Assert.False(Timed.MakesProgress(beat => {
-                    if (beatsFirst) beat();
-                    release.Wait();
-                }, TimeSpan.FromSeconds(1), null, out string tripped, wallCeiling: TimeSpan.FromMilliseconds(400)));
-                Assert.Equal("no progress for 0.4 s of wall time (ceiling)", tripped);
-                Assert.True(sw.Elapsed >= TimeSpan.FromMilliseconds(400));
-            } finally { release.Set(); }
+            [Theory]
+            [InlineData(true)]
+            [InlineData(false)]
+            public void BlockedWorker_TripsTheWallCeiling(bool beatsFirst)
+            {
+                var release = new ManualResetEventSlim();
+                try {
+                    var sw = Stopwatch.StartNew();
+                    Assert.False(Timed.MakesProgress(beat => {
+                        if (beatsFirst) beat();
+                        release.Wait();
+                    }, TimeSpan.FromSeconds(1), null, out string tripped, wallCeiling: TimeSpan.FromMilliseconds(400)));
+                    Assert.Equal("no progress for 0.4 s of wall time (ceiling)", tripped);
+                    Assert.True(sw.Elapsed >= TimeSpan.FromMilliseconds(400));
+                } finally { release.Set(); }
+            }
+
+            [Fact]
+            public void Finishes_AWorkerThatBlocksForever_FailsAtTheWallCeiling()
+            {
+                var release = new ManualResetEventSlim();
+                try {
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    Assert.False(Timed.Finishes(() => release.Wait(), TimeSpan.FromSeconds(0.2), TimeSpan.FromSeconds(1)));
+                    Assert.InRange(sw.Elapsed.TotalSeconds, 0.9, 30);
+                } finally { release.Set(); }
+            }
         }
 
         [Fact]
@@ -183,17 +199,6 @@ namespace geometry3Sharp.Tests
                 // (an endless loop: it burns CPU; the wall ceiling of 60 s is only a safety net for the test)
                 Assert.False(Timed.Finishes(() => { while (!stop.IsSet) Thread.SpinWait(200); }, TimeSpan.FromSeconds(0.5), TimeSpan.FromSeconds(60)));
             } finally { stop.Set(); }
-        }
-
-        [Fact]
-        public void Finishes_AWorkerThatBlocksForever_FailsAtTheWallCeiling()
-        {
-            var release = new ManualResetEventSlim();
-            try {
-                var sw = System.Diagnostics.Stopwatch.StartNew();
-                Assert.False(Timed.Finishes(() => release.Wait(), TimeSpan.FromSeconds(0.2), TimeSpan.FromSeconds(1)));
-                Assert.InRange(sw.Elapsed.TotalSeconds, 0.9, 30);
-            } finally { release.Set(); }
         }
     }
 }

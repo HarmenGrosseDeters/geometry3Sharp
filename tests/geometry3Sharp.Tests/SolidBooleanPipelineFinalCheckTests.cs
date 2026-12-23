@@ -327,20 +327,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal(20000, SolidBooleanPipeline.FinalCheckPairCap);
         }
 
-        [Fact]
-        public void AHeavilySelfIntersectingResult_FinishesFast_AndGivesTheReason()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
+        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        public class WallClock
         {
-            // two spheres of 40 thousand triangles that nearly coincide, one turned: the surfaces cross all over (far above the cap of pairs)
-            DMesh3 a = Sphere(80, Vector3d.Zero), b = Sphere(80, Vector3d.Zero);
-            MeshTransforms.Rotate(b, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(0.3, 0.5, 0.8).Normalized, 1.0));
-            DMesh3 m = Together(a, b);
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            SolidBooleanReport r = Check(m);
-            watch.Stop();
-            Assert.Equal("self-intersections", r.NotCleanReason);
-            Assert.Equal(-1, r.SelfIntersectingTriangles);
-            Assert.False(r.OnlyContacts);
-            Assert.True(watch.ElapsedMilliseconds < 5000, "the final check took " + watch.ElapsedMilliseconds + " ms");
+            [Fact]
+            public void AHeavilySelfIntersectingResult_FinishesFast_AndGivesTheReason()
+            {
+                // two spheres of 40 thousand triangles that nearly coincide, one turned: the surfaces cross all over (far above the cap of pairs)
+                DMesh3 a = Sphere(80, Vector3d.Zero), b = Sphere(80, Vector3d.Zero);
+                MeshTransforms.Rotate(b, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(0.3, 0.5, 0.8).Normalized, 1.0));
+                DMesh3 m = Together(a, b);
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                SolidBooleanReport r = Check(m);
+                watch.Stop();
+                Assert.Equal("self-intersections", r.NotCleanReason);
+                Assert.Equal(-1, r.SelfIntersectingTriangles);
+                Assert.False(r.OnlyContacts);
+                Assert.True(watch.ElapsedMilliseconds < 5000, "the final check took " + watch.ElapsedMilliseconds + " ms");
+            }
         }
 
         [Fact]

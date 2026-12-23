@@ -301,30 +301,35 @@ namespace geometry3Sharp.Tests
             return input;
         }
 
-        /// <summary>
-        /// Work bound (review of PR 2): a run that the Steiner limit stopped in the first phase leaves fans of thousands of triangles;
-        /// the relocation skips such a run, and stars above <see cref="QualityMesh2.Refiner.MaxRelocationDegree"/> triangles, so the
-        /// maximum angle costs about what the run without it costs (before: 72 s at the limit 10 000 against 0.4 s without MaxAngle)
-        /// </summary>
-        [Fact]
-        public void SteinerLimitedRun_RelocationWithinTheWorkBound()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
+        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        public class WallClock
         {
-            var input = Square16(0, 6, true);
-            QualityMesh2 M(double? maxAngle) => new QualityMesh2 { MinAngle = 20, MaxAngle = maxAngle, SizeFunction = (x, y) => 0.5 + 0.2 * x, SteinerLimit = 10000 };
-            var w0 = System.Diagnostics.Stopwatch.StartNew();
-            var none = M(null).Compute(input);
-            w0.Stop();
-            Assert.True(none.Mesh.SteinerLimitReached);
-            QualityMesh2.Refiner.RelocatedForTests = 0;
-            var w1 = System.Diagnostics.Stopwatch.StartNew();
-            var with = M(150).Compute(input);
-            w1.Stop();
-            Assert.Equal(Triangulation2Status.Success, with.Status);
-            Assert.True(with.Mesh.SteinerLimitReached);
-            // (a run stopped by the limit is not relocated: the second phase cannot insert anything there either)
-            Assert.Equal(0, QualityMesh2.Refiner.RelocatedForTests);
-            Assert.True(w1.ElapsedMilliseconds < 5 * w0.ElapsedMilliseconds + 1000 && w1.ElapsedMilliseconds < 5000,
-                "MaxAngle 150: " + w1.ElapsedMilliseconds + " ms, without: " + w0.ElapsedMilliseconds + " ms");
+            /// <summary>
+            /// Work bound (review of PR 2): a run that the Steiner limit stopped in the first phase leaves fans of thousands of triangles;
+            /// the relocation skips such a run, and stars above <see cref="QualityMesh2.Refiner.MaxRelocationDegree"/> triangles, so the
+            /// maximum angle costs about what the run without it costs (before: 72 s at the limit 10 000 against 0.4 s without MaxAngle)
+            /// </summary>
+            [Fact]
+            public void SteinerLimitedRun_RelocationWithinTheWorkBound()
+            {
+                var input = Square16(0, 6, true);
+                QualityMesh2 M(double? maxAngle) => new QualityMesh2 { MinAngle = 20, MaxAngle = maxAngle, SizeFunction = (x, y) => 0.5 + 0.2 * x, SteinerLimit = 10000 };
+                var w0 = System.Diagnostics.Stopwatch.StartNew();
+                var none = M(null).Compute(input);
+                w0.Stop();
+                Assert.True(none.Mesh.SteinerLimitReached);
+                QualityMesh2.Refiner.RelocatedForTests = 0;
+                var w1 = System.Diagnostics.Stopwatch.StartNew();
+                var with = M(150).Compute(input);
+                w1.Stop();
+                Assert.Equal(Triangulation2Status.Success, with.Status);
+                Assert.True(with.Mesh.SteinerLimitReached);
+                // (a run stopped by the limit is not relocated: the second phase cannot insert anything there either)
+                Assert.Equal(0, QualityMesh2.Refiner.RelocatedForTests);
+                Assert.True(w1.ElapsedMilliseconds < 5 * w0.ElapsedMilliseconds + 1000 && w1.ElapsedMilliseconds < 5000,
+                    "MaxAngle 150: " + w1.ElapsedMilliseconds + " ms, without: " + w0.ElapsedMilliseconds + " ms");
+            }
         }
 
         /// <summary>

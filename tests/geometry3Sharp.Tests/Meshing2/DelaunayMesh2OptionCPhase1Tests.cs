@@ -649,22 +649,27 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        [Fact]
-        public void AdversarialRotatedDiagonal_MeetsTimeAndWorkBound()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
+        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        public class WallClock
         {
-            int n = 16384;
-            var pts = MakeAdversarial("rotated_diagonal", n);
-            // Warm-up JIT
-            _ = new DelaunayMesh2 { MaxThreads = 2, ParallelMinPoints = 16384, DivideAndConquer = true }.Compute(pts);
+            [Fact]
+            public void AdversarialRotatedDiagonal_MeetsTimeAndWorkBound()
+            {
+                int n = 16384;
+                var pts = MakeAdversarial("rotated_diagonal", n);
+                // Warm-up JIT
+                _ = new DelaunayMesh2 { MaxThreads = 2, ParallelMinPoints = 16384, DivideAndConquer = true }.Compute(pts);
 
-            var sw = Stopwatch.StartNew();
-            var res = new DelaunayMesh2 { MaxThreads = 2, ParallelMinPoints = 16384, DivideAndConquer = true }.Compute(pts);
-            sw.Stop();
+                var sw = Stopwatch.StartNew();
+                var res = new DelaunayMesh2 { MaxThreads = 2, ParallelMinPoints = 16384, DivideAndConquer = true }.Compute(pts);
+                sw.Stop();
 
-            Assert.Equal(Triangulation2Status.Success, res.Status);
-            Assert.True(res.Mesh.IsValid(out string why), why);
-            Assert.True(sw.Elapsed.TotalMilliseconds < 3000.0, $"Rotated diagonal {n} took {sw.Elapsed.TotalMilliseconds:F1} ms");
-            Assert.InRange(res.Mesh.TriangleCount, n - 2, 2 * n - 2);
+                Assert.Equal(Triangulation2Status.Success, res.Status);
+                Assert.True(res.Mesh.IsValid(out string why), why);
+                Assert.True(sw.Elapsed.TotalMilliseconds < 3000.0, $"Rotated diagonal {n} took {sw.Elapsed.TotalMilliseconds:F1} ms");
+                Assert.InRange(res.Mesh.TriangleCount, n - 2, 2 * n - 2);
+            }
         }
 
         [Fact]

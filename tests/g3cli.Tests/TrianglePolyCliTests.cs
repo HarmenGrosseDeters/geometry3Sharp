@@ -270,25 +270,30 @@ namespace g3cli.Tests
             Assert.Contains(info.Notes, n => n.Contains("cross or touch"));
         }
 
-        [Fact]
-        public void Rings_AVertexOfHighDegree()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
+        [Collection(g3cli.Tests.WallClockCollection.Name)]
+        public class WallClock
         {
-            // a wheel: 2000 spokes from the hub to a rim of 2000 points (on an integer polygon): one ring, the rim
-            int n = 2000;
-            var xy = new List<double> { 0, 0 };
-            var segs = new List<int[]>();
-            for (int i = 0; i < n; ++i) {
-                double a = 2 * Math.PI * i / n;
-                xy.Add(Math.Round(1e6 * Math.Cos(a))); xy.Add(Math.Round(1e6 * Math.Sin(a)));
-                segs.Add(new[] { 1, i + 2 });
-                segs.Add(new[] { i + 2, (i + 1) % n + 2 });
+            [Fact]
+            public void Rings_AVertexOfHighDegree()
+            {
+                // a wheel: 2000 spokes from the hub to a rim of 2000 points (on an integer polygon): one ring, the rim
+                int n = 2000;
+                var xy = new List<double> { 0, 0 };
+                var segs = new List<int[]>();
+                for (int i = 0; i < n; ++i) {
+                    double a = 2 * Math.PI * i / n;
+                    xy.Add(Math.Round(1e6 * Math.Cos(a))); xy.Add(Math.Round(1e6 * Math.Sin(a)));
+                    segs.Add(new[] { 1, i + 2 });
+                    segs.Add(new[] { i + 2, (i + 1) % n + 2 });
+                }
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var input = TrianglePolyFormat.ReadPoly(Poly(xy.ToArray(), segs.ToArray()), null, false, out var info);
+                Assert.Equal(1, info.Loops);
+                Assert.Equal(n, input.Rings[0].Vertices.Length);
+                Assert.DoesNotContain(0, input.Rings[0].Vertices);
+                Assert.True(sw.Elapsed.TotalSeconds < 20, "reading took " + sw.Elapsed);
             }
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            var input = TrianglePolyFormat.ReadPoly(Poly(xy.ToArray(), segs.ToArray()), null, false, out var info);
-            Assert.Equal(1, info.Loops);
-            Assert.Equal(n, input.Rings[0].Vertices.Length);
-            Assert.DoesNotContain(0, input.Rings[0].Vertices);
-            Assert.True(sw.Elapsed.TotalSeconds < 20, "reading took " + sw.Elapsed);
         }
 
         [Fact]

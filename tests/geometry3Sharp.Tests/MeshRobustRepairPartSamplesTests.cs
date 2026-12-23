@@ -156,25 +156,30 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new int[] { 0 }, MeshRobustRepairPartSamples.Take(m).Count);
         }
 
-        // very many corners in one place, all of them loose: the time stays about linear, and they are one part
-        [Fact]
-        public void ManyLooseTriangles_AtOnePole_AreJoined_InShortTime()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
+        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        public class WallClock
         {
-            const int n = 20000;
-            var rnd = new Random(3);
-            var m = new DMesh3();
-            for (int i = 0; i < n; ++i) {
-                double a = 2 * Math.PI * i / n;
-                Vector3d d = new Vector3d(Math.Cos(a), Math.Sin(a), 0), e = new Vector3d(-d.y, d.x, 0);
-                Vector3d near = 1e-3 * new Vector3d(rnd.NextDouble(), rnd.NextDouble(), rnd.NextDouble());
-                m.AppendTriangle(m.AppendVertex(near), m.AppendVertex(d - 0.3 * e), m.AppendVertex(d + 0.3 * e + new Vector3d(0, 0, 1)));
+            // very many corners in one place, all of them loose: the time stays about linear, and they are one part
+            [Fact]
+            public void ManyLooseTriangles_AtOnePole_AreJoined_InShortTime()
+            {
+                const int n = 20000;
+                var rnd = new Random(3);
+                var m = new DMesh3();
+                for (int i = 0; i < n; ++i) {
+                    double a = 2 * Math.PI * i / n;
+                    Vector3d d = new Vector3d(Math.Cos(a), Math.Sin(a), 0), e = new Vector3d(-d.y, d.x, 0);
+                    Vector3d near = 1e-3 * new Vector3d(rnd.NextDouble(), rnd.NextDouble(), rnd.NextDouble());
+                    m.AppendTriangle(m.AppendVertex(near), m.AppendVertex(d - 0.3 * e), m.AppendVertex(d + 0.3 * e + new Vector3d(0, 0, 1)));
+                }
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                int parts;
+                MeshRobustRepairPartSamples.parts_by_position(m, out parts);
+                double ms = watch.Elapsed.TotalMilliseconds;
+                Assert.Equal(1, parts);
+                Assert.True(ms < 3000, ms + " ms");
             }
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            int parts;
-            MeshRobustRepairPartSamples.parts_by_position(m, out parts);
-            double ms = watch.Elapsed.TotalMilliseconds;
-            Assert.Equal(1, parts);
-            Assert.True(ms < 3000, ms + " ms");
         }
 
         // loose triangles that fit are one part, beside cracks those whose boxes meet. An open sheet has no solid

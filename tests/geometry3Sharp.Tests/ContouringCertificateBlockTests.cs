@@ -310,13 +310,18 @@ namespace geometry3Sharp.Tests
             Assert.False(WindingContouring.block_candidate(refined, new List<Vector3i> { new Vector3i(5, 5, 5) }, 2, B, none));
         }
 
-        [Fact]
-        public void IsBall_LargeCluster_IsFast()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
+        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        public class WallClock
         {
-            // a flat layer of 60 x 60 cells (a refused region along a face in a grid plane): linear, not quadratic in its faces
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            Assert.True(ContouringTopologyCertificate.IsBall(Cells(0, 59, 0, 59, 0, 0)));
-            Assert.True(sw.ElapsedMilliseconds < 2000, sw.ElapsedMilliseconds + " ms");
+            [Fact]
+            public void IsBall_LargeCluster_IsFast()
+            {
+                // a flat layer of 60 x 60 cells (a refused region along a face in a grid plane): linear, not quadratic in its faces
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                Assert.True(ContouringTopologyCertificate.IsBall(Cells(0, 59, 0, 59, 0, 0)));
+                Assert.True(sw.ElapsedMilliseconds < 2000, sw.ElapsedMilliseconds + " ms");
+            }
         }
 
         // ---- end to end ----

@@ -210,19 +210,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(-1, none);
         }
 
-        [Fact]
-        public void TryLocate_ScalesToLargeMeshes()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
+        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        public class WallClock
         {
-            var r = new Random(3);
-            var p = Enumerable.Range(0, 100000).Select(_ => new Vector2d(r.NextDouble(), r.NextDouble())).ToArray();
-            var m = Mesh(p).Mesh;
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            for (int i = 0; i < 2000; ++i) {
-                var q = new Vector2d(r.NextDouble(), r.NextDouble());
-                if (m.TryLocate(q, out int t)) Assert.True(InClosed(m, t, q));
+            [Fact]
+            public void TryLocate_ScalesToLargeMeshes()
+            {
+                var r = new Random(3);
+                var p = Enumerable.Range(0, 100000).Select(_ => new Vector2d(r.NextDouble(), r.NextDouble())).ToArray();
+                var m = Mesh(p).Mesh;
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                for (int i = 0; i < 2000; ++i) {
+                    var q = new Vector2d(r.NextDouble(), r.NextDouble());
+                    if (m.TryLocate(q, out int t)) Assert.True(InClosed(m, t, q));
+                }
+                // a linear scan per query would take seconds; the walk takes well under one
+                Assert.True(watch.Elapsed.TotalSeconds < 10, watch.Elapsed.ToString());
             }
-            // a linear scan per query would take seconds; the walk takes well under one
-            Assert.True(watch.Elapsed.TotalSeconds < 10, watch.Elapsed.ToString());
         }
 
         [Fact]

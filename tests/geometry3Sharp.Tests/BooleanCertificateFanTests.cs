@@ -334,22 +334,30 @@ namespace geometry3Sharp.Tests
             Assert.True(checkedSources >= 2, $"{checkedSources} sources with a piece straddling several triangles");
         }
 
-        /// <summary>
-        /// The scaling of #1632: 120 slices (480 input triangles each, 15878 classified pieces; C2 took 32 s before, 4.8 s after). Nightly: the
-        /// boolean, C0 and C1 take a few seconds on their own, and the run is what is checked (the cost, not a verdict).
-        /// </summary>
-        [Fact]
-        [Trait("Category", "Nightly")]
-        public void ShiftedFan_120Slices_C2Finishes_Nightly()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
+        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        public class WallClock
         {
-            DMesh3 a = Cylinder(120);
-            BooleanCertificate c = Run(a, Shifted(a, 2), Ops.Union);
-            Assert.Equal("", c.CheckInputs());
-            Assert.Equal("", c.CheckPieces());
-            var sw = Stopwatch.StartNew();
-            Assert.Equal("", c.CheckEmbedding());
-            log.WriteLine($"C2 {sw.ElapsedMilliseconds} ms, {c.EmbeddingPairs} pairs");
-            Assert.True(sw.ElapsedMilliseconds < 20000, $"C2 {sw.ElapsedMilliseconds} ms");
+            readonly ITestOutputHelper log;
+            public WallClock(ITestOutputHelper log) { this.log = log; }
+
+            /// <summary>
+            /// The scaling of #1632: 120 slices (480 input triangles each, 15878 classified pieces; C2 took 32 s before, 4.8 s after). Nightly: the
+            /// boolean, C0 and C1 take a few seconds on their own, and the run is what is checked (the cost, not a verdict).
+            /// </summary>
+            [Fact]
+            [Trait("Category", "Nightly")]
+            public void ShiftedFan_120Slices_C2Finishes_Nightly()
+            {
+                DMesh3 a = Cylinder(120);
+                BooleanCertificate c = Run(a, Shifted(a, 2), Ops.Union);
+                Assert.Equal("", c.CheckInputs());
+                Assert.Equal("", c.CheckPieces());
+                var sw = Stopwatch.StartNew();
+                Assert.Equal("", c.CheckEmbedding());
+                log.WriteLine($"C2 {sw.ElapsedMilliseconds} ms, {c.EmbeddingPairs} pairs");
+                Assert.True(sw.ElapsedMilliseconds < 20000, $"C2 {sw.ElapsedMilliseconds} ms");
+            }
         }
 
         // ---------------------------------------------------------------- C5 (#1683)

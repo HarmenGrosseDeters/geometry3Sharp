@@ -228,45 +228,50 @@ namespace geometry3Sharp.Tests.Spatial
             foreach (AxisAlignedBox2d box in live.Values) Assert.True(tree.Extent.Min.x <= box.Min.x && tree.Extent.Min.y <= box.Min.y && tree.Extent.Max.x >= box.Max.x && tree.Extent.Max.y >= box.Max.y);
         }
 
-        [Fact]
-        public void InsertingInSortedOrder_DoesNotRebuildEachTime()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
+        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        public class WallClock
         {
-            // 20000 of them took 22 s when every insert beyond the extent rebuilt the tree. Now tens of milliseconds.
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            var line = new LooseQuadtree2d();
-            var diagonal = new PointQuadtree2d();
-            for (int i = 0; i < 20000; ++i) {
-                line.Insert(new AxisAlignedBox2d(new Vector2d(i, 0)));
-                diagonal.Insert(new Vector3d(-i, -i, 0));
+            [Fact]
+            public void InsertingInSortedOrder_DoesNotRebuildEachTime()
+            {
+                // 20000 of them took 22 s when every insert beyond the extent rebuilt the tree. Now tens of milliseconds.
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                var line = new LooseQuadtree2d();
+                var diagonal = new PointQuadtree2d();
+                for (int i = 0; i < 20000; ++i) {
+                    line.Insert(new AxisAlignedBox2d(new Vector2d(i, 0)));
+                    diagonal.Insert(new Vector3d(-i, -i, 0));
+                }
+                Assert.True(watch.Elapsed.TotalSeconds < 5, $"took {watch.Elapsed.TotalSeconds} s");
+                Assert.Equal(new AxisAlignedBox2d(0, 0, 19999, 0), line.Extent);
+                Assert.Equal(new AxisAlignedBox2d(-19999, -19999, 0, 0), diagonal.Extent);
+                var found = new List<int>();
+                line.QueryRectangle(new AxisAlignedBox2d(7000, 0, 7001, 0), found);
+                Assert.Equal(new[] { 7000, 7001 }, found.OrderBy(i => i));
             }
-            Assert.True(watch.Elapsed.TotalSeconds < 5, $"took {watch.Elapsed.TotalSeconds} s");
-            Assert.Equal(new AxisAlignedBox2d(0, 0, 19999, 0), line.Extent);
-            Assert.Equal(new AxisAlignedBox2d(-19999, -19999, 0, 0), diagonal.Extent);
-            var found = new List<int>();
-            line.QueryRectangle(new AxisAlignedBox2d(7000, 0, 7001, 0), found);
-            Assert.Equal(new[] { 7000, 7001 }, found.OrderBy(i => i));
-        }
 
-        [Fact]
-        public void RemovingByValue_UsesTheIndex_AndTakesTheFirstEqualItem()
-        {
-            // A scan of the whole list per removal: 40000 removals out of 120000 items took minutes.
-            Vector3d[] points = Enumerable.Range(0, 120000).Select(i => new Vector3d(i % 400, i / 400, 0)).ToArray();
-            var tree = new PointQuadtree2d(points);
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            for (int i = 0; i < 120000; i += 3) Assert.True(tree.Remove(points[i]));
-            Assert.True(watch.Elapsed.TotalSeconds < 5, $"took {watch.Elapsed.TotalSeconds} s");
-            Assert.Equal(80000, tree.Count);
+            [Fact]
+            public void RemovingByValue_UsesTheIndex_AndTakesTheFirstEqualItem()
+            {
+                // A scan of the whole list per removal: 40000 removals out of 120000 items took minutes.
+                Vector3d[] points = Enumerable.Range(0, 120000).Select(i => new Vector3d(i % 400, i / 400, 0)).ToArray();
+                var tree = new PointQuadtree2d(points);
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                for (int i = 0; i < 120000; i += 3) Assert.True(tree.Remove(points[i]));
+                Assert.True(watch.Elapsed.TotalSeconds < 5, $"took {watch.Elapsed.TotalSeconds} s");
+                Assert.Equal(80000, tree.Count);
 
-            Vector3d p = new Vector3d(1000, 1000, 5);
-            int a = tree.Insert(p), b = tree.Insert(p), c = tree.Insert(p);
-            Assert.False(tree.Remove(new Vector3d(1000, 1000, 6))); // same bounds, other z
-            Assert.True(tree.Remove(b));
-            Assert.True(tree.Remove(p));
-            Assert.False(tree.ContainsId(a));
-            Assert.True(tree.ContainsId(c));
-            Assert.True(tree.Remove(p));
-            Assert.False(tree.Remove(p));
+                Vector3d p = new Vector3d(1000, 1000, 5);
+                int a = tree.Insert(p), b = tree.Insert(p), c = tree.Insert(p);
+                Assert.False(tree.Remove(new Vector3d(1000, 1000, 6))); // same bounds, other z
+                Assert.True(tree.Remove(b));
+                Assert.True(tree.Remove(p));
+                Assert.False(tree.ContainsId(a));
+                Assert.True(tree.ContainsId(c));
+                Assert.True(tree.Remove(p));
+                Assert.False(tree.Remove(p));
+            }
         }
 
         [Fact]

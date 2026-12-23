@@ -169,22 +169,39 @@ namespace geometry3Sharp.Tests
             Assert.Empty(MeshPostRepairCleanup.FindInvertedComponents(b));
         }
 
-        [Fact]
-        public void OpenBodies_ManyOpenTriangles_StayCheap()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
+        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        public class WallClock
         {
-            // one closed outward sphere next to a soup of 20k large open triangles: no closed component is inside-out, so
-            // the open ones are never looked at (before the fix: a sweep over all of them, seconds)
-            DMesh3 m = Sphere(1);
-            var rnd = new Random(1);
-            for (int i = 0; i < 20000; ++i) {
-                // (overlapping in x, so the box sweep would keep them all active)
-                Func<Vector3d> r = () => new Vector3d(3 + rnd.NextDouble(), rnd.NextDouble(), rnd.NextDouble());
-                int x = m.AppendVertex(r()), y = m.AppendVertex(r()), z = m.AppendVertex(r());
-                m.AppendTriangle(x, y, z);
+            [Fact]
+            public void OpenBodies_ManyOpenTriangles_StayCheap()
+            {
+                // one closed outward sphere next to a soup of 20k large open triangles: no closed component is inside-out, so
+                // the open ones are never looked at (before the fix: a sweep over all of them, seconds)
+                DMesh3 m = Sphere(1);
+                var rnd = new Random(1);
+                for (int i = 0; i < 20000; ++i) {
+                    // (overlapping in x, so the box sweep would keep them all active)
+                    Func<Vector3d> r = () => new Vector3d(3 + rnd.NextDouble(), rnd.NextDouble(), rnd.NextDouble());
+                    int x = m.AppendVertex(r()), y = m.AppendVertex(r()), z = m.AppendVertex(r());
+                    m.AppendTriangle(x, y, z);
+                }
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                Assert.Empty(MeshPostRepairCleanup.FindInvertedComponents(m));
+                Assert.True(sw.ElapsedMilliseconds < 2000, $"{sw.ElapsedMilliseconds} ms");
             }
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            Assert.Empty(MeshPostRepairCleanup.FindInvertedComponents(m));
-            Assert.True(sw.ElapsedMilliseconds < 2000, $"{sw.ElapsedMilliseconds} ms");
+
+            [Fact]
+            public void ManyComponents_SideBySide_Fast()
+            {
+                // 20000 cubes in a row: the sweep finds no enclosing boxes without comparing all pairs
+                DMesh3 mesh = new DMesh3();
+                for (int i = 0; i < 20000; ++i)
+                    MeshEditor.Append(mesh, Cube(new Vector3d(2 * i, 0, 0), 1));
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                Assert.Empty(MeshPostRepairCleanup.FindInvertedComponents(mesh));
+                Assert.True(timer.ElapsedMilliseconds < 20000, $"{timer.ElapsedMilliseconds} ms");
+            }
         }
 
         [Fact]
@@ -574,18 +591,6 @@ namespace geometry3Sharp.Tests
                     Assert.True(n == 0, $"inwards {inwards}, cavity at {min}, {sim.Name}: {n} flagged");
                 }
             }
-        }
-
-        [Fact]
-        public void ManyComponents_SideBySide_Fast()
-        {
-            // 20000 cubes in a row: the sweep finds no enclosing boxes without comparing all pairs
-            DMesh3 mesh = new DMesh3();
-            for (int i = 0; i < 20000; ++i)
-                MeshEditor.Append(mesh, Cube(new Vector3d(2 * i, 0, 0), 1));
-            var timer = System.Diagnostics.Stopwatch.StartNew();
-            Assert.Empty(MeshPostRepairCleanup.FindInvertedComponents(mesh));
-            Assert.True(timer.ElapsedMilliseconds < 20000, $"{timer.ElapsedMilliseconds} ms");
         }
 
         [Fact]

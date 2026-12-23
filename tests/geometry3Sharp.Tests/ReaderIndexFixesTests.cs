@@ -100,19 +100,24 @@ namespace geometry3Sharp.Tests
             Assert.Empty(builder.Meshes);
         }
 
-        [Fact]
-        public void PLY_ElementWithoutPropertiesAndAHugeCount_IsSkippedAtOnce()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
+        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        public class WallClock
         {
-            // a 250-byte file took 25 s: the loop ran over 2^31 elements that have nothing to read
-            string ply = "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\n"
-                + "element foo 2147483647\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n"
-                + "0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n";
-            var timer = System.Diagnostics.Stopwatch.StartNew();
-            DMesh3Builder builder;
-            IOReadResult r = Read(new PLYFormatReader(), ply, out builder);
-            Assert.True(r.code == IOCode.Ok, r.message);
-            Assert.Equal(1, builder.Meshes.Single().TriangleCount);
-            Assert.True(timer.ElapsedMilliseconds < 2000, timer.ElapsedMilliseconds + " ms");
+            [Fact]
+            public void PLY_ElementWithoutPropertiesAndAHugeCount_IsSkippedAtOnce()
+            {
+                // a 250-byte file took 25 s: the loop ran over 2^31 elements that have nothing to read
+                string ply = "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\n"
+                    + "element foo 2147483647\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n"
+                    + "0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n";
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                DMesh3Builder builder;
+                IOReadResult r = Read(new PLYFormatReader(), ply, out builder);
+                Assert.True(r.code == IOCode.Ok, r.message);
+                Assert.Equal(1, builder.Meshes.Single().TriangleCount);
+                Assert.True(timer.ElapsedMilliseconds < 2000, timer.ElapsedMilliseconds + " ms");
+            }
         }
 
         [Fact]
