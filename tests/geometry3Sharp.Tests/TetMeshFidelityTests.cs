@@ -56,6 +56,7 @@ namespace geometry3Sharp.Tests
         {
             TetMeshFidelity f = TetMeshFidelity.Measure(BoxTets(4, 2, 0.5), Box(new Vector3d(4, 2, 1)));
             Assert.Equal(-0.5, f.VolumeDrift);
+            f.Judge(BoxTets(4, 2, 0.5), Box(new Vector3d(4, 2, 1))); Assert.Equal(0.5, f.VolumeError);
             Assert.Equal(0.0, f.MaxBoundaryVertexToInput);
             Assert.Equal(0.5, f.MaxInputVertexToBoundary);
         }
@@ -87,7 +88,7 @@ namespace geometry3Sharp.Tests
         public void ThinSlab_ReportsItsDrift(double relativeOffset, double drift, double distance)
         {
             DMesh3 slab = Box(new Vector3d(3000, 3000, 35));
-            var op = new MeshTetrahedralization(slab) { RelativeOffset = relativeOffset };
+            var op = new MeshTetrahedralization(slab) { MaxVolumeError = 0, RequireSameTopology = false, RelativeOffset = relativeOffset };
             Assert.True(op.Compute(), op.Error);
             TetMeshFidelity f = TetMeshFidelity.Measure(op.Result, slab);
             Assert.InRange(f.VolumeDrift, drift - 0.02, drift + 0.02);
@@ -138,6 +139,462 @@ namespace geometry3Sharp.Tests
             TetMeshFidelity f = TetMeshFidelity.Measure(BoxTets(4, 2, 0.5), box);
             Assert.Equal(-0.5, f.VolumeDrift);
             Assert.Equal(0.5, f.MaxInputVertexToBoundary);
+        }
+
+        // ---- MaxVolumeError: no plain Success for tets that do not follow the input (#2964) ----
+
+        static DMesh3 Slab() => Box(new Vector3d(3000, 3000, 35));
+        static MeshTetrahedralization Run(DMesh3 m, double limit, Action<MeshTetrahedralization> set = null)
+        {
+            var tm = new MeshTetrahedralization(m) { MaxVolumeError = limit, RequireSameTopology = false }; set?.Invoke(tm);
+            bool ok = tm.Compute(); Assert.Equal(tm.Status == MeshTetrahedralization.TetStatus.Success, ok);
+            return tm;
+        }
+        static void AssertSameTets(TetMesh3 a, TetMesh3 b, double scale = 1)
+        {
+            Assert.Equal(a.Tets, b.Tets); Assert.Equal(a.BoundaryTriangles, b.BoundaryTriangles); Assert.Equal(a.Vertices.ConvertAll(v => v * scale), b.Vertices);
+        }
+
+        [Fact]
+        public void TheLimitIsOnByDefault() { var t = new MeshTetrahedralization(Slab()); Assert.Equal(0.05, t.MaxVolumeError); Assert.True(t.RequireSameTopology); Assert.Equal(0, t.MaxRelativeDistance); }
+
+        [Fact]
+        public void ThinSlab_AboveTheLimit_IsNoSuccess()
+        {
+            MeshTetrahedralization plain = Run(Slab(), 0), tm = Run(Slab(), 0.05, t => t.FidelityRetries = 0);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, plain.Status); Assert.True(double.IsNaN(plain.Fidelity.VolumeError)); Assert.Null(plain.Error);
+            Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status);
+            Assert.InRange(tm.Fidelity.VolumeError, 0.40, 0.42); Assert.Equal(tm.Fidelity.VolumeDrift, tm.Fidelity.VolumeError);
+            Assert.Contains("40.78 %", tm.Error); Assert.Contains("MaxVolumeError = 5 %", tm.Error);
+            AssertSameTets(plain.Result, tm.Result); Assert.NotNull(tm.Targets); Assert.DoesNotContain("fidelity_retries", tm.Counts.Keys);
+        }
+
+        [Fact]
+        public void BelowTheLimit_TheResultIsTheSameAsWithoutOne()
+        {
+            DMesh3 cube = Box(new Vector3d(1, 1, 1)); MeshTetrahedralization plain = Run(cube, 0), tm = Run(cube, 0.05);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status); AssertSameTets(plain.Result, tm.Result); Assert.Equal(plain.Counts, tm.Counts);
+            Assert.InRange(tm.Fidelity.VolumeError, 0.01, 0.03);
+            foreach (double off in new[] { -1, double.NaN, double.PositiveInfinity }) Assert.True(double.IsNaN(Run(cube, off).Fidelity.VolumeError));
+        }
+
+        [Fact]
+        public void AFinerTryRepairsThePlate_AndLeavesTheOptions()
+        {
+            DMesh3 plate = Box(new Vector3d(10, 10, 0.4)); MeshTetrahedralization tm = Run(plate, 0.05);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status); Assert.Null(TetMeshQuality.NotValidReason(tm.Result)); Assert.Null(tm.Error);
+            Assert.Equal(1, tm.Counts["fidelity_retries"]); Assert.InRange(tm.Fidelity.VolumeError, 0, 0.05);
+            Assert.Equal(40, tm.RelativeAlpha); Assert.Equal(600, tm.RelativeOffset); Assert.True(tm.UsedAlpha < plate.GetBounds().DiagonalLength / 99);
+            AssertSameTets(new Func<TetMesh3>(() => { var f = new MeshTetrahedralization(plate) { RelativeAlpha = 100, RelativeOffset = 2400 }; f.Compute(); return f.Result; })(), tm.Result);
+            // again on the same instance, and after a limit no try can reach: the best try, named as not following
+            TetMesh3 first = tm.Result; tm.MaxVolumeError = 1e-4; tm.FidelityRetries = 1; Assert.False(tm.Compute());
+            Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status); AssertSameTets(first, tm.Result); Assert.Equal(40, tm.RelativeAlpha);
+            tm.MaxVolumeError = 0.05; Assert.True(tm.Compute()); Assert.Null(tm.Error); AssertSameTets(first, tm.Result);
+        }
+
+        [Fact]
+        public void SimilaritiesGiveTheSameAnswer()
+        {
+            // two boxes side by side: the sampled error, not the signed volume
+            DMesh3 m = Box(new Vector3d(4, 4, 0.1)), other = Box(new Vector3d(4, 4, 0.1)); MeshTransforms.Translate(other, new Vector3d(0, 0, 3)); MeshEditor.Append(m, other);
+            MeshTetrahedralization first = Run(m, 0.05, t => t.FidelityRetries = 0); Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, first.Status);
+            Assert.InRange(first.Fidelity.VolumeError / first.Fidelity.VolumeDrift, 0.95, 1.05);
+            foreach (Similarity s in Similarity.All()) {
+                MeshTetrahedralization tm = Run(Invariance.Transformed(m, s), 0.05, t => t.FidelityRetries = 0);
+                Assert.Equal(first.Status, tm.Status);
+                if (s.IsExact) { AssertSameTets(first.Result, tm.Result, s.Scale); Assert.Equal(first.Fidelity.VolumeError, tm.Fidelity.VolumeError); }
+                else Assert.InRange(tm.Fidelity.VolumeError / tm.Fidelity.VolumeDrift, 0.9, 1.1);       // (another box, so another offset and drift)
+            }
+        }
+
+        [Theory, InlineData("one box"), InlineData("overlapping"), InlineData("nested"), InlineData("open"), InlineData("inside out"), InlineData("nested inside out")]
+        public void ExcessVolume_WhereTheSignedVolumeSaysNothing(string name)
+        {
+            // the tets of a box of 8 x 4 x 2.5 around a solid of 8 x 4 x 2: a quarter too much
+            DMesh3 m = Box(new Vector3d(4, 2, 1));
+            switch (name) {
+                case "overlapping": m = Box(new Vector3d(3, 2, 1)); MeshTransforms.Translate(m, new Vector3d(-1, 0, 0)); { DMesh3 b = Box(new Vector3d(3, 2, 1)); MeshTransforms.Translate(b, new Vector3d(1, 0, 0)); MeshEditor.Append(m, b); } break;
+                case "nested": case "nested inside out": MeshEditor.Append(m, Box(new Vector3d(3, 1, 0.5))); if (name != "nested") m.ReverseOrientation(); break;
+                case "open": { DMesh3 fine = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(4, 2, 1)), EdgeVertices = 8 }.Generate().MakeDMesh(); fine.RemoveTriangle(5); m = fine; break; }
+                case "inside out": m.ReverseOrientation(); break;
+            }
+            TetMesh3 tets = BoxTets(4, 2, 1.25); TetMeshFidelity f = TetMeshFidelity.Measure(tets, m); Assert.True(double.IsNaN(f.VolumeError));
+            f.Judge(tets, m);
+            Assert.InRange(f.VolumeError, 0.23, 0.27); Assert.InRange(f.ExcessVolume, 0.23, 0.27); Assert.InRange(f.MissingVolume, 0, 1e-3); if (name == "one box" || name == "inside out") Assert.Equal(Math.Abs(f.VolumeDrift), f.VolumeError);
+            if (name == "overlapping" || name.StartsWith("nested")) Assert.True(f.VolumeDrift < 0.1, "the signed volume was right: no case for this test");
+        }
+
+        [Fact]
+        public void ASheetEnclosesNothing_AndIsReported()
+        {
+            var sheet = new DMesh3(); foreach (var (x, y) in new[] { (0, 0), (1, 0), (1, 1), (0, 1) }) sheet.AppendVertex(new Vector3d(x, y, 0)); sheet.AppendTriangle(0, 1, 2); sheet.AppendTriangle(0, 2, 3);
+            MeshTetrahedralization tm = Run(sheet, 0.05, t => t.FidelityRetries = 0);
+            Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status); Assert.True(tm.Fidelity.VolumeError > 1);
+            // no finer try: it could not get closer
+            MeshTetrahedralization again = Run(sheet, 0.05); Assert.DoesNotContain("fidelity_retries", again.Counts.Keys); AssertSameTets(tm.Result, again.Result);
+        }
+
+        [Fact]
+        public void ATryThatIsNoBetter_IsDropped()
+        {
+            // two boxes 1e-5 apart stay joined at every try: the first one, with the fewest tets, is the result
+            DMesh3 m = Box(new Vector3d(1, 1, 1)), b = Box(new Vector3d(1, 1, 1)); MeshTransforms.Translate(b, new Vector3d(2.00001, 0, 0)); MeshEditor.Append(m, b);
+            MeshTetrahedralization one = Run(m, 0, t => { t.RequireSameTopology = true; t.FidelityRetries = 0; t.Improve = false; });
+            MeshTetrahedralization tm = Run(m, 0, t => { t.RequireSameTopology = true; t.FidelityRetries = 1; t.Improve = false; });
+            Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status); Assert.Equal(1, tm.Counts["fidelity_retries"]); Assert.True(tm.UsedAlpha <= one.UsedAlpha); Assert.True(tm.Fidelity.VolumeError <= one.Fidelity.VolumeError);
+        }
+
+        [Fact]
+        public void ATargetTetCountIsNotOverriddenByFinerTries()
+        {
+            MeshTetrahedralization tm = Run(Box(new Vector3d(1, 1, 1)), 1e-4, t => t.TargetTetCount = 2000);
+            Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status); Assert.DoesNotContain("fidelity_retries", tm.Counts.Keys);
+        }
+
+        [Fact]
+        public void CancelledInATry_IsCancelled()
+        {
+            DMesh3 plate = Box(new Vector3d(10, 10, 0.4)); int calls = 0; Run(plate, 0, t => t.CancelF = () => { ++calls; return false; });
+            int n = 0; MeshTetrahedralization tm = Run(plate, 0.05, t => t.CancelF = () => ++n > calls + 5);
+            // the first try stays (as with TargetTetCount)
+            Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status); AssertSameTets(Run(plate, 0).Result, tm.Result); Assert.True(tm.Fidelity.VolumeError > 0.05); Assert.Equal(1, tm.Counts["fidelity_retries"]); Assert.Equal(40, tm.RelativeAlpha); Assert.Equal(600, tm.RelativeOffset);
+        }
+
+        // a plate with a through hole, narrower than the default alpha, whose volume is small
+        static DMesh3 Drilled(double hole, double shift = 0)
+        {
+            // ring around the square hole, both sides; the corners 0..3 outside, 4..7 hole, the same + 8 on top
+            var m = new DMesh3();
+            for (int k = 0; k < 2; ++k) { foreach (double r in new[] { 1, hole }) foreach (var (x, y) in new[] { (-1, -1), (1, -1), (1, 1), (-1, 1) }) m.AppendVertex(new Vector3d(shift + r * x, r * y, 0.4 * k)); }
+            for (int i = 0; i < 4; ++i) {
+                int j = (i + 1) % 4;
+                m.AppendTriangle(i, i + 4, j + 4); m.AppendTriangle(i, j + 4, j); m.AppendTriangle(i + 8, j + 12, i + 12); m.AppendTriangle(i + 8, j + 8, j + 12);
+                m.AppendTriangle(i, j, j + 8); m.AppendTriangle(i, j + 8, i + 8); m.AppendTriangle(i + 4, j + 12, j + 4); m.AppendTriangle(i + 4, i + 12, j + 12);
+            }
+            Assert.True(m.IsClosed()); return m;
+        }
+
+        [Fact]
+        public void AFilledHole_IsSeenByTheTopology_AndAFinerTryKeepsIt()
+        {
+            DMesh3 m = Drilled(0.03);
+            // the volume does not see it: 0.1 % of the part
+            Assert.True(Run(m, 0.1).Fidelity.Topology == TetMeshFidelity.TopologyResult.Different);
+            MeshTetrahedralization no = Run(m, 0, t => { t.RequireSameTopology = true; t.FidelityRetries = 0; });
+            Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, no.Status); Assert.Contains("a hole of the input is filled", no.Error); Assert.DoesNotContain("volume", no.Error);
+            MeshTetrahedralization yes = Run(m, 0, t => t.RequireSameTopology = true);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, yes.Status); Assert.Equal(TetMeshFidelity.TopologyResult.Same, yes.Fidelity.Topology);
+            Assert.Equal(1, MeshMeasurements.Genus(yes.Result.ToSurfaceMesh()).Genus);
+        }
+
+        [Fact]
+        public void PartsJoinedByTheWrap_AreADifferentTopology()
+        {
+            DMesh3 m = Box(new Vector3d(1, 1, 1)), b = Box(new Vector3d(1, 1, 1)); MeshTransforms.Translate(b, new Vector3d(2.005, 0, 0)); MeshEditor.Append(m, b);
+            Assert.Equal(TetMeshFidelity.TopologyResult.Different, Run(m, 0, t => { t.RequireSameTopology = true; t.FidelityRetries = 0; }).Fidelity.Topology);
+        }
+
+        [Fact]
+        public void ADeepPocket_IsSeenByTheDistance()
+        {
+            // the wall of a blind hole: the drilled plate closed by a floor would do; here the through hole, whose edge in the middle of the depth has vertices
+            DMesh3 m = Drilled(0.03); foreach (int e in new System.Collections.Generic.List<int>(m.EdgeIndices())) { Index2i v = m.GetEdgeV(e); if (v.b == v.a + 8 && v.a >= 4) m.SplitEdge(e, out DMesh3.EdgeSplitInfo _); }
+            MeshTetrahedralization no = Run(m, 0, t => { t.MaxRelativeDistance = 0.02; t.FidelityRetries = 0; });
+            Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, no.Status); Assert.Contains("of the diagonal apart (MaxRelativeDistance = 2 %)", no.Error);
+            Assert.Equal(Math.Max(no.Fidelity.MaxBoundaryVertexToInput, no.Fidelity.MaxInputVertexToBoundary), no.Fidelity.SurfaceDistance);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, Run(m, 0, t => t.MaxRelativeDistance = 0.02).Status);
+            // the same for the surface inside out: the outside is then on the other side of the normals
+            var turned = new DMesh3(m); turned.ReverseOrientation();
+            TetMeshFidelity f = TetMeshFidelity.Measure(no.Result, turned); f.Judge(no.Result, turned); Assert.Equal(no.Fidelity.SurfaceDistance, f.SurfaceDistance);
+        }
+
+        [Theory, InlineData("nested"), InlineData("overlapping"), InlineData("open"), InlineData("grown")]
+        public void NoFalseAlarm_ForShellsInsideTheSolid(string name)
+        {
+            DMesh3 m = Box(new Vector3d(4, 2, 1));
+            switch (name) {
+                case "nested": MeshEditor.Append(m, Box(new Vector3d(3, 1, 0.5))); break;
+                case "overlapping": m = Box(new Vector3d(3, 2, 1)); MeshTransforms.Translate(m, new Vector3d(-1, 0, 0)); { DMesh3 b = Box(new Vector3d(3, 2, 1)); MeshTransforms.Translate(b, new Vector3d(1, 0, 0)); MeshEditor.Append(m, b); } break;
+                case "open": m.RemoveTriangle(0); break;
+            }
+            TetMesh3 tets = BoxTets(4, 2, 1.25); TetMeshFidelity f = TetMeshFidelity.Measure(tets, m); Assert.True(double.IsNaN(f.SurfaceDistance)); Assert.Equal(TetMeshFidelity.TopologyResult.NotComparable, f.Topology);
+            f.Judge(tets, m);
+            Assert.InRange(f.SurfaceDistance, 0.2499, 0.2501);          // (the vertices of the inner box are 0.75 from the boundary)
+            Assert.Equal(name == "overlapping" || name == "open" ? TetMeshFidelity.TopologyResult.NotComparable : TetMeshFidelity.TopologyResult.Same, f.Topology);
+        }
+
+        [Fact]
+        public void AHoleFilledAndAPartJoined_DoNotCancelOut()
+        {
+            // plate with a hole (Euler number 0) and a box (2), joined and filled: one shell with 2
+            DMesh3 m = Drilled(0.03), b = Box(new Vector3d(0.5, 0.5, 0.2)); MeshTransforms.Translate(b, new Vector3d(1.505, 0, 0.2)); MeshEditor.Append(m, b);
+            MeshTetrahedralization tm = Run(m, 0, t => { t.RequireSameTopology = true; t.FidelityRetries = 0; }); DMesh3 surface = tm.Result.ToSurfaceMesh();
+            Assert.Equal(0, MeshMeasurements.Genus(surface).Genus); Assert.Single(MeshConnectedComponents.Separate(surface));
+            Assert.Equal(TetMeshFidelity.TopologyResult.Different, tm.Fidelity.Topology);
+        }
+
+        [Fact]
+        public void PartsThatShareAVertex_AreNotCompared()
+        {
+            DMesh3 a = Box(new Vector3d(1, 1, 1)), m = new DMesh3(); var ids = new System.Collections.Generic.Dictionary<Vector3d, int>();
+            int id(Vector3d p) { if (!ids.TryGetValue(p, out int i)) ids[p] = i = m.AppendVertex(p); return i; }
+            foreach (Vector3d o in new[] { Vector3d.Zero, new Vector3d(2, 2, 2) }) foreach (int t in a.TriangleIndices()) { Index3i i = a.GetTriangle(t); m.AppendTriangle(id(a.GetVertex(i.a) + o), id(a.GetVertex(i.b) + o), id(a.GetVertex(i.c) + o)); }
+            Assert.Equal(15, m.VertexCount); Assert.True(m.IsClosed());
+            TetMesh3 tets = BoxTets(4, 4, 4); TetMeshFidelity f = TetMeshFidelity.Measure(tets, m); f.Judge(tets, m); Assert.Equal(TetMeshFidelity.TopologyResult.NotComparable, f.Topology);
+        }
+
+        [Fact]
+        public void ACavityFilledOnRequest_IsNoVolumeError()
+        {
+            DMesh3 m = Box(new Vector3d(1, 1, 1)), c = Box(new Vector3d(0.6, 0.6, 0.6)); c.ReverseOrientation(); MeshEditor.Append(m, c);
+            MeshTetrahedralization tm = Run(m, 0.05, t => { t.FillEnclosedCavities = true; t.RequireSameTopology = true; t.MaxRelativeDistance = 0.02; });
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status); Assert.DoesNotContain("fidelity_retries", tm.Counts.Keys);
+            Assert.InRange(tm.Fidelity.VolumeError, 0.01, 0.03); Assert.Equal(TetMeshFidelity.TopologyResult.Same, tm.Fidelity.Topology);
+        }
+
+        // a box of 2 x 2 x 2, its end twisted through itself: closed, oriented, one part, and its signed volume counts the end as negative
+        static DMesh3 Twisted()
+        {
+            DMesh3 m = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)), EdgeVertices = 12 }.Generate().MakeDMesh(); new MergeCoincidentEdges(m).Apply();
+            foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); double u = (p.x - 0.4) / 0.6; if (u > 0) m.SetVertex(v, new Vector3d(p.x + 2 * u, p.y * (1 - 2 * u), p.z)); }
+            return m;
+        }
+
+        [Fact]
+        public void APartThatCrossesItself_IsMeasuredBySamples()
+        {
+            MeshTetrahedralization tm = Run(Twisted(), 0.05);
+            Assert.True(tm.Fidelity.VolumeDrift > 0.5, "the signed volume was right: no case for this test"); Assert.True(tm.Mesh.IsClosed());
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status); Assert.DoesNotContain("fidelity_retries", tm.Counts.Keys); Assert.InRange(tm.Fidelity.VolumeError, 0.01, 0.05);
+        }
+
+        [Fact]
+        public void AWorseFinerTryIsNotKept()
+        {
+            // the first wrap closes the opening, the finer ones enter (the stop for that is off here) and leave a shell of the box
+            DMesh3 m = OpenBox(0.4); void set(MeshTetrahedralization t) { t.RelativeAlpha = 8; t.RelativeOffset = 100; t.StopAtOpenings = false; t.Improve = false; }
+            MeshTetrahedralization first = Run(m, 1e-3, t => { set(t); t.FidelityRetries = 0; }), tm = Run(m, 1e-3, set);
+            Assert.InRange(first.Fidelity.MissingVolume, 0, 0.01); Assert.InRange(first.Fidelity.VolumeError, 0.01, 0.15);
+            Assert.Equal(2, tm.Counts["fidelity_retries"]); Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status);
+            MeshTetrahedralization finer = Run(m, 0, t => { t.RelativeAlpha = 40; t.RelativeOffset = 100 * 25.0 / 3; t.Improve = false; }); finer.Fidelity.Judge(finer.Result, m);
+            Assert.InRange(finer.Fidelity.MissingVolume, 0.8, 1); Assert.True(finer.Fidelity.VolumeError > 0.8);
+            AssertSameTets(first.Result, tm.Result); Assert.Equal(first.Fidelity.VolumeError, tm.Fidelity.VolumeError);
+        }
+
+        [Theory, InlineData(1, 0.5, 2, 0.1, true), InlineData(2, 0.1, 1, 0.5, false), InlineData(1, 0.1, 1, 0.2, true), InlineData(1, 0.2, 1, 0.1, false), InlineData(1, 0.1, 1, 0.1, false)]
+        public void TheBestTryMissesTheFewestLimits_ThenHasTheSmallestError(int misses, double error, int bestMisses, double bestError, bool better)
+        {
+            Assert.Equal(better, MeshTetrahedralization.Better(misses, error, bestMisses, bestError));
+        }
+
+        [Fact]
+        public void MissingVolume_CountsWhereOpenPartsOverlapOnce()
+        {
+            // x from -1 to 1 and from 0 to 2, together 12; the tets fill x from -1 to 0, so 8 of 12 are missing (12 of 16 if the overlap counts twice)
+            DMesh3 m = OpenBox(0.3), b = OpenBox(0.3); MeshTransforms.Translate(b, new Vector3d(1, 0, 0)); MeshEditor.Append(m, b);
+            TetMesh3 half = BoxTets(0.5, 1, 1); for (int i = 0; i < half.Vertices.Count; ++i) half.Vertices[i] -= new Vector3d(0.5, 0, 0);
+            TetMeshFidelity f = TetMeshFidelity.Measure(half, m); f.Judge(half, m);
+            Assert.InRange(f.MissingVolume, 0.65, 0.685); Assert.InRange(f.ExcessVolume, 0, 0.01); Assert.InRange(f.VolumeError, 0.65, 0.69);
+        }
+
+        // (review of PR 3390) a small open part next to a big closed one: a shell of it is less than a tenth of the volume
+        static DMesh3 PlateAndOpenBox(double half)
+        {
+            DMesh3 m = Box(new Vector3d(3, 3, 0.12)), b = OpenBox(4 * half); MeshTransforms.Scale(b, 0.5); MeshTransforms.Translate(b, new Vector3d(0, 0, 2)); MeshEditor.Append(m, b); return m;
+        }
+        static double VolumeAbove(TetMesh3 m, double z)
+        {
+            double v = 0; foreach (Index4i t in m.Tets) { Vector3d a = m.Vertices[t.a]; if (a.z > z) v += Math.Abs((m.Vertices[t.b] - a).Dot((m.Vertices[t.c] - a).Cross(m.Vertices[t.d] - a))) / 6; }
+            return v;
+        }
+
+        [Theory, InlineData(0.15), InlineData(0.2)]
+        public void AnOpenPartIsNotLostInAFinerTry(double half)
+        {
+            DMesh3 m = PlateAndOpenBox(half); MeshTetrahedralization tm = Run(m, 0.05, t => t.Improve = false);
+            Assert.Equal(1, tm.Counts["fidelity_retries"]); Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status); Assert.Contains("opening", tm.Error);
+            Assert.InRange(VolumeAbove(tm.Result, 1), 0.95, 1.15);
+        }
+
+        [Fact]
+        public void AFinerTryThatLostAnOpenPart_IsJudgedByWhatIsMissing()
+        {
+            // the same without the stop: extra volume alone would be within the limit
+            DMesh3 m = PlateAndOpenBox(0.2); MeshTetrahedralization finer = Run(m, 0, t => { t.RelativeAlpha = 100; t.RelativeOffset = 2400; t.Improve = false; }); finer.Fidelity.Judge(finer.Result, m);
+            Assert.True(VolumeAbove(finer.Result, 1) < 0.2); Assert.True(finer.Fidelity.ExcessVolume < 0.05); Assert.InRange(finer.Fidelity.MissingVolume, 0.08, 0.1); Assert.InRange(finer.Fidelity.VolumeError, 0.08, 0.15);
+        }
+
+        [Fact]
+        public void AnOpenPartMissingInTheFirstTry_IsNoSuccess()
+        {
+            // a cube of 4 and a cube of 2 without its lid, a tenth of the volume, which the first wrap enters already
+            DMesh3 m = Box(new Vector3d(2, 2, 2)), b = OpenBox(2); MeshTransforms.Translate(b, new Vector3d(4, 0, 0)); MeshEditor.Append(m, b);
+            MeshTetrahedralization tm = Run(m, 0.05, t => t.Improve = false);
+            Assert.True(tm.Fidelity.ExcessVolume < 0.05); Assert.InRange(tm.Fidelity.MissingVolume, 0.07, 0.11); Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status); Assert.Contains("opening", tm.Error);
+        }
+
+        // (second review) a square bar once around a circle that overlaps itself by one segment: the solid is seg / (seg + 1) of the signed volume
+        static DMesh3 Bar(int seg)
+        {
+            var m = new DMesh3(); int n = seg + 1;
+            for (int i = 0; i <= n; ++i) {
+                double a = 2 * Math.PI * i / seg;
+                foreach (var (r, z) in new[] { (0.7, -0.3), (1.3, -0.3), (1.3, 0.3), (0.7, 0.3) }) m.AppendVertex(new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z));
+            }
+            for (int i = 0; i < n; ++i) for (int k = 0; k < 4; ++k) { int a = 4 * i + k, b = 4 * i + (k + 1) % 4; m.AppendTriangle(a, a + 4, b); m.AppendTriangle(b, a + 4, b + 4); }
+            m.AppendTriangle(0, 1, 2); m.AppendTriangle(0, 2, 3); int e = 4 * n; m.AppendTriangle(e, e + 2, e + 1); m.AppendTriangle(e, e + 3, e + 2);
+            return m;
+        }
+
+        [Theory, InlineData(50, 400), InlineData(50, 230), InlineData(36, 210)]
+        public void APartThatCrossesItselfALittle_IsNotMeasuredByTheSignedVolume(int seg, double offset)
+        {
+            DMesh3 m = Bar(seg); double solid = Math.Abs(TetMeshFidelity.SignedVolume(m)) * seg / (seg + 1);
+            MeshTetrahedralization t = Run(m, 0.05, x => { x.RelativeOffset = offset; x.FidelityRetries = 0; x.Improve = false; });
+            double real = (Math.Abs(TetMeshFidelity.SignedVolume(t.Result.ToSurfaceMesh())) - solid) / solid;
+            Assert.True(real > 0.055); Assert.InRange(t.Fidelity.VolumeError, real - 0.012, real + 0.012); Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, t.Status);
+        }
+
+        // (second review) a closed cube of 2 and many open boxes of 0.5 far apart; the tets are the cube alone, so all the boxes are missing
+        [Theory, InlineData(12, 50, false), InlineData(17, 50, false), InlineData(25, 50, false), InlineData(17, 2000, false), InlineData(1100, 3, true)]
+        public void ManyOpenPartsFarApart_AreMeasuredOneByOne(int count, double spacing, bool cannotTell)
+        {
+            DMesh3 m = Box(new Vector3d(1, 1, 1)), box = OpenBox(0.6); MeshTransforms.Scale(box, 0.25);
+            if (count > 100) { box = Box(new Vector3d(0.25, 0.25, 0.25)); box.RemoveTriangle(3); }
+            for (int i = 1; i <= count; ++i) { var b = new DMesh3(box); MeshTransforms.Translate(b, new Vector3d(spacing * (i % 5), spacing * (i / 5), 3)); MeshEditor.Append(m, b); }
+            TetMesh3 cube = BoxTets(1, 1, 1); TetMeshFidelity f = TetMeshFidelity.Measure(cube, m); f.Judge(cube, m);
+            if (cannotTell) { Assert.True(double.IsNaN(f.MissingVolume)); Assert.True(double.IsNaN(f.VolumeError)); return; }
+            double real = count * 0.125 / (8 + count * 0.125); Assert.InRange(f.MissingVolume, 0.93 * real, 1.02 * real);
+        }
+
+        [Fact]
+        public void ALargeOpenPartAmongManyTinyOnes_IsMeasured()
+        {
+            // more open parts than are sampled: the largest come first, the tiny ones left over have next to no volume
+            DMesh3 m = Box(new Vector3d(1, 1, 1)), tiny = Box(new Vector3d(0.01, 0.01, 0.01)), open = OpenBox(0.3); tiny.RemoveTriangle(3);
+            for (int i = 0; i < 1050; ++i) { var b = new DMesh3(tiny); MeshTransforms.Translate(b, new Vector3d(0.1 * (i % 40), 0.1 * (i / 40), 5)); MeshEditor.Append(m, b); }
+            MeshTransforms.Translate(open, new Vector3d(6, 0, 0)); MeshEditor.Append(m, open);
+            TetMesh3 cube = BoxTets(1, 1, 1); TetMeshFidelity f = TetMeshFidelity.Measure(cube, m); f.Judge(cube, m);
+            Assert.InRange(f.MissingVolume, 0.48, 0.51);
+        }
+
+        [Fact]
+        public void AnOpenPartThatFillsNearlyNothingOfItsBox_CannotBeMeasured_AndIsNoSuccess()
+        {
+            // a bar of 0.02 along the diagonal of a box of 100: about 1 of 200,000 points of the box would be in it
+            DMesh3 m = Box(new Vector3d(0.01, 0.01, 86)); m.RemoveTriangle(3); MeshTransforms.Rotate(m, Vector3d.Zero, new Quaterniond(Vector3d.AxisZ, new Vector3d(1, 1, 1).Normalized));
+            MeshTetrahedralization tm = Run(m, 0.05, t => { t.RelativeAlpha = 1000; t.RelativeOffset = 60000; t.FidelityRetries = 0; t.Improve = false; });
+            Assert.True(double.IsNaN(tm.Fidelity.VolumeError)); Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status); Assert.Contains("cannot be measured", tm.Error);
+        }
+
+        [Fact]
+        public void AFinerTryKeepsTheSmallestSizeInside()
+        {
+            // TargetEdgeLength below the clamp of the first try: with the clamp of the finer alpha the tets inside would be up to 125 times as many
+            DMesh3 m = Box(new Vector3d(1, 1, 0.1)); void set(MeshTetrahedralization t) { t.RelativeAlpha = 10; t.RelativeOffset = 100; t.TargetEdgeLength = 0.01; t.Improve = false; }
+            MeshTetrahedralization first = Run(m, 0, set), tm = Run(m, 0.05, set); Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status);
+            Assert.True(tm.Counts["fidelity_retries"] > 0); Assert.True(tm.Result.Tets.Count < 6 * first.Result.Tets.Count, tm.Result.Tets.Count + " " + first.Result.Tets.Count);
+            // and only the finer tries: the next Compute() starts afresh
+            tm.RelativeAlpha = 40; tm.MaxVolumeError = 0; tm.Compute(); AssertSameTets(Run(m, 0, t => { set(t); t.RelativeAlpha = 40; }).Result, tm.Result);
+        }
+
+        [Fact]
+        public void TooManyPointsInAFinerTry_LeaveTheFirst()
+        {
+            MeshTetrahedralization tm = Run(Slab(), 0.05, t => { t.MaxFinerPoints = 1; t.Improve = false; }), first = Run(Slab(), 0, t => t.Improve = false);
+            Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status); Assert.Equal(2, tm.Counts["fidelity_retries"]); AssertSameTets(first.Result, tm.Result);
+        }
+
+        [Fact]
+        public void TheSecondFinerTryHasAFifthOfTheAlpha()
+        {
+            DMesh3 m = Slab(); MeshTetrahedralization tm = Run(m, 0.055, t => t.Improve = false);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status); Assert.Equal(2, tm.Counts["fidelity_retries"]);
+            Assert.InRange(m.CachedBounds.DiagonalLength / tm.UsedAlpha, 199, 201);
+        }
+
+        [Theory, InlineData(0.05, 0.94, true), InlineData(0.05, 0.96, false), InlineData(0.2, 0.79, true), InlineData(0.2, 0.81, false), InlineData(0, 0.94, true), InlineData(0, 0.96, false)]
+        public void AFinerWrapThatLostMoreThanTheLimitIsStopped(double limit, double share, bool stopped)
+        {
+            var tm = new MeshTetrahedralization(Slab()) { MaxVolumeError = limit }; DMesh3 wrap = Box(new Vector3d(1, 1, share));
+            Assert.Equal(stopped, tm.StopFinerTry(wrap, 8) != null); Assert.Null(tm.StopFinerTry(wrap, double.NaN));       // (NaN: a closed input)
+            tm.StopAtOpenings = false; Assert.Null(tm.StopFinerTry(wrap, 8)); tm.MaxFinerWrapTriangles = 11; Assert.Contains("12 triangles", tm.StopFinerTry(wrap, 8));
+        }
+
+        [Fact]
+        public void TheLimitOfTrianglesIsForTheFirstRunOfATry()
+        {
+            // a try with a local alpha that misses the angles runs a second time with a smoother field and more triangles; stopped there, it would lose its first run
+            DMesh3 m = TetMeshLocalAlphaTests.Comb();
+            void set(MeshTetrahedralization t) { t.RelativeAlpha = 5; t.RelativeOffset = 150; t.MaxSurfaceDeviation = m.CachedBounds.DiagonalLength / 100; t.SliverDihedralDegrees = 20; t.ImprovePasses = 1; t.RescuePasses = 0; }
+            MeshTetrahedralization free = Run(m, 0.1, set), once = Run(m, 0.1, t => { set(t); t.Improve = false; });
+            Assert.Equal(1, free.Counts["local_alpha_retry_kept"]); Assert.Equal(1, free.Counts["fidelity_retries"]); int first = once.Wrap.Result.TriangleCount; Assert.True(free.Wrap.Result.TriangleCount > first);
+            MeshTetrahedralization tm = Run(m, 0.1, t => { set(t); t.MaxFinerWrapTriangles = first; }), less = Run(m, 0.1, t => { set(t); t.MaxFinerWrapTriangles = first - 1; });
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status); AssertSameTets(free.Result, tm.Result); Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, less.Status);
+        }
+
+        [Fact]
+        public void PointLimitReached_StaysThatWithinTheLimits()
+        {
+            MeshTetrahedralization tm = Run(Box(new Vector3d(1, 1, 1)), 0.05, t => { t.MaxSteinerPoints = 50; t.RequireSameTopology = true; });
+            Assert.Equal(MeshTetrahedralization.TetStatus.PointLimitReached, tm.Status); Assert.True(tm.Fidelity.VolumeError < 0.05); Assert.Equal(TetMeshFidelity.TopologyResult.Same, tm.Fidelity.Topology);
+        }
+
+        // a box of 2 x 2 x 2 with a square opening in its top (an open surface)
+        static DMesh3 OpenBox(double opening)
+        {
+            DMesh3 m = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)), EdgeVertices = 16 }.Generate().MakeDMesh(); new MergeCoincidentEdges(m).Apply();
+            foreach (int t in System.Linq.Enumerable.ToList(m.TriangleIndices())) { Vector3d c = m.GetTriCentroid(t); if (c.z > 0.999 && Math.Abs(c.x) < opening / 2 && Math.Abs(c.y) < opening / 2) m.RemoveTriangle(t); }
+            return m;
+        }
+
+        [Fact]
+        public void AWrapThatGoesThroughAnOpening_IsNotMeshed()
+        {
+            // the default wrap already enters: the finer one is a thin shell, which took more than 25 s to mesh and was further off (60 % to 74 %) from the defaults
+            DMesh3 m = OpenBox(2); MeshTetrahedralization tm = Run(m, 0.05, t => { t.RelativeAlpha = 20; t.RelativeOffset = 300; }), first = Run(m, 0.05, t => { t.RelativeAlpha = 20; t.RelativeOffset = 300; t.FidelityRetries = 0; });
+            Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status); Assert.Equal(1, tm.Counts["fidelity_retries"]);
+            Assert.Contains("opening", tm.Error); Assert.DoesNotContain("opening", first.Error); Assert.Equal(MeshAlphaWrap.WrapStatus.Success, tm.WrapStatus);
+            Assert.Equal(first.Result.Tets.Count, tm.Result.Tets.Count); Assert.InRange(tm.Fidelity.VolumeError, 0.9, 1);
+            // a run after it is not stopped by the rule of the run before
+            tm.Mesh = Box(new Vector3d(0.1, 0.1, 0.1)); tm.MaxVolumeError = 0; tm.RelativeAlpha = 20; Assert.True(tm.Compute(), tm.Error);
+        }
+
+        [Fact]
+        public void AnInputOfTwoParts_IsRepairedByAFinerTry()
+        {
+            // (the volume is sampled here, so the rule for openings has a volume to compare with)
+            DMesh3 m = Box(new Vector3d(1, 1, 0.025)), b = Box(new Vector3d(1, 1, 0.025)); MeshTransforms.Translate(b, new Vector3d(0, 0, 1)); MeshEditor.Append(m, b);
+            MeshTetrahedralization tm = Run(m, 0.05, t => t.Improve = false); Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status);
+            Assert.True(tm.Counts["fidelity_retries"] > 0); Assert.InRange(tm.Fidelity.ExcessVolume, 0, 0.05);
+            // several parts: always the samples, the signed volumes of the parts can cancel
+            Assert.Equal(tm.Fidelity.ExcessVolume * (1 - tm.Fidelity.MissingVolume) + tm.Fidelity.MissingVolume, tm.Fidelity.VolumeError);
+            // the finer wrap has less than 0.9 of the first volume and is right: the rule compares with the part inside the input
+            MeshTetrahedralization first = Run(m, 0); double volume(MeshTetrahedralization t) { return Math.Abs(TetMeshFidelity.SignedVolume(t.Result.ToSurfaceMesh())); }
+            Assert.True(volume(tm) < 0.88 * volume(first), volume(tm) + " " + volume(first));
+        }
+
+        [Fact]
+        public void AWrapThatClosesASmallOpening_IsWithinTheLimit()
+        {
+            // the default wrap closes a small opening, and that is within the limit
+            MeshTetrahedralization small = Run(OpenBox(0.18), 0.05); Assert.Equal(MeshTetrahedralization.TetStatus.Success, small.Status); Assert.DoesNotContain("fidelity_retries", small.Counts.Keys);
+        }
+
+        [Fact]
+        public void AFinerWrapWithTooManyTriangles_IsNotMeshed()
+        {
+            MeshTetrahedralization tm = Run(Slab(), 0.05, t => t.MaxFinerWrapTriangles = 5000);
+            Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status); Assert.Contains("triangles", tm.Error); Assert.NotNull(tm.Result);
+            Assert.InRange(tm.Fidelity.VolumeError, 0.40, 0.42);
+        }
+
+        [Fact]
+        public void PointsWithoutTriangles_HaveNoLimit()
+        {
+            var m = new DMesh3(); foreach (Vector3d v in Box(new Vector3d(1, 1, 1)).Vertices()) m.AppendVertex(v);
+            MeshTetrahedralization off = Run(m, 0), on = Run(m, 0.05);
+            Assert.Equal(off.Status, on.Status); Assert.Equal(off.Error, on.Error); Assert.DoesNotContain("fidelity_retries", on.Counts.Keys);
         }
     }
 }

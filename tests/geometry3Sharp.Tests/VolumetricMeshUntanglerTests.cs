@@ -190,7 +190,7 @@ namespace geometry3Sharp.Tests
         public void RealTetMesh_DeliberatelyTangledInterior_UntanglesToValid()
         {
             DMesh3 box = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)) }.Generate().MakeDMesh();
-            var mesher = new MeshTetrahedralization(box) {
+            var mesher = new MeshTetrahedralization(box) { MaxVolumeError = 0, RequireSameTopology = false,
                 RelativeAlpha = 8,
                 RelativeOffset = 200,
                 TargetEdgeLength = 0.28

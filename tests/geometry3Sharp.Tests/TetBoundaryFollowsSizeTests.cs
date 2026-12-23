@@ -19,7 +19,7 @@ namespace geometry3Sharp.Tests
         static MeshTetrahedralization Make(string shape, double hPerDiagonal, bool follow, bool improve = false)
         {
             DMesh3 input = TetMeshingStage2Tests.Input(shape);
-            return new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, Improve = improve, BoundaryFollowsSize = follow,
+            return new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RescuePasses = 0, Improve = improve, BoundaryFollowsSize = follow,
                 TargetEdgeLength = hPerDiagonal > 0 ? Diagonal(input) / hPerDiagonal : 0 };
         }
 
@@ -97,10 +97,10 @@ namespace geometry3Sharp.Tests
             DMesh3 input = TetMeshingStage2Tests.Input("box");     // x in [0, 1]
             double h = Diagonal(input) / 24;
             // fine in the half x > 0.5, no size (NaN) in the other half
-            var tm = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, Improve = false, BoundaryFollowsSize = true,
+            var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RescuePasses = 0, Improve = false, BoundaryFollowsSize = true,
                 SizeFunction = p => p.x > 0.5 ? h : double.NaN };
             Assert.True(Go(tm)); AssertGood(tm);
-            var plain = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, Improve = false, SizeFunction = p => p.x > 0.5 ? h : double.NaN };
+            var plain = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RescuePasses = 0, Improve = false, SizeFunction = p => p.x > 0.5 ? h : double.NaN };
             Assert.True(Go(plain));
             Func<TetMesh3, bool, double> half = (t, pos) => {
                 double sum = 0; int n = 0;
@@ -149,7 +149,7 @@ namespace geometry3Sharp.Tests
             MeshTetrahedralization probe = Make("box", 0, false); Assert.True(Go(probe));
             double aMin = Math.Max(probe.UsedAlpha / 4, MeshAlphaWrap.AlphaFieldFloorOffsets * probe.UsedOffset);
             Func<double, MeshTetrahedralization> run = hFace => {
-                var tm = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, Improve = false, BoundaryFollowsSize = true,
+                var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RescuePasses = 0, Improve = false, BoundaryFollowsSize = true,
                     SizeFunction = p => Math.Abs(p.x) < 1e-12 ? hFace : double.NaN };
                 Assert.True(Go(tm)); AssertGood(tm);
                 return tm;
@@ -180,7 +180,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = TetMeshingStage2Tests.Input("sphere");
             double h = Diagonal(input) / 16;
             long sizeCalls = 0;
-            var tm = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, Improve = false, BoundaryFollowsSize = true, MaxThreads = 1,
+            var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RescuePasses = 0, Improve = false, BoundaryFollowsSize = true, MaxThreads = 1,
                 SizeFunction = p => { sizeCalls++; return h; } };
             tm.CancelF = () => sizeCalls >= afterSizeCalls;
             Assert.False(tm.Compute());
@@ -197,9 +197,9 @@ namespace geometry3Sharp.Tests
             DMesh3 input = LShape();
             double h = Diagonal(input) / 24;
             Func<Vector3d, double> f = p => p.x > 0.5 ? h : double.NaN;
-            var dev = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, Improve = false, SizeFunction = f, MaxSurfaceDeviation = 1e-9 };
+            var dev = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RescuePasses = 0, Improve = false, SizeFunction = f, MaxSurfaceDeviation = 1e-9 };
             Assert.True(Go(dev)); AssertGood(dev);
-            var both = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, Improve = false, BoundaryFollowsSize = true, SizeFunction = f,
+            var both = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RescuePasses = 0, Improve = false, BoundaryFollowsSize = true, SizeFunction = f,
                 MaxSurfaceDeviation = 1e-9 };
             Assert.True(Go(both)); AssertGood(both);
             Assert.True(both.Counts["boundary_size_fine_samples"] > 0);
@@ -228,7 +228,7 @@ namespace geometry3Sharp.Tests
             // deviation pass neither wraps again nor reports work
             DMesh3 input = TetMeshingStage2Tests.Input("box");
             double h = Diagonal(input) / 24;
-            var both = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, Improve = false, BoundaryFollowsSize = true, TargetEdgeLength = h,
+            var both = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RescuePasses = 0, Improve = false, BoundaryFollowsSize = true, TargetEdgeLength = h,
                 MaxSurfaceDeviation = 0.5 * Diagonal(input) };
             Assert.True(Go(both)); AssertGood(both);
             Assert.Equal(0, both.Counts["local_alpha_fine_samples"]);
@@ -241,9 +241,9 @@ namespace geometry3Sharp.Tests
             // the size's wrap fails (its own point limit), the deviation wraps do not: the result is that of MaxSurfaceDeviation without the option
             DMesh3 input = LShape();      // (the deviation has work here, so seeding it with the failed wrap's alphas would change the result)
             double h = Diagonal(input) / 24;
-            var dev = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, Improve = false, TargetEdgeLength = h, MaxSurfaceDeviation = 1e-9 };
+            var dev = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RescuePasses = 0, Improve = false, TargetEdgeLength = h, MaxSurfaceDeviation = 1e-9 };
             Assert.True(Go(dev)); AssertGood(dev);
-            var both = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, Improve = false, BoundaryFollowsSize = true, TargetEdgeLength = h,
+            var both = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RescuePasses = 0, Improve = false, BoundaryFollowsSize = true, TargetEdgeLength = h,
                 MaxSurfaceDeviation = 1e-9, SizeWrapMaxSteinerPoints = 5 };
             Assert.True(Go(both)); AssertGood(both);
             Assert.Equal(1, both.Counts["boundary_size_wrap_failed"]);
@@ -260,7 +260,7 @@ namespace geometry3Sharp.Tests
             // half-gradation retry of Compute() if the first run misses it
             DMesh3 input = TetMeshingStage2Tests.Input("box");
             double h = Diagonal(input) / 30;
-            var tm = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, BoundaryFollowsSize = true,
+            var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RescuePasses = 0, BoundaryFollowsSize = true,
                 SizeFunction = p => p.x > 0.5 ? h : 3 * h };
             Assert.True(Go(tm)); AssertGood(tm);
             Assert.True(tm.Counts["boundary_size_fine_samples"] > 0);
@@ -275,7 +275,7 @@ namespace geometry3Sharp.Tests
             // with half the gradation of the size field, the target stays reported as missed; without it (no local alpha) there is no second run
             DMesh3 input = TetMeshingStage2Tests.Input("box");
             double h = Diagonal(input) / 24;
-            Func<bool, MeshTetrahedralization> make = follow => new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, ImprovePasses = 1,
+            Func<bool, MeshTetrahedralization> make = follow => new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RescuePasses = 0, ImprovePasses = 1,
                 SliverDihedralDegrees = 20, BoundaryFollowsSize = follow, SizeFunction = p => p.x > 0.5 ? h : 3 * h };
             MeshTetrahedralization plain = make(false); Go(plain); Assert.NotNull(plain.Result);
             Assert.False(plain.Targets.MinDihedralMet);
@@ -326,9 +326,9 @@ namespace geometry3Sharp.Tests
             DMesh3 input = TetMeshingStage2Tests.Input("box");
             double h = Diagonal(input) / 24;
             Func<Vector3d, double> f = p => h * (1 + 0.5 * Math.Abs(p.x));
-            var a = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, Improve = false, BoundaryFollowsSize = true, TargetEdgeLength = 1.2 * h, SizeFunction = f };
+            var a = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RescuePasses = 0, Improve = false, BoundaryFollowsSize = true, TargetEdgeLength = 1.2 * h, SizeFunction = f };
             Assert.True(Go(a)); AssertGood(a);
-            var b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { RelativeAlpha = 12, RescuePasses = 0, Improve = false, BoundaryFollowsSize = true,
+            var b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RescuePasses = 0, Improve = false, BoundaryFollowsSize = true,
                 TargetEdgeLength = s.Scale * 1.2 * h, SizeFunction = p => s.Scale * f(s.Inverse(p)) };
             Assert.True(Go(b)); AssertGood(b);
             if (s.IsExact) {
