@@ -9,7 +9,7 @@ changes the grid code this note would extend), the guide section "Closing at acu
 
 `MeshOffset(MeshOffset(A, +d), -d)` contains `A` in exact arithmetic, but the grid result loses the tip of every acute convex edge: the cut is
 about `h / (2 tan θ)` for the cell `h` of the **erosion** and the half-angle `θ` of the edge (measured 0.47 to 1.13 times that over 14 cases; the
-table is in the issue and the guide). `BandCertified` does not flag it, because the band is one-sided.
+table is in the issue and the guide). `BandCertified` did not flag it, because the band was one-sided; since PR 3397 it does (`SurfaceComplete`), and `RefineMissingSurface` brings the tips back.
 
 ## 2. Why the grid loses it
 

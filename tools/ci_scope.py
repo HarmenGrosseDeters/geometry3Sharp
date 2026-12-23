@@ -226,6 +226,11 @@ TEST_DIR = "tests/geometry3Sharp.Tests/"
 HARNESS = TEST_DIR + "Harness/"
 # more test files than this for one change: broad (the quick stage stays near 5 minutes)
 MAX_CLASSES = 30
+# a changed library file also picks the tests of the library files that use its types (2026-12-23, #3467: a change to PointCloudNormals
+# did not run PointCloudSurface's tests), one level deep, if at most this many library files use them; more than that is a core
+# type, whose indirect users are the full run's job
+MAX_LIBRARY_USERS = 10
+_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # a few fast classes over the core types, run for every library change (and alone for a broad one)
 SMOKE = ("DMesh3PropertyTests", "MeshEditOpsPropertyTests", "VectorIsFiniteTests", "Frame3dQueryTests",
          "PolygonSignedAreaTests", "MeshNormalsScaleTests",
@@ -293,6 +298,7 @@ def quick_tests(paths, root=ROOT, files=None):
         return texts[f]
 
     classes, notes, broad, library = set(), [], False, False
+    indirect, words = set(), {}
     for p in paths:
         if not affects_library_tests(p) and p not in READ_BY:
             continue
@@ -337,21 +343,67 @@ def quick_tests(paths, root=ROOT, files=None):
             notes.append(f"`{p}`: deleted, the build checks it")
             continue
         broad |= _users(p, text, files, classes, notes)
+        _indirect_users(p, root, text, files, words, indirect, notes)
     if library:
         classes |= set(SMOKE)
     # classes in files without a namespace have the FullyQualifiedName `C.M` (no leading dot): quick_filter matches them by `C.`
+    indirect -= classes
+    classes |= indirect
     in_global = {c for f in files if not _NAMESPACE.search(text(f)) for c in test_classes_of(text(f))} & classes if classes else set()
-    return {"classes": sorted(classes), "broad": broad, "notes": notes, "global": sorted(in_global)}
+    return {"classes": sorted(classes), "broad": broad, "notes": notes, "global": sorted(in_global), "indirect": sorted(indirect)}
+
+
+def library_files(root):
+    """repository-relative paths of the .cs files of the library"""
+    out = []
+    for d, dirs, names in os.walk(root):
+        rel = os.path.relpath(d, root).replace(os.sep, "/")
+        prefix = "" if rel == "." else rel + "/"
+        dirs[:] = [x for x in dirs if x not in ("bin", "obj") and not x.startswith(".")
+                   and not (prefix == "" and x + "/" in TOOL_DIRS + ("tests/", "addons/"))]
+        out += [prefix + n for n in names if n.endswith(".cs")]
+    return sorted(out)
+
+
+def _own_types(path, text):
+    """the file's own types: those whose names the file name starts with or that start with it (MeshRoundingRepairIncremental.cs:
+    partial class MeshRoundingRepair), else every type it declares; nested helpers (Before, Ghost, ...) would match far too much"""
+    stem = os.path.basename(path)[:-len(".cs")].split(".")[0]
+    declared = [t for t in declared_types(text(path)) if len(t) > 3]
+    return [t for t in declared if stem.startswith(t) or t.startswith(stem)] or declared
+
+
+def _indirect_users(path, root, text, files, words, indirect, notes):
+    """adds to `indirect` the own tests of the library files that use a type of `path`: the test classes named after their types,
+    or, where there is none, those of the test files that name them (at most MAX_CLASSES files)"""
+    types = set(_own_types(path, text))
+    if not types:
+        return
+    if not words:
+        for f in library_files(root):
+            # (a type named in a comment only is not a use)
+            words[f] = set(_WORD.findall(re.sub(r"//.*", "", text(f))))
+    users = [f for f, w in words.items() if f != path and not types.isdisjoint(w) and types.isdisjoint(_own_types(f, text))]
+    if len(users) > MAX_LIBRARY_USERS:
+        notes.append(f"`{path}`: {len(users)} library files use its types; the tests of those are left to the full run")
+        return
+    for user in users:
+        own = _own_types(user, text)
+        if not own:
+            continue
+        named = {c for f in files for c in test_classes_of(text(f)) if c.startswith(tuple(own))}
+        if not named:
+            word = re.compile(r"\b(?:" + "|".join(map(re.escape, own)) + r")\b")
+            naming = [f for f in files if word.search(text(f))]
+            if len(naming) <= MAX_CLASSES:
+                named = {c for f in naming for c in test_classes_of(text(f))}
+        indirect.update(named)
 
 
 def _users(path, text, files, classes, notes):
     """adds the test classes of the files that name a type `path` declares; True if they are too many (broad): then only the
     classes whose names start with such a type are added"""
-    # the file's own types: those whose names the file name starts with or that start with it (MeshRoundingRepairIncremental.cs:
-    # partial class MeshRoundingRepair), else every type it declares; nested helpers (Before, Ghost, ...) would match far too much
-    stem = os.path.basename(path)[:-len(".cs")].split(".")[0]
-    declared = [t for t in declared_types(text(path)) if len(t) > 3]
-    types = [t for t in declared if stem.startswith(t) or t.startswith(stem)] or declared
+    types = _own_types(path, text)
     if not types:
         notes.append(f"`{path}`: declares no type")
         return False
@@ -396,17 +448,19 @@ PLATFORM_PREFIXES = ("Quad", "CrossField", "PureQuad", "QuadFixtureInput", "Core
 MAX_WINDOWS_FILTER_CHARS = 30000
 
 
-def _windows_terms(fixed, classes, in_global, tail):
-    """the fixed terms plus the class terms, or plus the smoke set when that filter would be too long for a Windows command line"""
-    terms = fixed + _class_terms(classes, in_global)
-    if len("(" + "|".join(terms) + ")&" + tail) > MAX_WINDOWS_FILTER_CHARS:
-        terms = fixed + _class_terms(SMOKE)
-    return terms
+def _windows_terms(fixed, classes, in_global, tail, indirect=()):
+    """the fixed terms plus the class terms; when that filter would be too long for a Windows command line, without the
+    classes of the indirect users, and if that is still too long, plus the smoke set only"""
+    for chosen in (classes, [c for c in classes if c not in set(indirect)]):
+        terms = fixed + _class_terms(chosen, in_global)
+        if len("(" + "|".join(terms) + ")&" + tail) <= MAX_WINDOWS_FILTER_CHARS:
+            return terms
+    return fixed + _class_terms(SMOKE)
 
 
-def platform_filter(classes=(), in_global=()):
+def platform_filter(classes=(), in_global=(), indirect=()):
     """the filter of the Windows net10.0 leg: the fixed platform-sensitive set, plus the classes of the quick selection; never empty"""
-    terms = _windows_terms([f"FullyQualifiedName~.{p}" for p in PLATFORM_PREFIXES], classes, in_global, QUICK_FILTER_TAIL)
+    terms = _windows_terms([f"FullyQualifiedName~.{p}" for p in PLATFORM_PREFIXES], classes, in_global, QUICK_FILTER_TAIL, indirect)
     return "(" + "|".join(terms) + ")&" + QUICK_FILTER_TAIL
 
 
@@ -455,7 +509,7 @@ NET48_PLATFORM_PREFIXES = (
 NET48_FILTER_TAIL = "Category!=Nightly"
 
 
-def net48_filter(shard, classes=(), in_global=()):
+def net48_filter(shard, classes=(), in_global=(), indirect=()):
     """the dotnet test filter of a leg of the net48 job: shard `a`, `b` and `c` (complementary, the full suite) or `pr` (the platform set
     plus the classes of the quick selection); without Nightly (ci.yml adds Category!=Slow outside the full tier)"""
     if shard == "a":
@@ -467,7 +521,7 @@ def net48_filter(shard, classes=(), in_global=()):
         terms = "(" + "&".join(f"FullyQualifiedName!~{s}" for s in NET48_SHARD_A + NET48_SHARD_B) + ")"
     elif shard == "pr":
         terms = "(" + "|".join(_windows_terms([f"FullyQualifiedName~.{p}" for p in NET48_PLATFORM_PREFIXES], classes, in_global,
-                                              NET48_FILTER_TAIL)) + ")"
+                                              NET48_FILTER_TAIL, indirect)) + ")"
     else:
         raise ValueError(f"unknown net48 shard {shard!r} (a, b, c or pr)")
     return terms + "&" + NET48_FILTER_TAIL
@@ -682,7 +736,7 @@ def main(argv):
     if "--platform" in argv:
         # (a run that is not a PR has no changed list: stdin is empty, and the fixed set runs alone)
         result = quick_tests(sys.stdin.read().split("\n"))
-        print("filter=" + platform_filter(result["classes"], result["global"]))
+        print("filter=" + platform_filter(result["classes"], result["global"], result["indirect"]))
         if "--summary" in argv:
             with open(argv[argv.index("--summary") + 1], "a", encoding="utf-8") as f:
                 f.write("### Windows net10.0: the platform-sensitive set (" + ", ".join(f"`{p}*`" for p in PLATFORM_PREFIXES) + ") and the changed areas\n\n"
@@ -692,7 +746,7 @@ def main(argv):
         shard = argv[argv.index("--net48") + 1]
         # (shards a and b ignore stdin: the full suite; pr takes the changed paths like --quick)
         result = quick_tests(sys.stdin.read().split("\n")) if shard == "pr" else None
-        print("filter=" + (net48_filter(shard, result["classes"], result["global"]) if result else net48_filter(shard)))
+        print("filter=" + (net48_filter(shard, result["classes"], result["global"], result["indirect"]) if result else net48_filter(shard)))
         if "--summary" in argv:
             with open(argv[argv.index("--summary") + 1], "a", encoding="utf-8") as f:
                 if result:

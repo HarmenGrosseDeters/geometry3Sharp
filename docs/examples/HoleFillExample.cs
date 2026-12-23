@@ -13,7 +13,7 @@ namespace g3.Examples
     /// BiharmonicHoleFill isotropically remeshes the hole interior and fairs it with the C^1 cotangent
     /// bilaplacian energy (good for curved patches like sphere caps and fillets);
     /// SmoothedHoleFill adds vertices at TargetEdgeLength (absolute, set it, eg to the border edge length;
-    /// smooth patches for large holes); AutoHoleFill runs MinimalHoleFill (its fill is checked against the mesh and
+    /// smooth patches for large holes; the surface around the hole stays as it is, unless SurroundingsRemeshed says otherwise); AutoHoleFill runs MinimalHoleFill (its fill is checked against the mesh and
     /// removed if it cuts through it) and falls back to LiepaHoleFill and then SmoothedHoleFill.
     /// </summary>
     public static class HoleFillExample

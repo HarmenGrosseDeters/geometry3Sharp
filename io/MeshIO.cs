@@ -189,7 +189,8 @@ namespace g3
         public bool bCombineMeshes;
 
         /// <summary>
-        /// Digits after the decimal point for ascii STL and OFF coordinates. For PLY, values above 7 write
+        /// For ascii STL and OFF coordinates: 15 or more writes the shortest text that reads back exactly (with an exponent
+        /// for very small or large values), less writes that many digits after the decimal point. For PLY, values above 7 write
         /// positions as double, otherwise float. Ignored by other formats. Defaults uses 15.
         /// </summary>
 		public int RealPrecisionDigits;

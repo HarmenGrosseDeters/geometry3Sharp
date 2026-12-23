@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace g3
 {
-    // the joint sample stage: docs/design/SAFE_ROUNDING.md section 9.4
+    // the joint sample stage: docs/design/SAFE_ROUNDING.md section 9.5
     public partial class MeshRoundingRepair
     {
         /// <summary>defects that the joint sample stage removed (ConflictSearch): several vertices around the defect, moved at once</summary>
@@ -19,7 +19,7 @@ namespace g3
         [ThreadStatic] internal static bool NoJointSampleOnThisThread;
 
         // the proposals per defect and for the whole stage, and the most vertices of one proposal. A repair that exists was found by 0.5 to 4 % of the
-        // proposals (section 9.4); more vertices do not raise that share
+        // proposals (section 9.5); more vertices do not raise that share
         internal int JointSampleTries = 8192, JointSampleFirstTries = 512;
         internal long JointSampleBudget = 50000;
         internal const int JointSampleVertices = 8;
@@ -168,6 +168,16 @@ namespace g3
             return most;
         }
 
+        // for tests, after Apply: this stage alone on the mesh as it is; the crossings left
+        internal int JointSampleForTests()
+        {
+            sync_near();
+            List<Index2i> pairs = intersecting_pairs();
+            List<int> bad = degenerate_triangles();
+            joint_sample_stage(ref pairs, ref bad);
+            return pairs.Count;
+        }
+
         void sample_clear() { sampleAt.Clear(); sampleTris.Clear(); sampleOrder.Clear(); }
 
         // proposals at one defect (corners: of its triangles): one of its corners and up to JointSampleVertices - 1 more
@@ -233,6 +243,9 @@ namespace g3
                     continue;
                 int mostCross = Math.Min(oldCross, oldCross + oldBad - sampleBad - 1);
                 if (mostCross < 0 || sample_crossings(mostCross) == false)
+                    continue;
+                // (not over a separate part, and none to the wrong side of the surface: all moves as one step, #3463)
+                if (moves_to_wrong_side(sampleAt, sampleTris))
                     continue;
                 sample_commit();
                 JointSampleLastTry = i;
