@@ -38,6 +38,7 @@ MUTANTS of the rule (C) are searched for a counterexample the same way; each one
 test_drift_reference.py and replayed there with fractions.
 """
 import functools
+import hashlib
 import itertools
 import os
 import pathlib
@@ -752,6 +753,9 @@ def _method(text, signature):
     raise ValueError('unterminated method ' + signature)
 
 
+# mesh_ops/MeshRoundingRepair.SweptParts.cs without comments, runs of white space as one space (see source_contract)
+SWEPT_PARTS_SHA256 = 'ddc7a73611a4f4cdb9d255a793628b0cb424effc81f3d70f78c7bc006389e00b'
+
 # the reference rule as implemented in mesh_ops/MeshRoundingRepair.cs (compared without comments and white space by
 # source_contract; a change of any of these methods is a change of the rule or its bookkeeping: review it against
 # SAFE_ROUNDING_D1_DRIFT.md sections 3.1 and 3.4 and this file, then update the text here)
@@ -1254,6 +1258,8 @@ def source_contract():
     if norm("""if (u == w || pu == Mesh.GetVertex(u) || pw == Mesh.GetVertex(w) || double.IsNaN(pu.x + pu.y + pu.z) || double.IsNaN(pw.x + pw.y + pw.z)
                 || hard_fixed(u) || hard_fixed(w))
                 return false;
+            if (AllowedPositionF != null && (AllowedPositionF(u, pu) == false || AllowedPositionF(w, pw) == false))
+                return false;
             if (stopped)
                 return false;
             begin_edit();
@@ -1283,6 +1289,14 @@ def source_contract():
             touched.Add(w);
             commit_drift();""") not in pair or text.count('try_move_pair(') != 4:
         raise ValueError('try_move_pair: the joint move changed, or is called elsewhere; review drift_reference.py')
+    # the positions a caller forbids (AllowedPositionF, #3130): asked before each of the three edits begins, only to refuse it, nowhere else
+    code = norm(text)
+    if code.count('AllowedPositionF') != 8 or code.count('internalFunc<int,Vector3d,bool>AllowedPositionF=null;') != 1 \
+            or norm('if (AllowedPositionF != null && p != Mesh.GetVertex(b) && AllowedPositionF(b, p) == false) return false;') \
+            not in collapse.split('begin_edit();')[0] \
+            or norm('if (AllowedPositionF != null && AllowedPositionF(v, p) == false) return false;') \
+            not in norm(_method(text, 'bool try_move(')).split('begin_edit();')[0]:
+        raise ValueError('AllowedPositionF does more than refuse an edit before it begins; review drift_reference.py')
     # its candidates (search_pairs): each vertex by its own room over 2^j (j = 0 .. SearchSizes - 1, the levels of the two vertices
     # in the rounds of the joint stage: equal, or differing; which pairs of corners, fixed or free, only chooses the vertices: a
     # displacement edit like any other), along the 26 directions; every candidate goes through try_move_pair (the room decides sizes
@@ -1359,37 +1373,13 @@ def source_contract():
             return accepted;
         }""") or norm(re.sub(r'//[^\n]*', '', text)).count('improves_core(') != 2:
         raise ValueError('improves: more than improves_core decides an accept; review drift_reference.py')
-    # the refusal of a jump over a part (MeshRoundingRepair.SweptParts.cs) reads the proposed edit: it writes neither the mesh nor a drift
-    # record, puts the moved vertices back after its box query, and lists triangles of an edit only for a step outside improves, which it clears
+    # the refusal of a jump over a part (MeshRoundingRepair.SweptParts.cs) only reads the proposed edit: it writes neither the mesh nor a
+    # drift record, puts the moved vertices back after its box query, and lists triangles of an edit only for a step outside improves, which
+    # it clears. That was read in the file as it is: any change of its code needs the same reading, then the new hash
     swept = re.sub(r'//[^\n]*', '', (ROOT / 'mesh_ops/MeshRoundingRepair.SweptParts.cs').read_text(encoding='utf-8-sig'))
-    query, outside = _method(swept, 'void near_stored('), _method(swept, 'internal bool moves_to_wrong_side(')
-    rest = swept.replace(query, '').replace(outside, '')
-    if (norm(query) != norm("""void near_stored(AxisAlignedBox3d region)
-        {
-            int saveV = movedV, saveV2 = movedV2;
-            movedV = movedV2 = -1;
-            near(region, sweptNear);
-            movedV = saveV; movedV2 = saveV2;
-        }""") or norm(outside) != norm("""internal bool moves_to_wrong_side(Dictionary<int, Vector3d> at, IEnumerable<int> tris)
-        {
-            if (AllowPartJumpsOnThisThread || at.Count == 0)
-                return false;
-            begin_edit();
-            foreach (int t in tris) {
-                removed.Add(t);
-                added.Add(Mesh.GetTriangle(t));
-            }
-            movedMany = at;
-            bool wrong = jumps_over_part() || part_moves_in();
-            movedMany = null;
-            begin_edit();
-            if (wrong)
-                PartJumpsRefused++;
-            return wrong;
-        }""") or re.search(r'\bMesh\.(Set|Append|Remove|Insert|Split|Collapse|Flip|Compact|Reverse|Merge|Clear)|\b(refAnchor|refCarry|ghostsAt|edit[A-Z]\w*)\b'
-                         r'|\b(set_vertex|set_reference|begin_edit|commit_drift|improves|improves_core)\('
-                         r'|\b(movedV2?|movedPos2?|movedMany|vanishing)\s*=[^=]|\b(removed|added|addedFrom|addedIds)\.(Add|Clear|Remove|Insert)', rest)):
-        raise ValueError('the refusal of a jump over a part does more than read the proposed edit; review drift_reference.py')
+    if hashlib.sha256(' '.join(swept.split()).encode('utf-8')).hexdigest() != SWEPT_PARTS_SHA256:
+        raise ValueError('MeshRoundingRepair.SweptParts.cs changed: check that it still only reads the proposed edit, then update '
+                         'SWEPT_PARTS_SHA256 in drift_reference.py')
     core = norm(_method(text, 'bool improves_core('))
     accept = norm("""double step = hasSurface ? surface : displacement;
             double bound = removed.Count > 0 ? maxLength_of(Mesh.GetTriangle(removed[0]).a) : double.NaN;
