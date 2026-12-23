@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Text.RegularExpressions;
 using Xunit;
 
@@ -18,7 +17,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AssertionsOnWallTime_StandInASerialCollection()
         {
-            string tests = Path.Combine(ExactCodeAnalyzerTests.RepoRoot(), "tests");
+            string tests = Path.Combine(RepoRoot(), "tests");
             var files = new[] { "geometry3Sharp.Tests", "g3cli.Tests" }
                 .SelectMany(p => Directory.EnumerateFiles(Path.Combine(tests, p), "*.cs", SearchOption.AllDirectories))
                 .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(d => d == "bin" || d == "obj")).ToArray();
@@ -30,6 +29,14 @@ namespace geometry3Sharp.Tests
             var outside = sources.SelectMany(s => Outside(s.Value, serial).Select(line => Path.GetFileName(s.Key) + ":" + line)).ToList();
             Assert.True(outside.Count == 0, "assertions on wall time beside other tests (move the test into a nested class of WallClockCollection): "
                 + string.Join(", ", outside));
+        }
+
+        static string RepoRoot()
+        {
+            for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+                if (File.Exists(Path.Combine(dir.FullName, "geometry3Sharp_netstandard.csproj")))
+                    return dir.FullName;
+            throw new InvalidOperationException("repository root not found above " + AppContext.BaseDirectory);
         }
 
         [Fact]
@@ -50,14 +57,19 @@ namespace geometry3Sharp.Tests
         static List<int> Outside(string source, HashSet<string> serial)
         {
             var result = new List<int>();
+            if (!source.Contains("Elapsed") && !source.Contains("GetTimestamp") && !source.Contains("AssertPhasesAddUp("))
+                return result;      // (nothing to see; the line patterns over every test file would take longer than a test may)
             string[] lines = source.Replace("\r\n", "\n").Split('\n');
             var timed = new HashSet<string>();
             for (int i = 0; i < lines.Length; ++i) {
+                if (!lines[i].Contains("Elapsed") && !lines[i].Contains("GetTimestamp") && !lines[i].Contains("Assert") && !lines[i].Contains("["))
+                    continue;
                 string line = Regex.Replace(lines[i], @"\$?""(?:[^""\\]|\\.)*""", "S");      // (a message or a sample asserts nothing)
                 if (Regex.IsMatch(line, @"^\s*\[\w*(Fact|Theory)\b"))
                     timed.Clear();      // (names are per test: "t" or "ms" mean something else in the next one)
-                foreach (Match m in Regex.Matches(line, @"(\w+)(\[[^\]]*\])?\s*=(?!=)[^;]*(\bElapsed|GetTimestamp\(\))"))
-                    timed.Add(m.Groups[1].Value);
+                if (line.Contains("Elapsed") || line.Contains("GetTimestamp"))
+                    foreach (Match m in Regex.Matches(line, @"(\w+)(\[[^\]]*\])?\s*=(?!=)[^;]*(\bElapsed|GetTimestamp\(\))"))
+                        timed.Add(m.Groups[1].Value);
                 Match assert = Regex.Match(line, @"\bAssert\.(True|False|InRange)\(");
                 bool phases = line.Contains("AssertPhasesAddUp(") && !line.Contains("void AssertPhasesAddUp(");
                 if (!assert.Success && !phases)
