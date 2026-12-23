@@ -10,6 +10,9 @@ reduced by hand. Three arms share one judge ([Judge.cs](Judge.cs)):
 - `random`: fresh recipes from the same generator
 - `today`: the generators of the tests, `BooleanManySolidsCases` and `ThinPartCases`
 
+`random` and `today` draw the same scenes from the same seed. `breed` does not: its fitness includes the measured time.
+Its finds still replay exactly from the log. All runs stop after a CPU time, so their length varies.
+
 **Wrong** means: `RoundingClean` is true and the result is open, or its exact union with itself is not the same signed
 surface. That includes inside-out slivers below the resolution of their coordinates, which `RoundingClean` documents as a
 limit: read the thickness before reporting a find.
