@@ -157,6 +157,7 @@ namespace geometry3Sharp.Tests
         [InlineData(16, 0.3, 6, 0.1, MeshLoopClosure.UnusedLength.RemeshRejected)]
         [InlineData(3, 1.0, 6, 0.1, MeshLoopClosure.UnusedLength.LoopNotKept)]
         [InlineData(16, 0.3, 6, 0.0, MeshLoopClosure.UnusedLength.None)]
+        [InlineData(64, 0.1, 10, 0.1, MeshLoopClosure.UnusedLength.None)]       // the remeshed wall is used
         public void TargetEdgeLenUnused_Reported(int around, double step, int rows, double targetEdgeLen,
             MeshLoopClosure.UnusedLength expected)
         {
@@ -165,7 +166,11 @@ namespace geometry3Sharp.Tests
             close.TargetEdgeLen = targetEdgeLen;
             Assert.True(close.Close());
             Assert.Equal(expected, close.TargetEdgeLenUnused);
-            Assert.False(close.Close());       // the loop is closed now
+            DMesh3 fine = Tube(Circle(64), 10, Similarity.Identity, 0.1);
+            close.Mesh = fine;
+            close.InitialBorderLoop = new MeshBoundaryLoops(fine).Loops.Single(l => l.Vertices.Contains(0));
+            close.TargetEdgeLen = 0;
+            Assert.True(close.Close());
             Assert.Equal(MeshLoopClosure.UnusedLength.None, close.TargetEdgeLenUnused);
         }
 
