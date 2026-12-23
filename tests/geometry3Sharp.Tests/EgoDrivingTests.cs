@@ -111,5 +111,40 @@ namespace geometry3Sharp.Tests
             for (int i = 1; i < segments.Count; ++i)
                 Assert.Equal(segments[i - 1].EndPose.BoomSlew, segments[i].StartPose.BoomSlew);
         }
+
+        [Fact]
+        public void AfterAnOverhangRefusal_NoSweepReachesPastTheStop()
+        {
+            var m = Machine(-MathF.PI * 0.5f);
+            var snap = m.store.LatestHeightSnapshot;
+            var swing = new ManualControlInput { SlewInput = 1f, WheelOn = true };
+            float anchor = m.engine.BoomSlew;
+            for (int f = 0; f < 70; ++f) m.engine.StepFrame(1f / 60f, 1f, swing, snap);
+            m.engine.DrainAllSweepSegments("Bagger_1", new List<WheelSweepSegment>());
+            m.engine.PublishFeedback(new ManualCutFeedback { LastCutRefusedOverhang = true, OverhangRefusalSeq = 1, OverhangRefusedSlewSign = 1, OverhangStopAnchorSlew = anchor });
+            for (int f = 0; f < 60; ++f) m.engine.StepFrame(1f / 60f, 1f, swing, snap);
+            var after = new List<WheelSweepSegment>();
+            m.engine.DrainAllSweepSegments("Bagger_1", after);
+            Assert.Equal(anchor, m.engine.BoomSlew);
+            foreach (var seg in after) {
+                Assert.Equal(anchor, seg.StartPose.BoomSlew);
+                Assert.Equal(anchor, seg.EndPose.BoomSlew);
+            }
+        }
+
+        [Fact]
+        public void DrivingAndSwingingInTheFace_BothMove()
+        {
+            var m = Machine(MathF.PI * 0.5f);
+            var snap = m.store.LatestHeightSnapshot;
+            var startPos = m.engine.Pos;
+            float startSlew = m.engine.BoomSlew;
+            for (int f = 0; f < 300; ++f) m.engine.StepFrame(1f / 60f, 30f, new ManualControlInput { DriveThrottle = -1f, SlewInput = 1f, WheelOn = true }, snap);
+            var p = m.engine.Pos;
+            for (int f = 0; f < 300; ++f) m.engine.StepFrame(1f / 60f, 30f, new ManualControlInput { DriveThrottle = 1f, SlewInput = 1f, WheelOn = true }, snap);
+            Assert.True(Vector2.Distance(p, m.engine.Pos) > 0.05f, "drive stuck");
+            Assert.True(MathF.Abs(m.engine.BoomSlew - startSlew) > 0.01f, "swing stuck");
+            Assert.NotEqual(startPos, m.engine.Pos);
+        }
     }
 }

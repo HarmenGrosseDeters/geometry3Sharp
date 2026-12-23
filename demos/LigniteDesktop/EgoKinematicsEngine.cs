@@ -148,6 +148,7 @@ namespace LigniteDesktop
         double _segStartSim;
         double _digCreditM3;
         double _capBankPerSec;
+        int _digMovesLeft;
         /// <summary> The wheel moves only as fast as the machine can carry away what it cuts (not in REALLY Fun mode). </summary>
         public bool LimitDigRate { get; set; } = true;
         /// <summary> Share of the commanded wheel motion carried out in the last tick (1 = free; less = the wheel digs at its capacity). </summary>
@@ -324,6 +325,9 @@ namespace LigniteDesktop
                 _seenOverhangRefusalSeq = fb.OverhangRefusalSeq;
                 _overhangBlockedSign = fb.OverhangRefusedSlewSign;
                 BoomSlew = Wrap(fb.OverhangStopAnchorSlew);
+                // the cutter continues from the stop: no piece over the refused range
+                _segOpen = false;
+                _lastEmittedEndPose = CurrentPoseState();
             }
             if (reallyFun) _overhangBlockedSign = 0;
 
@@ -402,6 +406,8 @@ namespace LigniteDesktop
             // dig credit: what the wheel may remove now (unused credit does not pile up beyond one second of digging)
             double cap = fb.CapBankPerSec > 0 ? fb.CapBankPerSec : _capBankPerSec;
             bool metered = LimitDigRate && !reallyFun && input.WheelOn && double.IsFinite(cap) && cap > 0;
+            // driving, boom and swing held together share the credit, so none of them starves the others
+            _digMovesLeft = (MathF.Abs(throttle) >= 0.05f ? 1 : 0) + (pitchIn > 1e-4f ? 1 : 0) + (MathF.Abs(slewIn) > 1e-4f ? 1 : 0);
             if (metered)
                 _digCreditM3 = Math.Min(cap * Math.Max(1.0, dtD), _digCreditM3 + cap * dtD);
 
@@ -658,12 +664,13 @@ namespace LigniteDesktop
         float TakeDigCredit(DgmTileStore.TerrainHeightSnapshot snap, in ExcavatorPoseState from, in ExcavatorPoseState to)
         {
             double v = EstimateBiteM3(snap, Spec, from, to);
-            if (v <= _digCreditM3) {
+            double allowed = Math.Max(0.0, _digCreditM3) / Math.Max(1, _digMovesLeft--);
+            if (v <= allowed) {
                 _digCreditM3 -= v;
                 return 1f;
             }
-            float share = (float)(Math.Max(0.0, _digCreditM3) / v);
-            _digCreditM3 = 0.0;
+            float share = (float)(allowed / v);
+            _digCreditM3 -= allowed;
             DigRateFraction = Math.Min(DigRateFraction, share);
             return share;
         }
