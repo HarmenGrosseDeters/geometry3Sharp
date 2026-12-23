@@ -53,10 +53,11 @@ namespace geometry3Sharp.Tests
         }
 
         // as g3cli remesh (20 passes, smoothing 0.5, projection onto the input, 30 degree creases)
-        static DMesh3 Remesh(DMesh3 input, double edge, double minQuality, bool prevent, bool parallel = true, bool pro = false, Remesher[] used = null)
+        static DMesh3 Remesh(DMesh3 input, double edge, double minQuality, bool prevent, bool parallel = true, bool pro = false, Remesher[] used = null, bool sweeps = false)
         {
             DMesh3 mesh = new DMesh3(input);
             Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
+            r.SeparateSweeps = sweeps;      // (off: the old order makes the crossings that the guard has to refuse)
             r.SmoothSpeedT = 0.5;
             r.MinTriangleQuality = minQuality;
             r.PreventSelfIntersections = prevent;
@@ -91,15 +92,17 @@ namespace geometry3Sharp.Tests
 
         // Guide claim: remeshing-and-deformation#remesher
         [Trait("Category", "Slow")]
-        [Fact]
-        public void Primitives_NoSelfIntersections()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Primitives_NoSelfIntersections(bool sweeps)
         {
             int pairsWithout = 0;
             foreach (var (name, input, f, q) in Cases()) {
                 Assert.Equal(0, MeshRepairMetrics.SelfIntersections(input));
                 double edge = f * MeanEdge(input);
                 var used = new Remesher[1];
-                DMesh3 mesh = Remesh(input, edge, q, true, used: used);
+                DMesh3 mesh = Remesh(input, edge, q, true, used: used, sweeps: sweeps);
                 Assert.Equal(0, MeshRepairMetrics.SelfIntersections(mesh));
                 Assert.True(mesh.IsClosed(), name);
                 Assert.Empty(MeshIterators.BowtieVertices(mesh));
@@ -108,13 +111,13 @@ namespace geometry3Sharp.Tests
                 Assert.True(mesh.Vertices().All(v => v.IsFinite), name);
                 if (q > 0)      // with the quality guard no degenerate triangles either: clean
                     Assert.Equal("", MeshRobustRepair.NotCleanReasons(mesh, true));
-                Assert.True(used[0].SelfIntersectionsRejected > 0, name);
+                if (!sweeps) Assert.True(used[0].SelfIntersectionsRejected > 0, name);
                 // still a remesh of the input: refined or coarsened towards the target, near the input
                 Assert.True(mesh.TriangleCount != input.TriangleCount, name);
                 var hd = new MeshHausdorffDistance(input, mesh) { Tolerance = 0.01 * edge };
                 Assert.True(hd.Compute());
                 Assert.True(hd.UpperBound < (name.StartsWith("cone") ? 3.5 : 0.5) * edge, $"{name}: {hd.UpperBound / edge} target from the input");
-                pairsWithout += MeshRepairMetrics.SelfIntersections(Remesh(input, edge, q, false));
+                pairsWithout += MeshRepairMetrics.SelfIntersections(Remesh(input, edge, q, false, sweeps: sweeps));
             }
             // without the option these results had self-intersecting pairs
             Assert.True(pairsWithout > 0, $"{pairsWithout} pairs without the option");
