@@ -1194,7 +1194,10 @@ namespace g3
             // edge's vertices are the face's edges)
             bool emission = sideOpp[side ^ 1] == w.Origin;
             int vb = edgeB[e];
-            bool hasLeft = flat[c] ? w.B0 <= xc + Es : w.B0 < xc, hasRight = flat[c] ? w.B1 >= xc - Es : w.B1 > xc;
+            // (the ray to c can cross the edge so close to vb that xc rounds to L. The rays between it and vb are then no longer seen on the edge, but on c's face they open to the whole
+            // edge from c to vb, if the origin is close to vb: that child stays. A vb that emits holds those paths itself. At va, where positions are 0, nothing rounds so: #3424, A.17)
+            bool hidden = xc == L && w.B1 == L && kind[vb] != 1;
+            bool hasLeft = flat[c] ? w.B0 <= xc + Es : w.B0 < xc, hasRight = flat[c] ? w.B1 >= xc - Es : w.B1 > xc || hidden;
             if (hasLeft) MakeChild(in w, L, sideLeftE[side], sideLeftS[side], va, 0, 0, cx, cy, xc, true, Es, emission && w.B0 == 0 ? va : -1, c);
             if (hasRight) MakeChild(in w, L, sideRightE[side], sideRightS[side], c, cx, cy, L, 0, xc, false, Es, c, emission && w.B1 == L ? vb : -1);
         }
