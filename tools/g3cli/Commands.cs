@@ -217,6 +217,8 @@ namespace g3cli
             c.Params.Add(new Param("check_lost_components", ParamType.Boolean, "robust: a result that lost a connected component of the input (eg a small part of an assembly) falls back like one that lost volume; " +
                 "needs min_volume_iou > 0") { Default = false });
             c.Params.Add(new Param("reject_topology_change", ParamType.Boolean, "robust: reject an exact resolve whose genus differs from the mesh it resolved (the fallbacks run instead)") { Default = false });
+            c.Params.Add(new Param("refuse_filled_hollows", ParamType.Boolean, "robust: refuse a result that fills a hollow space of the input whose wall could not be put back (false: only count it in hollow_spaces_filled, " +
+                "eg for a print where only the outside counts)") { Default = true });
             c.Params.Add(SelfIntersections());
             c.Params.Add(Binary());
             c.Run = args => {
@@ -285,6 +287,7 @@ namespace g3cli
                         WrapTargetMaxDistance = args.Number("wrap_target_max_distance"),
                         CheckLostComponents = args.Bool("check_lost_components"),
                         RejectTopologyChange = args.Bool("reject_topology_change"),
+                        RefuseFilledHollows = args.Bool("refuse_filled_hollows"),
                         RoundingMaxDisplacement = rounding.MaxDisplacement, RoundingUlpFactor = rounding.UlpFactor,
                         RoundingAbsoluteTolerance = rounding.AbsoluteTolerance, StrictRounding = rounding.Strict,
                         RoundingMaxPairTests = rounding.MaxPairTests, RoundingPairTestsDefectScale = rounding.DefectScale,
@@ -357,6 +360,11 @@ namespace g3cli
                     foreach (var kv in repair.PhaseMilliseconds.OrderBy(k => k.Key, StringComparer.Ordinal))
                         phases[kv.Key] = kv.Value;
                     o["phase_milliseconds"] = phases;
+                    // (hollow spaces of the input that the repair had filled: their walls put back, still filled, and inner shells that run the same way as the solid)
+                    o["hollow_spaces_put_back"] = repair.HollowSpacesPutBack;
+                    o["hollow_spaces_filled"] = repair.HollowSpacesFilled;
+                    o["thin_hollow_spaces_filled"] = repair.ThinHollowSpacesFilled;
+                    o["unclear_shells_filled"] = repair.UnclearShellsFilled;
                     o["wrap_reason"] = repair.WrapReason == "" ? null : repair.WrapReason;
                     o["result_reason"] = repair.ResultReason == "" ? null : repair.ResultReason;
                     // (the short codes of the two scale reasons, whose texts are long; null for any other reason)
@@ -485,7 +493,7 @@ namespace g3cli
             return list;
         }
 
-        /// <summary> the short machine code of MeshRobustRepair's ScaleNotFinite, ScaleDisparity, OutsideRange, LostFarPart, LostFarOpenPart, LostSeparatePart, LostHollowSpace, WrapTooCoarse, NestingAmbiguous, ThinShellWrap, SolidifyTooCoarse and WrapPartNotKept reasons, else null (a test checks that every reason constant has one) </summary>
+        /// <summary> the short machine code of MeshRobustRepair's ScaleNotFinite, ScaleDisparity, OutsideRange, LostFarPart, LostFarOpenPart, LostSeparatePart, LostHollowSpace, WrapTooCoarse, NestingAmbiguous, HollowFilled, InsideOutPartLost, ThinShellWrap, SolidifyTooCoarse and WrapPartNotKept reasons, else null (a test checks that every reason constant has one) </summary>
         internal static JsonNode ReasonCode(string reason)
         {
             // (MeshRobustRepair appends text to a reason: the code is set where the constant's text is part of it)
@@ -496,9 +504,11 @@ namespace g3cli
             if (reason.Contains(MeshRobustRepair.LostFarPart)) return "lost_far_part";
             if (reason.Contains(MeshRobustRepair.LostFarOpenPart)) return "lost_far_open_part";
             if (reason.Contains(MeshRobustRepair.LostSeparatePart)) return "lost_separate_part";
+            if (reason.Contains(MeshRobustRepair.HollowFilled)) return "hollow_filled";
             if (reason.Contains(MeshRobustRepair.LostHollowSpace)) return "lost_hollow_space";
             if (reason.Contains(MeshRobustRepair.WrapTooCoarse)) return "wrap_too_coarse";
             if (reason.Contains(MeshRobustRepair.NestingAmbiguous)) return "nesting_ambiguous";
+            if (reason.Contains(MeshRobustRepair.InsideOutPartLost)) return "inside_out_part_lost";
             if (reason.Contains(MeshRobustRepair.ThinShellWrap)) return "thin_shell_wrap";
             if (reason.Contains(MeshRobustRepair.SolidifyTooCoarse)) return "solidify_too_coarse";
             if (reason.Contains(MeshRobustRepair.WrapPartNotKept)) return "wrap_part_not_kept";
@@ -846,7 +856,7 @@ namespace g3cli
                 "no self-intersecting pair that the input did not have (those of the input stay), about 19x the time of the default on Thingi10K " +
                 "(docs/perf/REMESHER_PHASE2_MEASURED.md); needs min_quality 0.2") { Default = false });
             c.Params.Add(new Param("keep_gaps", ParamType.Boolean, "stay closer to the surface, so that narrow gaps stay open and thin walls keep their thickness " +
-                "(Remesher.KeepNarrowGaps, #2229): about 12% more triangles and time, slightly less regular triangles") { Default = false });
+                "(Remesher.KeepNarrowGaps, #2229): about 12% more triangles and time, slightly less regular triangles; false: off") { Default = true });
             c.Params.Add(new Param("guard_fallback", ParamType.Boolean, "without safe: if the result has a self-intersection that the input did not have, remesh the input again " +
                 "with Remesher.PreventSelfIntersections, within a work budget (GuardedRemesh, #2664); false: no check and no rerun (the result may self-intersect)") { Default = true });
             c.Params.Add(new Param("guard_work_budget", ParamType.Integer, "work budget of the guarded rerun (guard_fallback): exact triangle pair tests of its edge operations " +
@@ -958,7 +968,7 @@ namespace g3cli
                     warnings.Add($"the result has lost part of the input's shape: a point of the input is {loss.InputDistanceFound / len:F2} edge lengths away from it" +
                         (double.IsNaN(loss.VolumeRatio) ? "" : $", and it has {100 * loss.VolumeRatio:F0} % of the volume") +
                         (loss.PartsLost == 0 ? "" : $"; the volume (or the area, if open) of {loss.PartsLost} parts changed by more than {100 * RemeshLoss.MaxVolumeChange:F0} %; the worst closed part has {percent(loss.WorstPartVolumeRatio)} of its volume, the worst open one {percent(loss.WorstPartAreaRatio)} of its area") +
-                        "; use a smaller edge length, --keep-gaps, or --crease-angle if it is off");
+                        "; use a smaller edge length, or --keep-gaps and --crease-angle if they are off");
                 MeshFiles.Write(args.String("output"), mesh, args.Bool("binary"), warnings: warnings);
 
                 var o = new JsonObject() { ["input"] = args.String("input"), ["output"] = args.String("output") };

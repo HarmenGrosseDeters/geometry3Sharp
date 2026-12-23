@@ -20,10 +20,11 @@ namespace gs
         /// </summary>
         public bool CheckMissingSurface = true;
         /// <summary>
-        /// Opt-in (default false): where the check finds missing surface, the cells around it are contoured again at half, a quarter and an eighth of the cell, and a
+        /// Opt-in (default false): where the check finds missing surface, the cells around it are contoured again at half, a quarter and an eighth of the cell, and what is
+        /// missing then (the thin edge of a wedge) at down to a sixty-fourth of it. A
         /// result is kept only if it is closed and manifold, no worse in SelfIntersectionFree and degenerate triangles, its BandDeviation is within the tolerance or
         /// no larger than before, and MissingBound is lower (or as high with less missing). Implies CheckMissingSurface. Changes the output only where it is on and SurfaceComplete is false
-        /// without it. A part thinner than about an eighth of the cell can stay missing: see SurfaceComplete.
+        /// without it. A part can still stay missing (thinner than the finest cells, or too large for the limit on their number): see SurfaceComplete.
         /// </summary>
         public bool RefineMissingSurface = false;
         /// <summary> with CheckMissingSurface: the patches tested (0: not tested) </summary>
@@ -37,7 +38,7 @@ namespace gs
         /// <summary> with CheckMissingSurface: MissingBound is within the band tolerance, so no part of the offset surface is missing in Result </summary>
         public bool SurfaceComplete { get; private set; }
         internal int OpenPatches { get; private set; }
-        /// <summary> with RefineMissingSurface: how many times finer than UsedCellSize the cells around the missing surface are in Result (1: not refined) </summary>
+        /// <summary> with RefineMissingSurface: how many times finer than UsedCellSize the cells around the missing surface are in Result (1: not refined, up to 64) </summary>
         public int MissingRefineFactor { get; private set; } = 1;
 
         // a part (or gap) counts from this depth on (in cells): a wall of exactly 2 |d| leaves a sheet without volume, which no solid can have
@@ -55,7 +56,8 @@ namespace gs
         // normal to the input there. So the shifted faces, the arcs swept along the edges and the parts of the spheres at the vertices hold all of it. Each is cut
         // into patches; a patch lies in the ball of radius r at its centre. With the distance to the input and to the result 1-Lipschitz, a patch
         //   - is covered, if the result is within tol - r of the centre,
-        //   - holds no point of the offset surface (with a part of depth behind it), if the input is too near at the centre, by more than r,
+        //   - holds no point of the offset surface (with a part of depth behind it), if the input is too near at the centre, by more than r, or one triangle is too near
+        //     at all of its corners (all_near),
         //   - is missing, if its centre is a point of the offset surface farther than tol from the result,
         // and is split otherwise, down to a radius of MissingMinRadius cells, or NearMinRadius (open: neither proven near nor known to be missing). The number of patches
         // grows with 1 / tol^2: a block that has used its share splits only down to CappedMinRadius from there on, and what is not proven then stays open, within the bound.
@@ -73,7 +75,7 @@ namespace gs
             }
         }
 
-        sealed class PatchSearch
+        internal sealed class PatchSearch
         {
             readonly DMeshAABBTree3 input, result;
             readonly double d, ad, h, tol, step, slack;
@@ -115,7 +117,12 @@ namespace gs
                     sided = true;
                 }
                 bool last = size <= (capped ? CappedMinRadius * h : Math.Min(MissingMinRadius * h, tol / 16));
-                bool known = onPatch && sided && input.FindNearestTriangle(y, ad * (1 - 1e-9)) == DMesh3.InvalidID && input.FindNearestTriangle(y2, deep) == DMesh3.InvalidID;
+                // the whole patch is too near to one triangle: y2 (no depth behind the offset surface), or y (nothing of it is on that surface)
+                int at2 = input.FindNearestTriangle(y2, deep);
+                if (at2 != DMesh3.InvalidID && all_near(at2, step, deep, error)) return false;
+                int at = input.FindNearestTriangle(y, ad * (1 - 1e-9));
+                if (at != DMesh3.InvalidID && all_near(at, 0, ad, error)) return false;
+                bool known = onPatch && sided && at == DMesh3.InvalidID && at2 == DMesh3.InvalidID;
                 // (small and beside a larger gap: what it is changes neither the bound nor the answer)
                 bool settled = !known && !last && size <= h / 16 && Largest > 0;
                 if (!known && !last && !settled) return true;
@@ -137,6 +144,22 @@ namespace gs
                 return false;
             }
 
+            // The patch in work: the points of the input under its corners, the directions there, and how far it bulges out of the hull of the corners at |d|.
+            // The distance to a triangle is a convex function, so over the hull it is largest at a corner. Where a face runs nearly parallel to the patch, that decides
+            // it at once; the 1-Lipschitz bound of its radius would split all of it down to the smallest patches (a wavy sheet: 100 million of them)
+            readonly Vector3d[] under = new Vector3d[4], dir = new Vector3d[4];
+            double bulge;
+            void corners(Vector3d f0, Vector3d f1, Vector3d f2, Vector3d f3, Vector3d d0, Vector3d d1, Vector3d d2, Vector3d d3, double bulges)
+            {
+                under[0] = f0; under[1] = f1; under[2] = f2; under[3] = f3; dir[0] = d0; dir[1] = d1; dir[2] = d2; dir[3] = d3; bulge = bulges;
+            }
+
+            // every point of the patch, moved out by up, is nearer to the triangle than dist
+            bool all_near(int tid, double up, double dist, double error)
+            {
+                return hull_near(input.Mesh, tid, under, dir, ad + up, (1 + up / ad) * bulge, dist - (1 + up / ad) * error - slack);
+            }
+
             // the triangle a b c with ab its longest side; u, v: the axes along ab and to c; the rectangle x0 .. x1, y0 .. y1 in them
             public void Face(Vector3d a, Vector3d u, Vector3d v, Vector3d n, double lab, double foot, double height, double x0, double x1, double y0, double y1, double error, bool sided = false)
             {
@@ -148,6 +171,7 @@ namespace gs
                 double x = 0.5 * (x0 + x1), y = 0.5 * (y0 + y1), wx = y / height;
                 bool on = x >= wx * foot && x <= lab - wx * (lab - foot);
                 double dx = x1 - x0, dy = y1 - y0;
+                corners(a + x0 * u + y0 * v, a + x1 * u + y0 * v, a + x0 * u + y1 * v, a + x1 * u + y1 * v, n, n, n, n, 0);
                 if (!open(a + x * u + y * v, n, 0.5 * Math.Sqrt(dx * dx + dy * dy), error, on, ref sided)) return;
                 if (dx >= 2 * dy) { Face(a, u, v, n, lab, foot, height, x0, x, y0, y1, error, sided); Face(a, u, v, n, lab, foot, height, x, x1, y0, y1, error, sided); return; }
                 if (dy >= 2 * dx) { Face(a, u, v, n, lab, foot, height, x0, x1, y0, y, error, sided); Face(a, u, v, n, lab, foot, height, x0, x1, y, y1, error, sided); return; }
@@ -159,6 +183,8 @@ namespace gs
             public void Edge(Vector3d a, Vector3d e, Vector3d n, Vector3d b, double s0, double s1, double t0, double t1, double error, bool sided = false)
             {
                 double s = 0.5 * (s0 + s1), t = 0.5 * (t0 + t1), ds = s1 - s0, dt = ad * (t1 - t0);
+                Vector3d p0 = a + s0 * e, p1 = a + s1 * e, d0 = Math.Cos(t0) * n + Math.Sin(t0) * b, d1 = Math.Cos(t1) * n + Math.Sin(t1) * b;
+                corners(p0, p1, p0, p1, d0, d0, d1, d1, arc_bulge(ad, t1 - t0));
                 if (!open(a + s * e, Math.Cos(t) * n + Math.Sin(t) * b, 0.5 * Math.Sqrt(ds * ds + dt * dt), error, true, ref sided)) return;
                 if (ds >= dt) { Edge(a, e, n, b, s0, s, t0, t1, error, sided); Edge(a, e, n, b, s, s1, t0, t1, error, sided); }
                 else { Edge(a, e, n, b, s0, s1, t0, t, error, sided); Edge(a, e, n, b, s0, s1, t, t1, error, sided); }
@@ -176,11 +202,26 @@ namespace gs
                     if (along > 0) on = false;
                 }
                 if (ad * radius <= 1.5 * tol || ad * radius <= h) {
+                    corners(c, c, c, c, p, q, r, r, cap_bulge(ad, radius));
                     if (!open(c, m, ad * radius, 0, on, ref sided)) return;
                 }
                 Vector3d pq = (p + q).Normalized, qr = (q + r).Normalized, rp = (r + p).Normalized;
                 Vertex(c, spokes, p, pq, rp, sided); Vertex(c, spokes, pq, q, qr, sided); Vertex(c, spokes, rp, qr, r, sided); Vertex(c, spokes, pq, qr, rp, sided);
             }
+        }
+
+        // how far an arc of this angle, and a cap whose points have directions within the chord radius of its middle, lie at most outside of the hull of their corners at |d|
+        internal static double arc_bulge(double ad, double angle) { return ad * angle * angle / 8; }
+        internal static double cap_bulge(double ad, double radius) { return 0.5 * ad * radius * radius; }
+
+        // every point within bulge of the hull of the four points under[i] + reach dir[i] is nearer to the triangle than dist
+        internal static bool hull_near(DMesh3 mesh, int tid, Vector3d[] under, Vector3d[] dir, double reach, double bulge, double dist)
+        {
+            dist -= bulge;
+            if (!(dist > 0)) return false;
+            for (int i = 0; i < 4; ++i)
+                if (!(MeshQueries.TriDistanceSqr(mesh, tid, under[i] + reach * dir[i]) < dist * dist)) return false;
+            return true;
         }
 
         // the unit normal of a triangle with the bound of its rounding error; false: too thin for a normal that is good enough at the distance ad with cells of size h
@@ -375,11 +416,11 @@ namespace gs
         // One contour with the cells around the missing points (and those of prior) at h / F; null: rejected. The region grows through every coarse face that the
         // finer surface crosses where the coarse grid sees no crossing, so that the transition to the coarse cells joins the same surface on both sides
         DMesh3 refine_missing(DualContouring dc, LocalBase local, Func<Vector3i, double> nodeValue, Vector3d origin, double h, DMeshAABBTree3 tree, DMesh3 input, DMesh3 first,
-            List<Vector3d> missing, List<Vector3i> badCells, double d, double tol, int F, ref List<Vector3i> region, ref double dev, ref int unc, ref bool free, out Func<Vector3d, bool> nearby)
+            List<Vector3d> missing, List<Vector3i> badCells, double d, double tol, int F, ref List<Vector3i> region, ref double dev, ref int unc, ref bool free, out Func<Vector3d, bool> nearby, MissingRound round)
         {
             nearby = null;
             double ad = Math.Abs(d), hf = h / F;
-            int log2F = F == 2 ? 1 : F == 4 ? 2 : 3;
+            int log2F = log2(F);
             Func<Vector3i, double> fine = fine_node_value(tree, nodeValue, origin, h, d, F);
             var keys = new HashSet<long>(EdgeKeyComparer.Instance);
             var cells = new List<Vector3i>();
@@ -388,13 +429,18 @@ namespace gs
                 if (keys.Add(pack(i, j, l))) cells.Add(new Vector3i(i, j, l));
             };
             if (region != null) foreach (Vector3i c in region) add(c.x, c.y, c.z);
-            foreach (Vector3d y in missing)
-                add((int)Math.Floor((y.x - origin.x) / h), (int)Math.Floor((y.y - origin.y) / h), (int)Math.Floor((y.z - origin.z) / h));
+            foreach (Vector3d y in missing) {
+                Vector3i c = cell_at(y, origin, h);
+                int a = round.Around;
+                for (int i = -a; i <= a; ++i) for (int j = -a; j <= a; ++j) for (int l = -a; l <= a; ++l) add(c.x + i, c.y + j, c.z + l);
+            }
             foreach (Vector3i c in badCells) add(c.x, c.y, c.z);
             var fineCells = new List<Vector3i>();
+            if (round.FineCells != null) { cells = round.Cells; fineCells = round.FineCells; }      // (known from the call before)
+            if (round.OnlyCells && cells.Count > LargeGap && !worthwhile(round, cells, missing, tree, fine, origin, h, ad, F)) return null;
             // the cells in layers: each layer in parallel, its finds and the cells it adds in the order of its cells (cells grows)
             long evaluations = 0;
-            for (int from = 0; from < cells.Count; ) {
+            for (int from = round.FineCells != null ? cells.Count : 0; from < cells.Count; ) {
                 if (CancelF()) return null;
                 int start = from, n = Math.Min(cells.Count - from, 4096);
                 from += n;
@@ -414,7 +460,7 @@ namespace gs
                 if (UseParallel) gParallel.ForEach(Interval1i.Range(n), one);
                 else for (int i = 0; i < n; ++i) one(i);
                 // (time: the evaluations; memory: about 2 KB for each cell of the contour, against 430 bytes for a stored node of the first grid)
-                if (evaluations > 8.0 * MaxStoredNodes || fineCells.Count > MaxStoredNodes / 4) { RefineRejectReason = "node limit"; return null; }
+                if (evaluations > 8.0 * MaxStoredNodes || fineCells.Count > (round.Limit > 0 ? round.Limit : MaxStoredNodes / 4)) { RefineRejectReason = "node limit"; return null; }
                 for (int i = 0; i < n; ++i) {
                     if (found[i] == null) continue;
                     fineCells.AddRange(found[i]);
@@ -426,10 +472,12 @@ namespace gs
                         }
                 }
             }
+            round.Cells = cells; round.FineCells = fineCells; round.Fine = fine;
+            if (round.OnlyCells) return null;
             // no fine cell crossed at any missing point: still too coarse for the part, and the contour would be the one before
             var crossed = new HashSet<long>(EdgeKeyComparer.Instance);
             foreach (Vector3i c in fineCells) crossed.Add(pack(c.x, c.y, c.z));
-            bool any = false;
+            bool any = round.Always;
             for (int i = 0; i < missing.Count && !any; ++i) {
                 Vector3d y = missing[i];
                 int fi = (int)Math.Floor((y.x - origin.x) / hf), fj = (int)Math.Floor((y.y - origin.y) / hf), fl = (int)Math.Floor((y.z - origin.z) / hf);
@@ -444,7 +492,7 @@ namespace gs
             int unc2 = 0; double dev2 = 0;
             var bad = new List<Vector3d>();
             RefineRejectReason = "";
-            DMesh3 joined = refine_local(local, origin, h, tree, input, first, cells, fineCells, fine, d, tol, F, ref dev2, ref unc2, bad, out nearby);
+            DMesh3 joined = refine_local(local, origin, h, tree, input, first, cells, fineCells, fine, d, tol, F, ref dev2, ref unc2, bad, out nearby, round);
             if (CancelF() || RefineRejectReason != "") return null;
             if (joined != null) {
                 next_cells(bad, origin, h, badCells);
@@ -452,6 +500,7 @@ namespace gs
                 dev = dev2; unc = unc2; region = cells; free = local.CoarseFree;
                 return joined;
             }
+            if (dc == null) { RefineRejectReason = "seam"; return null; }      // (the finest cells: only as a part)
             dc.SetRefinement(F, cells, fineCells, fine);
             dc.Generate();
             DMesh3 second = dc.Mesh;
@@ -460,7 +509,8 @@ namespace gs
             string reject = refined_reject_reason(dc, first, second, SelfIntersectionFree);
             if (reject != "") { RefineRejectReason = reject; return null; }
             var badTids = new List<int>();
-            dev2 = band_deviation(input, tree, second, d, tol, MaxBandSplitDepth, UseParallel, out unc2, badTids, ExtraCertifyDepth, CancelF);
+            dev2 = band_deviation(input, tree, second, d, tol, MaxBandSplitDepth, UseParallel, out unc2, badTids, ExtraCertifyDepth, CancelF, round.Dev = new double[second.MaxTriangleID]);
+            round.Bad = badTids;
             add_corners(second, badTids, bad);
             next_cells(bad, origin, h, badCells);
             if (!(dev2 <= Math.Max(tol, dev))) { RefineRejectReason = "bound not lower"; return null; }
@@ -468,46 +518,77 @@ namespace gs
             return second;
         }
 
-        // A flat triangle (below twice the area that NotCleanReason calls degenerate) with a short edge, one or two in a million of the finest ones: the edge is collapsed where the
-        // triangles around it keep their side and area and meet nothing new. Only among the triangles from tid from on; where it is not possible the triangle stays, and the round is rejected
+        // A flat triangle (below twice the area that NotCleanReason calls degenerate) with a short edge: one or two in a million of the finest ones, and small groups at the edge of a
+        // tip, where the vertices of several cells come together. An edge is collapsed where that leaves fewer flat triangles and nothing crosses. Only among the triangles
+        // from tid from on; where it is not possible the triangle stays, and the round is rejected
         internal static int collapse_flat(DMesh3 mesh, int from)
         {
             double diag = mesh.GetBounds().DiagonalLength, floor = 2e-12 * diag * diag;
+            var queue = new Queue<int>(mesh.TriangleIndices().Where(t => t >= from && mesh.GetTriArea(t) < floor));
             int collapsed = 0;
-            foreach (int t in mesh.TriangleIndices().Where(t => t >= from && mesh.GetTriArea(t) < floor).ToArray()) {
+            if (queue.Count == 0) return 0;
+            var near = new TrianglesNear(mesh);
+            while (queue.Count > 0) {
+                int t = queue.Dequeue();
                 if (!mesh.IsTriangle(t) || !(mesh.GetTriArea(t) < floor)) continue;
                 Index3i v = mesh.GetTriangle(t);
-                int k = 0;
-                for (int i = 1; i < 3; ++i)
-                    if (mesh.GetVertex(v[i]).DistanceSquared(mesh.GetVertex(v[(i + 1) % 3])) < mesh.GetVertex(v[k]).DistanceSquared(mesh.GetVertex(v[(k + 1) % 3]))) k = i;
-                if (collapse_into(mesh, v[k], v[(k + 1) % 3], from, floor) || collapse_into(mesh, v[(k + 1) % 3], v[k], from, floor)) ++collapsed;
+                foreach (int k in new[] { 0, 1, 2 }.OrderBy(i => mesh.GetVertex(v[i]).DistanceSquared(mesh.GetVertex(v[(i + 1) % 3])))) {
+                    int a = v[k], b = v[(k + 1) % 3];
+                    int kept = collapse_into(mesh, a, b, from, floor, near) ? a : collapse_into(mesh, b, a, from, floor, near) ? b : DMesh3.InvalidID;
+                    if (kept == DMesh3.InvalidID) continue;
+                    ++collapsed;
+                    // (one more try for those around it: each collapse leaves fewer, so this ends)
+                    foreach (int n in mesh.VtxTrianglesItr(kept)) if (mesh.GetTriArea(n) < floor) queue.Enqueue(n);
+                    break;
+                }
             }
             return collapsed;
         }
 
-        // moves the triangles of vertex gone to vertex keep, if they stay as they are but for that small step
-        static bool collapse_into(DMesh3 mesh, int keep, int gone, int from, double floor)
+        // the triangles whose box may touch a given one, while some are collapsed: from a tree over the mesh as it was, and all those that changed
+        sealed class TrianglesNear
+        {
+            readonly DMesh3 mesh; readonly DMeshAABBTree3 tree;
+            public readonly HashSet<int> Moved = new HashSet<int>();
+            public TrianglesNear(DMesh3 m) { mesh = m; tree = new DMeshAABBTree3(new DMesh3(m), true); }
+            public List<int> Find(AxisAlignedBox3d box)
+            {
+                var found = new List<int>(Moved.Where(t => mesh.IsTriangle(t) && touch(box, mesh.GetTriBounds(t))));
+                tree.DoTraversal(new DMeshAABBTree3.TreeTraversal {
+                    NextBoxDF = (b, depth) => touch(box, b),
+                    NextTriangleF = (t) => { if (mesh.IsTriangle(t) && !Moved.Contains(t) && touch(box, mesh.GetTriBounds(t))) found.Add(t); }
+                });
+                found.Sort();
+                return found;
+            }
+            // (not Intersects, which is false where they only touch: a triangle in the plane of a side of the box)
+            static bool touch(AxisAlignedBox3d a, AxisAlignedBox3d b)
+            {
+                return a.Min.x <= b.Max.x && b.Min.x <= a.Max.x && a.Min.y <= b.Max.y && b.Min.y <= a.Max.y && a.Min.z <= b.Max.z && b.Min.z <= a.Max.z;
+            }
+        }
+
+        // moves the triangles of vertex gone to vertex keep, if fewer of them are flat then
+        static bool collapse_into(DMesh3 mesh, int keep, int gone, int from, double floor, TrianglesNear near)
         {
             Vector3d p = mesh.GetVertex(keep);
             AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            int flat = 0;
             foreach (int t in mesh.VtxTrianglesItr(gone)) {
                 if (t < from) return false;
                 Index3i v = mesh.GetTriangle(t);
+                if (mesh.GetTriArea(t) < floor) --flat;
                 if (v.a == keep || v.b == keep || v.c == keep) continue;
-                Vector3d a = mesh.GetVertex(v.a), b = mesh.GetVertex(v.b), c = mesh.GetVertex(v.c);
-                Vector3d a2 = v.a == gone ? p : a, b2 = v.b == gone ? p : b, c2 = v.c == gone ? p : c;
-                Vector3d n = (b - a).Cross(c - a), n2 = (b2 - a2).Cross(c2 - a2);
-                if (!(0.5 * n2.Length >= floor && n.Dot(n2) > 0.5 * n.Length * n2.Length)) return false;
-                box.Contain(a2); box.Contain(b2); box.Contain(c2);
+                Vector3d a = v.a == gone ? p : mesh.GetVertex(v.a), b = v.b == gone ? p : mesh.GetVertex(v.b), c = v.c == gone ? p : mesh.GetVertex(v.c);
+                if (0.5 * (b - a).Cross(c - a).Length < floor) ++flat;
+                box.Contain(a); box.Contain(b); box.Contain(c);
             }
+            if (flat >= 0) return false;
             // the triangles near the moved ones, with these in their new place: nothing may cross there
             var part = new DMesh3();
             var map = new Dictionary<int, int>();
-            foreach (int t in mesh.TriangleIndices()) {
+            foreach (int t in near.Find(box).Union(mesh.VtxTrianglesItr(gone)).ToList()) {
                 Index3i v = mesh.GetTriangle(t);
-                AxisAlignedBox3d b = mesh.GetTriBounds(t);
-                // (not Intersects, which is false where they only touch: a moved triangle that lay in the plane of a side of the box)
-                if (b.Min.x > box.Max.x || b.Max.x < box.Min.x || b.Min.y > box.Max.y || b.Max.y < box.Min.y || b.Min.z > box.Max.z || b.Max.z < box.Min.z) continue;
                 for (int i = 0; i < 3; ++i) if (v[i] == gone) v[i] = keep;
                 if (v.a == v.b || v.b == v.c || v.c == v.a) continue;
                 for (int i = 0; i < 3; ++i) {
@@ -519,7 +600,9 @@ namespace gs
             }
             if (MeshRepairMetrics.HasSelfIntersections(part)) return false;
             DMesh3.EdgeCollapseInfo info;
-            return mesh.CollapseEdge(keep, gone, out info) == MeshResult.Ok;
+            if (mesh.CollapseEdge(keep, gone, out info) != MeshResult.Ok) return false;
+            near.Moved.UnionWith(mesh.VtxTrianglesItr(keep));
+            return true;
         }
 
         static void add_corners(DMesh3 mesh, List<int> tids, List<Vector3d> corners)

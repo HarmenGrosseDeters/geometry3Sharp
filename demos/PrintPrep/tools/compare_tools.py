@@ -24,7 +24,7 @@ import zipfile
 OURS = {"printprep repair": "repair", "printprep wrap": "wrap", "printprep prepare": "prepare"}
 # what the test cubes have to give, or the run is invalid: the repair closes the missing side, which the judge calls a flat side,
 # and the closed skin around a hollow cube leaves the hollow out
-CANARY = {("broken cube", "printprep repair"): "flat_side", ("hollow cube", "printprep wrap"): "hidden_lost"}
+CANARY = {("broken cube", "printprep repair"): "flat_side", ("broken cube", "printprep wrap"): "hollow", ("broken cube", "printprep prepare"): "flat_side", ("hollow cube", "printprep wrap"): "hidden_lost"}
 OTHERS = ["meshfix", "meshfix all parts", "meshfix from file", "meshlab", "cgal wrap (meshlab)", "ftetwild", "trimesh"]
 SLICER = "prusaslicer"
 WALL_MM = 0.4

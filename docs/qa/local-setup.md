@@ -6,7 +6,9 @@ Back to [QA Hub](README.md) · [docs/QA.md](../QA.md)
 
 ## 5. Local setup
 
-The CI steps in CLAUDE.md need the .NET 10 SDK. In a fresh Linux container (Ubuntu or Debian, as in Claude
+The CI steps in CLAUDE.md need the .NET 10 SDK or, where none is installed, the .NET 11 SDK (`global.json`: an
+installed 10.0 SDK wins, `rollForward: major`; CI installs 10). `Directory.Build.props` sets `RollForward=Major`, so
+the net10.0 tests and tools also start where there is only a .NET 11 runtime. In a fresh Linux container (Ubuntu or Debian, as in Claude
 Code cloud sessions, where the Microsoft download host may be blocked), the distribution package is enough:
 
 ```

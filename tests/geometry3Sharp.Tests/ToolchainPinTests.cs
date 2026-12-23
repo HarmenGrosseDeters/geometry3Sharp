@@ -33,7 +33,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void GlobalJson_PinsSdk10_WithLatestFeatureRollForward()
+        public void GlobalJson_PrefersSdk10_AndRollsForwardOnlyWithoutIt()
         {
             // (the .NET 11 leg of ci.yml removes the pin on purpose and says so with G3_EXPECT_RUNTIME_MAJOR=11)
             string leg = Environment.GetEnvironmentVariable("G3_EXPECT_RUNTIME_MAJOR");
@@ -48,9 +48,21 @@ namespace geometry3Sharp.Tests
             Assert.True(version.Success, "global.json has no sdk.version");
             Assert.Equal("10", version.Groups[1].Value);
             Assert.Equal("0", version.Groups[2].Value);
-            // latestFeature: any 10.0.x feature band and patch at or above the version, never 11 (latestMajor) and no failure on a newer 10.0 band (disable / patch)
-            Assert.Matches("\"rollForward\"\\s*:\\s*\"latestFeature\"", text);
+            // major: an installed 10.0 SDK wins (the lowest feature band at or above the version), a newer major (the .NET 11 SDK)
+            // only where there is none (latestMajor would take 11 on the runner images, #2346; latestFeature fails with only 11).
+            Assert.Matches("\"rollForward\"\\s*:\\s*\"major\"", text);
             Assert.DoesNotMatch("\"allowPrerelease\"\\s*:\\s*true", text);
+        }
+
+        /// <summary> with only the .NET 11 SDK there is no .NET 10 runtime: without RollForward the net10.0 tests and tools do not start </summary>
+        [Fact]
+        public void DirectoryBuildProps_LetsNet10Apps_RunOnANewerRuntime()
+        {
+            string root = RepoRoot();
+            Assert.NotNull(root);
+            string path = Path.Combine(root, "Directory.Build.props");
+            Assert.True(File.Exists(path), "Directory.Build.props is missing");
+            Assert.Contains("<RollForward>Major</RollForward>", File.ReadAllText(path));
         }
     }
 }

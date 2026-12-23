@@ -21,6 +21,8 @@ namespace gs
             public int RepairedTimestamp;
             public MeshRobustRepair.ResultPaths Path;
             public double VolumeIoU;
+            public int UnclearShellsFilled;
+            public bool HollowSpacesPutBack;
             public string Refused;
 
             public Entry(DMesh3 input)

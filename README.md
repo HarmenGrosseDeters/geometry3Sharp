@@ -108,7 +108,8 @@ Hole filling, `MeshOffset` (slow at small distances), `Remesher` and `Reducer` (
 ## Build, Targets & Tests
 
 - **Project file:** `geometry3Sharp_netstandard.csproj`
-- **Target frameworks:** `net10.0` and `netstandard2.0` (compatible with .NET Framework 4.6.1+ / 4.8 and Unity)
+- **Target frameworks:** `net10.0` and `netstandard2.0` (compatible with .NET Framework 4.6.1+ / 4.8 and Unity); .NET 11 applications use the `net10.0` build
+- **SDK:** .NET 10, or .NET 11 where no .NET 10 SDK is installed
 - **Package outputs:** includes XML documentation (`.xml`) and symbol package (`.snupkg`); `dotnet pack` enforces public API compatibility against upstream `1.0.324`.
 
 ```bash

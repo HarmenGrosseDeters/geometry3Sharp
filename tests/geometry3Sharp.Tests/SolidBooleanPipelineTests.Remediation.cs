@@ -845,10 +845,17 @@ namespace geometry3Sharp.Tests
 
             SolidBooleanPipeline.DiagnoseInput(RemFlatSheet(0, 0, 1), 0);
 
-            long smallTicks = BestDiagnosisTicks(small);
-            long largeTicks = BestDiagnosisTicks(large);
-            Assert.True(largeTicks < 40 * smallTicks,
-                $"DiagnoseInput took {smallTicks} ticks for {triangleCount} triangles and {largeTicks} ticks for {8 * triangleCount} (expected growth below 40x).");
+            // 8 diagnoses of the small soup take as long as 1 of the large one if the time is linear, so load slows both
+            // sides alike. Each side takes its fastest of several rounds (with 1 run per sample: 42x in CI, alone 9x to 14x).
+            // Not the smallest ratio: one slow sample of the small soup would hide a slowdown.
+            long smallTicks = long.MaxValue, largeTicks = long.MaxValue;
+            for (int round = 0; round < 5; ++round) {
+                smallTicks = Math.Min(smallTicks, DiagnosisTicks(small, 8));
+                largeTicks = Math.Min(largeTicks, DiagnosisTicks(large, 1));
+            }
+            double growth = 8.0 * largeTicks / smallTicks;
+            Assert.True(growth < 40,
+                $"DiagnoseInput took {growth:F1} times as long for {8 * triangleCount} triangles as for {triangleCount} (expected growth below 40x).");
 
             static DMesh3 DisjointSoup(int count)
             {
@@ -863,13 +870,13 @@ namespace geometry3Sharp.Tests
                 return soup;
             }
 
-            static long BestDiagnosisTicks(DMesh3 soup)
+            static long DiagnosisTicks(DMesh3 soup, int runs)
             {
-                long best = long.MaxValue;
-                for (int i = 0; i < 3; ++i) {
+                long ticks = 0;
+                for (int i = 0; i < runs; ++i) {
                     long start = Stopwatch.GetTimestamp();
                     SolidBooleanInputDiagnosis d = SolidBooleanPipeline.DiagnoseInput(soup, 0);
-                    best = Math.Min(best, Stopwatch.GetTimestamp() - start);
+                    ticks += Stopwatch.GetTimestamp() - start;
 
                     Assert.True(d.Finite);
                     Assert.False(d.Closed);
@@ -883,7 +890,7 @@ namespace geometry3Sharp.Tests
                     Assert.True(d.WorkSteps < 64L * soup.TriangleCount,
                         $"DiagnoseInput counted {d.WorkSteps} steps for {soup.TriangleCount} triangles (expected fewer than 64 per triangle).");
                 }
-                return best;
+                return ticks;
             }
         }
 

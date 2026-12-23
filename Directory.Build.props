@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- the net10.0 test projects and tools also run where only a newer runtime is installed (eg only the .NET 11 SDK) -->
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+</Project>

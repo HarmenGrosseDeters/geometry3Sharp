@@ -287,6 +287,8 @@ namespace geometry3Sharp.Tests
             var p = new SolidBooleanPipeline(given, Tool(), Ops.Difference) { RepairOnRefusal = true, RobustRepairSetupForTests = r => {
                 r.PassThroughCleanParts = false;
                 r.MinVolumeIoU = 0;
+                r.NoHollowsPutBack = true;       // (else the repair keeps the space, or refuses)
+                r.RefuseFilledHollows = false;
                 if (r.Mesh.TriangleCount == nt)
                     r.RepairF = m => new DMesh3(made);
             } };
@@ -310,6 +312,35 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Report.RepairVolumeNotConfirmed || Math.Abs(v - want) < 1e-9 * want, "volume " + v + " instead of " + want);
             if (hole == "outer")
                 Assert.False(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // what the repair says about inner shells reaches the report, also from the cache and from InputRepair: a wall that faces outward (taken for solid), and one that had to be put back
+        [Theory]
+        [InlineData("outward")] [InlineData("two outward")] [InlineData("hole")] [InlineData("plain")]
+        public void Pipeline_SaysWhatTheRepairDidWithInnerShells(string kind)
+        {
+            DMesh3 inner = kind == "outward" ? Box(4.1, 6) : kind == "two outward" ? Join(Box(1, 3), Box(6, 8)) : kind == "hole" ? Open(Hollow(4.1, 6)) : Hollow(4.1, 6), given = Join(Open(Box(0, 10)), inner);
+            var cache = new SolidBooleanRepairCache();
+            foreach (string way in new[] { "refusal", "cache", "robust", "auto" }) {
+                bool onRefusal = way == "refusal" || way == "cache";
+                var p = new SolidBooleanPipeline(given, Tool(), Ops.Difference) { RepairOnRefusal = onRefusal, RepairOnRefusalCache = onRefusal ? cache : null, SkipAutoRepairForTests = way == "robust", RobustRepairSetupForTests = r => r.PassThroughCleanParts = false };
+                if (!onRefusal)
+                    p.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust;
+                Assert.True(p.Compute(), p.Error);
+                SolidBooleanInputRepair rep = p.Report.RepairedInputs.Single(r => r.Index == 0);
+                Assert.Equal(way == "auto" ? "MeshAutoRepair" : "MeshRobustRepair", rep.Method);
+                int shells = kind == "outward" ? 1 : kind == "two outward" ? 2 : 0;
+                Assert.Equal(way == "auto" ? 0 : shells, rep.UnclearShellsFilled);
+                if (way == "auto")      // (that copy keeps the shell, so the boolean sees and reports it)
+                    Assert.Equal(shells > 0, p.Report.InputsWithWindingOutsideZeroOne.Contains(0));
+                double want = 100 * Cut - (shells > 0 ? 0 : 1.9 * 1.9 * (Cut - 4.1)), v = Invariance.Volume(p.Result);
+                Assert.True(Math.Abs(v - want) < 1e-9 * want, "volume " + v + " instead of " + want + ", method " + rep.Method + ", put back " + rep.HollowSpacesPutBack);
+                Assert.False(p.Report.RepairVolumeNotConfirmed);
+                Assert.Equal(kind == "hole" && way != "auto", rep.HollowSpacesPutBack);
+                string route = string.Join("|", p.Report.Route.Select(r => r.Change));
+                Assert.Equal(rep.HollowSpacesPutBack, route.Contains("hollow spaces put back"));
+                Assert.Equal(rep.UnclearShellsFilled > 0, route.Contains("taken for solid: " + shells));
+            }
         }
     }
 }

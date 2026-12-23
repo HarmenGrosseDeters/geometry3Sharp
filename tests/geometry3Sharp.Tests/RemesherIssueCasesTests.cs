@@ -27,10 +27,8 @@ namespace geometry3Sharp.Tests
         public static readonly Dictionary<string, (string Finding, string Pinned)> KnownFailures = new Dictionary<string, (string, string)> {
             // without the MinTriangleQuality guard (0; the default is 0.2 since #2664) smoothing moves are not checked for flips: new
             // vertices on the interior edges of a non-convex fan are smoothed across their neighbours
-            [nameof(FlatOpenFan_BoundaryFixed_NoFlippedTriangle) + "_0_basic"] = (FindingSmoothFlip, "17 triangles not facing +z; area 1.7498, input 1.7338"),
+            [nameof(FlatOpenFan_BoundaryFixed_NoFlippedTriangle) + "_0_basic"] = (FindingSmoothFlip, "15 triangles not facing +z; area 1.7475, input 1.7338"),
             [nameof(FlatOpenFan_BoundaryFixed_NoFlippedTriangle) + "_0_pro"] = (FindingSmoothFlip, "10 triangles not facing +z; area 1.8199, input 1.7338"),
-            // the same without the guard on a long thin part: a flat triangle on a crease of the long cylinder
-            [nameof(LongThinSharpParts_NoInvertedTriangles) + "_0"] = (FindingSmoothFlip, "cylinder: 1 inverted triangles, 6 self-intersecting pairs"),
         };
         const string FindingSmoothFlip = "finding S2: with MinTriangleQuality = 0 (default) smoothing and projection moves can flip triangles";
 
