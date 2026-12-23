@@ -93,10 +93,8 @@ code. Each rule below removes one cause; `MeshConvexDecompositionReliabilityTest
    and cut across it instead (a tube of 8 x 1 x 1 with walls of 0.02: 24 to 53 hulls instead of 3).
 3. **Fewer cuts first, then fewer pieces.** Among solved states the number of cuts decides, then the number of pieces, then the margin.
    With the margin first, cutting off a sliver before the same useful cuts won again and again until `MaxDepth`. The pieces count less
-   than a cut because those on one side of a cut (the tips of a row of bumps) often merge again. The cuts of a plan have no
+   than a cut because those on one side of a cut (the tips of a row of bumps) often merge again. The cuts of a solved plan have no
    useful order: if the first one takes off less than 2 % of the volume, the cut of the plan that helps most on its own is made first.
-   This holds for plans that do not solve the piece, too: on a plate with a slab on it (one of 150 random models) the first five cuts
-   took strips off the rim, before the two were divided (11 hulls instead of 5).
 4. **Halves within their hulls.** The repair of thin triangles after a cut may move a vertex only within the convex hull of its half
    (tolerance `1e-11` of the diagonal). A vertex pushed over the cut plane made the hulls of the two halves overlap, and the overlap
    step then split until a budget ended. Where the half does not get clean under this limit, the repair runs without it, and up to
@@ -133,6 +131,10 @@ code. Each rule below removes one cause; `MeshConvexDecompositionReliabilityTest
     holds. Only this one plane per axis is measured. Without the second measure one of 41 real models was refused at `MaxHulls`; no
     generated shape shows that need, and a set of 240 had 661 hulls without it and 681 with it. The measure uses samples and the final
     check is certified, so a cut can count as enough here and its halves can still be cut again: a few notched shapes get more hulls.
+13. **A moved cut may not join parts.** A cut along a face is also tried a rounding step (`1e-6` of the diagonal) to either side, against films. The
+    score adds up the parts, so a cut that divided 14 bars on a plate (520644) lost to one moved into the plate, which left them joined by a film.
+    A moved cut now needs at least as many parts above `1e-5` of the volume on each side as the cut at the plane. One of 150 random models
+    (44950) gets 10 hulls instead of 23, 7 of which were films; one that ran out of budget (500101) is solved.
 
 Cost: the parts and concavities of a probe piece are kept while its search runs, since the tree and the rollouts evaluate the same
 planes many times; the exact hull uses a plane filter ([CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) section 4) and its exact volume is
@@ -179,8 +181,9 @@ of 515 further chains all succeed, without such hulls.
 writing them back rounds each coordinate by up to 5e-10 m, more than the contact tolerance (`1e-8` of the diameter). A plate with a hole is refused at
 about half of the rotations with a size of 1 mm, at a third with 3 mm and at one in twenty with 30 mm; an L of 2 mm at one in twenty. Nearly all of
 these overlaps are at most half a unit in the last place of the coordinates. Move such parts to the origin first.
-A flat face whose corners lie at two heights a rounding step of the file apart (single precision, `1e-8` of the size) can leave a layer of that
-thickness, which later cuts split: 7 of the 23 hulls of one of 150 random models (44950). The result is valid, these hulls are not needed.
+The search can take thin strips off the edge first when none of its plans of three cuts solves the piece: the rule against slivers looks at
+solved plans only. One of the last 150 models (227616) gets 11 hulls that way, 4 before. Applying the rule to every plan gave that model 5 hulls,
+but of 300 random models 5 others got more hulls, 7 fewer, and one was no longer solved (#3130), so the rule stays as it is.
 A chain of 42 linked parts (one of 153 random Thingi10K models) needs about 190 hulls and is refused with the default `MaxHulls` of 64.
 
 ---
