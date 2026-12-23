@@ -16,7 +16,8 @@ namespace gs
     ///
     /// Triangle groups are kept (see CutGroupID). Vertex normals, colors and UVs are kept only while IsExact is false.
     ///
-    /// Parts thinner than about 1e-6 of the diagonal of the bounds beside larger ones may be dropped or deformed (the plane beside a face). Refused are an
+    /// Parts thinner than about 1e-6 of the diagonal of the bounds beside larger ones may be dropped or deformed (the plane beside a face); a layer
+    /// of less than 1e-10 whose walls, the parts of the input triangles there, are degenerate counts as empty. Refused are an
     /// input that is not closed, inconsistently oriented or has an inside-out component (also a hollow that breaks through the surface may count as one; repair it first, <see cref="MeshRobustRepair"/>,
     /// or use MeshPlaneCut, which cuts surfaces and checks only its caps), a solid with a mean thickness (twice the volume over the area) below 1e-8 of the diagonal or
     /// a thousand roundings of its coordinates, and a PlaneOrigin so far away that its rounding leaves the plane open. The exact way needs coordinates
@@ -91,6 +92,54 @@ namespace gs
             reset();
         }
 
+        /// <summary>
+        /// Cut mesh with many planes, each cut on its own from the whole mesh: result i is that of
+        /// new SolidPlaneCut(mesh, origins[i], normals[i]).Compute(), bit for bit, with its own Status. With at least as many planes as cores the cuts run in
+        /// parallel, each on one thread, else one after the other with their own parallel loops. All halves are in memory at the end;
+        /// computeRemoved = false leaves out the second ones. The mesh must not change meanwhile.
+        /// </summary>
+        /// <exception cref="ArgumentNullException">origins or normals is null</exception>
+        /// <exception cref="ArgumentException">origins and normals have different lengths</exception>
+        /// <exception cref="Exception">an exception thrown by a cut is rethrown after all cuts ran, the one of the lowest index</exception>
+        public static SolidPlaneCut[] CutEach(DMesh3 mesh, IReadOnlyList<Vector3d> origins, IReadOnlyList<Vector3d> normals, bool computeRemoved = true)
+        {
+            if (origins == null)
+                throw new ArgumentNullException(nameof(origins));
+            if (normals == null)
+                throw new ArgumentNullException(nameof(normals));
+            if (origins.Count != normals.Count)
+                throw new ArgumentException("origins and normals must have the same length", nameof(normals));
+            var cuts = new SolidPlaneCut[origins.Count];
+            var errors = new Exception[cuts.Length];
+            Action<int> one = (i) => {
+                try {
+                    cuts[i] = new SolidPlaneCut(mesh, origins[i], normals[i]) { ComputeRemoved = computeRemoved };
+                    cuts[i].Compute();
+                    cuts[i].merged = null;      // (kept by a failed cut: not once per plane)
+                } catch (Exception e) {
+                    errors[i] = e;
+                }
+            };
+            if (cuts.Length >= Environment.ProcessorCount && cuts.Length > 1)
+                gParallel.ForRange(cuts.Length, (i) => {
+                    // (no parallel loops inside a parallel loop, as in ExactMeshBoolean.IntersectEach)
+                    bool serial = gParallel.SerialOnThisThread;
+                    gParallel.SerialOnThisThread = true;
+                    try {
+                        one(i);
+                    } finally {
+                        gParallel.SerialOnThisThread = serial;
+                    }
+                });
+            else
+                for (int i = 0; i < cuts.Length; ++i)
+                    one(i);
+            foreach (Exception e in errors)
+                if (e != null)
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e).Throw();
+            return cuts;
+        }
+
         void reset()
         {
             Kept = Removed = null;
@@ -101,6 +150,7 @@ namespace gs
             Error = "";
             origin = PlaneOrigin;
             merged = null;
+            UsedVanishing = false;
         }
 
         /// <summary> compute the halves; true for Status Success </summary>
@@ -163,11 +213,18 @@ namespace gs
                 if (ComputeRemoved)
                     RemovedKind = kind_of(removed);
             } else {
-                HalfKind keptKind, removedKind = HalfKind.None;
-                kept = exact_half(n, bounds, out keptKind);
+                HalfKind keptKind = HalfKind.Empty, removedKind = HalfKind.None;
+                bool keptVanishes = vanishes(n, bounds);
+                // (the other half is computed, also where it is not asked for: the exact way refuses a mesh that is inside-out)
+                if (keptVanishes && !ComputeRemoved && exact_half(-n, bounds, out _) == null)
+                    return false;
+                kept = keptVanishes ? empty_half() : exact_half(n, bounds, out keptKind);
                 if (kept == null)
                     return false;
-                if (ComputeRemoved && (removed = exact_half(-n, bounds, out removedKind)) == null)
+                if (ComputeRemoved && !keptVanishes && vanishes(-n, bounds)) {
+                    removed = empty_half();
+                    removedKind = HalfKind.Empty;
+                } else if (ComputeRemoved && (removed = exact_half(-n, bounds, out removedKind)) == null)
                     return false;
                 KeptKind = keptKind;
                 RemovedKind = removedKind;
@@ -278,6 +335,87 @@ namespace gs
             if (mesh.TriangleCount > 0 && MeshRobustRepair.NotCleanReason(mesh) != "")
                 return null;
             return has_volume_of_side(mesh, n, bounds) ? new DMesh3(mesh, true) : null;
+        }
+
+        // in diagonals of the bounds: a part that reaches less far over the plane can vanish (vanishes)
+        const double MaxVanishingDepth = 1e-10;
+        // in squared diagonals: the area below which a triangle is degenerate (NotCleanReason, ExactMeshBoolean.RoundingDegenerateArea)
+        const double DegenerateArea = 1e-12;
+
+        // (tests) no shortcut for a part that vanishes; whether the last Compute() took it
+        internal bool SkipVanishing, UsedVanishing;
+
+        DMesh3 empty_half()
+        {
+            var empty = new DMesh3();
+            if (CutGroupID >= 0)
+                empty.EnableTriangleGroups();
+            return empty;
+        }
+
+        // True if the part of the solid on the side n points away from is a layer without a meaning at this size: it reaches at most MaxVanishingDepth over
+        // the plane, and all that joins it to the plane is parts of input triangles that are degenerate. The fast way refuses it for these walls. The exact
+        // boolean took it apart edge by edge, for most of the time of the cut, and left nothing, a flat remainder that is clean but has another shape than
+        // the layer, or a refusal (#3366). So it counts as empty at once. A flat roof that leaves the plane without such walls is not this case: it can be a solid, in both ways
+        bool vanishes(Vector3d n, AxisAlignedBox3d bounds)
+        {
+            double d = bounds.DiagonalLength;
+            if (SkipVanishing || !(d > 0))
+                return false;
+            var height = new double[Mesh.MaxVertexID];
+            foreach (int vid in Mesh.VertexIndices()) {
+                if (Mesh.GetVtxEdgeCount(vid) == 0)
+                    continue;
+                height[vid] = (Mesh.GetVertex(vid) - origin).Dot(n) / d;
+                if (!(height[vid] >= -MaxVanishingDepth))
+                    return false;
+            }
+            var layer = new HashSet<int>();         // the triangles all over the plane, not yet reached from a wall
+            var reached = new Stack<int>();
+            foreach (int tid in Mesh.TriangleIndices()) {
+                Index3i t = Mesh.GetTriangle(tid);
+                double a = height[t.a], b = height[t.b], c = height[t.c];
+                if (Math.Min(a, Math.Min(b, c)) >= 0)
+                    continue;
+                if (Math.Max(a, Math.Max(b, c)) < 0) {
+                    layer.Add(tid);
+                    continue;
+                }
+                if (!(area_below(tid, a, b, c, d) < DegenerateArea))
+                    return false;
+                reached.Push(tid);
+            }
+            if (reached.Count == 0)
+                return false;
+            while (reached.Count > 0) {
+                Index3i next = Mesh.GetTriNeighbourTris(reached.Pop());
+                for (int j = 0; j < 3; ++j)
+                    if (layer.Remove(next[j]))
+                        reached.Push(next[j]);
+            }
+            return UsedVanishing = layer.Count == 0 && has_volume_of_side(empty_half(), n, bounds, MaxExactMove, 1e-2);
+        }
+
+        // the area of the part of a triangle with negative heights a, b, c of its corners, in squared diagonals
+        double area_below(int tid, double a, double b, double c, double d)
+        {
+            Index3i t = Mesh.GetTriangle(tid);
+            Vector3d p = Mesh.GetVertex(t.a), u = (Mesh.GetVertex(t.b) - p) / d, v = (Mesh.GetVertex(t.c) - p) / d;
+            double area = 0.5 * u.Cross(v).Length;
+            int below = (a < 0 ? 1 : 0) + (b < 0 ? 1 : 0) + (c < 0 ? 1 : 0);
+            if (below == 2 && Math.Max(a, Math.Max(b, c)) == 0)
+                return area;
+            // (the corner alone on its side cuts off the share of its two edges)
+            double alone = below == 1 ? Math.Min(a, Math.Min(b, c)) : Math.Max(a, Math.Max(b, c)), share = 1;
+            bool skipped = false;
+            for (int j = 0; j < 3; ++j) {
+                double h = j == 0 ? a : j == 1 ? b : c;
+                if (h == alone && !skipped)
+                    skipped = true;
+                else
+                    share *= alone / (alone - h);
+            }
+            return area * (below == 1 ? share : 1 - share);
         }
 
         // the part of the solid on the side n points away from, or null (Status and Error are set)

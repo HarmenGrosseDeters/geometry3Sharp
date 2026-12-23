@@ -30,6 +30,18 @@ namespace g3
         public int InvertingPassesRejected;
         /// <summary> the kept run had the area floor on, because the first run left a degenerate triangle </summary>
         public bool AreaFloorUsed;
+        /// <summary> with redoCollapsedParts: closed input parts that the kept result still loses, turns inside out or shrinks below half their volume (else 0) </summary>
+        public int CollapsedParts;
+        /// <summary> with redoCollapsedParts: the finer runs whose result replaced the one before (else 0) </summary>
+        public int PartRedoRounds;
+        /// <summary>
+        /// what the kept result has lost of the input (RemeshLoss, with the target edge length MaxEdgeLength / 1.33). Loss.SurfaceLost marks results that are
+        /// clean but no longer the input's shape, eg a thin wall eaten away from its edges because the remesher of make keeps no features.
+        /// A remesher without a largest edge length (MaxEdgeLength infinite or 0, eg collapses only) gives no length to judge by: SurfaceLost is set
+        /// and both numbers are NaN; call RemeshLoss.Compute with a length of your own.
+        /// The numbers per part follow the vertex ids, so the run must not renumber the vertices (eg compact the mesh)
+        /// </summary>
+        public RemeshLoss Loss;
     }
 
     /// <summary>
@@ -51,7 +63,7 @@ namespace g3
     /// Remesher.MinTriangleAreaRelative = 1e-12. That result replaces the first only if it has no degenerate triangle, no defect that neither the
     /// input nor the first result has, lies at most MaxEdgeLength farther from the input than the first, and has no crossings if the first has none.
     /// </summary>
-    public static class GuardedRemesh
+    public static partial class GuardedRemesh
     {
         /// <summary>
         /// Default of the work budget of the rerun: exact triangle pair tests of its edge operations (Remesher.GuardWork), the 95th percentile of the
@@ -98,14 +110,34 @@ namespace g3
             return run_kept(mesh, make, run, maxRerunTriangles, maxRerunWork, out rerunWork, out Remesher _);
         }
 
+        // a remesher without a largest edge length (collapses only: infinite, or 0) gives no length to judge by: not shown to be kept
+        static RemeshLoss loss_of(DMesh3 original, DMesh3 mesh, double length)
+        {
+            if (length > 0 && !double.IsInfinity(length))
+                return RemeshLoss.Compute(original, mesh, length);
+            return new RemeshLoss { InputDistanceFound = double.NaN, VolumeRatio = double.NaN, WorstPartVolumeRatio = double.NaN, WorstPartAreaRatio = double.NaN, SurfaceLost = true };
+        }
+
         /// <summary> As above; <paramref name="report"/> holds the counters of the run whose result mesh holds </summary>
         public static GuardedRemeshStatus Run(DMesh3 mesh, Func<DMesh3, Remesher> make, Action<Remesher> run, int maxRerunTriangles, long maxRerunWork, out long rerunWork, out GuardedRemeshReport report)
         {
-            GuardedRemeshStatus status = run_kept(mesh, make, run, maxRerunTriangles, maxRerunWork, out rerunWork, out Remesher kept, out bool floorRepeatKept);
+            if (mesh == null) throw new ArgumentNullException(nameof(mesh));
+            DMesh3 original = new DMesh3(mesh);
+            if (make == null) throw new ArgumentNullException(nameof(make));
+            var parts = new ClosedParts(original);
+            Remesher tracked(DMesh3 m) {
+                Remesher r = make(m);
+                parts.Track(r, new double[0]);
+                return r;
+            }
+            GuardedRemeshStatus status = run_kept(mesh, tracked, run, maxRerunTriangles, maxRerunWork, out rerunWork, out Remesher kept, out bool floorRepeatKept);
+            RemeshLoss loss = loss_of(original, mesh, kept.MaxEdgeLength / 1.33);
+            parts.AddTo(ref loss, original, mesh, kept.PartOfVertex);
             report = new GuardedRemeshReport {
                 SelfIntersectionsRejected = kept.SelfIntersectionsRejected,
                 InvertingPassesRejected = kept.InvertingPassesRejected,
-                AreaFloorUsed = floorRepeatKept
+                AreaFloorUsed = floorRepeatKept,
+                Loss = loss
             };
             return status;
         }
