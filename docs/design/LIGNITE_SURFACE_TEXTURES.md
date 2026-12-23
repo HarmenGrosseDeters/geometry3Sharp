@@ -13,7 +13,7 @@ Status: implemented in `demos/LigniteDesktop` (Windows only for the UI; the load
 
 - DOP tiles are 1 km, JPEG 2000, about 33 MB each. Only a reduced resolution (3 halvings below the original; the level count is read from the codestream header, 8 in the checked tile, so 1250 px, 0.8 m) is decoded; a tile whose decode is outside 600 to 3000 px is refused (about 1.7 s a tile), resampled to 1024², and kept as a 3 MB gzip file in `%LOCALAPPDATA%/G3Lignite/nrw_dop`. The first run of a 6 x 6 km block downloads about 1.2 GB once; the JPEG 2000 files are not kept.
 - At most 8 x 8 tiles (centred) get a photo: 4 MB per tile on the GPU plus mips (about 350 MB at the cap, 190 MB for the 6 km block). Outside the window, and for tiles that fail, the procedural colours stay.
-- The CC0 maps are looked up by keyword through the ambientCG API at first use (the first popular result with a 1K JPG zip), cached with a source note, and reused offline. A slot that cannot be fetched keeps the procedural colour.
+- Each CC0 map is one fixed ambientCG asset (`SurfaceMaterialStore.Slots`), downloaded as its 1K JPG zip at first use, cached with a source note and reused offline; a cached map of another asset is replaced. Keyword search is not used: the most popular hit for soil was a hazard sign. A slot that cannot be fetched keeps the procedural colour.
 
 ## Limits (open)
 
