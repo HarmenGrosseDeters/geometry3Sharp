@@ -1625,7 +1625,7 @@ have results with a small part within the displacement bound of another one.
 or puts it on the other side. No triangles meet and none is degenerate, so the repair found nothing to do, and never came to `remove_tiny_components`,
 which removes such parts where something else is repaired. The result overlapped itself and `IsClean` was true.
 
-**The step** (`MeshRoundingRepair.MisplacedParts.cs`), at the end of a repair that leaves no crossing; only for `ExactMeshBoolean`, whose result is the
+**The step** (`MeshRoundingRepair.MisplacedParts.cs`), at the end of a repair that leaves no crossing, not even in a contact edge (section 9.3); only for `ExactMeshBoolean`, whose result is the
 boundary of a solid (`RemoveMisplacedParts`), and only if the mesh is closed. Each closed part thinner than 4 units in the last place (2 V / A, the
 `ResolutionUlps` of #1216) is asked for its place: a solid part belongs where the winding number of the rest is 0 or less, a hollow space where it is 1 or
 more. The corners decide, exactly; only if all of them lie on the surface, the rounded middles of the triangles do. If no corner is in the right place and one
@@ -1634,7 +1634,10 @@ is certainly not, the part is removed and listed with the reason `WrongSide`. No
 **Why it is removed and not moved back.** Its coordinates cannot tell its thickness from zero. Where a part is as thick as 4 units, the rounding, which moves
 a coordinate by half a unit, cannot turn it over or carry it through the surface.
 
-**Measured** (exact places, and the exact union of the result with itself; both agree on every case): MEASURED
+**Measured** (exact places, and the exact union of the result with itself; both agree on every case): 250,000 thin hollow spaces below a surface: 8
+wrong before, none after. 250,000 thin solids above one: 3 and none. 530,000 results of `ThinPartCases`: none before. All 11 parts were turned over and at most 0.11
+units thick. No other result changed. Nine Thingi10K models with touching or nearly coincident copies of themselves (1,540 results): none wrong before, none
+changed, 0.1 to 0.3 % of the time of the Booleans.
 
 **What is left.** Results of `ExactMeshImprint` and of a direct `MeshRoundingRepair` do not take the step (their mesh need not bound a solid). An open result has
 no sides and is not looked at.

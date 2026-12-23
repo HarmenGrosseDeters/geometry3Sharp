@@ -1531,8 +1531,8 @@ namespace g3
             // where degenerate triangles are left (a caller can accept those, OnlyResiduesBlock)
             if (PointIdF != null && atPosition != null && pairs.Count == 0 && false_contacts().Count == 0)
                 contact_order_stage(bad.Count == 0);
-            // thin parts on the wrong side of the surface: also where nothing was found to repair
-            if (RemoveMisplacedParts && KeepMisplacedPartsOnThisThread == false && pairs.Count == 0 && remove_misplaced_parts() > 0)
+            // thin parts on the wrong side of the surface: also where nothing was found to repair, but not where parts still cross
+            if (RemoveMisplacedParts && KeepMisplacedPartsOnThisThread == false && pairs.Count == 0 && crossed_left() == 0 && remove_misplaced_parts() > 0)
                 bad = degenerate_triangles();
             // (a measurement never asked for: dropped with its copy; with CheckOnThisThread taken now and compared)
             if (check)

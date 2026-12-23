@@ -17,7 +17,7 @@ namespace g3
         // for tests: Apply without that step on this thread
         [ThreadStatic] internal static bool KeepMisplacedPartsOnThisThread;
 
-        // called with no intersecting pair left. Returns the number of triangles removed
+        // called with no intersecting pair and no crossed contact left. Returns the number of triangles removed
         int remove_misplaced_parts()
         {
             // (an edit can separate a part from its component)
