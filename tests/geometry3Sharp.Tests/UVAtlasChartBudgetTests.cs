@@ -16,16 +16,19 @@ namespace geometry3Sharp.Tests
         public UVAtlasChartBudgetTests(ITestOutputHelper output) { this.output = output; }
 
         // an open tube of radius 1 + 0.35 sin, with `ridges` ridges: the normals turn by more than 50 degrees many
-        // times, so the segmentation alone takes any small chart limit
-        static DMesh3 Bellows(int ridges, int around, int perRidge, double secondHalf = 1)
+        // times, so the segmentation alone takes any small chart limit. PortableMath: the same bits on every platform.
+        // A shape this regular gives the segmentation and the splits many ties, which a last-bit difference in the
+        // platform's math then decides; where a test depends on which chart is split, `noise` (radial, seeded) breaks them
+        static DMesh3 Bellows(int ridges, int around, int perRidge, double secondHalf = 1, double noise = 0, int seed = 0)
         {
             var mesh = new DMesh3();
+            var random = new Random(seed);
             int rings = ridges * perRidge;
             for (int j = 0; j <= rings; ++j) {
-                double z = 0.25 * ridges * j / rings, r = 1 + 0.35 * Math.Sin(2 * Math.PI * j / perRidge) * (2 * j < rings ? 1 : secondHalf);
+                double z = 0.25 * ridges * j / rings, r = 1 + 0.35 * PortableMath.Sin(2 * Math.PI * j / perRidge) * (2 * j < rings ? 1 : secondHalf);
                 for (int i = 0; i < around; ++i) {
-                    double t = 2 * Math.PI * i / around;
-                    mesh.AppendVertex(new Vector3d(r * Math.Cos(t), r * Math.Sin(t), z));
+                    double t = 2 * Math.PI * i / around, q = r * (1 + noise * (random.NextDouble() - 0.5));
+                    mesh.AppendVertex(new Vector3d(q * PortableMath.Cos(t), q * PortableMath.Sin(t), z));
                 }
             }
             for (int j = 0; j < rings; ++j)
@@ -87,20 +90,20 @@ namespace geometry3Sharp.Tests
             Assert.True(atlas.Distortion.MeanAreaDistortion < maxAreaDistortion, $"{atlas.Distortion.MeanAreaDistortion}");
         }
 
-        // the half pass splits the worst chart first: breadth first leaves five charts over the limits instead of three
+        // the half pass splits the worst chart first: breadth first leaves four charts over the limits instead of two
         [Fact]
         public void BindingLimit_WorstChartsAreSplitFirst()
         {
-            UVAtlasGenerator atlas = Run(Bellows(12, 12, 6, 0.45), 24);
-            Assert.True(atlas.ChartsOverLimit <= 3, $"{atlas.ChartsOverLimit} charts over");
+            UVAtlasGenerator atlas = Run(Bellows(8, 10, 6, 0.6, 0.004, 9), 28);
+            Assert.True(atlas.ChartsOverLimit <= 2, $"{atlas.ChartsOverLimit} charts over");
         }
 
         // and "worst" counts the chart's surface: by the excess alone, more of the surface stays over the limits
         [Fact]
         public void BindingLimit_WorstIsByAreaTimesExcess()
         {
-            double share = ShareOverLimits(Run(Bellows(24, 16, 6, 0.8), 40));
-            Assert.True(share < 0.225, $"{share} of the surface over the limits");
+            double share = ShareOverLimits(Run(Bellows(10, 10, 6, 0.3, 0.012, 26), 50));
+            Assert.True(share < 0.16, $"{share} of the surface over the limits");
         }
 
         // one chart from the segmentation, the rest from splits: the charts come breadth first through the split tree,
@@ -108,19 +111,19 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ChartOrder_IsBreadthFirstThroughTheSplits()
         {
-            var atlas = new UVAtlasGenerator(Bellows(8, 48, 10, 0.6)) { Method = UVAtlasGenerator.Methods.Charts, MaxNormalAngle = 179 };
+            var atlas = new UVAtlasGenerator(Bellows(8, 48, 10, 0.6, 0.004, 1)) { Method = UVAtlasGenerator.Methods.Charts, MaxNormalAngle = 179 };
             Assert.True(atlas.Compute(), atlas.Error);
             var sizes = new int[atlas.ChartCount];
             foreach (int t in atlas.AtlasMesh.TriangleIndices()) sizes[atlas.TriangleChart[t]]++;
-            Assert.Equal(new[] { 4704, 194, 480, 288, 480, 336, 480, 718 }, sizes);
+            Assert.Equal(new[] { 4704, 576, 678, 714, 336, 672 }, sizes);
         }
 
-        // here the second pass leaves more than twice the surface of the first over the limits, so the first stays
+        // here the second pass leaves almost twice the surface of the first over the limits, so the first stays
         [Fact]
         public void SecondPass_IsDroppedWhereItIsWorse()
         {
-            double share = ShareOverLimits(Run(Bellows(8, 12, 6), 14));
-            Assert.True(share < 0.3, $"{share} of the surface over the limits");
+            double share = ShareOverLimits(Run(Bellows(20, 16, 6, 0.3, 0.03, 26), 117));
+            Assert.True(share < 0.18, $"{share} of the surface over the limits");
         }
 
         // the first component needs fewer charts in its second pass; the second component still gets the budget it
@@ -128,11 +131,11 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void LaterComponents_KeepTheirFirstPassBudget()
         {
-            DMesh3 mesh = Bellows(16, 16, 6, 0.8), other = Bellows(8, 12, 6, 0.6);
+            DMesh3 mesh = Bellows(9, 12, 6, 1, 0.004, 37), other = Bellows(8, 12, 6, 0.6, 0.004, 7);
             MeshTransforms.Translate(other, new Vector3d(5, 0, 0));
             MeshEditor.Append(mesh, other);
-            UVAtlasGenerator atlas = Run(mesh, 48);
-            Assert.Equal(34, atlas.ChartCount);
+            UVAtlasGenerator atlas = Run(mesh, 62);
+            Assert.Equal(52, atlas.ChartCount);
         }
 
         static double ShareOverLimits(UVAtlasGenerator atlas)
@@ -151,7 +154,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void NoSecondPass_WhereMostOfTheSurfaceIsOverTheLimits()
         {
-            double share = ShareOverLimits(Run(Bellows(8, 48, 10, 0.6), 6));
+            double share = ShareOverLimits(Run(Bellows(8, 48, 10, 0.6, 0.004, 2), 6));
             Assert.True(share > 0.5, $"{share} of the surface over the limits");
         }
 
