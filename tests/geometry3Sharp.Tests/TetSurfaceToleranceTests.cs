@@ -378,8 +378,9 @@ namespace geometry3Sharp.Tests
         {
             // the undo takes the version counts back: a refusal remembered in the trial could be taken for one of a later, other state
             int undone = 0; string before = null; TetMeshImprover imp = null;
-            Improver(Bumpy(1, 4), 0.002, i => {
-                imp = i; i.TargetDegrees = 15; i.StopAtFirstPercentile = 0; i.MaxPasses = 6; i.MaxAddedPoints = 30; i.RescueCompoundPasses = 1; i.RescueCompoundMaxBadTets = 0;
+            // many trials fail here (19 of 59), so the last digit of the platform's arc tangent cannot leave none
+            Improver(Bumpy(3, 4), 0.002, i => {
+                imp = i; i.TargetDegrees = 20; i.StopAtFirstPercentile = 0; i.MaxPasses = 6; i.MaxAddedPoints = 30; i.RescueCompoundPasses = 1; i.RescueCompoundMaxBadTets = 0;
                 i.CompoundTrialForTest = start => { if (start) before = imp.FullRollbackStateForTest(); else { ++undone; Assert.Equal(before, imp.FullRollbackStateForTest()); } };
             });
             Assert.True(undone > 0);
