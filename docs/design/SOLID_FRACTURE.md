@@ -28,6 +28,7 @@ The pieces are checked with `MeshRobustRepair.NotCleanReason`. A union of small 
 ## Limits and open points
 
 - The inner faces are flat. Rough fracture surfaces (noise on the inner faces) are not done.
-- 12 seeds on a tilted circle take 5 to 20 s: the first attempt fails in the partition's rounding before the retry succeeds.
+- 12 to 24 seeds on a tilted circle take 5 to 104 s, spent in the partition's coupled rounding of very thin slivers (issue #3586).
+- Seeds farther than `1e6` diagonals are refused: a cell vertex is rounded to double, so a cut with only far vertices would be in the wrong place (error about `1e-16` times the distance).
 - Seeds are sites of an ordinary Voronoi diagram; the size of a piece is set only by the seed density. A weighted (power) diagram would set sizes directly.
 - The cells are built for all seeds at once; the cost of the partition grows with the number of cell triangles.

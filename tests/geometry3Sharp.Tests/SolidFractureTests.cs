@@ -92,7 +92,7 @@ namespace geometry3Sharp.Tests
                     }
                 }
             }
-            Assert.InRange(f.Pieces.Sum(p => p.Volume), total * (1 - volume), total * (1 + volume));
+            Assert.True(Math.Abs(f.Pieces.Sum(p => p.Volume) - total) <= volume * total, "volume off by " + (f.Pieces.Sum(p => p.Volume) - total) / total + " moved " + f.SeedsMoved);
             foreach (var c in f.Contacts) {
                 var op = new ExactMeshBoolean(f.Pieces[c.PieceA].Mesh, f.Pieces[c.PieceB].Mesh, ExactMeshBoolean.Operations.Intersection);
                 Assert.True(op.Compute(), op.Error);
@@ -155,8 +155,8 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(1e5)]
-        [InlineData(1e9)]
+        [InlineData(1e4)]
+        [InlineData(1e6)]
         public void AFarSeed_DoesNotMoveTheCells(double far)
         {
             DMesh3 box = Box(Vector3d.Zero, 0.5);
@@ -166,6 +166,57 @@ namespace geometry3Sharp.Tests
             CheckPieces(box, f);
             CheckNearestSeed(f);
             Assert.Equal(4, f.Pieces.Count);
+        }
+
+        [Theory]
+        [InlineData(1e7)]
+        [InlineData(1e14)]
+        public void ASeedBeyondTheLimit_IsRefused(double far)
+        {
+            var f = Run(Box(Vector3d.Zero, 0.5), new[] { new Vector3d(.1, .13, .07), new Vector3d(-.2, -.11, .23),
+                new Vector3d(far, .31 * far, -.7 * far) });
+            Assert.Equal(SolidFractureStatus.InvalidInput, f.Status);
+        }
+
+        // unions of small pieces: none is left below the limit, the contacts are those of the final pieces
+        [Theory]
+        [InlineData(0)]
+        [InlineData(4)]
+        [InlineData(5)]
+        public void RepeatedMerging_LeavesNoSmallPiece(int sweep)
+        {
+            var random = new Random(sweep);
+            var seeds = Enumerable.Range(0, 12).Select(i => new Vector3d(random.Next(-3, 4), random.Next(-3, 4),
+                random.Next(-3, 4)) / 6.0).Distinct().ToList();
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            var f = Run(box, seeds, 1);
+            CheckPieces(box, f);
+            Assert.All(f.Pieces, p => Assert.True(p.Volume >= 1.0 / seeds.Count - 1e-9));
+            CheckContacts(f);
+        }
+
+        // the contacts against the common triangles, counted anew
+        static void CheckContacts(SolidFracture f)
+        {
+            var sets = f.Pieces.Select(p => p.Mesh.TriangleIndices().Select(t => {
+                Index3i i = p.Mesh.GetTriangle(t);
+                return (string.Join("|", new[] { i.a, i.b, i.c }.Select(v => p.Mesh.GetVertex(v).ToString("R")).OrderBy(x => x, StringComparer.Ordinal)),
+                    p.Mesh.GetTriArea(t));
+            }).ToList()).ToList();
+            var expected = new List<(int, int, double)>();
+            for (int a = 0; a < sets.Count; ++a) {
+                var keys = new HashSet<string>(sets[a].Select(x => x.Item1));
+                for (int b = a + 1; b < sets.Count; ++b) {
+                    double area = sets[b].Where(x => keys.Contains(x.Item1)).Sum(x => x.Item2);
+                    if (area > 0)
+                        expected.Add((a, b, area));
+                }
+            }
+            Assert.Equal(expected.Count, f.Contacts.Count);
+            for (int k = 0; k < expected.Count; ++k) {
+                Assert.Equal((expected[k].Item1, expected[k].Item2), (f.Contacts[k].PieceA, f.Contacts[k].PieceB));
+                Assert.InRange(f.Contacts[k].Area, expected[k].Item3 - 1e-9, expected[k].Item3 + 1e-9);
+            }
         }
 
         [Fact]
@@ -298,6 +349,10 @@ namespace geometry3Sharp.Tests
             CheckPieces(solid, f, 1e-5, 1e-5);
             Assert.True(f.SeedsMoved);
             Assert.False(Run(Box(Vector3d.Zero, 0.5), new[] { new Vector3d(-.25, 0, 0), new Vector3d(.25, 0, 0) }).SeedsMoved);
+            // the flag is that of the last result
+            f.Solid.Copy(Box(Vector3d.Zero, 0.5));
+            Assert.True(f.Compute());
+            Assert.False(f.SeedsMoved);
         }
 
         [Fact]

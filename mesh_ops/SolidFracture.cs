@@ -59,7 +59,10 @@ namespace g3
         /// <summary>The solid (not modified).</summary>
         public DMesh3 Solid { get; }
 
-        /// <summary>The seeds. Seeds may lie outside the solid.</summary>
+        /// <summary>
+        /// The seeds. Seeds may lie outside the solid, up to 1e6 times the solid's diagonal from its centre: a cell
+        /// vertex is rounded to double, so its error grows with its distance.
+        /// </summary>
         public IReadOnlyList<Vector3d> Seeds { get; }
 
         /// <summary>
@@ -241,6 +244,8 @@ namespace g3
             foreach (Vector3d seed in Seeds) {
                 if (!seed.IsFinite)
                     return fail(SolidFractureStatus.InvalidInput, "a seed is not finite");
+                if (seed.Distance(solidBox.Center) > 1e6 * solidBox.DiagonalLength)
+                    return fail(SolidFractureStatus.InvalidInput, "a seed is farther from the solid than 1e6 times its diagonal");
                 allBox.Contain(seed);
             }
             if (!(solidBox.MaxDim > 0))
