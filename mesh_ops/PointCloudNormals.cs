@@ -41,8 +41,12 @@ namespace gs
     /// Two checks take back the confidence of points whose probes can agree on the wrong side (#3428); neither changes a sign.
     /// A point farther than 0.9 Alpha from the wrap (with a larger Offset, the excess over the default is added) was not reached by
     /// it, eg beside a narrow gap. A point whose outward ray leaves the wrap next to other samples, farther out than the noise,
-    /// would leave the solid through its own thin wall, eg the inner side of a hollow body. A wall about as thin as the point
-    /// spacing or the noise is not told apart from noise and can still end as Success with wrong signs.
+    /// would leave the solid through its own thin wall, eg the inner side of a hollow body.
+    ///
+    /// How far a Success can be trusted: walls of at least 2.5 Spacing (measured on 840 generated clouds: no Success with more
+    /// than 5 % wrong signs). A wall of 1 to 2.5 Spacing is about as thin as the points are apart, is not told apart from
+    /// noise, and can end as Success with about half of its signs wrong. Spacing alone does not show this: the thickness of
+    /// the thinnest wall has to be known from the object. Thin walls above the limit are mostly refused, not oriented.
     ///
     /// Limits: a surface that is not the boundary of a solid has no outside (an open sheet, a wall thinner than about
     /// 2 * (Alpha + Offset) * ProbeFactor); its points are reported as not confident. Holes larger than Alpha that the wrap enters
