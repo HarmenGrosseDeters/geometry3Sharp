@@ -122,7 +122,7 @@ namespace gs
             return t == DMesh3.InvalidID ? limit : Math.Min(limit, MeshQueries.TriangleIntersection(tree.Mesh, t, ray).RayParameter);
         }
 
-        static bool crossed_oddly(DMeshAABBTree3 tree, Vector3d q, Vector3d[] rays)
+        internal static bool crossed_oddly(DMeshAABBTree3 tree, Vector3d q, Vector3d[] rays)
         {
             int odd = 0;
             foreach (Vector3d r in rays)
@@ -131,7 +131,7 @@ namespace gs
         }
 
         // (builds the cache of the winding number before the parallel queries)
-        static DMeshAABBTree3 tree(DMesh3 mesh, Vector3d at)
+        internal static DMeshAABBTree3 tree(DMesh3 mesh, Vector3d at)
         {
             var t = new DMeshAABBTree3(mesh, true);
             t.FastWindingNumber(at);
@@ -139,7 +139,7 @@ namespace gs
         }
 
         // evenly spread directions (Fibonacci sphere), none along an axis
-        static Vector3d[] directions()
+        internal static Vector3d[] directions()
         {
             var r = new Vector3d[Directions];
             for (int i = 0; i < r.Length; ++i) {

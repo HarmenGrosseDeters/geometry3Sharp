@@ -114,7 +114,7 @@ namespace geometry3Sharp.Tests
 
             DMesh3 box = PolyhedralGeodesicStatedErrorTests.Mesh(new[] { (0.0, -0.6, -0.3), (-1, -0.6, -0.3), (-1, 0, -0.3), (-1, 0.6, -0.3), (0, 0.6, -0.3), (1, 0.6, -0.3), (1, 0, -0.3), (-1, -0.6, 0.3), (0, -0.6, 0.3), (1, -0.6, 0.3), (1, 0, 0.3), (1, 0.6, 0.3), (0, 0.6, 0.3), (-1, 0.6, 0.3), (-1, 0, 0.3), (-1, -0.6, 0), (1, -0.6, 0), (1, 0.6, 0), (0, 0, -0.3), (0, 0, 0.3), (-1, 0, 0), (1, 0, 0), (0, -0.6, 0), (-7.834503859157971E-13, -2.350351157747897E-13, 0.3), (-8.410065940796469E-13, -2.59513272560878E-13, 0.3) },
                 new[] { (0, 1, 2), (0, 2, 18), (6, 18, 4), (6, 4, 5), (18, 2, 3), (18, 3, 4), (7, 8, 19), (7, 19, 23), (8, 9, 10), (8, 10, 19), (14, 19, 12), (14, 12, 13), (19, 10, 11), (19, 11, 12), (1, 15, 20), (1, 20, 2), (15, 7, 14), (15, 14, 20), (20, 14, 13), (9, 16, 21), (9, 21, 10), (16, 6, 21), (10, 21, 17), (10, 17, 11), (21, 6, 5), (21, 5, 17), (1, 0, 22), (0, 16, 22), (15, 8, 7), (22, 16, 9), (22, 9, 8), (19, 14, 23), (7, 23, 24), (23, 14, 24) });
-            g = new PolyhedralGeodesicDistance(box) { SecondAttempt = false, RecordStopState = true, MaxWindows = 93 }; Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 24 }));
+            g = new PolyhedralGeodesicDistance(box) { SecondAttempt = false, AbsorbCopies = false, RecordStopState = true, MaxWindows = 93 }; Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 24 }));
             double part = g.XiAtStop[9] / box.CachedBounds.MaxDim;
             Assert.True(PolyhedralGeodesicDistance.IsChordFinal(g.ReachedAtStop[9], g.ChordAtStop[9], g.StopChordSlack) && part > 1.2e-4 && part < 0.9e-3, $"box: xi {part} of the extent");
             Assert.True(double.IsNaN(g.Distance[9]));

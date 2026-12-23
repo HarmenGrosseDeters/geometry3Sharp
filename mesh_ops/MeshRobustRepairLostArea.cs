@@ -89,9 +89,10 @@ namespace gs
         /// the stage that made the result may move surface), and triangles that are in the
         /// result unchanged (the same three corners) are not sampled, as nothing of them is lost (they are missing in Samples and MaxDistance). In a closed result the
         /// distance is then asked for the samples outside its solid only: far inside, that is by far the slowest query, and nothing there counts as lost outside. So
-        /// LostArea, LostTriangles and MaxDistance are those of the outside there
+        /// LostArea, LostTriangles and MaxDistance are those of the outside there. outsideArea false: without LostOutsideArea (0), whose winding numbers take
+        /// minutes where the result is a file of many loose triangles; not with classify
         /// </summary>
-        public static Report Measure(DMesh3 input, DMesh3 result, double tolerance, bool parallel = true, Func<bool> cancel = null, bool classify = false, double moved = 0)
+        public static Report Measure(DMesh3 input, DMesh3 result, double tolerance, bool parallel = true, Func<bool> cancel = null, bool classify = false, double moved = 0, bool outsideArea = true)
         {
             if (double.IsNaN(tolerance) || tolerance < 0)
                 throw new ArgumentOutOfRangeException("tolerance", "the tolerance of the lost-area report must be a number of at least 0");
@@ -178,6 +179,8 @@ namespace gs
                 if (tree == null || outsideFirst) {
                     outside = new bool[lostPoints.Count];
                     for (int j = 0; j < outside.Length; ++j) outside[j] = true;
+                } else if (outsideArea == false && classify == false) {
+                    outside = new bool[lostPoints.Count];
                 } else {
                     outside = outside_of(tree, lostPoints, parallel);
                 }
@@ -417,7 +420,7 @@ namespace gs
         }
 
         // the centroids of the k*k equal sub-triangles of (a, b, c): k(k+1)/2 pointing like the triangle, k(k-1)/2 pointing the other way
-        static void Samples(Vector3d a, Vector3d b, Vector3d c, int k, Vector3d[] into, int at)
+        internal static void Samples(Vector3d a, Vector3d b, Vector3d c, int k, Vector3d[] into, int at)
         {
             Vector3d e1 = b - a, e2 = c - a;
             for (int i = 0; i < k; ++i)
