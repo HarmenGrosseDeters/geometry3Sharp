@@ -287,6 +287,8 @@ namespace geometry3Sharp.Tests
             var p = new SolidBooleanPipeline(given, Tool(), Ops.Difference) { RepairOnRefusal = true, RobustRepairSetupForTests = r => {
                 r.PassThroughCleanParts = false;
                 r.MinVolumeIoU = 0;
+                r.NoHollowsPutBack = true;       // (else the repair keeps the space, or refuses)
+                r.RefuseFilledHollows = false;
                 if (r.Mesh.TriangleCount == nt)
                     r.RepairF = m => new DMesh3(made);
             } };

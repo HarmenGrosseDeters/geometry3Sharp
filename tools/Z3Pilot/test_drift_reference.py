@@ -257,6 +257,20 @@ class DriftReferenceTests(unittest.TestCase):
             ('MeshRoundingRepair.cs', 'movedV = movedV2 = -1;\n            rebuild_dirty_tree();', 'movedV = movedV2 = -1; if (check) return;\n            rebuild_dirty_tree();'),
             ('MeshRoundingRepair.cs', '            } finally {\n                movedV = sv; movedPos = sp;\n            }', '            } finally {\n                movedPos = sp; movedV = sv;\n            }'),
             ('MeshRoundingRepair.cs', '                VolumeAfter = signed_volume(centre);', '                apply(); VolumeAfter = signed_volume(centre);'),
+            # the refusal of a jump over a part (#3463): it accepts an edit the core refused, moves a vertex, forgets the moved one, lists triangles, or leaves its own edit
+            ('MeshRoundingRepair.cs', 'rejectedBy = RejectNewDefect;\n                accepted = false;\n            }\n            // (diagnostics',
+             'rejectedBy = RejectNewDefect;\n                accepted = false;\n            } else accepted = true;\n            // (diagnostics'),
+            ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); set_vertex(0, movedPos);'),
+            ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); refCarry[0] = 0;'),
+            ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); movedPos2 = movedPos;'),
+            ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); removed.Clear();'),
+            ('MeshRoundingRepair.SweptParts.cs', 'movedV = saveV; movedV2 = saveV2;', 'movedV = saveV;'),
+            ('MeshRoundingRepair.SweptParts.cs', 'movedMany = null;\n            begin_edit();', 'movedMany = null;'),
+            # the positions a caller forbids (#3130): a move that is allowed skips the rest, the joint move asks for one vertex only
+            ('MeshRoundingRepair.cs', 'if (AllowedPositionF != null && AllowedPositionF(v, p) == false)\n                return false;',
+             'if (AllowedPositionF != null)\n                return AllowedPositionF(v, p);'),
+            ('MeshRoundingRepair.cs', '(AllowedPositionF(u, pu) == false || AllowedPositionF(w, pw) == false)', 'AllowedPositionF(u, pu) == false'),
+            ('MeshRoundingRepair.cs', 'AllowedPositionF(b, p) == false)\n                return false;', 'AllowedPositionF(b, p) == false)\n                set_vertex(b, p);'),
         ]
         for name, old, new in changes:
             with self.subTest(change=new):

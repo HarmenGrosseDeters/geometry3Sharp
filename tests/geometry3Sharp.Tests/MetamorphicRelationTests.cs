@@ -124,18 +124,19 @@ namespace geometry3Sharp.Tests
         /// for an exponent of magnitude BooleanKnownDefectFrom or more, a flattened row can be not clean where the unflattened one is
         /// (degenerate triangles: the flattened input itself is degenerate by the relative threshold; or a component the repair's
         /// edits turned inside out), always reported (RoundingClean false). Never open or empty: the census asserts it. Measured:
-        /// 249 of the 1656 rows of the sweep (6 families, 3 axes, 92 exponents; 689 rows before the fix, all open; 301 until
+        /// 239 of the 1656 rows of the sweep (6 families, 3 axes, 92 exponents; 689 rows before the fix, all open; 301 until
         /// #1464 gave the result's ids by its geometry, and with them the repair another order of edits; 285 until #1410 made
         /// the conversion of an exact vertex round to nearest; 282 until #1659 let the rounding repair's joint stage move
         /// soft-fixed corners, which cleared 22 "shared edge" rows of the Difference at axis 0, 2^23 to 2^46 except 2^37 and 2^38; 260
         /// until #2373 stopped zip_strip stamping the strip drift onto unsplit outer triangles, which cleared two inside-out rows at
         /// axis 0: "overlapping" Difference 2^37 and "shared edge" Union 2^38; 258 until #3466 let the rounding repair work on the inner surface of a
         /// hollow solid, which cleared the degenerate triangle of nine rows of the "nested" Difference: 2^20, 2^21 and 2^22 on each axis. A
-        /// tenth, axis 0 at 2^35, lost it too, but its hollow lies outside of the solid and is turned around; NegativeParts sees that).
+        /// tenth, axis 0 at 2^35, lost it too, but its hollow lies outside of the solid and is turned around; NegativeParts sees that;
+        /// 249 until #3463 kept the hollow inside the solid, the right way round, in every "nested" row, which cleared ten rows more).
         /// Below the magnitude every row passes.
         /// </summary>
         public const int BooleanKnownDefectFrom = 18;
-        public const int BooleanKnownDefectRows = 249;
+        public const int BooleanKnownDefectRows = 239;
 
         /// <summary> "" if the relation holds for the row, else the violation (for the 3 operations; the first one reported) </summary>
         static string BooleanViolation(string family, int axis, int e)
