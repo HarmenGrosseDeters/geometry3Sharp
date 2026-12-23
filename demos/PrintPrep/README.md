@@ -23,6 +23,10 @@ The numbers of a run, registered on #3248 before the first run (`Checks/Printabl
   tells whether all that is visible of the file from 64 directions is still there and every other limit holds, `wrapped_visible_kept_strict` the same for 2,048 directions (true without looking where the verdict passes).
   **Surface hidden inside does not count as lost for a print** (decision on #3248, 2026-12-22): a model with a `_strict` field is in C, and `prepare` accepts its skin and says that what was inside is gone. The report also gives C by the rule before. This is a rule of PrintPrep alone; the library's repairs and booleans have to keep hidden surface.
   The finer skin also follows where only fine detail that is visible is missing. Rows of probes up to `d17d1881` judged only the last skin; do not mix them.
+  **A skin that leaves the solid empty does not count** (#3248, 2026-12-23). It goes in through a missing side or wide gaps and lines the inside. `wrapped_volume` and `scaled_wrapped_volume` tell how much is lost
+  (`Checks/LostVolume.cs`): `hollow` if more than 5 % of the solid is empty and that is more than 5 % of the part, `unclear` if that is so only with points of which one measure says inside and the other not. A closed hollow space of the file is none. `prepare` refuses both.
+- **A flat missing bottom may be closed** (`printable_flat_cap`, `Checks/FlatCap.cs`; decision on #3248, 2026-12-23): the verdict refuses the repaired part only as `large_cap`, and at least 99 % of the new surface
+  is one plane that faces down (z is up), with no part beyond it. An opening at the top or at a side stays a failure: it may be a vase. The report gives C with and without it. `prepare` closes such a bottom and says so. A never counts it.
 - **B, the whole chain:** `overall` is `Pass`. `Pass:ReducedWall` (a thinner wall than asked for) is counted beside it.
 
 The report also gives three stricter readings of A: without models that have a thin feature (a wire, leg or wall patch below 0.4 mm that reaches more than
@@ -74,9 +78,8 @@ dotnet run --project demos/PrintPrep/src/PrintPrep.Cli -c Release -- prepare mod
 
 Reads STL, OBJ, 3MF, PLY, OFF and glTF, repairs the model and writes one part in mm that stands on the bed. `--size` is the largest extent of the written part in mm (5 to 300). Without it the
 file's size counts, read as mm. Walls below 0.4 mm are thickened at that size, and open surfaces
-get a closed skin 0.21 mm outside them. Without `--size` a part is also scaled up, at most to 200 mm, if that is what it takes.
+get a closed skin 0.21 mm outside them. A flat missing bottom is closed; a part that would be hollow instead of solid is refused. Without `--size` a part is also scaled up, at most to 200 mm, if that is what it takes.
 An open file that is mostly sheets (less than half of its visible surface bounds a solid) gets the skin first, and the repair only if no skin passes at the size of the file. If closed pieces reach over the whole file, the repair stays first: they are a solid, and the loose surface only hides it.
-If the file could be read as solid but has gaps, the skin goes in and the part is hollow; the message then has a warning.
 A model that does not pass the check is not written, and the message says why.
 
 ## Run a Sweep on GitHub Actions

@@ -33,10 +33,11 @@ public static class PartPreparation
         // a file that is mostly sheets: the repair hardly ever gives a printable part (it did for 0 of 88 such web models, #3248) and takes the most time, so the skin comes first.
         // Not at a larger size: the repair may keep the size
         bool sheets = !input.IsClosed() && !ClosedPiecesSpan(input) && SolidShare(input) < VisibleSurface.MinSolid;
+        string? hollow = null;   // why a skin does not count that passed every other check
         if (sheets)
         {
             double ofFile = Extent(input);
-            if (SkinAtSize(input, SizeCorrection.Scaled(input, (sizeMm != 0 ? sizeMm : PrintableCheck.ReadSizeMm(ofFile)) / ofFile), sizeMm, double.NaN) is { Printable: true } first) return first;
+            if (SkinAtSize(input, SizeCorrection.Scaled(input, (sizeMm != 0 ? sizeMm : PrintableCheck.ReadSizeMm(ofFile)) / ofFile), sizeMm, double.NaN, out hollow) is { Printable: true } first) return first;
         }
         RepairResult repair = repairWith(input);
         DMesh3? repaired = repair.Applied ? repair.Mesh : null;   // (Judge checks that it is clean)
@@ -53,6 +54,7 @@ public static class PartPreparation
             part = SizeCorrection.Clean(SizeCorrection.Scaled(repaired, size / extent));
             asIs = Judge(file, part);
             if (asIs.Printable) return At(file, part, "Printable without a correction.");
+            if (FlatCap.IsAllThatIsWrong(file, part, asIs)) return At(file, part, "One flat side, the bottom, was missing in the file. It was closed, so the part is solid.");
             problem = Explain(asIs.Reason);
             if (Thicken(file, part, asIs) is { Part: { } thick } t)
             {
@@ -76,12 +78,12 @@ public static class PartPreparation
         double thinWall = sizeMm == 0 ? asIs?.ThinWallMm ?? double.NaN : double.NaN;
         bool closer = thinWall > 0 && thinWall < PrintableCheck.MinWallMm;
         // (sheets: the usual ones were tried before the repair)
-        if ((!sheets || closer) && SkinAtSize(input, file, sizeMm, thinWall, onlyCloser: sheets) is { } wrapped) return wrapped;
+        if (hollow == null && (!sheets || closer) && SkinAtSize(input, file, sizeMm, thinWall, out hollow, onlyCloser: sheets) is { } wrapped) return wrapped;
 
         // at a larger size
         SizeCorrection.Result? larger = part == null ? null : SizeCorrection.Try(file, part, asIs!);
         if (sizeMm != 0)
-            return new Result(false, null, size, problem + (larger is { Printable: true } ? $" It is printable at {Text(larger.NeededSizeMm)} mm." : ""));
+            return new Result(false, null, size, (hollow ?? problem) + (larger is { Printable: true } ? $" It is printable at {Text(larger.NeededSizeMm)} mm." : ""));
         if (larger is { Part: { } big })
             return At(SizeCorrection.Scaled(file, Extent(big) / Extent(part!)), big, $"{ScaledUp(size, larger.NeededSizeMm)}, because the walls are too thin at that size.");
         if (part != null && size < SizeCorrection.MaxSizeMm)
@@ -91,8 +93,9 @@ public static class PartPreparation
             if (Thicken(file200, part200, Judge(file200, part200)) is { Part: { } both } b)
                 return At(file200, both, $"{ScaledUp(size, SizeCorrection.MaxSizeMm)}. {Thickened(b.By)}");
         }
-        if (LargerSkin(input, file, size) is { } large) return large;
-        return new Result(false, null, size, problem);
+        // (where a skin went inside, the opening is wider still at a larger size)
+        if (hollow == null && LargerSkin(input, file, size, out hollow) is { } large) return large;
+        return new Result(false, null, size, hollow ?? problem);
     }
 
     /// <summary>A corrected part may be larger than the size that was asked for by this much.</summary>
@@ -101,18 +104,25 @@ public static class PartPreparation
     // model: the input at the size at which the part was made
     private static Result At(DMesh3 input, DMesh3 model, DMesh3 made, string message) => Done(made, message) with { Scale = Extent(model) / Extent(input) };
 
-    private static Result? SkinAtSize(DMesh3 input, DMesh3 file, double sizeMm, double thinWallMm, bool onlyCloser = false)
+    // null: no skin, or one that left the solid empty (then hollow says so)
+    private static Result? SkinAtSize(DMesh3 input, DMesh3 file, double sizeMm, double thinWallMm, out string? hollow, bool onlyCloser = false)
     {
+        hollow = null;
         // the skin counts as part of a size that was asked for
         DMesh3 inside = sizeMm == 0 ? file : SizeCorrection.Scaled(file, (sizeMm - 2 * WrapCorrection.DistanceMm) / Extent(file));
-        return Wrap(inside, thinWallMm, onlyCloser) is { Part: { } skin } w && (sizeMm == 0 || Extent(skin) <= sizeMm + SizeSlackMm) ? At(input, inside, skin, Wrapped(w) + Hollow(inside, skin)) : null;
+        if (Wrap(inside, thinWallMm, onlyCloser) is not { Part: { } skin } w || sizeMm != 0 && Extent(skin) > sizeMm + SizeSlackMm) return null;
+        hollow = Hollow(inside, skin);
+        return hollow == null ? At(input, inside, skin, Wrapped(w)) : null;
     }
 
-    private static Result? LargerSkin(DMesh3 input, DMesh3 file, double size)
+    private static Result? LargerSkin(DMesh3 input, DMesh3 file, double size, out string? hollow)
     {
+        hollow = null;
         if (size >= WrapCorrection.SmallMm) return null;
         DMesh3 larger = SizeCorrection.Scaled(file, WrapCorrection.SmallMm / size);
-        return Wrap(larger) is { Part: { } skin } w ? At(input, larger, skin, $"{ScaledUp(size, WrapCorrection.SmallMm)}. {Wrapped(w)}{Hollow(larger, skin)}") : null;
+        if (Wrap(larger) is not { Part: { } skin } w) return null;
+        hollow = Hollow(larger, skin);
+        return hollow == null ? At(input, larger, skin, $"{ScaledUp(size, WrapCorrection.SmallMm)}. {Wrapped(w)}") : null;
     }
 
     // Closed pieces that reach over the whole file are a solid, and loose surface around it (labels, panes) can hide it from SolidShare. The repair can keep it exactly.
@@ -137,22 +147,20 @@ public static class PartPreparation
         catch (Exception) { return 1; }
     }
 
-    /// <summary>If the empty volume is more than this share of the part's own, the user is told.</summary>
-    private const double MostEmpty = 0.1;
-
-    // The skin goes in through a gap wider than its detail and lines the inside, which the check of the surface does not see. An open file does not say
-    // whether it is meant as solid, so this is a warning and no refusal.
-    private static string Hollow(DMesh3 file, DMesh3 skin)
-    {
-        (double ofFile, double toPart) = VisibleSurface.Emptied(file, skin);
-        return toPart > MostEmpty ? $" Warning: the part is hollow where the file may be meant as solid. {Text(100 * ofFile)} % of that volume is empty, because the surface of the file has gaps." : "";
-    }
-
     private static string ScaledUp(double size, double to) => $"Scaled up {Text(to / size)} times, from {Text(size)} to {Text(to)} mm";
     private static double Extent(DMesh3 mesh) => mesh.GetBounds().MaxDim;
     private static PrintableCheck.Result Judge(DMesh3 file, DMesh3 part) => PrintableCheck.Judge(file, part, mmPerUnit: 1);
     private static ThinWallCorrection.Result? Thicken(DMesh3 file, DMesh3 part, PrintableCheck.Result asIs) => ThinWallCorrection.Try(file, part, asIs, mmPerUnit: 1);
     private static WrapCorrection.Result Wrap(DMesh3 file, double thinWallMm = double.NaN, bool onlyCloser = false) => WrapCorrection.Try(file, thinWallMm, mmPerUnit: 1, onlyCloser: onlyCloser);
+
+    // The skin goes in through a missing side and lines the inside, which no check of the surface sees. null: the solid is in it
+    private static string? Hollow(DMesh3 file, DMesh3 skin)
+    {
+        LostVolume.Result lost = LostVolume.Measure(file, skin);
+        return lost.TooMuch ? $"The part would be hollow instead of solid: {Text(Math.Round(100 * lost.OfSolid))} % of the volume inside the surface would be empty, because a part of the surface is missing in the file. Close it and try again."
+            : lost.Unclear ? "It is not clear whether the model is meant as solid: its surface has a large opening, and the part would be a thin shell. Close the opening, or give the walls a thickness, and try again."
+            : null;
+    }
 
     private static string Wrapped(WrapCorrection.Result w) => $"The model got a closed skin {Text(WrapCorrection.DistanceMm)} mm outside its surface, because it has open surfaces, thin walls or parts that the repair cannot keep. An open surface becomes a wall {Text(2 * WrapCorrection.DistanceMm)} mm thick."
         + (w.Reason == "" ? "" : " What was hidden inside is gone: hollow spaces and inner surfaces are filled.");

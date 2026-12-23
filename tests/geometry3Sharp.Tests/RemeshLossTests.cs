@@ -157,14 +157,15 @@ namespace geometry3Sharp.Tests
             Assert.True(report.Loss.PartsLost == lost && report.Loss.PartsNotMeasured == notMeasured && report.Loss.SurfaceLost == (lost > 0), $"{report.Loss.PartsLost} {report.Loss.PartsNotMeasured} {report.Loss.SurfaceLost} {report.Loss.WorstPartVolumeRatio}");
         }
 
-        /// <summary> an open part has no volume to compare and is no closed part; a closed one whose vertices all belong to other parts too cannot be found again </summary>
+        /// <summary> an open part is compared by its area; a closed one whose vertices all belong to other parts too cannot be found again </summary>
         [Fact]
         public void OpenPartsAndPartsWithoutOwnVertices()
         {
-            DMesh3 open = Ball(0.9 * Edge, new Vector3d(0, 0, 0.5));        // (it shrinks as much as the closed one of the test above)
+            DMesh3 open = Ball(0.9 * Edge, new Vector3d(0, 0, 0.5));        // (it shrinks as the closed one of the test above)
             open.RemoveTriangle(open.TriangleIndices().First());
             Remesh(Joined(Plate(0.5), open), true, false, Edge, out DMesh3 _, out GuardedRemeshReport report);
-            Assert.True(report.Loss.PartsNotMeasured == 0 && report.Loss.PartsLost == 0);
+            Assert.True(report.Loss.PartsNotMeasured == 0 && report.Loss.PartsLost == 1 && report.Loss.SurfaceLost, $"{report.Loss.WorstPartAreaRatio}");
+            Assert.True(report.Loss.WorstPartAreaRatio < 0.75 && Math.Abs(report.Loss.WorstPartVolumeRatio - 1) < 0.1);
 
             var mesh = new DMesh3();
             void tetra(int a, int b, int c, int d) {
@@ -180,6 +181,47 @@ namespace geometry3Sharp.Tests
             }
             GuardedRemesh.Run(mesh, m => { var r = new Remesher(m); r.SetTargetEdgeLength(0.5); return r; }, r => { }, 0, GuardedRemesh.DefaultMaxRerunWork, out long _, out report);
             Assert.True(report.Loss.PartsNotMeasured == 1 && report.Loss.PartsLost == 0 && Math.Abs(report.Loss.WorstPartVolumeRatio - 1) < 1e-12, $"{report.Loss.PartsNotMeasured} {report.Loss.PartsLost} {report.Loss.WorstPartVolumeRatio}");
+        }
+
+        /// <summary> open parts that cannot be compared: a triangle whose corners all belong to three others too, and one without an area </summary>
+        [Fact]
+        public void OpenPartsThatCannotBeCompared()
+        {
+            var mesh = new DMesh3();
+            for (int k = 0; k < 3; ++k) mesh.AppendVertex(new Vector3d(Math.Cos(2.1 * k), Math.Sin(2.1 * k), 0));
+            mesh.AppendTriangle(0, 1, 2);
+            for (int k = 0; k < 3; ++k) {
+                int a = mesh.AppendVertex(mesh.GetVertex(k) + new Vector3d(1, 0, 1)), b = mesh.AppendVertex(mesh.GetVertex(k) + new Vector3d(0, 1, 1));
+                mesh.AppendTriangle(k, a, b);
+            }
+            RemeshLoss loss(DMesh3 m) {
+                GuardedRemesh.Run(m, x => { var r = new Remesher(x); r.SetTargetEdgeLength(0.5); return r; }, r => { }, 0, GuardedRemesh.DefaultMaxRerunWork, out long _, out GuardedRemeshReport report);
+                return report.Loss;
+            }
+            RemeshLoss shared = loss(new DMesh3(mesh));
+            Assert.True(shared.PartsNotMeasured == 1 && shared.PartsLost == 0 && Math.Abs(shared.WorstPartAreaRatio - 1) < 1e-12, $"{shared.PartsNotMeasured} {shared.WorstPartAreaRatio}");
+            int[] flat = Enumerable.Range(0, 3).Select(k => mesh.AppendVertex(new Vector3d(5 + k, 0, 0))).ToArray();
+            mesh.AppendTriangle(flat[0], flat[1], flat[2]);
+            RemeshLoss both = loss(mesh);
+            Assert.True(both.PartsNotMeasured == 2 && both.PartsLost == 0 && Math.Abs(both.WorstPartAreaRatio - 1) < 1e-12, $"{both.PartsNotMeasured} {both.WorstPartAreaRatio}");
+        }
+
+        /// <summary> a split keeps the number of an open part (below -1) also where the other corners are shared with other parts (-1) </summary>
+        [Fact]
+        public void SplitKeepsTheOpenPart()
+        {
+            for (int own = 0; own < 3; ++own) {
+                var mesh = new DMesh3();
+                mesh.AppendVertex(new Vector3d(0, 0, 0)); mesh.AppendVertex(new Vector3d(10, 0, 0)); mesh.AppendVertex(new Vector3d(5, 2, 0));
+                mesh.AppendTriangle(0, 1, 2);
+                var r = new Remesher(mesh) { PartOfVertex = new[] { -1, -1, -1 } };
+                r.PartOfVertex[own] = -4;
+                r.SetTargetEdgeLength(5);
+                r.EnableSmoothing = false;
+                r.BasicRemeshPass();
+                Assert.True(mesh.MaxVertexID > 3);
+                for (int v = 3; v < mesh.MaxVertexID; ++v) Assert.Equal(-4, r.PartOfVertex[v]);
+            }
         }
 
         /// <summary> nothing left of a part: lost, also if it crossed itself </summary>
@@ -202,18 +244,22 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void PartNumbers_SameUnderSimilarity()
         {
-            DMesh3 input = Joined(Plate(0.5, 1, 8), Ball(0.9 * Edge, new Vector3d(0, 0, 0.5), 6));
+            DMesh3 open = Ball(0.9 * Edge, new Vector3d(0, 0, -0.5), 6);
+            open.RemoveTriangle(open.TriangleIndices().First());
+            DMesh3 input = Joined(Joined(Plate(0.5, 1, 8), Ball(0.9 * Edge, new Vector3d(0, 0, 0.5), 6)), open);
             RemeshLoss loss(Similarity s) {
                 Remesh(Invariance.Transformed(input, s), true, false, s.ApplyLength(Edge), out DMesh3 _, out GuardedRemeshReport report);
                 return report.Loss;
             }
             RemeshLoss one = loss(Similarity.Identity);
-            Assert.True(one.PartsLost == 1 && one.Equals(loss(Similarity.Identity)));
+            Assert.True(one.PartsLost == 2 && one.Equals(loss(Similarity.Identity)));
             foreach (Similarity s in Similarity.All()) {
                 RemeshLoss other = loss(s);
-                Assert.True(other.PartsLost == 1 && other.PartsNotMeasured == 0 && other.SurfaceLost, s.Name);
+                Assert.True(other.PartsLost == 2 && other.PartsNotMeasured == 0 && other.SurfaceLost, s.Name);
                 if (s == Similarity.Pow2Small || s == Similarity.Pow2Large) Assert.Equal(one.WorstPartVolumeRatio, other.WorstPartVolumeRatio);
                 else Assert.InRange(other.WorstPartVolumeRatio, one.WorstPartVolumeRatio - 0.1, one.WorstPartVolumeRatio + 0.1);
+                if (s == Similarity.Pow2Small || s == Similarity.Pow2Large) Assert.Equal(one.WorstPartAreaRatio, other.WorstPartAreaRatio);
+                else Assert.InRange(other.WorstPartAreaRatio, one.WorstPartAreaRatio - 0.1, one.WorstPartAreaRatio + 0.1);
             }
         }
 
