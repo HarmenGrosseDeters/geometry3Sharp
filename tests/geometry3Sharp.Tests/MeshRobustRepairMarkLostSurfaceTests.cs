@@ -386,6 +386,20 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void AFaceBetweenTwoSolids_IsGone_IfOneOfThemIs()
+        {
+            // two boxes face to face; the upper one is gone, and the lower one is lower by 0.02, which the stage may do
+            DMesh3 input = Box(new Vector3d(0, 0, 0), new Vector3d(.5, .5, .5));
+            MeshEditor.Append(input, Box(new Vector3d(0, 0, 1), new Vector3d(.5, .5, .5)));
+            DMesh3 result = Box(new Vector3d(0, 0, -0.01), new Vector3d(.5, .5, .49));
+            MeshRobustRepairLostArea.Report r = MeshRobustRepairLostArea.Measure(input, result, 1e-3, true, null, true, 0.05);
+            o.WriteLine($"lost {r.LostOutsideArea} moved {r.MovedArea}");
+            Assert.InRange(r.LostOutsideArea, 6.99, 7.1);       // 6 of the upper box and 1 of the lower
+            Assert.InRange(r.MovedArea, 0, 0.1);                // at most the strip of 0.02 around the lower box
+            Assert.Equal(0.0, r.LostOpenArea);
+        }
+
+        [Fact]
         public void UnchangedTriangles_AreNotMeasured_AndTheShareIsTheSame()
         {
             DMesh3 input = BoxWithFin(1), result = Box(new Vector3d(0.5, 0.5, 0.5), new Vector3d(.5, .5, .5));
@@ -429,7 +443,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, r.MovedArea);
             MeshRobustRepairLostArea.Report parallel = MeshRobustRepairLostArea.Measure(input, kept, 1e-3, true, null, true, 1e-3);
             Assert.Equal(BitConverter.DoubleToInt64Bits(r.LostOpenArea), BitConverter.DoubleToInt64Bits(parallel.LostOpenArea));
-            // a cancel in the last batch of the looking at
+            // the looking at asks for a cancel as well, and stops
+            int plain = 0;
+            MeshRobustRepairLostArea.Measure(input, kept, 1e-3, false, () => { plain++; return false; });
+            Assert.True(calls >= plain + 16, calls + " and " + plain);
             int left = calls;
             Assert.Null(MeshRobustRepairLostArea.Measure(input, kept, 1e-3, false, () => --left == 0, true, 1e-3));
         }
