@@ -1172,7 +1172,7 @@ namespace g3
                 UlpFactor = like.UlpFactor, AbsoluteTolerance = like.AbsoluteTolerance,
                 MaxDisplacement = like.MaxDisplacement, DegenerateArea = like.DegenerateArea, DegenerateAreaDiagonal = like.DegenerateAreaDiagonal, MaxPairTests = like.MaxPairTests,
                 PairTestsDefectScale = like.PairTestsDefectScale, PairTestsMaxGrowth = like.PairTestsMaxGrowth,
-                KeepWhenEmptied = like.KeepWhenEmptied, ConflictSearch = conflictSearch, OrderVariant = variant
+                KeepWhenEmptied = like.KeepWhenEmptied, RemoveMisplacedParts = like.RemoveMisplacedParts, ConflictSearch = conflictSearch, OrderVariant = variant
             };
         }
 
@@ -1602,6 +1602,7 @@ namespace g3
                 DMesh3 beforeRepair = RoundingRetryOrders > 0 ? new DMesh3(Result, false, MeshComponents.VertexNormals) : null;
                 Rounding = new MeshRoundingRepair(Result) {
                     SharedPositionsTouch = true, FixedVertexF = (v) => v < fixedV.Length && fixedV[v], FixedWhereCoarse = false,
+                    RemoveMisplacedParts = true,
                     PointIdF = (v) => v < pointId.Length ? pointId[v] : -1, ConflictSearch = RoundingConflictSearch ?? StrictRounding,
                     // (the input points are doubles, so the rounding leaves them where they are: the triangles with three
                     // of them are exact triangles of the arrangement)
