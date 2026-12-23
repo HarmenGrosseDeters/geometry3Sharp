@@ -953,6 +953,7 @@ namespace gs
                 surfaces_apart();
                 booleanOk = booleanOp.Compute();
             }
+            CoverProbe.Phases.Clear(); foreach (var kv in booleanOp.PhaseMilliseconds) CoverProbe.Phases[kv.Key] = kv.Value;
             CoreCulled = booleanOp.CoreCulled;
             CoreFellBack = booleanOp.CoreFellBack;
             if (trackProv) {

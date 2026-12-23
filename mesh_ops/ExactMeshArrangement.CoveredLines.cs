@@ -536,6 +536,7 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         double local_value(int k, FourWords p, out double err)
         {
+            if (CoverProbe.Mode == 5) CoverProbe.Mine[CoverProbe.N]++;
             int o = 6 * k;
             double[] q = coverLocal;
             double a = q[o] * ((p.Hi.x - q[o + 3]) + p.Lo.x), b = q[o + 1] * ((p.Hi.y - q[o + 4]) + p.Lo.y), c = q[o + 2] * ((p.Hi.z - q[o + 5]) + p.Lo.z);
@@ -687,21 +688,42 @@ namespace g3
             s.Lo = s.Hi = null;
             covers_near(lo, hi, s.Hits);
             System.Threading.Interlocked.Increment(ref CoverLines);
+            int pm = CoverProbe.Mode;
+            long[] pc = pm == 0 ? null : CoverProbe.Mine;
+            var pk = new CoverProbe.LineKey();
+            List<int> pl = null;
+            if (pm != 0) { pc[CoverProbe.LnCalls]++; pc[CoverProbe.LnHits] += s.Hits.Count; }
+            if (pm == 2 || pm == 3) {
+                pk = new CoverProbe.LineKey() { Lo = keys[lo], Hi = keys[hi], X = x, Y = y, Boolean = CoverProbe.Arrangement };
+                if (pm == 2) pl = new List<int>();
+                else {
+                    int[] known;
+                    if (CoverProbe.Lines.TryGetValue(pk, out known)) { s.Hits.Clear(); s.Hits.AddRange(known); } else pc[CoverProbe.Missing]++;
+                }
+            }
+            long p0 = pm == 1 ? System.Diagnostics.Stopwatch.GetTimestamp() : 0, pp = 0;
             int planeX = CanonicalPlane(4 * (x < 0 ? ~x : x)), planeY = CanonicalPlane(4 * y);
             for (int i = 0; i < s.Hits.Count; ++i) {
                 CoverInterval v;
                 bool outside;
-                if (cover_interval(s, s.Hits[i], lo, hi, planeX, planeY, out v, out outside) == false) {
+                if (pm == 5) pp = pc[CoverProbe.N];
+                bool pin = cover_interval(s, s.Hits[i], lo, hi, planeX, planeY, out v, out outside);
+                if (pm == 5) { long pd = pc[CoverProbe.N] - pp; pc[CoverProbe.LnPlanes] += pd; if (pin) { pc[CoverProbe.LnLeft]++; pc[CoverProbe.LnLeftPlanes] += pd; } }
+                if (pin == false) {
                     if (outside && UsedCoverFacets && convex[s.Hits[i]])
                         s.Hits[i] = -1;         // (on none of its facets)
                     continue;
                 }
                 if (v.A < 0 && v.B < 0) {
                     System.Threading.Interlocked.Increment(ref CoverLinesDropped);
+                    if (pm == 1) pc[CoverProbe.LnTicks] += System.Diagnostics.Stopwatch.GetTimestamp() - p0;
+                    if (pm == 2) CoverProbe.Lines[pk] = new int[] { s.Hits[i] };
                     return;
                 }
                 s.Found.Add(v);
+                if (pl != null) pl.Add(s.Hits[i]);
             }
+            if (pm == 1) { long pn = System.Diagnostics.Stopwatch.GetTimestamp(); pc[CoverProbe.LnTicks] += pn - p0; p0 = pn; }
             if (s.Found.Count > 0)
                 choose_covers(s.Found, s.Used);
             if (UsedCoverFacets) {
@@ -728,12 +750,23 @@ namespace g3
                                 continue;
                             if (v.A < 0 && v.B < 0) {
                                 System.Threading.Interlocked.Increment(ref CoverLinesDropped);
+                                if (pm == 1) pc[CoverProbe.FacetTicks] += System.Diagnostics.Stopwatch.GetTimestamp() - p0;
+                                if (pm == 2) CoverProbe.Lines[pk] = new int[] { c };
                                 return;
                             }
                             s.Used.Add(v);
+                            if (pl != null && pl.Contains(c) == false) pl.Add(c);
                         }
                     }
                 }
+            }
+            if (pm == 1) pc[CoverProbe.FacetTicks] += System.Diagnostics.Stopwatch.GetTimestamp() - p0;
+            if (pm == 2) {
+                var po = new List<int>();
+                var ph = new List<int>();
+                covers_near(lo, hi, ph);            // (the order of the tree)
+                foreach (int c in ph) if (pl.Contains(c)) po.Add(c);
+                CoverProbe.Lines[pk] = po.ToArray();
             }
             if (s.Used.Count == 0) {
                 add_part(lo, hi, true, true, k1, k2, x, y, line, parts);
@@ -1011,12 +1044,23 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         bool covered_point(int id, int x, int y, out int component)
         {
+            long p0 = CoverProbe.Now;
+            bool r = covered_point_(id, x, y, out component);
+            if (p0 != 0) CoverProbe.Mine[CoverProbe.PtAskTicks] += System.Diagnostics.Stopwatch.GetTimestamp() - p0;
+            return r;
+        }
+        bool covered_point_(int id, int x, int y, out int component)
+        {
             component = -1;
             FourWords loaded = null;
             load_end(id, ref loaded);
             int planeX = CanonicalPlane(4 * (x < 0 ? ~x : x)), planeY = CanonicalPlane(4 * y);
             if (loaded.Covers == null)
+            {
+                long p0 = CoverProbe.Now;
                 loaded.Covers = covers_at_point(id, planeX, planeY, ref loaded);
+                if (p0 != 0) CoverProbe.Mine[CoverProbe.PtTicks] += System.Diagnostics.Stopwatch.GetTimestamp() - p0;
+            }
             Vector3d a = approx[id];
             double e = approxErr[id];
             foreach (CoverAtPoint p in loaded.Covers) {
@@ -1081,8 +1125,16 @@ namespace g3
             AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
             contain_point(ref box, id);
             s.PointHits.Clear();
-            coverTree.Query(box, s.PointHits);
+            int pm = CoverProbe.Mode;
+            long[] pc = pm == 0 ? null : CoverProbe.Mine;
+            int[] known = null;
+            if (pm == 3 && CoverProbe.Points.TryGetValue(new CoverProbe.PtKey() { P = keys[id], Boolean = CoverProbe.Arrangement }, out known)) s.PointHits.AddRange(known);
+            else coverTree.Query(box, s.PointHits);
+            if (pm == 3 && known == null) pc[CoverProbe.Missing]++;
+            if (pm != 0) { pc[CoverProbe.PtCalls]++; pc[CoverProbe.PtHits] += s.PointHits.Count; }
+            long pp = 0;
             foreach (int c in s.PointHits) {
+                if (pm == 5) { long pd = pc[CoverProbe.N] - pp; if (pp != 0) pc[CoverProbe.PtPlanes] += pd; pp = pc[CoverProbe.N]; }
                 bool strict = true, outside = convex[c] && near_side(s.LastOut[c], loaded) == 1;
                 s.Near.Clear();
                 for (int k = coverStart[c]; k < coverStart[c + 1] && outside == false; ++k) {
@@ -1113,8 +1165,15 @@ namespace g3
                 if (outside)
                     continue;
                 at.Add(new CoverAtPoint() { Component = c, Strict = strict, Near = s.Near.ToArray(), Side = sides });
+                if (pm == 5) { pc[CoverProbe.PtLeft]++; pc[CoverProbe.PtLeftPlanes] += pc[CoverProbe.N] - pp; }
                 if (strict)
                     break;
+            }
+            if (pm == 5 && pp != 0) pc[CoverProbe.PtPlanes] += pc[CoverProbe.N] - pp;
+            if (pm == 2) {
+                var left = new int[at.Count];
+                for (int i = 0; i < left.Length; ++i) left[i] = at[i].Component;
+                CoverProbe.Points[new CoverProbe.PtKey() { P = keys[id], Boolean = CoverProbe.Arrangement }] = left;
             }
             return at;
         }

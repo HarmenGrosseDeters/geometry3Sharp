@@ -245,15 +245,20 @@ namespace gs
         {
             DistanceCore core = null;
             booleanOp.CoverCore = (pairs) => {
+                long p0 = CoverProbe.Now;
                 core = DistanceCore.Create(workMesh, CoreFraction * dWork, dWork / CoreCells, dWork / MinCoreCells, CoreNodesPerPair * pairs, Cancellation);
+                if (p0 != 0) CoverProbe.Mine[CoverProbe.CoreCreate] += System.Diagnostics.Stopwatch.GetTimestamp() - p0;
                 return core == null ? null : core.Ask;
             };
             booleanOp.CoreAgrees = (result) => {
                 var inInput = new Lazy<DMeshAABBTree3>(() => DistanceCore.WindingTree(workMesh));
                 var inPolyhedra = new Lazy<PolyhedraWinding>(() => new PolyhedraWinding(polyhedra));
-                return core.Agrees(result, surface != OffsetModes.Inward,
+                long p0 = CoverProbe.Now;
+                bool agreed = core.Agrees(result, surface != OffsetModes.Inward,
                     (p) => surface != OffsetModes.DoubleSided && DistanceCore.Winding(inInput.Value, p) > 0 == (surface == OffsetModes.Outward) ? surface == OffsetModes.Outward : (bool?)null,
                     (p) => inPolyhedra.Value.Contains(p) == (surface != OffsetModes.Inward), Cancellation);
+                if (p0 != 0) CoverProbe.Mine[CoverProbe.CoreAgree] += System.Diagnostics.Stopwatch.GetTimestamp() - p0;
+                return agreed;
             };
         }
 

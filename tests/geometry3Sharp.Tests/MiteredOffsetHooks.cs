@@ -15,6 +15,9 @@ namespace geometry3Sharp.Tests
 
         /// <summary> (probe of #2363) 0: no inner core </summary>
         public static void SetCoreFraction(MeshMiteredOffset op, double fraction) { op.CoreFraction = fraction; }
+        public static void ProbeMode(int mode) { CoverProbe.Reset(); CoverProbe.Mode = mode; CoverProbe.Arrangement = 0; if (mode == 2) { CoverProbe.Points.Clear(); CoverProbe.Lines.Clear(); } }
+        public static System.Collections.Generic.Dictionary<string, object> ProbeRows() { return CoverProbe.Rows(); }
+        public static System.Collections.Generic.Dictionary<string, object> ProbePhases() { return new System.Collections.Generic.Dictionary<string, object>(CoverProbe.Phases); }
         public static string CoreState(MeshMiteredOffset op) { return $"culled={op.CoreCulled} fell={op.CoreFellBack} covers={op.UsedCoveredLines} pieces={op.BooleanPieces}"; }
 
         /// <summary> the number of corners the last Compute() cut back by tighter edge planes (#2363) </summary>

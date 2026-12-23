@@ -33,6 +33,7 @@
     <PackageValidationBaselineName>geometry3Sharp</PackageValidationBaselineName>
     <PackageValidationBaselineVersion>1.0.324</PackageValidationBaselineVersion>
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+    <NoWarn>$(NoWarn);G3D0001;G3D0002;G3D0003;G3D0004;G3D0005;G3D0006;G3D0007;G3D0008;G3D0009;G3E0005;RS0030</NoWarn> <!-- probe branch only, never merged -->
   </PropertyGroup>
 
   <PropertyGroup>

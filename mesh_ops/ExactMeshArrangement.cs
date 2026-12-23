@@ -2873,7 +2873,9 @@ namespace g3
             if (CoversDoNotPay || (OnlyAskCovers && has_covers))
                 return;
             if (has_covers) {
+                { CoverProbe.Arrangement++; long p0 = CoverProbe.Now; long before = pairs.Count;
                 cull_core(pairs);
+                if (CoverProbe.Mode != 0) { long[] pc = CoverProbe.Mine; pc[CoverProbe.CoreCull] += System.Diagnostics.Stopwatch.GetTimestamp() - p0; pc[CoverProbe.PairsAll] += before; pc[CoverProbe.PairsKept] += pairs.Count; pc[CoverProbe.TrisAll] += coverFirst; pc[CoverProbe.TrisCore] += CoreCulled; } }
                 clock.Lap("intersections.core");
                 if (Cancellation.IsCancellationRequested)
                     return;
@@ -2929,7 +2931,9 @@ namespace g3
             planeRep = rep;
             if (has_covers) {
                 prepare_covers();
+                { long p0 = CoverProbe.Now;
                 find_open_cells(pairs);
+                if (p0 != 0) CoverProbe.Mine[CoverProbe.FindCells] += System.Diagnostics.Stopwatch.GetTimestamp() - p0; }
             }
             if (RegionClipping) {
                 build_regions(needed);
@@ -4089,6 +4093,12 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         void intersect(int ti, int ui)
         {
+            long p0 = has_covers ? CoverProbe.Now : 0;
+            intersect_(ti, ui);
+            if (p0 != 0) CoverProbe.Mine[CoverProbe.PairTicks] += System.Diagnostics.Stopwatch.GetTimestamp() - p0;
+        }
+        void intersect_(int ti, int ui)
+        {
             InputTriangle T = Triangles[ti], U = Triangles[ui];
             Vector3d t0 = input_vertex(T, 0), t1 = input_vertex(T, 1), t2 = input_vertex(T, 2);
             Vector3d u0 = input_vertex(U, 0), u1 = input_vertex(U, 1), u2 = input_vertex(U, 2);
@@ -4120,11 +4130,16 @@ namespace g3
                 System.Threading.Interlocked.Increment(ref PrefilterRejected);
             }
 
-            if (has_covers && meet_in_covered_cells(ti, ui)) {
+            long pt = has_covers ? CoverProbe.Now : 0;
+            bool pcells = has_covers && meet_in_covered_cells(ti, ui);
+            if (pt != 0) { long pn = System.Diagnostics.Stopwatch.GetTimestamp(); CoverProbe.Mine[CoverProbe.CellTicks] += pn - pt; pt = pn; }
+            if (pcells) {
                 System.Threading.Interlocked.Increment(ref CoverCellPairsDropped);
                 return;
             }
-            if (has_covers && covered_line_filter(T, sT0, sT1, sT2, U, sU0, sU1, sU2)) {
+            bool pfilter = has_covers && covered_line_filter(T, sT0, sT1, sT2, U, sU0, sU1, sU2);
+            if (pt != 0) CoverProbe.Mine[CoverProbe.FilterTicks] += System.Diagnostics.Stopwatch.GetTimestamp() - pt;
+            if (pfilter) {
                 System.Threading.Interlocked.Increment(ref IntersectingPairs);
                 System.Threading.Interlocked.Increment(ref CoverFilterDropped);
                 return;

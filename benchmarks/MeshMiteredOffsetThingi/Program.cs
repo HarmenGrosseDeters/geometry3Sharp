@@ -44,7 +44,7 @@ static class Program
         double frac = double.Parse(args[2], ci);
         double miter = args.Length > 3 && !args[3].StartsWith("--") ? double.Parse(args[3], ci) : 4.0;
         string variant = Opt(args, "--variant") ?? "master";
-        if (variant != "master" && variant != "B" && variant != "abs" && variant != "Babs" && variant != "cover" && variant != "core") { Console.Error.WriteLine("variant must be master, B, abs or Babs"); return 1; }
+        if (variant != "master" && variant != "B" && variant != "abs" && variant != "Babs" && variant != "cover" && variant != "core" && variant != "probe") { Console.Error.WriteLine("variant must be master, B, abs or Babs"); return 1; }
         string permOpt = Opt(args, "--perm");
         int perm = int.Parse(permOpt ?? "0", ci);
         int canonIdx = Array.IndexOf(args, "--canonical");
@@ -102,6 +102,29 @@ static class Program
             MiteredOffsetHooks.SetVerifyHook(op, (r, inp, dw) => { lastVerify = (r, inp, dw); });
             // (probe of #2363: cover = without the inner core, core = with it, as shipped)
             if (variant == "cover") MiteredOffsetHooks.SetCoreFraction(op, 0);
+            // (probe of #1806) in one process: a warm-up, then plain, timed, counted, recorded, replayed, plain, and without the core; every run gives the mesh of the first
+            if (variant == "probe") {
+                op.Compute();
+                string first = MeshHash(op.Result), names = "plain time count record replay plain2 replay2 nocore";
+                int[] modes = { 0, 1, 5, 2, 3, 0, 3, 0 };
+                bool same = true;
+                for (int i = 0; i < modes.Length; ++i) {
+                    if (i == 7) MiteredOffsetHooks.SetCoreFraction(op, 0);
+                    MiteredOffsetHooks.ProbeMode(modes[i]);
+                    GC.Collect();
+                    var w = Stopwatch.StartNew();
+                    op.Compute();
+                    row["ms_" + names.Split(' ')[i]] = w.ElapsedMilliseconds;
+                    if (i == 1 || i == 2) row[names.Split(' ')[i]] = MiteredOffsetHooks.ProbeRows();
+                    if (i == 4 || i == 6) row["missing" + i] = MiteredOffsetHooks.ProbeRows()["missing"];
+                    if (i == 0 || i == 4 || i == 7) row["phases_" + names.Split(' ')[i]] = MiteredOffsetHooks.ProbePhases();
+                    if (i < 7) same &= MeshHash(op.Result) == first;
+                }
+                row["probe_same"] = same;
+                MiteredOffsetHooks.ProbeMode(0);
+                MiteredOffsetHooks.SetCoreFraction(op, 0.992);
+                sw.Restart();
+            }
             bool ok = op.Compute();
             row["ms"] = sw.ElapsedMilliseconds;
             row["core"] = MiteredOffsetHooks.CoreState(op);
@@ -230,6 +253,16 @@ static class Program
         Vector3d p0 = m.GetVertex(m.GetEdgeV(eid).a);
         bool convex = (m.GetVertex(ov.b) - p0).Dot(n1) < 0;
         return ang < 1 ? "flat" : (convex ? "convex " : "concave ") + Math.Round(ang);
+    }
+
+    static string MeshHash(DMesh3 m)
+    {
+        if (m == null) return "null";
+        ulong h = 14695981039346656037;
+        void mix(double x) { h = (h ^ (ulong)BitConverter.DoubleToInt64Bits(x)) * 1099511628211; h ^= h >> 29; }
+        foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); mix(p.x); mix(p.y); mix(p.z); }
+        foreach (Index3i t in m.Triangles()) { mix(t.a); mix(t.b); mix(t.c); }
+        return h.ToString("X");
     }
 
     // the first line of a message, numbers masked so that the failure classes group (a class is the text without digits)
