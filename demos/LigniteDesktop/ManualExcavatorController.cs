@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.Collections.Generic;
 using System.Numerics;
@@ -128,6 +129,7 @@ namespace LigniteDesktop
         public void Attach(AutoExcavatorUnit unit)
         {
             _held.Clear();
+            _rawSweeps.Clear();
             _emptySweeps.Clear();
             if (unit == null) return;
             _cutAnchorSlew = unit.BoomSlew;
@@ -245,6 +247,7 @@ namespace LigniteDesktop
                     var zs = new List<double> { greq.FromZ, greq.ToZ };
                     var gt = store.GradeCorridor(pts, zs, greq.HalfWidthM, tanCut: 0.7, tanFill: 0.6, out _, out _, maxBatterM: 25.0);
                     foreach (int t in gt) touchedTiles?.Add(t);
+                    _emptySweeps.Clear();   // grading also fills: ground may stand where nothing was
                 } finally {
                     store.EarthworkTag = prevTag;
                 }
@@ -306,11 +309,11 @@ namespace LigniteDesktop
                 egoEngine.DrainAllSweepSegments(unit.Id, drained);
                 if (drained.Count > 0) {
                     // the wheel sends four pieces per simulated second; cut by cut that grew into a queue of thousands, so join them first
-                    _rawSweeps = new List<WheelSweepSegment>(_held);
                     _rawSweeps.AddRange(drained);   // a refused chord is cut again piece by piece, so the stop stays as fine as before
                     if (drained.Count > 16) drained = ExcavatorWheelKinematics.CompressSweeps(drained);
                     // Split only on ReallyFunMode transitions so Realistic and Free-Play runs stay strictly separated in sim-time order
                     int runStart = 0;
+                    bool holding = false;
                     while (runStart < drained.Count) {
                         bool runFun = drained[runStart].ReallyFunMode;
                         int runEnd = runStart + 1;
@@ -328,14 +331,16 @@ namespace LigniteDesktop
                             // pieces until together they take off enough to be seen
                             // a sweep where the last cut already found nothing is not tried again
                             _held.AddRange(batch.FindAll(s => !_emptySweeps.Contains(SweepKey(s))));
-                            if (EstimateBiteM3(store, unit.Spec, _held) < MinBiteM3) {
+                            var tried = _held.FindAll(s => s.ReallyFunMode == runFun);   // the other mode's pieces stay held
+                            double bite = EstimateBiteM3(store, unit.Spec, tried);
+                            if (bite < MinBiteM3) {
+                                holding |= bite > 0.1;
                                 if (_held.Count > MaxHeldSweeps) _held.RemoveRange(0, _held.Count - MaxHeldSweeps);
                                 _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, batch[batch.Count - 1].Seq);
                                 subStart += subCount;
                                 continue;
                             }
-                            var tried = _held.FindAll(s => s.ReallyFunMode == runFun);
-                            _held.Clear();
+                            _held.RemoveAll(s => s.ReallyFunMode == runFun);
                             double removedBefore = totalRemoved;
                             int refusedBefore = totalRefused;
                             try {
@@ -364,10 +369,18 @@ namespace LigniteDesktop
                     if (refusedOverhang) {
                         simRefusal = EgoReasons.Overhang;
                         _stickyWheelHint = simRefusal;
-                    } else if (cutAny) {
-                        _stickyWheelHint = "";
+                    } else if (cutAny || holding) {
+                        _stickyWheelHint = "";   // held pieces are in the ground, not in the air
                     } else if (wheelOn) {
                         _stickyWheelHint = EgoReasons.WheelInAir;
+                    }
+
+                    // the raw pieces behind what is still held
+                    if (_held.Count == 0) _rawSweeps.Clear();
+                    else {
+                        double oldest = _held.Min(s => s.SimTimeStart);
+                        _rawSweeps.RemoveAll(s => s.SimTimeStart < oldest);
+                        if (_rawSweeps.Count > 4096) _rawSweeps.RemoveRange(0, _rawSweeps.Count - 4096);
                     }
 
                     // Restore live pose if the operator kept slewing/moving while the coalesced cut executed
@@ -390,7 +403,7 @@ namespace LigniteDesktop
             if (!reallyFun && string.IsNullOrEmpty(simRefusal) && wheelOn && !string.IsNullOrEmpty(_stickyWheelHint))
                 simRefusal = _stickyWheelHint;
 
-            unit.SetManualCuttingState(cutAny || (wheelFeedBusy && !beltFull) || (reallyFun && wheelOn), blockedDownstream: !reallyFun && (beltFull || !bridgeConnected));
+            unit.SetManualCuttingState(cutAny || _held.Count > 0 && wheelOn || (wheelFeedBusy && !beltFull) || (reallyFun && wheelOn), blockedDownstream: !reallyFun && (beltFull || !bridgeConnected));
             unit.LastManualRefusalReason = reallyFun ? "" : (!string.IsNullOrEmpty(simRefusal) ? simRefusal : (pose?.LocalRefusalReason ?? ""));
 
             double beltFillPct = 0.0;
@@ -731,16 +744,17 @@ namespace LigniteDesktop
         const int MaxHeldSweeps = 48;
         readonly List<WheelSweepSegment> _held = new List<WheelSweepSegment>();
 
-        readonly HashSet<(int, int, int, int, int, int, int, int)> _emptySweeps = new HashSet<(int, int, int, int, int, int, int, int)>();
+        readonly HashSet<(int, int, int, int, int, int, int, int, int, int)> _emptySweeps = new HashSet<(int, int, int, int, int, int, int, int, int, int)>();
 
-        /// <summary> A sweep's two poses, to 1 m and about half a degree. </summary>
-        static (int, int, int, int, int, int, int, int) SweepKey(WheelSweepSegment s)
+        /// <summary> A sweep's two poses, to 1 m, 0.2 m of height, about half a degree of heading and a tenth of boom pitch. </summary>
+        static (int, int, int, int, int, int, int, int, int, int) SweepKey(WheelSweepSegment s)
         {
             static int M(float v) => (int)MathF.Round(v);
             static int A(float v) => (int)MathF.Round(v * 100f);
             var a = s.StartPose;
             var b = s.EndPose;
-            return (M(a.Pos.X), M(a.Pos.Y), A(a.Yaw + a.BoomSlew), A(a.BoomPitch), M(b.Pos.X), M(b.Pos.Y), A(b.Yaw + b.BoomSlew), A(b.BoomPitch));
+            return (M(a.Pos.X), M(a.Pos.Y), M((float)a.Z * 5f), A(a.Yaw + a.BoomSlew), A(a.BoomPitch * 5f),
+                M(b.Pos.X), M(b.Pos.Y), M((float)b.Z * 5f), A(b.Yaw + b.BoomSlew), A(b.BoomPitch * 5f));
         }
 
         /// <summary> Ground (m3) standing more than 0.2 m above the wheel along the sweeps, on 1 m cells of the height grid. </summary>
