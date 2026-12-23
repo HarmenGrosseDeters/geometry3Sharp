@@ -2105,6 +2105,10 @@ Every bound used is valid when it is used, whether it has been lowered or not, s
 | the same runs: answered by the first run alone | | 1,194 more, 32 fewer (none fewer with the second attempt) |
 | windows of the same runs | 4.535 million | 4.353 million |
 | 10 real models, 3 sources each on the file and on its marching cubes surface: largest stated error of a finished run | 0.044 | 4e-6, one run 3e-4 (really off by 3e-5, replaced by proven distances) |
+| boxes, tori, spheres and cones with needle points (the review's shapes): finished runs | 792 wrong of 34,915 | 0 wrong of 227,000 |
+| 91 real models on a runner (run 51311328116), 526 runs as above: finished | 502 | 510, none lost |
+| the same: stated error above 1e-4 of the extent | 17, up to 0.075 | 2 of one model, up to 0.003 (really off by 4e-5, replaced by proven distances) |
+| the same: time of the finished runs | | median 0.98 times, in sum 0.80 times |
 | flat sheets with gaps of 5e-15 to 1e-13 (1,050 runs), refused | 223 | 3 |
 
 On the 10 real models no distance of the 30 runs on the files changed a bit, two stopped runs now finish, and no distance lies outside the proven bounds.
