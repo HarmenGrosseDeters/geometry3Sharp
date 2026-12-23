@@ -62,6 +62,9 @@ namespace gs
         bool completed(DMesh3 given)
         {
             MeshRobustRepair second = secondRefused, refused = (MeshRobustRepair)MemberwiseClone();
+            // (it shares the resolves of the run that is over: they must not stay with this instance)
+            if (second != null)
+                second.resolves = null;
             bool ok = completed_reading(new DMesh3(given));
             if (second != null || (ok && (inputTouching || MeshRobustRepairRepeats.HasRepeats(given)))) {
                 double loss = ok ? result_loss(given) : double.PositiveInfinity;
@@ -72,6 +75,9 @@ namespace gs
                             second.PhaseMilliseconds[kv.Key] = kv.Value + (second.PhaseMilliseconds.TryGetValue(kv.Key, out long own) ? own : 0);
                         second.RetryCountedWork += counted_work();
                         second.FullReading = false;
+                        second.ResolvesAsked = ResolvesAsked;
+                        second.ResolvesKept = ResolvesKept;
+                        second.AsGivenRepeats = AsGivenRepeats;
                         copy_fields(second);
                         UsedFullReading = ok = true;
                     }

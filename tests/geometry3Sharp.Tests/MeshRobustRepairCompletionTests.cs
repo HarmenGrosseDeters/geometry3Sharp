@@ -413,6 +413,14 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, r.LostPartsPutBack);
             Assert.InRange(Invariance.Volume(r.Mesh), 1.97, 2.01);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            Assert.Equal(before.ResolvesAsked, r.ResolvesAsked);
+            // nothing of the second reading stays with the instance: again, the same outcome
+            Assert.Null(typeof(MeshRobustRepair).GetField("resolves", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(r));
+            DMesh3 first = r.Mesh;
+            r.Mesh = TwoReadings(insideOut).Mesh;
+            Assert.True(r.Apply());
+            Same(first, r.Mesh);
+            Assert.True(r.UsedFullReading);
         }
 
         [Fact]
