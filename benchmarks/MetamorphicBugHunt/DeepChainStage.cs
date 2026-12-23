@@ -74,7 +74,7 @@ namespace MetamorphicBugHunt
                 }
                 // the end of the chain through the repair and the tet mesher
                 if (cur.TriangleCount > 0 && MeshRobustRepair.NotCleanReason(cur) == "") {
-                    var tet = new MeshTetrahedralization(new DMesh3(cur, true));
+                    var tet = new MeshTetrahedralization(new DMesh3(cur, true)) { MaxVolumeError = 0, RequireSameTopology = false };
                     bool ok = false;
                     try { ok = Program.Timed(() => tet.Compute(), out long ms); if (ms >= Program.SlowMs) Program.Report(S, $"seed {seed} tet", "", ms); }
                     catch (Exception ex) { Program.Report(S, $"seed {seed} tet", "threw " + ex.GetType().Name + ": " + ex.Message); }

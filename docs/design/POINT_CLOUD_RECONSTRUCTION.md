@@ -183,3 +183,7 @@ the alpha wrap that oriented the points). Command: scratch program, same samplin
 - Run time on 4 cores: 6-8 s for 1-1.5 M grid nodes (the nodes are remembered: without it 12-17 s).
 - Open: the surface is not guaranteed to enclose the points; sharp features are rounded to the cube size; a narrower band (e.g. only near the wrap) and an
   adaptive grid are the next lever if the time matters.
+- Speed (#3412, 2026-12-22): only the cells around the points and those the surface crosses are evaluated; other nodes take
+  the sign of their x row, and the root finder's points are remembered. Same triangles, 3 to 5 times faster on 12 cases of
+  20000 points (a sphere: 41 s to 8 s on 4 cores). The run times quoted above are from before.
+

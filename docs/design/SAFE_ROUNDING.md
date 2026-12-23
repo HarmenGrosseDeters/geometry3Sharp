@@ -571,6 +571,19 @@ a vertex of valence 3 instead of the weld.
     budget), the effort-limit tests of the partner lists, star filter and added pairs (filter on: no earlier stop, no more
     defects). `BooleanComparison budget-stops` at 7680 slices and 5M: without O3c a stop with defects, with it clean, the
     same evaluation count.
+  - *The last blockers first* (#3384). The position and joint searches propose hundreds of moves of the same one or two
+    vertices, and mostly the same pairs of triangles refuse them. The last 16 pairs that made a refusal on the count are kept
+    (a new triangle by its index in the edit, with a triangle of the mesh or another new one). An evaluation tests them first,
+    and is refused if enough of them intersect: oldI + 1, or oldI where a tie is refused. The full count would find the same
+    intersections, so the decision is the same. A kept pair is only a guess what to test first, so no edit invalidates it.
+    The check mode counts in full after such a refusal and throws if it would accept; it charges what
+    the refusal alone does, so a checked run stops where the run stops.
+    They are tested only after two refusals on the count in a row: where most edits are accepted they would cost up to 9 % more
+    exact tests for nothing (now below 1 %).
+  - *Its effort.* Such a refusal counts the fewest tests with which the full count could refuse; other evaluations count
+    nothing for the kept pairs (at most 16 tests each, and the evaluations are bounded). No evaluation counts more than
+    before, so a stage that ends on the pair-test budget ends no earlier, and a run in which none does is the same bit for bit. Tests:
+    `MeshRoundingRepairBlockersTests`.
 - **The drift bound is a documented limit** (RC4b, owner 2026-11-17): where the smallest edit that would repair a defect
   needs more than `MaxLength`, or the edits have used the drift up to it, the defect stays, counted, and the result is
   not clean (abc-chained ucd p0007 and iud p0020: the next edit 1.04 to 1.12 times the bound). The bound is kept.
@@ -1396,8 +1409,11 @@ A triangle with an edge of 1e-10 and two of 1e-7 cannot be lifted above the dege
 
 **The rule.**
 - *When:* in `Apply`, at the very end, after the position search, the passes and the removal of tiny components, for each degenerate triangle that is left; rounds until one makes no move. Not with
-  `MaxPasses` 0. A result without a degenerate triangle is not touched (bit for bit the same). Not in a component that is closed and inside out (negative volume): a move there makes no
-  result better (it is reported not clean, "inside-out components"), and the stage would only spend its budget on it.
+  `MaxPasses` 0. A result without a degenerate triangle is not touched (bit for bit the same). Not in a component that is closed and inside out: a move there makes no
+  result better (it is reported not clean, "inside-out components"), and the stage would only spend its budget on it. Inside out means a negative volume, and not
+  in the solid that the other components bound. The inner surface of a hollow solid or of a shell has a negative volume too, but there the winding number of the others is above 0, and it is searched
+  (#2641: until 2026-12-23 it was skipped, and refused a real `DoubleSided` offset with one degenerate triangle on its inner side). The winding number is exact, at up to 9 vertices of the component
+  of which the majority decides (`in_the_solid_of_the_others`). Of an open mesh it is not defined: there every component of negative volume is skipped.
 - *Which pairs:* the free corners of the triangle (not kept by `FixedVertexF`, no boundary vertex, no bowtie): none or one: no joint move; two or three: the pairs in the order of the corners' coordinates (x, then y, then z), not of their ids.
 - *Candidates:* p = pos(v) + s d for both vertices; the 26 directions of the position search, the sizes s = room / 2^j with the same j for both, j = 7 up to 0 (the smaller step first); the room is each vertex's own `room_at`. Of the
   26 * 26 * 8 proposals of a pair only those that leave fewer degenerate triangles at the two stars go to `improves` (its own first test, a probe: it is not an evaluation, at most 5 408 probes per pair, and a pair that failed is
@@ -1504,7 +1520,7 @@ if one of them may be a neighbour outside the crossing, under the unchanged rule
 for degenerate triangles only, and pairs only the corners of that triangle.
 
 **The rule** (`conflict_stage`, `search_conflicts`, `star_crossings`; `ConflictSearch`, false by default in the repair, see "Where it runs"):
-- *When:* near the end of `Apply`, after the joint stage, where a crossing or a contact the rounding made is left. Only the measured drift (section 9 of [SAFE_ROUNDING_D1_DRIFT.md](SAFE_ROUNDING_D1_DRIFT.md)) follows, for what this stage leaves; not with `MaxPasses` 0, not in a closed component that is inside out. Rounds over what is left until one makes no move.
+- *When:* near the end of `Apply`, after the joint stage, where a crossing or a contact the rounding made is left. Only the measured drift (section 9 of [SAFE_ROUNDING_D1_DRIFT.md](SAFE_ROUNDING_D1_DRIFT.md)) follows, for what this stage leaves; not with `MaxPasses` 0, not in a closed component that is inside out (as in 9.1, a cavity is not). Rounds over what is left until one makes no move.
 - *First vertex u:* the corners of the crossing, or the vertices of the contact that `separate_false_contacts` may move; free ones before those of `FixedVertexF`, each in the order of their positions. No boundary vertex, bowtie or hard-fixed vertex.
 - *Its moves:* the 26 directions and sizes room / 2^j of the position search. Kept are those that remove a crossing at u and leave no more of them than before (at a contact: that make at most 4), and make no triangle degenerate.
 - *Second vertex w:* the corners of the crossings the kept moves make, the most frequent first; only of the component of u (`try_move_pair` refuses a pair of two components).
