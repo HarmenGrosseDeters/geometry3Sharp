@@ -10,7 +10,7 @@ namespace g3
         /// Where a run would end with DegenerateTriangles (narrow triangles, not those without area), WindowLimit or PartiallyReached, compute the distances a second time in about 106 bits and
         /// prove them (#3387): two bounds of every distance, with outward rounding, that do not depend on how it was computed. If they are within
         /// <see cref="ProvenTolerance"/> of the extent at every vertex the result is Ok and <see cref="Proven"/> is true; otherwise it is that of the first run. On by default, not tried above a million vertices; it needs about 8 kB of memory per vertex. A run
-        /// that is Ok without it keeps its bits; on meshes with a triangle height of at most 1e-9 of the extent it is compared with the proven distances first, and replaced or refused where they contradict it (#3424); a finished run whose <see cref="MaxErrorBound"/> is above 1e-4 of the extent is replaced by them on every mesh (#3492). The second attempt has a work limit (about 20 seconds, 44 measured on 490 000 vertices; less in proportion where <see cref="MaxWindows"/> is set).
+        /// that is Ok without it keeps its bits; on meshes with a triangle height of at most 1e-9 of the extent it is compared with the proven distances first, and replaced or refused where they contradict it (#3424); a run that could state no error within 1e-4 of the extent counts as DegenerateTriangles, on every mesh (#3492). The second attempt has a work limit (about 20 seconds, 44 measured on 490 000 vertices; less in proportion where <see cref="MaxWindows"/> is set).
         /// </summary>
         public bool SecondAttempt = true;
 
@@ -42,8 +42,6 @@ namespace g3
         // distances. Where every one of its values agrees with them within the bounds of both it stays as it is; also where nothing contradicts it but not every distance could be
         // proven. Where a bound contradicts it and there is no proven answer in its place, the mesh is refused
         internal bool SecondOnlyChecks;                                         // (for callers that need the paths: a refused run stays refused, a finished one is still checked)
-        // (a finished run that states an error above BoundLimit says little: the proven distances take its place, #3492)
-        internal bool LargeBound => Down(MaxErrorBound) > BoundLimit * extent;
 
         PolyhedralGeodesicStatus CheckFirst()
         {
@@ -115,9 +113,8 @@ namespace g3
                 if (double.IsInfinity(result[v])) return false;                 // (a path longer than the largest double)
             }
             if (checking) {
-                bool agrees = FirstRunAgrees(check, frame);
-                if (agrees && (!LargeBound || SecondOnlyChecks)) return true;
-                FirstRunReplaced = !agrees;
+                if (FirstRunAgrees(check, frame)) return true;
+                FirstRunReplaced = true;
             }
             double bound = UpOutward(worst, ref rounded);
             if (rounded) bound = ExactInterval.Up(bound);                       // (a distance rounded up is farther from the lower bound by at most one subnormal step)

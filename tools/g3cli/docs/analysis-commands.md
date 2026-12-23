@@ -102,7 +102,7 @@ g3cli fit unknown.stl --primitive all
 
 ### `geodesic` (`MeshGeodesicDistance`, `PolyhedralGeodesicDistance`, `MeshGeodesicPath`)
 
-Computes geodesic distances from `--sources` using `--method heat` (default, with optional `--targets`, `--intrinsic-refine`, `--refine-min-angle`, and `--trace-from` steepest descent) or `--method polyhedral` (with optional `--max-windows`, `0` = library default, returning `geodesic_status`, `max_error_bound` with a warning above 1e-4 of the extent, and `proven`), or FlipOut geodesic paths (`--from` / `--to`, or `--through` with optional `--closed` and `--max-iterations`). Vertex IDs are 0-based as read; list lengths in JSON respect `--max-results`.
+Computes geodesic distances from `--sources` using `--method heat` (default, with optional `--targets`, `--intrinsic-refine`, `--refine-min-angle`, and `--trace-from` steepest descent) or `--method polyhedral` (with optional `--max-windows`, `0` = library default, returning `geodesic_status`, `max_error_bound` (at most 1e-4 of the extent, else the command fails), and `proven`), or FlipOut geodesic paths (`--from` / `--to`, or `--through` with optional `--closed` and `--max-iterations`). Vertex IDs are 0-based as read; list lengths in JSON respect `--max-results`.
 
 ```bash
 g3cli geodesic terrain.ply --sources 0 --targets 120,4711

@@ -79,21 +79,20 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void RandomSheets_AnsweredOrRefused_NeverWrong()
         {
-            int asked = 0, proven = 0, large = 0; object sync = new object();
+            int asked = 0, proven = 0; object sync = new object();
             Parallel.For(0, 3000, seed => {
                 DMesh3 m = RandomSheet(seed, out Vector2d[] flat); int s = seed % m.VertexCount;
                 var first = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; PolyhedralGeodesicStatus st = first.Compute(new[] { s });
                 var g = new PolyhedralGeodesicDistance(m); PolyhedralGeodesicStatus st2 = g.Compute(new[] { s });
                 if (st == Ok) {
                     foreach (int v in m.VertexIndices()) Assert.True(Math.Abs(first.Distance[v] - (flat[v] - flat[s]).Length) <= first.MaxErrorBound + 1e-13 * m.CachedBounds.MaxDim, $"seed {seed}, vertex {v}");
-                    if (first.LargeBound) { Assert.Equal(Ok, st2); lock (sync) ++large; }
-                    else { Assert.Equal(first.Distance, g.Distance); Assert.False(g.Proven); }
+                    Assert.True(first.MaxErrorBound <= PolyhedralGeodesicDistance.BoundLimit * m.CachedBounds.MaxDim * (1 + 1e-12)); Assert.Equal(first.Distance, g.Distance); Assert.False(g.Proven);
                     return;
                 }
                 if (st2 == Ok) AssertProven(g, m, v => (flat[v] - flat[s]).Length, $"seed {seed}"); else { Assert.Equal(st, st2); Assert.False(g.Proven); }
                 lock (sync) { ++asked; if (st2 == Ok) ++proven; }
             });
-            Assert.True(asked >= 40, $"asked {asked}, stated a large error {large}");
+            Assert.True(asked >= 40, $"asked {asked}");
             Assert.True(proven >= 0.98 * asked, $"{proven} of {asked}");
         }
 
