@@ -657,7 +657,7 @@ region, has moved by the length of the slide while the surface is where it was. 
 ulps of one crease; removing them uses 0.97 to 0.9999 of the bound at the corner, and the one needle that is left needs a contraction of 1e-7 that
 the bound refuses.
 
-**The stage** (`measured_stage` in `MeshRoundingRepairMeasuredDrift.cs`). It runs last in `Apply`, only where a degenerate triangle or an
+**The stage** (`measured_stage` in `MeshRoundingRepairMeasuredDrift.cs`). It runs near the end of `Apply` (only the removal of corners, section 10, comes after it), only where a degenerate triangle or an
 intersecting pair is left, at most four times, and ends when a round leaves as many defects as it found. Each round, per
 component with at most 64 triangles that have a defect (a component that a shell was removed from is left out, below):
 
@@ -719,3 +719,36 @@ of that kind.
 **With the conflict search** (`ConflictSearch`, section 9.2 of [SAFE_ROUNDING.md](SAFE_ROUNDING.md)). The conflict stage runs first, with the carried bounds, and this stage takes what it leaves. Its rounds repeat the passes and
 the searches for degenerate triangles, not the conflict search. Some defects need both. The conflict search is on only where the caller asks for it, because it can change a call that succeeds by another way; this stage is on everywhere, since it
 changes nothing in an `Apply` that ends clean before it.
+
+## 10. A needle with a corner of valence 3 (#2979)
+
+**The problem.** The offset of a nearly flat terrain block (25 m cells, 1500 m, outward 2 m) was refused with one degenerate triangle left. Its
+corners are 0.04, 1.87 and 1.91 bounds apart, and at the far one, u, only three triangles meet, all in one plane: u lies 4e-8 bounds from the triangle
+of its three neighbours. The contraction of u is a displacement of 1.87 bounds, above the bound; the contraction of the short edge turns
+triangles over at the crease beside it.
+
+**The edit.** `try_remove_vertex` replaces the three triangles at u by the triangle of its neighbours. It was there for vertices that the
+rounding put onto one position in coarse coordinates, and was never tried for a needle. Now it is, for every corner of a degenerate triangle that is
+left after the joint search and the measured drift of section 9 (`corner_stage`), also where as many defects stay (the new triangle is still degenerate, but its own corners can go
+next), again until none is left, and then the passes once more. The new triangle gets the triangle
+group of the largest of the three.
+
+**The bound.** Unchanged, section 3 (generic edit): with u moved to its nearest point q of (a, b, c) the three triangles tile (a, b, c), so old and new are
+within |u - q| of each other in both directions. An edit is accepted only within the bound and with no more defects than before.
+A hard-fixed vertex and one at a locked edge stay. A removal that leaves as many defects can move the surface (within the bound) without
+repairing it in the end; the result is then reported as not clean, as it was.
+
+**What stays the same.** A result that is clean without the stage is the same bit for bit. This holds for one `Apply`: with retry orders set
+(`RoundingRetryOrders`), a result that only a retry made clean can now be clean at once, and is then another one. The stage has evaluations of its
+own, because the searches before it may use up the repair's (pair tests too: at least a quarter of the budget of a part): `EvaluationLimitReached` means what it did (`RepairDiagnostics.CornerStageStopped` reports
+the stage's own limit). `RemoveTinyComponents` runs before the stage and not again after it.
+
+**Measured.**
+
+| terrain block, outward 2 m | before | now |
+|---|---|---|
+| 1500 m | refused, 1 degenerate | clean |
+| 1800 m | refused, 1 degenerate | clean |
+
+Blocks with a noise of 0.3 m need the measured drift of section 9, not this edit: four of four are clean with it.
+251 windows of the same terrain of 200 to 350 m and 197 blocks with 100 m cells have no refusal with or without the edit.

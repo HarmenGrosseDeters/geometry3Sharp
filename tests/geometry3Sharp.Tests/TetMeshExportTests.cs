@@ -347,7 +347,7 @@ namespace geometry3Sharp.Tests
         static readonly Lazy<(DMesh3 input, MeshTetrahedralization tm, TetMeshMarkers markers)> Sphere = new Lazy<(DMesh3, MeshTetrahedralization, TetMeshMarkers)>(() => {
             DMesh3 input = new DMesh3(TetMeshingStage2Tests.Input("sphere"));
             input.DiscardTriangleGroups();                                               // the generator's groups would make the markers group ids
-            var tm = new MeshTetrahedralization(input) { RelativeAlpha = 12 };
+            var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12 };
             Assert.True(tm.Compute());
             return (input, tm, TetMeshMarkers.Compute(tm.Result, input));
         });
@@ -588,7 +588,7 @@ namespace geometry3Sharp.Tests
             var b = new DMesh3(a);
             foreach (int v in b.VertexIndices()) b.SetVertex(v, b.GetVertex(v) + new Vector3d(5, 0, 0));
             new MeshEditor(both).AppendMesh(b);
-            var tm = new MeshTetrahedralization(both) { RelativeAlpha = 8 };
+            var tm = new MeshTetrahedralization(both) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 8 };
             Assert.True(tm.Compute());
             TetMeshMarkers mk = TetMeshMarkers.Compute(tm.Result, both);
             Assert.Equal(2, mk.RegionCount);
@@ -665,7 +665,7 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(simName);
             var (input, tm, mk) = Sphere.Value;
-            var b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { RelativeAlpha = 12 };
+            var b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12 };
             Assert.True(b.Compute());
             TetMeshMarkers mb = TetMeshMarkers.Compute(b.Result, b.Mesh);
             Assert.Null(TetMeshQuality.NotValidReason(b.Result));
@@ -765,7 +765,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 input = TetMeshingStage2Tests.Input("sphere");
             // with the improvement off and a demanding dihedral target the flag must say no where tets are below it
-            var tm = new MeshTetrahedralization(input) { RelativeAlpha = 12, Improve = false, SliverDihedralDegrees = 0 };
+            var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, Improve = false, SliverDihedralDegrees = 0 };
             Assert.Null(tm.Targets);
             Assert.True(tm.Compute());
             Assert.True(tm.Targets.MinDihedralMet);                                     // target off: met by definition
@@ -776,10 +776,10 @@ namespace geometry3Sharp.Tests
             // radius-edge target of the run: tets left above it are counted (unrefined at the fixed surface)
             Assert.Equal(TetMeshQuality.Measure(tm.Result).RadiusEdgeAbove2, tm.Targets.TetsAboveRadiusEdge);
             // a failed run has no report; a new run replaces the old report
-            var failed = new MeshTetrahedralization(new DMesh3());
+            var failed = new MeshTetrahedralization(new DMesh3()) { MaxVolumeError = 0, RequireSameTopology = false };
             Assert.False(failed.Compute());
             Assert.Null(failed.Targets);
-            var reuse = new MeshTetrahedralization(input) { RelativeAlpha = 12 };
+            var reuse = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12 };
             Assert.True(reuse.Compute());
             TetTargetReport first = reuse.Targets;
             Assert.True(reuse.Compute());
@@ -794,7 +794,7 @@ namespace geometry3Sharp.Tests
         public void Targets_UseTheParametersOfTheRun_AndAreMetAtExactlyTheMeasuredWorst()
         {
             DMesh3 input = TetMeshingStage2Tests.Input("sphere");
-            var tm = new MeshTetrahedralization(input) { RelativeAlpha = 12, SliverDihedralDegrees = 8, MaxRadiusEdgeRatio = 3 };
+            var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, SliverDihedralDegrees = 8, MaxRadiusEdgeRatio = 3 };
             Assert.True(tm.Compute());
             TetTargetReport r = tm.Targets;
             Assert.Equal(8, r.MinDihedralDegrees);
@@ -818,7 +818,7 @@ namespace geometry3Sharp.Tests
             Similarity s = Similarity.ByName(simName);
             if (!s.IsExact) return;
             var (input, tm, _) = Sphere.Value;
-            var b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { RelativeAlpha = 12 };
+            var b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12 };
             Assert.True(b.Compute());
             Assert.Equal(tm.Targets.TetsBelowMinDihedral, b.Targets.TetsBelowMinDihedral);
             Assert.Equal(tm.Targets.TetsAboveRadiusEdge, b.Targets.TetsAboveRadiusEdge);
@@ -850,7 +850,7 @@ namespace geometry3Sharp.Tests
                 System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture != System.Runtime.InteropServices.Architecture.X64 ||
                 !System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription.StartsWith(".NET ", StringComparison.Ordinal) ||
                 System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription.StartsWith(".NET Framework", StringComparison.Ordinal)) return;
-            var box = new MeshTetrahedralization(TetMeshingStage2Tests.Input("box"));
+            var box = new MeshTetrahedralization(TetMeshingStage2Tests.Input("box")) { MaxVolumeError = 0, RequireSameTopology = false };
             Assert.True(box.Compute());
             Assert.Equal(FingerprintBox, Fingerprint(box));
             Assert.Equal(CountBox, box.Result.Tets.Count);

@@ -288,7 +288,8 @@ namespace geometry3Sharp.Tests
         static DMesh3 Remesh(DMesh3 input, double target, int passes, Func<IProjectionTarget, IProjectionTarget> map, bool parallel, out int indexedTargets)
         {
             DMesh3 m = new DMesh3(input);
-            var r = new Remesher(m) { SmoothSpeedT = 0.5, MinTriangleQuality = 0.2, EnableParallelProjection = parallel, EnableParallelSmooth = parallel };
+            // (the old order: the fingerprints are from before the index)
+            var r = new Remesher(m) { SeparateSweeps = false, SmoothSpeedT = 0.5, MinTriangleQuality = 0.2, EnableParallelProjection = parallel, EnableParallelSmooth = parallel };
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
             var indexed = new HashSet<IProjectionTarget>();

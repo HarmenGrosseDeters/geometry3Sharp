@@ -127,7 +127,9 @@ g3cli remesh part.stl part_remeshed.obj --sharp-vertex-angle 0   # disable sharp
 - `--sharp-vertex-angle` defaults to `75` degrees (`sharp_vertices_pinned` in output).
 - Without `--safe` the remesh runs without the self-intersection guard and tests the result; only if it has a crossing the input did not have, the input is remeshed again with a test after each pass and the guard near the crossings a pass made, within a work budget of 19.4M exact tests (`GuardedRemesh`; `self_intersection_guard` in the output: `Unguarded`, `GuardedRerun`, `GuardedRegionRerun`, `RerunBudgetExceeded`, `InputIntersecting`; a warning for the last two).
 - A rerun stopped by the budget is followed by reruns with the guard only near the crossings, kept only if clean and not much farther from the input. `--guard-work-budget N` changes the budget (0 = none); `--guard-fallback false` switches the check and rerun off.
+- `--keep-gaps` enables `Remesher.KeepNarrowGaps`: narrow gaps stay open and thin walls keep their thickness more often, with about 12 % more triangles (`keep_gaps` in the output).
 - `--safe` enables `Remesher.ApplySafePreset()` (`MinTriangleQuality = 0.2` + `PreventSelfIntersections`; reports `self_intersections_rejected`).
+- `input_distance_found` (the largest distance found from the input to the result), `volume_ratio` (closed meshes, else null), `worst_part_volume_ratio` (closed parts), `worst_part_area_ratio` (open parts), `parts_lost`, `parts_not_measured` and `surface_lost` say whether the result still has the input's shape (`RemeshLoss`). A warning follows unless every point of the input is shown to lie within one edge length of the result, or if the volume of the mesh or of a closed part, or the area of an open part, changed by more than 25 %, eg with `--crease-angle 0` on a thin plate. The exit code stays 0.
 - Passes that would turn a closed component inside out are rolled back (`rejected_passes`); warns if target edge length exceeds `4×` estimated wall thickness.
 
 ---
@@ -250,12 +252,14 @@ g3cli tetmesh part.stl part.msh                              # Gmsh 4.1 (--forma
 g3cli tetmesh part.stl part.mesh --relative-alpha 80 --deviation
 g3cli tetmesh part.stl part.msh --curvature-sizing-factor 0.15 --boundary-follows-size
 g3cli tetmesh part.stl part.msh --target-tet-count 10000
+g3cli tetmesh part.stl part.msh --max-volume-error 0.02       # finer wraps until the volume is right within 2 %, or an error
 ```
 
 - **Formats (writers only):** Medit `.mesh`, Gmsh `.msh`, legacy ASCII VTK `.vtk`.
 - **Enclosed cavities (#2081):** An input with a closed inward shell inside an outward one (a hollow solid) returns `operation_failed` with `tet_status: "cavity_input"` (no `wrap_status`: the wrap did not run); the message names the cavity and its encloser. No file is written. `--fill-enclosed-cavities` meshes it as before, the cavity filled.
 - **Options:** `--relative-alpha`, `--relative-offset`, `--min-dihedral` (default `10`), `--max-radius-edge` (default `2`), `--max-circumradius`, `--target-edge-length`, `--grading-factor`, `--curvature-sizing-factor` (default `0` = off), `--target-tet-count` (default `0` = off), `--boundary-follows-size` (default `false`), `--max-steiner-points`, `--no-improve`, `--no-markers`, `--deviation`.
-- **Fidelity:** `fidelity` reports `volume_drift` (against the input's signed volume; `0.41` is 41 % more, `null` for an open input) and the largest vertex distances both ways. `success` does not bound them.
+- **Fidelity:** by default the volume has to be within 5 % of the input's, with the same through holes and parts: up to two finer wraps are tried, and if none is, the best one is written with `tet_status: "input_not_followed"` and a warning. With `--max-volume-error` given the command fails instead and writes nothing; `0` turns both checks off.
+- **`fidelity` values:** `volume_drift` (against the signed volume; `0.41` is 41 % more, `null` for an open input), `volume_error` (also for open and overlapping inputs), `surface_distance`, `topology` (`same`, `different`, `not_comparable`) and the largest vertex distances both ways. A distance above 2 % of the diagonal, a filled through hole and joined parts are warnings.
 - **Markers & targets:** Boundary triangle refs store `marker + 1` (nearest input group ID or triangle ID) and tet refs store `region + 1` (`0` = unmarked). `targets` reports `min_dihedral_met` and `radius_edge_met` as measured facts; if a target is missed (`targets.met` false) `warnings` says how many tets and how bad (exit code unchanged).
 
 | Size-control flag (all off by default) | Library property | Notes |

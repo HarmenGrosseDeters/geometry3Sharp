@@ -518,7 +518,8 @@ namespace gs
             int refinements = 0, nonManifold = 0;
             bool retry, selfFree = false, retriedAtSuggested = false;
             // the next grid runs on the sparse grid (the dense one would not fit), with at most sparseLimit stored nodes; hPrev, lastIsRetry: for a refinement that does not fit
-            bool nextSparse = false, lastIsRetry = false, laterGrid = false, denseRetryOnly = false;
+            bool nextSparse = false, lastIsRetry = false, laterGrid = false;
+            double denseOnlyAt = 0;     // the cell whose sparse grid found nothing and was not to decide: this cell again, dense
             long retryCap = MaxStoredNodesForRetry > 0 ? MaxStoredNodesForRetry : MaxStoredNodes;      // the cap of the retry at the suggested cell (a negative value acts as 0)
             long sparseLimit = MaxStoredNodes;
             double hPrev = h;
@@ -532,7 +533,8 @@ namespace gs
                 return a * b * c <= MaxGridNodes && a * b * c <= (1 << 28) && Math.Max(a, Math.Max(b, c)) <= int.MaxValue;
             };
             bool halvingFailed = false, halvingRefused = false;     // halvingRefused: a halving was not run for the limits (RefinementLimited, also after a retry that does not fit)
-            double emptyDenseCount = 0; bool emptyUseSparse = false; long emptyStored = 0;     // the grid that found nothing, for the decision on the next one
+            double emptyDenseCount = 0; bool emptyUseSparse = false; long emptyStored = 0;     // the grid that found nothing, for the decision on the next one (a preferred sparse grid counts as the dense one it stands for)
+            bool emptyRanSparse = false; long emptyRanStored = 0;                                  // the same grid as it ran, for the report
             // is the inset proven to leave nothing on the sparse grid of cell hh (every cell pruned, or NodesExcludeAPart on its nodes)? The proof
             // only: no mesh is taken from this grid, so whatever it cannot prove goes on as without it (#3147)
             bool proofCancelled = false, cubesTried = false;
@@ -613,7 +615,7 @@ namespace gs
             // a halving or the retry whose sparse grid does not fit: the limits of the dense path (the cell before it is reported; a failed halving goes on to the retry)
             Func<bool> laterTooLarge = () => {
                 h = hPrev; UsedCellSize = h * sInv;
-                UsedSparseGrid = emptyUseSparse; SparseStoredNodes = emptyStored;      // (the grid that was built last is the one before)
+                UsedSparseGrid = emptyRanSparse; SparseStoredNodes = emptyRanStored;      // (the grid that was built last is the one before)
                 if (lastIsRetry) {
                     RetriedAtSuggestedCell = false; RefinementLimited = halvingRefused;
                     SuggestedCellSize = 0.25 * h * sInv;
@@ -636,10 +638,10 @@ namespace gs
                 // the dense grid where it fits; else the sparse grid (stored nodes within MaxGridNodes, MeshOffsetSparse.cs)
                 bool denseFits = nxd * nyd * nzd <= MaxGridNodes && nxd * nyd * nzd <= (1 << 28) && Math.Max(nxd, Math.Max(nyd, nzd)) <= int.MaxValue;
                 bool useSparse = !denseFits || ForceSparseForTests || nextSparse;
-                // the retry grid (64 times the nodes, a thin part to be found in it) runs on the sparse grid also where the dense one fits: the same
-                // mesh, and the distances and signs of the nodes away from the offset are not computed (#3113); dense where the band is too large, and
-                // again dense where nothing is found, so that the verdict (from the distances at all nodes) stays that of the dense grid
-                bool preferSparse = lastIsRetry && !denseRetryOnly && !useSparse && Math.Max(nxd, Math.Max(nyd, nzd)) <= SparseMaxAxis;
+                // a large grid (the retry grid of 64 times the nodes always) runs on the sparse grid also where the dense one fits: the same mesh, and the distances
+                // and signs of the nodes away from the offset are not computed (#3113, #3201); dense where the band is too large, and where nothing is found and the
+                // sparse grid excludes a part: it can prove more than the nodes of the dense grid, whose verdict (Empty or not resolved) stays
+                bool preferSparse = !useSparse && h != denseOnlyAt && (lastIsRetry || nxd * nyd * nzd > PreferSparseNodes) && Math.Max(nxd, Math.Max(nyd, nzd)) <= SparseMaxAxis;
                 useSparse |= preferSparse;
                 double denseCount = nxd * nyd * nzd;
                 UsedSparseGrid = useSparse; SparseStoredNodes = 0;
@@ -778,10 +780,12 @@ namespace gs
                 if (cells.Count == 0 || result == null || result.TriangleCount == 0) {
                     // nothing at this grid: provably nothing if the inset is deeper than the nodes can see, otherwise a part thinner than the grid
                     // may be left between the nodes (#1597): refine, or report that it is not resolved
-                    if (preferSparse && useSparse) { denseRetryOnly = true; retry = true; continue; }
+                    // (what a preferred sparse grid cannot exclude, the dense grid cannot either: the nodes of the one are some of the other's)
+                    if (preferSparse && useSparse && d < 0 && NodesExcludeAPart(maxU, ad, h)) { denseOnlyAt = h; retry = true; continue; }
                     if (!(d < 0 && !NodesExcludeAPart(maxU, ad, h)))
                         return fail(Status.Empty);
-                    emptyDenseCount = denseCount; emptyUseSparse = useSparse; emptyStored = SparseStoredNodes;
+                    emptyDenseCount = denseCount; emptyUseSparse = useSparse && !preferSparse; emptyStored = emptyUseSparse ? SparseStoredNodes : 0;
+                    emptyRanSparse = useSparse; emptyRanStored = SparseStoredNodes;
                     if (decide(true)) { retry = true; continue; }
                     return false;
                 }
@@ -972,6 +976,10 @@ namespace gs
             if (!MeshRobustRepair.HasDegenerateTriangles(first) && MeshRobustRepair.HasDegenerateTriangles(second)) return "degenerate triangle";
             return "";
         }
+
+        [ThreadStatic] static long preferSparseNodesForTests;
+        /// <summary> (internal) a dense grid of more nodes runs on the sparse grid (#3201); below it both take about the same time. Tests set it (0: the default). Thread-local </summary>
+        internal static long PreferSparseNodes { get { return preferSparseNodesForTests > 0 ? preferSparseNodesForTests : 4000000; } set { preferSparseNodesForTests = value; } }
 
         /// <summary> (internal) the nodes prove that no part is left: the largest distance from the input among the nodes not known to be outside is below |d| less sqrt(3) / 2 h (u is 1-Lipschitz, a part left has a node of its cell within that of its deepest point) </summary>
         internal static bool NodesExcludeAPart(double maxInsideU, double ad, double h) { return maxInsideU < ad - 0.8661 * h; }

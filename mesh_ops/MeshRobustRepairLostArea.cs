@@ -41,6 +41,10 @@ namespace gs
             /// DMeshAABBTree3.WindingNumber): surface that is gone, not dropped inside the solid (an interior wall, a part inside a part)
             /// </summary>
             public double LostOutsideArea;
+            /// <summary> (classify) the part of LostOutsideArea that bounded no solid of the input: open sheets, fins (see behind_of) </summary>
+            public double LostOpenArea;
+            /// <summary> (classify) the part of LostOutsideArea whose solid is still there: surface that moved, not surface that is gone </summary>
+            public double MovedArea;
             /// <summary> input triangles with area and more than half of their samples lost (ids of the input) </summary>
             public List<int> LostTriangles = new List<int>();
             /// <summary> the largest distance of a sample to the result (also of a sample that is not lost); PositiveInfinity for an empty result </summary>
@@ -74,9 +78,11 @@ namespace gs
 
         /// <summary>
         /// Measure the input against the result. tolerance is an absolute length (a sample at a distance of more than it is lost). Returns null if
-        /// cancelled. parallel: the batch queries on all cores (the report is the same either way).
+        /// cancelled. parallel: the batch queries on all cores (the report is the same either way). classify: with LostOpenArea and MovedArea (moved: the length by which
+        /// the stage that made the result may move surface), and triangles that are in the
+        /// result unchanged (the same three corners) are not sampled, as nothing of them is lost (they are missing in Samples and MaxDistance)
         /// </summary>
-        public static Report Measure(DMesh3 input, DMesh3 result, double tolerance, bool parallel = true, Func<bool> cancel = null)
+        public static Report Measure(DMesh3 input, DMesh3 result, double tolerance, bool parallel = true, Func<bool> cancel = null, bool classify = false, double moved = 0)
         {
             if (double.IsNaN(tolerance) || tolerance < 0)
                 throw new ArgumentOutOfRangeException("tolerance", "the tolerance of the lost-area report must be a number of at least 0");
@@ -102,10 +108,13 @@ namespace gs
             var ks = new int[n];
             for (int i = 0; i < n; ++i)
                 ks[i] = SubdivisionsOf(areas[i], mean, kBase);
+            if (classify && skip_unchanged(input, result, ids, ks) == false)
+                return report;
             DMeshAABBTree3 tree = result.TriangleCount > 0 ? new DMeshAABBTree3(result, true) : null;
             var options = new BatchOptions() { Parallel = parallel };
             double lost = 0, lostOutside = 0, maxDist = 0;
             var lostPoints = new List<Vector3d>();
+            var gone = classify ? new List<GoneSample>() : null;
             int first = 0;
             while (first < n) {
                 // the triangles of one batch: up to ChunkSamples samples (at least one triangle)
@@ -162,8 +171,11 @@ namespace gs
                             maxDist = d;
                         if (d > tolerance) {
                             lostSamples++;
-                            if (outside[nextLost++])
+                            if (outside[nextLost]) {
                                 outsideSamples++;
+                                gone?.Add(new GoneSample() { Point = lostPoints[nextLost], Triangle = ids[i], Area = areas[i] / perTri });
+                            }
+                            nextLost++;
                         }
                     }
                     p += perTri;
@@ -178,8 +190,107 @@ namespace gs
             }
             report.LostArea = lost;
             report.LostOutsideArea = lostOutside;
+            if (gone != null && gone.Count > 0 && sort_gone(report, input, tree, gone, moved, parallel, cancel) == false)
+                return null;
             report.MaxDistance = maxDist;
             return report;
+        }
+
+        // ks = 0 for the triangles that are in the result with the same three corners; false if these are all
+        static bool skip_unchanged(DMesh3 input, DMesh3 result, int[] ids, int[] ks)
+        {
+            var at = new Dictionary<Vector3d, int>(result.VertexCount);
+            foreach (int v in result.VertexIndices())
+                at[result.GetVertex(v)] = v;
+            bool any = false;
+            for (int i = 0; i < ids.Length; ++i) {
+                if (ks[i] == 0)
+                    continue;
+                Index3i t = input.GetTriangle(ids[i]);
+                int a, b, c;
+                if (at.TryGetValue(input.GetVertex(t.a), out a) && at.TryGetValue(input.GetVertex(t.b), out b) && at.TryGetValue(input.GetVertex(t.c), out c)
+                    && a != b && b != c && c != a && result.FindTriangle(a, b, c) != DMesh3.InvalidID)
+                    ks[i] = 0;
+                else
+                    any = true;
+            }
+            return any;
+        }
+
+        enum Behind { NoSolid, Gone, Kept }
+
+        struct GoneSample
+        {
+            public Vector3d Point;
+            public int Triangle;
+            public double Area;
+        }
+
+        /// <summary> at most this many of the samples outside the result are looked at one by one (behind_of: a ray and up to four winding numbers each, slow in an open
+        /// mesh); of more, every k-th, which stand for the others </summary>
+        internal const int MaxSorted = 1 << 15;
+
+        // LostOpenArea and MovedArea of the report: the shares of the samples in gone, of the area LostOutsideArea. false if cancelled
+        static bool sort_gone(Report report, DMesh3 input, DMeshAABBTree3 result, List<GoneSample> gone, double moved, bool parallel, Func<bool> cancel)
+        {
+            int stride = (gone.Count + MaxSorted - 1) / MaxSorted, n = (gone.Count + stride - 1) / stride;
+            var tree = new DMeshAABBTree3(input, true);
+            tree.WindingNumber(Vector3d.Zero);      // (its cache, before the parallel queries; that of the result is there since the samples were sorted by it)
+            double step = 1e-9 * MeshRepairMetrics.TriangleBounds(input).DiagonalLength;
+            var behind = new Behind[n];
+            Action<int> look = (k) => { behind[k] = behind_of(input, tree, result, gone[k * stride].Triangle, gone[k * stride].Point, step, moved); };
+            const int batch = 1024;
+            for (int first = 0; first < n; first += batch) {
+                if (cancel != null && cancel())
+                    return false;
+                int end = Math.Min(n, first + batch);
+                if (parallel)
+                    gParallel.ForEach(new Interval1i(first, end - 1), look);
+                else
+                    for (int k = first; k < end; ++k) look(k);
+            }
+            double all = 0, open = 0, kept = 0;
+            for (int k = 0; k < n; ++k) {
+                double a = gone[k * stride].Area;
+                all += a;
+                open += behind[k] == Behind.NoSolid ? a : 0;
+                kept += behind[k] == Behind.Kept ? a : 0;
+            }
+            report.LostOpenArea = report.LostOutsideArea * (open / all);
+            report.MovedArea = report.LostOutsideArea * (kept / all);
+            return true;
+        }
+
+        /// <summary> the winding number of the input from which a point counts as solid, in magnitude (a reversed part is one, too) </summary>
+        internal const double SolidWinding = 0.75;
+
+        // What is behind the surface at p, on triangle t of the input: from p along the normal, to either side, the point half way to the next surface is solid where the
+        // surface bounds a solid. An open sheet has no such side, unless it curves around the space beside it so far that this reads as closed (a box without its
+        // lid). The solid is kept where the result is solid behind p too: half way for a thin wall, and not deeper than moved, so that a boss that is gone does
+        // not count as moved because the body below it is there
+        static Behind behind_of(DMesh3 input, DMeshAABBTree3 tree, DMeshAABBTree3 result, int t, Vector3d p, double step, double moved)
+        {
+            Vector3d normal = input.GetTriNormal(t);
+            if (!(normal.LengthSquared > 0.5))
+                return Behind.NoSolid;
+            Behind found = Behind.NoSolid;
+            for (int side = -1; side <= 1; side += 2) {
+                Vector3d d = side * normal;
+                var ray = new Ray3d(p + step * d, d, true);
+                int hit = tree.FindNearestHitTriangle(ray);
+                if (hit == DMesh3.InvalidID)
+                    continue;
+                var cross = new IntrRay3Triangle3(ray, new Triangle3d(input.GetTriVertex(hit, 0), input.GetTriVertex(hit, 1), input.GetTriVertex(hit, 2)));
+                if (cross.Find() == false)
+                    continue;
+                double half = 0.5 * cross.RayParameter;
+                if (!(Math.Abs(tree.WindingNumber(p + (step + half) * d)) >= SolidWinding))
+                    continue;
+                if (result == null || !(result.WindingNumber(p + (step + Math.Min(half, moved)) * d) > 0.5))
+                    return Behind.Gone;
+                found = Behind.Kept;
+            }
+            return found;
         }
 
         // The distance is that of the sample to the nearest point the query returns, not the query's own distance: that one is the square

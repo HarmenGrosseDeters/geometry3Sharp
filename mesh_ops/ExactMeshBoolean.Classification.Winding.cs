@@ -464,7 +464,7 @@ namespace g3
                     }
                     // leaving through the front side (towards the normal) counts +1, entering -1
                     if (o0 == o1 && o1 == o2)
-                        winding += sr;
+                        winding += sr * arr.WeightOf(ti);
                 });
                 System.Threading.Interlocked.Add(ref windingSides, sides);
                 System.Threading.Interlocked.Add(ref windingExactSides, exactSides);

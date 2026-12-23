@@ -774,7 +774,7 @@ namespace g3cli
             c.Params.Add(Input());
             c.Params.Add(Output());
             c.Params.Add(new Param("edge_length", ParamType.Number, "target edge length (default: mean edge length of the input)"));
-            c.Params.Add(new Param("iterations", ParamType.Integer, "remesh passes (15: more passes leave no fewer slivers, measured on Thingi10K, #2664)") { Default = 15 });
+            c.Params.Add(new Param("iterations", ParamType.Integer, "remesh passes (7: cleaner, closer to the input and in half the time of 10 passes of the order used before, measured on 200 Thingi10K models, #2229)") { Default = 7 });
             c.Params.Add(new Param("preserve_boundary", ParamType.Boolean, "keep boundary edges fixed") { Default = true });
             c.Params.Add(new Param("crease_angle", ParamType.Number, "with preserve_boundary: also keep edges whose dihedral angle exceeds this (degrees, 0 = off)") { Default = 30.0 });
             c.Params.Add(new Param("smooth", ParamType.Number, "smoothing speed per pass, 0..1") { Default = 0.5 });
@@ -785,6 +785,8 @@ namespace g3cli
             c.Params.Add(new Param("safe", ParamType.Boolean, "opt-in safe preset (Remesher.ApplySafePreset): min_quality 0.2 and Remesher.PreventSelfIntersections; " +
                 "no self-intersecting pair that the input did not have (those of the input stay), about 19x the time of the default on Thingi10K " +
                 "(docs/perf/REMESHER_PHASE2_MEASURED.md); needs min_quality 0.2") { Default = false });
+            c.Params.Add(new Param("keep_gaps", ParamType.Boolean, "stay closer to the surface, so that narrow gaps stay open and thin walls keep their thickness " +
+                "(Remesher.KeepNarrowGaps, #2229): about 12% more triangles and time, slightly less regular triangles") { Default = false });
             c.Params.Add(new Param("guard_fallback", ParamType.Boolean, "without safe: if the result has a self-intersection that the input did not have, remesh the input again " +
                 "with Remesher.PreventSelfIntersections, within a work budget (GuardedRemesh, #2664); false: no check and no rerun (the result may self-intersect)") { Default = true });
             c.Params.Add(new Param("guard_work_budget", ParamType.Integer, "work budget of the guarded rerun (guard_fallback): exact triangle pair tests of its edge operations " +
@@ -836,7 +838,7 @@ namespace g3cli
                 var made = new List<Remesher>();
                 // (everything that depends on the mesh goes into make: GuardedRemesh builds the remesher again for the guarded rerun)
                 Func<DMesh3, Remesher> make = m => {
-                    var rr = new Remesher(m) { SmoothSpeedT = smooth, EnableSmoothing = smooth > 0, MinTriangleQuality = minQuality };
+                    var rr = new Remesher(m) { SmoothSpeedT = smooth, EnableSmoothing = smooth > 0, MinTriangleQuality = minQuality, KeepNarrowGaps = args.Bool("keep_gaps") };
                     if (safe)
                         rr.ApplySafePreset();
                     if (args.Bool("project"))
@@ -890,6 +892,13 @@ namespace g3cli
                 if (invertingRejected > 0)
                     warnings.Add($"{invertingRejected} of {iterations} passes were rolled back because they turned a closed part " +
                         "inside out (edge length far above the wall thickness?): the result is the state after the last pass that kept the orientation");
+                string percent(double ratio) => MathUtil.IsFinite(ratio) ? $"{100 * ratio:F0} %" : "(none)";
+                RemeshLoss loss = report?.Loss ?? RemeshLoss.Compute(input, mesh, len);
+                if (loss.SurfaceLost)
+                    warnings.Add($"the result has lost part of the input's shape: a point of the input is {loss.InputDistanceFound / len:F2} edge lengths away from it" +
+                        (double.IsNaN(loss.VolumeRatio) ? "" : $", and it has {100 * loss.VolumeRatio:F0} % of the volume") +
+                        (loss.PartsLost == 0 ? "" : $"; the volume (or the area, if open) of {loss.PartsLost} parts changed by more than {100 * RemeshLoss.MaxVolumeChange:F0} %; the worst closed part has {percent(loss.WorstPartVolumeRatio)} of its volume, the worst open one {percent(loss.WorstPartAreaRatio)} of its area") +
+                        "; use a smaller edge length, --keep-gaps, or --crease-angle if it is off");
                 MeshFiles.Write(args.String("output"), mesh, args.Bool("binary"), warnings: warnings);
 
                 var o = new JsonObject() { ["input"] = args.String("input"), ["output"] = args.String("output") };
@@ -897,11 +906,19 @@ namespace g3cli
                 o["iterations"] = iterations;
                 o["min_quality"] = minQuality;
                 o["safe"] = safe;
+                o["keep_gaps"] = args.Bool("keep_gaps");
                 o["self_intersection_guard"] = guardStatus;
                 o["self_intersections_rejected"] = siRejected;
                 o["sharp_vertices_pinned"] = pinnedSharp;
                 o["thickness_sizing"] = thicknessSizing;
                 o["rejected_passes"] = invertingRejected;
+                o["input_distance_found"] = MathUtil.IsFinite(loss.InputDistanceFound) ? loss.InputDistanceFound : null;
+                o["volume_ratio"] = double.IsNaN(loss.VolumeRatio) ? null : loss.VolumeRatio;
+                o["parts_lost"] = report != null ? loss.PartsLost : null;
+                o["parts_not_measured"] = report != null ? loss.PartsNotMeasured : null;
+                o["worst_part_volume_ratio"] = MathUtil.IsFinite(loss.WorstPartVolumeRatio) ? loss.WorstPartVolumeRatio : null;
+                o["worst_part_area_ratio"] = MathUtil.IsFinite(loss.WorstPartAreaRatio) ? loss.WorstPartAreaRatio : null;
+                o["surface_lost"] = loss.SurfaceLost;
                 o["input_mesh"] = MeshReport.Metrics(input, false);
                 o["mesh"] = MeshReport.Metrics(mesh, args.Bool("self_intersections"));
                 if (args.Bool("deviation"))

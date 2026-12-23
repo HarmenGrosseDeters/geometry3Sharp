@@ -26,6 +26,15 @@ namespace g3
         /// </summary>
         internal bool PreserveTriangleGroups;
 
+        /// <summary> per triangle id of the first mesh, how often it counts (ExactMeshBoolean.TriangleWeights; null: once) </summary>
+        internal int[] TriangleWeights;
+
+        /// <summary> how often input triangle t counts in the winding numbers </summary>
+        internal int WeightOf(int t)
+        {
+            return TriangleWeights == null || triMesh[t] != 0 ? 1 : TriangleWeights[triTid[t]];
+        }
+
         // bit k of flatMask[t]: the edge from corner k to corner k+1 of triangle t is a flat edge (RegionClipping only)
         byte[] flatMask;
 
@@ -195,6 +204,9 @@ namespace g3
                 if (gm.HasTriangleGroups && gm.GetTriangleGroup(T.Tid) != gm.GetTriangleGroup(O.Tid))
                     return false;
             }
+            // (a region is one crossing of a stack: its triangles count equally often. They need not where a triangle without area on the edge makes up the difference)
+            if (TriangleWeights != null && WeightOf(oi) != WeightOf(ti))
+                return false;
             // (a, b, c) is a cyclic permutation of T's corners, so Orient(T, a, b, c) == +1; d lies strictly on the opposite side iff Orient == -1
             // (for a flipped neighbour traversing a->b, d == a so Orient(T, a, b, a) == 0 != -1)
             return Orient(Triangles[ti], a, b, d) == -1;
