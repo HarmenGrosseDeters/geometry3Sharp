@@ -92,12 +92,16 @@ namespace geometry3Sharp.Tests
         }
 
         // a ball whose cracks are wider than every weld, and a whole box beside it: each copy has the box alone. The result decides: refused where the ball is missing, else right and marked
-        [Fact]
-        public void WhereEveryCopyLostTheSolid_TheResultDecides()
+        public static IEnumerable<object[]> Frames() { return Similarity.All().Select(s => new object[] { s.Name }); }
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void WhereEveryCopyLostTheSolid_TheResultDecides(string frame)
         {
             DMesh3 file = Cracked(Ball(), 1e-3, 1);
             MeshEditor.Append(file, Box(30, 3));
-            foreach (Similarity s in Similarity.All()) {
+            {
+                Similarity s = Similarity.All().Single(x => x.Name == frame);
                 Func<DMesh3, DMesh3, Ops, SolidBooleanPipeline> make = (a, b, op) => new SolidBooleanPipeline(Invariance.Transformed(a, s), Invariance.Transformed(b, s), op) { InputRepair = Modes.AutoRepair };
                 foreach (SolidBooleanPipeline p in new[] { make(file, Far(), Ops.Union), make(Far(), file, Ops.Union), make(file, Box(30, 1), Ops.Difference), make(Box(0, 5), file, Ops.Intersection), make(Box(0, 5), file, Ops.Difference) }) {
                     Assert.False(p.Compute());
