@@ -56,7 +56,8 @@ namespace gs
         // times fraction, at least minEdgeLength; NaN if no vertex of that triangle has a value
         static Func<Vector3d, double> interpolated(DMesh3 copy, DMeshAABBTree3 tree, double[] vt, double fraction, double minEdgeLength)
         {
-            return (p) => {
+            var field = new Field { Shortest = shortest(copy, vt, fraction, minEdgeLength) };
+            field.At = (p) => {
                 int tid = tree.FindNearestTriangle(p);
                 if (tid == DMesh3.InvalidID)
                     return double.NaN;
@@ -80,6 +81,30 @@ namespace gs
                 }
                 return Math.Max(fraction * sum / wsum, minEdgeLength);
             };
+            return field.LengthAt;
+        }
+
+        // the target of the delegates that interpolated returns: Remesher reads Shortest from it (ShortestOf)
+        sealed class Field
+        {
+            public Func<Vector3d, double> At;
+            public double Shortest;
+            public double LengthAt(Vector3d p) => At(p);
+        }
+
+        // a length that no value of the field is below (0: not known), a little below the smallest value at a vertex for the rounding of the interpolation
+        static double shortest(DMesh3 copy, double[] vt, double fraction, double minEdgeLength)
+        {
+            double min = double.PositiveInfinity;
+            foreach (int v in copy.VertexIndices())
+                if (vt[v] < min) min = vt[v];
+            return double.IsInfinity(min) ? 0 : (1 - 1e-9) * Math.Max(fraction * min, minEdgeLength);
+        }
+
+        /// <summary> a length that no value of f is below, 0 if f is not a field of this class (its values are lengths or NaN) </summary>
+        internal static double ShortestOf(Func<Vector3d, double> f)
+        {
+            return (f != null && f.Target is Field field) ? field.Shortest : 0;
         }
 
         /// <summary>

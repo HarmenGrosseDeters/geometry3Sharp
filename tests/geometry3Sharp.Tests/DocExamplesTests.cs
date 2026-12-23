@@ -382,15 +382,15 @@ namespace geometry3Sharp.Tests
         {
             // a unit box with an open sheet through its top face, half of it outside: the box is the result
             DMesh3 input = MeshRobustRepairLostOutsideTests.BoxWithSheetThroughTop();
-            bool wallLost;
+            bool wallLost, sheetLost;
             double lostShare;
-            DMesh3 result = MeshRepairExample.RepairAndCheckWalls(input, out wallLost, out lostShare);
+            DMesh3 result = MeshRepairExample.RepairAndCheckWalls(input, out wallLost, out sheetLost, out lostShare);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(result));
             Assert.InRange(Volume(result), 1 - 1e-9, 1 + 1e-9);
-            Assert.True(wallLost);
+            Assert.True(sheetLost && !wallLost);
             Assert.InRange(lostShare, 0.05, 0.056);
-            MeshRepairExample.RepairAndCheckWalls(Sphere(1, Vector3d.Zero), out wallLost, out lostShare);
-            Assert.False(wallLost);
+            MeshRepairExample.RepairAndCheckWalls(Sphere(1, Vector3d.Zero), out wallLost, out sheetLost, out lostShare);
+            Assert.False(wallLost || sheetLost);
             Assert.Equal(0.0, lostShare);
         }
 
@@ -1109,6 +1109,15 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, markers.RegionCount);
             Assert.Contains("$MeshFormat", mshText);
             Assert.Contains("$Elements", mshText);
+        }
+
+        [Fact]
+        public void TetKeepSurfaceExample_FillsThePlateItself()
+        {
+            TetMesh3 tets = TetKeepSurfaceExample.Run(out double drift);
+            Assert.NotNull(tets);
+            Assert.Null(TetMeshQuality.NotValidReason(tets));
+            Assert.InRange(System.Math.Abs(drift), 0, 1e-12);
         }
 
         [Fact]
