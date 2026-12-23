@@ -158,7 +158,10 @@ merge a full master run. Self-hosted runners stay forbidden (fork PRs could run 
 net10.0 and netstandard2.0 and the net10.0 test project (compile errors in either target), and runs the net10.0 tests of the
 changed areas without `Slow` and `Nightly`. `tools/ci_scope.py --quick` picks them: the test classes of a changed test file; for a
 changed library file the classes of the test files that name one of its own types (the types whose names the file name starts
-with or that start with it, e.g. `partial class MeshRoundingRepair` in `MeshRoundingRepairIncremental.cs`); `DocExamplesTests` for
+with or that start with it, e.g. `partial class MeshRoundingRepair` in `MeshRoundingRepairIncremental.cs`); for the library files that use one
+of those types (one level, at most `MAX_LIBRARY_USERS` such files) the test classes named after their types, or else the classes
+of the test files that name them (2026-12-23, #3467: a change to `PointCloudNormals` did not run `PointCloudSurface`'s tests);
+`DocExamplesTests` for
 `docs/examples` and `docs/OPERATIONS.md`; and a smoke set (`SMOKE`) of fast core classes for every library change. A change too
 broad to map (the test harness, a csproj or other build setting, a type that more than `MAX_CLASSES` test files use) runs the
 smoke set and the classes whose names start with the changed types, and the job summary says "Broad change: smoke set only".
