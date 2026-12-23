@@ -54,6 +54,7 @@ See [PREREGISTRATION.md](PREREGISTRATION.md) for the locked checks, tolerances, 
 - `data/sample_50.csv` and `data/sample_500.csv` — reproducible stratified Thingi10K ID/path/stratum lists (no mesh files).
 - `tools/fetch_thingi10k.py` — local or sharded Thingi10K fetcher (writes meshes outside git).
 - `tools/summarize_run.py`, `tools/summarize_stage2.py`, `tools/census_stage3.py` — checks tables, the two rates with their 95 % interval, and the failures by cause.
+- `tools/compare_tools.py` — the same files through other tools, judged by the same judge (below) and by `tools/second_judge.py`, which does not use our library (Open3D and Manifold).
 - `src/PrintPrep.Core` — pipeline wrappers, independent exact oracles, canaries, and reporting types.
 - `src/PrintPrep.Cli` — headless CLI (`prepare`, `canary`, `smoke`, `run-stage1`, `run-stage2`).
 - `tests/PrintPrep.Tests` — xUnit canary, oracle mutation, Stage 1, and Stage 2 tests.
@@ -85,6 +86,39 @@ gh workflow run printprep-thingi.yml -f ref=<full SHA> -f mode=solid -f sample=r
 ```
 
 `mode=read` repairs nothing: it compares what the reader returns with the faces written in each file (`ReadCheck`).
+
+### Compared with other tools
+
+`mode=compare` runs the files named in `sets` through PrintPrep and through MeshFix, MeshLab, CGAL's alpha wrap, fTetWild, trimesh and PrusaSlicer, one at a time. Every tool reads the original file.
+`PrintPrep.Cli compare judge` judges every result with the limits above, and `tools/second_judge.py` judges it again without our library. `tools/compare_tools.py report` prints the table.
+
+Results of 2026-12-23: 10 random and 10 difficult Thingi10K files, the collection PrintPrep was developed on, and 20 random web models that development never used. That is a picture and not a rate. Each cell is "printable (by the second judge)":
+
+| tool | Thingi10K random, of 10 | difficult, of 10 | web, of 20 | median s: random / difficult / web | slowest s |
+|---|---:|---:|---:|---:|---:|
+| PrintPrep `prepare` (repair, closed skin, thicker walls, scale) | 10 (10) | 10 (10) | 15 (14) | 2.5 / 5.2 / 37.7 | 288 |
+| PrintPrep, repair or else closed skin | 10 (10) | 8 (9) | 9 (16) | 1.4 / 3.1 / 11.5 | 92 |
+| CGAL alpha wrap (via MeshLab) | 8 (8) | 6 (8) | 4 (10) | 10.6 / 45.9 / 31.8 | over 300 |
+| fTetWild, better of two runs | 6 (6) | 6 (7) | 3 (5) | 9.3 / 31.7 / 50.4 | over 300 |
+| MeshFix, best of three ways | 5 (6) | 1 (2) | 2 (2) | 0.1 / 0.7 / 0.3 | over 300 |
+| MeshLab filters | 3 (6) | 0 (4) | 1 (1) | 0.0 / 0.0 / 0.1 | 13 |
+| trimesh | 3 (7) | 1 (5) | 1 (1) | 0.0 / 0.1 / 0.5 | 208 |
+| the best other tool for each file | 9 (10) | 8 (9) | 6 (12) | | |
+
+How to read it:
+
+- The second row is the like-for-like one: no other tool thickens walls or scales a part, and `prepare` does both. Where the repair fails, its time and the time of the skin are added.
+- Times are the first call in a process on 4 processors, with reading and writing; failed runs count. The processors differ: EPYC 7763 (random, half of the web files), Xeon 6973P-C (difficult), Xeon 8573C (the other half). Two web files of PrintPrep ran on a faster Xeon 6975P-C.
+- The second judge looks at the part from 64 directions and does not test for self-crossing. It is milder where fine or recessed surface is lost, to files that cross themselves, and to thin walls: on one difficult file it accepts walls that our judge calls too thin.
+- It rejects one web result of `prepare` through the rounding of its single-precision rays. The same 2,089 rays in double precision find no fault.
+- Two of the difficult files were picked as too thin by our own measure.
+- 17 of the 20 web files are open. `prepare` refuses 5 of them. It needs over 20 s for 12 of the 20, 11 of them open files.
+- One web part was finished after 288 s, close to the limit of 300 s; on a slower processor it could miss it. That file and one other were run again, because our runs first counted twice against the limit.
+- The slicer repairs nothing and says nothing about thin walls, so its resin layers are judged: right on 19 of the 20 Thingi10K files (it fills a closed hollow in the other) and 9 of the 20 web files.
+
+```bash
+gh workflow run printprep-thingi.yml -f ref=<full SHA> -f mode=compare -f ids=95002 -f sets="random=95002" -f sample=random_order.csv -f shards=1 -f question="#3248 ..."
+```
 
 ## Rules
 
