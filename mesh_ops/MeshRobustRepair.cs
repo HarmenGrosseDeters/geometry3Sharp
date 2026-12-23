@@ -565,6 +565,24 @@ namespace gs
         /// an unclean solidify or alpha wrap result returns false with the defect reason here and the mesh kept in Mesh.
         /// </summary>
         public string ResultReason = "";
+        /// <summary> a separable part of the input that a refused result does not reach (LostParts) </summary>
+        public sealed class LostPart
+        {
+            /// <summary> its triangles (ids of the input) </summary>
+            public List<int> TriangleIds { get; internal set; }
+            /// <summary> it has a boundary edge: an open sheet, or a body with a gap </summary>
+            public bool Open { get; internal set; }
+            /// <summary> its share of the input's area </summary>
+            public double AreaShare { get; internal set; }
+            /// <summary> its box, in the input's coordinates </summary>
+            public AxisAlignedBox3d Bounds { get; internal set; }
+        }
+        /// <summary>
+        /// The parts of the input that the result in Mesh does not reach (the test behind LostFarPart, LostFarOpenPart and LostSeparatePart, #3499), so that the caller knows what to remove or to
+        /// thicken. Only after a false Apply() that leaves a result in Mesh, in the order of their first triangles; else empty, also for an input of one part and after a cancel. How much
+        /// surface is gone in all is LostSurfaceShare: a part named here is often the smaller loss
+        /// </summary>
+        public IReadOnlyList<LostPart> LostParts { get; private set; } = new LostPart[0];
         /// <summary> why the solidify result was not used ("" if it was or did not run) </summary>
         public string SolidifyReason = "";
         /// <summary> true if the result is the alpha wrap (last resort) </summary>
@@ -1005,6 +1023,8 @@ namespace gs
                 if (m != null && done.Add(m))
                     MeshRepairMetrics.ScaleVertices(m, s);
             };
+            foreach (LostPart part in LostParts)
+                part.Bounds = new AxisAlignedBox3d(s * part.Bounds.Min, s * part.Bounds.Max);
             back(callersMesh);          // (the mesh the caller handed over, which Mesh may no longer be: it was scaled into the frame)
             back(Mesh);
             if (Solidify != null) {
@@ -1082,6 +1102,7 @@ namespace gs
         bool apply_reported_inner()
         {
             end_phase("pre_input");
+            int givenTriangles = Mesh.MaxTriangleID;        // (ids from here on are those of the caps)
             // (#2011) the qualifying curved open sheets capped first; the lost-area report compares with the input as given
             DMesh3 lostAreaInput = MeasureLostArea || MarkLostSurface ? new DMesh3(Mesh) : null;
             // (not with RepairF or ConfigureRepair: the caller's repair stage, or its settings, own the hole filling)
@@ -1167,7 +1188,20 @@ namespace gs
                     ok = false;
                 end_phase("lost_surface");
             }
+            if (ok == false && parts != null && ResultPath != ResultPaths.None && CancelF() == false) {
+                name_lost_parts(parts, givenTriangles);
+                end_phase("lost_parts");
+            }
             return ok;
+        }
+
+        // (after a refusal only: the check itself stops at the first lost part)
+        void name_lost_parts(List<MeshRobustRepairLostParts.Part> parts, int givenTriangles)
+        {
+            var named = new List<LostPart>();
+            foreach (MeshRobustRepairLostParts.Part part in MeshRobustRepairLostParts.AllLost(parts, Mesh))
+                named.Add(new LostPart() { TriangleIds = part.Triangles.FindAll(t => t < givenTriangles), Open = part.Open, AreaShare = part.AreaShare, Bounds = part.Bounds });
+            LostParts = named;
         }
 
         void reset_lost_area()
@@ -1177,6 +1211,7 @@ namespace gs
                 LostTriangleIds = new List<int>();
             LostSurfaceShare = LostOpenSurfaceShare = double.NaN;
             ResultLosses = Losses.None;
+            LostParts = new LostPart[0];
         }
 
         // MarkLostSurface, in the working frame (a share does not depend on it). false if cancelled

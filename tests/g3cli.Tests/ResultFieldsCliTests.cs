@@ -114,6 +114,36 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Repair_ARefusal_NamesTheLostParts()
+        {
+            // a box without one side and two loose open sheets apart: refused, as the sheets have no place in a solid
+            DMesh3 a = TestMeshes.CubeMesh(Vector3d.Zero);
+            foreach (int t in a.TriangleIndices().Take(2).ToList())
+                a.RemoveTriangle(t, true, false);
+            a = new DMesh3(a, true);
+            foreach (var (x, radius) in new[] { (-4.0, 0.01), (4.0, 0.02) }) {
+                int o = a.AppendVertex(new Vector3d(x, 3, 3));
+                var v = Enumerable.Range(0, 8).Select(i => a.AppendVertex(new Vector3d(x + radius * Math.Cos(Math.PI * i / 4), 3 + radius * Math.Sin(Math.PI * i / 4), 3))).ToArray();
+                for (int i = 0; i < 8; ++i)
+                    a.AppendTriangle(o, v[i], v[(i + 1) % 8]);
+            }
+            string input = m.Path_("loose.obj");
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, a, WriteOptions.Defaults).code);
+            var (exit, r) = Run("repair", input, m.Path_("loose_out.obj"), "--compact");
+            Assert.Equal(ResultCodes.ExitCode("operation_failed"), exit);
+            Assert.Equal("lost_far_open_part", S(r["result_code"]));
+            Assert.Equal(2, I(r["lost_part_count"]));
+            var parts = r["lost_parts"].AsArray();
+            Assert.Equal(2, parts.Count);
+            Assert.All(parts, p => Assert.True(B(p["open"])));
+            Assert.True(D(parts[0]["area_share"]) > D(parts[1]["area_share"]));      // the largest first
+            Assert.Equal(3.98, D(parts[0]["min"][0]), 6);
+            Assert.Equal(-3.99, D(parts[1]["max"][0]), 6);
+            Assert.Contains("; 2 separate parts are lost (", r.ToJsonString());
+            Assert.Contains("of the surface), open", r.ToJsonString());
+        }
+
+        [Fact]
         public void Repair_ResultCodes_AreNullForOrdinaryRepairs()
         {
             var (exit, r) = Run("repair", m.Overlapping, m.Path_("rep.stl"), "--compact");

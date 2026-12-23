@@ -293,8 +293,10 @@ namespace g3cli
                     if (repair.Apply() == false)
                         throw new CommandException(ResultCodes.OperationFailed,
                             "MeshRobustRepair failed" + (repair.ResultReason != "" && repair.ResultReason != "not repaired" ? ": " + repair.ResultReason
-                                : repair.FallbackReason != "" ? " (repair result: " + repair.FallbackReason + ", solidify gave no surface)" : ""),
+                                : repair.FallbackReason != "" ? " (repair result: " + repair.FallbackReason + ", solidify gave no surface)" : "") + LostPartsText(repair),
                             new JsonObject() {
+                                // (additive, #3499: the parts of the input that the refused result lacks)
+                                ["lost_parts"] = LostPartsJson(repair), ["lost_part_count"] = repair.LostParts.Count,
                                 ["result_reason"] = repair.ResultReason == "" ? null : repair.ResultReason, ["result_code"] = ReasonCode(repair.ResultReason),
                                 ["fallback_reason"] = repair.FallbackReason == "" ? null : repair.FallbackReason,
                                 ["exact_resolve_reason"] = repair.ExactResolveReason == "" ? null : repair.ExactResolveReason,
@@ -425,6 +427,32 @@ namespace g3cli
                 ["boolean_status"] = ToSnake(op.Status.ToString()), ["boolean_error"] = op.Error,
                 ["boolean"] = BooleanInfo(op),
             };
+        }
+
+        const int MaxLostPartsListed = 20;
+
+        /// <summary> what a refused repair lacks, for the message: "; 6 separate parts are lost (0.1 % of the surface), 5 of them open", "" if no part is </summary>
+        internal static string LostPartsText(MeshRobustRepair repair)
+        {
+            int n = repair.LostParts.Count, open = repair.LostParts.Count(p => p.Open);
+            if (n == 0)
+                return "";
+            string percent(double share) { return (100 * share).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " %"; }
+            return "; " + n + (n == 1 ? " separate part is" : " separate parts are") + " lost (" + percent(repair.LostParts.Sum(p => p.AreaShare)) + " of the surface), " +
+                (open == n ? "open" : open == 0 ? "closed" : open + " of them open") +
+                (double.IsNaN(repair.LostSurfaceShare) ? "" : "; " + percent(repair.LostSurfaceShare) + " of the whole surface is gone");
+        }
+
+        /// <summary> the largest lost parts (at most 20, by area): triangles, open, share of the area, box in the input's coordinates </summary>
+        internal static JsonArray LostPartsJson(MeshRobustRepair repair)
+        {
+            var list = new JsonArray();
+            foreach (MeshRobustRepair.LostPart p in repair.LostParts.OrderByDescending(p => p.AreaShare).Take(MaxLostPartsListed))
+                list.Add(new JsonObject() {
+                    ["triangles"] = p.TriangleIds.Count, ["open"] = p.Open, ["area_share"] = MeshReport.Num(p.AreaShare),
+                    ["min"] = new JsonArray(p.Bounds.Min.x, p.Bounds.Min.y, p.Bounds.Min.z), ["max"] = new JsonArray(p.Bounds.Max.x, p.Bounds.Max.y, p.Bounds.Max.z),
+                });
+            return list;
         }
 
         /// <summary> the short machine code of MeshRobustRepair's ScaleNotFinite, ScaleDisparity, OutsideRange, LostFarPart, LostFarOpenPart, LostSeparatePart, WrapTooCoarse, NestingAmbiguous, ThinShellWrap, SolidifyTooCoarse and WrapPartNotKept reasons, else null (a test checks that every reason constant has one) </summary>
