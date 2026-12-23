@@ -49,6 +49,34 @@ namespace geometry3Sharp.Tests
             Assert.Equal(3.0, r.Grid[0, 0]);        // the stored values, as before
         }
 
+        [Theory]
+        [InlineData("1", "0", false)]
+        [InlineData(" 1.0 ", "-0", false)]
+        [InlineData("1", "5", true)]
+        [InlineData("2", "0", true)]
+        [InlineData("x", "0", true)]
+        public void GeoTiff_NeutralScaleAndOffset_HaveNoNote(string scale, string offset, bool note)
+        {
+            var r = GeoTiffReader.Read(Tiff(new float[] { 1, 2, 3, 4 }, metadata: "<GDALMetadata><Item name=\"SCALE\" sample=\"0\" role=\"scale\">" + scale
+                + "</Item><Item name=\"OFFSET\" sample=\"0\" role=\"offset\">" + offset + "</Item></GDALMetadata>"));
+            Assert.True(r.Ok, r.Message);
+            Assert.Equal(note, r.Message.Contains("scale / offset"));
+        }
+
+        // the deprecated SubfileType (255): 2 is an overview, unless NewSubfileType says otherwise
+        [Theory]
+        [InlineData(2, -1, 0)]
+        [InlineData(1, -1, 1)]
+        [InlineData(2, 0, 1)]
+        public void GeoTiff_OldSubfileType_Overview(int oldType, int newType, int pages)
+        {
+            var second = new List<int[]> { new[] { 255, 3, 1, oldType } };
+            if (newType >= 0) second.Insert(0, new[] { 254, 4, 1, newType });
+            var r = GeoTiffReader.Read(Tiff(new float[] { 1, 2, 3, 4 }, furtherEntries: second));
+            Assert.True(r.Ok, r.Message);
+            Assert.Equal(pages == 0 ? "" : "the file holds 1 further image(s), only the first is read", r.Message);
+        }
+
         [Fact]
         public void GeoTiff_OtherMetadata_HasNoNote()
         {
@@ -155,7 +183,7 @@ namespace geometry3Sharp.Tests
         }
 
         // 2 x 2 float32, one strip, little endian; values north row first
-        static byte[] Tiff(float[] values, string noData = null, string metadata = null, int[] furtherImages = null, int[] extra = null)
+        static byte[] Tiff(float[] values, string noData = null, string metadata = null, int[] furtherImages = null, int[] extra = null, List<int[]> furtherEntries = null)
         {
             var file = new List<byte> { (byte)'I', (byte)'I', 42, 0, 0, 0, 0, 0 };
             int Append(byte[] data)
@@ -211,6 +239,7 @@ namespace geometry3Sharp.Tests
             Ifd(tags);
             foreach (int type in furtherImages ?? new int[0])
                 Ifd(type < 0 ? new List<int[]> { new[] { 256, 3, 1, 2 } } : new List<int[]> { new[] { 254, 4, 1, type } });
+            if (furtherEntries != null) Ifd(furtherEntries);
             return file.ToArray();
         }
     }

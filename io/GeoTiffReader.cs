@@ -38,6 +38,7 @@ namespace g3
         const ushort TagGdalNoData = 42113;
         const ushort TagGdalMetadata = 42112;
         const ushort TagNewSubfileType = 254;
+        const ushort TagSubfileType = 255;
         const int MaxImagesLooked = 1024;
 
         const ushort GeoKeyRasterType = 1025;
@@ -288,7 +289,7 @@ namespace g3
             var notes = new List<string>();
             if (tags.TryGetValue(TagGdalMetadata, out TagEntry meta) && meta.Type == TypeAscii) {
                 string xml = Encoding.ASCII.GetString(bytes, meta.PayloadOffset, (int)meta.Count);
-                if (xml.Contains("role=\"scale\"") || xml.Contains("role=\"offset\""))
+                if (!IsNeutral(xml, "role=\"scale\"", 1) || !IsNeutral(xml, "role=\"offset\"", 0))
                     notes.Add("the GDAL scale / offset of the file is not applied: the heights are the stored values");
             }
             // further images of full resolution (pages); reduced resolution overviews and masks repeat the first image
@@ -304,20 +305,44 @@ namespace g3
                 if (end > bytes.Length)
                     break;
                 uint subfileType = 0;
+                bool hasNewType = false, oldTypeReduced = false;
                 for (int i = 0; i < count; ++i) {
                     int pos = (int)next + 2 + 12 * i;
-                    if (ReadUInt16(bytes, pos, le) != TagNewSubfileType)
+                    ushort tagId = ReadUInt16(bytes, pos, le);
+                    if (tagId != TagNewSubfileType && tagId != TagSubfileType)
                         continue;
                     ushort type = ReadUInt16(bytes, pos + 2, le);
-                    subfileType = type == TypeShort ? ReadUInt16(bytes, pos + 8, le) : ReadUInt32(bytes, pos + 8, le);
-                    break;
+                    uint value = type == TypeShort ? ReadUInt16(bytes, pos + 8, le) : ReadUInt32(bytes, pos + 8, le);
+                    if (tagId == TagNewSubfileType) {
+                        hasNewType = true;
+                        subfileType = value;
+                    } else
+                        oldTypeReduced = value == 2;
                 }
+                // the deprecated SubfileType 2 (reduced resolution) counts only without NewSubfileType
+                if (!hasNewType && oldTypeReduced)
+                    subfileType = 1;
                 if ((subfileType & 5) == 0)
                     ++pages;
             }
             if (pages > 0)
                 notes.Add("the file holds " + pages + (seen.Count > MaxImagesLooked ? " or more" : "") + " further image(s), only the first is read");
             return string.Join("; ", notes);
+        }
+
+        // true if every GDAL metadata item of the role has the value that changes nothing; an unreadable value is not neutral
+        static bool IsNeutral(string xml, string role, double neutral)
+        {
+            int at = 0;
+            while ((at = xml.IndexOf(role, at, StringComparison.Ordinal)) >= 0) {
+                int from = xml.IndexOf('>', at);
+                int to = from < 0 ? -1 : xml.IndexOf('<', from);
+                if (to < 0 || xml[from - 1] == '/'
+                    || !MeshIOUtil.TryParseDouble(xml.Substring(from + 1, to - from - 1).Trim(), out double value) || value != neutral)
+                    return false;
+                at = to;
+            }
+            return true;
         }
 
         static HeightGridReadResult DecodeStrips(
