@@ -131,7 +131,7 @@ namespace g3 {
                     // a vertex on a knife edge stays: the one beside it goes instead. (Most collapses fail in both directions, which costs less to see than the edge)
                     if (collapse_stays_near(a, b, ref vB, maxEdgeLen) == false && collapse_stays_near(b, a, ref vA, maxEdgeLen) == false)
                         goto abort_collapse;
-                    if (on_knife_edge(mesh, a) && on_knife_edge(mesh, b) == false) {
+                    if (GapRulesAtBends && on_knife_edge(mesh, a) && on_knife_edge(mesh, b) == false) {
                         iKeep = a; iCollapse = b;
                         vNewPos = vA;
                     }
@@ -254,7 +254,7 @@ namespace g3 {
                 if (bTryFlip && MinTriangleQuality > 0 && flip_creates_feature_fold(a, b, c, d, t0, t1, maxEdgeLen))
                     bTryFlip = false;
 
-                if (bTryFlip && KeepNarrowGaps && flip_turns_triangle(a, b, c, d))
+                if (bTryFlip && KeepNarrowGaps && GapRulesAtBends && flip_turns_triangle(a, b, c, d))
                     bTryFlip = false;
 
                 if (bTryFlip && MinCollapseTriangleArea > 0 && flip_area_rejects(ref vA, ref vB, c, d))

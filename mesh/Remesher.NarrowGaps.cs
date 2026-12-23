@@ -16,6 +16,10 @@ namespace g3
         // cosine of 45 degrees: the smallest bend of a crease whose vertices only move along it (KeepNarrowGaps)
         const double CosCrease = 0.70710678118654752;
 
+        // the three rules added when KeepNarrowGaps became the default (2026-12-23): at a flip, on a knife edge and on a crease. The remeshed copy of QuadRemesher
+        // (RemeshedCopyKeepsWalls) was measured without them and is made without them
+        internal bool GapRulesAtBends = true;
+
         // CustomSmoothF, or the weights of SmoothType, with KeepNarrowGaps without the part of the move along the vertex normal
         private protected Func<DMesh3, int, double, Vector3d> smoothing_function()
         {
@@ -25,6 +29,11 @@ namespace g3
                 : SmoothType == SmoothTypes.Cotan ? MeshUtil.CotanSmooth : (Func<DMesh3, int, double, Vector3d>)MeshUtil.UniformSmooth;
             if (!KeepNarrowGaps)
                 return smooth;
+            if (!GapRulesAtBends)
+                return (mesh, vid, t) => {
+                    Vector3d p = mesh.GetVertex(vid), move = smooth(mesh, vid, 1) - p, n = MeshNormals.QuickCompute(mesh, vid);
+                    return p + t * (move - n.Dot(move) * n);
+                };
             return (mesh, vid, t) => {
                 Vector3d p = mesh.GetVertex(vid);
                 var fan = new NormalFan(mesh, vid);
