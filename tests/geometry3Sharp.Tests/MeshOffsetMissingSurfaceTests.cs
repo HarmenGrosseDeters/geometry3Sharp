@@ -390,6 +390,36 @@ namespace geometry3Sharp.Tests
             Assert.True(tried > 1000 && all < 9600 && left < 5050, $"{tried} meshes, {all} collapses, {left} flat left");
         }
 
+        // a collapse has to see the triangles that earlier ones moved, not only where they were: 5 of 49,383 larger clusters (9 or 17 splits) cross themselves without it, this is one
+        // of them (case 459 of its seed; the ones before only advance the random numbers)
+        [Fact]
+        public void AFlatTriangle_BesideOneMovedBefore_CollapsesCleanly()
+        {
+            var r = new Random(1013);
+            DMesh3 m = null;
+            for (int n = 0; n < 460; ++n) {
+                m = Box(0, 0, 0, 1, 1, 1);
+                double eps = Math.Pow(10, -1.5 - 2.5 * r.NextDouble());
+                var close = new List<int> { m.VertexIndices().First(v => m.GetVertex(v) == new Vector3d(1, 1, 1)) };
+                for (int k = 0; k < 9; ++k) {
+                    int v = close[r.Next(close.Count)];
+                    int[] edges = m.VtxEdgesItr(v).ToArray();
+                    DMesh3.EdgeSplitInfo info;
+                    if (m.SplitEdge(edges[r.Next(edges.Length)], out info) != MeshResult.Ok) continue;
+                    Vector3d along = m.GetVertex(info.vNew) - m.GetVertex(v);
+                    if (!(along.Length > 0)) continue;
+                    along *= Math.Min(1, eps * (0.2 + r.NextDouble()) / along.Length);
+                    m.SetVertex(info.vNew, m.GetVertex(v) + along + 0.3 * along.Length * new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5));
+                    close.Add(info.vNew);
+                }
+            }
+            Assert.False(MeshRepairMetrics.HasSelfIntersections(m));
+            MeshEditor.Append(m, Box(1e4, 0, 0, 1e4 + 1, 1, 1));
+            Assert.True(MeshOffset.collapse_flat(m, 0) > 1);
+            Assert.False(MeshRepairMetrics.HasSelfIntersections(m));
+            Assert.True(m.IsClosed() && m.CheckValidity(eFailMode: FailMode.ReturnOnly));
+        }
+
         static DMesh3 Cylinder(int slices) => new CappedCylinderGenerator { BaseRadius = 1, TopRadius = 1, Height = 1, Slices = slices, NoSharedVertices = false }.Generate().MakeDMesh();
         static DMesh3 LBlock()
         {
