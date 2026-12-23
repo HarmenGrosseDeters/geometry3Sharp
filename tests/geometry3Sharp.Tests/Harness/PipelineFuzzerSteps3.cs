@@ -228,9 +228,6 @@ namespace geometry3Sharp.Tests
                 // float32 has 24 bits of mantissa: skip meshes far from origin, outside float range, or where any two distinct used vertices collide in float32
                 if (maxDim <= 0 || maxAbs > 1e3 * maxDim || maxAbs > 1e30 || maxDim < 1e-30 || PipelineStepUtil.AnyDistinctVerticesCollideInFloat32(m))
                     return FuzzStepResult.Skip();
-            } else if (ext == "off") {
-                // OFFWriter formats coordinates with fixed 15 decimal places (F15, error up to ~8.7e-16): skip tiny meshes below 1e-5 extent
-                if (maxDim < 1e-5) return FuzzStepResult.Skip();
             }
 
             string label = isBinaryStl ? "stl-bin" : (ext == "ply" && binaryPly ? "ply-bin" : ext);
