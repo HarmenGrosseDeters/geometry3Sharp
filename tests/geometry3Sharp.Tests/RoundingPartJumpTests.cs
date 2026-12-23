@@ -260,6 +260,175 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", ThinPartCases.WrongPlaces(b.Result));
         }
 
+        // the same where the part crosses the surface and its last corner on the right side would go
+        [Fact]
+        public void ACrossingPartThatIsRemovedInTheEnd_DoesNotStopAnEdit()
+        {
+            DMesh3[] solids = ThinPartCases.Make(303558);
+            var b = new ExactMeshBoolean(solids[0], solids[1], ExactMeshBoolean.Operations.Union);
+            Assert.True(b.Compute(), b.Status + " " + b.Error);
+            Assert.True(b.RoundingClean);
+            Assert.Equal(0, b.Rounding.PartJumpsRefused);
+            Assert.Equal("", ThinPartCases.WrongPlaces(b.Result));
+        }
+
+        // the part crosses the top and its own corner moves (6 to 9 are the corners of the tetrahedron, 6 the lowest, 9 the highest): the last corner on
+        // the right side does not go to the wrong one, in one step or from the surface (the start 0). The last corner on the wrong side may go to the right one
+        [Theory]
+        [InlineData(false, 9, 0.02, -0.01, false)] [InlineData(false, 9, 0, -0.01, false)] [InlineData(false, 9, 0.02, 0, false)] [InlineData(false, 9, 0.02, 0.01, true)]
+        [InlineData(true, 9, 0.02, -0.01, true)]
+        [InlineData(true, 6, -0.0015, 0.0002, false)] [InlineData(false, 6, -0.0015, 0.0002, true)]
+        public void ThePartItself_DoesNotMoveToTheWrongSide(bool hollow, int corner, double from, double to, bool made)
+        {
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 m = With(Fan(0), new Vector3d(0.05, 0.03, corner == 9 ? 0 : 0.0185), hollow);
+                Vector3d p = m.GetVertex(corner);
+                m.SetVertex(corner, new Vector3d(p.x, p.y, from));
+                DMesh3 start = Invariance.Transformed(m, s);
+                // (a corner exactly on the top stays there in the exact frames)
+                if ((from == 0 || to == 0) && s.IsExact == false)
+                    continue;
+                var edit = new Edit { Kind = Kind.Move, A = corner, P = s.Apply(new Vector3d(p.x, p.y, to)) };
+                Assert.True(Apply(new DMesh3(start), edit, true).ScriptAccepted[0]);
+                MeshRoundingRepair r = Apply(start, edit, false);
+                Assert.True(made == r.ScriptAccepted[0], s.Name);
+                Assert.Equal(made ? 0 : 1, r.PartJumpsRefused);
+            }
+        }
+
+        // the last corner on the right side vanishes in a contraction, or is removed
+        [Theory]
+        [InlineData(false)] [InlineData(true)]
+        public void TheLastCornerOnTheRightSide_IsNotRemoved(bool removal)
+        {
+            foreach (double top in new[] { 0.01, -0.001 }) {
+                DMesh3 m = Fan(0);
+                int a = m.AppendVertex(new Vector3d(-0.02, -0.02, -0.01)), b = m.AppendVertex(new Vector3d(0.03, -0.02, -0.01)), c = m.AppendVertex(new Vector3d(0, 0.02, -0.01));
+                int d = m.AppendVertex(new Vector3d(0, 0, top)), e = m.AppendVertex(new Vector3d(0, 0, -0.03));
+                foreach (Index3i t in new[] { new Index3i(a, b, d), new Index3i(b, c, d), new Index3i(c, a, d), new Index3i(b, a, e), new Index3i(c, b, e), new Index3i(a, c, e) })
+                    m.AppendTriangle(t);
+                // (the part that is inside from the start is not stopped: the edit does not make it worse)
+                Assert.Equal(top < 0, Apply(m, new Edit { Kind = removal ? Kind.RemoveVertex : Kind.Collapse, A = d, B = a, P = m.GetVertex(a) }, false).ScriptAccepted[0]);
+            }
+        }
+
+        // two corners of the part are on the right side and move at once: not both to the wrong one
+        [Fact]
+        public void AJointMoveOfThePart_IsJudgedAtBothNewPositions()
+        {
+            DMesh3 m = With(Fan(0), new Vector3d(0.05, 0.03, 0.017));
+            Vector3d c = m.GetVertex(8), d = m.GetVertex(9);
+            Assert.True(m.GetVertex(6).z < 0 && m.GetVertex(7).z < 0 && c.z > 0 && d.z > 0);
+            Edit To(double zc, double zd) => new Edit { Kind = Kind.MovePair, A = 8, B = 9, P = new Vector3d(c.x, c.y, zc), Q = new Vector3d(d.x, d.y, zd) };
+            Assert.True(Apply(new DMesh3(m), To(0.002, -0.0001), false).ScriptAccepted[0]);
+            Assert.True(Apply(new DMesh3(m), To(-0.002, 0.01), false).ScriptAccepted[0]);
+            Assert.False(Apply(new DMesh3(m), To(-0.002, -0.0001), false).ScriptAccepted[0]);
+            // (only the second one is on the right side)
+            m = With(Fan(0), new Vector3d(0.05, 0.03, 0));
+            c = m.GetVertex(8); d = m.GetVertex(9);
+            Assert.False(Apply(m, To(c.z - 0.001, -0.01), false).ScriptAccepted[0]);
+        }
+
+        // the part lies over the dent like a lid, three corners on the rim: the fourth may go into the solid, the part does not
+        [Fact]
+        public void APartWithItsCornersOnTheSurface_IsNotInside()
+        {
+            DMesh3 m = Fan(-Depth);
+            int a = m.AppendVertex(new Vector3d(1, -1, 0)), b = m.AppendVertex(new Vector3d(-1, 1, 0)), c = m.AppendVertex(new Vector3d(-1, -1, 0)), d = m.AppendVertex(new Vector3d(0.9, 0.9, -0.02));
+            foreach (Index3i t in new[] { new Index3i(a, b, c), new Index3i(b, a, d), new Index3i(c, b, d), new Index3i(a, c, d) })
+                m.AppendTriangle(t);
+            Assert.True(Invariance.Volume(m) > Invariance.Volume(Fan(-Depth)));
+            Assert.True(Apply(m, new Edit { Kind = Kind.Move, A = d, P = new Vector3d(0.9, 0.9, -0.1) }, false).ScriptAccepted[0]);
+        }
+
+        // three corners on those of one face of the dent, which tells nothing: the middles of the triangles at the moved corner do
+        [Fact]
+        public void APartOnAFace_IsNotInside_ByItsMovedTriangles()
+        {
+            DMesh3 m = Fan(-Depth);
+            int a = m.AppendVertex(m.GetVertex(0)), b = m.AppendVertex(m.GetVertex(1)), c = m.AppendVertex(m.GetVertex(5)), d = m.AppendVertex(new Vector3d(0.9, 0.9, -0.02));
+            foreach (Index3i t in new[] { new Index3i(b, a, c), new Index3i(a, b, d), new Index3i(b, c, d), new Index3i(c, a, d) })
+                m.AppendTriangle(t);
+            Assert.True(Invariance.Volume(m) > Invariance.Volume(Fan(-Depth)));
+            Assert.True(Apply(m, new Edit { Kind = Kind.Move, A = d, P = new Vector3d(0.9, 0.9, -0.1) }, false).ScriptAccepted[0]);
+        }
+
+        // a second Apply on the same instance, after the part has been turned around: now it is a hollow space, which may move in
+        [Fact]
+        public void TheSideIsMeasuredAnewInEveryApply()
+        {
+            DMesh3 m = With(Fan(0), new Vector3d(0.05, 0.03, 0));
+            Vector3d d = m.GetVertex(9);
+            var r = new MeshRoundingRepair(m) { MaxDisplacement = 2, RemoveTinyComponents = false, Script = new List<Edit> { new Edit { Kind = Kind.Move, A = 9, P = new Vector3d(d.x, d.y, -0.01) } } };
+            r.Apply();
+            Assert.Equal(new[] { false }, r.ScriptAccepted);
+            Assert.Equal(1, r.PartJumpsRefused);
+            foreach (int t in m.VtxTrianglesItr(9).Concat(m.VtxTrianglesItr(6)).Distinct().ToArray())
+                m.ReverseTriOrientation(t);
+            r.Apply();
+            Assert.Equal(new[] { true }, r.ScriptAccepted);
+            Assert.Equal(0, r.PartJumpsRefused);
+        }
+
+        // an edit turns the solid part inside out (its corner 8 passes the edge 6 - 7) before its last corner would go in: it is still a solid part
+        [Fact]
+        public void APartThatIsInsideOutForAWhile_KeepsItsSide()
+        {
+            DMesh3 m = With(Fan(0), new Vector3d(0.05, 0.03, 0));
+            Vector3d c = m.GetVertex(8), d = m.GetVertex(9);
+            var r = new MeshRoundingRepair(m) { MaxDisplacement = 2, RemoveTinyComponents = false, Script = new List<Edit> {
+                new Edit { Kind = Kind.Move, A = 8, P = c - 0.06 * Vector3d.AxisY }, new Edit { Kind = Kind.Move, A = 9, P = new Vector3d(d.x, d.y, -0.01) } } };
+            r.Apply();
+            Assert.Equal(new[] { true, false }, r.ScriptAccepted);
+        }
+
+        // parts of the exclusive or of three solids that touch each other along edges: an edit beside them is not stopped, the result stays clean
+        [Fact]
+        public void PartsThatTouch_DoNotStopTheRepair()
+        {
+            DMesh3[] solids = BooleanManySolidsCases.Make("hollow", 1650, out _);
+            var b = new ExactMeshBoolean(solids, w => (w.Count(x => x > 0) & 1) == 1);
+            Assert.True(b.Compute(), b.Status + " " + b.Error);
+            Assert.True(b.RoundingClean);
+            Assert.True(b.Result.IsClosed());
+            Assert.True(b.Rounding.PartJumpsRefused == 0);
+        }
+
+        // several vertices of any components at once (a step that does not go through the evaluation of the single edits)
+        [Fact]
+        public void AMoveOfSeveralVertices_IsJudgedAsAWhole()
+        {
+            static bool Wrong(DMesh3 m, params (int v, Vector3d by)[] moves)
+            {
+                var r = new MeshRoundingRepair(m) { MaxDisplacement = 2, RemoveTinyComponents = false, Script = new List<Edit>() };
+                r.Apply();
+                var before = new DMesh3(m);
+                bool wrong = r.moves_to_wrong_side(moves.ToDictionary(x => x.v, x => m.GetVertex(x.v) + x.by), moves.SelectMany(x => m.VtxTrianglesItr(x.v)).Distinct().ToList());
+                Assert.True(before.IsSameMesh(m, true, Epsilon: 0));
+                Assert.Equal(wrong ? 1 : 0, r.PartJumpsRefused);
+                return wrong;
+            }
+            Vector3d down = -0.1 * Vector3d.AxisZ, up = -down;
+            foreach (bool hollow in new[] { false, true }) {
+                // the whole part through the top, and back
+                DMesh3 above = With(Fan(0), new Vector3d(0.05, 0.03, 0.05), hollow), below = With(Fan(0), new Vector3d(0.05, 0.03, -0.05), hollow);
+                Assert.Equal(!hollow, Wrong(above, (6, down), (7, down), (8, down), (9, down)));
+                Assert.Equal(hollow, Wrong(below, (6, up), (7, up), (8, up), (9, up)));
+                Assert.False(Wrong(above, (6, up), (7, up), (8, up), (9, up)));
+            }
+            // the top past the part, alone and with the part
+            DMesh3 solid = With(Fan(0), new Vector3d(0.05, 0.03, 0.05));
+            Assert.True(Wrong(solid, (5, 2 * up)));
+            Assert.False(Wrong(solid, (5, 2 * up), (6, 2 * up), (7, 2 * up), (8, 2 * up), (9, 2 * up)));
+            Assert.True(Wrong(solid, (5, 2 * up), (6, 0.1 * up)));
+            // the part crosses the top: its highest corner goes down and the top up, together too far
+            DMesh3 crossing = With(Fan(0), new Vector3d(0.05, 0.03, 0));
+            Assert.False(Wrong(crossing, (9, 0.1 * down)));
+            Assert.False(Wrong(crossing, (5, 0.15 * up)));
+            Assert.True(Wrong(crossing, (9, 0.1 * down), (5, 0.15 * up)));
+            Assert.False(Wrong(crossing));
+        }
+
         // the winding number by the ray against the one by solid angles; points above and beside corners and edges of the mesh as well
         [Fact]
         public void UpwardCrossings_IsTheWindingNumber()

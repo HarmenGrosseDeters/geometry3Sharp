@@ -1573,28 +1573,36 @@ other two stay as they were: every move makes another crossing. The other result
 **The defect.** Every edit was checked by the crossings, degenerate triangles and contacts before and after it, never on the way. Where a whole small part of
 the result lies right beside the surface, one contraction of a short edge could move the surface across it: the part was outside before and inside after, no two
 triangles met in either state, and `IsClean` was true. In the second form the coordinate rounding makes the part cross the surface, and the repair removes the
-crossing by moving the surface to the wrong side of the part.
+crossing by moving the surface, or the last corner of the part itself, to the wrong side.
 
 **The test** (`MeshRoundingRepair.SweptParts.cs`), after `improves` has accepted an edit. The removed and the added triangles have the same border, so together
 they bound the space the surface sweeps. For a corner `p` of another component, the winding number of (added - removed) at `p` is the change of the winding
 number of the surface there. It is counted exactly along a vertical ray (`Orient2d`, `Orient3d`, half-open rule).
 
 - *All corners are swept:* the edit jumps over the part and is refused.
-- *Some are swept:* the part crossed the surface before the edit, or crosses it after. If all corners see the same winding number of the rest afterwards, it
-  no longer crosses, and it must be where it belongs: a solid part where that number is 0 or less, a hollow space where it is 1 or more. Else the edit is refused.
+- *The last corner on the right side:* a solid part belongs where the winding number of the rest (all other components) is 0 or less, a hollow space where it
+  is 1 or more. If a corner of the part was there or on the surface before the edit, and no corner is there after it, the edit is refused. This holds where the
+  surface moves over the corner, and where the edit moves or removes the corner itself. A corner exactly on the surface tells nothing; there the middles of its
+  triangles decide (in doubles; they can only allow an edit). Parts that touch along edges have nearly all corners on the surface.
+- *Solid or hollow* is measured at the first edit that is tested: a thin part can be inside out for a while during the edits.
 - *No side to defend:* a part that `remove_tiny_components` removes whatever happens next (below the resolution at the start, and edited or of numerically
   zero volume now) does not refuse an edit. Neither does an open part in the second case, nor an edit at the rim of an open sheet, which encloses nothing.
-- *Cost:* only accepted edits are tested, and only where another component is small enough and near enough by its box at the start. Four real models: 0.2 to
-  0.3 % of the time of a Boolean on three of them, 3 % on one with many small parts.
+- *Several vertices at once:* `moves_to_wrong_side` asks the same questions for a step that does not go through `improves`.
+- *Cost:* only accepted edits are tested. The first case needs a component that is small and near enough by its box at the start, the second an edit that
+  removes a crossing: a part with corners on both sides crosses the surface. Eight real models: 0.1 to 0.8 % of the time of a Boolean on seven of them, 2.2 %
+  on one with many small parts.
 
-**Measured.** 122,000 Booleans of a turned block with thin small solids at its top (`ThinPartCases`): 50 wrong and called clean before, 1 after. The set of
-`ExactBooleanManySolidsTests` (56,154 results): exactly the same results are clean, 8 of them differ, and none overlaps itself before or after (exact union of the
-result with itself). Ten real models united with nearly coincident copies of themselves (4,784 results): none wrong before, none changed; four of the models
+**Measured.** 228,000 Booleans of a turned block with thin small solids at its top (`ThinPartCases`): 91 wrong and called clean before, 4 after. The set of
+`ExactBooleanManySolidsTests` (56,154 results): exactly the same results are clean, 6 of them differ, and none overlaps itself before or after (exact union of the
+result with itself). Ten real models united with nearly coincident copies of themselves (2,328 results): none wrong before, none changed; five of the models
 have results with a small part within the displacement bound of another one.
 
 **What is left.**
 
 - The coordinate rounding itself can put a part of less than a unit in the last place of thickness on the other side of the surface, with no edit at all (the
-  one case left, coordinates of 2e8). The repair does not look for it.
-- An edit that has to be refused can be the one that repairs a defect: 1 of the 122,000 results is no longer clean.
+  four cases left). The repair does not look for it.
+- An edit that has to be refused can be the one that repairs a defect: 2 of the 228,000 results are no longer clean, 6 are newly clean.
+- A part that touches the surface with all its corners crosses nothing, so an edit that takes it inside is not seen: 1 of 28,900 solids rounded to a coarse
+  grid (1e-9 to 1e-6), none of the Booleans.
+- A part of more than 1000 corners is not judged by its last corner.
 - Two pieces of one component that an edit has separated from each other are not tested against each other.

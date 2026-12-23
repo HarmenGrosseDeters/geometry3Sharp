@@ -5132,7 +5132,7 @@ namespace g3
                 return false;
             }
             bool accepted = improves_core(displacement, surface, hasSurface, removesContact);
-            if (accepted && AllowPartJumpsOnThisThread == false && jumps_over_part()) {
+            if (accepted && AllowPartJumpsOnThisThread == false && (jumps_over_part() || part_moves_in())) {
                 PartJumpsRefused++;
                 rejectedBy = RejectNewDefect;
                 accepted = false;
