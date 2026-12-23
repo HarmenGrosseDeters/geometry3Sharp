@@ -64,6 +64,44 @@ class Plan(unittest.TestCase):
     def test_seeded_order_is_fixed(self):
         self.assertEqual(s.seeded(["x", "y", "z", "w"]), s.seeded(["w", "z", "y", "x"]))
 
+class AllShards(unittest.TestCase):
+    def test_the_committed_list_spans_the_shards_and_holds_only_usable_objects(self):
+        meta, paths = s.web_list()
+        sel = s.select_objaverse(meta, paths, 100, 1000000)
+        self.assertEqual(len(sel), len(meta))      # (free licence, a valid id and path, faces in range)
+        self.assertGreaterEqual(len(meta), 6000)
+        self.assertEqual({p.split("/")[1] for p in paths.values()}, set(s.ALL_SHARDS))
+
+    def test_all_plans_from_the_list_without_a_download(self):
+        old, s.read_json = s.read_json, lambda url: self.fail(f"downloads {url}")
+        try:
+            with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+                cases = s.plan(os.path.join(d, "c.jsonl"), "objaverse", ["repair"], 100, "all", 1000, 50000, 0, 1)
+        finally:
+            s.read_json = old
+        real = [c for c in cases if c["id"] != s.CANARY]
+        self.assertEqual(len(real), 100)
+        self.assertGreater(len({c["path"].split("/")[1] for c in real}), 40)
+
+    def test_one_shard_is_read_from_its_metadata(self):
+        seen = []
+        old, s.read_json = s.read_json, lambda url: seen.append(url.rsplit("/", 1)[1]) or {}
+        try:
+            s.objaverse_source("000-007")
+        finally:
+            s.read_json = old
+        self.assertEqual(seen, ["000-007.json.gz", "object-paths.json.gz"])
+
+    def test_the_command_line_draws_from_all_shards_by_default(self):
+        seen = []
+        old, s.plan = s.plan, lambda out, dataset, modules, count, meta_shard, *a, **k: seen.append(meta_shard)
+        try:
+            s.main(["plan", "c.jsonl", "--dataset", "objaverse"])
+            s.main(["plan", "c.jsonl", "--dataset", "objaverse", "--meta-shard", "000-000"])
+        finally:
+            s.plan = old
+        self.assertEqual(seen, ["all", "000-000"])
+
 class Canary(unittest.TestCase):
     def test_two_closed_overlapping_boxes_with_union_volume_1_5(self):
         v, f = [], []

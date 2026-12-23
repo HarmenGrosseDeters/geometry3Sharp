@@ -2,12 +2,13 @@
 """Plan, fetch and summary for the scanned-sets workflow (issue #2729): Objaverse (CC-BY and CC0 objects only) and Google Scanned Objects (CC-BY 4.0).
 
 The cases run through the driver of thingi_modules.py (one process per case, one JSON row, no geometry); only the planning and the fetching differ:
-  objaverse  one metadata shard of allenai/objaverse (huggingface; the licence of every object is in the metadata, only 'by' and 'cc0' are taken), glb files
+  objaverse  allenai/objaverse (huggingface; the licence of every object is in the metadata, only 'by' and 'cc0' are taken), glb files. Default: drawn from the
+             committed random list over all 160 metadata shards (objaverse_all_shards.csv); one shard (--meta-shard 000-000) only to repeat an earlier sample
   gso        the models of the Google Research collection on Gazebo Fuel (the primary source), meshes/model.obj of each zip
 Every set also gets a canary case (canary-boxes, shard 0): two overlapping unit boxes whose union has volume 1.5; a wrong result makes the run invalid (summary
 exit code 2). No mesh is committed or uploaded; the data directory must be outside the repository.
 """
-import argparse, gzip, json, math, os, re, sys, time, urllib.error, urllib.parse, urllib.request, zipfile
+import argparse, csv, gzip, json, math, os, re, sys, time, urllib.error, urllib.parse, urllib.request, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import thingi_modules as tm
 
@@ -22,6 +23,8 @@ UID = re.compile(r"[0-9a-f]{32}")
 OBJAVERSE_PATH = re.compile(r"glbs/[0-9]{3}-[0-9]{3}/[0-9a-f]{32}\.glb")
 OBJAVERSE_LICENSES = ("by", "cc0")      # (not by-sa, by-nc, by-nc-sa: only licences without a share-alike or non-commercial term)
 SETS = ("objaverse", "gso")
+ALL_SHARDS = tuple(f"000-{i:03d}" for i in range(160))      # (every metadata shard of Objaverse 1.0)
+WEB_LIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "objaverse_all_shards.csv")
 CANARY = "canary-boxes"
 CANARY_VOLUME = 1.5
 
@@ -50,6 +53,21 @@ def select_objaverse(meta, paths, min_faces, max_faces):
             out[uid] = (paths[uid], int(m["faceCount"]))
     return out
 
+def web_list(path=None):
+    """the metadata and the paths of the committed random list over all shards (objaverse_all_shards.csv, draw_web_list.py), in the shape select_objaverse reads"""
+    meta, paths = {}, {}
+    with open(path or WEB_LIST, newline="", encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            meta[r["uid"]] = {"license": r["license"], "faceCount": int(r["faces"])}
+            paths[r["uid"]] = f"glbs/{r['shard']}/{r['uid']}.glb"
+    return meta, paths
+
+def objaverse_source(meta_shard):
+    """(meta, paths) of one metadata shard, or with "all" of the committed list over all shards"""
+    if meta_shard == "all":
+        return web_list()
+    return read_json(f"{HF}/metadata/{meta_shard}.json.gz"), read_json(f"{HF}/object-paths.json.gz")
+
 def safe_id(s):
     return re.sub(r"[^A-Za-z0-9_-]", "_", s)
 
@@ -57,8 +75,8 @@ def plan(out, dataset, modules, count, meta_shard, min_faces, max_faces, shard, 
     """the cases of this shard; meta/paths/names are only injected by the tests (no network)"""
     cases = []
     if dataset == "objaverse":
-        meta = meta if meta is not None else read_json(f"{HF}/metadata/{meta_shard}.json.gz")
-        paths = paths if paths is not None else read_json(f"{HF}/object-paths.json.gz")
+        if meta is None:
+            meta, paths = objaverse_source(meta_shard)
         sel = select_objaverse(meta, paths, min_faces, max_faces)
         pool = ids or seeded(sel)
         unknown = [k for k in pool if k not in sel]
@@ -263,19 +281,19 @@ def compare(prev_paths, cur_paths):
     print(f"no longer failure-like: {len(gone)}" + (": " + ", ".join(gone[:10]) + (" ..." if len(gone) > 10 else "") if gone else ""))
     return 0
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--dataset", required=True, choices=SETS); p.add_argument("--modules", default="repair")
-    p.add_argument("--count", type=int, default=0); p.add_argument("--meta-shard", default="000-000"); p.add_argument("--min-faces", type=int, default=1000)
+    p.add_argument("--count", type=int, default=0); p.add_argument("--meta-shard", default="all"); p.add_argument("--min-faces", type=int, default=1000)
     p.add_argument("--max-faces", type=int, default=50000); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
     p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
     p = sp.add_parser("compare"); p.add_argument("--previous", nargs="+", required=True); p.add_argument("--current", nargs="+", required=True)
     p = sp.add_parser("summary"); p.add_argument("paths", nargs="+"); p.add_argument("--require-canary", action="store_true")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     if a.cmd == "plan":
-        if not re.fullmatch(r"[0-9]{3}-[0-9]{3}", a.meta_shard):
-            sys.exit("meta-shard must look like 000-000")
+        if not re.fullmatch(r"all|[0-9]{3}-[0-9]{3}", a.meta_shard):
+            sys.exit("meta-shard must be all or look like 000-000")
         mods = a.modules.split(",")
         if any(m not in tm.MODULES for m in mods):
             sys.exit("unknown module")
