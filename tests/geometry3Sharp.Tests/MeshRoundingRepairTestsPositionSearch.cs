@@ -145,10 +145,20 @@ namespace geometry3Sharp.Tests
             // result's ids given by its geometry the search repairs that case. "utm FoldedCluster 30 4 0" until #1410: the conversion of an
             // exact vertex rounds to nearest now and the passes repair that one; "36 4 6" has an edit rejected at 2.5 % above the bound)
             foreach (string name in new[] { "utm FoldedCluster 36 4 6", "utm FoldedCluster 36 4 4" }) {
+                // (without the joint sample stage, which repairs one of them; it reports no rejected edit either)
                 var strict = new ExactMeshBoolean(Leftover(name), new DMesh3(), Ops.Union) { StrictRounding = true };
-                Assert.False(strict.Compute());
+                MeshRoundingRepair.NoJointSampleOnThisThread = true;
+                try {
+                    Assert.False(strict.Compute());
+                } finally {
+                    MeshRoundingRepair.NoJointSampleOnThisThread = false;
+                }
                 MeshRoundingRepair r = strict.Rounding;
                 Assert.True(r.PositionSearchProposals > 0);
+                var sampled = new ExactMeshBoolean(Leftover(name), new DMesh3(), Ops.Union) { StrictRounding = true };
+                sampled.Compute();
+                Assert.True(sampled.Rounding.JointSampleProposals > 0);
+                Assert.Equal(r.SmallestRejectedDrift, sampled.Rounding.SmallestRejectedDrift);
                 Assert.True(r.SmallestRejectedDrift / r.MaxLength > 1.01 && r.SmallestRejectedDrift < double.PositiveInfinity, name + ": " + r.SmallestRejectedDrift / r.MaxLength);
             }
         }

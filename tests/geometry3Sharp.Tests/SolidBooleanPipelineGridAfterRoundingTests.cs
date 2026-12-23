@@ -24,7 +24,7 @@ namespace geometry3Sharp.Tests
 
         static double Pow2(int k) { return BitConverter.Int64BitsToDouble((long)(k + 1023) << 52); }
 
-        static List<DMesh3> Fragment() => SolidBooleanPipelineInputGridTests.Fragment();
+        static List<DMesh3> Fragment() => SolidBooleanPipelineInputGridTests.RefusedFragment();
 
         static double Volume(DMesh3 m) => MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
 

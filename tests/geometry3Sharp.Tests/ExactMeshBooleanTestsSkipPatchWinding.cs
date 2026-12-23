@@ -306,10 +306,8 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(pre.Patches, pre.PatchWindingEvaluated);
             }
 
-            // 2. In-flight cancellation right after Patches is published (entering the per-patch patch_winding loop).
-            // Run serially with CellGraph disabled on a 6x6 grid of closed boxes + slab (>150 patches) so per-patch
-            // ray casting takes tens of milliseconds after Patches > 0 is published, ensuring cancellation lands
-            // inside the loop (before classification completes) and leaves PatchWindingEvaluated == 0.
+            // 2. In-flight cancellation: once Patches is known, before the per-patch patch_winding loop. The token is cancelled
+            // from that point of the operation itself (a watcher thread that waited for Patches > 0 missed it on a loaded runner)
             DMesh3 gridA = new DMesh3();
             for (int ix = 0; ix < 6; ++ix)
                 for (int iy = 0; iy < 6; ++iy)
@@ -318,61 +316,28 @@ namespace geometry3Sharp.Tests
                         new Vector3d(ix * 2.0 + 1.2, iy * 2.0 + 1.2, 1.2), 2));
             DMesh3 slabB = ClosedBox(new Vector3d(-0.5, -0.5, 0.4), new Vector3d(12.0, 12.0, 0.8), 2);
 
-            bool hitInFlightInWinding = false;
-            bool prevSerial = gParallel.SerialOnThisThread;
-            try {
-                gParallel.SerialOnThisThread = true;
-                for (int attempt = 0; attempt < 8 && hitInFlightInWinding == false; ++attempt) {
-                    using (var cts = new CancellationTokenSource()) {
-                        var op = new ExactMeshBoolean(new DMesh3(gridA), new DMesh3(slabB), Ops.Union) {
-                            CellGraphMinMeshes = int.MaxValue,
-                            Cancellation = cts.Token
-                        };
-                        bool done = false;
-                        var watcher = new Thread(() => {
-                            var spin = new SpinWait();
-                            while (Volatile.Read(ref done) == false) {
-                                if (op.Patches > 0) {
-                                    cts.Cancel();
-                                    return;
-                                }
-                                spin.SpinOnce();
-                            }
-                        });
-                        watcher.Start();
-                        bool ok;
-                        try {
-                            ok = op.Compute();
-                        } finally {
-                            Volatile.Write(ref done, true);
-                            watcher.Join();
-                        }
-                        if (op.Status == ExactMeshBoolean.BooleanStatus.Cancelled) {
-                            Assert.False(ok);
-                            Assert.Null(op.Result);
-                            if (op.PhaseMilliseconds.ContainsKey("classification.decisions_us") == false) {
-                                Assert.Equal(0L, op.PatchWindingEvaluated);
-                                if (op.Patches > 0)
-                                    hitInFlightInWinding = true;
-                            }
+            using (var cts = new CancellationTokenSource()) {
+                var op = new ExactMeshBoolean(new DMesh3(gridA), new DMesh3(slabB), Ops.Union) {
+                    CellGraphMinMeshes = int.MaxValue,
+                    Cancellation = cts.Token
+                };
+                int patchesThen = 0;
+                op.PatchesReadyForTests = () => { patchesThen = op.Patches; cts.Cancel(); };
+                Assert.False(op.Compute());
+                Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, op.Status);
+                Assert.Null(op.Result);
+                Assert.True(patchesThen > 150, "patches: " + patchesThen);
+                Assert.Equal(0L, op.PatchWindingEvaluated);
+                Assert.False(op.PhaseMilliseconds.ContainsKey("classification.decisions_us"));
 
-                            // Reuse the cancelled instance cleanly
-                            op.Cancellation = CancellationToken.None;
-                            Assert.True(op.Compute(), op.Error);
-                            AssertValidClosedResult(op, "reuse after in-flight cancel");
-                            Assert.True(op.Patches > 0);
-                            Assert.Equal(op.Patches, op.PatchWindingEvaluated);
-                        } else {
-                            Assert.True(ok, op.Error);
-                            AssertValidClosedResult(op, "completed before cancel");
-                            Assert.Equal(op.Patches, op.PatchWindingEvaluated);
-                        }
-                    }
-                }
-            } finally {
-                gParallel.SerialOnThisThread = prevSerial;
+                // Reuse the cancelled instance cleanly
+                op.PatchesReadyForTests = null;
+                op.Cancellation = CancellationToken.None;
+                Assert.True(op.Compute(), op.Error);
+                AssertValidClosedResult(op, "reuse after in-flight cancel");
+                Assert.True(op.Patches > 0);
+                Assert.Equal(op.Patches, op.PatchWindingEvaluated);
             }
-            Assert.True(hitInFlightInWinding, "expected in-flight cancellation inside classification.winding in at least one attempt");
         }
     }
 }
