@@ -188,15 +188,15 @@ namespace g3 {
             partsAfter.FindConnectedT();
             int[] partBefore = parts_of_vertices(before, parts), partAfter = parts_of_vertices(mesh, partsAfter);
             // a vertex that became shared in the pass has the sign of only one of its parts, so a part can be held without need because of it. Such vertices count only if
-            // no part is found without them, because then the whole mesh would stay as it is
-            return find_inverted_parts(false) || find_inverted_parts(true);
+            // no part is found without them, because then the whole mesh would stay as it is. Still none: it is a part that has no vertex of its own left
+            return find_inverted_parts(false, false) || find_inverted_parts(true, false) || find_inverted_parts(true, true);
 
-            bool find_inverted_parts(bool sharedAfterToo) {
+            bool find_inverted_parts(bool sharedAfterToo, bool withoutVertexToo) {
                 bool[] held = new bool[before.MaxVertexID];
                 int found = 0, kept = 0;
                 foreach (MeshConnectedComponents.Component part in parts) {
                     bool wasHeld = part.Indices.All(t => { Index3i tv = before.GetTriangle(t); return vertex_is_held(tv.a) && vertex_is_held(tv.b) && vertex_is_held(tv.c); });
-                    bool inverted = false;
+                    bool inverted = false, hasVertex = false;
                     if (wasHeld == false) {
                         // a vertex that belongs to this part only, before and after the pass, is in a part with another sign now. One is enough, also if the part fell
                         // into pieces or has only two vertices left: what comes of a part has no vertices of another one, except shared ones
@@ -204,10 +204,14 @@ namespace g3 {
                             Index3i tv = before.GetTriangle(t);
                             for (int k = 0; k < 3; ++k) {
                                 int v = tv[k];
-                                if (removed[v] == false && mesh.IsVertex(v) && partBefore[v] != SeveralParts && (sharedAfterToo || partAfter[v] != SeveralParts))
+                                if (removed[v] || mesh.IsVertex(v) == false || partBefore[v] == SeveralParts)
+                                    continue;
+                                hasVertex |= partAfter[v] != SeveralParts;
+                                if (sharedAfterToo || partAfter[v] != SeveralParts)
                                     inverted |= after.VertexSign[v] != snapshot.Signs.VertexSign[v];
                             }
                         }
+                        inverted |= withoutVertexToo && hasVertex == false;
                     }
                     if (wasHeld == false && inverted == false) {
                         kept++;
