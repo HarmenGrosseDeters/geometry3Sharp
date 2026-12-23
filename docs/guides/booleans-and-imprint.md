@@ -894,6 +894,18 @@ Both `ExactMeshBoolean` and `SolidBooleanPipeline` keep triangle groups and face
 
 ---
 
+## Breaking a solid into pieces (`SolidFracture`)
+
+- **What it does:** breaks a closed solid into one piece per seed: the part of the solid nearer to that seed than to any other (its Voronoi cell). A cell that cuts the solid in several parts gives several pieces.
+- **Fit:** pieces do not overlap and leave no gap. Two neighbouring pieces have the same triangles, reversed, on their common surface, bit for bit. Coordinates are rounded to `double` by `ExactMeshPartition`, which moves a vertex by at most its `RoundingMaxDisplacement` (`1e-5` of the diagonal).
+- **Seeds:** any points you give, up to `1e6` diagonals from the centre of the solid. `SolidFracture.RandomSeeds` spreads them evenly, `SolidFracture.ImpactSeeds` puts many near a point, so the pieces are small where the solid was hit. Both give the same seeds on every platform.
+- **Small pieces:** a piece below `MinPieceFraction` (default `0.01`) of the mean piece volume is joined with its largest neighbour. `0` keeps every piece.
+- **Materials:** the new surfaces get the triangle group `InteriorGroupID`; the solid's surface keeps its groups. `Contacts` lists the pieces that share a surface, with its area.
+- **Refusals:** an open solid gives `OpenInput`; a repeated or non-finite seed gives `InvalidInput`; a solid with an inside-out part gives `InvalidInput`.
+- **Retry:** if the pieces would not be clean, eg where a cut only touches a cavity, `Compute()` tries again with every seed moved by up to `1e-7` of the diagonal per axis and sets `SeedsMoved`. Seeds close to each other for their distance from the solid move less, and all cells are shifted together instead, so no cut lands in another place. If that does not help either, the status is `PartitionFailed` and there are no pieces.
+- **Slow case:** many seeds close to one circle make all cells meet on one line; a tilted circle can take from seconds up to two minutes (issue #3586).
+- **Example:** [SolidFractureExample.cs](../examples/SolidFractureExample.cs); design: [SOLID_FRACTURE.md](../design/SOLID_FRACTURE.md).
+
 ## Tolerance-Band / Interval-Solid Booleans (`ToleranceBandBoolean`)
 
 - **Namespace & classes:** `g3.ToleranceBandBoolean`, `g3.ToleranceSolid`, `g3.ToleranceBooleanExpr`, `g3.ToleranceEvaluationMode`, `g3.ToleranceBandStatus`
