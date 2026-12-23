@@ -278,7 +278,7 @@ namespace gs
             for (int i = 0; i < n; ++i) Confident[i] = confident[map[i]];
 
             if (!AlphaConditionMet) Status = NormalsStatus.AlphaBelowCondition;
-            else if (ConfidentFraction < MinConfidentFraction || ConfidentShareByArea(d6, map) < MinConfidentShareByArea)
+            else if (ConfidentFraction < MinConfidentFraction || ConfidentShareByArea(d6, map, tree, unit) < Math.Min(MinConfidentShareByArea, MinConfidentFraction))
                 Status = NormalsStatus.AmbiguousOrientation;
             else Status = NormalsStatus.Success;
             return Status == NormalsStatus.Success;
@@ -287,10 +287,15 @@ namespace gs
         // The share of the confident points with each point weighted by the area it stands for (the square of the distance to its 6th
         // neighbour, at most AreaWeightCap times the median's). A sparsely sampled side of a wall holds few points but much area: the
         // wrap is chosen for the dense side, goes through the sparse one and gives the dense side the signs of a solid body (#3465).
-        double ConfidentShareByArea(double[] d6, int[] map)
+        // A point that is not confident counts only if it lies flat with its 6 nearest neighbours: a sparse side does, a stray point
+        // off the surface stands for no area. The cap keeps a few far points that do pass for flat from deciding alone.
+        double ConfidentShareByArea(double[] d6, int[] map, PointTree tree, Vector3d[] unit)
         {
             double median = Median(d6.ToArray()), cap = AreaWeightCap * median * median, total = 0, confidentArea = 0;
+            Work work = new Work(SpacingNeighbour + 1);
             for (int i = 0; i < map.Length; ++i) {
+                if (!Confident[i] && unit.Length >= 8 && IsStray(map[i], tree, unit, work))
+                    continue;
                 double d = d6[map[i]], w = Math.Min(d * d, cap);
                 total += w;
                 if (Confident[i]) confidentArea += w;
@@ -298,6 +303,15 @@ namespace gs
             return total > 0 ? confidentArea / total : 0;
         }
 
+        // the point and its 6 nearest neighbours fill a volume rather than lie flat
+        static bool IsStray(int i, PointTree tree, Vector3d[] unit, Work work)
+        {
+            tree.Nearest(i, SpacingNeighbour + 1, work.Index, work.Dist2);
+            PcaAxis(unit, work.Index, SpacingNeighbour + 1, work.Solver, out double lambdaMin, out bool degenerate);
+            return !degenerate && lambdaMin > StrayFlatness * work.Dist2[SpacingNeighbour];
+        }
+
+        const double StrayFlatness = 0.02;
         const double AreaWeightCap = 16, MinConfidentShareByArea = 0.75;
 
         /// <summary> 2^e as a double, exact, for e in [-1023, 1023] </summary>

@@ -471,6 +471,27 @@ namespace geometry3Sharp.Tests
             Assert.True(pn.ConfidentFraction >= pn.MinConfidentFraction, "refused by the count of the points alone: the test does not reach the area check");
         }
 
+        // stray points all around a solid: they are never confident and far from everything, but they stand for no area
+        [Theory]
+        [InlineData(0.03)]
+        [InlineData(0.05)]
+        [InlineData(0.1)]
+        public void StrayPoints_DoNotCountAsArea(double strays)
+        {
+            var rnd = new Random(1);
+            var pts = new List<Vector3d>();
+            for (int i = 0; i < 6000; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 2 * Math.PI * rnd.NextDouble(), r = Math.Sqrt(1 - z * z);
+                pts.Add(new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z));
+            }
+            for (int i = 0; i < 6000 * strays; ++i)
+                pts.Add(new Vector3d(3 * rnd.NextDouble() - 1.5, 3 * rnd.NextDouble() - 1.5, 3 * rnd.NextDouble() - 1.5));
+            var pn = new PointCloudNormals(pts);
+            Assert.True(pn.Compute(), pn.Status.ToString());
+            for (int i = 0; i < 6000; ++i)
+                Assert.True(pn.Normals[i].Dot(pts[i]) > 0);
+        }
+
         [Fact]
         public void PointTree_NearestMatchesBruteForce()
         {
