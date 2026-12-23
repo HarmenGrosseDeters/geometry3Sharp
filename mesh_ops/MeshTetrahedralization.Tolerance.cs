@@ -15,7 +15,7 @@ namespace gs
         /// not suit it (open, too large, or no mesh with good angles), the wrap runs as if this were 0: SurfaceToleranceRefusal says why, and
         /// Counts["surface_tolerance_fallback"] is 1; else Counts["surface_tolerance"] is 1. So the option never gives a worse status than without it.
         /// No point of the result is farther from the input than the tolerance, and no vertex of the input that lies on the outside farther than twice the tolerance from the result. Size, wrap and
-        /// crease options are used by the wrap only. Hollow spaces stay empty unless FillEnclosedCavities. CancelF is asked in every step but the exact joining of parts that cross. Not used with KeepInputSurface, which is stricter.
+        /// crease options are used by the wrap only. Hollow spaces stay empty unless FillEnclosedCavities. CancelF is asked in every step but the exact joining of parts that cross and the exact volumes. Not used with KeepInputSurface, which is stricter.
         /// 0 (default), a negative value, NaN or infinity: off, the output as before bit for bit.
         /// </summary>
         public double SurfaceTolerance = 0;
@@ -90,7 +90,7 @@ namespace gs
                 m.SetVertex(v, q);
             }
             new MergeCoincidentEdges(m) { MergeDistance = 0 }.Apply();
-            m = new DMesh3(m, true);
+            m = new DMesh3(m, true); DMesh3 solid = m;          // (before parts are joined: the volumes are compared with the input as given)
             if (CancelF()) return cancelled();
             double d = SurfaceTolerance * ExactPoint3.ScaleB(diagonal, -exponent);
             if (MeshRepairMetrics.HasSelfIntersections(m)) {
@@ -124,13 +124,15 @@ namespace gs
             if (inner.Status == TetStatus.Cancelled) return cancelled();
             if (inner.Status != TetStatus.Success) return refuse(inner.Error);
             if (Improve && !inner.keep_surface_target_met(inner.Result)) return refuse("more than 1 % of the tets stay below " + KeepSurfacePercentileDegrees.ToString(System.Globalization.CultureInfo.InvariantCulture) + " degrees");
+            var volumes = new TetMeshFidelity(); volumes.MeasureVolumesExactly(inner.Result, solid);
+            if (CancelF()) return cancelled();
             Result = inner.Result; Targets = inner.Targets; Counts = inner.Counts;
             for (int i = 0; i < Result.Vertices.Count; ++i) {
                 Vector3d p = Result.Vertices[i];
                 Result.Vertices[i] = new Vector3d(ExactPoint3.ScaleB(p.x, exponent), ExactPoint3.ScaleB(p.y, exponent), ExactPoint3.ScaleB(p.z, exponent));
             }
             Fidelity = TetMeshFidelity.Measure(Result, Mesh);
-            Judge();
+            Judge(); Fidelity.TakeVolumes(volumes);
             List<string> misses = Misses(Fidelity);
             if (misses.Count > 0) return refuse("the tets do not follow the input: " + string.Join("; ", misses));
             // always, whatever limits are set: the steps before are checked against the joined surface, this against the input as given
