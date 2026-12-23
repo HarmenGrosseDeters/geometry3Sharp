@@ -13,13 +13,11 @@ namespace geometry3Sharp.Tests
     /// </summary>
     static class ExactPlaces
     {
-        /// <summary> the solid parts that lie inside the rest, and the hollow spaces that do not lie inside it ("" if none) </summary>
+        /// <summary> the solid parts that lie inside the rest, and the hollow spaces that do not lie inside it, also a single part that is inside out ("" if none) </summary>
         public static string Wrong(DMesh3 mesh)
         {
             var components = new MeshConnectedComponents(mesh);
             components.FindConnectedT();
-            if (components.Count < 2)
-                return "";
             BigInteger[][] points = Integers(mesh);
             BigInteger[][] corners(int t) { Index3i v = mesh.GetTriangle(t); return new[] { points[v.a], points[v.b], points[v.c] }; }
             List<List<BigInteger[][]>> parts = components.Components.Select(c => c.Indices.Select(corners).ToList()).ToList();

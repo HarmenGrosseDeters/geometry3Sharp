@@ -116,7 +116,7 @@ namespace gs
     /// compared to their size are handled up to the limits of ScaleDisparity (Apply() false beyond, the mesh is kept);
     /// the extent of the whole input is below about 1e154 (ScaleNotFinite). Outside the coordinate range the result is not guaranteed.
     /// </summary>
-    public class MeshRobustRepair
+    public partial class MeshRobustRepair
     {
         /// <summary> input mesh; after a successful Apply() the repaired (or solidified) result </summary>
         public DMesh3 Mesh;
@@ -245,6 +245,15 @@ namespace gs
         public bool WrapLostPartRetry = false;
         /// <summary> the factor on alpha and offset of the retry that gave the result (WrapLostPartRetry): 1 if the default alpha was used or no retry passed </summary>
         public int WrapAlphaEscalation { get; private set; } = 1;
+        /// <summary>
+        /// opt-in (default false): refuse an alpha wrap that leaves out more than 5 % of the input's solid (WrapMissingVolume, #3494). A wrap encloses its input, so a point inside the input and outside the wrap
+        /// is lost volume: the ball passed openings wider than alpha and wrapped both sides of the surface. ThinShellWrap sees that only where the whole wrap is a shell; a solid part beside it hides it. A refused wrap is tried
+        /// again with alpha and offset x2, then x4 (as in WrapLostPartRetry; WrapAlphaEscalation reports the factor); if none passes, Apply() is false and the wrap, not simplified, stays in Mesh. A wrap that passes is untouched, bit for bit.
+        /// WrapMissingVolumeShare is the measured share. See MeshRobustRepairWrapVolume for what counts as inside
+        /// </summary>
+        public bool RefuseWrapMissingVolume = false;
+        /// <summary> RefuseWrapMissingVolume: the share of the input's solid that the alpha wrap of the result leaves out (0 to 1; sampled); NaN if it was not measured (option off, no wrap, or an input without a solid: such a wrap is not refused) </summary>
+        public double WrapMissingVolumeShare { get; private set; } = double.NaN;
         // the factor on alpha and offset in effect for the wrap of the current attempt (1, 2 or 4)
         int wrapAlphaScale = 1;
         /// <summary>
@@ -530,7 +539,12 @@ namespace gs
             /// surface is gone that bounded no solid of the input, eg an open sheet or a fin: no closed result can keep it as it is (only with MarkLostSurface; its
             /// share is LostOpenSurfaceShare). The input's winding number decides, so in a file with contradictory orientations a solid's surface can count here
             /// </summary>
-            OpenSurface = 16
+            OpenSurface = 16,
+            /// <summary>
+            /// narrow space of the input is filled: more than LostSurfaceMarkShare of its surface had empty space beside it and lies inside the result's solid, eg the gap between two walls
+            /// that an alpha wrap closes (only for a result that RepairLostSurface took; LostSurfaceShare does not include it)
+            /// </summary>
+            NarrowSpace = 32
         }
         /// <summary> the known losses of the result of the last Apply() </summary>
         public Losses ResultLosses { get; private set; }
@@ -538,6 +552,17 @@ namespace gs
         public double LostSurfaceShare { get; private set; } = double.NaN;
         /// <summary> MarkLostSurface: the part of LostSurfaceShare that bounded no solid of the input, see Losses.OpenSurface (NaN if not measured) </summary>
         public double LostOpenSurfaceShare { get; private set; } = double.NaN;
+        /// <summary>
+        /// opt-in (default false): measure AddedSurfaceShare. Changes no result; costs one distance query per sample of the result's surface
+        /// </summary>
+        public bool MeasureAddedSurface = false;
+        /// <summary> MeasureAddedSurface: surface of the result counts as added from this distance to the input's surface on, as a share of the diagonal of the input's bounding box </summary>
+        public const double AddedSurfaceTolerance = 0.005;
+        /// <summary>
+        /// MeasureAddedSurface: the share (0 to 1) of the result's area that lies farther than AddedSurfaceTolerance from every triangle of the input, eg the lid over an opening that the repair
+        /// closed. A closed solid needs such surface wherever the input is open, so the number describes the result and does not judge it. NaN if not measured, if there is no result, or if cancelled
+        /// </summary>
+        public double AddedSurfaceShare { get; private set; } = double.NaN;
         /// <summary> the stage that produced the result in Mesh (ResultPath) </summary>
         public enum ResultPaths
         {
@@ -1103,6 +1128,20 @@ namespace gs
         // (MeshRobustRepairLoss). Only else the full reading runs, on a copy, and its result is taken if it is the better one
         bool apply_reported()
         {
+            DMesh3 lossInput = RepairLostSurface || MeasureAddedSurface ? new DMesh3(Mesh) : null;
+            bool ok = apply_keeping_resolves();
+            if (ok && RepairLostSurface)
+                repair_lost_surface(lossInput);     // (a cancel ends the attempts only: the first result is complete)
+            if (MeasureAddedSurface && ResultPath != ResultPaths.None && CancelF() == false) {
+                AddedSurfaceShare = added_surface_share(lossInput, Mesh, AddedSurfaceTolerance * MeshRepairMetrics.TriangleBounds(lossInput).DiagonalLength);
+                end_phase("added_surface");
+            }
+            return ok;
+        }
+
+        // (the attempts of RepairLostSurface run after it, each with its own resolves)
+        bool apply_keeping_resolves()
+        {
             if (resolves != null || DisableApplyCacheOnThisThread)
                 return apply_readings();
             resolves = new MeshRobustRepairResolves();
@@ -1154,6 +1193,8 @@ namespace gs
             c.MeasureResultVolumeIoU = MeasureResultVolumeIoU;
             c.MeasureLostArea = MeasureLostArea;
             c.MarkLostSurface = MarkLostSurface;
+            c.MeasureAddedSurface = MeasureAddedSurface;
+            c.RepairLostSurface = RepairLostSurface;     // (its attempts run once, on the reading that is taken)
             c.FullReading = true;
             bool again = c.apply_one_reading();
             double lossAgain = again ? c.result_loss(given, MeshRobustRepairLoss.HasToBeSolid(ok, Mesh)) : double.PositiveInfinity;
@@ -1247,8 +1288,11 @@ namespace gs
         // what is wrong with the result in Mesh against the input as given: the larger of the shares of its surface and of its solid
         double result_loss(DMesh3 given, Func<Vector3d, bool> nestedSolid = null)
         {
-            return MeshRobustRepairLoss.Share(given, Mesh, lost_area_tolerance(given, stage_term()), CancelF, true, nestedSolid);
+            return MeshRobustRepairLoss.Share(given, Mesh, lost_area_tolerance(given, stage_term()), CancelF, true, nestedSolid,
+                LayersCountAsLost ? 0 : MeshRobustRepairLoss.Layer * MeshRepairMetrics.LargestPartDiagonal(given));
         }
+        /// <summary> (tests, benchmarks) result_loss without MeshRobustRepairLoss.Layer, as before </summary>
+        internal bool LayersCountAsLost;
 
         bool apply_one_reading()
         {
@@ -1287,7 +1331,7 @@ namespace gs
             inputStamp = Mesh.ShapeTimestamp;
             end_phase("pre_input");
             // (#2011) the qualifying curved open sheets capped first; the lost-area report compares with the input as given
-            DMesh3 lostAreaInput = MeasureLostArea || MarkLostSurface ? new DMesh3(given) : null;
+            DMesh3 lostAreaInput = MeasureLostArea || marks_lost_surface ? new DMesh3(given) : null;
             // (the repair changes the mesh in place: the lost parts are described as they are in the input, before the caps; a copy without repeated triangles has the same ids)
             DMesh3 partsInput = lostAreaInput ?? (NoLostPartCheck || MinVolumeIoU <= 0 ? null : new DMesh3(given));
             var partKind = new MeshRobustRepairLostPartKind(partsInput);
@@ -1427,7 +1471,7 @@ namespace gs
                     ok = false;
                 end_phase("lost_area");
             }
-            if (MarkLostSurface && lostAreaInput != null && (ok || ResultPath != ResultPaths.None)) {
+            if (marks_lost_surface && lostAreaInput != null && (ok || ResultPath != ResultPaths.None)) {
                 mark_lost_surface(lostAreaInput, Mesh);      // (a cancel ends the mark only: the result is complete, and its success does not depend on the note)
                 end_phase("lost_surface");
             }
@@ -1460,7 +1504,8 @@ namespace gs
             UsedLostAreaTolerance = LostArea = LostAreaShare = LostAreaMaxDistance = LostOutsideArea = LostOutsideShare = double.NaN;
             if (LostTriangleIds == null || LostTriangleIds.Count > 0)
                 LostTriangleIds = new List<int>();
-            LostSurfaceShare = LostOpenSurfaceShare = double.NaN;
+            LostSurfaceShare = LostOpenSurfaceShare = AddedSurfaceShare = double.NaN;
+            LostSurfaceAttempt = LostSurfaceAttempts.None;
             ResultLosses = Losses.None;
             LostParts = new LostPart[0];
             LostPartsSearched = false;
@@ -1843,6 +1888,8 @@ namespace gs
             c.MeasureResultVolumeIoU = false;       // (measured on the union by this instance)
             c.MeasureLostArea = false;
             c.MarkLostSurface = false;
+            c.RepairLostSurface = false;
+            c.MeasureAddedSurface = false;
             c.LostTriangleIds = new List<int>();
             c.ExactResolveSelfIntersections = new List<int>();
             c.ExactRoundingEdits = new List<Index2i>();
@@ -1924,6 +1971,7 @@ namespace gs
             ClusterCount = clusters.Count;
             clusterStageTerm = stageTerm;
             UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = AcceptedAsGiven = ResolvedOpenInput = false;
+            double worstShare = double.NaN;       // (of the clusters alone: the attempt as a whole is replaced)
             foreach (MeshRobustRepair c in results) {
                 UsedExactResolve |= c.UsedExactResolve;
                 UsedSolidify |= c.UsedSolidify;
@@ -1931,7 +1979,10 @@ namespace gs
                 UsedInput |= c.UsedInput;
                 AcceptedAsGiven |= c.AcceptedAsGiven;
                 ResolvedOpenInput |= c.ResolvedOpenInput;
+                if (c.WrapMissingVolumeShare > worstShare || double.IsNaN(worstShare))
+                    worstShare = c.WrapMissingVolumeShare;
             }
+            WrapMissingVolumeShare = worstShare;
             ResultReason = "";
             return true;
         }
@@ -1962,6 +2013,8 @@ namespace gs
                             ok = true;
                     }
                 }
+                else if (ok == false && UsedAlphaWrap && ResultReason == WrapMissingVolume && retry_wrap_coarser())
+                    ok = true;
             } finally {
                 asGivenCandidates.Clear();
                 lostPartInput = null;
@@ -2070,6 +2123,7 @@ namespace gs
             c.WrapReason = "";
             c.wrapWorkStopped = false;
             c.WrapAlphaEscalation = 1;
+            c.WrapMissingVolumeShare = double.NaN;
             c.ResultReason = "not repaired";
             c.wrapAlphaScale = factor;
             return c;
@@ -2139,7 +2193,7 @@ namespace gs
                 MeshRobustRepair c = carry ? carried_instance(original, wasGiven, factor) : retry_instance(original, wasGiven, factor);
                 RetryInstanceTestHook?.Invoke(c);
                 bool again = carry ? c.wrap_stage(wrapEntry.Input, wrapEntry.SolidifyFrom, wrapEntry.Reference, wrapEntry.SolidifyParts) == true : c.apply_core();
-                bool passed = again && c.UsedAlphaWrap && c.lostPartInput != null && c.CancelF() == false && c.final_lost_part(c.lostPartInput, c.Mesh) == false;
+                bool passed = again && c.UsedAlphaWrap && c.CancelF() == false && (c.lostPartInput == null || c.final_lost_part(c.lostPartInput, c.Mesh) == false);
                 if (passed) {
                     c.WrapAlphaEscalation = factor;
                     c.ResultReason = "";
@@ -2170,6 +2224,7 @@ namespace gs
         void reset_outputs()
         {
             WrapAlphaEscalation = 1;
+            WrapMissingVolumeShare = double.NaN;
             UsedSolidify = false;
             ResultReason = "not repaired";
             UsedInput = false;
@@ -2586,6 +2641,8 @@ namespace gs
                 return true;
             if (CancelF())
                 return false;
+            if (stopBeforeSolidify)
+                return false;
             bool solidified = false;
             if (SkipSolidifyForTests) {
                 Solidify = null;
@@ -2623,7 +2680,7 @@ namespace gs
             end_phase("solidify.check");
             if (SolidifyReason != "" && AlphaWrapFallback) {
                 // (the state the wrap stage needs, kept for the retries of WrapLostPartRetry: they run this stage alone, with the alpha-independent stages above carried over)
-                if (WrapLostPartRetry)
+                if (WrapLostPartRetry || RefuseWrapMissingVolume)
                     wrapEntry = new WrapEntry() { Input = input, SolidifyFrom = solidifyFrom, Reference = reference, SolidifyParts = solidifyParts, LostPartInput = lostPartInput };
                 bool? wrapped = wrap_stage(input, solidifyFrom, reference, solidifyParts);
                 if (wrapped.HasValue)
@@ -2724,6 +2781,19 @@ namespace gs
                 else {
                 AlphaWrapTriangles = AlphaWrap.Result.TriangleCount;
                 DMesh3 raw = AlphaWrap.Result;
+                if (RefuseWrapMissingVolume) {
+                    // (before the simplification, the longest step: a refused wrap does not pay for it)
+                    WrapMissingVolumeShare = MeshRobustRepairWrapVolume.MissingShare(input, reference, raw);
+                    end_phase("wrap.volume");
+                    if (CancelF())
+                        return false;
+                    if (WrapMissingVolumeShare > MeshRobustRepairWrapVolume.MaxMissingShare) {
+                        Mesh = raw;
+                        UsedAlphaWrap = true;
+                        WrapReason = ResultReason = WrapMissingVolume;
+                        return false;
+                    }
+                }
                 if (AlphaWrapSharpFeatures) {
                     var features = new AlphaWrapFeaturePass(new DMesh3(raw, true), wrapFrom, AlphaWrap.UsedAlpha, AlphaWrap.UsedOffset) {
                         CancelF = CancelF, VarifoldCreases = AlphaWrapSharpFeaturesOnSoups, MaxThreads = WrapMaxThreads };
@@ -4106,6 +4176,8 @@ namespace gs
 
         /// <summary> ResultReason when the alpha wrap is a thin shell around the input's surface, which has a solid (volume of the reference more than twice the wrap's): holes wider than alpha that the fill did not close let the ball pass, and the wrap covers both sides of the surface. Apply() is false, the shell is in Mesh </summary>
         public const string ThinShellWrap = "the wrap is a thin shell around the surface (holes wider than alpha: both sides of the surface are wrapped, a thin shell, not the solid; a smaller WrapRelativeAlpha (a larger alpha) closes wider holes, or close the holes first, eg ConfigureRepair with MeshAutoRepair.HoleFillMode)";
+        /// <summary> ResultReason when the alpha wrap leaves out more than 5 % of the input's solid (RefuseWrapMissingVolume) and a wrap with alpha x2 and x4 does too. Apply() is false, the wrap is in Mesh </summary>
+        public const string WrapMissingVolume = "the wrap leaves out a part of the input's solid (openings wider than alpha: both sides of the surface are wrapped; a smaller WrapRelativeAlpha (a larger alpha) closes wider openings)";
         /// <summary> the shell test: the volume of the wrap is at most this many times area * offset (a wrap of both sides of a sheet has volume = area * offset: 2 * offset thick, the area counted on both sides; a solid has the volume of its size) </summary>
         internal const double ThinShellVolumeFactor = 2;
 
