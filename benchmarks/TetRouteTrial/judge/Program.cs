@@ -8,5 +8,14 @@ static class P{ static int Main(string[] a){ var inv=CultureInfo.InvariantCultur
  var faces=new System.Collections.Generic.Dictionary<(int,int,int),(Index3i F,int n)>();
  foreach(Index4i c in tm.Tets) foreach(Index3i f0 in new[]{new Index3i(c.b,c.c,c.d),new Index3i(c.a,c.d,c.c),new Index3i(c.a,c.b,c.d),new Index3i(c.a,c.c,c.b)}){ int[] k={f0.a,f0.b,f0.c}; Array.Sort(k); var key=(k[0],k[1],k[2]); faces[key]=(f0,faces.TryGetValue(key,out var seen)?seen.n+1:1);} 
  foreach(var kv in faces) if(kv.Value.n==1) tm.BoundaryTriangles.Add(kv.Value.F);
+ var (extra,gone)=Exact(tm,m);
  var f=TetMeshFidelity.Measure(tm,m); f.Judge(tm,m); var q=TetMeshQuality.Measure(tm); 
- Console.WriteLine($"{a[3]},tets,{nt},ve,{f.VolumeError.ToString("G4",inv)},excess,{f.ExcessVolume.ToString("G4",inv)},missing,{f.MissingVolume.ToString("G4",inv)},drift,{f.VolumeDrift.ToString("G4",inv)},topo,{f.Topology},dist,{(f.SurfaceDistance/m.CachedBounds.DiagonalLength).ToString("G3",inv)},p1,{q.MinDihedral.Worst1Percent.ToString("G3",inv)},valid,{TetMeshQuality.NotValidReason(tm)??"yes"}"); return 0; } }
+ Console.WriteLine($"{a[3]},tets,{nt},ve,{f.VolumeError.ToString("G4",inv)},excess,{f.ExcessVolume.ToString("G4",inv)},missing,{f.MissingVolume.ToString("G4",inv)},drift,{f.VolumeDrift.ToString("G4",inv)},topo,{f.Topology},dist,{(f.SurfaceDistance/m.CachedBounds.DiagonalLength).ToString("G3",inv)},p1,{q.MinDihedral.Worst1Percent.ToString("G3",inv)},exact,{(extra+gone).ToString("G4",inv)},extra,{extra.ToString("G4",inv)},gone,{gone.ToString("G4",inv)},valid,{TetMeshQuality.NotValidReason(tm)??"yes"}"); return 0; } 
+ static double Vol(DMesh3 m){ double x=0; Vector3d o=default,p=o,q=o,r=o; bool first=true; foreach(int t in m.TriangleIndices()){ m.GetTriVertices(t,ref p,ref q,ref r); if(first){o=p;first=false;} x+=(p-o).Dot((q-o).Cross(r-o)); } return x/6; }
+ // the volume of the tets outside the input and that of the input without tets, over the input's volume, by exact booleans; NaN for an open input or if one does not finish
+ static (double,double) Exact(TetMesh3 tm,DMesh3 m){ var no=(double.NaN,double.NaN); if(!m.IsClosed()) return no;
+  DMesh3 b=tm.ToSurfaceMesh(); if(b.TriangleCount!=tm.BoundaryTriangles.Count) return no; double all=0,both=0;
+  for(int k=0;k<2;++k){ var c=new DMesh3(m,true); if(k==1) c.ReverseOrientation(); DMesh3 part=ExactMeshBoolean.Resolve(c); if(part==null) return no; if(part.TriangleCount==0) continue;
+   var op=new ExactMeshBoolean(b,part,ExactMeshBoolean.Operations.Intersection); if(!op.Compute()) return no; all+=Vol(part); both+=Vol(op.Result); }
+  return all>0?((Vol(b)-both)/all,(all-both)/all):no; }
+}
