@@ -20,7 +20,7 @@ namespace g3
             public bool Even;           // every edge has an even number of triangles (closed modulo 2)
 
             [MethodImpl(JitHints.Optimize)]
-            public static EdgeTable Build(DMesh3 mesh, int[] pos)
+            public static EdgeTable Build(DMesh3 mesh, int[] pos, int[] weights = null)
             {
                 var e = new EdgeTable();
                 int maxT = mesh.MaxTriangleID;
@@ -37,6 +37,7 @@ namespace g3
                     Index3i f = mesh.GetTriangle(t);
                     Index3i w = new Index3i(pos[f.a], pos[f.b], pos[f.c]);
                     e.Welded[t] = w;
+                    int often = weights == null ? 1 : weights[t];
                     for (int k = 0; k < 3; ++k) {
                         int u = w[k], v = w[(k + 1) % 3];
                         if (u == v)
@@ -52,7 +53,7 @@ namespace g3
                         else if (table[j].Count == 1)
                             table[j].Second = 3 * t + k;
                         table[j].Count++;
-                        table[j].Sum += (u < v) ? 1 : -1;
+                        table[j].Sum += (u < v) ? often : -often;
                     }
                 }
                 e.Balanced = true;
@@ -332,7 +333,7 @@ namespace g3
                 // (a sheet's entry is the label of the cell on each side, not a count of crossings)
                 if (stack[i] == null) {
                     if (sheetRole == null || sheetRole[ot.Mesh] == false)
-                        add(ot.Mesh, 1);
+                        add(ot.Mesh, arr.WeightOf(ot.Source));
                 } else {
                     var src = arr.Triangles[ot.Source];
                     foreach (int ti in stack[i]) {
@@ -342,7 +343,7 @@ namespace g3
                         if (RegionClipping && region_listed_before(stack[i], ti))
                             continue;
                         int dot = ExactLimbSigns.Dot(src.NX, src.NY, src.NZ, U.NX, U.NY, U.NZ);
-                        add(U.Mesh, (dot > 0) ? 1 : -1);
+                        add(U.Mesh, (dot > 0) ? arr.WeightOf(ti) : -arr.WeightOf(ti));
                     }
                 }
                 if (sheetFront != null)

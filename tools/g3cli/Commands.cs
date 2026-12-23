@@ -476,11 +476,12 @@ namespace g3cli
                 ["evaluation_limit_reached"] = r.EvaluationLimitReached,
                 ["initial_false_contacts"] = r.InitialFalseContacts,
                 ["remaining_false_contacts"] = r.RemainingFalseContacts,
+                ["remaining_crossed_contacts"] = r.RemainingCrossedContacts,
                 ["vertex_removals"] = r.VertexRemovals,
                 // (infinity: no edit was rejected by the bound)
                 ["smallest_rejected_drift"] = double.IsPositiveInfinity(r.SmallestRejectedDrift) ? null : MeshReport.Num(r.SmallestRejectedDrift),
-                // (only where triangles or contacts are left; a component kept for scale disparity or removed has its place in RemainingDefectAt, but is not a defect of this report)
-                ["remaining_defect_at"] = r.RemainingIntersections + r.RemainingDegenerate + r.RemainingFalseContacts > 0 ? MeshReport.Vec(r.RemainingDefectAt) : null,
+                // (only where triangles or contacts are left, crossed ones where they are a defect; a component kept for scale disparity or removed has its place in RemainingDefectAt, but is not a defect of this report)
+                ["remaining_defect_at"] = r.RemainingIntersections + r.RemainingDegenerate + r.RemainingFalseContacts > 0 || (r.RemainingCrossedContacts > 0 && r.IsClean == false) ? MeshReport.Vec(r.RemainingDefectAt) : null,
             };
         }
 
@@ -892,6 +893,13 @@ namespace g3cli
                 if (invertingRejected > 0)
                     warnings.Add($"{invertingRejected} of {iterations} passes were rolled back because they turned a closed part " +
                         "inside out (edge length far above the wall thickness?): the result is the state after the last pass that kept the orientation");
+                string percent(double ratio) => MathUtil.IsFinite(ratio) ? $"{100 * ratio:F0} %" : "(none)";
+                RemeshLoss loss = report?.Loss ?? RemeshLoss.Compute(input, mesh, len);
+                if (loss.SurfaceLost)
+                    warnings.Add($"the result has lost part of the input's shape: a point of the input is {loss.InputDistanceFound / len:F2} edge lengths away from it" +
+                        (double.IsNaN(loss.VolumeRatio) ? "" : $", and it has {100 * loss.VolumeRatio:F0} % of the volume") +
+                        (loss.PartsLost == 0 ? "" : $"; the volume (or the area, if open) of {loss.PartsLost} parts changed by more than {100 * RemeshLoss.MaxVolumeChange:F0} %; the worst closed part has {percent(loss.WorstPartVolumeRatio)} of its volume, the worst open one {percent(loss.WorstPartAreaRatio)} of its area") +
+                        "; use a smaller edge length, --keep-gaps, or --crease-angle if it is off");
                 MeshFiles.Write(args.String("output"), mesh, args.Bool("binary"), warnings: warnings);
 
                 var o = new JsonObject() { ["input"] = args.String("input"), ["output"] = args.String("output") };
@@ -905,6 +913,13 @@ namespace g3cli
                 o["sharp_vertices_pinned"] = pinnedSharp;
                 o["thickness_sizing"] = thicknessSizing;
                 o["rejected_passes"] = invertingRejected;
+                o["input_distance_found"] = MathUtil.IsFinite(loss.InputDistanceFound) ? loss.InputDistanceFound : null;
+                o["volume_ratio"] = double.IsNaN(loss.VolumeRatio) ? null : loss.VolumeRatio;
+                o["parts_lost"] = report != null ? loss.PartsLost : null;
+                o["parts_not_measured"] = report != null ? loss.PartsNotMeasured : null;
+                o["worst_part_volume_ratio"] = MathUtil.IsFinite(loss.WorstPartVolumeRatio) ? loss.WorstPartVolumeRatio : null;
+                o["worst_part_area_ratio"] = MathUtil.IsFinite(loss.WorstPartAreaRatio) ? loss.WorstPartAreaRatio : null;
+                o["surface_lost"] = loss.SurfaceLost;
                 o["input_mesh"] = MeshReport.Metrics(input, false);
                 o["mesh"] = MeshReport.Metrics(mesh, args.Bool("self_intersections"));
                 if (args.Bool("deviation"))
