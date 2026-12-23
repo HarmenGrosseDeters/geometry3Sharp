@@ -126,15 +126,19 @@ namespace g3 {
                 } else if ( collapse_to == a ) {
                     iKeep = a; iCollapse = b;
                     vNewPos = vA;
-                } else if (KeepNarrowGaps)
+                } else if (KeepNarrowGaps) {
                     vNewPos = vB;
-                else
+                    // a vertex on a knife edge stays: the one beside it goes instead. (Most collapses fail in both directions, which costs less to see than the edge)
+                    if (collapse_stays_near(a, b, ref vB, maxEdgeLen) == false && collapse_stays_near(b, a, ref vA, maxEdgeLen) == false)
+                        goto abort_collapse;
+                    if (on_knife_edge(mesh, a) && on_knife_edge(mesh, b) == false) {
+                        iKeep = a; iCollapse = b;
+                        vNewPos = vA;
+                    }
+                } else
                     vNewPos = get_projected_collapse_position(iKeep, vNewPos);
 
-                if (KeepNarrowGaps && collapse_turns_triangle(iCollapse, iKeep, ref vNewPos))
-                    goto abort_collapse;
-
-                if (SeparateSweeps && collapse_creates_long_edge(a, b, ref vNewPos, maxEdgeLen))
+                if (collapse_stays_near(iCollapse, iKeep, ref vNewPos, maxEdgeLen) == false)
                     goto abort_collapse;
 
                 // a collapse must not create a flat triangle (eg two vertices of a straight feature curve joined
@@ -348,10 +352,10 @@ namespace g3 {
         bool collapse_creates_long_edge(int a, int b, ref Vector3d vNewPos, double maxEdgeLen)
         {
             double max2 = maxEdgeLen * maxEdgeLen;
-            foreach (int v in mesh.VtxVerticesItr(a))
+            foreach (int v in mesh.VtxVerticesFast(a))
                 if (v != b && mesh.GetVertex(v).DistanceSquared(vNewPos) > max2)
                     return true;
-            foreach (int v in mesh.VtxVerticesItr(b))
+            foreach (int v in mesh.VtxVerticesFast(b))
                 if (v != a && mesh.GetVertex(v).DistanceSquared(vNewPos) > max2)
                     return true;
             return false;

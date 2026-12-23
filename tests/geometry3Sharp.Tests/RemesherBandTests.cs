@@ -67,7 +67,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Cylinder();
             double delta = 1e-3 * input.CachedBounds.DiagonalLength;
             DMesh3 m = Remesh(input, 0.08, delta, 6, true, true, r => r.ApplySafePreset());
-            Assert.True(OneSided(m, input, 0.01 * delta) <= delta * (1 + 1e-9));
+            Assert.True(OneSided(m, input, 0.001 * delta) <= delta * (1 + 1e-9));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
         }
 

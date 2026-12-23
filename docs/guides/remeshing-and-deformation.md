@@ -80,9 +80,12 @@ if (report.Loss.SurfaceLost)
 - **`KeepNarrowGaps` (default true; false = the smoothing and collapses of 1.0.324):** Stays closer to the surface, so that narrow gaps stay open and thin walls keep their thickness.
   - Smoothing moves a vertex only within its tangent plane (not with a `CustomSmoothF`). A collapse keeps one of the two vertices and is refused if it would turn a triangle by more than 20 degrees. A flip is refused if a new triangle turns by more than 30 degrees from both old ones.
   - Gain: on two sets of 200 Thingi10K models, 88 % and 85 % fewer sample points in narrow gaps end up filled, and 77 % and 69 % fewer in thin walls end up outside.
-  - Price: about 12 % more triangles and 12 to 15 % more time per model; 1.3 to 2.4 percentage points fewer edges near the target length.
+  - Price: about 12 % more triangles and 12 to 15 % more time per model (without held creases about 40 %, as thin parts that vanished before are now remeshed); 1.3 to 2.4 percentage points fewer edges near the target length.
   - Held rims: of 2,560 remeshed cones and tapered cylinders none crossed itself (108 with false).
-  - Knife edges: a lens thinner than about 3 % of its width, without held creases, crosses itself more often than with false (which shrinks it to about a third of its volume instead). With held creases it does so less often.
+  - Knife edges (the rim of a flat lens, a trailing edge: two sides that meet at less than about 26 degrees): their vertices are not smoothed, and a collapse beside the edge takes the other vertex. On 420 flat lenses, petals and wings without held creases this kept about 96 % of the volume (36 to 48 % with false).
+  - Creases (two edges of a vertex that bend by more than 45 degrees the same way): their vertices move only along the crease, so two boxes with a narrow gap stay apart also without held creases.
+  - Limit: 9 of the 420 results cross themselves (7 with false), with a projection target 15 (80 with false), with held creases 1 (2 with false).
+  - **Hold the sharp edges** (`MeshConstraintUtil.PreserveBoundaryAndFeatures`) whenever a part has thin walls or gaps. On 189 thin Thingi10K models 46 plain results without held edges cross themselves (84 with false), with them 25 (60 with false); `GuardedRemesh` removed the crossings of all of them. A plain `Remesher` does not look for crossings.
   - Open borders and the rims of thin plates are not protected: use `MeshConstraintUtil.PreserveBoundaryAndFeatures` or `FixAllBoundaryEdges` for them.
   - No guarantee: a gap far narrower than the target edge length can still close where creases meet. `g3cli remesh --keep-gaps false` turns it off. `RegionRemesher`, `EdgeLoopRemesher`, `RemesherPro`, the quad mesher and the terrain safety lines start with false.
 - **`ApplySafePreset()` (opt-in):** Sets `MinTriangleQuality = 0.2` and `PreventSelfIntersections = true`.

@@ -281,7 +281,7 @@ namespace geometry3Sharp.Tests
             double[] ms = new double[2];
             foreach (bool on in new[] { false, true }) {
                 var m = new DMesh3(input);
-                var r = new Remesher(m) { SmoothSpeedT = 0.5, PreventSelfIntersections = true, CheckedPasses = on };
+                var r = new Remesher(m) { KeepNarrowGaps = false /* (with it this shell does not cross itself, and no pass is repeated) */, SmoothSpeedT = 0.5, PreventSelfIntersections = true, CheckedPasses = on };
                 r.SetTargetEdgeLength(edge);
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 for (int pass = 0; pass < 4; ++pass) r.BasicRemeshPass();
