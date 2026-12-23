@@ -360,6 +360,7 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(1e-6, 0)]
         [InlineData(1e-9, 0)]
+        [InlineData(1e-15, 0)]
         [InlineData(0, 1e5)]
         [InlineData(0, 8e5)]
         public void MovedSeeds_KeepTheCutsInPlace(double gap, double far)
@@ -379,16 +380,11 @@ namespace geometry3Sharp.Tests
             var f = Run(solid, seeds, 0);
             CheckPieces(solid, f, 1e-5, 1e-5);
             Assert.True(f.SeedsMoved);
-            var trees = f.Pieces.Select(p => new DMeshAABBTree3(p.Mesh, true)).ToList();
-            var random = new Random(5);
-            for (int n = 0; n < 400; ++n) {
-                var q = new Vector3d(random.NextDouble() - .5, random.NextDouble() - .5, random.NextDouble() - .5);
-                for (int i = 0; i < trees.Count; ++i) {
-                    if (trees[i].WindingNumber(q) <= 0.5)
-                        continue;
-                    Vector3d own = seeds[f.Pieces[i].SeedIndex];
+            // every corner of a piece lies on its own side of the middle planes, up to the rounding (1e-5)
+            foreach (var p in f.Pieces) {
+                Vector3d own = seeds[p.SeedIndex];
+                foreach (Vector3d q in p.Mesh.Vertices()) {
                     foreach (Vector3d s in seeds.Where(s => s != own)) {
-                        // how far the point lies beyond the middle plane of the two seeds
                         double beyond = (s - own).Dot((q - s) + (q - own)) / (2 * s.Distance(own));
                         Assert.True(beyond <= 1e-5, $"{q} is {beyond} beyond the cut of its seed");
                     }
