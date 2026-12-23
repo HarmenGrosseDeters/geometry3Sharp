@@ -119,76 +119,102 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        const double SheetX0 = 7104.5, SheetY0 = 5600.5, SheetBottom = -300, SheetTop = 100;
+
+        // a box about the point at, turned by the angle about z, with the lengths along its own axes and a top that rises by slope along the first of them
+        static DMesh3 SheetBox(Vector3d at, double angle, double length, double width, double height, double slope = 0)
+        {
+            var g = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, 0.5 * new Vector3d(length, width, height)) }; g.Generate(); DMesh3 m = g.MakeDMesh();
+            double c = Math.Cos(angle), s = Math.Sin(angle);
+            foreach (int v in m.VertexIndices().ToList()) {
+                Vector3d p = m.GetVertex(v);
+                if (p.z > 0) p.z += slope * p.x;
+                m.SetVertex(v, at + new Vector3d(c * p.x - s * p.y, s * p.x + c * p.y, p.z));
+            }
+            if (ExactDigWorld.SignedVolume(m) < 0) m.ReverseOrientation();
+            return m;
+        }
+
+        static DMesh3 SheetChunk(double width)
+        {
+            return SheetBox(new Vector3d(SheetX0 + width / 2, SheetY0 + 8, 0.5 * (SheetBottom + SheetTop)), 0, width, 16, SheetTop - SheetBottom);
+        }
+
+        // the columns book the exact volume, and as much of it above every height as was removed there
+        static void AssertBooksByHeight(DMesh3 before, DMesh3 after, double volume, Func<double, double> removedAbove)
+        {
+            var (columns, area) = ExactDigWorld.RemovedColumns(before, after, new List<(double, double, double, double)>(), volume);
+            Assert.InRange(columns.Sum(c => c.zTop - c.zBot) * area, volume * (1 - 1e-12), volume * (1 + 1e-12));
+            for (double z = SheetBottom + 0.1; z < SheetTop + 20; z += 3.7) {
+                double booked = columns.Sum(c => Math.Max(0, c.zTop - Math.Max(z, c.zBot))) * area, step = removedAbove(z - ExactDigWorld.ProfileStepM) - removedAbove(z + ExactDigWorld.ProfileStepM);
+                Assert.InRange(booked, removedAbove(z) - step - 1e-6 * volume, removedAbove(z) + step + 1e-6 * volume);
+            }
+        }
+
         // the columns of a sheet taken off a 16 m chunk, far from the origin: they lie in the sheet and reach over its whole height, so that every layer gets its share
         [Theory]
-        [InlineData(0.3, 0, 64)]        // missed by the 1 m columns
-        [InlineData(0.3, 1.0, 64)]      // the 1 m columns count it as a full metre
-        [InlineData(0.8, 0.8, 0)]       // the 1 m columns are near enough: they are kept, scaled
-        [InlineData(0.01, 0, 2)]        // the 4 x 4 columns are shifted from row to row: some meet it
-        [InlineData(1e-4, 0, 1)]
-        public void RemovedColumns_LieInTheSheet_AndStandForItsVolume(double thickness, double coarseWidth, int minColumns)
+        [InlineData(0.3, 0)]        // missed by the 1 m columns
+        [InlineData(0.3, 1.0)]      // the 1 m columns count it as a full metre
+        [InlineData(0.8, 0.8)]      // the 1 m columns are near enough: they are kept, scaled
+        [InlineData(0.01, 0)]
+        [InlineData(1e-4, 0)]
+        public void RemovedColumns_LieInTheSheet_AndStandForItsVolume(double thickness, double coarseWidth)
         {
-            const double x0 = 7104.5, y0 = 5600.5, zBottom = -300, zTop = 100;
-            DMesh3 Box(double width) { var g = new TrivialBox3Generator { Box = new Box3d(new Vector3d(x0 + width / 2, y0 + 8, (zBottom + zTop) / 2), new Vector3d(width / 2, 8, (zTop - zBottom) / 2)) }; g.Generate(); return g.MakeDMesh(); }
-            DMesh3 before = Box(16), after = Box(16 - thickness);
+            DMesh3 before = SheetChunk(16), after = SheetChunk(16 - thickness);
             double volume = ExactDigWorld.SignedVolume(before) - ExactDigWorld.SignedVolume(after);
-            if (volume < 0) { before.ReverseOrientation(); after.ReverseOrientation(); volume = -volume; }
-            var cells = Enumerable.Range(0, 256).Select(i => (7104 + i % 16, 5600 + i / 16)).ToList();
-            var coarse = coarseWidth == 0 ? new List<(double, double, double, double)>() : Enumerable.Range(0, 16).Select(i => (x0 + 16 - 0.1, y0 + i + 0.3, zTop, coarseWidth == 1.0 ? zBottom : zTop - 1)).ToList();
-            var (columns, area) = ExactDigWorld.RemovedColumns(before, new DMeshAABBTree3(before, true), after, new DMeshAABBTree3(after, true), cells, coarse,
-                coarseWidth == 0.8 ? 14.0 : volume, 7120, 5616, 200);
+            var coarse = coarseWidth == 0 ? new List<(double, double, double, double)>()
+                : Enumerable.Range(0, 16).Select(i => (SheetX0 + 16 - 0.1, SheetY0 + i + 0.3, SheetTop, coarseWidth == 1.0 ? SheetBottom : SheetTop - 1)).ToList();
+            var (columns, area) = ExactDigWorld.RemovedColumns(before, after, coarse, coarseWidth == 0.8 ? 14.0 : volume);
             if (coarseWidth == 0.8) { Assert.Same(coarse, columns); Assert.Equal(14.0 / 16, area, 12); return; }
-            Assert.True(columns.Count >= minColumns, $"{columns.Count}");
             Assert.Equal(volume, columns.Sum(c => c.zTop - c.zBot) * area, 8);
-            foreach (var (x, y, top, bottom) in columns) {
-                Assert.InRange(x, x0 + 16 - thickness - 1e-3, x0 + 16 + 1e-3);
-                Assert.InRange(y, y0, y0 + 16);
-                if (minColumns > 1) { Assert.Equal(zTop, top, 6); Assert.Equal(zBottom, bottom, 6); }
-                else { Assert.Equal(y0 + 8, y, 2); Assert.Equal(-100, 0.5 * (top + bottom), 1); }
+            Assert.InRange(columns.Max(c => c.zTop), SheetTop - 1e-3, SheetTop + 1e-3);
+            Assert.InRange(columns.Min(c => c.zBot), SheetBottom - 1e-3, SheetBottom + 1e-3);
+            foreach (var (x, y, _, _) in columns) {
+                Assert.InRange(x, SheetX0 + 16 - thickness - 1e-3, SheetX0 + 16 + 1e-3);
+                Assert.Equal(SheetY0 + 8, y, 2);
             }
-            Assert.Empty(ExactDigWorld.RemovedColumns(before, new DMeshAABBTree3(before, true), before, new DMeshAABBTree3(before, true), cells, coarse, 0, 7120, 5616, 200).columns);
-            Assert.Empty(ExactDigWorld.RemovedColumns(before, new DMeshAABBTree3(before, true), before, new DMeshAABBTree3(before, true), cells, coarse, -1e-3, 7120, 5616, 200).columns);
+            AssertBooksByHeight(before, after, volume, z => volume * Math.Clamp((SheetTop - z) / (SheetTop - SheetBottom), 0, 1));
+            Assert.Empty(ExactDigWorld.RemovedColumns(before, before, coarse, 0).columns);
+            Assert.Empty(ExactDigWorld.RemovedColumns(before, before, coarse, -1e-3).columns);
         }
 
-        // the same for a sheet of 1 cm along the other axis
+        // sheets of 1 mm to 0.3 m at random angles and places, with a level and with a sloping top: samples at fixed places miss many of them (review of #3458). Every height gets its volume
         [Fact]
-        public void RemovedColumns_AThinSheetAlongX_IsMetByColumns()
+        public void RemovedColumns_SheetsAtRandomAngles_EveryHeightGetsItsVolume()
         {
-            DMesh3 Box(double depth) {
-                var g = new TrivialBox3Generator { Box = new Box3d(new Vector3d(7112.5, 5600.5 + depth / 2, -100), new Vector3d(8, depth / 2, 200)) }; g.Generate(); DMesh3 m = g.MakeDMesh();
-                if (ExactDigWorld.SignedVolume(m) < 0) m.ReverseOrientation();
-                return m;
-            }
-            DMesh3 before = Box(16), after = Box(15.99);
-            var (columns, area) = ExactDigWorld.RemovedColumns(before, new DMeshAABBTree3(before, true), after, new DMeshAABBTree3(after, true),
-                Enumerable.Range(0, 256).Select(i => (7104 + i % 16, 5600 + i / 16)).ToList(), new List<(double, double, double, double)>(), 64, 7120, 5616, 200);
-            Assert.True(columns.Count >= 2, $"{columns.Count}");
-            Assert.Equal(64, columns.Sum(c => c.zTop - c.zBot) * area, 8);
-            foreach (var (x, y, top, bottom) in columns) {
-                Assert.InRange(y, 5616.49 - 1e-3, 5616.5 + 1e-3);
-                Assert.Equal(100, top, 6); Assert.Equal(-300, bottom, 6);
+            var rnd = new Random(3458);
+            for (int k = 0; k < 200; ++k) {
+                double length = new[] { 1.0, 4.0, 11.0 }[k % 3], thickness = new[] { 0.001, 0.02, 0.06, 0.12, 0.3 }[k % 5], height = 5 + 90 * rnd.NextDouble(), angle = Math.PI * rnd.NextDouble();
+                double slope = k % 2 == 0 ? 0 : 0.7 * (2 * rnd.NextDouble() - 1);
+                var at = new Vector3d(SheetX0 + 8 + 2 * rnd.NextDouble(), SheetY0 + 8 - 2 * rnd.NextDouble(), 20 * rnd.NextDouble() - 100);
+                DMesh3 after = SheetBox(new Vector3d(SheetX0 + 8, SheetY0 + 8, SheetBottom + 5), 0, 16, 16, 10), before = new DMesh3(after);
+                new MeshEditor(before).AppendMesh(SheetBox(at, angle, length, thickness, height, slope));
+                // (above z: the part of the length whose top is above z, up to there; summed in 2,000 slices)
+                double Above(double z) {
+                    double sum = 0;
+                    for (int i = 0; i < 2000; ++i) sum += Math.Max(0, at.z + height / 2 + slope * length * ((i + 0.5) / 2000 - 0.5) - Math.Max(z, at.z - height / 2));
+                    return sum / 2000 * length * thickness;
+                }
+                AssertBooksByHeight(before, after, length * thickness * height, Above);
+                var (columns, _) = ExactDigWorld.RemovedColumns(before, after, new List<(double, double, double, double)>(), length * thickness * height);
+                Assert.All(columns, c => Assert.True(new Vector2d(c.x - at.x, c.y - at.y).Length < 0.1 * length, $"{c.x - at.x} {c.y - at.y}"));
             }
         }
 
-        // a plate too thin for all columns, away from the middle of the chunk in every direction: booked where it was
+        // ground that the cut left alone but that got other triangles, sloping, does not count: its parts cancel
         [Fact]
-        public void RemovedColumns_APlateThatNoColumnMeets_IsBookedAtItsCentroid()
+        public void VolumeAbove_IsTheSameForAnotherTriangulation()
         {
-            DMesh3 Box(Vector3d centre, Vector3d half) {
-                var g = new TrivialBox3Generator { Box = new Box3d(centre, half) }; g.Generate(); DMesh3 m = g.MakeDMesh();
-                if (ExactDigWorld.SignedVolume(m) < 0) m.ReverseOrientation();
-                return m;
+            DMesh3 m = SheetBox(new Vector3d(SheetX0 + 8, SheetY0 + 8, 0), 0.3, 16, 16, 40, 0.4), split = new DMesh3(m);
+            var rnd = new Random(1);
+            for (int k = 0; k < 60; ++k) {
+                var tris = split.TriangleIndices().ToList();
+                Assert.Equal(MeshResult.Ok, split.PokeTriangle(tris[rnd.Next(tris.Count)], out _));
             }
-            var at = new Vector3d(7114.501, 5604.5, -10);
-            DMesh3 after = Box(new Vector3d(7107.5, 5608.5, -100), new Vector3d(3, 8, 200)), before = new DMesh3(after);
-            new MeshEditor(before).AppendMesh(Box(at, new Vector3d(5e-4, 2, 40)));
-            new MeshEditor(before).AppendMesh(Box(new Vector3d(7120, 5608.5, 0), new Vector3d(0.5, 1, 1))); new MeshEditor(after).AppendMesh(Box(new Vector3d(7120, 5608.5, 0), new Vector3d(0.5, 1, 1)));
-            double volume = 1e-3 * 4 * 80;
-            var (columns, area) = ExactDigWorld.RemovedColumns(before, new DMeshAABBTree3(before, true), after, new DMeshAABBTree3(after, true),
-                Enumerable.Range(0, 256).Select(i => (7104 + i % 16, 5600 + i / 16)).ToList(), new List<(double, double, double, double)>(), volume, 7120, 5616, 200);
-            var (x, y, top, bottom) = Assert.Single(columns);
-            Assert.Equal(volume, (top - bottom) * area, 9);
-            Assert.Equal(at.x, x, 2); Assert.Equal(at.y, y, 2); Assert.Equal(at.z, 0.5 * (top + bottom), 2);
+            double[] a = ExactDigWorld.VolumeAbove(m, -30, 300), b = ExactDigWorld.VolumeAbove(split, -30, 300);
+            Assert.Equal(ExactDigWorld.SignedVolume(m), a[0], 6);
+            Assert.Equal(0, a[299]);
+            for (int k = 0; k < 300; ++k) Assert.InRange(a[k] - b[k], -1e-8, 1e-8);
         }
 
         // CONSTRUCTED STATE, not reachable by real cuts: the speculative context's overlay holds lower ground along the cutter's in-plane face than the chunks that were built before it. The

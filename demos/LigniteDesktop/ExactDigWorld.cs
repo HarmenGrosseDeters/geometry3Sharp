@@ -644,35 +644,20 @@ namespace LigniteDesktop
         /// <summary>
         /// The columns that book the volume <paramref name="exactM3"/> which a cut removed from one chunk, and the plan area each of them stands for: columns times area is exactly that volume.
         /// One column per 1 m cell (<paramref name="coarse"/>) shows which layers were cut, but a sheet of ground thinner than a cell can lie between all columns or fill too many of them
-        /// (#3415). If the columns alone are off by more than a factor of 1.5, the cells are sampled again 4 x 4, each row shifted against the next; if that misses the sheet as well, the volume is booked at its centroid.
+        /// (#3415). If the columns alone are off by more than a factor of 1.5, the volume is split by height instead: the exact volume of every step of <see cref="ProfileStepM"/> is booked in
+        /// that step, at the centroid's x and y. No sheet is too thin for that, at any angle; what it leaves out is the dip of the layers across the piece.
         /// </summary>
-        internal static (List<(double x, double y, double zTop, double zBot)> columns, double areaM2) RemovedColumns(DMesh3 before, DMeshAABBTree3 beforeTree, DMesh3 after, DMeshAABBTree3 afterTree,
-            List<(int x, int y)> cells, List<(double x, double y, double zTop, double zBot)> coarse, double exactM3, int x1, int y1, double zRay)
+        internal static (List<(double x, double y, double zTop, double zBot)> columns, double areaM2) RemovedColumns(DMesh3 before, DMesh3 after,
+            List<(double x, double y, double zTop, double zBot)> coarse, double exactM3)
         {
             if (!(exactM3 > VolumeNoiseM3)) return (new List<(double, double, double, double)>(), 0);
             static double Length(List<(double x, double y, double zTop, double zBot)> l) { double s = 0; foreach (var c in l) s += c.zTop - c.zBot; return s; }
             double sampled = Length(coarse);
             if (sampled <= 1.5 * exactM3 && exactM3 <= 1.5 * sampled) return (coarse, exactM3 / sampled);
 
-            const int N = 4;
-            var fine = new List<(double, double, double, double)>();
-            var scratch = new List<int>();
-            foreach (var (x, y) in cells) {
-                if (x >= x1 || y >= y1) continue;       // (a sample on the chunk's far seam: its cell belongs to the neighbour)
-                for (int k = 0; k < N * N; ++k) {
-                    // (each row is shifted against the next one by the golden ratio: a thin sheet along an axis cannot lie between all of them)
-                    double gx = (y * N + k / N) * 0.6180339887498949, gy = (x * N + k % N) * 0.6180339887498949;
-                    double px = x + 0.5 + (k % N + gx - Math.Floor(gx)) / N, py = y + 0.5 + (k / N + gy - Math.Floor(gy)) / N;
-                    var hOld = ColumnHits(before, beforeTree, px, py, zRay, scratch);
-                    var hNew = ColumnHits(after, afterTree, px, py, zRay, scratch);
-                    if (hOld.Count % 2 == 0 && hNew.Count % 2 == 0) AddRemoved(fine, px, py, hOld, hNew);
-                }
-            }
-            sampled = Length(fine) / (N * N);
-            if (sampled <= 1.5 * exactM3 && exactM3 <= 1.5 * sampled) return (fine, exactM3 / Length(fine));
-
             // the centroid from the first moments, about a point of the chunk (smaller rounding than about the world's origin)
-            Vector3d o = before.CachedBounds.Center;
+            AxisAlignedBox3d box = before.CachedBounds;
+            Vector3d o = box.Center;
             Vector3d Moment(DMesh3 m) {
                 Vector3d sum = Vector3d.Zero;
                 foreach (int t in m.TriangleIndices()) {
@@ -683,9 +668,62 @@ namespace LigniteDesktop
                 return sum;
             }
             Vector3d at = o + (Moment(before) - Moment(after)) / exactM3;
-            AxisAlignedBox3d box = before.CachedBounds;
-            at = new Vector3d(Math.Clamp(at.x, box.Min.x, box.Max.x), Math.Clamp(at.y, box.Min.y, box.Max.y), Math.Clamp(at.z, box.Min.z, box.Max.z));
-            return (new List<(double, double, double, double)> { (at.x, at.y, at.z + 0.5, at.z - 0.5) }, exactM3);
+            double x = Math.Clamp(at.x, box.Min.x, box.Max.x), y = Math.Clamp(at.y, box.Min.y, box.Max.y);
+
+            double z0 = Math.Floor(box.Min.z / ProfileStepM) * ProfileStepM;
+            int steps = (int)Math.Ceiling((box.Max.z - z0) / ProfileStepM) + 1;
+            double[] was = VolumeAbove(before, z0, steps), now = VolumeAbove(after, z0, steps);
+            double most = 0;
+            for (int k = 0; k < steps; ++k) {
+                was[k] = was[k] - now[k] - (k + 1 < steps ? was[k + 1] - now[k + 1] : 0);     // (removed within step k)
+                most = Math.Max(most, was[k]);
+            }
+            // (all columns stand for the same area: a step with less volume gets a shorter one, in its middle)
+            var profile = new List<(double, double, double, double)>();
+            for (int k = 0; k < steps; ++k) {
+                if (!(was[k] > 1e-9)) continue;     // (rounding)
+                double middle = z0 + (k + 0.5) * ProfileStepM, half = 0.5 * ProfileStepM * was[k] / most;
+                profile.Add((x, y, middle + half, middle - half));
+            }
+            return (profile, exactM3 / Length(profile));
+        }
+
+        /// <summary> height (m) of the steps in which <see cref="RemovedColumns"/> splits a thin piece: a layer border inside a step is off by less than that </summary>
+        internal const double ProfileStepM = 0.25;
+
+        /// <summary>
+        /// The volume of a closed solid above each of the heights z0 + k * <see cref="ProfileStepM"/>: the sum over its triangles of the integral of max(z - height, 0) over their plan area (signed,
+        /// up is positive). It is linear in the surface, so ground that a cut left alone cancels, also where its triangles changed; vertical triangles have no plan area.
+        /// </summary>
+        internal static double[] VolumeAbove(DMesh3 mesh, double z0, int count)
+        {
+            var above = new double[count];
+            var area = new double[count];       // (of the triangles wholly above the height; and area times mean height)
+            var lift = new double[count];
+            foreach (int t in mesh.TriangleIndices()) {
+                Index3i f = mesh.GetTriangle(t);
+                Vector3d p = mesh.GetVertex(f.a), u = mesh.GetVertex(f.b) - p, v = mesh.GetVertex(f.c) - p;
+                double s = 0.5 * (u.x * v.y - u.y * v.x);
+                if (s == 0) continue;
+                double a = p.z - z0, b = a + u.z, c = a + v.z;
+                if (a > b) (a, b) = (b, a);
+                if (b > c) (b, c) = (c, b);
+                if (a > b) (a, b) = (b, a);
+                double mean = (a + b + c) / 3;
+                int k = Math.Min(count - 1, (int)Math.Floor(a / ProfileStepM));
+                if (k >= 0) { area[k] += s; lift[k] += s * mean; }
+                for (k = Math.Max(k + 1, 0); k < count && k * ProfileStepM < c; ++k) {
+                    double h = k * ProfileStepM;        // (a <= h < c)
+                    above[k] += h >= b ? s * (c - h) * (c - h) * (c - h) / (3 * (c - a) * (c - b))
+                        : s * (mean - h + (h - a) * (h - a) * (h - a) / (3 * (b - a) * (c - a)));
+                }
+            }
+            double areaSum = 0, liftSum = 0;
+            for (int k = count - 1; k >= 0; --k) {
+                areaSum += area[k]; liftSum += lift[k];
+                above[k] += liftSum - areaSum * k * ProfileStepM;
+            }
+            return above;
         }
 
         /// <summary>
@@ -1392,7 +1430,7 @@ namespace LigniteDesktop
                     AddRemoved(rem, bx, by, hOld, hNew);
                 }
                 newTop[i] = tops;
-                (removedCol[i], columnArea[i]) = RemovedColumns(chunks[i].Mesh, oldTrees[i], mesh, trees[i], owned[i], rem, before[i] - after[i], x1, y1, zRay);
+                (removedCol[i], columnArea[i]) = RemovedColumns(chunks[i].Mesh, mesh, rem, before[i] - after[i]);
             });
             Lap("dig.view");
 
