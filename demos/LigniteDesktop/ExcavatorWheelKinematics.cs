@@ -440,7 +440,7 @@ namespace LigniteDesktop
             //    For extreme high-fun-speed bursts (> 16 segments in a single tick, e.g. 60x..360x), collapse
             //    contiguous co-directional sub-degree steps into bounded chord spans (<= 0.05 rad slew / <= 0.04 rad pitch / <= 3 m move)
             //    so union complexity stays O(1) per sweep degree and never explodes memory or CPU.
-            IReadOnlyList<WheelSweepSegment> effective = dedup.Count <= 16 ? dedup : CompressHighSpeedChords(dedup);
+            IReadOnlyList<WheelSweepSegment> effective = dedup.Count <= 16 ? dedup : CompressSweeps(dedup);
 
             var pieces = new List<DMesh3>(effective.Count);
             for (int i = 0; i < effective.Count; ++i) {
@@ -467,7 +467,8 @@ namespace LigniteDesktop
         static bool IsStationaryDuplicate(WheelSweepSegment prev, WheelSweepSegment cur)
             => SamePose(cur.StartPose, cur.EndPose) && SamePose(prev.EndPose, cur.EndPose);
 
-        static List<WheelSweepSegment> CompressHighSpeedChords(List<WheelSweepSegment> segs)
+        /// <summary> Joins connected pieces of one motion into chords of at most 0.055 rad slew, 0.045 rad pitch and 3 m travel. </summary>
+        internal static List<WheelSweepSegment> CompressSweeps(List<WheelSweepSegment> segs)
         {
             const float maxChordSlewRad = 0.055f;   // ~3.15 deg (sagitta < 0.03 m at 85 m reach)
             const float maxChordPitchRad = 0.045f;

@@ -68,6 +68,7 @@ namespace geometry3Sharp.Tests
         public void InTheFace_TheWheelDigsNoFasterThanTheMachine_AndSaysSo()
         {
             var m = Machine(MathF.PI * 0.5f);   // boom into the face
+            m.engine.LimitDigRate = true;
             const float scale = 30f;
             double capacityPerSec = ExcavatorSpec.Bagger288.CapacityLooseM3PerHour / (SpreaderAgent.SwellFactor * 3600.0);
             double removed = 0.0, simSeconds = 0.0;
@@ -137,6 +138,7 @@ namespace geometry3Sharp.Tests
         public void DrivingAndSwingingInTheFace_BothMove()
         {
             var m = Machine(MathF.PI * 0.5f);
+            m.engine.LimitDigRate = true;
             var snap = m.store.LatestHeightSnapshot;
             var startPos = m.engine.Pos;
             float startSlew = m.engine.BoomSlew;
@@ -212,6 +214,83 @@ namespace geometry3Sharp.Tests
             pose = m.engine.StepFrame(1f / 60f, 360f, new ManualControlInput { DriveThrottle = -1f, PitchInput = -1f }, snap);
             Assert.Equal(EgoReasons.BoomAtTop, pose.LocalRefusalReason);
             Assert.Null(pose.RefusalSpot);
+        }
+
+        static double LoweredM2(DgmTileStore.TerrainHeightSnapshot before, DgmTileStore.TerrainHeightSnapshot after)
+        {
+            int n = 0;
+            for (int y = 300; y < 500; ++y)
+                for (int x = 380; x < 620; ++x)
+                    if (before.SampleHeight(x + 0.5, y + 0.5) - after.SampleHeight(x + 0.5, y + 0.5) > 0.5f) n++;
+            return n;
+        }
+
+        [Theory]
+        [InlineData(10f, false)]
+        [InlineData(60f, false)]
+        [InlineData(356f, false)]
+        [InlineData(356f, true)]
+        public void SwingingThroughTheFace_TheGroundChangesAtOnce(float scale, bool fun)
+        {
+            var m = Machine(MathF.PI * 0.5f - 0.3f);
+            var before = m.store.CaptureHeightSnapshot();
+            double removed = 0.0;
+            for (int f = 1; f <= 240; ++f) {   // 4 real seconds
+                m.engine.StepFrame(1f / 60f, scale, new ManualControlInput { SlewInput = 1f, WheelOn = true, ReallyFunMode = fun }, m.store.LatestHeightSnapshot);
+                if (f % 2 == 0) {
+                    var touched = new HashSet<int>();
+                    removed += m.ctrl.ProcessEgoEngineStep(m.unit, m.engine, scale / 30f, 1f / 30f, m.store, m.net, touched).RemovedBankM3;
+                    if (touched.Count > 0) m.store.CaptureHeightSnapshot();
+                    m.net.Step(scale / 30f, _ => null);
+                }
+            }
+            Assert.True(removed > 300.0, $"removed {removed:F0} m3");
+            Assert.True(LoweredM2(before, m.store.LatestHeightSnapshot) > 50, "the ground did not change");
+        }
+
+        [Theory]
+        [InlineData(60f)]
+        [InlineData(356f)]
+        public void WhenTheCutterIsSlow_TheMachineWaits_AndTheQueueStaysShort(float scale)
+        {
+            var m = Machine(-MathF.PI * 0.5f);
+            var snap = m.store.LatestHeightSnapshot;
+            m.ctrl.ProcessEgoEngineStep(m.unit, m.engine, 1f, 1f / 30f, m.store, m.net, new HashSet<int>());
+            var input = new ManualControlInput { SlewInput = 1f, WheelOn = true, ReallyFunMode = true };
+            for (int f = 0; f < 600; ++f) m.engine.StepFrame(1f / 60f, scale, input, snap);   // 10 s without a cut
+            Assert.Equal(EgoReasons.WaitingForCut, m.engine.ActiveRefusalReason);
+            var pending = m.engine.GetPendingOverlaySweeps();
+            Assert.InRange(pending.Length, 1, 120);
+            float held = m.engine.BoomSlew;
+            m.ctrl.ProcessEgoEngineStep(m.unit, m.engine, 1f, 1f / 30f, m.store, m.net, new HashSet<int>());
+            m.engine.StepFrame(1f / 60f, scale, input, snap);
+            Assert.NotEqual(held, m.engine.BoomSlew);
+        }
+
+        [Fact]
+        public void AFailedCut_BooksNothing_AndTheNextOneWorks()
+        {
+            var m = Machine(MathF.PI * 0.5f - 0.3f);
+            var input = new ManualControlInput { SlewInput = 1f, WheelOn = true };
+            ManualStepResult Run()
+            {
+                for (int f = 0; f < 30; ++f) m.engine.StepFrame(1f / 60f, 10f, input, m.store.LatestHeightSnapshot);
+                var r = m.ctrl.ProcessEgoEngineStep(m.unit, m.engine, 6f, 0.5f, m.store, m.net, new HashSet<int>());
+                m.store.CaptureHeightSnapshot();
+                return r;
+            }
+            Assert.True(Run().RemovedBankM3 > 0.0);
+            double booked = m.unit.ManualExcavatedBankM3;
+            m.store.ExactWorld.TestHook = (_, _, _, _) => throw new InvalidOperationException("boom");
+            var failed = Run();
+            Assert.Equal(0.0, failed.RemovedBankM3);
+            Assert.Equal(booked, m.unit.ManualExcavatedBankM3);
+            Assert.StartsWith(EgoReasons.CutFailedPrefix, failed.RefusalReason);
+            Assert.Empty(m.engine.GetPendingOverlaySweeps());
+            m.store.ExactWorld.TestHook = null;
+            double removed = 0.0;
+            for (int i = 0; i < 4; ++i) removed += Run().RemovedBankM3;
+            Assert.True(removed > 0.0);
         }
     }
 }
