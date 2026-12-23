@@ -1535,12 +1535,12 @@ directions and sizes room times powers of two, so a 2^k scale gives the same res
   (the tunnel demo does, and its pinned result moved with the stage on). Set to true it runs without `StrictRounding` too: an unclean result can become clean, or stay unclean and be another mesh; a clean one is the same bit for bit.
 - `SolidBooleanPipeline`: off in every run of the route. After the last step that `AutomaticSteps` allows has failed with `RoundingNotClean` and a crossing or contact was left, the route is run once more with it on (step `ConflictSearch`). If that fails too, the
   first failure is the result.
-- `MeshMiteredOffset`: the same, one last run after its own repeats (`ConflictRuns`), also where only degenerate triangles were left (#2641): the joint sample of 9.4 repairs them. Of 1,033 offsets of
+- `MeshMiteredOffset`: the same, one last run after its own repeats (`ConflictRuns`), also where only degenerate triangles were left (#2641): the joint sample of 9.5 repairs them. Of 1,033 offsets of
   generated blocks with a gently waved top 16 needed it, and all 16 succeed and pass the final check (`MeshMiteredOffsetDegenerateLeftTests`).
 - `MeshRobustRepair`, `MeshConvexDecomposition`, `MeshSheetExtension`, `ExactMeshMinkowskiSum`: off, because they go on from an unclean union in another way. `ExactMeshSweptVolume` has no such way (an unclean union is its failure), so it is on.
 
 **Result.** The terrain replay (`benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv --survey`): 6 failed chunks before, 2 after. The two are other causes:
-- A zero-length edge in the neck of a handle (9.1.2): two vertices are not enough, a search with three or four found clean positions (repaired by 9.4).
+- A zero-length edge in the neck of a handle (9.1.2): two vertices are not enough, a search with three or four found clean positions (repaired by 9.5).
 - A chunk whose three booleans are exact to 1e-10 m3 before the repair; the repair contracts an edge of 4.5e-5 m within the bound of 2.0e-4 m, which moves the volume by 6.0e-4 m3, more than the 1e-6 relative the survey check allows.
 
 ### 9.3 Crossed contacts: two sheets that cross in the edge where the solid touches itself (#3379, 2026-12-22)
@@ -1647,3 +1647,4 @@ Where a repair exists, 0.5 to 4 % of the proposals find one. A failing call take
 - A very small triangle in a neck. With a bound of 1e-6 its corners cannot reach the smallest allowed area (1e-12 of the squared diagonal): the largest triangle with corners that each move r has an area of about 1.3 r^2. With an area limit of 1e-13, 11 of the 14 such cases become clean.
 - A wall of almost no thickness that is not parallel to an axis: its front and back lie about 1e-11 m apart, with different triangles, and cross. A proposal that moves front and back apart along their normal repaired none.
 - A removed small part that counts as real (`RemovedResolvable`): no defect that a move could remove.
+- A small part that is not larger than the displacement bound: a proposal can turn it inside out, as every other edit can. The check of 9.4 does not see that.
