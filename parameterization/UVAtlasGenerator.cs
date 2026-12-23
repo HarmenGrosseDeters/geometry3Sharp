@@ -39,7 +39,9 @@ namespace g3
     /// If the limit stops the splits with charts still over the distortion limits, on at most a quarter of a component's
     /// surface, a second pass is made for the component: the segmentation takes only half of its charts, and the rest
     /// goes to splitting the worst charts first (surface area times the excess over the limits). Its result replaces
-    /// the first only if it has less surface over the limits, so the second pass never makes an atlas worse.
+    /// the first only if it has less surface over the limits. That is the only measure compared: the replacing atlas
+    /// has no more surface over the limits, but can have more charts over them, higher mean distortion, less
+    /// coverage, longer seams and triangles further from their chart's normal.
     ///
     /// The result is a new mesh, AtlasMesh, with the input's triangles on vertices split along the seams
     /// (AtlasToInputVertex / AtlasToInputTriangle map back) and vertex UVs in [0,1]^2. The final checks
