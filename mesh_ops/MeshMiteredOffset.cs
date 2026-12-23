@@ -1197,6 +1197,7 @@ namespace gs
             var vertTriAdj = new Dictionary<long, List<int>>(PairKeys.Comparer);
             var vertBoundaryEdges = Mode == OffsetModes.DoubleSided ? new List<(int tri, int otherVert, int oppVert)>[nv] : null;
             var boundaryEdgeSegs = Mode == OffsetModes.DoubleSided ? new List<(Vector3d a, Vector3d b)>() : null;
+            var rimEdges = boundaryEdgeSegs != null ? new List<HalfEdgeInc>() : null;     // (in the order of the sorted keys: the planes of clip_at_near_rims do not depend on the hashing)
             var nonManifoldSectors = new List<NonManifoldSector>();
             var vertHasNonManifoldEdge = new bool[nv];
 
@@ -1210,6 +1211,7 @@ namespace gs
                     add_boundary_edge(vertBoundaryEdges, e.u, e.tri, e.v, e.opp);
                     add_boundary_edge(vertBoundaryEdges, e.v, e.tri, e.u, e.opp);
                     boundaryEdgeSegs.Add((workVerts[e.u], workVerts[e.v]));
+                    rimEdges.Add(e);
                 } else if (inc.Count == 2) {
                     var e0 = inc[0];
                     var e1 = inc[1];
@@ -1560,7 +1562,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, +1.0,
                             posExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided, blades: blades, bladeEdges: vertPosConvexEdges[v], rims: rimBvh)) {
+                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided, blades: blades, bladeEdges: vertPosConvexEdges[v], rims: rimEdges)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -1596,7 +1598,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, -1.0,
                             negExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided, blades: blades, bladeEdges: vertNegConvexEdges[v], rims: rimBvh)) {
+                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided, blades: blades, bladeEdges: vertNegConvexEdges[v], rims: rimEdges)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -4623,7 +4625,7 @@ namespace gs
             Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, int[] patchId, double side,
             List<(Vector3d n, double rhs)> extraPlanes, List<(int tri, int otherVert, int oppVert)> bndAtV,
             double d, double miterLimit, ref bool nonPositivePolyhedron, List<byte> outTriKinds, PatchPlanes pp,
-            CertifiedOctree dropOctree, out bool droppedByOctree, Dictionary<long, List<HalfEdgeInc>> edgeInc, ref int cutBackCorners, bool shell = false, BladeJoins blades = null, List<ConvexEdgeInfo> bladeEdges = null, SegmentBvh rims = null)
+            CertifiedOctree dropOctree, out bool droppedByOctree, Dictionary<long, List<HalfEdgeInc>> edgeInc, ref int cutBackCorners, bool shell = false, BladeJoins blades = null, List<ConvexEdgeInfo> bladeEdges = null, List<HalfEdgeInc> rims = null)
         {
             droppedByOctree = false;
             // 1. Collect deduplicated face normals and extra bevel/partner planes for this umbrella.
@@ -4915,14 +4917,9 @@ namespace gs
                 if (shell) {
                     // (DoubleSided: the corner ends flush with the rim across, a tip would stand out past the edge of an open sheet. The planes see only the faces next to the umbrella: a tip along
                     // a nearly flat strip runs on past them. What is longer than the natural miter of the corner is such a tip and is cut there. A corner that is
-                    // unbounded without that cut stays rejected, except at a reflex rim, where no plane holds it, and where the face normals have a strict cone and no rim lies within the reach of the corner: a ridge that
-                    // splits into a narrow fan, whose tip runs along the ridge up to the box. It ends at the natural miter as in the other two modes below. A corner at a blade is already cut above)
-                    // (next to a nearer rim that corner would stand out past the end of the sheet)
-                    bool noRimWithinReach()
-                    {
-                        double r = FlatVertexRimClearance * Math.Min(natural_miter(normals), miterLimit) * d;
-                        return rims == null || rims.MinDistanceSquared(workVerts[v]) > r * r;
-                    }
+                    // unbounded without that cut stays rejected, except at a reflex rim, where no plane holds it, and where the face normals have a strict cone: a ridge that splits into a
+                    // narrow fan, whose tip runs along the ridge up to the box. It ends flush at the rims within its reach and at the natural miter, as in the other two modes below. A corner
+                    // at a blade is already cut above)
                     bool atReflexRim = false;
                     for (int i = 0; i < umbrella.Count; ++i) {
                         // (#2062: at a blade no plane may be nearer than d to the vertex. The rim plane is that of the whole line of the rim edge, and beside the edge nothing else covers what it cuts)
@@ -4938,9 +4935,11 @@ namespace gs
                     }
                     if (!cut_blade_tips())
                         return false;
-                    if (!atReflexRim && !(hasBackStop && noRimWithinReach()) && reaches_box(poly, poly.CollectUsedVertexIndices(), boundLimit))
+                    double shellReach = Math.Min(natural_miter(normals), miterLimit);
+                    if (!atReflexRim && reaches_box(poly, poly.CollectUsedVertexIndices(), boundLimit)
+                        && !(hasBackStop && clip_at_near_rims(v, rims, workVerts, faceNormals, d, shellReach, clip_corner, clipEps, outerKind)))
                         return false;
-                    if (!cut_tips(poly, Math.Min(natural_miter(normals), miterLimit), clip_corner, clipEps, outerKind))
+                    if (!cut_tips(poly, shellReach, clip_corner, clipEps, outerKind))
                         return false;
                     used = poly.CollectUsedVertexIndices();
                 }
@@ -5059,6 +5058,30 @@ namespace gs
         }
 
         /// <summary>
+        /// (#2363) DoubleSided: cuts the corner of v flush with every rim edge that lies within its reach (in units of d), also beyond the triangles of its umbrella: past the rim it would stand
+        /// out of the shell of an open sheet, and without the corner a slit stays open down to the sheet. False if v does not lie inside the plane of such an edge (on the rim itself, or
+        /// beyond the line of a rim that turns back): then no flush plane keeps anything of the corner.
+        /// </summary>
+        static bool clip_at_near_rims(int v, List<HalfEdgeInc> rims, Vector3d[] workVerts, Vector3d[] faceNormals, double d, double reach, ClipCorner clip, double eps, byte kind)
+        {
+            double r = CutTipsTolerance * reach * d;
+            for (int i = 0; i < rims.Count; ++i) {
+                HalfEdgeInc e = rims[i];
+                Vector3d a = workVerts[e.u] - workVerts[v], b = workVerts[e.v] - workVerts[v];
+                if (new Segment3d(a, b).DistanceSquared(Vector3d.Zero) > r * r)
+                    continue;
+                if (!safe_normalize(b - a, out Vector3d along, out _) || !safe_normalize(faceNormals[e.tri].Cross(along), out Vector3d n, out _))
+                    continue;
+                if (n.Dot(workVerts[e.opp] - workVerts[e.u]) > 0)
+                    n = -n;
+                double rhs = Math.Max(n.Dot(a), n.Dot(b)) / d;
+                if (!(rhs > 0) || !clip(n, rhs, eps, kind))
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>
         /// (#2363) The counterpart of <see cref="ridge_plane_across"/> for a valley (v lies above the face across, as seen from this side): the offset plane of that face on its other side, in
         /// units of d, relative to v. Every point within 1 of v satisfies it.
         /// </summary>
@@ -5109,6 +5132,8 @@ namespace gs
             return cos > 0 ? 1.0 / cos : 1.0;
         }
 
+        const double CutTipsTolerance = 1.005;      // (a corner may be longer than its reach by this factor after cut_tips)
+
         delegate bool ClipCorner(Vector3d n, double rhs, double eps, byte kind);
 
         /// <summary> cuts the corner's vertices that lie farther than <paramref name="reach"/> (&gt;= 1) from v, the farthest first, each with the plane at that distance across its direction: the ball of radius 1 around v is kept </summary>
@@ -5121,7 +5146,7 @@ namespace gs
                 for (int i = 0; i < used.Count; ++i)
                     if (poly.Verts[used[i]].LengthSquared > tip.LengthSquared) tip = poly.Verts[used[i]];
                 double len = tip.Length;
-                if (!(len > reach * 1.005))
+                if (!(len > reach * CutTipsTolerance))
                     return true;
                 if (!clip(tip / len, reach, eps, kind))
                     return false;

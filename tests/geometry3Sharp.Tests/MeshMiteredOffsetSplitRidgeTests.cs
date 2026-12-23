@@ -81,7 +81,7 @@ namespace geometry3Sharp.Tests
                 Assert.True(result.GetVertex(v).Length > 0.999 * D, "a vertex at " + result.GetVertex(v).Length / D + " d from the split");
         }
 
-        // an open star whose vertex 0 lies 0.0057 from the rim, behind a narrow flat strip (the shape of DoubleSided_UnboundedCornerIsRejectedBeforeItsTipsAreCut)
+        // an open star whose vertex 0 lies 0.0057 from the rim, behind a narrow flat strip (the shape of DoubleSided_UnboundedCornerNextToTheRimEndsFlush)
         static DMesh3 StarAtTheRim()
         {
             var m = new DMesh3();
@@ -92,25 +92,43 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        // the rim is farther away than the corner reaches (1.0036 d): the corner is there. It was refused before
+        // the rim is farther away than the corner reaches (1.0036 d): the corner is there
         [Theory]
         [InlineData(0.0027)]
         [InlineData(0.0052)]
         public void RimBeyondTheCorner_Succeeds(double d) => Shell(StarAtTheRim(), d, "star " + d);
 
-        // the rim is nearer: the sheet ends there, and no corner may stand out past it (without the rule 0.998 d; the wedges reach 0.17 d)
+        // the rim is nearer: the sheet ends there, and no corner may stand out past the line of the rim edge behind the strip (without the flush planes up to 0.96 d; the wedges alone reach 0.17 d)
         [Theory]
-        [InlineData(0.0075)]      // (the rim at about 0.75 d)
+        [InlineData(0.0065)]      // (the rim at about 0.54 d)
+        [InlineData(0.0075)]
         [InlineData(0.02708)]
         [InlineData(0.1)]
         public void RimWithinTheCorner_NothingStandsOutPastTheSheet(double d)
         {
-            DMesh3 result = Shell(StarAtTheRim(), d, "star " + d);
+            DMesh3 m = StarAtTheRim(), result = Shell(m, d, "star " + d);
+            Vector3d a = m.GetVertex(5), along = (m.GetVertex(1) - a).Normalized;
+            double over = 0;
             foreach (int v in result.VertexIndices())
-            {
-                Vector3d p = result.GetVertex(v);
-                if (p.Length < 6 * d) Assert.True(p.y > -0.0058 - 0.2 * d, "a vertex " + -p.y / d + " d beyond the ridge");
-            }
+                over = Math.Max(over, along.Cross(result.GetVertex(v) - a).z * -1 / d);
+            Assert.True(over < 0.2, "a vertex " + over + " d beyond the rim");
+        }
+
+        // the rim lies within the reach of the corner over vertex 0 (1.18 and 0.88 d away): the corner ends flush there. Without it a slit stayed open down to the sheet, and the offset was still
+        // reported as a success, since the distance check leaves out what is near a rim
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        public void SplitRidgeNextToTheRim_LeavesNoSlit(int which)
+        {
+            var points = new[] {
+                new[] { (0, 0, 0), (22.713, 0.4362, -0.0051), (5.0762, 0.1102, -0.0026), (5.07, 0.2737, 0), (0.0124, 0.3549, -0.0009), (-1.2539, -0.0271, 0), (24.1449, 2.1505, 0), (0, 1.1812, -0.0011), (0, -5.0774, -0.4683) },
+                new[] { (0, 0, 0), (34.7613, 0.3962, -0.0067), (10.8917, 0.1514, -0.0018), (10.879, 0.5468, 0), (0.0132, 0.3779, 0), (-10.8917, -0.1476, 0), (37.8937, 3.2337, 0), (0, 0.8764, -0.0034), (0, -3.1737, -0.2828) } };
+            var m = new DMesh3();
+            foreach (var (x, y, z) in points[which]) m.AppendVertex(new Vector3d(x, y, z));
+            foreach (var (a, b, c) in new[] { (0, 1, 2), (0, 2, 3), (0, 3, 4), (0, 4, 5), (0, 5, 1), (1, 6, 2), (2, 6, 3), (3, 6, 7), (3, 7, 4), (4, 7, 5), (5, 8, 1) })
+                m.AppendTriangle(a, b, c);
+            Shell(m, 1, "sheet " + which);
         }
 
         [Fact]
