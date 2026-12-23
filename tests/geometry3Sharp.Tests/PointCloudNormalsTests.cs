@@ -96,6 +96,92 @@ namespace geometry3Sharp.Tests
             Assert.True(pn.Status == PointCloudNormals.NormalsStatus.AmbiguousOrientation, $"{pn.Status} with {wrong} of {pts.Count} signs wrong");
         }
 
+        // a closed hollow sphere: the wrap does not reach into the cavity, and an inner point passes the probes with the wrong sign (its
+        // outer probe ends outside, beyond the wall). The exit of its outward ray from the wrap lies next to the outer samples (#3428)
+        static List<Vector3d> HollowSphere(double wall, int count, out List<Vector3d> normals)
+        {
+            var rnd = new Random(2);
+            var pts = new List<Vector3d>(); normals = new List<Vector3d>();
+            double r = 1 - wall;
+            for (int i = 0; i < count; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 2 * Math.PI * rnd.NextDouble(), s = Math.Sqrt(1 - z * z);
+                var d = new Vector3d(s * Math.Cos(a), s * Math.Sin(a), z);
+                bool outer = rnd.NextDouble() < 1 / (1 + r * r);
+                pts.Add(outer ? d : r * d); normals.Add(outer ? d : -d);
+            }
+            return pts;
+        }
+
+        [Theory]
+        [InlineData(0.2)]
+        [InlineData(0.3)]
+        public void ThinHollowSphere_IsNotASuccess(double wall)
+        {
+            var pts = HollowSphere(wall, 5000, out _);
+            var pn = new PointCloudNormals(pts);
+            Assert.False(pn.Compute());
+            Assert.Equal(PointCloudNormals.NormalsStatus.AmbiguousOrientation, pn.Status);
+            var surface = new PointCloudSurface(pts);
+            surface.Compute();
+            Assert.NotEqual(PointCloudSurface.SurfaceStatus.Success, surface.Status);
+        }
+
+        [Theory]
+        [MemberData(nameof(SimilarityNames))]
+        public void ThinHollowSphere_Invariant_AndParallelEqualsSerial(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            var pts = HollowSphere(0.2, 5000, out _);
+            var reference = new PointCloudNormals(pts) { Parallel = false };
+            reference.Compute();
+            var moved = new PointCloudNormals(pts.Select(s.Apply).ToList());
+            moved.Compute();
+            Assert.Equal(reference.Status, moved.Status);
+            if (s.IsExact) {
+                Assert.Equal(reference.Confident, moved.Confident);
+                for (int i = 0; i < pts.Count; ++i) Assert.Equal(s.ApplyDirection(reference.Normals[i]), moved.Normals[i]);
+            } else
+                Assert.InRange(moved.ConfidentCount, 0.95 * reference.ConfidentCount, 1.05 * reference.ConfidentCount);
+        }
+
+        // the wrap lies Offset away from the points: a large Offset is not a reason to doubt them
+        [Theory]
+        [InlineData(0.95)]
+        [InlineData(1.5)]
+        public void LargeOffset_IsStillASuccess(double offsetInAlpha)
+        {
+            var rnd = new Random(3);
+            var pts = new List<Vector3d>(); var truth = new List<Vector3d>();
+            Slab(rnd, 0, 0.6, 6000, pts, truth);
+            var first = new PointCloudNormals(pts);
+            Assert.True(first.Compute());
+            var pn = new PointCloudNormals(pts) { Alpha = first.UsedAlpha, Offset = offsetInAlpha * first.UsedAlpha };
+            Assert.True(pn.Compute(), pn.Status + " " + pn.ConfidentFraction);
+            Assert.True(Enumerable.Range(0, pts.Count).Count(i => pn.Normals[i].Dot(truth[i]) < 0) <= pts.Count / 100);
+        }
+
+        [Fact]
+        public void PointTree_AnyInCylinderMatchesBruteForce()
+        {
+            var rnd = new Random(12);
+            Func<Vector3d> next = () => new Vector3d(rnd.NextDouble(), rnd.NextDouble(), rnd.NextDouble() < 0.5 ? 0.5 : rnd.NextDouble());
+            var pts = Enumerable.Range(0, 800).Select(i => next()).ToArray();
+            var tree = new PointCloudNormals.PointTree(pts);
+            int hits = 0;
+            for (int q = 0; q < 3000; ++q) {
+                Vector3d a = next(), b = q % 7 == 0 ? new Vector3d(a.x + 0.3, a.y, a.z) : next();
+                double r = 0.002 + 0.05 * rnd.NextDouble();
+                Vector3d d = b - a;
+                bool expected = pts.Any(p => {
+                    double t = (p - a).Dot(d) / d.LengthSquared;
+                    return t >= 0 && t <= 1 && (p - a - t * d).LengthSquared <= r * r;
+                });
+                Assert.Equal(expected, tree.AnyInCylinder(a, b, r));
+                if (expected) ++hits;
+            }
+            Assert.InRange(hits, 300, 2700);
+        }
+
         // points uniform by area on the box [0,1] x [0,1] x [z, z + thickness], with the outward face normals
         static void Slab(Random rnd, double z, double thickness, int count, List<Vector3d> pts, List<Vector3d> normals)
         {

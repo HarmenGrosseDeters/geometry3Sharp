@@ -38,9 +38,11 @@ namespace gs
     /// self-intersections; otherwise a coarser Alpha is tried (Alpha chosen by the class, up to MaxEscalations times), and then the status is WrapFailed. DegenerateCount tells how many
     /// points have a zero normal also when the run is a Success.
     ///
-    /// A point farther than 0.9 Alpha from the wrap is not confident: the wrap did not reach it, so its probes can agree on the
-    /// wrong side (a narrow gap beside a wall). This catches walls thicker than that limit only: beside a gap that the wrap
-    /// bridges, a thinner wall can still end as Success with wrong signs on the faces at the gap (#3428).
+    /// Two checks take back the confidence of points whose probes can agree on the wrong side (#3428); neither changes a sign.
+    /// A point farther than 0.9 Alpha from the wrap (with a larger Offset, the excess over the default is added) was not reached by
+    /// it, eg beside a narrow gap. A point whose outward ray leaves the wrap next to other samples, farther out than the noise,
+    /// would leave the solid through its own thin wall, eg the inner side of a hollow body. A wall about as thin as the point
+    /// spacing or the noise is not told apart from noise and can still end as Success with wrong signs.
     ///
     /// Limits: a surface that is not the boundary of a solid has no outside (an open sheet, a wall thinner than about
     /// 2 * (Alpha + Offset) * ProbeFactor); its points are reported as not confident. Holes larger than Alpha that the wrap enters
@@ -265,7 +267,7 @@ namespace gs
                 Wrap = wrap.Result;
                 Array.Copy(axes, oriented, m);
                 Array.Clear(confident, 0, m);
-                OrientWithWrap(pts, degenerate, oriented, confident);
+                OrientWithWrap(pts, degenerate, oriented, confident, tree, unit, fromUnit);
                 int count = 0;
                 for (int i = 0; i < n; ++i) if (confident[map[i]]) ++count;
                 ConfidentCount = count;
@@ -303,7 +305,7 @@ namespace gs
             return "";
         }
 
-        void OrientWithWrap(Vector3d[] pts, bool[] degenerate, Vector3d[] normals, bool[] confident)
+        void OrientWithWrap(Vector3d[] pts, bool[] degenerate, Vector3d[] normals, bool[] confident, PointTree points, Vector3d[] unit, double fromUnit)
         {
             int n = pts.Length;
             double probe = ProbeFactor * (UsedAlpha + UsedOffset);
@@ -331,6 +333,7 @@ namespace gs
                 else ambiguous.Add(i);
             }
             RejectFarFromWrap(tree, pts, ids, confident, options);
+            RejectExitThroughSamples(tree, points, pts, unit, fromUnit, ids, normals, confident, options);
             if (ambiguous.Count > 0) {
                 Vector3d[] amb = ambiguous.Select(i => pts[i]).ToArray();
                 NearestPointResult[] near = new NearestPointResult[amb.Length];
@@ -343,13 +346,46 @@ namespace gs
             }
         }
 
+        // A normal with the wrong sign leaves the solid through the point's own wall: where the outward ray leaves the wrap, the samples
+        // of the other face of that wall lie. With the right sign the ray leaves the wrap next to the point, or where nothing else was
+        // sampled. A wall about as thin as the spacing or the noise is not told apart from noise (#3428).
+        void RejectExitThroughSamples(DMeshAABBTree3 tree, PointTree points, Vector3d[] pts, Vector3d[] unit, double fromUnit, int[] ids,
+            Vector3d[] normals, bool[] confident, BatchOptions options)
+        {
+            int[] check = ids.Where(i => confident[i]).ToArray();
+            if (check.Length == 0) return;
+            Ray3d[] rays = check.Select(i => new Ray3d(pts[i], normals[i])).ToArray();
+            RayHit[] hits = new RayHit[rays.Length];
+            MeshBatchQueries.IntersectBatch(tree, rays, hits, null, options);
+            double near = UsedOffset + Math.Max(ExitMinInSpacings * Spacing, ExitMinInNoiseSigma * NoiseSigma);
+            double radius = ExitRadiusInSpacings * Spacing;
+            bool[] reject = new bool[check.Length];
+            Action<int> body = (j) => {
+                double h = hits[j].T;
+                if (hits[j].Triangle == DMesh3.InvalidID || !(h > near))
+                    return;
+                double half = Math.Min(h / 2, Spacing);
+                Vector3d from = unit[check[j]] + (h - half) / fromUnit * normals[check[j]];
+                Vector3d to = unit[check[j]] + (h + half) / fromUnit * normals[check[j]];
+                reject[j] = points.AnyInCylinder(from, to, radius / fromUnit);
+            };
+            if (Parallel) gParallel.ForRange(check.Length, () => 0, (j, unused) => body(j));
+            else for (int j = 0; j < check.Length; ++j) body(j);
+            for (int j = 0; j < check.Length; ++j)
+                if (reject[j])
+                    confident[check[j]] = false;
+        }
+
+        const double ExitMinInSpacings = 0.3, ExitMinInNoiseSigma = 8, ExitRadiusInSpacings = 0.7;
+
         // The probes speak for a point only if the wrap comes near it. A point behind a gap that the wrap bridges lies inside the wrap,
         // and can pass both probes with the wrong sign: the outer one ends in the body across the gap and the inner one leaves
         // through the point's own thin wall (#3428). Alpha is at least 6.5 NoiseSigma (the condition), so noisy points stay within
         // reach. A wall thinner than the limit is not caught. The sign is not changed.
         void RejectFarFromWrap(DMeshAABBTree3 tree, Vector3d[] pts, int[] ids, bool[] confident, BatchOptions options)
         {
-            double limit = WrapReachInAlpha * UsedAlpha;
+            // the wrap lies Offset away from the points: the default Offset is part of the 0.9 Alpha, a larger one adds to the limit
+            double limit = (WrapReachInAlpha - 1.0 / OffsetDivisor) * UsedAlpha + UsedOffset;
             int[] check = ids.Where(i => confident[i]).ToArray();
             if (check.Length == 0) return;
             NearestPointResult[] near = new NearestPointResult[check.Length];
@@ -519,6 +555,51 @@ namespace gs
                 for (int i = 0; i < idx.Length; ++i) idx[i] = i;
                 axisAt = new byte[points.Length];
                 Build(0, points.Length);
+            }
+
+            /// <summary> a point within radius of the line through a and b, between a and b </summary>
+            public bool AnyInCylinder(Vector3d a, Vector3d b, double radius)
+            {
+                Vector3d min = new Vector3d(-double.MaxValue, -double.MaxValue, -double.MaxValue), max = -min;
+                return AnyInCylinder(0, pts.Length, min, max, a, b - a, radius);
+            }
+
+            bool AnyInCylinder(int lo, int hi, Vector3d min, Vector3d max, Vector3d a, Vector3d d, double radius)
+            {
+                // the segment against the cell grown by radius (slabs)
+                double t0 = 0, t1 = 1;
+                for (int k = 0; k < 3; ++k) {
+                    if (d[k] == 0) {
+                        if (a[k] < min[k] - radius || a[k] > max[k] + radius) return false;
+                        continue;
+                    }
+                    double u = (min[k] - radius - a[k]) / d[k], v = (max[k] + radius - a[k]) / d[k];
+                    if (u > v) { double swap = u; u = v; v = swap; }
+                    if (u > t0) t0 = u;
+                    if (v < t1) t1 = v;
+                    if (t0 > t1) return false;
+                }
+                if (hi - lo <= LeafSize) {
+                    for (int s = lo; s < hi; ++s)
+                        if (InCylinder(pts[idx[s]], a, d, radius)) return true;
+                    return false;
+                }
+                int mid = (lo + hi) / 2, axis = axisAt[mid];
+                Vector3d split = pts[idx[mid]];
+                if (InCylinder(split, a, d, radius)) return true;
+                Vector3d below = max, above = min;
+                below[axis] = split[axis];
+                above[axis] = split[axis];
+                return AnyInCylinder(lo, mid, min, below, a, d, radius) || AnyInCylinder(mid + 1, hi, above, max, a, d, radius);
+            }
+
+            // within radius of the segment's line, and between its ends
+            static bool InCylinder(Vector3d p, Vector3d a, Vector3d d, double radius)
+            {
+                double length2 = d.LengthSquared;
+                if (!(length2 > 0)) return false;
+                double t = (p - a).Dot(d) / length2;
+                return t >= 0 && t <= 1 && (p - a - t * d).LengthSquared <= radius * radius;
             }
 
             double Coord(int i, int axis) { return axis == 0 ? pts[i].x : (axis == 1 ? pts[i].y : pts[i].z); }
