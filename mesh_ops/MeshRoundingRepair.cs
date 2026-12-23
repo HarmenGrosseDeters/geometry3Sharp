@@ -622,7 +622,9 @@ namespace g3
             /// <summary> edited, tiny or thin by the bound, and not measured before the edits (it was neither then): removed as before #1216 </summary>
             NotMeasured,
             /// <summary> thinner than ResolutionUlps units in the last place, and put on the wrong side of the surface, or turned over, by the rounding (#3463) </summary>
-            WrongSide
+            WrongSide,
+            /// <summary> not wrong itself, but it lay inside of a part that was removed, and is on the wrong side of the surface without it: the wall of the hollow space of a thin solid (#3609) </summary>
+            EnclosingPartRemoved
         }
         /// <summary> one closed component that the repair removed (RemovedComponentInfos) </summary>
         public sealed class RemovedComponentInfo
@@ -8794,21 +8796,8 @@ namespace g3
                 int triangles = 0;
                 foreach (int[] comp in all)
                     triangles += comp.Length;
-                if (triangles == Mesh.TriangleCount) {
-                    // (the first guard is equivalent: a component kept in the loop for its volume has triangles that are not in all, so it never gets here)
-                    if (scaleDisparityLocated == false && all.Count > 0 && all[0].Length > 0) {
-                        AxisAlignedBox3d first = AxisAlignedBox3d.Empty;
-                        foreach (int t in all[0]) {
-                            Index3i tv = Mesh.GetTriangle(t);
-                            first.Contain(pos(tv.a)); first.Contain(pos(tv.b)); first.Contain(pos(tv.c));
-                        }
-                        scaleDisparityAt = first.Center;
-                        scaleDisparityLocated = true;
-                    }
-                    ScaleDisparity += all.Count;
-                    KeptWhenEmptied += all.Count;
-                    return 0;
-                }
+                if (triangles == Mesh.TriangleCount)
+                    return keep_all(all);
             }
             if (inverted != null) {
                 // (the nesting is judged on the mesh without the edited components that go, as they are removed before: a
@@ -8844,7 +8833,34 @@ namespace g3
                     }
                 }
             }
+            add_enclosed_parts(remove, infos);
+            // (the rule of KeepWhenEmptied also where only what lay inside of the removed parts was left)
+            if (KeepWhenEmptied && remove.Count > 0) {
+                int triangles = 0;
+                foreach (int[] comp in remove)
+                    triangles += comp.Length;
+                if (triangles == Mesh.TriangleCount)
+                    return keep_all(remove);
+            }
             return remove_components(remove, infos);
+        }
+
+        // KeepWhenEmptied: all, every component of the mesh, would go; nothing goes, and each is counted as ScaleDisparity
+        int keep_all(List<int[]> all)
+        {
+            // (the first guard is equivalent: a component kept in the loop for its volume has triangles that are not in all, so it never gets here)
+            if (scaleDisparityLocated == false && all.Count > 0 && all[0].Length > 0) {
+                AxisAlignedBox3d first = AxisAlignedBox3d.Empty;
+                foreach (int t in all[0]) {
+                    Index3i tv = Mesh.GetTriangle(t);
+                    first.Contain(pos(tv.a)); first.Contain(pos(tv.b)); first.Contain(pos(tv.c));
+                }
+                scaleDisparityAt = first.Center;
+                scaleDisparityLocated = true;
+            }
+            ScaleDisparity += all.Count;
+            KeptWhenEmptied += all.Count;
+            return 0;
         }
 
         // removes the components and lists them; the number of triangles removed
