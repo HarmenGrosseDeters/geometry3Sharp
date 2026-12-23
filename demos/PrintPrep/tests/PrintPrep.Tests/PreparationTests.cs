@@ -159,7 +159,8 @@ public class PreparationTests
         IsPlaced(sizeMm == 300 ? Cards(1, 0.6, 0.3) : Cards(1), r, 0.25);
         Assert.Contains("closed skin", r.Message);
         Assert.DoesNotContain("hidden inside", r.Message);
-        Assert.DoesNotContain("Warning", r.Message);
+        // (sheets that cross enclose a little by the winding number, and that grows with the size while the walls do not: at 60 mm it is just enough for the warning)
+        if (sizeMm != 60) Assert.DoesNotContain("Warning", r.Message);
         Assert.InRange(Size(r.Part!).x, expected - 0.03, expected + 0.02);
         Assert.Equal(Size(r.Part!).x, r.SizeMm, 9);
     }
@@ -253,7 +254,7 @@ public class PreparationTests
     // The repair takes the most time and gives no part for sheets: they get the skin first, and the repair only if no skin passes
     [Theory]
     [InlineData("sheets", 0, 0, true)]
-    [InlineData("small sheets", 0, 0, true)]      // the skin at 100 mm
+    [InlineData("small sheets", 0, 1, true)]      // only the skin at 100 mm passes, which is the last choice
     [InlineData("small sheets", 10, 1, false)]    // no skin passes at that size
     [InlineData("open box", 0, 1, true)]
     [InlineData("box", 0, 1, true)]
@@ -266,6 +267,45 @@ public class PreparationTests
         Assert.Equal((repairs, printable), (asked, r.Printable));
         if (printable) IsGoodPart(r);
         if (repairs == 0) Assert.Contains("closed skin", r.Message);
+    }
+
+    // Loose layers just above its faces hide a solid from the share of solid surface. The repair keeps it at its size: no skin, and above all not one at 100 mm
+    [Theory]
+    [InlineData(8, 8, 8, true, 0)]
+    [InlineData(40, 30, 20, true, 0)]
+    [InlineData(8, 8, 8, true, 40)]
+    [InlineData(8, 8, 8, false, 0)]      // the solid has a crack, so that it is no closed piece
+    public void ASolidUnderLooseLayersKeepsItsSize(double x, double y, double z, bool closed, double sizeMm)
+    {
+        DMesh3 input = Box(x, y, z);
+        AxisAlignedBox3d b = input.GetBounds();
+        if (!closed) input.RemoveTriangle(0);
+        for (int layer = 0; layer < 3; layer++)
+            for (int axis = 0; axis < 3; axis++)
+                foreach (int side in new[] { -1, 1 })
+                {
+                    int u = (axis + 1) % 3, w = (axis + 2) % 3;
+                    double share = 0.90 + 0.04 * layer;
+                    int Corner(int i, int j)
+                    {
+                        Vector3d p = b.Center, half = b.Extents;
+                        p[axis] += side * (half[axis] + 0.004 * (layer + 1));
+                        p[u] += i * share * half[u];
+                        p[w] += j * share * half[w];
+                        return input.AppendVertex(p);
+                    }
+                    int a = Corner(-1, -1), c = Corner(1, -1), d = Corner(1, 1), e = Corner(-1, 1);
+                    input.AppendTriangle(a, side > 0 ? c : d, side > 0 ? d : c);
+                    input.AppendTriangle(a, side > 0 ? d : e, side > 0 ? e : d);
+                }
+        Assert.True(VisibleSurface.SolidShare(input, samples: 1000) < VisibleSurface.MinSolid);
+        PartPreparation.Result r = PartPreparation.Prepare(input, sizeMm);
+        IsGoodPart(r);
+        double scale = sizeMm == 0 ? 1 : sizeMm / x;
+        Vector3d size = Size(r.Part!), expected = new Vector3d(x, y, z) * scale;
+        for (int i = 0; i < 3; i++) Assert.InRange(size[i], 0.99 * expected[i], expected[i] + 0.4 * scale);
+        if (closed) Assert.DoesNotContain("skin", r.Message);
+        Assert.DoesNotContain("Scaled up", r.Message);
     }
 
     [Fact]

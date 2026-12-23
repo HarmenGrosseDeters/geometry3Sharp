@@ -30,9 +30,14 @@ public static class PartPreparation
             throw new ArgumentOutOfRangeException(nameof(sizeMm), $"The size has to be {PrintableCheck.MinSizeMm} to {PrintableCheck.MaxSizeMm} mm.");
         if (PrintableCheck.LeftOut(input) is { Length: > 0 } none)
             return new Result(false, null, 0, $"The file is {none}, so there is no solid to print.");
-        // a file that is mostly sheets: the repair hardly ever gives a printable part (it did for 0 of 88 such web models, #3248) and takes the most time, so the skin comes first
-        bool sheets = !input.IsClosed() && SolidShare(input) < VisibleSurface.MinSolid;
-        if (sheets && Skin(input, sizeMm) is { Printable: true } first) return first;
+        // a file that is mostly sheets: the repair hardly ever gives a printable part (it did for 0 of 88 such web models, #3248) and takes the most time, so the skin comes first.
+        // Not at a larger size: the repair may keep the size
+        bool sheets = !input.IsClosed() && !ClosedPiecesSpan(input) && SolidShare(input) < VisibleSurface.MinSolid;
+        if (sheets)
+        {
+            double ofFile = Extent(input);
+            if (SkinAtSize(input, SizeCorrection.Scaled(input, (sizeMm != 0 ? sizeMm : PrintableCheck.ReadSizeMm(ofFile)) / ofFile), sizeMm, double.NaN) is { Printable: true } first) return first;
+        }
         RepairResult repair = repairWith(input);
         DMesh3? repaired = repair.Applied ? repair.Mesh : null;   // (Judge checks that it is clean)
 
@@ -70,7 +75,7 @@ public static class PartPreparation
         // (a closer skin, for walls that need less, would miss the size)
         double thinWall = sizeMm == 0 ? asIs?.ThinWallMm ?? double.NaN : double.NaN;
         bool closer = thinWall > 0 && thinWall < PrintableCheck.MinWallMm;
-        // (sheets: the others were tried before the repair)
+        // (sheets: the usual ones were tried before the repair)
         if ((!sheets || closer) && SkinAtSize(input, file, sizeMm, thinWall, onlyCloser: sheets) is { } wrapped) return wrapped;
 
         // at a larger size
@@ -86,7 +91,7 @@ public static class PartPreparation
             if (Thicken(file200, part200, Judge(file200, part200)) is { Part: { } both } b)
                 return At(file200, both, $"{ScaledUp(size, SizeCorrection.MaxSizeMm)}. {Thickened(b.By)}");
         }
-        if (!sheets && LargerSkin(input, file, size) is { } large) return large;
+        if (LargerSkin(input, file, size) is { } large) return large;
         return new Result(false, null, size, problem);
     }
 
@@ -95,14 +100,6 @@ public static class PartPreparation
 
     // model: the input at the size at which the part was made
     private static Result At(DMesh3 input, DMesh3 model, DMesh3 made, string message) => Done(made, message) with { Scale = Extent(model) / Extent(input) };
-
-    /// <summary>The closed skin at the size of the file or the one that was asked for, else, without such a size, at a larger one. Null if none passes.</summary>
-    private static Result? Skin(DMesh3 input, double sizeMm)
-    {
-        double extent = Extent(input), size = sizeMm != 0 ? sizeMm : PrintableCheck.ReadSizeMm(extent);
-        DMesh3 file = SizeCorrection.Scaled(input, size / extent);
-        return SkinAtSize(input, file, sizeMm, double.NaN) ?? (sizeMm == 0 ? LargerSkin(input, file, size) : null);
-    }
 
     private static Result? SkinAtSize(DMesh3 input, DMesh3 file, double sizeMm, double thinWallMm, bool onlyCloser = false)
     {
@@ -117,6 +114,21 @@ public static class PartPreparation
         DMesh3 larger = SizeCorrection.Scaled(file, WrapCorrection.SmallMm / size);
         return Wrap(larger) is { Part: { } skin } w ? At(input, larger, skin, $"{ScaledUp(size, WrapCorrection.SmallMm)}. {Wrapped(w)}{Hollow(larger, skin)}") : null;
     }
+
+    // Closed pieces that reach over the whole file are a solid, and loose surface around it (labels, panes) can hide it from SolidShare. The repair can keep it exactly.
+    private static bool ClosedPiecesSpan(DMesh3 input)
+    {
+        var pieces = new MeshConnectedComponents(input);
+        pieces.FindConnectedT();
+        AxisAlignedBox3d closed = AxisAlignedBox3d.Empty, all = input.GetBounds();
+        foreach (MeshConnectedComponents.Component piece in pieces)
+        {
+            if (piece.Indices.Any(t => input.GetTriNeighbourTris(t) is var n && (n.a < 0 || n.b < 0 || n.c < 0))) continue;
+            foreach (int t in piece.Indices) closed.Contain(input.GetTriBounds(t));
+        }
+        return closed.Width >= SpanShare * all.Width && closed.Height >= SpanShare * all.Height && closed.Depth >= SpanShare * all.Depth;
+    }
+    private const double SpanShare = 0.9;
 
     // it only decides what is tried first, so a file it cannot be computed for goes the usual way
     private static double SolidShare(DMesh3 input)
