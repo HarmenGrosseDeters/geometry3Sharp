@@ -50,9 +50,41 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/dispatch_guard.py
 
-  # all 100 in two jobs: the same check again, with the volumes measured by exact booleans too (#2964)
-  rest:
+  # the first 15 of ids.txt as pilot; the other 85 in two jobs, only if none of the 15 is a wrong Success (bar 1)
+  first:
     needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Canaries, then the models one at a time
+        env:
+          PART: ${{ matrix.part || 'first' }}
+        run: |
+          echo "commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+          B=benchmarks/TetRouteTrial
+          ids=$(python3 -I - "$PART" <<'PY'
+          import sys
+          a = open('benchmarks/TetRouteTrial/ids.txt').read().split(); p = sys.argv[1]
+          print(','.join(a[:15] if p == 'first' else a[15 + int(p)::2]))
+          PY
+          )
+          python3 $B/run.py --out "$RUNNER_TEMP/run" --jobs 1 --ids "$ids"
+          python3 -I $B/bar1.py "$RUNNER_TEMP/run/rows.csv"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rows-${{ matrix.part || 'first' }}
+          path: ${{ runner.temp }}/run/rows.csv
+          if-no-files-found: error
+
+  rest:
+    needs: first
     runs-on: ubuntu-latest
     timeout-minutes: 330
     strategy:
@@ -75,7 +107,7 @@ jobs:
           ids=$(python3 -I - "$PART" <<'PY'
           import sys
           a = open('benchmarks/TetRouteTrial/ids.txt').read().split(); p = sys.argv[1]
-          print(','.join(a[int(p)::2]))
+          print(','.join(a[:15] if p == 'first' else a[15 + int(p)::2]))
           PY
           )
           python3 $B/run.py --out "$RUNNER_TEMP/run" --jobs 1 --ids "$ids"
