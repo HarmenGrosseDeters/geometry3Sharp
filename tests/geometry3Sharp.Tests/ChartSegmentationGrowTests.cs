@@ -149,5 +149,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(11390356011738669426UL, SegmentHash(UVAtlasTests.Sphere(14), 40, 64));
             Assert.Equal(14137722753230901237UL, SegmentHash(PortableTorus(2, 0.7, 60, 24), 30, 40));
         }
+
+        // a flat grid: without Compactness every cost is 0, so many triangles are reached by several charts at the same
+        // cost, and the chart with the lower number has to get them (value recorded before the skip of entries)
+        [Fact]
+        public void Segment_FlatGrid_TiesGoToTheLowerChart()
+        {
+            var mesh = new DMesh3();
+            for (int j = 0; j <= 14; ++j)
+                for (int i = 0; i <= 14; ++i) mesh.AppendVertex(new Vector3d(i, j, 0));
+            for (int j = 0; j < 14; ++j)
+                for (int i = 0; i < 14; ++i) {
+                    int a = j * 15 + i;
+                    mesh.AppendTriangle(a, a + 1, a + 16);
+                    mesh.AppendTriangle(a, a + 16, a + 15);
+                }
+            int n = MeshChartSegmentation.Segment(mesh, new List<int>(mesh.TriangleIndices()), 50, 8, 0, 4, 8, out int[] labels, out _);
+            Assert.Equal(8, n);
+            Assert.Equal(15919497963139559721UL, Hash(labels, n));
+        }
     }
 }
