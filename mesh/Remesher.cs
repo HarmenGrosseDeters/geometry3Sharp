@@ -52,6 +52,13 @@ namespace g3 {
 		/// RemesherPro (whose own passes keep their queue) start with false: they were not measured with it.
 		/// </summary>
 		public bool SeparateSweeps = true;
+		/// <summary>
+		/// Stay closer to the surface, so that narrow gaps stay open and thin walls keep their thickness (#2229). Default false. Smoothing (with
+		/// SmoothType, not with a CustomSmoothF) moves a vertex only within its tangent plane; a collapse goes to one of the two vertices instead of
+		/// the middle of the edge, and is refused if it would turn a triangle by more than 20 degrees. Needs about an eighth more triangles, as
+		/// some short edges at bends stay. No guarantee: count the crossings, or measure the distance, to be sure.
+		/// </summary>
+		public bool KeepNarrowGaps = false;
 		/// <summary> run a smoothing pass after the edge operations of each pass </summary>
 		public bool EnableSmoothing = true;
 

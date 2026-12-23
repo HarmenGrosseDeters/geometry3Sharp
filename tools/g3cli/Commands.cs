@@ -785,6 +785,8 @@ namespace g3cli
             c.Params.Add(new Param("safe", ParamType.Boolean, "opt-in safe preset (Remesher.ApplySafePreset): min_quality 0.2 and Remesher.PreventSelfIntersections; " +
                 "no self-intersecting pair that the input did not have (those of the input stay), about 19x the time of the default on Thingi10K " +
                 "(docs/perf/REMESHER_PHASE2_MEASURED.md); needs min_quality 0.2") { Default = false });
+            c.Params.Add(new Param("keep_gaps", ParamType.Boolean, "stay closer to the surface, so that narrow gaps stay open and thin walls keep their thickness " +
+                "(Remesher.KeepNarrowGaps, #2229): about 12% more triangles and time, slightly less regular triangles") { Default = false });
             c.Params.Add(new Param("guard_fallback", ParamType.Boolean, "without safe: if the result has a self-intersection that the input did not have, remesh the input again " +
                 "with Remesher.PreventSelfIntersections, within a work budget (GuardedRemesh, #2664); false: no check and no rerun (the result may self-intersect)") { Default = true });
             c.Params.Add(new Param("guard_work_budget", ParamType.Integer, "work budget of the guarded rerun (guard_fallback): exact triangle pair tests of its edge operations " +
@@ -836,7 +838,7 @@ namespace g3cli
                 var made = new List<Remesher>();
                 // (everything that depends on the mesh goes into make: GuardedRemesh builds the remesher again for the guarded rerun)
                 Func<DMesh3, Remesher> make = m => {
-                    var rr = new Remesher(m) { SmoothSpeedT = smooth, EnableSmoothing = smooth > 0, MinTriangleQuality = minQuality };
+                    var rr = new Remesher(m) { SmoothSpeedT = smooth, EnableSmoothing = smooth > 0, MinTriangleQuality = minQuality, KeepNarrowGaps = args.Bool("keep_gaps") };
                     if (safe)
                         rr.ApplySafePreset();
                     if (args.Bool("project"))
@@ -897,6 +899,7 @@ namespace g3cli
                 o["iterations"] = iterations;
                 o["min_quality"] = minQuality;
                 o["safe"] = safe;
+                o["keep_gaps"] = args.Bool("keep_gaps");
                 o["self_intersection_guard"] = guardStatus;
                 o["self_intersections_rejected"] = siRejected;
                 o["sharp_vertices_pinned"] = pinnedSharp;
