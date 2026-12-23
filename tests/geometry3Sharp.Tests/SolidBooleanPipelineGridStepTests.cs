@@ -139,13 +139,13 @@ namespace geometry3Sharp.Tests
         public void ARoundingRefusal_IsAnsweredOnTheGrid_WithTheResultOfInputGridAtThatCell()
         {
             // the fragment of SolidBooleanPipelineInputGridTests (coordinates up to 6.6e6, one ulp 2^-30): RoundingNotClean as given
-            var plain = new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.Fragment(), D) { AutomaticSteps = Auto.None };
+            var plain = new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.RefusedFragment(), D) { AutomaticSteps = Auto.None };
             Assert.False(plain.Compute());
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, plain.BooleanStatus);
             // (a crossing is left: the last run of #2978 is tried where no other step is left, and fails too)
             Assert.Equal("ConflictSearch:-1", Names(plain));
 
-            var p = new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.Fragment(), D) { AutomaticSteps = Auto.Grid };
+            var p = new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.RefusedFragment(), D) { AutomaticSteps = Auto.Grid };
             Assert.True(p.Compute(), p.Status + " " + p.Error);
             // (at this cell the snapped solids touch along one contact, which the final check reports as such: a closed, valid solid)
             AssertSolid(p, true);
@@ -156,9 +156,9 @@ namespace geometry3Sharp.Tests
             Assert.StartsWith("RoundingNotClean: ", g.Reason);
             Assert.Equal(53, p.Report.InputSnappedVertices);
             Assert.Contains("the cell 2^-18 (3.814697265625E-06), which moved 53 vertices", g.Change);
-            Assert.True(Volume(p.Result) > 0 && Volume(p.Result) < Volume(SolidBooleanPipelineInputGridTests.Fragment()[0]));
+            Assert.True(Volume(p.Result) > 0 && Volume(p.Result) < Volume(SolidBooleanPipelineInputGridTests.RefusedFragment()[0]));
             // the same as the caller's grid at that cell, where no step is listed
-            var stated = new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.Fragment(), D) { InputGrid = Pow2(-18) };
+            var stated = new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.RefusedFragment(), D) { InputGrid = Pow2(-18) };
             Assert.True(stated.Compute(), stated.Error);
             Assert.Empty(stated.Report.Route);
             Assert.Equal("", Invariance.Difference(stated.Result, p.Result));
@@ -171,7 +171,7 @@ namespace geometry3Sharp.Tests
             // the tool of the fragment with one triangle flipped: not closed by the winding, so it is tried as a sheet, which refuses its orientation;
             // as a solid (the boolean reorients it by AreaMajority) the rounding is refused as for the fragment
             Func<List<DMesh3>> inputs = () => {
-                List<DMesh3> f = SolidBooleanPipelineInputGridTests.Fragment();
+                List<DMesh3> f = SolidBooleanPipelineInputGridTests.RefusedFragment();
                 f[1].ReverseTriOrientation(0);
                 return f;
             };
@@ -198,7 +198,7 @@ namespace geometry3Sharp.Tests
             foreach (bool limit in new[] { true, false }) {
                 int booleans = 0;
                 ExactMeshBoolean last = null;
-                var p = new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.Fragment(), D) { AutomaticSteps = Auto.None, RepairOnRefusal = repair };
+                var p = new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.RefusedFragment(), D) { AutomaticSteps = Auto.None, RepairOnRefusal = repair };
                 p.ConfigureBoolean = op => { ++booleans; last = op; if (limit) op.RoundingMaxPairTests = 1; };
                 Assert.False(p.Compute());
                 Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, p.BooleanStatus);
@@ -257,7 +257,7 @@ namespace geometry3Sharp.Tests
             foreach (bool sheet in new[] { false, true }) {
                 Func<SolidBooleanPipeline> make = () => sheet
                     ? new SolidBooleanPipeline(FlushRim(), D) { InputRoles = SheetSecond(), AutomaticSteps = Auto.None }
-                    : new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.Fragment(), D) { AutomaticSteps = Auto.None };
+                    : new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.RefusedFragment(), D) { AutomaticSteps = Auto.None };
                 SolidBooleanPipeline plain = make();
                 Assert.False(plain.Compute());
                 SolidBooleanPipeline p = make();
@@ -283,7 +283,7 @@ namespace geometry3Sharp.Tests
         {
             // the tool of the fragment with one triangle flipped, as a solid: the first boolean reorients it (set in ConfigureBoolean) and the
             // rounding is refused; the boolean of the retry keeps the pipeline's Orientation (Refuse) and refuses the orientation
-            List<DMesh3> inputs = SolidBooleanPipelineInputGridTests.Fragment();
+            List<DMesh3> inputs = SolidBooleanPipelineInputGridTests.RefusedFragment();
             inputs[1].ReverseTriOrientation(0);
             int booleans = 0;
             var p = new SolidBooleanPipeline(inputs, D) {
@@ -375,7 +375,7 @@ namespace geometry3Sharp.Tests
         public void ACancelledRetryOfTheRunAfterARefusedSheet_IsCancelled()
         {
             // the booleans: the sheet (refused for its orientation), the inputs as solids (the rounding is refused), the retry
-            List<DMesh3> inputs = SolidBooleanPipelineInputGridTests.Fragment();
+            List<DMesh3> inputs = SolidBooleanPipelineInputGridTests.RefusedFragment();
             inputs[1].ReverseTriOrientation(0);
             var cts = new CancellationTokenSource();
             int booleans = 0;
@@ -407,7 +407,7 @@ namespace geometry3Sharp.Tests
             // the fragment's tool without a triangle is refused as a sheet with its rim inside, also on the grid; closed by the repair, the
             // rounding is refused: the step was spent on the sheet
             Func<List<DMesh3>> inputs = () => {
-                List<DMesh3> f = SolidBooleanPipelineInputGridTests.Fragment();
+                List<DMesh3> f = SolidBooleanPipelineInputGridTests.RefusedFragment();
                 f[1].RemoveTriangle(HoleTriangle);
                 return f;
             };
@@ -464,7 +464,7 @@ namespace geometry3Sharp.Tests
             var stated = new SolidBooleanPipeline(FlushRim(), D) { InputGrid = Pow2(-60), AutomaticSteps = Auto.Grid };
             Assert.False(stated.Compute());
             Assert.Equal("SheetRole:1,Fallback:-1,Refused:-1", Names(stated));
-            var fragment = new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.Fragment(), D) { InputGrid = Pow2(-60), AutomaticSteps = Auto.Grid };
+            var fragment = new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.RefusedFragment(), D) { InputGrid = Pow2(-60), AutomaticSteps = Auto.Grid };
             Assert.False(fragment.Compute());
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, fragment.BooleanStatus);
             Assert.Equal("ConflictSearch:-1", Names(fragment));
@@ -643,11 +643,11 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TheFragment_ScaledByPowersOfTwo_GivesTheSameResult()
         {
-            var reference = new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.Fragment(), D) { AutomaticSteps = Auto.Grid };
+            var reference = new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.RefusedFragment(), D) { AutomaticSteps = Auto.Grid };
             Assert.True(reference.Compute(), reference.Error);
             foreach (int k in new[] { -10, 10 }) {
                 double f = Pow2(k);
-                var scaled = SolidBooleanPipelineInputGridTests.Fragment().Select(m => { var c = new DMesh3(m); MeshTransforms.Scale(c, f); return c; }).ToList();
+                var scaled = SolidBooleanPipelineInputGridTests.RefusedFragment().Select(m => { var c = new DMesh3(m); MeshTransforms.Scale(c, f); return c; }).ToList();
                 var p = new SolidBooleanPipeline(scaled, D) { AutomaticSteps = Auto.Grid };
                 Assert.True(p.Compute(), "2^" + k + ": " + p.Error);
                 Assert.Equal(Pow2(-18 + k), p.Report.Route[0].Grid);

@@ -51,6 +51,15 @@ namespace gs
         public struct Counts
         {
             public int Filled, Thin, Unclear;
+            /// <summary> the boxes of the shells that Thin counts; null if there are none </summary>
+            public List<AxisAlignedBox3d> ThinBoxes;
+
+            /// <summary> does Thin count a shell with this box? </summary>
+            public bool HasThin(AxisAlignedBox3d bounds)
+            {
+                double near = 1e-6 * MeshRobustRepairLostParts.diagonal(bounds);
+                return ThinBoxes != null && ThinBoxes.Exists(b => b.Min.Distance(bounds.Min) <= near && b.Max.Distance(bounds.Max) <= near);
+            }
         }
 
         public static Counts Count(DMesh3 reading, DMesh3 given, DMesh3 result, bool parallel = true)
@@ -63,7 +72,10 @@ namespace gs
             var counts = new Counts();
             foreach (Shell shell in shells) {
                 if (shell.Kind == Kinds.HollowFilled) ++counts.Filled;
-                if (shell.Kind == Kinds.HollowFilled && shell.Thin) ++counts.Thin;
+                if (shell.Kind == Kinds.HollowFilled && shell.Thin) {
+                    ++counts.Thin;
+                    (counts.ThinBoxes ?? (counts.ThinBoxes = new List<AxisAlignedBox3d>())).Add(shell.Box);
+                }
                 if (shell.Kind == Kinds.SameFilled) ++counts.Unclear;
             }
             return counts;
@@ -125,11 +137,13 @@ namespace gs
                         return;
                     }
                     // (what the file as given has solid is no hollow space: the weld can keep only one of two sides)
-                    if (emptyAsGiven || (Math.Abs(all) <= 0.25 && (asGiven < 0.5 || twoSides() == false))) {
+                    // (a file that says solid twice where the reading says empty has a body in a body, or a wall that runs the wrong way, which the weld has turned: it does not say which)
+                    bool twiceAsGiven = Math.Abs(all) <= 0.25 && Math.Abs(asGiven) >= 1.5;
+                    if (twiceAsGiven == false && (emptyAsGiven || (Math.Abs(all) <= 0.25 && (asGiven < 0.5 || twoSides() == false)))) {
                         ++hollow;
                         if (4 * outside <= Points && solid(p)) ++hollowFilled;
                         if (w > 0) ++hollowOutward;
-                    } else if (w * rest > 0) {
+                    } else if (w * rest > 0 || (twiceAsGiven && twoSides() == false)) {
                         ++same;
                         if (4 * outside <= Points && solid(p)) ++sameFilled;
                     } else if (asGiven > 0.75 && twoSides()) {
@@ -170,21 +184,38 @@ namespace gs
             return shells;
         }
 
-        // Thin of the filled shells, against the body of result that has filled them: its smallest component that encloses the space. Not against the whole mesh: a part far away would
-        // make every gap thin. Not against the component of the input: a body can be made of many small ones that overlap
         static void mark_thin(Shell[] shells, DMesh3 reading, DMesh3 result)
         {
-            double all = MaxThin * result.CachedBounds.MaxDim;
-            MeshConnectedComponents bodies = null;
-            List<int> bySize = null;
-            AxisAlignedBox3d[] boxes = null;
-            DMeshAABBTree3[] trees = null;
-            for (int k = 0; k < shells.Length; ++k) {
-                if (shells[k].Kind != Kinds.HollowFilled)
-                    continue;
-                var own = new DMeshAABBTree3(new DSubmesh3(reading, shells[k].Triangles).SubMesh, true);
-                if (is_thin(own, all, out Vector3d inside) == false)        // (nearly every hollow space)
-                    continue;
+            var gaps = new ThinGaps(result);
+            for (int k = 0; k < shells.Length; ++k)
+                shells[k].Thin = shells[k].Kind == Kinds.HollowFilled && gaps.Contains(reading, shells[k].Triangles, out _);
+        }
+
+        /// <summary>
+        /// Is the space in a shell at most MaxThin thick against the body of result that has filled it: its smallest component that encloses the space? Not against the whole mesh: a part far
+        /// away would make every gap thin. Not against the component of the input: a body can be made of many small ones that overlap
+        /// </summary>
+        internal sealed class ThinGaps
+        {
+            readonly DMesh3 result;
+            readonly double all;
+            MeshConnectedComponents bodies;
+            List<int> bySize;
+            AxisAlignedBox3d[] boxes;
+            DMeshAABBTree3[] trees;
+
+            public ThinGaps(DMesh3 result)
+            {
+                this.result = result;
+                all = MaxThin * result.CachedBounds.MaxDim;
+            }
+
+            /// <summary> triangles: the shell, triangles of mesh (joined or with their own corners) </summary>
+            public bool Contains(DMesh3 mesh, IEnumerable<int> triangles, out Vector3d inside)
+            {
+                var own = new DMeshAABBTree3(new DSubmesh3(mesh, triangles).SubMesh, true);
+                if (is_thin(own, all, out inside) == false)        // (nearly every hollow space)
+                    return false;
                 if (bodies == null) {
                     bodies = new MeshConnectedComponents(result);
                     bodies.FindConnectedT();
@@ -198,9 +229,9 @@ namespace gs
                     trees[j] = trees[j] ?? new DMeshAABBTree3(new DSubmesh3(result, bodies[j].Indices).SubMesh, true);
                     if (trees[j].FastWindingNumber(inside) <= 0.5)
                         continue;
-                    shells[k].Thin = is_thin(own, MaxThin * boxes[j].MaxDim, out _);
-                    break;
+                    return is_thin(own, MaxThin * boxes[j].MaxDim, out _);
                 }
+                return false;
             }
         }
 

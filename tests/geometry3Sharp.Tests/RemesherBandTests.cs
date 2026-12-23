@@ -67,7 +67,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Cylinder();
             double delta = 1e-3 * input.CachedBounds.DiagonalLength;
             DMesh3 m = Remesh(input, 0.08, delta, 6, true, true, r => r.ApplySafePreset());
-            Assert.True(OneSided(m, input, 0.01 * delta) <= delta * (1 + 1e-9));
+            Assert.True(OneSided(m, input, 0.001 * delta) <= delta * (1 + 1e-9));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
         }
 
@@ -371,8 +371,8 @@ namespace geometry3Sharp.Tests
             if (!(RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && RuntimeInformation.ProcessArchitecture == Architecture.X64))
                 return;     // (the pins are of Linux x64's Math; see the summary)
             DMesh3 input = Cylinder();
-            Assert.Equal("BB7EAD3227870DAE", Fingerprint(Remesh(input, 0.1, 0, 6, set: r => r.SeparateSweeps = false)));
-            Assert.Equal("43677C0567C712C6", Fingerprint(Remesh(input, 0.1, 0, 6, true, true, r => { r.ApplySafePreset(); r.SeparateSweeps = false; })));
+            Assert.Equal("BB7EAD3227870DAE", Fingerprint(Remesh(input, 0.1, 0, 6, set: r => r.SeparateSweeps = r.KeepNarrowGaps = false)));
+            Assert.Equal("43677C0567C712C6", Fingerprint(Remesh(input, 0.1, 0, 6, true, true, r => { r.ApplySafePreset(); r.SeparateSweeps = r.KeepNarrowGaps = false; })));
             DMesh3 m = new DMesh3(input);
             var pro = new RemesherPro(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5 };
             pro.SetProjectionTarget(MeshProjectionTarget.Auto(input));

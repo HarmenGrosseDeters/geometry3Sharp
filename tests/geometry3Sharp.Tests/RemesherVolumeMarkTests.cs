@@ -21,9 +21,10 @@ namespace geometry3Sharp.Tests
 
         static double Volume(DMesh3 m) => MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
 
-        static Remesher Make(DMesh3 m, double edge, bool features = false)
+        // (without KeepNarrowGaps, unless asked for: with it these plates keep most of their volume, so there would be no loss to mark)
+        static Remesher Make(DMesh3 m, double edge, bool features = false, bool keepGaps = false)
         {
-            var r = new Remesher(m) { SmoothSpeedT = 0.5 };
+            var r = new Remesher(m) { SmoothSpeedT = 0.5, KeepNarrowGaps = keepGaps };
             r.SetProjectionTarget(MeshProjectionTarget.Auto(new DMesh3(m)));
             if (features) MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
             r.SetTargetEdgeLength(edge);
@@ -53,6 +54,24 @@ namespace geometry3Sharp.Tests
             Assert.True(r.LostVolume);
             Assert.Equal(1, f.ClosedVolumeRatio, 10);
             Assert.False(f.LostVolume);
+        }
+
+        // the default (KeepNarrowGaps) without kept features: the rims lose a little, not most of the plate
+        // Guide claim: remeshing-and-deformation#thin-parts-need-kept-features
+        [Theory]
+        [InlineData(0.01)]
+        [InlineData(0.02)]
+        [InlineData(0.075)]
+        public void ThinPlate_KeepsMostOfItsVolumeByDefault(double thickness)
+        {
+            Assert.True(new Remesher(new DMesh3()).KeepNarrowGaps);
+            foreach (int n in new[] { 13, 25 }) foreach (double edge in new[] { 0.05, 0.1 }) {
+                DMesh3 input = Plate(thickness, n), m = new DMesh3(input);
+                Remesher r = Make(m, edge, false, true);
+                Passes(r, 7);
+                Assert.InRange(Volume(m) / Volume(input), 0.8, 1.01);
+                Assert.False(r.LostVolume);
+            }
         }
 
         // the volume of a thin shell comes close to zero while it collapses: that is a loss, not two volumes that cancel

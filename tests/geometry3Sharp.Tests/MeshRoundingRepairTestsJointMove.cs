@@ -22,8 +22,9 @@ namespace geometry3Sharp.Tests
         // (the joint stage alone: the counts and budgets are those of its one run, without the measured drift after it, #2641)
         public MeshRoundingRepairTestsJointMove() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = true; }
         // (a test whose counts or start state are those of the joint stage also switches the removal of corners of valence 3 off, #2979)
-        static void JointStageAlone() { MeshRoundingRepair.NoCornerRemovalOnThisThread = true; }
-        public void Dispose() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = MeshRoundingRepair.NoCornerRemovalOnThisThread = false; }
+        // (nor the joint sample stage, the last of all: it repairs most of these states too)
+        static void JointStageAlone() { MeshRoundingRepair.NoCornerRemovalOnThisThread = MeshRoundingRepair.NoJointSampleOnThisThread = true; }
+        public void Dispose() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = MeshRoundingRepair.NoCornerRemovalOnThisThread = MeshRoundingRepair.NoJointSampleOnThisThread = false; }
 
         const ExactMeshBoolean.Operations Difference = ExactMeshBoolean.Operations.Difference;
 
@@ -96,12 +97,15 @@ namespace geometry3Sharp.Tests
         {
             Inputs(out DMesh3 a, out DMesh3 b, s);
             var op = new ExactMeshBoolean(a, b, Difference) { StrictRounding = strict };
+            bool sampleBefore = MeshRoundingRepair.NoJointSampleOnThisThread;
             MeshRoundingRepair.NoJointSearchOnThisThread = joint == false;
+            MeshRoundingRepair.NoJointSampleOnThisThread |= joint == false;        // (the sample repairs it as well)
             gParallel.SerialOnThisThread = serial;
             try {
                 op.Compute();
             } finally {
                 MeshRoundingRepair.NoJointSearchOnThisThread = false;
+                MeshRoundingRepair.NoJointSampleOnThisThread = sampleBefore;
                 gParallel.SerialOnThisThread = false;
             }
             return op;

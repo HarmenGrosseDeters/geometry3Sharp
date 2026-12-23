@@ -1,7 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using g3;
@@ -613,37 +612,22 @@ namespace geometry3Sharp.Tests
             Assert.True(denseRef.Compute(), denseRef.Error);
             Assert.True(denseRef.AntipodalEarlyExits > 0);
 
-            foreach (int delayMs in new[] { 0, 0, 2, 5, 10, 20 }) {
+            // (at the second lap the open winding numbers are there, and the counter is not 0)
+            foreach (string lap in new[] { "classification.firsts_us", "classification.open_us" }) {
                 using (var flightCts = new CancellationTokenSource()) {
                     ExactMeshBoolean inFlight = NewOp(aDense, bDense, Ops.Union, earlyExit: true);
                     inFlight.Cancellation = flightCts.Token;
-                    int stop = 0;
-                    TimeSpan delay = TimeSpan.FromMilliseconds(delayMs);
-                    var watcher = new Thread(() => {
-                        while (Volatile.Read(ref stop) == 0) {
-                            if (inFlight.Patches > 0) {
-                                var sw = Stopwatch.StartNew();
-                                while (sw.Elapsed < delay && Volatile.Read(ref stop) == 0)
-                                    Thread.SpinWait(20);
-                                flightCts.Cancel();
-                                return;
-                            }
-                            Thread.SpinWait(20);
-                        }
-                    }) { IsBackground = true };
-                    watcher.Start();
-                    bool ok = inFlight.Compute();
-                    Volatile.Write(ref stop, 1);
-                    watcher.Join();
-
-                    if (ok == false) {
-                        Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, inFlight.Status);
-                        Assert.Null(inFlight.Result);
-                        Assert.Equal(0L, inFlight.AntipodalEarlyExits);
-                        inFlight.Cancellation = CancellationToken.None;
-                        Assert.True(inFlight.Compute(), inFlight.Error);
-                        AssertValidOpenResult(inFlight, $"post-mid-cancel reuse ({delayMs} ms)");
-                    }
+                    long exitsThen = -1;
+                    inFlight.PhaseNamesForTests = new CancelAtLap(lap, flightCts, () => exitsThen = inFlight.AntipodalEarlyExits);
+                    Assert.False(inFlight.Compute(), lap);
+                    Assert.Equal(lap == "classification.open_us" ? denseRef.AntipodalEarlyExits : 0, exitsThen);
+                    Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, inFlight.Status);
+                    Assert.Null(inFlight.Result);
+                    Assert.Equal(0L, inFlight.AntipodalEarlyExits);
+                    inFlight.PhaseNamesForTests = null;
+                    inFlight.Cancellation = CancellationToken.None;
+                    Assert.True(inFlight.Compute(), inFlight.Error);
+                    AssertValidOpenResult(inFlight, "post-mid-cancel reuse (" + lap + ")");
                     Assert.Equal("", Invariance.Difference(denseRef.Result, inFlight.Result));
                     Assert.Equal(denseRef.AntipodalEarlyExits, inFlight.AntipodalEarlyExits);
                 }

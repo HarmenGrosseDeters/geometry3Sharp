@@ -1,7 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
 using System.Threading;
@@ -572,60 +571,36 @@ namespace geometry3Sharp.Tests
             Assert.True(fresh.Compute(), fresh.Error);
             Assert.Equal("", Invariance.Difference(fresh.Result, op.Result));
 
-            // 2. Mid-compute cancellation triggered after Patches > 0 (classification.firsts) using sub-ms
-            // Stopwatch + SpinWait (same pattern as ExactBooleanCoverageRound2Tests): every attempt must either
-            // cancel cleanly with Result == null and TracedSurfaceCarried == TracedSurfaceReplayed == 0 (and
-            // recover identically on reuse), or complete with the exact reference result and counters.
+            // 2. Mid-compute cancellation once the patches are known, and once the open winding numbers are there (the counters are set by then):
+            // no result, both counters 0, and the same instance computes the reference result and counters afterwards.
             DMesh3 aDense = OpenBox(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1), 16, openTop: true);
             DMesh3 bDense = OpenBox(new Vector3d(0.35, 0.25, 0.2), new Vector3d(1.35, 1.25, 1.2), 16, openTop: false);
             ExactMeshBoolean probe = NewOp(aDense, bDense, Ops.Union, surfaceCarry: true);
             Assert.True(probe.Compute(), probe.Error);
             Assert.True(probe.TracedSurfaceCarried > 0);
 
-            int cancelledCount = 0;
-            foreach (int delayMs in new[] { 0, 2, 5, 10, 20, 40 }) {
+            foreach (string lap in new[] { "classification.firsts_us", "classification.open_us" }) {
                 using (var flightCts = new CancellationTokenSource()) {
                     ExactMeshBoolean inFlight = NewOp(aDense, bDense, Ops.Union, surfaceCarry: true);
                     inFlight.Cancellation = flightCts.Token;
-                    int stop = 0;
-                    TimeSpan delay = TimeSpan.FromMilliseconds(delayMs);
-                    var watcher = new Thread(() => {
-                        while (Volatile.Read(ref stop) == 0) {
-                            if (inFlight.Patches > 0) {
-                                var sw = Stopwatch.StartNew();
-                                while (sw.Elapsed < delay && Volatile.Read(ref stop) == 0)
-                                    Thread.SpinWait(20);
-                                flightCts.Cancel();
-                                return;
-                            }
-                            Thread.SpinWait(20);
-                        }
-                    }) { IsBackground = true };
-                    watcher.Start();
-                    bool ok = inFlight.Compute();
-                    Volatile.Write(ref stop, 1);
-                    watcher.Join();
-
-                    if (ok == false) {
-                        cancelledCount++;
-                        Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, inFlight.Status);
-                        Assert.Null(inFlight.Result);
-                        Assert.Equal(0L, inFlight.TracedSurfaceCarried);
-                        Assert.Equal(0L, inFlight.TracedSurfaceReplayed);
-                        Assert.Null(inFlight.TracedSurfaceCarriedPerMesh);
-                        // Reuse after mid-compute cancellation must recover cleanly with identical result & counters
-                        inFlight.Cancellation = CancellationToken.None;
-                        Assert.True(inFlight.Compute(), inFlight.Error);
-                        AssertValidOpenResult(inFlight, $"post-in-flight-cancel reuse ({delayMs} ms)");
-                    } else {
-                        Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, inFlight.Status);
-                    }
+                    long carriedThen = -1;
+                    inFlight.PhaseNamesForTests = new CancelAtLap(lap, flightCts, () => carriedThen = inFlight.TracedSurfaceCarried);
+                    Assert.False(inFlight.Compute(), lap);
+                    Assert.Equal(lap == "classification.open_us" ? probe.TracedSurfaceCarried : 0, carriedThen);
+                    Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, inFlight.Status);
+                    Assert.Null(inFlight.Result);
+                    Assert.Equal(0L, inFlight.TracedSurfaceCarried);
+                    Assert.Equal(0L, inFlight.TracedSurfaceReplayed);
+                    Assert.Null(inFlight.TracedSurfaceCarriedPerMesh);
+                    inFlight.PhaseNamesForTests = null;
+                    inFlight.Cancellation = CancellationToken.None;
+                    Assert.True(inFlight.Compute(), inFlight.Error);
+                    AssertValidOpenResult(inFlight, "post-in-flight-cancel reuse (" + lap + ")");
                     Assert.Equal("", Invariance.Difference(probe.Result, inFlight.Result));
                     Assert.Equal(probe.TracedSurfaceCarried, inFlight.TracedSurfaceCarried);
                     Assert.Equal(probe.TracedSurfaceReplayed, inFlight.TracedSurfaceReplayed);
                 }
             }
-            Assert.True(cancelledCount > 0, "expected at least one mid-compute cancellation after Patches > 0");
         }
     }
 }
