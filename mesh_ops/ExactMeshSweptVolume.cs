@@ -93,7 +93,7 @@ namespace g3
         /// Replace the overlapping coplanar walls and caps of a sweep along the axes by one triangulation per plane (normal to an axis or along one) before the union (<see cref="ExactMeshPlaneNet"/>).
         /// The same solid with other triangles. Off with TrackSegmentGroups, whose groups need the walls apart
         /// </summary>
-        internal bool MergePlanes = false;
+        internal bool MergePlanes = true;
         internal ExactMeshPlaneNet LastPlaneNet;
 
         /// <summary> Result status of the most recent <see cref="Compute"/> call. </summary>

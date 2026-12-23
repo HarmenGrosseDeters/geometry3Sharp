@@ -203,6 +203,11 @@ namespace g3cli
                 repairActions["genus_after"] = MeshReport.Num(repair.GenusAfter);
                 repairActions["repair_volume_iou"] = MeshReport.Num(repair.RepairVolumeIoU);
                 repairActions["result_volume_iou"] = MeshReport.Num(repair.ResultVolumeIoU);
+                AddLosses(repairActions, repair);
+                if (repairSucceeded) {
+                    string lost = LossWarning(repair);
+                    if (lost != "") warnings.Add(lost);
+                }
                 repairActions["result_reason"] = resultReason;
                 repairActions["result_code"] = ReasonCode(repair.ResultReason);
                 repairActions["exact_resolve_rounding"] = RoundingInfo(repair.ExactResolveRounding);
