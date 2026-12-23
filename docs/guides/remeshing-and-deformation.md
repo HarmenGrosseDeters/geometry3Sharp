@@ -50,6 +50,26 @@ for (int i = 0; i < 50; ++i) {
 
 A fixed count of 7 passes is a good start for a target near the input's edge length (`g3cli remesh` default). On 200 Thingi10K models, 7 passes with `SeparateSweeps` gave cleaner results than 10 passes without it, closer to the input and in half the total time (#2229). With `SeparateSweeps = false` use 15 passes (`docs/perf/REMESHER_DEFAULT_QUALITY.md`).
 
+### Thin parts need kept features
+
+A plain `Remesher` without kept features and borders eats thin parts away from their edges, also with a projection target. Ten Thingi10K models with walls thinner than the target edge length lost 28 to 98 % of their volume in 7 passes, and three of the results had no defect that a check of the mesh could find (#3454). With `PreserveBoundaryAndFeatures` at 30 degrees all ten kept 93 % or more. The recipe, with the check:
+
+```csharp
+var input = new DMesh3(mesh);
+var status = GuardedRemesh.Run(mesh, m => {
+    var r = new Remesher(m) { SmoothSpeedT = 0.5 };
+    r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+    MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+    r.SetTargetEdgeLength(edgeLength);
+    return r;
+}, r => { for (int k = 0; k < 7; ++k) r.BasicRemeshPass(); }, 0, GuardedRemesh.DefaultMaxRerunWork, out long _, out GuardedRemeshReport report);
+if (report.Loss.SurfaceLost)
+    Console.WriteLine($"lost: distance {report.Loss.InputDistanceFound}, volume {report.Loss.VolumeRatio:P0}");
+```
+
+- **`RemeshLoss.Compute(input, result, edgeLength)`** gives the same answer for any other remesher. `InputDistanceFound` is the largest distance found from the input to the result; `VolumeRatio` is for closed meshes (else NaN) and measures the whole mesh. Only `GuardedRemesh` also compares each closed part (`PartsLost`, `WorstPartVolumeRatio`), so that a small part that shrinks beside large ones is marked; `PartsNotMeasured` counts the parts where that is not possible, eg one that crosses itself.
+- **`SurfaceLost`** is set unless every point of the input, not only samples, is shown to lie within one target edge length of the result, or if the volume of a closed mesh or part changed by more than 25 %. It changes neither the result nor the status. It is also set, with NaN numbers, for a remesher without a largest edge length. A part much smaller than the edge length can still vanish unmarked: use `redoCollapsedParts` for those.
+
 ### Safeguards & Sizing Options
 
 - **Feature preservation:** `MeshConstraintUtil.PreserveBoundaryAndFeatures` locks boundary edges, sharp crease edges, and bowtie vertices. Call `MeshConstraintUtil.PinSharpVertices` afterward to pin sharp apices (such as cone tips) by angle deficit.
