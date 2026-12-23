@@ -440,23 +440,60 @@ namespace geometry3Sharp.Tests
             Assert.True(m.IsClosed() && m.CheckValidity(eFailMode: FailMode.ReturnOnly));
         }
 
-        // Far from the origin the finer cells can cross after the way back on every grid, where a later grid is free without them (here the second; 1 of 1997 such shapes):
-        // the repair must not make the result worse than with the option off
-        [Fact]
-        public void FarFromTheOrigin_TheRepairLeavesTheResultFreeOfCrossings()
+        static DMesh3 FarBlockWithPlate(int seed)
         {
-            var r = new Random(1890);
+            var r = new Random(seed);
             double thick = 0.5 + 0.0625 * (0.05 + 0.8 * r.NextDouble());
             var u = new ExactMeshBoolean(Box(0, 0, 0, 1.2, 1.2, 1.2), Box(1, 0.1, 0.3, 1.7, 1, 0.3 + thick), ExactMeshBoolean.Operations.Union);
             Assert.True(u.Compute());
             DMesh3 m = u.Result;
             MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5).Normalized, 60 * r.NextDouble()));
             MeshTransforms.Translate(m, new Vector3d(3e7 * (1 + r.NextDouble()), 5e7 * (1 + r.NextDouble()), 100 * r.NextDouble()));
+            return m;
+        }
+
+        // Far from the origin the finer cells can cross after the way back on every grid, where a later grid is free without them (the second in 1890, the fourth in 11518, after
+        // the two attempts with finer cells): the repair must not make the result worse than with the option off
+        [Theory]
+        [InlineData(1890, 2)] [InlineData(11518, 4)]
+        public void FarFromTheOrigin_TheRepairLeavesTheResultFreeOfCrossings(int seed, int freeGrid)
+        {
+            DMesh3 m = FarBlockWithPlate(seed);
             MeshOffset off = Run(new DMesh3(m), -0.25, true, false, set: o => o.CellSize = 0.125), on = Run(m, -0.25, true, true, set: o => o.CellSize = 0.125);
-            Assert.True(off.SelfIntersectionFree && off.Attempts > 1 && !off.SurfaceComplete);
+            Assert.True(off.SelfIntersectionFree && off.Attempts == freeGrid && !off.SurfaceComplete);
             Assert.True(on.SelfIntersectionFree);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Result, true) ?? "");
             Assert.Equal(2, on.Attempts);       // (with finer cells)
+        }
+
+        // Far from the origin a time limit can end in any attempt: a Success is always free of crossings, and where the limit was enough for the run with the option off there is
+        // a result. 706: the first grid is free without the finer cells only; 884: not even that, the second grid is
+        [Theory]
+        [InlineData(706, true)] [InlineData(884, false)]
+        public void FarFromTheOrigin_ACancelNeverGivesAResultWithCrossings(int seed, bool firstIsFree)
+        {
+            DMesh3 m = FarBlockWithPlate(seed);
+            Func<bool, long, (MeshOffset, long)> run = (refine, stop) => {
+                long polls = 0;
+                var o = new MeshOffset(new DMesh3(m), -0.25) { CellSize = 0.125, UseParallel = false, RefineMissingSurface = refine };
+                o.CancelF = () => ++polls > stop;
+                o.Compute();
+                return (o, polls);
+            };
+            var (on, all) = run(true, long.MaxValue);
+            var (off, before) = run(false, long.MaxValue);
+            Assert.True(on.Attempts == 2 && on.SelfIntersectionFree && off.SelfIntersectionFree && off.Attempts == (firstIsFree ? 1 : 2));
+            int cut = 0;
+            for (long stop = before; stop < all; stop += Math.Max(1, (all - before) / 12)) {
+                MeshOffset o = run(true, stop).Item1;
+                if (o.ResultStatus == MeshOffset.Status.Success) {
+                    Assert.True(o.SelfIntersectionFree, $"{stop} of {all}");
+                    if (o.RefineRejectReason == "cancelled") ++cut;
+                } else {
+                    Assert.True(!firstIsFree && o.ResultStatus == MeshOffset.Status.Cancelled && o.Result == null, $"{stop} of {all}: {o.ResultStatus}");
+                }
+            }
+            Assert.True(cut > 3, $"{cut} results");
         }
 
         // a time limit that ends during the repair gives the result reached so far, not Cancelled: a caller that had enough time without the repair still gets a result

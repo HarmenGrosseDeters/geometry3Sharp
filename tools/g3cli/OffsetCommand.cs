@@ -47,7 +47,7 @@ namespace g3cli
                 "(about 17 bytes each: 16 million nodes are about 270 MB; MeshOffset's own limit of 2^28 nodes applies above)"));
             c.Params.Add(new Param("refine_uncertified", ParamType.Boolean, "method mesh_offset: contour the cells around uncertified triangles again at finer cells (MeshOffset.RefineUncertified); changes only results that are not certified") { Default = false });
             c.Params.Add(new Param("fallback_to_finer_cell", ParamType.Boolean, "method mesh_offset: compute a result that is still not certified once more at half the cell (MeshOffset.FallbackToFinerCell, up to 8 times the grid nodes, within max_cells)") { Default = false });
-            c.Params.Add(new Param("refine_missing_surface", ParamType.Boolean, "method mesh_offset: where a part of the offset surface is missing (thinner than about a cell), contour the cells around it again at finer cells (MeshOffset.RefineMissingSurface); on unless false is given; changes only results that lack surface, which take about twice the time"));
+            c.Params.Add(new Param("refine_missing_surface", ParamType.Boolean, "method mesh_offset: where a part of the offset surface is missing (thinner than about a cell), contour the cells around it again at finer cells (MeshOffset.RefineMissingSurface); on unless false is given; changes only results that lack surface, which take 2 to 3 times the time in total, single ones far more"));
             c.Params.Add(new Param("parallel", ParamType.Boolean, "use all cores (the result does not depend on it)") { Default = true });
             c.Params.Add(SelfIntersections());
             c.Params.Add(Binary());

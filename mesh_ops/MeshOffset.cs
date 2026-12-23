@@ -348,12 +348,13 @@ namespace gs
             // (#1977: 4 of 141 offsets in the UTM frames, none at the origin). Then the contouring is repeated with another grid shift, up to 4 attempts in all: the
             // first that is free is returned, or else the first attempt's result (a contour that succeeds with SelfIntersectionFree false is better than one that
             // does not resolve on another grid). Nothing changes where the contour is made at its own position.
-            // With RefineMissingSurface the finer cells can be what breaks: after two such attempts (or the last) the grids run in the same order without them, so that
-            // the result is no worse in SelfIntersectionFree than with the option off.
-            Snapshot first = null;
-            int refined = 0, attempts = Math.Min(MaxAttempts, GridShifts.Length);
+            // With RefineMissingSurface the finer cells can be what breaks. Each such attempt then also leaves its contour without them, checked on the way back like the
+            // other (unrepaired). After two of them (or the last attempt) the first grid whose contour without finer cells is free is returned, so that the result is no
+            // worse in SelfIntersectionFree than with the option off; a time limit that ends in a later attempt still finds it.
+            Snapshot first = null, plain = null;
+            int refined = 0, attempts = Math.Min(MaxAttempts, GridShifts.Length), next = 0;      // (next: the first grid without a contour that has no finer cells)
             for (int attempt = 0; ; ++attempt) {
-                gridAttempt = attempt; wayBackBroke = false;
+                gridAttempt = attempt; wayBackBroke = false; unrepaired = null;
                 suppressRefine = ForceRetryForTests && attempt > 0;
                 bool ok = compute_once();
                 if (ForceRetryForTests) { if (attempt == 0) wayBackBroke = true; else SelfIntersectionFree = false; }
@@ -365,25 +366,36 @@ namespace gs
                     first = new Snapshot(this);
                 } else if (ok && SelfIntersectionFree)
                     return true;
-                if (attempt + 1 >= attempts || refined >= MaxRefinedAttempts) break;
+                if (next == attempt && (MissingRefineFactor == 1 || unrepaired != null)) ++next;
+                if (plain == null && unrepaired != null && unrepaired.Free) plain = unrepaired;
+                unrepaired = null;
+                if (attempt + 1 >= attempts || refined >= MaxRefinedAttempts || (plain != null && CancelF())) break;
             }
             if (refined > 0) {
-                bool plain = false;
                 suppressMissing = true;
-                for (int g = 0; g < attempts && !plain && !CancelF(); ++g) { gridAttempt = g; plain = compute_once() && SelfIntersectionFree; }
+                for (int g = next; g < attempts && plain == null && !CancelF(); ++g) {
+                    gridAttempt = g;
+                    if (compute_once() && SelfIntersectionFree) plain = new Snapshot(this);
+                }
                 suppressMissing = false;
-                if (plain) return true;
             }
-            first.Restore(this);
+            // (the time ended before there was a result free of crossings: not a crossing one that nobody asked for)
+            if (plain == null && (refined > 0 || first.RepairCut) && CancelF()) { reset_results(); return fail(Status.Cancelled); }
+            (plain ?? first).Restore(this);
+            if (plain != null) RefineRejectReason = CancelF() ? Cut : "self-intersecting";
             return true;
         }
+        Snapshot unrepaired;      // of the attempt in work: its result without the finer cells of RefineMissingSurface, where that with them is not free after the way back
         const int MaxRefinedAttempts = 2;
+        const string Cut = "cancelled";      // (RefineRejectReason: CancelF ended the repair of missing surface)
 
         // the results of an attempt
         sealed class Snapshot
         {
             Status status; DMesh3 result; bool selfFree, bandCertified; double bandDeviation; int uncertified, nonManifold, refinedCells, flaggedCells, rounds; double usedCell, suggestedCell; bool limited, retried, usedSparse; long storedNodes; int fineCells, pointsChecked, missingPoints, missingFactor, openPatches; double missingDistance, missingBound; bool surfaceComplete, within; string rejectReason;
             Dictionary<string, long> phases;
+            public bool RepairCut { get { return rejectReason == Cut; } }
+            public bool Free { get { return status == Status.Success && selfFree; } }
             public Snapshot(MeshOffset o)
             {
                 status = o.ResultStatus; result = o.Result; selfFree = o.SelfIntersectionFree; bandCertified = o.BandCertified; bandDeviation = o.BandDeviation;
@@ -400,11 +412,16 @@ namespace gs
             }
         }
 
-        bool compute_once()
+        void reset_results()
         {
             ResultStatus = Status.Failed;   // until a check below says otherwise (also if a call throws)
             Result = null; SelfIntersectionFree = false; BandCertified = false; BandDeviation = double.PositiveInfinity;
             UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; EmptyByCubes = false; EmptyProofEvaluations = 0; EarlyRefusedVolThickness = false; OffsetPointsChecked = 0; MissingPoints = 0; MissingDistance = 0; MissingRefineFactor = 1; MissingBound = double.PositiveInfinity; SurfaceComplete = false; bandWithin = false; OpenPatches = 0; VolumetricThickness = 0; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; LocalRounds = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
+        }
+
+        bool compute_once()
+        {
+            reset_results();
             var timer = System.Diagnostics.Stopwatch.StartNew();
             Action<string> phase = (name) => { long before; PhaseMilliseconds.TryGetValue(name, out before); PhaseMilliseconds[name] = before + timer.ElapsedMilliseconds; timer.Restart(); };
 
@@ -830,11 +847,14 @@ namespace gs
                 double m = Math.Max(Math.Abs(refPt.x), Math.Max(Math.Abs(refPt.y), Math.Abs(refPt.z))) + 2 * (s * extent) + ad;
                 wayBack = Math.Sqrt(3) * Pow2(Exponent(m) - 52);
             }
+            // (the result before the repair of missing surface)
+            DMesh3 before = result; double beforeDev = dev; int beforeUnc = unc; bool beforeFree = SelfIntersectionFree; Cover beforeCover = null;
             if (CheckMissingSurface) {
                 double near = Math.Max(0.5 * tol, tol - wayBack);
                 Cover cover = cover_offset(mesh, tree, result, d, h, near, UseParallel, CancelF);
                 if (CancelF()) return fail(Status.Cancelled);
                 phase("missing");
+                beforeCover = cover;
                 bool repairing = false;
                 if (RepairsMissing && !suppressRefine && !suppressMissing && dcLast != null && NonManifoldTriangles == 0) {
                     repairing = cover.Bound > near;
@@ -862,11 +882,33 @@ namespace gs
                         refine_tips(dcLast, localBase, finest, nodeValueLast, originLast, hLast, contourLast, tree, mesh, d, tol, near, ref result, ref cover, region, ref dev, ref unc);
                     phase("refinemissing");
                 }
-                if (repairing && CancelF()) RefineRejectReason = "cancelled";       // (the result of the last round that was kept)
-                OffsetPointsChecked = (int)Math.Min(int.MaxValue, cover.Patches); MissingPoints = cover.Missing.Count; MissingDistance = cover.Largest * sInv;
-                MissingBound = (cover.Bound + wayBack) * sInv; SurfaceComplete = cover.Bound + wayBack <= tol; OpenPatches = cover.Open.Count;
+                if (repairing && CancelF()) RefineRejectReason = Cut;       // (the result of the last round that was kept)
+                set_cover(cover, wayBack, tol, sInv);
             }
 
+            bool ok = way_back(result, dev, unc, wayBack, tol, refPt, sInv, recentred, phase);
+            if (wayBackBroke && MissingRefineFactor > 1) {
+                // (broken with the finer cells: the result without them, for compute_attempts)
+                var with = new Snapshot(this);
+                SelfIntersectionFree = beforeFree; MissingRefineFactor = 1; RefineRejectReason = "";
+                set_cover(beforeCover, wayBack, tol, sInv);
+                way_back(before, beforeDev, beforeUnc, wayBack, tol, refPt, sInv, recentred, phase);
+                unrepaired = new Snapshot(this);
+                with.Restore(this);
+                wayBackBroke = true;
+            }
+            return ok;
+        }
+
+        void set_cover(Cover cover, double wayBack, double tol, double sInv)
+        {
+            OffsetPointsChecked = (int)Math.Min(int.MaxValue, cover.Patches); MissingPoints = cover.Missing.Count; MissingDistance = cover.Largest * sInv;
+            MissingBound = (cover.Bound + wayBack) * sInv; SurfaceComplete = cover.Bound + wayBack <= tol; OpenPatches = cover.Open.Count;
+        }
+
+        // the result back in the input's frame, with what is decided there: SelfIntersectionFree, the band certificate and the status
+        bool way_back(DMesh3 result, double dev, int unc, double wayBack, double tol, Vector3d refPt, double sInv, bool recentred, Action<string> phase)
+        {
             if (recentred) {
                 dev += wayBack;
                 foreach (int v in result.VertexIndices())
