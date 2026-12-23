@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using g3;
 
@@ -79,7 +80,7 @@ namespace gs
                 var own = new DMeshAABBTree3(new DSubmesh3(reading, shells[k].Triangles).SubMesh, true);
                 AxisAlignedBox3d box = shells[k].Box;
                 var rnd = new Random(1 + 7919 * k);
-                int hollow = 0, hollowFilled = 0, hollowOutward = 0, same = 0, sameFilled = 0, outside = 0;
+                int hollow = 0, hollowFilled = 0, hollowOutward = 0, same = 0, sameFilled = 0, outside = 0, solidAsGiven = 0;
                 Action<Vector3d> look = (p) => {
                     double w = own.FastWindingNumber(p);
                     if (Math.Abs(w) < 0.75)
@@ -98,18 +99,22 @@ namespace gs
                     } else if (w * rest > 0) {
                         ++same;
                         if (solid(p)) ++sameFilled;
+                    } else if (givenTree.FastWindingNumber(p) > 0.75) {
+                        // (the weld has turned a part, joined two sides that both run inward, or kept the inward one of two sides only. Not from 1/2 on: a few turned
+                        // triangles in the wall of a real space can bring the file as given there)
+                        ++solidAsGiven;
                     }
                 };
                 for (int i = 0; i < Tries && hollow < Points && same < Points && (i < 512 || hollow + same > 0); ++i)
                     look(box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth));
-                // (a gap much thinner than its box: random points miss it)
-                if (hollow < MinPoints && same < MinPoints && outside < MinPoints) {
+                // (a gap much thinner than its box: random points miss it. Not where they lie in a solid of the file as given)
+                if (hollow < MinPoints && same < MinPoints && outside < MinPoints && solidAsGiven < MinPoints) {
                     hollow = hollowFilled = hollowOutward = same = sameFilled = outside = 0;
                     foreach (Vector3d p in halfway(own))
                         look(p);
                 }
                 shells[k].Outward = 2 * hollowOutward > hollow;
-                if (hollow >= MinPoints && 4 * outside <= hollow)
+                if (hollow >= MinPoints && 4 * outside <= hollow && solidAsGiven <= hollow)
                     shells[k].Kind = 2 * hollowFilled > hollow ? Kinds.HollowFilled : Kinds.HollowKept;
                 else if (same >= MinPoints && 4 * outside <= same && 2 * sameFilled > same)
                     shells[k].Kind = Kinds.SameFilled;
@@ -223,7 +228,7 @@ namespace gs
                 wallOf[wall] = s.Triangles;
             }
             // (what is solid in the spaces: the result without the walls' solids would lose it)
-            List<Inside> insides = solids_in(reading, shells, walls, wallOf);
+            List<Inside> insides = solids_in(reading, given, shells, walls, wallOf);
             // (a wall with a pillar from floor to ceiling in it, or with a body that is there twice or crosses another: put_back takes only bodies that lie apart)
             var through = new HashSet<DMesh3>();
             foreach (Inside s in insides)
@@ -292,66 +297,118 @@ namespace gs
         {
             public DMesh3 Wall;
             public int[] Triangles;
-            public bool Apart;
+            public bool Apart, InSpace;     // InSpace: a shell with all of its surface in the space
             public List<Vector3d> Points;
         }
 
         // is result solid where the solids in the spaces of these walls are? By the majority of the points of each
         static bool keeps(DMesh3 result, List<Inside> insides, List<DMesh3> walls)
         {
-            Func<Vector3d, bool> solid = null;
-            foreach (Inside s in insides) {
-                if (walls.Contains(s.Wall) == false)
-                    continue;
-                solid ??= MeshRepairMetrics.SolidInside(result);
+            var of = new HashSet<DMesh3>(walls);
+            List<Inside> asked = insides.FindAll(s => of.Contains(s.Wall));
+            if (asked.Count == 0)
+                return true;
+            Func<Vector3d, bool> solid = MeshRepairMetrics.SolidInside(result);
+            var lost = new bool[asked.Count];
+            gParallel.ForEach(Interval1i.Range(asked.Count), (k) => {
                 int n = 0;
-                foreach (Vector3d p in s.Points)
+                foreach (Vector3d p in asked[k].Points)
                     if (solid(p)) ++n;
-                if (2 * n <= s.Points.Count)
-                    return false;
-            }
-            return true;
+                lost[k] = 2 * n <= asked[k].Points.Count;
+            });
+            return Array.IndexOf(lost, true) < 0;
         }
 
         // What the file says at a point, asked of each component by itself, so that doubled bodies, the two sides of one, and bodies that cross do not cancel each
         // other. Surely empty: a wall that runs inward encloses the point, and every outward component that encloses it also encloses that wall and does not lie on
-        // it. Everything else that an outward component encloses is solid: in doubt nothing is taken away
+        // it. Everything else that an outward component encloses is solid: in doubt nothing is taken away. Several threads can ask it
         sealed class Material
         {
             public readonly DMesh3 Mesh;
             public readonly MeshConnectedComponents Comps;
             public readonly AxisAlignedBox3d[] Boxes;
-            readonly DMeshAABBTree3[] trees;
-            readonly int[][] sides;
-            readonly Dictionary<Index2i, bool> contains = new Dictionary<Index2i, bool>(), on = new Dictionary<Index2i, bool>();
+            readonly Part[] parts;      // null for a component that is not asked for
+            readonly DMeshAABBTree3 readingTree, givenTree;
+            readonly ConcurrentDictionary<Index2i, bool> contains = new ConcurrentDictionary<Index2i, bool>(), on = new ConcurrentDictionary<Index2i, bool>();
+            sealed class Part
+            {
+                public DMeshAABBTree3 Tree;
+                public int[] Side;      // see Triangles
+                public bool Turned;     // see Number
+            }
 
-            public Material(DMesh3 mesh)
+            // spaces: the boxes in which it is asked
+            public Material(DMesh3 mesh, DMesh3 given, List<AxisAlignedBox3d> spaces)
             {
                 Mesh = mesh;
                 Comps = new MeshConnectedComponents(mesh);
                 Comps.FindConnectedT();
-                sides = new int[Comps.Count][];
-                trees = new DMeshAABBTree3[Comps.Count];       // (a body with many spaces is asked for each)
+                parts = new Part[Comps.Count];
+                readingTree = with_winding(mesh);
+                givenTree = with_winding(given);
                 Boxes = new AxisAlignedBox3d[Comps.Count];
                 for (int i = 0; i < Boxes.Length; ++i) {
                     Boxes[i] = AxisAlignedBox3d.Empty;
                     foreach (int t in Comps[i].Indices)
                         Boxes[i].Contain(mesh.GetTriBounds(t));
                 }
+                // (all here, not when first asked: a build can be parallel by itself, so it must not run in a lock)
+                gParallel.ForEach(Interval1i.Range(parts.Length), (i) => {
+                    if (spaces.Exists(b => b.Intersects(Boxes[i])))
+                        parts[i] = part(i);
+                });
             }
 
-            public DMeshAABBTree3 Tree(int i) { return trees[i] ??= new DMeshAABBTree3(side(i), true); }
+            public DMeshAABBTree3 Tree(int i) { return parts[i].Tree; }
+
+            // does a part of component i run inward by the weld alone?
+            public bool Turned(int i) { return parts[i].Turned; }
+
+            // the winding number of component i at p. The weld can turn a part of a shell the wrong way round, eg one of two bodies that touch: where a component runs
+            // inward and the reading is negative, but the file as given is solid, it counts as outward
+            public double Number(int i, Vector3d p)
+            {
+                double w = Tree(i).FastWindingNumber(p);
+                return w < 0 && parts[i].Turned ? -w : w;
+            }
+
+            Part part(int i)
+            {
+                var part = new Part();
+                part.Tree = with_winding(side(i, out part.Side));
+                // (by the majority of up to Points random points)
+                AxisAlignedBox3d box = Boxes[i];
+                var rnd = new Random(1);
+                int inward = 0, solid = 0;
+                for (int k = 0; k < 512 && inward < Points; ++k) {
+                    var p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
+                    if (part.Tree.FastWindingNumber(p) > -0.75)
+                        continue;
+                    ++inward;
+                    if (readingTree.FastWindingNumber(p) <= -0.5 && givenTree.FastWindingNumber(p) > 0.5) ++solid;
+                }
+                part.Turned = 2 * solid > inward;
+                return part;
+            }
+
+            // (the winding numbers are built here: the queries run in parallel)
+            static DMeshAABBTree3 with_winding(DMesh3 m)
+            {
+                var tree = new DMeshAABBTree3(m, true);
+                tree.FastWindingNumber(Vector3d.Zero);
+                return tree;
+            }
 
             // the triangles of component i; of a body stored with two sides that the weld has joined, those of one side
             public int[] Triangles(int i)
             {
-                Tree(i);
-                return sides[i] ?? Comps[i].Indices;
+                return parts[i].Side ?? Comps[i].Indices;
             }
 
             // component i as a mesh. Two sides that are joined enclose nothing by their winding number: then each triangle is taken once, all the same way round and outward
-            DMesh3 side(int i)
+            DMesh3 side(int i, out int[] own)
             {
+                own = null;
                 int[] triangles = Comps[i].Indices;
                 var once = new List<int>();
                 var one = new DMesh3();
@@ -372,7 +429,7 @@ namespace gs
                 }
                 if (once.Count < 4 || once.Count > 0.7 * triangles.Length)
                     return new DSubmesh3(Mesh, triangles).SubMesh;
-                sides[i] = once.ToArray();
+                own = once.ToArray();
                 new MeshRepairOrientation(one).OrientComponents();
                 if (MeshMeasurements.VolumeArea(one, one.TriangleIndices(), one.GetVertex).x < 0)
                     one.ReverseOrientation();
@@ -382,30 +439,24 @@ namespace gs
             // does component i enclose component k (and not lie on it)?
             public bool Contains(int i, int k)
             {
-                var key = new Index2i(i, k);
-                if (contains.TryGetValue(key, out bool yes) == false)
-                    contains[key] = yes = Boxes[i].Contains(Boxes[k]) && lies_in(Tree(i), Mesh, Comps[k].Indices) && LiesOn(k, i) == false;
-                return yes;
+                return contains.GetOrAdd(new Index2i(i, k), _ => Boxes[i].Contains(Boxes[k]) && lies_in(Tree(i), Mesh, Comps[k].Indices) && LiesOn(k, i) == false);
             }
 
             // does component k lie on the surface of component i?
             public bool LiesOn(int k, int i)
             {
-                var key = new Index2i(k, i);
-                if (on.TryGetValue(key, out bool yes) == false)
-                    on[key] = yes = Boxes[i].Intersects(Boxes[k]) && on_surface(Tree(i), Mesh, Comps[k].Indices, 1e-6 * MeshRobustRepairLostParts.diagonal(Boxes[k]), null);
-                return yes;
+                return on.GetOrAdd(new Index2i(k, i), _ => Boxes[i].Intersects(Boxes[k]) && on_surface(Tree(i), Mesh, Comps[k].Indices, 1e-6 * MeshRobustRepairLostParts.diagonal(Boxes[k]), null));
             }
 
-            // outward: the components that run outward and enclose p
-            public bool Solid(Vector3d p, List<int> outward)
+            // among: the components whose box can contain p. outward: those that run outward and enclose p
+            public bool Solid(Vector3d p, List<int> among, List<int> outward)
             {
                 outward.Clear();
                 var inward = new List<int>();
-                for (int i = 0; i < Boxes.Length; ++i) {
+                foreach (int i in among) {
                     if (Boxes[i].Contains(p) == false)
                         continue;
-                    double w = Tree(i).FastWindingNumber(p);
+                    double w = Number(i, p);
                     if (w >= 0.75) outward.Add(i);
                     if (w <= -0.75) inward.Add(i);
                 }
@@ -414,10 +465,9 @@ namespace gs
         }
 
         // the solids in the spaces of the walls, except a body around one. wallOf: the walls' own triangles. Sets the kind of the bodies that lie apart in shells
-        static List<Inside> solids_in(DMesh3 m, Shell[] shells, List<DMesh3> walls, Dictionary<DMesh3, int[]> wallOf)
+        static List<Inside> solids_in(DMesh3 m, DMesh3 given, Shell[] shells, List<DMesh3> walls, Dictionary<DMesh3, int[]> wallOf)
         {
-            var found = new List<Inside>();
-            var file = new Material(m);
+            var file = new Material(m, given, walls.ConvertAll(wall => wall.CachedBounds));
             var componentOf = new Dictionary<int, int>();
             for (int i = 0; i < file.Boxes.Length; ++i)
                 componentOf[file.Comps[i].Indices[0]] = i;
@@ -425,44 +475,73 @@ namespace gs
             for (int k = 0; k < shells.Length; ++k)
                 shellOf[shells[k].Triangles[0]] = k;
             var whole = new DMeshAABBTree3(m, true);
-            var outward = new List<int>();
-            foreach (DMesh3 wall in walls) {
-                AxisAlignedBox3d box = wall.CachedBounds;
-                int own = componentOf[wallOf[wall][0]];
-                DMeshAABBTree3 space = null;
-                int[] wallTriangles = null;
-                for (int i = 0; i < file.Boxes.Length; ++i) {
-                    if (i == own || file.Boxes[i].Intersects(box) == false)
-                        continue;
-                    space ??= new DMeshAABBTree3(wall, true);
-                    wallTriangles ??= System.Linq.Enumerable.ToArray(wall.TriangleIndices());
-                    // (a body around the space, which would fill it: the space is empty of it only by the wall. If holes make its winding number small at the wall: none of its surface is
-                    // in the space)
-                    if (lies_in(file.Tree(i), wall, wallTriangles)
-                        || (space.FastWindingNumber(m.GetTriCentroid(file.Comps[i].Indices[0])) < 0.5 && file.Tree(i).TestIntersection(space) == false))
-                        continue;
-                    int[] triangles = file.Triangles(i);
-                    AxisAlignedBox3d common = file.Boxes[i].Intersect(box);
-                    var rnd = new Random(1);
-                    List<Vector3d> points = below_surface(whole, triangles), filled = new List<Vector3d>();
-                    for (int k = 0; k < 512; ++k)
-                        points.Add(common.Min + new Vector3d(rnd.NextDouble() * common.Width, rnd.NextDouble() * common.Height, rnd.NextDouble() * common.Depth));
-                    bool apart = true;
-                    foreach (Vector3d p in points)
-                        if (common.Contains(p) && file.Tree(i).FastWindingNumber(p) >= 0.75 && space.FastWindingNumber(p) >= 0.75 && file.Solid(p, outward)) {
-                            filled.Add(p);
-                            // (no other body there, except one around this one or in a space of it)
-                            apart &= outward.TrueForAll(o => o == i || file.Contains(o, i) || file.Contains(i, o));
-                        }
-                    if (filled.Count == 0)
-                        continue;
-                    bool inSpace = lies_in(space, m, triangles) && shellOf.ContainsKey(triangles[0]);
-                    apart &= inSpace && triangles.Length == file.Comps[i].Indices.Length;
+            // (each wall by itself, into its own list)
+            var of = new List<Inside>[walls.Count];
+            gParallel.ForEach(Interval1i.Range(walls.Count), (w) => {
+                of[w] = solids_in(file, whole, walls[w], componentOf[wallOf[walls[w]][0]], shellOf);
+            });
+            var found = new List<Inside>();
+            foreach (List<Inside> inside in of)
+                foreach (Inside s in inside) {
                     // (put_back takes the ones apart, the cut gets the others as parts)
-                    if (inSpace)
-                        shells[shellOf[triangles[0]]].Kind = apart ? Kinds.Apart : Kinds.None;
-                    found.Add(new Inside { Wall = wall, Triangles = triangles, Points = filled, Apart = apart });
+                    if (s.InSpace)
+                        shells[shellOf[s.Triangles[0]]].Kind = s.Apart ? Kinds.Apart : Kinds.None;
+                    found.Add(s);
                 }
+            return found;
+        }
+
+        // own: the component of the wall
+        static List<Inside> solids_in(Material file, DMeshAABBTree3 whole, DMesh3 wall, int own, Dictionary<int, int> shellOf)
+        {
+            var found = new List<Inside>();
+            DMesh3 m = file.Mesh;
+            AxisAlignedBox3d box = wall.CachedBounds;
+            var near = new List<int>();
+            for (int i = 0; i < file.Boxes.Length; ++i)
+                if (file.Boxes[i].Intersects(box))
+                    near.Add(i);
+            if (near.TrueForAll(i => i == own))
+                return found;
+            var space = new DMeshAABBTree3(wall, true);
+            int[] wallTriangles = System.Linq.Enumerable.ToArray(wall.TriangleIndices());
+            var outward = new List<int>();
+            foreach (int i in near) {
+                if (i == own)
+                    continue;
+                // (a body around the space, which would fill it: the space is empty of it only by the wall. If holes make its winding number small at the wall: none of its surface is
+                // in the space)
+                if (lies_in(file.Tree(i), wall, wallTriangles)
+                    || (space.FastWindingNumber(m.GetTriCentroid(file.Comps[i].Indices[0])) < 0.5 && file.Tree(i).TestIntersection(space) == false))
+                    continue;
+                int[] triangles = file.Triangles(i);
+                AxisAlignedBox3d common = file.Boxes[i].Intersect(box);
+                List<int> among = near.FindAll(k => file.Boxes[k].Intersects(common));
+                var rnd = new Random(1);
+                List<Vector3d> points = below_surface(whole, triangles), filled = new List<Vector3d>();
+                for (int k = 0; k < 512; ++k)
+                    points.Add(common.Min + new Vector3d(rnd.NextDouble() * common.Width, rnd.NextDouble() * common.Height, rnd.NextDouble() * common.Depth));
+                // (no other body can be there: then the points only have to say whether a result keeps this one)
+                bool alone = among.TrueForAll(k => k == i || k == own || file.Contains(k, i)), apart = true;
+                foreach (Vector3d p in points) {
+                    if (alone && filled.Count == 2 * Points)
+                        break;
+                    if (common.Contains(p) && file.Number(i, p) >= 0.75 && space.FastWindingNumber(p) >= 0.75 && file.Solid(p, among, outward)) {
+                        filled.Add(p);
+                        // (no other body there, except one around this one)
+                        apart &= outward.TrueForAll(o => o == i || file.Contains(o, i));
+                    }
+                }
+                if (filled.Count == 0)
+                    continue;
+                bool inSpace = lies_in(space, m, triangles) && shellOf.ContainsKey(triangles[0]);
+                apart &= inSpace && triangles.Length == file.Comps[i].Indices.Length;
+                // (what the weld has turned is asked for by itself, else the other part could answer for it. Such a shell has to be repaired first: put_back takes it as it is)
+                Predicate<Vector3d> turned = p => file.Turned(i) && file.Tree(i).FastWindingNumber(p) < 0;
+                apart &= filled.Exists(turned) == false;
+                foreach (List<Vector3d> part in new[] { filled.FindAll(p => turned(p) == false), filled.FindAll(turned) })
+                    if (part.Count > 0)
+                        found.Add(new Inside { Wall = wall, Triangles = triangles, Points = part, Apart = apart, InSpace = inSpace });
             }
             return found;
         }

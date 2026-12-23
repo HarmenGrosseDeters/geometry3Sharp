@@ -726,6 +726,103 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1000 - 216 + 0.36 * 6 + Invariance.Volume(Ball(0, 1.5, true)) - Invariance.Volume(Ball(0, 1, true)), Invariance.Volume(back), 6);
         }
 
+        // a body in another one, stored as loose triangles with two sides, the inward one first, and gaps in both: the reading keeps the inward side only and has 0 in it, the
+        // file as given has 1. It is no hollow space
+        [Theory]
+        [InlineData(3)]
+        [InlineData(6)]
+        public void ALooseBodyWithTwoSidesAndGaps_IsNotEmptied(int missing)
+        {
+            for (int seed = 0; seed < 8; ++seed) {
+                var rnd = new Random(seed);
+                DMesh3 m = Box(0, 5, 3), side = seed % 2 == 0 ? Box(0, 2, 3) : Ball(0, 2, true);
+                foreach (bool inward in new[] { true, false }) {
+                    side.ReverseOrientation();
+                    foreach (int t in side.TriangleIndices().OrderBy(_ => rnd.Next()).Skip(missing).ToArray())
+                        m.AppendTriangle(m.AppendVertex(side.GetTriVertex(t, 0)), m.AppendVertex(side.GetTriVertex(t, 1)), m.AppendVertex(side.GetTriVertex(t, 2)));
+                }
+                MeshEditor.Append(m, Bar(new Vector3d(5, 3.5, 3.5), new Vector3d(0.25, 0.25, 0.25)));
+                var r = new MeshRobustRepair(m) { ExactResolve = false, SolidifyResolution = 32, SkipSolidifyForTests = true, WrapRelativeAlpha = 20 };
+                Assert.True(r.Apply(), seed + ": " + r.ResultReason);
+                Assert.True(new DMeshAABBTree3(r.Mesh, true).WindingNumber(new Vector3d(0.1, 0.2, 0.3)) > 0.5, "seed " + seed);
+            }
+        }
+
+        // a quarter of the wall's triangles is turned in the file: around 1/2 at the points of the space, and still a hollow space
+        [Fact]
+        public void AWallWithTurnedTriangles_IsStillAHollowSpace()
+        {
+            DMesh3 body = Box(0, 5, 4), wall = Ball(0.5, 2, false), turned = new DMesh3(wall);
+            foreach (int t in wall.TriangleIndices().Where(t => t % 4 == 0))
+                turned.ReverseTriOrientation(t);
+            MeshRobustRepairHollows.Count(Joined(body, wall), Joined(body, turned), Box(0, 5, 2), out int filled, out int unclear);
+            Assert.Equal("1 0", filled + " " + unclear);
+        }
+
+        // the same for the space in a body in a space: it is no solid that has to be kept
+        [Fact]
+        public void AWallWithTurnedTriangles_InABodyInASpace_IsPutBack()
+        {
+            DMesh3 wall = Ball(0, 1, false), turned = new DMesh3(wall);
+            foreach (int t in wall.TriangleIndices().Where(t => t * 7 % 10 < 3))
+                turned.ReverseTriOrientation(t);
+            DMesh3 around = Joined(Box(0, 5, 4), Ball(0, 3, false), Ball(0, 2, true));
+            DMesh3 back = MeshRobustRepairHollows.WithWalls(Joined(around, wall), Joined(around, turned), Box(0, 5, 2), true, () => false);
+            AssertClean(back);
+            Assert.Equal(Invariance.Volume(Joined(around, wall)), Invariance.Volume(back), 6);
+        }
+
+        // a dent with slanted sides whose opening lies in the face: it is moved out of the face for the cut, by so little that the volume stays
+        [Fact]
+        public void ADentWithSlantedSides_KeepsItsVolume()
+        {
+            DMesh3 dent = Bar(new Vector3d(0.3, 0.2, 4), new Vector3d(2, 2, 1));
+            foreach (int v in dent.VertexIndices()) {
+                Vector3d p = dent.GetVertex(v);
+                double k = p.z > 4.5 ? 1 : p.z > 3.5 ? 0.75 : 0.5;
+                dent.SetVertex(v, new Vector3d(0.3 + k * (p.x - 0.3), 0.2 + k * (p.y - 0.2), p.z));
+            }
+            DMesh3 back = PutBack(Joined(Box(0, 5, 6), Reversed(new DMesh3(dent))), Box(0, 5, 2));
+            AssertClean(back);
+            Assert.InRange(Invariance.Volume(back), 1000 - Invariance.Volume(dent) - 1e-6, 1000 - Invariance.Volume(dent) + 1e-6);
+        }
+
+        // a body inside a body, both outward: the space gets it back as one solid, not as two
+        [Fact]
+        public void ABodyInABody_InTheSpace_ComesBackOnce()
+        {
+            DMesh3 input = Joined(Box(0, 5, 4), Ball(0, 3, false), Ball(0, 2, true), Ball(0, 1, true));
+            DMesh3 back = PutBack(input, Box(0, 5, 2));
+            AssertClean(back);
+            Assert.Equal(1000 - Invariance.Volume(Ball(0, 3, true)) + Invariance.Volume(Ball(0, 2, true)), Invariance.Volume(back), 6);
+        }
+
+        // Two boxes that touch in the space, which the weld has joined through a missing triangle into one shell, with one of them the wrong way round: each must be in the result
+        // by itself, or the space is not put back
+        [Theory]
+        [InlineData(1.0, 1.0)]
+        [InlineData(1.0, 0.7)]
+        [InlineData(0.7, 1.0)]
+        public void TwoTouchingBodies_OneTurnedByTheWeld_NoneIsLost(double first, double second)
+        {
+            DMesh3 a = Bar(new Vector3d(-first, 0, 0), new Vector3d(first, 1, 1)), b = Bar(new Vector3d(second, 0, 0), new Vector3d(second, 1, 1));
+            foreach (DMesh3 m in new[] { a, b })
+                m.RemoveTriangle(m.TriangleIndices().First(t => Math.Abs(m.GetTriNormal(t).x) > 0.9 && Math.Abs(m.GetTriCentroid(t).x) < 1e-9 && m.GetTriCentroid(t).y > m.GetTriCentroid(t).z));
+            Func<DMesh3, double, bool> At = (m, x) => new DMeshAABBTree3(m, true).WindingNumber(new Vector3d(x, 0.1, 0.2)) > 0.5;
+            DMesh3 joined = Joined(a, Reversed(new DMesh3(b)));
+            MergeCoincidentEdges(joined);
+            DMesh3 body = Box(0, 5, 4), space = Reversed(Box(0, 3, 4));
+            DMesh3 reading = Joined(body, space, joined), given = Joined(body, space, a, b);
+            var parts = new MeshConnectedComponents(reading);
+            parts.FindConnectedT();
+            Assert.Equal(3, parts.Count);
+            DMesh3 back = MeshRobustRepairHollows.WithWalls(reading, given, Box(0, 5, 2), true, () => false);
+            if (back != null) {
+                AssertClean(back);
+                Assert.True(At(back, -0.7) && At(back, 0.7), "one of the bodies went");
+            }
+        }
+
         // the result has kept the space in the body of the island: it is not lost when the space around it goes back
         [Fact]
         public void AHollowSpaceThatTheResultKept_StaysInTheIsland()
