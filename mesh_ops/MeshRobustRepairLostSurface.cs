@@ -100,12 +100,20 @@ namespace gs
         {
             if (ExactResolve == false || MinVolumeIoU <= 0)
                 return null;
+            // (a resolve that failed before its volume was compared fails again, and an attempt that finds no result is the slowest)
+            if (UsedExactResolve == false && ResultPath != ResultPaths.Repair && ExactResolveReason != "" && refused_by_volume(ExactResolveReason) == false)
+                return null;
             MeshRobustRepair c = cluster_instance(new DMesh3(given));
             c.MinVolumeIoU = 0;
             c.AlphaWrapFallback = false;
             c.stopBeforeSolidify = true;
             c.phase_timer.Start();
             return c.apply_reported() ? c : null;
+        }
+
+        internal static bool refused_by_volume(string exactReason)
+        {
+            return exactReason.Contains(VolumeDiffers) || exactReason.Contains(PartsLost) || exactReason.Contains(PartsLostFarReason);
         }
 
         MeshRobustRepair wrap_of_input(DMesh3 given, DMesh3 reference)

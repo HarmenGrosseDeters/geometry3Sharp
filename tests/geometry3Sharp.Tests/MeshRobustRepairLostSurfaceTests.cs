@@ -210,6 +210,16 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, Space(m).FilledShare(union));
         }
 
+        [Theory]
+        [InlineData("volume differs from the input; input: not closed (winding number)", true)]
+        [InlineData("not closed (winding number); input: volume differs from the input", true)]
+        [InlineData("too many self-intersections; input: not closed (winding number)", false)]
+        [InlineData("degenerate triangles", false)]
+        public void AResolveThatFailedBeforeTheVolumeCheck_IsNotTriedAgain(string reason, bool again)
+        {
+            Assert.Equal(again, MeshRobustRepair.refused_by_volume(reason));
+        }
+
         [Fact]
         public void FilledSpace_SeesAHollowAndARoom_ButNoWallThickness()
         {
