@@ -847,7 +847,7 @@ def _inspect_3mf_xml(path_3mf):
                 ns, local = "", tag
             if local == "item" and (ns in core_ns_set or "3dmanufacturing" in ns):
                 n_items += 1
-            if local in ("item", "component"):
+            if local == "item":
                 for k, v in el.attrib.items():
                     if k.endswith("}path") and v:
                         has_external_paths = True
