@@ -1,0 +1,329 @@
+using System;
+using System.Collections.Generic;
+
+namespace g3
+{
+    // the joint sample stage: docs/design/SAFE_ROUNDING.md section 9.3
+    public partial class MeshRoundingRepair
+    {
+        /// <summary>defects that the joint sample stage removed (ConflictSearch): several vertices around the defect, moved at once</summary>
+        public int JointSampleRepairs;
+        /// <summary>the vertices those repairs moved (also in Moves)</summary>
+        public int JointSampleMoves;
+        internal long JointSampleProposals;
+        internal int JointSampleLastTry = -1;
+        // whether the stage runs where degenerate triangles are left but no crossing and no contact. ExactMeshBoolean sets it to false with
+        // RoundingRetryOrders: its other edit orders answer that case, and a call that they answer keeps its result
+        internal bool JointSampleDegenerateOnly = true;
+        // for tests: the repair without the stage
+        [ThreadStatic] internal static bool NoJointSampleOnThisThread;
+
+        // the proposals per defect and for the whole stage, and the most vertices of one proposal. A repair that exists was found by 0.5 to 4 % of the
+        // proposals (section 9.3); more vertices do not raise that share
+        internal int JointSampleTries = 8192, JointSampleFirstTries = 512;
+        internal long JointSampleBudget = 50000;
+        internal const int JointSampleVertices = 8;
+        internal const int JointSamplePairTestsDivisor = 4;
+
+        // the proposal: positions of a few vertices over the mesh, which does not change; the triangles at them
+        readonly Dictionary<int, Vector3d> sampleAt = new Dictionary<int, Vector3d>();
+        readonly HashSet<int> sampleTris = new HashSet<int>();
+        readonly List<int> sampleOrder = new List<int>();
+        readonly List<int> sampleNear = new List<int>();
+        readonly HashSet<long> sampleCross = new HashSet<long>(EdgeKeyComparer.Instance);
+        long samplePairTestsEnd;
+
+        // a fixed sequence (no seed from outside): the same input gives the same result, also scaled by 2^k (the proposals are the room of a vertex
+        // times numbers of the sequence)
+        ulong sampleState;
+        int sample_next(int n)
+        {
+            sampleState = sampleState * 6364136223846793005UL + 1442695040888963407UL;
+            return (int)((sampleState >> 33) % (ulong)n);
+        }
+
+        Vector3d sample_pos(int v)
+        {
+            Vector3d p;
+            return sampleAt.TryGetValue(v, out p) ? p : Mesh.GetVertex(v);
+        }
+
+        Triangle3d sample_triangle(Index3i t) { return new Triangle3d(sample_pos(t.a), sample_pos(t.b), sample_pos(t.c)); }
+
+        // canonical for the proposal: a moved vertex is alone at its position (sample_valid refuses an occupied one)
+        int sample_canonical(int v)
+        {
+            if (atPosition == null || sampleAt.ContainsKey(v))
+                return v;
+            int best = v;
+            List<int> list;
+            if (atPosition.TryGetValue(key(Mesh.GetVertex(v)), out list))
+                foreach (int u in list)
+                    if (u < best && sampleAt.ContainsKey(u) == false)
+                        best = u;
+            return best;
+        }
+
+        Index3i sample_canonical(Index3i t) { return new Index3i(sample_canonical(t.a), sample_canonical(t.b), sample_canonical(t.c)); }
+
+        // the cheap tests: no moved vertex on another one, every triangle and ghost within the drift bound, and no more than mostBad degenerate
+        // triangles at the moved vertices. No test of the orientation: a triangle turns over only if it is not higher than twice the largest move of
+        // its corners (the height changes by at most twice that move, and is 0 on the way), and those may turn in every edit (improves)
+        bool sample_valid(int mostBad)
+        {
+            if (atPosition != null)
+                foreach (int v in sampleOrder) {
+                    Vector3d p = key(sampleAt[v]);
+                    List<int> there;
+                    if (atPosition.TryGetValue(p, out there))
+                        foreach (int u in there)
+                            if (sampleAt.ContainsKey(u) == false)
+                                return false;
+                    foreach (int u in sampleOrder)
+                        if (u != v && key(sampleAt[u]) == p)
+                            return false;
+                }
+            int bad = 0;
+            foreach (int t in sampleTris) {
+                Index3i tv = Mesh.GetTriangle(t);
+                Triangle3d T = sample_triangle(tv);
+                if (!(triangle_bound(t, T.V0, T.V1, T.V2) <= maxLength_of(tv.a)))
+                    return false;
+                if ((0.5 * (T.V1 - T.V0).Cross(T.V2 - T.V0).Length < areaEps_of(tv.a) || ExactTriangleIntersection.IsDegenerate(ref T)) && ++bad > mostBad)
+                    return false;
+            }
+            sampleBad = bad;
+            foreach (int v in sampleOrder) {
+                List<Ghost> list;
+                if (ghostsAt.TryGetValue(v, out list))
+                    foreach (Ghost g in list)
+                        if (g.lost == false && !(g.carry + Math.Max(sample_pos(g.at.a).Distance(g.a0), Math.Max(sample_pos(g.at.b).Distance(g.a1), sample_pos(g.at.c).Distance(g.a2))) <= maxLength_of(v)))
+                            return false;
+            }
+            return true;
+        }
+        int sampleBad;
+
+        // do the triangles at the moved vertices make at most most crossings (each pair once)
+        bool sample_crossings(int most)
+        {
+            sampleCross.Clear();
+            foreach (int r in sampleTris) {
+                Index3i t = Mesh.GetTriangle(r);
+                Triangle3d T = sample_triangle(t);
+                if (ExactTriangleIntersection.IsDegenerate(ref T))
+                    continue;
+                var b = new AxisAlignedBox3d(T.V0);
+                b.Contain(T.V1); b.Contain(T.V2);
+                // (the moved triangles are listed by their boxes in the mesh: they are taken out and each pair of two of them is tested once)
+                near(b, sampleNear);
+                sampleNear.RemoveAll(sampleTris.Contains);
+                foreach (int x in sampleTris)
+                    if (x > r)
+                        sampleNear.Add(x);
+                Index3i ct = sample_canonical(t);
+                foreach (int x in sampleNear) {
+                    Index3i u = Mesh.GetTriangle(x);
+                    Triangle3d U = sample_triangle(u);
+                    if (ExactTriangleIntersection.IsDegenerate(ref U))
+                        continue;
+                    // (within a proposal too: the pairs of a hub's triangles grow with their square)
+                    if (pairTests >= samplePairTestsEnd)
+                        return false;
+                    ExactPairTests++;
+                    if (TriangleTriangleFilter.IntersectsBeyondShared(ct, ref T, sample_canonical(u), ref U) == false)
+                        continue;
+                    if (sampleCross.Add(LockedKey(r, x)) && sampleCross.Count > most)
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        // for tests, after Apply: is this proposal within the cheap tests, with at most mostBad degenerate triangles; and its crossings with the rest
+        internal bool SampleForTests(IEnumerable<KeyValuePair<int, Vector3d>> at, int mostBad, int mostCross)
+        {
+            sample_clear();
+            samplePairTestsEnd = long.MaxValue;
+            foreach (KeyValuePair<int, Vector3d> a in at) {
+                sampleOrder.Add(a.Key);
+                sampleAt[a.Key] = a.Value;
+                foreach (int t in Mesh.VtxTrianglesItr(a.Key))
+                    sampleTris.Add(t);
+            }
+            sync_near();
+            bool ok = sample_valid(mostBad) && sample_crossings(mostCross);
+            sample_clear();
+            return ok;
+        }
+        internal double GhostsBoundForTests(int v, Vector3d p) { return ghosts_bound(v, v, -1, p); }
+        internal double TrianglesBoundForTests(int v, Vector3d p)
+        {
+            double most = 0;
+            foreach (int t in Mesh.VtxTrianglesItr(v)) {
+                Index3i c = Mesh.GetTriangle(t);
+                most = Math.Max(most, triangle_bound(t, c.a == v ? p : Mesh.GetVertex(c.a), c.b == v ? p : Mesh.GetVertex(c.b), c.c == v ? p : Mesh.GetVertex(c.c)));
+            }
+            return most;
+        }
+
+        void sample_clear() { sampleAt.Clear(); sampleTris.Clear(); sampleOrder.Clear(); }
+
+        // proposals at one defect (corners: of its triangles): one of its corners and up to JointSampleVertices - 1 more
+        // vertices of it and its neighbours, each moved by its room over 2^j times a point of the cube [-0.5, 0.5]^3. The first proposal that leaves fewer
+        // defects, and no kind of defect more, is made
+        bool sample_defect(List<int> corners, Dictionary<int, List<int>> crossed, HashSet<int> bad, int from, int to)
+        {
+            sampleState = (ulong)from + 1;
+            var starts = new List<int>();
+            var ring = new List<int>();
+            var room = new Dictionary<int, double>();
+            var seen = new HashSet<int>();
+            void add(int v, bool start)
+            {
+                if (seen.Add(v) == false || conflict_movable(v) == false)
+                    return;
+                double r = room_at(v);
+                if (!(r > 0))
+                    return;
+                room[v] = r;
+                ring.Add(v);
+                if (start)
+                    starts.Add(v);
+            }
+            foreach (int c in corners)
+                add(c, true);
+            if (starts.Count == 0)
+                return false;
+            foreach (int c in corners)
+                foreach (int n in Mesh.VtxVerticesItr(c))
+                    add(n, false);
+            ring.Sort(conflict_order);
+            int most = Math.Min(JointSampleVertices, ring.Count);
+            for (int i = from; i < to && JointSampleProposals < JointSampleBudget && pairTests < samplePairTestsEnd; ++i) {
+                int k = most < 2 ? 1 : 2 + i % (most - 1);
+                sample_clear();
+                sampleOrder.Add(starts[sample_next(starts.Count)]);
+                while (sampleOrder.Count < k) {
+                    int v = ring[sample_next(ring.Count)];
+                    if (sampleOrder.Contains(v) == false)
+                        sampleOrder.Add(v);
+                }
+                foreach (int v in sampleOrder) {
+                    double s = room[v] / (1 << sample_next(SearchSizes)) / (1 << 20);
+                    int x = sample_next(1 << 20), y = sample_next(1 << 20), z = sample_next(1 << 20);
+                    sampleAt[v] = Mesh.GetVertex(v) + s * new Vector3d(x - (1 << 19), y - (1 << 19), z - (1 << 19));
+                    foreach (int t in Mesh.VtxTrianglesItr(v))
+                        sampleTris.Add(t);
+                }
+                JointSampleProposals++;
+                // (the defects of the moved triangles now: the proposal must leave fewer)
+                int oldCross = 0, oldBad = 0;
+                foreach (int t in sampleTris) {
+                    List<int> with;
+                    if (crossed.TryGetValue(t, out with))
+                        foreach (int x in with)
+                            if (x > t || sampleTris.Contains(x) == false)
+                                oldCross++;
+                    if (bad.Contains(t))
+                        oldBad++;
+                }
+                if (sample_valid(oldBad) == false)
+                    continue;
+                int mostCross = Math.Min(oldCross, oldCross + oldBad - sampleBad - 1);
+                if (mostCross < 0 || sample_crossings(mostCross) == false)
+                    continue;
+                sample_commit();
+                JointSampleLastTry = i;
+                return true;
+            }
+            sample_clear();
+            return false;
+        }
+
+        // the proposal into the mesh, vertex by vertex. The bound of a triangle and of a ghost is the largest distance of its corners from their
+        // references: it holds before and after all moves (sample_valid), so it holds after each of them
+        void sample_commit()
+        {
+            foreach (int v in sampleOrder) {
+                Vector3d p = sampleAt[v];
+                if (p == Mesh.GetVertex(v))
+                    continue;
+                begin_edit();
+                foreach (int t in Mesh.VtxTrianglesItr(v)) {
+                    removed.Add(t);
+                    added.Add(Mesh.GetTriangle(t));
+                    addedFrom.Add(removed.Count - 1);
+                }
+                movedV = v; movedPos = p;
+                bool within = within_bound(proposed_drift(p.Distance(Mesh.GetVertex(v))), maxLength_of(v));
+                movedV = -1;
+                if (within == false)
+                    throw new InvalidOperationException("MeshRoundingRepair: a joint sample left the drift bound");
+                // (no record of improves for this edit: the partner lists are dropped)
+                recordPending = false;
+                set_vertex(v, p);
+                foreach (int t in Mesh.VtxTrianglesItr(v))
+                    mark_dirty(t);
+                touched.Add(v);
+                commit_drift();
+                Moves++;
+                JointSampleMoves++;
+            }
+            JointSampleRepairs++;
+            sample_clear();
+        }
+
+        // rounds over the defects that are left, until none can be repaired; every repair lowers their number. A defect whose search failed is searched
+        // again only after a repair
+        void joint_sample_stage(ref List<Index2i> pairs, ref List<int> bad)
+        {
+            // (a budget of its own, as the measured stage: the steps before may have used up the repair's)
+            samplePairTestsEnd = pairTests + part_pair_budget(pairs, bad) / JointSamplePairTestsDivisor;
+            var insideOut = new Dictionary<int, bool>();
+            bool any = true;
+            while (any) {
+                any = false;
+                sync_near();
+                // (the triangles that each triangle crosses)
+                var crossed = new Dictionary<int, List<int>>();
+                foreach (Index2i p in pairs)
+                    for (int k = 0; k < 2; ++k) {
+                        int t = k == 0 ? p.a : p.b;
+                        List<int> with;
+                        if (crossed.TryGetValue(t, out with) == false)
+                            crossed[t] = with = new List<int>();
+                        with.Add(k == 0 ? p.b : p.a);
+                    }
+                var badSet = new HashSet<int>(bad);
+                // (first a few proposals at every defect: two defects at one place often go with a repair at one of them)
+                for (int pass = 0; pass < 2 && any == false; ++pass) {
+                    int from = pass == 0 ? 0 : JointSampleFirstTries, to = pass == 0 ? Math.Min(JointSampleFirstTries, JointSampleTries) : JointSampleTries;
+                    foreach (int t in bad)
+                        if (any == false && in_inside_out_component(t, insideOut) == false)
+                            any = sample_defect(sample_corners(t, t), crossed, badSet, from, to);
+                    foreach (Index2i p in pairs)
+                        if (any == false && in_inside_out_component(p.a, insideOut) == false && in_inside_out_component(p.b, insideOut) == false)
+                            any = sample_defect(sample_corners(p.a, p.b), crossed, badSet, from, to);
+                }
+                if (any) {
+                    pairs = intersecting_pairs();
+                    bad = degenerate_triangles();
+                }
+            }
+        }
+
+        List<int> sample_corners(int a, int b)
+        {
+            Index3i ta = Mesh.GetTriangle(a), tb = Mesh.GetTriangle(b);
+            var corners = new List<int>(6);
+            for (int k = 0; k < 6; ++k) {
+                int v = k < 3 ? ta[k] : tb[k - 3];
+                if (corners.Contains(v) == false)
+                    corners.Add(v);
+            }
+            corners.Sort(conflict_order);
+            return corners;
+        }
+    }
+}

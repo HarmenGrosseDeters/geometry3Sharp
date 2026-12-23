@@ -100,7 +100,8 @@ namespace g3
     /// that make no move is capped for the stage (JointExtensionWastedProposals, JointExtensionWastedProbes: about 32 triangles it cannot repair).
     /// The same for a crossing, or a contact the rounding made, that is still left (ConflictSearch, ConflictMoves; docs/design/SAFE_ROUNDING.md
     /// section 9.2): on a thin sheet every single move that removes it makes a crossing with the next triangle, so the vertex moves together
-    /// with a corner of that crossing, as one edit of the same rule.
+    /// with a corner of that crossing, as one edit of the same rule. What even that leaves, degenerate triangles included, is tried with up to
+    /// eight vertices around the defect moved at once (MeshRoundingRepairJointSample.cs, JointSampleRepairs; section 9.3).
     ///
     /// Where defects are left even then, the drift around them is measured (MeshRoundingRepairMeasuredDrift.cs, measured_stage): the carried bounds
     /// add up displacements, and a vertex that slid along a flat crease has used up its bound although the surface has not moved. The distance
@@ -1203,6 +1204,9 @@ namespace g3
             JointSearchProposals = 0;
             ConflictMoves = 0;
             ConflictSearchProposals = 0;
+            JointSampleRepairs = JointSampleMoves = 0;
+            JointSampleProposals = 0;
+            JointSampleLastTry = -1;
             JointProbes = 0;
             PositionSearchProposals = 0;
             MaxDrift = 0;
@@ -1507,6 +1511,10 @@ namespace g3
             // the bound if all its edges are longer, but the surface hardly moves
             if (NoCornerRemovalOnThisThread == false && MaxPasses > 0 && SearchWithoutPasses == false && bad.Count > 0)
                 corner_stage(ref pairs, ref bad);
+            // and what none of the stages above removes: several vertices around a defect moved at once (MeshRoundingRepairJointSample.cs)
+            if (ConflictSearch && NoConflictSearchOnThisThread == false && NoJointSampleOnThisThread == false && MaxPasses > 0 && stopped == false
+                && (pairs.Count > 0 || (bad.Count > 0 && (JointSampleDegenerateOnly || (InitialFalseContacts > 0 && false_contacts().Count > 0)))))
+                joint_sample_stage(ref pairs, ref bad);
             // (a measurement never asked for: dropped with its copy; with CheckOnThisThread taken now and compared)
             if (check)
                 measure_now();
@@ -7428,8 +7436,8 @@ namespace g3
 
         /// <summary>
         /// the last resort for a crossing that is left after everything else (#2978: thin sheets of nearly coplanar inputs): a corner u of
-        /// the crossing moves together with a corner w of a crossing that the move of u alone would make instead. A result that has no crossing
-        /// and no contact left without it is the same with it, bit for bit. False by default (output as before); ExactMeshBoolean sets it from
+        /// the crossing moves together with a corner w of a crossing that the move of u alone would make instead; then, for a crossing or a
+        /// degenerate triangle still left, several vertices around it at once (JointSampleRepairs). A clean result is the same with it, bit for bit. False by default (output as before); ExactMeshBoolean sets it from
         /// its RoundingConflictSearch
         /// </summary>
         public bool ConflictSearch = false;

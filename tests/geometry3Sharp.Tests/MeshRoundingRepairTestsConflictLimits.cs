@@ -126,7 +126,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TheEvaluationsPerCrossing_AreCapped()
         {
-            MeshRoundingRepair r = Repair(State(), x => x.ConflictEvaluationsPerDefect = 40);
+            MeshRoundingRepair r = Repair(State(), x => { x.ConflictEvaluationsPerDefect = 40; x.JointSampleTries = 0; });
             Assert.Equal(2, r.RemainingIntersections);
             Assert.InRange(r.ConflictSearchProposals, 1, 2 * 40);
             Assert.False(r.EvaluationLimitReached);
@@ -136,7 +136,7 @@ namespace geometry3Sharp.Tests
         public void TheSearchesWithoutAMove_AreCapped()
         {
             // two crossings that 40 evaluations each do not repair: the second one is not searched once the first has used up the cap
-            MeshRoundingRepair r = Repair(State(), x => { x.ConflictEvaluationsPerDefect = 40; x.ConflictWastedProposals = 1; });
+            MeshRoundingRepair r = Repair(State(), x => { x.ConflictEvaluationsPerDefect = 40; x.ConflictWastedProposals = 1; x.JointSampleTries = 0; });
             Assert.Equal(2, r.RemainingIntersections);
             Assert.InRange(r.ConflictSearchProposals, 1, 40);
         }
@@ -172,7 +172,8 @@ namespace geometry3Sharp.Tests
                 Assert.True(off.RemainingIntersections > 0);
                 Assert.Equal(off.RemainingIntersections, r.RemainingIntersections);
                 Assert.True(r.ExactPairTests > off.ExactPairTests, "the stage did not run");
-                Assert.InRange(r.ExactPairTests, 0, budget + off.ExactPairTests);
+                // (the joint sample stage has a budget of its own)
+                Assert.InRange(r.ExactPairTests, 0, budget + budget / MeshRoundingRepair.JointSamplePairTestsDivisor + off.ExactPairTests);
                 Assert.False(r.EvaluationLimitReached);
             }
         }
