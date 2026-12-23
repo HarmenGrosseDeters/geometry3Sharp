@@ -500,6 +500,29 @@ namespace g3cli.Tests
             Assert.NotEqual(D(r["mesh"]["area"]), D(on["mesh"]["area"]));      // (the option reaches the remesher)
         }
 
+        /// <summary> a thin plate that a remesh without creases eats away from its rim: marked with a warning, exit code 0 (#3454) </summary>
+        [Fact]
+        public void Remesh_MarksLostSurface()
+        {
+            var g = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.5, 0.01)), EdgeVertices = 25, NoSharedVertices = false };
+            g.Generate();
+            string plate = m.Path_("thin_plate.obj");
+            StandardMeshWriter.WriteMesh(plate, g.MakeDMesh(), WriteOptions.Defaults);
+            foreach (string fallback in new[] { "true", "false" }) {
+                var (exit, r) = Run("remesh", plate, m.Path_("thin_plate_eaten.obj"), "--edge-length", "0.05", "--crease-angle", "0", "--sharp-vertex-angle", "0", "--guard-fallback", fallback);
+                AssertOk(exit, r);
+                Assert.True(B(r["surface_lost"]), r.ToJsonString());
+                Assert.True(D(r["input_distance_found"]) > 0.05 && D(r["volume_ratio"]) < 0.9);
+                if (fallback == "true") Assert.True(Math.Abs(D(r["worst_part_volume_ratio"]) - D(r["volume_ratio"])) < 1e-9 && r["parts_not_measured"].GetValue<int>() == 0 && r["parts_lost"].GetValue<int>() == (D(r["volume_ratio"]) < 0.75 ? 1 : 0));
+                else Assert.True(r["parts_lost"] == null && r["worst_part_volume_ratio"] == null);
+                Assert.Contains("lost part of the input's shape", r["warnings"].ToJsonString().Replace("\\u0027", "'"));
+                var (exitKept, kept) = Run("remesh", plate, m.Path_("thin_plate_kept.obj"), "--edge-length", "0.05", "--guard-fallback", fallback);
+                AssertOk(exitKept, kept);
+                Assert.False(B(kept["surface_lost"]));
+                Assert.DoesNotContain("lost part", kept["warnings"].ToJsonString());
+            }
+        }
+
         [Fact]
         public void Remesh_MinQuality()
         {

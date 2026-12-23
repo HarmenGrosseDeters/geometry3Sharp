@@ -20,7 +20,10 @@ namespace g3 {
 	/// shape-preserving remeshing call SetProjectionTarget(MeshProjectionTarget.Auto(originalMesh)). Boundary
 	/// edges and vertices are split, collapsed and smoothed like interior ones unless constrained, use
 	/// <see cref="MeshConstraintUtil"/> (FixAllBoundaryEdges, PreserveBoundaryLoops, PreserveBoundaryAndFeatures)
-	/// or SetExternalConstraints(). PreventNormalFlips is off by default. The default (buffered) parallel smoothing
+	/// or SetExternalConstraints(). **Without kept features and boundaries thin parts are eaten away from their edges**: ten Thingi10K models with
+	/// walls thinner than the target edge length lost 28 to 98 % of their volume in 7 passes, also with a projection target, three of them without
+	/// any defect in the result (#3454). Use PreserveBoundaryAndFeatures(remesher, 30), which kept 93 % or more, and check with
+	/// <see cref="gs.RemeshLoss"/>. PreventNormalFlips is off by default. The default (buffered) parallel smoothing
 	/// gives the same result as the serial one; only EnableSmoothInPlace with parallel smoothing depends on the
 	/// thread timing.
 	///
@@ -230,7 +233,8 @@ namespace g3 {
         /// make edges shorter than the global target (eg below the local wall thickness: RemeshSizing.FromWallThickness).
         /// A non-finite or non-positive value means the global target. RemesherPro queues edges by these local lengths
         /// too; its tracked passes call the field in parallel, so it must be thread-safe (RemeshSizing's fields are).
-        /// Called once per processed edge (and per queued edge in RemesherPro): its cost adds to every pass.
+        /// Called about once per edge and pass, where its value can decide something (and per queued edge in RemesherPro): its cost adds to every pass.
+        /// It must give the same value for the same point during a pass.
         /// </summary>
         public Func<Vector3d, double> TargetEdgeLengthF = null;
 
@@ -240,11 +244,7 @@ namespace g3 {
             minLen = MinEdgeLength; maxLen = MaxEdgeLength;
             if (TargetEdgeLengthF == null)
                 return;
-            double t = TargetEdgeLengthF(0.5 * (vA + vB));
-            if (!(t > 0) || double.IsInfinity(t))
-                return;
-            minLen = Math.Min(minLen, 0.66 * t);
-            maxLen = Math.Min(maxLen, 1.33 * t);
+            cap_by_field(TargetEdgeLengthF(0.5 * (vA + vB)), ref minLen, ref maxLen);
         }
 
         /// <summary> status: edge operations and vertex moves rejected by PreventSelfIntersections so far </summary>
