@@ -63,9 +63,16 @@ static partial class Program
         var total = Stopwatch.StartNew();
         for (int k = 0; k < 3 && total.Elapsed.TotalSeconds < 45; ++k) {
             string key = $"{name}{k}_"; int s = rng.Below(m.MaxVertexID);
+            // the run before the correction and the one with it, in turns first; the same distances bit for bit?
+            PolyhedralGeodesicDistance before = null; long beforeMs = 0;
+            void Before() { var wb = Stopwatch.StartNew(); before = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, BeforeDetour = true, CancelRequested = Deadline(budgetS) }; before.Compute(new[] { s }); beforeMs = wb.ElapsedMilliseconds; }
+            if (k % 2 == 0) Before();
             var w = Stopwatch.StartNew();
             var first = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, CancelRequested = Deadline(budgetS) }; PolyhedralGeodesicStatus st = first.Compute(new[] { s });
             row[key + "first"] = st.ToString(); row[key + "first_ms"] = w.ElapsedMilliseconds; row[key + "first_bound"] = first.MaxErrorBound / extent;
+            if (k % 2 == 1) Before();
+            row[key + "before"] = before.Status.ToString(); row[key + "before_ms"] = beforeMs; row[key + "before_windows"] = before.Windows; row[key + "first_windows"] = first.Windows;
+            row[key + "changed"] = m.VertexIndices().Count(v => BitConverter.DoubleToInt64Bits(before.Distance[v]) != BitConverter.DoubleToInt64Bits(first.Distance[v]));
             w.Restart(); var g = Second(m); PolyhedralGeodesicStatus st2 = g.Compute(new[] { s });
             row[key + "second"] = g.Proven ? "proven" : st2.ToString(); row[key + "second_ms"] = w.ElapsedMilliseconds; row[key + "work"] = g.SecondWork; row[key + "bound"] = g.MaxErrorBound / extent;
             if (!g.Proven) continue;

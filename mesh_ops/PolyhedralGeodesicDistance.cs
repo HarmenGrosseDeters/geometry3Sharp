@@ -405,6 +405,7 @@ namespace g3
         }
 
         int[] sources;
+        internal bool BeforeDetour;      // measurement only: the charges before the correction of #3424
         bool hasThin;       // a triangle of this run has a height below the arithmetic's resolution (#3306)
         bool hasNarrow;     // or one of at most NarrowHeight (#3357)
         // the chord rule tests every source: a run with more sources keeps by the keep test alone (the cost is one pass over the reached vertices per source)
@@ -1184,12 +1185,12 @@ namespace g3
                 // larger of the low and the high bound, each the smaller over the two pivots, never more than rule 2's Lipschitz 2 errU, plus
                 // the rounding of E and of the frame (in EndE). A ray nearly parallel to the edge has a large errU but a small E.
                 double sgn = (ux * ry - uy * rx) > 0 ? -1 : 1;          // the orientation that puts S at y = csy <= 0
-                open = OpeningCharge(open, u0, u1, t0, t1, Ax, Ay, ux, uy, sgn, csx, csy, len, aIsP, dHop, snap0, snap1, ok0, ok1, w.B0, w.B1, xc);
+                open = OpeningCharge(BeforeDetour, open, u0, u1, t0, t1, Ax, Ay, ux, uy, sgn, csx, csy, len, aIsP, dHop, snap0, snap1, ok0, ok1, w.B0, w.B1, xc);
             }
             double gap = SnapExcess(left, snap0, snap1, sx, w.Sy, sy, xc, w.B0, w.B1, Px, Py, Qx, Qy);
             double o0, o1;
             if (aIsP) { o0 = u0; o1 = u1; } else { o0 = len - u1; o1 = len - u0; }
-            var cw2 = new Window { Side = s2 < 0 ? 0 : s2, Origin = w.Origin, B0 = o0, B1 = o1, Sx = csx, Sy = csy, Sigma = w.Sigma, Xi = w.Xi + open + gap + dHop + cEps + Math.Max(w.Sy, 0) + pinXi, E = Ec, P = Pc };
+            var cw2 = new Window { Side = s2 < 0 ? 0 : s2, Origin = w.Origin, B0 = o0, B1 = o1, Sx = csx, Sy = csy, Sigma = w.Sigma, Xi = w.Xi + open + (BeforeDetour ? 0 : gap) + dHop + cEps + Math.Max(w.Sy, 0) + pinXi, E = Ec, P = Pc };
             Finish(ref cw2, e2, s2);
         }
 
@@ -1204,7 +1205,7 @@ namespace g3
         // the charge of an opening (GEODESICS.md A.7 rule 2 (e)): the smaller of rule 2's Lipschitz bound open = 2 errU and the larger of the low
         // and the high range's bound, each the smaller over the two pivots Xp_k = (t_k, 0) of the parent's frame (the clip ends, in the child's
         // frame through the direction (ux, uy) from A, sgn the orientation that puts S at y = csy <= 0); u0, u1 the child's interval from P
-        internal static double OpeningCharge(double open, double u0, double u1, double t0, double t1, double Ax, double Ay, double ux, double uy, double sgn,
+        internal static double OpeningCharge(bool before, double open, double u0, double u1, double t0, double t1, double Ax, double Ay, double ux, double uy, double sgn,
             double csx, double csy, double len, bool aIsP, double dHop, bool snap0, bool snap1, bool ok0, bool ok1, double B0, double B1, double xc)
         {
             // E_k(u) = |S Xp_k| + |Xp_k x(u)| - |S x(u)| in the child's frame (S at (csx, csy), csy <= 0), with the rounding of E and the frame:
@@ -1219,7 +1220,7 @@ namespace g3
             // a snapped pivot at a flat c may lie up to Es beyond the parent's interval (the closed clips): the real path then turns at the
             // interval's end, which costs at most twice that gap more
             // (on either side of it: also where the whole clip lies beyond, a left child with xc < B0 or a right one with xc > B1, #3424)
-            double beyond = 2 * Math.Max(0, Math.Max(B0 - xc, xc - B1)), g0 = snap0 ? beyond : 0, g1 = snap1 ? beyond : 0;
+            double beyond = 2 * Math.Max(0, Math.Max(B0 - xc, xc - B1)), g0 = snap0 ? (before ? 2 * Math.Max(0, B0 - xc) : beyond) : 0, g1 = snap1 ? (before ? 2 * Math.Max(0, xc - B1) : beyond) : 0;
             e00 += g0; e01 += g0; e10 += g1; e11 += g1;
             double lo0 = ok0 ? e00 : Math.Max(e00, e01), hi0 = ok0 ? e01 : Math.Max(e00, e01);
             double lo1 = ok1 ? e10 : Math.Max(e10, e11), hi1 = ok1 ? e11 : Math.Max(e10, e11);
