@@ -318,6 +318,22 @@ namespace geometry3Sharp.Tests
             Assert.True(Keeps(given, blob, emptied));
         }
 
+        // a fine wrap gets through a hole into a thin plate and leaves a skin: the plate is thinner than the usual depth of the points behind the surface
+        [Theory]
+        [InlineData(300, 0.02)]
+        [InlineData(600, 0.01)]
+        [InlineData(900, 0.007)]
+        public void AThinPlateThatIsEmptied_IsNotKept(double relativeAlpha, double thickness)
+        {
+            DMesh3 plate = Box(Vector3d.Zero, new Vector3d(2, 1, thickness)), inside = Box(new Vector3d(0.001, 0.001, 0.001), new Vector3d(1.999, 0.999, thickness - 0.001));
+            DMesh3 skin = new DMesh3(plate);
+            inside.ReverseOrientation();
+            MeshEditor.Append(skin, inside);
+            var kept = new MeshRobustRepairKeptSurface(MeshRobustRepairFilledSpace.Of(plate, plate), plate, 3 / relativeAlpha);
+            Assert.True(kept.Keeps(plate));
+            Assert.False(kept.Keeps(skin));
+        }
+
         [Fact]
         public void AHollowSmallerThanTheDistance_IsKept()
         {

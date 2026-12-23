@@ -416,7 +416,8 @@ namespace gs
         {
             double diagonal = input.box.DiagonalLength;
             this.maxDistance = maxDistance * diagonal;
-            depth = Depth * diagonal;
+            // (a finer wrap gets into thinner solids: it empties what is thicker than about 2.4 alphas, so the points behind the surface lie at most 1.5 alphas deep)
+            depth = Math.Min(Depth, 0.5 * maxDistance) * diagonal;
             center = input.box.Center;
             int[] triangles;
             MeshRobustRepairFilledSpace.Sample(first, out points, out normals, out weights, out triangles);
