@@ -13,6 +13,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIDELITY = "benchmarks/RepairFidelityThingi/thingi_fidelity.py"
 HOLLOW = "benchmarks/HollowThingi/hollow_thingi.py"
 SPATIAL = "benchmarks/SpatialQueryBruteForce/spatial_queries.py"
+LOST = "benchmarks/LostSurfaceRun/lost_surface.py"
 CORES_PER_JOB = 4        # a GitHub runner has 4 cores: each model sees the same number
 RESERVED_CPUS = 4        # left free so that the machine stays usable
 GB = 1024 ** 3
@@ -140,7 +141,7 @@ class Hollow(Fidelity):
 class Spatial(Fidelity):
     """spatial queries against brute force, with times (#3369); one model at a time because the times are used"""
     name, defaults = "spatial", {"count": 5, "max_tris": 300000, "timeout": 240}
-    canaries, jobs = {"canary": None, "canary-plant": None}, 1
+    canaries, jobs, script = {"canary": None, "canary-plant": None}, 1, SPATIAL
 
     def build(self, a, src, work):
         sh(["dotnet", "build", "benchmarks/SpatialQueryBruteForce", "-c", "Release"], src, f"{work}/build.log")
@@ -150,17 +151,17 @@ class Spatial(Fidelity):
         sh(py(src, SPATIAL, "plan", out, "--count", str(a.count), "--max-tris", str(a.max_tris)))
 
     def fetch(self, src, data, cases):
-        sh(py(src, SPATIAL, "fetch", data, cases))
+        sh(py(src, self.script, "fetch", data, cases))
 
     def command(self, a, src, work, case, data, rows):
-        return py(src, SPATIAL, "run", case, data, rows, "--timeout", str(a.timeout))
+        return py(src, self.script, "run", case, data, rows, "--timeout", str(a.timeout))
 
     def judged(self, rows):
         """the script's summary and its exit code (1: a canary is wrong)"""
         path = f"{self.work}/judged.jsonl"
         with open(path, "w") as f:
             f.writelines(json.dumps(r) + "\n" for r in rows)
-        return subprocess.run(py(self.src, SPATIAL, "summary", path), capture_output=True, text=True)
+        return subprocess.run(py(self.src, self.script, "summary", path), capture_output=True, text=True)
 
     def summary(self, a, src, rows):
         return self.judged(json_lines(rows)).stdout
@@ -169,10 +170,30 @@ class Spatial(Fidelity):
         p = self.judged(rows)
         if p.returncode == 0:
             return "ok"
-        return "INVALID RUN: " + next((l for l in p.stdout.splitlines() if "canary wrong" in l), "the summary failed: " + p.stderr[-300:])
+        return "INVALID RUN: " + next((l for l in p.stdout.splitlines() if "canary wrong" in l or l.startswith("Canaries:")), "the summary failed: " + p.stderr[-300:])
 
 
-RUNS = {r.name: r for r in (Fidelity(), Hollow(), Spatial())}
+class LostSurface(Spatial):
+    """the lost-surface mark of MeshRobustRepair (#3248): --count models of each of the two lists; verdicts only, so several at a time"""
+    name, defaults = "lost-surface", {"count": 5, "max_tris": 200000, "timeout": 600}
+    canaries, jobs, script = {"canary-wall": None, "canary-soup": None, "canary-tube": None, "canary-part": None}, None, LOST
+
+    def build(self, a, src, work):
+        sh(["dotnet", "build", "benchmarks/LostSurfaceRun/LostSurfaceRun.csproj", "-c", "Release"], src, f"{work}/build.log")
+
+    def plan(self, a, src, work, out):
+        self.src, self.work = src, work
+        sh(py(src, LOST, "plan", out, "--set", "both", "--count", str(a.count), "--max-tris", str(a.max_tris)))
+
+    def canary(self, a, rows, summary):
+        """only the canaries: the summary's exit code is also 1 while files have no row yet"""
+        p = self.judged(rows)
+        if "Traceback" in p.stderr:
+            return "INVALID RUN: the summary failed: " + p.stderr[-300:]
+        return "ok" if "Canaries: as expected" in p.stdout else "INVALID RUN: a canary is wrong or missing"
+
+
+RUNS = {r.name: r for r in (Fidelity(), Hollow(), Spatial(), LostSurface())}
 
 
 # ---- the machine ----
@@ -468,8 +489,8 @@ def main(argv=None):
             setattr(a, k, v)
     if not re.fullmatch(r"[0-9a-f]{40}", a.ref):
         ap.error("--ref must be a full 40-character commit")
-    if a.run == "spatial" and a.ids:
-        ap.error("the spatial run has no --ids")
+    if a.run in ("spatial", "lost-surface") and a.ids:
+        ap.error(f"the {a.run} run has no --ids")
     if a.run == "hollow":
         a.arms = a.arms or f"master={a.ref}"
         if not all(re.fullmatch(r"[A-Za-z0-9_-]+=[0-9a-f]{40}(\+resolve)?", x) for x in a.arms.split(",")) or not re.search(r"(^|,)master=", a.arms):

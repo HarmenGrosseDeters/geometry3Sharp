@@ -57,7 +57,7 @@ namespace LigniteDesktop
         public int OneSidedWalls;
         /// <summary> chunks whose result has triangles below 1e-12 of the squared chunk diagonal (exact slivers; not a defect, counted) </summary>
         public int ChunksWithTinyTriangles;
-        /// <summary> volume booked to the material classes (and so to the belts): per 1 m2 column, the solid before minus after; includes undercuts below the top </summary>
+        /// <summary> volume booked to the material classes (and so to the belts): the exact volume of every changed chunk, split over the classes along sample columns (#3415); includes undercuts below the top </summary>
         public double BookedM3;
         /// <summary> cut parameters (as passed to <see cref="DgmTileStore.Carve"/>), so a log can be replayed </summary>
         public double Px, Py, Axis, Lo, Hi, RIn, ROut, FloorZ, Window, TanBatter;
@@ -623,11 +623,74 @@ namespace LigniteDesktop
             return len;
         }
 
+        /// <summary> adds the intervals of the column that are inside the solid before the cut and not inside it after (hits sorted, an even number) </summary>
+        static void AddRemoved(List<(double x, double y, double zTop, double zBot)> rem, double x, double y, List<double> hOld, List<double> hNew)
+        {
+            for (int a = 0; a + 1 < hOld.Count; a += 2) {
+                double hi = hOld[a + 1], cur = hOld[a];
+                for (int b = 0; b + 1 < hNew.Count && cur < hi; b += 2) {
+                    double nlo = hNew[b], nhi = hNew[b + 1];
+                    if (nhi <= cur) continue;
+                    if (Math.Min(nlo, hi) - cur >= 1e-9) rem.Add((x, y, Math.Min(nlo, hi), cur));
+                    cur = Math.Max(cur, nhi);
+                }
+                if (hi - cur >= 1e-9) rem.Add((x, y, hi, cur));
+            }
+        }
+
+        /// <summary> removed volume of a chunk (m3) that is the rounding noise of its two volume sums: nothing is booked </summary>
+        const double VolumeNoiseM3 = 1e-5;
+
+        /// <summary>
+        /// The columns that book the volume <paramref name="exactM3"/> which a cut removed from one chunk, and the plan area each of them stands for: columns times area is exactly that volume.
+        /// One column per 1 m cell (<paramref name="coarse"/>) shows which layers were cut, but a sheet of ground thinner than a cell can lie between all columns or fill too many of them
+        /// (#3415). If the columns alone are off by more than a factor of 1.5, the cells are sampled again 4 x 4; if that misses the sheet as well, the volume is booked at its centroid.
+        /// </summary>
+        internal static (List<(double x, double y, double zTop, double zBot)> columns, double areaM2) RemovedColumns(DMesh3 before, DMeshAABBTree3 beforeTree, DMesh3 after, DMeshAABBTree3 afterTree,
+            List<(int x, int y)> cells, List<(double x, double y, double zTop, double zBot)> coarse, double exactM3, int x1, int y1, double zRay)
+        {
+            if (!(exactM3 > VolumeNoiseM3)) return (new List<(double, double, double, double)>(), 0);
+            static double Length(List<(double x, double y, double zTop, double zBot)> l) { double s = 0; foreach (var c in l) s += c.zTop - c.zBot; return s; }
+            double sampled = Length(coarse);
+            if (sampled <= 1.5 * exactM3 && exactM3 <= 1.5 * sampled) return (coarse, exactM3 / sampled);
+
+            const int N = 4;
+            var fine = new List<(double, double, double, double)>();
+            var scratch = new List<int>();
+            foreach (var (x, y) in cells) {
+                if (x >= x1 || y >= y1) continue;       // (a sample on the chunk's far seam: its cell belongs to the neighbour)
+                for (int k = 0; k < N * N; ++k) {
+                    double px = x + 0.5 + (k % N + 0.4637) / N, py = y + 0.5 + (k / N + 0.5311) / N;
+                    var hOld = ColumnHits(before, beforeTree, px, py, zRay, scratch);
+                    var hNew = ColumnHits(after, afterTree, px, py, zRay, scratch);
+                    if (hOld.Count % 2 == 0 && hNew.Count % 2 == 0) AddRemoved(fine, px, py, hOld, hNew);
+                }
+            }
+            sampled = Length(fine) / (N * N);
+            if (sampled <= 1.5 * exactM3 && exactM3 <= 1.5 * sampled) return (fine, exactM3 / Length(fine));
+
+            // the centroid from the first moments, about a point of the chunk (smaller rounding than about the world's origin)
+            Vector3d o = before.CachedBounds.Center;
+            Vector3d Moment(DMesh3 m) {
+                Vector3d sum = Vector3d.Zero;
+                foreach (int t in m.TriangleIndices()) {
+                    Index3i f = m.GetTriangle(t);
+                    Vector3d a = m.GetVertex(f.a) - o, b = m.GetVertex(f.b) - o, c = m.GetVertex(f.c) - o;
+                    sum += (a + b + c) * (a.Cross(b).Dot(c) / 24.0);
+                }
+                return sum;
+            }
+            Vector3d at = o + (Moment(before) - Moment(after)) / exactM3;
+            AxisAlignedBox3d box = before.CachedBounds;
+            at = new Vector3d(Math.Clamp(at.x, box.Min.x, box.Max.x), Math.Clamp(at.y, box.Min.y, box.Max.y), Math.Clamp(at.z, box.Min.z, box.Max.z));
+            return (new List<(double, double, double, double)> { (at.x, at.y, at.z + 0.5, at.z - 0.5) }, exactM3);
+        }
+
         /// <summary>
         /// One Boolean cut. Returns false (and changes nothing) if the cutter is empty, a chunk Boolean fails, a result is not clean or two chunks disagree on a seam
         /// (<paramref name="rec"/>.Reason tells why); otherwise the chunks and the grid view are updated, the removed material is booked to the classes,
-        /// <paramref name="touchedTiles"/> lists the tiles written and true is returned. <paramref name="bookedM3"/> is the volume booked: per sample column the length
-        /// of the solid before minus after (1 m2 columns; an undercut below the top is booked too).
+        /// <paramref name="touchedTiles"/> lists the tiles written and true is returned. <paramref name="bookedM3"/> is the volume booked: the exact volume that the
+        /// changed chunks lost (<see cref="RemovedColumns"/>; an undercut below the top is booked too).
         /// </summary>
         internal bool TryCut(double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double window, double tanBatter,
             ref DigCutRecord rec, HashSet<int> touchedTiles, out double bookedM3)
@@ -914,7 +977,9 @@ namespace LigniteDesktop
             public Chunk[] NewChunks;
             public List<(int x, int y)>[] Owned;
             public double[][] NewTop;
+            /// <summary> per changed chunk the removed intervals of its sample columns, and the plan area (m2) that each of them stands for (<see cref="RemovedColumns"/>) </summary>
             public List<(double x, double y, double zTop, double zBot)>[] RemovedCol;
+            public double[] ColumnAreaM2;
             public Dictionary<long, Chunk> ExtraChunks;
             /// <summary> seam pairs this cut accepted as one-sided walls; entered in the world's post-hoc set only when the cut commits </summary>
             public readonly List<(bool, double, int)> OneSidedPairs = new List<(bool, double, int)>();
@@ -1299,6 +1364,7 @@ namespace LigniteDesktop
             }
             var newTop = new double[work.Count][];
             var removedCol = new List<(double x, double y, double zTop, double zBot)>[work.Count];
+            var columnArea = new double[work.Count];
             var overhangCnt = new int[work.Count];
             double zRay = _store.ZMax + 10.0;
             Parallel.For(0, work.Count, pOpts, i => {
@@ -1321,20 +1387,10 @@ namespace LigniteDesktop
                     var hNew = ColumnHits(mesh, trees[i], bx, by, zRay, scratch);
                     if (hOld.Count % 2 != 0 || hNew.Count % 2 != 0) continue;
                     if (hNew.Count > 2) ++overhangCnt[i];
-                    for (int a = 0; a + 1 < hOld.Count; a += 2) {
-                        double lo2 = hOld[a], hi2 = hOld[a + 1];
-                        double cur = lo2;
-                        for (int b = 0; b + 1 < hNew.Count && cur < hi2; b += 2) {
-                            double nlo = hNew[b], nhi = hNew[b + 1];
-                            if (nhi <= cur) continue;
-                            if (nlo > cur) rem.Add((bx, by, Math.Min(nlo, hi2), cur));
-                            cur = Math.Max(cur, nhi);
-                        }
-                        if (cur < hi2) rem.Add((bx, by, hi2, cur));
-                    }
+                    AddRemoved(rem, bx, by, hOld, hNew);
                 }
                 newTop[i] = tops;
-                removedCol[i] = rem;
+                (removedCol[i], columnArea[i]) = RemovedColumns(chunks[i].Mesh, oldTrees[i], mesh, trees[i], owned[i], rem, before[i] - after[i], x1, y1, zRay);
             });
             Lap("dig.view");
 
@@ -1350,10 +1406,7 @@ namespace LigniteDesktop
                     var (x, y) = owned[i][k];
                     ctx.ApplyLocalCutHeight(x, y, z, span);
                 }
-                foreach (var (_, _, zt, zb) in removedCol[i]) {
-                    if (zt - zb < 1e-9) continue;
-                    booked += zt - zb;
-                }
+                foreach (var (_, _, zt, zb) in removedCol[i]) booked += (zt - zb) * columnArea[i];
                 ov += overhangCnt[i];
             }
 
@@ -1399,6 +1452,7 @@ namespace LigniteDesktop
             prep.Owned = owned;
             prep.NewTop = newTop;
             prep.RemovedCol = removedCol;
+            prep.ColumnAreaM2 = columnArea;
             prep.ExtraChunks = extraChunks;
             prep.BuiltUntouchedNeighbours = builtUntouched;
             return prep;
@@ -1434,10 +1488,10 @@ namespace LigniteDesktop
                     var (x, y) = prep.Owned[i][k];
                     if (_store.ApplyCutHeight(x, y, z, span, touchedTiles, out double drop, book: false)) gridDrop += drop;
                 }
+                double area = prep.ColumnAreaM2[i];
                 foreach (var (x, y, zt, zb) in prep.RemovedCol[i]) {
-                    if (zt - zb < 1e-9) continue;
-                    _store.BookRemoved(x, y, zt, zb);
-                    booked += zt - zb;
+                    _store.BookRemoved(x, y, zt, zb, area);
+                    booked += (zt - zb) * area;
                 }
             }
             _store.AddExcavated(booked);

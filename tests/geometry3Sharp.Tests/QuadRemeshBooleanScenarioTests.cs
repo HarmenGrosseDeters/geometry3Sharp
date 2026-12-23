@@ -66,10 +66,10 @@ namespace geometry3Sharp.Tests
         }
 
         // the remesh step: Remesher with the safe preset (MinTriangleQuality, PreventSelfIntersections), creases kept, projected onto the input
-        internal static DMesh3 SafeRemesh(DMesh3 input, double h)
+        internal static DMesh3 SafeRemesh(DMesh3 input, double h, bool separateSweeps = true)
         {
             var m = new DMesh3(input);
-            var r = new Remesher(m) { MinTriangleQuality = 0 };
+            var r = new Remesher(m) { MinTriangleQuality = 0, SeparateSweeps = separateSweeps };
             r.ApplySafePreset();
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             r.SetTargetEdgeLength(h);
