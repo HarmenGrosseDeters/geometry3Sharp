@@ -284,6 +284,14 @@ namespace geometry3Sharp.Tests
                     Assert.False(agrees(cube(1.3), true, p => within(p) && (p - at).Length > 0.12));
                 }
             }
+            int asked = 0;
+            Assert.True(agrees(cube(1.3), true, p => { if ((back * p).MaxAbs < 1) System.Threading.Interlocked.Increment(ref asked); return within(p); }));
+            Assert.InRange(asked, 37500, 37700);    // (all cells of the pocket)
+            // an inverted solid where nothing belongs
+            DMesh3 inverted = layer(0.7, 1.3), negative = cube(0.6);
+            negative.ReverseOrientation();
+            MeshEditor.Append(inverted, negative);
+            Assert.False(agrees(inverted, true, shell));
             // what the mesh decides alone counts for the pocket as a whole
             bool byMesh(DMesh3 result, bool inPocket) => DistanceCore.Create(input, 0.25, 0.25 / 8, 0.25 / 3, double.MaxValue)
                 .Agrees(result, true, p => (back * p).MaxAbs < 0.7 ? inPocket : (bool?)null, shell);
@@ -332,8 +340,14 @@ namespace geometry3Sharp.Tests
             DMesh3 dent = CoveredCutLinesTests.Revolved(5, (0, 0), (1, 0), (1, 1), (0, 0.3)), inverted = Slab(new Vector3d(0.2, 0.2, 0.2), new Vector3d(0.7, 0.8, 0.9));
             inverted.ReverseOrientation();
             DMesh3 halves = Slab(new Vector3d(-1.5, -1.5, -1.5), new Vector3d(-0.5, -0.5, -0.5)), first = new DMesh3(halves), second = new DMesh3(halves);
-            MeshEditor.RemoveTriangles(first, Enumerable.Range(0, 5).ToArray());
-            MeshEditor.RemoveTriangles(second, Enumerable.Range(5, 7).ToArray());
+            // (one face, and the other five)
+            MeshEditor.RemoveTriangles(first, halves.TriangleIndices().Where(t => halves.GetTriNormal(t).x < 0.5).ToArray());
+            MeshEditor.RemoveTriangles(second, halves.TriangleIndices().Where(t => halves.GetTriNormal(t).x > 0.5).ToArray());
+            Assert.Equal(2, first.TriangleCount);
+            // (turned: beyond the missing face are points in the box of the other five)
+            var turn = new Quaterniond(new Vector3d(1, 2, 3).Normalized, 20);
+            MeshTransforms.Rotate(first, -Vector3d.One, turn);
+            MeshTransforms.Rotate(second, -Vector3d.One, turn);
             var boxes = new[] { Slab(-Vector3d.One, new Vector3d(0, 1, 1)), Slab(new Vector3d(0, -1, -1), Vector3d.One), TurnedBoxes((Vector3d.Zero, 0.9 * Vector3d.One, false)) };
             var kinds = new[] { boxes, new[] { dent, boxes[0] }, new[] { boxes[1], inverted }, new[] { boxes[1], inverted, new DMesh3(boxes[2]) }, new[] { boxes[0], first, second } };
             var inside = new int[2];
@@ -348,12 +362,22 @@ namespace geometry3Sharp.Tests
                     var p = 1.7 * new Vector3d(2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1);
                     if (i % 4 == 0)
                         p.x = i % 8 == 0 ? 1e-12 : -1e-12;
+                    // (at a face of the turned box)
+                    if (i % 4 == 1)
+                        p = turn * new Vector3d(i % 8 == 1 ? 0.9 + 1e-10 : 0.9 - 1e-10, p.y / 2, p.z / 2);
                     bool expected = tree.WindingNumber(p) > 0.5;
                     Assert.True(expected == winding.Contains(p), $"{Array.IndexOf(kinds, kind)} {p}");
                     ++inside[expected ? 1 : 0];
                 }
             }
             Assert.True(inside.Min() > 1000);
+            // so small that the cross products of the edges are 0
+            DMesh3 cone = CoveredCutLinesTests.Revolved(4, (0, 0), (1, 0), (0, 1));
+            double tiny = Math.Pow(2, -600);
+            MeshTransforms.Scale(cone, tiny);
+            var small = new PolyhedraWinding(cone);
+            Assert.True(small.Contains(tiny * new Vector3d(0.1, 0.1, 0.2)));
+            Assert.False(small.Contains(tiny * new Vector3d(0.6, 0.1, 0.9)));
         }
 
         // the fast sum alone is off by more than a half somewhere

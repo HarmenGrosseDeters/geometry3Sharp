@@ -50,7 +50,6 @@ namespace g3
             boxes = new TriangleBoxTree(partBoxes);
             if (rest.Count > 0)
                 open = DistanceCore.WindingTree(new DSubmesh3(polyhedra, rest).SubMesh);
-            allConvex = allConvex && open == null;
         }
 
         // the unit normals (zero for a triangle without area) if no corner is in front of a plane by more than the tolerance
@@ -75,7 +74,7 @@ namespace g3
         /// <summary> whether the winding number of all of them is above 0 </summary>
         internal bool Contains(Vector3d p)
         {
-            // (in fractions: at a point in the common face of two polyhedra each may give a half)
+            // (the open ones first: where all others are convex, from there on it only grows. In fractions: at a point in the common face of two polyhedra each may give a half)
             double sum = open == null ? 0 : DistanceCore.Winding(open, p);
             boxes.Query(new AxisAlignedBox3d(p), (i) => {
                 if (allConvex == false || sum < 0.75)
