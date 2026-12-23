@@ -1,7 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using g3;
@@ -250,43 +249,24 @@ namespace geometry3Sharp.Tests
             Assert.True(refDense.Compute(), refDense.Error);
             long refDenseCulled = refDense.Counts["r1_open_culled"];
 
-            bool sawMidCancel = false;
-            foreach (int delayMs in new[] { 0, 0, 2, 5 }) {
+            foreach (string lap in new[] { "classification.firsts_us", "classification.open_us" }) {
                 using (var flightCts = new CancellationTokenSource()) {
                     ExactMeshBoolean inFlight = NewOp(aDense, bDense, Ops.Union);
                     inFlight.Cancellation = flightCts.Token;
-                    int stop = 0;
-                    TimeSpan delay = TimeSpan.FromMilliseconds(delayMs);
-                    var watcher = new Thread(() => {
-                        while (Volatile.Read(ref stop) == 0) {
-                            if (inFlight.Patches > 0) {
-                                var sw = Stopwatch.StartNew();
-                                while (sw.Elapsed < delay && Volatile.Read(ref stop) == 0)
-                                    Thread.SpinWait(20);
-                                flightCts.Cancel();
-                                return;
-                            }
-                            Thread.SpinWait(20);
-                        }
-                    }) { IsBackground = true };
-                    watcher.Start();
-                    bool ok = inFlight.Compute();
-                    Volatile.Write(ref stop, 1);
-                    watcher.Join();
-
-                    if (ok == false) {
-                        sawMidCancel = true;
-                        Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, inFlight.Status);
-                        Assert.Null(inFlight.Result);
-                        inFlight.Cancellation = CancellationToken.None;
-                        Assert.True(inFlight.Compute(), inFlight.Error);
-                        AssertValidOpenResult(inFlight, $"base post-mid-cancel reuse ({delayMs} ms)");
-                    }
+                    int patchesThen = 0;
+                    inFlight.PhaseNamesForTests = new CancelAtLap(lap, flightCts, () => patchesThen = inFlight.Patches);
+                    Assert.False(inFlight.Compute(), lap);
+                    Assert.True(patchesThen > 0, lap);
+                    Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, inFlight.Status);
+                    Assert.Null(inFlight.Result);
+                    inFlight.PhaseNamesForTests = null;
+                    inFlight.Cancellation = CancellationToken.None;
+                    Assert.True(inFlight.Compute(), inFlight.Error);
+                    AssertValidOpenResult(inFlight, "base post-mid-cancel reuse (" + lap + ")");
                     Assert.Equal("", Invariance.Difference(refDense.Result, inFlight.Result));
                     Assert.Equal(refDenseCulled, inFlight.Counts["r1_open_culled"]);
                 }
             }
-            Assert.True(sawMidCancel, "expected mid-flight cancellation during R1 open-winding classification");
         }
     }
 }

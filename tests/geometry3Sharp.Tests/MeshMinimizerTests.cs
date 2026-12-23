@@ -294,42 +294,51 @@ namespace geometry3Sharp.Tests
             } finally { release.Set(); }
         }
 
-        // the default clock of the budget (Stopwatch): each call takes 60 ms, the budget is 100 ms, the run has far more calls
-        // than that. A slower machine only stops it earlier
-        [Fact]
-        public void TimeBudget_DefaultClock_StopsTheRun()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+MeshMinimizerTests.`) still select them
+        public class WallClock
         {
-            DMesh3 m = SphereWithDuplicate();
-            int calls = 0;
-            var r = MeshMinimizer.Minimize(m, x => { Interlocked.Increment(ref calls); Thread.Sleep(60); return HasCoincidentPair(x); },
-                new MinimizeOptions() { TimeBudget = TimeSpan.FromMilliseconds(100) });
-            Assert.Equal(MeshMinimizer.MinimizeStatus.Stopped, r.Status);
-            Assert.InRange(calls, 1, 6);
-            Assert.True(r.Elapsed >= TimeSpan.FromMilliseconds(100), r.Elapsed.ToString());
-        }
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class MeshMinimizerTests
+            {
+                // the default clock of the budget (Stopwatch): each call takes 60 ms, the budget is 100 ms, the run has far more calls
+                // than that. A slower machine only stops it earlier
+                [Fact]
+                public void TimeBudget_DefaultClock_StopsTheRun()
+                {
+                    DMesh3 m = SphereWithDuplicate();
+                    int calls = 0;
+                    var r = MeshMinimizer.Minimize(m, x => { Interlocked.Increment(ref calls); Thread.Sleep(60); return HasCoincidentPair(x); },
+                        new MinimizeOptions() { TimeBudget = TimeSpan.FromMilliseconds(100) });
+                    Assert.Equal(MeshMinimizer.MinimizeStatus.Stopped, r.Status);
+                    Assert.InRange(calls, 1, 6);
+                    Assert.True(r.Elapsed >= TimeSpan.FromMilliseconds(100), r.Elapsed.ToString());
+                }
 
-        // the time budget on a clock the test advances: the run stops with a failing, reduced result
-        [Fact]
-        public void TimeBudget_StopsWithAFailingResult()
-        {
-            DMesh3 m = SphereWithDuplicate();
-            // (about 13 calls before the first reduction, a few dozen more for the whole run). The first calls take no time,
-            // so a reduction exists before the budget; every later call takes a second, so the run would take far longer
-            // than the budget
-            int calls = 0;
-            long ticks = 0;
-            Func<DMesh3, bool> slow = x => {
-                if (Interlocked.Increment(ref calls) > 20) Interlocked.Add(ref ticks, TimeSpan.TicksPerSecond);
-                return HasCoincidentPair(x);
-            };
-            var budget = TimeSpan.FromSeconds(8);
-            var r = MeshMinimizer.Minimize(m, slow, new MinimizeOptions() { TimeBudget = budget, Clock = () => TimeSpan.FromTicks(Interlocked.Read(ref ticks)) });
-            Assert.Equal(MeshMinimizer.MinimizeStatus.Stopped, r.Status);
-            // (checked before each call, so the run overshoots by at most one call)
-            Assert.True(r.Elapsed >= budget && r.Elapsed < budget + TimeSpan.FromSeconds(1.5), r.Elapsed.ToString());
-            Assert.True(r.Mesh.TriangleCount < m.TriangleCount, $"not reduced: {r}, {calls} calls");
-            Assert.True(HasCoincidentPair(r.Mesh), $"result does not fail: {r}, {calls} calls");
-            Assert.True(calls > 20 && calls < 40, $"{calls} calls");
+                // the time budget on a clock the test advances: the run stops with a failing, reduced result
+                [Fact]
+                public void TimeBudget_StopsWithAFailingResult()
+                {
+                    DMesh3 m = SphereWithDuplicate();
+                    // (about 13 calls before the first reduction, a few dozen more for the whole run). The first calls take no time,
+                    // so a reduction exists before the budget; every later call takes a second, so the run would take far longer
+                    // than the budget
+                    int calls = 0;
+                    long ticks = 0;
+                    Func<DMesh3, bool> slow = x => {
+                        if (Interlocked.Increment(ref calls) > 20) Interlocked.Add(ref ticks, TimeSpan.TicksPerSecond);
+                        return HasCoincidentPair(x);
+                    };
+                    var budget = TimeSpan.FromSeconds(8);
+                    var r = MeshMinimizer.Minimize(m, slow, new MinimizeOptions() { TimeBudget = budget, Clock = () => TimeSpan.FromTicks(Interlocked.Read(ref ticks)) });
+                    Assert.Equal(MeshMinimizer.MinimizeStatus.Stopped, r.Status);
+                    // (checked before each call, so the run overshoots by at most one call)
+                    Assert.True(r.Elapsed >= budget && r.Elapsed < budget + TimeSpan.FromSeconds(1.5), r.Elapsed.ToString());
+                    Assert.True(r.Mesh.TriangleCount < m.TriangleCount, $"not reduced: {r}, {calls} calls");
+                    Assert.True(HasCoincidentPair(r.Mesh), $"result does not fail: {r}, {calls} calls");
+                    Assert.True(calls > 20 && calls < 40, $"{calls} calls");
+                }
+            }
         }
 
         // an error with many minimal cases (any 3 triangles above z = 0.5): the seed picks one, reproducibly

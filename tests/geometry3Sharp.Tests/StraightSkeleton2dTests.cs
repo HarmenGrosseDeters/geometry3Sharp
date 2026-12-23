@@ -1,0 +1,1174 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+using g3;
+using Xunit;
+using static g3.StraightSkeleton2dKernel;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// Comprehensive tests for <see cref="StraightSkeleton2d"/>, <see cref="StraightSkeleton2dKernel"/>,
+    /// and <see cref="PolygonRoofGenerator"/>: analytical canaries, random polygon families (reflex corners,
+    /// holes, parallel edges, regular polygons, nearly simultaneous events), <see cref="Similarity.All2D"/>
+    /// invariance, reuse, determinism, work-budget enforcement, and invalid-input refusals.
+    /// </summary>
+    public class StraightSkeleton2dTests
+    {
+        // =========================================================================
+        // Procedural Polygon Builders (dyadic coordinates where exact values pinned)
+        // =========================================================================
+
+        static GeneralPolygon2d MakePoly(params (double x, double y)[] pts)
+        {
+            var v = new Vector2d[pts.Length];
+            for (int i = 0; i < pts.Length; ++i) v[i] = new Vector2d(pts[i].x, pts[i].y);
+            return new GeneralPolygon2d(new Polygon2d(v));
+        }
+
+        static Polygon2d MakeRing(params (double x, double y)[] pts)
+        {
+            var v = new Vector2d[pts.Length];
+            for (int i = 0; i < pts.Length; ++i) v[i] = new Vector2d(pts[i].x, pts[i].y);
+            return new Polygon2d(v);
+        }
+
+        static GeneralPolygon2d MakeRegularPolygon(int n, double radius, double phaseRad = 0.0)
+        {
+            var v = new Vector2d[n];
+            for (int i = 0; i < n; ++i) {
+                double a = phaseRad + (2.0 * Math.PI * i) / n;
+                v[i] = new Vector2d(radius * Math.Cos(a), radius * Math.Sin(a));
+            }
+            return new GeneralPolygon2d(new Polygon2d(v));
+        }
+
+        static GeneralPolygon2d MakeDyadicOctagon(double s)
+        {
+            // Exact dyadic octagon (no trig): 8 vertices symmetric around origin
+            double a = s;
+            double b = s * 0.5;
+            return MakePoly(
+                (b, -a), (a, -b), (a, b), (b, a),
+                (-b, a), (-a, b), (-a, -b), (-b, -a));
+        }
+
+        static GeneralPolygon2d MakeLShape()
+        {
+            return MakePoly((0, 0), (10, 0), (10, 4), (4, 4), (4, 10), (0, 10));
+        }
+
+        static GeneralPolygon2d MakeTShape()
+        {
+            // Equal arm width 4 -> simultaneous triple ridge junction!
+            return MakePoly(
+                (0, 6), (4, 6), (4, 0), (8, 0), (8, 6), (12, 6),
+                (12, 10), (0, 10));
+        }
+
+        static GeneralPolygon2d MakeHShapeSimultaneousVertexEvent()
+        {
+            // Symmetric H-shape / hourglass where two opposite reflex corners collide simultaneously
+            return MakePoly(
+                (0, 0), (12, 0), (12, 10), (8, 10), (8, 7), (4, 7), (4, 10), (0, 10));
+        }
+
+        static GeneralPolygon2d MakeHourglassSimultaneousReflexCollision()
+        {
+            // Two opposing V-notches meeting head-on at the exact center (0, 0) at t = 2 / sqrt(2)
+            return MakePoly(
+                (-6, -4), (-2, -4), (0, -2), (2, -4), (6, -4),
+                (6, 4), (2, 4), (0, 2), (-2, 4), (-6, 4));
+        }
+
+        static GeneralPolygon2d MakeSquareWithShiftedHole()
+        {
+            var gp = MakePoly((-10, -10), (10, -10), (10, 10), (-10, 10));
+            // Shifted right: hits right outer edge at t = 2 before other sides
+            gp.AddHole(MakeRing((-4, -4), (-4, 4), (6, 4), (6, -4)));
+            return gp;
+        }
+
+        static GeneralPolygon2d MakeSquareWithTwoHoles()
+        {
+            var gp = MakePoly((0, 0), (20, 0), (20, 12), (0, 12));
+            gp.AddHole(MakeRing((3, 3), (3, 9), (7, 9), (7, 3)));
+            gp.AddHole(MakeRing((12, 4), (12, 8), (17, 8), (17, 4)));
+            return gp;
+        }
+
+        static GeneralPolygon2d MakeSquareWithConcaveLHole()
+        {
+            var gp = MakePoly((0, 0), (20, 0), (20, 20), (0, 20));
+            // CW L-shaped hole inside the square
+            gp.AddHole(MakeRing((4, 4), (4, 16), (9, 16), (9, 9), (16, 9), (16, 4)));
+            return gp;
+        }
+
+        static GeneralPolygon2d MakeRandomStarPolygon(int seed, int vertexCount)
+        {
+            var rng = new Random(seed);
+            var pts = new Vector2d[vertexCount];
+            for (int i = 0; i < vertexCount; ++i) {
+                double baseAngle = (2.0 * Math.PI * i) / vertexCount;
+                double jitter = (rng.NextDouble() - 0.5) * (0.45 * 2.0 * Math.PI / vertexCount);
+                double a = baseAngle + jitter;
+                // Alternate outer/inner bands to guarantee many reflex vertices
+                double r = (i % 2 == 0)
+                    ? (6.0 + 4.0 * rng.NextDouble())
+                    : (2.0 + 3.5 * rng.NextDouble());
+                // Quantize to exact 1/256 dyadic coordinates so tests are cross-platform deterministic
+                double x = Math.Round(r * Math.Cos(a) * 256.0) / 256.0;
+                double y = Math.Round(r * Math.Sin(a) * 256.0) / 256.0;
+                pts[i] = new Vector2d(x, y);
+            }
+            return new GeneralPolygon2d(new Polygon2d(pts));
+        }
+
+        static GeneralPolygon2d MakeRandomOrthogonalPolygon(int seed, int stepPairs)
+        {
+            // Staircase / comb-like Manhattan polygon with many parallel edges and reflex corners
+            var rng = new Random(seed);
+            var pts = new List<Vector2d>();
+            double x = 0.0;
+            pts.Add(new Vector2d(0.0, 0.0));
+            // Bottom serrated profile
+            double curY = 0.0;
+            for (int i = 0; i < stepPairs; ++i) {
+                double w = 2 + rng.Next(1, 5);
+                x += w;
+                pts.Add(new Vector2d(x, curY));
+                double nextY = rng.Next(0, 4);
+                if (nextY != curY) {
+                    pts.Add(new Vector2d(x, nextY));
+                    curY = nextY;
+                }
+            }
+            double maxX = x + 3.0;
+            pts.Add(new Vector2d(maxX, curY));
+            double topY = 10.0 + rng.Next(0, 4);
+            pts.Add(new Vector2d(maxX, topY));
+            // Top serrated profile returning to x = 0
+            double curTopY = topY;
+            double curX = maxX;
+            for (int i = 0; i < stepPairs; ++i) {
+                double stepW = Math.Max(1.0, Math.Floor(curX / (stepPairs - i + 1)));
+                curX -= stepW;
+                if (curX <= 1.0) break;
+                pts.Add(new Vector2d(curX, curTopY));
+                double nextY = 7.0 + rng.Next(0, 5);
+                if (nextY != curTopY) {
+                    pts.Add(new Vector2d(curX, nextY));
+                    curTopY = nextY;
+                }
+            }
+            pts.Add(new Vector2d(0.0, curTopY));
+            return new GeneralPolygon2d(new Polygon2d(pts.ToArray()));
+        }
+
+        static GeneralPolygon2d TransformPolygon2d(GeneralPolygon2d poly, Similarity s)
+        {
+            Polygon2d MapRing(Polygon2d r)
+            {
+                var pts = new Vector2d[r.VertexCount];
+                for (int i = 0; i < pts.Length; ++i) pts[i] = s.Apply2d(r[i]);
+                return new Polygon2d(pts);
+            }
+            var gp = new GeneralPolygon2d(MapRing(poly.Outer));
+            foreach (Polygon2d h in poly.Holes)
+                gp.AddHole(MapRing(h), bCheckContainment: false, bCheckOrientation: false);
+            return gp;
+        }
+
+        static void AssertFullAndBevelClean(GeneralPolygon2d poly, double bevelFraction = 0.35, double slope = 1.0, bool checkPow2 = true)
+        {
+            PolygonRoofResult full = PolygonRoofGenerator.GenerateFullRoof(poly, slope);
+            Assert.True(full.Ok, $"FullRoof refused ({full.Status}): {full.FailureReason}");
+            Assert.False(full.HasFlatTop);
+            StraightSkeletonJudge.Verdict vFull = StraightSkeletonJudge.JudgeRoof(poly, full, PolygonRoofMode.FullRoof, 0.0, slope);
+            Assert.True(vFull.Passed, $"FullRoof judge failed: {vFull.Summary()}");
+
+            double bevelW = full.Skeleton.MaxSkeletonTime * bevelFraction;
+            if (bevelW > 0.0) {
+                PolygonRoofResult bevel = PolygonRoofGenerator.GenerateBevel(poly, bevelW, slope);
+                Assert.True(bevel.Ok, $"Bevel refused ({bevel.Status}): {bevel.FailureReason}");
+                Assert.True(bevel.HasFlatTop);
+                StraightSkeletonJudge.Verdict vBevel = StraightSkeletonJudge.JudgeRoof(poly, bevel, PolygonRoofMode.Bevel, bevelW, slope);
+                Assert.True(vBevel.Passed, $"Bevel judge failed: {vBevel.Summary()}");
+            }
+
+            if (checkPow2) {
+                StraightSkeletonJudge.Verdict vPow2 = StraightSkeletonJudge.JudgeScalePow2BitIdentical(poly, PolygonRoofMode.FullRoof, 0.0, slope);
+                Assert.True(vPow2.Passed, $"2^k scale judge failed: {vPow2.Summary()}");
+            }
+        }
+
+        // =========================================================================
+        // 1. Exact Radical Kernel Unit Tests
+        // =========================================================================
+
+        [Fact]
+        public void Kernel_RadicalSumSign_ExactZeroCancellationAndBesicovitch()
+        {
+            // sqrt(2) + sqrt(8) - sqrt(18) == 0 exactly!
+            var zeroTerms = new[] {
+                new RadicalTerm(ExactDyadic.Of(1.0), new BigInteger(2)),
+                new RadicalTerm(ExactDyadic.Of(1.0), new BigInteger(8)),
+                new RadicalTerm(ExactDyadic.Of(-1.0), new BigInteger(18))
+            };
+            Assert.Equal(ExactSignResult.Zero, RadicalSumSign(zeroTerms, 3, 4096));
+
+            // 3 + sqrt(9) - 6 == 0 exactly (perfect squares folded to q=1)
+            var ratZero = new[] {
+                new RadicalTerm(ExactDyadic.Of(3.0), BigInteger.One),
+                new RadicalTerm(ExactDyadic.Of(1.0), new BigInteger(9)),
+                new RadicalTerm(ExactDyadic.Of(-6.0), BigInteger.One)
+            };
+            Assert.Equal(ExactSignResult.Zero, RadicalSumSign(ratZero, 3, 4096));
+
+            // 2-class exact squared comparison: 3*sqrt(2) vs 2*sqrt(5) => 18 < 20 => negative
+            var twoClass = new[] {
+                new RadicalTerm(ExactDyadic.Of(3.0), new BigInteger(2)),
+                new RadicalTerm(ExactDyadic.Of(-2.0), new BigInteger(5))
+            };
+            Assert.Equal(ExactSignResult.Negative, RadicalSumSign(twoClass, 2, 4096));
+
+            // 6-class Besicovitch guaranteed non-zero sum: sqrt(2) + sqrt(3) + sqrt(5) - sqrt(7) - sqrt(11) + sqrt(13)
+            // Approx: 1.4142 + 1.7321 + 2.2361 - 2.6458 - 3.3166 + 3.6056 = +3.0256 > 0
+            var sixClass = new[] {
+                new RadicalTerm(ExactDyadic.Of(1.0), new BigInteger(2)),
+                new RadicalTerm(ExactDyadic.Of(1.0), new BigInteger(3)),
+                new RadicalTerm(ExactDyadic.Of(1.0), new BigInteger(5)),
+                new RadicalTerm(ExactDyadic.Of(-1.0), new BigInteger(7)),
+                new RadicalTerm(ExactDyadic.Of(-1.0), new BigInteger(11)),
+                new RadicalTerm(ExactDyadic.Of(1.0), new BigInteger(13))
+            };
+            Assert.Equal(ExactSignResult.Positive, RadicalSumSign(sixClass, 6, 4096));
+
+            // Nearly-zero 3-class sum: sqrt(2) + sqrt(3) - 3.146264369941972342329...
+            // Construct exact dyadic close to sqrt(2) + sqrt(3) within ~1e-30 to test adaptive ISqrt precision escalation!
+            BigInteger p120 = BigInteger.One << 120;
+            BigInteger approx = IntegerSqrt(new BigInteger(2) << 240) + IntegerSqrt(new BigInteger(3) << 240);
+            // approx / 2^120 is strictly less than sqrt(2) + sqrt(3) by < 2 * 2^-120
+            var tightPos = new[] {
+                new RadicalTerm(ExactDyadic.Of(1.0), new BigInteger(2)),
+                new RadicalTerm(ExactDyadic.Of(1.0), new BigInteger(3)),
+                new RadicalTerm(new ExactDyadic(-approx, -120), BigInteger.One)
+            };
+            // With maxRadicalBits=64, precision is insufficient -> MUST refuse as Undecidable (no epsilon guess!)
+            Assert.Equal(ExactSignResult.Undecidable, RadicalSumSign(tightPos, 3, 64));
+            // With maxRadicalBits=256, adaptive ISqrt resolves it to exact Positive!
+            Assert.Equal(ExactSignResult.Positive, RadicalSumSign(tightPos, 3, 256));
+            _ = p120;
+        }
+
+        // =========================================================================
+        // 2. Analytical Canaries & Simultaneous / Degenerate Events
+        // =========================================================================
+
+        [Fact]
+        public void Analytical_RightTriangle_ExactIncenterAndHeight()
+        {
+            // 3-4-5 right triangle: inradius = (3 + 4 - 5) / 2 = 1.0, incenter = (1, 1)
+            GeneralPolygon2d tri = MakePoly((0, 0), (4, 0), (0, 3));
+            PolygonRoofResult roof = PolygonRoofGenerator.GenerateFullRoof(tri);
+            Assert.True(roof.Ok, roof.FailureReason);
+            Assert.Equal(1.0, roof.MaxHeight);
+            Assert.Equal(4, roof.Skeleton.Nodes.Count);
+            Assert.Equal(3, roof.Skeleton.Arcs.Count);
+            Assert.Equal(new Vector2d(1.0, 1.0), roof.Skeleton.Nodes[3].Position);
+
+            // Volume of pyramid = (1/3) * baseArea * height = (1/3) * 6 * 1 = 2.0
+            Assert.True(Math.Abs(Invariance.Volume(roof.Mesh) - 2.0) < 1e-12);
+            AssertFullAndBevelClean(tri, bevelFraction: 0.5);
+        }
+
+        [Fact]
+        public void Analytical_UnitSquare_Simultaneous4WayApex()
+        {
+            GeneralPolygon2d sq = MakePoly((0, 0), (2, 0), (2, 2), (0, 2));
+            PolygonRoofResult roof = PolygonRoofGenerator.GenerateFullRoof(sq);
+            Assert.True(roof.Ok, roof.FailureReason);
+            Assert.Equal(1.0, roof.MaxHeight);
+            Assert.Equal(5, roof.Skeleton.Nodes.Count);
+            Assert.Equal(new Vector2d(1.0, 1.0), roof.Skeleton.Nodes[4].Position);
+            Assert.True(Math.Abs(Invariance.Volume(roof.Mesh) - (4.0 / 3.0)) < 1e-12);
+
+            // Bevel larger than max height produces full roof with HasFlatTop == false
+            PolygonRoofResult overBevel = PolygonRoofGenerator.GenerateBevel(sq, 5.0);
+            Assert.True(overBevel.Ok, overBevel.FailureReason);
+            Assert.False(overBevel.HasFlatTop);
+            Assert.Equal(1.0, overBevel.MaxHeight);
+
+            AssertFullAndBevelClean(sq, bevelFraction: 0.4, slope: 2.0);
+        }
+
+        [Fact]
+        public void Analytical_Rectangle_AntiparallelHorizontalRidge()
+        {
+            GeneralPolygon2d rect = MakePoly((0, 0), (10, 0), (10, 4), (0, 4));
+            PolygonRoofResult roof = PolygonRoofGenerator.GenerateFullRoof(rect);
+            Assert.True(roof.Ok, roof.FailureReason);
+            Assert.Equal(2.0, roof.MaxHeight);
+            Assert.Equal(6, roof.Skeleton.Nodes.Count); // 4 input + 2 ridge endpoints (2,2) and (8,2)
+            Assert.Equal(5, roof.Skeleton.Arcs.Count);  // 4 hips + 1 horizontal ridge
+            Assert.Single(roof.Skeleton.Arcs, a => a.IsRidge);
+            AssertFullAndBevelClean(rect, bevelFraction: 0.5);
+        }
+
+        [Fact]
+        public void Analytical_SubdividedCollinearRectangleWall_ExactFacePerInputEdge()
+        {
+            // Bottom edge subdivided into 3 collinear edges -> 6 input edges total, 6 faces, exact ridge split!
+            GeneralPolygon2d rect = MakePoly((0, 0), (3, 0), (7, 0), (10, 0), (10, 4), (0, 4));
+            AssertFullAndBevelClean(rect, bevelFraction: 0.5);
+        }
+
+        [Fact]
+        public void Analytical_LShape_TShape_HShape_HourglassSimultaneousEvents()
+        {
+            AssertFullAndBevelClean(MakeLShape(), bevelFraction: 0.4);
+            AssertFullAndBevelClean(MakeTShape(), bevelFraction: 0.4);
+            AssertFullAndBevelClean(MakeHShapeSimultaneousVertexEvent(), bevelFraction: 0.4);
+            AssertFullAndBevelClean(MakeHourglassSimultaneousReflexCollision(), bevelFraction: 0.4);
+        }
+
+        [Fact]
+        public void Analytical_BevelAtExactEventTime_IsClean()
+        {
+            // L-shape has an exact event at t = 2.0 (arm width 4 -> half width 2); bevel at t = 1.0 and t = 2.0
+            GeneralPolygon2d lShape = MakeLShape();
+            PolygonRoofResult b1 = PolygonRoofGenerator.GenerateBevel(lShape, 1.0);
+            Assert.True(b1.Ok, b1.FailureReason);
+            Assert.True(StraightSkeletonJudge.JudgeRoof(lShape, b1, PolygonRoofMode.Bevel, 1.0).Passed);
+
+            // Hourglass splits at exact t = 2 / sqrt(2); test rectangle with a notch hitting opposite edge at exact t = 1.5
+            GeneralPolygon2d doubleNotch = MakePoly(
+                (0, 0), (12, 0), (12, 6), (0, 6), (0, 4), (3, 3), (0, 2));
+            AssertFullAndBevelClean(doubleNotch, bevelFraction: 0.5);
+
+            // Square [-10,10]^2 with shifted hole [0,6]x[-3,3]: exact right-wall split event at t = 2.0
+            // while remaining room on the left reaches t = 5.0 -> exercises FreezeAtMaxTime at an exact intermediate event time!
+            GeneralPolygon2d shiftedHole = MakeSquareWithShiftedHole();
+            PolygonRoofResult bExact = PolygonRoofGenerator.GenerateBevel(shiftedHole, 2.0);
+            Assert.True(bExact.Ok, bExact.FailureReason);
+            Assert.True(bExact.HasFlatTop);
+            StraightSkeletonJudge.Verdict vExact = StraightSkeletonJudge.JudgeRoof(shiftedHole, bExact, PolygonRoofMode.Bevel, 2.0);
+            Assert.True(vExact.Passed, vExact.Summary());
+        }
+
+        [Fact]
+        public void Analytical_Holes_Concentric_Shifted_Multiple_And_ConcaveHole()
+        {
+            // Concentric square with hole (4-way simultaneous antiparallel collapse)
+            var concentric = MakePoly((-10, -10), (10, -10), (10, 10), (-10, 10));
+            concentric.AddHole(MakeRing((-4, -4), (-4, 4), (4, 4), (4, -4)));
+            PolygonRoofResult rConc = PolygonRoofGenerator.GenerateFullRoof(concentric);
+            Assert.True(rConc.Ok, rConc.FailureReason);
+            Assert.Equal(3.0, rConc.MaxHeight);
+            AssertFullAndBevelClean(concentric, bevelFraction: 0.5);
+
+            // Shifted hole (2 simultaneous splits on right wall -> antiparallel ridge -> merges into C-shape)
+            AssertFullAndBevelClean(MakeSquareWithShiftedHole(), bevelFraction: 0.3);
+
+            // Two holes inside one outer ring
+            AssertFullAndBevelClean(MakeSquareWithTwoHoles(), bevelFraction: 0.3);
+
+            // Concave L-shaped hole inside square
+            AssertFullAndBevelClean(MakeSquareWithConcaveLHole(), bevelFraction: 0.3);
+        }
+
+        [Fact]
+        public void Analytical_ReversedCallerOrientation_PreservesExactEdgeIndices()
+        {
+            // Pass CW outer ring and CCW hole -> solver normalizes internally and maps back to caller's (RingIndex, EdgeIndex)
+            var cwOuter = new Polygon2d(new[] {
+                new Vector2d(0, 0), new Vector2d(0, 10), new Vector2d(10, 10), new Vector2d(10, 0)
+            });
+            var ccwHole = new Polygon2d(new[] {
+                new Vector2d(3, 3), new Vector2d(7, 3), new Vector2d(7, 7), new Vector2d(3, 7)
+            });
+            var gp = new GeneralPolygon2d(cwOuter);
+            gp.AddHole(ccwHole, bCheckContainment: true, bCheckOrientation: true);
+            AssertFullAndBevelClean(gp, bevelFraction: 0.4);
+        }
+
+        // =========================================================================
+        // 3. Random Polygons: Reflex, Holes, Parallel, Regular, Nearly Simultaneous
+        // =========================================================================
+
+        [Theory]
+        [InlineData(3)]
+        [InlineData(4)]
+        [InlineData(5)]
+        [InlineData(6)]
+        [InlineData(7)]
+        [InlineData(8)]
+        [InlineData(12)]
+        [InlineData(16)]
+        [InlineData(32)]
+        public void RegularPolygons_AllClean(int sides)
+        {
+            GeneralPolygon2d poly = MakeRegularPolygon(sides, 10.0, phaseRad: 0.13);
+            AssertFullAndBevelClean(poly, bevelFraction: 0.4);
+        }
+
+        [Fact]
+        public void DyadicOctagon_Exact8WaySimultaneousApex()
+        {
+            GeneralPolygon2d oct = MakeDyadicOctagon(8.0);
+            AssertFullAndBevelClean(oct, bevelFraction: 0.4);
+        }
+
+        [Fact]
+        public void RandomPolygons_ReflexCorners_25Seeds_AllRightOrCleanRefusal()
+        {
+            int right = 0, refused = 0;
+            for (int seed = 1001; seed < 1026; ++seed) {
+                int n = 10 + (seed % 15) * 2; // 10..38 vertices, ~half reflex
+                GeneralPolygon2d poly = MakeRandomStarPolygon(seed, n);
+                PolygonRoofResult full = PolygonRoofGenerator.GenerateFullRoof(poly);
+                if (!full.Ok) {
+                    Assert.NotEqual("", full.FailureReason);
+                    refused++;
+                    continue;
+                }
+                StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeRoof(poly, full, PolygonRoofMode.FullRoof);
+                Assert.True(v.Passed, $"Seed {seed} WRONG skeleton reported as Success: {v.Summary()}");
+
+                double bw = full.Skeleton.MaxSkeletonTime * 0.35;
+                PolygonRoofResult bevel = PolygonRoofGenerator.GenerateBevel(poly, bw);
+                if (bevel.Ok) {
+                    StraightSkeletonJudge.Verdict vb = StraightSkeletonJudge.JudgeRoof(poly, bevel, PolygonRoofMode.Bevel, bw);
+                    Assert.True(vb.Passed, $"Seed {seed} bevel WRONG: {vb.Summary()}");
+                }
+                right++;
+            }
+            Assert.Equal(25, right);
+            Assert.Equal(0, refused);
+        }
+
+        [Fact]
+        public void RandomPolygons_ParallelEdges_Orthogonal_20Seeds()
+        {
+            int right = 0;
+            for (int seed = 2001; seed < 2021; ++seed) {
+                GeneralPolygon2d poly = MakeRandomOrthogonalPolygon(seed, 3 + (seed % 5));
+                AssertFullAndBevelClean(poly, bevelFraction: 0.35, checkPow2: seed < 2005);
+                right++;
+            }
+            Assert.Equal(20, right);
+        }
+
+        [Fact]
+        public void RandomPolygons_WithHoles_15Seeds()
+        {
+            for (int seed = 3001; seed < 3016; ++seed) {
+                var rng = new Random(seed);
+                // Outer ring: large convex/mildly concave polygon in [-20, 20]^2
+                var outerPts = new Vector2d[12];
+                for (int i = 0; i < 12; ++i) {
+                    double a = (2.0 * Math.PI * i) / 12.0;
+                    double r = 16.0 + (i % 2 == 0 ? 4.0 : 1.0) * rng.NextDouble();
+                    outerPts[i] = new Vector2d(Math.Round(r * Math.Cos(a) * 16.0) / 16.0, Math.Round(r * Math.Sin(a) * 16.0) / 16.0);
+                }
+                var gp = new GeneralPolygon2d(new Polygon2d(outerPts));
+
+                // Place 1 to 3 non-overlapping CW holes in disjoint quadrants
+                int holeCount = 1 + (seed % 3);
+                (double cx, double cy)[] centers = { (-5.5, -5.0), (5.5, -4.5), (0.0, 5.5) };
+                for (int h = 0; h < holeCount; ++h) {
+                    double cx = centers[h].cx + (rng.NextDouble() - 0.5);
+                    double cy = centers[h].cy + (rng.NextDouble() - 0.5);
+                    int hn = 4 + rng.Next(0, 4);
+                    var hPts = new Vector2d[hn];
+                    for (int j = 0; j < hn; ++j) {
+                        // CW order for hole
+                        double a = -(2.0 * Math.PI * j) / hn;
+                        double hr = (j % 2 == 0 ? 2.4 : 1.4) + 0.4 * rng.NextDouble();
+                        hPts[j] = new Vector2d(
+                            Math.Round((cx + hr * Math.Cos(a)) * 16.0) / 16.0,
+                            Math.Round((cy + hr * Math.Sin(a)) * 16.0) / 16.0);
+                    }
+                    gp.AddHole(new Polygon2d(hPts), bCheckContainment: true, bCheckOrientation: true);
+                }
+
+                AssertFullAndBevelClean(gp, bevelFraction: 0.3, checkPow2: seed < 3004);
+            }
+        }
+
+        [Fact]
+        public void NearlySimultaneousEvents_Sub1e13Perturbations_ExactOrderingZeroWrong()
+        {
+            double[] epsilons = {
+                ExactPoint3.ScaleB(1.0, -30),
+                ExactPoint3.ScaleB(1.0, -42),
+                ExactPoint3.ScaleB(1.0, -48)
+            };
+
+            foreach (double eps in epsilons) {
+                // 1. Nearly square rectangle (width = 4 + eps, height = 4): exact ridge length = eps
+                GeneralPolygon2d nearSq = MakePoly((0, 0), (4.0 + eps, 0), (4.0 + eps, 4.0), (0, 4.0));
+                CheckExactSkeletonAndRoof(nearSq, $"nearSq eps={eps:E2}");
+
+                // 2. Nearly symmetric hourglass (two reflex tips separated in collision time by O(eps))
+                GeneralPolygon2d nearHourglass = MakePoly(
+                    (-6, -4), (-2, -4), (0, -2 + eps), (2, -4), (6, -4),
+                    (6, 4), (2, 4), (0, 2), (-2, 4), (-6, 4));
+                CheckExactSkeletonAndRoof(nearHourglass, $"nearHourglass eps={eps:E2}");
+
+                // 3. Nearly parallel corridor walls tilted by eps
+                GeneralPolygon2d nearParallel = MakePoly((0, 0), (10, eps), (10, 4), (0, 4));
+                CheckExactSkeletonAndRoof(nearParallel, $"nearParallel eps={eps:E2}");
+
+                // 4. Nearly symmetric dyadic octagon with one vertex nudged by eps
+                GeneralPolygon2d nearOct = MakePoly(
+                    (4, -8), (8 + eps, -4), (8, 4), (4, 8),
+                    (-4, 8), (-8, 4), (-8, -4), (-4, -8));
+                CheckExactSkeletonAndRoof(nearOct, $"nearOct eps={eps:E2}");
+            }
+        }
+
+        static void CheckExactSkeletonAndRoof(GeneralPolygon2d poly, string label)
+        {
+            // Skeleton itself must NEVER report a wrong result as Success
+            StraightSkeleton2dResult skel = StraightSkeleton2d.Compute(poly);
+            if (skel.Ok) {
+                StraightSkeletonJudge.Verdict sv = StraightSkeletonJudge.JudgeSkeleton(poly, skel);
+                Assert.True(sv.Passed, $"{label} WRONG skeleton: {sv.Summary()}");
+            } else {
+                Assert.NotEqual("", skel.FailureReason);
+            }
+
+            // Roof generator must either produce a completely clean judged solid or refuse cleanly (never silent bad mesh!)
+            PolygonRoofResult roof = PolygonRoofGenerator.GenerateFullRoof(poly);
+            if (roof.Ok) {
+                StraightSkeletonJudge.Verdict rv = StraightSkeletonJudge.JudgeRoof(poly, roof, PolygonRoofMode.FullRoof);
+                Assert.True(rv.Passed, $"{label} WRONG roof: {rv.Summary()}");
+            } else {
+                Assert.NotEqual("", roof.FailureReason);
+            }
+        }
+
+        // =========================================================================
+        // 4. Similarity.All2D() Invariance, Reuse, Determinism, Global Budget
+        // =========================================================================
+
+        [Fact]
+        public void Invariance_SimilarityAll2D_Pow2BitIdentical_AllJudgedClean()
+        {
+            GeneralPolygon2d basePoly = MakeSquareWithShiftedHole();
+            double baseBevel = 0.75;
+
+            PolygonRoofResult baseFull = PolygonRoofGenerator.GenerateFullRoof(basePoly);
+            Assert.True(baseFull.Ok, baseFull.FailureReason);
+            double baseVol = Invariance.Volume(baseFull.Mesh);
+
+            foreach (Similarity s in Similarity.All2D()) {
+                GeneralPolygon2d tp = TransformPolygon2d(basePoly, s);
+                PolygonRoofResult rFull = PolygonRoofGenerator.GenerateFullRoof(tp);
+                Assert.True(rFull.Ok, $"{s.Name} FullRoof failed ({rFull.Status}): {rFull.FailureReason}");
+
+                StraightSkeletonJudge.Verdict vf = StraightSkeletonJudge.JudgeRoof(tp, rFull, PolygonRoofMode.FullRoof);
+                Assert.True(vf.Passed, $"{s.Name} FullRoof judge failed: {vf.Summary()}");
+
+                double sb = s.ApplyLength(baseBevel);
+                PolygonRoofResult rBevel = PolygonRoofGenerator.GenerateBevel(tp, sb);
+                Assert.True(rBevel.Ok, $"{s.Name} Bevel failed ({rBevel.Status}): {rBevel.FailureReason}");
+                StraightSkeletonJudge.Verdict vb = StraightSkeletonJudge.JudgeRoof(tp, rBevel, PolygonRoofMode.Bevel, sb);
+                Assert.True(vb.Passed, $"{s.Name} Bevel judge failed: {vb.Summary()}");
+
+                // Volume scales as Scale^3
+                double expectedVol = baseVol * s.Scale * s.Scale * s.Scale;
+                double relVolErr = Math.Abs(Invariance.Volume(rFull.Mesh) - expectedVol) / Math.Max(expectedVol, 1e-30);
+                Assert.True(relVolErr < 1e-8, $"{s.Name} volume mismatch: relErr={relVolErr}");
+
+                // For exact 2^k scales, assert BIT-IDENTICAL result!
+                if (s.IsExact && s != Similarity.Identity) {
+                    int k = (int)Math.Round(Math.Log(s.Scale, 2.0));
+                    var pv = new StraightSkeletonJudge.Verdict();
+                    StraightSkeletonJudge.CompareRoofBitIdentical(pv, baseFull, rFull, k);
+                    Assert.True(pv.Passed, $"{s.Name} not bit-identical: {pv.Summary()}");
+                }
+            }
+        }
+
+        [Fact]
+        public void Reuse_And_Determinism_BitIdentical()
+        {
+            GeneralPolygon2d polyA = MakeSquareWithShiftedHole();
+            GeneralPolygon2d polyB = MakeLShape();
+
+            // Reuse StraightSkeleton2d instance: compute A, then B; compare B with fresh instance
+            var skelOp = new StraightSkeleton2d(polyA);
+            StraightSkeleton2dResult resA = skelOp.Compute();
+            Assert.True(resA.Ok);
+            skelOp.Polygon = polyB;
+            StraightSkeleton2dResult resBReused = skelOp.Compute();
+            StraightSkeleton2dResult resBFresh = StraightSkeleton2d.Compute(polyB);
+            Assert.True(resBReused.Ok && resBFresh.Ok);
+            Assert.Equal(resBFresh.Nodes.Count, resBReused.Nodes.Count);
+            Assert.Equal(resBFresh.WorkSteps, resBReused.WorkSteps);
+            for (int i = 0; i < resBFresh.Nodes.Count; ++i) {
+                Assert.Equal(resBFresh.Nodes[i].Position, resBReused.Nodes[i].Position);
+                Assert.Equal(resBFresh.Nodes[i].Time, resBReused.Nodes[i].Time);
+            }
+
+            // Reuse PolygonRoofGenerator instance: compute full on A, then bevel on B; compare with fresh
+            var roofOp = new PolygonRoofGenerator(polyA) { Mode = PolygonRoofMode.FullRoof };
+            Assert.True(roofOp.Compute().Ok);
+            roofOp.Polygon = polyB;
+            roofOp.Mode = PolygonRoofMode.Bevel;
+            roofOp.BevelWidth = 1.0;
+            PolygonRoofResult reusedRoof = roofOp.Compute();
+            PolygonRoofResult freshRoof = PolygonRoofGenerator.GenerateBevel(polyB, 1.0);
+            Assert.True(reusedRoof.Ok && freshRoof.Ok);
+            Assert.Equal("", Invariance.Difference(freshRoof.Mesh, reusedRoof.Mesh));
+
+            // Determinism: repeated runs bit-identical
+            PolygonRoofResult run1 = PolygonRoofGenerator.GenerateFullRoof(polyA);
+            PolygonRoofResult run2 = PolygonRoofGenerator.GenerateFullRoof(polyA);
+            Assert.Equal("", Invariance.Difference(run1.Mesh, run2.Mesh));
+        }
+
+        [Fact]
+        public void GlobalWorkBudget_PinnedCharge_ExactCapAndRefusal()
+        {
+            GeneralPolygon2d lShape = MakeLShape();
+            StraightSkeleton2dResult baseRes = StraightSkeleton2d.Compute(lShape);
+            Assert.True(baseRes.Ok);
+            // Pin exact literal WorkSteps charge on dyadic LShape (REVIEW_CHECKLIST class 16: event pops + split probes)
+            const long expectedPinnedCharge = 9;
+            Assert.Equal(expectedPinnedCharge, baseRes.WorkSteps);
+
+            // Cyclic vertex renumbering invariance of WorkSteps on LShape
+            int lCount = lShape.Outer.VertexCount;
+            for (int rot = 1; rot < lCount; ++rot) {
+                var rotated = new Vector2d[lCount];
+                for (int i = 0; i < lCount; ++i)
+                    rotated[i] = lShape.Outer[(i + rot) % lCount];
+                var rotPoly = new GeneralPolygon2d(new Polygon2d(rotated));
+                StraightSkeleton2dResult rotRes = StraightSkeleton2d.Compute(rotPoly);
+                Assert.True(rotRes.Ok, $"rot={rot}: {rotRes.FailureReason}");
+                Assert.Equal(expectedPinnedCharge, rotRes.WorkSteps);
+            }
+
+            // Similarity.All2D() exact-transform invariance of WorkSteps on LShape (including 2^-10 and 2^10);
+            // non-exact transforms (e.g. irrational rotation at 1e-3 + UTM) either succeed cleanly or refuse cleanly with RoundingFailed.
+            foreach (Similarity s in Similarity.All2D()) {
+                GeneralPolygon2d tp = TransformPolygon2d(lShape, s);
+                StraightSkeleton2dResult tr = StraightSkeleton2d.Compute(tp);
+                if (s.IsExact) {
+                    Assert.True(tr.Ok, $"{s.Name}: {tr.FailureReason}");
+                    Assert.Equal(expectedPinnedCharge, tr.WorkSteps);
+                } else if (tr.Ok) {
+                    StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeSkeleton(tp, tr);
+                    Assert.True(v.Passed, $"{s.Name}: {v.Summary()}");
+                } else {
+                    Assert.Equal(StraightSkeleton2dStatus.RoundingFailed, tr.Status);
+                }
+            }
+
+            // On a polygon with a hole (MakeSquareWithShiftedHole), exact transforms preserve pinned WorkSteps (34)
+            GeneralPolygon2d holePoly = MakeSquareWithShiftedHole();
+            StraightSkeleton2dResult holeBase = StraightSkeleton2d.Compute(holePoly);
+            Assert.True(holeBase.Ok, holeBase.FailureReason);
+            Assert.Equal(34L, holeBase.WorkSteps);
+            foreach (Similarity s in Similarity.All2D()) {
+                GeneralPolygon2d tp = TransformPolygon2d(holePoly, s);
+                StraightSkeleton2dResult tr = StraightSkeleton2d.Compute(tp);
+                Assert.True(tr.Ok, $"{s.Name}: {tr.FailureReason}");
+                if (s.IsExact)
+                    Assert.Equal(34L, tr.WorkSteps);
+            }
+
+            // On a non-degenerate asymmetric reflex 5-gon with zero event ties, EVERY Similarity.All2D() transform
+            // (including irrational rotations, non-dyadic scale 1e-3, and UTM) and every cyclic renumbering keeps identical WorkSteps
+            GeneralPolygon2d genericPoly = MakePoly((0, 0), (11, 1), (10, 8), (6, 5), (1, 9));
+            StraightSkeleton2dResult genericBase = StraightSkeleton2d.Compute(genericPoly);
+            Assert.True(genericBase.Ok, genericBase.FailureReason);
+            for (int rot = 1; rot < genericPoly.Outer.VertexCount; ++rot) {
+                var rPts = new Vector2d[genericPoly.Outer.VertexCount];
+                for (int i = 0; i < rPts.Length; ++i)
+                    rPts[i] = genericPoly.Outer[(i + rot) % rPts.Length];
+                StraightSkeleton2dResult rr = StraightSkeleton2d.Compute(new GeneralPolygon2d(new Polygon2d(rPts)));
+                Assert.True(rr.Ok, $"generic rot={rot}: {rr.FailureReason}");
+                Assert.Equal(genericBase.WorkSteps, rr.WorkSteps);
+            }
+            foreach (Similarity s in Similarity.All2D()) {
+                GeneralPolygon2d tp = TransformPolygon2d(genericPoly, s);
+                StraightSkeleton2dResult tr = StraightSkeleton2d.Compute(tp);
+                Assert.True(tr.Ok, $"generic {s.Name}: {tr.FailureReason}");
+                Assert.Equal(genericBase.WorkSteps, tr.WorkSteps);
+            }
+
+            // Exact cap == pinnedCharge must succeed
+            StraightSkeleton2dResult atCap = StraightSkeleton2d.Compute(lShape, new StraightSkeleton2dOptions { MaxWorkSteps = (int)expectedPinnedCharge });
+            Assert.True(atCap.Ok, atCap.FailureReason);
+            Assert.Equal(expectedPinnedCharge, atCap.WorkSteps);
+
+            // Cap == pinnedCharge - 1 must refuse cleanly with BudgetExceeded (never silent success!)
+            StraightSkeleton2dResult belowCap = StraightSkeleton2d.Compute(lShape, new StraightSkeleton2dOptions { MaxWorkSteps = (int)(expectedPinnedCharge - 1) });
+            Assert.Equal(StraightSkeleton2dStatus.BudgetExceeded, belowCap.Status);
+            Assert.False(belowCap.Ok);
+            Assert.NotEqual("", belowCap.FailureReason);
+
+            // Cap == 1 must refuse immediately during initialization split-cache scanning (Class 14: failed probes charged!)
+            StraightSkeleton2dResult initCap = StraightSkeleton2d.Compute(lShape, new StraightSkeleton2dOptions { MaxWorkSteps = 1 });
+            Assert.Equal(StraightSkeleton2dStatus.BudgetExceeded, initCap.Status);
+            Assert.True(initCap.WorkSteps <= 2, $"Expected immediate init stop at cap=1, got {initCap.WorkSteps}");
+        }
+
+        [Fact]
+        public void InvalidInputs_AreRefusedCleanlyWithReasons()
+        {
+            // Null polygon
+            Assert.Equal(StraightSkeleton2dStatus.InvalidInput, StraightSkeleton2d.Compute(null).Status);
+            Assert.Equal(PolygonRoofStatus.InvalidInput, PolygonRoofGenerator.GenerateFullRoof(null).Status);
+
+            // Fewer than 3 vertices
+            var deg2 = new GeneralPolygon2d(new Polygon2d(new[] { new Vector2d(0, 0), new Vector2d(1, 0) }));
+            Assert.Equal(StraightSkeleton2dStatus.InvalidInput, StraightSkeleton2d.Compute(deg2).Status);
+
+            // NaN coordinate
+            var nanPoly = MakePoly((0, 0), (1, double.NaN), (0, 1));
+            Assert.Equal(StraightSkeleton2dStatus.InvalidInput, StraightSkeleton2d.Compute(nanPoly).Status);
+
+            // Zero-length consecutive edge
+            var dupVert = MakePoly((0, 0), (4, 0), (4, 0), (4, 4), (0, 4));
+            Assert.Equal(StraightSkeleton2dStatus.InvalidInput, StraightSkeleton2d.Compute(dupVert).Status);
+
+            // 180-degree foldback spike
+            var spike = MakePoly((0, 0), (4, 0), (2, 0), (4, 4), (0, 4));
+            Assert.Equal(StraightSkeleton2dStatus.InvalidInput, StraightSkeleton2d.Compute(spike).Status);
+
+            // Self-intersecting bowtie
+            var bowtie = MakePoly((0, 0), (4, 4), (4, 0), (0, 4));
+            Assert.Equal(StraightSkeleton2dStatus.InvalidInput, StraightSkeleton2d.Compute(bowtie).Status);
+
+            // Hole outside outer ring
+            var holeOut = MakePoly((0, 0), (4, 0), (4, 4), (0, 4));
+            holeOut.AddHole(MakeRing((10, 10), (10, 12), (12, 12), (12, 10)), bCheckContainment: false, bCheckOrientation: false);
+            Assert.Equal(StraightSkeleton2dStatus.InvalidInput, StraightSkeleton2d.Compute(holeOut).Status);
+
+            // Hole touching/crossing outer ring
+            var holeCross = MakePoly((0, 0), (10, 0), (10, 10), (0, 10));
+            holeCross.AddHole(MakeRing((5, 5), (5, 12), (8, 12), (8, 5)), bCheckContainment: false, bCheckOrientation: false);
+            Assert.Equal(StraightSkeleton2dStatus.InvalidInput, StraightSkeleton2d.Compute(holeCross).Status);
+
+            // Nested hole inside hole
+            var nestedHoles = MakePoly((0, 0), (20, 0), (20, 20), (0, 20));
+            nestedHoles.AddHole(MakeRing((2, 2), (2, 18), (18, 18), (18, 2)), bCheckContainment: false, bCheckOrientation: false);
+            nestedHoles.AddHole(MakeRing((6, 6), (6, 14), (14, 14), (14, 6)), bCheckContainment: false, bCheckOrientation: false);
+            Assert.Equal(StraightSkeleton2dStatus.InvalidInput, StraightSkeleton2d.Compute(nestedHoles).Status);
+
+            // Invalid roof generator options (non-positive bevel / slope)
+            GeneralPolygon2d sq = MakePoly((0, 0), (4, 0), (4, 4), (0, 4));
+            Assert.Equal(PolygonRoofStatus.InvalidInput, PolygonRoofGenerator.GenerateBevel(sq, 0.0).Status);
+            Assert.Equal(PolygonRoofStatus.InvalidInput, PolygonRoofGenerator.GenerateBevel(sq, -1.0).Status);
+            Assert.Equal(PolygonRoofStatus.InvalidInput, PolygonRoofGenerator.GenerateFullRoof(sq, 0.0).Status);
+            Assert.Equal(PolygonRoofStatus.InvalidInput, PolygonRoofGenerator.GenerateFullRoof(sq, double.NaN).Status);
+        }
+
+        [Fact]
+        public void Bevel_MultiIslandAndHoledFlatTop_JudgedClean()
+        {
+            // Hourglass pinched at neck width 4 -> bevel at t = 2.2 splits flat top into TWO disjoint CCW islands!
+            GeneralPolygon2d dumbbell = MakePoly(
+                (-10, -4), (-2, -4), (-2, -1), (2, -1), (2, -4), (10, -4),
+                (10, 4), (2, 4), (2, 1), (-2, 1), (-2, 4), (-10, 4));
+            PolygonRoofResult twoIslands = PolygonRoofGenerator.GenerateBevel(dumbbell, 1.5, slope: 1.5);
+            Assert.True(twoIslands.Ok, twoIslands.FailureReason);
+            Assert.True(twoIslands.HasFlatTop);
+            Assert.Equal(2, twoIslands.Skeleton.TruncationLoops.Count);
+            StraightSkeletonJudge.Verdict v1 = StraightSkeletonJudge.JudgeRoof(dumbbell, twoIslands, PolygonRoofMode.Bevel, 1.5, 1.5);
+            Assert.True(v1.Passed, v1.Summary());
+            StraightSkeletonJudge.Verdict v1p = StraightSkeletonJudge.JudgeScalePow2BitIdentical(dumbbell, PolygonRoofMode.Bevel, 1.5, 1.5);
+            Assert.True(v1p.Passed, v1p.Summary());
+
+            // Square with 2 holes beveled before merger -> flat top has 1 outer loop + 2 hole loops = 3 truncation loops!
+            GeneralPolygon2d twoHoles = MakeSquareWithTwoHoles();
+            PolygonRoofResult holedTop = PolygonRoofGenerator.GenerateBevel(twoHoles, 0.75, slope: 0.5);
+            Assert.True(holedTop.Ok, holedTop.FailureReason);
+            Assert.True(holedTop.HasFlatTop);
+            Assert.Equal(3, holedTop.Skeleton.TruncationLoops.Count);
+            StraightSkeletonJudge.Verdict v2 = StraightSkeletonJudge.JudgeRoof(twoHoles, holedTop, PolygonRoofMode.Bevel, 0.75, 0.5);
+            Assert.True(v2.Passed, v2.Summary());
+            StraightSkeletonJudge.Verdict v2p = StraightSkeletonJudge.JudgeScalePow2BitIdentical(twoHoles, PolygonRoofMode.Bevel, 0.75, 0.5);
+            Assert.True(v2p.Passed, v2p.Summary());
+        }
+
+        [Fact]
+        public void NearDegenerateRidge_BeyondUlpEnvelope_PreservedExactlyAndJudgedClean()
+        {
+            // Width = 4 + 2^-42, height = 4: exact horizontal ridge has length 2^-42 (~2.27e-13).
+            // Both StraightSkeleton2d and PolygonRoofGenerator preserve the exact 2 ridge nodes without distorting > 4 ULP,
+            // and the resulting closed, self-intersection-free roof solid passes all J1-J5 judge invariants.
+            double eps = ExactPoint3.ScaleB(1.0, -42);
+            GeneralPolygon2d nearSq = MakePoly((0, 0), (4.0 + eps, 0), (4.0 + eps, 4.0), (0, 4.0));
+
+            StraightSkeleton2dResult skel = StraightSkeleton2d.Compute(nearSq);
+            Assert.True(skel.Ok, skel.FailureReason);
+            Assert.Equal(6, skel.Nodes.Count); // 4 input + 2 distinct ridge endpoints
+            Assert.Single(skel.Arcs, a => a.IsRidge);
+            StraightSkeletonJudge.Verdict sv = StraightSkeletonJudge.JudgeSkeleton(nearSq, skel);
+            Assert.True(sv.Passed, sv.Summary());
+
+            PolygonRoofResult roof = PolygonRoofGenerator.GenerateFullRoof(nearSq);
+            Assert.True(roof.Ok, roof.FailureReason);
+            Assert.Equal(6, roof.Mesh.VertexCount); // exact ridge endpoints preserved (NOT silently collapsed!)
+            StraightSkeletonJudge.Verdict rv = StraightSkeletonJudge.JudgeRoof(nearSq, roof, PolygonRoofMode.FullRoof);
+            Assert.True(rv.Passed, rv.Summary());
+            StraightSkeletonJudge.Verdict rvp = StraightSkeletonJudge.JudgeScalePow2BitIdentical(nearSq, PolygonRoofMode.FullRoof);
+            Assert.True(rvp.Passed, rvp.Summary());
+        }
+
+        [Fact]
+        public void WorkBudget_ShippedDefaults_And_GrowingSizeSeries()
+        {
+            var defaults = new StraightSkeleton2dOptions();
+            Assert.Equal(0, defaults.MaxWorkSteps);
+            Assert.Equal(4096, defaults.MaxRadicalBits);
+            Assert.True(double.IsPositiveInfinity(defaults.MaxTime));
+
+            // Invalid budget options refused cleanly
+            GeneralPolygon2d sq = MakePoly((0, 0), (4, 0), (4, 4), (0, 4));
+            Assert.Equal(StraightSkeleton2dStatus.InvalidInput, StraightSkeleton2d.Compute(sq, new StraightSkeleton2dOptions { MaxWorkSteps = -1 }).Status);
+            Assert.Equal(StraightSkeleton2dStatus.InvalidInput, StraightSkeleton2d.Compute(sq, new StraightSkeleton2dOptions { MaxRadicalBits = 32 }).Status);
+
+            // Growing orthogonal comb series: k = 4, 8, 16 teeth (n = 4*k + 2 vertices, ~2*k reflex corners)
+            int[] teethCounts = { 4, 8, 16 };
+            var work = new long[teethCounts.Length];
+            for (int idx = 0; idx < teethCounts.Length; ++idx) {
+                int k = teethCounts[idx];
+                var pts = new List<Vector2d> { new Vector2d(0, 0), new Vector2d(4 * k, 0), new Vector2d(4 * k, 8) };
+                for (int t = k - 1; t >= 0; --t) {
+                    pts.Add(new Vector2d(4 * t + 3, 8));
+                    pts.Add(new Vector2d(4 * t + 3, 3));
+                    pts.Add(new Vector2d(4 * t + 1, 3));
+                    pts.Add(new Vector2d(4 * t + 1, 8));
+                }
+                pts.Add(new Vector2d(0, 8));
+                var comb = new GeneralPolygon2d(new Polygon2d(pts.ToArray()));
+                StraightSkeleton2dResult res = StraightSkeleton2d.Compute(comb);
+                Assert.True(res.Ok, $"comb k={k} failed: {res.FailureReason}");
+                work[idx] = res.WorkSteps;
+
+                StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeSkeleton(comb, res);
+                Assert.True(v.Passed, $"comb k={k} judge failed: {v.Summary()}");
+            }
+
+            // With split-cache edge probes charged (O(r*n) per refill), doubling comb size grows work by ~4x (<= 5x, no super-quadratic blowup)
+            Assert.True(work[0] > 0 && work[1] > work[0] && work[2] > work[1]);
+            Assert.True(work[1] <= 5 * work[0], $"Expected <= 5x O(r*n) growth: k=4->{work[0]}, k=8->{work[1]}");
+            Assert.True(work[2] <= 5 * work[1], $"Expected <= 5x O(r*n) growth: k=8->{work[1]}, k=16->{work[2]}");
+        }
+
+        [Fact]
+        public void RadicalSumSign_PrecisionCap_RefusesWhenExceedingMaxRadicalBits()
+        {
+            // Construct a strictly non-zero 4-class incommensurable Besicovitch sum that cancels to > 90 bits:
+            //   sqrt(2) + sqrt(3) + sqrt(5) - (M / 2^96) where M = floor((sqrt(2)+sqrt(3)+sqrt(5)) * 2^96).
+            // The true residual is in (0, 2^-96), so maxRadicalBits=64 MUST return Undecidable (never guess 0!),
+            // while maxRadicalBits=256 MUST return Positive!
+            System.Numerics.BigInteger s2 = StraightSkeleton2dKernel.IntegerSqrt(new System.Numerics.BigInteger(2) << 192);
+            System.Numerics.BigInteger s3 = StraightSkeleton2dKernel.IntegerSqrt(new System.Numerics.BigInteger(3) << 192);
+            System.Numerics.BigInteger s5 = StraightSkeleton2dKernel.IntegerSqrt(new System.Numerics.BigInteger(5) << 192);
+            System.Numerics.BigInteger m = s2 + s3 + s5; // strictly < (sqrt(2)+sqrt(3)+sqrt(5)) * 2^96 by (0, 3)
+
+            var terms = new StraightSkeleton2dKernel.RadicalTerm[] {
+                new StraightSkeleton2dKernel.RadicalTerm(new ExactDyadic(1, 0), 2),
+                new StraightSkeleton2dKernel.RadicalTerm(new ExactDyadic(1, 0), 3),
+                new StraightSkeleton2dKernel.RadicalTerm(new ExactDyadic(1, 0), 5),
+                new StraightSkeleton2dKernel.RadicalTerm(new ExactDyadic(-m, -96), 1)
+            };
+
+            Assert.Equal(StraightSkeleton2dKernel.ExactSignResult.Undecidable,
+                StraightSkeleton2dKernel.RadicalSumSign(terms, terms.Length, maxRadicalBits: 64));
+            Assert.Equal(StraightSkeleton2dKernel.ExactSignResult.Positive,
+                StraightSkeleton2dKernel.RadicalSumSign(terms, terms.Length, maxRadicalBits: 256));
+        }
+
+        [Fact]
+        public void ExtremePow2Scales_200AndNeg200_BitIdenticalNoOverflowOrUnderflow()
+        {
+            GeneralPolygon2d basePoly = MakeSquareWithShiftedHole();
+            PolygonRoofResult baseFull = PolygonRoofGenerator.GenerateFullRoof(basePoly);
+            Assert.True(baseFull.Ok, baseFull.FailureReason);
+
+            foreach (int k in new[] { -200, 200 }) {
+                GeneralPolygon2d scaled = StraightSkeletonJudge.ScalePolygonPow2(basePoly, k);
+                PolygonRoofResult res = PolygonRoofGenerator.GenerateFullRoof(scaled);
+                Assert.True(res.Ok, $"k={k} failed ({res.Status}): {res.FailureReason}");
+
+                var pv = new StraightSkeletonJudge.Verdict();
+                StraightSkeletonJudge.CompareRoofBitIdentical(pv, baseFull, res, k);
+                Assert.True(pv.Passed, $"k={k} not bit-identical: {pv.Summary()}");
+
+                double bw = ExactPoint3.ScaleB(0.75, k);
+                PolygonRoofResult resBevel = PolygonRoofGenerator.GenerateBevel(scaled, bw);
+                Assert.True(resBevel.Ok, $"k={k} bevel failed ({resBevel.Status}): {resBevel.FailureReason}");
+            }
+        }
+
+        [Fact]
+        public void Kernel_TryRoundRadicalRatioToDouble_WorldExponentSingleRounding()
+        {
+            // Case 1 (Finding #1): exp0 = +600, tiny exp0-space value 2^-1076 has normal world value 2^-476 (must NOT underflow to 0.0!)
+            var num1 = new[] { new StraightSkeleton2dKernel.RadicalTerm(new ExactDyadic(1, -1076), 1) };
+            var den1 = new[] { new StraightSkeleton2dKernel.RadicalTerm(new ExactDyadic(1, 0), 1) };
+            Assert.True(StraightSkeleton2dKernel.TryRoundRadicalRatioToDouble(
+                num1, 1, den1, 1, addInExp0Space: 0.0, exp1: 0, exp0: 600, maxRadicalBits: 256, out double r1));
+            Assert.Equal(ExactPoint3.ScaleB(1.0, -476), r1);
+
+            // Case 2 (Finding #1): exp0 = +600, Stage-0 radical difference straddling 0 at ~2^-1076 in exp0-space
+            // True value (sqrt(2) - floor(2^128*sqrt(2))*2^-128) * 2^-950 * 2^600 > 0 in normal binary64 range!
+            System.Numerics.BigInteger w2 = StraightSkeleton2dKernel.IntegerSqrt(new System.Numerics.BigInteger(2) << 256);
+            var num2 = new[] {
+                new StraightSkeleton2dKernel.RadicalTerm(new ExactDyadic(1, -950), 2),
+                new StraightSkeleton2dKernel.RadicalTerm(new ExactDyadic(-w2, -1078), 1)
+            };
+            Assert.True(StraightSkeleton2dKernel.TryRoundRadicalRatioToDouble(
+                num2, 2, den1, 1, addInExp0Space: 0.0, exp1: 0, exp0: 600, maxRadicalBits: 512, out double r2));
+            Assert.True(r2 > 0.0 && MathUtil.IsFinite(r2), $"Expected strictly positive normal world value, got {r2}");
+
+            // Case 3 (Finding #1): exp0 = -850, subnormal midpoint double-rounding check:
+            // exact = (1 + 2^-44 + 2^-45 - 2^-54) * 2^-180 * 2^-850 = (2^54 + 2^10 + 2^9 - 1) * 2^-1084
+            // Lies strictly below midpoint between subnormal (2^44 + 1)*2^-1074 and (2^44 + 2)*2^-1074 -> single-rounding MUST give (2^44 + 1)*2^-1074!
+            System.Numerics.BigInteger mant = (System.Numerics.BigInteger.One << 54) + (1L << 10) + (1L << 9) - 1;
+            var num3 = new[] { new StraightSkeleton2dKernel.RadicalTerm(new ExactDyadic(mant, -234), 1) };
+            Assert.True(StraightSkeleton2dKernel.TryRoundRadicalRatioToDouble(
+                num3, 1, den1, 1, addInExp0Space: 0.0, exp1: 0, exp0: -850, maxRadicalBits: 256, out double r3));
+            double expectedSubnormal = BitConverter.Int64BitsToDouble((1L << 44) + 1L);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(expectedSubnormal), BitConverter.DoubleToInt64Bits(r3));
+        }
+
+        [Fact]
+        public void Kernel_EvalRawTermsP128_SoundRounding_KillsM2()
+        {
+            // Find a non-square radicand q where 2^128 * sqrt(q) has fractional part > 0.5 and one with < 0.5
+            int qHigh = -1, qLow = -1;
+            for (int q = 2; q <= 50; ++q) {
+                System.Numerics.BigInteger s = StraightSkeleton2dKernel.IntegerSqrt(q);
+                if (s * s == q) continue;
+                System.Numerics.BigInteger w = StraightSkeleton2dKernel.IntegerSqrt(new System.Numerics.BigInteger(q) << 256);
+                System.Numerics.BigInteger wHalf = (w << 1) + 1;
+                bool fracAboveHalf = wHalf * wHalf < (new System.Numerics.BigInteger(q) << 258);
+                if (fracAboveHalf && qHigh < 0) qHigh = q;
+                if (!fracAboveHalf && qLow < 0) qLow = q;
+                if (qHigh > 0 && qLow > 0) break;
+            }
+            Assert.True(qHigh > 0 && qLow > 0);
+
+            // Positive coefficient: sqrt(qHigh) - (w + 1/2)*2^-128 > 0.
+            // Dropping +1 on hi in EvalRawTermsP128 makes hi < 0 and falsely returns Negative!
+            {
+                System.Numerics.BigInteger w = StraightSkeleton2dKernel.IntegerSqrt(new System.Numerics.BigInteger(qHigh) << 256);
+                System.Numerics.BigInteger wHalf = (w << 1) + 1;
+                var terms = new[] {
+                    new StraightSkeleton2dKernel.RadicalTerm(new ExactDyadic(1, 0), qHigh),
+                    new StraightSkeleton2dKernel.RadicalTerm(new ExactDyadic(-wHalf, -129), 1)
+                };
+                Assert.Equal(StraightSkeleton2dKernel.ExactSignResult.Positive,
+                    StraightSkeleton2dKernel.RadicalSumSign(terms, 2, maxRadicalBits: 512));
+            }
+
+            // Negative coefficient: -sqrt(qHigh) + (w + 1/2)*2^-128 < 0 (tests lo += a * (w + 1) when a < 0).
+            {
+                System.Numerics.BigInteger w = StraightSkeleton2dKernel.IntegerSqrt(new System.Numerics.BigInteger(qHigh) << 256);
+                System.Numerics.BigInteger wHalf = (w << 1) + 1;
+                var terms = new[] {
+                    new StraightSkeleton2dKernel.RadicalTerm(new ExactDyadic(-1, 0), qHigh),
+                    new StraightSkeleton2dKernel.RadicalTerm(new ExactDyadic(wHalf, -129), 1)
+                };
+                Assert.Equal(StraightSkeleton2dKernel.ExactSignResult.Negative,
+                    StraightSkeleton2dKernel.RadicalSumSign(terms, 2, maxRadicalBits: 512));
+            }
+
+            // Also verify frac < 0.5: sqrt(qLow) - (w + 1/2)*2^-128 < 0
+            {
+                System.Numerics.BigInteger w = StraightSkeleton2dKernel.IntegerSqrt(new System.Numerics.BigInteger(qLow) << 256);
+                System.Numerics.BigInteger wHalf = (w << 1) + 1;
+                var terms = new[] {
+                    new StraightSkeleton2dKernel.RadicalTerm(new ExactDyadic(1, 0), qLow),
+                    new StraightSkeleton2dKernel.RadicalTerm(new ExactDyadic(-wHalf, -129), 1)
+                };
+                Assert.Equal(StraightSkeleton2dKernel.ExactSignResult.Negative,
+                    StraightSkeleton2dKernel.RadicalSumSign(terms, 2, maxRadicalBits: 512));
+            }
+        }
+
+        [Fact]
+        public void Kernel_CertifiedBigIntRatioInterval_OutwardContainment_KillsM4()
+        {
+            // Check exact outward containment: iv.Lo <= lo / (den * 2^shift) <= iv.Hi on non-dyadic, subnormal, and overflow ratios
+            (long lo, long hi, long den, int shift)[] cases = {
+                (1, 1, 3, 0),
+                (-1, -1, 3, 0),
+                (2, 2, 3, 0),
+                (-2, -2, 3, 0),
+                (1, 1, 3, 1050),
+                (-1, -1, 3, 1050)
+            };
+            foreach (var c in cases) {
+                ExactInterval iv = StraightSkeleton2dKernel.CertifiedBigIntRatioInterval(c.lo, c.hi, c.den, c.shift);
+                Assert.True(MathUtil.IsFinite(iv.Lo) && MathUtil.IsFinite(iv.Hi));
+                ExactDyadic dLo = ExactDyadic.Of(iv.Lo) * new ExactDyadic(c.den, c.shift);
+                ExactDyadic dHi = ExactDyadic.Of(iv.Hi) * new ExactDyadic(c.den, c.shift);
+                Assert.True((dLo - new ExactDyadic(c.lo, 0)).Sign <= 0, $"Lo not <= exact for {c}");
+                Assert.True((dHi - new ExactDyadic(c.hi, 0)).Sign >= 0, $"Hi not >= exact for {c}");
+            }
+
+            // Overflow containment
+            ExactInterval ovPos = StraightSkeleton2dKernel.CertifiedBigIntRatioInterval(
+                System.Numerics.BigInteger.One << 1100, System.Numerics.BigInteger.One << 1100, 1, 0);
+            Assert.Equal(double.MaxValue, ovPos.Lo);
+            Assert.True(double.IsPositiveInfinity(ovPos.Hi));
+            ExactInterval ovNeg = StraightSkeleton2dKernel.CertifiedBigIntRatioInterval(
+                -(System.Numerics.BigInteger.One << 1100), -(System.Numerics.BigInteger.One << 1100), 1, 0);
+            Assert.True(double.IsNegativeInfinity(ovNeg.Lo));
+            Assert.Equal(-double.MaxValue, ovNeg.Hi);
+        }
+
+        [Fact]
+        public void Kernel_CompareAntiparallelEndpointsAtEventTime_ExactFallback_KillsM6()
+        {
+            // Construct antiparallel corridor walls eIn (y = 0, dir (-1, 0), interior y > 0 ->Wait: interior left of dir (-1,0) is y < 0;
+            // let eIn run right along y = 0: (0,0)->(10,0), interior y > 0; eOut run left along y = 2: (10,2)->(0,2), interior y < 2!
+            // They collide at exact t* = 1.0!
+            // Construct tEvent with irrational L_i meeting at exact t* = 1.0:
+            //   pi = (0,0)->(3,4) (L = 5, rational), pj = (0,0)->(1,2) (L = sqrt(5)), pk = shifted line at distance 1 from (x0, y0)
+            // Even simpler: use 3 edges of a non-axis triangle whose inradius is r = t* = 1 (or any irrational t*),
+            // and place pLeft (left of eIn) and pRight (right of eOut) symmetrically with shift delta in { -2^-52, 0, +2^-52 }
+            // so Stage-1 double interval diffIv straddles 0 and forces the 7-term exact RadicalSumSign path!
+            var eIn = new StraightSkeleton2dKernel.RoofPlane(0, new Vector2d(0, 0), new Vector2d(10, 0), isVertical: false);
+            var eOut = new StraightSkeleton2dKernel.RoofPlane(1, new Vector2d(10, 2), new Vector2d(0, 2), isVertical: false);
+
+            // Non-axis planes for tEvent: triangle with vertices (0, 0), (4, 0), (1, 3) -> irrational inradius t* in (0, 1)
+            var tPi = new StraightSkeleton2dKernel.RoofPlane(2, new Vector2d(0, 0), new Vector2d(4, 0), isVertical: false);
+            var tPj = new StraightSkeleton2dKernel.RoofPlane(3, new Vector2d(4, 0), new Vector2d(1, 3), isVertical: false);
+            var tPk = new StraightSkeleton2dKernel.RoofPlane(4, new Vector2d(1, 3), new Vector2d(0, 0), isVertical: false);
+            Assert.NotEqual(StraightSkeleton2dKernel.ExactSignResult.Zero,
+                StraightSkeleton2dKernel.TryCreateEventTriple(tPi, tPj, tPk, 512, out var tEvent));
+
+            // Non-axis slanted cap planes pLeft and pRight with mirror-symmetric slopes (1, 2) and (-1, 2) around x = 5:
+            // At ANY time t, u(t) = (pLeft cap eIn) and w(t) = (eOut cap pRight) have the EXACT SAME x-coordinate when
+            // symmetric across y = 1 (shift delta = 0), and differ by +-delta when shifted by delta = +-2^-52!
+            // Wait: eIn moves +y at speed 1 (y = t), eOut moves -y at speed 1 (y = 2 - t).
+            // pLeft runs (5, 0) -> (4, -2): normal left is (+2, -1) / sqrt(5), A = 2, B = -1, C = -10, L = sqrt(5).
+            // At y = t: 2 x_u - t - 10 = sqrt(5) * t  =>  x_u = 5 + (1 + sqrt(5))/2 * t.
+            // pRight runs (5 + delta, 2) -> (6 + delta, 4): normal left is (-2, +1) / sqrt(5)? Wait:
+            // edge (6+d, 4) -> (5+d, 2): dx = -1, dy = -2, A = +2, B = -1, L = sqrt(5), C = (6+d)*2 - 4*(5+d) = -8 - 2*d.
+            // At y = 2 - t: 2 x_w - (2 - t) + (-8 - 2*d) = sqrt(5) * t  =>  2 x_w = 10 + 2*d + (sqrt(5) - 1) * t
+            // Better: edge (4+d, 4) -> (5+d, 2): dx = +1, dy = -2, A = +2, B = +1, L = sqrt(5),
+            // C = (4+d)*2 - 4*(5+d) = -12 - 2*d.
+            // At y = 2 - t: 2 x_w + (2 - t) - 12 - 2*d = sqrt(5) * t  =>  2 x_w = 10 + 2*d + (1 + sqrt(5)) * t
+            //   => x_w(t) = 5 + d + (1 + sqrt(5))/2 * t == x_u(t) + d IDENTICALLY FOR ALL t!
+            // With d_out = (-1, 0): (u - w) . d_out = (x_u - x_w) * (-1) = +d!
+            // So sign((u - w) . d_out) == sign(d)!
+            // Because eIn has L_in = 10 (non-unit!), eOut has L_out = 10, pLeft & pRight have L = sqrt(5),
+            // and tEvent has L = {4, 3*sqrt(2), sqrt(10)}, ALL 7 terms in CompareAntiparallelEndpointsAtEventTime are non-zero,
+            // and at d in { -2^-50, 0, +2^-50 } Stage-1 ExactInterval straddles 0, forcing the 7-term exact fallback!
+            var pLeft = new StraightSkeleton2dKernel.RoofPlane(5, new Vector2d(5, 0), new Vector2d(4, -2), isVertical: false);
+            double eps = ExactPoint3.ScaleB(1.0, -50);
+
+            var pRightZero = new StraightSkeleton2dKernel.RoofPlane(6, new Vector2d(4, 4), new Vector2d(5, 2), isVertical: false);
+            var pRightPos = new StraightSkeleton2dKernel.RoofPlane(7, new Vector2d(4 + eps, 4), new Vector2d(5 + eps, 2), isVertical: false);
+            var pRightNeg = new StraightSkeleton2dKernel.RoofPlane(8, new Vector2d(4 - eps, 4), new Vector2d(5 - eps, 2), isVertical: false);
+
+            Assert.Equal(StraightSkeleton2dKernel.ExactSignResult.Zero,
+                StraightSkeleton2dKernel.CompareAntiparallelEndpointsAtEventTime(pLeft, eIn, eOut, pRightZero, tEvent, 512));
+            Assert.Equal(StraightSkeleton2dKernel.ExactSignResult.Positive,
+                StraightSkeleton2dKernel.CompareAntiparallelEndpointsAtEventTime(pLeft, eIn, eOut, pRightPos, tEvent, 512));
+            Assert.Equal(StraightSkeleton2dKernel.ExactSignResult.Negative,
+                StraightSkeleton2dKernel.CompareAntiparallelEndpointsAtEventTime(pLeft, eIn, eOut, pRightNeg, tEvent, 512));
+        }
+
+        [Fact]
+        public void DoubleUlp_SubnormalTransitionRange_IsExact()
+        {
+            (double x, double expected)[] cases = {
+                (0.0, double.Epsilon),
+                (double.Epsilon, double.Epsilon),
+                (ExactPoint3.ScaleB(1.0, -1022), double.Epsilon),
+                (ExactPoint3.ScaleB(1.0, -1021), ExactPoint3.ScaleB(1.0, -1073)),
+                (ExactPoint3.ScaleB(1.0, -971), ExactPoint3.ScaleB(1.0, -1023)),
+                (ExactPoint3.ScaleB(1.0, -970), ExactPoint3.ScaleB(1.0, -1022)),
+                (1.0, ExactPoint3.ScaleB(1.0, -52)),
+                (ExactPoint3.ScaleB(1.0, 100), ExactPoint3.ScaleB(1.0, 48))
+            };
+            foreach (var c in cases) {
+                Assert.Equal(BitConverter.DoubleToInt64Bits(c.expected), BitConverter.DoubleToInt64Bits(PolygonRoofGenerator.DoubleUlp(c.x)));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(c.expected), BitConverter.DoubleToInt64Bits(StraightSkeletonJudge.DoubleUlp(c.x)));
+            }
+        }
+
+        [Fact]
+        public void Step5ExactCleanlinessGate_RejectsMeshWithBothDegenerateTriangleAndSelfIntersection_KillsM12()
+        {
+            // Build a closed 2-manifold mesh with BOTH a sub-threshold non-zero-area degenerate triangle
+            // AND a genuine 3D self-intersection (two overlapping boxes, one with a 1e-8-wide strip on a face).
+            DMesh3 boxA = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1)), NoSharedVertices = false }.Generate().MakeDMesh();
+            // Insert a tiny 1e-8 strip across top face of boxA by subdividing one triangle near an edge so area ~ 1e-16 < 1e-12*diag^2
+            // Better: construct a clean closed wedge of length 1, width 1, height 1e-13 (strictly non-zero area ~ 5e-14 < 1e-12*diag^2)
+            // and append a second box overlapping it in 3D!
+            var mesh = new DMesh3();
+            double h = 1e-13;
+            int v0 = mesh.AppendVertex(new Vector3d(0, 0, 0));
+            int v1 = mesh.AppendVertex(new Vector3d(1, 0, 0));
+            int v2 = mesh.AppendVertex(new Vector3d(1, 1, 0));
+            int v3 = mesh.AppendVertex(new Vector3d(0, 1, 0));
+            int v4 = mesh.AppendVertex(new Vector3d(0, 0, h));
+            int v5 = mesh.AppendVertex(new Vector3d(1, 0, h));
+            int v6 = mesh.AppendVertex(new Vector3d(1, 1, h));
+            int v7 = mesh.AppendVertex(new Vector3d(0, 1, h));
+            // Closed thin box [0,1]x[0,1]x[0,1e-13]: side triangles have area 5e-14 < 1e-12 * 2 -> triggers DegenerateTriangles!
+            mesh.AppendTriangle(v0, v2, v1); mesh.AppendTriangle(v0, v3, v2);
+            mesh.AppendTriangle(v4, v5, v6); mesh.AppendTriangle(v4, v6, v7);
+            mesh.AppendTriangle(v0, v1, v5); mesh.AppendTriangle(v0, v5, v4);
+            mesh.AppendTriangle(v1, v2, v6); mesh.AppendTriangle(v1, v6, v5);
+            mesh.AppendTriangle(v2, v3, v7); mesh.AppendTriangle(v2, v7, v6);
+            mesh.AppendTriangle(v3, v0, v4); mesh.AppendTriangle(v3, v4, v7);
+
+            // Append intersecting unit box straddling the thin slab
+            DMesh3 boxB = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0.5, 0.0), new Vector3d(0.25, 0.25, 0.25)), NoSharedVertices = false }.Generate().MakeDMesh();
+            MeshEditor.Append(mesh, boxB);
+
+            // NotCleanReason stops at "degenerate triangles" first, so Step 5 MUST independently reject SelfIntersections!
+            Assert.Equal("degenerate triangles", gs.MeshRobustRepair.NotCleanReason(mesh, checkSelfIntersections: true));
+            Assert.False(PolygonRoofGenerator.PassesStep5ExactCleanlinessGate(mesh, out string step5Err));
+            Assert.Contains("self-intersection", step5Err, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void SameEdgeCollinearReunion_AtIrrationalCoordinates_SucceedsCleanly()
+        {
+            // Non-axis-aligned rectangle with a reflex triangular notch protruding inward from the top wall,
+            // rotated by a rational-slope shear/rotation with irrational edge lengths (sqrt(10), sqrt(5)).
+            // When the notch collapses mid-propagation, the two halves of the bottom wall reunite along the same input edge.
+            GeneralPolygon2d baseNotched = MakePoly(
+                (0, 0), (12, 0), (12, 6), (8, 6), (6, 4.5), (4, 6), (0, 6));
+            // Rotate by exact angle atan2(1, 3) -> cos = 3/sqrt(10), sin = 1/sqrt(10) rounded to double
+            double c = 3.0 / Math.Sqrt(10.0), s = 1.0 / Math.Sqrt(10.0);
+            var rotPts = new Vector2d[baseNotched.Outer.VertexCount];
+            for (int i = 0; i < rotPts.Length; ++i) {
+                Vector2d p = baseNotched.Outer[i];
+                rotPts[i] = new Vector2d(c * p.x - s * p.y, s * p.x + c * p.y);
+            }
+            var poly = new GeneralPolygon2d(new Polygon2d(rotPts));
+            AssertFullAndBevelClean(poly, bevelFraction: 0.4);
+        }
+
+        [Fact]
+        public void DistinctCollinearMerge_ExactNonDyadicRationalProjection_SucceedsCleanly()
+        {
+            // Two distinct collinear bottom edges (-20,0)->(0,0) and (15,0)->(40,0) separated by an outward
+            // trapezoidal pocket with (5,12,13) and (9,12,15) Pythagorean slopes. The pocket vanishes at
+            // exact non-dyadic rational point (60/7, 90/7), requiring TryCreateExactRationalVerticalPlane (7x - 60 = 0).
+            GeneralPolygon2d poly = MakePoly(
+                (-20, 0), (0, 0), (5, -12), (6, -12), (15, 0), (40, 0), (40, 40), (-20, 40));
+            AssertFullAndBevelClean(poly, bevelFraction: 0.5);
+        }
+    }
+}
