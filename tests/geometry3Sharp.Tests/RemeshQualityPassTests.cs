@@ -20,7 +20,8 @@ namespace geometry3Sharp.Tests
         static DMesh3 Remeshed(DMesh3 input, double target, int passes = 10, double featureAngle = 30)
         {
             DMesh3 m = new DMesh3(input);
-            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5 };
+            // (the old order: whether the two-sided and the very thin band can be certified at the start depends on the triangles the fixture happens to have)
+            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5, SeparateSweeps = false };
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, featureAngle);
             r.SetTargetEdgeLength(target);

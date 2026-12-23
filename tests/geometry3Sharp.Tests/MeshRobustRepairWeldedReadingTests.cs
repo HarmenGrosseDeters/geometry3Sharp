@@ -264,6 +264,19 @@ namespace geometry3Sharp.Tests
                 }
         }
 
+        // a closed one is oriented by its volume: here it stays as it is, only an open one is turned
+        [Fact]
+        public void AClosedBoxInsideOut_IsNotTurned_AnOpenOneIs()
+        {
+            foreach (bool hole in new[] { false, true }) {
+                DMesh3 other = Box(new Vector3d(3, 0.5, 0.25), 2, 3);
+                other.ReverseOrientation();
+                if (hole) other.RemoveTriangle(other.TriangleIndices().First(t => other.GetTriCentroid(t).x > 4.99));
+                DMesh3 m = new DMesh3(Joined(Box(Vector3d.Zero, 2, 3), other), true);
+                Assert.Equal(hole ? other.TriangleCount : 0, MeshRobustRepairPatches.TurnOpenInsideOut(m, () => false));
+            }
+        }
+
         // the distance at which the winding number is read follows the size of the input
         [Theory]
         [InlineData(-24)]

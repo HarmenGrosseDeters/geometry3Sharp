@@ -85,11 +85,13 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(m, again));
         }
 
-        static void AssertStillThrows(DMesh3 m, bool top, double planeY)
+        // Close returns false; Close_Flat, which has no return value, throws
+        static void AssertRefused(DMesh3 m, MeshLoopClosure close)
         {
             DMesh3 before = new DMesh3(m);
-            MeshLoopClosure close = Closure(m, top, planeY, Similarity.Identity);
-            Assert.Throws<ArgumentOutOfRangeException>(() => close.Close());
+            Assert.False(close.Close());
+            Assert.Equal("", Invariance.Difference(before, m));
+            Assert.Throws<ArgumentOutOfRangeException>(() => close.Close_Flat());
             Assert.Equal("", Invariance.Difference(before, m));
         }
 
@@ -97,9 +99,10 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(0)]
         [InlineData(2)]
-        public void PlaneNotBeyondTheMesh_ThrowsAndLeavesTheMesh(double planeY)
+        public void PlaneNotBeyondTheMesh_Refused(double planeY)
         {
-            AssertStillThrows(Tube(Circle(12), 6, Similarity.Identity), true, planeY);
+            DMesh3 m = Tube(Circle(12), 6, Similarity.Identity);
+            AssertRefused(m, Closure(m, true, planeY, Similarity.Identity));
         }
 
         // a U-shaped cross section, which a fan from the centre cannot cap: the outline is triangulated as it is
@@ -137,7 +140,7 @@ namespace geometry3Sharp.Tests
 
         // another part of the mesh lies between the loop and the plane
         [Fact]
-        public void SomethingInTheWay_ThrowsAndLeavesTheMesh()
+        public void SomethingInTheWay_Refused()
         {
             DMesh3 m = Tube(Circle(12), 6, Similarity.Identity);
             // a triangle across the wall of the extrusion, above the top loop at y = 2.8
@@ -146,9 +149,44 @@ namespace geometry3Sharp.Tests
             m.AppendTriangle(a, b, c);
             var top = new MeshBoundaryLoops(m).Loops.Single(l => l.Vertices.Contains(6 * 12));
             var close = new MeshLoopClosure(m, top) { FlatClosePlane = new Frame3f(new Vector3f(0, 4, 0), Vector3f.AxisY, 1) };
-            DMesh3 before = new DMesh3(m);
-            Assert.Throws<ArgumentOutOfRangeException>(() => close.Close());
-            Assert.Equal("", Invariance.Difference(before, m));
+            AssertRefused(m, close);
+        }
+
+        // a set edge length that the wall does not have is reported; the same instance reports none afterwards
+        [Theory]
+        [InlineData(16, 0.3, 6, 0.1, MeshLoopClosure.UnusedLength.RemeshRejected)]
+        [InlineData(3, 1.0, 6, 0.1, MeshLoopClosure.UnusedLength.LoopNotKept)]
+        [InlineData(16, 0.3, 6, 0.0, MeshLoopClosure.UnusedLength.None)]
+        [InlineData(64, 0.1, 10, 0.1, MeshLoopClosure.UnusedLength.None)]       // the remeshed wall is used
+        public void TargetEdgeLenUnused_Reported(int around, double step, int rows, double targetEdgeLen,
+            MeshLoopClosure.UnusedLength expected)
+        {
+            DMesh3 m = Tube(Circle(around), rows, Similarity.Identity, step);
+            MeshLoopClosure close = Closure(m, false, -1, Similarity.Identity);
+            close.TargetEdgeLen = targetEdgeLen;
+            Assert.True(close.Close());
+            Assert.Equal(expected, close.TargetEdgeLenUnused);
+            DMesh3 fine = Tube(Circle(64), 10, Similarity.Identity, 0.1);
+            close.Mesh = fine;
+            close.InitialBorderLoop = new MeshBoundaryLoops(fine).Loops.Single(l => l.Vertices.Contains(0));
+            close.TargetEdgeLen = 0;
+            Assert.True(close.Close());
+            Assert.Equal(MeshLoopClosure.UnusedLength.None, close.TargetEdgeLenUnused);
+        }
+
+        // a section without area has no cap
+        [Theory]
+        [InlineData(1, 0)]
+        [InlineData(1, 0.1)]
+        public void SectionWithoutArea_Refused(double width, double targetEdgeLen)
+        {
+            Vector2d[] line = new Vector2d[16];
+            for (int i = 0; i < line.Length; ++i)
+                line[i] = new Vector2d(width * Math.Cos(2 * Math.PI * i / line.Length), 0);
+            DMesh3 m = Tube(line, 4, Similarity.Identity, 1);
+            MeshLoopClosure close = Closure(m, false, -5, Similarity.Identity);
+            close.TargetEdgeLen = targetEdgeLen;
+            AssertRefused(m, close);
         }
 
         // the remesh finished, but moved or collapsed the other end of the tube (no exception): the straight closure
@@ -258,16 +296,32 @@ namespace geometry3Sharp.Tests
             Assert.True(close.IsAcceptable(before));
         }
 
-        // the check fails, and the straight closure is refused: the remeshed result stays
-        [Fact]
-        public void DamagingRemesh_NoStraightClosure_KeepsTheRemeshedResult()
+        // the remesh damaged the result and the straight closure is refused (something lies beyond the plane)
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void DamagingRemesh_NoStraightClosure_Refused(string frame)
         {
-            DMesh3 m = Tube(Circle(16), 6, Similarity.Identity);
-            var close = Closure(m, false, -1, Similarity.Identity);
-            m.AppendTriangle(m.AppendVertex(new Vector3d(10, -5, 0)), m.AppendVertex(new Vector3d(11, -5, 0)), m.AppendVertex(new Vector3d(10, -5, 1)));
-            int triangles = m.TriangleCount;
+            if (frame.Contains("utm"))
+                return;     // the float plane origin is rounded by more than the tube is long
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 m = Tube(Circle(16), 6, s);
+            var close = Closure(m, false, -1, s);
+            int a = m.AppendVertex(s.Apply(new Vector3d(10, -5, 0))), b = m.AppendVertex(s.Apply(new Vector3d(11, -5, 0))),
+                c = m.AppendVertex(s.Apply(new Vector3d(10, -5, 1)));
+            m.AppendTriangle(a, b, c);
+            DMesh3 before = new DMesh3(m);
+            Assert.False(close.Close());
+            Assert.Equal("", Invariance.Difference(before, m));
+            // the same answer again on the same instance, and Close_Flat keeps the result
+            Assert.False(close.Close());
+            Assert.Equal("", Invariance.Difference(before, m));
+            close.Close_Flat();
+            Assert.NotEqual(before.TriangleCount, m.TriangleCount);
+
+            // nothing left beyond the plane: the same instance closes
+            m.Copy(before);
+            m.RemoveTriangle(before.MaxTriangleID - 1);
             Assert.True(close.Close());
-            Assert.NotEqual(triangles, m.TriangleCount);
         }
 
         // a square tube along y, and a triangle flat in the plane of its wall z = 0 that the new wall would cover
@@ -355,12 +409,12 @@ namespace geometry3Sharp.Tests
 
         // a wall triangle of the tube reaches up past its loop edge: the new wall would lie on it
         [Fact]
-        public void TriangleFoldedOntoTheWall_ThrowsAndLeavesTheMesh()
+        public void TriangleFoldedOntoTheWall_Refused()
         {
             DMesh3 m = Tube(Circle(12), 6, Similarity.Identity);
             Vector3d v = m.GetVertex(5 * 12);
             m.SetVertex(5 * 12, new Vector3d(v.x, 3.1, v.z));
-            AssertStillThrows(m, true, 4);
+            AssertRefused(m, Closure(m, true, 4, Similarity.Identity));
         }
 
         // a vertex of the outline lies on another of its edges: a cap would leave that edge open
@@ -466,6 +520,39 @@ namespace geometry3Sharp.Tests
             close.InitialBorderLoop = new EdgeLoop(m) { Vertices = (int[])loop.Vertices.Clone(), Edges = (int[])loop.Edges.Clone() };
             Assert.True(close.CloseStraight());
             Assert.True(close.IsAcceptable(before));
+        }
+
+        // a far-away part or an unused vertex does not change what is clean at the loop
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void FarGeometry_DoesNotChangeTheResult(bool unused)
+        {
+            DMesh3 m = Tube(Circle(48), 16, Similarity.Identity, 0.1875);
+            var close = Closure(m, false, -1, Similarity.Identity);
+            var far = new Vector3d(1e7, 1e7, 0);
+            int a = m.AppendVertex(far);
+            if (!unused)
+                m.AppendTriangle(a, m.AppendVertex(far + new Vector3d(1, 0, 0)), m.AppendVertex(far + new Vector3d(0, 1, 0)));
+            DMesh3 without = Tube(Circle(48), 16, Similarity.Identity, 0.1875);
+            Assert.True(Closure(without, false, -1, Similarity.Identity).Close());
+            Assert.True(close.Close());
+            if (unused)
+                Assert.Equal(without.TriangleCount, m.TriangleCount);     // a far triangle changes the average edge length
+        }
+
+        // the straight closure with far-away parts, unused vertices on both sides of the plane, or a distant plane
+        [Theory]
+        [InlineData(-1.0)]
+        [InlineData(-1e5)]
+        public void CloseStraight_FarGeometryAndDistantPlane(double planeY)
+        {
+            DMesh3 m = Tube(Circle(48), 6, Similarity.Identity);
+            var close = Closure(m, false, planeY, Similarity.Identity);
+            var far = new Vector3d(1e7, 1e7, 0);
+            m.AppendTriangle(m.AppendVertex(far), m.AppendVertex(far + new Vector3d(1, 0, 0)), m.AppendVertex(far + new Vector3d(0, 1, 0)));
+            m.AppendVertex(new Vector3d(0, -1e9, 0));
+            Assert.True(close.CloseStraight());
         }
     }
 }
