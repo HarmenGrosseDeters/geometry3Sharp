@@ -44,13 +44,16 @@ namespace geometry3Sharp.Tests
             DMesh3[] sheets = sizes.Select(n => SheetGeometry.Grid(SheetGeometry.Lin(-8, 8, n), SheetGeometry.Lin(-8, 4.5, n), (x, y) => 0.5, true)).ToArray();
             for (int i = 0; i < 2; ++i) Assert.Equal(2 * sizes[i] * sizes[i], sheets[i].TriangleCount);
             new MeshSheetExtension { Sheet = sheets[0], Workpiece = sphere }.Diagnose();       // warm-up
+            // the small size is run 4 times per sample, which takes about as long as 1 run of the large one if the time is linear:
+            // load then slows both sides alike
+            int[] runs = { 4, 1 };
             double[] ms = { double.MaxValue, double.MaxValue };
             for (int r = 0; r < Rounds; ++r)
                 for (int i = 0; i < 2; ++i) {
-                    var op = Make(sheets[i], sphere);
+                    var ops = Enumerable.Range(0, runs[i]).Select(_ => Make(sheets[i], sphere)).ToArray();
                     var sw = Stopwatch.StartNew();
-                    Assert.True(op.Diagnose());
-                    ms[i] = Math.Min(ms[i], sw.Elapsed.TotalMilliseconds);
+                    foreach (var op in ops) Assert.True(op.Diagnose());
+                    ms[i] = Math.Min(ms[i], sw.Elapsed.TotalMilliseconds / runs[i]);
                 }
             Assert.True(ms[1] < 8 * Math.Max(ms[0], 20), "20,000 triangles " + ms[0] + " ms, 80,000 triangles " + ms[1] + " ms: not linear");
         }
