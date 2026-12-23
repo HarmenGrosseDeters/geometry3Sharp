@@ -510,6 +510,31 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, roomSpace.FilledShare(Box(new Vector3d(0, 0, 0.606), new Vector3d(1, 1, 0.614))));
         }
 
+        // a hollow box whose wall is thinner than a cell of the old sample grid, beside a small solid block: the first result has lost the box, an attempt brings back
+        // both sides of its wall with nothing between them. The surface is all there and all that the first result has right is kept, so only the missing solid tells
+        [Theory]
+        [InlineData(0.02)]
+        [InlineData(0.005)]
+        public void AThinWall_LeftHollowByAnAttempt_IsMissingSolid(double wall)
+        {
+            DMesh3 Shell(double outer, double inner)        // (the space between two concentric boxes)
+            {
+                DMesh3 hollow = Box(new Vector3d(inner), new Vector3d(1 - inner));
+                hollow.ReverseOrientation();
+                return Together(Box(new Vector3d(outer), new Vector3d(1 - outer)), hollow);
+            }
+            DMesh3 block = Box(new Vector3d(1.1, 0.4, 0.4), new Vector3d(1.3, 0.6, 0.6));
+            DMesh3 given = Together(Shell(0, wall), block);
+            DMesh3 skins = Together(Shell(0, 0.05 * wall), Shell(0.95 * wall, wall), block);
+            DMesh3 reference = MeshRobustRepair.OrientedReference(given) ?? given;
+            double solid = 1 - Math.Pow(1 - 2 * wall, 3), share = solid / (solid + 0.2 * 0.2 * 0.2);
+            double missing = MeshRobustRepairWrapVolume.MissingShare(given, reference, skins);
+            Assert.InRange(missing, share - 0.06, share + 0.06);        // (asked in the middle of the wall: the skins do not count as solid)
+            Assert.True(missing > MeshRobustRepairWrapVolume.MaxMissingShare);
+            Assert.Equal(0.0, MeshRobustRepairWrapVolume.MissingShare(given, reference, given));
+            Assert.True(Keeps(given, block, skins));        // (the rule that protects the first result does not see it)
+        }
+
         // the report describes the result that was taken, not the first one
         [Fact]
         public void TheReport_IsThatOfTheReplacement()
