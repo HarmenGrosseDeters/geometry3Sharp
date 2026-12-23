@@ -56,6 +56,25 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
+        /// a plate 2^-49 thick, a tetrahedron as its hollow space on four corners of it, and at each of these corners a solid that points away from the plate
+        /// (from the review of #3609)
+        /// </summary>
+        public static DMesh3 HollowBetweenFourSolids()
+        {
+            var mesh = new DMesh3();
+            Vector3d[] c = Corners(Vector3d.One, new Vector3d(1 + Math.Pow(2, -10), 1 + Math.Pow(2, -10), 1 + Math.Pow(2, -49)));
+            Add(mesh, c, Box, true);
+            void tetrahedron(Vector3d p, Vector3d q, Vector3d r, Vector3d s, bool solid) =>
+                Add(mesh, new[] { p, q, r, s }, Tetrahedron, solid == (q - p).Dot((r - p).Cross(s - p)) > 0);
+            tetrahedron(c[0], c[3], c[5], c[6], false);
+            foreach (int k in new[] { 0, 3, 5, 6 }) {
+                double x = (k & 1) == 0 ? -0.25 : 0.25, y = (k & 2) == 0 ? -0.25 : 0.25, z = (k & 4) == 0 ? -0.25 : 0.25;
+                tetrahedron(c[k], c[k] + new Vector3d(x, y / 4, z / 4), c[k] + new Vector3d(x / 4, y, z / 4), c[k] + new Vector3d(x / 4, y / 4, z), true);
+            }
+            return mesh;
+        }
+
+        /// <summary>
         /// the other direction (#3609, second variant): a plate 2^-23 thick with a hollow space and a small solid in it, and a prism that passes 8e-14 beside that
         /// solid; the repair of the union removes the wall of the hollow space, and the small solid is then inside the plate
         /// </summary>

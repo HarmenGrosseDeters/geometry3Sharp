@@ -1687,7 +1687,9 @@ solid inside the hollow space is right again when the hollow space has gone, and
 `Resolvable` is false and the result stays clean.
 
 **A result that is only such a plate.** With `KeepWhenEmptied` (an input that was thin itself, #985) the mesh is not emptied: if the wall and what goes with it
-are all of the mesh, everything stays and is counted in `ScaleDisparity`, so the result is not clean. Before, the inside-out wall alone was the result, and clean.
+are all of the mesh, everything stays and is counted in `ScaleDisparity`, so the result is not clean. Before, the inside-out wall alone was the result, and clean. The kept
+plate has the edits of the repair, so its volume can be far off: of 353 such results the median is 5.8 times the exact volume away, the worst 1.4e5 times.
+`VolumeChange` gives the difference; `SafeRounding = false` is within 1.1 % on all of them (median 5e-6). `NotCleanReason` of the repair names the kept parts.
 
 **Measured** (exact places and the exact union of the result with itself): random hollow plates, 1e-13 to 1e-7 thick, with a box apart from them, through them or
 around them, 154,332 results: 12,720 wrong and clean ones are right and clean now, 3,519 wrong and clean ones are kept whole and not clean. The other direction (a solid

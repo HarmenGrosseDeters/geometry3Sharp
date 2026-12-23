@@ -794,7 +794,7 @@ namespace g3
         /// no self-intersections (also none in an edge where the solid touches itself, RemainingCrossedContacts), no degenerate triangles and no
         /// contacts made by the rounding remain, no component was
         /// kept for ScaleDisparity, the scale is finite (ScaleNotFinite), the coordinates are in the supported range (OutsideRange)
-        /// and no component was removed that its coordinates resolve (RemovedResolvable, #1216)
+        /// and no component was removed that its coordinates resolve (RemovedResolvable, #1216). NotCleanReason names what blocks it
         /// </summary>
         public bool IsClean { get { return RemainingIntersections == 0 && RemainingDegenerate == 0 && RemainingFalseContacts == 0 && crossed_left() == 0 && ScaleDisparity == 0 && ScaleNotFinite == false && OutsideRange == false && RemovedResolvable == 0; } }
 
@@ -8833,6 +8833,7 @@ namespace g3
                     }
                 }
             }
+            // (after the inverted residues: they are judged against the parts removed so far, as before #3609)
             add_enclosed_parts(remove, infos);
             // (the rule of KeepWhenEmptied also where only what lay inside of the removed parts was left)
             if (KeepWhenEmptied && remove.Count > 0) {

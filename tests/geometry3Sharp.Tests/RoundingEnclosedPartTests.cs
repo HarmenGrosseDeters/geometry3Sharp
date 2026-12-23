@@ -81,6 +81,8 @@ namespace geometry3Sharp.Tests
             Assert.False(after.RoundingClean);
             Assert.True(after.Rounding.KeptWhenEmptied == 2 && after.Rounding.ScaleDisparity == 2 && after.Rounding.RemovedComponents == 0);
             Assert.Equal(14, after.Result.TriangleCount);
+            Assert.Equal("", before.Rounding.NotCleanReason);
+            Assert.Contains("2 parts kept although too thin for the rounding", after.Rounding.NotCleanReason);
             Assert.Equal("", ExactPlaces.Wrong(after.Result));
         }
 
@@ -182,6 +184,42 @@ namespace geometry3Sharp.Tests
             Assert.True(r.InitialDegenerate > 0);
             Assert.Equal(1, r.RemovedComponentInfos.Count(i => i.Reason == Reasons.EnclosingPartRemoved));
             Assert.Equal(12, mesh.TriangleCount);
+        }
+
+        /// <summary> the volume of a kept plate can be far off: VolumeChange gives the difference, and without the repair the volume is right </summary>
+        [Fact]
+        public void TheVolumeOfAKeptPlate_IsKnownFromVolumeChange()
+        {
+            int kept = 0, far = 0, meshLooksClean = 0;
+            for (int seed = 0; seed < 100; ++seed) {
+                DMesh3[] m = HollowPlates.Random(seed);
+                ExactMeshBoolean b = Run(m, ExactMeshBoolean.Operations.Intersection);
+                Assert.Equal(b.Rounding.IsClean, b.Rounding.NotCleanReason == "");
+                if (b.Rounding.KeptWhenEmptied == 0)
+                    continue;
+                ++kept;
+                var unrepaired = new ExactMeshBoolean(m[0], m[1], ExactMeshBoolean.Operations.Intersection) { SafeRounding = false, ComputeExactVertices = true };
+                Assert.True(unrepaired.Compute());
+                double exact = SurfaceFingerprint.Of(unrepaired.Result, unrepaired.ResultExactVertices).Volume();
+                double raw = BooleanOracle.Volume(unrepaired.Result), result = BooleanOracle.Volume(b.Result);
+                Assert.True(Math.Abs(raw - exact) <= 0.02 * exact, $"seed {seed}: {raw} {exact}");
+                Assert.True(Math.Abs(result - b.Rounding.VolumeChange - exact) <= 0.02 * exact, $"seed {seed}");
+                far += Math.Abs(result - exact) > exact ? 1 : 0;
+                meshLooksClean += gs.MeshRobustRepair.NotCleanReason(b.Result) == "" ? 1 : 0;
+                Assert.Contains("parts kept although too thin", b.Rounding.NotCleanReason);
+            }
+            Assert.True(kept >= 3 && far >= 1, $"{kept} {far} {meshLooksClean}");
+        }
+
+        /// <summary> a hollow space whose corners all lie on parts that stay: the middles of its triangles decide, without the removed wall </summary>
+        [Fact]
+        public void CornersOnPartsThatStay_TheMiddlesDecideWithoutTheWall()
+        {
+            DMesh3 mesh = HollowPlates.HollowBetweenFourSolids();
+            MeshRoundingRepair r = Repair(mesh, passes: 0);
+            Assert.Equal(1, r.RemovedComponentInfos.Count(i => i.Reason == Reasons.EnclosingPartRemoved));
+            Assert.Equal(16, mesh.TriangleCount);
+            Assert.Equal("", ExactPlaces.Wrong(mesh));
         }
     }
 }
