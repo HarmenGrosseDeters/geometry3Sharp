@@ -190,6 +190,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2.5e-11, MeshConvexDecomposition.SignedVolume(pos), 1e-15);
         }
 
+        // The rule is for hairs only: a slab thicker than 1e-10 of the diagonal is cut off, at every size.
+        [Theory]
+        [InlineData(1.0)]
+        [InlineData(1024.0)]
+        public void ExactPlaneCut_ThinSlabAboveTheTolerance_IsSplit(double size)
+        {
+            DMesh3 box = MeshConvexDecompositionTests.MakeBox(0, 0, 0, size, size, size);
+            double slab = 3e-10 * box.CachedBounds.DiagonalLength;
+            Assert.True(MeshConvexDecomposition.ExactPlaneCut(box, Vector3d.AxisX, size - slab, out DMesh3 neg, out DMesh3 pos, out bool nonSplitting, out string error), error);
+            Assert.False(nonSplitting);
+            Assert.Equal(slab, pos.CachedBounds.Width, 1e-12 * size);
+            Assert.Equal(size - slab, neg.CachedBounds.Width, 1e-12 * size);
+        }
+
         // Chains whose cuts run almost through earlier faces: refused, or solved with hulls of a part below 1e-7 of the volume.
         // (seeds of a generator, see RandomChain)
         [Theory]
