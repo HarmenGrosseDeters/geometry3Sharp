@@ -100,14 +100,15 @@ namespace gs
             recut.Flip();
             if (needleRatio > 0 && !recut.SplitNeedles(needleRatio, KeepSurfaceMaxNeedleSplits)) return null;
             ExactMeshTetCdt cdt; int scale, maxSplits = Envelope != null ? Math.Min(KeepSurfaceMaxEdgeSplits, SurfaceToleranceMaxSplits) : KeepSurfaceMaxEdgeSplits;
+            ExactMeshTetCdt exact(List<Vector3d> v, IEnumerable<Index3i> t) { return new ExactMeshTetCdt(to_integers(v, out scale), t, maxSplits, CancelF) { MaxWork = Envelope != null ? SurfaceToleranceMaxWork : long.MaxValue }; }
             try {
-                cdt = new ExactMeshTetCdt(to_integers(recut.Vertices, out scale), recut.Triangles, maxSplits, CancelF) { MaxWork = Envelope != null ? SurfaceToleranceMaxWork : long.MaxValue };
+                cdt = exact(recut.Vertices, recut.Triangles);
                 cdt.Compute();
                 counts["surface_flips"] = recut.Flips; counts["surface_splits"] = recut.Splits;
             }
             catch (TetCdtException e) when (e.Kind == TetCdtFailure.Input && recut.Flips + recut.Splits > 0) {
                 // the recut made faces cross, or the input is not usable: the input as it is decides
-                cdt = new ExactMeshTetCdt(to_integers(verts, out scale), tris, maxSplits, CancelF) { MaxWork = Envelope != null ? SurfaceToleranceMaxWork : long.MaxValue };
+                cdt = exact(verts, tris);
                 cdt.Compute();
                 counts["surface_recut_dropped"] = 1;
             }

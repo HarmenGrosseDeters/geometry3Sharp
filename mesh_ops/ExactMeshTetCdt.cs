@@ -58,7 +58,7 @@ namespace gs
             find_inside();
         }
 
-        /// <summary> the steps so far, weighted by about what they cost (1: about 10 ns), and the most of them: above it, WorkLimit. The same on every machine </summary>
+        /// <summary> the steps so far, weighted by about what they cost (1: 10 to 90 ns), and the most of them: above it, WorkLimit. The same on every machine </summary>
         public long Work { get; private set; }
         public long MaxWork = long.MaxValue;
         void add_work(long n) { Work += n; if (Work > MaxWork) throw new TetCdtException(TetCdtFailure.WorkLimit, "the exact mesh needs too much work"); }
@@ -86,14 +86,15 @@ namespace gs
             List<(int u, int v)> segs = net.Keys.OrderBy(k => k).ToList();
             var segBox = segs.Select(s => box(s.u, s.v)).ToArray();
             for (int t = 0; t < tris.Count; ++t) {
-                check_cancel();
+                check_cancel(); add_work(segs.Count / 4);
                 var (a, b, c) = tris[t]; AxisAlignedBox3d tb = box(a, b, c);
-                for (int s = 0; s < segs.Count; ++s) if (boxes_meet(tb, segBox[s]) && segment_meets_triangle(segs[s].u, segs[s].v, t)) throw new TetCdtException(TetCdtFailure.Input, "faces cross or touch");
+                for (int s = 0; s < segs.Count; ++s) if (boxes_meet(tb, segBox[s])) { add_work(100); if (segment_meets_triangle(segs[s].u, segs[s].v, t)) throw new TetCdtException(TetCdtFailure.Input, "faces cross or touch"); }
             }
             // two edges that cross in a common plane (a triangle that overlaps another without a vertex in it)
             for (int i = 0; i < segs.Count; ++i) {
                 if ((i & 63) == 0) check_cancel();
-                for (int j = i + 1; j < segs.Count; ++j) if (boxes_meet(segBox[i], segBox[j]) && segments_meet(segs[i], segs[j])) throw new TetCdtException(TetCdtFailure.Input, "edges cross or touch");
+                add_work((segs.Count - i) / 4);
+                for (int j = i + 1; j < segs.Count; ++j) if (boxes_meet(segBox[i], segBox[j])) { add_work(100); if (segments_meet(segs[i], segs[j])) throw new TetCdtException(TetCdtFailure.Input, "edges cross or touch"); }
             }
             return segs;
         }
@@ -157,7 +158,7 @@ namespace gs
             foreach (var (u, v) in segs) { uses[u]++; uses[v]++; }
             chains = segs.Select(s => new List<int> { s.u, s.v }).ToList();
             var input = pts.Skip(Far).ToList();
-            delaunay = new TetCdtDelaunay(input, false);
+            delaunay = new TetCdtDelaunay(input, false, n => add_work(300 * n));
             for (int i = 0; i < Far; ++i) pts[i] = delaunay.Points[i];
             TetCdtDelaunay second = null;                                // the input in reverse, then the split points: built when first asked
             // Most points are far from a piece's ball: then doubles are enough. F is off by at most 4 * 2^-52 M per coordinate, M the largest coordinate, so the distance to
@@ -180,7 +181,7 @@ namespace gs
                             if (tested >= 0) continue;
                         }
                         if (delaunay.IsEdge(u, v)) {
-                            second = second ?? new TetCdtDelaunay(input, true);
+                            second = second ?? new TetCdtDelaunay(input, true, n => add_work(300 * n));
                             for (int i = second.Points.Count; i < pts.Count; ++i) second.Add(pts[i]);
                             if (second.IsEdge(u, v)) continue;
                         }
