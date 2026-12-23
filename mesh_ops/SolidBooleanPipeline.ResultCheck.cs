@@ -12,7 +12,7 @@ namespace gs
         /// The check of a result against the inputs as given, by sample points (#1786): which share of the solid that the operation on the inputs should give is on the wrong
         /// side in the result. It decides the mark of RepairOnRefusal, because a repair that reads its input wrongly cannot see that in its own volume comparison.
         /// </summary>
-        internal sealed class ResultCheck
+        internal sealed partial class ResultCheck
         {
             /// <summary> the points in the solid that the operation should give, and the points where the result differs from it (missing and added) </summary>
             public int Solid, Wrong;
@@ -84,23 +84,24 @@ namespace gs
             public int LostParts;
 
             /// <summary> null if it was cancelled. shareOnly: does not look for lost parts. stopIfWrong: nor where the clear points show an error (ClearlyExceeds). untilClear: goes on until those decide, unless the most samples would not be enough </summary>
-            public static ResultCheck Run(List<DMesh3> given, ExactMeshBoolean.Operations op, DMesh3 result, double maxShare, CancellationToken cancel, bool serial = false, bool stopIfWrong = false, bool untilClear = false, bool shareOnly = false)
+            public static ResultCheck Run(List<DMesh3> given, ExactMeshBoolean.Operations op, DMesh3 result, double maxShare, CancellationToken cancel, bool serial = false, bool stopIfWrong = false, bool untilClear = false, bool shareOnly = false,
+                int fastTerms = WindingNumber.FastTerms)
             {
                 var check = new ResultCheck();
                 var inputs = new List<Func<Vector3d, bool>>();
                 var read = new List<DMesh3>();
-                var windings = new List<Func<Vector3d, double>>();
-                var fileWindings = new List<Func<Vector3d, double>>();
+                var windings = new List<WindingNumber>();
+                var fileWindings = new List<WindingNumber>();
                 bool contradicts = false;
                 var boxes = new List<AxisAlignedBox3d>();
                 for (int i = 0; i < given.Count; ++i) {
                     DMesh3 m = Reading(given[i], out DMesh3 file);
-                    Func<Vector3d, double> w = Winding(m);
-                    fileWindings.Add(file == m ? w : Winding(file));
+                    var w = new WindingNumber(m, fastTerms);
+                    fileWindings.Add(file == m ? w : new WindingNumber(file, fastTerms));
                     contradicts |= file != m;
                     read.Add(m);
                     windings.Add(w);
-                    inputs.Add(p => Math.Abs(w(p)) >= 0.5);
+                    inputs.Add(p => Math.Abs(w.At(p)) >= 0.5);
                     // (a tool of a Difference has no part of the solid outside the first input)
                     if (op != ExactMeshBoolean.Operations.Difference || i == 0)
                         AddBoxes(m, boxes);
@@ -120,7 +121,7 @@ namespace gs
                     AddBoxes(result, boxes);
                 if (boxes.Count == 0)
                     return check;
-                Func<Vector3d, bool> resultInside = Inside(result);
+                Func<Vector3d, bool> resultInside = Inside(new WindingNumber(result, fastTerms));
                 Func<Vector3d, bool> expected = p => Expected(inputs, op, p);
                 var region = new MeshRepairMetrics.SampleRegion(boxes, true);
                 var rnd = new Random(1);
@@ -136,7 +137,7 @@ namespace gs
                         for (int k = start; k <= end; ++k) {
                             bool clear = true, negative = false;
                             for (int i = 0; i < file.Length; ++i) {
-                                file[i] = fileWindings[i](pts[k]);
+                                file[i] = fileWindings[i].At(pts[k], true);
                                 clear &= Clear(file[i]);
                                 negative |= file[i] <= -0.5;
                             }
@@ -177,7 +178,7 @@ namespace gs
             }
 
             // near an open boundary, and at an open sheet, nobody can say whether a point is inside
-            static bool Clear(double w) { return Math.Abs(w - Math.Round(w)) <= 0.15; }
+            static bool Clear(double w) { return Math.Abs(w - Math.Round(w)) <= WindingNumber.ClearDistance; }
 
             static bool Expected(List<Func<Vector3d, bool>> inputs, ExactMeshBoolean.Operations op, Vector3d p) { return Expected(inputs.Count, op, i => inputs[i](p)); }
             static bool Expected(int inputs, ExactMeshBoolean.Operations op, Func<int, bool> solid)
@@ -197,7 +198,7 @@ namespace gs
             // of the points where the part decides whether the operation gives solid (with it and without it the answer differs), more than a quarter are wrong in the result. A part inside other
             // solid material, or cut away, decides nothing. Dust, a part of which the rounding may move all vertices to one point, is left out. Returns -1 if it was cancelled
             internal const int PartSamples = 64, PartSampleBudget = 1 << 18;
-            static int LostPartsOf(List<DMesh3> read, List<Func<Vector3d, double>> windings, List<Func<Vector3d, bool>> inputs, ExactMeshBoolean.Operations op, Func<Vector3d, bool> resultInside,
+            static int LostPartsOf(List<DMesh3> read, List<WindingNumber> windings, List<Func<Vector3d, bool>> inputs, ExactMeshBoolean.Operations op, Func<Vector3d, bool> resultInside,
                 CancellationToken cancel, bool serial)
             {
                 var parts = new List<(int input, Group group)>();
@@ -271,7 +272,7 @@ namespace gs
                 return tris;
             }
 
-            static bool IsLost(List<DMesh3> read, List<(int input, Group group)> parts, int k, List<int> twins, int samples, List<Func<Vector3d, double>> windings, ExactMeshBoolean.Operations op,
+            static bool IsLost(List<DMesh3> read, List<(int input, Group group)> parts, int k, List<int> twins, int samples, List<WindingNumber> windings, ExactMeshBoolean.Operations op,
                 Func<Vector3d, bool> resultInside)
             {
                 int input = parts[k].input;
@@ -280,9 +281,9 @@ namespace gs
                 List<int> tris = TrianglesOf(g);
                 var rnd = new Random(k);
                 // (the winding numbers of the part and of its twins)
-                Func<int, List<int>, Func<Vector3d, double>> windingOf = (i, t) => t.Count == read[i].TriangleCount ? windings[i] : Winding(new DSubmesh3(read[i], t).SubMesh);
-                Func<Vector3d, double> own = windingOf(input, tris);
-                var others = new List<(int input, Func<Vector3d, double> winding)>();
+                Func<int, List<int>, WindingNumber> windingOf = (i, t) => t.Count == read[i].TriangleCount ? windings[i] : new WindingNumber(new DSubmesh3(read[i], t).SubMesh, windings[i].MinTerms);
+                WindingNumber own = windingOf(input, tris);
+                var others = new List<(int input, WindingNumber winding)>();
                 if (twins != null) {
                     // (the groups first, and nothing twice: a group and its own part are both in the list)
                     var taken = new HashSet<List<int>>(g.Parts);
@@ -292,7 +293,6 @@ namespace gs
                             others.Add((parts[t].input, windingOf(parts[t].input, TrianglesOf(parts[t].group))));
                         }
                 }
-                double[] all = new double[windings.Count], rest = new double[windings.Count];
                 // (a part that is closed encloses what it encloses, however thin its wall is)
                 double least = g.Closed ? 0 : g.Parts.Count == 1 ? 1.0 / 16 : 1.0 / 4;
                 int seen = 0, body = 0, decides = 0, wrong = 0;
@@ -310,26 +310,9 @@ namespace gs
                         p = g.Box.Min + new Vector3d(d.x * rnd.NextDouble(), d.y * rnd.NextDouble(), d.z * rnd.NextDouble());
                     }
                     // (in it: where its winding number is clear and not 0)
-                    double part = own(p);
-                    if (Math.Abs(part) < 0.5 || !Clear(part))
-                        continue;
-                    body++;
-                    for (int i = 0; i < all.Length; ++i)
-                        all[i] = double.NaN;
-                    Func<int, double> whole = i => double.IsNaN(all[i]) ? all[i] = windings[i](p) : all[i];
-                    Array.Clear(rest, 0, rest.Length);
-                    rest[input] = part;
-                    // (a twin that faces the other way is the other side of a thin wall)
-                    foreach (var t in others) {
-                        double w = t.winding(p);
-                        if (w > 0 == part > 0)
-                            rest[t.input] += w;
-                    }
-                    Func<int, bool> with = i => Math.Abs(whole(i)) >= 0.5, without = i => rest[i] == 0 ? with(i) : Math.Abs(whole(i) - rest[i]) >= 0.5;
-                    if (with(input) == without(input))
-                        continue;
-                    bool expected = Expected(all.Length, op, with);
-                    if (expected == Expected(all.Length, op, without))
+                    bool shows = Decides(p, input, own, others, windings, op, out bool inPart, out bool expected);
+                    body += inPart ? 1 : 0;
+                    if (!shows)
                         continue;
                     decides++;
                     wrong += expected != resultInside(p) ? 1 : 0;
@@ -337,6 +320,62 @@ namespace gs
                 // (a part of which almost nothing shows is as good as hidden: a repair may move a surface by as much)
                 // (and where open sheets meet or bend, a wedge between them looks like a body (not for a closed part); the solid of a group whose parts are open by themselves fills more of it)
                 return wrong > LostShare * decides && decides >= LeastShown * body && body >= least * seen;
+            }
+
+            /// <summary>
+            /// whether p is in the part (inPart) and the part decides there whether the operation gives solid (expected): without the part, and without its twins (others), the answer differs. The numbers
+            /// may be off by their bounds; where these add up to a doubt it is asked again with the full sums
+            /// </summary>
+            internal static bool Decides(Vector3d p, int input, WindingNumber own, List<(int input, WindingNumber winding)> others, List<WindingNumber> windings, ExactMeshBoolean.Operations op,
+                out bool inPart, out bool expected)
+            {
+                expected = false;
+                // (in it: where its winding number is clear and not 0)
+                double part = own.At(p, true, out double partBound);
+                inPart = Math.Abs(part) >= 0.5 && Clear(part);
+                if (!inPart)
+                    return false;
+                double[] all = new double[windings.Count], rest = new double[windings.Count], slack = new double[windings.Count];
+                for (bool exact = false; ; exact = true) {
+                    bool sure = true;
+                    for (int i = 0; i < all.Length; ++i)
+                        all[i] = double.NaN;
+                    Array.Clear(rest, 0, rest.Length);
+                    Array.Clear(slack, 0, slack.Length);
+                    rest[input] = exact ? own.Exact(p) : part;
+                    slack[input] = partBound;
+                    // (a twin that faces the other way is the other side of a thin wall)
+                    foreach (var t in others) {
+                        double bound = 0, w = exact ? t.winding.Exact(p) : t.winding.At(p, false, out bound);
+                        sure &= bound == 0 || Math.Abs(w) > bound;
+                        if (w > 0 == part > 0) {
+                            rest[t.input] += w;
+                            slack[t.input] += bound;
+                        }
+                    }
+                    Func<int, double> whole = i => {
+                        if (double.IsNaN(all[i])) {
+                            double bound = 0;
+                            all[i] = exact ? windings[i].Exact(p) : windings[i].At(p, false, out bound);
+                            slack[i] += bound;
+                        }
+                        return all[i];
+                    };
+                    Func<int, bool> with = i => Math.Abs(whole(i)) >= 0.5, without = i => {
+                        if (rest[i] == 0)
+                            return with(i);
+                        double left = Math.Abs(whole(i) - rest[i]);
+                        sure &= slack[i] == 0 || Math.Abs(left - 0.5) > slack[i];
+                        return left >= 0.5;
+                    };
+                    bool shows = with(input) != without(input);
+                    if (shows) {
+                        expected = Expected(all.Length, op, with);
+                        shows = expected != Expected(all.Length, op, without);
+                    }
+                    if (sure || exact)
+                        return shows;
+                }
             }
 
             // the share of what shows of a part that must be missing, and the share of the part that must show
@@ -356,21 +395,7 @@ namespace gs
             }
 
             // inside: a winding number that is not 0 (rounded), so an inside-out part counts as the solid it encloses, and a cavity inside a part with the other orientation is outside
-            static Func<Vector3d, bool> Inside(DMesh3 m)
-            {
-                Func<Vector3d, double> w = Winding(m);
-                return p => Math.Abs(w(p)) >= 0.5;
-            }
-
-            static Func<Vector3d, double> Winding(DMesh3 m)
-            {
-                if (m.TriangleCount == 0)
-                    return p => 0;
-                var tree = new DMeshAABBTree3(m, true);
-                // (the sum over the open boundaries of the boxes, not the approximation of FastWindingNumber: it is exact and took a fifth of the time on real files)
-                tree.WindingNumber(Vector3d.Zero);          // (builds its cache, before the parallel queries)
-                return p => tree.WindingNumber(p);
-            }
+            static Func<Vector3d, bool> Inside(WindingNumber w) { return p => Math.Abs(w.At(p)) >= 0.5; }
 
             // the boxes that the samples come from: one for each part, so that a small part far from the others gets its points too. The parts are taken by position. Parts
             // that are open by themselves (the pieces of a surface whose corners do not match) enclose something only together: those whose boxes meet share one box. Fewer
