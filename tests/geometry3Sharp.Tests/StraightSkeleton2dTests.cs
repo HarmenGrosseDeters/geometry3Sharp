@@ -2109,7 +2109,7 @@ namespace geometry3Sharp.Tests
         {
             // 1. Symmetric top and bottom walls each with an identical outward irrational pocket at the same x* ~ 10.685:
             //    both opposite vertical cuts hit the central horizontal ridge y = 7 at the EXACT same irrational point
-            //    (exercises cmpPrev == Zero hit deduplication with zero orphan nodes; kills M22).
+            //    (exercises cmpPrev == Zero hit deduplication with zero orphan nodes; equivalent, see step 2b).
             GeneralPolygon2d oppCoincident = MakePoly(
                 (0, 0), (8, 0), (9, -2), (12, 0), (20, 0),
                 (20, 14), (12, 14), (9, 16), (8, 14), (0, 14));
@@ -2281,6 +2281,146 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ExactSignResult.Negative, CompareExactNodeAlongEdge(ExactNodeRef.FromInput(N(8, 0)), cutEv, pBot, 512));
             Assert.Equal(ExactSignResult.Positive, CompareExactNodeAlongEdge(ExactNodeRef.FromInput(N(12, 0)), cutEv, pBot, 512));
             Assert.Equal(ExactSignResult.Zero, CompareExactNodeAlongEdge(ExactNodeRef.FromEvent(cutEv), cutEv, pBot, 512));
+        }
+
+        [Fact]
+        public void IrrationalCollinearMerge_CutEndsInExistingNode()
+        {
+            // The two pockets lie opposite each other, so the cut meets the end node of an existing arc
+            // instead of the inside of an arc.
+            GeneralPolygon2d poly = MakePoly(
+                (0, 0), (6, 6), (10, 4), (8, 8), (14, 14),
+                (-5, 33), (-11, 27), (-15, 29), (-13, 25), (-19, 19));
+            AssertFullAndBevelClean(poly, bevelFraction: 0.5);
+            AssertEveryStartCornerAndMirrorMatch(poly, bevelFraction: 0.5, checkAllStarts: true);
+        }
+
+        /// <summary>Lines through nearly coinciding points (coordinates times 2^-46): the interval filters cannot decide.</summary>
+        static RoofPlane[] NearTiePlanes(out NormalizedFrame frame, out Vector2d[] normalized, params long[] c)
+        {
+            var pts = new Vector2d[c.Length / 2];
+            for (int i = 0; i < pts.Length; ++i)
+                pts[i] = new Vector2d(ExactPoint3.ScaleB(c[2 * i], -46), ExactPoint3.ScaleB(c[2 * i + 1], -46));
+            Assert.True(TryBuildFrame(pts, out frame, out _));
+            normalized = new Vector2d[pts.Length];
+            for (int i = 0; i < pts.Length; ++i) normalized[i] = frame.ToNormalized(pts[i]);
+            var planes = new RoofPlane[pts.Length / 2];
+            for (int i = 0; i < planes.Length; ++i)
+                planes[i] = new RoofPlane(i, normalized[2 * i], normalized[2 * i + 1], isVertical: false);
+            return planes;
+        }
+
+        static EventTriple NearTieEvent(RoofPlane[] p, int i, int j, int k)
+        {
+            ExactSignResult s = TryCreateEventTriple(p[i], p[j], p[k], 4096, out EventTriple ev, computeXY: true);
+            Assert.True(s == ExactSignResult.Positive || s == ExactSignResult.Negative);
+            return ev;
+        }
+
+        static CutHitExact NearTieHit(RoofPlane[] p, in EventTriple ev, int edge, int other)
+        {
+            Assert.True(TryCreateCutHitOnArc(ev, p[edge], p[other], isTruncation: false, 0.0, 4096, out CutHitExact hit, out _));
+            return hit;
+        }
+
+        [Fact]
+        public void Kernel_CollinearCutPredicates_ExactStageDecidesNearTies()
+        {
+            // Expected signs come from a separate 1400-bit integer reference.
+            const ExactSignResult Neg = ExactSignResult.Negative, Pos = ExactSignResult.Positive;
+
+            // the hit is not later than the merge
+            RoofPlane[] p = NearTiePlanes(out NormalizedFrame f, out Vector2d[] n,
+                17592186043675, -105553116267077, 35184372089244, -52776558133831,
+                -52776558134050, -105553116265509, -363, 52776558133356,
+                70368744178206, -105553116266133, 87960930221219, -139,
+                17592186043869, 52776558132521, 35184372089520, 450,
+                -78, -52776558133365, -87960930221233, -105553116265673);
+            Assert.False(TryCreateCutHitOnArc(NearTieEvent(p, 0, 2, 3), p[0], p[1], false, 0.0, 4096, out _, out bool undecidable));
+            Assert.False(undecidable);
+            // two hits of different merges
+            Assert.Equal(Neg, CompareCutHitTimes(
+                NearTieHit(p, NearTieEvent(p, 0, 1, 4), 4, 2), NearTieHit(p, NearTieEvent(p, 1, 3, 4), 1, 0), 4096));
+
+            // hit against event
+            p = NearTiePlanes(out f, out n,
+                35184372088367, 17592186044975, -17592186044512, -17592186043967,
+                -105553116266983, -52776558132900, -70368744178341, -52776558132512,
+                -17592186043845, -96, 52776558132903, 239,
+                52776558133090, 17592186043527, -105553116265645, -898,
+                105553116267422, 657, -308, 52776558133379);
+            Assert.Equal(Neg, CompareCutHitToNodeTime(
+                NearTieHit(p, NearTieEvent(p, 1, 2, 4), 1, 0), ExactNodeRef.FromEvent(NearTieEvent(p, 0, 1, 2)), 4096));
+            Assert.Equal(Neg, CompareCutHitToNodeTime(
+                NearTieHit(p, NearTieEvent(p, 1, 2, 4), 1, 3), ExactNodeRef.FromEvent(NearTieEvent(p, 1, 2, 3)), 4096));
+            Assert.Equal(Pos, CompareCutHitToNodeTime(
+                NearTieHit(p, NearTieEvent(p, 0, 2, 4), 2, 1), ExactNodeRef.FromEvent(NearTieEvent(p, 0, 1, 2)), 4096));
+
+            // two hits of one merge
+            p = NearTiePlanes(out f, out n,
+                105553116265837, 70368744178316, 70368744178517, -69,
+                -52776558134031, 70368744177840, 52776558133600, -17592186045359,
+                -70368744177021, 87960930221371, -140737488355406, 52776558134051,
+                -545, 52776558132541, -17592186043903, 17592186043936,
+                87960930221126, 52776558132716, 17592186042741, 17592186045396);
+            EventTriple merge = NearTieEvent(p, 0, 1, 3);
+            Assert.Equal(Neg, CompareCutHitTimes(NearTieHit(p, merge, 3, 4), NearTieHit(p, merge, 3, 2), 4096));
+
+            // input vertex along the wall
+            p = NearTiePlanes(out f, out n,
+                35184372089539, 35184372088079, 87960930221622, 35184372089319,
+                105553116266951, -17592186045320, 105553116267429, -17592186043515,
+                -105553116267359, 52776558132355, 35184372089294, 52776558133333,
+                -17592186044512, -27, 87960930221506, 35184372087900,
+                17592186044765, -70368744177317, 70368744177345, -70368744177816);
+            Assert.Equal(Neg, CompareExactNodeAlongEdge(ExactNodeRef.FromInput(n[4]), NearTieEvent(p, 0, 2, 4), p[0], 4096));
+
+            // truncation vertex along the wall, against an event and against another truncation vertex
+            p = NearTiePlanes(out f, out n,
+                -938, -17592186044584, 87960930221878, 70368744177907,
+                52776558133398, -35184372089520, -35184372089093, 52776558133296,
+                17592186045200, 52776558133905, -87960930222850, -52776558132901,
+                -87960930222999, 70368744177795, -183, 158329674400286,
+                -17592186043904, -17592186043622, 35184372089189, -35184372089008);
+            double t = f.ScaleTimeToNormalized(0.02485949780096996);
+            Assert.Equal(Pos, CompareExactNodeAlongEdge(
+                ExactNodeRef.FromTruncation(p[2], p[3], t), NearTieEvent(p, 1, 2, 3), p[1], 4096));
+            Assert.Equal(Pos, CompareExactNodesAlongEdge(
+                ExactNodeRef.FromTruncation(p[2], p[3], t), ExactNodeRef.FromTruncation(p[2], p[4], t), p[1], 4096));
+
+            // the merge point lies on its own three planes: a hit there is never later than the merge
+            for (int i = 0; i < 5; ++i)
+                for (int j = i + 1; j < 5; ++j)
+                    for (int k = j + 1; k < 5; ++k) {
+                        if (TryCreateEventTriple(p[i], p[j], p[k], 4096, out EventTriple ev, computeXY: true) == ExactSignResult.Zero) continue;
+                        foreach ((int a, int b) in new[] { (i, j), (j, i), (i, k), (k, i), (j, k), (k, j) }) {
+                            Assert.False(TryCreateCutHitOnArc(ev, p[a], p[b], false, 0.0, 4096, out _, out undecidable));
+                            Assert.False(undecidable);
+                        }
+                    }
+        }
+
+        [Fact]
+        public void Kernel_RationalCancellation_NeedsTheSameRatioInEveryRadicalClass()
+        {
+            var half = new ExactDyadic((BigInteger.One << 53) + BigInteger.One, -54);   // midpoint of 0.5 and its successor
+            ExactDyadic above = half + new ExactDyadic(BigInteger.One, -300);
+            ExactDyadic one = ExactDyadic.Of(1.0);
+            RadicalTerm[] den = { new RadicalTerm(one, new BigInteger(2)), new RadicalTerm(one, new BigInteger(3)) };
+
+            // a different ratio in the second class: just above the midpoint, so it rounds up
+            RadicalTerm[] num = { new RadicalTerm(half, new BigInteger(2)), new RadicalTerm(above, new BigInteger(3)) };
+            Assert.True(TryRoundRadicalRatioToDouble(num, 2, den, 2, 0.0, 0, 0, 4096, out double r));
+            Assert.Equal(0.5 + ExactPoint3.ScaleB(1.0, -53), r);
+
+            // sqrt(2 P^2) / sqrt(2) = P for a large prime P that the square extraction does not find: P * u is a midpoint again
+            BigInteger prime = 1000003, u = (BigInteger.One << 34) + 1, mid = prime * u;
+            var c = new ExactDyadic(u, -54);
+            num = new[] { new RadicalTerm(c, 2 * prime * prime), new RadicalTerm(c, 3 * prime * prime) };
+            Assert.True(TryRoundRadicalRatioToDouble(num, 2, den, 2, 0.0, 0, 0, 4096, out r));
+            BigInteger even = mid >> 1;
+            if (!even.IsEven) even += 1;
+            Assert.Equal(ExactPoint3.ScaleB((double)even, -53), r);
         }
     }
 }
