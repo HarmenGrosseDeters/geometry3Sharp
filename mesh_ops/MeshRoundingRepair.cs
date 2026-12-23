@@ -168,6 +168,20 @@ namespace g3
         /// </summary>
         public double DegenerateArea = 1e-12;
         /// <summary>
+        /// above 0: DegenerateArea is relative to this diagonal instead of that of the mesh as it is when Apply starts (the mesh is a part of something larger, and is judged as that)
+        /// </summary>
+        internal double DegenerateAreaDiagonal = 0;
+        // DegenerateArea with that in it, for the diagonals of component_scales; set at the start of apply
+        double relativeDegenerateArea = 1e-12;
+        double relative_degenerate_area()
+        {
+            double diagonal = DegenerateAreaDiagonal > 0 ? triangle_bounds().DiagonalLength : 0;
+            if (!(diagonal > 0))
+                return DegenerateArea;
+            double sizes = DegenerateAreaDiagonal / diagonal;
+            return DegenerateArea * (sizes * sizes);
+        }
+        /// <summary>
         /// longest edge contracted and farthest vertex move, relative to the diagonal of the largest connected component
         /// (see DegenerateArea); also the bound on how far the surface moves in all edits together (see the class comment,
         /// MaxDrift)
@@ -1184,6 +1198,7 @@ namespace g3
             FastFlaggedInvertedCalls = 0;
             RemovedComponentInfos = new List<RemovedComponentInfo>();
             RemovedResolvable = 0;
+            relativeDegenerateArea = relative_degenerate_area();
             MeasuredBefore = -1;
             beforeOfVertex = null;
             befores = null;
@@ -1203,6 +1218,7 @@ namespace g3
             JointSearchProposals = 0;
             ConflictMoves = 0;
             ConflictSearchProposals = 0;
+            InitialCrossedContacts = RemainingCrossedContacts = ContactOrderMoves = 0;
             JointProbes = 0;
             PositionSearchProposals = 0;
             MaxDrift = 0;
@@ -1507,6 +1523,9 @@ namespace g3
             // the bound if all its edges are longer, but the surface hardly moves
             if (NoCornerRemovalOnThisThread == false && MaxPasses > 0 && SearchWithoutPasses == false && bad.Count > 0)
                 corner_stage(ref pairs, ref bad);
+            // edges where the solid touches itself with the sheets crossed in the edge: only in a result that is clean otherwise
+            if (PointIdF != null && atPosition != null && pairs.Count == 0 && bad.Count == 0 && false_contacts().Count == 0)
+                contact_order_stage();
             // (a measurement never asked for: dropped with its copy; with CheckOnThisThread taken now and compared)
             if (check)
                 measure_now();
@@ -1682,8 +1701,8 @@ namespace g3
             for (int c = 0; c < boxes.Count; ++c) {
                 AxisAlignedBox3d bounds = boxes[c];
                 double diag = size;
-                areaEpsC[c] = DegenerateArea * areaSize * areaSize;
-                sizeAreaC[c] = DegenerateArea * diag * diag;
+                areaEpsC[c] = relativeDegenerateArea * areaSize * areaSize;
+                sizeAreaC[c] = relativeDegenerateArea * diag * diag;
                 // (ulp of the largest absolute coordinate, a power of two: 2^k scales keep the same result, bit for bit;
                 // a bound that is not finite has no ulp term)
                 double largest = Math.Max(bounds.Min.MaxAbs, bounds.Max.MaxAbs);
@@ -5130,7 +5149,7 @@ namespace g3
                 foreach (int u in there)
                     if (u != saveV && u != saveV2)
                         return false;
-            if (saveV2 >= 0 && key(savePos) == key(savePos2))
+            if (saveV2 >= 0 && movedTogether == false && key(savePos) == key(savePos2))
                 return false;
             // the cheap tests first: degenerate triangles and orientation, then the intersections
             movedV = movedV2 = -1;
@@ -6834,7 +6853,7 @@ namespace g3
         {
             // (the bound of an edit is that of the component of its first removed triangle, see improves: both vertices must be in it. The
             // callers pass two corners of one triangle; a pair of two components is refused)
-            if (u != w && componentOf != null && u < componentOf.Length && w < componentOf.Length && componentOf[u] != componentOf[w])
+            if (movedTogether == false && u != w && componentOf != null && u < componentOf.Length && w < componentOf.Length && componentOf[u] != componentOf[w])
                 return false;
             if (u == w || pu == Mesh.GetVertex(u) || pw == Mesh.GetVertex(w) || double.IsNaN(pu.x + pu.y + pu.z) || double.IsNaN(pw.x + pw.y + pw.z)
                 || hard_fixed(u) || hard_fixed(w))

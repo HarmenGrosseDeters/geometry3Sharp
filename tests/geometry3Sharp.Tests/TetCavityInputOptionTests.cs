@@ -15,7 +15,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Error_NamesTheCavityAndItsEncloser()
         {
-            var tm = new MeshTetrahedralization(TetCavityInputTests.Input("hollow cube")) { RelativeAlpha = TetCavityInputTests.Alpha };
+            var tm = new MeshTetrahedralization(TetCavityInputTests.Input("hollow cube")) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = TetCavityInputTests.Alpha };
             Assert.False(tm.Compute());
             Assert.Equal(MeshTetrahedralization.TetStatus.CavityInput, tm.Status);
             Assert.Equal(1, tm.Counts["enclosed_cavities"]);
@@ -30,7 +30,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void FillEnclosedCavities_MeshesTheOuterSolid_AsBefore()
         {
-            var tm = new MeshTetrahedralization(TetCavityInputTests.Input("hollow cube")) { RelativeAlpha = TetCavityInputTests.Alpha, FillEnclosedCavities = true };
+            var tm = new MeshTetrahedralization(TetCavityInputTests.Input("hollow cube")) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = TetCavityInputTests.Alpha, FillEnclosedCavities = true };
             Assert.True(tm.Compute());
             TetCavityInputTests.AssertResult(tm, 1, 8.0, 8.2, "filled");
             Assert.Null(tm.Error);
@@ -63,7 +63,7 @@ namespace geometry3Sharp.Tests
                 TetCavityInputTests.Reversed(ScenarioParts.Box(new Vector3d(0.5, 0.5, 0.5), new Vector3d(1.5, 1.5, 1.5)))),
                 TetCavityInputTests.Reversed(ScenarioParts.Box(new Vector3d(2.5, 0.5, 0.5), new Vector3d(3.5, 1.5, 1.5))));
             Assert.Equal(2, MeshPostRepairCleanup.FindEnclosedCavities(two).Count);
-            var tm = new MeshTetrahedralization(two) { RelativeAlpha = TetCavityInputTests.Alpha };
+            var tm = new MeshTetrahedralization(two) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = TetCavityInputTests.Alpha };
             Assert.False(tm.Compute());
             Assert.StartsWith("2 enclosed cavities: ", tm.Error);
             Assert.Equal(2, tm.Counts["enclosed_cavities"]);
@@ -97,7 +97,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = TetCavityInputTests.Input("hollow cube");
             // (a vertex of the inner box, the cavity: with it at +infinity the nesting still finds the cavity, with Infinity in its box)
             m.SetVertex(m.MaxVertexID - 1, new Vector3d(double.PositiveInfinity, 1.5, 1.5));
-            var tm = new MeshTetrahedralization(m) { RelativeAlpha = TetCavityInputTests.Alpha };
+            var tm = new MeshTetrahedralization(m) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = TetCavityInputTests.Alpha };
             Assert.False(tm.Compute());
             Assert.Equal(MeshTetrahedralization.TetStatus.WrapFailed, tm.Status);
             Assert.Equal(MeshAlphaWrap.WrapStatus.InvalidInput, tm.WrapStatus);
@@ -108,7 +108,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Cancel_IsHonouredAfterTheDetection()
         {
-            var tm = new MeshTetrahedralization(TetCavityInputTests.Input("hollow cube")) { RelativeAlpha = TetCavityInputTests.Alpha, CancelF = () => true };
+            var tm = new MeshTetrahedralization(TetCavityInputTests.Input("hollow cube")) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = TetCavityInputTests.Alpha, CancelF = () => true };
             Assert.False(tm.Compute());
             Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status);
             Assert.Null(tm.Result);
