@@ -62,7 +62,7 @@ static class BoundaryCurvatureProbe
         double diag = mesh.GetBounds().DiagonalLength;
         MeshTetrahedralization Run(bool follow)
         {
-            var tm = new MeshTetrahedralization(mesh) {
+            var tm = new MeshTetrahedralization(mesh) { MaxVolumeError = 0, RequireSameTopology = false,
                 RelativeAlpha = ra,
                 RelativeOffset = 600,
                 Improve = true,

@@ -290,7 +290,7 @@ namespace geometry3Sharp.Tests
             // the 14 settings ExactMeshBoolean gives its own repair (see the initializer in Compute()): each is set to a value that is not its default, and the retry must carry it
             var like = new MeshRoundingRepair(Cube(1.0)) {
                 SharedPositionsTouch = true, FixedVertexF = v => false, FixedWhereCoarse = true, PointIdF = v => 5, ExactVertexF = v => true,
-                UlpFactor = 3.5, AbsoluteTolerance = 1e-13, MaxDisplacement = 3e-7, DegenerateArea = 5e-17, MaxPairTests = 1234567, PairTestsDefectScale = 777, PairTestsMaxGrowth = 3.25,
+                UlpFactor = 3.5, AbsoluteTolerance = 1e-13, MaxDisplacement = 3e-7, DegenerateArea = 5e-17, DegenerateAreaDiagonal = 7.5, MaxPairTests = 1234567, PairTestsDefectScale = 777, PairTestsMaxGrowth = 3.25,
                 KeepWhenEmptied = true, MaxPasses = 9
             };
             var retry = ExactMeshBoolean.retry_repair(new DMesh3(Cube(1.0)), like, 2, true);
@@ -306,6 +306,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(like.AbsoluteTolerance, retry.AbsoluteTolerance);
             Assert.Equal(like.MaxDisplacement, retry.MaxDisplacement);          // not doubled, not reset (O9)
             Assert.Equal(like.DegenerateArea, retry.DegenerateArea);
+            Assert.Equal(like.DegenerateAreaDiagonal, retry.DegenerateAreaDiagonal);
             Assert.Equal(like.MaxPairTests, retry.MaxPairTests);
             Assert.Equal(like.PairTestsDefectScale, retry.PairTestsDefectScale);
             Assert.Equal(like.PairTestsMaxGrowth, retry.PairTestsMaxGrowth);

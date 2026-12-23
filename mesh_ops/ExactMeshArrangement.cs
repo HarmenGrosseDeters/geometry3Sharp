@@ -1600,7 +1600,7 @@ namespace g3
                 return;
             find_intersections(clock);
             total.Lap("intersections");
-            if (cancelled() || CoversDoNotPay)
+            if (cancelled() || CoversDoNotPay || (OnlyAskCovers && has_covers))
                 return;
             merge_points();
             clock.Lap("merge.points");
@@ -2886,7 +2886,7 @@ namespace g3
                 foreach (Index2i ep in extraPoints)
                     needed[ep.a] = true;
             CoversDoNotPay = has_covers && covers_pay(pairs) == false;
-            if (CoversDoNotPay)
+            if (CoversDoNotPay || (OnlyAskCovers && has_covers))
                 return;
             // (the cover triangles are in no pair, their planes are compared with those of the others; a degenerate one has none)
             for (int ti = coverFirst; ti >= 0 && ti < Triangles.Count; ++ti)
