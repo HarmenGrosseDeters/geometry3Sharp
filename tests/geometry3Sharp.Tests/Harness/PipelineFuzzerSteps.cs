@@ -49,12 +49,14 @@ namespace geometry3Sharp.Tests
     /// <summary> MeshOffset by a fraction of the extent, inwards or outwards; applies to a clean solid (closed, no self-intersection) </summary>
     public sealed class OffsetStep : PipelineStep
     {
+        /// <summary> false: the plain contour, for a fixed chain whose later step needs the mesh it was recorded with </summary>
+        public bool RefineMissingSurface = true;
         public override string Name => "Offset";
         public override FuzzStepResult Run(DMesh3 m, Random rng)
         {
             double sign = rng.Next(2) == 0 ? 1 : -1, d = sign * Extent(m) * (0.02 + 0.06 * rng.NextDouble());
             if (!IsClosedMesh(m) || MeshRobustRepair.NotCleanReason(m) != "") return FuzzStepResult.Skip();
-            var o = new MeshOffset(m, d) { RelativeCellSize = 0.5 };
+            var o = new MeshOffset(m, d) { RelativeCellSize = 0.5, RefineMissingSurface = RefineMissingSurface };
             o.Compute();
             switch (o.ResultStatus) {
                 case MeshOffset.Status.Success:
