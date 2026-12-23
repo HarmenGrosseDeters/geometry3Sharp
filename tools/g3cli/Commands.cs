@@ -1060,7 +1060,7 @@ namespace g3cli
                 Default = "auto", Enum = new[] { "auto", "cones", "charts", "single" } });
             c.Params.Add(new Param("max_area_distortion", ParamType.Number, "per chart: mean |log(area ratio)| (0 = area preserving)") { Default = 0.25 });
             c.Params.Add(new Param("max_conformal_distortion", ParamType.Number, "per chart: mean conformal distortion s1/s2 (1 = conformal)") { Default = 1.2 });
-            c.Params.Add(new Param("max_charts", ParamType.Integer, "at most this many charts") { Default = 128 });
+            c.Params.Add(new Param("max_charts", ParamType.Integer, "at most this many charts") { Default = 1024 });
             c.Params.Add(new Param("max_normal_angle", ParamType.Number, "charts: largest angle between a triangle normal and its chart normal (degrees)") { Default = 50.0 });
             c.Params.Add(new Param("feature_weight", ParamType.Number, "seams prefer sharp edges (0 = shortest seams)") { Default = 1.0 });
             c.Params.Add(new Param("padding", ParamType.Number, "gap between charts in the unit square, in [0, 0.25); lowered (and reported) if the packer finds no layout with it") { Default = 0.005 });
