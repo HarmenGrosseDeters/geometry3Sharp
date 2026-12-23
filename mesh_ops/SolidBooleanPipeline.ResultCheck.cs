@@ -83,9 +83,10 @@ namespace gs
             /// <summary> the parts of the inputs as given that the result lost: a solid that is missing, or a hollow space that is filled, however small it is (see LostPartsOf) </summary>
             public int LostParts;
 
-            /// <summary> null if it was cancelled. shareOnly: does not look for lost parts. stopIfWrong: nor where the clear points show an error (ClearlyExceeds). untilClear: goes on until those decide, unless the most samples would not be enough </summary>
+            /// <summary> null if it was cancelled. shareOnly: does not look for lost parts. stopIfWrong: nor where the clear points show an error (ClearlyExceeds). untilClear: goes on until those decide, unless the most samples would not be enough. refine: once
+            /// more with points only where the solid can be (Cells), where those of the whole region leave open whether the error is above maxShare </summary>
             public static ResultCheck Run(List<DMesh3> given, ExactMeshBoolean.Operations op, DMesh3 result, double maxShare, CancellationToken cancel, bool serial = false, bool stopIfWrong = false, bool untilClear = false, bool shareOnly = false,
-                int fastTerms = WindingNumber.FastTerms)
+                int fastTerms = WindingNumber.FastTerms, bool refine = false)
             {
                 var check = new ResultCheck();
                 var inputs = new List<Func<Vector3d, bool>>();
@@ -121,19 +122,55 @@ namespace gs
                     AddBoxes(result, boxes);
                 if (boxes.Count == 0)
                     return check;
-                Func<Vector3d, bool> resultInside = Inside(new WindingNumber(result, fastTerms));
+                var resultWinding = new WindingNumber(result, fastTerms);
+                Func<Vector3d, bool> resultInside = Inside(resultWinding);
                 Func<Vector3d, bool> expected = p => Expected(inputs, op, p);
                 var region = new MeshRepairMetrics.SampleRegion(boxes, true);
+                if (!check.Sample(region.Next, given.Count, op, expected, resultInside, fileWindings, contradicts, maxShare, untilClear, cancel, serial))
+                    return null;
+                if (refine && check.LeavesOpen(maxShare)) {
+                    var bodies = new List<Cells.Body>();
+                    for (int i = 0; i < read.Count; ++i) {
+                        WindingNumber w = windings[i], file = fileWindings[i];
+                        bodies.Add(new Cells.Body { Mesh = read[i], Inside = p => Math.Abs(w.At(p)) >= 0.5 || Math.Abs(file.At(p)) >= 0.5, Clear = p => Clear(w.At(p, true)) && Clear(file.At(p, true)) });
+                    }
+                    bodies.Add(new Cells.Body { Mesh = result, Inside = resultInside, Clear = p => Clear(resultWinding.At(p, true)) });
+                    Cells cells = Cells.Of(bodies, op, boxes, cancel, serial);
+                    if (cells == null)
+                        return null;
+                    if (cells.Corners.Count == 0)
+                        check.NothingByBoxes = check.Solid + check.Wrong == 0;
+                    else {
+                        // (all counts anew: each set of points is spread evenly over a region that holds the whole solid)
+                        check = new ResultCheck();
+                        if (!check.Sample(cells.Next, given.Count, op, expected, resultInside, fileWindings, contradicts, maxShare, untilClear, cancel, serial))
+                            return null;
+                    }
+                }
+                if (shareOnly || stopIfWrong && check.ClearlyExceeds(maxShare))
+                    return check;
+                check.LostParts = LostPartsOf(read, windings, inputs, op, resultInside, cancel, serial);
+                return check.LostParts < 0 ? null : check;
+            }
+
+            // neither an error above maxShare nor that there is none is shown yet
+            bool LeavesOpen(double maxShare) { return !NothingByBoxes && !FileExceeds(maxShare) && Lower() <= maxShare && Upper() > maxShare; }
+
+            // counts points of next until they decide. false for a cancel
+            bool Sample(Func<Random, Vector3d> next, int inputCount, ExactMeshBoolean.Operations op, Func<Vector3d, bool> expected, Func<Vector3d, bool> resultInside, List<WindingNumber> fileWindings,
+                bool contradicts, double maxShare, bool untilClear, CancellationToken cancel, bool serial)
+            {
+                ResultCheck check = this;
                 var rnd = new Random(1);
                 for (int done = 0, count = FirstSamples; done < MaxSamples; done += count, count = done) {
                     if (cancel.IsCancellationRequested)
-                        return null;
+                        return false;
                     var pts = new Vector3d[count];
                     for (int k = 0; k < count; ++k)
-                        pts[k] = region.Next(rnd);
+                        pts[k] = next(rnd);
                     var cls = new byte[count];
                     gParallel.BlockStartEnd(0, count - 1, (start, end) => {
-                        var file = new double[given.Count];
+                        var file = new double[inputCount];
                         for (int k = start; k <= end; ++k) {
                             bool clear = true, negative = false;
                             for (int i = 0; i < file.Length; ++i) {
@@ -171,10 +208,7 @@ namespace gs
                     if (check.Solid + check.Wrong > 0 && (check.Lower() > maxShare || check.Upper() <= maxShare && (!contradicts || 3 * check.FileClear < check.FileAny || check.FileExceeds(maxShare) || Bound(check.FileSolid, check.FileWrong, 1) <= maxShare)))
                         break;
                 }
-                if (shareOnly || stopIfWrong && check.ClearlyExceeds(maxShare))
-                    return check;
-                check.LostParts = LostPartsOf(read, windings, inputs, op, resultInside, cancel, serial);
-                return check.LostParts < 0 ? null : check;
+                return true;
             }
 
             // near an open boundary, and at an open sheet, nobody can say whether a point is inside
