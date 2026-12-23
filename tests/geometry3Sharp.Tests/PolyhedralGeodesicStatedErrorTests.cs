@@ -48,12 +48,13 @@ namespace geometry3Sharp.Tests
             Assert.InRange(g.Distance[vertex], right - g.MaxErrorBound - 1e-15, right + g.MaxErrorBound + 1e-15); Assert.InRange(g.MaxErrorBound, 1e-16, 1e-8);
         }
 
-        // the first run ends with 1.57 and an honest stated error of 1.69: the proven distances take its place
+        // the first run finds 1.57 and can only state an error of 1.69: it is refused, and the proven distances take its place
         [Fact]
         public void LargeStatedError_IsReplacedByTheProvenDistances()
         {
             var g = new PolyhedralGeodesicDistance(Slit()); Assert.Equal(Ok, g.Compute(new[] { 0 })); Assert.True(g.Proven);
             Assert.InRange(g.Distance[5], 3.25617, 3.25618); Assert.InRange(g.MaxErrorBound, 0, 1e-11);
+            var alone = new PolyhedralGeodesicDistance(Slit()) { SecondAttempt = false }; Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, alone.Compute(new[] { 0 })); Assert.All(alone.Distance, d => Assert.True(double.IsNaN(d)));
         }
 
         public static IEnumerable<object[]> Frames() => Similarity.Names();
@@ -66,11 +67,12 @@ namespace geometry3Sharp.Tests
             for (int k = 0; k < 3; ++k) {
                 int source = 0, vertex = 5; double right = 3.256173; DMesh3 m = k < 2 ? Glued(k, out source, out vertex, out right) : Slit(), q = Invariance.Transformed(m, s);
                 foreach (bool second in new[] { false, true }) {
-                    var a = new PolyhedralGeodesicDistance(m) { SecondAttempt = second }; var b = new PolyhedralGeodesicDistance(q) { SecondAttempt = second }; Assert.Equal(Ok, a.Compute(new[] { source }));
+                    var a = new PolyhedralGeodesicDistance(m) { SecondAttempt = second }; var b = new PolyhedralGeodesicDistance(q) { SecondAttempt = second }; PolyhedralGeodesicStatus want = k == 2 && !second ? PolyhedralGeodesicStatus.DegenerateTriangles : Ok;      // (the slit's bound is too large without the second attempt)
+                    Assert.Equal(want, a.Compute(new[] { source }));
                     for (int again = 0; again < 2; ++again) {
                         PolyhedralGeodesicStatus st = b.Compute(new[] { source });
                         if (s.IsExact) {
-                            Assert.Equal(Ok, st); Assert.Equal(a.Proven, b.Proven); Assert.Equal(a.MaxErrorBound * s.Scale, b.MaxErrorBound);
+                            Assert.Equal(want, st); Assert.Equal(a.Proven, b.Proven); Assert.Equal(a.MaxErrorBound * s.Scale, b.MaxErrorBound);
                             foreach (int v in m.VertexIndices()) Assert.Equal(a.Distance[v] * s.Scale, b.Distance[v]);
                         } else if (st == Ok) {      // (a rotation or a translation moves the points by more than the needles' heights: another mesh, whose right distance is close)
                             double size = q.CachedBounds.MaxDim, far = System.Math.Max(System.Math.Abs(q.CachedBounds.Max.MaxAbs), size);

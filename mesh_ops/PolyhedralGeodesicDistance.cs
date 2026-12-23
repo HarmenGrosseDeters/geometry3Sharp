@@ -7,7 +7,7 @@ namespace g3
     /// <summary> The outcome of <see cref="PolyhedralGeodesicDistance.Compute"/>. </summary>
     /// <summary> PartiallyReached: the run finished, but a vertex of a source's connected component (reachable over the edges) has no distance
     /// (MaxDistance infinite); the reached values are in Distance, UnreachedVertices counts the rest. Seen on triangles of aspect ratio beyond about 1e5. </summary>
-    /// <summary> DegenerateTriangles: a triangle without area, and also edge lengths more than 2^200 apart (the shortest non-zero edge below 2^-200 of the longest: the products of four lengths of the geometry would leave the double range). </summary>
+    /// <summary> DegenerateTriangles: a triangle without area, and also edge lengths more than 2^200 apart (the shortest non-zero edge below 2^-200 of the longest: the products of four lengths of the geometry would leave the double range), or needle triangles next to which no distances within 1e-4 of the extent could be found. </summary>
     public enum PolyhedralGeodesicStatus { NotComputed, Ok, NoSource, NonManifoldInput, DegenerateTriangles, WindowLimit, Cancelled, PartiallyReached }
 
     /// <summary>
@@ -67,8 +67,8 @@ namespace g3
         public Func<bool> CancelRequested;
         public PolyhedralGeodesicStatus Status { get; private set; }
         /// <summary> after Ok or PartiallyReached: every reported distance is within this of the true one (GEODESICS.md A.7 and A.15, with the gap named there; proven where <see cref="Proven"/> is true), NaN otherwise.
-        /// About 1e-8 of the extent or less on ordinary meshes. Read it on meshes with needle triangles: a value above 1e-4 of the extent says that some distances can be plainly wrong. With
-        /// <see cref="SecondAttempt"/> on that happens only where the second attempt finds no answer either (#3492) </summary>
+        /// About 1e-8 of the extent or less on ordinary meshes. Never above 1e-4 of the extent: a run that cannot state less, next to needle triangles, gets the
+        /// distances of <see cref="SecondAttempt"/> or ends with DegenerateTriangles (#3492) </summary>
         public double MaxErrorBound { get; private set; } = double.NaN;
         /// <summary> per vertex id: the distance to the nearest source; NaN for unused ids, unreached vertices, every vertex unless Status is Ok, PartiallyReached or WindowLimit, and at WindowLimit every vertex where the keep test of GEODESICS.md A.11 fails </summary>
         public double[] Distance { get; private set; }
@@ -188,7 +188,7 @@ namespace g3
                 Status = Run(sourceVertices);
                 if (SecondAttempt && !SecondOnlyChecks && (Status == PolyhedralGeodesicStatus.DegenerateTriangles || Status == PolyhedralGeodesicStatus.WindowLimit || Status == PolyhedralGeodesicStatus.PartiallyReached))
                     Status = TrySecond(Status);
-                else if (SecondAttempt && Status == PolyhedralGeodesicStatus.Ok && (hasNarrow || (LargeBound && !SecondOnlyChecks)))
+                else if (SecondAttempt && Status == PolyhedralGeodesicStatus.Ok && hasNarrow)
                     Status = CheckFirst();
             } finally {
                 edgeA = edgeB = sideOpp = sideLeftE = sideRightE = sideLeftS = sideRightS = null;
@@ -253,14 +253,14 @@ namespace g3
             // an origin that close to a vertex looks "on the line" of edges through it, and rule 4 drops the whole fan behind that vertex.
             // Every emission is a path on the surface, so this only adds cover
             double thin = DropHeight * cEps;
-            hasThin = false; hasNarrow = false;
+            hasNarrow = false;
             foreach (int t in Mesh.TriangleIndices()) {
                 Index3i tri = Mesh.GetTriangle(t);
                 Vector3d a = InFrame(Mesh.GetVertex(tri.a)), b = InFrame(Mesh.GetVertex(tri.b)), c = InFrame(Mesh.GetVertex(tri.c));
                 double longest = Math.Max(Len(tri.a, tri.b), Math.Max(Len(tri.b, tri.c), Len(tri.c, tri.a)));
                 double area2 = (b - a).Cross(c - a).Length;
                 if (area2 <= NarrowHeight * extent * longest) hasNarrow = true;
-                if (area2 <= thin * longest) { hasThin = true; for (int k = 0; k < 3; ++k) { kind[tri[k]] = 1; flat[tri[k]] = false; } }
+                if (area2 <= thin * longest) { for (int k = 0; k < 3; ++k) { kind[tri[k]] = 1; flat[tri[k]] = false; } }
             }
             head = new int[2 * me]; for (int i = 0; i < head.Length; ++i) head[i] = -1;
             ungrouped = new byte[head.Length];
@@ -313,9 +313,9 @@ namespace g3
             LimitByPaths();
             AroundLimit?.Invoke(true, dist, xiV, cov);
             double worst = WorstBound();
-            // next to triangles below the resolution a distance can be far too short (within its own bound): such a mesh is answered only where the
-            // bound shows every distance within BoundLimit of the extent (#3306)
-            if (hasThin && worst > BoundLimit * extent) return PolyhedralGeodesicStatus.DegenerateTriangles;
+            // next to needle triangles a distance can be far too short, within its own bound: a run is answered only where the bound shows every distance within
+            // BoundLimit of the extent (#3306 for triangles below the resolution, on every mesh since #3492; owner's decision of 2026-12-23)
+            if (worst > BoundLimit * extent) return PolyhedralGeodesicStatus.DegenerateTriangles;
             BeforeEdges?.Invoke(dist);
             if (AnEdgeContradicts(worst)) return PolyhedralGeodesicStatus.DegenerateTriangles;
             MaxErrorBound = Up(worst);
@@ -440,8 +440,7 @@ namespace g3
         }
 
         int[] sources;
-        bool hasThin;       // a triangle of this run has a height below the arithmetic's resolution (#3306)
-        bool hasNarrow;     // or one of at most NarrowHeight (#3357)
+        bool hasNarrow;     // a triangle of this run has a height of at most NarrowHeight (#3357)
         // the chord rule tests every source: a run with more sources keeps by the keep test alone (the cost is one pass over the reached vertices per source)
         internal const int ChordSourceLimit = 64;
 

@@ -155,15 +155,6 @@ namespace g3cli.Tests
             Assert.InRange(Math.Abs(polyDist - heatDist) / greatCircle, 0.0, 0.15);
         }
 
-        [Theory]
-        [InlineData(1.0001e-3, 10, true)]
-        [InlineData(0.9999e-3, 10, false)]
-        [InlineData(double.NaN, 10, false)]
-        public void Geodesic_ErrorWarning_AboveOneTenThousandthOfTheExtent(double bound, double extent, bool warns)
-        {
-            string s = Commands.ErrorWarning(bound, extent); Assert.Equal(warns, s != null); if (warns) Assert.Contains("0.001", s);
-        }
-
         // two needles bound a slit: the first run states an error of 1.69, so the proven distances are given
         [Fact]
         public void Geodesic_PolyhedralMode_SaysWhetherTheDistancesAreProven_AndTheirError()
