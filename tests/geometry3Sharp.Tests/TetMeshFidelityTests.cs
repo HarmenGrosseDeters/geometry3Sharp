@@ -289,6 +289,50 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status); AssertSameTets(Run(plate, 0).Result, tm.Result); Assert.True(tm.Fidelity.VolumeError > 0.05); Assert.Equal(1, tm.Counts["fidelity_retries"]); Assert.Equal(40, tm.RelativeAlpha); Assert.Equal(600, tm.RelativeOffset);
         }
 
+        // a plate of 1 x 1 x 0.012: at the last wrap size the error is the offset's, so a third try with a finer offset follows it
+        static MeshTetrahedralization ThinPlate(DMesh3 m, int retries) { return Run(m, 0.05, t => { t.RelativeAlpha = 4; t.RelativeOffset = 240; t.FidelityRetries = retries; t.Improve = false; }); }
+        static DMesh3 Plate() { return Box(new Vector3d(0.5, 0.5, 0.006)); }
+
+        [Fact]
+        public void AFinerOffsetFollowsAThinPlate()
+        {
+            MeshTetrahedralization before = ThinPlate(Plate(), 2), tm = ThinPlate(Plate(), 3);
+            Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, before.Status); Assert.Equal(2, before.Counts["fidelity_retries"]); Assert.True(before.Fidelity.VolumeError > 0.1);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status); Assert.Equal(3, tm.Counts["fidelity_retries"]); Assert.Null(tm.Error); Assert.Null(TetMeshQuality.NotValidReason(tm.Result));
+            // the size of the second try, and an offset that is as fine as needed and not finer: the error meets the aim of 90 % of the limit
+            Assert.Equal(before.UsedAlpha, tm.UsedAlpha); Assert.InRange(before.UsedOffset / tm.UsedOffset, 2, 5); Assert.InRange(tm.Fidelity.VolumeError, 0.04, 0.0495);
+            Assert.Equal(4, tm.RelativeAlpha); Assert.Equal(240, tm.RelativeOffset); Assert.Equal(3, new MeshTetrahedralization(Plate()).FidelityRetries);
+            TetMesh3 first = tm.Result; Assert.True(tm.Compute()); AssertSameTets(first, tm.Result);
+        }
+
+        [Fact]
+        public void AFinerOffset_GivesTheSameAnswerForSimilarities()
+        {
+            MeshTetrahedralization first = null;
+            foreach (Similarity s in Similarity.All()) {
+                MeshTetrahedralization tm = ThinPlate(Invariance.Transformed(Plate(), s), 3); first = first ?? tm;
+                Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status);
+                if (s.IsExact) { AssertSameTets(first.Result, tm.Result, s.Scale); Assert.Equal(first.Fidelity.VolumeError, tm.Fidelity.VolumeError); }
+            }
+        }
+
+        // the numbers of the thin real models of #2964: only the first two get below 5 %
+        [Theory, InlineData(0.1750, 0.1408, 13), InlineData(0.0637, 0.0370, 2), InlineData(0.1230, 0.0438, 0), InlineData(0.1230, 0.0618, 0), InlineData(0.5849, 0.1394, 0)]
+        [InlineData(0.06, 0.06, 1.33), InlineData(0.06, 0.09, 2), InlineData(0.9, 0.899, 0), InlineData(0.8, 0.8, 17.8), InlineData(0.051, 0.0105, 0), InlineData(0.051, 0.0115, 2.1), InlineData(0.051, double.NaN, 0)]
+        public void AFinerOffsetIsTriedOnlyWhereItHelps(double error, double byOffset, double finer)
+        {
+            double f = MeshTetrahedralization.FinerOffset(error, byOffset, 0.05);
+            if (finer == 0) Assert.True(double.IsNaN(f), f.ToString()); else Assert.InRange(f, finer * 0.95, finer * 1.05);
+        }
+
+        [Fact]
+        public void AFinerOffsetIsNotTried_ForAFilledGapOrHole()
+        {
+            // a plate with a hole of a tenth of alpha: the volume is right, the hole is filled at every size
+            MeshTetrahedralization tm = Run(Drilled(0.004), 0.05, t => { t.RelativeAlpha = 8; t.RelativeOffset = 900; t.Improve = false; t.RequireSameTopology = true; });
+            Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status); Assert.Equal(2, tm.Counts["fidelity_retries"]);
+        }
+
         // a plate with a through hole, narrower than the default alpha, whose volume is small
         static DMesh3 Drilled(double hole, double shift = 0)
         {
