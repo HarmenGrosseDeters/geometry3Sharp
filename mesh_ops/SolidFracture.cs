@@ -90,10 +90,9 @@ namespace g3
 
         /// <summary>
         /// True if the last result was computed with every seed moved by up to 1e-7 of the solid's diagonal along each axis. That is done
-        /// when the cells of the seeds as given give pieces that are not clean, eg where a cut only touches a cavity, or
-        /// where many seeds lie on one circle. Seeds close to each other for their distance from the solid move less, and all
-        /// cells are shifted together by up to 1e-7 of the diagonal, so that no cut lands in another place. The moves are the
-        /// same on every platform.
+        /// when the cells of the seeds as given give pieces that are not clean, eg where a cut only touches a cavity. Seeds close
+        /// to each other for their distance from the solid move less, and all cells are shifted together by up to 1e-7 of the
+        /// diagonal, so that no cut lands in another place. The moves are the same on every platform.
         /// </summary>
         public bool SeedsMoved { get; private set; }
 
@@ -206,27 +205,20 @@ namespace g3
         public bool Compute()
         {
             SeedsMoved = false;
-            EdgesStopped = false;
+            Joined = false;
             for (int attempt = 0; ; ++attempt) {
-                if (compute(attempt, attempt == 0))
+                if (compute(attempt))
                     return true;
-                if (Status != SolidFractureStatus.PartitionFailed)
+                if (Status != SolidFractureStatus.PartitionFailed || attempt == 2)
                     return false;
-                if (attempt == 2)
-                    break;
                 SeedsMoved = true;
             }
-            if (!EdgesStopped)
-                return false;
-            // no moved seeds worked: split the given seeds after all, however long rounding takes
-            SeedsMoved = false;
-            return compute(0, false);
         }
 
-        /// <summary>The first attempt of the last Compute() was given up before the split (cell edges on each other).</summary>
-        internal bool EdgesStopped { get; private set; }
+        /// <summary>Cell corners of the last Compute() that lie on other cell edges were joined to them before the split.</summary>
+        internal bool Joined { get; private set; }
 
-        bool compute(int attempt, bool checkEdges)
+        bool compute(int attempt)
         {
             Status = SolidFractureStatus.NotComputed;
             Error = null;
@@ -294,7 +286,7 @@ namespace g3
                 }
                 seeds = moved;
             }
-            if (!build_cells(checkEdges, seeds, cellShift, solidBox, allBox, out cells, out cellSeed))
+            if (!build_cells(attempt == 0, seeds, cellShift, solidBox, allBox, out cells, out cellSeed))
                 return false;
             if (Cancellation.IsCancellationRequested)
                 return fail(SolidFractureStatus.Cancelled, "cancelled");
@@ -418,7 +410,7 @@ namespace g3
 
         // ---- the cells ----
 
-        bool build_cells(bool checkEdges, IReadOnlyList<Vector3d> seeds, Vector3d shift, AxisAlignedBox3d solidBox, AxisAlignedBox3d allBox, out List<DMesh3> cells, out List<int> cellSeed)
+        bool build_cells(bool lookForEdges, IReadOnlyList<Vector3d> seeds, Vector3d shift, AxisAlignedBox3d solidBox, AxisAlignedBox3d allBox, out List<DMesh3> cells, out List<int> cellSeed)
         {
             cells = new List<DMesh3>();
             cellSeed = new List<int>();
@@ -443,12 +435,7 @@ namespace g3
                 siteSeed[v] = i;
             }
 
-            // one vertex per tetrahedron, its circumcentre; equal or nearly equal ones (cospherical sites) are one vertex
-            var points = new List<Vector3d>();
-            var cellPoint = new Dictionary<int, int>();
-            // (at least a few units of the last place of the coordinates: rounding alone moves a vertex that far)
-            double tolerance = Math.Max(1e-10 * solidBox.DiagonalLength, largest_coordinate(solidBox) * (8 * MathUtil.Epsilon));
-            var welder = new Welder(tolerance, solidBox.Center, points);
+            var centres = new List<KeyValuePair<int, Vector3d>>();
             var edges = new SortedDictionary<long, int>();
             foreach (int c in delaunay.CellIndices()) {
                 if (Cancellation.IsCancellationRequested)
@@ -458,7 +445,7 @@ namespace g3
                     delaunay.GetVertex(sites.c), delaunay.GetVertex(sites.d));
                 if (!cc.IsFinite)
                     return fail(SolidFractureStatus.InvalidInput, "a cell vertex is beyond the range of double");
-                cellPoint[c] = welder.Add(cc + shift);
+                centres.Add(new KeyValuePair<int, Vector3d>(c, cc + shift));
                 for (int a = 0; a < 3; ++a) {
                     for (int b = a + 1; b < 4; ++b) {
                         int i = delaunay.CellVertex(c, a), j = delaunay.CellVertex(c, b);
@@ -472,11 +459,131 @@ namespace g3
                 }
             }
 
+            // one vertex per tetrahedron, its circumcentre; equal or nearly equal ones (cospherical sites) are one vertex
+            // (at least a few units of the last place of the coordinates: rounding alone moves a vertex that far)
+            double tolerance = Math.Max(1e-10 * solidBox.DiagonalLength, largest_coordinate(solidBox) * (8 * MathUtil.Epsilon));
+            double reach = Math.Max(1e-7 * solidBox.DiagonalLength, tolerance);
+            if (!cell_faces(delaunay, centres, edges, tolerance, solidBox.Center, out List<Vector3d> points, out List<Ring> rings))
+                return false;
+            // a vertex on another edge, as where many seeds lie on one circle: the faces there are slivers that the partition
+            // cannot round, or only very slowly. For the seeds as given, nearly equal vertices are then one and every edge
+            // takes in the vertices on it, within a wider reach. Where that leaves vertices just beyond the reach the slivers
+            // have a width, and the seeds are moved instead. Moved seeds keep their cells
+            var finder = new OnEdge(points, Math.Max(1e-9 * solidBox.DiagonalLength, tolerance));
+            if (lookForEdges && any_on_an_edge(finder, rings, null)) {
+                if (!cell_faces(delaunay, centres, edges, reach, solidBox.Center, out List<Vector3d> joined, out List<Ring> joinedRings))
+                    return false;
+                var narrow = new OnEdge(joined, reach);
+                var wide = new OnEdge(joined, 10 * reach);
+                // (only corners within the solid's box decide: far out, where no cut meets the solid, corners are less exact)
+                AxisAlignedBox3d around = solidBox;
+                around.Expand(1e-9 * solidBox.DiagonalLength);
+                if (!joinedRings.Any(r => Enumerable.Range(0, r.Points.Length).Any(k =>
+                        wide.Between(r.Points[k], r.Next(k)).Count(v => around.Contains(joined[v]))
+                            > narrow.Between(r.Points[k], r.Next(k)).Count(v => around.Contains(joined[v]))))) {
+                    Joined = true;
+                    points = joined;
+                    rings = joinedRings;
+                    finder = narrow;
+                } else {
+                    if (any_on_an_edge(finder, rings, v => around.Contains(points[v])))
+                        return fail(SolidFractureStatus.PartitionFailed, "cell edges lie on each other");
+                }
+            }
+
             var faces = new List<Index3i>[siteSeed.Count];
             for (int v = 8; v < faces.Length; ++v)
                 faces[v] = new List<Index3i>();
+            var corners = new List<int>();
+            foreach (Ring ring in rings) {
+                if (Cancellation.IsCancellationRequested)
+                    return fail(SolidFractureStatus.Cancelled, "cancelled");
+                corners.Clear();
+                bool centred = false;
+                if (Joined) {
+                    // the same vertices go into an edge in every face that has it, so the cell surfaces stay closed and
+                    // still cancel between neighbours; a face that falls back onto a line disappears from both cells
+                    for (int k = 0; k < ring.Points.Length; ++k) {
+                        int a = ring.Points[k];
+                        corners.Add(a);
+                        List<int> inside = finder.Between(a, ring.Next(k));
+                        centred |= inside.Count > 0;
+                        corners.AddRange(inside);
+                    }
+                    remove_spikes(corners);
+                } else {
+                    corners.AddRange(ring.Points);
+                }
+                if (corners.Count < 3)
+                    continue;
+
+                int first = 0;
+                for (int k = 1; k < corners.Count; ++k) {
+                    if (corners[k] < corners[first])
+                        first = k;
+                }
+                // a fan from a corner has flat triangles where three corners are on a line: then from the middle
+                for (int k = 1; Joined && !centred && k + 1 < corners.Count; ++k) {
+                    Vector3d x = points[corners[first]], y = points[corners[(first + k) % corners.Count]],
+                        z = points[corners[(first + k + 1) % corners.Count]];
+                    double longest = Math.Max(x.Distance(y), Math.Max(y.Distance(z), z.Distance(x)));
+                    centred = !((y - x).Cross(z - x).Length > reach * longest);
+                }
+                int i = ring.A, j = ring.B;
+                if (centred) {
+                    Vector3d sum = Vector3d.Zero;
+                    foreach (int v in corners)
+                        sum += points[v];
+                    int middle = points.Count;
+                    points.Add(sum / corners.Count);
+                    for (int k = 0; k < corners.Count; ++k)
+                        add(faces, i, j, new Index3i(middle, corners[k], corners[(k + 1) % corners.Count]));
+                } else {
+                    for (int k = 1; k + 1 < corners.Count; ++k)
+                        add(faces, i, j, new Index3i(corners[first], corners[(first + k) % corners.Count], corners[(first + k + 1) % corners.Count]));
+                }
+            }
+
+            for (int v = 8; v < faces.Length; ++v) {
+                if (faces[v].Count == 0)
+                    continue;
+                var mesh = new DMesh3(false, false, false, false);
+                var map = new Dictionary<int, int>();
+                foreach (Index3i f in faces[v]) {
+                    var t = new Index3i(append(mesh, map, points, f.a), append(mesh, map, points, f.b), append(mesh, map, points, f.c));
+                    if (mesh.AppendTriangle(t.a, t.b, t.c) < 0) {
+                        // a third triangle at an edge (after welding): own vertices, the surface is the same
+                        mesh.AppendTriangle(mesh.AppendVertex(points[f.a]), mesh.AppendVertex(points[f.b]), mesh.AppendVertex(points[f.c]));
+                    }
+                }
+                // a surface has winding number 0 outside its bounding box, so a cell away from the solid changes nothing
+                if (!mesh.GetBounds().Intersects(solidBox))
+                    continue;
+                cells.Add(mesh);
+                cellSeed.Add(siteSeed[v]);
+            }
+            return true;
+        }
+
+        // a face of the Voronoi diagram between the sites A < B: its vertices in rotation order about A -> B
+        struct Ring
+        {
+            public int A, B;
+            public int[] Points;
+
+            public int Next(int k) => Points[(k + 1) % Points.Length];
+        }
+
+        bool cell_faces(Delaunay3 delaunay, List<KeyValuePair<int, Vector3d>> centres, SortedDictionary<long, int> edges, double tolerance, Vector3d origin,
+            out List<Vector3d> points, out List<Ring> rings)
+        {
+            points = new List<Vector3d>();
+            rings = new List<Ring>();
+            var cellPoint = new Dictionary<int, int>();
+            var welder = new Welder(tolerance, origin, points);
+            foreach (KeyValuePair<int, Vector3d> centre in centres)
+                cellPoint[centre.Key] = welder.Add(centre.Value);
             var ring = new List<int>();
-            var segments = new HashSet<(int, int)>();
             foreach (KeyValuePair<long, int> edge in edges) {
                 int i = (int)(edge.Key >> 32), j = (int)(uint)edge.Key;
                 // the face of the Voronoi diagram between i and j: the circumcentres of the tetrahedra around the edge,
@@ -502,81 +609,99 @@ namespace g3
                     ring.RemoveAt(ring.Count - 1);
                 if (ring.Count < 3)
                     continue;
-                for (int k = 0; k < ring.Count; ++k) {
-                    int p = ring[k], q = ring[(k + 1) % ring.Count];
-                    segments.Add(p < q ? (p, q) : (q, p));
-                }
-
-                int first = 0;
-                for (int k = 1; k < ring.Count; ++k) {
-                    if (ring[k] < ring[first])
-                        first = k;
-                }
-                for (int k = 1; k + 1 < ring.Count; ++k) {
-                    var f = new Index3i(ring[first], ring[(first + k) % ring.Count], ring[(first + k + 1) % ring.Count]);
-                    if (f.a == f.b || f.b == f.c || f.a == f.c)
-                        continue;
-                    if (i >= 8)
-                        faces[i].Add(f);
-                    faces[j].Add(new Index3i(f.a, f.c, f.b));
-                }
-            }
-
-            if (checkEdges && a_vertex_on_an_edge(points, segments, solidBox)) {
-                EdgesStopped = true;
-                return fail(SolidFractureStatus.PartitionFailed, "cell edges lie on each other");
-            }
-
-            for (int v = 8; v < faces.Length; ++v) {
-                if (faces[v].Count == 0)
-                    continue;
-                var mesh = new DMesh3(false, false, false, false);
-                var map = new Dictionary<int, int>();
-                foreach (Index3i f in faces[v]) {
-                    var t = new Index3i(append(mesh, map, points, f.a), append(mesh, map, points, f.b), append(mesh, map, points, f.c));
-                    if (mesh.AppendTriangle(t.a, t.b, t.c) < 0) {
-                        // a third triangle at an edge (after welding): own vertices, the surface is the same
-                        mesh.AppendTriangle(mesh.AppendVertex(points[f.a]), mesh.AppendVertex(points[f.b]), mesh.AppendVertex(points[f.c]));
-                    }
-                }
-                // a surface has winding number 0 outside its bounding box, so a cell away from the solid changes nothing
-                if (!mesh.GetBounds().Intersects(solidBox))
-                    continue;
-                cells.Add(mesh);
-                cellSeed.Add(siteSeed[v]);
+                rings.Add(new Ring { A = i, B = j, Points = ring.ToArray() });
             }
             return true;
         }
 
-        // a cell vertex inside another cell edge (near the solid): the faces around it are slivers that rounding
-        // works on for a long time, eg many seeds on one circle
-        static bool a_vertex_on_an_edge(List<Vector3d> points, HashSet<(int, int)> segments, AxisAlignedBox3d solidBox)
+        // some vertex (that counts) lies inside some edge
+        static bool any_on_an_edge(OnEdge finder, List<Ring> rings, Predicate<int> counts)
         {
-            double tol = 1e-9 * solidBox.DiagonalLength;
-            AxisAlignedBox3d near = solidBox;
-            near.Expand(tol);
-            var order = new List<int>();
-            for (int i = 0; i < points.Count; ++i) {
-                if (near.Contains(points[i]))
-                    order.Add(i);
-            }
-            order.Sort((a, b) => points[a].x.CompareTo(points[b].x));
-            var xs = order.Select(i => points[i].x).ToArray();
-            foreach ((int a, int b) in segments) {
-                Vector3d p = points[a], d = points[b] - p;
-                double length2 = d.LengthSquared;
-                double lo = Math.Min(p.x, points[b].x) - tol, hi = Math.Max(p.x, points[b].x) + tol;
-                int k = Array.BinarySearch(xs, lo);
-                for (k = k < 0 ? ~k : k; k < xs.Length && xs[k] <= hi; ++k) {
-                    int i = order[k];
-                    if (i == a || i == b)
-                        continue;
-                    double t = (points[i] - p).Dot(d) / length2;
-                    if (t > 0 && t < 1 && (p + t * d).Distance(points[i]) <= tol)
-                        return true;
+            foreach (Ring ring in rings) {
+                for (int k = 0; k < ring.Points.Length; ++k) {
+                    foreach (int v in finder.Between(ring.Points[k], ring.Next(k))) {
+                        if (counts == null || counts(v))
+                            return true;
+                    }
                 }
             }
             return false;
+        }
+
+        // the face's triangles for cell j, and turned over for cell i
+        static void add(List<Index3i>[] faces, int i, int j, Index3i f)
+        {
+            if (f.a == f.b || f.b == f.c || f.a == f.c)
+                return;
+            if (i >= 8)
+                faces[i].Add(f);
+            faces[j].Add(new Index3i(f.a, f.c, f.b));
+        }
+
+        // drops repeated corners and steps that go out and back the same way
+        static void remove_spikes(List<int> ring)
+        {
+            for (bool again = true; again && ring.Count > 1;) {
+                again = false;
+                for (int k = 0; k < ring.Count && ring.Count > 1; ++k) {
+                    int next = (k + 1) % ring.Count;
+                    if (ring[k] == ring[next]) {
+                        ring.RemoveAt(next);
+                        again = true;
+                    } else if (ring.Count > 2 && ring[k] == ring[(k + 2) % ring.Count]) {
+                        int other = (k + 2) % ring.Count;
+                        ring.RemoveAt(Math.Max(next, other));
+                        ring.RemoveAt(Math.Min(next, other));
+                        again = true;
+                    }
+                }
+            }
+        }
+
+        // the vertices within reach of the inside of an edge, from the lower end to the higher
+        sealed class OnEdge
+        {
+            readonly List<Vector3d> points;
+            readonly double reach;
+            readonly int[] order;
+            readonly double[] xs;
+            readonly Dictionary<(int, int), List<int>> known = new Dictionary<(int, int), List<int>>();
+
+            public OnEdge(List<Vector3d> points, double reach)
+            {
+                this.points = points;
+                this.reach = reach;
+                order = Enumerable.Range(0, points.Count).ToArray();
+                Array.Sort(order, (a, b) => points[a].x != points[b].x ? points[a].x.CompareTo(points[b].x) : a.CompareTo(b));
+                xs = order.Select(i => points[i].x).ToArray();
+            }
+
+            // in the order from a to b
+            public List<int> Between(int a, int b)
+            {
+                int low = Math.Min(a, b), high = Math.Max(a, b);
+                if (!known.TryGetValue((low, high), out List<int> list)) {
+                    var found = new List<(double, int)>();
+                    Vector3d p = points[low], d = points[high] - p;
+                    double length2 = d.LengthSquared;
+                    int k = Array.BinarySearch(xs, Math.Min(p.x, points[high].x) - reach);
+                    for (k = k < 0 ? ~k : k; k < xs.Length && xs[k] <= Math.Max(p.x, points[high].x) + reach; ++k) {
+                        int i = order[k];
+                        if (i == low || i == high)
+                            continue;
+                        double t = (points[i] - p).Dot(d) / length2;
+                        if (t > 0 && t < 1 && (p + t * d).Distance(points[i]) <= reach)
+                            found.Add((t, i));
+                    }
+                    found.Sort();
+                    known[(low, high)] = list = found.Select(f => f.Item2).ToList();
+                }
+                if (a == low)
+                    return list;
+                var reversed = new List<int>(list);
+                reversed.Reverse();
+                return reversed;
+            }
         }
 
         static bool even(int a, int b, int c, int d)
