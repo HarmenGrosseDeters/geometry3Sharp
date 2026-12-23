@@ -45,7 +45,8 @@ namespace g3
         /// </summary>
         public virtual bool Close()
         {
-            Close_Flat();
+            if (!close_flat())
+                return false;
             if (refused_input == null)
                 return true;
             Mesh.Copy(refused_input);
@@ -59,6 +60,14 @@ namespace g3
         /// </summary>
         public void Close_Flat()
         {
+            if (!close_flat())
+                throw new ArgumentOutOfRangeException(nameof(InitialBorderLoop),
+                    "no edge of the loop survives the remesh, and closing the loop straight gives no clean result");
+        }
+
+        // false: no result at all, the mesh is unchanged
+        bool close_flat()
+        {
             refused_input = null;
             double minlen, maxlen, avglen;
             MeshQueries.EdgeLengthStats(Mesh, out minlen, out maxlen, out avglen, 1000);
@@ -71,11 +80,10 @@ namespace g3
 
             // on a coarse mesh the remesh above can replace every edge of the loop, which used to throw here. Then
             // close the given loop on the unchanged mesh without remeshing or smoothing; if that does not give a clean
-            // result, the mesh stays as it was and this throws as before
+            // result, the mesh stays as it was
             if (refinedBorderEdges.Count == 0) {
                 Mesh.Copy(before);
-                if (CloseStraight())
-                    return;
+                return CloseStraight();
             }
 
             // find new border loop. try to find new loop containing edges from loop we refined in cleanup_boundary,
@@ -188,6 +196,7 @@ namespace g3
                     refused_input = before;
                 }
             }
+            return true;
         }
 
 

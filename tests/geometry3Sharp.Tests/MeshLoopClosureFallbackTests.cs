@@ -85,11 +85,13 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(m, again));
         }
 
-        static void AssertStillThrows(DMesh3 m, bool top, double planeY)
+        // Close returns false; Close_Flat, which has no return value, throws
+        static void AssertRefused(DMesh3 m, MeshLoopClosure close)
         {
             DMesh3 before = new DMesh3(m);
-            MeshLoopClosure close = Closure(m, top, planeY, Similarity.Identity);
-            Assert.Throws<ArgumentOutOfRangeException>(() => close.Close());
+            Assert.False(close.Close());
+            Assert.Equal("", Invariance.Difference(before, m));
+            Assert.Throws<ArgumentOutOfRangeException>(() => close.Close_Flat());
             Assert.Equal("", Invariance.Difference(before, m));
         }
 
@@ -97,9 +99,10 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(0)]
         [InlineData(2)]
-        public void PlaneNotBeyondTheMesh_ThrowsAndLeavesTheMesh(double planeY)
+        public void PlaneNotBeyondTheMesh_Refused(double planeY)
         {
-            AssertStillThrows(Tube(Circle(12), 6, Similarity.Identity), true, planeY);
+            DMesh3 m = Tube(Circle(12), 6, Similarity.Identity);
+            AssertRefused(m, Closure(m, true, planeY, Similarity.Identity));
         }
 
         // a U-shaped cross section, which a fan from the centre cannot cap: the outline is triangulated as it is
@@ -137,7 +140,7 @@ namespace geometry3Sharp.Tests
 
         // another part of the mesh lies between the loop and the plane
         [Fact]
-        public void SomethingInTheWay_ThrowsAndLeavesTheMesh()
+        public void SomethingInTheWay_Refused()
         {
             DMesh3 m = Tube(Circle(12), 6, Similarity.Identity);
             // a triangle across the wall of the extrusion, above the top loop at y = 2.8
@@ -146,9 +149,22 @@ namespace geometry3Sharp.Tests
             m.AppendTriangle(a, b, c);
             var top = new MeshBoundaryLoops(m).Loops.Single(l => l.Vertices.Contains(6 * 12));
             var close = new MeshLoopClosure(m, top) { FlatClosePlane = new Frame3f(new Vector3f(0, 4, 0), Vector3f.AxisY, 1) };
-            DMesh3 before = new DMesh3(m);
-            Assert.Throws<ArgumentOutOfRangeException>(() => close.Close());
-            Assert.Equal("", Invariance.Difference(before, m));
+            AssertRefused(m, close);
+        }
+
+        // a section without area has no cap
+        [Theory]
+        [InlineData(1, 0)]
+        [InlineData(1, 0.1)]
+        public void SectionWithoutArea_Refused(double width, double targetEdgeLen)
+        {
+            Vector2d[] line = new Vector2d[16];
+            for (int i = 0; i < line.Length; ++i)
+                line[i] = new Vector2d(width * Math.Cos(2 * Math.PI * i / line.Length), 0);
+            DMesh3 m = Tube(line, 4, Similarity.Identity, 1);
+            MeshLoopClosure close = Closure(m, false, -5, Similarity.Identity);
+            close.TargetEdgeLen = targetEdgeLen;
+            AssertRefused(m, close);
         }
 
         // the remesh finished, but moved or collapsed the other end of the tube (no exception): the straight closure
@@ -371,12 +387,12 @@ namespace geometry3Sharp.Tests
 
         // a wall triangle of the tube reaches up past its loop edge: the new wall would lie on it
         [Fact]
-        public void TriangleFoldedOntoTheWall_ThrowsAndLeavesTheMesh()
+        public void TriangleFoldedOntoTheWall_Refused()
         {
             DMesh3 m = Tube(Circle(12), 6, Similarity.Identity);
             Vector3d v = m.GetVertex(5 * 12);
             m.SetVertex(5 * 12, new Vector3d(v.x, 3.1, v.z));
-            AssertStillThrows(m, true, 4);
+            AssertRefused(m, Closure(m, true, 4, Similarity.Identity));
         }
 
         // a vertex of the outline lies on another of its edges: a cap would leave that edge open
