@@ -128,13 +128,10 @@ namespace g3 {
                     vNewPos = vA;
                 } else if (KeepNarrowGaps) {
                     vNewPos = vB;
-                    // a vertex of a knife edge only moves along that edge: the one beside it goes instead, and two of them join only over the edge itself
-                    if (on_knife_edge(mesh, a)) {
-                        if (on_knife_edge(mesh, b) == false) {
-                            iKeep = a; iCollapse = b;
-                            vNewPos = vA;
-                        } else if (is_folded_edge(mesh, edgeID) == false)
-                            goto abort_collapse;
+                    // a vertex on a knife edge stays: the one beside it goes instead
+                    if (on_knife_edge(mesh, a) && on_knife_edge(mesh, b) == false) {
+                        iKeep = a; iCollapse = b;
+                        vNewPos = vA;
                     }
                 } else
                     vNewPos = get_projected_collapse_position(iKeep, vNewPos);

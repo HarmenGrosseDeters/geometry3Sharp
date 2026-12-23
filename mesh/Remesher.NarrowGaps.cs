@@ -49,12 +49,10 @@ namespace g3
             return n >= 2;
         }
 
-        // the two triangles of the edge have nearly opposite normals
+        // the two triangles of an inner edge have nearly opposite normals
         internal static bool is_folded_edge(DMesh3 mesh, int eid)
         {
             Index2i et = mesh.GetEdgeT(eid);
-            if (et.b == DMesh3.InvalidID)
-                return false;
             Vector3d n0 = triangle_direction(mesh, et.a), n1 = triangle_direction(mesh, et.b);
             return n0.Dot(n1) < CosKnifeEdge * n0.Length * n1.Length;
         }
