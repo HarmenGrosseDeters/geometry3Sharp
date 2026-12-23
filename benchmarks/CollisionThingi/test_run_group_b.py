@@ -282,12 +282,13 @@ class PureStdlibJudgeTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 rgb.cmd_run(fake_args)
 
-        # _dedup_jsonl must reject mixed commit or harness_sha256 unless allow_mixed_commits=True
+        # _dedup_jsonl must reject mixed provenance (including library_dll_sha256) and missing keys
         with tempfile.TemporaryDirectory() as tmp:
             log = os.path.join(tmp, "sweeps.jsonl")
             base = {
                 "commit": "aaa", "library_commit": "bbb",
-                "harness_sha256": "h1", "driver_sha256": "d1", "judge_cpp_sha256": "j1",
+                "harness_sha256": "h1", "driver_sha256": "d1",
+                "judge_cpp_sha256": "j1", "library_dll_sha256": "dll1",
                 "idx": 0, "motion": "clear_hit", "conservative_verdict": "right", "exact_verdict": "right",
             }
             with open(log, "w", encoding="utf-8") as f:
@@ -298,6 +299,106 @@ class PureStdlibJudgeTests(unittest.TestCase):
             rows, p_mix = rgb._dedup_jsonl(log, lambda r: (r["idx"], r["motion"]), allow_mixed_commits=True)
             self.assertEqual(len(rows), 2)
             self.assertEqual(p_mix["harness_sha256"], ["h1", "h2"])
+
+            # Mixed library_dll_sha256 must also raise ValueError
+            log_dll = os.path.join(tmp, "sweeps_dll.jsonl")
+            with open(log_dll, "w", encoding="utf-8") as f:
+                f.write(json.dumps(base) + "\n")
+                f.write(json.dumps(dict(base, idx=1, library_dll_sha256="dll2")) + "\n")
+            with self.assertRaises(ValueError):
+                rgb._dedup_jsonl(log_dll, lambda r: (r["idx"], r["motion"]))
+
+            # Missing/empty provenance key must raise ValueError
+            log_miss = os.path.join(tmp, "sweeps_miss.jsonl")
+            no_dll = dict(base)
+            del no_dll["library_dll_sha256"]
+            with open(log_miss, "w", encoding="utf-8") as f:
+                f.write(json.dumps(base) + "\n")
+                f.write(json.dumps(dict(no_dll, idx=1)) + "\n")
+            with self.assertRaises(ValueError):
+                rgb._dedup_jsonl(log_miss, lambda r: (r["idx"], r["motion"]))
+
+        # is_git_dirty fails closed (True) if git invocation raises
+        with mock.patch.object(rgb.subprocess, "check_output", side_effect=OSError("git missing")):
+            self.assertTrue(rgb.is_git_dirty())
+
+    def test_positive_sep_wide_bracket_and_time_tol_zero(self):
+        # time_tol=0.0 must never return t_lo > t* (true t* = 0.5 for z = 0.501 -> -0.499, ms = 1e-3)
+        s = ((0.25, 0.25, 0.501), (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+        e = ((0.25, 0.25, -0.499), (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+        st, tlo, thi = rgb.independent_ccd_positive_sep(True, s, e, 1e-3, time_tol=0.0)
+        self.assertEqual(st, "hit")
+        self.assertLessEqual(tlo, 0.5)
+        self.assertGreaterEqual(thi, 0.5)
+
+        # Wide unconverged bracket [0.0, 1.0] must NEVER certify "right", while still catching definite errors
+        self.assertEqual(
+            rgb.classify_conservative_verdict("hit", None, "Collision", 0.999, 0.999, True, t_star_bracket=(0.0, 1.0))[0],
+            "judge_uncertain",
+        )
+        self.assertEqual(
+            rgb.classify_conservative_verdict("hit", None, "Collision", 0.0, 1.0, True, t_star_bracket=(0.0, 1.0))[0],
+            "judge_uncertain",
+        )
+        self.assertEqual(
+            rgb.classify_conservative_verdict("hit", None, "NoCollision", math.inf, math.inf, False, t_star_bracket=(0.0, 1.0))[0],
+            "missed_hit",
+        )
+        self.assertEqual(
+            rgb.classify_conservative_verdict("hit", None, "Collision", 0.8, 0.8, True, t_star_bracket=(0.0, 0.5))[0],
+            "wrong_toi",
+        )
+        # Missing/malformed bracket fails closed as judge_crash
+        self.assertEqual(
+            rgb.classify_conservative_verdict("hit", None, "Collision", 0.5, 0.5, True, t_star_bracket=None)[0],
+            "judge_crash",
+        )
+
+    def test_verdict_fail_closed_and_miss_collision_toi_check(self):
+        # Unexpected true_state must fail closed as judge_crash, never fall through to "miss" -> "right"
+        for bad_state in ("judge_timeout", None, "unknown_state"):
+            self.assertEqual(
+                rgb.classify_conservative_verdict(bad_state, None, "NoCollision", math.inf, math.inf, False)[0],
+                "judge_crash",
+            )
+            self.assertEqual(
+                rgb.classify_exact_verdict(bad_state, None, "NoCollision", math.inf, math.inf)[0],
+                "judge_crash",
+            )
+
+        # miss + Collision with invalid TOI/NCT must be false_hit even if g3_ok=True
+        self.assertEqual(
+            rgb.classify_conservative_verdict("miss", None, "Collision", math.nan, 0.5, True)[0],
+            "false_hit",
+        )
+        self.assertEqual(
+            rgb.classify_conservative_verdict("miss", None, "Collision", -1e-6, 0.5, True)[0],
+            "false_hit",
+        )
+        self.assertEqual(
+            rgb.classify_conservative_verdict("miss", None, "Collision", 0.6, 0.5, True)[0],
+            "false_hit",
+        )
+        self.assertEqual(
+            rgb.classify_conservative_verdict("miss", None, "Collision", 0.5, 1.0 + 1e-6, True)[0],
+            "false_hit",
+        )
+        self.assertEqual(
+            rgb.classify_conservative_verdict("miss", None, "Collision", 0.5, 0.5, True)[0],
+            "false_hit_within_g3",
+        )
+
+    def test_cli_disallows_abbrev_and_mutually_exclusive_flags(self):
+        # Abbreviated --sweeps / --queries (which silently cancelled out under allow_abbrev=True) must fail
+        with self.assertRaises(SystemExit) as cm:
+            rgb.main(["run", "--data-dir", "/nonexistent", "--split", "main", "--sweeps", "--queries"])
+        self.assertEqual(cm.exception.code, 2)
+        with self.assertRaises(SystemExit) as cm2:
+            rgb.main(["run", "--data-dir", "/nonexistent", "--split", "main", "--sweeps-only", "--queries-only"])
+        self.assertEqual(cm2.exception.code, 2)
+        with self.assertRaises(SystemExit) as cm3:
+            rgb.main(["summary", "--data", "/nonexistent", "--split", "main"])
+        self.assertEqual(cm3.exception.code, 2)
 
     def test_binary_g3cd_validation_and_resume_skip_missing_input(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -375,6 +476,27 @@ class FullSelfCheckTests(unittest.TestCase):
     def test_full_selfcheck_2_canaries_10_planted_errors(self):
         checks = rgb.run_selfcheck(verbose=False)
         self.assertEqual(len(checks), 12)
+
+    def test_judge_cpp_subnormal_normal_never_falsely_prunes_hit(self):
+        # Tiny triangle of side 1e-156 -> cross product has magnitude 1e-312 (subnormal!).
+        # Moving vertex passes from +1e150 through (2.5e-157, 2.5e-157, 0) at t = 0.5 to -1e150.
+        # Before frexp/ldexp rescaling, (128*eps*n1)*m_pair underflowed to 0.
+        import numpy as np
+        s_scale = 1e-156
+        a_s = np.array([[0.25 * s_scale, 0.25 * s_scale, 1e150], [0.0, 0.0, 1e150], [1.0, 0.0, 1e150]], dtype=np.float64)
+        a_e = np.array([[0.25 * s_scale, 0.25 * s_scale, -1e150], [0.0, 0.0, -1e150], [1.0, 0.0, -1e150]], dtype=np.float64)
+        a_t = np.array([[0, 1, 2]], dtype=np.int32)
+        a_edges = np.array([[0, 1], [1, 2], [2, 0]], dtype=np.int32)
+        b_s = np.array([[0.0, 0.0, 0.0], [s_scale, 0.0, 0.0], [0.0, s_scale, 0.0]], dtype=np.float64)
+        b_e = b_s.copy()
+        b_t = np.array([[0, 1, 2]], dtype=np.int32)
+        b_edges = np.array([[0, 1], [1, 2], [2, 0]], dtype=np.int32)
+        with tempfile.TemporaryDirectory() as tmp:
+            g3cc = os.path.join(tmp, "subnorm.g3cc")
+            rgb.write_g3cc(g3cc, a_s, a_e, a_t, a_edges, b_s, b_e, b_t, b_edges)
+            cands = rgb.run_judge_candidates(g3cc, pad=0.0, no_prefilter=False, do_static=True, timeout_s=15.0)
+            vf_a_pairs = {(int(r[0]), int(r[1])) for r in cands["vf_a"]}
+            self.assertIn((0, 0), vf_a_pairs)
 
 
 if __name__ == "__main__":

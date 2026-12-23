@@ -166,7 +166,7 @@ def is_git_dirty(pathspecs=None):
         out = subprocess.check_output(cmd, cwd=REPO, text=True).strip()
         return bool(out)
     except Exception:
-        return False
+        return True
 
 
 def git_sha(mark_dirty=True):
@@ -730,8 +730,7 @@ def _static_contact_at_exact_time(vf, e1_lin, e2_lin, r_lin, n_quad, t_exact):
         r = tuple(a0 + a1 * tf for a0, a1 in r_lin)
         return _static_contact_rational(vf, e1, e2, r)
 
-    # Algebraic root t* of irreducible polynomial S(t):
-    # First check coplanarity P(t*) == 0 (already true when t* is a root of P, also needed for coplanar checks)
+    # Algebraic root t* of irreducible polynomial S(t) (callers guarantee coplanarity P(t*) == 0):
     # Check if any component N_k(t*) != 0.
     for k in range(3):
         s_nk = t_exact.sign_of_poly(n_quad[k])
@@ -981,7 +980,7 @@ def _project_uv_omega_frac(vf, u, v):
 def _exact_lp_vertex_enumeration(vf, e1, e2, r):
     """Exact Fraction solver for min_{(u,v) in Omega} ||r - u*e1 - v*e2||_inf
     by enumerating all basic feasible vertices of the 3-variable (u, v, d) LP.
-    At most C(10, 3) = 120 3x3 linear systems — 100% exact, zero floating point."""
+    At most C(10, 3) = 120 (VF) or C(11, 3) = 165 (EE) 3x3 linear systems — 100% exact, zero floating point."""
     # Inequalities: a_u * u + a_v * v + a_d * d <= rhs
     ineqs = []
     for c in range(3):
@@ -1339,6 +1338,8 @@ def independent_ccd_positive_sep(vf, s_pts, e_pts, min_sep, hint_t=None, time_to
             if (t_mid_q - t0_q) > min_dt_frac:
                 heapq.heappush(heap, (t0_f, seq, t0_q, t_mid_q))
                 seq += 1
+            else:
+                return ("hit", t0_f, best_hit_t)
             continue
 
         # Sound exact Lipschitz pruning: for all t in [t0, t1], d*(t) >= d_lo - half_dt * m_vel > ms_frac.
@@ -1574,6 +1575,7 @@ def classify_conservative_verdict(
             return ("wrong_toi", f"out-of-range TOI={toi:.17g} or NearContactTime={near_contact_time:.17g}")
 
         # Strict G2 check: TOI <= t*
+        bracket_unconverged = False
         if t_star is not None:
             if t_star.compare_to_double(toi) < 0:
                 return ("wrong_toi", f"TOI={toi:.17g} > exact t*={t_star.approx_float():.17g} (violates G2)")
@@ -1581,9 +1583,15 @@ def classify_conservative_verdict(
             t_hi_ref = t_approx
             t_lo_ref = t_approx
         else:
+            if t_star_bracket is None or len(t_star_bracket) != 2:
+                return ("judge_crash", "missing t_star_bracket on positive-separation hit")
             t_lo_ref, t_hi_ref = t_star_bracket
+            if not (math.isfinite(t_lo_ref) and math.isfinite(t_hi_ref)) or t_lo_ref > t_hi_ref:
+                return ("judge_crash", f"invalid t_star_bracket={t_star_bracket!r}")
             if toi > t_hi_ref:
                 return ("wrong_toi", f"TOI={toi:.17g} > t*_hi={t_hi_ref:.17g} (violates G2)")
+            if (t_hi_ref - t_lo_ref) > 1e-6:
+                bracket_unconverged = True
 
         if near_contact_time < toi:
             return ("wrong_toi", f"NearContactTime={near_contact_time:.17g} < TOI={toi:.17g}")
@@ -1594,20 +1602,39 @@ def classify_conservative_verdict(
             # Permitted ONLY if justified by an independently verified G3-near contact at NearContactTime
             # close to TOI (e.g., shallow grazing entering G3 tolerance band before exact touch).
             if (near_contact_time - toi) <= 1e-4:
+                if bracket_unconverged:
+                    return (
+                        "judge_uncertain",
+                        f"unconverged positive-separation hit bracket width={t_hi_ref - t_lo_ref:.6g} > 1e-6",
+                    )
                 return ("right", "early conservative G3-near contact within tolerance band")
             return (
                 "wrong_toi",
                 f"t*-TOI={t_lo_ref - toi:.6g} > 1e-4 without justified G3-near contact near TOI "
                 f"(NCT-TOI={near_contact_time - toi:.6g}, g3_ok={g3_ok_at_near_contact})",
             )
+        if bracket_unconverged:
+            return (
+                "judge_uncertain",
+                f"unconverged positive-separation hit bracket width={t_hi_ref - t_lo_ref:.6g} > 1e-6",
+            )
         return ("right", "ok")
 
-    # true_state == "miss"
+    if true_state != "miss":
+        return ("judge_crash", f"unexpected true_state={true_state!r}")
+
     if lib_status == "NoCollision":
         return ("right", "ok")
     if lib_status == "IterationLimit":
         return ("refused", "IterationLimit on proven miss")
     if lib_status == "Collision":
+        if not (math.isfinite(toi) and math.isfinite(near_contact_time)):
+            return ("false_hit", "non-finite TOI or NearContactTime on false Collision")
+        if not (0.0 <= toi <= near_contact_time <= 1.0):
+            return (
+                "false_hit",
+                f"invalid TOI={toi:.17g} or NearContactTime={near_contact_time:.17g} on false Collision",
+            )
         if g3_ok_at_near_contact:
             return ("false_hit_within_g3", "conservative false positive within G3 bound")
         return ("false_hit", "reported Collision on proven miss violating G3 distance bound")
@@ -1644,7 +1671,9 @@ def classify_exact_verdict(true_state, t_star, lib_status, time_lo, time_hi):
             return ("wrong_toi", f"|TimeLo - t*|={abs(time_lo - t_approx):.6g} > 1e-12")
         return ("right", "ok")
 
-    # true_state == "miss"
+    if true_state != "miss":
+        return ("judge_crash", f"unexpected true_state={true_state!r}")
+
     if lib_status == "NoCollision":
         return ("right", "ok")
     if lib_status == "Collision":
@@ -1768,16 +1797,22 @@ def judge_sweep_exact(
                 if c.get("kind") == "vf":
                     foa = bool(c["first_of_a"])
                     vid = int(c["v"])
-                    t_verts = c["tri"]
+                    tid = int(c["second"])
                     if foa:
+                        if not (0 <= vid < len(a_start) and 0 <= tid < len(b_tris)):
+                            continue
+                        t_verts = b_tris[tid]
                         s = (a_start[vid], b_start[t_verts[0]], b_start[t_verts[1]], b_start[t_verts[2]])
                         e = (a_end[vid], b_end[t_verts[0]], b_end[t_verts[1]], b_end[t_verts[2]])
-                        tested_vf_a.add((vid, int(c["second"])))
+                        tested_vf_a.add((vid, tid))
                     else:
+                        if not (0 <= vid < len(b_start) and 0 <= tid < len(a_tris)):
+                            continue
+                        t_verts = a_tris[tid]
                         s = (b_start[vid], a_start[t_verts[0]], a_start[t_verts[1]], a_start[t_verts[2]])
                         e = (b_end[vid], a_end[t_verts[0]], a_end[t_verts[1]], a_end[t_verts[2]])
-                        tested_vf_b.add((vid, int(c["second"])))
-                    try_pair(True, s, e, ("vf", foa, vid, int(c["second"])))
+                        tested_vf_b.add((vid, tid))
+                    try_pair(True, s, e, ("vf", foa, vid, tid))
                 elif c.get("kind") == "ee":
                     e1 = c["e1"]
                     e2 = c["e2"]
@@ -3045,6 +3080,8 @@ def cmd_run(args):
                         q0_budget = max(0.05, min(QUERY_BATCH_TIMEOUT_S, PAIR_TIMEOUT_S - (time.monotonic() - pair_t0)))
                         try:
                             q0_out = run_csharp_queries(q0_path, timeout_s=q0_budget)["results"]
+                            if len(q0_out) != len(q0_items):
+                                raise RuntimeError(f"driver returned {len(q0_out)} query results for {len(q0_items)} inputs")
                         except subprocess.TimeoutExpired:
                             for qi, (vf_flag, _, _, tag) in enumerate(q0_items):
                                 rows_q0.append({
@@ -3110,7 +3147,19 @@ def cmd_run(args):
                         done_q0.add((idx, m))
 
                     if need_qms_m and n_qms > 0:
-                        qms_items = selected[:n_qms]
+                        vf_sel = [x for x in selected if x[0]]
+                        ee_sel = [x for x in selected if not x[0]]
+                        want_vf = n_qms // 2
+                        want_ee = n_qms - want_vf
+                        qms_items = vf_sel[:want_vf] + ee_sel[:want_ee]
+                        if len(qms_items) < n_qms:
+                            used_tags = {x[3] for x in qms_items}
+                            for x in selected:
+                                if len(qms_items) >= n_qms:
+                                    break
+                                if x[3] not in used_tags:
+                                    qms_items.append(x)
+                                    used_tags.add(x[3])
                         qms_path = os.path.join(work_dir, f"qms_{idx}_{m}.g3q1")
                         write_g3q1(qms_path, [(x[0], x[1], x[2]) for x in qms_items], min_sep=1e-3, run_exact=False)
                         rows_qms = []
@@ -3118,6 +3167,8 @@ def cmd_run(args):
                         qms_budget = max(0.05, min(QUERY_BATCH_TIMEOUT_S, PAIR_TIMEOUT_S - (time.monotonic() - pair_t0)))
                         try:
                             qms_out = run_csharp_queries(qms_path, timeout_s=qms_budget)["results"]
+                            if len(qms_out) != len(qms_items):
+                                raise RuntimeError(f"driver returned {len(qms_out)} query results for {len(qms_items)} inputs")
                         except subprocess.TimeoutExpired:
                             for qi, (vf_flag, _, _, tag) in enumerate(qms_items):
                                 rows_qms.append({
@@ -3200,8 +3251,14 @@ def _dedup_jsonl(path, key_fn, allow_mixed_commits=False):
             by_key[key_fn(rec)] = rec
     rows = list(by_key.values())
     prov = {k: sorted({r[k] for r in rows if k in r and r[k]}) for k in _PROVENANCE_KEYS}
-    if not allow_mixed_commits:
-        for k in ("commit", "library_commit", "harness_sha256", "driver_sha256", "judge_cpp_sha256"):
+    if rows and not allow_mixed_commits:
+        for k in _PROVENANCE_KEYS:
+            missing = sum(1 for r in rows if not r.get(k))
+            if missing:
+                raise ValueError(
+                    f"Missing or empty {k} provenance in {missing}/{len(rows)} rows; "
+                    "rerun cleanly on a single commit or pass --allow-mixed-commits"
+                )
             if len(prov[k]) > 1:
                 raise ValueError(
                     f"Mixed {k} values detected in log ({prov[k]}); "
@@ -3219,7 +3276,8 @@ def _fmt_prov_banner(prov):
 
     return (
         f"commit={_one('commit', 0)} lib={_one('library_commit', 12)} "
-        f"harness={_one('harness_sha256')} driver={_one('driver_sha256')} judge_cpp={_one('judge_cpp_sha256')}"
+        f"harness={_one('harness_sha256')} driver={_one('driver_sha256')} "
+        f"judge_cpp={_one('judge_cpp_sha256')} dll={_one('library_dll_sha256')}"
     )
 
 
@@ -3246,6 +3304,11 @@ def summarize_sweeps(path, label, allow_mixed_commits=False):
     if any(c.endswith("-dirty") for c in prov.get("commit", [])):
         print("  WARNING: dirty commit recorded in log!")
 
+    known_sweep_verdicts = {
+        "right", "missed_hit", "false_hit", "false_hit_within_g3",
+        "wrong_toi", "refused", "timeout", "crash",
+        "judge_timeout", "judge_crash", "judge_uncertain", "missing_input",
+    }
     for mode, vkey, tkey in (
         ("MeshSweepCollision (conservative)", "conservative_verdict", "conservative_ms"),
         ("MeshSweepCollision (ExactCertification=true)", "exact_verdict", "exact_ms"),
@@ -3259,7 +3322,8 @@ def summarize_sweeps(path, label, allow_mixed_commits=False):
             n = len(grows)
             times = [r[tkey] for r in grows if isinstance(r.get(tkey), (int, float))]
             j_issues = cnt["judge_timeout"] + cnt["judge_crash"] + cnt["judge_uncertain"] + cnt["missing_input"]
-            extra = f" j_err={j_issues}" if j_issues else ""
+            other = sum(v for k, v in cnt.items() if k not in known_sweep_verdicts)
+            extra = (f" j_err={j_issues}" if j_issues else "") + (f" other={other}" if other else "")
             print(
                 f"    {gname:24s} | right={_fmt_rate_ci(cnt['right'], n)} | "
                 f"missed={cnt['missed_hit']} false={cnt['false_hit']} g3_fp={cnt['false_hit_within_g3']} "
@@ -3316,6 +3380,11 @@ def summarize_queries(path, label, has_exact=True, allow_mixed_commits=False):
     print(f"\n=== {label} (queries={len(flat)}, batches={len(rows)}, {_fmt_prov_banner(prov)}) ===")
     if any(c.endswith("-dirty") for c in prov.get("commit", [])):
         print("  WARNING: dirty commit recorded in log!")
+    known_query_verdicts = {
+        "right", "missed_hit", "false_hit", "false_hit_within_g3",
+        "wrong_toi", "refused", "timeout", "crash",
+        "judge_timeout", "judge_crash", "judge_uncertain", "missing_input",
+    }
     modes = [("ContinuousCollision", "c_verdict", "c_ms", "c_detail")]
     if has_exact:
         modes.append(("ExactContinuousCollision", "e_verdict", "e_ms", "e_detail"))
@@ -3329,7 +3398,8 @@ def summarize_queries(path, label, has_exact=True, allow_mixed_commits=False):
             n = len(grows)
             times = [q[tkey] for q in grows if isinstance(q.get(tkey), (int, float))]
             j_issues = cnt["judge_timeout"] + cnt["judge_crash"] + cnt["missing_input"]
-            extra = f" j_err={j_issues}" if j_issues else ""
+            other = sum(v for k, v in cnt.items() if k not in known_query_verdicts)
+            extra = (f" j_err={j_issues}" if j_issues else "") + (f" other={other}" if other else "")
             print(
                 f"    {gname:24s} | right={_fmt_rate_ci(cnt['right'], n)} | "
                 f"missed={cnt['missed_hit']} false={cnt['false_hit']} g3_fp={cnt['false_hit_within_g3']} "
@@ -3372,20 +3442,23 @@ def cmd_summary(args):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Group B collision benchmark & independent exact judge (#3423)")
+    ap = argparse.ArgumentParser(
+        description="Group B collision benchmark & independent exact judge (#3423)",
+        allow_abbrev=False,
+    )
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("selfcheck", help="Run mandatory 2-canary + 10-planted-error judge self-check")
+    sub.add_parser("selfcheck", help="Run mandatory 2-canary + 10-planted-error judge self-check", allow_abbrev=False)
 
-    p_plan = sub.add_parser("plan", help="Generate deterministic pilot/main/stress Thingi10K pair list")
+    p_plan = sub.add_parser("plan", help="Generate deterministic pilot/main/stress Thingi10K pair list", allow_abbrev=False)
     p_plan.add_argument("--data-dir", required=True)
 
-    p_fetch = sub.add_parser("fetch", help="Download Thingi10K meshes for a split")
+    p_fetch = sub.add_parser("fetch", help="Download Thingi10K meshes for a split", allow_abbrev=False)
     p_fetch.add_argument("--data-dir", required=True)
     p_fetch.add_argument("--split", choices=("pilot", "main", "stress"), required=True)
     p_fetch.add_argument("--cache-dir", default=None, help="Optional existing mesh cache directory to symlink from")
 
-    p_run = sub.add_parser("run", help="Run sweeps and/or direct queries for a split")
+    p_run = sub.add_parser("run", help="Run sweeps and/or direct queries for a split", allow_abbrev=False)
     p_run.add_argument("--data-dir", required=True)
     p_run.add_argument("--split", choices=("pilot", "main", "stress"), required=True)
     p_run.add_argument("--sweeps-only", action="store_true")
@@ -3395,9 +3468,9 @@ def main(argv=None):
     p_run.add_argument("--allow-dirty", action="store_true", help="Permit running on an uncommitted git tree")
     p_run.add_argument("--verbose", action="store_true", default=True)
 
-    p_sum = sub.add_parser("summary", help="Print verdict tables with 95%% Wilson intervals and timings")
+    p_sum = sub.add_parser("summary", help="Print verdict tables with 95%% Wilson intervals and timings", allow_abbrev=False)
     p_sum.add_argument("--data-dir", required=True)
-    p_sum.add_argument("--splits", nargs="+", default=["pilot", "main", "stress"])
+    p_sum.add_argument("--splits", nargs="+", choices=("pilot", "main", "stress"), default=["pilot", "main", "stress"])
     p_sum.add_argument("--allow-mixed-commits", action="store_true", help="Allow summarizing logs with mixed commits/hashes")
 
     args = ap.parse_args(argv)
@@ -3408,6 +3481,8 @@ def main(argv=None):
     elif args.cmd == "fetch":
         cmd_fetch(args)
     elif args.cmd == "run":
+        if args.sweeps_only and args.queries_only:
+            ap.error("--sweeps-only and --queries-only are mutually exclusive")
         args.do_sweeps = not args.queries_only
         args.do_queries = not args.sweeps_only
         cmd_run(args)

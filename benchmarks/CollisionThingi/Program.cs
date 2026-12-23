@@ -139,6 +139,11 @@ namespace CollisionThingi
                 }
             }
 
+            if (modes != "both" && modes != "conservative" && modes != "exact") {
+                Console.Error.WriteLine("unknown --modes value: " + modes);
+                return 2;
+            }
+
             G3ccScene scene = ReadG3cc(inPath);
             DMesh3 meshA = BuildMesh(scene.StartA, scene.TrisA);
             DMesh3 meshB = BuildMesh(scene.StartB, scene.TrisB);
@@ -285,6 +290,7 @@ namespace CollisionThingi
                 records.Capacity = (int)count;
                 for (uint i = 0; i < count; ++i) {
                     uint kind = br.ReadUInt32();
+                    if (kind != 0u && kind != 1u) throw new InvalidDataException("Invalid G3Q1 query kind: " + kind);
                     br.ReadUInt32(); // reserved
                     var s = new Vector3d[4];
                     var e = new Vector3d[4];
@@ -375,11 +381,11 @@ namespace CollisionThingi
                 var sc = new G3ccScene();
                 sc.StartA = ReadVecs(br, nVa);
                 sc.EndA = ReadVecs(br, nVa);
-                sc.TrisA = ReadInts(br, nTa * 3, nVa);
+                sc.TrisA = ReadInts(br, (long)nTa * 3L, nVa);
                 SkipBytes(br, (long)nEa * 8L);
                 sc.StartB = ReadVecs(br, nVb);
                 sc.EndB = ReadVecs(br, nVb);
-                sc.TrisB = ReadInts(br, nTb * 3, nVb);
+                sc.TrisB = ReadInts(br, (long)nTb * 3L, nVb);
                 SkipBytes(br, (long)nEb * 8L);
                 return sc;
             }
@@ -395,10 +401,12 @@ namespace CollisionThingi
             return arr;
         }
 
-        static int[] ReadInts(BinaryReader br, uint count, uint maxV)
+        static int[] ReadInts(BinaryReader br, long count, uint maxV)
         {
-            var arr = new int[count];
-            for (uint i = 0; i < count; ++i) {
+            if (count < 0 || count > int.MaxValue) throw new InvalidDataException("Index array length overflow");
+            int n = (int)count;
+            var arr = new int[n];
+            for (int i = 0; i < n; ++i) {
                 int v = br.ReadInt32();
                 if (v < 0 || (uint)v >= maxV) throw new InvalidDataException("Triangle index out of range");
                 arr[i] = v;

@@ -246,12 +246,12 @@ inline void outward_interval_coord(double s, double e, int k, double pad, double
         const double tk = static_cast<double>(k) / static_cast<double>(K_SUB);
         const double omt = 1.0 - tk;
         const double val = omt * s + tk * e;
-        const double m = std::fabs(s) + std::fabs(e);
+        const double m = std::max(std::fabs(s), std::fabs(e));
         if (m == 0.0) {
             lo = hi = 0.0;
         } else {
-            // Exact evaluation error <= 2*eps*m + min_sub; use 32*eps*m + 1e-290 + nextafter outward.
-            const double margin = 32.0 * DBL_EPSILON * m + 1e-290;
+            // Exact evaluation error <= 4*eps*max(|s|,|e|) + min_sub; use 64*eps*m + 1e-290 + nextafter outward.
+            const double margin = 64.0 * DBL_EPSILON * m + 1e-290;
             lo = std::nextafter(val - margin, -INF);
             hi = std::nextafter(val + margin, +INF);
         }
@@ -260,6 +260,10 @@ inline void outward_interval_coord(double s, double e, int k, double pad, double
         const double p = pad * (1.0 + 32.0 * DBL_EPSILON) + 1e-290;
         lo = std::nextafter(lo - p, -INF);
         hi = std::nextafter(hi + p, +INF);
+    }
+    if (!std::isfinite(lo) || !std::isfinite(hi)) {
+        lo = -DBL_MAX;
+        hi = DBL_MAX;
     }
     out_lo = lo;
     out_hi = hi;
@@ -364,7 +368,9 @@ struct SubBvh {
         std::nth_element(
             order.begin() + l, order.begin() + mid, order.begin() + r,
             [&](int32_t i, int32_t j) {
-                return prim_boxes[i].whole.center(axis) < prim_boxes[j].whole.center(axis);
+                const double ci = prim_boxes[i].whole.center(axis);
+                const double cj = prim_boxes[j].whole.center(axis);
+                return ci != cj ? ci < cj : i < j;
             });
         const int lc = build_rec(prim_boxes, l, mid);
         const int rc = build_rec(prim_boxes, mid, r);
@@ -447,7 +453,11 @@ struct StaticBvh {
         const int mid = l + n / 2;
         std::nth_element(
             order.begin() + l, order.begin() + mid, order.begin() + r,
-            [&](int32_t i, int32_t j) { return boxes[i].center(axis) < boxes[j].center(axis); });
+            [&](int32_t i, int32_t j) {
+                const double ci = boxes[i].center(axis);
+                const double cj = boxes[j].center(axis);
+                return ci != cj ? ci < cj : i < j;
+            });
         const int lc = build_rec(boxes, l, mid);
         const int rc = build_rec(boxes, mid, r);
         nodes[idx].left = lc;
@@ -489,14 +499,29 @@ inline double max_abs_vec(const Vec3& v) {
     return std::max({std::fabs(v.x), std::fabs(v.y), std::fabs(v.z)});
 }
 
+// Rescale direction vector n by an exact power of 2 so max(|nx|,|ny|,|nz|) lies in [0.5, 1.0).
+// Exact power-of-2 scaling introduces zero rounding error and eliminates left-associative
+// subnormal underflow in `128 * DBL_EPSILON * n1 * m_pair` when n is tiny and m_pair is huge.
+inline bool rescale_normal_pow2(const Vec3& n, Vec3& out_n, double& out_n1) {
+    const double n_inf = max_abs_vec(n);
+    if (!std::isfinite(n_inf) || n_inf == 0.0) return false;
+    int exp = 0;
+    std::frexp(n_inf, &exp);
+    out_n = {std::ldexp(n.x, -exp), std::ldexp(n.y, -exp), std::ldexp(n.z, -exp)};
+    out_n1 = std::fabs(out_n.x) + std::fabs(out_n.y) + std::fabs(out_n.z);
+    return std::isfinite(out_n1) && out_n1 >= 0.5;
+}
+
 // Sound half-space separation check for a convex hull of `nc` difference corners in R^3.
 // Each corner is `x(t_m) - y(t_m)` at dyadic t_m in [0, 1], so its coordinatewise evaluation error
 // is <= 4 * eps * M_pair + 1e-290.
-// For ANY fixed finite direction vector n, |fl(n . corner) - exact(n . corner)| <= 10 * eps * ||n||_1 * M_pair + 1e-285.
+// For ANY fixed finite direction vector n (rescaled to ||n||_inf in [0.5, 1)),
+// |fl(n . corner) - exact(n . corner)| <= 10 * eps * ||n||_1 * M_pair + 1e-285.
 // We use 128 * eps * ||n||_1 * M_pair + 1e-280 (more than 12x safety factor) + pad * ||n||_1.
-inline bool separated_along(const Vec3* corners, int nc, const Vec3& n, double m_pair, double pad) {
-    const double n1 = std::fabs(n.x) + std::fabs(n.y) + std::fabs(n.z);
-    if (!std::isfinite(n1) || n1 == 0.0) return false;
+inline bool separated_along(const Vec3* corners, int nc, const Vec3& n_raw, double m_pair, double pad) {
+    Vec3 n;
+    double n1 = 0.0;
+    if (!rescale_normal_pow2(n_raw, n, n1)) return false;
     const double tol = 128.0 * DBL_EPSILON * n1 * m_pair + pad * n1 * (1.0 + 32.0 * DBL_EPSILON) + 1e-280;
     if (!std::isfinite(tol)) return false;
     double mn = INF;
@@ -638,9 +663,10 @@ bool static_tri_separated(const Vec3 a[3], const Vec3 b[3]) {
         m = std::max(m, max_abs_vec(a[i]));
         m = std::max(m, max_abs_vec(b[i]));
     }
-    auto sep = [&](const Vec3& n) -> bool {
-        const double n1 = std::fabs(n.x) + std::fabs(n.y) + std::fabs(n.z);
-        if (!std::isfinite(n1) || n1 == 0.0) return false;
+    auto sep = [&](const Vec3& n_raw) -> bool {
+        Vec3 n;
+        double n1 = 0.0;
+        if (!rescale_normal_pow2(n_raw, n, n1)) return false;
         const double tol = 128.0 * DBL_EPSILON * n1 * m + 1e-280;
         if (!std::isfinite(tol)) return false;
         double amin = INF, amax = -INF, bmin = INF, bmax = -INF;
