@@ -394,7 +394,7 @@ namespace geometry3Sharp.Tests
         }
 
         // boxes of 4 x 4 x 1 above each other, the upper one inside out, and a tube from the open top of the lower one to that of the upper one: one closed surface that agrees with itself
-        static DMesh3 TwoBoxesWithATube()
+        internal static DMesh3 TwoBoxesWithATube()
         {
             var m = new DMesh3();
             var ids = new Dictionary<Vector3d, int>();
