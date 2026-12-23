@@ -46,11 +46,12 @@ namespace geometry3Sharp.Tests
 
         static void Without(Action run)
         {
-            MeshRoundingRepair.NoCornerRemovalOnThisThread = true;
+            // (nor the joint sample stage after it, which repairs some of these states)
+            MeshRoundingRepair.NoCornerRemovalOnThisThread = MeshRoundingRepair.NoJointSampleOnThisThread = true;
             try {
                 run();
             } finally {
-                MeshRoundingRepair.NoCornerRemovalOnThisThread = false;
+                MeshRoundingRepair.NoCornerRemovalOnThisThread = MeshRoundingRepair.NoJointSampleOnThisThread = false;
             }
         }
 
@@ -350,6 +351,7 @@ namespace geometry3Sharp.Tests
             ExactMeshBoolean op = Plates(n);
             AssertClean(op);
             Assert.True(op.Rounding.VertexRemovals > 0);
+            Assert.Equal(0, op.Rounding.JointSampleProposals);      // (what the removal repairs never gets to the sample stage)
             // (the same solid as the one the joint moves of the fixed corners repair, which only move vertices)
             ExactMeshBoolean moved = Plates(n, null, false, 0);
             AssertClean(moved);
