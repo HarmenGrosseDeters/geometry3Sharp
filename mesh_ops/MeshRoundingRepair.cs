@@ -796,6 +796,14 @@ namespace g3
         /// </summary>
         public bool IsClean { get { return RemainingIntersections == 0 && RemainingDegenerate == 0 && RemainingFalseContacts == 0 && crossed_left() == 0 && ScaleDisparity == 0 && ScaleNotFinite == false && OutsideRange == false && RemovedResolvable == 0; } }
 
+        /// <summary> the same settings and counts, for a copy of the mesh </summary>
+        internal MeshRoundingRepair WithMesh(DMesh3 mesh)
+        {
+            var r = (MeshRoundingRepair)MemberwiseClone();
+            r.Mesh = mesh;
+            return r;
+        }
+
         public MeshRoundingRepair(DMesh3 mesh)
         {
             Mesh = mesh;
