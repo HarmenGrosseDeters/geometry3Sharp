@@ -182,10 +182,12 @@ namespace g3
             Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0; MaxErrorBound = double.NaN;
             StopKey = StopMaxXi = StopWindowsXi = StopXiSeen = StopChordSlack = double.NaN; ReachedAtStop = XiAtStop = CovAtStop = ChordAtStop = null;
             try {
-                Proven = false; LastCheck = null; SecondWork = 0; kind = null; flat = null;
+                Proven = FirstRunReplaced = false; LastCheck = null; SecondWork = 0; kind = null; flat = null;
                 Status = Run(sourceVertices);
-                if (SecondAttempt && (Status == PolyhedralGeodesicStatus.DegenerateTriangles || Status == PolyhedralGeodesicStatus.WindowLimit || Status == PolyhedralGeodesicStatus.PartiallyReached))
+                if (SecondAttempt && !SecondOnlyChecks && (Status == PolyhedralGeodesicStatus.DegenerateTriangles || Status == PolyhedralGeodesicStatus.WindowLimit || Status == PolyhedralGeodesicStatus.PartiallyReached))
                     Status = TrySecond(Status);
+                else if (SecondAttempt && Status == PolyhedralGeodesicStatus.Ok && hasNarrow)
+                    Status = CheckFirst();
             } finally {
                 edgeA = edgeB = sideOpp = sideLeftE = sideRightE = sideLeftS = sideRightS = null;
                 sideCx = sideCy = null;
@@ -311,6 +313,8 @@ namespace g3
             // next to triangles below the resolution a distance can be far too short (within its own bound): such a mesh is answered only where the
             // bound shows every distance within BoundLimit of the extent (#3306)
             if (hasThin && worst > BoundLimit * extent) return PolyhedralGeodesicStatus.DegenerateTriangles;
+            BeforeEdges?.Invoke(dist);
+            if (AnEdgeContradicts(worst)) return PolyhedralGeodesicStatus.DegenerateTriangles;
             MaxErrorBound = Up(worst);
             for (int v = 0; v < n; ++v)
                 if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity) Report(v);
@@ -327,6 +331,24 @@ namespace g3
                 if (unreached > 0) { UnreachedVertices = unreached; return PolyhedralGeodesicStatus.PartiallyReached; }
             }
             return PolyhedralGeodesicStatus.Ok;
+        }
+
+        // the edge between two vertices is a path, so their distances differ by at most its length and the error of each. A larger difference proves that a
+        // distance is wrong by more than its bound: the way behind a flat vertex was lost, whose own value was too short by more than its bound (#3424)
+        internal Action<double[]> BeforeEdges;              // (for the tests: a planted error, in the units of the run)
+        bool AnEdgeContradicts(double worst)
+        {
+            for (int e = 0; e < elen.Length; ++e)
+                if (Mesh.IsEdge(e) && EdgeContradicts(dist[edgeA[e]], dist[edgeB[e]], elen[e], worst, maxDistU, cEps)) return true;
+            return false;
+        }
+
+        // beyond max nothing is computed: only that a vertex lies there is known. Not reached at all without a limit is PartiallyReached, not this
+        internal static bool EdgeContradicts(double da, double db, double length, double error, double max, double cEps)
+        {
+            double near = Math.Min(da, db), far = Math.Max(da, db);
+            if (double.IsPositiveInfinity(far) && double.IsPositiveInfinity(max)) return false;
+            return Math.Min(far, max) - error > near + length + error + 64 * cEps;
         }
 
         // no path is shorter than the straight line to the nearest source: a window's value next to slivers can be, by its error (#3320). A
@@ -1164,11 +1186,20 @@ namespace g3
                 double sgn = (ux * ry - uy * rx) > 0 ? -1 : 1;          // the orientation that puts S at y = csy <= 0
                 open = OpeningCharge(open, u0, u1, t0, t1, Ax, Ay, ux, uy, sgn, csx, csy, len, aIsP, dHop, snap0, snap1, ok0, ok1, w.B0, w.B1, xc);
             }
+            double gap = SnapExcess(left, snap0, snap1, sx, w.Sy, sy, xc, w.B0, w.B1, Px, Py, Qx, Qy);
             double o0, o1;
             if (aIsP) { o0 = u0; o1 = u1; } else { o0 = len - u1; o1 = len - u0; }
-            var cw2 = new Window { Side = s2 < 0 ? 0 : s2, Origin = w.Origin, B0 = o0, B1 = o1, Sx = csx, Sy = csy, Sigma = w.Sigma, Xi = w.Xi + open + dHop + cEps + Math.Max(w.Sy, 0) + pinXi, E = Ec, P = Pc };
+            var cw2 = new Window { Side = s2 < 0 ? 0 : s2, Origin = w.Origin, B0 = o0, B1 = o1, Sx = csx, Sy = csy, Sigma = w.Sigma, Xi = w.Xi + open + gap + dHop + cEps + Math.Max(w.Sy, 0) + pinXi, E = Ec, P = Pc };
             Finish(ref cw2, e2, s2);
         }
+
+        // The excess of a child that is closed onto the vertex c (its end Q for a left child, P for a right one) though the parent's interval [B0, B1] ends before
+        // xc, where the ray to c crosses the parent's edge (the closed clips at a flat c). The rays between the interval's end and c are not the window's, and
+        // the opening does not hold them: it opens the other end. The real path turns at the interval's end; from the ray through that end to c the detour
+        // grows, so c, which carries it as a record too, bounds it (#3424). Where the interval begins only beyond xc no ray reaches the child: the ray through
+        // the interval's end meets the line beyond c, the whole child is an opening, and OpeningCharge holds the detour
+        internal static double SnapExcess(bool left, bool snap0, bool snap1, double sx, double syP, double syV, double xc, double B0, double B1, double Px, double Py, double Qx, double Qy) =>
+            left ? (snap1 && xc > B1 ? PivotExcess(sx, syP, syV, B1, Qx, Qy) : 0) : (snap0 && xc < B0 ? PivotExcess(sx, syP, syV, B0, Px, Py) : 0);
 
         // the charge of an opening (GEODESICS.md A.7 rule 2 (e)): the smaller of rule 2's Lipschitz bound open = 2 errU and the larger of the low
         // and the high range's bound, each the smaller over the two pivots Xp_k = (t_k, 0) of the parent's frame (the clip ends, in the child's
@@ -1187,7 +1218,8 @@ namespace g3
             double e10 = EndE(a1, Hyp(x0 - p1x, p1y), c0, dHop), e11 = EndE(a1, Hyp(x1 - p1x, p1y), c1, dHop);
             // a snapped pivot at a flat c may lie up to Es beyond the parent's interval (the closed clips): the real path then turns at the
             // interval's end, which costs at most twice that gap more
-            double g0 = snap0 ? 2 * Math.Max(0, B0 - xc) : 0, g1 = snap1 ? 2 * Math.Max(0, xc - B1) : 0;
+            // (on either side of it: also where the whole clip lies beyond, a left child with xc < B0 or a right one with xc > B1, #3424)
+            double beyond = 2 * Math.Max(0, Math.Max(B0 - xc, xc - B1)), g0 = snap0 ? beyond : 0, g1 = snap1 ? beyond : 0;
             e00 += g0; e01 += g0; e10 += g1; e11 += g1;
             double lo0 = ok0 ? e00 : Math.Max(e00, e01), hi0 = ok0 ? e01 : Math.Max(e00, e01);
             double lo1 = ok1 ? e10 : Math.Max(e10, e11), hi1 = ok1 ? e11 : Math.Max(e10, e11);

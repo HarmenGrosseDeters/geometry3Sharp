@@ -1372,6 +1372,8 @@ An uncertain end next to a snapped end (ds = 0) runs to the side the clip parame
 - The path origin -> Xp -> x is real: Xp is in the parent's interval, so d(Xp) <= f_parent(Xp) + xi_parent by realisability, and Xp and x lie on one face.
 - So d(x) - f_child(x) <= xi_parent + E(x) + |S_parent - S_child|, with E(x) = |S Xp| + |Xp x| - |S x|.
 
+*Snapped ends (#3424).* The pivot of an end snapped to c is xc. Where xc lies outside the parent's interval, no real path turns there: 2 |B - xc| more, B the interval's nearer end; where the last ray ends before c the child also carries the excess of c (A.14).
+
 *Monotonicity.* The derivative of E along the edge is cos(angle at x towards Xp) - cos(angle towards S). It vanishes only where x, S and Xp are collinear, the same argument as `Dominated`: at the crossing c_k of that end ray, where E = 0. So E_k is decreasing below c_k and increasing above it.
 
 *The rule.* The points that need a charge lie outside both true crossings: [u0, min(c0, c1)] and [max(c0, c1), u1]. Between the crossings are the window's true rays.
@@ -1999,3 +2001,34 @@ path is found in plain double arithmetic and may be any path. `Distance` is this
 **Measured** (2026-12-22). Generated sheets with gaps of 1e-12 to 1e-3, bent and flat, 100,000 runs with known distances: of 14,396 refused runs 14,377 are answered, of 1,774 stopped ones 1,770; no distance outside its bounds; the
 83,830 `Ok` runs are unchanged. 7 Thingi10K models, raw and as marching cubes output (514 to 27,082 vertices): the second attempt, forced on all 14 meshes, proves all of them within 2e-8 of the extent, in at most 13 s. Attempts that pass the limit took 19 s on 90,000 vertices and 19 to 44 s on 490,000 (one core).
 Against wrong candidates: `PolyhedralGeodesicSecondAttemptTests` (nine kinds of faults, the two bounds themselves under small ones, a smooth wrong wave that a check by sampling accepts, NaN, holes).
+
+### A.14 Finished runs checked with the proven bounds (#3424)
+
+On meshes with needle triangles the first run can finish with distances far too long and a small error bound: 20 of 144,459 finished runs on generated meshes (doubled polygons, cones, saddles, fans; points down to 1e-13 apart),
+up to 0.7 of the extent, all with a smallest triangle height below 2e-11 of the extent. So where that height is at most `NarrowHeight` = 1e-9 of the extent, a finished run is followed by the second attempt of A.13:
+
+- proven, and each reported distance d lies in [lower - own, upper + own], own = the run's `MaxErrorBound` plus 1e-12 of the extent, and no vertex is left out whose upper bound is below `MaxDistance` by more than own: the first result stays, bit for bit, with its paths;
+- proven and contradicted: the proven result replaces it (`Proven`, no paths);
+- not proven at every vertex, but a bound contradicts it (each single bound of A.13 holds by itself): `DegenerateTriangles`;
+- otherwise the first result stays, unproven.
+
+**Measured** (2026-12-22, new seeds): of 106,791 finished runs 43 wrong ones were replaced and 1 refused, none is left; the others kept every bit. 842 of them could not be proven: the 558 of these compared with the exact distance were right, except the one refused.
+
+**The cause on meshes with normal triangles, corrected.** A flat vertex c lies about 1e-7 of the extent behind a corner that the path turns at (a saddle or boundary vertex). The clips at a flat c are closed: an end is snapped to c although the ray to c crosses the parent's edge outside the window's interval [B0, B1], within the end error.
+The record at c carried the cost of that (`BeyondExcess`, #1936), the child window did not. Such a child had xi 2e-12 with a true error of 2e-8 or more, cut the right windows on its edge, and everything behind c came out up to one extent too long. The real path turns at the interval's end B; its excess at a child's point x is E(x) = |S B| + |B x| - |S x|, 0 where the ray S -> B meets the child's line and growing away from there (A.7 (e)). Two cases:
+
+- *The last ray ends before c* (left child, xc > B1; right child, xc < B0). The ray over B meets the edge before c. Between them E grows towards c, so the excess of c bounds it: `SnapExcess`, added to the child's xi. The opening does not hold it, since errU belongs to the other end.
+- *No ray reaches the child* (left child, xc < B0; right child, xc > B1). The ray over B meets the line beyond c, the whole child is an opening, and E grows away from c. `OpeningCharge` holds it with the pivot B; but it takes the smaller of two pivots, and the other one, xc, is on no real path. Its surcharge 2 |B - xc| (a real path to xc turns at B) counted only the first case; now it counts both.
+
+**The edges tell (every mesh).** A run also ends `DegenerateTriangles` (then A.13 answers) when two distances differ by more than the length of the edge between them plus twice the run's error bound: the edge is a path, so one of them is certainly wrong. Cost: one pass over the edges. It proves an error, it does not find every one.
+
+**Measured** with a smallest height above 1e-9 of the extent, against closed forms or proven distances:
+
+| shapes | finished runs | wrong before | wrong now |
+|---|---|---|---|
+| cones, saddles, fans | 515,642 | 2 of the same draws | 0 |
+| plates of unit squares with holes, points 2^-20 to 2^-28 from the corners | 645,251 | about 1 in 400,000 | 0 |
+| plates around the two examples of the review, shifted and renumbered | 1,003,500 | about 1 in 450 | 0 |
+
+No edge refuses a run there any more. On 10 real models (100 runs) and 18 ordinary meshes (54 runs) every status, distance and number of windows stays the same. On meshes built from near coincidences about 1 in 1,400 finished runs now ends without an answer (114 of 161,075; mostly at the window limit, since a larger xi rules out less) and the second attempt takes over (without paths). With heights below 1e-9, 7 of 68,942 first runs are still wrong (all below 1e-14 of the extent, another cause, not traced); the comparison above is for these. `NarrowHeight` is measured, not proven.
+36 more wrong runs with heights below 1e-14, all that a second search found, are fixed as a test: each ends right or refused.
