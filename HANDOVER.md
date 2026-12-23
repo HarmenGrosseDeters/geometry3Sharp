@@ -798,3 +798,72 @@ Mandate (Harmen 00:07): work until morning, decide by the largest long-term bene
 - A measurement quoted for a PR must be on its current head.
 - No runner-guard exceptions: several small runs were allowed overnight while PRs waited for CI, some possibly through the guard's override; this crowded the runners. No real-data dispatch while 4 or more PRs wait on full-ci.
 - The coordinator session cannot read Actions runs; ask threads for run states.
+
+## 2026-12-23 (Berlin 07:15): since 12-22 07:10
+
+Read live: GitHub (merges, open PRs, issues, runs), the latest messages of the active threads, and the decision cards answered this morning.
+Owner answers of 12-22 are taken from the project's decision log, not re-read card by card. Times are Berlin.
+
+### Owner decisions (Harmen), 12-22
+Release and licence
+- 07:46-09:06 package licence field `BSL-1.0 AND MIT AND Zlib`; vendored MIT code stays with notices; three pieces replaced for licence reasons (PR 3315); zlib on the list of portable licences (13:20, 13:37).
+- 11:08-11:10 no NuGet package until the core is robust; prepare a GitHub release `geometry3Sharp.Robust` 2.0.0-beta.1 (Supported / Usable / Experimental); tag and release stay the owner's.
+Plan and process
+- 07:11 tets are an important feature; 07:14 exact-tet experiment reopened; 12:35 one bounded speed step; 15:36 exact work goes on; 18:01 the exact mesher as an option, off by default (#3297).
+- 07:48 feature groups split into now / later / leave; 08:49 Remesher and Reducer to "now"; 15:48 the "later" groups start, long runner workflows only after a sample proof, released by the coordinator and only when they do not block the queue (15:49).
+- 07:28 MiteredOffset distance limit 0.95 d (#2740).
+- 09:02 three Linux test shards rebalanced, net48 shard split. 09:05 pilots of up to 10 real models may run on a thread's cloud machine; larger runs and final numbers stay on runners.
+- 09:19 licence-only PRs need no full build. 10:07 no known-failures list for Nightly. 11:31 master batch every 3 h by a `batch` dispatch. 11:33 merge trains are back.
+- 16:57, 17:52 long right-or-wrong runs may go to the owner's own machine, each naming the decision it settles and the smallest sample.
+- 19:22 for batches of reviewed PRs a green Windows run by hand plus a green Linux run at the same commit may replace `full-ci` while runners are full; never a self-hosted runner.
+- 21:13 speed matters, quality a bit more.
+Behaviour
+- 11:12 alpha-wrap leak fix on by default (PR 3274). 11:17 and 12:23 geodesics refuse untrustworthy sliver meshes; 16:47 and 18:36: wrong answers are a no-go, a refusal is better.
+- 13:39-13:40 PrintPrep: surface hidden inside does not count as lost (PrintPrep only).
+- 15:34-15:42 stopped geodesic runs drop inaccurate values; repair refuses when it fills a real hollow; redo of collapsed parts stays opt-in.
+- 15:57 PR 3321 merges. 17:25 repair accepts a result matching the file as given, on by default, unclear orientation marked.
+- 18:39 the thin-blade exception leaves the Nightly fuzzer. 18:49 Minkowski keeps convex pieces plus exact union, higher limits after a test.
+- 19:02 large inside-out parts are kept by `RemoveSmallComponents`. 19:13 and 20:23 the tet mesher checks volume, holes and parts by default (PR 3390).
+- 20:08 the new sweep, with a few new refusals. 20:39 new remeshing order as default (PR 3395). 21:31 lignite demo accepts cuts through an already open seam wall.
+- 22:28 ARAP keeps its defaults, limit documented. 22:58 UV atlas: default `MaxCharts` 128 to 1024, full set before the merge. 23:06 mesh closing refuses broken results (PR 3418).
+
+### Owner decisions, 12-23 (cards answered from 07:02)
+- 07:02 a boolean result that still crosses itself is not clean; `StrictRounding` refuses (PR 3461, #3379).
+- 07:02 accept two new `InputRepair` refusals and merge PR 3404.
+- 07:03 MeshOffset default: repair missing surface and mark what stays (PRs 3397, 3445, 3491).
+- 07:03 merge both point-cloud refusals (PRs 3437, 3467).
+- 07:04 the faster Reducer two-sided check merges although some results differ (PR 3457). "Keep narrow gaps" becomes the default in Remesher, guarded remesh and `g3cli remesh` (PR to come).
+- 07:04 repair protects thin parts by default (PR 3396); the lost-surface mark is on as a note in the result (own PR to come).
+- 07:05 the new tet route comes in as an opt-in first try with today's mesher as fallback.
+- Earlier answer, time not checked: the straight loop-closure wall is the default (PR 3443).
+- Open cards: new Minkowski default (PR 3471) and merging flat walls in sweeps by default (thread "Make sweeps and Minkowski sums reliable").
+
+### Merges since 12-22 07:10 (136 PRs, GitHub search)
+#3238 #3241 #3243 #3259 #3260 #3261 #3262 #3264 #3265 #3268 #3271 #3274 #3276 #3284 #3287 #3290-#3296 #3298-#3305 #3307 #3309-#3311 #3313-#3319 #3321-#3324 #3326-#3328 #3331-#3334 #3337 #3339-#3341 #3343-#3345 #3347-#3356 #3358-#3361 #3363-#3365 #3367 #3368 #3370-#3375 #3377 #3378 #3380-#3382 #3385 #3386 #3388-#3392 #3394 #3395 #3398 #3399 #3403 #3405-#3410 #3416-#3420 #3422 #3425 #3427 #3433 #3439 #3440 #3447-#3450 #3458-#3460 #3462 #3464 #3466 #3469 #3473 #3475-#3477 #3480 #3484 #3487
+- #3260 was recorded as stopped on 12-22 and now counts as merged in the search; check what it brought.
+- Master was red once (run 51232554954, determinism ledger count after #3361 and #3398), fixed by #3475. A later batch dispatch on the same SHA showed success without running the suites (retro doubt 3, owner-only CI fix).
+
+### Open PRs (36 at 07:10) and what each waits for
+- In the merge queue: 3482, 3478 (building); 3493, 3404, 3444, 3443 (next shared build); 3457, 3456, 3490, 3453 (after its 100-model run), 3411.
+- Owner decision or real-data run: 3400, 3401, 3397, 3437, 3436, 3461, 3467, 3471, 3486 (merge queue's list; 3397, 3437, 3461 and 3467 were answered at 07:02-07:03 and are being prepared).
+- Stacked: 3445 and 3491 on 3397; 3431 on 3404 (second review, both real sets running); 3383 on the geodesic stack.
+- Drafts or in work: 3483 (after 3493 and 3456), 3481 (mutants, real models, second review), 3489 (quad thin walls), 3488 (PrintPrep, review CHANGES being fixed, then a card), 3396 (merging master, default on), 3393 (fifth review, then 400 files), 3434 (review, then 250 models), 3442 (needs exact review), 3401 and 3270 (convex decomposition), 3362 (measurement, not for merge).
+- Ready, no note found: 3438 (G lane benchmark), 3093 (rotation sweep design, gated).
+
+### Runner runs, registered or promised
+No single order is recorded. Running at 07:10: repair fidelity on master (51262898597), end-to-end boolean on the InputRepair branch (51255178165). Geodesics module check 51256579614 finished (success).
+Promised by their threads, in the order their preconditions are likely to be met:
+1. MeshOffset: rerun of 41 incomplete models plus 10 complete ones, after the review of 3491.
+2. PrintPrep: missing-volume check on the closed-skin passes, rules posted first (coordinator, before speed work).
+3. Repair: 400 files for 3393 after its review.
+4. UV atlas: 250 models, after the review of 3434.
+5. Convex decomposition: second random run (slot granted), after the push and second look.
+6. MiteredOffset speed: 15 models, after its draft PR.
+7. MiteredOffset refusals: 300 models / 1,800 offsets, after 3456 and 3483 are merged.
+
+### Lessons and watch items
+- Open wrong successes belong in the release notes and need one label (retro R1223-1).
+- PrintPrep C = 99.04 % is preliminary until the volume check on skin passes (R1223-2).
+- Two PRs green alone can be red together (3361 and 3398); a later batch must not show success over a red run (R1223-3, owner).
+- A handover entry is due at every merge batch; this one was missing for a day (R1222-1, R1219-1).
+- The parallel mode ends 2026-12-24; then the week plan's thread and review caps apply again. Open PRs need an owner and a next step before that.
