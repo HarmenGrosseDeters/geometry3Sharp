@@ -925,8 +925,8 @@ namespace geometry3Sharp.Tests
             Assert.True(defaults.JoinConvexPatches);
             Assert.Equal(32, defaults.SingleArrangementPatchLimit);
             Assert.Equal(2000000, defaults.MaxConvexPointPairs);
-            Assert.Equal(3000, defaults.MaxPatchHulls);
-            Assert.Equal(900000L, defaults.MaxArrangementPieces);
+            Assert.Equal(6000, defaults.MaxPatchHulls);
+            Assert.Equal(4000000L, defaults.MaxArrangementPieces);
             Assert.True(defaults.SafeRounding);
             Assert.False(defaults.StrictRounding);
             Assert.Equal(1e-5, defaults.RoundingMaxDisplacement);

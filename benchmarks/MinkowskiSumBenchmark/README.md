@@ -19,7 +19,7 @@ dotnet run -c Release --project benchmarks/MinkowskiSumBenchmark -- --dir <thing
 - `--repair-open`: optional separate stratum repairing open/inverted inputs via `MeshRobustRepair` before running.
 - `--pow2-checks <N>`: number of closed models verified bit-for-bit under `2^-10` and `2^10` scaling (default `3`).
 - `--canaries-only`: run only the procedural canaries (`cube+cube`, `lshape+cube`, `icosphere320+cube`, `sphere300+ico12`, `sphere300+cube`).
-- Note: the benchmark sets `MaxPatchHulls = 20000` (library default `3000`) and `MaxArrangementPieces = 0` (library default `900000`, cumulative across all union calls) to measure the curved-mesh scaling knee beyond the default budgets.
+- Note: the benchmark sets `MaxPatchHulls = 20000` (library default `6000`) and `MaxArrangementPieces = 0` (library default `4000000`, cumulative across all union calls) to measure the curved-mesh scaling knee beyond the default budgets.
 
 ## Joined convex patches and groups of 4 (measured 2026-12-22)
 

@@ -566,6 +566,10 @@ namespace g3
                         for (int i = 0; i < faceGroups.Length; ++i)
                             if (faceGroups[i] == g)
                                 edges.Add(cc.FaceCrossings[i]);
+                    if (SearchWithinF != null && edges.Count == 0) {      // (a patch of a cell at the rim without a crossing of this part: no triangle uses it)
+                        pos[g] = mass[g] = centroid[g] = edgeCentroid[g] = cmin + 0.5 * csize * Vector3d.One;
+                        continue;
+                    }
                     pos[g] = solve_qef(qefSolver, cmin, csize, edges, hpoints, hnormals, out mass[g], out plane[g], out feature[g]);
                     foreach (int ci in edges) {
                         centroid[g] += hpoints[ci];
@@ -826,7 +830,8 @@ namespace g3
             // safety net: closed results must have positive volume (relative to the center: results with
             // holes are not closed)
             Vector3d center = Bounds.Center;
-            if (Mesh.TriangleCount > 0 && MeshMeasurements.VolumeArea(Mesh, Mesh.TriangleIndices(), (vid) => Mesh.GetVertex(vid) - center).x < 0)
+            ResultReversed = ReverseResult ?? (Mesh.TriangleCount > 0 && MeshMeasurements.VolumeArea(Mesh, Mesh.TriangleIndices(), (vid) => Mesh.GetVertex(vid) - center).x < 0);
+            if (ResultReversed)
                 Mesh.ReverseOrientation(false);
             phase("mesh");
             if (GenerateFinished != null)
@@ -1930,7 +1935,7 @@ namespace g3
                             crossings.Add(e);
                             for (int q = 0; q < 4; ++q) {
                                 Cell nc;
-                                if (quadrant_cell(e, q, out nc) && visited.Add(cell_key(nc))) {
+                                if (quadrant_cell(e, q, out nc) && (SearchWithinF == null || !nc.Coarse || SearchWithinF(fdiv(nc.Min, F))) && visited.Add(cell_key(nc))) {
                                     cells.Add(nc);
                                     allCells.Add(nc);
                                 }
@@ -3367,6 +3372,12 @@ namespace g3
         /// area below 1e-12 of the squared box diagonal) calls degenerate; MeshOffset sets it to that threshold of its grid (#2211).
         /// </summary>
         internal double AreaFloor;
+        /// <summary> the last result was turned over (its volume was negative) </summary>
+        internal bool ResultReversed { get; private set; }
+        /// <summary> set for a part of a surface, whose volume means nothing: as the whole surface was (ResultReversed) </summary>
+        internal bool? ReverseResult;
+        /// <summary> sparse mode, for a part of a surface: the search goes on only into coarse cells where this holds (else along the whole connected surface); the vertices of the cells at the rim are not those of the whole </summary>
+        internal Func<Vector3i, bool> SearchWithinF;
         bool below_floor(Vector3d a, Vector3d b, Vector3d c) { return BelowFloor(AreaFloor, a, b, c); }
         /// <summary> (tests) the triangle's area (half the length of the cross product) is below floor; floor 0 is off </summary>
         internal static bool BelowFloor(double floor, Vector3d a, Vector3d b, Vector3d c) { return floor > 0 && 0.5 * (b - a).Cross(c - a).Length < floor; }
