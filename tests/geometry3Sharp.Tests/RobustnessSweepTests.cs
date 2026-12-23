@@ -154,6 +154,8 @@ namespace geometry3Sharp.Tests
             new Op { Name = "AutoHoleFill", Type = typeof(AutoHoleFill), Input = HoledSphere,
                 Run = (m, s, p) => new Sig(s) { Failed = new AutoHoleFill(m, Hole(m)).Apply() == false }.Mesh("mesh", m) },
             new Op { Name = "SmoothedHoleFill", Type = typeof(SmoothedHoleFill), Input = HoledSphere, Param = 0.15, ParamName = "TargetEdgeLength", Tol = 1e-5, CountTol = 0.02,
+                Run = (m, s, p) => new Sig(s) { Failed = new SmoothedHoleFill(m, Hole(m)) { TargetEdgeLength = p, KeepSurroundings = false }.Apply() == false }.Mesh("mesh", m) },
+            new Op { Name = "SmoothedHoleFill.KeepSurroundings", Type = typeof(SmoothedHoleFill), Input = HoledSphere, Param = 0.15, ParamName = "TargetEdgeLength", Tol = 1e-5, CountTol = 0.02,
                 Run = (m, s, p) => new Sig(s) { Failed = new SmoothedHoleFill(m, Hole(m)) { TargetEdgeLength = p }.Apply() == false }.Mesh("mesh", m) },
             new Op { Name = "Reducer.TriangleCount", Type = typeof(Reducer), Input = () => Sphere(),
                 Run = (m, s, p) => { new Reducer(m).ReduceToTriangleCount(m.TriangleCount / 3); return new Sig(s).Mesh("mesh", m); } },
