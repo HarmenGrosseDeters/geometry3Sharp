@@ -44,20 +44,17 @@ jobs:
           G_QUESTION: ${{ inputs.question }}
           G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
           G_FULL_REASON: ${{ inputs.full_reason }}
-          G_MODELS: '100'
-          G_SHARDS: '4'
-          G_SEC_PER_CASE: '110'
+          G_MODELS: '95'
+          G_SHARDS: '2'
+          G_SEC_PER_CASE: '150'
           GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/dispatch_guard.py
 
-  shard:
+  # ids 6 to 15 of ids.txt first (1 to 5 were the pilot on another machine); the other 85 in two jobs, only if none of the ten is a wrong Success (bar 1)
+  first:
     needs: guard
     runs-on: ubuntu-latest
     timeout-minutes: 240
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -65,40 +62,59 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Build and canary (the option meshes a finely cut box within 0.001; the thin slab stays right with both)
+      - name: Canaries, then the models one at a time
+        env:
+          PART: ${{ matrix.part || 'first' }}
         run: |
           echo "commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
           B=benchmarks/TetRouteTrial
-          dotnet build $B/route -c Release && dotnet build $B/judge -c Release
-          mkdir -p out
-          R=$B/route/bin/Release/net10.0/route.dll; J=$B/judge/bin/Release/net10.0/judge.dll
-          { dotnet $R canary can can.o option | grep '^can,Success,ROUTE'; dotnet $J judge canary.stl can.o can
-            for w in today option; do dotnet $R slab slab$w slab.o $w | tail -n 1; dotnet $J judge slab slab.o slab$w; rm -f slab.o; done; } | tee out/canary.txt
-          python3 -I - <<'PY'
-          rows = {l.split(',')[0]: dict(zip(l.split(',')[1::2], l.split(',')[2::2])) for l in open('out/canary.txt').read().split('\n') if ',tets,' in l and ',ve,' in l}
-          assert float(rows['can']['p1']) >= 5 and 5e-4 < float(rows['can']['dist']) <= 1.1e-3 and rows['can']['valid'].strip() == 'yes', rows
-          for k in ('slabtoday', 'slaboption'): assert float(rows[k]['ve']) <= 0.05 and rows[k]['valid'].strip() == 'yes', rows
+          ids=$(python3 -I - "$PART" <<'PY'
+          import sys
+          a = open('benchmarks/TetRouteTrial/ids.txt').read().split(); p = sys.argv[1]
+          print(','.join(a[5:15] if p == 'first' else a[15 + int(p)::2]))
           PY
-      - name: Run
-        run: |
-          B=benchmarks/TetRouteTrial; R=$B/route/bin/Release/net10.0/route.dll; J=$B/judge/bin/Release/net10.0/judge.dll; W="$RUNNER_TEMP"
-          idx=0
-          for id in $(cat $B/ids.txt); do
-            k=$idx; idx=$((idx + 1)); [ $((k % 4)) -eq ${{ matrix.shard }} ] || continue
-            f="$W/$id.stl"
-            curl -fsS -L --retry 6 --retry-delay 15 --retry-all-errors -m 600 -o "$f" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl" || { echo "$id,MISSING_MESH" | tee -a out/rows.csv; rm -f "$f"; continue; }
-            for w in option today; do
-              o="$W/$id.o"; rm -f "$o"; t0=$(date +%s.%N)
-              s=$(timeout -k 5 900 dotnet $R "$f" $id "$o" $w 2>/dev/null | tail -n 1 | cut -c1-600)
-              sec=$(python3 -c "import time;print('%.1f' % (time.time() - $t0))")
-              row=NONE; [ -f "$o" ] && row=$(timeout -k 5 300 dotnet $J judge "$f" "$o" $id 2>/dev/null | tail -n 1)
-              echo "$w;$id;$sec;${s:-NO_ROW};${row:-NO_JUDGE}" | tee -a out/rows.csv
-            done
-            rm -f "$W/$id".*
-          done
+          )
+          python3 $B/run.py --out "$RUNNER_TEMP/run" --jobs 1 --ids "$ids"
+          python3 -I $B/bar1.py "$RUNNER_TEMP/run/rows.csv"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: shard-${{ matrix.shard }}
-          path: out/
+          name: rows-${{ matrix.part || 'first' }}
+          path: ${{ runner.temp }}/run/rows.csv
+          if-no-files-found: error
+
+  rest:
+    needs: first
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ['0', '1']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Canaries, then the models one at a time
+        env:
+          PART: ${{ matrix.part || 'first' }}
+        run: |
+          echo "commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+          B=benchmarks/TetRouteTrial
+          ids=$(python3 -I - "$PART" <<'PY'
+          import sys
+          a = open('benchmarks/TetRouteTrial/ids.txt').read().split(); p = sys.argv[1]
+          print(','.join(a[5:15] if p == 'first' else a[15 + int(p)::2]))
+          PY
+          )
+          python3 $B/run.py --out "$RUNNER_TEMP/run" --jobs 1 --ids "$ids"
+          python3 -I $B/bar1.py "$RUNNER_TEMP/run/rows.csv"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rows-${{ matrix.part || 'first' }}
+          path: ${{ runner.temp }}/run/rows.csv
           if-no-files-found: error
