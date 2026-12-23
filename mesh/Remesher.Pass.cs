@@ -186,6 +186,12 @@ namespace g3 {
             if (checked_pass())
                 return;
 
+            while (basic_pass()) { }        // (RejectInvertingPasses: again without the parts that it turned inside out)
+        }
+
+        // one attempt of BasicRemeshPass; true: it was undone and has to be repeated (hold_inverting_parts)
+        bool basic_pass()
+        {
             begin_pass();
             if (MaxDeviation > 0)
                 ensure_deviation_reference();       // the default reference: the mesh before the pass changes it
@@ -214,11 +220,11 @@ namespace g3 {
                 completed = process_edges();
             }
             if (completed == false)
-                return;
+                return false;
             end_ops();
 
             if (Cancelled())
-                return;
+                return false;
 
             beforeSmoothing = null;
             begin_smooth();
@@ -232,7 +238,7 @@ namespace g3 {
             end_smooth();
 
             if (Cancelled())
-                return;
+                return false;
 
             begin_project();
             if (target != null && ProjectionMode == TargetProjectionMode.AfterRefinement) {
@@ -242,10 +248,11 @@ namespace g3 {
             end_project();
 
             if (Cancelled())
-                return;
+                return false;
 
             end_inversion_guard(inversionGuard);
             end_pass();
+            return repeatPass;
 		}
 
         [Flags]

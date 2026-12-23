@@ -411,14 +411,22 @@ namespace g3
 
 
 
+        // Remesher.RejectInvertingPasses: vertices (by id) of closed parts that stay as they are, as if each had a Fixed constraint. Null: none
+        private protected bool[] heldVertices;
+        private protected bool vertex_is_held(int vid) => heldVertices != null && vid < heldVertices.Length && heldVertices[vid];
+
         protected bool vertex_is_fixed(int vid)
         {
+            if (vertex_is_held(vid))
+                return true;
             if (constraints != null && constraints.GetVertexConstraint(vid).Fixed)
                 return true;
             return false;
         }
         protected bool vertex_is_constrained(int vid)
         {
+            if (vertex_is_held(vid))
+                return true;
             if (constraints != null) {
                 VertexConstraint vc = constraints.GetVertexConstraint(vid);
                 if (vc.Fixed || vc.Target != null)
@@ -429,12 +437,18 @@ namespace g3
 
         protected VertexConstraint get_vertex_constraint(int vid)
         {
+            if (vertex_is_held(vid))
+                return VertexConstraint.Pinned;
             if (constraints != null)
                 return constraints.GetVertexConstraint(vid);
             return VertexConstraint.Unconstrained;
         }
         protected bool get_vertex_constraint(int vid, ref VertexConstraint  vc)
         {
+            if (vertex_is_held(vid)) {
+                vc = VertexConstraint.Pinned;
+                return true;
+            }
             return (constraints == null) ? false :
                 constraints.GetVertexConstraint(vid, ref vc);
         }

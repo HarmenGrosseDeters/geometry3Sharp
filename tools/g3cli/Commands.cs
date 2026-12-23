@@ -839,7 +839,7 @@ namespace g3cli
                 Name = "remesh",
                 Description = "Isotropic remeshing (Remesher: splits, collapses, flips, smoothing) towards a target edge length, " +
                     "projected back onto the input surface. Boundary and sharp edges can be kept. Passes that would turn a closed " +
-                    "part inside out are rolled back (rejected_passes); an edge length far above the wall thickness gives a warning.",
+                    "part inside out are rolled back (rejected_passes), or repeated without that part if there are others (parts_kept_back); an edge length far above the wall thickness gives a warning.",
             };
             c.Params.Add(Input());
             c.Params.Add(Output());
@@ -962,6 +962,9 @@ namespace g3cli
                 if (invertingRejected > 0)
                     warnings.Add($"{invertingRejected} of {iterations} passes were rolled back because they turned a closed part " +
                         "inside out (edge length far above the wall thickness?): the result is the state after the last pass that kept the orientation");
+                int partsHeld = report?.InvertingPartsHeld ?? made[0].InvertingPartsHeld;
+                if (partsHeld > 0)
+                    warnings.Add($"{partsHeld} closed parts were kept as they were from some pass on, because remeshing turned them inside out (edge length far above their thickness?); the rest was remeshed");
                 string percent(double ratio) => MathUtil.IsFinite(ratio) ? $"{100 * ratio:F0} %" : "(none)";
                 RemeshLoss loss = report?.Loss ?? RemeshLoss.Compute(input, mesh, len);
                 if (loss.SurfaceLost)
@@ -982,6 +985,8 @@ namespace g3cli
                 o["sharp_vertices_pinned"] = pinnedSharp;
                 o["thickness_sizing"] = thicknessSizing;
                 o["rejected_passes"] = invertingRejected;
+                o["parts_kept_back"] = partsHeld;
+                o["unchanged"] = report != null ? report.Value.Unchanged : null;
                 o["input_distance_found"] = MathUtil.IsFinite(loss.InputDistanceFound) ? loss.InputDistanceFound : null;
                 o["volume_ratio"] = double.IsNaN(loss.VolumeRatio) ? null : loss.VolumeRatio;
                 o["parts_lost"] = report != null ? loss.PartsLost : null;

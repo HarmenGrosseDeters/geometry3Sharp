@@ -43,7 +43,7 @@ namespace g3
             MeshConstraints constraintsBefore = constraints?.Copy();
             var partsBefore = (int[])PartOfVertex?.Clone();
             ComponentSigns signsBefore = signsCached;
-            bool signsValid = signsTimestamp == mesh.Timestamp;
+            bool signsValid = signsTimestamp == mesh.Timestamp, heldValid = heldTimestamp == mesh.Timestamp;
             var volumeBefore = (volumeRatio, volumeFirst, volumeLast, volumeMeasured);
             int crossings = SelfIntersectionsRejected, inverting = InvertingPassesRejected, deviation = DeviationRejected;
             var region = new GuardRegion();
@@ -55,6 +55,7 @@ namespace g3
                 PartOfVertex = (int[])partsBefore?.Clone();
                 signsCached = signsBefore;
                 signsTimestamp = signsValid ? mesh.Timestamp : -1;
+                heldTimestamp = heldValid ? mesh.Timestamp : -1;
                 (volumeRatio, volumeFirst, volumeLast, volumeMeasured) = volumeBefore;
                 SelfIntersectionsRejected = crossings; InvertingPassesRejected = inverting; DeviationRejected = deviation;
             }

@@ -104,7 +104,10 @@ namespace gs
             return fidelity;
         }
 
-        /// <summary> sets VolumeError, ExcessVolume, MissingVolume, SurfaceDistance and Topology; result and input as given to Measure </summary>
+        /// <summary>
+        /// sets VolumeError, ExcessVolume, MissingVolume, SurfaceDistance and Topology; result and input as given to Measure. For tets that cover a closed input or have its surface, as the wrap and
+        /// KeepInputSurface give: with SurfaceTolerance the volumes that Compute() measured are right, and these are too low
+        /// </summary>
         public void Judge(TetMesh3 result, DMesh3 input)
         {
             if (result == null) throw new ArgumentNullException(nameof(result));
@@ -126,11 +129,35 @@ namespace gs
             Topology = compare_topology(input, parts, boundary);
         }
 
+        // VolumeError, ExcessVolume and MissingVolume by exact booleans, for tets whose surface may lie inside the input as well as outside of it (SurfaceTolerance): there Judge is
+        // too low, because it takes a closed input as covered and extra and missing volume cancel in the drift. solid is closed; the frame of both is free (ratios only).
+        // As in Judge a part that is inside out counts as solid. NaN if a boolean does not finish
+        internal void MeasureVolumesExactly(TetMesh3 result, DMesh3 solid)
+        {
+            VolumeError = ExcessVolume = MissingVolume = SampledInputVolume = double.NaN;
+            DMesh3 boundary = result.ToSurfaceMesh(); double input = 0, covered = 0;
+            if (boundary.TriangleCount != result.BoundaryTriangles.Count) return;       // (an edge used more than twice)
+            for (int side = 0; side < 2; ++side) {
+                var turned = new DMesh3(solid, true); if (side == 1) turned.ReverseOrientation();
+                DMesh3 part = ExactMeshBoolean.Resolve(turned);       // (where the winding number is positive)
+                if (part == null) return;
+                if (part.TriangleCount == 0) continue;
+                var both = new ExactMeshBoolean(boundary, part, ExactMeshBoolean.Operations.Intersection);
+                if (!both.Compute()) return;
+                input += SignedVolume(part); covered += SignedVolume(both.Result);
+            }
+            if (!(input > 0) || !(covered > 0)) return;
+            double extra = Math.Max(0, SignedVolume(boundary) - covered), missing = Math.Max(0, input - covered);
+            VolumeError = (extra + missing) / input; ExcessVolume = extra / covered; MissingVolume = missing / input;
+        }
+
+        internal void TakeVolumes(TetMeshFidelity f) { VolumeError = f.VolumeError; ExcessVolume = f.ExcessVolume; MissingVolume = f.MissingVolume; SampledInputVolume = f.SampledInputVolume; }
+
         // Judge against another solid than the input (FillEnclosedCavities: the input without its cavities)
         internal void JudgeAgainst(TetMesh3 result, DMesh3 solid)
         {
             TetMeshFidelity f = Measure(result, solid); f.Judge(result, solid);
-            VolumeError = f.VolumeError; ExcessVolume = f.ExcessVolume; MissingVolume = f.MissingVolume; SampledInputVolume = f.SampledInputVolume; SurfaceDistance = f.SurfaceDistance; Topology = f.Topology;
+            TakeVolumes(f); SurfaceDistance = f.SurfaceDistance; Topology = f.Topology;
         }
 
         // MaxInputVertexToBoundary over the vertices with the outside of the input on one side at least
@@ -149,10 +176,13 @@ namespace gs
                 Vector3d n = Vector3d.Zero, p = input.GetVertex(v);
                 foreach (int t in input.VtxTrianglesItr(v)) { Index3i i = input.GetTriangle(t); n += (input.GetVertex(i.b) - input.GetVertex(i.a)).Cross(input.GetVertex(i.c) - input.GetVertex(i.a)); }
                 double l = n.Length;
-                if (!(l > 0)) return d;
                 own = own ?? new DMeshAABBTree3(input, autoBuild: true);
-                n *= step / l;
-                if (Math.Abs(own.FastWindingNumber(p + n)) < 0.5 || Math.Abs(own.FastWindingNumber(p - n)) < 0.5) return d;
+                if (l > 0) n *= step / l;
+                // no normal (a sheet folded onto itself, triangles without area): the three axes instead, so that such a sheet inside the solid does not count as surface
+                for (int k = 0; k < (l > 0 ? 1 : 3); ++k) {
+                    if (!(l > 0)) n = step * (k == 0 ? Vector3d.AxisX : k == 1 ? Vector3d.AxisY : Vector3d.AxisZ);
+                    if (!(Math.Abs(own.FastWindingNumber(p + n)) >= 0.5 && Math.Abs(own.FastWindingNumber(p - n)) >= 0.5)) return d;
+                }
             }
             return 0;
         }

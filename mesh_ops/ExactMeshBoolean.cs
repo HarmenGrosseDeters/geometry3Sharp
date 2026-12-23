@@ -456,6 +456,8 @@ namespace g3
         internal Action<int> CountRayObserverForTests;
         /// <summary>called once Patches is known, before the patches' winding numbers: a test cancels there</summary>
         internal Action PatchesReadyForTests;
+        /// <summary>called right before the loop of the pieces' open winding numbers: a test cancels there, and the loop skips every piece</summary>
+        internal Action OpenWindingStartForTests;
         /// <summary>
         /// compute InsideOutCells (default false: it stays 0). It costs a welding of the closed inputs' vertices, an edge table and
         /// a component traversal at their preparation, and one exact ray per component: measured up to about 10 percent of a
