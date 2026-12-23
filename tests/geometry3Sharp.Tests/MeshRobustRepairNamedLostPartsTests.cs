@@ -249,6 +249,36 @@ namespace geometry3Sharp.Tests
             Assert.Empty(MeshRobustRepairLostParts.AllLost(MeshRobustRepairLostParts.Parts(tiny), tiny));
         }
 
+        [Theory]
+        [InlineData("ball, its largest triangle turned")]
+        [InlineData("small ball and a larger one turned the other way, touching boxes")]
+        [InlineData("box, a corner stored as 0 and as -0")]     // (their hashes differ on .NET Framework only)
+        [InlineData("two boxes joined along an edge")]
+        public void AnOddlyStoredSolid_IsClosed(string kind)
+        {
+            DMesh3 m;
+            if (kind.StartsWith("ball")) {
+                m = Ball(Vector3d.Zero, 1, false);
+                foreach (int v in m.VertexIndices())
+                    m.SetVertex(v, (1 + 0.003 * v) * m.GetVertex(v));       // (one triangle is the largest by far more than rounding)
+                m.ReverseTriOrientation(m.TriangleIndices().OrderByDescending(m.GetTriArea).First());
+            } else if (kind.StartsWith("small")) {
+                m = Ball(Vector3d.Zero, 0.5, false);
+                DMesh3 fine = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 16 }.Generate().MakeDMesh();        // (more solid, smaller triangles)
+                MeshTransforms.Translate(fine, new Vector3d(1.5, 0, 0));
+                fine.ReverseOrientation();
+                MeshEditor.Append(m, fine);
+            } else if (kind.StartsWith("box")) {
+                m = Unjoined(OpenBox(Vector3d.Zero, 0));
+                int v = m.VertexIndices().First(i => m.GetVertex(i) == Vector3d.Zero);
+                m.SetVertex(v, new Vector3d(-0.0, -0.0, -0.0));
+            } else {
+                m = Unjoined(OpenBox(Vector3d.Zero, 0));        // (they share the edge x = y = 1)
+                MeshEditor.Append(m, Unjoined(OpenBox(new Vector3d(1, 1, 0), 0)));
+            }
+            Assert.Equal(MeshRobustRepairLostPartKind.Kind.Closed, new MeshRobustRepairLostPartKind(m).Of(m.TriangleIndices().ToList(), m.GetBounds().DiagonalLength));
+        }
+
         /// <summary> a solid stored inside another one is no hollow space </summary>
         [Fact]
         public void ALostInsert_IsClosed_AndNotHollow()

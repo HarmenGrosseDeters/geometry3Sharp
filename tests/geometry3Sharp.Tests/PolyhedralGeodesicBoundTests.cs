@@ -468,7 +468,7 @@ namespace geometry3Sharp.Tests
                     ++tightCases;
                 }
                 double charge = PolyhedralGeodesicDistance.OpeningCharge(double.MaxValue, u0, u1, t0, t1, h.Ax, h.Ay, h.ux, h.uy, h.sgn, h.csx, h.csy, h.len,
-                    aIsP, h.dHop, snap0, kind == 1, ok0, ok1, B0, kind == 1 ? xc : double.NaN, xc);
+                    aIsP, h.dHop, snap0, kind == 1, ok0, ok1, B0, kind == 1 ? xc : Math.Max(t1, xc), xc);
                 // the ranges outside both crossings (exact crossings; an uncertain end may cross anywhere or not at all: then the whole edge)
                 X zeroX = X.Of(0), lenX = X.Of(h.len);
                 X C0 = ok0 ? Clamp(h.ExactCrossing(X.Of(sx), X.Of(sy), kind == 3 ? B0 : t0), zeroX, lenX) : zeroX;

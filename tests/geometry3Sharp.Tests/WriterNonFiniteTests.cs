@@ -159,17 +159,18 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // a finite mesh is written byte for byte as before (SHA-256 of the bytes, taken on master on Linux; text formats with their line ends as LF, 3MF: of the text of its parts, the zip has time stamps)
+        // a finite mesh is written byte for byte as before (SHA-256 of the bytes, taken on master on Linux; text formats with their line ends as LF, 3MF: of the text of its parts, the zip has time stamps; off and stl-text taken again
+        // with the shortest exact coordinates, #3429)
         public static readonly Dictionary<string, string> Pinned = new Dictionary<string, string> {
             { "g3mesh", "1274BB4A953D2D24C8A6F91E995E0BB81D3364735CBC9C8319C1BC1EB23CBC91" },
             { "glb", "A8CFADC82076320DD2B75F5E52849177D0AC80925C874591905974428B23020B" },
             { "gltf", "AE53DA69680135BE0D6C382193E467241A4CDF8A868388ADDE5E84EE77CC29FF" },
             { "obj", "D7CB51695C785DF7F124F85E9CEA67CE7767A124EBD605279B1F307B10348AAE" },
-            { "off", "702CD8CA0626598F03102BDC0777CEE18D502AFAAB2D63B1061582C3B54BD1F1" },
+            { "off", "6D4D66A8859600393B52F69FE35C0A5F183E8B2FECA40CCDF60A276E87D0558E" },
             { "ply-bin", "FFE2B777BBA522FCCB8289FB044B05DF1369B50EEBF14C55D11DBA3C7EBC4ACB" },
             { "ply-text", "1D73E3D86F295C0FA751A79D7AE04ED5CBE62AC8AE41AA010D30919680ADDE9D" },
             { "stl-bin", "A34445578BC646714E314C9B6FF5862B0D35887DCB2DEB4A22AA591627F6F74C" },
-            { "stl-text", "EC0C66C52F097278D034F28345E1D4A424ABF398CA2B71A7AB89D5BF7F6E179B" },
+            { "stl-text", "8FB1818E1385A864D19A703343EDBCC920E1C5447AB8318AA00B546AD89EAF92" },
         };
 
         // the text writers end their lines with Environment.NewLine (CRLF on Windows, also inside the XML of 3MF): the hash is of the text with "\n" lines, as on Linux
