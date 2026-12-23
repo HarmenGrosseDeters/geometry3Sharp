@@ -9,14 +9,15 @@ namespace gs
         internal sealed partial class ResultCheck
         {
             /// <summary>
-            /// The winding number of a mesh as the check needs it. The full sum has a term for every open edge, or for every triangle if that is less: 4 ms a point for a file of 112000 triangles none of
-            /// whose corners match. With more than fastTerms terms the boxes far away are taken as a whole (FastWindingNumberWithBound), which comes with a proven bound of the error, and the value
-            /// counts only where it is farther than that from all that the check compares it with. So each comparison has the outcome that the full sum gives; where the bound is too large for that, the
-            /// full sum is taken
+            /// The winding number of a mesh as the check needs it. For a file that has as many open edges as triangles or more (its corners do not match) the full sum has a term for every triangle:
+            /// 4 ms a point for 112000 of them. From fastTerms triangles on the boxes far away are taken as a whole there (FastWindingNumberWithBound), which comes with a proven bound of the error, and
+            /// the value counts only where it is farther than that from all that the check compares it with. So each comparison has the outcome that the full sum gives; where the bound is too large for
+            /// that, the full sum is taken. For all other files WindingNumber counts crossings of a ray and adds up the open edges only. That took a half of the time of the fast sum on real files with
+            /// 5000 to 11000 open edges, and it is right on a triangle, where the rounding can turn the sign of a term of the fast sum
             /// </summary>
             internal sealed class WindingNumber
             {
-                /// <summary> the terms from which on the fast sum is worth its two caches </summary>
+                /// <summary> the triangles from which on the fast sum is worth its two caches </summary>
                 internal const int FastTerms = 2000;
                 /// <summary> how far from a whole number a winding number is still clear (see Clear) </summary>
                 internal const double ClearDistance = 0.15;
@@ -38,7 +39,7 @@ namespace gs
                     tree = new DMeshAABBTree3(m, true);
                     // (builds its cache, before the parallel queries)
                     ExactWindingCache cache = tree.GetExactWindingCache();
-                    if (Math.Min(cache.BoundaryCount, cache.TriangleCount) < fastTerms)
+                    if (!cache.UseDirectSum || cache.TriangleCount < fastTerms)
                         return;
                     tree.FWNBeta = Beta;
                     tree.EnsureFastWindingBoundCache();
@@ -59,7 +60,8 @@ namespace gs
                         // (an iso far away: the first bound is taken as it is)
                         double w = tree.FastWindingNumberWithBound(p, 1e9, out _, out bound);
                         if (Decided(w, bound, clear)) {
-                            // (on a triangle its part of the sum jumps by 1, and the full sum has a rule for it)
+                            // (on a triangle its part of the sum jumps by 1, and the full sum has a rule for it. At about 1e-9 of its size from a triangle, an edge or a corner the full sum itself hangs on
+                            // the last digits, and the two may differ)
                             if (tree.FindNearestTriangle(p, onSurface) != DMesh3.InvalidID)
                                 w = NearByRule(p);
                             if (Decided(w, bound, clear))

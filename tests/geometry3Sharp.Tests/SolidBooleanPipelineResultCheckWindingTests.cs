@@ -262,12 +262,102 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void OnATriangleNextToALimitTheAnswerIsTheOneOfTheFullSum()
+        {
+            // a sheet through the opening of the cup: on it the plain sum is off by a half, and the limits lie on it where the cup alone has them
+            DMesh3 m = Cup(Vector3d.Zero), sheet = new DMesh3();
+            sheet.AppendTriangle(sheet.AppendVertex(new Vector3d(0.1, -9, -9)), sheet.AppendVertex(new Vector3d(0.1, 9, -9)), sheet.AppendVertex(new Vector3d(0.1, 0, 20)));
+            AddLoose(m, sheet, 0);
+            var w = new Number(m);
+            Assert.True(w.Fast);
+            int borders = 0;
+            for (int i = 0; i < 40; ++i) {
+                double y = -0.6 + 0.03 * i;
+                Vector3d a = new Vector3d(0.1, y, -0.5), b = new Vector3d(0.1, y, 4);
+                foreach (bool clear in new[] { false, true }) {
+                    Func<double, bool> answer = v => clear ? Clear(v) : Math.Abs(v) >= 0.5;
+                    if (Border(a, clear ? new Vector3d(0.1, y, 1) : b, x => answer(w.Exact(x)), out Vector3d p, out Vector3d q))
+                        foreach (double d in new[] { 0, 1e-6, 1e-4, 1e-3 })
+                            foreach (Vector3d x in new[] { p - d * Vector3d.AxisZ, q + d * Vector3d.AxisZ }) {
+                                Assert.Equal(answer(w.Exact(x)), answer(w.At(x, clear)));
+                                borders++;
+                            }
+                }
+            }
+            Assert.True(borders > 300, $"{borders}");
+        }
+
+        [Fact]
         public void FewTermsTakeTheFullSum()
         {
             Assert.False(new Number(Ball(Vector3d.Zero, 1, 30)).Fast);           // (closed: no open edge)
             Assert.False(new Number(Loose(Ball(Vector3d.Zero, 1, 6))).Fast);
             Assert.False(new Number(new DMesh3(), 0).Fast);
             Assert.Equal(0, new Number(new DMesh3(), 0).At(Vector3d.Zero));
+        }
+
+        // 100 balls with a third of their triangles missing (4000 open edges, fewer than triangles), and from triangle first on needles: closed, 0.3 long and thinner than width. Four triangles each
+        static DMesh3 BallsAndNeedles(double width, out int first)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < 100; ++i) {
+                DMesh3 ball = Ball(new Vector3d(3 * (i % 10), 3 * (i / 10), 0), 1, 4);
+                foreach (int t in new List<int>(ball.TriangleIndices()))
+                    if (t % 3 == 0)
+                        ball.RemoveTriangle(t);
+                MeshEditor.Append(m, ball);
+            }
+            first = m.MaxTriangleID;
+            var rnd = new Random(3);
+            Func<Vector3d> direction = () => new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5).Normalized;
+            for (int i = 0; i < 200; ++i) {
+                Vector3d a = new Vector3d(30 * rnd.NextDouble(), 30 * rnd.NextDouble(), 2 + rnd.NextDouble()), along = 0.3 * direction();
+                Vector3d b = a + along, c = a + 0.4 * along + width * direction(), d = a + 0.6 * along + width * direction();
+                if ((b - a).Cross(c - a).Dot(d - a) > 0)
+                    (b, c) = (c, b);
+                int ia = m.AppendVertex(a), ib = m.AppendVertex(b), ic = m.AppendVertex(c), id = m.AppendVertex(d);
+                m.AppendTriangle(ia, ib, ic);
+                m.AppendTriangle(ia, id, ib);
+                m.AppendTriangle(ib, id, ic);
+                m.AppendTriangle(ic, id, ia);
+            }
+            return m;
+        }
+
+        [Theory]
+        [InlineData(1e-3)]
+        [InlineData(1e-5)]
+        [InlineData(1e-7)]
+        public void OnThinClosedPartsNextToOpenOnesTheAnswerIsTheOneOfTheFullSum(double width)
+        {
+            // what the real web pairs have in common that counted 1 to 4 lost parts too many (10, 60, 106, 154, 180): sample points on a thin part, where the last digits decide the sign of a term
+            DMesh3 m = BallsAndNeedles(width, out int first);
+            var number = new Number(m);
+            var rnd = new Random(5);
+            for (int t = first; t < m.MaxTriangleID; ++t)
+                for (int k = 0; k < 5; ++k) {
+                    double u = rnd.NextDouble(), v = rnd.NextDouble() * (1 - u);
+                    Vector3d p = u * m.GetTriVertex(t, 0) + v * m.GetTriVertex(t, 1) + (1 - u - v) * m.GetTriVertex(t, 2);
+                    double full = number.Exact(p), w = number.At(p);
+                    Assert.True(Side(full) == Side(w) && Clear(full) == Clear(w), $"triangle {t}: {w} for {full}");
+                }
+        }
+
+        [Fact]
+        public void AFileWithMoreTrianglesThanOpenEdgesTakesTheFullSum()
+        {
+            // 16000 open edges: the ray and the edges are faster there, and right on a triangle, where a term of the fast sum can have the wrong sign (real web pairs 10, 60, 106, 154 and 180)
+            var m = new DMesh3();
+            for (int i = 0; i < 400; ++i) {
+                DMesh3 ball = Ball(new Vector3d(3 * (i % 20), 3 * (i / 20), 0), 1, 4);
+                foreach (int t in new List<int>(ball.TriangleIndices()))
+                    if (t % 3 == 0)
+                        ball.RemoveTriangle(t);
+                MeshEditor.Append(m, ball);
+            }
+            ExactWindingCache cache = new DMeshAABBTree3(m, true).GetExactWindingCache();
+            Assert.True(cache.BoundaryCount > 2 * Number.FastTerms && !cache.UseDirectSum, $"{cache.BoundaryCount} {cache.TriangleCount}");
+            Assert.False(new Number(m).Fast);
         }
 
         static string Text(Check c)
