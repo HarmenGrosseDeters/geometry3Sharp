@@ -119,11 +119,14 @@ namespace gs
             if (UsedExactResolve == false && ResultPath != ResultPaths.Repair && ExactResolveReason != "" && refused_by_volume(ExactResolveReason) == false)
                 return null;
             MeshRobustRepair c = cluster_instance(new DMesh3(given));
+            c.FullReading = FullReading || UsedFullReading;     // (as the result that it is to replace)
             c.MinVolumeIoU = 0;
             c.AlphaWrapFallback = false;
             c.stopBeforeSolidify = true;
             c.phase_timer.Start();
-            return c.apply_reported() ? c : null;
+            bool ok = c.apply_reported();
+            c.UsedFullReading = UsedFullReading;
+            return ok ? c : null;
         }
 
         internal static bool refused_by_volume(string exactReason)
@@ -186,6 +189,8 @@ namespace gs
             ClusterCount = c.ClusterCount;
             PassedThroughTriangles = c.PassedThroughTriangles;
             clusterStageTerm = c.clusterStageTerm;
+            UsedFullReading = c.UsedFullReading;            // (a wrap takes the triangles as they are)
+            RepeatedTrianglesDropped = c.RepeatedTrianglesDropped;
             LostSurfaceShare = c.LostSurfaceShare;
             LostOpenSurfaceShare = c.LostOpenSurfaceShare;
             ResultLosses = c.ResultLosses;
