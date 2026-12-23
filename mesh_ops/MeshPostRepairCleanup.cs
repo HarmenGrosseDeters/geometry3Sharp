@@ -53,6 +53,9 @@ namespace gs
         /// connected component, so that a small part far from the rest does not make every triangle degenerate
         /// </summary>
         public double ReferenceDiagonal = double.NaN;
+        // the diagonal of MaxCollapseDisplacement, if below the reference diagonal (NaN: the reference diagonal). MeshRobustRepair passes the diagonal of
+        // the largest part of a scene (MeshRepairMetrics.LargestPartDiagonal): the empty space between parts must not let a cleanup move their surfaces
+        internal double DisplacementDiagonal = double.NaN;
         /// <summary> triangles with longest-edge/height ratio above this are treated like degenerate ones </summary>
         public double MaxAspectRatio = 1000;
         /// <summary> edges whose two triangle normals differ by more than this (degrees) are folds </summary>
@@ -100,13 +103,15 @@ namespace gs
                 apply_unit();
                 return;
             }
-            double reference = ReferenceDiagonal;
+            double reference = ReferenceDiagonal, displacement = DisplacementDiagonal;
             MeshRepairMetrics.ScaleVertices(Mesh, s);
             ReferenceDiagonal = s * reference;
+            DisplacementDiagonal = s * displacement;
             try {
                 apply_unit();
             } finally {
                 ReferenceDiagonal = reference;
+                DisplacementDiagonal = displacement;
                 MeshRepairMetrics.ScaleVertices(Mesh, 1 / s);
             }
         }
@@ -118,7 +123,7 @@ namespace gs
             areaEps = DegenerateAreaFactor * diag * diag;
             foldCos = Math.Cos(FoldAngleDeg * MathUtil.Deg2Rad);
             creaseCos = Math.Cos(CreaseAngleDeg * MathUtil.Deg2Rad);
-            refDiag = diag;
+            refDiag = DisplacementDiagonal > 0 && DisplacementDiagonal < diag ? DisplacementDiagonal : diag;
 
             RemovedDuplicates = DisconnectedBowties = FixedDegenerate = FixedFolds = FlippedComponents = RefusedVolumeCollapses = 0;
             componentOfTriangle = null;
