@@ -1254,7 +1254,7 @@ namespace gs
         Vector3d lastRoundingDefectAt;
         int lastRoundingRemainingIntersections;
         int lastRoundingRemainingDegenerate;
-        int lastRoundingRemainingFalseContacts;
+        int lastRoundingRemainingFalseContacts, lastRoundingRemainingCrossedContacts;
         List<int> lastInsideOutInputs;
         VerificationModes failedVerificationChecks;
         bool failedIntentEmptyAfterRounding;
@@ -1275,7 +1275,7 @@ namespace gs
             lastRoundingDefectAt = Vector3d.Zero;
             lastRoundingRemainingIntersections = 0;
             lastRoundingRemainingDegenerate = 0;
-            lastRoundingRemainingFalseContacts = 0;
+            lastRoundingRemainingFalseContacts = lastRoundingRemainingCrossedContacts = 0;
             lastInsideOutInputs = null;
             failedVerificationChecks = VerificationModes.None;
             failedIntentEmptyAfterRounding = false;
@@ -1289,7 +1289,7 @@ namespace gs
         {
             public bool RoundingOutsideRange, RoundingScaleNotFinite, RoundingHasDefectAt, SheetHasWitnessPoint;
             public Vector3d RoundingDefectAt, SheetWitnessPoint;
-            public int RoundingIntersections, RoundingDegenerate, RoundingFalseContacts, RefusedInput;
+            public int RoundingIntersections, RoundingDegenerate, RoundingFalseContacts, RoundingCrossedContacts, RefusedInput;
         }
 
         RemediationSnapshot captureRemediationContext()
@@ -1302,6 +1302,7 @@ namespace gs
                 RoundingIntersections = lastRoundingRemainingIntersections,
                 RoundingDegenerate = lastRoundingRemainingDegenerate,
                 RoundingFalseContacts = lastRoundingRemainingFalseContacts,
+                RoundingCrossedContacts = lastRoundingRemainingCrossedContacts,
                 SheetHasWitnessPoint = lastSheetHasWitnessPoint,
                 SheetWitnessPoint = lastSheetWitnessPoint,
                 RefusedInput = refusedInput
@@ -1317,6 +1318,7 @@ namespace gs
             lastRoundingRemainingIntersections = s.RoundingIntersections;
             lastRoundingRemainingDegenerate = s.RoundingDegenerate;
             lastRoundingRemainingFalseContacts = s.RoundingFalseContacts;
+            lastRoundingRemainingCrossedContacts = s.RoundingCrossedContacts;
             lastSheetHasWitnessPoint = s.SheetHasWitnessPoint;
             lastSheetWitnessPoint = s.SheetWitnessPoint;
             refusedInput = s.RefusedInput;
@@ -1331,9 +1333,10 @@ namespace gs
             lastRoundingRemainingIntersections = r.RemainingIntersections;
             lastRoundingRemainingDegenerate = r.RemainingDegenerate;
             lastRoundingRemainingFalseContacts = r.RemainingFalseContacts;
+            lastRoundingRemainingCrossedContacts = r.RemainingCrossedContacts;
             // (a repair that stopped at its effort limit never comes to the search: the run with it would be this one again, bit for bit)
             conflictLeft |= (r.RemainingIntersections > 0 || r.RemainingFalseContacts > 0) && !r.EvaluationLimitReached;
-            lastRoundingHasDefectAt = IsFiniteVec(r.RemainingDefectAt) && (r.RemainingIntersections > 0 || r.RemainingDegenerate > 0 || r.RemainingFalseContacts > 0);
+            lastRoundingHasDefectAt = IsFiniteVec(r.RemainingDefectAt) && (r.RemainingIntersections > 0 || r.RemainingDegenerate > 0 || r.RemainingFalseContacts > 0 || r.crossed_left() > 0);
             lastRoundingDefectAt = lastRoundingHasDefectAt ? r.RemainingDefectAt : Vector3d.Zero;
         }
 
