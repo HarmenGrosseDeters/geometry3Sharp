@@ -87,6 +87,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | Fixed-decimal text of `OFFWriter`, `OBJWriter` (colours, normals, UVs), ASCII `STLWriter`, `SimpleQuadMesh.WriteOBJ` (#1826) | The platform's `F`: 15 significant digits on .NET Framework (UTM positions did not read back); `SimpleQuadMesh.WriteOBJ` in the current culture | Exact decimal value, ties to even: the same text everywhere, 1.0.324's on .NET Core; see the note below |
 | Mesh readers (OBJ, STL, OFF, PLY, 3MF, glTF/GLB, .g3mesh) on NaN/Inf vertices | Framework-dependent parsing or silent acceptance of NaN/Inf | Fails with `FileParsingError` by default across runtimes (checked after 3MF/glTF transforms); opt in with `ReadOptions.AllowNonFiniteCoordinates = true` |
 | `HeightGridReader` / `GeoTiffReader` | Did not exist (`HeightGrid` readers only covered XYZ / ESRI ASCII once added) | Clean-room `GeoTiffReader` and `HeightGridReader.ReadGeoTiff*` for single-band IEEE float32/float64 GeoTIFFs (uncompressed and zlib/Deflate, stripped and tiled), plus `HeightGridStatus.UnsupportedFormat` |
+| `HeightGridReadResult.Message` of `HeightGridReader` / `GeoTiffReader` | Always `""` for an Ok result | An Ok result can carry a note: no node has a height; (GeoTIFF) the GDAL scale / offset is not applied, or further images of full resolution are not read. Status and grid are unchanged; `g3cli dgm` and `dgm_tin` list the note as a warning |
 
 ---
 
