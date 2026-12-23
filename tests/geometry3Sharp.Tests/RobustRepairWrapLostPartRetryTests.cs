@@ -291,6 +291,7 @@ namespace geometry3Sharp.Tests
             MeshRobustRepair rr = null;
             rr = Rr(Scene(), true, a => a < 3 * a0);
             rr.RepairF = x => { x.SetVertex(0, x.GetVertex(0) + new Vector3d(1e-6, 0, 0)); return x; };
+            rr.MarkLostSurface = false;       // (measured once, on the final result, after the take-over: no output of the retry run)
             var started = new System.Collections.Generic.List<ulong>();
             var kids = new System.Collections.Generic.List<MeshRobustRepair>();
             rr.RetryInstanceTestHook = c => { started.Add(Hash(c.Mesh)); kids.Add(c); Assert.False(ReferenceEquals(c.Mesh, rr.coreInput)); };
