@@ -33,7 +33,7 @@ static partial class Program
     static void Convex(DMesh3 mesh)
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(1.0, budgetS)));
-        var op = new MeshConvexDecomposition(mesh) { Cancellation = cts.Token };
+        var op = new MeshConvexDecomposition(mesh) { MaxHulls = 16, Cancellation = cts.Token };
         var sw = Stopwatch.StartNew();
         bool ok = op.Compute();
         long ms = sw.ElapsedMilliseconds;
