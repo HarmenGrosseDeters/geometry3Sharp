@@ -70,19 +70,19 @@ public static class PartPreparation
         SizeCorrection.Result? larger = part == null ? null : SizeCorrection.Try(file, part, asIs!);
         if (sizeMm != 0)
             return new Result(false, null, size, problem + (larger is { Printable: true } ? $" It is printable at {Text(larger.NeededSizeMm)} mm." : ""));
-        string scaledUp = $"Scaled up from {Text(size)} mm";
+        string ScaledUp(double to) => $"Scaled up {Text(to / size)} times, from {Text(size)} to {Text(to)} mm";
         if (larger is { Part: { } big })
-            return At(SizeCorrection.Scaled(file, Extent(big) / Extent(part!)), big, $"{scaledUp}, because the walls are too thin at that size.");
+            return At(SizeCorrection.Scaled(file, Extent(big) / Extent(part!)), big, $"{ScaledUp(larger.NeededSizeMm)}, because the walls are too thin at that size.");
         // the smallest one first: the grown part has triangles in proportion to its area
         foreach (double tried in part == null ? [] : ThickenedSizesMm(size))
         {
             double scale = tried / size;
             DMesh3 largerFile = SizeCorrection.Scaled(file, scale), largerPart = SizeCorrection.Clean(SizeCorrection.Scaled(part, scale));
             if (Thicken(largerFile, largerPart, Judge(largerFile, largerPart)) is { Part: { } both } b)
-                return At(largerFile, both, $"{scaledUp}. {Thickened(b.By)}");
+                return At(largerFile, both, $"{ScaledUp(tried)}. {Thickened(b.By)}");
         }
         if (size < WrapCorrection.SmallMm && Wrap(SizeCorrection.Scaled(file, WrapCorrection.SmallMm / size)) is { Part: { } large } l)
-            return At(SizeCorrection.Scaled(file, WrapCorrection.SmallMm / size), large, $"{scaledUp}. {Wrapped(l)}");
+            return At(SizeCorrection.Scaled(file, WrapCorrection.SmallMm / size), large, $"{ScaledUp(WrapCorrection.SmallMm)}. {Wrapped(l)}");
         return new Result(false, null, size, problem);
     }
 
