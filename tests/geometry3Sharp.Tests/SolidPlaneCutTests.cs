@@ -739,9 +739,12 @@ namespace geometry3Sharp.Tests
                 AssertVolumes(Volume(a[i].Kept) * scale, Volume(a[i].Removed) * scale, b[i]);
                 if (!s.IsExact)
                     continue;
-                Assert.Equal(a[i].Kept.Triangles(), b[i].Kept.Triangles());
-                foreach (int vid in a[i].Kept.VertexIndices())
-                    Assert.Equal(s.Scale * a[i].Kept.GetVertex(vid), b[i].Kept.GetVertex(vid));
+                Assert.Equal((a[i].IsExact, a[i].KeptKind, a[i].RemovedKind), (b[i].IsExact, b[i].KeptKind, b[i].RemovedKind));
+                foreach (var pair in new[] { (a[i].Kept, b[i].Kept), (a[i].Removed, b[i].Removed) }) {
+                    Assert.Equal(pair.Item1.Triangles(), pair.Item2.Triangles());
+                    foreach (int vid in pair.Item1.VertexIndices())
+                        Assert.Equal(s.Scale * pair.Item1.GetVertex(vid), pair.Item2.GetVertex(vid));
+                }
             }
         }
 
