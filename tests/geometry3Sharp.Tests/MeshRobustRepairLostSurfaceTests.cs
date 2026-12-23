@@ -348,8 +348,24 @@ namespace geometry3Sharp.Tests
             Vector3d wall = 0.004 * Vector3d.One, min = small.CachedBounds.Min, max = small.CachedBounds.Max;
             DMesh3 inside = Box(min + wall, max - wall);
             inside.ReverseOrientation();
+            // (asked twice: the rays are shot once per point)
+            var kept = new MeshRobustRepairKeptSurface(new MeshRobustRepairFilledSpace(given, given), first, 0.01);
+            for (int i = 0; i < 2; ++i) {
+                Assert.True(kept.Keeps(first));
+                Assert.False(kept.Keeps(Together(first, inside)));     // (the surface is all there, the solid is not)
+            }
+        }
+
+        // every ray leaves a box that is stored twice by an even number of triangles: there the winding number says that it is solid.
+        [Fact]
+        public void ASmallSolid_StoredTwice_IsNotEmptied()
+        {
+            DMesh3 block = Box(1, 0), small = Box(0.1, 2), first = Together(block, small), given = Together(block, small, small);
+            Vector3d wall = 0.004 * Vector3d.One, min = small.CachedBounds.Min, max = small.CachedBounds.Max;
+            DMesh3 inside = Box(min + wall, max - wall);
+            inside.ReverseOrientation();
             Assert.True(Keeps(given, first, first));
-            Assert.False(Keeps(given, first, Together(first, inside)));     // (the surface is all there, the solid is not)
+            Assert.False(Keeps(given, first, Together(first, inside)));
         }
 
         // the same through Apply(): the exact result brings the plate back, but has only two thirds of the box that the first result has whole

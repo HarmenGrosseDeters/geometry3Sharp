@@ -12,7 +12,7 @@ namespace gs
         /// where the wrap leaves out more than 5 % of the solid. An attempt replaces the result only if it is clean, loses at most half as much surface, and is not worse by more than
         /// 1 point in the solid that is missing, the empty space that is filled, the inner walls that are buried in the solid (a room, a bore), and the surface that is added,
         /// and if everything that the result has right stays where it is (within 3 alphas), solid behind and empty in front. Not seen: holes narrower than alpha in a plate
-        /// thinner than about 1 % of the diagonal. Otherwise the result stays as it is, bit for bit, as does every result
+        /// thinner than about 1 % of the diagonal; and, where triangles are turned both ways, an emptied small part that the input holds twice and a filled hollow in a small part. Otherwise the result stays as it is, bit for bit, as does every result
         /// that lost nothing and every failed one. LostSurfaceAttempt says what was taken; ResultPath, ResultLosses and the shares describe the result in Mesh. Costs one to three times the time of the
         /// repair again, for the marked results only. A wrap has many more triangles than an exact result and closes gaps narrower than alpha (Losses.NarrowSpace)
         /// </summary>
@@ -417,7 +417,9 @@ namespace gs
         readonly Vector3d[] points, normals;
         readonly double[] weights;
         readonly int[] part;
-        readonly bool[] right, solid, open;
+        readonly bool[] right, open;
+        readonly sbyte[] solid;         // (1 solid, -1 not, 0 not asked yet: solid if most rays leave the input by an odd number of triangles)
+        readonly MeshRobustRepairFilledSpace input;
         readonly int parts;
         readonly double maxDistance, depth;
         readonly Vector3d center;
@@ -425,6 +427,7 @@ namespace gs
         // maxDistance: as a share of the input's diagonal
         internal MeshRobustRepairKeptSurface(MeshRobustRepairFilledSpace input, DMesh3 first, double maxDistance)
         {
+            this.input = input;
             double diagonal = input.box.DiagonalLength;
             this.maxDistance = maxDistance * diagonal;
             // (a finer wrap gets into thinner solids: it empties what is thicker than about 2.4 alphas, so the points behind the surface lie at most 1.5 alphas deep)
@@ -443,18 +446,20 @@ namespace gs
             for (int i = 0; i < part.Length; ++i)
                 part[i] = of[triangles[i]];
             right = new bool[points.Length];
-            solid = new bool[points.Length];
+            solid = new sbyte[points.Length];
             open = new bool[points.Length];
             DMeshAABBTree3 tree = MeshRobustRepairWrapVolume.tree(first, center);
             // (each writes only its own flags)
             gParallel.ForEach(Interval1i.Range(points.Length), (i) => {
                 double d2;
+                solid[i] = -1;
                 if (input.tree.FindNearestTriangle(points[i], out d2, OnInput * diagonal) == DMesh3.InvalidID)
                     return;
                 right[i] = input.IsLow(points[i] + 1e-4 * diagonal * normals[i], MeshRobustRepairFilledSpace.Winding);
                 Vector3d behind = points[i] - depth * normals[i];
-                // (winding numbers say nothing where triangles are turned both ways: there the solid is what most rays leave by an odd number of triangles)
-                solid[i] = tree.FastWindingNumber(behind) > 0.5 && ((right[i] && !input.IsLow(behind, 0.5)) || input.IsLeftOddly(behind));
+                // (winding numbers say nothing where triangles are turned both ways: there the rays decide. They are slow, so Keeps asks them, and only where it matters)
+                if (tree.FastWindingNumber(behind) > 0.5)
+                    solid[i] = right[i] && !input.IsLow(behind, 0.5) ? (sbyte)1 : (sbyte)0;
                 Vector3d before = points[i] + depth * normals[i];
                 open[i] = right[i] && !(tree.FastWindingNumber(before) > 0.5) && input.IsLow(before, MeshRobustRepairFilledSpace.Winding);
             });
@@ -471,7 +476,12 @@ namespace gs
             gParallel.ForEach(Interval1i.Range(points.Length), (i) => {
                 double d2;
                 gone[i] = right[i] && tree.FindNearestTriangle(points[i], out d2, maxDistance) == DMesh3.InvalidID;
-                emptied[i] = solid[i] && !(tree.FastWindingNumber(points[i] - depth * normals[i]) > 0.5);
+                Vector3d behind = points[i] - depth * normals[i];
+                if (solid[i] >= 0 && !(tree.FastWindingNumber(behind) > 0.5)) {
+                    if (solid[i] == 0)
+                        solid[i] = input.IsLeftOddly(behind) ? (sbyte)1 : (sbyte)-1;
+                    emptied[i] = solid[i] > 0;
+                }
                 filled[i] = open[i] && tree.FastWindingNumber(points[i] + depth * normals[i]) > 0.5;
             });
             var all = new double[parts];
