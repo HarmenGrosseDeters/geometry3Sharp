@@ -296,6 +296,53 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, new Number(new DMesh3(), 0).At(Vector3d.Zero));
         }
 
+        // 100 balls with a third of their triangles missing (4000 open edges, fewer than triangles), and from triangle first on needles: closed, 0.3 long and thinner than width. Four triangles each
+        static DMesh3 BallsAndNeedles(double width, out int first)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < 100; ++i) {
+                DMesh3 ball = Ball(new Vector3d(3 * (i % 10), 3 * (i / 10), 0), 1, 4);
+                foreach (int t in new List<int>(ball.TriangleIndices()))
+                    if (t % 3 == 0)
+                        ball.RemoveTriangle(t);
+                MeshEditor.Append(m, ball);
+            }
+            first = m.MaxTriangleID;
+            var rnd = new Random(3);
+            Func<Vector3d> direction = () => new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5).Normalized;
+            for (int i = 0; i < 200; ++i) {
+                Vector3d a = new Vector3d(30 * rnd.NextDouble(), 30 * rnd.NextDouble(), 2 + rnd.NextDouble()), along = 0.3 * direction();
+                Vector3d b = a + along, c = a + 0.4 * along + width * direction(), d = a + 0.6 * along + width * direction();
+                if ((b - a).Cross(c - a).Dot(d - a) > 0)
+                    (b, c) = (c, b);
+                int ia = m.AppendVertex(a), ib = m.AppendVertex(b), ic = m.AppendVertex(c), id = m.AppendVertex(d);
+                m.AppendTriangle(ia, ib, ic);
+                m.AppendTriangle(ia, id, ib);
+                m.AppendTriangle(ib, id, ic);
+                m.AppendTriangle(ic, id, ia);
+            }
+            return m;
+        }
+
+        [Theory]
+        [InlineData(1e-3)]
+        [InlineData(1e-5)]
+        [InlineData(1e-7)]
+        public void OnThinClosedPartsNextToOpenOnesTheAnswerIsTheOneOfTheFullSum(double width)
+        {
+            // what the real web pairs have in common that counted 1 to 4 lost parts too many (10, 60, 106, 154, 180): sample points on a thin part, where the last digits decide the sign of a term
+            DMesh3 m = BallsAndNeedles(width, out int first);
+            var number = new Number(m);
+            var rnd = new Random(5);
+            for (int t = first; t < m.MaxTriangleID; ++t)
+                for (int k = 0; k < 5; ++k) {
+                    double u = rnd.NextDouble(), v = rnd.NextDouble() * (1 - u);
+                    Vector3d p = u * m.GetTriVertex(t, 0) + v * m.GetTriVertex(t, 1) + (1 - u - v) * m.GetTriVertex(t, 2);
+                    double full = number.Exact(p), w = number.At(p);
+                    Assert.True(Side(full) == Side(w) && Clear(full) == Clear(w), $"triangle {t}: {w} for {full}");
+                }
+        }
+
         [Fact]
         public void AFileWithMoreTrianglesThanOpenEdgesTakesTheFullSum()
         {
