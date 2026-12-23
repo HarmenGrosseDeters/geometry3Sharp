@@ -265,7 +265,9 @@ namespace gs
         /// <summary>
         /// Opt-in, off by default (#2229): the retry of a closed input on a remeshed copy first makes a copy that keeps walls thinner than the target edge length
         /// (Remesher.SeparateSweeps and KeepNarrowGaps). The plain copy eats such walls away, and quads made on it are a Success that lies too far from the input.
-        /// If that run is not taken, the plain copy follows as without the option, so no input loses its result. An input that needs no remeshed copy is unchanged bit for bit
+        /// If that run is not taken, the plain copy follows as without the option. If it is taken and the end is not clean (NotCleanReason), or not of quads only with
+        /// PureQuads, the whole run without the option is made too: its result is taken if it is of quads only and the first one is not, or if the first one is neither clean nor a success without a fold that is nearer to the input. So no input
+        /// loses its result and none becomes a success that is too far away. That needs ResultCheck: with Off nothing is measured and the first run stays. An input that needs no remeshed copy is unchanged bit for bit
         /// </summary>
         public bool RemeshedCopyKeepsWalls = false;
         /// <summary> of the last Compute(): the rung (crease angle) of RetryAlignCreases that made the result; 0 if that tier was not the result </summary>
@@ -376,6 +378,37 @@ namespace gs
 
         // the result against the caller's mesh, in the unit scale of ComputeScaled where that is used
         QuadRemeshStatus CheckResult()
+        {
+            CheckOwnResult();
+            if (!RemeshedCopyKeepsWalls || ResultCheck == QuadResultCheckMode.Off || wallRunsTaken == null || wallRunsTaken[0] == 0) return Status;
+            bool clean = Status == QuadRemeshStatus.Success && NotCleanReason == null, pure = !PureQuads || PureQuadStatus == PureQuadStatus.Success;
+            if (clean && pure) return Status;
+            // (RemeshedCopyKeepsWalls: a run on the copy that keeps walls was taken, but the end is not clean, or not of quads only as asked for: the whole run without
+            // the option decides. So with the option the result is clean, or nearer to the input than the one without it, or the one without it; and quads only if that one is)
+            var plain = (QuadRemesher)MemberwiseClone();
+            plain.RemeshedCopyKeepsWalls = false;
+            try {
+                plain.ComputeCore();
+                plain.CheckOwnResult();
+            } catch {
+                ResetResults();   // (no result after a throw, #1786)
+                throw;
+            }
+            bool plainSuccess = plain.Status == QuadRemeshStatus.Success;
+            bool losesQuads = !pure && plainSuccess && plain.PureQuadStatus == PureQuadStatus.Success;   // (a mesh of quads only is not given up)
+            bool keep = Status == QuadRemeshStatus.Success && !losesQuads && (clean || plainSuccess && !folded && ResultDistance < plain.ResultDistance);
+            if (!keep) {
+                Adopt(plain, Mesh, plain.RefinementSeconds);
+            } else {
+                FieldSeconds += plain.FieldSeconds; PositionSeconds += plain.PositionSeconds; ExtractSeconds += plain.ExtractSeconds; RefinementSeconds += plain.RefinementSeconds;
+            }
+            RemeshedCopyKeepsWalls = true;
+            return Status;
+        }
+
+        int[] wallRunsTaken;    // (RemeshedCopyKeepsWalls: the number of runs on that copy taken in this Compute(), shared with its finer runs)
+
+        QuadRemeshStatus CheckOwnResult()
         {
             if (ResultCheck == QuadResultCheckMode.Off || Status != QuadRemeshStatus.Success) return Status;
             MeasureResult();
@@ -494,6 +527,7 @@ namespace gs
                 int k = IntrinsicTriangulation.EdgeExponent(Mesh);
                 if (k != 0) return ComputeScaled(k);
             }
+            wallRunsTaken = new int[1];
             ComputeCore();
             return CheckResult();
         }
@@ -517,6 +551,7 @@ namespace gs
             if (size != null)
                 SizeFunction = p => ExactPoint3.ScaleB(size(new Vector3d(ExactPoint3.ScaleB(p.x, k), ExactPoint3.ScaleB(p.y, k), ExactPoint3.ScaleB(p.z, k))), -k);
             try {
+                wallRunsTaken = new int[1];
                 ComputeCore();
                 CheckResult();
             } finally {
@@ -905,6 +940,7 @@ namespace gs
             for (int attempt = RemeshedCopyKeepsWalls ? 0 : 1; attempt < 2; ++attempt) {
                 DMesh3 copy = RemeshedCopy(caller, 0.5 * TargetEdgeLength, featureAngle, attempt == 0);
                 double secondsBefore = sw.Elapsed.TotalSeconds;     // (the remesh, and a run that was not taken)
+                if (RemeshedCopyProbe != null) copy = RemeshedCopyProbe(copy, attempt == 0);
                 if (copy == null) continue;
                 var second = (QuadRemesher)MemberwiseClone();
                 second.Mesh = copy;
@@ -915,6 +951,7 @@ namespace gs
                 RemeshedRunProbe?.Invoke(second, attempt == 0);
                 if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) continue;
                 Adopt(second, caller, secondsBefore);
+                if (attempt == 0 && wallRunsTaken != null) wallRunsTaken[0]++;
                 RemeshedRun = true;
                 return true;
             }
@@ -990,6 +1027,8 @@ namespace gs
 
         /// <summary> (tests) called with each run on a remeshed copy, and whether that copy keeps walls, before the result is judged, so that a test can replace the result; null (default) changes nothing </summary>
         internal Action<QuadRemesher, bool> RemeshedRunProbe;
+        /// <summary> (tests) called with each remeshed copy (null: it could not be made) and whether it keeps walls; its return value is used instead; null (default) changes nothing </summary>
+        internal Func<DMesh3, bool, DMesh3> RemeshedCopyProbe;
 
         /// <summary> (tests) called with the run of a rung of RetryAlignCreases and its angle before the result is judged, so that a test can replace the result; null (default) changes nothing </summary>
         internal Action<QuadRemesher, double> AlignCreasesRunProbe;
