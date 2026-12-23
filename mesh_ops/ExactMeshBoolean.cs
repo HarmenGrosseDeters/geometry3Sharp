@@ -1139,7 +1139,7 @@ namespace g3
                 SharedPositionsTouch = like.SharedPositionsTouch, FixedVertexF = like.FixedVertexF, FixedWhereCoarse = like.FixedWhereCoarse,
                 PointIdF = like.PointIdF, ExactVertexF = like.ExactVertexF,
                 UlpFactor = like.UlpFactor, AbsoluteTolerance = like.AbsoluteTolerance,
-                MaxDisplacement = like.MaxDisplacement, DegenerateArea = like.DegenerateArea, MaxPairTests = like.MaxPairTests,
+                MaxDisplacement = like.MaxDisplacement, DegenerateArea = like.DegenerateArea, DegenerateAreaDiagonal = like.DegenerateAreaDiagonal, MaxPairTests = like.MaxPairTests,
                 PairTestsDefectScale = like.PairTestsDefectScale, PairTestsMaxGrowth = like.PairTestsMaxGrowth,
                 KeepWhenEmptied = like.KeepWhenEmptied, ConflictSearch = conflictSearch, OrderVariant = variant
             };

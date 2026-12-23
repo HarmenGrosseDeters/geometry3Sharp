@@ -361,7 +361,11 @@ namespace geometry3Sharp.Tests
             MeshMiteredOffset a = Run(alone, DoubleSided, 1, miterLimit), b = Run(sheet, DoubleSided, 1, miterLimit);
             Assert.Equal(0, a.SheetTipRuns + a.PlainUnionRuns);
             m = WithFarSheet(m);
-            MeshMiteredOffset op = Run(m, DoubleSided, 1, miterLimit);
+            var op = new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = DoubleSided, Distance = 1, MiterLimit = miterLimit };
+            // (the rounding repair solves the solid since #3305: without passes it leaves the slivers in all but the last run)
+            if (which == "solid")
+                op.BooleanCreatedHook = b => { if (op.PlainUnionRuns == 0) b.FirstRepairMaxPassesForTests = 0; };
+            Assert.True(op.Compute(), op.Error);
             Assert.Equal(tipRuns, op.SheetTipRuns);
             Assert.Equal(unionRuns, op.PlainUnionRuns);
             Assert.Equal(Invariance.Volume(a.Result) + Invariance.Volume(b.Result), Invariance.Volume(op.Result), 1e-2);
