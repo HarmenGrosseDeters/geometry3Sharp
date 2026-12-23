@@ -233,7 +233,8 @@ namespace g3 {
         /// make edges shorter than the global target (eg below the local wall thickness: RemeshSizing.FromWallThickness).
         /// A non-finite or non-positive value means the global target. RemesherPro queues edges by these local lengths
         /// too; its tracked passes call the field in parallel, so it must be thread-safe (RemeshSizing's fields are).
-        /// Called once per processed edge (and per queued edge in RemesherPro): its cost adds to every pass.
+        /// Called about once per edge and pass, where its value can decide something (and per queued edge in RemesherPro): its cost adds to every pass.
+        /// It must give the same value for the same point during a pass.
         /// </summary>
         public Func<Vector3d, double> TargetEdgeLengthF = null;
 
@@ -243,11 +244,7 @@ namespace g3 {
             minLen = MinEdgeLength; maxLen = MaxEdgeLength;
             if (TargetEdgeLengthF == null)
                 return;
-            double t = TargetEdgeLengthF(0.5 * (vA + vB));
-            if (!(t > 0) || double.IsInfinity(t))
-                return;
-            minLen = Math.Min(minLen, 0.66 * t);
-            maxLen = Math.Min(maxLen, 1.33 * t);
+            cap_by_field(TargetEdgeLengthF(0.5 * (vA + vB)), ref minLen, ref maxLen);
         }
 
         /// <summary> status: edge operations and vertex moves rejected by PreventSelfIntersections so far </summary>
