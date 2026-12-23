@@ -134,6 +134,7 @@ Both ASCII OBJ and double-precision binary PLY round-trips through `PolyMeshIO` 
 // Split long flat CSG spans without moving vertices off exact planes or creases (10 deg locks 15 deg bore facets too).
 DMesh3 quadInput = new DMesh3(solidBracket);
 var preSplit = new Remesher(quadInput) {
+    SeparateSweeps = false,     // splits and flips in one walk, as the quad mesher's own preparation
     EnableSplits = true,
     EnableFlips = true,
     EnableCollapses = false,
