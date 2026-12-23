@@ -459,7 +459,7 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
     seam: every h/8 cell within 6 of the region has to lie in the region of the round F = 8. At the border of that one the contour differs from one with fine cells on both sides, and the seam
       would stay open. Where it does not, the round F = 8 is contoured once more with a wider region (12). That also gives the coarse contour where F = 8 was not kept (a gap along the grid's axes).
       A band bound that got larger repeats that round as above
-    fine cells of a round: at most twice the cells of the whole contour, or MaxStoredNodes / 20 (500,000) if that is more. Tips are strips (up to 1.2 times the cells of the contour on mine terrain, 280,000); more is a sheet,
+    fine cells of a round: at most four times the cells of the whole contour, or MaxStoredNodes / 20 (500,000) if that is more. Tips are strips (at most about 680,000 cells on mine terrain, 2.9 times those of the contour); more is a sheet,
       which took over a minute and millions of triangles to complete. It stays missing and reported ("node limit")
     more than 100,000 such cells (a wide flat gap): 512 of them tell before anything is contoured whether these cells see a quarter of the gap (else the next factor) and whether the fine cells
       would exceed the limit (else stop); two plates with a gap of 0.05 h between their offsets are given up after 5 s instead of 66 s

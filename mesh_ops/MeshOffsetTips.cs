@@ -76,8 +76,8 @@ namespace gs
             ref DMesh3 result, ref Cover cover, List<Vector3i> region, ref double dev, ref int unc)
         {
             double h1 = h / FinestRound;
-            // the tips are thin strips: with twice the cells of the whole contour, or half a million, the missing part is no tip but a sheet, which can take minutes and millions of triangles
-            long limit = Math.Max(2L * grid.Cells.Count, MaxStoredNodes / 20);
+            // the tips are thin strips: with four times the cells of the whole contour, or half a million, the missing part is no tip but a sheet, which can take minutes and millions of triangles
+            long limit = Math.Max(4L * grid.Cells.Count, MaxStoredNodes / 20);
             // the contour of the finest round, for the region. That round is not kept where no fine cell of it is at a missing point (a gap along the axes of the grid): then it is contoured here
             DMesh3 coarse = finest != null ? result : null;
             bool coarseFree = SelfIntersectionFree;
