@@ -431,16 +431,17 @@ namespace g3cli
 
         const int MaxLostPartsListed = 20;
 
-        /// <summary> what a refused repair lacks, for the message: "; 6 separate parts are lost (0.1 % of the surface; ...), 5 open, 1 closed", "" if no part is </summary>
+        /// <summary> what a refused repair lacks, for the message: "; 6 separate parts are lost (0.1 % of the surface), 5 open, 1 closed", "" if no part is </summary>
         internal static string LostPartsText(MeshRobustRepair repair)
         {
             int n = repair.LostParts.Count, open = repair.LostParts.Count(p => p.Open), hollow = repair.LostParts.Count(p => p.Hollow);
             if (n == 0)
                 return "";
             string percent(double share) { return (100 * share).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " %"; }
-            return "; " + n + (n == 1 ? " separate part is" : " separate parts are") + " lost (" + percent(repair.LostParts.Sum(p => p.AreaShare)) + " of the surface; pieces of fewer than 4 triangles or close to the result are not counted), " +
+            return "; " + n + (n == 1 ? " separate part is" : " separate parts are") + " lost (" + percent(repair.LostParts.Sum(p => p.AreaShare)) + " of the surface), " +
                 (open == n ? "open" : hollow == n ? "hollow space" : open + hollow == 0 ? "closed"
                     : string.Join(", ", new[] { open > 0 ? open + " open" : "", n > open + hollow ? n - open - hollow + " closed" : "", hollow > 0 ? hollow + " hollow space" : "" }.Where(s => s != ""))) +
+                " (pieces of fewer than 4 triangles or close to the result are not counted)" +
                 (double.IsNaN(repair.LostSurfaceShare) ? "" : "; " + percent(repair.LostSurfaceShare) + " of the whole surface is gone");
         }
 

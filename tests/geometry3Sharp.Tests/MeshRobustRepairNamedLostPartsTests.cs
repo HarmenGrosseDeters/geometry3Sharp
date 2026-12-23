@@ -154,6 +154,7 @@ namespace geometry3Sharp.Tests
         [InlineData("ball", false, false)]
         [InlineData("ball stored inside out", false, false)]
         [InlineData("disc in two layers", true, false)]
+        [InlineData("disc twice, the same side up, in two layers", true, false)]
         [InlineData("curved sheet in two layers", true, false)]
         [InlineData("ball with a gap", true, false)]
         public void ALostPart_IsOpen_OnlyIfItEnclosesNothing(string kind, bool open, bool hollow)
@@ -168,7 +169,8 @@ namespace geometry3Sharp.Tests
                     foreach (int t in part.TriangleIndices().Where(t => part.GetTriCentroid(t).z < 0).ToList())
                         part.RemoveTriangle(t, true, false);
                 DMesh3 back = new DMesh3(part);
-                back.ReverseOrientation();
+                if (kind.Contains("same side") == false)
+                    back.ReverseOrientation();
                 MeshEditor.Append(part, back);
             }
             foreach (bool joined in new[] { true, false }) {
@@ -210,6 +212,19 @@ namespace geometry3Sharp.Tests
                 Assert.False(r.LostParts[0].Open);
             } else
                 Assert.Equal(MeshRobustRepair.LostHollowSpace, r.ResultReason);
+        }
+
+        /// <summary> a solid stored inside another one is no hollow space </summary>
+        [Fact]
+        public void ALostInsert_IsClosed_AndNotHollow()
+        {
+            DMesh3 body = OpenBox(Vector3d.Zero, 0), input = Unjoined(body);
+            MeshEditor.Append(input, Ball(0.5 * Vector3d.One, 0.15, false));
+            MeshRobustRepair r = Losing(input, body);
+            Assert.False(r.Apply());
+            MeshRobustRepair.LostPart lost = Assert.Single(r.LostParts);
+            Assert.False(lost.Hollow);
+            Assert.False(lost.Open);
         }
 
         /// <summary> not a list of every loss: a plain rectangle (2 triangles) is no part of the check; the search is reported where it ran </summary>

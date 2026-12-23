@@ -85,11 +85,12 @@ namespace gs
                 return Kind.Open;
             if (oriented == false)
                 return Kind.Closed;     // (no side to tell inside from outside)
-            // a hollow space: solid of the whole input around the part, none inside it (whichever way the part or the solid is turned)
+            // a hollow space: no solid of the whole input inside the part. A wall changes the winding number by one, so there is solid around it (whichever way the
+            // part or the solid is turned)
             if (tree == null)
                 tree = new DMeshAABBTree3(mesh, true);
-            Vector3d outward = (volume > 0 ? ProbeDistance : -ProbeDistance) * diagonal * normal;
-            return Math.Abs(tree.FastWindingNumber(o - outward)) < 0.5 && Math.Abs(tree.FastWindingNumber(o + outward)) >= 0.5 ? Kind.Hollow : Kind.Closed;
+            Vector3d inward = (volume > 0 ? -ProbeDistance : ProbeDistance) * diagonal * normal;
+            return Math.Abs(tree.FastWindingNumber(o + inward)) < 0.5 ? Kind.Hollow : Kind.Closed;
         }
     }
 }
