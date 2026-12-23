@@ -52,11 +52,12 @@ namespace geometry3Sharp.Tests
         // (the cavity likewise: a tube of 24 slices and one ring at 11, which turns inside out with RemesherPro and MinTriangleQuality)
         const double CavityQualityTarget = 11;
 
-        // as g3cli remesh (20 passes, smoothing 0.5, projection onto the input, 30 degree creases)
+        // as g3cli remesh (20 passes, smoothing 0.5, projection onto the input, 30 degree creases), by default with the single walk over the
+        // edges: these inputs were found with it, and with SeparateSweeps most of them do not turn inside out any more
         static Remesher Remesh(DMesh3 mesh, DMesh3 input, double edge, double minQuality, bool guard, bool pro,
-            int passes = 20, bool parallel = true)
+            int passes = 20, bool parallel = true, bool separateSweeps = false)
         {
-            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0, SeparateSweeps = separateSweeps };
             r.SmoothSpeedT = 0.5;
             r.MinTriangleQuality = minQuality;
             r.RejectInvertingPasses = guard;
@@ -157,6 +158,30 @@ namespace geometry3Sharp.Tests
                         }
                 }
             Assert.True(invertedWithout > 0);
+        }
+
+        // the inputs of this class with SeparateSweeps, the default order: none ends inside out
+        [Fact]
+        public void SeparateSweeps_NoInsideOutResult()
+        {
+            int rejected = 0;
+            foreach (int slices in new[] { 16, 32, 64 })
+                foreach (double w in new[] { 0.05, 0.1 }) {
+                    DMesh3 input = Tube(slices, 4, 1, w, 3);
+                    foreach (double target in new[] { 0.5, 0.8, 1.2, 1.6 })
+                        foreach (double q in new[] { 0, 0.2 }) rejected += Check(input, target, q);
+                }
+            Check(Tube135363(), Target135363, 0);
+            Check(QualityTube(), QualityTarget, 0.2);
+            Assert.True(rejected > 0);       // (the guard is still needed: some of them would)
+
+            static int Check(DMesh3 input, double target, double q)
+            {
+                var m = new DMesh3(input);
+                Remesher r = Remesh(m, input, target, q, true, false, parallel: false, separateSweeps: true);
+                Assert.True(m.IsClosed() && !InsideOut(m), $"{input.TriangleCount} triangles, {target}, {q}");
+                return r.InvertingPassesRejected;
+            }
         }
 
         [Theory]

@@ -253,7 +253,7 @@ namespace geometry3Sharp.Tests
                 else
                     Assert.Equal(BitConverter.DoubleToInt64Bits(ro.SmallestRejectedDrift), BitConverter.DoubleToInt64Bits(rs.SmallestRejectedDrift));
                 output.WriteLine($"{name} limit {limit}: reached {rs.EvaluationLimitReached}, proposals past it without the stop {ro.ProposalsPastTheLimit}, smallest rejected {rs.SmallestRejectedDrift:R} (proposing on: {ro.SmallestRejectedDrift:R}), bound {rs.MaxLength:R}");
-                if (name == "utm Cluster 0 9 1" && limit == 5000) {
+                if (name == "utm Cluster 0 9 1" && limit == 2000) {
                     // the documented narrowing: here the smallest rejected drift of a repair that proposes on comes from a
                     // move after the limit, so with the stop the value is larger; and the stop saves those proposals
                     Assert.True(rs.EvaluationLimitReached && ro.ProposalsPastTheLimit > 0);
@@ -318,11 +318,12 @@ namespace geometry3Sharp.Tests
             var full = new ExactMeshBoolean(new DMesh3(m), new DMesh3(), ExactMeshBoolean.Operations.Union) { StrictRounding = true };
             // (the joint move of #1465, the repair's last stage, repairs the degenerate triangle this cluster is left with: off here, so that
             // the state of this test, a cluster that stays unclean without the limit, is the one it was written for)
-            MeshRoundingRepair.NoJointSearchOnThisThread = true;
+            // (and the removal of a corner of valence 3, #2979, for the same reason)
+            MeshRoundingRepair.NoJointSearchOnThisThread = MeshRoundingRepair.NoCornerRemovalOnThisThread = true;
             try {
                 Assert.False(full.Compute());
             } finally {
-                MeshRoundingRepair.NoJointSearchOnThisThread = false;
+                MeshRoundingRepair.NoJointSearchOnThisThread = MeshRoundingRepair.NoCornerRemovalOnThisThread = false;
             }
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, full.Status);
             Assert.False(full.Rounding.EvaluationLimitReached);
@@ -333,14 +334,14 @@ namespace geometry3Sharp.Tests
         public void PastTheLimit_ReusedInstance_EqualsFreshInstance()
         {
             // a reused instance that reached the limit before starts again: the same result as a fresh one
-            // (#2478 lever 2: MaxPairTests was 5000; the first input counts 4902 now, 5328 before)
-            var reused = new MeshRoundingRepair(Input("utm Cluster 0 4 0")) { SharedPositionsTouch = true, MaxPairTests = 4000 };
+            // (MaxPairTests was 5000 until #2478 lever 2 and 4000 until #3384, which count less effort on the first input)
+            var reused = new MeshRoundingRepair(Input("utm Cluster 0 4 0")) { SharedPositionsTouch = true, MaxPairTests = 2500 };
             reused.Apply();
             Assert.True(reused.EvaluationLimitReached);
             DMesh3 m = Input("utm Cluster 0 9 1"), copy = new DMesh3(m);
             reused.Mesh = m;
             reused.Apply();
-            var fresh = new MeshRoundingRepair(copy) { SharedPositionsTouch = true, MaxPairTests = 4000 };
+            var fresh = new MeshRoundingRepair(copy) { SharedPositionsTouch = true, MaxPairTests = 2500 };
             fresh.Apply();
             Assert.True(fresh.EvaluationLimitReached);
             // (no edit was rejected by the bound before the limit here: infinity for both, see AtTheLimit_Stops_SameMeshAsProposingOn)

@@ -423,6 +423,8 @@ namespace g3
         /// </summary>
         internal double CoverCrossings, CoverDeepCrossings;
         internal bool CoversDoNotPay;
+        /// <summary> only answer whether the covers pay: Compute stops there in both cases. The covers may then hold a part of the result's boundary, since nothing is left out for them </summary>
+        internal bool OnlyAskCovers;
 
         // m lines in a triangle cross in at most m (m - 1) / 2 points. The sum of these over all triangles, per pair
         bool covers_pay(List<long> pairs)

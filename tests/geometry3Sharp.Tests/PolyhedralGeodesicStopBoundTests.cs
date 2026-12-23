@@ -39,7 +39,7 @@ namespace geometry3Sharp.Tests
         public void BentSheet_EveryKeptValueIsRight()
         {
             DMesh3 m = Grid(Xs, Ys, true), flat = Grid(Xs, Ys, false);
-            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 200 };
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = 200 };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 47 }));
             int kept = 0;
             foreach (int v in m.VertexIndices()) {
@@ -57,7 +57,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Grid(new[] { 0, 2.0803911469785455E-10, 8.502855313785568E-08, 8.521392450126797E-08, 0.6228004972070035, 1.0946645295667339, 2.15093767617198 },
                 new[] { 0, 1.5595032026212846E-10, 1.080151499488881, 1.7672476094691774, 2.450244658200604, 2.4502446583615924 }, true, true);
-            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 10 * m.VertexCount };
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = 10 * m.VertexCount };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0 }));
             Assert.True(double.IsNaN(g.Distance[23]), $"{g.Distance[23]}");
         }
@@ -68,7 +68,7 @@ namespace geometry3Sharp.Tests
         {
             var xs = Enumerable.Range(0, 201).Select(i => i / 200.0).ToArray();
             DMesh3 m = Grid(xs, new[] { 0, 1e-8, 2e-8 }, false);
-            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 4 * m.VertexCount };
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = 4 * m.VertexCount };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0 }));
             int kept = 0;
             foreach (int v in m.VertexIndices()) {
@@ -90,7 +90,7 @@ namespace geometry3Sharp.Tests
                 DMesh3 m = Grid(Steps(r.Next(4, 9)), Steps(r.Next(4, 9)), seed % 3 > 0);
                 int src = r.Next(m.VertexCount);
                 foreach (int per in new[] { 6, 16 }) {
-                    var g = new PolyhedralGeodesicDistance(m) { MaxWindows = per * m.VertexCount, RecordStopState = true };
+                    var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = per * m.VertexCount, RecordStopState = true };
                     if (g.Compute(new[] { src }) != PolyhedralGeodesicStatus.WindowLimit) continue;
                     double limit = 1e-4 * m.CachedBounds.MaxDim, slack = g.StopChordSlack;
                     foreach (int v in m.VertexIndices()) {
@@ -108,7 +108,7 @@ namespace geometry3Sharp.Tests
                         if (xi <= limit) ++covAlone;
                         if (Math.Max(xi, cov) < 1e2 * limit) ++justBeyond;
                     }
-                    var plain = new PolyhedralGeodesicDistance(m) { MaxWindows = g.MaxWindows };      // (without the recorded state the line is computed where it is asked for)
+                    var plain = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = g.MaxWindows };      // (without the recorded state the line is computed where it is asked for)
                     plain.Compute(new[] { src });
                     Assert.Equal(g.Distance, plain.Distance);
                 }
@@ -124,13 +124,13 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(name);
             DMesh3 m = Grid(Xs, Ys, true);
-            var a = new PolyhedralGeodesicDistance(m) { MaxWindows = 200 };
+            var a = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = 200 };
             a.Compute(new[] { 47 });
             double[] first = (double[])a.Distance.Clone();
             a.Compute(new[] { 47 });
             Assert.Equal(first, a.Distance);
             if (!s.IsExact) return;
-            var b = new PolyhedralGeodesicDistance(Invariance.Transformed(m, s)) { MaxWindows = 200 };
+            var b = new PolyhedralGeodesicDistance(Invariance.Transformed(m, s)) { SecondAttempt = false, MaxWindows = 200 };
             b.Compute(new[] { 47 });
             foreach (int v in m.VertexIndices()) Assert.Equal(first[v] * s.Scale, b.Distance[v]);
         }

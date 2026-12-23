@@ -243,6 +243,19 @@ namespace geometry3Sharp.Tests
             Assert.True(Math.Abs(Invariance.Volume(on.Result) - Invariance.Volume(off.Result)) < 1e-6 * d * d * d, "volume " + Invariance.Volume(on.Result) + " against " + Invariance.Volume(off.Result));
         }
 
+        // an open part beside a closed one has polyhedra of its own (they thicken it outside the solid): its cells belong to them, not to those of the solid
+        [Fact]
+        public void OpenPartBesideASolid_ItsCellsCloseTheHole()
+        {
+            DMesh3 m = MeshMiteredOffsetNarrowFanTests.NarrowFan(100319, mirrored: true);
+            m.RemoveTriangle(m.TriangleIndices().OrderByDescending(t => m.GetTriArea(t)).First(), true, false);
+            MeshEditor.Append(m, DegenerateFamilies.Box(new Vector3d(19, -1, -1), new Vector3d(21, 1, 1)));
+            var op = Run(m, 0.1, MeshMiteredOffset.OffsetModes.DoubleSided);
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, op.Status);
+            Assert.True(op.FlatVertexCellCount > 0);
+            Assert.Equal(0, op.PlainUnionRuns);
+        }
+
         // the faces of a rotated post on a plate are off their planes by rounding only (some 1e-16): the foot of the post gets no cell. A spread of 1e-8 is no rounding: it gets some
         [Fact]
         public void RoundingIsNoMismatch_ASmallSpreadIs()

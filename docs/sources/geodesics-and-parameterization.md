@@ -7,7 +7,7 @@ Back to [Sources Index](../SOURCES.md) · [sources/README.md](README.md)
 ## Certified exact geodesic distance (`ExactMeshGeodesicDistance`, internal test oracle)
 
 Implemented from the papers and the own claims of [docs/design/GEODESICS.md](../design/GEODESICS.md) (Appendix A); no code
-taken over (Kirsanov's `geodesic`, geometry-central, CGAL were not read).
+taken over (Kirsanov's `geodesic`, geometry-central, CGAL were not read for this class; Kirsanov's code was read and ported later for the second attempt below).
 
 | Part | Source |
 |---|---|
@@ -35,6 +35,13 @@ A.7); no code taken over. No ICH (Xin and Wang) and no VTP filter is used; the c
 | Exact subtraction of the local frame origin when an axis is within a factor of two (#2134) | P. H. Sterbenz, *Floating-Point Computation*, Prentice-Hall, 1974, p. 138 (Sterbenz's lemma). The choice of frame and the edge-side index that groups the existing dominance checks are repository implementations |
 | Exact shortest paths by backtracing (`TracePath`): the straight segment from a vertex or a point to the unfolded origin image of its window, unfolded back across the triangles, continuing at a pseudo-source with that vertex's own record; a point in a triangle from the windows of its three edge sides and its corners (A.8) | MMP 1987 (as cited by Surazhsky et al.) and Surazhsky et al. 2005 (the backtracing of a path through the windows; read 2026-11-13); the record of the winning window per vertex instead of parent links, the rule that a leg ends at any vertex it passes, the face-point candidates and the tolerance are own (A.8). No code taken over; Xin and Wang 2009 not needed |
 | Trimming of the windows of an edge against each other where one is worse than the other (the window functions |x - s| + sigma cross at points found from the two origins, a window is cut where it is the worse one): the exact trim replaces a depth-limited bisection (A.7, "Exact trimming"; issue #1186) | MMP 1987 (as cited by Surazhsky et al.) and Surazhsky et al. 2005 (above) describe the trim of overlapping windows by the crossing of their distance functions; the argument that the difference has one critical point (the collinearity of x and the two origins, the triangle inequality) and the margins are own (A.7). ICH (Xin, Wang, *Improving Chen and Han's algorithm on the discrete geodesics problem*, ACM TOG 28(4), 2009) and VTP (Qin et al., ACM TOG 35(4), 2016) were not read and not used: A.7 records the measurement that on the saddle family nearly every window alive at the end is the minimum somewhere on its edge, so a filter that removes only dominated windows cannot reduce the final count |
+
+## Second attempt with proven bounds (`PolyhedralGeodesicDistance.SecondAttempt`, #3387)
+
+| Part | Source |
+|---|---|
+| The candidate (`mesh_ops/PolyhedralGeodesicMmp.cs`): interval lists on the edges in about 106 bits | Ported and changed: D. Kirsanov, *Exact geodesic for triangular meshes*, MIT License, Copyright (C) 2008 Danil Kirsanov, files `geodesic_algorithm_exact.h` and `geodesic_algorithm_exact_elements.h` as distributed with [pygeodesic 0.1.11](https://github.com/mhogg/pygeodesic) (notice in the file and in `THIRD-PARTY-NOTICES.txt`); method: MMP 1987, Surazhsky et al. 2005 |
+| The two bounds that prove it (`mesh_ops/PolyhedralGeodesicCheck.cs`), the closed form of the largest violation in a triangle | own ([GEODESICS.md A.13](../design/GEODESICS.md#a13-a-second-attempt-with-proven-bounds-3387)); two web searches on 2026-12-22 found no earlier description of such a check for polyhedral distances |
 
 ## Intrinsic triangulations and geodesics (`IntrinsicTriangulation`, `VectorHeatMethod`, `MeshGeodesicDistance`)
 

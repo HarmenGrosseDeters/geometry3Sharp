@@ -29,7 +29,8 @@ namespace g3
             var inputPoints = new bool[arr.PointCount];
             for (int m = 0; m < arr.VertexPoints.Length; ++m)
                 foreach (int vid in arr.Meshes[m].VertexIndices())
-                    inputPoints[arr.Canonical(arr.VertexPoints[m][vid])] = true;
+                    if (m > 0 || AddedVertices == null || AddedVertices[vid] == false)
+                        inputPoints[arr.Canonical(arr.VertexPoints[m][vid])] = true;
             steps.LapMicroseconds("assembly.gather");
             order_pieces(tris, source, flipped);
             steps.LapMicroseconds("assembly.order");

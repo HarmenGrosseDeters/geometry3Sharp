@@ -25,8 +25,13 @@ static class Program
     static int Main(string[] args)
     {
         string mode = args.Length > 0 ? args[0] : "wrap";
+        if (mode == "honest") return HonestProbe.Run(args);   // honest <mesh|slab|cube|sphere> [id] (#2964, HonestProbe.cs)
         if (mode == "feature") { FeatureProbe.Run(args.Length > 1 ? double.Parse(args[1], Inv) : 40, args.Length > 2 ? double.Parse(args[2], Inv) : 600); return 0; }
         if (mode == "featurefiles") { FeatureProbe.RunFiles(System.IO.Directory.GetFiles(args[1], "*.stl").OrderBy(x => x), 40, 600); return 0; }
+        if (mode == "surface") return SurfaceRouteProbe.Run(args);   // surface <mesh|cube|slot> <id> <h> [wrapAlpha] (#3297, SurfaceRouteProbe.cs)
+        if (mode == "keep") return KeepSurfaceProbe.Run(args);   // keep <mesh> <id> [cdt <out>] (#3297): the public option KeepInputSurface
+        if (mode == "tetfile") return SurfaceRouteProbe.RunTetFile(args);   // tetfile <tets> <mesh> <id> (#3297)
+        if (mode == "surfaceheader") { Console.WriteLine(SurfaceRouteProbe.Header); return 0; }
         if (mode == "surfprobe") return SurfaceProbe.Run(args);   // surfprobe [relativeAlpha] [surfaceMinAngle] [improve 0|1] [slide] [inputs] [relH] [follow 0|1]: the bad tets at the surface (SurfaceProbe.cs)
         if (mode == "sizefield") return SizeFieldProbe.Run();     // sizefield: median-of-5 AlphaSizeField.At, W1 wrap, and MaxSurfaceDeviation tet mesh (SizeFieldProbe.cs)
         if (mode == "curvature") return CurvatureProbe.Run(args); // curvature [relativeAlpha] [factor]: CurvatureSizingFactor before/after + curvature/BVH phase cost (CurvatureProbe.cs)
@@ -93,7 +98,7 @@ static class Program
                 }
                 double wrapS = sw.Elapsed.TotalSeconds;
                 sw.Restart();
-                var tm = new MeshTetrahedralization(kv.Value) { RelativeAlpha = ra, RelativeOffset = ro };
+                var tm = new MeshTetrahedralization(kv.Value) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = ra, RelativeOffset = ro };
                 if (args.Length > 4) tm.MaxSteinerPoints = int.Parse(args[4], Inv);
                 if (args.Length > 5) tm.SurfaceMinAngleDegrees = double.Parse(args[5], Inv);
                 // A/B switches of stage 2 (TET_MESHING.md section 16), from the environment: G3_TET_DIAG=1 (diagnosis lines on stderr),
@@ -130,7 +135,7 @@ static class Program
                 double alpha = kv.Value.GetBounds().DiagonalLength / ra;
                 foreach (var (option, value) in new[] { ("none", 0.0), ("h_over_alpha", 1.0), ("h_over_alpha", 0.7), ("h_over_alpha", 0.5), ("h_over_alpha", 0.35), ("h_over_alpha", 0.25),
                                                        ("grading", 2.0), ("grading", 1.0), ("grading", 0.5), ("grading", 0.25) }) {
-                    var tm = new MeshTetrahedralization(kv.Value) { RelativeAlpha = ra, RelativeOffset = ro };
+                    var tm = new MeshTetrahedralization(kv.Value) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = ra, RelativeOffset = ro };
                     double h = 0;
                     if (option == "h_over_alpha") { h = value * alpha; tm.TargetEdgeLength = h; }
                     if (option == "grading") tm.GradingFactor = value;

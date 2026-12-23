@@ -60,12 +60,13 @@ namespace gs
         /// the wrap and 2-3 times as many bubble components appear on noisy data
         /// </summary>
         public double HoleFactor = 1.5;
-        /// <summary> components with less than this fraction of the area of the largest are removed (and reported) </summary>
+        /// <summary> components with less than this fraction of the area of the largest are removed (and reported); a surface with no point near it is not built at all, see ComponentsRemoved </summary>
         public double MinComponentAreaFraction = 0.05;
         /// <summary>
         /// stop (GridTooLarge) if the grid has more nodes. The value of every node of the grid is remembered in a dense array of 8 bytes per
         /// node (#1842: marching cubes asks for each node up to four times), allocated for the grid of the run only: 8 bytes times the nodes
-        /// with a margin of one layer on each axis, about 162 MB for a cubic grid at the default limit of 20 million nodes and up to 1.5 times
+        /// with a margin of one layer on each axis, about 162 MB for a cubic grid at the default limit of 20 million nodes (plus about 2 bytes per node while the cells near the surface are
+        /// followed, and the values at the edge points of the surface, #3412) and up to 1.5 times
         /// that for a flat one (the remembered winding numbers of the band took about 50 bytes per band node before, so a grid with less than
         /// about 16 % of its nodes in the band needs more memory now; a sphere of 8000 points, 23 % in the band: 23 MB against 32 MB). Above
         /// 2^27 nodes (a raised limit), or if the array cannot be allocated, only the band is remembered, as before: slower, the same result
@@ -82,14 +83,21 @@ namespace gs
         public SurfaceStatus Status;
         public string Error = "";
         public DMesh3 Result;
+        /// <summary> optional, null by default: see PointCloudNormals.ScannerPositions (one per point) </summary>
+        public IList<Vector3d> ScannerPositions;
         /// <summary> the normals stage with its results (Normals, Confident, Wrap, Spacing, ...) </summary>
         public PointCloudNormals NormalsStage;
         public double Spacing, UsedCubeSize;
         public long GridNodes;
-        /// <summary> evaluations of the winding number (the narrow band; marching cubes asks for a node up to 4 times, the evaluations are remembered). Approximate: two threads may evaluate the same node, so it differs a little from run to run (the mesh does not) </summary>
+        /// <summary> evaluations of the winding number (near the points and along the surface, #3412; marching cubes asks for a node up to 4 times, the evaluations are remembered). Approximate: two threads may evaluate the same node, so it differs a little from run to run (the mesh does not) </summary>
         public long BandNodes;
         /// <summary> the fraction of the points farther than CoverFactor local spacings from the result </summary>
         public double UncoveredFraction;
+        /// <summary>
+        /// small components removed. A surface of the field that no point is near (and that does not reach the first cell layer in x) is not
+        /// built at all and not counted, whatever its size and whatever MinComponentAreaFraction; a cloud that was NotClean only because of
+        /// such a surface is a Success (#3412)
+        /// </summary>
         public int ComponentsRemoved;
         /// <summary> removed area as a fraction of the area before the cleanup </summary>
         public double RemovedAreaFraction;
@@ -118,7 +126,7 @@ namespace gs
                 return false;
             }
 
-            NormalsStage = new PointCloudNormals(Points) { Alpha = Alpha, Offset = Offset, Parallel = Parallel };
+            NormalsStage = new PointCloudNormals(Points) { Alpha = Alpha, Offset = Offset, Parallel = Parallel, ScannerPositions = ScannerPositions };
             bool ok = NormalsStage.Compute();
             Spacing = NormalsStage.Spacing;
             PhaseMilliseconds["normals"] = timer.ElapsedMilliseconds; timer.Restart();
@@ -184,6 +192,9 @@ namespace gs
             DenseNodeCache = memo != null;
             var bandMemo = memo == null ? new System.Collections.Concurrent.ConcurrentDictionary<long, double>(EdgeKeyComparer.Instance) : null;
             RawFieldF rawField = null;
+            // marching cubes finds the root of an edge once per cell around it, with the same points each time (#3412)
+            var rootMemo = new System.Collections.Concurrent.ConcurrentDictionary<Vector3d, double>();
+            Func<Vector3d, double> offLatticeField = (p) => rawField(p, out bool offLattice);
             Func<Vector3d, double> field = (p) => {
                 // (the root finder of marching cubes also asks for points between the nodes: those are not remembered)
                 double fx = (p.x - ox) / cs, fy = (p.y - oy) / cs, fz = (p.z - oz) / cs;
@@ -194,7 +205,7 @@ namespace gs
                 double ty = Math.Min(1e-6, 1e-9 + 8 * 2.3e-16 * Math.Max(Math.Abs(p.y), Math.Abs(oy)) / cs);
                 double tz = Math.Min(1e-6, 1e-9 + 8 * 2.3e-16 * Math.Max(Math.Abs(p.z), Math.Abs(oz)) / cs);
                 if (Math.Abs(fx - rx) > tx || Math.Abs(fy - ry) > ty || Math.Abs(fz - rz) > tz)
-                    return rawField(p, out bool offLattice);
+                    return rootMemo.GetOrAdd(p, offLatticeField);
                 long ix = MathUtil.ToLongSaturating(rx), iy = MathUtil.ToLongSaturating(ry), iz = MathUtil.ToLongSaturating(rz);
                 if (ix < 0 || iy < 0 || iz < 0 || ix >= nodesX || iy >= nodesY || iz >= nodesZ)
                     return rawField(p, out bool outside);          // (not a node of the grid: not remembered)
@@ -241,6 +252,8 @@ namespace gs
                 Implicit = new FuncImplicit(field), Bounds = bounds, CubeSize = UsedCubeSize, IsoValue = 0,
                 RootMode = MarchingCubes.RootfindingModes.LerpSteps, ParallelCompute = Parallel
             };
+            if (memo != null)
+                EvaluateNearSurfaceOnly(memo, field, ps, bounds, cs, nodesX, nodesY, nodesZ);
             mc.Generate();
             GridNodes = (long)mc.CellDimensions.x * mc.CellDimensions.y * mc.CellDimensions.z;
             LatticeNodes = (long)(mc.CellDimensions.x + 1) * (mc.CellDimensions.y + 1) * (mc.CellDimensions.z + 1);
@@ -314,6 +327,94 @@ namespace gs
             }
             Status = SurfaceStatus.Success;
             return true;
+        }
+
+        // Marching cubes asks for every node of the box, but the surface crosses only a small share of the cells, and the nodes far from
+        // it are the most expensive ones (#3412). So: evaluate the cells around the points, follow the surface from those that it
+        // crosses, and give every node not reached the sign of the last evaluated node before it on its x row (each row starts
+        // outside). Marching cubes then runs as before on the node values: a cell with a sign change has only evaluated corners
+        // (checked; else nothing is filled and every node is evaluated as before), so its triangles are the same bit for bit. A
+        // closed surface that passes no cell next to a point is not traced; such a component is a bubble of the field.
+        void EvaluateNearSurfaceOnly(long[] memo, Func<Vector3d, double> field, DMesh3 points, AxisAlignedBox3d bounds, double cs,
+            long nodesX, long nodesY, long nodesZ)
+        {
+            // cells as marching cubes visits them: 0 .. (int)(extent / cs)
+            int nx = (int)(Math.Max(bounds.Width, 0) / cs) + 1, ny = (int)(Math.Max(bounds.Height, 0) / cs) + 1, nz = (int)(Math.Max(bounds.Depth, 0) / cs) + 1;
+            var visited = new bool[(long)nx * ny * nz];
+            var frontier = new List<Vector3i>();
+            Action<int, int, int> visit = (x, y, z) => {
+                if (x < 0 || y < 0 || z < 0 || x >= nx || y >= ny || z >= nz) return;
+                long c = ((long)z * ny + y) * nx + x;
+                if (visited[c]) return;
+                visited[c] = true;
+                frontier.Add(new Vector3i(x, y, z));
+            };
+            foreach (int vid in points.VertexIndices()) {
+                Vector3d p = points.GetVertex(vid);
+                int x = (int)((p.x - bounds.Min.x) / cs), y = (int)((p.y - bounds.Min.y) / cs), z = (int)((p.z - bounds.Min.z) / cs);
+                for (int dz = -1; dz <= 1; ++dz)
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx)
+                            visit(x + dx, y + dy, z + dz);
+            }
+
+            // the first cell layer in x too: with outliers the surface can leave the grid, and then a row does not start outside
+            for (int z = 0; z < nz; ++z)
+                for (int y = 0; y < ny; ++y)
+                    visit(0, y, z);
+
+            while (frontier.Count > 0) {
+                List<Vector3i> cells = frontier;
+                frontier = new List<Vector3i>();
+                var crossing = new bool[cells.Count];
+                Action<int> evaluate = (i) => {
+                    Vector3i c = cells[i];
+                    int below = 0;
+                    for (int k = 0; k < 8; ++k) {
+                        var q = new Vector3d(bounds.Min.x + cs * (c.x + (k & 1)), bounds.Min.y + cs * (c.y + ((k >> 1) & 1)),
+                            bounds.Min.z + cs * (c.z + (k >> 2)));
+                        if (field(q) < 0) ++below;
+                    }
+                    crossing[i] = below > 0 && below < 8;
+                };
+                if (Parallel) gParallel.ForRange(cells.Count, evaluate);
+                else for (int i = 0; i < cells.Count; ++i) evaluate(i);
+                for (int i = 0; i < cells.Count; ++i) {
+                    if (!crossing[i]) continue;
+                    Vector3i c = cells[i];
+                    visit(c.x - 1, c.y, c.z); visit(c.x + 1, c.y, c.z);
+                    visit(c.x, c.y - 1, c.z); visit(c.x, c.y + 1, c.z);
+                    visit(c.x, c.y, c.z - 1); visit(c.x, c.y, c.z + 1);
+                }
+            }
+
+            // sign of every node: its own if evaluated, else that of the last evaluated node before it on the row
+            var below0 = new System.Collections.BitArray((int)memo.LongLength);
+            var filled = new System.Collections.BitArray((int)memo.LongLength);
+            for (long row = 0; row < nodesY * nodesZ; ++row) {
+                bool inside = false;
+                for (long x = 0; x < nodesX; ++x) {
+                    int key = (int)(row * nodesX + x);
+                    if (memo[key] != UnknownNodeBits) inside = BitConverter.Int64BitsToDouble(memo[key]) < 0;
+                    else filled[key] = true;
+                    below0[key] = inside;
+                }
+            }
+            // a cell with a filled corner must not have a sign change
+            for (int z = 0; z < nz; ++z)
+                for (int y = 0; y < ny; ++y)
+                    for (int x = 0; x < nx; ++x) {
+                        int below = 0;
+                        bool anyFilled = false;
+                        for (int k = 0; k < 8; ++k) {
+                            int key = (int)(((z + (k >> 2)) * nodesY + y + ((k >> 1) & 1)) * nodesX + x + (k & 1));
+                            if (below0[key]) ++below;
+                            anyFilled |= filled[key];
+                        }
+                        if (anyFilled && below > 0 && below < 8) return;
+                    }
+            for (int key = 0; key < memo.Length; ++key)
+                if (filled[key]) memo[key] = BitConverter.DoubleToInt64Bits(below0[key] ? -cs : cs);
         }
 
         // the first option out of range, or null
