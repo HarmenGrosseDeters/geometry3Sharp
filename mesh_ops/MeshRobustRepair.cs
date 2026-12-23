@@ -2594,6 +2594,8 @@ namespace gs
 
         // the welded, per component consistently oriented mesh of OrientedReference (before the nesting and the global orientation), null for a welded,
         // consistently oriented input
+        public static bool OldWeld, Reached;   // PROBE (OldWeld: without the turning where three or more triangles meet; Reached: it turned something)
+        public static void ProbeTurns(DMesh3 m) { OldWeld = Reached = false; WeldedOriented(m, null, false, out _); }
         static DMesh3 WeldedOriented(DMesh3 input)
         {
             return WeldedOriented(input, null, false, out _);
@@ -2712,8 +2714,10 @@ namespace gs
             if (m.TriangleCount == 0)
                 return null;
             new MeshRepairOrientation(m).OrientComponents();
-            if (repeats || touching)
+            if (repeats)
                 MeshRobustRepairPatches.TurnOpenInsideOut(m, cancelF);
+            else if (touching && OldWeld == false && MeshRobustRepairPatches.TurnOpenInsideOut(m, cancelF) > 0)
+                Reached = true;
             return m;
         }
 
