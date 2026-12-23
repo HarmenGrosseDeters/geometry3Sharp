@@ -125,14 +125,14 @@ public static class LostVolume
 
         void Turn(int[] tris) { foreach (int t in tris) outward.ReverseTriOrientation(t); }
 
+        // no triangles of the two meet, so one point decides. Pieces that only touch count as crossing: the strict side
         bool Inside(int i, int k)
         {
-            trees[k] ??= Tree(new DSubmesh3(agreeing, closed[k].Tris).SubMesh);
-            int[] tris = closed[i].Tris;
-            for (int s = 0; s < tris.Length; s += Math.Max(1, tris.Length / 200))
-                if (Math.Abs(trees[k]!.FastWindingNumber(agreeing.GetTriCentroid(tris[s]))) < 0.5) return false;
-            return true;
+            DMeshAABBTree3 inner = trees[i] ??= Piece(i), outer = trees[k] ??= Piece(k);
+            return Math.Abs(outer.FastWindingNumber(agreeing.GetTriCentroid(closed[i].Tris[0]))) > 0.5 && !outer.TestIntersection(inner);
         }
+
+        DMeshAABBTree3 Piece(int i) => Tree(new DSubmesh3(agreeing, closed[i].Tris).SubMesh);
     }
 
     private static double Share(long part, long all) => all == 0 ? 0 : part / (double)all;

@@ -51,7 +51,7 @@ public class LostVolumeTests
     {
         DMesh3 input = shape switch
         {
-            "plates" => CanaryGenerators.CreateBoxOfPlates(40),
+            "plates" => CanaryGenerators.CreateBoxOfPlates(30),
             "plates that meet" => CanaryGenerators.CreateBoxOfPlates(40, share: 1),
             "box without its top" => WithoutTop(20),
             "flat box without its top" => WithoutTop(20, height: 7),
@@ -90,6 +90,37 @@ public class LostVolumeTests
         // the same where the bounds of one lie in those of the other
         DMesh3 ball = CanaryGenerators.CreateIcosphere(20, 3, Vector3d.Zero), crossing = Together(ball, Reversed(Box(18, new Vector3d(8, 8, 8))));
         Assert.Equal("unclear", LostVolume.Measure(crossing, crossing).Verdict);
+    }
+
+    [Fact]
+    public void OnlyAPieceThatIsWhollyInsideIsAHollowSpace()
+    {
+        // an inside-out box of which only the corners stick out of a ball; the middle of every triangle is inside
+        foreach (double side in new[] { 12.0, 15.0 })
+        {
+            DMesh3 corners = Together(CanaryGenerators.CreateIcosphere(10, 3, Vector3d.Zero), Reversed(Box(side)));
+            Assert.Equal("unclear", LostVolume.Measure(corners, corners).Verdict);
+        }
+        // an inside-out box beside an octahedron, but within its bounds, and a box that crosses it
+        var beside = new DMesh3();
+        foreach (Vector3d d in new[] { Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ }) { beside.AppendVertex(10 * d); beside.AppendVertex(-10 * d); }
+        for (int i = 0; i < 8; i++)
+        {
+            int x = i & 1, y = 2 + ((i >> 1) & 1), z = 4 + (i >> 2);
+            beside.AppendTriangle(x, (x + y + z) % 2 == 0 ? y : z, (x + y + z) % 2 == 0 ? z : y);
+        }
+        Assert.InRange(MeshMeasurements.VolumeArea(beside, beside.TriangleIndices(), beside.GetVertex).x, 1333, 1334);
+        beside = Together(beside, Reversed(Box(6, new Vector3d(6.9, 6.9, 6.9))), Box(6, new Vector3d(6.9, 6.9, 8.9)));
+        Assert.Equal("unclear", LostVolume.Measure(beside, beside).Verdict);
+    }
+
+    [Fact]
+    public void AHollowSpaceIsFoundInAnyOrder_ButOnlyInAClosedPiece()
+    {
+        DMesh3 file = Together(Reversed(Box(16)), Box(20));
+        Assert.Equal((0.0, "kept"), (LostVolume.Measure(file, file).OfPossible, LostVolume.Measure(file, file).Verdict));
+        DMesh3 open = Together(WithoutTop(20), Reversed(Box(12, new Vector3d(0, 0, -2))));
+        Assert.Equal("unclear", LostVolume.Measure(open, open).Verdict);
     }
 
     [Theory]
