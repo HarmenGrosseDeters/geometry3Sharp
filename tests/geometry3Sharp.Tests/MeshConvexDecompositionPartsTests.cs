@@ -122,8 +122,10 @@ namespace geometry3Sharp.Tests
         }
 
         // A block with three cavities, a loose block in one of them, and a cavity in that block. The second cavity of a solid used to throw.
-        [Fact]
-        public void SeveralCavities_StayWithTheirSolid()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]     // (the smallest enclosing solid counts, whatever the order)
+        public void SeveralCavities_StayWithTheirSolid(bool looseBlockFirst)
         {
             DMesh3 Cavity(double x0, double x1, double r)
             {
@@ -131,9 +133,9 @@ namespace geometry3Sharp.Tests
                 c.ReverseOrientation();
                 return c;
             }
-            DMesh3 m = MeshConvexDecompositionTests.MakeBox(0, 0, 0, 6, 2, 2);
-            foreach (DMesh3 part in new[] { Cavity(0.5, 1.5, 0.5), Cavity(2.2, 3.8, 0.8), Cavity(4.5, 5.5, 0.4),
-                                            MeshConvexDecompositionTests.MakeBox(2.5, 0.5, 0.5, 3.5, 1.5, 1.5), Cavity(2.75, 3.25, 0.25) })
+            DMesh3 outer = MeshConvexDecompositionTests.MakeBox(0, 0, 0, 6, 2, 2), loose = MeshConvexDecompositionTests.MakeBox(2.5, 0.5, 0.5, 3.5, 1.5, 1.5);
+            DMesh3 m = new DMesh3(looseBlockFirst ? loose : outer);
+            foreach (DMesh3 part in new[] { looseBlockFirst ? outer : loose, Cavity(0.5, 1.5, 0.5), Cavity(2.2, 3.8, 0.8), Cavity(4.5, 5.5, 0.4), Cavity(2.75, 3.25, 0.25) })
                 MeshEditor.Append(m, part);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
 
