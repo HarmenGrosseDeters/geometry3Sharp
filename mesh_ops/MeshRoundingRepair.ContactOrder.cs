@@ -10,15 +10,37 @@ namespace g3
     public partial class MeshRoundingRepair
     {
         /// <summary>
-        /// with SharedPositionsTouch and the exact points of the vertices known (ExactMeshBoolean), in a result that is clean otherwise: the edges
-        /// where the solid touches itself around which inside and outside do not alternate, before and after the stage that repairs them. Two
-        /// sheets cross in such an edge, so there is a thin zone near it where the winding number is neither 0 nor 1. IsClean does not look at
-        /// it: a result with some left is within the bound of the displacement, and it is what every version before this count returned. In a result that is not clean both are 0: nothing was looked at
+        /// with SharedPositionsTouch and the exact points of the vertices known (ExactMeshBoolean), in a result without crossings and without contacts
+        /// made by the rounding: the edges where the solid touches itself around which inside and outside do not alternate, before and after the
+        /// stage that repairs them. Two sheets cross in such an edge, so there is a thin zone near it where the winding number is neither 0 nor 1:
+        /// a self-intersection that no test of two triangles sees, so IsClean is false while one is left. Where degenerate triangles are left the
+        /// edges are only counted. Nor does one count against IsClean at an open part of the mesh, or where the target of an imprint crosses itself that way:
+        /// there the sheets can cross in the exact result as well. In a result with crossings or contacts of the rounding left both are 0: nothing was looked at
         /// </summary>
         public int InitialCrossedContacts, RemainingCrossedContacts;
 
         /// <summary> of the Moves: those that put the order around a contact edge right (a position with two vertices, moved together, counts once) </summary>
         public int ContactOrderMoves;
+
+        // sheets of the exact result may cross in a contact edge, because those of the input do (ExactMeshImprint)
+        internal bool SheetsMayCross;
+        // of the RemainingCrossedContacts: those with a triangle of an open part. Such a part has no inside, so it may cross the other sheet in the exact
+        // result too
+        internal int CrossedAtOpenParts;
+        // the crossed edges left that are a defect
+        internal int crossed_left() { return SheetsMayCross ? 0 : RemainingCrossedContacts - CrossedAtOpenParts; }
+
+        // does a mesh as it is have crossed contact edges (not those at a triangle without any area)?
+        internal static bool HasCrossedContacts(DMesh3 mesh)
+        {
+            var r = new MeshRoundingRepair(mesh);
+            r.index_positions();
+            var none = new Vector3d(double.NaN, double.NaN, double.NaN);
+            return r.contact_edges().Exists(e => r.has_flat_triangle(e) == false && r.is_crossed(e, none, none));
+        }
+
+        // the middle of the first crossed edge left
+        Vector3d crossedContactAt;
 
         // for tests: Apply without the stage on this thread (the edges are counted)
         [ThreadStatic] internal static bool NoContactOrderOnThisThread;
@@ -158,6 +180,22 @@ namespace g3
             return true;
         }
 
+        // is a corner of one of its triangles on the line of e?
+        bool has_flat_triangle(ContactEdge e)
+        {
+            foreach (int t in e.Tris) {
+                int v, direction;
+                around(e, t, out v, out direction);
+                Vector3d p = Mesh.GetVertex(v);
+                bool flat = true;
+                for (int k = 0; k < 3 && flat; ++k)
+                    flat = ExactPredicates.Orient2d(drop(e.A, k), drop(e.B, k), drop(p, k)) == 0;
+                if (flat)
+                    return true;
+            }
+            return false;
+        }
+
         static int compare_edges(ContactEdge x, ContactEdge y)
         {
             int c = compare_positions(x.A, y.A);
@@ -165,12 +203,14 @@ namespace g3
         }
 
         // count the crossed edges, and for each move one position near it: a corner of its triangles, or an end of it (where two vertices are, both
-        // together, so that the contact stays), from a few units in the last place up to the bound, along the 26 directions of the position search.
+        // together, so that the contact stays), from a few units in the last place up to the bound, along the 26 directions of the position search, and for
+        // what is left then along the normals of the triangles at the contact edges.
         // A move is proposed only if it lowers the number of crossed edges, and made only if improves accepts it like every edit: within the
         // drift, no intersection, no degenerate triangle, no other contact. So the count falls with every move, and nothing else gets worse.
+        // move false: only count, without the edges at a triangle without any area (its side of the edge is not defined).
         // A move changes no triangle and no contact, only one position: the edges with a corner there are looked at again, no others. A position that
         // no move from it could help is searched again only after a move that reaches the space its search looked at; elsewhere the answer is the same
-        void contact_order_stage()
+        void contact_order_stage(bool move)
         {
             ContactOrderTests = 0;
             List<ContactEdge> edges = contact_edges();
@@ -178,10 +218,14 @@ namespace g3
             // (in the order of their positions, which is that of the edges)
             var crossed = new SortedSet<ContactEdge>(Comparer<ContactEdge>.Create(compare_edges));
             foreach (ContactEdge e in edges)
-                if (is_crossed(e, none, none))
+                if ((move || has_flat_triangle(e) == false) && is_crossed(e, none, none))
                     crossed.Add(e);
-            InitialCrossedContacts = RemainingCrossedContacts = crossed.Count;
-            if (crossed.Count == 0 || MaxPasses <= 0 || NoContactOrderOnThisThread)
+            InitialCrossedContacts = crossed.Count;
+            RemainingCrossedContacts = 0;
+            if (crossed.Count == 0)
+                return;
+            count_left(crossed);
+            if (move == false || MaxPasses <= 0 || NoContactOrderOnThisThread)
                 return;
             if (tree == null)
                 rebuild_tree();
@@ -200,50 +244,97 @@ namespace g3
             var left = new HashSet<ContactEdge>();
             var searched = new Dictionary<Vector3d, AxisAlignedBox3d>();
             var again = new List<Vector3d>();
-            while (crossed.Count > 0) {
-                ContactEdge e = crossed.Min;
-                Vector3d from, to;
-                if (uncross(e, at, searched, evaluationsEnd, pairTestsEnd, out from, out to) == false) {
-                    if (stopped || evaluations >= evaluationsEnd || pairTests >= pairTestsEnd)
-                        break;
-                    crossed.Remove(e);
-                    left.Add(e);
-                    continue;
+            // (the 26 directions first; for what is left then, those across the sheets: a sheet pair that is not turned like the axes can leave
+            // no room for the others)
+            foreach (bool across in new[] { false, true }) {
+                if (across) {
+                    crossed.UnionWith(left);
+                    left.Clear();
+                    searched.Clear();
+                    evaluationsEnd = Math.Min(maxEvaluations, evaluations + (long)perEdge * crossed.Count);
                 }
-                ContactOrderMoves++;
-                // the edges at the position: out of the set while their ends change
-                List<ContactEdge> moved = at[from];
-                at.Remove(from);
-                at[to] = moved;
-                foreach (ContactEdge c in moved)
-                    if (crossed.Remove(c) == false)
-                        left.Remove(c);
-                foreach (ContactEdge c in moved) {
-                    if (c.A == from) c.A = to;
-                    if (c.B == from) c.B = to;
-                    if (compare_positions(c.A, c.B) > 0) {
-                        Vector3d swap = c.A; c.A = c.B; c.B = swap;
+                while (crossed.Count > 0) {
+                    ContactEdge e = crossed.Min;
+                    Vector3d from, to;
+                    if (uncross(e, across, at, searched, evaluationsEnd, pairTestsEnd, out from, out to) == false) {
+                        if (stopped || evaluations >= evaluationsEnd || pairTests >= pairTestsEnd)
+                            break;
+                        crossed.Remove(e);
+                        left.Add(e);
+                        continue;
                     }
-                    ContactOrderTests++;
-                    if (is_crossed(c, none, none))
-                        crossed.Add(c);
-                }
-                var changed = new AxisAlignedBox3d(from);
-                contain_stars(ref changed, to);
-                again.Clear();
-                foreach (KeyValuePair<Vector3d, AxisAlignedBox3d> p in searched)
-                    if (p.Value.Intersects(changed) || ContactOrderSearchAllOnThisThread)
-                        again.Add(p.Key);
-                foreach (Vector3d p in again) {
-                    searched.Remove(p);
-                    List<ContactEdge> there;
-                    if (at.TryGetValue(p, out there))
-                        foreach (ContactEdge c in there)
-                            if (left.Remove(c))
-                                crossed.Add(c);
+                    ContactOrderMoves++;
+                    // the edges at the position: out of the set while their ends change
+                    List<ContactEdge> moved = at[from];
+                    at.Remove(from);
+                    at[to] = moved;
+                    foreach (ContactEdge c in moved)
+                        if (crossed.Remove(c) == false)
+                            left.Remove(c);
+                    foreach (ContactEdge c in moved) {
+                        if (c.A == from) c.A = to;
+                        if (c.B == from) c.B = to;
+                        if (compare_positions(c.A, c.B) > 0) {
+                            Vector3d swap = c.A; c.A = c.B; c.B = swap;
+                        }
+                        ContactOrderTests++;
+                        if (is_crossed(c, none, none))
+                            crossed.Add(c);
+                    }
+                    var changed = new AxisAlignedBox3d(from);
+                    contain_stars(ref changed, to);
+                    again.Clear();
+                    foreach (KeyValuePair<Vector3d, AxisAlignedBox3d> p in searched)
+                        if (p.Value.Intersects(changed) || ContactOrderSearchAllOnThisThread)
+                            again.Add(p.Key);
+                    foreach (Vector3d p in again) {
+                        searched.Remove(p);
+                        List<ContactEdge> there;
+                        if (at.TryGetValue(p, out there))
+                            foreach (ContactEdge c in there)
+                                if (left.Remove(c))
+                                    crossed.Add(c);
+                    }
                 }
             }
-            RemainingCrossedContacts = crossed.Count + left.Count;
+            crossed.UnionWith(left);
+            count_left(crossed);
+        }
+
+        // the counts of the crossed edges left, and the place of the first one that is a defect
+        void count_left(SortedSet<ContactEdge> crossed)
+        {
+            RemainingCrossedContacts = crossed.Count;
+            CrossedAtOpenParts = 0;
+            HashSet<int> open = crossed.Count > 0 ? triangles_of_open_parts() : null;
+            bool located = false;
+            foreach (ContactEdge e in crossed) {
+                if (e.Tris.Exists(t => open.Contains(t)))
+                    CrossedAtOpenParts++;
+                else if (located == false) {
+                    crossedContactAt = 0.5 * (e.A + e.B);
+                    located = true;
+                }
+            }
+        }
+
+        // the triangles of the parts (connected by edges) that have a boundary
+        HashSet<int> triangles_of_open_parts()
+        {
+            var open = new HashSet<int>();
+            var stack = new Stack<int>();
+            foreach (int e in Mesh.BoundaryEdgeIndices()) {
+                int t = Mesh.GetEdgeT(e).a;
+                if (open.Add(t))
+                    stack.Push(t);
+            }
+            while (stack.Count > 0) {
+                Index3i next = Mesh.GetTriNeighbourTris(stack.Pop());
+                for (int k = 0; k < 3; ++k)
+                    if (next[k] != DMesh3.InvalidID && open.Add(next[k]))
+                        stack.Push(next[k]);
+            }
+            return open;
         }
 
         // the positions of the corners of the triangles at e, each once
@@ -283,8 +374,35 @@ namespace g3
             return b;
         }
 
-        // one move that lowers the number of crossed edges at a corner of e: the position moved, and where to
-        bool uncross(ContactEdge e, Dictionary<Vector3d, List<ContactEdge>> at, Dictionary<Vector3d, AxisAlignedBox3d> searched,
+        // the normals of the triangles at the edges, in both directions, each once
+        List<Vector3d> directions_across(List<ContactEdge> edges)
+        {
+            var result = new List<Vector3d>();
+            foreach (ContactEdge c in edges)
+                foreach (int t in c.Tris) {
+                    Index3i tv = Mesh.GetTriangle(t);
+                    Vector3d a = Mesh.GetVertex(tv.a), u = Mesh.GetVertex(tv.b) - a, w = Mesh.GetVertex(tv.c) - a;
+                    // (each side by its largest coordinate: the same bits at every scale 2^k, and no overflow)
+                    double lu = largest_of(u), lw = largest_of(w);
+                    Vector3d n = lu > 0 && lw > 0 ? (u / lu).Cross(w / lw) : Vector3d.Zero;
+                    double ln = largest_of(n);
+                    if (!(ln > 0))
+                        continue;
+                    n /= ln;
+                    n /= n.Length;
+                    if (result.Exists(d => Math.Abs(d.Dot(n)) > 1 - 1e-12))
+                        continue;
+                    result.Add(n);
+                    result.Add(-n);
+                }
+            return result;
+        }
+
+        static double largest_of(Vector3d v) { return Math.Max(Math.Abs(v.x), Math.Max(Math.Abs(v.y), Math.Abs(v.z))); }
+
+        // one move that lowers the number of crossed edges at a corner of e: the position moved, and where to. across: along the normals of
+        // the triangles at the contact edges there, else along the 26 directions
+        bool uncross(ContactEdge e, bool across, Dictionary<Vector3d, List<ContactEdge>> at, Dictionary<Vector3d, AxisAlignedBox3d> searched,
             long evaluationsEnd, long pairTestsEnd, out Vector3d from, out Vector3d to)
         {
             from = to = Vector3d.Zero;
@@ -317,8 +435,9 @@ namespace g3
                 if (!(s0 > 0))
                     continue;
                 double rejected = SmallestRejectedDrift;
+                IList<Vector3d> directions = across ? directions_across(near) : (IList<Vector3d>)SearchDirections;
                 for (double s = s0; s <= bound; s *= 4)
-                    foreach (Vector3d d in SearchDirections) {
+                    foreach (Vector3d d in directions) {
                         if (stopped || evaluations >= evaluationsEnd || pairTests >= pairTestsEnd)
                             return false;
                         Vector3d q = p + s * d;

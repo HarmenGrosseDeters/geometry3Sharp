@@ -234,7 +234,7 @@ In these six every vertex is the same, in the same order, and the core was never
 **On runners** (run 51284998461, registered on #2363, the 15 models of section 7, three modes, distances 0.02 and 0.05, 90 pairs without and with the core on the same machine):
 
 - 68 succeed, 10 are refused and 12 are empty, the same with and without the core. No violation of the sampling oracle, and the check never sent a boolean back.
-- Of the 68 meshes 62 are the same bit for bit. The other 6 are the same solid: in the 5 looked at so far the vertices are the same but numbered in another order, and in one of them two triangles share the other diagonal of a flat quad.
+- Of the 68 meshes 62 are the same bit for bit. The other 6 have the same vertices, numbered in another order; in one of them two triangles share the other diagonal of a flat quad.
 - 1.3 times faster in the median of the 58 successes that take 5 s or more, 5.3 times at best (55448 `Inward` 0.02), 2,820 instead of 3,762 s in the sum. `Inward` 1.5, `DoubleSided` 1.35, `Outward` 1.05 (medians).
 - `Outward` 0.02 can lose: at most 1.1 s, where few triangles lie in the core (196196: 10.7 instead of 9.6 s).
 

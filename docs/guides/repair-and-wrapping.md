@@ -37,6 +37,7 @@ Need to preserve original triangles?
 - **Needle collapse & degenerate-flip rules:** Collapses interior needles (`MaxAspectRatio > 1000`) onto a corner/crease vertex (`CreaseAngleDeg`) or the endpoint that preserves volume best, skipping moves exceeding `MaxCollapseDisplacement * diagonal` (default `1e-4`). An edge with one boundary vertex keeps that vertex; a boundary edge collapses to its midpoint. Degenerate-triangle flips (`#2889`) also require the new diagonal's midpoint to stay within `MaxCollapseDisplacement * diagonal` of the old triangle pair (coplanar flips have distance 0 and stay allowed).
 - **Volume guard:** Interior needle collapses and degenerate-triangle flips share a per-component volume budget of `0.5 * area * sqrt(DegenerateAreaFactor) * diagonal` across an `Apply()` (Lindstrom–Turk tetrahedral fan / flip tetrahedron sum), protecting thin plates from flattening and curved needle strips from chaining far chords. Refused needle collapses stay in the output (`RefusedVolumeCollapses`).
 - **Limits:** Degenerate components thinner than the degenerate length can still lose their volume; a thin fin or small curved feature welded into a larger component is budgeted against the whole component's area. Non-finite reference diagonals disable the volume guard.
+- **Hollow spaces:** `Apply()` orients every component outward, so the inner wall of a hollow body becomes a second solid and the space counts as filled in a boolean. `SolidBooleanPipeline.InputRepair` turns such walls back; a direct caller has to.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs)
 
 ```csharp
@@ -160,10 +161,15 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
 
 `ResultLosses` is a set of flags that says what the result in `Mesh` is known to have lost of the input. It is set after a successful `Apply()` and after a false one that leaves a result; the reason of a false `Apply()` stays in `ResultReason`.
 
-- **`OuterSurface`** (only with `MarkLostSurface = true`, off by default): more than 1 % of the input's area (`LostSurfaceMarkShare`) lies outside the result's solid and farther from it than 0.1 % of the diagonal of the input's largest part (`LostSurfaceMarkTolerance`). `LostSurfaceShare` is the measured share, `NaN` if not measured. The typical case is a thin wall that the grid of the solidify fallback does not resolve.
+Both flags come from `MarkLostSurface` (on by default; `false` saves its time) and are set where more than 1 % of the input's area (`LostSurfaceMarkShare`) is gone: outside the result's solid and farther from it than 0.1 % of the diagonal of the input's largest part (`LostSurfaceMarkTolerance`). `LostSurfaceShare` is the share of both together, `NaN` if not measured.
+
+- **`OuterSurface`:** the surface bounded a solid, and that solid is gone too. The typical case is a thin wall that the grid of the solidify fallback does not resolve. Surface that the grid only moved is not counted.
+- **`OpenSurface`:** the surface bounded no solid, eg an open sheet or a fin (`LostOpenSurfaceShare`). No closed result can keep it as it is; give it a thickness first if it is needed.
 - **Difference to `MeasureLostArea`:** the derived tolerance there is two grid cells after a solidify, so a thin wall next to kept surface reads as present. The mark uses one tolerance for every path. The two switches do not affect each other.
-- **What it does not say:** which result would be right. A fin or an open sheet that no solid can keep is marked as well. Dropped interior walls, filled hollows and added volume are not seen.
-- **Cost:** a copy of the input and one lost-area report. `Mesh`, `ResultReason` and the other outputs are bit for bit the same with and without it. A cancel during the report makes `Apply()` false.
+- **No mark does not mean that nothing is lost.** Not seen are: losses below 1 % of the area, even if they are whole small parts; relief on a thick body that is lower than two cells of the grid (or the offset of the wrap) after such a stage; walls closer than the distance above to other kept surface; dropped interior walls; filled hollows and added volume; and a solid that was hollowed out while its surface is still there (an alpha wrap can enter an open part through its gaps). Compare volumes (`MeasureResultVolumeIoU`) where that matters.
+- **It does not change success.** `Apply()` stays true, so look at `ResultLosses` where a missing wall matters. A finer grid (`SolidifyResolution`) or a thicker wall can keep it. `SolidBooleanPipeline` does not measure it when it repairs its inputs.
+- **It does not say which result would be right.** In a file whose triangles disagree in orientation, a wall can count as an open sheet; so can a wall thinner than about 2e-9 of the scene's diagonal, beside a very far part.
+- **Cost:** about 5 % of the repair's time (median of 120 real files; one in ten above 15 %, and a clean input that is passed through takes about a quarter longer, a few ms), a copy of the input and one lost-area report for the triangles that are not in the result unchanged. `Mesh`, `ResultReason` and the other outputs are bit for bit the same with and without it. A cancel during this report ends only the report: `Apply()` keeps its value and `LostSurfaceShare` is `NaN`.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairAndCheckWalls`).
 
 ---
@@ -177,7 +183,7 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
 | Class | Best for |
 |---|---|
 | `gs.MinimalHoleFill` | Sharp/creased or developable holes; flips diagonals that would collide with existing outer edges. Checked exactly (`CheckFill`): a fill that cuts the mesh is removed and `Apply()` returns false |
-| `gs.SmoothedHoleFill` | Smooth organic surfaces requiring approximate boundary tangent continuity (solved relative to bounds center). With `ConstrainToHoleInterior` the fill is checked for folds over the seam and intersections and retried with other edge lengths, then from the `LiepaHoleFill` triangulation (kept as it is if nothing smoother is sound; `FillVertices` is empty then), else `Apply()` returns false and the mesh is unchanged |
+| `gs.SmoothedHoleFill` | Smooth organic surfaces with approximate boundary tangent continuity (solved relative to bounds center). The fill inside the hole (default, below) is checked for folds over the seam and intersections and retried with other edge lengths, then from the `LiepaHoleFill` triangulation (kept if nothing smoother is sound; `FillVertices` is empty then); with `ConstrainToHoleInterior`, `Apply()` else returns false and the mesh is unchanged |
 | `gs.LiepaHoleFill` | No new vertices: Liepa 2003 O(n^3) dihedral-and-area dynamic programme (exact for planar/area, per-chord heuristic for 3D minimax dihedral). Loops up to `MaxLoopVertices` (500). Checked exactly (`CheckFill`, O(M) mesh scan per hole): intersecting or folded fills are removed and `Apply()` returns false |
 | `gs.BiharmonicHoleFill` | Curved holes needing C^1 tangent continuity (sphere caps, fillets, paraboloids, saddles): `2^k`-normalized isotropic interior remeshing plus re-weighted cotangent bilaplacian fairing (`SparseCholesky`, boundary loop and 1-ring fixed), capped by `MaxFillTriangles` (4096) and exact `CheckFill` rollback |
 | `gs.AutoHoleFill` | General-purpose: `MinimalHoleFill`, then `LiepaHoleFill`, then `SmoothedHoleFill` where one declines; `UsedFill` names the filler. A true result does not intersect the mesh |
@@ -194,7 +200,14 @@ Bulk use: the check of `MinimalHoleFill` scans the mesh once per hole, `O(M)` pe
 
 `SmoothedHoleFill` (it adds vertices) stays the closest to a removed curved surface: median deviation 0.39 % of the diagonal against 0.68 % for `LiepaHoleFill` and 0.66 % for `MinimalHoleFill`. Choose `LiepaHoleFill` when the loop vertices must stay the only vertices.
 
-`SmoothedHoleFill.RefineAndFair` (opt-in, with `ConstrainToHoleInterior`) replaces a remeshed inner fill by the `LiepaHoleFill` triangulation, refined to the edge length of the loop and faired to continue the mesh tangentially. If that is not possible, or the inner fill has no new vertices, the fill is the same as without it, bit for bit (the next hole filled in the same mesh can then differ, because free ids are reused in another order); `RefinedAndFaired` tells which one was made. `TargetEdgeLength` does not act on it.
+`SmoothedHoleFill.KeepSurroundings` (on by default) keeps every triangle and vertex around the hole.
+
+- Where no sound fill inside the hole is possible (without folds, intersections and triangles of area 0), two rings of triangles around the hole are remeshed. `SurroundingsRemeshed` is then true, and corners and edges next to the hole can be cut off.
+- With `ConstrainToHoleInterior` such a hole is refused.
+- `KeepSurroundings = false` always remeshes the surroundings, limited by `VolumeGuard`. On 17 holes of 10 real models this moved the old surface by up to 13 % of the hole's diameter, and the fill was farther from the removed surface on all 17. Neither way was smoother in general (the old one on 8 of 17).
+- With `OffsetDistance` the surroundings are always remeshed.
+
+`SmoothedHoleFill.RefineAndFair` (opt-in, for a fill inside the hole) replaces a remeshed inner fill by the `LiepaHoleFill` triangulation, refined to the edge length of the loop and faired to continue the mesh tangentially. If that is not possible, or the inner fill has no new vertices, the fill is the same as without it, bit for bit (the next hole filled in the same mesh can then differ, because free ids are reused in another order); `RefinedAndFaired` tells which one was made. `TargetEdgeLength` does not act on it.
 
 - What it gains: on 57 holes of 160 random 3D-print models (52 of 200 triangles, 5 of 2,000) it was closer to the removed surface than the remeshed fill on 39 and farther on 9; the median distance fell from 1.4 % to 0.6 % of the hole's diameter.
 - What it does not: about one hole in six gets worse, and nothing measured on the real models tells beforehand which. On generated shapes the gain is on curved surfaces, while across sharp edges it is about even; on plain ellipsoids the remeshed fill can be closer. For holes of about 2,000 triangles 5 cases are too few for a claim.

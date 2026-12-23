@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using g3;
@@ -317,6 +318,10 @@ namespace g3cli
                     // (additive: the stage that produced the result, and its volume IoU against the input, null unless --measure-result-iou)
                     o["result_path"] = repair.ResultPath.ToString();
                     o["result_volume_iou"] = MeshReport.Num(repair.ResultVolumeIoU);
+                    // (additive, #3248: the surface of the input that the result is known to have lost; the repair stays a success)
+                    AddLosses(o, repair);
+                    string lost = LossWarning(repair);
+                    if (lost != "") warnings.Add(lost);
                     o["solidify_reason"] = repair.SolidifyReason == "" ? null : repair.SolidifyReason;
                     o["used_alpha_wrap"] = repair.UsedAlphaWrap;
                     o["alpha_wrap_triangles"] = repair.AlphaWrapTriangles;
@@ -427,6 +432,29 @@ namespace g3cli
             };
         }
 
+        /// <summary> result_losses (the flags of MeshRobustRepair.ResultLosses as snake_case names, empty: none known) and the lost shares of the input's area (null: not measured) </summary>
+        internal static void AddLosses(JsonObject o, MeshRobustRepair repair)
+        {
+            var losses = new JsonArray();
+            foreach (MeshRobustRepair.Losses flag in Enum.GetValues<MeshRobustRepair.Losses>()) {
+                if (flag != MeshRobustRepair.Losses.None && repair.ResultLosses.HasFlag(flag))
+                    losses.Add(JsonNamingPolicy.SnakeCaseLower.ConvertName(flag.ToString()));
+            }
+            o["result_losses"] = losses;
+            o["lost_surface_share"] = MeshReport.Num(repair.LostSurfaceShare);
+            o["lost_open_surface_share"] = MeshReport.Num(repair.LostOpenSurfaceShare);
+        }
+
+        /// <summary> the warning for a result that lost surface of the input, "" if none is known </summary>
+        internal static string LossWarning(MeshRobustRepair repair)
+        {
+            bool wall = repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OuterSurface), open = repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OpenSurface);
+            if (!wall && !open)
+                return "";
+            return "the repair lost " + (wall && open ? "surface of a solid (eg a thin wall) and open surface" : wall ? "surface of a solid (eg a thin wall)" : "open surface (eg a sheet)") +
+                " of the input: " + (100 * repair.LostSurfaceShare).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of its area";
+        }
+
         /// <summary> the short machine code of MeshRobustRepair's ScaleNotFinite, ScaleDisparity, OutsideRange, LostFarPart, LostFarOpenPart, LostSeparatePart, WrapTooCoarse, NestingAmbiguous, ThinShellWrap, SolidifyTooCoarse and WrapPartNotKept reasons, else null (a test checks that every reason constant has one) </summary>
         internal static JsonNode ReasonCode(string reason)
         {
@@ -476,11 +504,12 @@ namespace g3cli
                 ["evaluation_limit_reached"] = r.EvaluationLimitReached,
                 ["initial_false_contacts"] = r.InitialFalseContacts,
                 ["remaining_false_contacts"] = r.RemainingFalseContacts,
+                ["remaining_crossed_contacts"] = r.RemainingCrossedContacts,
                 ["vertex_removals"] = r.VertexRemovals,
                 // (infinity: no edit was rejected by the bound)
                 ["smallest_rejected_drift"] = double.IsPositiveInfinity(r.SmallestRejectedDrift) ? null : MeshReport.Num(r.SmallestRejectedDrift),
-                // (only where triangles or contacts are left; a component kept for scale disparity or removed has its place in RemainingDefectAt, but is not a defect of this report)
-                ["remaining_defect_at"] = r.RemainingIntersections + r.RemainingDegenerate + r.RemainingFalseContacts > 0 ? MeshReport.Vec(r.RemainingDefectAt) : null,
+                // (only where triangles or contacts are left, crossed ones where they are a defect; a component kept for scale disparity or removed has its place in RemainingDefectAt, but is not a defect of this report)
+                ["remaining_defect_at"] = r.RemainingIntersections + r.RemainingDegenerate + r.RemainingFalseContacts > 0 || (r.RemainingCrossedContacts > 0 && r.IsClean == false) ? MeshReport.Vec(r.RemainingDefectAt) : null,
             };
         }
 
@@ -892,11 +921,12 @@ namespace g3cli
                 if (invertingRejected > 0)
                     warnings.Add($"{invertingRejected} of {iterations} passes were rolled back because they turned a closed part " +
                         "inside out (edge length far above the wall thickness?): the result is the state after the last pass that kept the orientation");
+                string percent(double ratio) => MathUtil.IsFinite(ratio) ? $"{100 * ratio:F0} %" : "(none)";
                 RemeshLoss loss = report?.Loss ?? RemeshLoss.Compute(input, mesh, len);
                 if (loss.SurfaceLost)
                     warnings.Add($"the result has lost part of the input's shape: a point of the input is {loss.InputDistanceFound / len:F2} edge lengths away from it" +
                         (double.IsNaN(loss.VolumeRatio) ? "" : $", and it has {100 * loss.VolumeRatio:F0} % of the volume") +
-                        (loss.PartsLost == 0 ? "" : $"; the volume of {loss.PartsLost} closed parts changed by more than {100 * RemeshLoss.MaxVolumeChange:F0} %, the worst has {100 * loss.WorstPartVolumeRatio:F0} % of it") +
+                        (loss.PartsLost == 0 ? "" : $"; the volume (or the area, if open) of {loss.PartsLost} parts changed by more than {100 * RemeshLoss.MaxVolumeChange:F0} %; the worst closed part has {percent(loss.WorstPartVolumeRatio)} of its volume, the worst open one {percent(loss.WorstPartAreaRatio)} of its area") +
                         "; use a smaller edge length, --keep-gaps, or --crease-angle if it is off");
                 MeshFiles.Write(args.String("output"), mesh, args.Bool("binary"), warnings: warnings);
 
@@ -916,6 +946,7 @@ namespace g3cli
                 o["parts_lost"] = report != null ? loss.PartsLost : null;
                 o["parts_not_measured"] = report != null ? loss.PartsNotMeasured : null;
                 o["worst_part_volume_ratio"] = MathUtil.IsFinite(loss.WorstPartVolumeRatio) ? loss.WorstPartVolumeRatio : null;
+                o["worst_part_area_ratio"] = MathUtil.IsFinite(loss.WorstPartAreaRatio) ? loss.WorstPartAreaRatio : null;
                 o["surface_lost"] = loss.SurfaceLost;
                 o["input_mesh"] = MeshReport.Metrics(input, false);
                 o["mesh"] = MeshReport.Metrics(mesh, args.Bool("self_intersections"));

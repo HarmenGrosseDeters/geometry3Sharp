@@ -154,7 +154,7 @@ namespace geometry3Sharp.Tests
             EdgeLoop loop = new MeshBoundaryLoops(m)[0];
             double mean = MeanBoundaryEdge(m);
             var before = new DMesh3(m);
-            var fill = new SmoothedHoleFill(m, loop) { TargetEdgeLength = 3 * mean, FallBackToConstrained = false };   // the failure of the unconstrained fill (#3208: with the fallback this hole is filled constrained)
+            var fill = new SmoothedHoleFill(m, loop) { KeepSurroundings = false, TargetEdgeLength = 3 * mean, FallBackToConstrained = false };   // the failure of the unconstrained fill (#3208: with the fallback this hole is filled constrained)
             Assert.False(fill.Apply());
             Assert.Empty(fill.FillTriangles);
             Assert.Equal(before.TriangleCount, m.TriangleCount);
@@ -182,7 +182,7 @@ namespace geometry3Sharp.Tests
         public void UnconstrainedFill_ThatSucceeds_IsTheMeshOfMaster()
         {
             DMesh3 m = UnconstrainedCap();
-            var fill = new SmoothedHoleFill(m, new MeshBoundaryLoops(m)[0]) { TargetEdgeLength = 0.1 };
+            var fill = new SmoothedHoleFill(m, new MeshBoundaryLoops(m)[0]) { KeepSurroundings = false, TargetEdgeLength = 0.1 };
             Assert.True(fill.Apply());
             ulong h = 14695981039346656037UL;
             void add(long x) { h ^= (ulong)x; h *= 1099511628211UL; }

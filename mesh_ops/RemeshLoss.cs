@@ -17,7 +17,7 @@ namespace gs
     /// </summary>
     public struct RemeshLoss
     {
-        /// <summary> SurfaceLost if the volume changes by more than this fraction of the input's volume </summary>
+        /// <summary> SurfaceLost if the volume of a closed mesh or part, or the area of an open part, changes by more than this fraction of the input's </summary>
         public const double MaxVolumeChange = 0.25;
 
         /// <summary> a point of the input is at least this far from the result (infinite: empty result; NaN: could not be computed) </summary>
@@ -25,20 +25,22 @@ namespace gs
         /// <summary> volume of the result / volume of the input; NaN if one of them is not closed or the input has no volume </summary>
         public double VolumeRatio;
         /// <summary>
-        /// (GuardedRemesh only; Compute cannot tell which part of the result comes from which part of the input) closed connected parts of the input whose
-        /// volume changed by more than MaxVolumeChange: a small part beside large ones hardly changes VolumeRatio. SurfaceLost is set if there is one
+        /// (GuardedRemesh only; Compute cannot tell which part of the result comes from which part of the input) connected parts of the input whose
+        /// volume (closed parts) or area (open parts) changed by more than MaxVolumeChange: a small part beside large ones hardly changes VolumeRatio. SurfaceLost is set if there is one
         /// </summary>
         public int PartsLost;
         /// <summary>
-        /// (GuardedRemesh only) closed connected parts whose volume could not be compared: without a volume, all vertices shared with other parts, or a change
+        /// (GuardedRemesh only) connected parts that could not be compared: without a volume (closed) or an area (open), all vertices shared with other parts, or a change
         /// of a part that crosses itself in the input, whose volume means little (unless less than 5 % of it is left: that is lost). No reason for SurfaceLost
         /// </summary>
         public int PartsNotMeasured;
         /// <summary> (GuardedRemesh only) volume of the result / volume of the input for the part where it changed most; NaN if no part was compared </summary>
         public double WorstPartVolumeRatio;
+        /// <summary> (GuardedRemesh only) area of the result / area of the input for the open part where it changed most; NaN if there is no open part </summary>
+        public double WorstPartAreaRatio;
         /// <summary>
         /// the result is not shown to keep the input: a point of the input can be farther than one target edge length from it (or that could not be
-        /// computed), or the volume of a closed input or of one of its parts changed by more than MaxVolumeChange. False says that no point of the input is farther than
+        /// computed), or the volume of a closed input or of one of its closed parts, or the area of an open part, changed by more than MaxVolumeChange. False says that no point of the input is farther than
         /// one edge length from the result; it does not say that a part much smaller than the edge length is still there, eg a thin fin of a
         /// part. From Compute, a small part beside large ones is judged by the distance only (PartsLost)
         /// </summary>
@@ -51,7 +53,7 @@ namespace gs
             if (result == null) throw new ArgumentNullException(nameof(result));
             if (!(targetEdgeLength > 0) || double.IsInfinity(targetEdgeLength))
                 throw new ArgumentOutOfRangeException(nameof(targetEdgeLength), "must be finite and > 0");
-            var loss = new RemeshLoss { InputDistanceFound = 0, VolumeRatio = double.NaN, WorstPartVolumeRatio = double.NaN };
+            var loss = new RemeshLoss { InputDistanceFound = 0, VolumeRatio = double.NaN, WorstPartVolumeRatio = double.NaN, WorstPartAreaRatio = double.NaN };
             if (input.TriangleCount == 0)
                 return loss;
             if (result.TriangleCount == 0) {
