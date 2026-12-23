@@ -62,7 +62,7 @@ namespace geometry3Sharp.Tests
                 } else {
                     // read the vertex lines themselves: the reader welds vertices
                     var p = text.Split('\n').Select(l => l.Trim()).Where(l => l.StartsWith("vertex "))
-                        .Select(l => l.Split(' ').Skip(1).Select(s => double.Parse(s, CultureInfo.InvariantCulture)).ToArray()).ToArray();
+                        .Select(l => l.Split(' ').Skip(1).Select(s => MeshIOUtil.ParseDouble(s)).ToArray()).ToArray();
                     builder.AppendNewMesh(false, false, false, false);
                     for (int i = 0; i < p.Length; ++i) builder.AppendVertex(p[i][0], p[i][1], p[i][2]);
                     for (int i = 0; i + 2 < p.Length; i += 3) builder.AppendTriangle(i, i + 1, i + 2);

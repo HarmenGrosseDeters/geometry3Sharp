@@ -98,7 +98,8 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 ### Notes on Writer Text (#1826)
 
-- **Who sees a change:** on .NET Core (3.0 and later, .NET 10) the OFF, OBJ and ASCII STL text is byte for byte that of 1.0.324. On .NET Framework, coordinates with more than 15 significant digits get their exact digits, where before the last ones were zeros. UVs were formatted as `float` there, with 7 digits, and now get their exact digits too.
+- **Scope:** this note is about the fixed-decimal format, which OFF and ASCII STL use only with `RealPrecisionDigits` below 15 (#3429, table above).
+- **Who sees a change:** on .NET Core (3.0 and later, .NET 10) the fixed-decimal text of OFF, OBJ and ASCII STL is byte for byte that of 1.0.324. On .NET Framework, coordinates with more than 15 significant digits get their exact digits, where before the last ones were zeros. UVs were formatted as `float` there, with 7 digits, and now get their exact digits too.
 - **`SimpleQuadMesh.WriteOBJ`:** positions are now the shortest text that reads back exactly (`MeshIOUtil.FormatDouble`, as `OBJWriter`), in invariant culture on every framework. Under a culture with a decimal comma it wrote `632117,25` before, which OBJ readers do not read. Colours and normals are written as `OBJWriter` writes them.
 - **ASCII STL against the unreleased fork state (#1811):** the fixed format rounded exact ties half away from zero there. It now rounds them to even, as 1.0.324 on .NET Core. An example is `160.555130004882813` → `...812`, a float-derived coordinate at 15 decimals.
 
