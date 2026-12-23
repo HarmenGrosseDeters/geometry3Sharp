@@ -454,6 +454,8 @@ namespace g3
         // tests: called with the input triangle of each component's ray before it is shot (it may throw InvalidOperationException,
         // as a ray that finds no direction does)
         internal Action<int> CountRayObserverForTests;
+        /// <summary>called once Patches is known, before the patches' winding numbers: a test cancels there</summary>
+        internal Action PatchesReadyForTests;
         /// <summary>
         /// compute InsideOutCells (default false: it stays 0). It costs a welding of the closed inputs' vertices, an edge table and
         /// a component traversal at their preparation, and one exact ray per component: measured up to about 10 percent of a
@@ -581,7 +583,7 @@ namespace g3
         public int RoundingRetryOrders = 0;
         /// <summary>
         /// SafeRounding's last resort for a crossing, or a contact the rounding made, that is left after everything else (MeshRoundingRepair.ConflictSearch,
-        /// #2978: thin sheets of nearly coplanar inputs). It runs only where the result would not be rounding clean, so a clean result is the same with
+        /// #2978: thin sheets of nearly coplanar inputs), and for a degenerate triangle left with it or (without RoundingRetryOrders) alone. It runs only where the result would not be rounding clean, so a clean result is the same with
         /// and without it, bit for bit. null (the default): on with StrictRounding, where a result that is not clean is a failure, and off without it, so
         /// that no result of a successful Compute depends on it; set it to true to have it there too. Operations of the library that answer a boolean that is
         /// not clean with a step of their own (a grid, another run, another method) set it to false for that boolean, so that their results stay the same
@@ -1643,6 +1645,8 @@ namespace g3
                     // judged at the clean check's 1e-12, not at RoundingDegenerateArea (#2145): a property of the input)
                     KeepWhenEmptied = inputs.Exists(m => MeshRoundingRepair.IsThinOrTiny(m, RoundingMaxDisplacement, 1e-12))
                 };
+                // (degenerate triangles alone are answered by the retries below, where they are asked for: such a call keeps its result)
+                Rounding.JointSampleDegenerateOnly = beforeRepair == null || RoundingRetryOrders <= 0;
                 if (FirstRepairMaxPassesForTests >= 0)
                     Rounding.MaxPasses = FirstRepairMaxPassesForTests;
                 if (FirstRepairMaxDisplacementForTests >= 0)

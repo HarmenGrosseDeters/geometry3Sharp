@@ -119,6 +119,19 @@ namespace geometry3Sharp.Tests
             return new List<DMesh3> { FromArrays(Fragment0Vertices, Fragment0Triangles), FromArrays(Fragment1Vertices, Fragment1Triangles) };
         }
 
+        // the fragment with every vertex of the tool moved by up to 2^-21 per coordinate: the fragment itself is repaired by the joint sample of the rounding
+        // repair (#2978, SolidBooleanPipelineFragmentRepairedTests), this one is still refused with 5 crossing pairs. (Found among 39,861 seeds and
+        // sizes: 20 reach the last run, 8 of them stay refused. System.Random gives the same numbers for a seed on all targets.)
+        internal static List<DMesh3> RefusedFragment()
+        {
+            List<DMesh3> f = Fragment();
+            double h = ScaleB(1, -22);
+            var r = new Random(1107313341);
+            foreach (int v in f[1].VertexIndices())
+                f[1].SetVertex(v, f[1].GetVertex(v) + new Vector3d(r.Next(-2, 3) * h, r.Next(-2, 3) * h, r.Next(-2, 3) * h));
+            return f;
+        }
+
         static double Volume(DMesh3 m) { return MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x; }
 
         static bool OnGrid(Vector3d p, double g)
@@ -163,12 +176,12 @@ namespace geometry3Sharp.Tests
         public void NearlyCoincidentFacesFarFromTheOrigin_FailWithoutTheGrid_AndAreCleanWithIt()
         {
             // (AutomaticSteps = None is the refusal itself; by default the pipeline retries it on a grid of its own, see SolidBooleanPipelineGridStepTests)
-            var plain = new SolidBooleanPipeline(Fragment(), D) { AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None };
+            var plain = new SolidBooleanPipeline(RefusedFragment(), D) { AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None };
             Assert.False(plain.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.BooleanFailed, plain.Status);
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, plain.BooleanStatus);
 
-            var p = new SolidBooleanPipeline(Fragment(), D) { InputGrid = Grid };
+            var p = new SolidBooleanPipeline(RefusedFragment(), D) { InputGrid = Grid };
             Assert.True(p.Compute(), p.Error);
             AssertSolid(p);
             Assert.Equal(0, p.Report.ContactsResult);
@@ -176,17 +189,17 @@ namespace geometry3Sharp.Tests
             Assert.Empty(p.Report.RepairedInputs);
             // the same solid: within the snap (half the grid per coordinate, times the area) of the exact result that is
             // rounded without the strict check
-            var loose = new ExactMeshBoolean(Fragment(), D);
+            var loose = new ExactMeshBoolean(RefusedFragment(), D);
             Assert.True(loose.Compute());
             double area = MeshMeasurements.VolumeArea(loose.Result, loose.Result.TriangleIndices(), loose.Result.GetVertex).y;
             Assert.True(Math.Abs(Volume(p.Result) - Volume(loose.Result)) <= area * Grid, Volume(p.Result) + " vs " + Volume(loose.Result));
-            Assert.True(Volume(p.Result) < Volume(Fragment()[0]));
+            Assert.True(Volume(p.Result) < Volume(RefusedFragment()[0]));
         }
 
         [Fact]
         public void TheInputsAreNotModified_AndTheSnapIsCountedAndBounded()
         {
-            var inputs = Fragment();
+            var inputs = RefusedFragment();
             var before = inputs.Select(m => new DMesh3(m)).ToList();
             var p = new SolidBooleanPipeline(inputs, D) { InputGrid = Grid };
             Assert.True(p.Compute(), p.Error);
@@ -312,7 +325,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Compute_Twice_GivesTheSameResult_AndFollowsAChangedGrid()
         {
-            var p = new SolidBooleanPipeline(Fragment(), D) { InputGrid = Grid };
+            var p = new SolidBooleanPipeline(RefusedFragment(), D) { InputGrid = Grid };
             Assert.True(p.Compute(), p.Error);
             DMesh3 first = p.Result;
             int moved = p.Report.InputSnappedVertices;
@@ -356,11 +369,11 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Fragment_ScaledByPowersOfTwo_WithTheGridScaled_GivesTheSameResult()
         {
-            var reference = new SolidBooleanPipeline(Fragment(), D) { InputGrid = Grid };
+            var reference = new SolidBooleanPipeline(RefusedFragment(), D) { InputGrid = Grid };
             Assert.True(reference.Compute(), reference.Error);
             foreach (int k in new[] { -10, 10 }) {
                 double f = ScaleB(1, k);
-                var scaled = Fragment().Select(m => { var c = new DMesh3(m); MeshTransforms.Scale(c, f); return c; }).ToList();
+                var scaled = RefusedFragment().Select(m => { var c = new DMesh3(m); MeshTransforms.Scale(c, f); return c; }).ToList();
                 var p = new SolidBooleanPipeline(scaled, D) { InputGrid = ScaleB(Grid, k) };
                 Assert.True(p.Compute(), "2^" + k + ": " + p.Error);
                 AssertSolid(p);

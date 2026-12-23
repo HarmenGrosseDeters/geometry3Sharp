@@ -26,6 +26,8 @@ namespace geometry3Sharp.Tests
         {
             var r = new Random(seed);
             var s = new Scene { Primitive = (PrimitiveFit3.Primitives)(seed % 4) };
+            // only the cylinder and cone seeds are generated
+            Assert.True(s.Primitive == PrimitiveFit3.Primitives.Cylinder || s.Primitive == PrimitiveFit3.Primitives.Cone);
             Vector3d U() => new Vector3d(r.NextDouble() - .5, r.NextDouble() - .5, r.NextDouble() - .5).Normalized;
             double scale = seed % 9 == 8 ? Math.Pow(2, r.Next(-30, 31)) : 1;
             Vector3d c = U() * r.NextDouble() * 3;
@@ -114,6 +116,34 @@ namespace geometry3Sharp.Tests
             Assert.Equal(basis.IsInlier, moved.IsInlier);
             Assert.Equal(basis.RMSError * frame.Scale, moved.RMSError);
             Assert.Equal(basis.Iterations, moved.Iterations);
+            Assert.Equal(basis.MaxError * frame.Scale, moved.MaxError);
+            if (s.Primitive == PrimitiveFit3.Primitives.Cylinder) {
+                Assert.Equal(basis.Cylinder.Axis.Direction, moved.Cylinder.Axis.Direction);
+                Assert.Equal(basis.Cylinder.Axis.Origin * frame.Scale, moved.Cylinder.Axis.Origin);
+                Assert.Equal(basis.Cylinder.Radius * frame.Scale, moved.Cylinder.Radius);
+                Assert.Equal(basis.Cylinder.Height * frame.Scale, moved.Cylinder.Height);
+            } else {
+                Assert.Equal(basis.Cone.Axis, moved.Cone.Axis);
+                Assert.Equal(basis.Cone.Apex * frame.Scale, moved.Cone.Apex);
+                Assert.Equal(basis.Cone.Angle, moved.Cone.Angle);
+                Assert.Equal(basis.Cone.Height * frame.Scale, moved.Cone.Height);
+            }
+        }
+
+        // one point far away must not spoil the least squares step: the size it works with is that of the inliers
+        [Theory]
+        [InlineData(1054)]
+        [InlineData(1055)]
+        public void FarOutlier_DoesNotSpoilTheFit(int seed)
+        {
+            Scene s = Make(seed);
+            var without = Fit(s, seed, givenNormals: true);
+            Assert.True(without.Compute());
+            s.Points.Add(new Vector3d(1e8, 2e7, -3e7));
+            s.Normals.Add(Vector3d.AxisY);
+            var with = Fit(s, seed, givenNormals: true);
+            Assert.True(with.Compute());
+            Assert.True(with.RMSError < 1.02 * without.RMSError, with.RMSError + " against " + without.RMSError);
         }
 
         public static IEnumerable<object[]> Frames()
@@ -135,11 +165,13 @@ namespace geometry3Sharp.Tests
             Assert.True(on > 0.9 * s.Surface, on + " of " + s.Surface);
         }
 
-        [Fact]
-        public void SameInstance_GivesTheSameFit()
+        [Theory]
+        [InlineData(1214)]
+        [InlineData(3959)]
+        public void SameInstance_GivesTheSameFit(int seed)
         {
-            Scene s = Make(1214);
-            var fit = Fit(s, 1214);
+            Scene s = Make(seed);
+            var fit = Fit(s, seed);
             Assert.True(fit.Compute());
             bool[] first = fit.IsInlier;
             double rms = fit.RMSError;

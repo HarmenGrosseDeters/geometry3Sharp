@@ -738,18 +738,19 @@ namespace g3
 
 
         // the model for parameters x around the base model (local parameterization, x = 0 is base). All parameters are
-        // lengths: an axis tilt or a change of the cone angle is its length x divided by the size of the cloud (scale).
+        // lengths: an axis tilt or a change of the cone angle is its length x divided by the size of the fitted points.
         // So the columns of the Jacobian have no unit; with angles as parameters they grew with the cloud against the
-        // others, and a large cloud failed the pivot test of solve, a small one the floor of the damping.
-        Model local_model(Model b, Vector3d b1, Vector3d b2, double[] x)
+        // others, and a large cloud failed the pivot test of solve, a small one the floor of the damping. The size
+        // is that of the fitted points, not of the whole cloud, where one far outlier would shrink those columns.
+        Model local_model(Model b, Vector3d b1, Vector3d b2, double[] x, double size)
         {
             switch (Primitive) {
                 case Primitives.Sphere:
                     return new Model(b.a + new Vector3d(x[0], x[1], x[2]), b.d, b.r + x[3]);
                 case Primitives.Cylinder:
-                    return new Model(b.a + x[0] * b1 + x[1] * b2, (b.d + (x[2] / scale) * b1 + (x[3] / scale) * b2).Normalized, b.r + x[4]);
+                    return new Model(b.a + x[0] * b1 + x[1] * b2, (b.d + (x[2] / size) * b1 + (x[3] / size) * b2).Normalized, b.r + x[4]);
                 default:
-                    return new Model(b.a + x[0] * b1 + x[1] * b2 + x[2] * b.d, (b.d + (x[3] / scale) * b1 + (x[4] / scale) * b2).Normalized, b.r + x[5] / scale);
+                    return new Model(b.a + x[0] * b1 + x[1] * b2 + x[2] * b.d, (b.d + (x[3] / size) * b1 + (x[4] / size) * b2).Normalized, b.r + x[5] / size);
             }
         }
 
@@ -763,6 +764,9 @@ namespace g3
         {
             int np = parameter_count(Primitive);
             int m = idx.Length;
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            foreach (int i in idx) box.Contain(Points[i]);
+            double size = Math.Max(box.DiagonalLength, MathUtil.Epsilon);
             Model cur = start;
             double cost = 0;
             foreach (int i in idx) { double d = distance(cur, Points[i]); cost += d * d; }
@@ -775,10 +779,10 @@ namespace g3
                 double[] zero = new double[np];
                 for (int k = 0; k < m; ++k) r[k] = distance(cur, Points[idx[k]]);
                 for (int p = 0; p < np; ++p) {
-                    double h = scale * 1e-7;
+                    double h = size * 1e-7;
                     double[] xp = new double[np], xm = new double[np];
                     xp[p] = h; xm[p] = -h;
-                    Model mp = local_model(cur, b1, b2, xp), mm = local_model(cur, b1, b2, xm);
+                    Model mp = local_model(cur, b1, b2, xp, size), mm = local_model(cur, b1, b2, xm, size);
                     for (int k = 0; k < m; ++k)
                         J[k * np + p] = (distance(mp, Points[idx[k]]) - distance(mm, Points[idx[k]])) / (2 * h);
                 }
@@ -800,7 +804,7 @@ namespace g3
                     }
                     double[] dx;
                     if (solve(A, g, np, out dx)) {
-                        Model cand = local_model(cur, b1, b2, dx);
+                        Model cand = local_model(cur, b1, b2, dx, size);
                         if (valid(cand)) {
                             double c2 = 0;
                             foreach (int i in idx) { double d = distance(cand, Points[i]); c2 += d * d; }
