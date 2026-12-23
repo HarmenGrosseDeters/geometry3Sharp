@@ -43,7 +43,7 @@ namespace gs
     ///
     /// Deterministic (bit-identical across MaxThreads); relative parameters only, so scaling the input by 2^k gives the scaled result bit for bit.
     /// </summary>
-    public class MeshTetrahedralization
+    public partial class MeshTetrahedralization
     {
         public DMesh3 Mesh;
         /// <summary> the wrap's parameters (MeshAlphaWrap.RelativeAlpha / RelativeOffset: the bounding box diagonal over alpha / offset).
@@ -323,7 +323,13 @@ namespace gs
             /// </summary>
             CavityInput = 4,
             /// <summary> Result is a valid mesh but does not follow the input: it is above MaxVolumeError or MaxRelativeDistance, or misses RequireSameTopology (Error and Fidelity say which). Only with one of them </summary>
-            InputNotFollowed = 5
+            InputNotFollowed = 5,
+            /// <summary> KeepInputSurface: the input is empty, open, not consistently oriented, has crossing, touching or degenerate faces, or is too large (Error says which); Result is null </summary>
+            InputNotSupported = 6,
+            /// <summary> KeepInputSurface: the edges of the input need more split points than the work limit allows; Result is null. Counted, not timed </summary>
+            WorkLimitReached = 7,
+            /// <summary> KeepInputSurface: a face of the input could not be recovered, or the mesh is not valid in doubles (Error says which); Result is null </summary>
+            SurfaceNotKept = 8
         }
 
         /// <summary>
@@ -567,10 +573,10 @@ namespace gs
             Judge();
             return ok && FollowInput();        // (PointLimitReached keeps its status; Fidelity has the numbers)
         }
-        // (cavities that are to be filled are no error)
+        // (cavities that are to be filled are no error; KeepInputSurface never fills them)
         void Judge()
         {
-            List<(int[] Cavity, int[] Encloser)> cavities = FillEnclosedCavities ? MeshPostRepairCleanup.FindEnclosedCavities(Mesh) : null;
+            List<(int[] Cavity, int[] Encloser)> cavities = FillEnclosedCavities && !KeepInputSurface ? MeshPostRepairCleanup.FindEnclosedCavities(Mesh) : null;
             if (cavities == null || cavities.Count == 0) { Fidelity.Judge(Result, Mesh); return; }
             var filled = new HashSet<int>(); foreach (var c in cavities) filled.UnionWith(c.Cavity);
             Fidelity.JudgeAgainst(Result, new DSubmesh3(Mesh, Mesh.TriangleIndices().Where(t => !filled.Contains(t)).ToArray()).SubMesh);
@@ -605,8 +611,8 @@ namespace gs
         bool FollowInput()
         {
             double alpha = RelativeAlpha, offset = RelativeOffset;
-            // (an input that encloses nothing, eg a sheet, has no volume a finer wrap could match)
-            int tries = TargetTetCount > 0 || Fidelity.ExcessVolume > 50 ? 0 : Math.Min(2, FidelityRetries), ran = 0;
+            // (an input that encloses nothing, eg a sheet, has no volume a finer wrap could match; KeepInputSurface has no wrap, it would only repeat the run)
+            int tries = KeepInputSurface || TargetTetCount > 0 || Fidelity.ExcessVolume > 50 ? 0 : Math.Min(2, FidelityRetries), ran = 0;
             var best = new Attempt(this); List<string> misses = Misses(Fidelity);
             double solid = Fidelity.SampledInputVolume;             // (NaN for a closed input: no wrap enters it)
             finerTryStopped = null; firstAlpha = UsedAlpha;
@@ -633,7 +639,7 @@ namespace gs
             if (ran > 0) Counts["fidelity_retries"] = ran;
             if (misses.Count == 0) return true;
             Status = TetStatus.InputNotFollowed;
-            Error = "the tets do not follow the input: " + string.Join("; ", misses) + "; " + (finerTryStopped ?? "a finer wrap (RelativeAlpha, RelativeOffset) follows it more closely");
+            Error = "the tets do not follow the input: " + string.Join("; ", misses) + "; " + (KeepInputSurface ? "KeepInputSurface has no wrap that could be made finer; without it the surface is wrapped" : finerTryStopped ?? "a finer wrap (RelativeAlpha, RelativeOffset) follows it more closely");
             return false;
         }
 
@@ -661,6 +667,7 @@ namespace gs
 
         bool ComputeCanonical()
         {
+            if (KeepInputSurface) return ComputeKeepSurface();
             // with CreaseAngleDegrees the wrap, the feature pass and the recovery run on a copy of the input in a canonical numbering: they are
             // chaotic in the vertex and triangle id order (the recovery fails for some orders of the same geometry, #2442), so the result then
             // depends only on the geometry. Without the option the input is used as it is (the output as before bit for bit).

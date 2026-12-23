@@ -80,6 +80,7 @@ static class Program
         r["path"] = repair.ResultPath.ToString();
         r["marked"] = (repair.ResultLosses & MeshRobustRepair.Losses.OuterSurface) != 0;
         r["share"] = Number(repair.LostSurfaceShare);
+        r["open"] = Number(repair.LostOpenSurfaceShare); r["flags"] = (int)repair.ResultLosses;
         foreach (string phase in new string[] { "lost_surface" })
             if (repair.PhaseMilliseconds.TryGetValue(phase, out long ms))
                 r["ms_" + phase] = ms;
