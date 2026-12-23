@@ -100,7 +100,8 @@ namespace g3
     /// that make no move is capped for the stage (JointExtensionWastedProposals, JointExtensionWastedProbes: about 32 triangles it cannot repair).
     /// The same for a crossing, or a contact the rounding made, that is still left (ConflictSearch, ConflictMoves; docs/design/SAFE_ROUNDING.md
     /// section 9.2): on a thin sheet every single move that removes it makes a crossing with the next triangle, so the vertex moves together
-    /// with a corner of that crossing, as one edit of the same rule.
+    /// with a corner of that crossing, as one edit of the same rule. What even that leaves, degenerate triangles included, is tried with up to
+    /// eight vertices around the defect moved at once (MeshRoundingRepairJointSample.cs, JointSampleRepairs; section 9.5).
     ///
     /// Where defects are left even then, the drift around them is measured (MeshRoundingRepairMeasuredDrift.cs, measured_stage): the carried bounds
     /// add up displacements, and a vertex that slid along a flat crease has used up its bound although the surface has not moved. The distance
@@ -191,6 +192,12 @@ namespace g3
         public bool SharedPositionsTouch = false;
         /// <summary> vertices whose position is kept where possible (tried last as the moved vertex; a strip zip removes the inner vertices of its strip, fixed or not); null = none </summary>
         public Func<int, bool> FixedVertexF = null;
+        /// <summary>
+        /// the positions a vertex may be moved to, as a hard constraint (vertex, new position): a move or a contraction that puts the vertex
+        /// (of a contraction: the kept one) elsewhere is refused, eg one that would push a cut face over its cut plane. More defects can remain
+        /// than without it. null = every position
+        /// </summary>
+        internal Func<int, Vector3d, bool> AllowedPositionF = null;
         /// <summary>
         /// FixedVertexF as a hard constraint (the exact imprint, docs/design/EXACT_IMPRINT.md 4.2): a fixed vertex is never moved
         /// and never removed (in no edit: a contraction keeps it at its position, a strip zip, a vertex removal and the separation
@@ -613,7 +620,9 @@ namespace g3
             /// <summary> edited, tiny or thin by the bound, and the edits changed its volume by more than a factor 2 (or its sign) </summary>
             VolumeChanged,
             /// <summary> edited, tiny or thin by the bound, and not measured before the edits (it was neither then): removed as before #1216 </summary>
-            NotMeasured
+            NotMeasured,
+            /// <summary> thinner than ResolutionUlps units in the last place, and put on the wrong side of the surface, or turned over, by the rounding (#3463) </summary>
+            WrongSide
         }
         /// <summary> one closed component that the repair removed (RemovedComponentInfos) </summary>
         public sealed class RemovedComponentInfo
@@ -1224,6 +1233,9 @@ namespace g3
             JointSearchProposals = 0;
             ConflictMoves = 0;
             ConflictSearchProposals = 0;
+            JointSampleRepairs = JointSampleMoves = 0;
+            JointSampleProposals = 0;
+            JointSampleLastTry = -1;
             InitialCrossedContacts = RemainingCrossedContacts = CrossedAtOpenParts = ContactOrderMoves = 0;
             SheetsMayCross = false;
             JointProbes = 0;
@@ -1525,10 +1537,17 @@ namespace g3
             // the bound if all its edges are longer, but the surface hardly moves
             if (NoCornerRemovalOnThisThread == false && MaxPasses > 0 && SearchWithoutPasses == false && bad.Count > 0)
                 corner_stage(ref pairs, ref bad);
+            // and what none of the stages above removes: several vertices around a defect moved at once (MeshRoundingRepairJointSample.cs)
+            if (ConflictSearch && NoConflictSearchOnThisThread == false && NoJointSampleOnThisThread == false && MaxPasses > 0 && stopped == false
+                && (pairs.Count > 0 || (bad.Count > 0 && (JointSampleDegenerateOnly || (InitialFalseContacts > 0 && false_contacts().Count > 0)))))
+                joint_sample_stage(ref pairs, ref bad);
             // edges where the solid touches itself with the sheets crossed in the edge: repaired in a result that is clean otherwise, only counted
             // where degenerate triangles are left (a caller can accept those, OnlyResiduesBlock)
             if (PointIdF != null && atPosition != null && pairs.Count == 0 && false_contacts().Count == 0)
                 contact_order_stage(bad.Count == 0);
+            // thin parts on the wrong side of the surface: also where nothing was found to repair, but not where parts still cross
+            if (RemoveMisplacedParts && KeepMisplacedPartsOnThisThread == false && pairs.Count == 0 && crossed_left() == 0 && remove_misplaced_parts() > 0)
+                bad = degenerate_triangles();
             // (a measurement never asked for: dropped with its copy; with CheckOnThisThread taken now and compared)
             if (check)
                 measure_now();
@@ -6028,6 +6047,8 @@ namespace g3
                 return false;
             if (FixedHard && (hard_fixed(a) || (hard_fixed(b) && p != Mesh.GetVertex(b))))
                 return false;
+            if (AllowedPositionF != null && p != Mesh.GetVertex(b) && AllowedPositionF(b, p) == false)
+                return false;
             bool lockedEdge = has_locks && locked(a, b);
             if (lockedEdge && AllowLockedContraction == false)
                 return false;
@@ -6947,6 +6968,8 @@ namespace g3
         {
             if (p == Mesh.GetVertex(v) || double.IsNaN(p.x + p.y + p.z) || hard_fixed(v))
                 return false;
+            if (AllowedPositionF != null && AllowedPositionF(v, p) == false)
+                return false;
             if (stopped)
                 return false;
             begin_edit();
@@ -6982,6 +7005,8 @@ namespace g3
                 return false;
             if (u == w || pu == Mesh.GetVertex(u) || pw == Mesh.GetVertex(w) || double.IsNaN(pu.x + pu.y + pu.z) || double.IsNaN(pw.x + pw.y + pw.z)
                 || hard_fixed(u) || hard_fixed(w))
+                return false;
+            if (AllowedPositionF != null && (AllowedPositionF(u, pu) == false || AllowedPositionF(w, pw) == false))
                 return false;
             if (stopped)
                 return false;
@@ -7619,8 +7644,8 @@ namespace g3
 
         /// <summary>
         /// the last resort for a crossing that is left after everything else (#2978: thin sheets of nearly coplanar inputs): a corner u of
-        /// the crossing moves together with a corner w of a crossing that the move of u alone would make instead. A result that has no crossing
-        /// and no contact left without it is the same with it, bit for bit. False by default (output as before); ExactMeshBoolean sets it from
+        /// the crossing moves together with a corner w of a crossing that the move of u alone would make instead; then, for a crossing or a
+        /// degenerate triangle still left, several vertices around it at once (JointSampleRepairs). A clean result is the same with it, bit for bit. False by default (output as before); ExactMeshBoolean sets it from
         /// its RoundingConflictSearch
         /// </summary>
         public bool ConflictSearch = false;
@@ -8566,7 +8591,8 @@ namespace g3
         // they lie near a coordinate plane; the residues of an earlier rounding in a chain are as thick as its drift). Untouched components go as before (#1067):
         // those of numerically zero volume (thickness 2 |V| / area below the ulp of the largest coordinate, any orientation,
         // whatever encloses them) and tiny ones that are inside out and enclosed by nothing (a residue). Called only when the
-        // repair edited or found something: a mesh with nothing to repair keeps such components (reported by NotCleanReason).
+        // repair edited or found something: a mesh with nothing to repair keeps such components (reported by NotCleanReason),
+        // but for those of a Boolean result that lie on the wrong side of the surface (remove_misplaced_parts).
         // Every removed component is listed in RemovedComponentInfos
         [MethodImpl(JitHints.Optimize)]
         int remove_tiny_components(List<int> bad, List<Index2i> pairs)
@@ -8596,7 +8622,6 @@ namespace g3
                         inContact[v] = true;
                 }
             }
-            int count = 0;
             // the components to remove, decided first and removed after the loop: removing a closed component changes no
             // other component, so the decisions are the same as when removing on the way (and in the same order).
             // before1216: what the rule before #1216 would remove (every edited tiny or thin component), for KeepWhenEmptied
@@ -8819,6 +8844,13 @@ namespace g3
                     }
                 }
             }
+            return remove_components(remove, infos);
+        }
+
+        // removes the components and lists them; the number of triangles removed
+        int remove_components(List<int[]> remove, List<RemovedComponentInfo> infos)
+        {
+            int count = 0;
             for (int i = 0; i < remove.Count; ++i) {
                 removedFrom.Add(componentOf[Mesh.GetTriangle(remove[i][0]).a]);
                 foreach (int t in remove[i])

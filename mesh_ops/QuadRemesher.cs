@@ -263,13 +263,13 @@ namespace gs
         /// <summary> if set, the remeshed copy of a run with AlignCreases keeps its boundary and its sharp features (CreaseAngleDegrees); no effect without AlignCreases (default off) </summary>
         public bool FeaturePreservingRemeshedCopy = false;
         /// <summary>
-        /// Opt-in, off by default (#2229): the retry of a closed input on a remeshed copy first makes a copy that keeps walls thinner than the target edge length
+        /// On by default since 2026-12-23 (#2229, owner decision; false: the results before that): the retry of a closed input on a remeshed copy first makes a copy that keeps walls thinner than the target edge length
         /// (Remesher.SeparateSweeps and KeepNarrowGaps). The plain copy eats such walls away, and quads made on it are a Success that lies too far from the input.
-        /// If that run is not taken, the plain copy follows as without the option. If it is taken and the end is not clean (NotCleanReason), or not of quads only with
-        /// PureQuads, the whole run without the option is made too: its result is taken if it is of quads only and the first one is not, or if the first one is neither clean nor a success without a fold that is nearer to the input. So no input
+        /// If that run is not taken, the plain copy follows as with false. If it is taken and the end is not clean (NotCleanReason), or not of quads only with
+        /// PureQuads, the whole run with false is made too: its result is taken if it is of quads only and the first one is not, or if the first one is neither clean nor a success without a fold that is nearer to the input. So no input
         /// loses its result and none becomes a success that is too far away. That needs ResultCheck: with Off nothing is measured and the first run stays. An input that needs no remeshed copy is unchanged bit for bit
         /// </summary>
-        public bool RemeshedCopyKeepsWalls = false;
+        public bool RemeshedCopyKeepsWalls = true;
         /// <summary> of the last Compute(): the rung (crease angle) of RetryAlignCreases that made the result; 0 if that tier was not the result </summary>
         public double AlignCreasesRung { get; private set; }
 
@@ -1229,7 +1229,7 @@ namespace gs
             foreach (int t in mesh.TriangleIndices()) area += mesh.GetTriArea(t);
             if (!(mesh.TriangleCount + 8 * (area / (maxEdge * maxEdge)) <= 4.0 * mesh.TriangleCount + 250000)) return null;
             var work = new DMesh3(mesh);
-            var rem = new Remesher(work) { SeparateSweeps = keepWalls, KeepNarrowGaps = keepWalls, SmoothSpeedT = 0.5, PreventNormalFlips = true, MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false };
+            var rem = new Remesher(work) { SeparateSweeps = keepWalls, KeepNarrowGaps = keepWalls, GapRulesAtBends = false /* (as measured, #2229) */, SmoothSpeedT = 0.5, PreventNormalFlips = true, MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false };
             rem.SetProjectionTarget(MeshProjectionTarget.Auto(mesh));
             if (featureAngle > 0) MeshConstraintUtil.PreserveBoundaryAndFeatures(rem, featureAngle);
             rem.SetTargetEdgeLength(maxEdge);

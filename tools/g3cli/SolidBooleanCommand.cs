@@ -935,7 +935,7 @@ namespace g3cli
             return arr;
         }
 
-        static JsonObject SerializeSolidBooleanReport(SolidBooleanReport rep)
+        internal static JsonObject SerializeSolidBooleanReport(SolidBooleanReport rep)
         {
             var route = new JsonArray();
             if (rep.Route != null) {
@@ -977,6 +977,9 @@ namespace g3cli
                         ["triangles_before"] = r.TrianglesBefore,
                         ["triangles_after"] = r.TrianglesAfter,
                         ["milliseconds"] = r.Milliseconds,
+                        ["unclear_hollow_spaces"] = r.UnclearHollowSpaces,
+                        ["unclear_shells_filled"] = r.UnclearShellsFilled,
+                        ["hollow_spaces_put_back"] = r.HollowSpacesPutBack,
                     });
                 }
             }

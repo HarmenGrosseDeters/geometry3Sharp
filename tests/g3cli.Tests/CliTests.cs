@@ -491,10 +491,10 @@ namespace g3cli.Tests
         [Fact]
         public void Remesh_KeepGaps()
         {
-            var (exit, r) = Run("remesh", m.Sphere, m.Path_("gaps_off.obj"), "--edge-length", "0.3");
+            var (exit, r) = Run("remesh", m.Sphere, m.Path_("gaps_off.obj"), "--edge-length", "0.3", "--keep-gaps", "false");
             AssertOk(exit, r);
             Assert.False(B(r["keep_gaps"]));
-            var (exitOn, on) = Run("remesh", m.Sphere, m.Path_("gaps_on.obj"), "--edge-length", "0.3", "--keep-gaps");
+            var (exitOn, on) = Run("remesh", m.Sphere, m.Path_("gaps_on.obj"), "--edge-length", "0.3");      // (the default)
             AssertOk(exitOn, on);
             Assert.True(B(on["keep_gaps"]) && B(on["mesh"]["closed"]));
             Assert.NotEqual(D(r["mesh"]["area"]), D(on["mesh"]["area"]));      // (the option reaches the remesher)
@@ -509,7 +509,7 @@ namespace g3cli.Tests
             string plate = m.Path_("thin_plate.obj");
             StandardMeshWriter.WriteMesh(plate, g.MakeDMesh(), WriteOptions.Defaults);
             foreach (string fallback in new[] { "true", "false" }) {
-                var (exit, r) = Run("remesh", plate, m.Path_("thin_plate_eaten.obj"), "--edge-length", "0.05", "--crease-angle", "0", "--sharp-vertex-angle", "0", "--guard-fallback", fallback);
+                var (exit, r) = Run("remesh", plate, m.Path_("thin_plate_eaten.obj"), "--edge-length", "0.05", "--crease-angle", "0", "--sharp-vertex-angle", "0", "--keep-gaps", "false", "--guard-fallback", fallback);
                 AssertOk(exit, r);
                 Assert.True(B(r["surface_lost"]), r.ToJsonString());
                 Assert.True(D(r["input_distance_found"]) > 0.05 && D(r["volume_ratio"]) < 0.9);
@@ -686,7 +686,7 @@ namespace g3cli.Tests
         [Fact]
         public void Remesh_SharpVertexAngle_KeepsTheConeApex()
         {
-            // a cone with 24 slices: its side edges are no creases, so without the option the apex is rounded off
+            // a cone with 24 slices: its side edges are no creases, so without the option (and without --keep-gaps) the apex is rounded off
             var cone = new g3.ConeGenerator() { BaseRadius = 1f, Height = 2f, Slices = 24, NoSharedVertices = false }.Generate().MakeDMesh();
             string input = m.Path_("cone24.stl");
             g3.StandardMeshWriter.WriteMesh(input, cone, g3.WriteOptions.Defaults);
@@ -696,7 +696,7 @@ namespace g3cli.Tests
             Assert.Equal(1, I(r["sharp_vertices_pinned"]));
             Assert.True(B(r["mesh"]["closed"]), r.ToJsonString());
             double pinned = D(r["hausdorff"]["distance"]);
-            (exit, r) = Run("remesh", input, m.Path_("cone24_default.stl"), "--edge-length", "0.15", "--sharp-vertex-angle", "0", "--deviation");
+            (exit, r) = Run("remesh", input, m.Path_("cone24_default.stl"), "--edge-length", "0.15", "--sharp-vertex-angle", "0", "--keep-gaps", "false", "--deviation");
             AssertOk(exit, r);
             Assert.Equal(0, I(r["sharp_vertices_pinned"]));
             double rounded = D(r["hausdorff"]["distance"]);
@@ -761,8 +761,8 @@ namespace g3cli.Tests
             Assert.True(D(r["mesh"]["volume"]) > 0);
             Assert.Contains(r["warnings"].AsArray().Select(w => S(w)), w => w.Contains("wall thickness"));
 
-            // still coarser and without the quality guard, passes turn the tube inside out: they are rolled back, with a warning
-            (exit, r) = Run("remesh", input, m.Path_("thin_tube_coarse.stl"), "--edge-length", "20", "--min-quality", "0");
+            // still coarser and without the quality guard and --keep-gaps, passes turn the tube inside out: they are rolled back, with a warning
+            (exit, r) = Run("remesh", input, m.Path_("thin_tube_coarse.stl"), "--edge-length", "20", "--min-quality", "0", "--keep-gaps", "false");
             AssertOk(exit, r);
             Assert.True(I(r["rejected_passes"]) > 0, r.ToJsonString());
             Assert.Equal(0, I(r["mesh"]["inverted_components"]));

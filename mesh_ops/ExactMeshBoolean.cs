@@ -454,6 +454,8 @@ namespace g3
         // tests: called with the input triangle of each component's ray before it is shot (it may throw InvalidOperationException,
         // as a ray that finds no direction does)
         internal Action<int> CountRayObserverForTests;
+        /// <summary>called once Patches is known, before the patches' winding numbers: a test cancels there</summary>
+        internal Action PatchesReadyForTests;
         /// <summary>
         /// compute InsideOutCells (default false: it stays 0). It costs a welding of the closed inputs' vertices, an edge table and
         /// a component traversal at their preparation, and one exact ray per component: measured up to about 10 percent of a
@@ -581,7 +583,7 @@ namespace g3
         public int RoundingRetryOrders = 0;
         /// <summary>
         /// SafeRounding's last resort for a crossing, or a contact the rounding made, that is left after everything else (MeshRoundingRepair.ConflictSearch,
-        /// #2978: thin sheets of nearly coplanar inputs). It runs only where the result would not be rounding clean, so a clean result is the same with
+        /// #2978: thin sheets of nearly coplanar inputs), and for a degenerate triangle left with it or (without RoundingRetryOrders) alone. It runs only where the result would not be rounding clean, so a clean result is the same with
         /// and without it, bit for bit. null (the default): on with StrictRounding, where a result that is not clean is a failure, and off without it, so
         /// that no result of a successful Compute depends on it; set it to true to have it there too. Operations of the library that answer a boolean that is
         /// not clean with a step of their own (a grid, another run, another method) set it to false for that boolean, so that their results stay the same
@@ -892,6 +894,9 @@ namespace g3
         internal DMesh3 CertificateAssembled;
         /// <summary> time per phase, for diagnostics </summary>
         public Dictionary<string, long> PhaseMilliseconds = new Dictionary<string, long>();
+        // tests: the comparer of PhaseMilliseconds in the next Compute (null: the default one). It is asked when a phase is written, so a test can
+        // act at the end of a phase, on the thread of Compute (Harness/CancelAtLap.cs)
+        internal IEqualityComparer<string> PhaseNamesForTests;
         /// <summary> sizes of the intermediate results, for diagnostics </summary>
         public Dictionary<string, long> Counts = new Dictionary<string, long>();
         /// <summary> bytes allocated per phase (by all threads; 0 on netstandard2.0), for profiling </summary>
@@ -1098,6 +1103,16 @@ namespace g3
         /// guarantees it (each is part of the operands, and no operand has a negative winding number there). Null (default), or an input that is not closed: the arrangement is complete.
         /// </summary>
         internal DMesh3 CoverMesh;
+        /// <summary>
+        /// ExactMeshArrangement.CoverCore, used with CoverMesh only: a part of space in which no point of the result's boundary is expected. If the result, before its rounding, is not closed,
+        /// or empty, that was wrong, and Compute starts again without (CoreFellBack)
+        /// </summary>
+        internal Func<int, Func<Vector3d, Vector3d, int>> CoverCore;
+        /// <summary> with CoverCore: whether the result, closed and before its rounding, is right although the core was left out. If not, Compute starts again without too </summary>
+        internal Func<DMesh3, bool> CoreAgrees;
+        /// <summary> of the last Compute: ExactMeshArrangement.UsedCore and CoreCulled, of the run whose result it returned, and whether a run before it was given up </summary>
+        internal bool UsedCore, CoreFellBack;
+        internal int CoreCulled;
         /// <summary> (tests) ExactMeshArrangement.CoverFacets and CoverCellDepth: without the outer planes of the covers, without the open cells </summary>
         internal bool CoverFacets = true;
         internal int CoverCellDepth = ExactMeshArrangement.DefaultCoverCellDepth;
@@ -1129,6 +1144,19 @@ namespace g3
             }
         }
 
+        // the same boolean as with CoverCore null, bit for bit
+        bool compute_without_core()
+        {
+            Func<int, Func<Vector3d, Vector3d, int>> core = CoverCore;
+            CoverCore = null;
+            try {
+                return Compute();
+            } finally {
+                CoverCore = core;
+                CoreFellBack = true;
+            }
+        }
+
         // the same boolean as with CullOutsideA, bit for bit (#3507)
         bool compute_without_cull()
         {
@@ -1145,7 +1173,7 @@ namespace g3
         ExactMeshArrangement new_arrangement(List<DMesh3> inputs)
         {
             return new ExactMeshArrangement(inputs) {
-                CoverMesh = CoverMesh, CoversMayBeNegative = CoversMayBeNegative, OnlyAskCovers = OnlyAskCovers, CoverFacets = CoverFacets, CoverCellDepth = CoverCellDepth, CoverMinCrossings = CoverMinCrossings, CoverMaxCrossings = CoverMaxCrossings,
+                CoverMesh = CoverMesh, CoverCore = CoverMesh != null && SkipMeshOutput == false ? CoverCore : null, CoversMayBeNegative = CoversMayBeNegative, OnlyAskCovers = OnlyAskCovers, CoverFacets = CoverFacets, CoverCellDepth = CoverCellDepth, CoverMinCrossings = CoverMinCrossings, CoverMaxCrossings = CoverMaxCrossings,
                 SkipSelfPairs = skip_self_pairs_of(inputs), SelfIntersections = true, DisableFilters = DisableFilters, CandidateBatchSize = CandidateBatchSize,
                 FixedWidthPoints = FixedWidthPoints, MaxPieces = MaxPieces, Cancellation = Cancellation, LocalFilters = LocalTriangulationFilters,
                 HashSalt = ArrangementHashSalt, SingleShard = ArrangementSingleShard, PreDecideCoplanar = ArrangementPreDecideCoplanar,
@@ -1172,7 +1200,7 @@ namespace g3
                 UlpFactor = like.UlpFactor, AbsoluteTolerance = like.AbsoluteTolerance,
                 MaxDisplacement = like.MaxDisplacement, DegenerateArea = like.DegenerateArea, DegenerateAreaDiagonal = like.DegenerateAreaDiagonal, MaxPairTests = like.MaxPairTests,
                 PairTestsDefectScale = like.PairTestsDefectScale, PairTestsMaxGrowth = like.PairTestsMaxGrowth,
-                KeepWhenEmptied = like.KeepWhenEmptied, ConflictSearch = conflictSearch, OrderVariant = variant
+                KeepWhenEmptied = like.KeepWhenEmptied, RemoveMisplacedParts = like.RemoveMisplacedParts, ConflictSearch = conflictSearch, OrderVariant = variant
             };
         }
 
@@ -1210,6 +1238,8 @@ namespace g3
             UsedCellGraph = UsedCovers = false;
             CullDropped = dropCull = false;
             CoverCrossings = CoverDeepCrossings = 0;
+            CoreCulled = 0;
+            UsedCore = CoreFellBack = false;
             CellGraphPatches = CellGraphCells = CellGraphAnchorRays = CellGraphChainReused = CellGraphFastCase1 = CellGraphFastCase2 = CellGraphRadialFallbacks = 0;
             fullVertexCopies = null;
             SplitBowtieVertices = 0;
@@ -1226,7 +1256,7 @@ namespace g3
             SheetWitnessPoint = Vector3d.Zero;
             SheetConflictingCells = SheetUncutCells = 0;
             sheetRole = null;
-            PhaseMilliseconds = new Dictionary<string, long>();
+            PhaseMilliseconds = new Dictionary<string, long>(PhaseNamesForTests);
             PhaseAllocatedBytes = new Dictionary<string, long>();
             Counts = new Dictionary<string, long>();
             var inputClock = new PhaseClock(PhaseMilliseconds, PhaseAllocatedBytes);
@@ -1410,6 +1440,8 @@ namespace g3
             if (CoverMesh != null) {
                 CoverCrossings = arr.CoverCrossings;
                 CoverDeepCrossings = arr.CoverDeepCrossings;
+                CoreCulled = arr.CoreCulled;
+                UsedCore = arr.UsedCore;
             }
             if (arr.CoversDoNotPay) {
                 return compute_with_all_lines();        // (nothing is cut yet)
@@ -1566,6 +1598,9 @@ namespace g3
             }
             currentPrepared = prepared;
             Result = assemble(keep, flip);
+            // (an empty result has nothing open, but only CoreAgrees can tell it from a core that took everything)
+            if (UsedCore && ((Result.TriangleCount > 0 || CoreAgrees is null) && Result.IsClosed() == false || CoreAgrees is not null && CoreAgrees(Result) == false) && Cancellation.IsCancellationRequested == false)
+                return compute_without_core();
             if (RecordCertificate)
                 CertificateAssembled = new DMesh3(Result, false, MeshComponents.None);
             clock.Lap("assembly");
@@ -1602,6 +1637,7 @@ namespace g3
                 DMesh3 beforeRepair = RoundingRetryOrders > 0 ? new DMesh3(Result, false, MeshComponents.VertexNormals) : null;
                 Rounding = new MeshRoundingRepair(Result) {
                     SharedPositionsTouch = true, FixedVertexF = (v) => v < fixedV.Length && fixedV[v], FixedWhereCoarse = false,
+                    RemoveMisplacedParts = true,
                     PointIdF = (v) => v < pointId.Length ? pointId[v] : -1, ConflictSearch = RoundingConflictSearch ?? StrictRounding,
                     // (the input points are doubles, so the rounding leaves them where they are: the triangles with three
                     // of them are exact triangles of the arrangement)
@@ -1613,6 +1649,8 @@ namespace g3
                     // judged at the clean check's 1e-12, not at RoundingDegenerateArea (#2145): a property of the input)
                     KeepWhenEmptied = inputs.Exists(m => MeshRoundingRepair.IsThinOrTiny(m, RoundingMaxDisplacement, 1e-12))
                 };
+                // (degenerate triangles alone are answered by the retries below, where they are asked for: such a call keeps its result)
+                Rounding.JointSampleDegenerateOnly = beforeRepair == null || RoundingRetryOrders <= 0;
                 if (FirstRepairMaxPassesForTests >= 0)
                     Rounding.MaxPasses = FirstRepairMaxPassesForTests;
                 if (FirstRepairMaxDisplacementForTests >= 0)

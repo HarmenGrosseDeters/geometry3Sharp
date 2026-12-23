@@ -284,6 +284,24 @@ namespace geometry3Sharp.Tests
 
         static TetCdtPoint P(long x, long y, long z, long w = 1) { return new TetCdtPoint(ExactPoint3.Create(x, y, z, w)); }
 
+        /// <summary> the circumcentre of the triangle a, b, c, in its plane </summary>
+        static TetCdtPoint Circumcentre(in TetCdtPoint a, in TetCdtPoint b, in TetCdtPoint c)
+        {
+            TetCdtPoint.Diff(a, b, out BigInteger bx, out BigInteger by, out BigInteger bz, out BigInteger d1); TetCdtPoint.Diff(a, c, out BigInteger cx, out BigInteger cy, out BigInteger cz, out BigInteger d2);
+            BigInteger ux = bx * d2, uy = by * d2, uz = bz * d2, vx = cx * d1, vy = cy * d1, vz = cz * d1;     // b - a and c - a, both times s = d1 d2
+            BigInteger nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+            BigInteger uu = ux * ux + uy * uy + uz * uz, vv = vx * vx + vy * vy + vz * vz, den = 2 * (nx * nx + ny * ny + nz * nz) * d1 * d2;
+            // centre - a = (|v|^2 n x u + |u|^2 v x n) / (2 |n|^2)
+            BigInteger ox = vv * (ny * uz - nz * uy) + uu * (vy * nz - vz * ny), oy = vv * (nz * ux - nx * uz) + uu * (vz * nx - vx * nz), oz = vv * (nx * uy - ny * ux) + uu * (vx * ny - vy * nx);
+            return new TetCdtPoint(ExactPoint3.Create(a.P.X * den + ox * a.P.W, a.P.Y * den + oy * a.P.W, a.P.Z * den + oz * a.P.W, a.P.W * den));
+        }
+        /// <summary> the sign of |p - c|^2 - |a - c|^2 </summary>
+        static int CompareDistance(in TetCdtPoint c, in TetCdtPoint a, in TetCdtPoint p)
+        {
+            TetCdtPoint.Diff(c, p, out BigInteger px, out BigInteger py, out BigInteger pz, out BigInteger dp); TetCdtPoint.Diff(c, a, out BigInteger ax, out BigInteger ay, out BigInteger az, out BigInteger da);
+            return ((px * px + py * py + pz * pz) * da * da).CompareTo((ax * ax + ay * ay + az * az) * dp * dp);
+        }
+
         [Fact]
         public void PredicatesAgreeWithTheirExactPath()
         {
@@ -302,16 +320,39 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(-s, TetCdtPoint.InSphere(b, a, c, d, e));
                 // against a second method: the exact distances to the circumcentre in a plane, and the diametral ball by the middle
                 TetCdtPoint mid = TetCdtPoint.Lerp(a, b, 1, 2);
-                Assert.Equal(TetCdtPoint.CompareDistance(mid, a, c) <= 0, TetCdtPoint.InDiametralBall(a, b, c));
+                Assert.Equal(CompareDistance(mid, a, c) <= 0, TetCdtPoint.InDiametralBall(a, b, c));
                 if (!TetCdtPoint.Collinear(a, b, c)) {
-                    TetCdtPoint z = TetCdtPoint.Circumcentre(a, b, c);
-                    Assert.Equal(0, TetCdtPoint.CompareDistance(z, a, b)); Assert.Equal(0, TetCdtPoint.CompareDistance(z, a, c)); Assert.Equal(0, TetCdtPoint.OrientExact(a, b, c, z));
+                    TetCdtPoint z = Circumcentre(a, b, c);
+                    Assert.Equal(0, CompareDistance(z, a, b)); Assert.Equal(0, CompareDistance(z, a, c)); Assert.Equal(0, TetCdtPoint.OrientExact(a, b, c, z));
 // a point in the plane of a, b, c: the sphere through any fourth point meets the plane in their circle
                     TetCdtPoint q = TetCdtPoint.Lerp(a, TetCdtPoint.Lerp(b, c, rnd.Next(4), 3), 1 + rnd.Next(5), 3), up = TetCdtPoint.OffPlane(a, b, c);
-                    Assert.Equal(TetCdtPoint.CompareDistance(z, q, a), TetCdtPoint.Orient(a, b, c, up) * TetCdtPoint.InSphere(a, b, c, up, q));
+                    Assert.Equal(CompareDistance(z, q, a), TetCdtPoint.Orient(a, b, c, up) * TetCdtPoint.InSphere(a, b, c, up, q));
+                    Assert.Equal(1, TetCdtPoint.Orient(a, b, c, up));
                 }
             }
             Assert.True(zeroO > 50 && zeroS > 50, zeroO + " and " + zeroS + " ties");
+        }
+
+        [Theory, InlineData(0), InlineData(1), InlineData(2)]
+        public void InSphereIsExact_ForNeedlesFarCornersAndPointsNearTheSphere(int kind)
+        {
+            // where the filter with one bound for all rows cannot decide, and the one with a bound per row must not decide wrongly
+            var rnd = new Random(5 + kind); int[] signs = new int[3];
+            for (int i = 0; i < 4000; ++i) {
+                long off = 1L << rnd.Next(20, 60), r = 1L << rnd.Next(8, 40); TetCdtPoint a, b, c, d, e;
+                TetCdtPoint At(double x, double y, double z) { return P(off + (long)Math.Round(x), (long)Math.Round(y) - off, (long)Math.Round(z)); }
+                TetCdtPoint On(double noise) { double z = 2 * rnd.NextDouble() - 1, t = 2 * Math.PI * rnd.NextDouble(), q = Math.Sqrt(1 - z * z); return At(r * q * Math.Cos(t) + noise * (rnd.NextDouble() - 0.5), r * q * Math.Sin(t), r * z); }
+                if (kind == 0) { a = On(0); b = On(0); c = On(0); d = On(0); e = On(4); }                                          // all near one sphere: the determinant is mostly rounding
+                else {
+                    double s = 1 + rnd.Next(5), x = r * rnd.NextDouble();                                                            // a short piece a, b of a long line, e on it or near it
+                    a = At(0, 0, 0); b = At(s, 0, 0); e = At(x, rnd.Next(3) - 1, 0); d = At(rnd.Next(5), rnd.Next(5), 1 + Math.Sqrt(r));
+                    c = kind == 1 ? At(r, rnd.Next(9) - 4, 0) : P(off + (rnd.Next(9) - 4) * (r << 20), (rnd.Next(9) - 4) * (r << 20) + 1, 0);   // a needle; a far corner
+                }
+                var p = new[] { a, b, c, d, e }; int want = TetCdtPoint.InSphereExact(a, b, c, d, e); ++signs[want + 1];
+                Assert.Equal(want, TetCdtPoint.InSphere(a, b, c, d, e)); Assert.Equal(-want, TetCdtPoint.InSphere(e, b, c, d, a)); Assert.Equal(-want, TetCdtPoint.InSphere(a, e, c, d, b));
+                Assert.Equal(-want, TetCdtPoint.InSphere(a, b, e, d, c)); Assert.Equal(-want, TetCdtPoint.InSphere(a, b, c, e, d)); Assert.Equal(want, TetCdtPoint.InSphere(b, c, a, d, e));
+            }
+            Assert.True(signs[0] > 300 && signs[2] > 300, string.Join(" ", signs));
         }
 
         [Fact]

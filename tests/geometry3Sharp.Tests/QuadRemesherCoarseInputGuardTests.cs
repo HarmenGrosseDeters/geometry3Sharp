@@ -161,60 +161,69 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, qr.RefinementSplits);
         }
 
-        // the refined copy: edges of at most the bound, midpoints only (every new vertex is the midpoint of two others), the input's vertices kept
-        // with their ids, deterministic; null if nothing is longer, and null above the size budget (a target far below the mesh size)
-        [Fact]
-        public void RefinedCopy_SplitsToTheBound_AndRespectsTheBudget()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+QuadRemesherCoarseInputGuardTests.`) still select them
+        public class WallClock
         {
-            DMesh3 m = UnitBox(3);
-            int splits;
-            Assert.Null(QuadRemesher.RefinedCopy(m, 1.0, out splits));       // the longest edge is 0.707
-            Assert.Equal(0, splits);
-            DMesh3 r = QuadRemesher.RefinedCopy(m, 0.05, out splits);
-            Assert.NotNull(r);
-            Assert.True(r.CheckValidity(eFailMode: FailMode.ReturnOnly));
-            Assert.True(r.IsClosed());
-            Assert.Equal(m.VertexCount + splits, r.VertexCount);
-            foreach (int v in m.VertexIndices()) Assert.Equal(m.GetVertex(v), r.GetVertex(v));
-            foreach (int e in r.EdgeIndices()) {
-                Index2i ev = r.GetEdgeV(e);
-                Assert.True(r.GetVertex(ev.a).Distance(r.GetVertex(ev.b)) <= 0.05);
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class QuadRemesherCoarseInputGuardTests
+            {
+                // the refined copy: edges of at most the bound, midpoints only (every new vertex is the midpoint of two others), the input's vertices kept
+                // with their ids, deterministic; null if nothing is longer, and null above the size budget (a target far below the mesh size)
+                [Fact]
+                public void RefinedCopy_SplitsToTheBound_AndRespectsTheBudget()
+                {
+                    DMesh3 m = UnitBox(3);
+                    int splits;
+                    Assert.Null(QuadRemesher.RefinedCopy(m, 1.0, out splits));       // the longest edge is 0.707
+                    Assert.Equal(0, splits);
+                    DMesh3 r = QuadRemesher.RefinedCopy(m, 0.05, out splits);
+                    Assert.NotNull(r);
+                    Assert.True(r.CheckValidity(eFailMode: FailMode.ReturnOnly));
+                    Assert.True(r.IsClosed());
+                    Assert.Equal(m.VertexCount + splits, r.VertexCount);
+                    foreach (int v in m.VertexIndices()) Assert.Equal(m.GetVertex(v), r.GetVertex(v));
+                    foreach (int e in r.EdgeIndices()) {
+                        Index2i ev = r.GetEdgeV(e);
+                        Assert.True(r.GetVertex(ev.a).Distance(r.GetVertex(ev.b)) <= 0.05);
+                    }
+                    int splits2;
+                    Assert.Equal(PortableMath.Hash(r), PortableMath.Hash(QuadRemesher.RefinedCopy(m, 0.05, out splits2)));
+                    Assert.Equal(splits, splits2);
+                    // the budget: 4 times the input's triangles plus 250000, estimated before the splits (8 per bound^2 of area): a unit box at 1e-4 would
+                    // need some 10^9 and is refused at once
+                    var sw = Stopwatch.StartNew();
+                    Assert.Null(QuadRemesher.RefinedCopy(m, 1e-4, out splits));
+                    Assert.True(sw.Elapsed.TotalSeconds < 5);         // (an O(n) estimate on 12 triangles)
+                    // and during the splits: a strip of 1 x 1e-9 (two triangles, an estimate of 8002) at a bound of 1e-6 needs some 2 10^6 triangles along
+                    // its long edges, more than the 250008 of its budget
+                    var strip = new DMesh3();
+                    int s0 = strip.AppendVertex(new Vector3d(0, 0, 0)), s1 = strip.AppendVertex(new Vector3d(1, 0, 0));
+                    int s2 = strip.AppendVertex(new Vector3d(1, 1e-9, 0)), s3 = strip.AppendVertex(new Vector3d(0, 1e-9, 0));
+                    strip.AppendTriangle(s0, s1, s2); strip.AppendTriangle(s0, s2, s3);
+                    sw.Restart();
+                    Assert.Null(QuadRemesher.RefinedCopy(strip, 1e-6, out splits));
+                    Assert.Equal(0, splits);
+                    Assert.True(sw.Elapsed.TotalSeconds < 10);        // (about 0.3 s alone; a generous bound for the load of a full run)
+                    Assert.NotNull(QuadRemesher.RefinedCopy(strip, 0.01, out splits));     // (within the budget at a coarser bound)
+                    // and the remesher: the first run gives no face, the copy is over budget, the status stays NoFaces (fast, no blow-up)
+                    var qr = new QuadRemesher(m) { TargetEdgeLength = 2e-4 };
+                    Assert.Equal(QuadRemeshStatus.NoFaces, qr.Compute());
+                    Assert.Equal(0, qr.RefinementSplits);
+                    // a target in the middle (the review of #1812: 0.02 on this box refined to 393k triangles and took 10 s): over the budget, the fast NoFaces
+                    sw.Restart();
+                    var mid = new QuadRemesher(m) { TargetEdgeLength = 0.02 };
+                    Assert.Equal(QuadRemeshStatus.NoFaces, mid.Compute());
+                    Assert.Equal(0, mid.RefinementSplits);
+                    Assert.True(sw.Elapsed.TotalSeconds < 5, "0.02: " + sw.Elapsed.TotalSeconds + " s");     // (milliseconds alone, against 10 s alone before)
+                    // and one that the budget admits: a closed result
+                    var fine = new QuadRemesher(m) { TargetEdgeLength = 0.05 };
+                    Assert.Equal(QuadRemeshStatus.Success, fine.Compute());
+                    Assert.True(fine.RefinementSplits > 0);
+                    Assert.True(fine.RefinementSeconds > 0);
+                    Assert.Equal(0, PolyMeshMetrics.Compute(fine.Result).BoundaryVertices);
+                }
             }
-            int splits2;
-            Assert.Equal(PortableMath.Hash(r), PortableMath.Hash(QuadRemesher.RefinedCopy(m, 0.05, out splits2)));
-            Assert.Equal(splits, splits2);
-            // the budget: 4 times the input's triangles plus 250000, estimated before the splits (8 per bound^2 of area): a unit box at 1e-4 would
-            // need some 10^9 and is refused at once
-            var sw = Stopwatch.StartNew();
-            Assert.Null(QuadRemesher.RefinedCopy(m, 1e-4, out splits));
-            Assert.True(sw.Elapsed.TotalSeconds < 5);         // (an O(n) estimate on 12 triangles)
-            // and during the splits: a strip of 1 x 1e-9 (two triangles, an estimate of 8002) at a bound of 1e-6 needs some 2 10^6 triangles along
-            // its long edges, more than the 250008 of its budget
-            var strip = new DMesh3();
-            int s0 = strip.AppendVertex(new Vector3d(0, 0, 0)), s1 = strip.AppendVertex(new Vector3d(1, 0, 0));
-            int s2 = strip.AppendVertex(new Vector3d(1, 1e-9, 0)), s3 = strip.AppendVertex(new Vector3d(0, 1e-9, 0));
-            strip.AppendTriangle(s0, s1, s2); strip.AppendTriangle(s0, s2, s3);
-            sw.Restart();
-            Assert.Null(QuadRemesher.RefinedCopy(strip, 1e-6, out splits));
-            Assert.Equal(0, splits);
-            Assert.True(sw.Elapsed.TotalSeconds < 10);        // (about 0.3 s alone; a generous bound for the load of a full run)
-            Assert.NotNull(QuadRemesher.RefinedCopy(strip, 0.01, out splits));     // (within the budget at a coarser bound)
-            // and the remesher: the first run gives no face, the copy is over budget, the status stays NoFaces (fast, no blow-up)
-            var qr = new QuadRemesher(m) { TargetEdgeLength = 2e-4 };
-            Assert.Equal(QuadRemeshStatus.NoFaces, qr.Compute());
-            Assert.Equal(0, qr.RefinementSplits);
-            // a target in the middle (the review of #1812: 0.02 on this box refined to 393k triangles and took 10 s): over the budget, the fast NoFaces
-            sw.Restart();
-            var mid = new QuadRemesher(m) { TargetEdgeLength = 0.02 };
-            Assert.Equal(QuadRemeshStatus.NoFaces, mid.Compute());
-            Assert.Equal(0, mid.RefinementSplits);
-            Assert.True(sw.Elapsed.TotalSeconds < 5, "0.02: " + sw.Elapsed.TotalSeconds + " s");     // (milliseconds alone, against 10 s alone before)
-            // and one that the budget admits: a closed result
-            var fine = new QuadRemesher(m) { TargetEdgeLength = 0.05 };
-            Assert.Equal(QuadRemeshStatus.Success, fine.Compute());
-            Assert.True(fine.RefinementSplits > 0);
-            Assert.True(fine.RefinementSeconds > 0);
-            Assert.Equal(0, PolyMeshMetrics.Compute(fine.Result).BoundaryVertices);
         }
 
         // an edge whose triangles are all degenerate (the cross field's test) is not split: its midpoint would be a vertex with only degenerate

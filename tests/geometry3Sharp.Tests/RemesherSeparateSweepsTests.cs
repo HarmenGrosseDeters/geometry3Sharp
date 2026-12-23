@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
     {
         static Remesher Make(DMesh3 m, DMesh3 input, double edge, bool sweeps, bool parallel = false)
         {
-            var r = new Remesher(m) { MinTriangleQuality = 0.2, SeparateSweeps = sweeps };
+            var r = new Remesher(m) { MinTriangleQuality = 0.2, SeparateSweeps = sweeps, KeepNarrowGaps = false };
             RemesherSafePresetTests.Setup(r, input, edge, false, parallel);
             return r;
         }
@@ -59,21 +59,23 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void DefaultIsOn_ExceptInTheUnmeasuredSubclasses()
         {
-            Assert.True(new Remesher(new DMesh3()).SeparateSweeps);
+            Assert.True(new Remesher(new DMesh3()).SeparateSweeps && new Remesher(new DMesh3()).KeepNarrowGaps);
             DMesh3 tube = Tube();
             int[] region = tube.TriangleIndices().Take(20).ToArray();
-            Assert.False(new RemesherPro(tube).SeparateSweeps);
-            Assert.False(new RegionRemesher(tube, region).SeparateSweeps);
-            Assert.False(new RegionRemesher(tube, (System.Collections.Generic.IEnumerable<int>)region).SeparateSweeps);
+            AssertBothOff(new RemesherPro(tube));
+            AssertBothOff(new RegionRemesher(tube, region));
+            AssertBothOff(new RegionRemesher(tube, (System.Collections.Generic.IEnumerable<int>)region));
             tube.RemoveTriangle(0);
-            Assert.False(new EdgeLoopRemesher(tube, new MeshBoundaryLoops(tube).Loops[0]).SeparateSweeps);
+            AssertBothOff(new EdgeLoopRemesher(tube, new MeshBoundaryLoops(tube).Loops[0]));
         }
+
+        static void AssertBothOff(Remesher r) => Assert.True(!r.SeparateSweeps && !r.KeepNarrowGaps);
 
         // the quad mesher's own copy and the terrain band were not measured with the new order either
         [Fact]
         public void QuadCopyAndTerrainBand_KeepTheOldOrder()
         {
-            Assert.False(TerrainSafetyLines.BandRemesher(Tube()).SeparateSweeps);
+            AssertBothOff(TerrainSafetyLines.BandRemesher(Tube()));
             DMesh3 input = Tube(), old = QuadStyleCopy(input, false);
             Assert.True(old.IsSameMesh(QuadRemesher.RemeshedCopy(input, 0.2), true, false, false, false, false, false, 0));
             Assert.False(old.IsSameMesh(QuadStyleCopy(input, true), true, false, false, false, false, false, 0));
@@ -83,7 +85,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 QuadStyleCopy(DMesh3 input, bool sweeps)
         {
             var work = new DMesh3(input);
-            var r = new Remesher(work) { SeparateSweeps = sweeps, SmoothSpeedT = 0.5, PreventNormalFlips = true, MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false };
+            var r = new Remesher(work) { SeparateSweeps = sweeps, KeepNarrowGaps = false, SmoothSpeedT = 0.5, PreventNormalFlips = true, MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false };
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             r.SetTargetEdgeLength(0.2);
             for (int k = 0; k < 20; ++k) r.BasicRemeshPass();
@@ -121,7 +123,7 @@ namespace geometry3Sharp.Tests
             gen.Generate();
             foreach (bool sweeps in new[] { true, false }) {
                 DMesh3 m = gen.MakeDMesh();
-                var r = new Remesher(m) { SeparateSweeps = sweeps, EnableSplits = false, EnableFlips = false, EnableSmoothing = false };
+                var r = new Remesher(m) { SeparateSweeps = sweeps, KeepNarrowGaps = false, EnableSplits = false, EnableFlips = false, EnableSmoothing = false };
                 r.SetTargetEdgeLength(0.3);
                 for (int k = 0; k < 6; ++k) r.BasicRemeshPass();
                 Assert.True(m.TriangleCount < gen.MakeDMesh().TriangleCount / 2);
@@ -167,7 +169,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 RemeshFixedBorder(DMesh3 input, double edge, bool sweeps, int passes, bool parallel = false)
         {
             var m = new DMesh3(input);
-            var r = new Remesher(m) { SeparateSweeps = sweeps, SmoothSpeedT = 0.5, EnableParallelSmooth = parallel, EnableParallelProjection = parallel };
+            var r = new Remesher(m) { SeparateSweeps = sweeps, KeepNarrowGaps = false, SmoothSpeedT = 0.5, EnableParallelSmooth = parallel, EnableParallelProjection = parallel };
             MeshConstraintUtil.FixAllBoundaryEdges(r);
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             r.SetTargetEdgeLength(edge);
@@ -296,7 +298,7 @@ namespace geometry3Sharp.Tests
             m.AppendVertex(new Vector3d(-1, 0, 0)); m.AppendVertex(new Vector3d(1, 0, 0)); m.AppendVertex(new Vector3d(0, side * 1e-8, 0));
             m.AppendVertex(new Vector3d(1, 1, 0)); m.AppendVertex(new Vector3d(-1, 1, 0));
             m.AppendTriangle(0, 1, 2); m.AppendTriangle(1, 3, 2); m.AppendTriangle(3, 4, 2); m.AppendTriangle(4, 0, 2);
-            var r = new Mover(m) { SeparateSweeps = sweeps, MinTriangleQuality = 0, PreventNormalFlips = true };
+            var r = new Mover(m) { SeparateSweeps = sweeps, KeepNarrowGaps = false, MinTriangleQuality = 0, PreventNormalFlips = true };
             Vector3d at(double y) => new Vector3d(0.01, y, 0);
             bool turnIsRefused = side > 0 && sweeps;           // (a triangle that faces the wrong way already may move on)
             Assert.Equal(turnIsRefused, r.Refused(2, at(-3e-8)));
@@ -378,7 +380,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(51, calls);
             Assert.True(m.CheckValidity(eFailMode: FailMode.ReturnOnly));
             r.Progress = null;
-            r.SeparateSweeps = false;
+            r.SeparateSweeps = r.KeepNarrowGaps = false;
             r.EnableCollapses = false;
             foreach (bool splits in new[] { true, false }) {
                 r.EnableSplits = splits; r.EnableFlips = !splits;
