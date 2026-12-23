@@ -73,12 +73,13 @@ public static class PartPreparation
         string scaledUp = $"Scaled up from {Text(size)} mm";
         if (larger is { Part: { } big })
             return At(SizeCorrection.Scaled(file, Extent(big) / Extent(part!)), big, $"{scaledUp}, because the walls are too thin at that size.");
-        if (part != null && size < SizeCorrection.MaxSizeMm)
+        // the smallest one first: the grown part has triangles in proportion to its area
+        foreach (double tried in part == null ? [] : ThickenedSizesMm(size))
         {
-            double scale = SizeCorrection.MaxSizeMm / size;
-            DMesh3 file200 = SizeCorrection.Scaled(file, scale), part200 = SizeCorrection.Clean(SizeCorrection.Scaled(part, scale));
-            if (Thicken(file200, part200, Judge(file200, part200)) is { Part: { } both } b)
-                return At(file200, both, $"{scaledUp}. {Thickened(b.By)}");
+            double scale = tried / size;
+            DMesh3 largerFile = SizeCorrection.Scaled(file, scale), largerPart = SizeCorrection.Clean(SizeCorrection.Scaled(part, scale));
+            if (Thicken(largerFile, largerPart, Judge(largerFile, largerPart)) is { Part: { } both } b)
+                return At(largerFile, both, $"{scaledUp}. {Thickened(b.By)}");
         }
         if (size < WrapCorrection.SmallMm && Wrap(SizeCorrection.Scaled(file, WrapCorrection.SmallMm / size)) is { Part: { } large } l)
             return At(SizeCorrection.Scaled(file, WrapCorrection.SmallMm / size), large, $"{scaledUp}. {Wrapped(l)}");
@@ -87,6 +88,9 @@ public static class PartPreparation
 
     /// <summary>A corrected part may be larger than the size that was asked for by this much.</summary>
     public const double SizeSlackMm = 0.02;
+
+    /// <summary>The larger sizes at which a part is thickened, one after the other, if that fails at its own size.</summary>
+    internal static IEnumerable<double> ThickenedSizesMm(double size) => new[] { 50, 100, SizeCorrection.MaxSizeMm }.Where(mm => mm > size);
 
     private static double Extent(DMesh3 mesh) => mesh.GetBounds().MaxDim;
     private static PrintableCheck.Result Judge(DMesh3 file, DMesh3 part) => PrintableCheck.Judge(file, part, mmPerUnit: 1);

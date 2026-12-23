@@ -240,12 +240,21 @@ public class PreparationTests
         IsPlaced(Cards(0.25, 3, 1), cards, 0.25);
         Assert.InRange(cards.SizeMm, 100.39, 100.44);
         Assert.Contains("Scaled up from 10 mm", cards.Message);
-        // 0.17 mm thick at 200 mm: scaling alone is not enough
+        // 0.04 mm thick at 50 mm: scaling alone is not enough, and a larger part takes longer for nothing
         PartPreparation.Result plate = PartPreparation.Prepare(Box(6, 0.6, 0.005));
         IsGoodPart(plate);
         IsPlaced(Box(6, 0.6, 0.005), plate, 0.25);
-        Assert.InRange(plate.SizeMm, 199.99, 200.5);
+        Assert.InRange(plate.SizeMm, 49.99, 50.5);
         Assert.Contains("thicken", plate.Message);
+    }
+
+    [Fact]
+    public void ThickeningIsTriedAtSmallerSizesFirst()
+    {
+        Assert.Equal([50.0, 100, 200], PartPreparation.ThickenedSizesMm(19));
+        Assert.Equal([100.0, 200], PartPreparation.ThickenedSizesMm(50));
+        Assert.Equal([200.0], PartPreparation.ThickenedSizesMm(102));
+        Assert.Empty(PartPreparation.ThickenedSizesMm(200));
     }
 
     [Theory]
