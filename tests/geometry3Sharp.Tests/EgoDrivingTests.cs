@@ -348,5 +348,25 @@ namespace geometry3Sharp.Tests
             Assert.False(m.unit.IsCuttingNow);
         }
 
+
+        [Fact]
+        public void LiftingOutOfTheFace_IsNotCutting()
+        {
+            var m = Machine(MathF.PI * 0.5f - 0.3f);
+            bool wasCutting = false;
+            for (int f = 1; f <= 1200; ++f) {   // creep into the face for 10 s, then lift the boom
+                var input = f <= 600 ? new ManualControlInput { SlewInput = 1f, WheelOn = true, PreciseMode = true }
+                    : new ManualControlInput { PitchInput = -1f, WheelOn = true };
+                m.engine.StepFrame(1f / 60f, 1f, input, m.store.LatestHeightSnapshot);
+                if (f % 2 != 0) continue;
+                var touched = new HashSet<int>();
+                m.ctrl.ProcessEgoEngineStep(m.unit, m.engine, 1f / 30f, 1f / 30f, m.store, m.net, touched);
+                if (touched.Count > 0) m.store.CaptureHeightSnapshot();
+                if (f <= 600) wasCutting |= m.unit.IsCuttingNow;
+            }
+            Assert.True(wasCutting);
+            Assert.False(m.unit.IsCuttingNow);
+        }
+
     }
 }
