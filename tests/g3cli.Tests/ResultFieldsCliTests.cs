@@ -141,6 +141,18 @@ namespace g3cli.Tests
             Assert.Equal(-3.99, D(parts[1]["max"][0]), 6);
             Assert.Contains("; 2 separate parts are lost (", r.ToJsonString());
             Assert.Contains("of the surface), open", r.ToJsonString());
+            // at most 20 are listed, all are counted
+            DMesh3 many = a;
+            for (int k = 0; k < 21; ++k) {
+                int o = many.AppendVertex(new Vector3d(-9 - k, 3, 3));
+                var v = Enumerable.Range(0, 6).Select(i => many.AppendVertex(new Vector3d(-9 - k + 0.02 * Math.Cos(Math.PI * i / 3), 3 + 0.02 * Math.Sin(Math.PI * i / 3), 3))).ToArray();
+                for (int i = 0; i < 6; ++i)
+                    many.AppendTriangle(o, v[i], v[(i + 1) % 6]);
+            }
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, many, WriteOptions.Defaults).code);
+            (_, r) = Run("repair", input, m.Path_("loose_out.obj"), "--compact");
+            Assert.Equal(23, I(r["lost_part_count"]));
+            Assert.Equal(20, r["lost_parts"].AsArray().Count);
         }
 
         [Fact]
@@ -305,6 +317,7 @@ namespace g3cli.Tests
             Assert.Equal("lost_far_part", S(Commands.ReasonCode(MeshRobustRepair.LostFarPart)));
             Assert.Equal("lost_far_open_part", S(Commands.ReasonCode(MeshRobustRepair.LostFarOpenPart)));
             Assert.Equal("lost_separate_part", S(Commands.ReasonCode(MeshRobustRepair.LostSeparatePart)));
+            Assert.Equal("lost_hollow_space", S(Commands.ReasonCode(MeshRobustRepair.LostHollowSpace)));
             // (a reason the stages set follows the lost-part reason)
             Assert.Equal("lost_separate_part", S(Commands.ReasonCode(MeshRobustRepair.LostSeparatePart + "; self-intersections")));
             Assert.Equal("wrap_too_coarse", S(Commands.ReasonCode(MeshRobustRepair.WrapTooCoarse)));

@@ -30,12 +30,9 @@ namespace gs
         {
             public double Diagonal;
             public Vector3d[] Samples;
-            /// <summary> a triangle of the part has a boundary edge (reported as MeshRobustRepair.LostFarOpenPart, else LostFarPart or LostSeparatePart) </summary>
-            public bool Open;
             public AxisAlignedBox3d Bounds;
-            /// <summary> the part's triangles (ids of the input), and their share of the area of all triangles </summary>
+            /// <summary> the part's triangles (ids of the input) </summary>
             public List<int> Triangles;
-            public double AreaShare;
         }
 
         /// <summary>
@@ -87,10 +84,7 @@ namespace gs
             var partBoxes = new List<AxisAlignedBox3d>();
             var partTris = new List<int>();
             var partVerts = new List<List<int>>();
-            var partOpen = new List<bool>();
             var partIds = new List<List<int>>();
-            var partAreas = new List<double>();
-            double area = 0;
             var seen = new bool[input.MaxVertexID];
             foreach (int t in input.TriangleIndices()) {
                 Index3i tv = input.GetTriangle(t);
@@ -100,21 +94,11 @@ namespace gs
                     partBoxes.Add(AxisAlignedBox3d.Empty);
                     partTris.Add(0);
                     partVerts.Add(new List<int>());
-                    partOpen.Add(false);
                     partIds.Add(new List<int>());
-                    partAreas.Add(0);
                 }
-                Index3i te = input.GetTriEdges(t);
-                if (input.IsBoundaryEdge(te.a) || input.IsBoundaryEdge(te.b) || input.IsBoundaryEdge(te.c))
-                    partOpen[p] = true;
                 AxisAlignedBox3d b = partBoxes[p];
                 partTris[p]++;
                 partIds[p].Add(t);
-                double a = input.GetTriArea(t);
-                if (a > 0) {
-                    partAreas[p] += a;
-                    area += a;
-                }
                 for (int k = 0; k < 3; ++k) {
                     b.Contain(input.GetVertex(tv[k]));
                     if (seen[tv[k]] == false) {
@@ -138,8 +122,7 @@ namespace gs
                 var samples = new List<Vector3d>();
                 for (int k = 0; k < vs.Count; k += stride)
                     samples.Add(input.GetVertex(vs[k]));
-                parts.Add(new Part() { Diagonal = diag, Samples = samples.ToArray(), Open = partOpen[p], Bounds = partBoxes[p], Triangles = partIds[p],
-                    AreaShare = area > 0 ? partAreas[p] / area : 0 });
+                parts.Add(new Part() { Diagonal = diag, Samples = samples.ToArray(), Bounds = partBoxes[p], Triangles = partIds[p] });
             }
             skipped = parts.Count > 0 ? "" : "no part judged";
             return parts.Count > 0 ? parts : null;
@@ -177,10 +160,12 @@ namespace gs
         static bool present(Part part, DMeshAABBTree3 tree)
         {
             double reach = PresentDistance * part.Diagonal;
+            // (nothing farther matters: the search stops there, a little beyond for its rounding; not where the square leaves the range)
+            double limit = reach > 1e-140 && reach < 1e140 ? 1.001 * reach : double.MaxValue;
             foreach (Vector3d p in part.Samples) {
                 // (the distance itself, not its square against reach^2: for a part far below the largest that square underflows)
                 double dsq;
-                if (tree.FindNearestTriangle(p, out dsq) != DMesh3.InvalidID && Math.Sqrt(dsq) < reach)
+                if (tree.FindNearestTriangle(p, out dsq, limit) != DMesh3.InvalidID && Math.Sqrt(dsq) < reach)
                     return true;
             }
             return false;

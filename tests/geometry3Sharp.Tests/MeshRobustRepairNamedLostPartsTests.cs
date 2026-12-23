@@ -115,7 +115,161 @@ namespace geometry3Sharp.Tests
             };
             Assert.False(r.Apply());
             Assert.Equal(1, r.CurvedSheetsCapped);
-            Assert.Equal(Enumerable.Range(0, own), Assert.Single(r.LostParts).TriangleIds);
+            MeshRobustRepair.LostPart lost = Assert.Single(r.LostParts);
+            Assert.Equal(Enumerable.Range(0, own), lost.TriangleIds);
+            Assert.True(lost.Open);         // (as in the input, not closed by its cap)
+            Assert.Equal(MeshRobustRepair.LostFarOpenPart, r.ResultReason);
+            Assert.Equal(MeshMeasurements.AreaT(input, lost.TriangleIds) / MeshMeasurements.AreaT(input, input.TriangleIndices()), lost.AreaShare, 12);
+        }
+
+        // every triangle with corners of its own, as many web models store their faces
+        static DMesh3 Unjoined(DMesh3 m)
+        {
+            var u = new DMesh3();
+            foreach (Index3i t in m.Triangles()) {
+                int a = u.AppendVertex(m.GetVertex(t.a));
+                u.AppendVertex(m.GetVertex(t.b));
+                u.AppendVertex(m.GetVertex(t.c));
+                u.AppendTriangle(a, a + 1, a + 2);
+            }
+            return u;
+        }
+
+        static DMesh3 Ball(Vector3d c, double r, bool inward)
+        {
+            DMesh3 m = new Sphere3Generator_NormalizedCube() { Radius = r, EdgeVertices = 4 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(m, c);
+            if (inward)
+                m.ReverseOrientation();
+            return m;
+        }
+
+        // the repair's result is replaced by the kept mesh (a stage that loses the rest)
+        static MeshRobustRepair Losing(DMesh3 input, DMesh3 kept)
+        {
+            return new MeshRobustRepair(input) { RepairF = m => new DMesh3(kept), PassThroughCleanParts = false, ExactResolve = false, AlphaWrapFallback = false, MinVolumeIoU = 0.1 };
+        }
+
+        [Theory]
+        [InlineData("ball", false, false)]
+        [InlineData("ball stored inside out", false, false)]
+        [InlineData("disc in two layers", true, false)]
+        [InlineData("curved sheet in two layers", true, false)]
+        [InlineData("ball with a gap", true, false)]
+        public void ALostPart_IsOpen_OnlyIfItEnclosesNothing(string kind, bool open, bool hollow)
+        {
+            DMesh3 part = Ball(new Vector3d(5, 0, 0), 0.5, kind == "ball stored inside out");
+            if (kind == "ball with a gap") {
+                part.RemoveTriangle(0, true, false);
+            } else if (kind.EndsWith("layers")) {
+                if (kind.StartsWith("disc"))
+                    part = Disc(new Vector3d(5, 0, 0), 0.5, 12);
+                else
+                    foreach (int t in part.TriangleIndices().Where(t => part.GetTriCentroid(t).z < 0).ToList())
+                        part.RemoveTriangle(t, true, false);
+                DMesh3 back = new DMesh3(part);
+                back.ReverseOrientation();
+                MeshEditor.Append(part, back);
+            }
+            foreach (bool joined in new[] { true, false }) {
+                DMesh3 kept = OpenBox(Vector3d.Zero, 0), input = new DMesh3(kept);
+                MeshEditor.Append(input, joined ? part : Unjoined(part));
+                MeshRobustRepair r = Losing(input, kept);
+                Assert.False(r.Apply());
+                MeshRobustRepair.LostPart lost = Assert.Single(r.LostParts);
+                Assert.Equal(open, lost.Open);
+                Assert.Equal(hollow, lost.Hollow);
+                Assert.Equal(open, r.ResultReason == MeshRobustRepair.LostFarOpenPart);
+            }
+        }
+
+        /// <summary> a hollow space in a box whose sides are stored apart (so that the box of each side leaves the space alone): in the body that stays, and in one that is lost too </summary>
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void ALostHollowSpace_IsNamedAsHollow(bool bodyLost, bool reversed)
+        {
+            DMesh3 body = OpenBox(Vector3d.Zero, 0), far = OpenBox(new Vector3d(5, 0, 0), 0);
+            DMesh3 input = Unjoined(body);
+            MeshEditor.Append(input, Ball(0.5 * Vector3d.One, 0.15, true));
+            MeshEditor.Append(input, far);
+            DMesh3 kept = new DMesh3(far);
+            if (bodyLost == false)
+                MeshEditor.Append(kept, body);
+            if (reversed)
+                input.ReverseOrientation();
+            MeshRobustRepair r = Losing(input, kept);
+            Assert.False(r.Apply());
+            Assert.Equal(bodyLost ? 2 : 1, r.LostParts.Count);
+            Assert.True(r.LostParts.Last().Hollow);
+            Assert.False(r.LostParts.Last().Open);
+            if (bodyLost) {
+                Assert.False(r.LostParts[0].Hollow);
+                Assert.False(r.LostParts[0].Open);
+            } else
+                Assert.Equal(MeshRobustRepair.LostHollowSpace, r.ResultReason);
+        }
+
+        /// <summary> not a list of every loss: a plain rectangle (2 triangles) is no part of the check; the search is reported where it ran </summary>
+        [Fact]
+        public void ALostRectangle_IsNotListed_AndTheSearchIsReported()
+        {
+            DMesh3 input = BoxWithTwoDiscs();
+            int v = input.AppendVertex(new Vector3d(9, 0, 0));
+            input.AppendVertex(new Vector3d(9, 0.1, 0));
+            input.AppendVertex(new Vector3d(9, 0.1, 0.1));
+            input.AppendVertex(new Vector3d(9, 0, 0.1));
+            input.AppendTriangle(v, v + 1, v + 2);
+            input.AppendTriangle(v, v + 2, v + 3);
+            var r = new MeshRobustRepair(input);
+            Assert.False(r.Apply());
+            Assert.Equal(new[] { 12, 8 }, r.LostParts.Select(p => p.TriangleIds.Count));
+            Assert.True(r.LostPartsSearched);
+            r.Mesh = OpenBox(Vector3d.Zero, 2);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.False(r.LostPartsSearched);
+        }
+
+        [Fact]
+        public void AnEmptyResult_LacksEveryPart_AndNoResultNamesNone()
+        {
+            var empty = new MeshRobustRepair(BoxWithTwoDiscs()) {
+                AfterApplyCoreTestHook = result => {
+                    foreach (int t in result.TriangleIndices().ToList())
+                        result.RemoveTriangle(t, true, false);
+                }
+            };
+            Assert.False(empty.Apply());
+            Assert.Equal(new[] { 10, 12, 8 }, empty.LostParts.Select(p => p.TriangleIds.Count));
+            // (no stage has a result)
+            var none = new MeshRobustRepair(BoxWithTwoDiscs()) { RepairF = m => new DMesh3(), PassThroughCleanParts = false, ExactResolve = false, AlphaWrapFallback = false, SkipSolidifyForTests = true };
+            Assert.False(none.Apply());
+            Assert.Equal(MeshRobustRepair.ResultPaths.None, none.ResultPath);
+            Assert.Empty(none.LostParts);
+            Assert.False(none.LostPartsSearched);
+        }
+
+        [Fact]
+        public void TheKindOfALostPart_IsTheSame_UnderSimilarities()
+        {
+            DMesh3 body = OpenBox(Vector3d.Zero, 0), input = Unjoined(body);
+            MeshEditor.Append(input, Ball(0.5 * Vector3d.One, 0.15, true));
+            MeshEditor.Append(input, Unjoined(Ball(new Vector3d(3, 0, 0), 0.1, false)));
+            MeshEditor.Append(input, Disc(new Vector3d(-3, 0, 0), 0.1, 8));
+            foreach (Similarity s in Similarity.All()) {
+                var kind = new MeshRobustRepairLostPartKind(Invariance.Transformed(input, s));
+                int n = body.TriangleCount, b = Ball(Vector3d.Zero, 1, false).TriangleCount;
+                Func<int, int, MeshRobustRepairLostPartKind.Kind> of = (from, count) => {
+                    List<int> ids = Enumerable.Range(from, count).ToList();
+                    return kind.Of(ids, MeshRobustRepairLostParts.diagonal(MeshMeasurements.BoundsT(Invariance.Transformed(input, s), ids)));
+                };
+                Assert.True(of(0, n) == MeshRobustRepairLostPartKind.Kind.Closed, s.ToString());
+                Assert.True(of(n, b) == MeshRobustRepairLostPartKind.Kind.Hollow, s.ToString());
+                Assert.True(of(n + b, b) == MeshRobustRepairLostPartKind.Kind.Closed, s.ToString());
+                Assert.True(of(n + 2 * b, 8) == MeshRobustRepairLostPartKind.Kind.Open, s.ToString());
+            }
         }
 
         [Fact]
