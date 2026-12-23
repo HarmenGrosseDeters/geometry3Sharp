@@ -1071,7 +1071,9 @@ namespace g3
             int va = edgeA[e], c = sideOpp[side];
             double cx = sideCx[side], cy = sideCy[side];
             double sx = w.Sx, sy = Math.Min(w.Sy, 0);
-            double xc = sx + (cx - sx) * (-sy) / (cy - sy);
+            // (the origin and c can both be rounded onto the line of the edge, heights below 1e-16 of the extent: then every crossing between them is as good, and the ends' errors hold it.
+            // 0 / 0 gave no child at all, and with it the origin's straight view across c's face was lost, #3492)
+            double xc = cy - sy > 0 ? sx + (cx - sx) * (-sy) / (cy - sy) : sx;
             double E = EP(w, xc, L);
             int r = root[w.Origin];
             if (xc >= w.B0 - E && xc <= w.B1 + E) {
