@@ -153,6 +153,10 @@ namespace g3
                 ushort fieldType = ReadUInt16(bytes, entryPos + 2, le);
                 uint count = ReadUInt32(bytes, entryPos + 4, le);
                 int elemSize = FieldTypeSize(fieldType);
+                // the GDAL metadata only feeds a note: a damaged entry is left out and does not fail the read
+                if (tagId == TagGdalMetadata && (elemSize <= 0 || count == 0 || ((long)elemSize * count > 4
+                    && (ReadUInt32(bytes, entryPos + 8, le) < 8 || ReadUInt32(bytes, entryPos + 8, le) + (long)elemSize * count > bytes.Length))))
+                    continue;
                 if (elemSize <= 0)
                     return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "tag " + tagId + " has invalid TIFF type " + fieldType);
                 if (count == 0)
@@ -312,7 +316,7 @@ namespace g3
                     ++pages;
             }
             if (pages > 0)
-                notes.Add("the file holds " + pages + " further image(s), only the first is read");
+                notes.Add("the file holds " + pages + (seen.Count > MaxImagesLooked ? " or more" : "") + " further image(s), only the first is read");
             return string.Join("; ", notes);
         }
 

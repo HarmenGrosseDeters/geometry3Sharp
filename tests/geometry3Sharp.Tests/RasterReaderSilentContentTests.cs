@@ -86,6 +86,46 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", GeoTiffReader.Read(outside).Message);
         }
 
+        // a damaged metadata entry does not turn a readable file into a failure
+        [Theory]
+        [InlineData(0, 100, 8)]            // unknown type
+        [InlineData(2, 0, 8)]              // no count
+        [InlineData(2, 100, 0)]            // offset inside the header
+        [InlineData(2, 100000, 8)]         // payload past the end
+        public void GeoTiff_DamagedMetadataEntry_StillReads(int type, int count, int offset)
+        {
+            var r = GeoTiffReader.Read(Tiff(new float[] { 1, 2, 3, 4 }, extra: new[] { 42112, type, count, offset }));
+            Assert.True(r.Ok, r.Message);
+            Assert.Equal("", r.Message);
+        }
+
+        [Fact]
+        public void GeoTiff_EveryCutOfAMultiPageFile_DoesNotThrow()
+        {
+            byte[] file = Tiff(new float[] { 1, 2, 3, 4 }, furtherImages: new[] { 0, 0 });
+            for (int n = 0; n <= file.Length; ++n) {
+                var cut = new byte[n];
+                Array.Copy(file, cut, n);
+                var r = GeoTiffReader.Read(cut);
+                if (r.Ok)
+                    Assert.Equal(3.0, r.Grid[0, 0]);
+            }
+        }
+
+        [Fact]
+        public void GeoTiff_VeryManyPages_AreCountedUpToACap()
+        {
+            var r = GeoTiffReader.Read(Tiff(new float[] { 1, 2, 3, 4 }, furtherImages: new int[1500]));
+            Assert.Equal("the file holds 1023 or more further image(s), only the first is read", r.Message);
+        }
+
+        [Fact]
+        public void GeoTiff_BothNotes_AreJoined()
+        {
+            var r = GeoTiffReader.Read(Tiff(new float[] { -1, -1, -1, -1 }, noData: "-1", furtherImages: new[] { 0 }));
+            Assert.Equal("the file holds 1 further image(s), only the first is read; no node has a height: all 4 values are no data", r.Message);
+        }
+
         // a file cut off at any length is refused, or reads as the whole grid
         [Theory]
         [InlineData(false, GeoTiffCompression.None)]
@@ -115,7 +155,7 @@ namespace geometry3Sharp.Tests
         }
 
         // 2 x 2 float32, one strip, little endian; values north row first
-        static byte[] Tiff(float[] values, string noData = null, string metadata = null, int[] furtherImages = null)
+        static byte[] Tiff(float[] values, string noData = null, string metadata = null, int[] furtherImages = null, int[] extra = null)
         {
             var file = new List<byte> { (byte)'I', (byte)'I', 42, 0, 0, 0, 0, 0 };
             int Append(byte[] data)
@@ -152,6 +192,7 @@ namespace geometry3Sharp.Tests
             }
             Text(42112, metadata);
             Text(42113, noData);
+            if (extra != null) tags.Add(extra);
             int link = 4;
             void Ifd(List<int[]> entries)
             {
