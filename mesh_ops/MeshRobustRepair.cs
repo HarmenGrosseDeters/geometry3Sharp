@@ -1091,13 +1091,17 @@ namespace gs
             }
             if (loss <= MeshRobustRepairLoss.MaxShare)
                 return ok;
-            MeshRobustRepair c = cluster_instance(new DMesh3(given));
+            // (a file that is inside out as a whole is read as its mirror image in storage: the reading keeps the direction of the input, and one that runs inward throughout says less)
+            DMesh3 outward = new DMesh3(given);
+            if (MeshRobustRepairLoss.RunsInward(given))
+                outward.ReverseOrientation();
+            MeshRobustRepair c = cluster_instance(outward);
             c.MeasureResultVolumeIoU = MeasureResultVolumeIoU;
             c.MeasureLostArea = MeasureLostArea;
             c.MarkLostSurface = MarkLostSurface;
             c.FullReading = true;
             bool again = c.apply_one_reading();
-            double lossAgain = again ? c.result_loss(given) : double.PositiveInfinity;
+            double lossAgain = again ? c.result_loss(given, MeshRobustRepairLoss.HasToBeSolid(ok, Mesh)) : double.PositiveInfinity;
             if (CancelF()) {
                 Mesh = given;
                 return false;
@@ -1131,9 +1135,9 @@ namespace gs
         bool inputTouching, lacksInsideOut;
 
         // what is wrong with the result in Mesh against the input as given: the larger of the shares of its surface and of its solid
-        double result_loss(DMesh3 given)
+        double result_loss(DMesh3 given, Func<Vector3d, bool> nestedSolid = null)
         {
-            return MeshRobustRepairLoss.Share(given, Mesh, lost_area_tolerance(given, stage_term()), CancelF);
+            return MeshRobustRepairLoss.Share(given, Mesh, lost_area_tolerance(given, stage_term()), CancelF, true, nestedSolid);
         }
 
         bool apply_one_reading()
