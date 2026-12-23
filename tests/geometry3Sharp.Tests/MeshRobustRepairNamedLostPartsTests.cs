@@ -228,6 +228,26 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(MeshRobustRepair.LostHollowSpace, r.ResultReason);
         }
 
+        /// <summary> the second reading works on a copy without repeated triangles: the ids are those of the input all the same </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ALostPart_HasTheIdsOfTheInput_AlsoWithRepeatedTriangles(bool fullReading)
+        {
+            DMesh3 kept = OpenBox(Vector3d.Zero, 0), input = Unjoined(kept);
+            Index3i first = input.GetTriangle(0);
+            input.AppendTriangle(input.AppendVertex(input.GetVertex(first.a)), input.AppendVertex(input.GetVertex(first.b)), input.AppendVertex(input.GetVertex(first.c)));
+            int before = input.MaxTriangleID;
+            MeshEditor.Append(input, Ball(new Vector3d(5, 0, 0), 0.5, false));
+            MeshRobustRepair r = Losing(new DMesh3(input), kept);
+            r.FullReading = fullReading;
+            Assert.False(r.Apply());
+            Assert.Equal(fullReading ? 1 : 0, r.RepeatedTrianglesDropped);
+            MeshRobustRepair.LostPart lost = Assert.Single(r.LostParts);
+            Assert.Equal(Enumerable.Range(before, input.MaxTriangleID - before), lost.TriangleIds.OrderBy(t => t));
+            Assert.False(lost.Open);
+        }
+
         /// <summary> a part of 1e-9 at coordinates of 5e6 has no inside that its coordinates can tell: closed, not hollow </summary>
         [Fact]
         public void APartBelowTheResolutionOfItsCoordinates_IsNotCalledHollow()

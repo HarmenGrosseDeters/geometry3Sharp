@@ -103,8 +103,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(20, m.TriangleCount);
             var r = new MeshRobustRepair(m);
             bool ok = r.Apply();
-            // (the soup is unwelded between the cubes: since #1548 the fallbacks start from the welded, oriented copy, whose solidify is clean, so the
-            // wrap is no longer needed; what this case guards, a result of a few hundred to a few thousand triangles, not 869 654, still holds)
+            // (since #1548 the fallbacks start from the welded, oriented copy, whose solidify is clean, so the wrap is no longer needed. The copy keeps every
+            // triangle now: before, the solidify had 1646 triangles and 0.09 of the cube's volume, 78 % of the outer surface was lost. What this case
+            // guards, a result of a few thousand triangles, not 869 654, still holds)
             Assert.True(ok, "Apply() " + r.ResultReason);
             Assert.Equal("", r.ResultReason);
             Assert.True(r.UsedAlphaWrap || r.UsedSolidify, "the case is about the fallbacks");
@@ -112,7 +113,15 @@ namespace geometry3Sharp.Tests
             Assert.True(TinyRepairInputs.AllFinite(r.Mesh));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(TinyRepairInputs.Normalized(r.Mesh)));
             Assert.True(r.AlphaWrapTriangles < 5000, "wrap triangles " + r.AlphaWrapTriangles);   // master: 869 654
-            Assert.True(r.Mesh.TriangleCount < 5000, "triangles " + r.Mesh.TriangleCount);
+            Assert.True(r.Mesh.TriangleCount < 10000, "triangles " + r.Mesh.TriangleCount);
+            double side = hi / lo - 1, volume = Invariance.Volume(Scaled(r.Mesh, 1 / lo));
+            Assert.InRange(volume / (side * side * side), 0.98, 1.06);
+        }
+        static DMesh3 Scaled(DMesh3 m, double s)
+        {
+            var scaled = new DMesh3(m);
+            MeshTransforms.Scale(scaled, s);
+            return scaled;
         }
     }
 }
