@@ -161,7 +161,7 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
 
 `ResultLosses` is a set of flags that says what the result in `Mesh` is known to have lost of the input. It is set after a successful `Apply()` and after a false one that leaves a result; the reason of a false `Apply()` stays in `ResultReason`.
 
-Both flags need `MarkLostSurface = true` (off by default) and are set where more than 1 % of the input's area (`LostSurfaceMarkShare`) is gone: outside the result's solid and farther from it than 0.1 % of the diagonal of the input's largest part (`LostSurfaceMarkTolerance`). `LostSurfaceShare` is the share of both together, `NaN` if not measured.
+`OuterSurface` and `OpenSurface` need `MarkLostSurface = true` (off by default) and are set where more than 1 % of the input's area (`LostSurfaceMarkShare`) is gone: outside the result's solid and farther from it than 0.1 % of the diagonal of the input's largest part (`LostSurfaceMarkTolerance`). `LostSurfaceShare` is the share of both together, `NaN` if not measured.
 
 - **`OuterSurface`:** the surface bounded a solid, and that solid is gone too. The typical case is a thin wall that the grid of the solidify fallback does not resolve. Surface that the grid only moved is not counted.
 - **`OpenSurface`:** the surface bounded no solid, eg an open sheet or a fin (`LostOpenSurfaceShare`). No closed result can keep it as it is; give it a thickness first if it is needed.
@@ -178,10 +178,15 @@ Both flags need `MarkLostSurface = true` (off by default) and are set where more
 - **`WithoutVolumeCheck`:** the repaired or exactly resolved mesh that the volume check had refused. It keeps the triangles of the file.
 - **`WrapOfInput`:** the alpha wrap of the input as given, not of its repaired copy, which can lack triangles already. Needs `AlphaWrapFallback`. A wrap that leaves out more than 5 % of the solid is made again with alpha x2 and x4.
 
-An attempt replaces the result only if it is clean and loses at most half as much surface. It may also be at most 1 point worse in each of four shares: missing solid, filled empty space, inner walls that end up inside the solid (a room or a bore that was filled; they also count as lost surface), and added surface. If both pass, the smaller sum wins.
+An attempt replaces the result only if all of these hold; if both attempts pass, the one with the smaller sum of the shares wins:
 
-- **Limits:** a wrap has many more triangles (about 10,000 to 200,000), rounds edges by its offset and closes gaps narrower than alpha. A closed room behind single sheets, eg windows, is filled by a wrap, so there the first result stays. A part that is inside out and overlaps another part reads as a hollow; that also keeps the first result.
-- **Not seen:** the shares are taken over the whole input, so a change of a small part of a large scene can stay below 1 point. Hollows closer to the wall than 0.5 % of the diagonal are not seen as filled.
+- **It is clean and loses at most half as much surface.** Inner walls that end up inside the solid, eg of a room or a bore that was filled, count as lost.
+- **It is at most 1 point worse** in each of four shares of the whole input: missing solid, filled empty space, buried inner walls, added surface.
+- **What the first result has right stays.** Its surface that lies on the input with empty space in front must be within 3 alphas (1 % of the diagonal by default) of the new surface, at every sample. No part of it may be emptied. This protects small parts beside large ones.
+
+A result that was taken can carry a third flag, `NarrowSpace`: gaps of the input narrower than alpha, eg between two walls or ribs, are filled. It is set where more than 1 % of the input's surface (`LostSurfaceMarkShare`) is buried deeper than 0.2 % of the diagonal.
+
+- **Limits:** a wrap has many more triangles (about 10,000 to 200,000) and rounds edges by its offset. A closed room behind single sheets, eg windows, is filled by a wrap, so there the first result stays. A part that is inside out and overlaps another part reads as a hollow; that also keeps the first result.
 - **Cost:** about the time of the repair again, only for the marked results.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairKeepingWalls`).
 

@@ -10,9 +10,10 @@ namespace gs
         /// opt-in (default false): where a successful Apply() lost surface of the input (ResultLosses, measured as with MarkLostSurface, which this option includes), two more attempts are made and
         /// the best result is taken: the exact result without the volume checks, and the alpha wrap of the input as given instead of its repaired copy (which can lack triangles already), with alpha x2 and x4
         /// where the wrap leaves out more than 5 % of the solid. An attempt replaces the result only if it is clean, loses at most half as much surface, and is not worse by more than
-        /// 1 point in the solid that is missing, the empty space that is filled, the inner walls that are buried in the solid (a room, a bore), and the surface that is added. Otherwise the result stays as it is, bit for bit, as does every result
+        /// 1 point in the solid that is missing, the empty space that is filled, the inner walls that are buried in the solid (a room, a bore), and the surface that is added,
+        /// and if everything that the result has right stays where it is (within 3 alphas) and solid. Otherwise the result stays as it is, bit for bit, as does every result
         /// that lost nothing and every failed one. LostSurfaceAttempt says what was taken; ResultPath, ResultLosses and the shares describe the result in Mesh. Costs about the time of the
-        /// repair again, for the marked results only. A wrap has many more triangles than an exact result and closes gaps narrower than alpha
+        /// repair again, for the marked results only. A wrap has many more triangles than an exact result and closes gaps narrower than alpha (Losses.NarrowSpace)
         /// </summary>
         public bool RepairLostSurface = false;
         /// <summary> the attempt of RepairLostSurface that gave the result </summary>
