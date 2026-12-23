@@ -231,6 +231,111 @@ public class PreparationTests
         return cards;
     }
 
+    // One flat outer side is missing: it may be closed (decision on #3248). Everything else that the repair adds stays a failure
+    [Theory]
+    [InlineData("cube", true)]
+    [InlineData("statue", true)]               // slanted sides, open below
+    [InlineData("vase", false)]                // the same, open at the top: that is no missing side
+    [InlineData("open to the side", false)]
+    [InlineData("two sides", false)]           // (here and for the round cap the closed part is given)
+    [InlineData("inner opening", false)]       // the part goes on beyond the plane of the cap
+    [InlineData("round cap", false)]
+    public void OnlyOneFlatMissingSideIsClosed(string shape, bool closed)
+    {
+        DMesh3 Without(DMesh3 m, Func<Vector3d, Vector3d, bool> gone)
+        {
+            foreach (int t in m.TriangleIndices().Where(t => gone(m.GetTriCentroid(t), m.GetTriNormal(t))).ToArray()) m.RemoveTriangle(t);
+            return m;
+        }
+        DMesh3 file, sphere = PrintPrep.Core.Canaries.CanaryGenerators.CreateIcosphere(20, 4, Vector3d.Zero);
+        DMesh3? repaired = null;
+        switch (shape)
+        {
+            case "cube": file = Without(Box(40, 40, 40), (_, n) => n.z < -0.9); break;
+            case "open to the side": file = Without(Box(40, 40, 40), (_, n) => n.x > 0.9); break;
+            case "statue" or "vase":
+                file = Without(Box(40, 40, 40), (_, n) => n.z < -0.9);
+                Vector3d middle = file.GetBounds().Center;
+                foreach (int v in file.VertexIndices()) { Vector3d p = file.GetVertex(v); if (p.z > middle.z) file.SetVertex(v, new Vector3d(middle.x + 0.3 * (p.x - middle.x), middle.y + 0.5 * (p.y - middle.y), p.z)); }
+                if (shape == "vase") MeshTransforms.Rotate(file, middle, Quaterniond.AxisAngleD(Vector3d.AxisX, 180));
+                break;
+            case "two sides": file = Without(Box(40, 40, 40), (_, n) => Math.Abs(n.z) > 0.9); repaired = Box(40, 40, 40); break;
+            case "round cap": file = Without(new DMesh3(sphere), (c, _) => c.z < -12); repaired = sphere; break;
+            default:
+                file = Without(new DMesh3(sphere), (c, _) => c.z < 0);
+                foreach (int v in file.VertexIndices()) if (file.IsBoundaryVertex(v) || file.GetVertex(v).z < 0) { Vector3d p = file.GetVertex(v); file.SetVertex(v, new Vector3d(p.x, p.y, 0)); }
+                MeshEditor.Append(file, Box(10, 10, 60));
+                break;
+        }
+        repaired ??= RepairPipeline.Repair(file).Mesh;
+        Assert.NotNull(repaired);
+        PrintableCheck.Result verdict = PrintableCheck.Judge(file, repaired!);
+        Assert.Equal("large_cap", verdict.Reason);
+        Assert.Equal(closed, FlatCap.IsAllThatIsWrong(file, repaired!, verdict));
+        Assert.False(FlatCap.IsAllThatIsWrong(file, repaired!, verdict with { ThinArea = 0.06 }));
+        Assert.False(FlatCap.IsAllThatIsWrong(file, repaired!, verdict with { Reason = "shape_lost" }));
+        if (!closed) return;
+        PartPreparation.Result r = PartPreparation.Prepare(file);
+        Assert.Contains("One flat side, the bottom, was missing", r.Message);
+        IsGoodPart(r);
+        Assert.InRange(r.SizeMm, 39.9, 40.01);
+        Assert.Equal("kept", LostVolume.Measure(file, repaired!).Verdict);
+    }
+
+    [Fact]
+    public void AZigzagInThePlaneIsNoFlatSide()
+    {
+        DMesh3 file = Box(40, 40, 40), flat = new(file);
+        foreach (int t in file.TriangleIndices().Where(t => file.GetTriNormal(t).z < -0.9).ToArray()) file.RemoveTriangle(t);
+        var zigzag = new DMesh3(file);
+        AxisAlignedBox3d b = file.GetBounds();
+        Vector3d At(int i, double y) => new(b.Min.x + 0.05 * i, y, b.Min.z + (i % 2 == 0 || i > 400 ? 0 : 0.05));   // half of it at 45 degrees, but within the tolerance of the plane
+        for (int i = 0; i < 800; i++)
+        {
+            int p = zigzag.AppendVertex(At(i, b.Min.y)), q = zigzag.AppendVertex(At(i + 1, b.Min.y)), r = zigzag.AppendVertex(At(i + 1, b.Max.y)), s = zigzag.AppendVertex(At(i, b.Max.y));
+            zigzag.AppendTriangle(p, r, q);
+            zigzag.AppendTriangle(p, s, r);
+        }
+        PrintableCheck.Result verdict = PrintableCheck.Judge(file, flat);
+        Assert.True(FlatCap.IsAllThatIsWrong(file, flat, verdict));
+        Assert.False(FlatCap.IsAllThatIsWrong(file, zigzag, verdict));
+    }
+
+    // The whole surface is in the skin, and the solid would be a shell with walls of 0.42 mm
+    // Slow (5 to 10 s): the repair, a skin and the strict look at what is visible
+    [Theory]
+    [Trait("Category", "Slow")]
+    [InlineData(20, "would be hollow")]
+    [InlineData(5, "not clear whether")]
+    public void AnOpenBoxWithASlantedRimIsRefusedAndNotLeftHollow(double height, string message)
+    {
+        PartPreparation.Result r = PartPreparation.Prepare(OpenBoxWithASlantedRim(height), 20);   // (a size, so that no other one is tried)
+        Assert.False(r.Printable, r.Message);
+        Assert.Null(r.Part);
+        Assert.Contains(message, r.Message);
+    }
+
+    [Theory]
+    [InlineData(20)]
+    [InlineData(5)]
+    public void ASkinFromAnotherToolGetsTheSameVerdict(double height)
+    {
+        DMesh3 box = OpenBoxWithASlantedRim(height);
+        DMesh3? skin = WrapCorrection.Try(box).Part;
+        Assert.NotNull(skin);
+        Assert.NotEqual("", CompareCommand.Judge(box, skin!).Reason);
+    }
+
+    // (the opening is not flat, so it is not closed)
+    private static DMesh3 OpenBoxWithASlantedRim(double height)
+    {
+        DMesh3 box = Box(20, 20, height);
+        foreach (int t in box.TriangleIndices().Where(t => box.GetTriNormal(t).z > 0.9).ToArray()) box.RemoveTriangle(t);
+        int rim = box.VertexIndices().First(v => box.IsBoundaryVertex(v));
+        box.SetVertex(rim, box.GetVertex(rim) - new Vector3d(0, 0, 0.3 * height));
+        return box;
+    }
+
     [Fact]
     public void WhatIsTooSmallForACorrectionIsScaledUpForIt()
     {

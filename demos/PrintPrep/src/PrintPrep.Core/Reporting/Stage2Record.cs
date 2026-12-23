@@ -274,6 +274,17 @@ public sealed class Stage2Record
     [JsonPropertyName("scaled_wrapped_visible_kept_strict")]
     public bool? ScaledWrappedVisibleKeptStrict { get; set; }
 
+    // refused only for a large cap, and that is one flat outer side the file lacks (FlatCap); absent for every other reason
+    [JsonPropertyName("printable_flat_cap")]
+    public bool? PrintableFlatCap { get; set; }
+
+    // how much of the file's solid is empty in the skin (LostVolume); only for a skin that passed, no part of its verdict
+    [JsonPropertyName("wrapped_volume")]
+    public LostVolumeRow? WrappedVolume { get; set; }
+
+    [JsonPropertyName("scaled_wrapped_volume")]
+    public LostVolumeRow? ScaledWrappedVolume { get; set; }
+
     [JsonPropertyName("wrap_seconds")]
     public double? WrapSeconds { get; set; }
 
@@ -345,3 +356,15 @@ public static class Stage2JsonlStore
         File.AppendAllText(jsonlPath, json + Environment.NewLine);
     }
 }
+
+/// <summary>The numbers of a LostVolume.Result; verdict: kept, hollow or unclear.</summary>
+public sealed record LostVolumeRow(
+    [property: JsonPropertyName("verdict")] string Verdict,
+    [property: JsonPropertyName("of_solid")] double OfSolid,
+    [property: JsonPropertyName("to_part")] double ToPart,
+    [property: JsonPropertyName("of_possible")] double OfPossible,
+    [property: JsonPropertyName("possible_to_part")] double PossibleToPart,
+    [property: JsonPropertyName("solid_to_part")] double SolidToPart,
+    [property: JsonPropertyName("by_rays")] double ByRays,
+    [property: JsonPropertyName("solid_points")] int SolidPoints,
+    [property: JsonPropertyName("open_to_part")] double OpenToPart);
