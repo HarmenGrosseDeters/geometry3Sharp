@@ -1,0 +1,315 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// #2964: MeshTetrahedralization.SurfaceTolerance, tets of a simplified copy within a tolerance of the input, the wrap if that is refused
+    /// (docs/design/TET_SURFACE_TOLERANCE.md). Every success is checked for a valid mesh, the distance both ways, the volume and the angles.
+    /// </summary>
+    public class TetSurfaceToleranceTests
+    {
+        const double Tolerance = 0.01;
+
+        static DMesh3 Box(Vector3d min, Vector3d max, int n = 6, bool inward = false)
+        {
+            DMesh3 m = new GridBox3Generator { Box = new Box3d((min + max) / 2, (max - min) / 2), EdgeVertices = n }.Generate().MakeDMesh();
+            if (inward) m.ReverseOrientation();
+            return m;
+        }
+        static DMesh3 Ball(double radius, int n) { return new Sphere3Generator_NormalizedCube { Radius = radius, EdgeVertices = n }.Generate().MakeDMesh(); }
+        static DMesh3 Both(DMesh3 a, DMesh3 b) { var m = new DMesh3(a); MeshEditor.Append(m, b); return m; }
+
+        static DMesh3 Shape(string name)
+        {
+            Vector3d o = Vector3d.Zero, one = Vector3d.One;
+            switch (name) {
+                case "box": return Box(o, one);
+                case "slab": return Box(o, new Vector3d(1, 0.8, 0.4));
+                case "thin slab": return Box(o, new Vector3d(1, 0.8, 0.1));
+                case "ball": return Ball(1, 10);
+                case "hollow": return Both(Box(o, one), Box(new Vector3d(0.3, 0.3, 0.3), new Vector3d(0.7, 0.6, 0.6), 3, true));
+                case "two": return Both(Box(o, one), Box(new Vector3d(1.5, 0, 0), new Vector3d(2, 1, 1)));
+                case "crossing": return Both(Box(o, one), Box(new Vector3d(0.5, 0.25, 0.25), new Vector3d(1.5, 0.75, 0.75)));
+                case "crossing small": return Both(Box(o, one, 2), Box(new Vector3d(0.5, 0.25, 0.25), new Vector3d(1.5, 0.75, 0.75), 2));
+                case "open": { DMesh3 m = Box(o, one); m.RemoveTriangle(3); return m; }
+                default: throw new ArgumentException(name);
+            }
+        }
+        static double SolidVolume(string name)
+        {
+            switch (name) { case "box": return 1; case "slab": return 0.32; case "ball": return -1; case "hollow": return 1 - 0.4 * 0.3 * 0.3; case "two": return 1.5; case "crossing": return 1 + 0.5 * 0.25; default: throw new ArgumentException(name); }
+        }
+
+        static MeshTetrahedralization Run(DMesh3 m, Action<MeshTetrahedralization> set = null)
+        {
+            // (a coarse wrap: it is the fallback only)
+            var tm = new MeshTetrahedralization(m) { SurfaceTolerance = Tolerance, RelativeAlpha = 5, RelativeOffset = 100 };
+            set?.Invoke(tm); tm.Compute();
+            return tm;
+        }
+        static double Volume(TetMesh3 m)
+        {
+            return m.Tets.Sum(t => { Vector3d a = m.Vertices[t.a]; return (m.Vertices[t.b] - a).Dot((m.Vertices[t.c] - a).Cross(m.Vertices[t.d] - a)) / 6; });
+        }
+        static double Farthest(DMesh3 from, DMesh3 to)
+        {
+            var tree = new DMeshAABBTree3(to, true); double far = 0;
+            foreach (int t in from.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = a, c = a; from.GetTriVertices(t, ref a, ref b, ref c);
+                for (int i = 0; i <= 8; ++i) for (int j = 0; j <= 8 - i; ++j) {
+                    Vector3d p = (a * i + b * j + c * (8 - i - j)) / 8; int n = tree.FindNearestTriangle(p);
+                    far = Math.Max(far, Math.Sqrt(MeshQueries.TriangleDistance(to, n, p).DistanceSquared));
+                }
+            }
+            return far;
+        }
+        // surface: the boundary of the solid, if it is not the input itself
+        static void AssertWithin(MeshTetrahedralization tm, double volume = -1, DMesh3 surface = null)
+        {
+            Assert.True(tm.Status == MeshTetrahedralization.TetStatus.Success && tm.SurfaceToleranceRefusal == null, tm.Status + ": " + tm.Error + " / " + tm.SurfaceToleranceRefusal);
+            Assert.Null(tm.Error); Assert.Null(tm.Wrap); Assert.NotNull(tm.Targets); Assert.NotNull(tm.Fidelity);
+            Assert.Equal(1, tm.Counts["surface_tolerance"]); Assert.DoesNotContain("surface_tolerance_fallback", tm.Counts.Keys);
+            Assert.Null(TetMeshQuality.NotValidReason(tm.Result));
+            Assert.True(TetMeshQuality.Measure(tm.Result).MinDihedral.Worst1Percent >= 5);
+            DMesh3 b = tm.Result.ToSurfaceMesh(), of = surface ?? tm.Mesh; double limit = tm.SurfaceTolerance * tm.Mesh.GetBounds().DiagonalLength, area = b.TriangleIndices().Sum(t => b.GetTriArea(t));
+            Assert.InRange(Farthest(b, of), 0, limit * (1 + 1e-9)); Assert.InRange(Farthest(of, b), 0, 1.5 * limit);
+            if (volume >= 0) Assert.InRange(Volume(tm.Result), volume - limit * area, volume + limit * area);
+        }
+        static void AssertFellBack(MeshTetrahedralization tm, string reason, Action<MeshTetrahedralization> set = null)
+        {
+            Assert.NotNull(tm.SurfaceToleranceRefusal); Assert.Contains(reason, tm.SurfaceToleranceRefusal);
+            Assert.Equal(1, tm.Counts["surface_tolerance_fallback"]); Assert.DoesNotContain("surface_tolerance", tm.Counts.Keys);
+            // the same as without the option
+            var plain = Run(tm.Mesh, t => { set?.Invoke(t); t.SurfaceTolerance = 0; });
+            Assert.Equal(plain.Status, tm.Status); Assert.Equal(plain.Error, tm.Error); Assert.Equal(plain.Result == null, tm.Result == null); Assert.Null(plain.SurfaceToleranceRefusal);
+            if (plain.Result != null) AssertSame(plain.Result, tm.Result, 1);
+        }
+        static void AssertSame(TetMesh3 a, TetMesh3 b, double scale)
+        {
+            Assert.Equal(a.Tets, b.Tets); Assert.Equal(a.BoundaryTriangles, b.BoundaryTriangles); Assert.Equal(a.Vertices.Select(v => v * scale), b.Vertices);
+        }
+
+        // ---- results ----
+
+        [Theory, InlineData("box"), InlineData("slab"), InlineData("ball"), InlineData("hollow"), InlineData("two")]
+        public void TheTetsStayWithinTheTolerance(string name) { AssertWithin(Run(Shape(name)), SolidVolume(name)); }
+
+        [Fact]
+        public void CrossingPartsAreJoinedFirst()
+        {
+            DMesh3 m = Shape("crossing"); MeshTetrahedralization tm = Run(m);
+            AssertWithin(tm, SolidVolume("crossing"), ExactMeshBoolean.Resolve(m));
+        }
+
+        [Fact]
+        public void HollowSpacesStayEmpty_UnlessFilled()
+        {
+            DMesh3 m = Shape("hollow"); MeshTetrahedralization kept = Run(m), filled = Run(m, t => t.FillEnclosedCavities = true);
+            AssertWithin(kept, SolidVolume("hollow")); AssertWithin(filled, 1, Shape("box"));
+            bool inside(MeshTetrahedralization tm)
+            {
+                Vector3d p = new Vector3d(0.51, 0.44, 0.46); List<Vector3d> v = tm.Result.Vertices;
+                return tm.Result.Tets.Any(t => { int s = ExactPredicates.Orient3d(v[t.a], v[t.b], v[t.c], v[t.d]); return s * ExactPredicates.Orient3d(p, v[t.b], v[t.c], v[t.d]) >= 0 && s * ExactPredicates.Orient3d(v[t.a], p, v[t.c], v[t.d]) >= 0
+                    && s * ExactPredicates.Orient3d(v[t.a], v[t.b], p, v[t.d]) >= 0 && s * ExactPredicates.Orient3d(v[t.a], v[t.b], v[t.c], p) >= 0; });
+            }
+            Assert.False(inside(kept)); Assert.True(inside(filled));
+        }
+
+        [Fact]
+        public void OffByDefault_AndForValuesThatAreNoTolerance()
+        {
+            Assert.Equal(0, new MeshTetrahedralization(Shape("box")).SurfaceTolerance);
+            TetMesh3 plain = Run(Shape("box"), t => t.SurfaceTolerance = 0).Result;
+            foreach (double off in new[] { -1, double.NaN, double.PositiveInfinity }) {
+                MeshTetrahedralization tm = Run(Shape("box"), t => t.SurfaceTolerance = off);
+                AssertSame(plain, tm.Result, 1); Assert.Null(tm.SurfaceToleranceRefusal); Assert.DoesNotContain(tm.Counts.Keys, k => k.StartsWith("surface_tolerance"));
+            }
+        }
+
+        [Fact]
+        public void KeepInputSurfaceComesFirst()
+        {
+            MeshTetrahedralization tm = Run(Box(Vector3d.Zero, Vector3d.One, 3), t => t.KeepInputSurface = true);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status); Assert.DoesNotContain("surface_tolerance", tm.Counts.Keys);
+            var have = new HashSet<Vector3d>(tm.Result.Vertices); Assert.All(tm.Mesh.VertexIndices(), v => Assert.Contains(tm.Mesh.GetVertex(v), have));
+        }
+
+        [Fact]
+        public void TheInputIsNotChanged()
+        {
+            DMesh3 m = Shape("ball"), before = new DMesh3(m); Run(m);
+            Assert.Equal(before.VertexIndices().Select(v => before.GetVertex(v)), m.VertexIndices().Select(v => m.GetVertex(v)));
+            Assert.Equal(before.TriangleIndices().Select(t => before.GetTriangle(t)), m.TriangleIndices().Select(t => m.GetTriangle(t)));
+        }
+
+        [Theory, InlineData("ball"), InlineData("crossing small")]
+        public void SameUnderSimilarities(string name)
+        {
+            DMesh3 m = name == "ball" ? Ball(1, 6) : Shape(name); TetMesh3 first = Run(m).Result; double volume = Volume(first);
+            foreach (Similarity s in Similarity.All()) {
+                var moved = new DMesh3(m); foreach (int v in moved.VertexIndices()) moved.SetVertex(v, s.Apply(m.GetVertex(v)));
+                MeshTetrahedralization tm = Run(moved);
+                AssertWithin(tm, -1, name == "crossing small" ? ExactMeshBoolean.Resolve(moved) : null);
+                if (s.IsExact) AssertSame(first, tm.Result, s.Scale);
+                else Assert.InRange(Volume(tm.Result) / (volume * s.Scale * s.Scale * s.Scale), 0.95, 1.05);
+            }
+        }
+
+        [Theory, InlineData(-200), InlineData(200)]
+        public void SameAtExtremeScales(int exponent)
+        {
+            DMesh3 m = Ball(1, 6); TetMesh3 first = Run(m).Result; double scale = Math.Pow(2, exponent); var far = new DMesh3(m);
+            foreach (int v in far.VertexIndices()) far.SetVertex(v, m.GetVertex(v) * scale);
+            MeshTetrahedralization tm = Run(far); Assert.True(tm.SurfaceToleranceRefusal == null, tm.SurfaceToleranceRefusal); AssertSame(first, tm.Result, scale);
+        }
+
+        [Fact]
+        public void ReuseAndRepeatedRunsGiveTheSame()
+        {
+            MeshTetrahedralization tm = Run(Shape("ball")); TetMesh3 first = tm.Result;
+            tm.Compute(); AssertSame(first, tm.Result, 1);
+            DMesh3 good = tm.Mesh; tm.Mesh = Shape("open"); tm.Compute(); AssertFellBack(tm, "open");
+            tm.Mesh = good; Assert.True(tm.Compute()); AssertWithin(tm); AssertSame(first, tm.Result, 1);
+            tm.Mesh = Shape("open"); tm.Compute(); tm.SurfaceTolerance = 0; tm.Compute(); Assert.Null(tm.SurfaceToleranceRefusal);
+        }
+
+        // ---- the fallback ----
+
+        [Theory]
+        [InlineData("empty", "no triangles"), InlineData("nan", "not finite"), InlineData("point", "no size"), InlineData("open", "open"), InlineData("too many triangles", "SurfaceToleranceMaxTriangles")]
+        [InlineData("too many vertices", "vertices, too many"), InlineData("work limit", "split points"), InlineData("angles", "stay below"), InlineData("distance", "do not follow"), InlineData("thin slab", "volume is off")]
+        public void FallsBackWithAReason(string name, string reason)
+        {
+            DMesh3 m = Shape("ball"); Action<MeshTetrahedralization> set = null;
+            switch (name) {
+                case "empty": m = new DMesh3(); break;
+                case "nan": m.SetVertex(2, new Vector3d(1, double.NaN, 0)); break;
+                case "point": foreach (int v in m.VertexIndices().ToArray()) m.SetVertex(v, Vector3d.One); break;
+                case "open": m = Shape("open"); break;
+                case "too many triangles": set = t => t.SurfaceToleranceMaxTriangles = m.TriangleCount - 1; break;
+                case "too many vertices": set = t => t.SurfaceToleranceMaxVertices = 10; break;
+                case "work limit": set = t => t.KeepSurfaceMaxEdgeSplits = 0; m = Shape("crossing"); break;
+                case "angles": set = t => { t.KeepSurfacePercentileDegrees = 65; t.ImprovePasses = 2; }; m = Shape("box"); break;
+                case "thin slab": m = Shape(name); set = t => t.ImprovePasses = 5; break;         // moving its sides by the tolerance changes its volume by more than MaxVolumeError
+                case "distance": set = t => { t.MaxRelativeDistance = 1e-5; t.FidelityRetries = 0; }; break;
+            }
+            MeshTetrahedralization tm = Run(m, set); AssertFellBack(tm, reason, set);
+            // an open surface is seen before it is simplified and handed to the exact mesher
+            Assert.Equal(name == "work limit", tm.SurfaceToleranceRefusal.StartsWith("KeepInputSurface"));
+        }
+
+        [Fact]
+        public void TheTriangleLimitIsTheLargestSizeTaken()
+        {
+            DMesh3 m = Shape("box"); AssertWithin(Run(m, t => t.SurfaceToleranceMaxTriangles = m.TriangleCount));
+        }
+
+        [Fact]
+        public void CancelsInEveryStage_WithoutTheWrap()
+        {
+            int calls = 0; Run(Shape("crossing small"), t => t.CancelF = () => { ++calls; return false; }); Assert.True(calls > 20, calls + " calls");
+            foreach (int at in Enumerable.Range(0, 12).Select(i => 1 + i * (calls - 1) / 11)) {
+                int n = 0; MeshTetrahedralization tm = Run(Shape("crossing small"), t => t.CancelF = () => ++n >= at);
+                Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status); Assert.Null(tm.Result); Assert.Null(tm.Targets); Assert.Null(tm.Wrap); Assert.Null(tm.SurfaceToleranceRefusal);
+                Assert.DoesNotContain("surface_tolerance_fallback", tm.Counts.Keys);
+            }
+        }
+
+        // ---- the improvement with a boundary that may move ----
+
+        // the tets of a shape before any improvement, and the improver with the shape as its envelope
+        static TetMeshImprover Improver(DMesh3 shape, double distance, Action<TetMeshImprover> set)
+        {
+            var tm = new MeshTetrahedralization(shape) { KeepInputSurface = true, Improve = false }; Assert.True(tm.Compute(), tm.Error);
+            var imp = new TetMeshImprover(tm.Result) { TargetDegrees = 10, MaxPasses = 40, Insertion = true, Contraction = true, InPlaneInsertion = true, StopAtFirstPercentile = 5, MaxAddedPoints = 2000, MaxVisits = 20000,
+                EnvelopeTree = new DMeshAABBTree3(shape, true), EnvelopeBounds = new TriangleDeviationBounds(shape) { PatchBound = true }, EnvelopeDistance = distance, BoundarySlideLimit = distance };
+            set(imp); imp.Run();
+            return imp;
+        }
+        // a ball with a rough surface: many slivers between surface points
+        static DMesh3 Bumpy(int seed, int n = 6, double rough = 0.02)
+        {
+            var rnd = new Random(seed); DMesh3 m = Ball(1, n); new MergeCoincidentEdges(m).Apply(); m = new DMesh3(m, true);
+            foreach (int v in m.VertexIndices().ToArray()) m.SetVertex(v, m.GetVertex(v) * (1 + rough * (rnd.NextDouble() - 0.5)));
+            return m;
+        }
+
+        [Theory, InlineData(1), InlineData(2), InlineData(3)]
+        public void RememberingRefusedMovesChangesNothing(int seed)
+        {
+            DMesh3 m = Bumpy(seed); TetMeshImprover with = Improver(m, 0.002, i => { }), without = Improver(m, 0.002, i => i.SlideMemo = false);
+            AssertSame(without.Result(), with.Result(), 1); Assert.True(with.SlidesSkipped > 0); Assert.Equal(0, without.SlidesSkipped);
+        }
+
+        [Fact]
+        public void AMoveRefusedByAnotherSurfaceIsTriedAgain()
+        {
+            // two parts with a gap far smaller than the tolerance: a move that the other part refuses can work once that part has moved
+            DMesh3 a = Bumpy(2008, 4), b = new DMesh3(a); const double flat = 0.55;
+            foreach (int v in b.VertexIndices()) { Vector3d p = b.GetVertex(v); b.SetVertex(v, new Vector3d(-p.x, p.y, -p.z)); }
+            foreach (int v in a.VertexIndices()) { Vector3d p = a.GetVertex(v), q = b.GetVertex(v); if (p.x > flat) a.SetVertex(v, new Vector3d(0.6 + (p.x - flat) * 0.01, p.y, p.z)); if (q.x < -flat) b.SetVertex(v, new Vector3d(-0.6 + (q.x + flat) * 0.01, q.y, q.z)); }
+            MeshTransforms.Translate(b, new Vector3d(a.GetBounds().Max.x - b.GetBounds().Min.x + 0.0005, 0, 0)); DMesh3 m = Both(a, b);
+            Action<TetMeshImprover> set = i => { i.TargetDegrees = 20; i.StopAtFirstPercentile = 0; i.MaxPasses = 8; i.MaxAddedPoints = 60; i.MaxVisits = 1000; };
+            TetMeshImprover with = Improver(m, 0.002, set), without = Improver(m, 0.002, i => { set(i); i.SlideMemo = false; });
+            Assert.True(with.Counts["boundary_refused_self"] > 0); Assert.True(with.SlidesSkipped > 0); AssertSame(without.Result(), with.Result(), 1);
+        }
+
+        [Fact]
+        public void AnUndoneTrialLeavesNoMemory()
+        {
+            // the undo takes the version counts back: a refusal remembered in the trial could be taken for one of a later, other state
+            int undone = 0; string before = null; TetMeshImprover imp = null;
+            Improver(Bumpy(1, 4), 0.002, i => {
+                imp = i; i.TargetDegrees = 15; i.StopAtFirstPercentile = 0; i.MaxPasses = 6; i.MaxAddedPoints = 30; i.RescueCompoundPasses = 1; i.RescueCompoundMaxBadTets = 0;
+                i.CompoundTrialForTest = start => { if (start) before = imp.FullRollbackStateForTest(); else { ++undone; Assert.Equal(before, imp.FullRollbackStateForTest()); } };
+            });
+            Assert.True(undone > 0);
+        }
+
+        [Theory, InlineData(2), InlineData(3), InlineData(5)]
+        public void APointAddedToTheBoundaryDoesNotStartItsWayAnew(int seed)
+        {
+            // the envelope is wide here, so only the limit of the way counts, from the first place of the edge or face that got the point
+            DMesh3 m = Bumpy(seed); TetMeshImprover imp = Improver(m, 0.002, i => { i.EnvelopeDistance = 0.1; i.MaxPasses = 15; });
+            Assert.InRange(Farthest(imp.Result().ToSurfaceMesh(), m), 0.0019, 0.002 * (1 + 1e-9));
+        }
+
+        [Theory, InlineData(1), InlineData(2), InlineData(3)]
+        public void TheBoundaryStaysInTheEnvelope(int seed)
+        {
+            DMesh3 m = Bumpy(seed); const double d = 0.002; TetMeshImprover imp = Improver(m, d, i => { });
+            Assert.True(imp.Counts["boundary_moves"] > 0 && imp.Counts["boundary_refused_input"] > 0); TetMesh3 r = imp.Result();
+            Assert.Null(TetMeshQuality.NotValidReason(r)); Assert.InRange(Farthest(r.ToSurfaceMesh(), m), 0, d * (1 + 1e-9));
+        }
+
+        [Fact]
+        public void PolishingEndsOnlyAtTheTarget()
+        {
+            DMesh3 m = Bumpy(1, 5); TetMeshImprover all = Improver(m, 0.002, i => { }), stop = Improver(m, 0.002, i => i.StallStopAtTarget = 3);
+            Assert.Equal(1, stop.Counts["target_reached"]); Assert.True(stop.Counts["stall_stop"] > 0); Assert.True(stop.Counts["passes"] < all.Counts["passes"]);
+            Assert.True(TetMeshQuality.Measure(stop.Result()).MinDihedral.Worst1Percent >= 5);
+            // a target that is not reached: no pass is saved
+            TetMeshImprover miss = Improver(m, 0.002, i => { i.StallStopAtTarget = 3; i.StopAtFirstPercentile = 65; i.MaxVisits = 3000; }), missAll = Improver(m, 0.002, i => { i.StopAtFirstPercentile = 65; i.MaxVisits = 3000; });
+            Assert.DoesNotContain("stall_stop", miss.Counts.Keys); AssertSame(missAll.Result(), miss.Result(), 1);
+        }
+
+        [Fact]
+        public void ATetThatRoundingFlattens_IsLeftToTheImprovement()
+        {
+            // far from the origin the doubles are coarse: some split points fall into the plane of their tets
+            foreach (int seed in new[] { 1, 3 }) {
+                DMesh3 m = Bumpy(seed, 4, 1); foreach (int v in m.VertexIndices()) m.SetVertex(v, m.GetVertex(v) + new Vector3d(1, 1, 1) * (1L << 49));
+                MeshTetrahedralization strict = new MeshTetrahedralization(m) { KeepInputSurface = true }, free = new MeshTetrahedralization(m) { KeepInputSurface = true, Envelope = m, EnvelopeDistance = 0.1 };
+                Assert.False(strict.Compute()); Assert.Equal(MeshTetrahedralization.TetStatus.SurfaceNotKept, strict.Status);
+                Assert.True(free.Compute(), free.Error); Assert.True(free.Counts["flat_after_rounding"] > 0); Assert.Null(TetMeshQuality.NotValidReason(free.Result));
+                // without the improvement nothing could cure it
+                free.Improve = false; Assert.False(free.Compute()); Assert.Contains("flat or inverted after rounding", free.Error);
+            }
+        }
+    }
+}

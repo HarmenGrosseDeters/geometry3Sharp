@@ -15,7 +15,7 @@ namespace gs
         const double FastFacetMax = 1.2676506002282294e30; // 2^100:  s^5 <= 2^500 << MaxValue
         const double FastW2Min = 1.1830521861667747e-271;  // 2^-900: FastFacetMin * FastW2Min = 2^-1000 >> MinNormal
 
-        static int Pow2Exp(double v)
+        internal static int Pow2Exp(double v)
         {
             long bits = BitConverter.DoubleToInt64Bits(v);
             int biased = (int)((bits >> 52) & 0x7FFL);

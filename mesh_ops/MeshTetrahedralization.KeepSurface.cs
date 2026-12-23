@@ -39,6 +39,8 @@ namespace gs
                 TetMesh3 best = null; Dictionary<string, long> counts = null; TetCdtException failed = null;
                 try { best = keep_surface_attempt(verts, tris, 0, out counts); }
                 catch (TetCdtException e) when (e.Kind != TetCdtFailure.Input && e.Kind != TetCdtFailure.Cancelled) { failed = e; }
+                // (within a tolerance the wrap is there: no second try of the same size after the work limit)
+                if (Envelope != null && failed != null && failed.Kind == TetCdtFailure.WorkLimit) throw failed;
                 if (failed != null || (Improve && !keep_surface_target_met(best))) {
                     // once more with needle triangles split: long thin parts of the surface give flat tets that no point inside can cure
                     TetMesh3 second = null; Dictionary<string, long> secondCounts = null;
@@ -117,8 +119,11 @@ namespace gs
             foreach (Index4i t in cdt.Inside) m.Tets.Add(new Index4i(id(t.a), id(t.b), id(t.c), id(t.d)));
             var faces = new Dictionary<(int, int, int), (int count, Index3i face)>(); var order = new List<(int, int, int)>();
             foreach (Index4i t in m.Tets) {
-                if (ExactPredicates.Orient3d(m.Vertices[t.a], m.Vertices[t.b], m.Vertices[t.c], m.Vertices[t.d]) <= 0)
-                    throw new TetCdtException(TetCdtFailure.Internal, "a tet is flat or inverted after rounding to doubles");
+                if (ExactPredicates.Orient3d(m.Vertices[t.a], m.Vertices[t.b], m.Vertices[t.c], m.Vertices[t.d]) <= 0) {
+                    // (with an envelope the improver can remove it, or move its points; the final exact check decides)
+                    if (Envelope == null || !Improve) throw new TetCdtException(TetCdtFailure.Internal, "a tet is flat or inverted after rounding to doubles");
+                    counts["flat_after_rounding"] = 1 + (counts.TryGetValue("flat_after_rounding", out long flat) ? flat : 0);
+                }
                 for (int i = 0; i < 4; ++i) {
                     var f = new Index3i(t[Delaunay3.FacetIndices[i, 0]], t[Delaunay3.FacetIndices[i, 1]], t[Delaunay3.FacetIndices[i, 2]]); var k = TetCdtDelaunay.FaceKey(f.a, f.b, f.c);
                     if (faces.TryGetValue(k, out var old)) faces[k] = (old.count + 1, old.face); else { faces[k] = (1, f); order.Add(k); }
@@ -133,9 +138,14 @@ namespace gs
                     InPlaneInsertion = SplitEdges, StopAtFirstPercentile = KeepSurfacePercentileDegrees,
                     MaxAddedPoints = Math.Max(KeepSurfaceMinGrowth, (long)(KeepSurfaceGrowth * m.Tets.Count)) };
                 // the work limit: models that reach the target need at most about 35 visits per tet of the start (250 on tiny ones), others would go on for all passes
-                imp.MaxVisits = Math.Max(100000, 50L * m.Tets.Count);
+                imp.MaxVisits = Envelope != null ? Math.Max(40000, 15L * m.Tets.Count) : Math.Max(100000, 50L * m.Tets.Count);       // (with an envelope at most about 9 per tet were needed)
                 if (MaxImproveVisitsPerVertex > 0 && !double.IsInfinity(MaxImproveVisitsPerVertex))
                     imp.MaxVisits = (long)Math.Min(Math.Ceiling(MaxImproveVisitsPerVertex * m.Vertices.Count), long.MaxValue / 2);
+                if (Envelope != null) {
+                    imp.EnvelopeTree = new DMeshAABBTree3(Envelope, true); imp.EnvelopeBounds = new TriangleDeviationBounds(Envelope) { PatchBound = true };
+                    imp.EnvelopeDistance = imp.BoundarySlideLimit = EnvelopeDistance;
+                    imp.StallStopAtTarget = 3;         // the same result status in about half the time (#2964)
+                }
                 imp.Run();
                 if (CancelF()) throw new TetCdtException(TetCdtFailure.Cancelled, "cancelled");
                 m = imp.Result();

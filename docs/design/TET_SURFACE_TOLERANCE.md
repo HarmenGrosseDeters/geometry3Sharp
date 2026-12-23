@@ -1,0 +1,43 @@
+# Tet meshes within a tolerance of the input (`MeshTetrahedralization.SurfaceTolerance`)
+
+Issue #2964. Owner decision 2026-12-23: build it in as an option, off by default, tried first, with the alpha wrap as the fallback.
+
+## 1. Steps
+
+All in the frame where the bounding box diagonal is in [1, 2) (scaled by a power of two and back), so a scaled input gives the same bits. `d` is `SurfaceTolerance` times the diagonal.
+
+1. **Refuse at once** what cannot work: no triangles, a coordinate that is not finite, more than `SurfaceToleranceMaxTriangles` triangles, an open surface.
+2. **Enclosed cavities** are dropped with `FillEnclosedCavities`; otherwise they stay empty.
+3. **Join parts that cross** with `ExactMeshBoolean`. The result is the reference surface for all distances below.
+4. **Simplify** with `Reducer` within 0.8 `d`, both ways, without new crossings. Its normal check is off (`EdgeFlipTolerance = -1`): at needle triangles it kept edges far shorter than the tolerance.
+5. **Even out** the triangles with `RemeshQualityPass` within `d`. More than 5,000 vertices left: refuse.
+6. **Exact tets** of that surface with `KeepInputSurface` ([TET_KEEP_SURFACE.md](TET_KEEP_SURFACE.md)). A tet that rounding makes flat goes to the improvement, and the exact final check decides.
+7. **Improve**; points on the boundary may move by at most `d` from their first place, and every moved boundary triangle is certified to lie within `d` of the reference surface (`TriangleDeviationBounds.IsWithin`).
+8. **Judge** against the input as for the wrap: valid, at most 1 % of the tets below 5°, `MaxVolumeError`, `RequireSameTopology`, `MaxRelativeDistance`.
+
+Any refusal starts the wrap as if the option were off. Cancelling does not.
+
+## 2. Work limits
+
+Counts, not time, so that the result does not depend on the machine: triangles (step 1), vertices (step 5), 20,000 edge splits without a second try (step 6), at most `max(40000, 15 x tets)` visits of the improvement (step 7). The models measured reached 5° with at most 9 visits per tet; model 170133 was still far from it after 13.
+
+Two changes made the improvement about 5 times faster on the models measured (own machine):
+
+- **Refused moves are remembered.** A boundary point whose neighbourhood did not change since its last refused move is not tried again. The tets are the same bit for bit; 26 s became 10 s on model 723901 and 144 s became 55 s on 1129081.
+- **Polishing ends** once the 5° target is reached and three passes in a row improve nothing. The target is never lost by it; 55 s became 25 s on 1129081 (its 1st percentile 5.4° instead of 5.7°).
+
+## 3. Measurements
+
+- **100 random models** (Thingi10K, registered before, run 51226754760, #2964 comment 7978417583) with the trial code: 69 meshes, the wrap alone 77, either of them 89. 94 of the 100 are solvable by any of the three meshers compared. The registered bar was 75 % of those; the route reached 73.4 % and **missed it**, which is why it is an option with a fallback and not a replacement.
+- **Tets:** median 7.8 times fewer than the wrap. **Time:** median 36 s against 4 s.
+- **Why it refused:** open inputs, work limit, facet recovery, parts that touch, volume of thin parts, angles.
+
+## 4. Limits
+
+- The certificate of step 7 goes from the tets to the input. The other way the distance is not certified: 0.105 % was the largest seen at a tolerance of 0.1 % in the models checked here. `MaxRelativeDistance` limits both.
+- A thin wall can lose volume: both sides may move by `d`. The volume check then starts the wrap.
+- No parallel path in the exact part.
+
+## 5. Prior art
+
+fTetWild (Hu et al., 2020) moves the surface within an envelope and always gives a mesh; here the start is an exact mesh of a simplified surface. Paper only.
