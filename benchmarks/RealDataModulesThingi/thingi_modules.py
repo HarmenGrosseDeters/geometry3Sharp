@@ -46,7 +46,9 @@ def plan(out, modules, count, max_tris, shard, shards, ids=None):
         for m in modules:
             if tris[k] <= min(max_tris, MODULE_CAP[m]):
                 cases.append({"case": f"{k}-{m}", "id": k, "module": m, "tris": tris[k]})
-    cases = cases[shard::shards]
+    # (whole models per shard: the arms of a comparison run on the same machine)
+    order = {k: i for i, k in enumerate(dict.fromkeys(c["id"] for c in cases))}
+    cases = [c for c in cases if order[c["id"]] % shards == shard]
     with open(out, "w") as w:
         for c in cases:
             w.write(json.dumps(c) + "\n")
