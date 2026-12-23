@@ -502,8 +502,9 @@ namespace gs
         /// LostSurfaceMarkShare of the input's area lies outside the result's solid and farther from the result than LostSurfaceMarkTolerance times the diagonal of
         /// the input's largest part (components whose boxes meet, so that empty space between parts does not hide a lost wall). The measure of LostOutsideShare, but with one tolerance for every path: the derived tolerance of MeasureLostArea is 2 grid cells after a
         /// Solidify (1.6 % of the diagonal), so a wall thinner than that which the grid lost reads as present there. Independent of MeasureLostArea and its outputs.
-        /// It says that surface is gone, not what is right: an open sheet or a fin that a solid cannot keep is marked too, as is a result that a coarse grid
-        /// moved by more than the tolerance. It does not see a filled hollow, nor added volume. Costs a copy of the input and a report of its own.
+        /// It says that surface is gone, not what is right: a result that a coarse grid moved by more than the tolerance is marked too. An open sheet or a fin that a
+        /// solid cannot keep has a flag of its own, Losses.OpenSurface. It does not see a loss below LostSurfaceMarkShare, a filled hollow, nor added volume. Costs a
+        /// copy of the input and a report of its own, for the input's triangles that are not in the result unchanged.
         /// Cancelling (CancelF) during it makes Apply() false, as in any stage
         /// </summary>
         public bool MarkLostSurface = false;
@@ -518,13 +519,23 @@ namespace gs
             /// <summary> nothing known: also where nothing was measured (LostSurfaceShare is NaN then) </summary>
             None = 0,
             // (1 and 2 are reserved for filled hollow spaces, #3248)
-            /// <summary> surface on the outside is gone, eg a thin wall (only with MarkLostSurface; the share is LostSurfaceShare) </summary>
-            OuterSurface = 4
+            /// <summary>
+            /// surface of a solid is gone on the outside of the result, eg a thin wall (only with MarkLostSurface; its share is LostSurfaceShare - LostOpenSurfaceShare)
+            /// </summary>
+            OuterSurface = 4,
+            // (8 is reserved for an orientation that is not settled, #3248)
+            /// <summary>
+            /// surface is gone that bounded no solid of the input, eg an open sheet or a fin: no closed result can keep it as it is (only with MarkLostSurface; its
+            /// share is LostOpenSurfaceShare). The input's winding number decides, so in a file with contradictory orientations a solid's surface can count here
+            /// </summary>
+            OpenSurface = 16
         }
         /// <summary> the known losses of the result of the last Apply() </summary>
         public Losses ResultLosses { get; private set; }
         /// <summary> MarkLostSurface: the share of the input's area that is lost outside the result's solid, at the tolerance LostSurfaceMarkTolerance (NaN if not measured) </summary>
         public double LostSurfaceShare { get; private set; } = double.NaN;
+        /// <summary> MarkLostSurface: the part of LostSurfaceShare that bounded no solid of the input, see Losses.OpenSurface (NaN if not measured) </summary>
+        public double LostOpenSurfaceShare { get; private set; } = double.NaN;
         /// <summary> the stage that produced the result in Mesh (ResultPath) </summary>
         public enum ResultPaths
         {
@@ -1190,7 +1201,7 @@ namespace gs
             UsedLostAreaTolerance = LostArea = LostAreaShare = LostAreaMaxDistance = LostOutsideArea = LostOutsideShare = double.NaN;
             if (LostTriangleIds == null || LostTriangleIds.Count > 0)
                 LostTriangleIds = new List<int>();
-            LostSurfaceShare = double.NaN;
+            LostSurfaceShare = LostOpenSurfaceShare = double.NaN;
             ResultLosses = Losses.None;
         }
 
@@ -1201,14 +1212,21 @@ namespace gs
             // (nothing to measure, or coordinates that are not finite: not marked, and LostSurfaceShare says that it was not measured)
             if (input.TriangleCount == 0 || !(tol > 0 && tol < double.PositiveInfinity))
                 return true;
-            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF);
+            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF, true, Math.Max(tol, stage_term()));
             if (rep == null)
                 return false;
             if (!(rep.InputArea > 0 && rep.InputArea < double.PositiveInfinity))
                 return true;
-            LostSurfaceShare = rep.LostOutsideArea / rep.InputArea;
-            if (LostSurfaceShare > LostSurfaceMarkShare)
+            LostSurfaceShare = (rep.LostOutsideArea - rep.MovedArea) / rep.InputArea;
+            LostOpenSurfaceShare = rep.LostOpenArea / rep.InputArea;
+            double solid = LostSurfaceShare - LostOpenSurfaceShare;
+            if (solid > LostSurfaceMarkShare)
                 ResultLosses |= Losses.OuterSurface;
+            if (LostOpenSurfaceShare > LostSurfaceMarkShare)
+                ResultLosses |= Losses.OpenSurface;
+            // (both small, together above the limit: the larger one)
+            if (LostSurfaceShare > LostSurfaceMarkShare && ResultLosses == Losses.None)
+                ResultLosses |= solid >= LostOpenSurfaceShare ? Losses.OuterSurface : Losses.OpenSurface;
             return true;
         }
 

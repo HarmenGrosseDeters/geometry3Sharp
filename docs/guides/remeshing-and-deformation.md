@@ -50,6 +50,26 @@ for (int i = 0; i < 50; ++i) {
 
 A fixed count of 7 passes is a good start for a target near the input's edge length (`g3cli remesh` default). On 200 Thingi10K models, 7 passes with `SeparateSweeps` gave cleaner results than 10 passes without it, closer to the input and in half the total time (#2229). With `SeparateSweeps = false` use 15 passes (`docs/perf/REMESHER_DEFAULT_QUALITY.md`).
 
+### Thin parts need kept features
+
+A plain `Remesher` without kept features and borders eats thin parts away from their edges, also with a projection target. Ten Thingi10K models with walls thinner than the target edge length lost 28 to 98 % of their volume in 7 passes, and three of the results had no defect that a check of the mesh could find (#3454). With `PreserveBoundaryAndFeatures` at 30 degrees all ten kept 93 % or more. The recipe, with the check:
+
+```csharp
+var input = new DMesh3(mesh);
+var status = GuardedRemesh.Run(mesh, m => {
+    var r = new Remesher(m) { SmoothSpeedT = 0.5 };
+    r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+    MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+    r.SetTargetEdgeLength(edgeLength);
+    return r;
+}, r => { for (int k = 0; k < 7; ++k) r.BasicRemeshPass(); }, 0, GuardedRemesh.DefaultMaxRerunWork, out long _, out GuardedRemeshReport report);
+if (report.Loss.SurfaceLost)
+    Console.WriteLine($"lost: distance {report.Loss.InputDistanceFound}, volume {report.Loss.VolumeRatio:P0}");
+```
+
+- **`RemeshLoss.Compute(input, result, edgeLength)`** gives the same answer for any other remesher. `InputDistanceFound` is the largest distance found from the input to the result; `VolumeRatio` is for closed meshes (else NaN) and measures the whole mesh. Only `GuardedRemesh` also compares each closed part (`PartsLost`, `WorstPartVolumeRatio`), so that a small part that shrinks beside large ones is marked; `PartsNotMeasured` counts the parts where that is not possible, eg one that crosses itself.
+- **`SurfaceLost`** is set unless every point of the input, not only samples, is shown to lie within one target edge length of the result, or if the volume of a closed mesh or part changed by more than 25 %. It changes neither the result nor the status. It is also set, with NaN numbers, for a remesher without a largest edge length. A part much smaller than the edge length can still vanish unmarked: use `redoCollapsedParts` for those.
+
 ### Safeguards & Sizing Options
 
 - **Feature preservation:** `MeshConstraintUtil.PreserveBoundaryAndFeatures` locks boundary edges, sharp crease edges, and bowtie vertices. Call `MeshConstraintUtil.PinSharpVertices` afterward to pin sharp apices (such as cone tips) by angle deficit.
@@ -61,6 +81,12 @@ A fixed count of 7 passes is a good start for a target near the input's edge len
 - **`ProjectionQualityFloor` (default `1e-9`, `0` = off; with `MinTriangleQuality`):** A projection move that takes a triangle from this quality or above to below it is refused (the half, quarter or eighth step is tried); a triangle already below it is not held back. A floor for near-degenerate moves only: on the 20 Thingi10K meshes of the Remesh2Reference benchmark the lowest quality an ordinary projection move reaches is 3.3e-7, and the default changes none of their results (#2303). Two moves that each pass are not checked together. The effective floor is the smaller of it and `MinTriangleQuality`.
 - **`SeparateSweeps` (default true; false = the order of 1.0.324):** Each pass does all splits, then all collapses, then all flips, and refuses a collapse that would leave an edge longer than `MaxEdgeLength`. Without it one walk over the edges does whichever applies first, and a pass on an easy mesh is faster. With it fewer triangles cross at thin curved walls, fewer edges stay too short, and long thin input triangles do not end in a surplus of triangles after about 10 passes. It does not help where flat triangles of the target size alone leave the wall. Works with `GuardedRemesh`. `RegionRemesher`, `EdgeLoopRemesher` and `RemesherPro` start with false.
   - Coarse fixed borders: with `MinTriangleQuality` an edge beside a longer edge that may not be split stays unsplit if a split would only flatten the triangle there, so some edges beside such a border stay long.
+- **`KeepNarrowGaps` (opt-in, default false):** Stays closer to the surface, so that narrow gaps stay open and thin walls keep their thickness.
+  - Smoothing moves a vertex only within its tangent plane (not with a `CustomSmoothF`). A collapse keeps one of the two vertices and is refused if it would turn a triangle by more than 20 degrees.
+  - Gain: on two sets of 200 Thingi10K models, 88 % and 85 % fewer sample points in narrow gaps end up filled, and 77 % and 69 % fewer in thin walls end up outside.
+  - Price: about 12 % more triangles and 12 to 15 % more time per model; 1.3 to 2.4 percentage points fewer edges near the target length.
+  - Open borders and the rims of thin plates are not protected: use `MeshConstraintUtil.PreserveBoundaryAndFeatures` or `FixAllBoundaryEdges` for them.
+  - No guarantee: a gap far narrower than the target edge length can still close where creases meet. `g3cli remesh --keep-gaps`.
 - **`ApplySafePreset()` (opt-in):** Sets `MinTriangleQuality = 0.2` and `PreventSelfIntersections = true`.
 - **`GuardedRemesh.Run(mesh, make, run)`:** Runs the remesher without `PreventSelfIntersections`, tests the result exactly and remeshes the input again with the guard only if the result has a crossing that the input did not have (`GuardedRemeshStatus` says which).
 - **`GuardedRemesh` and collapsed parts (opt-in):** a closed part smaller than the target edge length can collapse to a sliver that is still "clean". `Run(..., redoCollapsedParts: true, ...)` checks every closed part and runs again, up to three times, with a finer target for those that are lost, inside out or below half their volume. A part gets no more than about four times its triangles of the input (or 200): a very thin plate can stay collapsed. The report has `CollapsedParts` (still collapsed) and `PartRedoRounds`. The finer runs cost time and triangles and move other parts a little.
@@ -269,6 +295,8 @@ The mesh a backtrack returns is certified clean, not always the converged ARAP p
 `Options.EnergyTolerance` (default 1e-6; 0 turns it off and gives the strict motion test alone) is an energy-based stop, together with `MaxIterations` (default 200): the solve ends with `Success` when the energy fell by at most that fraction over the last `EnergyWindow` (default 5) iterations. With the defaults (tolerance 1e-6, `MaxIterations = 200`) a solve reaches on real meshes the accuracy of 200 fixed iterations at about 1.2x the time of the former default of 50 (the strict motion test leaves 84 % of 50-iteration solves at `MaxIterations`). It judges the energy only, not the pose.
 
 `Options.QuasiNewtonHistory` (default 0, off; 1 to 32, 5 measured) replaces the Anderson acceleration by a preconditioned L-BFGS step with `QuasiNewtonHalvings` (default 4) step halvings; the energy never rises. On 56 slow-tail motions (32 Thingi10K models where the default was still more than 1 % above the best energy after 200 iterations) it reached 1e-4 of the best energy in a median 2.2 times less time (95 % CI 1.9 to 2.6; a lower bound, the default did not reach it on 27 of 56 within 2000 iterations); on easy motions the result is equal and the time was up to 1.22 times at the 90th percentile. Thingi10K only, no drag or warm start measured. [Details](../design/ARAP_DEFORMATION.md).
+
+Large bends and twists often do not finish within the default 200 iterations and end with `Status` `MaxIterations`. On 100 Thingi10K models this was 33 % of such solves (handles moved by 10 % or 30 % of the diagonal, or a 90 degree twist), and 21 % with `QuasiNewtonHistory = 5`. To finish more, set `QuasiNewtonHistory = 5`, raise `MaxIterations`, or both: of 18 unfinished solves, `MaxIterations = 1000` finished 9, 3000 finished 16, and 1000 with the quasi-Newton step finished 17. This costs time (up to about a minute per 1000 iterations at 58k triangles), and the quasi-Newton step flips slightly more triangles.
 
 `Options.VerifyContinuousPath` (default `false`; bit-identical when off) checks the linear vertex path with `MeshSweepCollision` (`MinSeparation == 0`, `ContinuousPathParallel = true`), catching tunneling missed by discrete checks (`PathIntersects` + `FirstContactTime`; `IterationLimit` is conservatively treated as contact, coordinates beyond `2^1000` return `NumericalRange`). With single-step `BacktrackToClean`, `FirstContactTime` stays `+infinity` because the returned pose is clean.
 
