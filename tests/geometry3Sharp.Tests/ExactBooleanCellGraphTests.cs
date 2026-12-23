@@ -775,49 +775,30 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(freeOp.Compute());
             Assert.True(freeOp.UsedCellGraph);
+            Assert.True(freeOp.CellGraphAnchorRays > 0);
             string freeBits = MeshBits(freeOp.Result);
 
-            // Cancel asynchronously as soon as UsedCellGraph flips true (entering classify_cell_graph) across a few
-            // short delays, so the cancellation checks inside classify_cell_graph are genuinely exercised.
-            int[] delaysMs = { 0, 0, 1, 2 };
-            for (int attempt = 0; attempt < delaysMs.Length; ++attempt) {
+            // cancelled right before classify_cell_graph, so that its own checks stop it, and right after it
+            foreach (string lap in new[] { "classification.firsts_us", "classification.winding_us" }) {
                 using var cts = new CancellationTokenSource();
                 var op = new ExactMeshBoolean(CloneAll(balls), Ops.Union) {
                     CellGraphMinMeshes = 3,
                     CellGraphMinPatches = 64,
-                    Cancellation = cts.Token
+                    Cancellation = cts.Token,
+                    PhaseNamesForTests = new CancelAtLap(lap, cts)
                 };
-                int delay = delaysMs[attempt];
-                bool done = false;
-                var watcher = new Thread(() => {
-                    while (!Volatile.Read(ref done)) {
-                        if (op.UsedCellGraph) {
-                            if (delay > 0)
-                                Thread.Sleep(delay);
-                            cts.Cancel();
-                            return;
-                        }
-                        Thread.SpinWait(64);
-                    }
-                });
-                watcher.IsBackground = true;
-                watcher.Start();
-                bool ok = op.Compute();
-                Volatile.Write(ref done, true);
-                watcher.Join();
-
-                if (ok) {
-                    Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, op.Status);
-                    Assert.Equal(freeBits, MeshBits(op.Result));
-                } else {
-                    Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, op.Status);
-                    Assert.Null(op.Result);
-                    // Reuse the cancelled instance without cancellation -> must match free result bit-for-bit.
-                    op.Cancellation = CancellationToken.None;
-                    Assert.True(op.Compute());
-                    Assert.True(op.UsedCellGraph);
-                    Assert.Equal(freeBits, MeshBits(op.Result));
-                }
+                Assert.False(op.Compute(), lap);
+                Assert.True(op.UsedCellGraph);
+                Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, op.Status);
+                Assert.Equal(lap == "classification.winding_us" ? freeOp.CellGraphAnchorRays : 0, op.CellGraphAnchorRays);
+                Assert.Null(op.Result);
+                Assert.False(op.PhaseMilliseconds.ContainsKey("classification.decisions_us"));
+                // Reuse the cancelled instance without cancellation -> must match free result bit-for-bit.
+                op.PhaseNamesForTests = null;
+                op.Cancellation = CancellationToken.None;
+                Assert.True(op.Compute());
+                Assert.True(op.UsedCellGraph);
+                Assert.Equal(freeBits, MeshBits(op.Result));
             }
         }
 

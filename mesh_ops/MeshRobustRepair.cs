@@ -1349,6 +1349,18 @@ namespace gs
                 end_phase("hollows");
             }
             MeshRobustRepairLostParts.Part lost = ok ? MeshRobustRepairLostParts.FirstLost(parts, Mesh) : null;
+            // (the wall of a gap at rounding level is no lost part: such a gap is counted, not refused. The reading does not have it where the weld has joined its two sides)
+            var thinWalls = new List<AxisAlignedBox3d>();
+            if (lost != null) {
+                var gaps = new MeshRobustRepairHollows.ThinGaps(Mesh);
+                DMeshAABBTree3 partsTree = null;
+                lost = MeshRobustRepairLostParts.FirstLost(parts, Mesh, part => {
+                    if (gaps.Contains(partsInput, part.Triangles.FindAll(partsInput.IsTriangle), out Vector3d inside) == false || Math.Abs((partsTree = partsTree ?? new DMeshAABBTree3(partsInput, true)).FastWindingNumber(inside)) > 0.5)
+                        return false;
+                    thinWalls.Add(part.Bounds);
+                    return true;
+                });
+            }
             if (ok && parts != null)
                 end_phase("lost_parts");
             if (lost != null) {
@@ -1367,6 +1379,7 @@ namespace gs
             if (hollowReading != null && ResultPath != ResultPaths.None && Mesh.TriangleCount > 0) {
                 MeshRobustRepairHollows.Counts counts = hollowCounts ?? MeshRobustRepairHollows.Count(hollowReading, hollowGiven, Mesh);
                 HollowsAskedTwice = NoHollowsPutBack == false && hollowCounts == null;
+                thinWalls.RemoveAll(counts.HasThin);
                 HollowSpacesFilled = counts.Filled;
                 ThinHollowSpacesFilled = counts.Thin;
                 UnclearShellsFilled = counts.Unclear;
@@ -1376,6 +1389,8 @@ namespace gs
                 }
                 end_phase("hollows_check");
             }
+            HollowSpacesFilled += thinWalls.Count;
+            ThinHollowSpacesFilled += thinWalls.Count;
             // (such an input with a body inside out that could not be turned: the result, solid where the winding number is positive, does not have it)
             if (ok && FullReading && givenWelded != null && (inputTouching || RepeatedTrianglesDropped > 0) && MinVolumeIoU > 0 && CancelF() == false) {
                 if (lacks_inside_out(given)) {

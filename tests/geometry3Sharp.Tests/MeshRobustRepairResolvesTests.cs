@@ -84,6 +84,7 @@ namespace geometry3Sharp.Tests
             add("Solidify", r.Solidify?.Result);
             add("AlphaWrap", r.AlphaWrap?.Result);
             add("Rounding", r.ExactResolveRounding?.Mesh);
+            add("Work", r.RetryCountedWork);
             return string.Join("\n", s);
         }
         static MeshRobustRepair AssertTheSame(DMesh3 input, string name, bool rejectTopologyChange = false)
@@ -297,6 +298,17 @@ namespace geometry3Sharp.Tests
                 MeshRobustRepairResolves.RefusalKey(a, a, false, false, 1, true, false), MeshRobustRepairResolves.RefusalKey(a, a, false, false, 1, true, true) };
             Assert.Equal(keys.Length, keys.Distinct().Count());
             Assert.Equal(keys[0], MeshRobustRepairResolves.RefusalKey(MeshRobustRepairResolves.Key(Box(Vector3d.Zero, 2)), a, false, false, 1, false, false));
+        }
+
+        /// <summary> parts far apart: an attempt that takes a kept resolve edits its own copy of the result, and the rounding it reports holds that copy, as without the shortcuts </summary>
+        [Fact]
+        public void AKeptResolve_ReportsTheMeshThatItsAttemptEdited()
+        {
+            DMesh3 far = Soup(Crossing(), 4, 1e-11);
+            foreach (int vid in far.VertexIndices())
+                far.SetVertex(vid, far.GetVertex(vid) + new Vector3d(60, 0, 0));
+            MeshRobustRepair r = AssertTheSame(Joined(Soup(Crossing(), 3, 1e-11), far), "far");
+            Assert.True(r.ResolvesKept > 0);
         }
     }
 }

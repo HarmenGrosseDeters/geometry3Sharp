@@ -19,6 +19,8 @@ namespace gs
             public ExactMeshBoolean.BooleanStatus Status;
             public MeshRoundingRepair Rounding;
             public int UsedSelfPairs;
+            /// <summary> Rounding.Mesh is Result, the same object </summary>
+            public bool RoundingHoldsResult;
         }
 
         /// <summary> what a refused resolve reports </summary>
@@ -47,9 +49,13 @@ namespace gs
             if (kept.TryGetValue(key, out Outcome o)) {
                 ++Hits;
                 o.Result = o.Result == null ? null : new DMesh3(o.Result);
+                // (the rounding's mesh is the result, which the caller edits: the copy here, as for a resolve computed now)
+                if (o.RoundingHoldsResult)
+                    o.Rounding = o.Rounding.WithMesh(o.Result);
                 return o;
             }
             o = Run(resolve);
+            o.RoundingHoldsResult = o.Result != null && o.Rounding != null && ReferenceEquals(o.Rounding.Mesh, o.Result);
             Outcome copy = o;
             copy.Result = o.Result == null ? null : new DMesh3(o.Result);
             kept[key] = copy;

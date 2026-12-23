@@ -894,6 +894,9 @@ namespace g3
         internal DMesh3 CertificateAssembled;
         /// <summary> time per phase, for diagnostics </summary>
         public Dictionary<string, long> PhaseMilliseconds = new Dictionary<string, long>();
+        // tests: the comparer of PhaseMilliseconds in the next Compute (null: the default one). It is asked when a phase is written, so a test can
+        // act at the end of a phase, on the thread of Compute (Harness/CancelAtLap.cs)
+        internal IEqualityComparer<string> PhaseNamesForTests;
         /// <summary> sizes of the intermediate results, for diagnostics </summary>
         public Dictionary<string, long> Counts = new Dictionary<string, long>();
         /// <summary> bytes allocated per phase (by all threads; 0 on netstandard2.0), for profiling </summary>
@@ -1197,7 +1200,7 @@ namespace g3
                 UlpFactor = like.UlpFactor, AbsoluteTolerance = like.AbsoluteTolerance,
                 MaxDisplacement = like.MaxDisplacement, DegenerateArea = like.DegenerateArea, DegenerateAreaDiagonal = like.DegenerateAreaDiagonal, MaxPairTests = like.MaxPairTests,
                 PairTestsDefectScale = like.PairTestsDefectScale, PairTestsMaxGrowth = like.PairTestsMaxGrowth,
-                KeepWhenEmptied = like.KeepWhenEmptied, ConflictSearch = conflictSearch, OrderVariant = variant
+                KeepWhenEmptied = like.KeepWhenEmptied, RemoveMisplacedParts = like.RemoveMisplacedParts, ConflictSearch = conflictSearch, OrderVariant = variant
             };
         }
 
@@ -1253,7 +1256,7 @@ namespace g3
             SheetWitnessPoint = Vector3d.Zero;
             SheetConflictingCells = SheetUncutCells = 0;
             sheetRole = null;
-            PhaseMilliseconds = new Dictionary<string, long>();
+            PhaseMilliseconds = new Dictionary<string, long>(PhaseNamesForTests);
             PhaseAllocatedBytes = new Dictionary<string, long>();
             Counts = new Dictionary<string, long>();
             var inputClock = new PhaseClock(PhaseMilliseconds, PhaseAllocatedBytes);
@@ -1634,6 +1637,7 @@ namespace g3
                 DMesh3 beforeRepair = RoundingRetryOrders > 0 ? new DMesh3(Result, false, MeshComponents.VertexNormals) : null;
                 Rounding = new MeshRoundingRepair(Result) {
                     SharedPositionsTouch = true, FixedVertexF = (v) => v < fixedV.Length && fixedV[v], FixedWhereCoarse = false,
+                    RemoveMisplacedParts = true,
                     PointIdF = (v) => v < pointId.Length ? pointId[v] : -1, ConflictSearch = RoundingConflictSearch ?? StrictRounding,
                     // (the input points are doubles, so the rounding leaves them where they are: the triangles with three
                     // of them are exact triangles of the arrangement)

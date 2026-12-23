@@ -61,6 +61,8 @@ public class LostVolumeTests
         Assert.True(wrap.Compute());
         LostVolume.Result r = LostVolume.Measure(input, wrap.Result);
         Assert.True(verdict == r.Verdict, r.ToString());
+        LostVolume.Result fast = LostVolume.Measure(input, wrap.Result, verdictOnly: true);
+        Assert.True(verdict == fast.Verdict, fast.ToString());
         if (shape == "plates") Assert.InRange(r.OfSolid, 0.8, 1.0);
         if (shape == "plates that meet") Assert.Equal((0.0, 0.0, 0.0), (r.OfSolid, r.OfPossible, r.ByRays));
     }
@@ -153,6 +155,21 @@ public class LostVolumeTests
         Assert.InRange(r.ToPart, 0.001, LostVolume.MaxLost);
         Assert.False(r.TooMuch);
     }
+
+    // The full measure stops at 20,000 points of the part; the limit is 5 %
+    [Theory]
+    [InlineData(0, 0, 0, 100, false)]         // too few points to be sure of anything
+    [InlineData(0, 0, 0, 1000, true)]         // nothing lost
+    [InlineData(0, 0, 900, 1000, true)]
+    [InlineData(45, 0, 900, 1000, false)]     // near the limit
+    [InlineData(500, 0, 900, 1000, true)]     // hollow
+    [InlineData(20, 0, 20, 1000, false)]      // all of the few solid points: surely above 5 % of those, but of the part it is near
+    [InlineData(20, 0, 20, 10000, true)]      // surely less than 5 % of the part
+    [InlineData(0, 500, 900, 1000, true)]     // unclear
+    [InlineData(45, 500, 900, 1000, false)]   // hollow or unclear is still open
+    [InlineData(0, 50, 900, 1000, false)]     // unclear or kept is still open
+    public void ItStopsOnlyWhenTheVerdictIsSure(long lost, long possible, long solid, double ofPart, bool sure) =>
+        Assert.Equal(sure, LostVolume.IsSure(lost, possible, solid, ofPart));
 
     [Fact]
     public void ItIsTheSameTwice()
