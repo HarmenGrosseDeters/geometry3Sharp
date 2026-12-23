@@ -203,6 +203,65 @@ namespace geometry3Sharp.Tests
             return MeshRobustRepairLostSheets.BoundASolid(all, input, parts, () => false);
         }
 
+        // a lost part is a group of surfaces whose boxes meet: a small solid on a much larger leaf is part of it, also where they share a corner or the solid is stored as loose triangles
+        [Fact]
+        public void ASmallSolidOnALargeLeaf_IsNoLooseSheet()
+        {
+            DMesh3 loose(DMesh3 m)
+            {
+                var s = new DMesh3();
+                foreach (int t in m.TriangleIndices()) {
+                    Index3i v = m.GetTriangle(t);
+                    s.AppendTriangle(s.AppendVertex(m.GetVertex(v.a)), s.AppendVertex(m.GetVertex(v.b)), s.AppendVertex(m.GetVertex(v.c)));
+                }
+                return s;
+            }
+            DMesh3 body = Box(0, 2), solid = Box(5.2, 0.02);
+            foreach (DMesh3 small in new[] { solid, loose(solid) }) {
+                MeshTransforms.Translate(small, 0, 0.2, 0.1 + 0.0101);       // (just above the leaf)
+                Assert.True(Bounds(body, Join(Sheet(5), small)));
+                Assert.True(Bounds(body, Join(small, Sheet(5))));
+                MeshTransforms.Translate(small, -0.21, -0.21, -0.0201);      // (beside it, a corner at a corner of the leaf)
+                var corner = new Vector3d(5, 0, 0.1);
+                foreach (int v in small.VertexIndices())
+                    if (small.GetVertex(v).Distance(corner) < 1e-9)
+                        small.SetVertex(v, corner);
+                Assert.Contains(small.Vertices(), v => v == corner);
+                Assert.True(Bounds(body, Join(Sheet(5), small)));
+            }
+            // six separate walls on it
+            DMesh3 walls = Walls(5.2, 0.02, 0.01, false);
+            MeshTransforms.Translate(walls, 0, 0.2, 0.1 + 0.0101);
+            Assert.True(Bounds(body, Join(Sheet(5), walls)));
+            Assert.False(Bounds(body, Join(Sheet(5), Sheet(5.2, 0.02))));
+            // through the pipeline
+            foreach (bool open in new[] { false, true }) {
+                DMesh3 box = Box(5.2, 0.02);
+                if (open)
+                    box.RemoveTriangle(3);
+                MeshTransforms.Translate(box, 0, 0.2, 0.1 + 0.0101);
+                var p = new SolidBooleanPipeline(Open(Sheet(5), box), Tool(), Ops.Union) { RepairOnRefusal = true };
+                p.RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount == 12) return; r.RepairF = m => Box(0, 2); r.PassThroughCleanParts = false; };
+                bool ok = p.Compute();
+                Assert.True(!ok || Invariance.Volume(p.Result) > 8.5 + 7e-6, "open " + open + ": the small box is missing");
+            }
+        }
+
+        // a lost part is a group of pieces whose boxes meet: the solid on a leaf is asked too, though the largest triangles are those of the leaf
+        [Theory]
+        [InlineData("clean")] [InlineData("inside out")] [InlineData("soup")]
+        public void ASmallSolidOnALeaf_IsNoLooseSheet(string kind)
+        {
+            foreach (double z in new[] { 0.101, 0.09, -0.101 }) {
+                DMesh3 leaf = Sheet(4, 2.4), solid = Box(5, 0.2);
+                MeshTransforms.Translate(leaf, -0.2, -1.2, z - leaf.CachedBounds.Center.z);
+                if (kind == "inside out") solid.ReverseOrientation();
+                if (kind == "soup") solid = MeshRobustRepairNamedLostPartsTests.Unjoined(solid);
+                Assert.False(Bounds(Box(0, 2), leaf));
+                Assert.True(Bounds(Box(0, 2), Join(leaf, solid)), z.ToString());
+            }
+        }
+
         // what the winding number alone, or the rays alone, would get wrong
         [Fact]
         public void LayersOfASheet_BoundNothing_AndShellsInEachOther_Do()

@@ -92,6 +92,28 @@ namespace geometry3Sharp.Tests
             Assert.Equal(volume, new DSubmesh3(r.Mesh, r.Mesh.TriangleIndices().Where(t => r.Mesh.GetTriCentroid(t).x > 2)).SubMesh is DMesh3 s ? Invariance.Volume(s) : 0, 0.02 * volume);
         }
 
+        // what is measured of the result is measured of the completed one, not of the refused one: the added surface is the lid over a hole in the ball, a smaller share with the box beside it
+        [Fact]
+        public void AddedSurfaceAndLostSurface_AreThoseOfTheCompletedResult()
+        {
+            DMesh3 input = Join(Holed(Ball(0, 1), 60), Box(3, 0.6)), ball = Ball(0, 1);
+            MeshRobustRepair before = Losing(input, false), r = Losing(input), lost = Losing(input);
+            before.MeasureAddedSurface = r.MeasureAddedSurface = lost.MeasureAddedSurface = true;
+            r.MarkLostSurface = lost.MarkLostSurface = lost.RepairLostSurface = true;
+            Assert.False(before.Apply());
+            Assert.InRange(before.AddedSurfaceShare, 0.02, 0.2);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(1, r.LostPartsPutBack);
+            double lid = before.AddedSurfaceShare * Invariance.Area(ball) / Invariance.Area(r.Mesh);
+            Assert.InRange(r.AddedSurfaceShare / lid, 0.98, 1.02);
+            Assert.Equal(0, r.LostSurfaceShare, 1e-3);
+            // nothing is lost in the completed result, so no other attempt runs
+            Assert.True(lost.Apply(), lost.ResultReason);
+            Assert.Equal(MeshRobustRepair.LostSurfaceAttempts.None, lost.LostSurfaceAttempt);
+            Assert.Equal(1, lost.LostPartsPutBack);
+            Same(r.Mesh, lost.Mesh);
+        }
+
         [Fact]
         public void EveryLostSolid_IsPutBack()
         {
