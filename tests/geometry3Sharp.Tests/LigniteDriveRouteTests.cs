@@ -131,6 +131,23 @@ namespace g3.Tests
             Assert.Equal(fresh.NearestRoute, after.NearestRoute);
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void LaddersSideBySide_GiveTheSameAnswerEveryTime(bool ramp)
+        {
+            // neither case is settled by the first search, so the searches of all factors run in parallel
+            var store = PlateauStore(rampDeg: 5.7, rampWidth: 16.0, ramp: ramp);
+            var first = new TerrainRouteGrid().Plan(store, Start, Above, Limit);
+            Assert.Equal(ramp, first.Route != null);
+            for (int k = 0; k < 10; ++k) {
+                var again = new TerrainRouteGrid().Plan(store, Start, Above, Limit);
+                Assert.Equal(first.Route, again.Route);
+                Assert.Equal(first.NearestRoute, again.NearestRoute);
+                Assert.Equal(first.MissingM, again.MissingM);
+            }
+        }
+
         [Fact]
         public void CancelledSearch_Throws_AndLeavesTheGridUsable()
         {

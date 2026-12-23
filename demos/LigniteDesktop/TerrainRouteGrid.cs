@@ -67,31 +67,54 @@ namespace LigniteDesktop
             double Tan(double factor) => Math.Tan(maxSlopeDeg * factor * Math.PI / 180.0);
             lock (_sync) {
                 Update(s, ct);
+                _s = s; _jointTan = Math.Tan(limit * Math.PI / 180.0);
                 start = NodeAt(from); goal = NodeAt(to);
 
                 int near90 = start;
                 bool anyPathAt90 = true;
-                // the factors of TerrainPlanner.Plan, then the limit itself before saying no (every finished route is measured against the limit)
-                foreach (double factor in new[] { 0.9, 0.8, 0.7, 1.0 }) {
-                    if (found != null) break;
-                    if (factor < 0.9 && !anyPathAt90) continue;   // a smaller factor only removes moves
-                    var banned = new HashSet<long>();             // moves around which a finished route broke the limit
-                    for (int round = 0; round < MaxRepairs; ++round) {
-                        var nodes = Search(start, goal, Tan(factor), banned, ct, out int near, out var toNear);
-                        if (factor == 0.9 && round == 0) { near90 = near; toNear90 = nodes ?? toNear; anyPathAt90 = nodes != null; }
-                        if (nodes == null) {
-                            if (round == 0 && factor < 0.9) anyPathAt90 = false;   // no path even before a ban: a smaller factor has none either
-                            break;
-                        }
-                        anyPath = true;
-                        var path = TerrainPlanner.FinishRoute(s, from, to, nodes, Tan(factor), limit, out double g);
-                        if (path != null) { found = path; foundGrade = g; break; }
-                        ct.ThrowIfCancellationRequested();
-                        if (BanSteepMoves(s, nodes, limit, banned) == 0) break;
+                // the factors of TerrainPlanner.Plan, then the limit itself before saying no (every finished route is measured against the limit).
+                // The first search is nearly always enough. Only when it is not, the ladders of all factors run side by side, and the first factor
+                // in this order that has a route wins, as if they ran one after the other.
+                double[] factors = { 0.9, 0.8, 0.7, 1.0 };
+                var first = new Ladder();
+                Round(s, from, to, start, goal, Tan(factors[0]), limit, first, ct);
+                if (first.Path == null) {
+                    near90 = first.Near; toNear90 = first.ToNear;
+                    var ladders = new Ladder[factors.Length];
+                    var stop = new CancellationTokenSource[factors.Length];
+                    for (int k = 0; k < factors.Length; ++k) {
+                        ladders[k] = k == 0 ? first : new Ladder();
+                        stop[k] = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     }
+                    // no path at 0.9 even before a ban: a smaller factor only removes moves, so it has none either
+                    if (!first.HadPath) { stop[1].Cancel(); stop[2].Cancel(); }
+                    try {
+                        Parallel.For(0, factors.Length, new ParallelOptions { CancellationToken = ct }, k => {
+                            var ladder = ladders[k];
+                            try {
+                                while (!ladder.Done) {
+                                    stop[k].Token.ThrowIfCancellationRequested();
+                                    Round(s, from, to, start, goal, Tan(factors[k]), limit, ladder, stop[k].Token);
+                                }
+                                if (ladder.Path != null)
+                                    for (int later = k + 1; later < factors.Length; ++later) stop[later].Cancel();
+                            } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+                        });
+                    } finally {
+                        foreach (var c in stop) c.Dispose();
+                    }
+                    foreach (var ladder in ladders) {
+                        anyPath |= ladder.HadPath;
+                        if (ladder.Path != null) { found = ladder.Path; foundGrade = ladder.Grade; break; }
+                    }
+                } else {
+                    near90 = first.Near;
+                    anyPath = first.HadPath;
+                    found = first.Path; foundGrade = first.Grade;
                 }
 
                 end = Position(near90);
+                _s = null;   // do not keep the terrain copy alive between clicks
             }
 
             // The 8 m nodes of this grid lie elsewhere than those of TerrainPlanner.Plan's window, and now and then only one of the two hits a narrow
@@ -124,8 +147,64 @@ namespace LigniteDesktop
             return result;
         }
 
+        /// <summary> The searches at one factor: each round bans what the last finished route broke the limit on. </summary>
+        sealed class Ladder
+        {
+            public readonly HashSet<long> Banned = new HashSet<long>();
+            public int Rounds, Near;
+            public bool Done, HadPath;
+            public List<Vector2> Path, ToNear;
+            public double Grade;
+        }
+
+        /// <summary> One search of a ladder; true if it ended the ladder (a route, or nothing left to try). </summary>
+        bool Round(DgmTileStore s, Vector2 from, Vector2 to, int start, int goal, double tanMax, double limit, Ladder ladder, CancellationToken ct)
+        {
+            var nodes = Search(start, goal, tanMax, ladder.Banned, ct, out int near, out var toNear);
+            if (ladder.Rounds++ == 0) { ladder.Near = near; ladder.ToNear = nodes ?? toNear; }   // a path whose finished route fails can still be offered up to its last node
+            if (nodes == null) return ladder.Done = true;
+            ladder.HadPath = true;
+            bool last = ladder.Rounds >= MaxRepairs;
+            // where already the plain line through the nodes breaks the limit, search again before the costly shortening
+            var raw = new List<Vector2> { from };
+            raw.AddRange(nodes);
+            raw.Add(to);
+            if (!last && TerrainPlanner.MaxGradeDeg(s, TerrainPlanner.Resample(raw, 6f)) > limit && BanSteepMoves(s, nodes, limit, ladder.Banned) > 0) return false;
+            ct.ThrowIfCancellationRequested();
+            ladder.Path = TerrainPlanner.FinishRoute(s, from, to, nodes, tanMax, limit, out ladder.Grade);
+            if (ladder.Path != null) return ladder.Done = true;
+            ct.ThrowIfCancellationRequested();
+            return ladder.Done = BanSteepMoves(s, nodes, limit, ladder.Banned) == 0 || last;
+        }
+
         const int MaxRepairs = 6;
         const float DetourRatio = 1.5f;
+
+        DgmTileStore _s;
+        double _jointTan;
+
+        /// <summary> The one thing a move test does not see: the gradient over 3 to 6 m across the joint of two moves, as the contract measures it. </summary>
+        bool JointOk(int a, int b, int c)
+        {
+            Vector2 pa = Position(a), pb = Position(b), pc = Position(c);
+            Vector2 back = Vector2.Normalize(pa - pb) * 1.5f, ahead = Vector2.Normalize(pc - pb) * 1.5f;
+            Span<float> z = stackalloc float[7];
+            z[3] = _h[b];
+            for (int k = 1; k <= 3; ++k) {
+                z[3 - k] = _s.SampleHeight(pb.X + back.X * k, pb.Y + back.Y * k);
+                z[3 + k] = _s.SampleHeight(pb.X + ahead.X * k, pb.Y + ahead.Y * k);
+            }
+            for (int i = 0; i < 3; ++i)
+                for (int j = Math.Max(4, i + 2); j <= Math.Min(6, i + 4); ++j)
+                    if (Math.Abs(z[j] - z[i]) > _jointTan * 1.5 * (j - i)) return false;
+            return true;
+        }
+
+        int EdgeIndex(int a, int b)
+        {
+            int lo = Math.Min(a, b), d = Math.Max(a, b) - lo;
+            return 4 * lo + (d == 1 ? 0 : d == _nx ? 1 : d == _nx + 1 ? 2 : 3);
+        }
 
         long Move(int a, int b) => (long)Math.Min(a, b) * _h.Length + Math.Max(a, b);
 
@@ -268,6 +347,9 @@ namespace LigniteDesktop
                     double rel = slope / tanMax, relG = gr / (tanMax * 1.5);
                     float ng = g[cur] + (float)(dist * (1.0 + 3.0 * rel * rel + 2.0 * relG * relG));
                     if (ng < g[n]) {
+                        // two steep moves can each pass and still break the limit across their joint
+                        if (parent[cur] >= 0 && MathF.Max(_fine[4 * (AtTarget[k] ? n : cur) + Slot[k]], _fine[EdgeIndex(parent[cur], cur)]) > 0.8 * _jointTan
+                            && !JointOk(parent[cur], cur, n)) continue;
                         g[n] = ng; parent[n] = cur;
                         float hx = (gi - ni) * Cell, hy = (gj - nj) * Cell;
                         open.Enqueue(n, ng + MathF.Sqrt(hx * hx + hy * hy));
