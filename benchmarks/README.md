@@ -35,6 +35,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [EndToEndBoolean](EndToEndBoolean/README.md) | Random Thingi10K pairs as they are in the file, defective ones included: import, repair, boolean, judged by libigl's winding number; ours vs. Manifold and MeshFix + Manifold |
 | [OpenScadComparison](OpenScadComparison/README.md) | clean-room `.csg` evaluator (`ExactMeshBoolean`, `ConvexHull3`) and black-box OpenSCAD (Manifold/CGAL) comparison with identical leaf tessellation |
 | [BooleanInputOrder](BooleanInputOrder/README.md) | `ExactMeshBoolean` and `SolidBooleanPipeline` under reorderings of the input triangles and vertex ids, stage by stage, on procedural near-coincident plates |
+| [BooleanBreeder](BooleanBreeder/README.md) | evolutionary search (MAP-Elites) for wrong results of `ExactMeshBoolean` and its rounding repair, against random scenes and the generators of the tests (#3569) |
 | [BooleanVolumeGradient](BooleanVolumeGradient/README.md) | `BooleanVolumeGradient`: its cost against the boolean, `RetainClassification`, and the default path before / after the change |
 | [Boolean30Prestudy](Boolean30Prestudy/README.md) | Stage profiling and measurement probes for Exact Boolean 3.0 |
 | [ExactHotspotsStudy](ExactHotspotsStudy/README.md) | Research probes of docs/research/EXACT_HOTSPOTS_STUDY_2026-11.md: the exact `orient3d` stage histogram, the repetition of the rounding repair's tri-tri tests, and a pair-cache spike (temporary library patch, not committed) |
