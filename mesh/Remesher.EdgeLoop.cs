@@ -131,7 +131,7 @@ namespace g3 {
                 else
                     vNewPos = get_projected_collapse_position(iKeep, vNewPos);
 
-                if (KeepNarrowGaps && (collapse_turns_triangle(a, b, ref vNewPos) || collapse_turns_triangle(b, a, ref vNewPos)))
+                if (KeepNarrowGaps && collapse_turns_triangle(iCollapse, iKeep, ref vNewPos))
                     goto abort_collapse;
 
                 if (SeparateSweeps && collapse_creates_long_edge(a, b, ref vNewPos, maxEdgeLen))

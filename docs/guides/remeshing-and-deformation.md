@@ -63,7 +63,8 @@ A fixed count of 7 passes is a good start for a target near the input's edge len
   - Coarse fixed borders: with `MinTriangleQuality` an edge beside a longer edge that may not be split stays unsplit if a split would only flatten the triangle there, so some edges beside such a border stay long.
 - **`KeepNarrowGaps` (opt-in, default false):** Stays closer to the surface, so that narrow gaps stay open and thin walls keep their thickness.
   - Smoothing moves a vertex only within its tangent plane (not with a `CustomSmoothF`). A collapse keeps one of the two vertices and is refused if it would turn a triangle by more than 20 degrees.
-  - On 200 Thingi10K models, 88 % fewer sample points in narrow gaps end up filled and 77 % fewer in thin walls end up outside. It costs about 12 % more triangles and time per model, and slightly less regular triangles.
+  - Gain: on two sets of 200 Thingi10K models, 88 % and 85 % fewer sample points in narrow gaps end up filled, and 77 % and 69 % fewer in thin walls end up outside.
+  - Price: about 12 % more triangles and 12 to 15 % more time per model; 1.3 to 2.4 percentage points fewer edges near the target length.
   - No guarantee: a gap far narrower than the target edge length can still close where creases meet. `g3cli remesh --keep-gaps`.
 - **`ApplySafePreset()` (opt-in):** Sets `MinTriangleQuality = 0.2` and `PreventSelfIntersections = true`.
 - **`GuardedRemesh.Run(mesh, make, run)`:** Runs the remesher without `PreventSelfIntersections`, tests the result exactly and remeshes the input again with the guard only if the result has a crossing that the input did not have (`GuardedRemeshStatus` says which).

@@ -102,11 +102,13 @@ namespace geometry3Sharp.Tests
             Assert.False(r.collapse_turns_triangle(0, 1, ref p));
         }
 
-        // a short edge across the ridge of a roof (90 degrees): refused whichever end it would keep
+        // a short edge across the ridge of a roof (90 degrees): refused whichever id the ridge vertex has, also if the other end is fixed
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void CollapseOverARidge_IsRefusedFromBothSides(bool turnedIds)
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        public void CollapseOverARidge_IsRefusedFromBothSides(bool turnedIds, bool isFixed)
         {
             var m = new DMesh3();
             // ridge along y through (0, y, 0), slopes down to both sides; S on the left slope, 0.64 beside the ridge vertex R
@@ -119,6 +121,8 @@ namespace geometry3Sharp.Tests
                 var c = new DMesh3(m);
                 var r = new Remesher(c) { KeepNarrowGaps = keep, MinTriangleQuality = 0, EnableFlips = false, EnableSplits = false, EnableSmoothing = false };
                 r.MinEdgeLength = 0.7; r.MaxEdgeLength = 10;
+                r.SetExternalConstraints(new MeshConstraints());
+                if (isFixed) r.Constraints.SetOrUpdateVertexConstraint(id[1], VertexConstraint.Pinned);
                 r.BasicRemeshPass();
                 bool ridgeCut = !c.Vertices().Any(p => p.Length < 1e-12);
                 if (!keep) Assert.Equal(5, c.VertexCount);
