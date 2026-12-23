@@ -570,3 +570,12 @@ The row has the columns of `tetfile`: id, `KEEP`, 0, `Done` or the refusal, inpu
 input, distance input to boundary (both over the diagonal, upper bounds), worst and 1st percentile of the smallest dihedral angle, then the count of tets below 5°, the counts
 of the mesher and the validity check. `cdt` compares the exact mesher with the reference (`TetCdtReference`, `G3_FLIP=1e-6 G3_EXPORT=<file>`): the same tets on
 7 of 7 closed Thingi10K models (51807, 37179, 37622, 635747, 70379, 1018274, 68659), 4 to 9 times faster (2026-12-22).
+
+## Mode `honest`: does the default mesher follow its input (#2964)
+
+```
+dotnet run -c Release --project benchmarks/TetMeshBenchmark -- honest <mesh|slab|cube|sphere> [id] [relativeAlpha relativeOffset]
+```
+
+One row: id, status, input triangles, closed, thickness (2 V / A over the diagonal), tets, seconds, seconds of `TetMeshFidelity.Measure`, volume drift, estimate by area times distance
+(dropped: up to 2.3 times too small), excess volume by winding number samples, its seconds, the vertex distances over the diagonal, input components, then `Judge`: volume error, surface distance over the diagonal, topology, seconds, finer tries (`default` as fourth argument: the library as shipped, else without its limit). Numbers: issue 2964.

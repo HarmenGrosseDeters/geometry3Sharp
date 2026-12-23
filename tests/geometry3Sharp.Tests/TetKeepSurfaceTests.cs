@@ -521,6 +521,24 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TheVolumeCheckHoldsHereToo_WithoutFinerTries()
+        {
+            // a recut without its limit takes a third of the plate away: refused after one run, a finer wrap does not exist here
+            double[] x = { 1, -0.3, -0.2, 1, -1, -0.1, 0.1, -1 }; const double thickness = 1e-6; var v = new List<Vector3d>();
+            for (int k = 0; k < 2; ++k) for (int i = 0; i < 4; ++i) v.Add(new Vector3d(x[2 * i], x[2 * i + 1], 0) * (1 + 10 * k * thickness) + new Vector3d(0, 0, k * thickness));
+            DMesh3 m = Mesh(v, new[] { 0, 2, 1, 4, 5, 6, 0, 3, 2, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7 });
+            MeshTetrahedralization tm = Run(m, t => { t.Improve = false; t.KeepSurfaceMaxVolumeChange = 1; });
+            Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status); Assert.NotNull(tm.Result); Assert.False(tm.Counts.ContainsKey("fidelity_retries"));
+        }
+
+        [Fact]
+        public void HollowSpacesStayEmpty_AlsoWithFillEnclosedCavities()
+        {
+            DMesh3 m = Shape("hollow"); MeshTetrahedralization tm = Run(m, t => t.FillEnclosedCavities = true);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status); Assert.Equal(TetMeshFidelity.TopologyResult.Same, tm.Fidelity.Topology); Assert.InRange(tm.Fidelity.VolumeError, 0, 1e-9);
+        }
+
+        [Fact]
         public void TheFlipsOfAPartShareItsVolumeLimit()
         {
             // a cone over a slanted grid cut along the long diagonals, every cell with one lifted corner: 16 flips that change the volume by h / 6 each
