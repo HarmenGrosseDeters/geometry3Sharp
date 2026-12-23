@@ -119,6 +119,18 @@ static class Program
                 row["wrap_coarsening"] = repair.AlphaWrapCoarsening;
             }
             DMesh3 result = repair.Mesh;
+            // (run branch: the same repair without its last step, in the same process)
+            row["resolved"] = repair.SolidifyResolved;
+            row["put_back"] = repair.LostPartsPutBack;
+            row["hash"] = HashOf(result);
+            var before = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
+            typeof(MeshRobustRepair).GetField("NoCompletion", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(before, true);
+            sw.Restart();
+            row["before_apply"] = before.Apply();
+            row["before_ms"] = sw.ElapsedMilliseconds;
+            row["before_reason"] = Head(before.ResultReason);
+            row["before_hash"] = HashOf(before.Mesh);
+            Console.Error.WriteLine("before_done ms=" + sw.ElapsedMilliseconds);
             row["tris_out"] = result?.TriangleCount ?? 0;
             string notClean = result == null || result.TriangleCount == 0 ? "empty" : MeshRobustRepair.NotCleanReason(result, true);
             if (!string.IsNullOrEmpty(notClean)) row["not_clean"] = Head(notClean);
@@ -135,6 +147,14 @@ static class Program
     // the measures of a result against the input (all below the repair itself: they also judge the result of another tool)
     // (stderr markers: a case that times out has no row, and the last marker names the stage it hung in; see #2818)
     static readonly Stopwatch measureClock = Stopwatch.StartNew();
+    static string HashOf(DMesh3 m)
+    {
+        if (m == null) return "null";
+        using var h = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); h.AppendData(BitConverter.GetBytes(v)); h.AppendData(BitConverter.GetBytes(p.x)); h.AppendData(BitConverter.GetBytes(p.y)); h.AppendData(BitConverter.GetBytes(p.z)); }
+        foreach (int t in m.TriangleIndices()) { Index3i tv = m.GetTriangle(t); h.AppendData(BitConverter.GetBytes(tv.a)); h.AppendData(BitConverter.GetBytes(tv.b)); h.AppendData(BitConverter.GetBytes(tv.c)); }
+        return Convert.ToHexString(h.GetHashAndReset()).Substring(0, 16);
+    }
     static void Mark(string stage) { Console.Error.WriteLine("measure_stage " + stage + " t_ms=" + measureClock.ElapsedMilliseconds); }
 
     static void Measure(Dictionary<string, object> row, DMesh3 mesh0, DMesh3 result, double diag, double budget)
