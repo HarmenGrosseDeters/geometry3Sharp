@@ -219,9 +219,11 @@ namespace gs
             if (parts.Count < 2)
                 return 0;
             Dictionary<(Vector3d, Vector3d, Vector3d), int> kept = trianglesByPosition(given), now = trianglesByPosition(repaired);
-            var before = new Dictionary<(Vector3d, Vector3d, Vector3d), int>();      // the triangles of the components looked at so far
             int count = parts.Count;
             var way = new double[count];
+            double[] area = new double[count], found = new double[count], round = new double[count];
+            // the triangles in places where some of the components run as in the input and some do not: they do not say by themselves which
+            var some = new List<((Vector3d, Vector3d, Vector3d) place, int flips, double size)>[count];
             var hollow = new bool[count];       // may be a hollow space: it is a component of the input and encloses something
             var unclear = new bool[count];      // too little of it is kept to say so
             var box = new AxisAlignedBox3d[count];
@@ -229,7 +231,7 @@ namespace gs
             DMeshAABBTree3 givenTree = null;
             for (int k = 0; k < count; ++k) {
                 box[k] = AxisAlignedBox3d.Empty;
-                double area = 0, volume = 0, found = 0, moved = 0, against = 0;
+                double volume = 0, moved = 0, against = 0;
                 Vector3d origin = repaired.GetTriCentroid(parts[k].Indices[0]);
                 foreach (int t in parts[k].Indices) {
                     Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
@@ -238,7 +240,7 @@ namespace gs
                     box[k].Contain(b);
                     box[k].Contain(c);
                     double size = repaired.GetTriArea(t);
-                    area += size;
+                    area[k] += size;
                     volume += (a - origin).Dot((b - origin).Cross(c - origin));
                     kept.TryGetValue(FromTheLeast(a, b, c), out int same);
                     kept.TryGetValue(FromTheLeast(a, c, b), out int turned);
@@ -253,22 +255,47 @@ namespace gs
                         against += cos < -0.9 ? size : 0;
                         continue;
                     }
-                    found += size;
+                    found[k] += size;
                     // (more triangles in this place than the input has: the repair made one of them, eg the lid of an insert that lies in the wall of the hollow space around it. It says nothing about the direction)
                     now.TryGetValue(FromTheLeast(a, b, c), out int sameNow);
                     now.TryGetValue(FromTheLeast(a, c, b), out int turnedNow);
-                    // (as many of the copies in one place run against their way in the repaired mesh as in the input, the first ones: a solid that fills a hollow space exactly, a part stored more than once)
-                    before.TryGetValue(FromTheLeast(a, b, c), out int copy);
-                    before[FromTheLeast(a, b, c)] = copy + 1;
-                    if (sameNow + turnedNow <= same + turned)
-                        way[k] += (copy < turned ? -1 : 1) * size;
+                    if (sameNow + turnedNow > same + turned)
+                        continue;
+                    // (so many of those that run this way must run the other way, as the input has fewer. Not where two solids meet in a wall: there each has its own way)
+                    int flips = sameNow - same;
+                    if (flips > 0 && flips < sameNow) {
+                        if (some[k] == null)
+                            some[k] = new List<((Vector3d, Vector3d, Vector3d), int, double)>();
+                        some[k].Add((FromTheLeast(a, b, c), flips, size));
+                    } else
+                        way[k] += flips > 0 ? -size : size;
                 }
                 way[k] += moved - against;
-                found += moved + against;
-                double round = volume / (area * Math.Sqrt(area));       // 0.4 for a cube, 1e-6 for the slivers that the repair makes of loose triangles, rounding errors for a flat piece stored two-sided
-                bool encloses = round > 1e-10 && Math.Abs(way[k]) > 0.01 * area;       // (what the repair fills across a thin sliver lies near its other side: both ways)
-                hollow[k] = encloses && (found > 0.75 * area || found > 0.5 * area && round > 0.01);
-                unclear[k] = encloses && !hollow[k] && round > 1e-4;
+                found[k] += moved + against;
+                round[k] = volume / (area[k] * Math.Sqrt(area[k]));       // 0.4 for a cube, 1e-6 for the slivers that the repair makes of loose triangles, rounding errors for a flat piece stored two-sided
+            }
+            // Which of the components in such a place: first those whose other triangles say so (a solid that fills a part of a hollow space), then the first ones in the
+            // mesh (a solid that fills all of it, a part stored more than once: they are the same)
+            var taken = new Dictionary<(Vector3d, Vector3d, Vector3d), int>();
+            for (int pass = 0; pass < 2; ++pass)
+                for (int k = 0; k < count; ++k) {
+                    if (some[k] == null || pass == 0 && Math.Abs(way[k]) <= 0.01 * area[k])
+                        continue;
+                    double sum = 0;
+                    foreach (var x in some[k]) {
+                        taken.TryGetValue(x.place, out int used);
+                        bool against = pass == 0 ? way[k] < 0 : used < x.flips;
+                        if (against)
+                            taken[x.place] = used + 1;
+                        sum += against ? -x.size : x.size;
+                    }
+                    way[k] += sum;
+                    some[k] = null;
+                }
+            for (int k = 0; k < count; ++k) {
+                bool encloses = round[k] > 1e-10 && Math.Abs(way[k]) > 0.01 * area[k];       // (what the repair fills across a thin sliver lies near its other side: both ways)
+                hollow[k] = encloses && (found[k] > 0.75 * area[k] || found[k] > 0.5 * area[k] && round[k] > 0.01);
+                unclear[k] = encloses && !hollow[k] && round[k] > 1e-4;
             }
             if (Array.TrueForAll(way, w => w >= 0) || Array.TrueForAll(way, w => w <= 0))
                 return 0;

@@ -341,5 +341,80 @@ namespace geometry3Sharp.Tests
                 parts.Reverse();
             }
         }
+
+        // a box of n x n x height cells of side 2 / n, each with its own triangles
+        static DMesh3 CellBox(int n, int height, bool inward)
+        {
+            var m = new DMesh3();
+            var ids = new Dictionary<Vector3i, int>();
+            Func<int[], int> corner = c => {
+                var at = new Vector3i(c[0], c[1], c[2]);
+                if (ids.TryGetValue(at, out int v) == false)
+                    ids[at] = v = m.AppendVertex(2.0 / n * new Vector3d(c[0], c[1], c[2]));
+                return v;
+            };
+            int[] size = { n, n, height };
+            for (int axis = 0; axis < 3; ++axis)
+                foreach (bool far in new[] { false, true }) {
+                    int u = (axis + 1) % 3, w = (axis + 2) % 3;
+                    for (int i = 0; i < size[u]; ++i)
+                        for (int j = 0; j < size[w]; ++j) {
+                            var q = new int[4];
+                            for (int k = 0; k < 4; ++k) {
+                                var c = new int[3];
+                                c[axis] = far ? size[axis] : 0;
+                                c[u] = i + (k == 1 || k == 2 ? 1 : 0);
+                                c[w] = j + (k >= 2 ? 1 : 0);
+                                q[k] = corner(c);
+                            }
+                            bool way = far != inward;
+                            m.AppendTriangle(q[0], way ? q[1] : q[2], way ? q[2] : q[1]);
+                            m.AppendTriangle(q[0], way ? q[2] : q[3], way ? q[3] : q[2]);
+                        }
+                }
+            return m;
+        }
+
+        // a solid that fills a hollow space only in part, with most of its walls in common, in any order in the file: the rest stays hollow
+        [Fact]
+        public void InsertThatFillsMostOfAHollowSpace_LeavesTheRestHollow()
+        {
+            var body = new TrivialBox3Generator() { Box = new Box3d(Vector3d.One, 5 * Vector3d.One), NoSharedVertices = false }.Generate().MakeDMesh();
+            if (MeshMeasurements.VolumeArea(body, body.TriangleIndices(), body.GetVertex).x < 0)
+                body.ReverseOrientation();
+            foreach (int height in new[] { 1, 3, 4 }) {
+                DMesh3[] parts = { body, CellBox(4, 4, true), CellBox(4, height, false) };
+                foreach (int[] order in new[] { new[] { 0, 1, 2 }, new[] { 0, 2, 1 }, new[] { 2, 1, 0 }, new[] { 1, 2, 0 } }) {
+                    var file = new DMesh3();
+                    foreach (int k in order)
+                        MeshEditor.Append(file, parts[k]);
+                    file.RemoveTriangle(0);
+                    var far = new TrivialBox3Generator() { Box = new Box3d(100 * Vector3d.One, 0.5 * Vector3d.One), NoSharedVertices = false }.Generate().MakeDMesh();
+                    var p = new SolidBooleanPipeline(file, far, ExactMeshBoolean.Operations.Union) { InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair };
+                    Assert.True(p.Compute(), p.Error);
+                    double volume = MeshMeasurements.VolumeArea(p.Result, p.Result.TriangleIndices(), p.Result.GetVertex).x;
+                    Assert.Equal(1000 - 8 + 2.0 * height + 1, volume, 6);
+                }
+            }
+        }
+
+        // solids side by side in a body, each with its walls in common with the next: the one in the middle has no wall alone, and it is no hollow space
+        [Theory]
+        [InlineData(0)]
+        [InlineData(13)]
+        [InlineData(27)]
+        public void ABlockOfSolidsWithCommonWalls_StaysSolid(int damaged)
+        {
+            var parts = new List<DMesh3>();
+            for (int i = 0; i < 27; ++i) {
+                parts.Add(CellBox(1, 1, false));
+                MeshTransforms.Translate(parts[i], 2 * new Vector3d(1 + i % 3, 1 + i / 3 % 3, 1 + i / 9));
+            }
+            parts.Add(Box(0, 10));
+            parts[damaged] = Open(parts[damaged]);
+            Assert.Equal(503, Volume(Join(parts.ToArray())), 6);
+            parts.Reverse();
+            Assert.Equal(503, Volume(Join(parts.ToArray())), 6);
+        }
     }
 }
