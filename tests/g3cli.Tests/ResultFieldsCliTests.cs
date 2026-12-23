@@ -114,6 +114,48 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Repair_ARefusal_NamesTheLostParts()
+        {
+            // a box without one side and two loose open sheets apart: refused, as the sheets have no place in a solid
+            DMesh3 a = TestMeshes.CubeMesh(Vector3d.Zero);
+            foreach (int t in a.TriangleIndices().Take(2).ToList())
+                a.RemoveTriangle(t, true, false);
+            a = new DMesh3(a, true);
+            foreach (var (x, radius) in new[] { (-4.0, 0.01), (4.0, 0.02) }) {
+                int o = a.AppendVertex(new Vector3d(x, 3, 3));
+                var v = Enumerable.Range(0, 8).Select(i => a.AppendVertex(new Vector3d(x + radius * Math.Cos(Math.PI * i / 4), 3 + radius * Math.Sin(Math.PI * i / 4), 3))).ToArray();
+                for (int i = 0; i < 8; ++i)
+                    a.AppendTriangle(o, v[i], v[(i + 1) % 8]);
+            }
+            string input = m.Path_("loose.obj");
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, a, WriteOptions.Defaults).code);
+            var (exit, r) = Run("repair", input, m.Path_("loose_out.obj"), "--compact");
+            Assert.Equal(ResultCodes.ExitCode("operation_failed"), exit);
+            Assert.Equal("lost_far_open_part", S(r["result_code"]));
+            Assert.Equal(2, I(r["lost_part_count"]));
+            var parts = r["lost_parts"].AsArray();
+            Assert.Equal(2, parts.Count);
+            Assert.All(parts, p => Assert.True(B(p["open"])));
+            Assert.True(D(parts[0]["area_share"]) > D(parts[1]["area_share"]));      // the largest first
+            Assert.Equal(3.98, D(parts[0]["min"][0]), 6);
+            Assert.Equal(-3.99, D(parts[1]["max"][0]), 6);
+            Assert.Contains("; 2 separate parts are lost (", r.ToJsonString());
+            Assert.Contains("of the surface), open", r.ToJsonString());
+            // at most 20 are listed, all are counted
+            DMesh3 many = a;
+            for (int k = 0; k < 21; ++k) {
+                int o = many.AppendVertex(new Vector3d(-9 - k, 3, 3));
+                var v = Enumerable.Range(0, 6).Select(i => many.AppendVertex(new Vector3d(-9 - k + 0.02 * Math.Cos(Math.PI * i / 3), 3 + 0.02 * Math.Sin(Math.PI * i / 3), 3))).ToArray();
+                for (int i = 0; i < 6; ++i)
+                    many.AppendTriangle(o, v[i], v[(i + 1) % 6]);
+            }
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, many, WriteOptions.Defaults).code);
+            (_, r) = Run("repair", input, m.Path_("loose_out.obj"), "--compact");
+            Assert.Equal(23, I(r["lost_part_count"]));
+            Assert.Equal(20, r["lost_parts"].AsArray().Count);
+        }
+
+        [Fact]
         public void Repair_AndQa_SayThatAnOpenSheetIsLost()
         {
             // a cube [-1,1]^3 with an open sheet through its face x = 1: no solid keeps the sheet
@@ -327,6 +369,7 @@ namespace g3cli.Tests
             Assert.Equal("lost_far_part", S(Commands.ReasonCode(MeshRobustRepair.LostFarPart)));
             Assert.Equal("lost_far_open_part", S(Commands.ReasonCode(MeshRobustRepair.LostFarOpenPart)));
             Assert.Equal("lost_separate_part", S(Commands.ReasonCode(MeshRobustRepair.LostSeparatePart)));
+            Assert.Equal("lost_hollow_space", S(Commands.ReasonCode(MeshRobustRepair.LostHollowSpace)));
             // (a reason the stages set follows the lost-part reason)
             Assert.Equal("lost_separate_part", S(Commands.ReasonCode(MeshRobustRepair.LostSeparatePart + "; self-intersections")));
             Assert.Equal("wrap_too_coarse", S(Commands.ReasonCode(MeshRobustRepair.WrapTooCoarse)));
@@ -424,6 +467,7 @@ namespace g3cli.Tests
             Assert.Equal("nesting_ambiguous", S(Commands.ReasonCode(MeshRobustRepair.NestingAmbiguous)));
             Assert.Equal("hollow_filled", S(Commands.ReasonCode(MeshRobustRepair.HollowFilled)));
             Assert.Equal("inside_out_part_lost", S(Commands.ReasonCode(MeshRobustRepair.InsideOutPartLost)));
+            Assert.Equal("hollow_filled", S(Commands.ReasonCode(MeshRobustRepair.HollowFilled + "; " + MeshRobustRepair.LostHollowSpace)));
             Assert.Equal("thin_shell_wrap", S(Commands.ReasonCode(MeshRobustRepair.ThinShellWrap)));
             Assert.Equal("solidify_too_coarse", S(Commands.ReasonCode(MeshRobustRepair.SolidifyTooCoarse)));
             Assert.Equal("solidify_too_coarse", S(Commands.ReasonCode(MeshRobustRepair.SolidifyTooCoarse + "; self-intersections")));
