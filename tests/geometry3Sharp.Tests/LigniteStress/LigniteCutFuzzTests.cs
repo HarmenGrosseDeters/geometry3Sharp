@@ -171,8 +171,10 @@ namespace geometry3Sharp.Tests
             Assert.InRange(columns.Min(c => c.zBot), SheetBottom - 1e-3, SheetBottom + 1e-3);
             foreach (var (x, y, _, _) in columns) {
                 Assert.InRange(x, SheetX0 + 16 - thickness - 1e-3, SheetX0 + 16 + 1e-3);
-                Assert.Equal(SheetY0 + 8, y, 2);
             }
+            // (a quarter of the volume in the middle of each 4 m tile)
+            Assert.Equal(new[] { 2.0, 6.0, 10.0, 14.0 }, columns.Select(c => Math.Round(c.y - SheetY0, 2)).Distinct().OrderBy(y => y));
+            foreach (var tile in columns.GroupBy(c => Math.Round(c.y - SheetY0, 2))) Assert.Equal(volume / 4, tile.Sum(c => c.zTop - c.zBot) * area, 7);
             AssertBooksByHeight(before, after, volume, z => volume * Math.Clamp((SheetTop - z) / (SheetTop - SheetBottom), 0, 1));
             Assert.Empty(ExactDigWorld.RemovedColumns(before, before, coarse, 0).columns);
             Assert.Empty(ExactDigWorld.RemovedColumns(before, before, coarse, -1e-3).columns);
@@ -196,9 +198,27 @@ namespace geometry3Sharp.Tests
                     return sum / 2000 * length * thickness;
                 }
                 AssertBooksByHeight(before, after, length * thickness * height, Above);
-                var (columns, _) = ExactDigWorld.RemovedColumns(before, after, new List<(double, double, double, double)>(), length * thickness * height);
-                Assert.All(columns, c => Assert.True(new Vector2d(c.x - at.x, c.y - at.y).Length < 0.1 * length, $"{c.x - at.x} {c.y - at.y}"));
+                // (and in the sheet itself)
+                var (columns, area) = ExactDigWorld.RemovedColumns(before, after, new List<(double, double, double, double)>(), length * thickness * height);
+                Vector2d along = new Vector2d(Math.Cos(angle), Math.Sin(angle));
+                double outside = columns.Where(c => { var d = new Vector2d(c.x - at.x, c.y - at.y); return Math.Abs(d.Dot(along)) > length / 2 + 1e-3 || Math.Abs(d.Dot(along.Perp)) > thickness / 2 + 1e-3; }).Sum(c => c.zTop - c.zBot) * area;
+                Assert.InRange(outside, 0, 1e-6 * length * thickness * height);
             }
+        }
+
+        // a layer border that rises by 10 % along a sheet of 16 m and leaves it in the middle: half of the sheet has none of the upper layer, the other half up to 0.8 m
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void RemovedColumns_ABorderThatDipsAlongTheSheet_IsReadPerTile(bool alongX)
+        {
+            const double thickness = 0.4;
+            var chunk = new Vector3d(SheetX0 + 8, SheetY0 + 8, 0.5 * (SheetBottom + SheetTop));
+            DMesh3 before = SheetBox(chunk, 0, 16, 16, SheetTop - SheetBottom);
+            DMesh3 after = alongX ? SheetBox(chunk - new Vector3d(0, thickness / 2, 0), 0, 16, 16 - thickness, SheetTop - SheetBottom) : SheetBox(chunk - new Vector3d(thickness / 2, 0, 0), 0, 16 - thickness, 16, SheetTop - SheetBottom);
+            var (columns, area) = ExactDigWorld.RemovedColumns(before, after, new List<(double, double, double, double)>(), 16 * thickness * (SheetTop - SheetBottom));
+            double upper = columns.Sum(c => Math.Max(0, c.zTop - Math.Max(c.zBot, SheetTop + 0.1 * (alongX ? c.x - chunk.x : c.y - chunk.y)))) * area;
+            Assert.InRange(upper, 0.9 * 0.2 * 16 * thickness, 1.1 * 0.2 * 16 * thickness);
         }
 
         // ground that the cut left alone but that got other triangles, sloping, does not count: its parts cancel
@@ -211,7 +231,12 @@ namespace geometry3Sharp.Tests
                 var tris = split.TriangleIndices().ToList();
                 Assert.Equal(MeshResult.Ok, split.PokeTriangle(tris[rnd.Next(tris.Count)], out _));
             }
-            double[] a = ExactDigWorld.VolumeAbove(m, -30, 300), b = ExactDigWorld.VolumeAbove(split, -30, 300);
+            // (the sum over the tiles; the tiles alone agree too)
+            var o = new Vector3d(m.CachedBounds.Min.x, m.CachedBounds.Min.y, -30);
+            double[] Total(DMesh3 mesh) { double[] tiles = ExactDigWorld.VolumeAbove(mesh, o, 5, 6, 300).above; return Enumerable.Range(0, 300).Select(k => Enumerable.Range(0, 30).Sum(tile => tiles[tile * 300 + k])).ToArray(); }
+            double[] one = ExactDigWorld.VolumeAbove(m, o, 5, 6, 300).above, other = ExactDigWorld.VolumeAbove(split, o, 5, 6, 300).above;
+            for (int k = 0; k < one.Length; ++k) Assert.InRange(one[k] - other[k], -1e-8, 1e-8);
+            double[] a = Total(m), b = Total(split);
             Assert.Equal(ExactDigWorld.SignedVolume(m), a[0], 6);
             Assert.Equal(0, a[299]);
             for (int k = 0; k < 300; ++k) Assert.InRange(a[k] - b[k], -1e-8, 1e-8);

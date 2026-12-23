@@ -644,8 +644,9 @@ namespace LigniteDesktop
         /// <summary>
         /// The columns that book the volume <paramref name="exactM3"/> which a cut removed from one chunk, and the plan area each of them stands for: columns times area is exactly that volume.
         /// One column per 1 m cell (<paramref name="coarse"/>) shows which layers were cut, but a sheet of ground thinner than a cell can lie between all columns or fill too many of them
-        /// (#3415). If the columns alone are off by more than a factor of 1.5, the volume is split by height instead: the exact volume of every step of <see cref="ProfileStepM"/> is booked in
-        /// that step, at the centroid's x and y. No sheet is too thin for that, at any angle; what it leaves out is the dip of the layers across the piece.
+        /// (#3415). If the columns alone are off by more than a factor of 1.5, the volume is split by height instead: in every tile of <see cref="ProfileTileM"/> the exact volume of every step of
+        /// <see cref="ProfileStepM"/> is booked in that step, at the x and y of the centroid of the tile's part. No sheet is too thin for that, at any angle; what it leaves out is the dip of the
+        /// layers across a tile.
         /// </summary>
         internal static (List<(double x, double y, double zTop, double zBot)> columns, double areaM2) RemovedColumns(DMesh3 before, DMesh3 after,
             List<(double x, double y, double zTop, double zBot)> coarse, double exactM3)
@@ -655,75 +656,115 @@ namespace LigniteDesktop
             double sampled = Length(coarse);
             if (sampled <= 1.5 * exactM3 && exactM3 <= 1.5 * sampled) return (coarse, exactM3 / sampled);
 
-            // the centroid from the first moments, about a point of the chunk (smaller rounding than about the world's origin)
             AxisAlignedBox3d box = before.CachedBounds;
-            Vector3d o = box.Center;
-            Vector3d Moment(DMesh3 m) {
-                Vector3d sum = Vector3d.Zero;
-                foreach (int t in m.TriangleIndices()) {
-                    Index3i f = m.GetTriangle(t);
-                    Vector3d a = m.GetVertex(f.a) - o, b = m.GetVertex(f.b) - o, c = m.GetVertex(f.c) - o;
-                    sum += (a + b + c) * (a.Cross(b).Dot(c) / 24.0);
-                }
-                return sum;
-            }
-            Vector3d at = o + (Moment(before) - Moment(after)) / exactM3;
-            double x = Math.Clamp(at.x, box.Min.x, box.Max.x), y = Math.Clamp(at.y, box.Min.y, box.Max.y);
-
-            double z0 = Math.Floor(box.Min.z / ProfileStepM) * ProfileStepM;
-            int steps = (int)Math.Ceiling((box.Max.z - z0) / ProfileStepM) + 1;
-            double[] was = VolumeAbove(before, z0, steps), now = VolumeAbove(after, z0, steps);
+            var o = new Vector3d(box.Min.x, box.Min.y, Math.Floor(box.Min.z / ProfileStepM) * ProfileStepM);
+            int nx = Math.Max(1, (int)Math.Ceiling(box.Width / ProfileTileM)), ny = Math.Max(1, (int)Math.Ceiling(box.Height / ProfileTileM)), steps = (int)Math.Ceiling((box.Max.z - o.z) / ProfileStepM) + 1;
+            var (removed, moment) = VolumeAbove(before, o, nx, ny, steps);
+            var (now, momentNow) = VolumeAbove(after, o, nx, ny, steps);
             double most = 0;
-            for (int k = 0; k < steps; ++k) {
-                was[k] = was[k] - now[k] - (k + 1 < steps ? was[k + 1] - now[k + 1] : 0);     // (removed within step k)
-                most = Math.Max(most, was[k]);
+            for (int tile = 0; tile < nx * ny; ++tile) {
+                moment[tile] -= momentNow[tile];
+                for (int k = 0, q = tile * steps; k < steps; ++k, ++q) {
+                    removed[q] -= now[q];
+                    if (k > 0) most = Math.Max(most, removed[q - 1] -= removed[q]);     // (removed within step k - 1; nothing is above the last height)
+                }
             }
             // (all columns stand for the same area: a step with less volume gets a shorter one, in its middle)
             var profile = new List<(double, double, double, double)>();
-            for (int k = 0; k < steps; ++k) {
-                if (!(was[k] > 1e-9)) continue;     // (rounding)
-                double middle = z0 + (k + 0.5) * ProfileStepM, half = 0.5 * ProfileStepM * was[k] / most;
-                profile.Add((x, y, middle + half, middle - half));
+            for (int tile = 0; tile < nx * ny; ++tile) {
+                double volume = 0;
+                for (int k = 0; k < steps; ++k) volume += removed[tile * steps + k];
+                if (!(volume > 1e-9)) continue;     // (rounding)
+                double x0 = tile % nx * ProfileTileM, y0 = tile / nx * ProfileTileM;
+                double x = o.x + Math.Clamp(moment[tile].x / volume, x0, x0 + ProfileTileM), y = o.y + Math.Clamp(moment[tile].y / volume, y0, y0 + ProfileTileM);
+                for (int k = 0; k < steps; ++k) {
+                    double v = removed[tile * steps + k];
+                    if (!(v > 1e-9)) continue;
+                    double middle = o.z + (k + 0.5) * ProfileStepM, half = 0.5 * ProfileStepM * v / most;
+                    profile.Add((x, y, middle + half, middle - half));
+                }
             }
-            return (profile, exactM3 / Length(profile));
+            return profile.Count == 0 ? (profile, 0) : (profile, exactM3 / Length(profile));
         }
 
         /// <summary> height (m) of the steps in which <see cref="RemovedColumns"/> splits a thin piece: a layer border inside a step is off by less than that </summary>
         internal const double ProfileStepM = 0.25;
+        /// <summary> side (m) of the tiles in which <see cref="RemovedColumns"/> splits a thin piece: the layers are read once per tile, at the centroid of its part </summary>
+        internal const double ProfileTileM = 4;
 
         /// <summary>
-        /// The volume of a closed solid above each of the heights z0 + k * <see cref="ProfileStepM"/>: the sum over its triangles of the integral of max(z - height, 0) over their plan area (signed,
-        /// up is positive). It is linear in the surface, so ground that a cut left alone cancels, also where its triangles changed; vertical triangles have no plan area.
+        /// The volume of a closed solid above each of the heights o.z + k * <see cref="ProfileStepM"/> in each of nx by ny tiles of <see cref="ProfileTileM"/> from o on (above[tile * count + k]; the
+        /// border tiles reach on outwards), and per tile the integrals of x and y (from o) over its part above o.z. Sums over the triangles, cut at the tile borders, of the integral of
+        /// max(z - height, 0) over their plan area (signed, up is positive): linear in the surface, so ground that a cut left alone cancels, also where its triangles changed; vertical triangles have
+        /// no plan area.
         /// </summary>
-        internal static double[] VolumeAbove(DMesh3 mesh, double z0, int count)
+        internal static (double[] above, Vector2d[] moment) VolumeAbove(DMesh3 mesh, Vector3d o, int nx, int ny, int count)
         {
-            var above = new double[count];
-            var area = new double[count];       // (of the triangles wholly above the height; and area times mean height)
-            var lift = new double[count];
-            foreach (int t in mesh.TriangleIndices()) {
-                Index3i f = mesh.GetTriangle(t);
-                Vector3d p = mesh.GetVertex(f.a), u = mesh.GetVertex(f.b) - p, v = mesh.GetVertex(f.c) - p;
-                double s = 0.5 * (u.x * v.y - u.y * v.x);
-                if (s == 0) continue;
-                double a = p.z - z0, b = a + u.z, c = a + v.z;
+            var above = new double[nx * ny * count];
+            var area = new double[nx * ny * count];       // (of the triangles wholly above the height; and area times mean height)
+            var lift = new double[nx * ny * count];
+            var moment = new Vector2d[nx * ny];
+            void Add(int tile, Vector3d p, Vector3d q, Vector3d r) {
+                double s = 0.5 * ((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x));
+                if (s == 0) return;
+                double a = p.z, b = q.z, c = r.z, sum = a + b + c, mean = sum / 3;
+                moment[tile] += s / 12 * new Vector2d((p.x + q.x + r.x) * sum + p.x * a + q.x * b + r.x * c, (p.y + q.y + r.y) * sum + p.y * a + q.y * b + r.y * c);
                 if (a > b) (a, b) = (b, a);
                 if (b > c) (b, c) = (c, b);
                 if (a > b) (a, b) = (b, a);
-                double mean = (a + b + c) / 3;
-                int k = Math.Min(count - 1, (int)Math.Floor(a / ProfileStepM));
-                if (k >= 0) { area[k] += s; lift[k] += s * mean; }
+                int first = tile * count, k = Math.Min(count - 1, (int)Math.Floor(a / ProfileStepM));
+                if (k >= 0) { area[first + k] += s; lift[first + k] += s * mean; }
                 for (k = Math.Max(k + 1, 0); k < count && k * ProfileStepM < c; ++k) {
                     double h = k * ProfileStepM;        // (a <= h < c)
-                    above[k] += h >= b ? s * (c - h) * (c - h) * (c - h) / (3 * (c - a) * (c - b))
+                    above[first + k] += h >= b ? s * (c - h) * (c - h) * (c - h) / (3 * (c - a) * (c - b))
                         : s * (mean - h + (h - a) * (h - a) * (h - a) / (3 * (b - a) * (c - a)));
                 }
             }
-            double areaSum = 0, liftSum = 0;
-            for (int k = count - 1; k >= 0; --k) {
-                areaSum += area[k]; liftSum += lift[k];
-                above[k] += liftSum - areaSum * k * ProfileStepM;
+            var poly = new List<Vector3d>(8); var strip = new List<Vector3d>(8); var part = new List<Vector3d>(8);
+            foreach (int t in mesh.TriangleIndices()) {
+                Index3i f = mesh.GetTriangle(t);
+                Vector3d p = mesh.GetVertex(f.a) - o, q = mesh.GetVertex(f.b) - o, r = mesh.GetVertex(f.c) - o;
+                if ((q.x - p.x) * (r.y - p.y) == (q.y - p.y) * (r.x - p.x)) continue;
+                int Tile(double x, int n) => Math.Clamp((int)Math.Floor(x / ProfileTileM), 0, n - 1);
+                int i0 = Tile(Math.Min(p.x, Math.Min(q.x, r.x)), nx), i1 = Tile(Math.Max(p.x, Math.Max(q.x, r.x)), nx);
+                int j0 = Tile(Math.Min(p.y, Math.Min(q.y, r.y)), ny), j1 = Tile(Math.Max(p.y, Math.Max(q.y, r.y)), ny);
+                if (i0 == i1 && j0 == j1) { Add(j0 * nx + i0, p, q, r); continue; }
+                poly.Clear(); poly.Add(p); poly.Add(q); poly.Add(r);
+                for (int i = i0; i <= i1; ++i) {
+                    Clip(poly, strip, 0, i == 0 ? double.NegativeInfinity : i * ProfileTileM, i == nx - 1 ? double.PositiveInfinity : (i + 1) * ProfileTileM);
+                    for (int j = j0; j <= j1; ++j) {
+                        Clip(strip, part, 1, j == 0 ? double.NegativeInfinity : j * ProfileTileM, j == ny - 1 ? double.PositiveInfinity : (j + 1) * ProfileTileM);
+                        for (int k = 2; k < part.Count; ++k) Add(j * nx + i, part[0], part[k - 1], part[k]);
+                    }
+                }
             }
-            return above;
+            for (int tile = 0; tile < nx * ny; ++tile) {
+                double areaSum = 0, liftSum = 0;
+                for (int k = count - 1; k >= 0; --k) {
+                    areaSum += area[tile * count + k]; liftSum += lift[tile * count + k];
+                    above[tile * count + k] += liftSum - areaSum * k * ProfileStepM;
+                }
+            }
+            return (above, moment);
+        }
+
+        /// <summary> the part of a convex polygon with lo &lt;= coordinate &lt;= hi (Sutherland and Hodgman) </summary>
+        static void Clip(List<Vector3d> poly, List<Vector3d> part, int axis, double lo, double hi)
+        {
+            part.Clear();
+            for (int k = 0; k < poly.Count; ++k) {
+                Vector3d a = poly[k], b = poly[(k + 1) % poly.Count];
+                double u = a[axis], w = b[axis];
+                if (u >= lo && u <= hi) part.Add(a);
+                for (int side = 0; side < 2; ++side) {
+                    double at = side == 0 == u < w ? lo : hi;       // (the borders in the order in which the edge meets them)
+                    if ((u < at && at < w) || (w < at && at < u)) {
+                        Vector3d c = a + (b - a) * ((at - u) / (w - u));
+                        c[axis] = at;
+                        part.Add(c);
+                    }
+                }
+            }
         }
 
         /// <summary>
