@@ -33,8 +33,9 @@ namespace g3
         public double MaxTime = double.PositiveInfinity;
 
         /// <summary>
-        /// Deterministic global work cap (total event pops including stale and phantom events).
-        /// <c>0</c> (default) uses an input-scaled deterministic budget <c>max(100_000, 512 * n)</c>.
+        /// Deterministic global work cap (Class C solver-defined work charge: total priority-queue event pops plus
+        /// active-edge probes during reflex split-cache refills, including initialization).
+        /// <c>0</c> (default) uses an input-scaled deterministic budget <c>max(2_000_000, 40_000 * n)</c>.
         /// </summary>
         public int MaxWorkSteps = 0;
 
@@ -145,7 +146,10 @@ namespace g3
         public IReadOnlyList<int[]> TruncationLoops { get; }
         /// <summary> Maximum node time across the computed skeleton. </summary>
         public double MaxSkeletonTime { get; }
-        /// <summary> Deterministic count of priority-queue event pops charged against the global work budget. </summary>
+        /// <summary>
+        /// Deterministic global work count charged against <see cref="StraightSkeleton2dOptions.MaxWorkSteps"/>
+        /// (priority-queue event pops plus active-edge probes in reflex split-cache refills).
+        /// </summary>
         public long WorkSteps { get; }
 
         internal StraightSkeleton2dResult(
@@ -258,7 +262,7 @@ namespace g3
             bool hasMaxTime;
             double maxTimeWorld;
             double maxTimeNorm;
-            int maxWorkSteps;
+            long maxWorkSteps;
             long workSteps;
 
             bool hasCurrentTime;
@@ -267,6 +271,7 @@ namespace g3
             EventMinHeap heap;
             int nextEventSeq;
             bool predicateUndecidable;
+            bool budgetExceeded;
             string undecidableReason;
 
             const int SplitCacheCapacity = 8;
@@ -676,8 +681,8 @@ namespace g3
                     totalInputEdges += rings[r].NormVerts.Length;
 
                 maxWorkSteps = options.MaxWorkSteps > 0
-                    ? options.MaxWorkSteps
-                    : Math.Max(100_000, 512 * totalInputEdges);
+                    ? (long)options.MaxWorkSteps
+                    : Math.Max(2_000_000L, 40_000L * totalInputEdges);
 
                 inputEdges = new InputEdge[totalInputEdges];
                 heap = new EventMinHeap(this);
@@ -736,8 +741,11 @@ namespace g3
                 for (int i = 0; i < allVertices.Count; ++i) {
                     WaveVertex v = allVertices[i];
                     if (v.IsReflex) {
-                        if (!AdvanceAndScheduleNextSplit(v, out _, checkSameTime: false, default(EventTriple)))
+                        if (!AdvanceAndScheduleNextSplit(v, out _, checkSameTime: false, default(EventTriple))) {
+                            if (budgetExceeded)
+                                return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.BudgetExceeded, $"Exceeded global work budget ({maxWorkSteps} steps) during initialization.", workSteps);
                             return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, undecidableReason ?? "Undecidable initial split event.", workSteps);
+                        }
                     }
                 }
 
@@ -1130,6 +1138,11 @@ namespace g3
                     InputEdge target = inputEdges[k];
                     if (target.ActiveSegments.Count == 0) continue;
 
+                    if (++workSteps > maxWorkSteps) {
+                        budgetExceeded = true;
+                        return false;
+                    }
+
                     RoofPlane pk = target.Plane;
 
                     // O(1) certified double-interval rejection (no division, no BigInteger, zero false positives)
@@ -1312,11 +1325,14 @@ namespace g3
 
                             if (!hitAny) {
                                 // Phantom split event: advance reflex vertex to next candidate in (t, k) order
-                                if (!AdvanceAndScheduleNextSplit(ev.ReflexVertex, out QueueEvent? sameTimeNext, checkSameTime: true, first.Triple))
+                                if (!AdvanceAndScheduleNextSplit(ev.ReflexVertex, out QueueEvent? sameTimeNext, checkSameTime: true, first.Triple)) {
+                                    if (budgetExceeded)
+                                        return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.BudgetExceeded, $"Exceeded global work budget ({maxWorkSteps} steps).", workSteps);
                                     return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, undecidableReason ?? "Phantom split advancement undecidable.", workSteps);
+                                }
                                 if (sameTimeNext.HasValue) {
                                     if (++workSteps > maxWorkSteps)
-                                        return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.BudgetExceeded, $"Exceeded global work budget ({maxWorkSteps} event pops).", workSteps);
+                                        return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.BudgetExceeded, $"Exceeded global work budget ({maxWorkSteps} steps).", workSteps);
                                     batch.Add(sameTimeNext.Value);
                                 }
                             }
@@ -1529,6 +1545,8 @@ namespace g3
                 // 6. Resolve each cluster via the Cyclic Fan Rule
                 var newlyCreatedVerts = new List<WaveVertex>();
                 var antiparallelQueue = new Queue<WaveVertex>();
+                var sameEdgeMergeQueue = new Queue<WaveVertex>();
+                var mergedSegments = new List<WaveSegment>();
 
                 for (int ci = 0; ci < clusters.Count; ++ci) {
                     EventCluster c = clusters[ci];
@@ -1604,17 +1622,24 @@ namespace g3
                         WaveSegment sOut = rOut.Seg;
 
                         StraightSkeleton2dResult wireErr = WireNewCorner(
-                            sIn, sOut, c.NodeId, c.Rep, newlyCreatedVerts, antiparallelQueue);
+                            sIn, sOut, c.NodeId, c.Rep, newlyCreatedVerts, antiparallelQueue, sameEdgeMergeQueue);
                         if (wireErr != null) return wireErr;
                     }
                 }
 
-                // 7. Immediately resolve all 0-degree antiparallel pairs (horizontal ridges) at time t*
-                StraightSkeleton2dResult apErr = ResolveAntiparallelQueue(antiparallelQueue, newlyCreatedVerts);
+                // 7. Immediately resolve all same-edge collinear reunions and 0-degree antiparallel pairs (horizontal ridges) at time t*
+                StraightSkeleton2dResult apErr = ResolveAntiparallelQueue(antiparallelQueue, sameEdgeMergeQueue, newlyCreatedVerts, mergedSegments);
                 if (apErr != null) return apErr;
 
-                // 8. Schedule edge events and reflex split events for all newly created alive vertices
+                // 8. Schedule edge events and reflex split events for all newly created alive vertices and merged segments
                 var scheduledEdgeSegs = new HashSet<int>();
+                for (int i = 0; i < mergedSegments.Count; ++i) {
+                    WaveSegment seg = mergedSegments[i];
+                    if (seg.Alive && scheduledEdgeSegs.Add(seg.Id)) {
+                        if (!TryScheduleEdgeEvent(seg))
+                            return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, undecidableReason ?? "Undecidable edge event after same-edge merge.", workSteps);
+                    }
+                }
                 for (int i = 0; i < newlyCreatedVerts.Count; ++i) {
                     WaveVertex v = newlyCreatedVerts[i];
                     if (!v.Alive) continue;
@@ -1628,8 +1653,11 @@ namespace g3
                             return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, undecidableReason ?? "Undecidable edge event after batch.", workSteps);
                     }
                     if (v.IsReflex) {
-                        if (!AdvanceAndScheduleNextSplit(v, out _, checkSameTime: false, default(EventTriple)))
+                        if (!AdvanceAndScheduleNextSplit(v, out _, checkSameTime: false, default(EventTriple))) {
+                            if (budgetExceeded)
+                                return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.BudgetExceeded, $"Exceeded global work budget ({maxWorkSteps} steps).", workSteps);
                             return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, undecidableReason ?? "Undecidable split event for new reflex vertex.", workSteps);
+                        }
                     }
                 }
 
@@ -1640,7 +1668,8 @@ namespace g3
                 WaveSegment sIn, WaveSegment sOut,
                 int nodeId, in EventTriple birthEvent,
                 List<WaveVertex> newlyCreatedVerts,
-                Queue<WaveVertex> antiparallelQueue)
+                Queue<WaveVertex> antiparallelQueue,
+                Queue<WaveVertex> sameEdgeMergeQueue)
             {
                 WaveVertex newV = CreateVertex(nodeId);
                 newV.InSeg = sIn;
@@ -1665,6 +1694,14 @@ namespace g3
                 }
 
                 // Mid-propagation 180-degree collinear merge (same direction, same supporting line).
+                // Case 1: Two wavefront fragments of the EXACT SAME input edge reuniting after a reflex pocket vanished.
+                // No vertical bisector arc exists between them; merge sOut back into sIn once all batch corners are wired.
+                if (sIn.InputEdgeId == sOut.InputEdgeId) {
+                    sameEdgeMergeQueue.Enqueue(newV);
+                    return null;
+                }
+
+                // Case 2: Two distinct collinear input edges meeting mid-propagation.
                 // Construct exact vertical bisector plane if the event point is rational (e.g. axis-aligned notch);
                 // otherwise refuse explicitly rather than approximating.
                 if (!TryCreateExactRationalVerticalPlane(birthEvent, sOut.Plane, out RoofPlane piPerp)) {
@@ -1680,37 +1717,45 @@ namespace g3
 
             /// <summary>
             /// Attempts to construct an exact <see cref="RoofPlane"/> vertical bisector at <paramref name="ev"/>
-            /// perpendicular to <paramref name="edgePlane"/>. Succeeds whenever the coordinates of <paramref name="ev"/>
-            /// are exact dyadic binary64 doubles (which covers axis-aligned rectangles/notches and dyadic symmetries).
+            /// perpendicular to <paramref name="edgePlane"/> whenever the along-edge projection of <paramref name="ev"/>
+            /// simplifies to an exact rational <c>P / Q</c> within the operand bit cap.
             /// </summary>
             bool TryCreateExactRationalVerticalPlane(in EventTriple ev, RoofPlane edgePlane, out RoofPlane verticalPlane)
             {
-                verticalPlane = null;
-                // Check if rounded normalized coordinates of ev satisfy all three planes of ev with EXACT zero residual.
-                if (!TryRoundEventPosition(ev, frame, maxRadicalBits, out Vector2d wPos, out _))
+                if (!StraightSkeleton2dKernel.TryCreateExactRationalVerticalPlane(
+                        allPlanes.Count, ev, edgePlane, maxRadicalBits, out verticalPlane))
                     return false;
-                Vector2d nPos = frame.ToNormalized(wPos);
-                // Create candidate vertical plane through nPos perpendicular to edgePlane's direction (B, -A).
-                Vector2d dir = new Vector2d(edgePlane.V.x - edgePlane.U.x, edgePlane.V.y - edgePlane.U.y);
-                Vector2d second = new Vector2d(nPos.x + dir.x, nPos.y + dir.y);
-                if (!MathUtil.IsFinite(second.x) || !MathUtil.IsFinite(second.y)) return false;
-                // Check exact collinearity of (nPos, second) with edgePlane's direction AND exact incidence of nPos with ev
-                var cand = new RoofPlane(allPlanes.Count, nPos, second, isVertical: true);
-                ExactSignResult side = EvaluatePlaneAtEvent(cand, ev, maxRadicalBits);
-                if (side != ExactSignResult.Zero) return false;
-                // Also verify second - nPos is exact parallel to edgePlane (no rounding drift in nPos + dir)
-                if (Det2Sign(cand, edgePlane) == 0) return false; // perpendicular => Det2 != 0
-                if (DotDirSign(cand, edgePlane) != 0) return false; // DotDir == A_cand*A_e + B_cand*B_e must be 0!
-                allPlanes.Add(cand);
-                verticalPlane = cand;
+                allPlanes.Add(verticalPlane);
                 return true;
             }
 
             StraightSkeleton2dResult ResolveAntiparallelQueue(
                 Queue<WaveVertex> antiparallelQueue,
-                List<WaveVertex> newlyCreatedVerts)
+                Queue<WaveVertex> sameEdgeMergeQueue,
+                List<WaveVertex> newlyCreatedVerts,
+                List<WaveSegment> mergedSegments)
             {
-                while (antiparallelQueue.Count > 0) {
+                while (sameEdgeMergeQueue.Count > 0 || antiparallelQueue.Count > 0) {
+                    // Drain same-edge collinear reunions first so segment pointers stay merged before antiparallel checks
+                    while (sameEdgeMergeQueue.Count > 0) {
+                        WaveVertex m = sameEdgeMergeQueue.Dequeue();
+                        if (!m.Alive) continue;
+                        WaveSegment msIn = m.InSeg;
+                        WaveSegment msOut = m.OutSeg;
+                        if (msIn == null || msOut == null || !msIn.Alive || !msOut.Alive || msIn.Id == msOut.Id)
+                            return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.TopologyInvariantFailed, "Same-edge collinear merge referenced an inactive or self-looping segment.", workSteps);
+                        WaveVertex mw = msOut.End;
+                        if (mw == null || mw == msIn.Start)
+                            return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.TopologyInvariantFailed, "Same-edge collinear merge formed a degenerate self-loop.", workSteps);
+                        m.Alive = false;
+                        msIn.End = mw;
+                        mw.InSeg = msIn;
+                        KillSegment(msOut);
+                        mergedSegments.Add(msIn);
+                    }
+
+                    if (antiparallelQueue.Count == 0) break;
+
                     WaveVertex ap = antiparallelQueue.Dequeue();
                     if (!ap.Alive) continue;
 
@@ -1751,8 +1796,9 @@ namespace g3
 
                     if (cmp == ExactSignResult.Negative) {
                         // u is closer to ap than w -> sIn is shorter and collapses completely into ridge (uNode -> apNode)
-                        if (!TryResolveFarEndpointNode(u, sIn, sOut, ap.BirthEvent, isInEnd: true, out int uNode, out EventTriple uEvent, out string err))
-                            return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.RoundingFailed, err, workSteps);
+                        StraightSkeleton2dStatus farSt = TryResolveFarEndpointNode(u, sIn, sOut, ap.BirthEvent, isInEnd: true, out int uNode, out EventTriple uEvent, out string err);
+                        if (farSt != StraightSkeleton2dStatus.Success)
+                            return StraightSkeleton2dResult.Failed(farSt, err, workSteps);
 
                         AddArc(uNode, ap.StartNodeId, sOut.InputEdgeId, sIn.InputEdgeId, isRidge: true, isTruncation: false);
                         ap.Alive = false;
@@ -1765,12 +1811,13 @@ namespace g3
                             return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.TopologyInvariantFailed, "Antiparallel collapse found inactive predecessor segment.", workSteps);
 
                         StraightSkeleton2dResult wireErr = WireNewCorner(
-                            prevSeg, sOut, uNode, uEvent, newlyCreatedVerts, antiparallelQueue);
+                            prevSeg, sOut, uNode, uEvent, newlyCreatedVerts, antiparallelQueue, sameEdgeMergeQueue);
                         if (wireErr != null) return wireErr;
                     } else if (cmp == ExactSignResult.Positive) {
                         // w is closer to ap than u -> sOut is shorter and collapses completely into ridge (wNode -> apNode)
-                        if (!TryResolveFarEndpointNode(w, sIn, sOut, ap.BirthEvent, isInEnd: false, out int wNode, out EventTriple wEvent, out string err))
-                            return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.RoundingFailed, err, workSteps);
+                        StraightSkeleton2dStatus farSt = TryResolveFarEndpointNode(w, sIn, sOut, ap.BirthEvent, isInEnd: false, out int wNode, out EventTriple wEvent, out string err);
+                        if (farSt != StraightSkeleton2dStatus.Success)
+                            return StraightSkeleton2dResult.Failed(farSt, err, workSteps);
 
                         AddArc(wNode, ap.StartNodeId, sOut.InputEdgeId, sIn.InputEdgeId, isRidge: true, isTruncation: false);
                         ap.Alive = false;
@@ -1783,16 +1830,27 @@ namespace g3
                             return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.TopologyInvariantFailed, "Antiparallel collapse found inactive successor segment.", workSteps);
 
                         StraightSkeleton2dResult wireErr = WireNewCorner(
-                            sIn, nextSeg, wNode, wEvent, newlyCreatedVerts, antiparallelQueue);
+                            sIn, nextSeg, wNode, wEvent, newlyCreatedVerts, antiparallelQueue, sameEdgeMergeQueue);
                         if (wireErr != null) return wireErr;
                     } else {
                         // Equal distance: u(t*) == w(t*) with u != w
                         // Both u and w meet at the exact same point at t*; both sIn and sOut collapse!
-                        if (!TryResolveFarEndpointNode(u, sIn, sOut, ap.BirthEvent, isInEnd: true, out int meetNode, out EventTriple meetEvent, out string err))
-                            return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.RoundingFailed, err, workSteps);
+                        StraightSkeleton2dStatus farSt = TryResolveFarEndpointNode(u, sIn, sOut, ap.BirthEvent, isInEnd: true, out int meetNode, out EventTriple meetEvent, out string err);
+                        if (farSt != StraightSkeleton2dStatus.Success)
+                            return StraightSkeleton2dResult.Failed(farSt, err, workSteps);
 
                         // Also close w's traced arc into meetNode if w was born earlier
-                        if (!w.IsAntiparallel && (!w.HasBirthEvent || CompareEventTimes(w.BirthEvent, ap.BirthEvent, maxRadicalBits) != ExactSignResult.Zero)) {
+                        bool wBornAtSameTime = false;
+                        if (w.IsAntiparallel) {
+                            wBornAtSameTime = true;
+                        } else if (w.HasBirthEvent) {
+                            ExactSignResult cmpW = CompareEventTimes(w.BirthEvent, ap.BirthEvent, maxRadicalBits);
+                            if (cmpW == ExactSignResult.Undecidable)
+                                return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, "Comparing equal-length antiparallel endpoint birth time exceeded precision budget.", workSteps);
+                            wBornAtSameTime = cmpW == ExactSignResult.Zero;
+                        }
+
+                        if (!wBornAtSameTime) {
                             AddArc(w.StartNodeId, meetNode, sOut.InputEdgeId, w.OutSeg.InputEdgeId, isRidge: false, isTruncation: false);
                         } else if (w.StartNodeId != meetNode) {
                             return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.TopologyInvariantFailed, "Antiparallel equal-length endpoints had mismatched simultaneous node IDs.", workSteps);
@@ -1813,7 +1871,7 @@ namespace g3
                                 KillSegment(prevSeg);
                             } else {
                                 StraightSkeleton2dResult wireErr = WireNewCorner(
-                                    prevSeg, nextSeg, meetNode, meetEvent, newlyCreatedVerts, antiparallelQueue);
+                                    prevSeg, nextSeg, meetNode, meetEvent, newlyCreatedVerts, antiparallelQueue, sameEdgeMergeQueue);
                                 if (wireErr != null) return wireErr;
                             }
                         }
@@ -1863,7 +1921,7 @@ namespace g3
                     ap.BirthEvent, maxRadicalBits);
             }
 
-            bool TryResolveFarEndpointNode(
+            StraightSkeleton2dStatus TryResolveFarEndpointNode(
                 WaveVertex farVert,
                 WaveSegment sIn, WaveSegment sOut,
                 in EventTriple tEvent,
@@ -1881,31 +1939,35 @@ namespace g3
                     ExactSignResult cmpBirth = CompareEventTimes(farVert.BirthEvent, tEvent, maxRadicalBits);
                     if (cmpBirth == ExactSignResult.Undecidable) {
                         error = "Comparing far endpoint birth time to antiparallel collapse time exceeded precision budget.";
-                        return false;
+                        return StraightSkeleton2dStatus.UndecidableEvent;
                     }
                     if (cmpBirth == ExactSignResult.Zero) {
                         nodeId = farVert.StartNodeId;
                         farEvent = farVert.BirthEvent;
-                        return true;
+                        return StraightSkeleton2dStatus.Success;
                     }
                 }
 
                 // farVert was moving before t*: compute exact 3-plane intersection (farPlane, sIn, sOut) at t*
                 RoofPlane farPlane = isInEnd ? farVert.PlaneForOutSegStart() : farVert.PlaneForInSegEnd();
                 ExactSignResult mSign = TryCreateEventTriple(farPlane, sIn.Plane, sOut.Plane, maxRadicalBits, out farEvent);
-                if (mSign == ExactSignResult.Undecidable || mSign == ExactSignResult.Zero) {
-                    error = "Could not form exact 3-plane intersection for antiparallel ridge far endpoint.";
-                    return false;
+                if (mSign == ExactSignResult.Undecidable) {
+                    error = "Exact 3-plane intersection for antiparallel ridge far endpoint exceeded precision budget.";
+                    return StraightSkeleton2dStatus.UndecidableEvent;
+                }
+                if (mSign == ExactSignResult.Zero) {
+                    error = "Antiparallel ridge far endpoint planes are parallel/degenerate.";
+                    return StraightSkeleton2dStatus.TopologyInvariantFailed;
                 }
 
                 if (!TryRoundEventPosition(farEvent, frame, maxRadicalBits, out Vector2d worldPos, out double worldTime)) {
                     error = "Failed to round antiparallel ridge far endpoint coordinates.";
-                    return false;
+                    return StraightSkeleton2dStatus.RoundingFailed;
                 }
 
                 nodeId = AddNode(worldPos, worldTime, isInput: false);
                 AddArc(farVert.StartNodeId, nodeId, farVert.InSeg.InputEdgeId, farVert.OutSeg.InputEdgeId, isRidge: false, isTruncation: false);
-                return true;
+                return StraightSkeleton2dStatus.Success;
             }
 
             // =========================================================================
@@ -2148,6 +2210,8 @@ namespace g3
                     }
                     if (faceTwiceArea.Sign <= 0)
                         return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.RoundingFailed, $"Face {e} has non-positive 2D area after double rounding.", workSteps);
+                    if (CycleSelfCrossesExact(outNodes, cycle))
+                        return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.RoundingFailed, $"Face {e} boundary self-intersects after double rounding.", workSteps);
 
                     faces[e] = new StraightSkeleton2dFace(
                         e,
@@ -2156,7 +2220,7 @@ namespace g3
                         cycle);
                 }
 
-                // Verify truncation loops also have distinct vertices, non-zero edges, and non-zero exact area
+                // Verify truncation loops also have distinct vertices, non-zero edges, non-zero exact area, and no self-crossings
                 for (int li = 0; li < truncLoops.Count; ++li) {
                     int[] loop = truncLoops[li];
                     var seen = new HashSet<int>(loop);
@@ -2172,6 +2236,8 @@ namespace g3
                     }
                     if (loopTwiceArea.Sign == 0)
                         return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.RoundingFailed, $"Truncation loop {li} has zero area after rounding.", workSteps);
+                    if (CycleSelfCrossesExact(outNodes, loop))
+                        return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.RoundingFailed, $"Truncation loop {li} self-intersects after rounding.", workSteps);
                 }
 
                 return new StraightSkeleton2dResult(
@@ -2183,6 +2249,47 @@ namespace g3
                     truncLoops.AsReadOnly(),
                     maxTimeFound,
                     workSteps);
+            }
+
+            static bool CycleSelfCrossesExact(List<StraightSkeleton2dNode> outNodes, int[] cycle)
+            {
+                int m = cycle.Length;
+                if (m <= 3) return false;
+                var segs = new (double MinX, double MaxX, double MinY, double MaxY, Vector2d A, Vector2d B, int Idx)[m];
+                for (int i = 0; i < m; ++i) {
+                    Vector2d a = outNodes[cycle[i]].Position;
+                    Vector2d b = outNodes[cycle[(i + 1) % m]].Position;
+                    segs[i] = (
+                        a.x < b.x ? a.x : b.x, a.x > b.x ? a.x : b.x,
+                        a.y < b.y ? a.y : b.y, a.y > b.y ? a.y : b.y,
+                        a, b, i);
+                }
+                Array.Sort(segs, (x, y) => {
+                    int c = x.MinX.CompareTo(y.MinX);
+                    return c != 0 ? c : x.Idx.CompareTo(y.Idx);
+                });
+                for (int i = 0; i < m; ++i) {
+                    var si = segs[i];
+                    for (int j = i + 1; j < m; ++j) {
+                        var sj = segs[j];
+                        if (sj.MinX > si.MaxX) break;
+                        if (sj.MinY > si.MaxY || si.MinY > sj.MaxY) continue;
+                        int diff = Math.Abs(si.Idx - sj.Idx);
+                        if (diff == 1 || diff == m - 1) {
+                            // Adjacent edges: reject 180-degree collinear foldback overlap
+                            Vector2d shared, otherA, otherB;
+                            if ((si.Idx + 1) % m == sj.Idx) { shared = si.B; otherA = si.A; otherB = sj.B; }
+                            else { shared = sj.B; otherA = sj.A; otherB = si.B; }
+                            if (ExactPredicates.Orient2d(otherA, shared, otherB) == 0 &&
+                                (OnSegmentClosed(otherA, shared, otherB) || OnSegmentClosed(otherB, shared, otherA)))
+                                return true;
+                            continue;
+                        }
+                        if (ExactSegmentsIntersect(si.A, si.B, sj.A, sj.B))
+                            return true;
+                    }
+                }
+                return false;
             }
         }
     }

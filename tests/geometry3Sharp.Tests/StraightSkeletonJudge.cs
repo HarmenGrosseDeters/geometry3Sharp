@@ -206,6 +206,10 @@ namespace geometry3Sharp.Tests
             if (shareEndpoint) {
                 // Allowed only if they meet at a shared endpoint without overlapping collinearly
                 if (o1 == 0 && o2 == 0) {
+                    // Reject zero-width reversed fin (a->b) + (b->a) or identical duplicate edge
+                    if ((a.x == d.x && a.y == d.y && b.x == c.x && b.y == c.y) ||
+                        (a.x == c.x && a.y == c.y && b.x == d.x && b.y == d.y))
+                        return true;
                     // Check open interior overlap
                     if (PointStrictlyOnSeg(a, b, c) || PointStrictlyOnSeg(a, b, d) ||
                         PointStrictlyOnSeg(c, d, a) || PointStrictlyOnSeg(c, d, b))
@@ -233,13 +237,14 @@ namespace geometry3Sharp.Tests
             return PointOnClosedSeg(a, b, p);
         }
 
-        static double DoubleUlp(double x)
+        internal static double DoubleUlp(double x)
         {
             double ax = Math.Abs(x);
             if (ax == 0.0) return double.Epsilon;
             long bits = BitConverter.DoubleToInt64Bits(ax);
             int exp = (int)((bits >> 52) & 0x7FFL);
-            if (exp <= 52) return double.Epsilon;
+            if (exp <= 1) return double.Epsilon;
+            if (exp <= 52) return BitConverter.Int64BitsToDouble(1L << (exp - 1));
             return BitConverter.Int64BitsToDouble(((long)(exp - 52)) << 52);
         }
 
@@ -545,7 +550,12 @@ namespace geometry3Sharp.Tests
                 int[] bn = skel.Faces[f].BoundaryNodes;
                 if (bn == null || bn.Length < 3) continue;
                 var pts = new Vector2d[bn.Length];
+                var seenFaceNodes = new HashSet<int>();
                 for (int k = 0; k < bn.Length; ++k) {
+                    if (!seenFaceNodes.Add(bn[k])) {
+                        v.Fail("J2_SingleCover", $"Face {f} visits node {bn[k]} more than once.");
+                        return;
+                    }
                     Vector2d p = skel.Nodes[bn[k]].Position;
                     if (!MathUtil.IsFinite(p.x) || !MathUtil.IsFinite(p.y)) {
                         v.Fail("J2_SingleCover", $"Face {f} has non-finite vertex.");
@@ -780,6 +790,20 @@ namespace geometry3Sharp.Tests
                     }
                 }
             }
+            if (!double.IsPositiveInfinity(expectedMaxTime) && skel.TruncationLoops != null) {
+                double maxTimeTol = 2.0 * DoubleUlp(expectedMaxTime);
+                for (int li = 0; li < skel.TruncationLoops.Count; ++li) {
+                    int[] loop = skel.TruncationLoops[li];
+                    if (loop == null) continue;
+                    for (int k = 0; k < loop.Length; ++k) {
+                        StraightSkeleton2dNode nd = skel.Nodes[loop[k]];
+                        if (!MathUtil.IsFinite(nd.Time) || Math.Abs(nd.Time - expectedMaxTime) > maxTimeTol) {
+                            v.Fail("J3_Height", $"Truncation loop {li} node {nd.Id} height {nd.Time} differs from MaxTime {expectedMaxTime}.");
+                            return;
+                        }
+                    }
+                }
+            }
         }
 
         /// <summary>
@@ -817,6 +841,10 @@ namespace geometry3Sharp.Tests
             double ulpCoord = DoubleUlp(maxCoord);
             double ulpZ = DoubleUlp(z);
             double tol = 8.0 * slope * ulpCoord + 4.0 * ulpZ;
+            if (!MathUtil.IsFinite(tol)) {
+                error = "Height rounding bound overflowed binary64.";
+                return false;
+            }
 
             JDyadic jZ = JDyadic.FromDouble(z);
             JDyadic jSlope = JDyadic.FromDouble(slope);
@@ -877,7 +905,19 @@ namespace geometry3Sharp.Tests
                 return;
             }
 
-            // 1. Repository exact cleanliness check (closed, manifold, finite, consistent orientation, outward, no exact 3D self-intersections)
+            // 1. Check all vertices are finite BEFORE exact self-intersection / predicate checks
+            bool anyNonFinite = false;
+            foreach (int vid in mesh.VertexIndices()) {
+                Vector3d p = mesh.GetVertex(vid);
+                if (!MathUtil.IsFinite(p.x) || !MathUtil.IsFinite(p.y) || !MathUtil.IsFinite(p.z)) {
+                    v.Fail("J4_CleanMesh", $"Non-finite mesh vertex {vid}.");
+                    anyNonFinite = true;
+                }
+            }
+            if (anyNonFinite)
+                return;
+
+            // 2. Repository exact cleanliness check (closed, manifold, finite, consistent orientation, outward, no exact 3D self-intersections)
             // Note: DegenerateTriangles (heuristic 1e-12*diag^2 repair floor) is masked as in MeshConvexDecomposition / ExactMeshPartition;
             // exact non-zero 2D (JDyadic) and 3D triangle area are checked per-triangle below.
             MeshRobustRepair.Defects defects = MeshRobustRepair.FindDefects(mesh, checkSelfIntersections: true)
@@ -886,15 +926,9 @@ namespace geometry3Sharp.Tests
                 v.Fail("J4_CleanMesh", $"MeshRobustRepair.FindDefects failed: {MeshRobustRepair.DescribeDefects(defects)}");
             }
 
-            // 2. Independent closed, oriented 2-manifold, finite, positive-volume, non-degenerate checks
+            // 3. Independent closed, oriented 2-manifold, finite, positive-volume, non-degenerate checks
             var directedEdges = new Dictionary<long, int>();
             var vertTris = new Dictionary<int, List<Index3i>>();
-
-            foreach (int vid in mesh.VertexIndices()) {
-                Vector3d p = mesh.GetVertex(vid);
-                if (!MathUtil.IsFinite(p.x) || !MathUtil.IsFinite(p.y) || !MathUtil.IsFinite(p.z))
-                    v.Fail("J4_CleanMesh", $"Non-finite mesh vertex {vid}.");
-            }
 
             // Map InputEdgeId -> JudgeInputEdge
             var skelEdgeById = new Dictionary<int, JudgeInputEdge>(inputEdges.Count);
@@ -918,9 +952,14 @@ namespace geometry3Sharp.Tests
                 Index3i t = mesh.GetTriangle(tid);
                 Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
 
-                // Non-degenerate 3D triangle
-                Vector3d cross = (b - a).Cross(c - a);
-                if (cross.LengthSquared == 0.0)
+                // Exact non-degenerate 3D triangle (zero plain-double underflow/overflow at any 2^k scale)
+                if (!MathUtil.IsFinite(a.x) || !MathUtil.IsFinite(a.y) || !MathUtil.IsFinite(a.z) ||
+                    !MathUtil.IsFinite(b.x) || !MathUtil.IsFinite(b.y) || !MathUtil.IsFinite(b.z) ||
+                    !MathUtil.IsFinite(c.x) || !MathUtil.IsFinite(c.y) || !MathUtil.IsFinite(c.z)) {
+                    v.Fail("J4_CleanMesh", $"Triangle {tid} has non-finite vertex.");
+                    continue;
+                }
+                if (JudgeTri3DCrossIsZeroExact(a, b, c))
                     v.Fail("J4_CleanMesh", $"Degenerate zero-area 3D triangle {tid}.");
 
                 // Directed half-edges for independent closed/manifold check
@@ -1031,23 +1070,57 @@ namespace geometry3Sharp.Tests
                 }
             }
 
-            // Positive signed volume (self-contained so judge shares zero harness dependencies)
-            double vol = JudgeSignedVolume(mesh);
-            if (!MathUtil.IsFinite(vol) || !(vol > 0.0))
-                v.Fail("J4_CleanMesh", $"Mesh signed volume is not strictly positive ({vol}).");
+            // Exact JDyadic positive signed volume (scale-free across the full binary64 range; zero plain-double underflow/overflow)
+            int volSign = JudgeSignedVolumeSignExact(mesh);
+            if (volSign <= 0)
+                v.Fail("J4_CleanMesh", $"Mesh exact signed volume is not strictly positive (sign={volSign}).");
         }
 
-        static double JudgeSignedVolume(DMesh3 mesh)
+        static bool JudgeTri3DCrossIsZeroExact(Vector3d a, Vector3d b, Vector3d c)
         {
-            if (mesh.TriangleCount == 0) return 0.0;
-            Vector3d c = MeshRepairMetrics.TriangleBounds(mesh).Center;
-            double v = 0.0;
+            JDyadic abx = JDyadic.FromDouble(b.x) - JDyadic.FromDouble(a.x);
+            JDyadic aby = JDyadic.FromDouble(b.y) - JDyadic.FromDouble(a.y);
+            JDyadic abz = JDyadic.FromDouble(b.z) - JDyadic.FromDouble(a.z);
+            JDyadic acx = JDyadic.FromDouble(c.x) - JDyadic.FromDouble(a.x);
+            JDyadic acy = JDyadic.FromDouble(c.y) - JDyadic.FromDouble(a.y);
+            JDyadic acz = JDyadic.FromDouble(c.z) - JDyadic.FromDouble(a.z);
+            JDyadic cx = aby * acz - abz * acy;
+            if (cx.Sign != 0) return false;
+            JDyadic cy = abz * acx - abx * acz;
+            if (cy.Sign != 0) return false;
+            JDyadic cz = abx * acy - aby * acx;
+            return cz.Sign == 0;
+        }
+
+        static int JudgeSignedVolumeSignExact(DMesh3 mesh)
+        {
+            if (mesh.TriangleCount == 0) return 0;
+            // Anchor at the first finite vertex to keep shifts small without losing exactness
+            Vector3d anchor = Vector3d.Zero;
+            bool hasAnchor = false;
+            foreach (int vid in mesh.VertexIndices()) {
+                Vector3d p = mesh.GetVertex(vid);
+                if (!MathUtil.IsFinite(p.x) || !MathUtil.IsFinite(p.y) || !MathUtil.IsFinite(p.z))
+                    return 0;
+                if (!hasAnchor) { anchor = p; hasAnchor = true; }
+            }
+            JDyadic ox = JDyadic.FromDouble(anchor.x);
+            JDyadic oy = JDyadic.FromDouble(anchor.y);
+            JDyadic oz = JDyadic.FromDouble(anchor.z);
+
+            JDyadic total6V = JDyadic.Zero;
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, d = Vector3d.Zero;
             foreach (int t in mesh.TriangleIndices()) {
                 mesh.GetTriVertices(t, ref a, ref b, ref d);
-                v += (a - c).Dot((b - c).Cross(d - c));
+                JDyadic ax = JDyadic.FromDouble(a.x) - ox, ay = JDyadic.FromDouble(a.y) - oy, az = JDyadic.FromDouble(a.z) - oz;
+                JDyadic bx = JDyadic.FromDouble(b.x) - ox, by = JDyadic.FromDouble(b.y) - oy, bz = JDyadic.FromDouble(b.z) - oz;
+                JDyadic dx = JDyadic.FromDouble(d.x) - ox, dy = JDyadic.FromDouble(d.y) - oy, dz = JDyadic.FromDouble(d.z) - oz;
+                JDyadic cx = by * dz - bz * dy;
+                JDyadic cy = bz * dx - bx * dz;
+                JDyadic cz = bx * dy - by * dx;
+                total6V = total6V + (ax * cx + ay * cy + az * cz);
             }
-            return v / 6.0;
+            return total6V.Sign;
         }
 
         // =========================================================================

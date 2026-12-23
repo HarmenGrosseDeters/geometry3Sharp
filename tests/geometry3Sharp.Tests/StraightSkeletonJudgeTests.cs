@@ -190,6 +190,35 @@ namespace geometry3Sharp.Tests
             StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeSkeleton(rect, broken);
             Assert.False(v.Passed);
             Assert.True(v.HasClause("J2_SingleCover"), v.Summary());
+            Assert.Contains("Crossing or T-junction", v.Summary());
+        }
+
+        [Fact]
+        public void PlantedError_J2_NestedFaceInteriorOverlapWithoutEdgeCrossing_IsCaught()
+        {
+            // Construct a face strictly contained inside another face (zero segment crossings between them)
+            // so the exact rational interior-witness check (JudgeWindingRat) must catch the overlap (kills M15).
+            GeneralPolygon2d rect = MakeRectangle(6, 4);
+            StraightSkeleton2dResult skel = StraightSkeleton2d.Compute(rect);
+            Assert.True(skel.Ok);
+
+            var nodes = skel.Nodes.ToList();
+            int a = nodes.Count;
+            nodes.Add(new StraightSkeleton2dNode(a, new Vector2d(2.2, 0.4), 0.4, false, -2, -1));
+            int b = nodes.Count;
+            nodes.Add(new StraightSkeleton2dNode(b, new Vector2d(3.8, 0.4), 0.4, false, -2, -1));
+            int c = nodes.Count;
+            nodes.Add(new StraightSkeleton2dNode(c, new Vector2d(3.0, 1.2), 1.2, false, -2, -1));
+
+            // Replace face 2 (top edge) with a tiny CCW triangle strictly inside face 0 (bottom edge)
+            var faces = skel.Faces.ToArray();
+            faces[2] = new StraightSkeleton2dFace(faces[2].InputEdgeId, faces[2].RingIndex, faces[2].EdgeIndex, new[] { a, b, c });
+
+            StraightSkeleton2dResult broken = CloneSkeletonWith(skel, nodes: nodes.ToArray(), faces: faces);
+            StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeSkeleton(rect, broken);
+            Assert.False(v.Passed);
+            Assert.True(v.HasClause("J2_SingleCover"), v.Summary());
+            Assert.Contains("overlapping faces", v.Summary());
         }
 
         [Fact]
@@ -199,42 +228,58 @@ namespace geometry3Sharp.Tests
             StraightSkeleton2dResult skel = StraightSkeleton2d.Compute(rect);
             Assert.True(skel.Ok);
 
-            // Perturb internal node height by 1e-9 (well above the tight ~1e-14 ULP bound, invisible to loose epsilons)
-            var nodes = skel.Nodes.ToArray();
-            int internalIdx = Array.FindIndex(nodes, n => !n.IsInputVertex);
-            nodes[internalIdx] = new StraightSkeleton2dNode(
-                nodes[internalIdx].Id,
-                nodes[internalIdx].Position,
-                nodes[internalIdx].Time + 1e-9,
+            // Perturb internal node height upward by 1e-9 (tests lower-bound clause)
+            var nodesUp = skel.Nodes.ToArray();
+            int internalIdx = Array.FindIndex(nodesUp, n => !n.IsInputVertex);
+            nodesUp[internalIdx] = new StraightSkeleton2dNode(
+                nodesUp[internalIdx].Id,
+                nodesUp[internalIdx].Position,
+                nodesUp[internalIdx].Time + 1e-9,
                 false, -2, -1);
 
-            StraightSkeleton2dResult broken = CloneSkeletonWith(skel, nodes: nodes);
-            StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeSkeleton(rect, broken);
-            Assert.False(v.Passed);
-            Assert.True(v.HasClause("J3_Height"), v.Summary());
+            StraightSkeleton2dResult brokenUp = CloneSkeletonWith(skel, nodes: nodesUp);
+            StraightSkeletonJudge.Verdict vUp = StraightSkeletonJudge.JudgeSkeleton(rect, brokenUp);
+            Assert.False(vUp.Passed);
+            Assert.True(vUp.HasClause("J3_Height"), vUp.Summary());
+            Assert.Contains("larger than slope*dist_to_line", vUp.Summary());
+
+            // Perturb internal node height downward by 1e-9 (tests upper-bound clause, kills M13)
+            var nodesDown = skel.Nodes.ToArray();
+            nodesDown[internalIdx] = new StraightSkeleton2dNode(
+                nodesDown[internalIdx].Id,
+                nodesDown[internalIdx].Position,
+                nodesDown[internalIdx].Time - 1e-9,
+                false, -2, -1);
+
+            StraightSkeleton2dResult brokenDown = CloneSkeletonWith(skel, nodes: nodesDown);
+            StraightSkeletonJudge.Verdict vDown = StraightSkeletonJudge.JudgeSkeleton(rect, brokenDown);
+            Assert.False(vDown.Passed);
+            Assert.True(vDown.HasClause("J3_Height"), vDown.Summary());
+            Assert.Contains("smaller than slope*dist_to_line", vDown.Summary());
         }
 
         [Fact]
-        public void PlantedError_J3_WrongRoofMeshHeight_IsCaught()
+        public void PlantedError_J3_WrongRoofMeshHeight_UpAndDown_IsCaught()
         {
             GeneralPolygon2d rect = MakeRectangle(6, 4);
             PolygonRoofResult roof = PolygonRoofGenerator.GenerateFullRoof(rect);
             Assert.True(roof.Ok);
 
-            // Lift one roof peak vertex in the 3D DMesh3 by 1e-9
-            DMesh3 brokenMesh = new DMesh3(roof.Mesh);
-            int peakVid = -1;
-            foreach (int vid in brokenMesh.VertexIndices()) {
-                if (brokenMesh.GetVertex(vid).z > 0.5) { peakVid = vid; break; }
-            }
-            Assert.True(peakVid >= 0);
-            Vector3d p = brokenMesh.GetVertex(peakVid);
-            brokenMesh.SetVertex(peakVid, new Vector3d(p.x, p.y, p.z + 1e-9));
+            foreach (double delta in new[] { +1e-9, -1e-9 }) {
+                DMesh3 brokenMesh = new DMesh3(roof.Mesh);
+                int peakVid = -1;
+                foreach (int vid in brokenMesh.VertexIndices()) {
+                    if (brokenMesh.GetVertex(vid).z > 0.5) { peakVid = vid; break; }
+                }
+                Assert.True(peakVid >= 0);
+                Vector3d p = brokenMesh.GetVertex(peakVid);
+                brokenMesh.SetVertex(peakVid, new Vector3d(p.x, p.y, p.z + delta));
 
-            var brokenRoof = new PolygonRoofResult(roof.Status, "", brokenMesh, roof.Skeleton, roof.HasFlatTop, roof.MaxHeight);
-            StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeRoof(rect, brokenRoof, PolygonRoofMode.FullRoof);
-            Assert.False(v.Passed);
-            Assert.True(v.HasClause("J3_Height"), v.Summary());
+                var brokenRoof = new PolygonRoofResult(roof.Status, "", brokenMesh, roof.Skeleton, roof.HasFlatTop, roof.MaxHeight);
+                StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeRoof(rect, brokenRoof, PolygonRoofMode.FullRoof);
+                Assert.False(v.Passed);
+                Assert.True(v.HasClause("J3_Height"), v.Summary());
+            }
         }
 
         [Fact]
@@ -254,6 +299,25 @@ namespace geometry3Sharp.Tests
             StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeRoof(rect, brokenRoof, PolygonRoofMode.Bevel, 0.75);
             Assert.False(v.Passed);
             Assert.True(v.HasClause("J3_Height"), v.Summary());
+        }
+
+        [Fact]
+        public void PlantedError_J2_MissingFlatTopCap_IsCaught()
+        {
+            GeneralPolygon2d rect = MakeRectangle(6, 4);
+            PolygonRoofResult bevel = PolygonRoofGenerator.GenerateBevel(rect, 0.75);
+            Assert.True(bevel.Ok);
+            Assert.True(bevel.HasFlatTop);
+
+            DMesh3 noTop = new DMesh3(bevel.Mesh);
+            foreach (int tid in noTop.TriangleIndices().ToArray()) {
+                if (noTop.GetTriangleGroup(tid) == PolygonRoofGenerator.FlatTopGroupId)
+                    noTop.RemoveTriangle(tid, bRemoveIsolatedVertices: false);
+            }
+            var brokenRoof = new PolygonRoofResult(bevel.Status, "", noTop, bevel.Skeleton, bevel.HasFlatTop, bevel.MaxHeight);
+            StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeRoof(rect, brokenRoof, PolygonRoofMode.Bevel, 0.75);
+            Assert.False(v.Passed);
+            Assert.True(v.HasClause("J1_Bijection") && v.HasClause("J2_SingleCover") && v.HasClause("J4_CleanMesh"), v.Summary());
         }
 
         [Fact]
@@ -278,6 +342,77 @@ namespace geometry3Sharp.Tests
             StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeRoof(rect, brokenRoof, PolygonRoofMode.FullRoof);
             Assert.False(v.Passed);
             Assert.True(v.HasClause("J4_CleanMesh"), v.Summary());
+        }
+
+        [Fact]
+        public void PlantedError_J4_InvertedTriangleOrientation_IsCaught()
+        {
+            GeneralPolygon2d rect = MakeRectangle(6, 4);
+            PolygonRoofResult roof = PolygonRoofGenerator.GenerateFullRoof(rect);
+            Assert.True(roof.Ok);
+
+            // Reverse every triangle so the mesh is closed and manifold but inside-out (negative exact volume)
+            DMesh3 invMesh = new DMesh3(roof.Mesh);
+            invMesh.ReverseOrientation();
+            var brokenRoof = new PolygonRoofResult(roof.Status, "", invMesh, roof.Skeleton, roof.HasFlatTop, roof.MaxHeight);
+            StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeRoof(rect, brokenRoof, PolygonRoofMode.FullRoof);
+            Assert.False(v.Passed);
+            Assert.True(v.HasClause("J4_CleanMesh"), v.Summary());
+            Assert.Contains("signed volume", v.Summary(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void PlantedError_J4_NonFiniteVertex_IsCaught()
+        {
+            GeneralPolygon2d rect = MakeRectangle(6, 4);
+            PolygonRoofResult roof = PolygonRoofGenerator.GenerateFullRoof(rect);
+            Assert.True(roof.Ok);
+
+            DMesh3 nanMesh = new DMesh3(roof.Mesh);
+            int peakVid = -1;
+            foreach (int vid in nanMesh.VertexIndices()) {
+                if (nanMesh.GetVertex(vid).z > 0.5) { peakVid = vid; break; }
+            }
+            Assert.True(peakVid >= 0);
+            Vector3d p = nanMesh.GetVertex(peakVid);
+            nanMesh.SetVertex(peakVid, new Vector3d(p.x, p.y, double.NaN));
+
+            var brokenRoof = new PolygonRoofResult(roof.Status, "", nanMesh, roof.Skeleton, roof.HasFlatTop, roof.MaxHeight);
+            StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeRoof(rect, brokenRoof, PolygonRoofMode.FullRoof);
+            Assert.False(v.Passed);
+            Assert.True(v.HasClause("J4_CleanMesh"), v.Summary());
+            Assert.Contains("Non-finite", v.Summary());
+        }
+
+        [Fact]
+        public void PlantedError_J4_BowtieVertexMesh_IsCaught()
+        {
+            GeneralPolygon2d rect = MakeRectangle(6, 4);
+            PolygonRoofResult roof = PolygonRoofGenerator.GenerateFullRoof(rect);
+            Assert.True(roof.Ok);
+
+            // Attach a tiny closed tetrahedron sharing a single apex vertex -> closed edge-manifold mesh with a bowtie vertex (kills M14)
+            DMesh3 bowtieMesh = new DMesh3(roof.Mesh);
+            int sharedVid = -1;
+            foreach (int vid in bowtieMesh.VertexIndices()) {
+                if (bowtieMesh.GetVertex(vid).z > 0.5) { sharedVid = vid; break; }
+            }
+            Assert.True(sharedVid >= 0);
+            Vector3d apex = bowtieMesh.GetVertex(sharedVid);
+            int v1 = bowtieMesh.AppendVertex(apex + new Vector3d(0.2, 0.0, 0.5));
+            int v2 = bowtieMesh.AppendVertex(apex + new Vector3d(0.0, 0.2, 0.5));
+            int v3 = bowtieMesh.AppendVertex(apex + new Vector3d(-0.2, -0.2, 0.5));
+            int gid = PolygonRoofGenerator.RoofFaceGroupBase;
+            bowtieMesh.AppendTriangle(sharedVid, v1, v2, gid);
+            bowtieMesh.AppendTriangle(sharedVid, v2, v3, gid);
+            bowtieMesh.AppendTriangle(sharedVid, v3, v1, gid);
+            bowtieMesh.AppendTriangle(v1, v3, v2, gid);
+
+            var brokenRoof = new PolygonRoofResult(roof.Status, "", bowtieMesh, roof.Skeleton, roof.HasFlatTop, roof.MaxHeight);
+            StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeRoof(rect, brokenRoof, PolygonRoofMode.FullRoof);
+            Assert.False(v.Passed);
+            Assert.True(v.HasClause("J4_CleanMesh"), v.Summary());
+            Assert.Contains("disconnected triangle fans", v.Summary());
         }
 
         [Fact]

@@ -227,6 +227,9 @@ def cmd_run(args):
     wall_total = time.monotonic() - t_wall_start
     print(f"Finished: sections={len(rows)}, wall={wall_total:.2f}s, cpu_wasted={wasted_sec:.2f}s, timeouts={timeouts}, proc_errors={errors}")
     print_summary(rows)
+    total_wrong = sum(1 for r in rows if r["full_outcome"] == "wrong" or r["bevel_outcome"] == "wrong")
+    if total_wrong > 0 or errors > 0:
+        sys.exit(1)
 
 
 def percentile(sorted_vals, pct):

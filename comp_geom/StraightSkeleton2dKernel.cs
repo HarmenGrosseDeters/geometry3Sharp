@@ -267,6 +267,28 @@ namespace g3
                 }
             }
 
+            /// <summary>
+            /// Constructs a vertical bisector plane (<c>L = 0</c>) directly from exact dyadic coefficients
+            /// <c>A x + B y + C = 0</c> with outward-rounded Stage-1 intervals.
+            /// </summary>
+            public RoofPlane(int id, ExactDyadic exactA, ExactDyadic exactB, ExactDyadic exactC)
+            {
+                Id = id;
+                U = Vector2d.Zero;
+                V = Vector2d.Zero;
+                IsVertical = true;
+                eA = exactA;
+                eB = exactB;
+                eC = exactC;
+                qL = BigInteger.Zero;
+                eLShift = 0;
+                hasExact = true;
+                iA = exactA.M.IsZero ? ExactInterval.Of(0.0) : CertifiedBigIntRatioInterval(exactA.M, exactA.M, BigInteger.One, -exactA.E);
+                iB = exactB.M.IsZero ? ExactInterval.Of(0.0) : CertifiedBigIntRatioInterval(exactB.M, exactB.M, BigInteger.One, -exactB.E);
+                iC = exactC.M.IsZero ? ExactInterval.Of(0.0) : CertifiedBigIntRatioInterval(exactC.M, exactC.M, BigInteger.One, -exactC.E);
+                iL = ExactInterval.Of(0.0);
+            }
+
             void EnsureExact()
             {
                 if (hasExact) return;
@@ -634,9 +656,8 @@ namespace g3
 
         /// <summary>
         /// Rounds the exact value <c>ScaleB(addInExp0Space + ScaleB(num / den, exp1), exp0)</c> to the nearest binary64
-        /// double (ties to even). Tries a fast certified 128-bit cached-sqrt evaluation first; falls back to exact
-        /// radical class reduction (handling exact rational half-ULP ties) and adaptive precision escalation up to
-        /// <paramref name="maxRadicalBits"/>.
+        /// double (ties to even) in a single rounding directly at the world exponent (no premature underflow when
+        /// <paramref name="exp0"/> &gt; 0 and no subnormal double-rounding when <paramref name="exp0"/> &lt; 0).
         /// </summary>
         internal static bool TryRoundRadicalRatioToDouble(
             RadicalTerm[] numTerms, int numCount,
@@ -649,31 +670,31 @@ namespace g3
         {
             result = double.NaN;
             ExactDyadic addDy = ExactDyadic.Of(addInExp0Space);
+            ExactDyadic worldAddDy = addDy.M.IsZero ? ExactDyadic.Zero : new ExactDyadic(addDy.M, addDy.E + exp0);
+            int worldExp1 = exp1 + exp0;
 
             // Stage 0: Fast certified 128-bit cached-sqrt rounding directly on raw terms (zero GCD / radical reduction)
             if (maxRadicalBits >= 128 && EvalRawTermsP128(denTerms, denCount, out BigInteger dLo0, out BigInteger dHi0, out int dExp0)) {
                 if (dLo0.Sign > 0 || dHi0.Sign < 0) {
                     if (!EvalRawTermsP128(numTerms, numCount, out BigInteger nLo0, out BigInteger nHi0, out int nExp0)) {
-                        double scaledZero = ExactPoint3.ScaleB(addInExp0Space, exp0);
-                        if (!MathUtil.IsFinite(scaledZero)) return false;
-                        result = scaledZero == 0.0 ? 0.0 : scaledZero;
+                        double exactAdd = ExactDyadic.Quotient(worldAddDy, new ExactDyadic(BigInteger.One, 0));
+                        if (!MathUtil.IsFinite(exactAdd)) return false;
+                        result = exactAdd == 0.0 ? 0.0 : exactAdd;
                         return true;
                     }
                     if (dHi0.Sign < 0) {
                         BigInteger tLo = -nHi0, tHi = -nLo0; nLo0 = tLo; nHi0 = tHi;
                         BigInteger tdLo = -dHi0, tdHi = -dLo0; dLo0 = tdLo; dHi0 = tdHi;
                     }
-                    int ratioExp0 = exp1 + (nExp0 - dExp0);
+                    int ratioExp0 = worldExp1 + (nExp0 - dExp0);
                     BigInteger qMinNum = nLo0;
                     BigInteger qMinDen = nLo0.Sign >= 0 ? dHi0 : dLo0;
                     BigInteger qMaxNum = nHi0;
                     BigInteger qMaxDen = nHi0.Sign >= 0 ? dLo0 : dHi0;
-                    double nearLo = RoundRationalNearest(qMinNum, qMinDen, ratioExp0, addDy);
-                    double nearHi = RoundRationalNearest(qMaxNum, qMaxDen, ratioExp0, addDy);
+                    double nearLo = RoundRationalNearest(qMinNum, qMinDen, ratioExp0, worldAddDy);
+                    double nearHi = RoundRationalNearest(qMaxNum, qMaxDen, ratioExp0, worldAddDy);
                     if (nearLo == nearHi && MathUtil.IsFinite(nearLo)) {
-                        double scaled = ExactPoint3.ScaleB(nearLo, exp0);
-                        if (!MathUtil.IsFinite(scaled)) return false;
-                        result = scaled == 0.0 ? 0.0 : scaled;
+                        result = nearLo == 0.0 ? 0.0 : nearLo;
                         return true;
                     }
                 }
@@ -684,9 +705,9 @@ namespace g3
 
             if (denCoeffs.Count == 0) return false;
             if (numCoeffs.Count == 0) {
-                double scaledZero = ExactPoint3.ScaleB(addInExp0Space, exp0);
-                if (!MathUtil.IsFinite(scaledZero)) return false;
-                result = scaledZero == 0.0 ? 0.0 : scaledZero;
+                double exactAdd = ExactDyadic.Quotient(worldAddDy, new ExactDyadic(BigInteger.One, 0));
+                if (!MathUtil.IsFinite(exactAdd)) return false;
+                result = exactAdd == 0.0 ? 0.0 : exactAdd;
                 return true;
             }
 
@@ -712,10 +733,9 @@ namespace g3
                 }
                 if (exactRational) {
                     if (ratioDen.Sign < 0) { ratioNum = -ratioNum; ratioDen = -ratioDen; }
-                    double exactVal = RoundRationalNearest(ratioNum, ratioDen, exp1, addDy);
-                    double scaled = ExactPoint3.ScaleB(exactVal, exp0);
-                    if (!MathUtil.IsFinite(scaled)) return false;
-                    result = scaled == 0.0 ? 0.0 : scaled;
+                    double exactVal = RoundRationalNearest(ratioNum, ratioDen, worldExp1, worldAddDy);
+                    if (!MathUtil.IsFinite(exactVal)) return false;
+                    result = exactVal == 0.0 ? 0.0 : exactVal;
                     return true;
                 }
             }
@@ -755,13 +775,11 @@ namespace g3
                 BigInteger qMaxNum = nHi;
                 BigInteger qMaxDen = nHi.Sign >= 0 ? dLo : dHi;
 
-                // Monotonicity of IEEE-754 round-to-nearest-even: RN(qMin) == RN(qMax) certifies RN(exact) == RN(qMin).
-                double nearLo = RoundRationalNearest(qMinNum, qMinDen, exp1, addDy);
-                double nearHi = RoundRationalNearest(qMaxNum, qMaxDen, exp1, addDy);
+                // Monotonicity of IEEE-754 round-to-nearest-even at the world exponent: RN(qMin) == RN(qMax) certifies RN(exact) == RN(qMin).
+                double nearLo = RoundRationalNearest(qMinNum, qMinDen, worldExp1, worldAddDy);
+                double nearHi = RoundRationalNearest(qMaxNum, qMaxDen, worldExp1, worldAddDy);
                 if (nearLo == nearHi && MathUtil.IsFinite(nearLo)) {
-                    double scaled = ExactPoint3.ScaleB(nearLo, exp0);
-                    if (!MathUtil.IsFinite(scaled)) return false;
-                    result = scaled == 0.0 ? 0.0 : scaled;
+                    result = nearLo == 0.0 ? 0.0 : nearLo;
                     return true;
                 }
             }
@@ -963,7 +981,7 @@ namespace g3
         /// Converts a certified BigInteger interval <c>[lo / den, hi / den]</c> (with <c>den &gt; 0</c>)
         /// into a sound outward-rounded <see cref="ExactInterval"/>.
         /// </summary>
-        static ExactInterval CertifiedBigIntRatioInterval(BigInteger lo, BigInteger hi, BigInteger den, int pow2Shift)
+        internal static ExactInterval CertifiedBigIntRatioInterval(BigInteger lo, BigInteger hi, BigInteger den, int pow2Shift)
         {
             double qLo = ExactDyadic.Quotient(new ExactDyadic(lo, -pow2Shift), new ExactDyadic(den, 0));
             double qHi = ExactDyadic.Quotient(new ExactDyadic(hi, -pow2Shift), new ExactDyadic(den, 0));
@@ -1415,52 +1433,104 @@ namespace g3
         }
 
         /// <summary>
-        /// Computes correctly-rounded world coordinates of wavefront vertex (p, q) evaluated at an event time
-        /// <paramref name="tEvent"/> (used when an antiparallel ridge collapses at the far endpoint of a segment).
+        /// Attempts to construct an exact vertical bisector <see cref="RoofPlane"/> (<c>L = 0</c>) through event
+        /// <paramref name="ev"/> perpendicular to <paramref name="edgePlane"/>. Succeeds whenever the projection
+        /// <c>(B_e x_e - A_e y_e)</c> simplifies to an exact rational <c>P / Q</c> within the coefficient bit cap
+        /// (covering all rational points, non-dyadic fractions, tilted walls, and symmetric irrational-slope notches
+        /// where radicals cancel along the wall direction).
         /// </summary>
-        internal static bool TryRoundVertexAtEventTime(
-            RoofPlane p, RoofPlane q,
-            in EventTriple tEvent,
-            in NormalizedFrame frame,
+        internal static bool TryCreateExactRationalVerticalPlane(
+            int planeId,
+            in EventTriple ev,
+            RoofPlane edgePlane,
             int maxRadicalBits,
-            out Vector2d worldPos)
+            out RoofPlane verticalPlane)
         {
-            worldPos = Vector2d.Zero;
-            ExactDyadic det = Det2Exact(p, q);
-            if (det.Sign == 0) return false;
+            verticalPlane = null;
+            RoofPlane p0 = ev.Pi, p1 = ev.Pj, p2 = ev.Pk;
 
-            ExactDyadic nStar = Det3NExact(tEvent.Pi, tEvent.Pj, tEvent.Pk);
-            ExactDyadic m0 = Det2Exact(tEvent.Pj, tEvent.Pk);
-            ExactDyadic m1 = Det2Exact(tEvent.Pk, tEvent.Pi);
-            ExactDyadic m2 = Det2Exact(tEvent.Pi, tEvent.Pj);
+            ExactDyadic d12 = Det2Exact(p1, p2);
+            ExactDyadic d20 = Det2Exact(p2, p0);
+            ExactDyadic d01 = Det2Exact(p0, p1);
+            var mTerms = new RadicalTerm[3];
+            mTerms[0] = p0.ScaleL(d12);
+            mTerms[1] = p1.ScaleL(d20);
+            mTerms[2] = p2.ScaleL(d01);
 
-            ExactDyadic xMc = q.ExactC * p.ExactB - p.ExactC * q.ExactB;
-            var xTerms = new RadicalTerm[5];
-            xTerms[0] = p.ScaleL(nStar * q.ExactB);
-            xTerms[1] = q.ScaleL(-(nStar * p.ExactB));
-            xTerms[2] = tEvent.Pi.ScaleL(xMc * m0);
-            xTerms[3] = tEvent.Pj.ScaleL(xMc * m1);
-            xTerms[4] = tEvent.Pk.ScaleL(xMc * m2);
+            ExactDyadic x0 = p1.ExactB * p2.ExactC - p2.ExactB * p1.ExactC;
+            ExactDyadic x1 = p2.ExactB * p0.ExactC - p0.ExactB * p2.ExactC;
+            ExactDyadic x2 = p0.ExactB * p1.ExactC - p1.ExactB * p0.ExactC;
+            ExactDyadic y0 = p1.ExactC * p2.ExactA - p2.ExactC * p1.ExactA;
+            ExactDyadic y1 = p2.ExactC * p0.ExactA - p0.ExactC * p2.ExactA;
+            ExactDyadic y2 = p0.ExactC * p1.ExactA - p1.ExactC * p0.ExactA;
 
-            ExactDyadic yMc = p.ExactC * q.ExactA - q.ExactC * p.ExactA;
-            var yTerms = new RadicalTerm[5];
-            yTerms[0] = q.ScaleL(nStar * p.ExactA);
-            yTerms[1] = p.ScaleL(-(nStar * q.ExactA));
-            yTerms[2] = tEvent.Pi.ScaleL(yMc * m0);
-            yTerms[3] = tEvent.Pj.ScaleL(yMc * m1);
-            yTerms[4] = tEvent.Pk.ScaleL(yMc * m2);
+            ExactDyadic eb = edgePlane.ExactB;
+            ExactDyadic ea = edgePlane.ExactA;
+            var projTerms = new RadicalTerm[3];
+            projTerms[0] = p0.ScaleL(eb * x0 - ea * y0);
+            projTerms[1] = p1.ScaleL(eb * x1 - ea * y1);
+            projTerms[2] = p2.ScaleL(eb * x2 - ea * y2);
 
-            var denTerms = new RadicalTerm[3];
-            denTerms[0] = tEvent.Pi.ScaleL(det * m0);
-            denTerms[1] = tEvent.Pj.ScaleL(det * m1);
-            denTerms[2] = tEvent.Pk.ScaleL(det * m2);
+            ReduceRadicalClasses(projTerms, 3, out List<BigRat> numCoeffs, out List<BigInteger> numRads);
+            ReduceRadicalClasses(mTerms, 3, out List<BigRat> denCoeffs, out List<BigInteger> denRads);
+            if (denCoeffs.Count == 0) return false;
 
-            if (!TryRoundRadicalRatioToDouble(xTerms, 5, denTerms, 3, frame.OriginX, frame.Exp1, frame.Exp0, maxRadicalBits, out double wx))
+            BigInteger ratioNum, ratioDen;
+            if (numCoeffs.Count == 0) {
+                ratioNum = BigInteger.Zero;
+                ratioDen = BigInteger.One;
+            } else if (numCoeffs.Count == 1 && denCoeffs.Count == 1) {
+                BigInteger qn = numRads[0], qd = denRads[0];
+                if (qn == qd) {
+                    ratioNum = numCoeffs[0].Num * denCoeffs[0].Den;
+                    ratioDen = numCoeffs[0].Den * denCoeffs[0].Num;
+                } else if (!qn.IsOne && !qd.IsOne) {
+                    BigInteger prod = qn * qd;
+                    BigInteger w = IntegerSqrt(prod);
+                    if (w * w != prod) return false;
+                    ratioNum = numCoeffs[0].Num * denCoeffs[0].Den * w;
+                    ratioDen = numCoeffs[0].Den * denCoeffs[0].Num * qd;
+                } else {
+                    return false;
+                }
+            } else {
                 return false;
-            if (!TryRoundRadicalRatioToDouble(yTerms, 5, denTerms, 3, frame.OriginY, frame.Exp1, frame.Exp0, maxRadicalBits, out double wy))
+            }
+
+            if (ratioDen.Sign == 0) return false;
+            if (ratioDen.Sign < 0) { ratioNum = -ratioNum; ratioDen = -ratioDen; }
+            BigInteger g = BigInteger.GreatestCommonDivisor(BigInteger.Abs(ratioNum), ratioDen);
+            if (g > BigInteger.One) { ratioNum /= g; ratioDen /= g; }
+
+            // Vertical plane: (Q * B_e) x + (-Q * A_e) y - P = 0
+            ExactDyadic vA = new ExactDyadic(ratioDen, 0) * eb;
+            ExactDyadic vB = new ExactDyadic(-ratioDen, 0) * ea;
+            ExactDyadic vC = new ExactDyadic(-ratioNum, 0);
+
+            long bitCap = Math.Min(maxRadicalBits, 512);
+            if (ExactPoint3.BitLength(BigInteger.Abs(vA.M)) > bitCap ||
+                ExactPoint3.BitLength(BigInteger.Abs(vB.M)) > bitCap ||
+                ExactPoint3.BitLength(BigInteger.Abs(vC.M)) > bitCap)
                 return false;
 
-            worldPos = new Vector2d(wx, wy);
+            // Normalize by a common power of two so ExactInterval stays O(1) and bit-identical under 2^k scaling
+            int maxBitExp = int.MinValue;
+            if (!vA.M.IsZero) maxBitExp = Math.Max(maxBitExp, (int)ExactPoint3.BitLength(BigInteger.Abs(vA.M)) + vA.E);
+            if (!vB.M.IsZero) maxBitExp = Math.Max(maxBitExp, (int)ExactPoint3.BitLength(BigInteger.Abs(vB.M)) + vB.E);
+            if (!vC.M.IsZero) maxBitExp = Math.Max(maxBitExp, (int)ExactPoint3.BitLength(BigInteger.Abs(vC.M)) + vC.E);
+            if (maxBitExp == int.MinValue) return false;
+
+            vA = vA.M.IsZero ? ExactDyadic.Zero : new ExactDyadic(vA.M, vA.E - maxBitExp);
+            vB = vB.M.IsZero ? ExactDyadic.Zero : new ExactDyadic(vB.M, vB.E - maxBitExp);
+            vC = vC.M.IsZero ? ExactDyadic.Zero : new ExactDyadic(vC.M, vC.E - maxBitExp);
+
+            var cand = new RoofPlane(planeId, vA, vB, vC);
+            if (Det2Sign(cand, edgePlane) == 0 || DotDirSign(cand, edgePlane) != 0)
+                return false;
+            if (EvaluatePlaneAtEvent(cand, ev, maxRadicalBits) != ExactSignResult.Zero)
+                return false;
+
+            verticalPlane = cand;
             return true;
         }
 

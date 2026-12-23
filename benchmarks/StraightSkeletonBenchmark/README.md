@@ -22,7 +22,7 @@ CANARY PASS (2 stepped hollow tower sections verified with FullRoof, Bevel, and 
 
 ```bash
 python3 benchmarks/StraightSkeletonBenchmark/run_thingi_sections.py plan \
-  --out <cache-dir>/plan.json --count 140 --seed 20261222
+  --out <cache-dir>/plan.json --models 140
 
 python3 benchmarks/StraightSkeletonBenchmark/run_thingi_sections.py fetch \
   --plan <cache-dir>/plan.json --data-dir <cache-dir> --limit 140 --jobs 8
@@ -34,7 +34,7 @@ python3 benchmarks/StraightSkeletonBenchmark/run_thingi_sections.py run \
   --timeout 90 --jobs 4
 ```
 
-Each model runs in an isolated subprocess (`slice-run`). Every cross-section polygon is extracted with `MeshPlaneCut` / Clipper2 loop cleaning, solved in both `FullRoof` and `Bevel(35% of max skeleton time)` modes, and independently judged against all five invariants:
+Each model runs in an isolated subprocess (`slice-run`). Every cross-section polygon is extracted with `MeshIsoCurves` / Clipper2 loop cleaning, solved in both `FullRoof` and `Bevel(35% of max skeleton time)` modes, and independently judged against all five invariants:
 
 - **J1:** Every sloped face belongs to exactly one input edge.
 - **J2:** All sloped faces (plus flat top cap in bevel mode) cover the input polygon exactly once (exact `BigInteger` area sum and zero overlapping face interiors).
@@ -96,6 +96,7 @@ Before/after adding `SplitVertexPrecomp`, certified `iM` interval refinement, St
 | `1681119@0.23` | `725 / 5` | `> 45 s` (timeout) | `2.00 s` | `> 22×` |
 | `462546@0.23` | `2228 / 1` | `> 45 s` (timeout) | `4.54 s` | `> 10×` |
 
-### Slow Tail Diagnosis (`> 20 s`)
+### Slow Tail & Refusal Follow-Ups (`> 20 s` and `5.5%` FullRoof Refusal Stop Rule)
 
-Under `--jobs 4` on 4 vCPUs, 1 of 200 collected sections (`1681122`, `z0.23_p0`, `V=2207, R=1404, H=9`, `115,045` work steps) took `29.66 s` (`FullRoof`) and `20.02 s` (`Bevel`), and 1 model (`238420`, `V=5353, H=18`) exceeded the `90 s` subprocess timeout. Both stem from the $O(r \cdot n)$ active-edge scan during reflex split-cache refills in SLAV propagation without a kinetic triangulation or generalized motorcycle graph (Huber & Held 2012).
+- **Slow tail (`> 20 s`, tracked in [#3441](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3441)):** Under `--jobs 4` on 4 vCPUs, 1 of 200 collected sections (`1681122`, `z0.23_p0`, `V=2207, R=1404, H=9`) took `29.66 s` (`FullRoof`) and `20.02 s` (`Bevel`), and 1 model (`238420`, `V=5353, H=18`) exceeded the `90 s` subprocess timeout. Both stem from the $O(r \cdot n)$ active-edge scan during reflex split-cache refills in SLAV propagation without a kinetic triangulation or generalized motorcycle graph (Huber & Held 2012).
+- **Irrational distinct-edge collinear merges (`5.5%` FullRoof / `4.0%` Bevel, tracked in [#3451](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3451)):** 100% of refusals (`11/200` FullRoof, `8/200` Bevel) are explicit `UndecidableEvent` refusals when two distinct collinear input edges separated by an asymmetric pocket reunite at an irrational along-edge projection; same-edge reunions and exact rational projections are already handled cleanly.

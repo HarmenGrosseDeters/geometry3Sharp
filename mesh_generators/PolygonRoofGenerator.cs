@@ -422,10 +422,8 @@ namespace g3
                 if (!string.IsNullOrEmpty(notClean))
                     return PolygonRoofResult.Failed(PolygonRoofStatus.MeshNotClean, notClean, skel);
             } else {
-                MeshRobustRepair.Defects defects = MeshRobustRepair.FindDefects(mesh, checkSelfIntersections: true)
-                    & ~MeshRobustRepair.Defects.DegenerateTriangles;
-                if (defects != MeshRobustRepair.Defects.None)
-                    return PolygonRoofResult.Failed(PolygonRoofStatus.MeshNotClean, MeshRobustRepair.DescribeDefects(defects), skel);
+                if (!PassesStep5ExactCleanlinessGate(mesh, out string step5Reason))
+                    return PolygonRoofResult.Failed(PolygonRoofStatus.MeshNotClean, step5Reason, skel);
             }
 
             double normVol = ComputeNormalizedSignedVolume(mesh, normExp);
@@ -433,6 +431,22 @@ namespace g3
                 return PolygonRoofResult.Failed(PolygonRoofStatus.MeshNotClean, $"Roof solid has non-positive signed volume ({normVol}).", skel);
 
             return new PolygonRoofResult(PolygonRoofStatus.Success, "", mesh, skel, hasFlatTop, actualMaxZ > 0.0 ? actualMaxZ : maxZ);
+        }
+
+        /// <summary>
+        /// Step-5 exact cleanliness gate: allows sub-threshold non-zero-area triangles while strictly rejecting any
+        /// open boundary, non-manifold edge/vertex, inverted orientation, non-finite coordinate, or exact 3D self-intersection.
+        /// </summary>
+        internal static bool PassesStep5ExactCleanlinessGate(DMesh3 mesh, out string failureReason)
+        {
+            MeshRobustRepair.Defects defects = MeshRobustRepair.FindDefects(mesh, checkSelfIntersections: true)
+                & ~MeshRobustRepair.Defects.DegenerateTriangles;
+            if (defects != MeshRobustRepair.Defects.None) {
+                failureReason = MeshRobustRepair.DescribeDefects(defects);
+                return false;
+            }
+            failureReason = "";
+            return true;
         }
 
         PolygonRoofResult TryBuildWithCertifiedMicroEdgeContraction(
@@ -643,7 +657,9 @@ namespace g3
                 if (!lp.Contains(drop)) continue;
                 List<int> sim = SimulateContractLoop(lp, keep, drop);
                 if (sim.Count < 3 || !AllDistinct(sim)) return false;
-                if (ExactTwiceArea(pts2d, sim).Sign == 0) return false;
+                int origSign = ExactTwiceArea(pts2d, lp).Sign;
+                int simSign = ExactTwiceArea(pts2d, sim).Sign;
+                if (simSign == 0 || simSign != origSign) return false;
             }
 
             return true;
@@ -704,13 +720,14 @@ namespace g3
             return BinaryExp(maxAbs);
         }
 
-        static double DoubleUlp(double x)
+        internal static double DoubleUlp(double x)
         {
             double ax = Math.Abs(x);
             if (ax == 0.0) return double.Epsilon;
             long bits = BitConverter.DoubleToInt64Bits(ax);
             int exp = (int)((bits >> 52) & 0x7FFL);
-            if (exp <= 52) return double.Epsilon;
+            if (exp <= 1) return double.Epsilon;
+            if (exp <= 52) return BitConverter.Int64BitsToDouble(1L << (exp - 1));
             return BitConverter.Int64BitsToDouble(((long)(exp - 52)) << 52);
         }
 
