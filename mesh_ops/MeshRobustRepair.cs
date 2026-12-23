@@ -4410,9 +4410,7 @@ namespace gs
                     };
                 }
                 if (refusedAsGiven != null && round == 0) {
-                    // (all that the checks below depend on and that changes within an Apply())
-                    string asked = MeshRobustRepairResolves.Key(m, resolve) + refusedAsGiven + (relativeScale ? "r" : "") + (partShareRaised ? "p" : "") + BitConverter.DoubleToInt64Bits(partShare)
-                        + (lostPartInput != null && FullReading ? "f" : "") + (lostPartInput != null ? "l" : "");
+                    string asked = MeshRobustRepairResolves.RefusalKey(MeshRobustRepairResolves.Key(m, resolve), refusedAsGiven, relativeScale, partShareRaised, partShare, lostPartInput != null, FullReading);
                     if (resolves.Refused.TryGetValue(asked, out MeshRobustRepairResolves.Refusal refused)) {
                         ExactResolveReason = refused.Reason;
                         ExactResolveRoundsUsed += refused.Rounds;

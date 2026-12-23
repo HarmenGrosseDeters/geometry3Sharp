@@ -62,6 +62,15 @@ namespace gs
             return new Outcome { Result = result, Status = resolve.Status, Rounding = resolve.Rounding, UsedSelfPairs = resolve.ArrangementUsedPrecomputedSelfPairs };
         }
 
+        /// <summary>
+        /// all that the checks of a resolve for the input as given depend on and that changes within an Apply(): the mesh with the settings and the input as given (both as Key), and how the checks are set:
+        /// relative to the largest component, with a raised share of the parts, the share, whether lost parts are looked for, and in which reading
+        /// </summary>
+        internal static string RefusalKey(string mesh, string given, bool largestScale, bool shareRaised, double share, bool lostParts, bool fullReading)
+        {
+            return mesh + given + (largestScale ? "r" : "") + (shareRaised ? "p" : "") + BitConverter.DoubleToInt64Bits(share) + (lostParts ? fullReading ? "fl" : "l" : "");
+        }
+
         /// <summary> the settings that MeshRobustRepair sets, and the mesh </summary>
         internal static string Key(DMesh3 mesh, ExactMeshBoolean r = null)
         {

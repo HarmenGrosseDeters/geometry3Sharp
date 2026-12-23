@@ -48,12 +48,12 @@ namespace geometry3Sharp.Tests
             return soup;
         }
 
-        static MeshRobustRepair Applied(DMesh3 input, bool shortcuts, bool[] ok = null)
+        static MeshRobustRepair Applied(DMesh3 input, bool shortcuts, bool[] ok = null, bool rejectTopologyChange = false)
         {
             bool before = MeshRobustRepair.DisableApplyCacheOnThisThread;
             MeshRobustRepair.DisableApplyCacheOnThisThread = shortcuts == false;
             try {
-                var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32 };
+                var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, RejectTopologyChange = rejectTopologyChange };
                 bool applied = r.Apply();
                 if (ok != null) ok[0] = applied;
                 return r;
@@ -86,10 +86,10 @@ namespace geometry3Sharp.Tests
             add("Rounding", r.ExactResolveRounding?.Mesh);
             return string.Join("\n", s);
         }
-        static MeshRobustRepair AssertTheSame(DMesh3 input, string name)
+        static MeshRobustRepair AssertTheSame(DMesh3 input, string name, bool rejectTopologyChange = false)
         {
             bool[] with = new bool[1], without = new bool[1];
-            MeshRobustRepair r = Applied(input, true, with), old = Applied(input, false, without);
+            MeshRobustRepair r = Applied(input, true, with, rejectTopologyChange), old = Applied(input, false, without, rejectTopologyChange);
             Assert.Equal(name + without[0], name + with[0]);
             Assert.Equal(name + "\n" + Report(old), name + "\n" + Report(r));
             Assert.Equal("False 0 0", old.SecondReadingSkipped + " " + old.ResolvesKept + " " + old.AsGivenRepeats);
@@ -144,6 +144,35 @@ namespace geometry3Sharp.Tests
             MeshRobustRepair r = AssertTheSame(Soup(MeshRobustRepairWeldedReadingTests.TwoBoxesWithATube(), 5, 1e-11), "");
             Assert.Contains(MeshRobustRepair.InsideOutPartLost, r.ResultReason);
             Assert.False(r.SecondReadingSkipped);
+        }
+
+        /// <summary> the second repair of a file that is inside out as a whole starts from the turned file, so it is another one </summary>
+        [Fact]
+        public void TheSameReading_OfAFileInsideOut_IsRepairedAgain()
+        {
+            // (two crossing boxes, and a larger one beside them that sets the direction of the whole)
+            DMesh3 large = Box(new Vector3d(12, 0, 0), 4);
+            Assert.True(AssertTheSame(Soup(Joined(Crossing(), large), 5, 1e-11), "outward").SecondReadingSkipped);
+            Assert.False(AssertTheSame(Soup(Joined(Crossing(), Reversed(large)), 5, 1e-11), "inside out").SecondReadingSkipped);
+        }
+
+        /// <summary> parts far apart are repaired one by one, each with a reading of its own that is not compared: the second repair stays </summary>
+        [Fact]
+        public void TheSameReading_OfPartsFarApart_IsRepairedAgain()
+        {
+            DMesh3 near = Joined(Box(Vector3d.Zero, 2, 4), Reversed(Box(new Vector3d(1, 1, 1), 2, 4))), far = Box(new Vector3d(400, 0, 0), 2, 4);
+            far.RemoveTriangle(0);
+            MeshRobustRepair r = AssertTheSame(Soup(Joined(near, far), 5, 1e-11), "");
+            Assert.Equal(2, r.ClusterCount);
+            Assert.False(r.SecondReadingSkipped);
+            Assert.True(r.UsedFullReading);
+        }
+
+        /// <summary> a result compared with the repair's own mesh as well (RejectTopologyChange) is judged each time </summary>
+        [Fact]
+        public void WithTheTopologyCompared_NoRefusalIsReused()
+        {
+            Assert.Equal(0, AssertTheSame(Scene(17), "", true).AsGivenRepeats);
         }
 
         // up to four boxes, some thin, open, inside out or crossing, sometimes a sheet; loose triangles, some stored twice, some the wrong way round
@@ -254,6 +283,20 @@ namespace geometry3Sharp.Tests
                 kept.Compute(other, Union(other, r => r.AllowOpenMeshes = true));
             Assert.Equal(hits, kept.Hits);
             Assert.Equal(hits + 1 + 10 + 4, kept.Asked);
+        }
+
+        /// <summary> a refusal is taken again only where all that its checks depend on is the same (the full reading looks at lost parts in another way, and matters only with them) </summary>
+        [Fact]
+        public void ARefusalIsKept_ForTheSameQuestionOnly()
+        {
+            string a = MeshRobustRepairResolves.Key(Box(Vector3d.Zero, 2)), b = MeshRobustRepairResolves.Key(Box(Vector3d.Zero, 3));
+            var keys = new[] {
+                MeshRobustRepairResolves.RefusalKey(a, a, false, false, 1, false, false), MeshRobustRepairResolves.RefusalKey(b, a, false, false, 1, false, false),
+                MeshRobustRepairResolves.RefusalKey(a, b, false, false, 1, false, false), MeshRobustRepairResolves.RefusalKey(a, a, true, false, 1, false, false),
+                MeshRobustRepairResolves.RefusalKey(a, a, false, true, 1, false, false), MeshRobustRepairResolves.RefusalKey(a, a, false, false, 0.5, false, false),
+                MeshRobustRepairResolves.RefusalKey(a, a, false, false, 1, true, false), MeshRobustRepairResolves.RefusalKey(a, a, false, false, 1, true, true) };
+            Assert.Equal(keys.Length, keys.Distinct().Count());
+            Assert.Equal(keys[0], MeshRobustRepairResolves.RefusalKey(MeshRobustRepairResolves.Key(Box(Vector3d.Zero, 2)), a, false, false, 1, false, false));
         }
     }
 }
