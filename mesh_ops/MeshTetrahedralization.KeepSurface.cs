@@ -25,6 +25,8 @@ namespace gs
         public int KeepSurfaceMaxVertices = 400;
 
         internal const double KeepSurfaceFlatness = 1e-6, KeepSurfaceNeedleRatio = 4;
+        internal double KeepSurfaceEnvelope = 0; internal DMesh3 KeepSurfaceReference;
+        internal double KeepSurfaceSlide = 0;
         internal double KeepSurfacePercentileDegrees = 5;
         internal int KeepSurfaceMaxNeedleSplits = 500, KeepSurfaceMaxEdgeSplits = 20000;
         internal double KeepSurfaceMaxVolumeChange = TetSurfaceRecut.MaxVolumeChange;
@@ -117,8 +119,8 @@ namespace gs
             foreach (Index4i t in cdt.Inside) m.Tets.Add(new Index4i(id(t.a), id(t.b), id(t.c), id(t.d)));
             var faces = new Dictionary<(int, int, int), (int count, Index3i face)>(); var order = new List<(int, int, int)>();
             foreach (Index4i t in m.Tets) {
-                if (ExactPredicates.Orient3d(m.Vertices[t.a], m.Vertices[t.b], m.Vertices[t.c], m.Vertices[t.d]) <= 0)
-                    throw new TetCdtException(TetCdtFailure.Internal, "a tet is flat or inverted after rounding to doubles");
+                // a tet that is flat after rounding stays: the improver removes it, the final exact check decides
+                if (ExactPredicates.Orient3d(m.Vertices[t.a], m.Vertices[t.b], m.Vertices[t.c], m.Vertices[t.d]) <= 0) counts["flat_after_rounding"] = 1;
                 for (int i = 0; i < 4; ++i) {
                     var f = new Index3i(t[Delaunay3.FacetIndices[i, 0]], t[Delaunay3.FacetIndices[i, 1]], t[Delaunay3.FacetIndices[i, 2]]); var k = TetCdtDelaunay.FaceKey(f.a, f.b, f.c);
                     if (faces.TryGetValue(k, out var old)) faces[k] = (old.count + 1, old.face); else { faces[k] = (1, f); order.Add(k); }
@@ -136,6 +138,12 @@ namespace gs
                 imp.MaxVisits = Math.Max(100000, 50L * m.Tets.Count);
                 if (MaxImproveVisitsPerVertex > 0 && !double.IsInfinity(MaxImproveVisitsPerVertex))
                     imp.MaxVisits = (long)Math.Min(Math.Ceiling(MaxImproveVisitsPerVertex * m.Vertices.Count), long.MaxValue / 2);
+                if (KeepSurfaceSlide > 0) {
+                    var far = new DMesh3(); double L = 100 * box.DiagonalLength; Vector3d o = box.Max + new Vector3d(L, L, L);
+                    far.AppendTriangle(far.AppendVertex(o), far.AppendVertex(o + Vector3d.AxisX), far.AppendVertex(o + Vector3d.AxisY));
+                    imp.InputTree = new DMeshAABBTree3(far, true); imp.BoundarySlideLimit = KeepSurfaceSlide * box.DiagonalLength;
+                }
+                if (KeepSurfaceEnvelope > 0) { imp.EnvelopeTree = new DMeshAABBTree3(KeepSurfaceReference, true); imp.EnvelopeBounds = new TriangleDeviationBounds(KeepSurfaceReference) { PatchBound = true }; imp.EnvelopeDistance = KeepSurfaceEnvelope * KeepSurfaceReference.CachedBounds.DiagonalLength; }
                 imp.Run();
                 if (CancelF()) throw new TetCdtException(TetCdtFailure.Cancelled, "cancelled");
                 m = imp.Result();
