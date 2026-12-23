@@ -115,7 +115,7 @@ namespace g3cli
         static Param DgmNoData() =>
             new Param("no_data", ParamType.Number, "a height equal to this is no data (ESRI ASCII / GeoTIFF: used if the header has no nodata value)");
 
-        static HeightGrid ReadDgm(Args args)
+        static HeightGrid ReadDgm(Args args, List<string> warnings = null)
         {
             string path = args.String("input"), format = args.String("format");
             if (format == "auto") {
@@ -134,6 +134,7 @@ namespace g3cli
             if (r.Ok == false)
                 throw new CommandException(ResultCodes.ReadError, $"cannot read '{path}' as {format}: {r.Status}: {r.Message}",
                     new JsonObject() { ["grid_status"] = Snake(r.Status.ToString()) });
+            if (r.Message.Length > 0) warnings?.Add("grid_note: " + r.Message);
             return r.Grid;
         }
 
@@ -184,11 +185,11 @@ namespace g3cli
             c.Params.Add(Binary());
             c.Run = args => {
                 if (args.Has("mesh")) MeshFiles.CheckWritable(args.String("mesh"));
-                HeightGrid g = ReadDgm(args);
+                var warnings = new List<string>();
+                HeightGrid g = ReadDgm(args, warnings);
                 var o = new JsonObject() { ["input"] = args.String("input") };
                 JsonObject report = DgmReport(g);
                 foreach (var kv in report.ToList()) { report.Remove(kv.Key); o[kv.Key] = kv.Value; }
-                var warnings = new List<string>();
                 // everything that can fail is checked before a file is written: the mesh, the output path, the serialized grid
                 DMesh3 mesh = null;
                 if (args.Has("mesh")) {
@@ -269,7 +270,8 @@ namespace g3cli
                 MeshFiles.CheckWritable(args.String("output"));
                 List<TerrainBreakline> lines = args.Has("breaklines_geojson") ? DgmBreaklinesGeoJson.Parse(args.String("breaklines_geojson"), ResultCodes.InvalidArguments, "breaklines_geojson", fromInput)
                     : args.Has("breaklines") ? DgmBreaklinesGeoJson.ReadFile(args.String("breaklines"), fromInput) : new List<TerrainBreakline>();
-                HeightGrid g = ReadDgm(args);
+                var warnings = new List<string>();
+                HeightGrid g = ReadDgm(args, warnings);
                 var tin = new TerrainGridTin() { Grid = g, Epsilon = eps, Breaklines = lines, MaxRounds = args.Integer("max_rounds") };
                 bool ok = tin.Compute();
                 var status = new JsonObject() { ["tin_status"] = Snake(tin.Status.ToString()), ["tin_message"] = tin.Message };
@@ -284,7 +286,6 @@ namespace g3cli
                         : tin.Status == TerrainGridTinStatus.NoData ? ResultCodes.EmptyMesh : ResultCodes.OperationFailed;
                     throw new CommandException(code, $"dgm_tin: {tin.Status}: {tin.Message}", status);
                 }
-                var warnings = new List<string>();
                 MeshFiles.Write(args.String("output"), tin.Result, args.Bool("binary"), warnings: warnings);
                 var o = new JsonObject() { ["input"] = args.String("input"), ["output"] = args.String("output"), ["epsilon"] = MeshReport.Num(eps) };
                 foreach (var kv in status.ToList()) { status.Remove(kv.Key); o[kv.Key] = kv.Value; }
