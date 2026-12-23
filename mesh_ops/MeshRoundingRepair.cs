@@ -28,7 +28,8 @@ namespace g3
     /// along both sides (distinct, their third corners outside the strip) are split at the vertices of the other side,
     /// so that both share one chain (StripZips). Where the coordinates are coarse (far from the origin compared to the
     /// mesh's size, see UlpFactor), a vertex of valence 3 that the rounding put onto the position of another vertex is
-    /// removed, its three triangles replaced by the one of its neighbours (VertexRemovals), and FixedVertexF is not used if
+    /// removed, its three triangles replaced by the one of its neighbours (VertexRemovals; also, at any coordinates, a corner of valence 3 of
+    /// a degenerate triangle that nothing else repaired, #2979), and FixedVertexF is not used if
     /// FixedWhereCoarse is false (the fixed vertices carry rounding errors of the size of the bound there themselves). The
     /// contractions keep the mesh manifold (link condition, DMesh3.CollapseEdge). Edits at the boundary of open
     /// meshes stay on the boundary curve: a boundary vertex keeps its coordinates in a contraction and is
@@ -92,14 +93,20 @@ namespace g3
     /// of every edit with the displacement of each triangle's own moved corners) and for the drift (the bound of the triangles and ghosts at both, at their new positions; each vertex moves by at most its
     /// room, so the bound holds). A result that has no degenerate triangle without it is the same with it, bit for bit. The stage has its
     /// own evaluation budget (JointStageEvaluationsPerDefect) and never sets EvaluationLimitReached; it skips a closed component that is
-    /// inside out. Where the rounds of the free pairs make no move and a degenerate triangle is left, the extension of the stage (JointExtension,
+    /// inside out (a cavity is not). Where the rounds of the free pairs make no move and a degenerate triangle is left, the extension of the stage (JointExtension,
     /// JointMovesWithFixedCorner; docs/design/SAFE_ROUNDING.md section 9.1.1) goes on: the pairs that include a corner that FixedVertexF marks
     /// (a preference; never one that FixedHard keeps), then the free pairs with two levels j that differ (by at most 3), each round with
     /// a budget of its own; a corner that FixedVertexF marks can be moved by it, within the bound like every other. The work of its searches
     /// that make no move is capped for the stage (JointExtensionWastedProposals, JointExtensionWastedProbes: about 32 triangles it cannot repair).
     /// The same for a crossing, or a contact the rounding made, that is still left (ConflictSearch, ConflictMoves; docs/design/SAFE_ROUNDING.md
     /// section 9.2): on a thin sheet every single move that removes it makes a crossing with the next triangle, so the vertex moves together
-    /// with a corner of that crossing, as one edit of the same rule.
+    /// with a corner of that crossing, as one edit of the same rule. What even that leaves, degenerate triangles included, is tried with up to
+    /// eight vertices around the defect moved at once (MeshRoundingRepairJointSample.cs, JointSampleRepairs; section 9.5).
+    ///
+    /// Where defects are left even then, the drift around them is measured (MeshRoundingRepairMeasuredDrift.cs, measured_stage): the carried bounds
+    /// add up displacements, and a vertex that slid along a flat crease has used up its bound although the surface has not moved. The distance
+    /// between the surface and the one at the start, both ways, replaces them, and the passes and searches run again within the same bound (not the
+    /// conflict search, which has run before). A result without a defect before is the same with it, bit for bit.
     ///
     /// Usage: construct with the mesh (modified in place), optionally set FixedVertexF to the vertices whose
     /// position should be kept where possible (eg input vertices), call Apply(). Apply() returns IsClean:
@@ -162,6 +169,20 @@ namespace g3
         /// </summary>
         public double DegenerateArea = 1e-12;
         /// <summary>
+        /// above 0: DegenerateArea is relative to this diagonal instead of that of the mesh as it is when Apply starts (the mesh is a part of something larger, and is judged as that)
+        /// </summary>
+        internal double DegenerateAreaDiagonal = 0;
+        // DegenerateArea with that in it, for the diagonals of component_scales; set at the start of apply
+        double relativeDegenerateArea = 1e-12;
+        double relative_degenerate_area()
+        {
+            double diagonal = DegenerateAreaDiagonal > 0 ? triangle_bounds().DiagonalLength : 0;
+            if (!(diagonal > 0))
+                return DegenerateArea;
+            double sizes = DegenerateAreaDiagonal / diagonal;
+            return DegenerateArea * (sizes * sizes);
+        }
+        /// <summary>
         /// longest edge contracted and farthest vertex move, relative to the diagonal of the largest connected component
         /// (see DegenerateArea); also the bound on how far the surface moves in all edits together (see the class comment,
         /// MaxDrift)
@@ -171,6 +192,12 @@ namespace g3
         public bool SharedPositionsTouch = false;
         /// <summary> vertices whose position is kept where possible (tried last as the moved vertex; a strip zip removes the inner vertices of its strip, fixed or not); null = none </summary>
         public Func<int, bool> FixedVertexF = null;
+        /// <summary>
+        /// the positions a vertex may be moved to, as a hard constraint (vertex, new position): a move or a contraction that puts the vertex
+        /// (of a contraction: the kept one) elsewhere is refused, eg one that would push a cut face over its cut plane. More defects can remain
+        /// than without it. null = every position
+        /// </summary>
+        internal Func<int, Vector3d, bool> AllowedPositionF = null;
         /// <summary>
         /// FixedVertexF as a hard constraint (the exact imprint, docs/design/EXACT_IMPRINT.md 4.2): a fixed vertex is never moved
         /// and never removed (in no edit: a contraction keeps it at its position, a strip zip, a vertex removal and the separation
@@ -411,8 +438,9 @@ namespace g3
         /// </summary>
         public double AbsoluteTolerance = 0;
         /// <summary>
-        /// of the edits: vertices of valence 3 removed where the rounding put them onto the position of another
-        /// vertex (only with SharedPositionsTouch, and only where the ulp term of the bound is active, see UlpFactor)
+        /// of the edits: vertices of valence 3 removed, either where the rounding put them onto the position of another
+        /// vertex (only with SharedPositionsTouch, and only where the ulp term of the bound is active, see UlpFactor), or, at any coordinates,
+        /// a corner of a degenerate triangle that nothing else repaired
         /// </summary>
         public int VertexRemovals;
         /// <summary>
@@ -445,14 +473,16 @@ namespace g3
         /// the two parts of the text of a strict rounding that is not clean (ExactMeshBoolean, RoundingNotClean) that depend on what blocked it
         /// (#1805). head: where nothing but removed components that their coordinates resolve (RemovedResolvable) blocks the rounding, it names
         /// the first of them (reason, triangles, thickness, the centre of its box), else empty. at: ", eg at x y z" where RemainingDefectAt is
-        /// located (RemainingDefectLocated), else empty (no location is claimed)
+        /// located (RemainingDefectLocated), else empty (no location is claimed), after the number of crossed contact edges where some are left
         /// </summary>
         internal void DescribeBlocker(out string head, out string at)
         {
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             head = "";
             at = RemainingDefectLocated ? string.Format(inv, ", eg at {0:R} {1:R} {2:R}", new object[] { RemainingDefectAt.x, RemainingDefectAt.y, RemainingDefectAt.z }) : "";
-            if (RemovedResolvable == 0 || RemainingIntersections != 0 || RemainingDegenerate != 0 || RemainingFalseContacts != 0
+            if (crossed_left() > 0)
+                at = string.Format(inv, ", {0} edges where the solid touches itself with the sheets crossed{1}", crossed_left(), at);
+            if (RemovedResolvable == 0 || RemainingIntersections != 0 || RemainingDegenerate != 0 || RemainingFalseContacts != 0 || crossed_left() != 0
                 || ScaleDisparity != 0 || ScaleNotFinite || OutsideRange)
                 return;
             foreach (RemovedComponentInfo info in RemovedComponentInfos) {
@@ -480,7 +510,7 @@ namespace g3
         internal bool OnlyResiduesBlock(double maxThickness, int acceptedDegenerate, out double volume)
         {
             volume = 0;
-            if ((RemovedResolvable == 0 && acceptedDegenerate == 0) || RemainingIntersections != 0 || RemainingDegenerate != acceptedDegenerate || RemainingFalseContacts != 0
+            if ((RemovedResolvable == 0 && acceptedDegenerate == 0) || RemainingIntersections != 0 || RemainingDegenerate != acceptedDegenerate || RemainingFalseContacts != 0 || crossed_left() != 0
                 || ScaleDisparity != 0 || ScaleNotFinite || OutsideRange)
                 return false;
             foreach (RemovedComponentInfo info in RemovedComponentInfos) {
@@ -590,7 +620,11 @@ namespace g3
             /// <summary> edited, tiny or thin by the bound, and the edits changed its volume by more than a factor 2 (or its sign) </summary>
             VolumeChanged,
             /// <summary> edited, tiny or thin by the bound, and not measured before the edits (it was neither then): removed as before #1216 </summary>
-            NotMeasured
+            NotMeasured,
+            /// <summary> thinner than ResolutionUlps units in the last place, and put on the wrong side of the surface, or turned over, by the rounding (#3463) </summary>
+            WrongSide,
+            /// <summary> not wrong itself, but it lay inside of a part that was removed, and is on the wrong side of the surface without it: the wall of the hollow space of a thin solid (#3609) </summary>
+            EnclosingPartRemoved
         }
         /// <summary> one closed component that the repair removed (RemovedComponentInfos) </summary>
         public sealed class RemovedComponentInfo
@@ -757,11 +791,20 @@ namespace g3
         /// </summary>
         public bool OutsideRange;
         /// <summary>
-        /// no self-intersections, no degenerate triangles and no contacts made by the rounding remain, no component was
+        /// no self-intersections (also none in an edge where the solid touches itself, RemainingCrossedContacts), no degenerate triangles and no
+        /// contacts made by the rounding remain, no component was
         /// kept for ScaleDisparity, the scale is finite (ScaleNotFinite), the coordinates are in the supported range (OutsideRange)
-        /// and no component was removed that its coordinates resolve (RemovedResolvable, #1216)
+        /// and no component was removed that its coordinates resolve (RemovedResolvable, #1216). NotCleanReason names what blocks it
         /// </summary>
-        public bool IsClean { get { return RemainingIntersections == 0 && RemainingDegenerate == 0 && RemainingFalseContacts == 0 && ScaleDisparity == 0 && ScaleNotFinite == false && OutsideRange == false && RemovedResolvable == 0; } }
+        public bool IsClean { get { return RemainingIntersections == 0 && RemainingDegenerate == 0 && RemainingFalseContacts == 0 && crossed_left() == 0 && ScaleDisparity == 0 && ScaleNotFinite == false && OutsideRange == false && RemovedResolvable == 0; } }
+
+        /// <summary> the same settings and counts, for a copy of the mesh </summary>
+        internal MeshRoundingRepair WithMesh(DMesh3 mesh)
+        {
+            var r = (MeshRoundingRepair)MemberwiseClone();
+            r.Mesh = mesh;
+            return r;
+        }
 
         public MeshRoundingRepair(DMesh3 mesh)
         {
@@ -773,6 +816,9 @@ namespace g3
         // their bound coarse. Per vertex its component; per component the degenerate area, the drift bound and whether
         // the ulp term of the bound is active (see UlpFactor). maxLength is the largest bound, for MaxLength
         int[] componentOf;
+        DMesh3 nestingMesh;                 // (in_the_solid_of_the_others: a copy of the mesh when it is first asked, and its tree)
+        DMeshAABBTree3 nestingTree;
+        bool nestingClosed;
         double[] areaEpsC, sizeAreaC, maxLengthC;
         bool[] coarseC;
         double maxLength;
@@ -822,8 +868,9 @@ namespace g3
         internal int GhostsMade, GhostsLost;
         // for tests: edits that Apply makes in this order instead of the repair, each checked by the drift bound only
         // (not by the defects), then it returns; ScriptAccepted says which were applied. Kind: Collapse (A into B, B
-        // kept at P), Move (A to P), MovePair (A to P and B to Q), Flip (the edge A-B), RemoveVertex (A, of valence 3)
-        internal enum ScriptKind { Collapse, Move, Flip, RemoveVertex, MovePair }
+        // kept at P), Move (A to P), MovePair (A to P and B to Q), Flip (the edge A-B), RemoveVertex (A, of valence 3), Measure (no
+        // edit: the records around A replaced by measured ones, measure_component)
+        internal enum ScriptKind { Collapse, Move, Flip, RemoveVertex, MovePair, Measure }
         internal struct ScriptEdit
         {
             public ScriptKind Kind;
@@ -1170,12 +1217,13 @@ namespace g3
         bool apply()
         {
             ZeroAreaLockedFlips = 0; ZeroLengthEdgesMerged = 0; FoldEditsRejected = 0;
-            Collapses = Flips = Moves = Zips = StripZips = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = 0;
+            Collapses = Flips = Moves = Zips = StripZips = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = PartJumpsRefused = 0;
             EarlyRemovedAllDoomed = false;
             LastFullSearchHubs = LastFullSearchStarsAllPairs = 0;
             FastFlaggedInvertedCalls = 0;
             RemovedComponentInfos = new List<RemovedComponentInfo>();
             RemovedResolvable = 0;
+            relativeDegenerateArea = relative_degenerate_area();
             MeasuredBefore = -1;
             beforeOfVertex = null;
             befores = null;
@@ -1195,9 +1243,20 @@ namespace g3
             JointSearchProposals = 0;
             ConflictMoves = 0;
             ConflictSearchProposals = 0;
+            JointSampleRepairs = JointSampleMoves = 0;
+            JointSampleProposals = 0;
+            JointSampleLastTry = -1;
+            InitialCrossedContacts = RemainingCrossedContacts = CrossedAtOpenParts = ContactOrderMoves = 0;
+            SheetsMayCross = false;
             JointProbes = 0;
             PositionSearchProposals = 0;
             MaxDrift = 0;
+            MeasuredDriftRounds = 0;
+            MeasuredDriftParts = 0;
+            MeasuredDriftScanned = 0;
+            MeasuredDriftStopped = false;
+            removedFrom.Clear();
+            keepSnapshot = false;
             refAnchor = new Vector3d[3 * Mesh.MaxTriangleID];
             refCarry = new double[Mesh.MaxTriangleID];
             for_triangles(Mesh, (t) => {
@@ -1232,7 +1291,7 @@ namespace g3
             OutsideRange = false;
             InitialFalseContacts = RemainingFalseContacts = 0;
             EvaluationLimitReached = false;
-            StoppedByPairTests = false;
+            StoppedByPairTests = CornerStageStopped = false;
             pairBudget = MaxPairTests;      // (until the defects are counted; also where Apply returns before)
             evaluations = maxEvaluations = 0;      // (maxEvaluations too: an early return below leaves no limit of an earlier Apply, #1489)
             reset_effort();
@@ -1309,13 +1368,8 @@ namespace g3
                 OutsideRange = true;
                 return false;
             }
-            if (SharedPositionsTouch) {
-                // (sized for the vertices: no rehash while it fills; the capacity does not change the order of its entries)
-                atPosition = new Dictionary<Vector3d, List<int>>(Mesh.VertexCount);
-                canonId = new int[Mesh.MaxVertexID];
-                foreach (int vid in Mesh.VertexIndices())
-                    position_add(vid, Mesh.GetVertex(vid));
-            }
+            if (SharedPositionsTouch)
+                index_positions();
             SkippedExactQueries = 0;
             ClearlyKeptSkipped = ClearlyKeptTested = 0;
             List<int> localNonExactTids = null;
@@ -1391,7 +1445,10 @@ namespace g3
             checkedThreads.Clear();
             if (Script != null) {
                 // (the defects are not counted: the result is not claimed clean)
+                keepSnapshot = NoMeasuredDriftOnThisThread == false;
                 run_script();
+                keepSnapshot = false;
+                drop_snapshot();
                 return false;
             }
 
@@ -1413,6 +1470,8 @@ namespace g3
             // edit can follow (a defect, or coarse coordinates: remove_contact_vertices)
             if (RemoveTinyComponents && FixedHard == false && (pairs.Count > 0 || bad.Count > 0 || InitialFalseContacts > 0 || anyCoarse))
                 measure_due();
+            // (the mesh at the start, for the measured drift: taken with the first edit, like the measurement's)
+            keepSnapshot = NoMeasuredDriftOnThisThread == false && (pairs.Count > 0 || bad.Count > 0);
             // (#2478, lever 1 variant 1A): if every component is already a closed sub-resolution shell that remove_tiny_components
             // is guaranteed to remove with Resolvable == false regardless of any edits, go straight to the removal without burning
             // repair_passes / position_search effort on doomed components (skip when MaxPasses == 0: no passes run anyway)
@@ -1480,6 +1539,25 @@ namespace g3
             if (ConflictSearch && NoConflictSearchOnThisThread == false && MaxPasses > 0 && stopped == false
                 && (pairs.Count > 0 || (InitialFalseContacts > 0 && false_contacts().Count > 0)))
                 conflict_stage(ref pairs, ref bad);
+            // what is left even then, once more with the drift around it measured instead of carried
+            if (NoMeasuredDriftOnThisThread == false && MaxPasses > 0 && SearchWithoutPasses == false)
+                measured_stage(ref pairs, ref bad);
+            keepSnapshot = false;
+            // last the removal of a corner of valence 3, where its three triangles are nearly one (#2979): no contraction of the needle is within
+            // the bound if all its edges are longer, but the surface hardly moves
+            if (NoCornerRemovalOnThisThread == false && MaxPasses > 0 && SearchWithoutPasses == false && bad.Count > 0)
+                corner_stage(ref pairs, ref bad);
+            // and what none of the stages above removes: several vertices around a defect moved at once (MeshRoundingRepairJointSample.cs)
+            if (ConflictSearch && NoConflictSearchOnThisThread == false && NoJointSampleOnThisThread == false && MaxPasses > 0 && stopped == false
+                && (pairs.Count > 0 || (bad.Count > 0 && (JointSampleDegenerateOnly || (InitialFalseContacts > 0 && false_contacts().Count > 0)))))
+                joint_sample_stage(ref pairs, ref bad);
+            // edges where the solid touches itself with the sheets crossed in the edge: repaired in a result that is clean otherwise, only counted
+            // where degenerate triangles are left (a caller can accept those, OnlyResiduesBlock)
+            if (PointIdF != null && atPosition != null && pairs.Count == 0 && false_contacts().Count == 0)
+                contact_order_stage(bad.Count == 0);
+            // thin parts on the wrong side of the surface: also where nothing was found to repair, but not where parts still cross
+            if (RemoveMisplacedParts && KeepMisplacedPartsOnThisThread == false && pairs.Count == 0 && crossed_left() == 0 && remove_misplaced_parts() > 0)
+                bad = degenerate_triangles();
             // (a measurement never asked for: dropped with its copy; with CheckOnThisThread taken now and compared)
             if (check)
                 measure_now();
@@ -1496,6 +1574,9 @@ namespace g3
                 RemainingDefectLocated = true;
             } else if (RemainingFalseContacts > 0) {
                 RemainingDefectAt = Mesh.GetVertex(contactsLeft[0][0]);
+                RemainingDefectLocated = true;
+            } else if (crossed_left() > 0) {
+                RemainingDefectAt = crossedContactAt;
                 RemainingDefectLocated = true;
             } else if (scaleDisparityLocated) {
                 RemainingDefectAt = scaleDisparityAt;
@@ -1625,7 +1706,10 @@ namespace g3
         void component_scales()
         {
             List<AxisAlignedBox3d> boxes = gs.MeshRepairMetrics.ComponentBoxes(Mesh, out componentOf);
+            nestingMesh = null;
+            nestingTree = null;
             int n = Math.Max(boxes.Count, 1);
+            measure_parts(boxes);
             areaEpsC = new double[n]; sizeAreaC = new double[n]; maxLengthC = new double[n]; coarseC = new bool[n];
             maxLength = 0;
             // the size: the largest component's diagonal (not the box of all: components far apart would inflate it).
@@ -1655,8 +1739,8 @@ namespace g3
             for (int c = 0; c < boxes.Count; ++c) {
                 AxisAlignedBox3d bounds = boxes[c];
                 double diag = size;
-                areaEpsC[c] = DegenerateArea * areaSize * areaSize;
-                sizeAreaC[c] = DegenerateArea * diag * diag;
+                areaEpsC[c] = relativeDegenerateArea * areaSize * areaSize;
+                sizeAreaC[c] = relativeDegenerateArea * diag * diag;
                 // (ulp of the largest absolute coordinate, a power of two: 2^k scales keep the same result, bit for bit;
                 // a bound that is not finite has no ulp term)
                 double largest = Math.Max(bounds.Min.MaxAbs, bounds.Max.MaxAbs);
@@ -3442,6 +3526,10 @@ namespace g3
             ExactPairTests = ExactPairTestsOld = ExactPairTestsAdded = 0;
             CountRejections = CountRejectionTests = CountRejectionFewestTests = 0;
             WitnessTests = WitnessHits = WitnessExits = TieExits = 0;
+            BlockerTests = BlockerHits = 0;
+            blockers.Clear();
+            refusedInARow = blockedEnough = 0;
+            useBlockers = NoBlockersOnThisThread == false && legacyEffort == false;
             Array.Clear(CountRejectionRatios, 0, CountRejectionRatios.Length);
             enumeratedNeighbours = 0;
             scanUnits = 0;
@@ -3718,15 +3806,15 @@ namespace g3
             bool starI = addedStar != null && addedStar[i];
             for (int j = i + 1; j < added.Count; ++j)
                 if (degen[j] == false && (starI == false || addedStar[j] == false) && count_added_test() && intersects(t, ref tris[i], added[j], ref tris[j])) {
-                    if (++newI > limit) return false;
-                    if (usePartners) recordPairs.Add(new Index2i(i, ~j));
+                    if (++newI > limit) { keep_blockers(i, ~j); return false; }
+                    if (recording) recordPairs.Add(new Index2i(i, ~j));
                 }
             if (starI)
                 for (int k = addedCandStart[i]; k < addedCandStart[i + 1]; ++k) {
                     int j = addedCandList[k];
                     if (count_added_test() && intersects(t, ref tris[i], added[j], ref tris[j])) {
-                        if (++newI > limit) return false;
-                        if (usePartners) recordPairs.Add(new Index2i(i, ~j));
+                        if (++newI > limit) { keep_blockers(i, ~j); return false; }
+                        if (recording) recordPairs.Add(new Index2i(i, ~j));
                     }
                 }
             return true;
@@ -3979,16 +4067,103 @@ namespace g3
                             WitnessExits++;
                             return false;
                         }
-                        if (usePartners) recordPairs.Add(new Index2i(i, x));
+                        if (recording) recordPairs.Add(new Index2i(i, x));
                     }
                 }
             }
             return true;
         }
 
+        // The last blockers first (#3384). The searches propose hundreds of moves of the same one or two vertices, and mostly the same pairs of
+        // triangles refuse them: an added triangle (its index in the edit) with a triangle of the mesh, or with another added one (~index).
+        // The last such pairs are kept, the newest first, and tested before everything else: an edit that has enough intersections among them
+        // is refused at once. The decision is that of the full count, which would find these intersections too. Nothing has to be forgotten
+        // after an edit: a kept pair is only a guess what to test first.
+        // Effort: a refusal here counts the fewest tests that the full count could refuse with (a hit each), and an evaluation that is not refused
+        // here counts nothing for them (they are at most BlockersKept per evaluation, and the evaluations are bounded themselves). So no
+        // evaluation counts more than without them: a run that stops on the pair-test budget stops no earlier, any other makes the same edits
+        // They are tested only in a series of refusals, after BlockersAfter evaluations in a row that were refused on the count: where the edits
+        // are mostly accepted the tests would be for nothing
+        const int BlockersKept = 16, BlockersAfter = 2;
+        int refusedInARow;
+        // (CheckOnThisThread: the full count after a refusal by kept pairs, which must refuse too. It charges and keeps what the refusal alone
+        // does, so that a checked run stops where the run stops: the intersections the refusal found, 0 outside, and the effort before it)
+        int blockedEnough;
+        long blockedPairTests, blockedAddedTests, blockedNeighbours, blockedScanUnits, blockedWitnessTests, blockedWitnessHits, blockedWitnessExits;
+        readonly List<Index2i> blockers = new List<Index2i>(BlockersKept);
+        bool useBlockers = true;
+        // (the intersecting pairs of an evaluation are kept for the partner lists or for the blockers)
+        bool recording { get { return usePartners || useBlockers; } }
+        // for tests and measurements: Apply without them on this thread; the tests of kept pairs, and the edits they refused
+        [ThreadStatic] internal static bool NoBlockersOnThisThread;
+        internal long BlockerTests, BlockerHits;
+
+        // after a refusal on the count: the pairs that made it, the last one in front
+        void keep_blockers(int i, int x)
+        {
+            if (blockedEnough > 0)
+                return;
+            for (int k = Math.Max(0, recordPairs.Count - BlockersKept + 1); k < recordPairs.Count; ++k)
+                keep_blocker(recordPairs[k]);
+            keep_blocker(new Index2i(i, x));
+        }
+
+        void keep_blocker(Index2i pair)
+        {
+            blockers.Remove(pair);
+            if (blockers.Count == BlockersKept)
+                blockers.RemoveAt(BlockersKept - 1);
+            blockers.Insert(0, pair);
+        }
+
+        // are enough of the kept pairs intersections of the proposed edit
+        bool blocked_again(Triangle3d[] tris, bool[] degen, HashSet<int> removedSet, int enough)
+        {
+            int hits = 0;
+            for (int k = 0; k < blockers.Count && hits + blockers.Count - k >= enough; ++k) {
+                Index2i pair = blockers[k];
+                int i = pair.a, x = pair.b;
+                if (i >= tris.Length || degen[i])
+                    continue;
+                Index3i u;
+                Triangle3d U;
+                if (x < 0) {
+                    if (~x >= tris.Length || degen[~x])
+                        continue;
+                    u = added[~x];
+                    U = tris[~x];
+                } else {
+                    if (Mesh.IsTriangle(x) == false || removedSet.Contains(x))
+                        continue;
+                    u = Mesh.GetTriangle(x);
+                    U = triangle(u);
+                    if (ExactTriangleIntersection.IsDegenerate(ref U))
+                        continue;
+                }
+                BlockerTests++;
+                if (intersects(added[i], ref tris[i], u, ref U) && ++hits == enough) {
+                    BlockerHits++;
+                    keep_blocker(pair);
+                    return true;
+                }
+            }
+            return false;
+        }
+
         // the exit of improves on the count (newI > oldI, or newI == oldI at the tie exit): its counters, then false
         bool count_exit(int oldI, int newI, bool tieExit)
         {
+            refusedInARow++;
+            if (blockedEnough > 0) {
+                newSideStart = blockedPairTests;
+                ExactPairTests = blockedPairTests + blockedEnough;
+                ExactPairTestsAdded = blockedAddedTests;
+                enumeratedNeighbours = blockedNeighbours;
+                scanUnits = blockedScanUnits;
+                WitnessTests = blockedWitnessTests; WitnessHits = blockedWitnessHits; WitnessExits = blockedWitnessExits;
+                newI = blockedEnough;
+                blockedEnough = 0;
+            }
             if (tieExit && newI == oldI)
                 TieExits++;
             // (diagnostics: at the tie exit the edit adds no intersection, past it one more than it removes)
@@ -4994,6 +5169,11 @@ namespace g3
                 return false;
             }
             bool accepted = improves_core(displacement, surface, hasSurface, removesContact);
+            if (accepted && AllowPartJumpsOnThisThread == false && (jumps_over_part() || part_moves_in())) {
+                PartJumpsRefused++;
+                rejectedBy = RejectNewDefect;
+                accepted = false;
+            }
             // (diagnostics, #1047: read only, after the decision)
             if (diagRec != null)
                 diag_note(accepted);
@@ -5103,7 +5283,7 @@ namespace g3
                 foreach (int u in there)
                     if (u != saveV && u != saveV2)
                         return false;
-            if (saveV2 >= 0 && key(savePos) == key(savePos2))
+            if (saveV2 >= 0 && movedTogether == false && key(savePos) == key(savePos2))
                 return false;
             // the cheap tests first: degenerate triangles and orientation, then the intersections
             movedV = movedV2 = -1;
@@ -5202,6 +5382,23 @@ namespace g3
             if (newB == oldB && oldI == 0 && removesContact == false && neutral == false) {
                 rejectedBy = RejectNoGain;
                 return false;
+            }
+            // (the pairs that refused the last edits, before anything else)
+            bool tieRefused = useTieExit && TieCannotBeAccepted(newB, oldB, removesContact, neutral);
+            int enough = tieRefused ? oldI : oldI + 1;
+            bool blocked = useBlockers && refusedInARow >= BlockersAfter && blockers.Count >= enough && blocked_again(tris, degen, removedSet, enough);
+            if (blocked && check == false) {
+                newSideStart = ExactPairTests;
+                ExactPairTests += enough;
+                return count_exit(oldI, enough, tieRefused);
+            }
+            if (blocked) {
+                blockedEnough = enough;
+                blockedPairTests = ExactPairTests;
+                blockedAddedTests = ExactPairTestsAdded;
+                blockedNeighbours = enumeratedNeighbours;
+                blockedScanUnits = scanUnits;
+                blockedWitnessTests = WitnessTests; blockedWitnessHits = WitnessHits; blockedWitnessExits = WitnessExits;
             }
             added_star_pairs(tris, degen);
             if (check && addedStar != null)
@@ -5305,8 +5502,8 @@ namespace g3
                     log_test(x);
                     hubTestLog?.Add(new Index2i((int)hubQueries, x));
                     if (intersects(t, ref tris[i], u, ref U)) {
-                        if (++newI > limit) return count_exit(oldI, newI, tieExit);
-                        if (usePartners) recordPairs.Add(new Index2i(i, x));
+                        if (++newI > limit) { keep_blockers(i, x); return count_exit(oldI, newI, tieExit); }
+                        if (recording) recordPairs.Add(new Index2i(i, x));
                     }
                 }
                 if (check && legacyEffort == false && nearListed == false)
@@ -5320,8 +5517,8 @@ namespace g3
                         log_test(x);
                         hubTestLog?.Add(new Index2i((int)hubQueries, x));
                         if (intersects(t, ref tris[i], u, ref U)) {
-                            if (++newI > limit) return count_exit(oldI, newI, tieExit);
-                            if (usePartners) recordPairs.Add(new Index2i(i, x));
+                            if (++newI > limit) { keep_blockers(i, x); return count_exit(oldI, newI, tieExit); }
+                            if (recording) recordPairs.Add(new Index2i(i, x));
                         }
                     }
                 }
@@ -5330,9 +5527,12 @@ namespace g3
             }
             // (an edit that removes a contact may keep the counts)
             bool better = newI + newB < oldI + oldB;
+            refusedInARow = 0;
             lastAcceptWasNeutral = better == false && neutral && removesContact == false && newI + newB <= oldI + oldB;
             // (here newI and newB are at most oldI and oldB: a rejection removes no defect and adds none)
             rejectedBy = RejectNoGain;
+            if (blocked)
+                throw new InvalidOperationException("MeshRoundingRepair check: a kept pair refuses an edit that the full count does not");
             return Accepts(newI, newB, oldI, oldB, removesContact, neutral);
         }
 
@@ -5358,6 +5558,7 @@ namespace g3
                     case ScriptKind.Collapse: ok = try_collapse(e.A, e.B, e.P); break;
                     case ScriptKind.Move: ok = try_move(e.A, e.P); break;
                     case ScriptKind.MovePair: ok = try_move_pair(e.A, e.P, e.B, e.Q); break;
+                    case ScriptKind.Measure: ok = measure_at(e.A); break;
                     case ScriptKind.Flip: ok = try_flip(Mesh.FindEdge(e.A, e.B)); break;
                     default: ok = try_remove_vertex(e.A); break;
                 }
@@ -5692,11 +5893,13 @@ namespace g3
             var taSet = new HashSet<int>(ta);
             foreach (int t in ta) removed.Add(t);
             var candidates = new List<Index3i>();
-            foreach (int t in ta) {
-                Index3i tv = Mesh.GetTriangle(t);
+            var candidateFrom = new List<int>();   // (index in removed: a renamed triangle is compared with itself; the sum of the star's normals says nothing on a thin sheet, #2904)
+            for (int j = 0; j < ta.Count; ++j) {
+                Index3i tv = Mesh.GetTriangle(ta[j]);
                 var n = new Index3i(tv.a == a ? b : tv.a, tv.b == a ? b : tv.b, tv.c == a ? b : tv.c);
                 if (n.a == n.b || n.b == n.c || n.c == n.a) continue;   // (the two triangles of the edge)
                 candidates.Add(n);
+                candidateFrom.Add(j);
             }
             // (a coincident pair: a candidate (b, x, y) and a triangle at b on the same three vertices; they share the edge x-y, found by its edge, so their
             // orientations are opposite whenever the mesh is a valid one; two candidates cannot share three vertices, they come from the distinct triangles of one star)
@@ -5727,7 +5930,7 @@ namespace g3
             }
             foreach (int t in existingDead) removed.Add(t);
             for (int i = 0; i < candidates.Count; ++i)
-                if (dead[i] == false) { added.Add(candidates[i]); addedFrom.Add(-1); }
+                if (dead[i] == false) { added.Add(candidates[i]); addedFrom.Add(candidateFrom[i]); }
             // (the edges x-y of the candidates keep their triangle on the other side with the same direction; only the edges b-x are new: the link check below covers them)
             // (nothing added: the star of b would vanish, with a closed component of its own at times: not a merge)
             if (added.Count == 0) return false;
@@ -5744,6 +5947,8 @@ namespace g3
                 }
                 foreach (int t in Mesh.VtxTrianglesItr(b))
                     if (taSet.Contains(t) == false && existingDead.Contains(t) == false) Link(Mesh.GetTriangle(t));
+                // (nor may all of the other triangles at b go in pairs: then they are a closed fan of its own, a pillow that hangs on a, and the merge would delete it)
+                if (links == 0 && existingDead.Count > 0) return false;
                 foreach (Index3i t in added) Link(t);
                 if (ok) {
                     int start = -1;
@@ -5851,6 +6056,8 @@ namespace g3
             if (stopped || eid < 0 || collapse_keeps_boundary(a, b, eid, p) == false)
                 return false;
             if (FixedHard && (hard_fixed(a) || (hard_fixed(b) && p != Mesh.GetVertex(b))))
+                return false;
+            if (AllowedPositionF != null && p != Mesh.GetVertex(b) && AllowedPositionF(b, p) == false)
                 return false;
             bool lockedEdge = has_locks && locked(a, b);
             if (lockedEdge && AllowLockedContraction == false)
@@ -6581,11 +6788,65 @@ namespace g3
             return removedNow;
         }
 
+        // (for tests) the repair without remove_degenerate_corners
+        [ThreadStatic] internal static bool NoCornerRemovalOnThisThread;
+
+        // The last resort for degenerate triangles: their corners of valence 3 are removed, then the passes run again. With evaluations of its own
+        // (and pair tests, where the stages before it left fewer than a quarter of the budget of a part): the joint stage before it may use up the repair's without reaching the limit, and that is what EvaluationLimitReached is about, so it does not change here
+        // (CornerStageStopped says that this budget was used up)
+        void corner_stage(ref List<Index2i> pairs, ref List<int> bad)
+        {
+            // (a repair at its effort limit is over)
+            if (EvaluationLimitReached)
+                return;
+            long evaluationsBefore = maxEvaluations, pairsBefore = pairBudget;
+            maxEvaluations = evaluations + (10000 + (long)MaxEvaluationsPerDefect * (bad.Count + pairs.Count)) / CornerEffortDivisor;
+            pairBudget = Math.Max(pairBudget, pairTests + part_pair_budget(pairs, bad) / 4 / CornerEffortDivisor);
+            if (remove_degenerate_corners(bad) > 0) {
+                bad = degenerate_triangles();
+                pairs = intersecting_pairs();
+                repair_passes(ref pairs, ref bad);
+            }
+            maxEvaluations = evaluationsBefore;
+            pairBudget = pairsBefore;
+            CornerStageStopped = EvaluationLimitReached;
+            EvaluationLimitReached = StoppedByPairTests = false;
+        }
+        // (for tests) divides the evaluations of corner_stage; whether the last Apply used it up
+        internal int CornerEffortDivisor = 1;
+        internal bool CornerStageStopped;
+
+        // removes corners of valence 3 of the degenerate triangles, also where that leaves as many defects (three triangles become one that is
+        // still degenerate, whose own corners can then go), again until none is left. Returns how many
+        int remove_degenerate_corners(List<int> bad)
+        {
+            int removedNow = 0;
+            var work = new List<int>(bad);
+            for (bool again = true; again; ) {
+                again = false;
+                for (int i = 0; i < work.Count; ++i) {
+                    if (Mesh.IsTriangle(work[i]) == false || is_bad(work[i]) == false)
+                        continue;
+                    Index3i tv = Mesh.GetTriangle(work[i]);
+                    for (int k = 0; k < 3; ++k)
+                        if (try_remove_vertex(tv[k], true)) {
+                            work[i] = addedIds[0];
+                            removedNow++;
+                            again = true;
+                            break;
+                        }
+                }
+            }
+            return removedNow;
+        }
+
         // remove u, a vertex of valence 3 with the triangles (u, a, b), (u, b, c), (u, c, a), by the triangle (a, b, c).
         // How far the surface moves: with u moved to its nearest point q in (a, b, c), the three triangles tile (a, b, c)
-        // (q in the closed triangle), so the old and the new triangles are within dist(u, (a, b, c)) of each other
+        // (q in the closed triangle), so the old and the new triangles are within dist(u, (a, b, c)) of each other.
+        // (tie: also where it leaves as many defects as before; largestGroup: the new triangle gets the group of the largest of the three, a needle
+        // among them does not decide it, else that of the first)
         [MethodImpl(JitHints.Optimize)]
-        bool try_remove_vertex(int u)
+        bool try_remove_vertex(int u, bool largestGroup = false)
         {
             if (Mesh.GetVtxEdgeCount(u) != 3 || Mesh.IsBoundaryVertex(u) || EvaluationLimitReached)
                 return false;
@@ -6627,7 +6888,12 @@ namespace g3
             double surface = Math.Max(pos(u).Distance(dist.TriangleClosest), dist.Get());
             if (improves(0, surface, true, true) == false)
                 return false;
-            int gid = Mesh.HasTriangleGroups ? Mesh.GetTriangleGroup(fan[0]) : -1;
+            int from = fan[0];
+            if (largestGroup)
+                for (int i = 1; i < 3; ++i)
+                    if (Mesh.GetTriArea(fan[i]) > Mesh.GetTriArea(from))
+                        from = fan[i];
+            int gid = Mesh.HasTriangleGroups ? Mesh.GetTriangleGroup(from) : -1;
             var old = new Index3i[3];
             var oldGid = new int[3];
             var references = save_references(removed);
@@ -6649,7 +6915,8 @@ namespace g3
                 return false;
             }
             mark_dirty(tid);
-            position_remove(u, Mesh.GetVertex(u));
+            if (atPosition != null)
+                position_remove(u, Mesh.GetVertex(u));
             Mesh.RemoveVertex(u, false, false);
             touched.Add(a); touched.Add(b); touched.Add(c);
             addedIds.Add(tid);
@@ -6711,6 +6978,8 @@ namespace g3
         {
             if (p == Mesh.GetVertex(v) || double.IsNaN(p.x + p.y + p.z) || hard_fixed(v))
                 return false;
+            if (AllowedPositionF != null && AllowedPositionF(v, p) == false)
+                return false;
             if (stopped)
                 return false;
             begin_edit();
@@ -6742,10 +7011,12 @@ namespace g3
         {
             // (the bound of an edit is that of the component of its first removed triangle, see improves: both vertices must be in it. The
             // callers pass two corners of one triangle; a pair of two components is refused)
-            if (u != w && componentOf != null && u < componentOf.Length && w < componentOf.Length && componentOf[u] != componentOf[w])
+            if (movedTogether == false && u != w && componentOf != null && u < componentOf.Length && w < componentOf.Length && componentOf[u] != componentOf[w])
                 return false;
             if (u == w || pu == Mesh.GetVertex(u) || pw == Mesh.GetVertex(w) || double.IsNaN(pu.x + pu.y + pu.z) || double.IsNaN(pw.x + pw.y + pw.z)
                 || hard_fixed(u) || hard_fixed(w))
+                return false;
+            if (AllowedPositionF != null && (AllowedPositionF(u, pu) == false || AllowedPositionF(w, pw) == false))
                 return false;
             if (stopped)
                 return false;
@@ -6781,6 +7052,16 @@ namespace g3
             if (is_fixed(u) || is_fixed(w))
                 JointMovesWithFixedCorner++;
             return true;
+        }
+
+        // the vertices by position
+        void index_positions()
+        {
+            // (sized for the vertices: no rehash while it fills; the capacity does not change the order of its entries)
+            atPosition = new Dictionary<Vector3d, List<int>>(Mesh.VertexCount);
+            canonId = new int[Mesh.MaxVertexID];
+            foreach (int vid in Mesh.VertexIndices())
+                position_add(vid, Mesh.GetVertex(vid));
         }
 
         void set_vertex(int v, Vector3d p)
@@ -7122,8 +7403,8 @@ namespace g3
             }
         }
 
-        // is triangle t in a closed component of negative volume (the memo: one answer for every triangle of a component; a joint move
-        // does not change the connectivity, and the sign of an inside out component is not changed by the stage, which skips it)
+        // is triangle t in a closed component that is inside out: of negative volume, and no cavity (the memo: one answer for every triangle of a component;
+        // a joint move does not change the connectivity, and the sign of an inside out component is not changed by the stage, which skips it)
         bool in_inside_out_component(int t, Dictionary<int, bool> memo)
         {
             bool known;
@@ -7148,11 +7429,48 @@ namespace g3
                     Index3i tv = Mesh.GetTriangle(x);
                     volume += (Mesh.GetVertex(tv.a) - o).Dot((Mesh.GetVertex(tv.b) - o).Cross(Mesh.GetVertex(tv.c) - o)) / 6;
                 }
-                negative = volume < 0;
+                negative = volume < 0 && !in_the_solid_of_the_others(comp);
             }
             foreach (int x in comp)
                 memo[x] = negative;
             return negative;
+        }
+
+        // does the closed part comp lie in the solid that the other components bound (winding number above 0, exact): then its negative volume is right, it is a
+        // cavity, eg the inner side of a hollow solid or of a shell. A part that really is inside out is not inside a solid, also where the box of another part
+        // holds its own. The vertices are asked at up to NestingProbes places of the part and the majority decides: where a part crosses its neighbour by a
+        // rounding error, single vertices lie on the wrong side. False (not searched) if the mesh is open: the winding number is not defined then
+        const int NestingProbes = 9;
+
+        bool in_the_solid_of_the_others(List<int> comp)
+        {
+            int c = componentOf[Mesh.GetTriangle(comp[0]).a];
+            if (maxLengthC.Length < 2)
+                return false;                          // (the only component)
+            if (nestingMesh == null) {
+                nestingMesh = new DMesh3(Mesh);        // (the moves of the stages change no nesting, but the tree would not fit any more)
+                nestingClosed = nestingMesh.IsClosed();
+                if (nestingClosed)
+                    nestingTree = new DMeshAABBTree3(nestingMesh, true);
+            }
+            if (!nestingClosed)
+                return false;
+            var ids = new HashSet<int>();
+            foreach (int t in comp) {
+                Index3i tv = Mesh.GetTriangle(t);
+                ids.Add(tv.a); ids.Add(tv.b); ids.Add(tv.c);
+            }
+            var vertices = new List<int>(ids);
+            vertices.Sort();
+            AxisAlignedBox3d bounds = nestingMesh.CachedBounds;
+            int probes = Math.Min(NestingProbes, vertices.Count), inside = 0;
+            for (int i = 0; i < probes; ++i) {
+                Vector3d p = nestingMesh.GetVertex(vertices[(int)((long)i * vertices.Count / probes)]);
+                gs.VolumeSampleCells.ExactWinding(nestingMesh, nestingTree, p, bounds, out int winding, t => componentOf[nestingMesh.GetTriangle(t).a] == c);
+                if (winding > 0)
+                    inside++;
+            }
+            return 2 * inside > probes;
         }
 
         // the pairs of vertices whose joint search found no move (as searchFailed): kept for the whole stage, and dropped where a move
@@ -7336,8 +7654,8 @@ namespace g3
 
         /// <summary>
         /// the last resort for a crossing that is left after everything else (#2978: thin sheets of nearly coplanar inputs): a corner u of
-        /// the crossing moves together with a corner w of a crossing that the move of u alone would make instead. A result that has no crossing
-        /// and no contact left without it is the same with it, bit for bit. False by default (output as before); ExactMeshBoolean sets it from
+        /// the crossing moves together with a corner w of a crossing that the move of u alone would make instead; then, for a crossing or a
+        /// degenerate triangle still left, several vertices around it at once (JointSampleRepairs). A clean result is the same with it, bit for bit. False by default (output as before); ExactMeshBoolean sets it from
         /// its RoundingConflictSearch
         /// </summary>
         public bool ConflictSearch = false;
@@ -7924,7 +8242,9 @@ namespace g3
         // positions per vertex id): a copy of the DMesh3 (thousands of blocks) cost as much in collections as the measurement it
         // saves. The measurement (the connected components and four sums per triangle, on one thread) is saved where the
         // removal never asks: a mesh whose edited components are neither tiny nor thin, as the large results of a boolean
-        bool measureDue, snapshotTaken;
+        // (keepSnapshot: the record is taken and kept to the end of the edits for the measured drift, measured_stage, also where no
+        // measurement is due)
+        bool measureDue, snapshotTaken, keepSnapshot;
         // (the record: per triangle id its corners, -1 for no triangle; per vertex id its position and whether it is a vertex)
         int[] snapTriangles;
         double[] snapPositions;
@@ -8029,7 +8349,7 @@ namespace g3
         // blocks of ids, each id its own slots)
         void snapshot_before_edit()
         {
-            if (measureDue == false || snapshotTaken)
+            if ((measureDue == false && keepSnapshot == false) || snapshotTaken)
                 return;
             snapshotTaken = true;
             int nt = Mesh.MaxTriangleID, nv = Mesh.MaxVertexID;
@@ -8100,7 +8420,8 @@ namespace g3
                 measure_components_before(this, Mesh, Mesh.MaxVertexID, out beforeOfVertex, out befores);
             MeasuredBefore = befores.Count;
             measureDue = false;
-            drop_snapshot();
+            if (keepSnapshot == false)
+                drop_snapshot();
             if (checkBefores != null) {
                 bool same = checkBefores.Count == befores.Count && checkBeforeOfVertex.Length == beforeOfVertex.Length;
                 for (int i = 0; same && i < befores.Count; ++i) {
@@ -8280,7 +8601,8 @@ namespace g3
         // they lie near a coordinate plane; the residues of an earlier rounding in a chain are as thick as its drift). Untouched components go as before (#1067):
         // those of numerically zero volume (thickness 2 |V| / area below the ulp of the largest coordinate, any orientation,
         // whatever encloses them) and tiny ones that are inside out and enclosed by nothing (a residue). Called only when the
-        // repair edited or found something: a mesh with nothing to repair keeps such components (reported by NotCleanReason).
+        // repair edited or found something: a mesh with nothing to repair keeps such components (reported by NotCleanReason),
+        // but for those of a Boolean result that lie on the wrong side of the surface (remove_misplaced_parts).
         // Every removed component is listed in RemovedComponentInfos
         [MethodImpl(JitHints.Optimize)]
         int remove_tiny_components(List<int> bad, List<Index2i> pairs)
@@ -8310,7 +8632,6 @@ namespace g3
                         inContact[v] = true;
                 }
             }
-            int count = 0;
             // the components to remove, decided first and removed after the loop: removing a closed component changes no
             // other component, so the decisions are the same as when removing on the way (and in the same order).
             // before1216: what the rule before #1216 would remove (every edited tiny or thin component), for KeepWhenEmptied
@@ -8483,21 +8804,8 @@ namespace g3
                 int triangles = 0;
                 foreach (int[] comp in all)
                     triangles += comp.Length;
-                if (triangles == Mesh.TriangleCount) {
-                    // (the first guard is equivalent: a component kept in the loop for its volume has triangles that are not in all, so it never gets here)
-                    if (scaleDisparityLocated == false && all.Count > 0 && all[0].Length > 0) {
-                        AxisAlignedBox3d first = AxisAlignedBox3d.Empty;
-                        foreach (int t in all[0]) {
-                            Index3i tv = Mesh.GetTriangle(t);
-                            first.Contain(pos(tv.a)); first.Contain(pos(tv.b)); first.Contain(pos(tv.c));
-                        }
-                        scaleDisparityAt = first.Center;
-                        scaleDisparityLocated = true;
-                    }
-                    ScaleDisparity += all.Count;
-                    KeptWhenEmptied += all.Count;
-                    return 0;
-                }
+                if (triangles == Mesh.TriangleCount)
+                    return keep_all(all);
             }
             if (inverted != null) {
                 // (the nesting is judged on the mesh without the edited components that go, as they are removed before: a
@@ -8533,7 +8841,43 @@ namespace g3
                     }
                 }
             }
+            // (after the inverted residues: they are judged against the parts removed so far, as before #3609)
+            add_enclosed_parts(remove, infos);
+            // (the rule of KeepWhenEmptied also where only what lay inside of the removed parts was left)
+            if (KeepWhenEmptied && remove.Count > 0) {
+                int triangles = 0;
+                foreach (int[] comp in remove)
+                    triangles += comp.Length;
+                if (triangles == Mesh.TriangleCount)
+                    return keep_all(remove);
+            }
+            return remove_components(remove, infos);
+        }
+
+        // KeepWhenEmptied: all, every component of the mesh, would go; nothing goes, and each is counted as ScaleDisparity
+        int keep_all(List<int[]> all)
+        {
+            // (the first guard is equivalent: a component kept in the loop for its volume has triangles that are not in all, so it never gets here)
+            if (scaleDisparityLocated == false && all.Count > 0 && all[0].Length > 0) {
+                AxisAlignedBox3d first = AxisAlignedBox3d.Empty;
+                foreach (int t in all[0]) {
+                    Index3i tv = Mesh.GetTriangle(t);
+                    first.Contain(pos(tv.a)); first.Contain(pos(tv.b)); first.Contain(pos(tv.c));
+                }
+                scaleDisparityAt = first.Center;
+                scaleDisparityLocated = true;
+            }
+            ScaleDisparity += all.Count;
+            KeptWhenEmptied += all.Count;
+            return 0;
+        }
+
+        // removes the components and lists them; the number of triangles removed
+        int remove_components(List<int[]> remove, List<RemovedComponentInfo> infos)
+        {
+            int count = 0;
             for (int i = 0; i < remove.Count; ++i) {
+                removedFrom.Add(componentOf[Mesh.GetTriangle(remove[i][0]).a]);
                 foreach (int t in remove[i])
                     remove_triangle(t, true);
                 count += remove[i].Length;

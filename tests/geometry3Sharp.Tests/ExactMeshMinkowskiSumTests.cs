@@ -747,7 +747,7 @@ namespace geometry3Sharp.Tests
                     AssertCleanWatertightManifold(op.Result);
 
                     if (s.IsExact) {
-                        Assert.Equal(10L, op.Counts["patch_count"]);
+                        Assert.Equal(5L, op.Counts["patch_count"]);
                         Assert.Equal(baseP2.Counts["arrangement_pieces"], op.Counts["arrangement_pieces"]);
                         Assert.Equal(baseP2.Result.VertexCount, op.Result.VertexCount);
                         Assert.Equal(baseP2.Result.TriangleCount, op.Result.TriangleCount);
@@ -780,7 +780,7 @@ namespace geometry3Sharp.Tests
             DMesh3 cube = MakeBox(new Vector3d(0, 0, 0), new Vector3d(0.25, 0.25, 0.25));
             var op = new ExactMeshMinkowskiSum(lshape, cube) { UnionMode = ExactMeshMinkowskiSum.UnionModes.SingleArrangement };
             Assert.True(op.Compute(), op.Error);
-            Assert.Equal(10L, op.Counts["patch_count"]);
+            Assert.Equal(5L, op.Counts["patch_count"]);
             DMesh3 r1 = new DMesh3(op.Result, false, MeshComponents.None);
             ExactRational ev1 = op.ExactVolumeRational;
             ExactRational rv1 = op.RoundedVolumeRational;
@@ -818,7 +818,7 @@ namespace geometry3Sharp.Tests
                 UnionMode = ExactMeshMinkowskiSum.UnionModes.SingleArrangement
             };
             Assert.True(opPerm.Compute(), opPerm.Error);
-            Assert.Equal(10L, opPerm.Counts["patch_count"]);
+            Assert.Equal(5L, opPerm.Counts["patch_count"]);
             Assert.Equal(ev1, opPerm.ExactVolumeRational);
             AssertCleanWatertightManifold(opPerm.Result);
         }
@@ -921,11 +921,12 @@ namespace geometry3Sharp.Tests
             // Exact boundary budget tests and shipped defaults pin.
             var defaults = new ExactMeshMinkowskiSum(cube, cube);
             Assert.Equal(ExactMeshMinkowskiSum.UnionModes.Auto, defaults.UnionMode);
-            Assert.Equal(8, defaults.TreeGroupSize);
+            Assert.Equal(4, defaults.TreeGroupSize);
+            Assert.True(defaults.JoinConvexPatches);
             Assert.Equal(32, defaults.SingleArrangementPatchLimit);
             Assert.Equal(2000000, defaults.MaxConvexPointPairs);
-            Assert.Equal(3000, defaults.MaxPatchHulls);
-            Assert.Equal(900000L, defaults.MaxArrangementPieces);
+            Assert.Equal(6000, defaults.MaxPatchHulls);
+            Assert.Equal(4000000L, defaults.MaxArrangementPieces);
             Assert.True(defaults.SafeRounding);
             Assert.False(defaults.StrictRounding);
             Assert.Equal(1e-5, defaults.RoundingMaxDisplacement);
@@ -936,10 +937,10 @@ namespace geometry3Sharp.Tests
             Assert.False(opPairFail.Compute());
             Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.BudgetExceeded, opPairFail.Status);
 
-            var opPatchOk = new ExactMeshMinkowskiSum(lshape, cube) { MaxPatchHulls = 10 };
+            var opPatchOk = new ExactMeshMinkowskiSum(lshape, cube) { JoinConvexPatches = false, MaxPatchHulls = 10 };
             Assert.True(opPatchOk.Compute(), opPatchOk.Error);
             Assert.Equal(10L, opPatchOk.Counts["patch_count"]);
-            var opPatchFail = new ExactMeshMinkowskiSum(lshape, cube) { MaxPatchHulls = 9 };
+            var opPatchFail = new ExactMeshMinkowskiSum(lshape, cube) { JoinConvexPatches = false, MaxPatchHulls = 9 };
             Assert.False(opPatchFail.Compute());
             Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.BudgetExceeded, opPatchFail.Status);
 
@@ -1090,17 +1091,20 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(BitConverter.DoubleToInt64Bits(a.z), BitConverter.DoubleToInt64Bits(b.z));
             }
 
-            // Class 7: mid-run cancellation during Sphere3Generator_NormalizedCube (takes >1 s) and recovery on reuse.
-            DMesh3 sph = new Sphere3Generator_NormalizedCube { Radius = 5, EdgeVertices = 6 }.Generate().MakeDMesh();
+            // Class 7: mid-run cancellation, right after the convexity check, and recovery on reuse.
+            DMesh3 sph = new Sphere3Generator_NormalizedCube { Radius = 5, EdgeVertices = 40 }.Generate().MakeDMesh();
             if (MeshMeasurements.VolumeArea(sph, sph.TriangleIndices(), sph.GetVertex).x < 0) sph.ReverseOrientation();
             DMesh3 unitCube = MakeBox(Vector3d.Zero, new Vector3d(1, 1, 1));
             using (var cts = new CancellationTokenSource()) {
                 reused.MeshA = sph;
                 reused.MeshB = unitCube;
                 reused.Cancellation = cts.Token;
-                cts.CancelAfter(10);
+                reused.PhaseNamesForTests = new CancelAtLap("convexity", cts);
                 Assert.False(reused.Compute());
                 Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Cancelled, reused.Status);
+                Assert.Null(reused.Result);
+                Assert.True(reused.PhaseMilliseconds.ContainsKey("convexity"));
+                reused.PhaseNamesForTests = null;
             }
             reused.Cancellation = CancellationToken.None;
             reused.MeshA = unitCube;
@@ -1179,7 +1183,7 @@ namespace geometry3Sharp.Tests
             DMesh3 sphSmall = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 4 }.Generate().MakeDMesh();
             if (MeshMeasurements.VolumeArea(sphSmall, sphSmall.TriangleIndices(), sphSmall.GetVertex).x < 0)
                 sphSmall.ReverseOrientation();
-            var opAutoLarge = new ExactMeshMinkowskiSum(sphSmall, smallCube) { UnionMode = ExactMeshMinkowskiSum.UnionModes.Auto };
+            var opAutoLarge = new ExactMeshMinkowskiSum(sphSmall, smallCube) { UnionMode = ExactMeshMinkowskiSum.UnionModes.Auto, JoinConvexPatches = false };
             Assert.True(opAutoLarge.Compute(), opAutoLarge.Error);
             Assert.True(opAutoLarge.Counts["patch_count"] > opAutoLarge.SingleArrangementPatchLimit);
             Assert.Equal(1L, opAutoLarge.Counts["union_mode_tree"]);
@@ -1211,11 +1215,14 @@ namespace geometry3Sharp.Tests
             // F1: cancellation while checking a convex operand must return Cancelled, never throw OperationCanceledException.
             DMesh3 denseConvex = MakeConvexIcosphere(1.0, 3);
             using (var cts = new CancellationTokenSource()) {
-                var opCancel = new ExactMeshMinkowskiSum(denseConvex, cube) { Cancellation = cts.Token };
-                cts.CancelAfter(1);
-                bool ok = opCancel.Compute();
-                if (!ok)
-                    Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Cancelled, opCancel.Status);
+                // cancelled after the convexity check: the hull of the vertex sums sees it
+                var opCancel = new ExactMeshMinkowskiSum(denseConvex, cube) {
+                    Cancellation = cts.Token,
+                    PhaseNamesForTests = new CancelAtLap("convexity", cts)
+                };
+                Assert.False(opCancel.Compute());
+                Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Cancelled, opCancel.Status);
+                Assert.Null(opCancel.Result);
             }
 
             // M_drop_hull_cancel killer: ComputeGridHull must propagate HullStatus.Cancelled as OperationCanceledException,
@@ -1345,9 +1352,9 @@ namespace geometry3Sharp.Tests
             }
 
             // N13 killer (Path 2b pair budget '>' -> '>='): exact boundary is 320 pairs.
-            var opPair320 = new ExactMeshMinkowskiSum(lshape, toolQuarter) { MaxConvexPointPairs = 320 };
+            var opPair320 = new ExactMeshMinkowskiSum(lshape, toolQuarter) { JoinConvexPatches = false, MaxConvexPointPairs = 320 };
             Assert.True(opPair320.Compute(), opPair320.Error);
-            var opPair319 = new ExactMeshMinkowskiSum(lshape, toolQuarter) { MaxConvexPointPairs = 319 };
+            var opPair319 = new ExactMeshMinkowskiSum(lshape, toolQuarter) { JoinConvexPatches = false, MaxConvexPointPairs = 319 };
             Assert.False(opPair319.Compute());
             Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.BudgetExceeded, opPair319.Status);
 
@@ -1404,7 +1411,7 @@ namespace geometry3Sharp.Tests
             // Cumulative MaxArrangementPieces budget across HierarchicalTree union calls.
             var opTreeFull = new ExactMeshMinkowskiSum(lshape, toolQuarter) {
                 UnionMode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree,
-                TreeGroupSize = 2,
+                TreeGroupSize = 2, JoinConvexPatches = false,
                 MaxArrangementPieces = 0
             };
             Assert.True(opTreeFull.Compute(), opTreeFull.Error);
@@ -1414,7 +1421,7 @@ namespace geometry3Sharp.Tests
 
             var opTreeExact = new ExactMeshMinkowskiSum(lshape, toolQuarter) {
                 UnionMode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree,
-                TreeGroupSize = 2,
+                TreeGroupSize = 2, JoinConvexPatches = false,
                 MaxArrangementPieces = totalPieces
             };
             Assert.True(opTreeExact.Compute(), opTreeExact.Error);
@@ -1422,7 +1429,7 @@ namespace geometry3Sharp.Tests
 
             var opTreeOver = new ExactMeshMinkowskiSum(lshape, toolQuarter) {
                 UnionMode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree,
-                TreeGroupSize = 2,
+                TreeGroupSize = 2, JoinConvexPatches = false,
                 MaxArrangementPieces = totalPieces - 1
             };
             Assert.False(opTreeOver.Compute());
@@ -1433,7 +1440,7 @@ namespace geometry3Sharp.Tests
             Assert.True(treeSum > 0 && treeSum < totalPieces);
             var opRootZero = new ExactMeshMinkowskiSum(lshape, toolQuarter) {
                 UnionMode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree,
-                TreeGroupSize = 2,
+                TreeGroupSize = 2, JoinConvexPatches = false,
                 MaxArrangementPieces = treeSum
             };
             Assert.False(opRootZero.Compute());
@@ -1443,7 +1450,7 @@ namespace geometry3Sharp.Tests
             // Kills CB ignore-prior (tree only): a tree-stage refusal must never report cumulative work above MaxArrangementPieces.
             var opTreeBelow = new ExactMeshMinkowskiSum(lshape, toolQuarter) {
                 UnionMode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree,
-                TreeGroupSize = 2,
+                TreeGroupSize = 2, JoinConvexPatches = false,
                 MaxArrangementPieces = treeSum - 1
             };
             Assert.False(opTreeBelow.Compute());
@@ -1479,7 +1486,8 @@ namespace geometry3Sharp.Tests
                 try {
                     var op = new ExactMeshMinkowskiSum(a, b) {
                         UnionMode = mode,
-                        TreeGroupSize = groupSize
+                        TreeGroupSize = groupSize,
+                        JoinConvexPatches = false
                     };
                     Assert.True(op.Compute(), op.Error);
                     Assert.True(op.RoundingClean);
@@ -1595,7 +1603,7 @@ namespace geometry3Sharp.Tests
             // Cancelled token under HierarchicalTree returns Cancelled cleanly.
             var opCancel = new ExactMeshMinkowskiSum(lshape, tool) {
                 UnionMode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree,
-                TreeGroupSize = 2,
+                TreeGroupSize = 2, JoinConvexPatches = false,
                 Cancellation = new CancellationToken(canceled: true)
             };
             Assert.False(opCancel.Compute());
@@ -1611,7 +1619,7 @@ namespace geometry3Sharp.Tests
             try {
                 var op = new ExactMeshMinkowskiSum(a, b) {
                     UnionMode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree,
-                    TreeGroupSize = 2,
+                    TreeGroupSize = 2, JoinConvexPatches = false,
                     MaxArrangementPieces = cap
                 };
                 op.Compute();

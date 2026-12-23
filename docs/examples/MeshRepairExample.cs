@@ -54,6 +54,34 @@ namespace g3.Examples
         }
 
         /// <summary>
+        /// Repair with a check of the outside (MarkLostSurface, on by default): wallLost says that the result has lost surface there, eg a wall that is
+        /// thinner than a cell of the solidify's grid; sheetLost, that an open sheet is gone, which no closed result can keep (thicken it first). The result
+        /// is a clean solid either way; whether it is still useful is the caller's to say.
+        /// </summary>
+        public static DMesh3 RepairAndCheckWalls(DMesh3 input, out bool wallLost, out bool sheetLost, out double lostShare)
+        {
+            var repair = new MeshRobustRepair(new DMesh3(input));
+            bool ok = repair.Apply();
+            wallLost = (repair.ResultLosses & MeshRobustRepair.Losses.OuterSurface) != 0;
+            sheetLost = (repair.ResultLosses & MeshRobustRepair.Losses.OpenSurface) != 0;
+            lostShare = repair.LostSurfaceShare;                // of the input's area; NaN if there is no result to measure
+            return ok ? repair.Mesh : null;                     // null: see repair.ResultReason
+        }
+
+        /// <summary>
+        /// Repair that tries again where the result lost surface (RepairLostSurface, opt-in): the result is only replaced by one that keeps
+        /// the shape better. triedAgain says that it was; the mesh can then be an alpha wrap, with many more triangles.
+        /// </summary>
+        public static DMesh3 RepairKeepingWalls(DMesh3 input, out bool triedAgain, out bool stillLost)
+        {
+            var repair = new MeshRobustRepair(new DMesh3(input)) { RepairLostSurface = true };
+            bool ok = repair.Apply();
+            triedAgain = repair.LostSurfaceAttempt != MeshRobustRepair.LostSurfaceAttempts.None;
+            stillLost = repair.ResultLosses != MeshRobustRepair.Losses.None;    // no attempt was better: look at it, or thicken the input
+            return ok ? repair.Mesh : null;
+        }
+
+        /// <summary>
         /// Repair of a broken triangle soup that keeps its sharp edges if the repair ends in the alpha wrap: the sharp-feature
         /// pass on the wrap, with the creases taken from the soup's varifold (no welded edges needed). wrapped says whether the
         /// wrap was used (otherwise the switches change nothing). wrapRelativeAlpha: the wrap's alpha is the diagonal over it

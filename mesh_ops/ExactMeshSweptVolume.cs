@@ -67,7 +67,7 @@ namespace g3
         public long MaxPieces = 0;
 
         /// <summary>
-        /// Optional upper bound on raw triangle entries emitted into a single sweep 2-cycle before cancellation
+        /// Optional upper bound on raw triangle entries of a single sweep 2-cycle before cancellation: one per tool triangle, eight per front triangle and segment
         /// (0 = unlimited). When exceeded, <see cref="Compute"/>, <see cref="BuildExactSweepCycle"/>, and
         /// <see cref="ToExactMesh"/> fail with <see cref="SweepStatus.BudgetExceeded"/> without allocating further cycle storage.
         /// </summary>
@@ -89,6 +89,12 @@ namespace g3
 
         /// <summary> Test seam invoked with each <see cref="ExactMeshBoolean"/> instance before <c>Compute()</c> runs. </summary>
         internal Action<ExactMeshBoolean> BooleanCreatedHook;
+        /// <summary>
+        /// Replace the overlapping coplanar walls and caps of a sweep along the axes by one triangulation per plane (normal to an axis or along one) before the union (<see cref="ExactMeshPlaneNet"/>).
+        /// The same solid with other triangles. Off with TrackSegmentGroups, whose groups need the walls apart
+        /// </summary>
+        internal bool MergePlanes = true;
+        internal ExactMeshPlaneNet LastPlaneNet;
 
         /// <summary> Result status of the most recent <see cref="Compute"/> call. </summary>
         public SweepStatus Status { get; private set; }

@@ -492,7 +492,7 @@ Open inputs (`AllowOpenMeshes`). An open mesh `M` gets the generalized winding n
 - Classification by winding vectors with the operation as a predicate follows Zhou et al. 2016 and Cherchi et al. 2022 (`docs/SOURCES.md`); n-ary and any `chi` come from this form.
 - Open inputs are refused by default; with the option the result is open by design and not exact near a half-integer (guide).
 - #2409 levers, each its own bit-identical PR: lever 3 (skip `patch_winding` when no mesh uses exact closed winding, #2420), 1 (strict same-patch carry, #2426), 2 (strict early exit of the 20-ray retry, #2449), 4 (#2471) merged; lever 5 (`AntipodalTreeMinSegments` 1000 to 64..128) was measured and dropped (55928 3.5 % slower, `EXACT_BOOLEAN_TAIL_55928.md` section 7). Levers 6 to 8 (limb `InCircle`, `LocalFrame` filter in `front_crossings`, `MeshRoundingRepair`) are discussed in the first comments of #2409; lever 8 went through #2478, #2500, #2509, #2516.
-- The cell graph replaces one ray per patch only above the stated thresholds because it needs conforming, unculled pieces; with culling the pieces are classified by ray.
+- The cell graph replaces one ray per patch only above the stated thresholds because it needs conforming, unculled pieces; with culling the pieces are classified by ray. Where those rays cost more than the run without the cull (more than `CullDropSidesPerPiece` = 100 plane sides per piece plus `CullLeftOutSides` = 20 per triangle and box pair the cull left out; the sides estimated from 64 patches; eg an n-ary intersection of cones, not a large assembly beside the body), `Compute()` drops the cull and runs again with the cell graph (#3507): same result, counts only decide, not with `MaxPieces`, a sheet, an open mesh or `CoverMesh`.
 
 ---
 
@@ -577,7 +577,7 @@ helper point survives is not proved (OPEN).
 - Triangles the repair did not touch are the exact result, rounded. Every accepted edit moved the surface by at most `maxLength` (Hausdorff, two-sided; removed closed components excepted).
 - The defect count `D = degenerate triangles + intersecting pairs + false contacts` never rises and falls with every accepted edit.
 - Clean: `Rounding.IsClean` = no remaining intersections, no degenerate triangles, no false contacts, no scale problem (`OutsideRange`: 2^-200 to 2^200; `ScaleDisparity`), no removed component thicker than 256 ulps and 1e-3 of `maxLength`. `RoundingClean` can be true with `IsClean` false when only thin removed components remain and `AcceptThinRemovedThickness` (default 0) accepts them. Independent check: `MeshRobustRepair.NotCleanReason(mesh)` (also reports pinches at contacts as "self-intersections").
-- Diagnostics: `PhaseMilliseconds["rounding"]`; `Counts["rounding_intersections"|"rounding_degenerate"|"rounding_false_contacts"]` (initial), `["rounding_edits"]`, `["rounding_removed_resolvable"]`; `Rounding.MaxDrift`, `MaxLength`, `SmallestRejectedDrift`, `RemainingDegenerate`, `RemainingIntersections`, `VolumeChange`.
+- Diagnostics: `PhaseMilliseconds["rounding"]`; `Counts["rounding_intersections"|"rounding_degenerate"|"rounding_false_contacts"|"rounding_crossed_contacts"]` (initial), `["rounding_edits"]`, `["rounding_removed_resolvable"]`; `Rounding.MaxDrift`, `MaxLength`, `SmallestRejectedDrift`, `RemainingDegenerate`, `RemainingIntersections`, `VolumeChange`.
 
 **Algorithm**
 
@@ -738,6 +738,13 @@ Measured 2026-12-20 on master 6d9f0f22019d06d24a5f13939dfb16974a7448c0 (issue #2
   pairs without the self-join 0.07 / 0.07 (boolean-trace 50693411507; hashes equal master).
 - *Rounding.* Its pair tests themselves (fetching triangles, canonical ids, the filter and exact test) are 1-3 % of T; the
   rounding cost is in the search and scans around them (23-32 % of T).
+
+**Check of 2026-12-23** (#2751; `boolean-trace` 51235732178 on master `b39608bd5` against 50754767608 on `f0ec2ab8c`, same
+24 normal and 12 size pairs, union and difference):
+- All 72 output hashes and triangle counts are equal.
+- The sum of the phase times changed by +6 % (normal) and -12 % (size). The two jobs log no CPU model, so this does not
+  separate the code from the runner; no speed change is shown either way.
+- The ratios against Manifold below were not re-measured (that needs `thingi-pairs`).
 
 **In short** (as measured 2026-12-20, see the corrections above).
 - On Thingi10K pairs our boolean takes a median of **3.6x Manifold** in the normal class (1k-100k triangles) and **2.7x** in the size class (100k-1M).

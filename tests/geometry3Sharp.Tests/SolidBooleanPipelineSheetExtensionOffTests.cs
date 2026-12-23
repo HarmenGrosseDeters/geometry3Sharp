@@ -110,6 +110,8 @@ namespace geometry3Sharp.Tests
                     continue;       // (#1786, likewise; the fields of SolidBooleanInputRepair in Flat)
                 if (f.Name == "InputDegenerateKept" && 0.Equals(f.GetValue(p.Report)))
                     continue;       // (#1786, likewise)
+                if (f.Name == "RepairLostParts" && 0.Equals(f.GetValue(p.Report)))
+                    continue;       // (#1786, likewise)
                 if (f.Name == "RepairResultError" && double.NaN.Equals(f.GetValue(p.Report)))
                     continue;       // (#1786, likewise)
                 str(f.Name); str(Flat(f.GetValue(p.Report)));
@@ -128,7 +130,8 @@ namespace geometry3Sharp.Tests
             switch (name) {
                 case "RepairPath": return MeshRobustRepair.ResultPaths.None.Equals(value);
                 case "VolumeBefore": case "VolumeAfter": case "AreaBefore": case "AreaAfter": case "VolumeIoU": case "OpenShare": return double.NaN.Equals(value);
-                case "ClosedSurface": case "Reused": return false.Equals(value);
+                case "UnclearHollowSpaces": case "UnclearShellsFilled": return 0.Equals(value);
+                case "ClosedSurface": case "HollowSpacesPutBack": case "Reused": return false.Equals(value);
                 default: return false;
             }
         }

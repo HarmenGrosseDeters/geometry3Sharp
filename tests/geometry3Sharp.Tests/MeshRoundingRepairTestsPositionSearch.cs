@@ -145,10 +145,20 @@ namespace geometry3Sharp.Tests
             // result's ids given by its geometry the search repairs that case. "utm FoldedCluster 30 4 0" until #1410: the conversion of an
             // exact vertex rounds to nearest now and the passes repair that one; "36 4 6" has an edit rejected at 2.5 % above the bound)
             foreach (string name in new[] { "utm FoldedCluster 36 4 6", "utm FoldedCluster 36 4 4" }) {
+                // (without the joint sample stage, which repairs one of them; it reports no rejected edit either)
                 var strict = new ExactMeshBoolean(Leftover(name), new DMesh3(), Ops.Union) { StrictRounding = true };
-                Assert.False(strict.Compute());
+                MeshRoundingRepair.NoJointSampleOnThisThread = true;
+                try {
+                    Assert.False(strict.Compute());
+                } finally {
+                    MeshRoundingRepair.NoJointSampleOnThisThread = false;
+                }
                 MeshRoundingRepair r = strict.Rounding;
                 Assert.True(r.PositionSearchProposals > 0);
+                var sampled = new ExactMeshBoolean(Leftover(name), new DMesh3(), Ops.Union) { StrictRounding = true };
+                sampled.Compute();
+                Assert.True(sampled.Rounding.JointSampleProposals > 0);
+                Assert.Equal(r.SmallestRejectedDrift, sampled.Rounding.SmallestRejectedDrift);
                 Assert.True(r.SmallestRejectedDrift / r.MaxLength > 1.01 && r.SmallestRejectedDrift < double.PositiveInfinity, name + ": " + r.SmallestRejectedDrift / r.MaxLength);
             }
         }
@@ -310,7 +320,7 @@ namespace geometry3Sharp.Tests
             var m = new DMesh3();
             int apex = m.AppendVertex(new Vector3d(1 - depth, 0.3, 0.6));
             int a = m.AppendVertex(new Vector3d(2, 0.1, 0.4)), b = m.AppendVertex(new Vector3d(2, 0.5, 0.4)), c = m.AppendVertex(new Vector3d(2, 0.3, 0.9));
-            m.AppendTriangle(apex, a, b); m.AppendTriangle(apex, b, c); m.AppendTriangle(apex, c, a); m.AppendTriangle(a, c, b);
+            m.AppendTriangle(apex, b, a); m.AppendTriangle(apex, c, b); m.AppendTriangle(apex, a, c); m.AppendTriangle(a, b, c);
             MeshEditor.Append(m, DegenerateFamilies.Box(Vector3d.Zero, Vector3d.One));
             return m;
         }

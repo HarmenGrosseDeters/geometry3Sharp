@@ -19,7 +19,11 @@ public static class ThinWallCorrection
     private const double Aim = 1.05;
 
     /// <summary>Part: null unless it is printable. Reason: what the last attempt failed on, or "" . By: "faces" (only the thin walls grew) or "offset" (the whole part did).</summary>
-    public sealed record Result(DMesh3? Part, string Reason, string By);
+    public sealed record Result(DMesh3? Part, string Reason, string By)
+    {
+        /// <summary>Hollow spaces that were filled where the grown walls met, in the units of the part.</summary>
+        public IReadOnlyList<FilledHollows.Space> Filled { get; init; } = [];
+    }
 
     /// <summary>
     /// The part with walls that are thick enough, at the size it is given in, judged against the input as it is with the unchanged limits. Null unless
@@ -36,14 +40,21 @@ public static class ThinWallCorrection
             var sw = Stopwatch.StartNew();
             bool Late() => sw.Elapsed.TotalSeconds > (by == "faces" ? BudgetSeconds : OffsetBudgetSeconds);
             string why = "";
-            DMesh3? thick = by == "faces" ? Thicken(part, wall, Late) : Offset(part, 0.5 * (Aim * wall - asIs.ThinWallMm * unit), 0.5 * Aim * wall, Late, out why);
+            List<FilledHollows.Space> filled = [];
+            DMesh3? thick = by == "faces" ? Thicken(part, wall, Late, grown => ShapeIsGone(input, part, grown, mmPerUnit), filled) : Offset(part, 0.5 * (Aim * wall - asIs.ThinWallMm * unit), 0.5 * Aim * wall, Late, out why);
             if (thick == null)
             {
                 if (why != "") reason = why;
                 continue;
             }
             reason = PrintableCheck.Judge(input, thick, mmPerUnit: mmPerUnit).Reason;
-            if (reason == "") return new Result(thick, "", by);
+            if (reason != "") continue;
+            // what was closed on the way, by the union of the grown walls and by the offset too (part is clean, so each of its spaces is closed all around)
+            // (what the union left of one of them is the same space; spaces of the part that lie close together are not)
+            List<FilledHollows.Space> closed = FilledHollows.Find(part, thick);
+            filled.RemoveAll(f => closed.Exists(s => s.Center.Distance(f.Center) < wall));
+            filled.InsertRange(0, closed);
+            return new Result(thick, "", by) { Filled = filled };
         }
         return new Result(null, reason, "");
     }
@@ -62,18 +73,40 @@ public static class ThinWallCorrection
         return why == "" ? offset.Result : null;
     }
 
-    /// <summary>A thickened copy of a clean solid, clean again, or null if nothing was thin or the grown walls could not be resolved.</summary>
-    public static DMesh3? Thicken(DMesh3 solid, double wall, Func<bool> cancel)
+    /// <summary>
+    /// Is less than 95 % of the input's surface kept, where 99.9 % is needed? The walls of a part of a few mm can miss more than the shape may change
+    /// by (1 % of the diagonal). More rounds do not bring the surface back, and the surfaces that grew through each other get more each time.
+    /// The check itself decides, but it takes seconds, so it is only asked where the centres of the part's faces say the same.
+    /// </summary>
+    internal static bool ShapeIsGone(DMesh3 input, DMesh3 part, DMesh3 grown, double mmPerUnit)
+    {
+        double far = PrintableCheck.ShapeTolerance * input.GetBounds().DiagonalLength, area = 0, kept = 0;
+        var tree = new DMeshAABBTree3(grown, true);
+        foreach (int t in part.TriangleIndices())
+        {
+            double a = part.GetTriArea(t);
+            area += a;
+            if (tree.FindNearestTriangle(part.GetTriCentroid(t), far) != DMesh3.InvalidID) kept += a;
+        }
+        return kept < 0.95 * area && PrintableCheck.Judge(input, grown, mmPerUnit: mmPerUnit).InputKept < 0.95;
+    }
+
+    /// <summary>
+    /// A thickened copy of a clean solid, clean again, or null if nothing was thin or the grown walls could not be resolved. gone: asked before every
+    /// further round; the thickening stops with null where it says that the shape is gone. filled: takes the hollow spaces that were filled.
+    /// </summary>
+    public static DMesh3? Thicken(DMesh3 solid, double wall, Func<bool> cancel, Func<DMesh3, bool>? gone = null, List<FilledHollows.Space>? filled = null)
     {
         DMesh3 mesh = new(solid);
         bool moved = false;
         for (int round = 0; round < Rounds && !cancel(); round++)
         {
             if (PrintableCheck.Thickness(mesh, [wall]).Shares[0] <= PrintableCheck.MaxThinArea) break;
+            if (moved && gone != null && gone(mesh)) return null;
             DMesh3 grown = Grow(mesh, wall * Aim);
             if (!Oracles.MeshCleanlinessOracle.Check(grown).Clean)
             {
-                if (United(grown, cancel) is not { } united) return null;
+                if (United(grown, cancel, filled ?? []) is not { } united) return null;
                 grown = united;
             }
             mesh = grown;
@@ -84,7 +117,7 @@ public static class ThinWallCorrection
 
     // Walls that grew into each other: the surface of what they fill together (winding number above 0). The repair alone reads a grown hollow
     // part as nested solids; after the union it only clears what rounding left. Its fallbacks replace the surface, so their result is not taken.
-    private static DMesh3? United(DMesh3 mesh, Func<bool> cancel)
+    private static DMesh3? United(DMesh3 mesh, Func<bool> cancel, List<FilledHollows.Space> filled)
     {
         if (MeshRepairMetrics.SelfIntersectionsAtMost(mesh, MaxPairs) > MaxPairs) return null;
         using var stop = new CancellationTokenSource();
@@ -92,12 +125,21 @@ public static class ThinWallCorrection
         var union = new ExactMeshBoolean(mesh, new DMesh3(), ExactMeshBoolean.Operations.Union) { Cancellation = stop.Token };
         if (!union.Compute() || union.Result.TriangleCount == 0) return null;
         if (Oracles.MeshCleanlinessOracle.Check(union.Result).Clean) return union.Result;
-        var repair = new MeshRobustRepair(union.Result)
+        return Cleaned(union.Result, cancel, filled);
+    }
+
+    internal static DMesh3? Cleaned(DMesh3 union, Func<bool> cancel, List<FilledHollows.Space> filled)
+    {
+        var repair = new MeshRobustRepair(new DMesh3(union))   // (it changes the mesh it gets)
         {
-            AlphaWrapFallback = false, CancelF = cancel
+            AlphaWrapFallback = false, CancelF = cancel,
+            RefuseFilledHollows = false   // walls that grew into each other leave small pockets
         };
         bool exact = repair.Apply() && repair.ResultPath is not (MeshRobustRepair.ResultPaths.Solidify or MeshRobustRepair.ResultPaths.AlphaWrap);
-        return exact && Oracles.MeshCleanlinessOracle.Check(repair.Mesh).Clean ? repair.Mesh : null;
+        if (!exact || !Oracles.MeshCleanlinessOracle.Check(repair.Mesh).Clean) return null;
+        if (!FilledHollows.MayStay(union, repair, out List<FilledHollows.Space> found)) return null;
+        filled.AddRange(found);
+        return repair.Mesh;
     }
 
     private static DMesh3 Grow(DMesh3 mesh, double wall)

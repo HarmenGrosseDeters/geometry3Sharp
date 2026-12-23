@@ -6,7 +6,7 @@ Phases are named as in the keys of `MeshOffset.PhaseMilliseconds` where one exis
 
 Evidence tags. **[code]**: read in the code of master on 2026-12-17 (the Contract, Invariants, Algorithm and Names blocks of sections 1 to 7 are [code] unless a tag says otherwise). **[doc]**: taken from a design note or an owner decision, linked. **[run]**: a measurement, with the run id or issue comment; the runs are of the Thingi10K workflow `mesh-offset-thingi.yml` (300 models, 0.5, 2 and 5 % of the bounding box diagonal, Outward and Inward) unless said otherwise; a run that used a subset (the first 100 models, or a few models of a probe) says so where it is cited. A claim without a tag in a "Known failure modes" or "Decisions" block is [doc] or [run] by the issue it names.
 
-Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `sd(x)` is the signed distance to the input, positive outside. `u(x) = |sd(x)|`. The field is `F = d - sd`; the result is the surface `F = 0`. A node is inside the offset solid iff `F > 0` (`sd < d`); a cell is a candidate iff it has corners with `F > 0` and with `F <= 0`. `h` is the cell, `RelativeCellSize * |d|` (default 1/4) or `CellSize`. `tol` is the band tolerance, `BandTolerance` or half a cell. "Certified" always means `BandDeviation <= tol`.
+Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `sd(x)` is the signed distance to the input, positive outside. `u(x) = |sd(x)|`. The field is `F = d - sd`; the result is the surface `F = 0`. A node is inside the offset solid iff `F > 0` (`sd < d`); a cell is a candidate iff it has corners with `F > 0` and with `F <= 0`. `h` is the cell, `RelativeCellSize * |d|` (default 1/4) or `CellSize`. `tol` is the band tolerance, `BandTolerance` or half a cell. "Certified" in the measurements before PR 3397 means `BandDeviation <= tol` only; `BandCertified` now also needs `SurfaceComplete` (section 0.2).
 
 ---
 
@@ -29,6 +29,8 @@ Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `
    |
  M5a RefineUncertified    (opt-in) local finer cells, inside one attempt, before the way back
    |
+ M5d missing surface      cover of the offset surface against the result (`CheckMissingSurface`, on), finer cells around what is missing (opt-in `RefineMissingSurface`), inside one attempt
+   |
  M6 way back              translate and unscale; if the way back broke self-intersection freedom or left a degenerate triangle, repeat M0 to M6 (`compute_once`) with another grid shift
    |
  M5c AllowCoarserCell    (opt-in) after M6, only after GridTooLarge: a new MeshOffset at cell |d|/2; kept if Success
@@ -40,7 +42,7 @@ Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `
 ### 0.2 The central idea
 
 - **Contour a distance field, certify the band.** The offset surface is the level set `d = sd`. The field is evaluated at grid nodes from nearest-triangle distance queries (doubles, with the exact ray-parity sign), the surface is extracted by dual contouring, and the result is then checked against the exact field, not against the grid.
-- **One side is proven, the other measured.** The band certificate proves that every point of the result is within `BandDeviation` of the true offset distance. It does not prove that every point of the true offset surface is near the result (a lost thin part or acute tip is invisible to it), nor the topology. A stage that would prove the topology (A2) was probed and shelved (section 8).
+- **Both sides are proven, the topology is measured.** The band certificate proves that every point of the result is within `BandDeviation` of the true offset distance. The cover (M5d) proves that every point of the true offset surface is within `MissingBound` of the result, except the end of a part where it is thinner than about 0.02 cells, up to a cell long (`MissingThinPoints`). `BandCertified` needs both. The topology is not proven; a stage that would prove it (A2) was probed and shelved (section 8).
 - **Scale free and position free.** The input is processed as a copy scaled by a power of two and, far from the origin, translated, so that an input scaled by a power of two gives the scaled result bit for bit (`Similarity.All()` tests); a moved input gives the same result up to the way-back rounding (M6) when it is recentred, or up to the shifted grid rounding within 16 extents of the origin.
 - **Failure is a status, not a guess.** A grid that is too large, a part that may be lost between nodes, or an invalid input gives a status; `Result` is null for the refusals and for `GridTooLarge`, `Empty` and `NotResolved`, while `Failed` may keep a result for diagnostics. `Success` always carries a closed manifold mesh whose quality is reported by flags.
 
@@ -53,7 +55,7 @@ Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `
 | Closed and manifold | Every `Success` result is closed and 2-manifold (checked, else `Failed`). |
 | `SelfIntersectionFree` | Decided exactly by the contouring stage; false if its repair could not remove every intersection or a degenerate triangle is left. True promises a clean solid as far as `MeshRobustRepair.NotCleanReason` checks. |
 | `BandDeviation` | A proven upper bound of `|sd(x) - d|` over every point of every result triangle (one-sided: result near surface). |
-| `BandCertified` | `BandDeviation <= tol`. By default `tol` is half a cell, an owner decision (#2623). |
+| `BandCertified` | `BandDeviation <= tol` and `SurfaceComplete` (`MissingBound <= tol`). By default `tol` is half a cell, an owner decision (#2623). |
 | `UncertifiedTriangles` | The triangles whose own bound exceeds `tol` after the allowed splitting. |
 
 Not promised: triangle quality (a degenerate triangle is avoided, a `Success` result is not guaranteed free of them, M6); features narrower than about a cell (they can be lost or merged); exactness of any value (the band is a bound, not an equality). A far result is the near-origin result translated: the translation back rounds each coordinate once and `BandDeviation` includes it.
@@ -171,7 +173,7 @@ much needed more than 9 million cubes; with rule 3 it needs 19,000. (Weights tha
 A centre inside with `u(c) > a` is a part that is left, and ends the search without a proof. So do cubes smaller than `a / 1024`, and more cubes than `EmptyProofMaxEvaluations` or twice the nodes of the grid that found nothing. The bounds have a
 margin of 1e-12 of the coordinates for rounding. That is enough because the distances are taken to the closest point (`FindNearestTriangleByClosestPoint`); the root of the usual squared distance can be some 1e-8 of a triangle's size too small near the surface. The cubes of one level are independent, so the result and the number of cubes do not depend on the threads.
 
-Only the all-empty case is refined: a thin part lost next to a thick one found stays `Success` with the thin part missing (one-sided limit, section 0.2).
+Only the all-empty case is refined: a thin part lost next to a thick one found stays `Success` with the thin part missing; M5d reports it (`SurfaceComplete` false) and brings it back on request.
 
 **The grid shifts** (`MeshOffset.GridShifts`, one per attempt of M6; attempt `a` uses `GridShifts[a]`, in cells):
 
@@ -206,7 +208,9 @@ The origin of the grid is `box.Min - margin - h * shift`, `margin = max(d, 0) + 
 
 - In: the tree, `d`, `h`, the grid, `cap`, the stored node limit (`MaxStoredNodes`, default 10M; `min(MaxStoredNodes, MaxRefinementNodes)` for a halving; `MaxStoredNodesForRetry` for the retry at the suggested cell).
 - Out: the same candidate cells and node value function as M1, only for nodes of cells that can hold the surface; `Stored` nodes; `MaxInsideU` (the largest `u` among nodes not known to be outside, for `NodesExcludeAPart`); `TooLarge`, `NothingKept` (every cell pruned: `Empty` where `NodesExcludeAPart(MaxInsideU)` proves it), `Cancelled`.
-- Used where the dense grid would exceed `MaxGridNodes` (or 2^28 nodes), and for halvings that do not fit densely. The sparse path refuses an axis above `SparseMaxAxis = 2^21` nodes; the dense path allows an axis up to `int.MaxValue`, so the sparse path has the tighter axis cap.
+- Used where the dense grid would exceed `MaxGridNodes` (or 2^28 nodes), and for halvings that do not fit densely.
+- Also used where the dense grid fits but has more than 4 million nodes (`PreferSparseNodes`, #3201) or is the retry (#3113): the same mesh, without the distances at the nodes away from the offset. The dense grid still runs where the band exceeds `MaxStoredNodes`, and where nothing is found and the sparse grid proves `Empty`: it can prove more than the dense nodes, and the verdict stays the dense one.
+- The sparse path refuses an axis above `SparseMaxAxis = 2^21` nodes; the dense path allows an axis up to `int.MaxValue`, so the sparse path has the tighter axis cap.
 
 **Invariants after the phase**
 
@@ -424,6 +428,52 @@ FallbackToFinerCell:
   keep it only if Success, certified, closed, manifold, not worse in self-intersection freedom
 ```
 
+```
+CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUncertified, before the way back):
+  cover: every point y of the offset surface has a nearest input point p at |d|, inside a face, inside an edge or at a vertex, and y - p is normal to the input there. So the
+         faces shifted by |d|, the arcs along the edges between the normals of their two faces, and the spheres at the vertices (directions with no positive part along an edge)
+         hold all of it. They are cut into patches of about half a cell, each inside a ball of radius r around its centre y = p + |d| n
+  patch: covered  if the result is within tol - r of y
+         empty    if the input is nearer than |d| + step/2 - r' to p + (|d| + step) n, step = 0.02 h, r' = r (1 + step/|d|) (no part of depth step lies behind any of its points; along a tip that is as flat as 0.02 : 1 this leaves out up to a cell of its length), or if y is
+                  on the wrong side of the input (tested once the ball is free of it: an offset inside a second part that touches the first), or if the corners of the patch are all
+                  nearer than |d| + step/2 (moved out by step) or |d| to the one triangle nearest to its centre: that distance is convex, so it is largest at a corner; an arc of
+                  angle t bulges out of the hull of its corners by |d| t^2 / 8, a cap of chord radius q by |d| q^2 / 2 (`hull_near`). Without this rule the strip along the rim
+                  of a sheet with nearly parallel sides is split down to h/128: 178 million patches for 116 triangles, now 5 million
+         thin     (an `empty` patch by the step rule only, and not near the result): the same tests with step = 0.0001 h decide whether there is a thinner part. A point of
+                  one farther than tol from the final result counts as MissingThinPoints; it is nothing to refine for. Farther than tol + h: SurfaceComplete is false. A part
+                  narrower than about h/32 can be passed over; once a block has used its work limit for these, a patch that is not decided counts as missing. Below 0.0001 h it is a sheet without volume, or the rounding of the coordinates
+         missing  if y itself is a point of the offset surface and farther than tol from the result
+         else split; at r <= h/128 (h/1024 where y is within tol) it stays open. A patch of r <= h/16 not farther than one known to be missing is left open too
+  work limit: a block that has used 1024 patches for each of its first ones (about one is usual) splits only down to r <= h/16 from there on; cancelling is read every 1024 patches
+  needle (its normal moves a point at |d| by more than h/2048): no face patches, its edges sweep the full circle, r grows by its height
+  MissingBound = max(tol, distance of the missing and open centres + r)      (sd and the distance to the result are 1-Lipschitz)
+  for F = 2, 4, 8 (from the factor of RefineUncertified on) while MissingBound > tol:
+    region = the coarse cells of the missing and open patches, of earlier kept rounds and of the last round's uncertified triangles; grown through every coarse face that the fine
+             surface crosses unseen (corners of one sign with a fine sign change, or a face edge with two), so that the coarse side of a transition holds the same surface
+    fine cells by Lipschitz pruning of each region cell (|sd(centre)| against |d|); more than 8 MaxStoredNodes evaluations or MaxStoredNodes / 4 such cells: stop, the result so far stays
+    contour only the cells within 6 rings of the region, and take from it the triangles with a corner within 3 rings; the others stay those of the contour without finer cells. A vertex depends
+      on its cell and the cells next to it, so this is the contour of the whole grid, up to the choice of moved vertices where triangles intersected. The band is certified for the new triangles, the uncertified ones that stay are tested
+      again, and only patches within max(h, 1.5 tol) + tol + 4 cells (`covered_reach`: 6 rings) are covered again: a patch is up to a cell wide. The part is open, so its orientation is that of the first contour, not that of its volume. Not possible (the first contour
+      or the part intersects itself, the seam does not close, or the part is over half of the cells): the whole grid
+    collapse_flat: a triangle below twice the degenerate area of NotCleanReason loses an edge (the shortest that can go), if fewer flat triangles are left around it and nothing crosses
+      (one or two in a million of the finest triangles, and small groups at the edge of a tip; before, one of them rejected the round)
+    contour, accept if as clean as before, band bound <= max(tolerance, bound before), and MissingBound lower (or about the same with fewer patches left)
+    band bound larger: the round again with the cells of the triangles that were not certified, and the 26 around each, among the region (`RejectedCells`; at most 3 times, while cells are new)
+  still MissingBound > tol after F = 8 (the edge of a wedge of slope s misses a strip of about h / (8 s)): refine_tips (MeshOffsetTips.cs), F = 16, 32, 64
+    the contour with the cells h/8 is the coarse one now, its cells of h/8 the grid, and a round as above runs on them at F/8, only as a part (never on the whole grid)
+    region of a round = the h/8 cells of all patches that this coarse contour or the kept result still misses, and 2 around each. Patches farther than `covered_reach`
+      (a cell of the first grid + tol + 4 cells of h/8, taken as 3 first cells) are not tested again, so none may be left out
+    seam: every h/8 cell within 6 of the region has to lie in the region of the round F = 8. At the border of that one the contour differs from one with fine cells on both sides, and the seam
+      would stay open. Where it does not, the round F = 8 is contoured once more with a wider region (12). That also gives the coarse contour where F = 8 was not kept (a gap along the grid's axes).
+      A band bound that got larger repeats that round as above
+    fine cells of a round: at most four times the cells of the whole contour, or MaxStoredNodes / 20 (500,000) if that is more. Tips are strips (at most about 680,000 cells on mine terrain, 2.9 times those of the contour); more is a sheet,
+      which took over a minute and millions of triangles to complete. It stays missing and reported ("node limit")
+    more than 100,000 such cells (a wide flat gap): 512 of them tell before anything is contoured whether these cells see a quarter of the gap (else the next factor) and whether the fine cells
+      would exceed the limit (else stop); two plates with a gap of 0.05 h between their offsets are given up after 5 s instead of 66 s
+    the repeat of a rejected round can keep a coarser round that was dropped before, and then need one factor more in the end (review of PR 3491: 1 of 120 solids, 103,018 triangles instead of 22,798)
+  no attempt of M6 free with the finer cells: the first grid without them, if that is free
+```
+
 **Names**: `refine_uncertified`, `RefineUncertified`, `RefineRounds`, `RefineRejectReason`, `finer_cell_fallback`, `FallbackToFinerCell`, `FinerCellTried`, `FinerCellUsed`, `FinerCellStatus`, `AllowCoarserCell`, `CoarserCellUsed`, `CoarserCellTried`, `CoarserCellStatus`, `coarser_cell_retry`, `Snapshot` (the results of one attempt; `compute_attempts` restores the first attempt's snapshot when no later attempt is free of self-intersection; `finer_cell_fallback` copies the state into it on acceptance; carries the grid fields since PR 2995).
 
 **Known failure modes (measured, #2623)**
@@ -461,7 +511,7 @@ compute_once():   # the last part of one attempt, after M5 (and the refine of M5
   result = s^-1 * result                                                                    # exact
   if recentred and SelfIntersectionFree:  SelfIntersectionFree = not HasSelfIntersections(result);  wayBackBroke = not SelfIntersectionFree
   if SelfIntersectionFree and HasDegenerateTriangles(result):  SelfIntersectionFree = false;  wayBackBroke = true
-  BandDeviation = dev * s^-1;   BandCertified = dev <= tol
+  BandDeviation = dev * s^-1;   MissingBound = (cover bound + way-back term) * s^-1;   BandCertified = dev <= tol and cover bound + way-back term <= tol
   status = Success iff NonManifoldTriangles == 0, finite, closed and no bowtie vertex, else Failed;  return status == Success
 
 compute_attempts():   # the loop around compute_once (M0 to M6) with GridShifts[attempt]

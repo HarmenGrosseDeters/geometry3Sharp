@@ -43,7 +43,8 @@ namespace gs
 
         /// <summary>
         /// RepairOnRefusal: Report.RepairVolumeNotConfirmed is set where the result differs from the operation on the inputs as given by more than this share of the solid that the
-        /// operation should give (Report.RepairResultError, estimated by sample points), or where it differs and this cannot be excluded. It marks a result and refuses none.
+        /// operation should give (Report.RepairResultError, estimated by sample points), or where it differs and this cannot be excluded. It marks a result and refuses none. With InputRepair
+        /// a result that is clearly wrong by more than this is refused with OpenInput (where MeshRobustRepair, which makes a new surface, gave the only closed copy, only if a part is missing too).
         /// The other mark is RepairOnRefusalMarkOpenShare
         /// </summary>
         public double RepairOnRefusalMaxResultError = 0.01;
@@ -388,14 +389,15 @@ namespace gs
             BeforeResultCheckForTests?.Invoke();
             // (null where it was cancelled: the result was there first, so it stays, marked)
             ResultCheck check = sheets ? null : ResultCheck.Run(given, Operation, Result, RepairOnRefusalMaxResultError, Cancellation);
-            Report.RepairResultError = check != null ? check.Share : double.NaN;
+            Report.RepairResultError = check != null ? check.Error(RepairOnRefusalMaxResultError) : double.NaN;
+            Report.RepairLostParts = check != null ? check.LostParts : 0;
             // (no error seen, but too few points in the solid to exclude one: the volumes of the repaired copies decide, as for a surface)
             bool decides = check != null && check.Decides(RepairOnRefusalMaxResultError);
             sheets |= check != null && !decides;
             bool differs = decides ? check.Exceeds(RepairOnRefusalMaxResultError) : !sheets || !repairs.TrueForAll(r => r.VolumeIoU >= RepairOnRefusalMinVolumeIoU);
             // (an input that encloses nothing, VolumeIoU NaN, has no solid that the result could be compared with)
             // (a tool closed although it may be a cutting surface, ClosedSurface, is open by more than that too)
-            return Report.RepairVolumeNotConfirmed |= differs || !repairs.TrueForAll(r => r.OpenShare <= RepairOnRefusalMarkOpenShare && !double.IsNaN(r.VolumeIoU));
+            return Report.RepairVolumeNotConfirmed |= differs || Report.RepairLostParts > 0 || !repairs.TrueForAll(r => r.OpenShare <= RepairOnRefusalMarkOpenShare && !double.IsNaN(r.VolumeIoU));
         }
 
         // the route with the copies in place of the inputs. destroyed: it gave an empty result that is not taken (as in the other retries: the first run had a boolean
@@ -488,7 +490,7 @@ namespace gs
             bool reused = e != null;
             if (!reused) {
                 e = new SolidBooleanRepairCache.Entry(given[i]);
-                var robust = new MeshRobustRepair(new DMesh3(given[i])) { MeasureResultVolumeIoU = true, CancelF = () => Cancellation.IsCancellationRequested };
+                var robust = new MeshRobustRepair(new DMesh3(given[i])) { MeasureResultVolumeIoU = true, MarkLostSurface = false, CancelF = () => Cancellation.IsCancellationRequested };
                 RobustRepairSetupForTests?.Invoke(robust);
                 bool ok = robust.Apply();
                 if (Cancellation.IsCancellationRequested)
@@ -500,6 +502,8 @@ namespace gs
                     e.RepairedTimestamp = robust.Mesh.Timestamp;
                     e.Path = robust.ResultPath;
                     e.VolumeIoU = robust.ResultVolumeIoU;
+                    e.UnclearShellsFilled = robust.UnclearShellsFilled;
+                    e.HollowSpacesPutBack = robust.HollowSpacesPutBack;
                 }
                 RepairOnRefusalCache?.Add(e);
             }
@@ -509,7 +513,7 @@ namespace gs
             }
             if (e.Path == MeshRobustRepair.ResultPaths.PassThrough)
                 return true;
-            var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = e.Path, VolumeIoU = e.VolumeIoU, ClosedSurface = surface, OpenShare = OpenShare(given[i]), Reused = reused, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = e.Repaired.TriangleCount };
+            var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = e.Path, VolumeIoU = e.VolumeIoU, UnclearShellsFilled = e.UnclearShellsFilled, HollowSpacesPutBack = e.HollowSpacesPutBack, ClosedSurface = surface, OpenShare = OpenShare(given[i]), Reused = reused, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = e.Repaired.TriangleCount };
             MeasureInput(given[i], out r.VolumeBefore, out r.AreaBefore);
             MeasureInput(e.Repaired, out r.VolumeAfter, out r.AreaAfter);
             r.Milliseconds = clock.ElapsedMilliseconds;
@@ -524,8 +528,15 @@ namespace gs
             foreach (SolidBooleanInputRepair r in repairs)
                 parts.Add("input " + r.Index + " by " + r.RepairPath + ", " + r.TrianglesBefore + " -> " + r.TrianglesAfter + " triangles, volume "
                     + r.VolumeBefore.ToString("G6", CultureInfo.InvariantCulture) + " -> " + r.VolumeAfter.ToString("G6", CultureInfo.InvariantCulture) + ", volume IoU " + r.VolumeIoU.ToString("G4", CultureInfo.InvariantCulture)
-                    + (r.ClosedSurface ? ", an open tool that may be a cutting surface, closed into a solid" : ""));
+                    + (r.ClosedSurface ? ", an open tool that may be a cutting surface, closed into a solid" : "")
+                    + innerShellsText(r));
             return string.Join("; ", parts);
+        }
+
+        // what the repair did with shells inside the solid, "" if nothing
+        static string innerShellsText(SolidBooleanInputRepair r)
+        {
+            return (r.HollowSpacesPutBack ? ", hollow spaces put back" : "") + (r.UnclearShellsFilled > 0 ? ", inner shells of the same orientation taken for solid: " + r.UnclearShellsFilled : "");
         }
     }
 }

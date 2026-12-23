@@ -22,7 +22,7 @@ namespace geometry3Sharp.Tests
 
         static void AssertStraightLines(DMesh3 m, int source)
         {
-            var g = new PolyhedralGeodesicDistance(m);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { source }));
             foreach (int v in m.VertexIndices()) {
                 double d = (m.GetVertex(v) - m.GetVertex(source)).Length;
@@ -40,19 +40,19 @@ namespace geometry3Sharp.Tests
         }
 
         // the mesh of #3306 (before: 8 of 10 Ok sources wrong, 26 sources WindowLimit): every Ok run is right, a source whose bound is too
-        // wide is refused (17 of 36 are answered)
+        // wide is refused (all 36 are answered since #3492, 17 before)
         [Fact]
         public void TwoNarrowStrips_EveryAnswerIsRight()
         {
             DMesh3 m = Grid(new[] { 0.0, 1, 2, 3, 3 + 1e-14, 4 }, new[] { 0.0, 1, 1 + 4e-14, 2, 3, 4 });
-            var g = new PolyhedralGeodesicDistance(m);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             int ok = 0;
             foreach (int s in m.VertexIndices()) {
                 PolyhedralGeodesicStatus st = g.Compute(new[] { s });
                 if (st == PolyhedralGeodesicStatus.Ok) { ++ok; AssertStraightLines(m, s); }
                 else Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, st);
             }
-            Assert.True(ok >= 15, $"{ok} sources answered");
+            Assert.Equal(36, ok);
         }
 
         static DMesh3 NarrowSheet(System.Random rnd)
@@ -78,7 +78,7 @@ namespace geometry3Sharp.Tests
             int ok = 0, refused = 0;
             for (int it = 0; it < 150; ++it) {
                 DMesh3 m = NarrowSheet(rnd);
-                var g = new PolyhedralGeodesicDistance(m);
+                var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
                 for (int s = 0; s < m.VertexCount; s += 3) {
                     PolyhedralGeodesicStatus st = g.Compute(new[] { s });
                     if (st != PolyhedralGeodesicStatus.Ok) { ++refused; continue; }
@@ -90,17 +90,7 @@ namespace geometry3Sharp.Tests
                     }
                 }
             }
-            Assert.True(ok >= 700 && refused >= 100, $"ok {ok}, refused {refused}");
-        }
-
-        // the overshoot bound cov counts in the refusal: the xi of this source's run alone is within the limit
-        [Fact]
-        public void OvershootBound_Refuses()
-        {
-            var rnd = new System.Random(11);
-            for (int it = 0; it < 9; ++it) NarrowSheet(rnd);
-            var g = new PolyhedralGeodesicDistance(NarrowSheet(rnd));
-            Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, g.Compute(new[] { 0 }));
+            Assert.True(ok == 1050 && refused == 0, $"ok {ok}, refused {refused}");      // (1047 and 3 before #3346, 827 and 223 before #3492)
         }
 
         // a run stopped by MaxWindows keeps only values it would answer with
@@ -112,7 +102,7 @@ namespace geometry3Sharp.Tests
             for (int it = 0; it < 150; ++it) {
                 DMesh3 m = NarrowSheet(rnd);
                 foreach (long budget in new long[] { 10, 20, 40, 80 }) {
-                    var g = new PolyhedralGeodesicDistance(m) { MaxWindows = budget };
+                    var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = budget };
                     for (int s = 0; s < m.VertexCount; s += 3) {
                         if (g.Compute(new[] { s }) != PolyhedralGeodesicStatus.WindowLimit) continue;
                         ++stopped;
@@ -128,40 +118,40 @@ namespace geometry3Sharp.Tests
             Assert.True(stopped >= 1000 && kept >= 2000, $"stopped {stopped}, kept {kept}");
         }
 
-        // two sheets of the review that ended Ok too short (by 2.3e-3 and 5.6e-3); master's answers were too long resp. a refusal
+        // two sheets of the review of #3309 that ended Ok too short (by 2.3e-3 and 5.6e-3), then were refused; since #3492 they are answered with a small bound
         [Theory]
         [InlineData(new[] { 0.0, 0.41, 0.41 + 5e-15, 1.46 }, new[] { 0.0, 0.4, 0.89 }, 0)]
         [InlineData(new[] { 0.0, 0.71, 0.71 + 1e-13, 1.02, 1.37 }, new[] { 0.0, 1, 1 + 2e-14, 1.75, 2.52 }, 0)]
-        public void TooShortCases_AreRefused(double[] xs, double[] ys, int source)
+        public void TooShortCases_AreAnswered(double[] xs, double[] ys, int source)
         {
-            var g = new PolyhedralGeodesicDistance(Grid(xs, ys));
-            Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, g.Compute(new[] { source }));
-            Assert.True(double.IsNaN(g.MaxErrorBound));
+            DMesh3 m = Grid(xs, ys); AssertStraightLines(m, source);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; g.Compute(new[] { source });
+            Assert.InRange(g.MaxErrorBound, 1e-16, 1e-8);
         }
 
-        // one narrow column of f cEps (16 2^-53 x extent): below DropHeight = 1024 its vertices emit and two sources are refused for their bound
-        // (about 1e-3 of the extent); above it the mesh is answered (its windows since #3357: there every vertex passed by a collapse emits, 23 and 24 before)
+        // one narrow column of f cEps (16 2^-53 x extent): below DropHeight = 1024 the edges across it count as short and are left to their end points,
+        // above it a window whose origin lies beside such an edge keeps every direction (#3492)
         [Theory]
-        [InlineData(700.0, 27, 34, PolyhedralGeodesicStatus.DegenerateTriangles)]
-        [InlineData(1500.0, 27, 24, PolyhedralGeodesicStatus.Ok)]
-        public void Threshold_IsAt1024CEps(double f, long windows4, long windows8, PolyhedralGeodesicStatus status)
+        [InlineData(700.0, 27, 34)]
+        [InlineData(1500.0, 32, 24)]
+        public void Threshold_IsAt1024CEps(double f, long windows4, long windows8)
         {
             double gap = f * 16 * System.Math.Pow(2, -53) * 2;
             DMesh3 m = Grid(new[] { 0.0, 1, 1 + gap, 2 }, new[] { 0.0, 1, 2 });
-            var g = new PolyhedralGeodesicDistance(m);
-            Assert.Equal(status, g.Compute(new[] { 4 }));
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 4 }));
             Assert.Equal(windows4, g.Windows);
-            Assert.Equal(status, g.Compute(new[] { 8 }));
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 8 }));
             Assert.Equal(windows8, g.Windows);
         }
 
         // a narrow column of 0.9 and 1.1 times NarrowHeight (1e-9 of the extent 2): below it every vertex a collapse passes emits (#3357)
         [Theory]
-        [InlineData(0.9, 23)]
+        [InlineData(0.9, 28)]
         [InlineData(1.1, 21)]
         public void NarrowHeight_IsOneBillionthOfTheExtent(double f, long windows)
         {
-            var g = new PolyhedralGeodesicDistance(Grid(new[] { 0.0, 1, 1 + f * 2e-9, 2 }, new[] { 0.0, 1, 2 }));
+            var g = new PolyhedralGeodesicDistance(Grid(new[] { 0.0, 1, 1 + f * 2e-9, 2 }, new[] { 0.0, 1, 2 })) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 4 }));
             Assert.Equal(windows, g.Windows);
         }
@@ -171,9 +161,9 @@ namespace geometry3Sharp.Tests
         public void NarrowMesh_ThenWidened_ReuseEqualsANewInstance()
         {
             DMesh3 m = Grid(new[] { 0.0, 1, 1 + 0.9 * 2e-9, 2 }, new[] { 0.0, 1, 2 }), wide = Grid(new[] { 0.0, 1, 1 + 1.1 * 2e-9, 2 }, new[] { 0.0, 1, 2 });
-            var g = new PolyhedralGeodesicDistance(m);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 4 }));
-            Assert.Equal(23, g.Windows);
+            Assert.Equal(28, g.Windows);
             foreach (int v in m.VertexIndices()) m.SetVertex(v, wide.GetVertex(v));
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 4 }));
             Assert.Equal(21, g.Windows);
@@ -187,14 +177,14 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(name);
             DMesh3 m = Grid(new[] { 0.0, 1, 1 + 1e-14 }, new[] { 0.0, 1, 2 });
-            var a = new PolyhedralGeodesicDistance(m);
+            var a = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, a.Compute(new[] { 5 }));
             double[] first = (double[])a.Distance.Clone();
             Assert.Equal(PolyhedralGeodesicStatus.Ok, a.Compute(new[] { 5 }));
             Assert.Equal(first, a.Distance);
             if (!s.IsExact) return;     // (a translation rounds the two columns together: DegenerateTriangles)
             DMesh3 mb = Invariance.Transformed(m, s);
-            var b = new PolyhedralGeodesicDistance(mb);
+            var b = new PolyhedralGeodesicDistance(mb) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, b.Compute(new[] { 5 }));
             foreach (int v in m.VertexIndices()) Assert.Equal(first[v] * s.Scale, b.Distance[v]);
         }

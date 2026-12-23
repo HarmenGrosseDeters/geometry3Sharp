@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Collections;
 using System.Diagnostics;
+using System.Linq;
 
 namespace g3 {
 	public partial class Remesher
@@ -10,6 +11,7 @@ namespace g3 {
         sealed class ComponentSigns
         {
             public Index2i Counts;          // components with a positive (a) and a negative (b) volume
+            public double Volume, AbsVolume;    // the sum of the signed volumes of the closed components, and of their absolute values
             public sbyte[] VertexSign;      // per vertex id: the sign of its closed component (0: open, no volume, no vertex)
         }
 
@@ -19,11 +21,76 @@ namespace g3 {
             public DMesh3 Mesh;
             public MeshConstraints Constraints;
             public ComponentSigns Signs;
+            public int[] Parts;        // (PartOfVertex)
         }
 
         // the signs after the last guarded pass, valid while mesh.Timestamp is unchanged (saves one count per pass)
         ComponentSigns signsCached;
         int signsTimestamp = -1;
+
+        double volumeRatio = 1, volumeFirst;      // the ratio so far, and the volume it is relative to
+        ComponentSigns volumeLast;                // the volumes after the last pass: a pass that starts with others follows a change by the caller
+        // volumeRatio stands for something: 0 no pass measured yet, 1 yes, -1 the first pass (or one after a change by the caller) started with closed components whose volumes cancel each other
+        int volumeMeasured;
+
+        void count_volume(ComponentSigns before, ComponentSigns after)
+        {
+            // eg two equal parts with opposite orientation: the sum is rounding, so a ratio of it says nothing. (Not asked between two passes: the volume of
+            // a thin shell that collapses comes close to zero too, and that is a loss)
+            bool cancels = Math.Abs(before.Volume) < 1e-3 * before.AbsVolume;
+            if (volumeMeasured == 0) {
+                volumeMeasured = cancels ? -1 : 1;
+                volumeFirst = before.Volume;
+            } else if (volumeMeasured > 0 && ReferenceEquals(before, volumeLast) == false) {
+                if (cancels || volumeRatio == 0)
+                    volumeMeasured = -1;
+                else
+                    volumeFirst = before.Volume / volumeRatio;
+            }
+            volumeLast = after;
+            if (volumeMeasured > 0)
+                volumeRatio = after.Volume / volumeFirst;
+        }
+
+        // the projection passes that a mode makes after its last guarded pass belong to the remesh as well (RemesherPro.SharpEdgeReprojectionRemesh):
+        // the volumes before them (null: not measured), those of the last guarded pass if the mesh is still as it left it
+        private protected object begin_unguarded_volume()
+        {
+            if (RejectInvertingPasses == false)
+                return null;
+            update_component_signs();
+            return (signsCached.Counts.a == 0 && signsCached.Counts.b == 0) ? null : signsCached;
+        }
+
+        private protected void end_unguarded_volume(object before)
+        {
+            if (before == null)
+                return;
+            update_component_signs();
+            count_volume((ComponentSigns)before, signsCached);
+        }
+
+        void update_component_signs()
+        {
+            if (signsCached != null && mesh.Timestamp == signsTimestamp)
+                return;
+            signsCached = compute_component_signs(mesh, null, null, out _);
+            signsTimestamp = mesh.Timestamp;
+        }
+
+        /// <summary>
+        /// status: the volume of the closed components after the passes so far, divided by that before the first one (cavities count negative; #3454). A by-product of
+        /// RejectInvertingPasses, so it takes no extra time. Passes that were undone and changes of the mesh by the caller between two passes do not count, a
+        /// cancelled pass is not measured. NaN before the first pass (or if CheckedPasses took every pass back), without a closed component that has a volume, if the volumes of the components cancel (opposite orientations), and with RejectInvertingPasses off.
+        /// It is one number for the whole mesh: a small part that is lost beside a large one hardly changes it (RemeshLoss and GuardedRemesh compare each part).
+        /// </summary>
+        public double ClosedVolumeRatio { get { return volumeMeasured > 0 ? volumeRatio : double.NaN; } }
+
+        /// <summary>
+        /// status: ClosedVolumeRatio differs from 1 by more than RemeshLoss.MaxVolumeChange (25 %), eg because thin walls were eaten from their rims: keep features and
+        /// borders (MeshConstraintUtil.PreserveBoundaryAndFeatures), or use GuardedRemesh.Remesh. False does not say that nothing is lost.
+        /// </summary>
+        public bool LostVolume { get { return Math.Abs(ClosedVolumeRatio - 1) > gs.RemeshLoss.MaxVolumeChange; } }
 
         // during a guarded pass: the vertex ids that a collapse removed (by id, up to the MaxVertexID before the pass). The
         // mesh reuses a removed id for a vertex that a later split makes, possibly on another component, so such an id no
@@ -34,17 +101,17 @@ namespace g3 {
         protected object begin_inversion_guard()
         {
             guardRemovedVertices = null;
+            repeatPass = false;
+            release_changed_parts();
             if (RejectInvertingPasses == false)
                 return null;
-            if (signsCached == null || mesh.Timestamp != signsTimestamp) {
-                signsCached = compute_component_signs(mesh, null, null, out _);
-                signsTimestamp = mesh.Timestamp;
-            }
+            update_component_signs();
             if (signsCached.Counts.a == 0 && signsCached.Counts.b == 0)
                 return null;
             guardRemovedVertices = new bool[mesh.MaxVertexID];
             return new InversionSnapshot() {
-                Mesh = new DMesh3(mesh), Constraints = constraints?.Copy(), Signs = signsCached
+                Mesh = new DMesh3(mesh), Constraints = constraints?.Copy(), Signs = signsCached,
+                Parts = (int[])PartOfVertex?.Clone()
             };
         }
 
@@ -58,19 +125,129 @@ namespace g3 {
                 return false;
             ComponentSigns signs = compute_component_signs(mesh, snapshot.Signs.VertexSign, removed, out bool componentChanged);
             if (componentChanged == false && signs.Counts.a == snapshot.Signs.Counts.a && signs.Counts.b == snapshot.Signs.Counts.b) {
+                count_volume(snapshot.Signs, signs);
                 signsCached = signs;
-                signsTimestamp = mesh.Timestamp;
+                signsTimestamp = heldTimestamp = mesh.Timestamp;
+                holdAttempts = 0;
                 return false;
             }
+            // (an attempt of CheckedPasses with the guard near the crossings only is repeated with the guard everywhere first)
+            bool hold = (inCheckedPass == false || guardRegion == null) && holdAttempts < MaxHoldAttempts && hold_inverting_parts(snapshot, signs, removed);
+            count_volume(snapshot.Signs, snapshot.Signs);       // (undone: nothing is lost)
             mesh.Copy(snapshot.Mesh);
             signsCached = snapshot.Signs;
-            signsTimestamp = mesh.Timestamp;
+            signsTimestamp = heldTimestamp = mesh.Timestamp;
             if (constraints != null)
                 constraints.CopyFrom(snapshot.Constraints);
+            PartOfVertex = snapshot.Parts;
             ModifiedEdgesLastPass = 0;
-            InvertingPassesRejected++;
+            repeatPass = hold;
+            holdAttempts = hold ? holdAttempts + 1 : 0;
+            if (hold == false)
+                InvertingPassesRejected++;
             OnPassRolledBack();
             return true;
+        }
+
+        // a pass is repeated at most this often: each attempt visits the edges in another order (the ids of the new vertices differ), so another part can turn
+        // inside out in it. The parts found so far stay held in the next pass
+        const int MaxHoldAttempts = 5;
+        int holdAttempts;
+        private protected bool repeatPass;      // the pass that end_inversion_guard undid has to be repeated, with more parts held
+
+        // heldVertices is valid while the mesh is as the last guarded pass left it, and for the edge lengths of that pass
+        int heldTimestamp = -1;
+        Vector2d heldLengths;
+
+        /// <summary>
+        /// status: the number of closed parts that RejectInvertingPasses keeps as they are, because a pass turned them inside out or flattened them, while the
+        /// rest of the mesh is remeshed. They are tried again after a change of the mesh by the caller or of MinEdgeLength or MaxEdgeLength
+        /// </summary>
+        public int InvertingPartsHeld { get; private set; }
+
+        void release_changed_parts()
+        {
+            var lengths = new Vector2d(MinEdgeLength, MaxEdgeLength);
+            if (heldVertices != null && (RejectInvertingPasses == false || mesh.Timestamp != heldTimestamp || lengths != heldLengths)) {
+                heldVertices = null;
+                InvertingPartsHeld = 0;
+            }
+            heldLengths = lengths;
+        }
+
+        // finds the parts of the snapshot that the pass turned inside out (or flattened, or gave a volume) and adds them to heldVertices. False: none was found, or nothing
+        // else is left to remesh
+        bool hold_inverting_parts(InversionSnapshot snapshot, ComponentSigns after, bool[] removed)
+        {
+            DMesh3 before = snapshot.Mesh;
+            var parts = new MeshConnectedComponents(before);
+            parts.FindConnectedT();
+            if (parts.Count < 2)
+                return false;
+            var partsAfter = new MeshConnectedComponents(mesh);
+            partsAfter.FindConnectedT();
+            int[] partBefore = parts_of_vertices(before, parts), partAfter = parts_of_vertices(mesh, partsAfter);
+            // a vertex that became shared in the pass has the sign of only one of its parts, so a part can be held without need because of it. Such vertices count only if
+            // no part is found without them, because then the whole mesh would stay as it is. Still none: it is a part that has no vertex of its own left
+            return find_inverted_parts(false, false) || find_inverted_parts(true, false) || find_inverted_parts(true, true);
+
+            bool find_inverted_parts(bool sharedAfterToo, bool withoutVertexToo) {
+                bool[] held = new bool[before.MaxVertexID];
+                int found = 0, kept = 0;
+                foreach (MeshConnectedComponents.Component part in parts) {
+                    bool wasHeld = part.Indices.All(t => { Index3i tv = before.GetTriangle(t); return vertex_is_held(tv.a) && vertex_is_held(tv.b) && vertex_is_held(tv.c); });
+                    bool inverted = false, hasVertex = false;
+                    if (wasHeld == false) {
+                        // a vertex that belongs to this part only, before and after the pass, is in a part with another sign now. One is enough, also if the part fell
+                        // into pieces or has only two vertices left: what comes of a part has no vertices of another one, except shared ones
+                        foreach (int t in part.Indices) {
+                            Index3i tv = before.GetTriangle(t);
+                            for (int k = 0; k < 3; ++k) {
+                                int v = tv[k];
+                                if (removed[v] || mesh.IsVertex(v) == false || partBefore[v] == SeveralParts)
+                                    continue;
+                                hasVertex |= partAfter[v] != SeveralParts;
+                                if (sharedAfterToo || partAfter[v] != SeveralParts)
+                                    inverted |= after.VertexSign[v] != snapshot.Signs.VertexSign[v];
+                            }
+                        }
+                        inverted |= withoutVertexToo && hasVertex == false;
+                    }
+                    if (wasHeld == false && inverted == false) {
+                        kept++;
+                        continue;
+                    }
+                    if (inverted)
+                        found++;
+                    foreach (int t in part.Indices) {
+                        Index3i tv = before.GetTriangle(t);
+                        held[tv.a] = held[tv.b] = held[tv.c] = true;
+                    }
+                }
+                if (found == 0 || kept == 0)
+                    return false;
+                heldVertices = held;
+                InvertingPartsHeld += found;
+                return true;
+            }
+        }
+
+        const int NoPart = -1, SeveralParts = -2;
+
+        // the part (index in parts) of each vertex id; NoPart: no triangle, SeveralParts: in more than one
+        static int[] parts_of_vertices(DMesh3 mesh, MeshConnectedComponents parts)
+        {
+            int[] partOf = new int[mesh.MaxVertexID];
+            for (int v = 0; v < partOf.Length; ++v)
+                partOf[v] = NoPart;
+            for (int i = 0; i < parts.Count; ++i) {
+                foreach (int t in parts[i].Indices) {
+                    Index3i tv = mesh.GetTriangle(t);
+                    for (int k = 0; k < 3; ++k)
+                        partOf[tv[k]] = partOf[tv[k]] == NoPart || partOf[tv[k]] == i ? i : SeveralParts;
+                }
+            }
+            return partOf;
         }
 
         /// <summary> called after RejectInvertingPasses restored the mesh (subclasses reset their state that refers to ids) </summary>
@@ -156,18 +333,21 @@ namespace g3 {
                 }
             }
             int nPositive = 0, nNegative = 0;
+            double total = 0, totalAbs = 0;
             sbyte[] sign = new sbyte[NT];
             componentChanged = false;
             for (int r = 0; r < NT; ++r) {
                 if (origin[r] < 0)
                     continue;
                 double V = volume[r] / 6, A = area[r] / 2, tol = 1e-9 * A * Math.Sqrt(A);
+                total += V;
+                totalAbs += Math.Abs(V);
                 if (V > tol) { nPositive++; sign[r] = 1; }
                 else if (V < -tol) { nNegative++; sign[r] = -1; }
                 if (votes != null && votes[r] != 0 && Math.Sign(votes[r]) != sign[r])
                     componentChanged = true;
             }
-            var result = new ComponentSigns() { Counts = new Index2i(nPositive, nNegative), VertexSign = new sbyte[mesh.MaxVertexID] };
+            var result = new ComponentSigns() { Counts = new Index2i(nPositive, nNegative), Volume = total, AbsVolume = totalAbs, VertexSign = new sbyte[mesh.MaxVertexID] };
             for (int t = 0; t < NT; ++t) {
                 if (trisRef.isValidUnsafe(t) == false)
                     continue;

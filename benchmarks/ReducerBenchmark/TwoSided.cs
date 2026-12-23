@@ -30,6 +30,33 @@ static class TwoSided
         return m;
     }
 
+    // a block of ground on an n x n raster with a noise of 0.06, vertical walls and a flat bottom of long triangles: edges about 20 times as long as eps
+    // (#3204: the certificate of the reverse direction took 14 to 19 times as long as the reduction on such blocks)
+    internal static DMesh3 RoughBlock(int n, int seed)
+    {
+        var rnd = new Random(seed); var m = new DMesh3(); var top = new int[n + 1, n + 1];
+        for (int i = 0; i <= n; ++i)
+            for (int j = 0; j <= n; ++j)
+                top[i, j] = m.AppendVertex(new Vector3d(i, j, 2 * Math.Sin(i * 0.15) * Math.Cos(j * 0.11) + 0.06 * (rnd.NextDouble() - 0.5)));
+        var ring = new List<int>();
+        for (int i = 0; i < n; ++i) ring.Add(top[i, 0]);
+        for (int j = 0; j < n; ++j) ring.Add(top[n, j]);
+        for (int i = n; i > 0; --i) ring.Add(top[i, n]);
+        for (int j = n; j > 0; --j) ring.Add(top[0, j]);
+        for (int i = 0; i < n; ++i)
+            for (int j = 0; j < n; ++j) {
+                m.AppendTriangle(top[i, j], top[i + 1, j], top[i + 1, j + 1]);
+                m.AppendTriangle(top[i, j], top[i + 1, j + 1], top[i, j + 1]);
+            }
+        int[] low = ring.Select(v => { Vector3d p = m.GetVertex(v); return m.AppendVertex(new Vector3d(p.x, p.y, -20)); }).ToArray();
+        int center = m.AppendVertex(new Vector3d(n / 2.0, n / 2.0, -20));
+        for (int q = 0; q < 4 * n; ++q) {
+            int r = (q + 1) % (4 * n);
+            m.AppendTriangle(ring[q], low[q], low[r]); m.AppendTriangle(ring[q], low[r], ring[r]); m.AppendTriangle(center, low[r], low[q]);
+        }
+        return m;
+    }
+
     static (double up, double low) Hausdorff(DMesh3 from, DMesh3 to, double eps)
     {
         var h = new MeshHausdorffDistance(from, to) { Symmetric = false, Tolerance = 0.01 * eps };
@@ -40,7 +67,7 @@ static class TwoSided
     internal static void Run(Func<int, DMesh3> bumpy, Func<int, DMesh3> terrain, string[] args)
     {
         int rounds = args.Length > 1 && int.TryParse(args[1], out int r) ? r : 3;
-        var cases = new List<(string, DMesh3)> { ("bumpy sphere 40", bumpy(40)), ("spiky sphere 60", SpikySphere(60)), ("terrain 80", terrain(80)) };
+        var cases = new List<(string, DMesh3)> { ("bumpy sphere 40", bumpy(40)), ("spiky sphere 60", SpikySphere(60)), ("terrain 80", terrain(80)), ("rough block 62", RoughBlock(62, 1)) };
         foreach (string f in args.Skip(1).Where(x => !int.TryParse(x, out int _))) {
             DMesh3 m = StandardMeshReader.ReadMesh(f);
             if (m != null && m.TriangleCount > 0) cases.Add((System.IO.Path.GetFileNameWithoutExtension(f), m));

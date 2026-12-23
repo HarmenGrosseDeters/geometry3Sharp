@@ -268,7 +268,7 @@ namespace geometry3Sharp.Tests
         }
 
         // every field of the instance that a passed retry takes over (all but the ones that belong to the run as a whole)
-        static readonly string[] OwnFields = { "PhaseMilliseconds", "phase_timer", "applyCache", "givenFor", "givenStamp", "givenWelded", "LostPartCallsRun", "RetryCountedWork",
+        static readonly string[] OwnFields = { "PhaseMilliseconds", "phase_timer", "applyCache", "resolves", "readings", "givenFor", "givenStamp", "givenWelded", "LostPartCallsRun", "RetryCountedWork",
             "wrapAlphaScale", "retryPriorWork", "ResultPath", "LostPartCheckSkipped", "coreInput", "lostPartInput", "lostPartCheckedInput", "lostPartCheckedMesh", "lostPartCheckedStamp", "wrapGuardInput", "wrapEntry" };
         static string Differences(MeshRobustRepair a, MeshRobustRepair b)
         {
@@ -291,6 +291,7 @@ namespace geometry3Sharp.Tests
             MeshRobustRepair rr = null;
             rr = Rr(Scene(), true, a => a < 3 * a0);
             rr.RepairF = x => { x.SetVertex(0, x.GetVertex(0) + new Vector3d(1e-6, 0, 0)); return x; };
+            rr.MarkLostSurface = false;       // (measured once, on the final result, after the take-over: no output of the retry run)
             var started = new System.Collections.Generic.List<ulong>();
             var kids = new System.Collections.Generic.List<MeshRobustRepair>();
             rr.RetryInstanceTestHook = c => { started.Add(Hash(c.Mesh)); kids.Add(c); Assert.False(ReferenceEquals(c.Mesh, rr.coreInput)); };
@@ -520,7 +521,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void CarriedRetry_DoesNotRunTheStagesBeforeTheWrapAgain()
         {
-            // (RepairF is the repair stage: once for the first attempt, and once more for each retry that reruns the stages)
+            // (RepairF is the repair stage: for the first attempt, and again for each retry that reruns the stages. The first attempt runs it twice: the scene has two
+            // parts and no exact result, so the stages run with the limits of the part and then with those of the scene, #3248. The retries stay with the latter)
             double a0 = DefaultAlpha();
             int carriedCalls = 0, rerunCalls = 0;
             var carried = Rr(Scene(), true, a => a < 3 * a0);
@@ -531,8 +533,8 @@ namespace geometry3Sharp.Tests
             Assert.True(carried.Apply());
             Assert.True(rerun.Apply());
             Assert.Equal(4, carried.WrapAlphaEscalation);
-            Assert.Equal(1, carriedCalls);
-            Assert.Equal(3, rerunCalls);
+            Assert.Equal(2, carriedCalls);
+            Assert.Equal(4, rerunCalls);
             Assert.True(carried.PhaseMilliseconds.ContainsKey("retry4_wrap"));
             Assert.False(carried.PhaseMilliseconds.Keys.Any(k => k.StartsWith("retry4_solidify") || k == "retry4_repair"));
             Assert.True(rerun.PhaseMilliseconds.Keys.Any(k => k.StartsWith("retry4_solidify")));

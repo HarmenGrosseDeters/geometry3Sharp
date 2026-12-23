@@ -316,7 +316,10 @@ namespace geometry3Sharp.Tests
             DMesh3 outer = Box(0, 0, 0, 3, 3, 3);
             DMesh3 body = Join(outer, Box(1, 1, 1, 2, 2, 2));
             Vector3d origin = new Vector3d(0, 0, 1.5);
-            Assert.NotEqual("", PlainCutReason(body, origin, Vector3d.AxisZ));
+            var plain = new MeshPlaneCut(new DMesh3(body), origin, Vector3d.AxisZ);      // (one cap lies on the other)
+            Assert.True(plain.Cut());
+            Assert.False(plain.FillHoles());
+            Assert.True(plain.CapNotClean);
             SolidPlaneCut cut = Cut(body, origin, Vector3d.AxisZ);
             Assert.True(cut.IsExact);
             AssertVolumes(13.5, 13.5, cut);
@@ -365,6 +368,165 @@ namespace geometry3Sharp.Tests
                     AssertVolumes(0, 6, below);
                 }
             }
+        }
+
+        // a box of size 4 x 3 x 2, its top a grid of n x n squares; the inner corners of the top are raised by roof
+        static DMesh3 GridTop(int n, double roof = 0)
+        {
+            var mesh = new DMesh3();
+            var top = new int[n + 1, n + 1];
+            var rim = new List<int>();
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; j <= n; ++j)
+                    top[i, j] = mesh.AppendVertex(new Vector3d(4.0 * i / n, 3.0 * j / n, 2 + (i > 0 && j > 0 && i < n && j < n ? roof : 0)));
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j) {
+                    mesh.AppendTriangle(top[i, j], top[i + 1, j], top[i + 1, j + 1]);
+                    mesh.AppendTriangle(top[i, j], top[i + 1, j + 1], top[i, j + 1]);
+                }
+            for (int i = 0; i < n; ++i) rim.Add(top[i, 0]);
+            for (int j = 0; j < n; ++j) rim.Add(top[n, j]);
+            for (int i = n; i > 0; --i) rim.Add(top[i, n]);
+            for (int j = n; j > 0; --j) rim.Add(top[0, j]);
+            int[] foot = rim.Select(v => mesh.AppendVertex(new Vector3d(mesh.GetVertex(v).x, mesh.GetVertex(v).y, 0))).ToArray();
+            int middle = mesh.AppendVertex(new Vector3d(2, 1.5, 0));
+            for (int i = 0; i < foot.Length; ++i) {
+                int j = (i + 1) % foot.Length;
+                mesh.AppendTriangle(foot[i], foot[j], rim[j]);
+                mesh.AppendTriangle(foot[i], rim[j], rim[i]);
+                mesh.AppendTriangle(middle, foot[j], foot[i]);
+            }
+            Assert.True(mesh.IsClosed());
+            Assert.InRange(Volume(mesh), 23.9, 24.1);
+            return mesh;
+        }
+
+        static SolidPlaneCut WithoutShortcut(SolidPlaneCut cut)
+        {
+            var other = new SolidPlaneCut(cut.Mesh, cut.PlaneOrigin, cut.PlaneNormal) { ComputeRemoved = cut.ComputeRemoved, SkipVanishing = true };
+            other.Compute();
+            return other;
+        }
+
+        // a plane 1e-14 to 1e-11 diagonals beside a face: the layer beyond it counts as empty, on either side of the plane, and the other half is the same
+        [Theory]
+        [InlineData(1, 1e-12)]
+        [InlineData(1, 1e-13)]
+        [InlineData(8, 1e-13)]
+        [InlineData(8, 1e-11)]
+        public void LayerThinnerThanItsWallsCanBe_IsEmpty(int n, double depth)
+        {
+            DMesh3 body = GridTop(n);
+            var origin = new Vector3d(1, 1, 2 - depth * 5.4);
+            SolidPlaneCut above = Cut(body, origin, Vector3d.AxisZ), below = Cut(body, origin, -Vector3d.AxisZ);
+            Assert.True(above.IsExact && below.IsExact && above.UsedVanishing && below.UsedVanishing);
+            Assert.Equal(HalfKind.Empty, above.RemovedKind);
+            Assert.Equal(HalfKind.Empty, below.KeptKind);
+            AssertVolumes(24, 0, above);
+            AssertVolumes(0, 24, below);
+            SolidPlaneCut other = WithoutShortcut(above);
+            Assert.True(above.Kept.IsSameMesh(other.Kept, true));
+            Assert.True(below.Removed.IsSameMesh(WithoutShortcut(below).Removed, true));
+            // the same half where it is asked for alone
+            var alone = new SolidPlaneCut(body, origin, -Vector3d.AxisZ) { ComputeRemoved = false };
+            Assert.True(alone.Compute());
+            Assert.Equal(HalfKind.Empty, alone.KeptKind);
+            Assert.Null(alone.Removed);
+        }
+
+        [Fact]
+        public void LayerWithACleanRemainder_IsEmpty_WithBothHalvesAndAlone()
+        {
+            // turned by 45 degrees, the exact boolean keeps a flat solid of 40 triangles
+            var turn = new Quaterniond(Vector3d.One.Normalized, 45);
+            DMesh3 body = GridTop(3);
+            foreach (int vid in body.VertexIndices().ToArray())
+                body.SetVertex(vid, turn * body.GetVertex(vid));
+            Vector3d origin = turn * new Vector3d(1, 1, 2 - 8e-12 * Math.Sqrt(29)), normal = turn * -Vector3d.AxisZ;
+            foreach (bool both in new[] { true, false }) {
+                var cut = new SolidPlaneCut(body, origin, normal) { ComputeRemoved = both };
+                Assert.True(cut.Compute());
+                Assert.True(cut.UsedVanishing);
+                Assert.Equal(HalfKind.Empty, cut.KeptKind);
+                Assert.Equal(HalfKind.Solid, WithoutShortcut(cut).KeptKind);
+            }
+        }
+
+        [Fact]
+        public void LayerIsFound_BesideAnUnusedVertex_AndNotWhereNothingIsBeyondThePlane()
+        {
+            DMesh3 body = GridTop(2);
+            body.AppendVertex(new Vector3d(1, 1, 100));
+            var cut = new SolidPlaneCut(body, new Vector3d(1, 1, 2 - 1e-12), Vector3d.AxisZ) { SkipFastPath = true };
+            Assert.True(cut.Compute() && cut.UsedVanishing);
+            cut.PlaneOrigin = new Vector3d(1, 1, 2);
+            Assert.True(cut.Compute());
+            Assert.False(cut.UsedVanishing);
+            Assert.Equal(HalfKind.Empty, cut.RemovedKind);
+        }
+
+        [Fact]
+        public void LayerThatIsNotThinOrHasNoWalls_IsComputed()
+        {
+            // deeper; deeper with a small top, whose walls are degenerate all the same; a flat roof without walls, the plane through its rim; and a plate of its own, all of it beyond the plane
+            double size = GridTop(1).CachedBounds.DiagonalLength;
+            DMesh3 plate = Join(GridTop(1), Box(1, 1, 2 + 0.6e-10 * size, 2, 2, 2 + 0.9e-10 * size));
+            DMesh3 small = GridTop(1);
+            foreach (int vid in small.VertexIndices().ToArray())
+                if (small.GetVertex(vid).z > 1)
+                    small.SetVertex(vid, new Vector3d(5e-4 * small.GetVertex(vid).x, 5e-4 * small.GetVertex(vid).y, 2));
+            var cases = new[] { (GridTop(4), 2 - 1e-8 * size), (small, 2 - 1e-9 * size), (GridTop(4, 1e-11 * size), 2.0), (plate, 2 - 1e-12 * size) };
+            foreach (var (mesh, z) in cases) {
+                var cut = new SolidPlaneCut(mesh, new Vector3d(1, 1, z), Vector3d.AxisZ) { SkipFastPath = true };
+                bool ok = cut.Compute();
+                var other = new SolidPlaneCut(mesh, new Vector3d(1, 1, z), Vector3d.AxisZ) { SkipFastPath = true, SkipVanishing = true };
+                Assert.Equal(other.Compute(), ok);
+                Assert.False(cut.UsedVanishing);
+                Assert.Equal(other.Status, cut.Status);
+                Assert.Equal(other.RemovedKind, cut.RemovedKind);
+                if (ok)
+                    Assert.True(cut.Removed.IsSameMesh(other.Removed, true));
+            }
+            // (the first is a solid, so the comparison is not of empty halves alone)
+            Assert.Equal(HalfKind.Solid, Cut(cases[0].Item1, new Vector3d(1, 1, cases[0].Item2), Vector3d.AxisZ).RemovedKind);
+        }
+
+        [Fact]
+        public void LayerThatCountsAsEmpty_StillNeedsARightMesh()
+        {
+            DMesh3 wrong = Join(GridTop(1), Inward(Box(6, 0, 0, 7, 1, 1)));
+            foreach (int side in new[] { 1, -1 }) {
+                foreach (bool both in new[] { true, false }) {
+                    var cut = new SolidPlaneCut(wrong, new Vector3d(1, 1, 2 - 1e-12), side * Vector3d.AxisZ) { ComputeRemoved = both };
+                    Assert.False(cut.Compute());
+                    Assert.Equal(CutStatus.InconsistentOrientation, cut.Status);
+                }
+            }
+            // the groups of an empty half are those of a computed one
+            DMesh3 body = GridTop(1);
+            body.EnableTriangleGroups();
+            SolidPlaneCut grouped = Cut(body, new Vector3d(1, 1, 2 - 1e-12), Vector3d.AxisZ);
+            Assert.Equal(HalfKind.Empty, grouped.RemovedKind);
+            Assert.True(grouped.Removed.HasTriangleGroups);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void LayerThatCountsAsEmpty_InEveryFrame(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 body = GridTop(3), moved = Invariance.Transformed(body, s);
+            var origin = new Vector3d(1, 1, 2 - 2e-11);
+            SolidPlaneCut a = Cut(body, origin, Vector3d.AxisZ), b = Cut(moved, s.Apply(origin), s.ApplyDirection(Vector3d.AxisZ));
+            Assert.Equal(HalfKind.Empty, a.RemovedKind);
+            double scale = s.Scale * s.Scale * s.Scale;
+            AssertVolumes(24 * scale, 0, b);
+            if (!s.IsExact)
+                return;
+            Assert.Equal(HalfKind.Empty, b.RemovedKind);
+            Assert.Equal(a.Kept.Triangles(), b.Kept.Triangles());
+            foreach (int vid in a.Kept.VertexIndices())
+                Assert.Equal(s.Scale * a.Kept.GetVertex(vid), b.Kept.GetVertex(vid));
         }
 
         // planes of the difficult kinds (through a vertex, along an edge, in a face, beside a face, nearly along an axis)
@@ -463,6 +625,127 @@ namespace geometry3Sharp.Tests
             Assert.Null(cut.Removed);
             Assert.False(cut.IsExact);
             Assert.Equal(HalfKind.None, cut.KeptKind);
+        }
+
+        static void AssertSameCut(SolidPlaneCut a, SolidPlaneCut b)
+        {
+            Assert.Equal(a.Status, b.Status);
+            Assert.Equal(a.Error, b.Error);
+            Assert.Equal(a.IsExact, b.IsExact);
+            Assert.Equal((a.KeptKind, a.RemovedKind, a.CutGroupID), (b.KeptKind, b.RemovedKind, b.CutGroupID));
+            foreach (var (x, y) in new[] { (a.Kept, b.Kept), (a.Removed, b.Removed) }) {
+                Assert.Equal(x == null, y == null);
+                if (x == null)
+                    continue;
+                Assert.Equal(x.Vertices(), y.Vertices());
+                Assert.Equal(x.Triangles(), y.Triangles());
+            }
+        }
+
+        // more planes than cores (in parallel) and one (serial): each cut is the one of its own object, also where it is refused
+        [Theory]
+        [InlineData(false, true)]
+        [InlineData(false, false)]
+        [InlineData(true, true)]
+        public void CutEach_IsTheSameAsOneByOne(bool one, bool both)
+        {
+            DMesh3 plate = Plate(), before = new DMesh3(plate);
+            var planes = DifficultPlanes(plate, one ? 1 : Math.Max(20, 2 * Environment.ProcessorCount), 8);
+            if (!one)
+                planes[3] = new KeyValuePair<Vector3d, Vector3d>(planes[3].Key, Vector3d.Zero);
+            Vector3d[] origins = planes.Select(p => p.Key).ToArray(), normals = planes.Select(p => p.Value).ToArray();
+            for (int run = 0; run < 2; ++run) {
+                SolidPlaneCut[] cuts = SolidPlaneCut.CutEach(plate, origins, normals, both);
+                Assert.Equal(planes.Count, cuts.Length);
+                for (int i = 0; i < cuts.Length; ++i) {
+                    var single = new SolidPlaneCut(plate, origins[i], normals[i]) { ComputeRemoved = both };
+                    Assert.Equal(!one && i == 3, !single.Compute());
+                    AssertSameCut(single, cuts[i]);
+                }
+                Assert.Equal(both, cuts[0].Removed != null);
+                if (!one)
+                    Assert.True(cuts.Any(c => c.IsExact) && cuts.Any(c => !c.IsExact));
+            }
+            Assert.True(plate.IsSameMesh(before, true));
+        }
+
+        // a list that throws at some indices, as a cut might
+        class Planes : IReadOnlyList<Vector3d>
+        {
+            public int[] Bad = { };
+            public int Count { get; set; }
+            // which planes were asked for, and whether the parallel loops were off then
+            public readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> Serial = new System.Collections.Concurrent.ConcurrentDictionary<int, bool>();
+            public Vector3d this[int i]
+            {
+                get {
+                    Serial[i] = gParallel.SerialOnThisThread;
+                    return Array.IndexOf(Bad, i) >= 0 ? throw new InvalidOperationException("plane " + i) : new Vector3d(0, 0, 1);
+                }
+            }
+            public IEnumerator<Vector3d> GetEnumerator() => throw new NotSupportedException();
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => throw new NotSupportedException();
+        }
+
+        [Fact]
+        public void CutEach_BadArguments()
+        {
+            DMesh3 box = Box(0, 0, 0, 1, 1, 2);
+            Assert.Throws<ArgumentNullException>(() => SolidPlaneCut.CutEach(box, null, new Vector3d[1]));
+            Assert.Throws<ArgumentNullException>(() => SolidPlaneCut.CutEach(box, new Vector3d[1], null));
+            Assert.Throws<ArgumentException>(() => SolidPlaneCut.CutEach(box, new Vector3d[1], new Vector3d[2]));
+            Assert.Empty(SolidPlaneCut.CutEach(box, new Vector3d[0], new Vector3d[0]));
+            Assert.Equal(CutStatus.InvalidInput, SolidPlaneCut.CutEach(null, new Vector3d[1], new[] { Vector3d.AxisZ })[0].Status);
+            foreach (int count in new[] { 2, 2 * Environment.ProcessorCount + 2 }) {
+                var origins = new Planes { Count = count, Bad = new[] { count - 1, 1 } };
+                var error = Assert.Throws<InvalidOperationException>(() => SolidPlaneCut.CutEach(box, origins, new Planes { Count = count }));
+                Assert.Equal("plane 1", error.Message);
+                Assert.Equal(count, origins.Serial.Count);      // the other planes were cut all the same
+            }
+            Assert.False(gParallel.SerialOnThisThread);
+        }
+
+        // many planes: every cut runs without parallel loops of its own; the caller's setting comes back, whichever it was
+        [Fact]
+        public void CutEach_ManyPlanes_NoParallelLoopInsideTheParallelLoop()
+        {
+            DMesh3 box = Box(0, 0, 0, 1, 1, 2);
+            var origins = new Planes { Count = 2 * Environment.ProcessorCount + 2 };
+            SolidPlaneCut.CutEach(box, origins, new Planes { Count = origins.Count });
+            Assert.Equal(origins.Count, origins.Serial.Count);
+            Assert.True(origins.Serial.Values.All(serial => serial));
+            Assert.False(gParallel.SerialOnThisThread);
+            gParallel.SerialOnThisThread = true;
+            try {
+                SolidPlaneCut.CutEach(box, origins, new Planes { Count = origins.Count });
+                Assert.True(gParallel.SerialOnThisThread);
+            } finally {
+                gParallel.SerialOnThisThread = false;
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void CutEach_SameInEveryFrame(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 plate = Plate(), moved = Invariance.Transformed(plate, s);
+            var planes = Enumerable.Range(0, 2 * Environment.ProcessorCount).Select(i =>
+                (Origin: new Vector3d(3 + 0.01 * i, 1 + 0.02 * i, 1), Normal: new Vector3d(1, -1 + 0.1 * i, -0.5).Normalized)).ToArray();
+            SolidPlaneCut[] a = SolidPlaneCut.CutEach(plate, planes.Select(p => p.Origin).ToArray(), planes.Select(p => p.Normal).ToArray());
+            SolidPlaneCut[] b = SolidPlaneCut.CutEach(moved, planes.Select(p => s.Apply(p.Origin)).ToArray(), planes.Select(p => s.ApplyDirection(p.Normal)).ToArray());
+            double scale = s.Scale * s.Scale * s.Scale;
+            for (int i = 0; i < a.Length; ++i) {
+                AssertVolumes(Volume(a[i].Kept) * scale, Volume(a[i].Removed) * scale, b[i]);
+                if (!s.IsExact)
+                    continue;
+                Assert.Equal((a[i].IsExact, a[i].KeptKind, a[i].RemovedKind), (b[i].IsExact, b[i].KeptKind, b[i].RemovedKind));
+                foreach (var pair in new[] { (a[i].Kept, b[i].Kept), (a[i].Removed, b[i].Removed) }) {
+                    Assert.Equal(pair.Item1.Triangles(), pair.Item2.Triangles());
+                    foreach (int vid in pair.Item1.VertexIndices())
+                        Assert.Equal(s.Scale * pair.Item1.GetVertex(vid), pair.Item2.GetVertex(vid));
+                }
+            }
         }
 
         [Fact]

@@ -279,6 +279,8 @@ namespace g3.Examples
             classicRemesh.SetTargetEdgeLength(targetEdge);
             classicRemesh.MinTriangleQuality = 0;           // 1.0.324 default
             classicRemesh.PreventSelfIntersections = false; // 1.0.324 default
+            classicRemesh.SeparateSweeps = false;           // 1.0.324: one walk over the edges
+            classicRemesh.KeepNarrowGaps = false;           // 1.0.324: collapse to the middle of the edge
             classicRemesh.SmoothSpeedT = 0.5f;
             for (int k = 0; k < 10; ++k)
                 classicRemesh.BasicRemeshPass();

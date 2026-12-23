@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
     public class SmoothedHoleFillLiepaStartTests
     {
         static SmoothedHoleFill Fill(DMesh3 m, EdgeLoop l, bool inner, bool liepa = true)
-            => new SmoothedHoleFill(m, l) { TargetEdgeLength = SmoothedHoleFillLiepaStartBaseTests.MeanEdge(l), ConstrainToHoleInterior = inner, startFromLiepa = liepa };
+            => new SmoothedHoleFill(m, l) { KeepSurroundings = false, TargetEdgeLength = SmoothedHoleFillLiepaStartBaseTests.MeanEdge(l), ConstrainToHoleInterior = inner, startFromLiepa = liepa };
 
         static void SameMesh(DMesh3 a, DMesh3 b, Func<Vector3d, Vector3d> map = null)
         {
@@ -85,7 +85,7 @@ namespace geometry3Sharp.Tests
             double edge = SmoothedHoleFillLiepaStartBaseTests.MeanEdge(la);
             foreach (int v in b.VertexIndices().ToList()) b.SetVertex(v, s.Apply(b.GetVertex(v)));
             Assert.True(Fill(a, la, inner).Apply());
-            Assert.True(new SmoothedHoleFill(b, lb) { TargetEdgeLength = s.ApplyLength(edge), ConstrainToHoleInterior = inner }.Apply());
+            Assert.True(new SmoothedHoleFill(b, lb) { KeepSurroundings = false, TargetEdgeLength = s.ApplyLength(edge), ConstrainToHoleInterior = inner }.Apply());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(b, true));
             if (s.Name.StartsWith("scale 2^") || s.Name == "identity") SameMesh(a, b, s.Apply);
         }

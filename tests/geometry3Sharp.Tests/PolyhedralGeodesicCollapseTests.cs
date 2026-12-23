@@ -130,8 +130,8 @@ namespace geometry3Sharp.Tests
         // the angle test takes the collapse's whole tolerance (P_c + 4 cEps): with 4 cEps alone these are 19 and 21 windows. (Above NarrowHeight
         // no distance was wrong with the smaller one in 170,000 runs, so the windows are what shows it)
         [Theory]
-        [InlineData(2, 20)]
-        [InlineData(3, 22)]
+        [InlineData(2, 21)]
+        [InlineData(3, 24)]
         public void AngleTest_TakesTheWholeTolerance(int source, long windows)
         {
             double[] xs = { 0, 0.8787700850417699, 1.3013411138678628, 1.3013411158245096 }, ys = { 0, 1.0510194223146045, 1.48782134274385 };

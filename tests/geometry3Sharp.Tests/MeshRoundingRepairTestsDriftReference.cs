@@ -118,6 +118,16 @@ namespace geometry3Sharp.Tests
                     MoveTo(t.Q, f(t.P(t.Q) - Move * t.Normal)) },
             };
 
+        // the start mesh and edits of a case, a vertex of the result and a move of it (for MeshRoundingRepairMeasuredDriftTests)
+        internal static DMesh3 TentCase(string name, out List<Edit> script, out int vertex, out Vector3d step)
+        {
+            Tent t = MakeTent();
+            script = Cases[name](t, p => p);
+            vertex = t.N2;
+            step = -Move * t.Normal;
+            return t.Mesh;
+        }
+
         // the tent with two more pokes at its tip u: (a, n1, u) poked at w, then (n1, u, w) at z, both raised by H / 2.
         // Contracting z into u leaves a ghost on the edge u-w; contracting w into u then collapses that edge, so the
         // ghost lies on the vertex u, which has valence 3 again and is removed: the ghost on a vertex is lost

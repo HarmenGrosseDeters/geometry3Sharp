@@ -571,6 +571,19 @@ a vertex of valence 3 instead of the weld.
     budget), the effort-limit tests of the partner lists, star filter and added pairs (filter on: no earlier stop, no more
     defects). `BooleanComparison budget-stops` at 7680 slices and 5M: without O3c a stop with defects, with it clean, the
     same evaluation count.
+  - *The last blockers first* (#3384). The position and joint searches propose hundreds of moves of the same one or two
+    vertices, and mostly the same pairs of triangles refuse them. The last 16 pairs that made a refusal on the count are kept
+    (a new triangle by its index in the edit, with a triangle of the mesh or another new one). An evaluation tests them first,
+    and is refused if enough of them intersect: oldI + 1, or oldI where a tie is refused. The full count would find the same
+    intersections, so the decision is the same. A kept pair is only a guess what to test first, so no edit invalidates it.
+    The check mode counts in full after such a refusal and throws if it would accept; it charges what
+    the refusal alone does, so a checked run stops where the run stops.
+    They are tested only after two refusals on the count in a row: where most edits are accepted they would cost up to 9 % more
+    exact tests for nothing (now below 1 %).
+  - *Its effort.* Such a refusal counts the fewest tests with which the full count could refuse; other evaluations count
+    nothing for the kept pairs (at most 16 tests each, and the evaluations are bounded). No evaluation counts more than
+    before, so a stage that ends on the pair-test budget ends no earlier, and a run in which none does is the same bit for bit. Tests:
+    `MeshRoundingRepairBlockersTests`.
 - **The drift bound is a documented limit** (RC4b, owner 2026-11-17): where the smallest edit that would repair a defect
   needs more than `MaxLength`, or the edits have used the drift up to it, the defect stays, counted, and the result is
   not clean (abc-chained ucd p0007 and iud p0020: the next edit 1.04 to 1.12 times the bound). The bound is kept.
@@ -1396,8 +1409,11 @@ A triangle with an edge of 1e-10 and two of 1e-7 cannot be lifted above the dege
 
 **The rule.**
 - *When:* in `Apply`, at the very end, after the position search, the passes and the removal of tiny components, for each degenerate triangle that is left; rounds until one makes no move. Not with
-  `MaxPasses` 0. A result without a degenerate triangle is not touched (bit for bit the same). Not in a component that is closed and inside out (negative volume): a move there makes no
-  result better (it is reported not clean, "inside-out components"), and the stage would only spend its budget on it.
+  `MaxPasses` 0. A result without a degenerate triangle is not touched (bit for bit the same). Not in a component that is closed and inside out: a move there makes no
+  result better (it is reported not clean, "inside-out components"), and the stage would only spend its budget on it. Inside out means a negative volume, and not
+  in the solid that the other components bound. The inner surface of a hollow solid or of a shell has a negative volume too, but there the winding number of the others is above 0, and it is searched
+  (#2641: until 2026-12-23 it was skipped, and refused a real `DoubleSided` offset with one degenerate triangle on its inner side). The winding number is exact, at up to 9 vertices of the component
+  of which the majority decides (`in_the_solid_of_the_others`). Of an open mesh it is not defined: there every component of negative volume is skipped.
 - *Which pairs:* the free corners of the triangle (not kept by `FixedVertexF`, no boundary vertex, no bowtie): none or one: no joint move; two or three: the pairs in the order of the corners' coordinates (x, then y, then z), not of their ids.
 - *Candidates:* p = pos(v) + s d for both vertices; the 26 directions of the position search, the sizes s = room / 2^j with the same j for both, j = 7 up to 0 (the smaller step first); the room is each vertex's own `room_at`. Of the
   26 * 26 * 8 proposals of a pair only those that leave fewer degenerate triangles at the two stars go to `improves` (its own first test, a probe: it is not an evaluation, at most 5 408 probes per pair, and a pair that failed is
@@ -1504,7 +1520,7 @@ if one of them may be a neighbour outside the crossing, under the unchanged rule
 for degenerate triangles only, and pairs only the corners of that triangle.
 
 **The rule** (`conflict_stage`, `search_conflicts`, `star_crossings`; `ConflictSearch`, false by default in the repair, see "Where it runs"):
-- *When:* at the very end of `Apply`, after the joint stage, where a crossing or a contact the rounding made is left; not with `MaxPasses` 0, not in a closed component that is inside out. Rounds over what is left until one makes no move.
+- *When:* near the end of `Apply`, after the joint stage, where a crossing or a contact the rounding made is left. Only the measured drift (section 9 of [SAFE_ROUNDING_D1_DRIFT.md](SAFE_ROUNDING_D1_DRIFT.md)) follows, for what this stage leaves; not with `MaxPasses` 0, not in a closed component that is inside out (as in 9.1, a cavity is not). Rounds over what is left until one makes no move.
 - *First vertex u:* the corners of the crossing, or the vertices of the contact that `separate_false_contacts` may move; free ones before those of `FixedVertexF`, each in the order of their positions. No boundary vertex, bowtie or hard-fixed vertex.
 - *Its moves:* the 26 directions and sizes room / 2^j of the position search. Kept are those that remove a crossing at u and leave no more of them than before (at a contact: that make at most 4), and make no triangle degenerate.
 - *Second vertex w:* the corners of the crossings the kept moves make, the most frequent first; only of the component of u (`try_move_pair` refuses a pair of two components).
@@ -1519,9 +1535,166 @@ directions and sizes room times powers of two, so a 2^k scale gives the same res
   (the tunnel demo does, and its pinned result moved with the stage on). Set to true it runs without `StrictRounding` too: an unclean result can become clean, or stay unclean and be another mesh; a clean one is the same bit for bit.
 - `SolidBooleanPipeline`: off in every run of the route. After the last step that `AutomaticSteps` allows has failed with `RoundingNotClean` and a crossing or contact was left, the route is run once more with it on (step `ConflictSearch`). If that fails too, the
   first failure is the result.
-- `MeshMiteredOffset`: the same, one last run after its own repeats (`ConflictRuns`).
+- `MeshMiteredOffset`: the same, one last run after its own repeats (`ConflictRuns`), also where only degenerate triangles were left (#2641): the joint sample of 9.5 repairs them. Of 1,033 offsets of
+  generated blocks with a gently waved top 16 needed it, and all 16 succeed and pass the final check (`MeshMiteredOffsetDegenerateLeftTests`).
 - `MeshRobustRepair`, `MeshConvexDecomposition`, `MeshSheetExtension`, `ExactMeshMinkowskiSum`: off, because they go on from an unclean union in another way. `ExactMeshSweptVolume` has no such way (an unclean union is its failure), so it is on.
 
 **Result.** The terrain replay (`benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv --survey`): 6 failed chunks before, 2 after. The two are other causes:
-- A zero-length edge in the neck of a handle (9.1.2): two vertices are not enough, a search with three or four found clean positions.
+- A zero-length edge in the neck of a handle (9.1.2): two vertices are not enough, a search with three or four found clean positions (repaired by 9.5).
 - A chunk whose three booleans are exact to 1e-10 m3 before the repair; the repair contracts an edge of 4.5e-5 m within the bound of 2.0e-4 m, which moves the volume by 6.0e-4 m3, more than the 1e-6 relative the survey check allows.
+
+### 9.3 Crossed contacts: two sheets that cross in the edge where the solid touches itself (#3379, 2026-12-22)
+
+**The defect.** Where the exact solid touches itself along an edge, the mesh has that edge twice or more, at equal positions; around it inside and
+outside alternate. The rounding, or an edit of the repair, can turn two nearly coplanar triangles at such an edge past each other. The sheets then
+cross in the edge itself, and a thin zone beside it has the winding number 2 or -1. No two triangles meet beyond what they share, so the pair test has
+nothing to report, and `IsClean` was true.
+
+**The test.** For every edge (by position) with more than two triangles: the triangles sorted around the edge with exact `Orient3d`, those in one
+half-plane together, and the running sum of their directions. It must take two neighbouring values only. Edges of open sheets are left out (the
+directions do not cancel).
+
+**The stage** (`MeshRoundingRepair.ContactOrder.cs`), at the very end of `Apply`, after the measured drift:
+
+- *When:* the exact points are known (`PointIdF`, a Boolean), and no crossing, degenerate triangle or false contact is left.
+- *Its moves:* one position near a crossed edge: the far corners of its triangles and its two ends, free vertices first. From one unit in the last place
+  of the position, times 4, up to the bound, along the 26 directions of the position search. What is left then is searched once more along the normals of the triangles at its
+  contact edges: two sheets that are not turned like the axes can leave room only straight across them. Where two vertices are at the position, both move
+  together as one edit, so the contact stays; positions with three or more are left alone.
+- *What is accepted:* a move that lowers the number of crossed edges and that `improves` accepts like every edit (drift, no crossing, no degenerate
+  triangle, no new contact). So the count falls with every move, and nothing else gets worse.
+- *Cost:* at most 1024 evaluations per crossed edge and set of directions, and every test of an edge for a proposal counts as a pair test, up to 15/16 of the budget of
+  the repair. A move changes one position: only the edges with a corner there are tested again. A position that no move from it helps is searched
+  again only after a move that reaches the triangles its search looked at; elsewhere the answer is the same. So the work grows with the number of
+  crossed edges, not with its square. Without a crossed edge it is one pass over the edges at shared positions.
+- *What is left* is counted (`RemainingCrossedContacts`), and `IsClean` is false: the sheets overlap, which `RoundingClean` promises not to be
+  there. So `StrictRounding` refuses with the place of the first such edge, and `SolidBooleanPipeline` goes on with its next step. Where degenerate
+  triangles are left the edges are only counted, because the pipeline can accept such triangles (`AcceptInputDegenerates`). With crossings or
+  contacts of the rounding left both counts are 0: nothing was looked at. An open part of the mesh, or an imprint's target that crosses itself as it
+  was given, can cross a sheet in the exact result too: `IsClean` ignores an edge with a triangle of an open part, and every edge of such an imprint.
+
+**Measured** (generated solids of `ExactBooleanManySolidsTests`, 56,148 results): 19 had crossed edges, 18 are solved, with one move each in most cases
+(one of them only by a move along a normal). The last one stays as it was: only a move of the whole contact edge, three vertices at once, would solve it,
+and an edit moves at most two. It is not clean; `SolidBooleanPipeline` answers it correctly with its Grid step.
+The other results are the same bit for bit. Ten Thingi10K models against copies of themselves that touch them (turned, mirrored, shifted): none of
+1,104 results with contact edges has a crossed one (#3379).
+
+### 9.4 Edits that jump over a separate part (#3463, 2026-12-23)
+
+**The defect.** Every edit was checked by the crossings, degenerate triangles and contacts before and after it, never on the way. Where a whole small part of
+the result lies right beside the surface, one contraction of a short edge could move the surface across it: the part was outside before and inside after, no two
+triangles met in either state, and `IsClean` was true. In the second form the coordinate rounding makes the part cross the surface, and the repair removes the
+crossing by moving the surface, or the last corner of the part itself, to the wrong side.
+
+**The test** (`MeshRoundingRepair.SweptParts.cs`), after `improves` has accepted an edit. The removed and the added triangles have the same border, so together
+they bound the space the surface sweeps. For a corner `p` of another component, the winding number of (added - removed) at `p` is the change of the winding
+number of the surface there. It is counted exactly along a vertical ray (`Orient2d`, `Orient3d`, half-open rule).
+
+- *All corners are swept:* the edit jumps over the part and is refused.
+- *The last corner on the right side:* a solid part belongs where the winding number of the rest (all other components) is 0 or less, a hollow space where it
+  is 1 or more. If a corner of the part was there or on the surface before the edit, and no corner is there after it, the edit is refused. This holds where the
+  surface moves over the corner, and where the edit moves or removes the corner itself. A corner exactly on the surface tells nothing; there the middles of its
+  triangles decide (in doubles; they can only allow an edit). Parts that touch along edges have nearly all corners on the surface.
+- *Solid or hollow* is measured at the first edit that is tested: a thin part can be inside out for a while during the edits.
+- *No side to defend:* a part that `remove_tiny_components` removes whatever happens next (below the resolution at the start, and edited or of numerically
+  zero volume now) does not refuse an edit. Neither does an open part in the second case, nor an edit at the rim of an open sheet, which encloses nothing.
+- *Several vertices at once:* `moves_to_wrong_side` asks the same questions for a step that does not go through `improves`.
+- *Cost:* only accepted edits are tested. The first case needs a component that is small and near enough by its box at the start, the second an edit that
+  removes a crossing: a part with corners on both sides crosses the surface. Eight real models: 0.1 to 0.8 % of the time of a Boolean on seven of them, 2.2 %
+  on one with many small parts.
+
+**Measured.** 308,000 Booleans of a turned block with thin small solids at its top (`ThinPartCases`): 117 wrong and called clean before, none after (counted
+again with exact places, `ExactPlaces`: the first count, 124 and 7, asked at middles of triangles rounded to doubles, which lie on either side of a surface
+less than a unit in the last place away). The set of
+`ExactBooleanManySolidsTests` (56,154 results): exactly the same results are clean, 6 of them differ, and none overlaps itself before or after (exact union of the
+result with itself). Ten real models united with nearly coincident copies of themselves (2,328 results): none wrong before, none changed; five of the models
+have results with a small part within the displacement bound of another one.
+
+**What is left.**
+
+- The coordinate rounding itself can put a part of less than a unit in the last place of thickness on the other side of the surface, with no edit at all:
+  section 9.6.
+- An edit that has to be refused can be the one that repairs a defect: 4 of the 308,000 results are no longer clean, 9 are newly clean.
+- A part that touches the surface with all its corners crosses nothing, so an edit that takes it inside is not seen: 1 of 28,900 solids rounded to a coarse
+  grid (1e-9 to 1e-6), none of the Booleans.
+- A part of more than 1000 corners is not judged by its last corner.
+- Two pieces of one component that an edit has separated from each other are not tested against each other.
+
+### 9.5 The joint sample: several vertices at once (#2978, 2026-12-23)
+
+**Why pairs are not enough.** In the neck of a handle (9.1.2) and where three sheets lie close together, two vertices moved together never remove the defect. Measured on known repairs: on the way to one the number of crossings first rises (2 defects, 7 crossings after the
+first vertex, 0 after the last). So neither a search that adds the vertex with the fewest conflicts (tried: 1 of 19 failures repaired) nor a fixed list of triples (stopped at 50 000 evaluations) finds it.
+
+**The rule** (`MeshRoundingRepairJointSample.cs`, `joint_sample_stage`; with `ConflictSearch`):
+- *When:* after the measured drift and the removal of corners (what they repair keeps its bits), before the crossed contacts of 9.3, where a crossing or a degenerate triangle is left. With `RoundingRetryOrders` of the boolean not for degenerate triangles alone: the other edit orders answer those, and a call that they answer keeps its result. Not in a closed component that is inside out.
+- *Proposal:* one corner of the defect and up to 7 more vertices of its triangles and their neighbours. Each moves by its room / 2^j (j from 0 to 7) times a point of the cube [-0.5, 0.5]^3. No boundary vertex, bowtie or hard-fixed vertex.
+- *Choice:* a fixed number sequence (a linear congruential generator that starts at the same state for each defect), no seed from outside.
+- *Accepted:* the first proposal that leaves fewer defects at the moved triangles, and neither more crossings nor more degenerate triangles; no moved vertex on another vertex; every triangle and ghost within the drift bound; no separate part jumped over or taken to the wrong side of the surface (9.4). The mesh is changed only then.
+- *Order:* 512 proposals at every defect first, then the rest of 8 192 at each. At most 50 000 per call, and a quarter of the repair's pair tests as a budget of its own.
+
+**Guarantees.** The drift bound is checked per corner for the state after all moves; the bound of a triangle is the largest of its corners' distances, so it holds after each single move too. Every repair lowers the number of defects, so the stage ends. A 2^k scale gives the same
+result bit for bit (the proposals are the room times numbers of the sequence); serial. A clean result is not touched. A triangle can turn over only if it is not higher than twice the largest move of its corners, which every edit allows.
+
+**Result.** Six pairs of recorded terrain chunks, both differences, turned and shifted, bound 1e-6 (the survey's); every accepted result checked with exact tests of all triangle pairs:
+
+| | runs | not clean before | after |
+|---|---|---|---|
+| recorded position | 12 | 1 | 0 |
+| frames kept aside from the design | 720 | 56 | 31 |
+| generated terrain blocks with 1 to 8 cuts | 32 500 | 26 | 14 |
+
+Where a repair exists, 0.5 to 4 % of the proposals find one. A failing call takes 0.05 s longer (median; at most 1.5 s).
+
+**What is left:**
+- A very small triangle in a neck. With a bound of 1e-6 its corners cannot reach the smallest allowed area (1e-12 of the squared diagonal): the largest triangle with corners that each move r has an area of about 1.3 r^2. With an area limit of 1e-13, 11 of the 14 such cases become clean.
+- A wall of almost no thickness that is not parallel to an axis: its front and back lie about 1e-11 m apart, with different triangles, and cross. A proposal that moves front and back apart along their normal repaired none.
+- A removed small part that counts as real (`RemovedResolvable`): no defect that a move could remove.
+- A small part that is not larger than the displacement bound: a proposal can turn it inside out, as every other edit can. The check of 9.4 does not see that.
+
+### 9.6 Thin parts that the rounding alone puts on the wrong side (#3463, 2026-12-23)
+
+**The defect.** A closed part far thinner than a unit in the last place, less than a unit away from the surface: the rounding of the coordinates turns it over,
+or puts it on the other side. No triangles meet and none is degenerate, so the repair found nothing to do, and never came to `remove_tiny_components`,
+which removes such parts where something else is repaired. The result overlapped itself and `IsClean` was true.
+
+**The step** (`MeshRoundingRepair.MisplacedParts.cs`), at the end of a repair that leaves no crossing, not even in a contact edge (section 9.3); only for `ExactMeshBoolean`, whose result is the
+boundary of a solid (`RemoveMisplacedParts`), and only if the mesh is closed. Each closed part thinner than 4 units in the last place (2 V / A, the
+`ResolutionUlps` of #1216) is asked for its place: a solid part belongs where the winding number of the rest is 0 or less, a hollow space where it is 1 or
+more. The corners decide, exactly; only if all of them lie on the surface, the rounded middles of the triangles do. If no corner is in the right place and one
+is certainly not, the part is removed and listed with the reason `WrongSide`. Nothing is refused, and the result stays clean.
+
+**Why it is removed and not moved back.** Its coordinates cannot tell its thickness from zero. Where a part is as thick as 4 units, the rounding, which moves
+a coordinate by half a unit, cannot turn it over or carry it through the surface.
+
+**Measured** (exact places, and the exact union of the result with itself; both agree on every case): 250,000 thin hollow spaces below a surface: 8
+wrong before, none after. 250,000 thin solids above one: 3 and none. 530,000 results of `ThinPartCases`: none before. All 11 parts were turned over and at most 0.11
+units thick. No other result changed. Nine Thingi10K models with touching or nearly coincident copies of themselves (1,540 results): none wrong before, none
+changed, 0.1 to 0.3 % of the time of the Booleans.
+
+**What is left.** Results of `ExactMeshImprint` and of a direct `MeshRoundingRepair` do not take the step (their mesh need not bound a solid). An open result has
+no sides and is not looked at.
+
+### 9.7 What lay inside of a removed part (#3609, 2026-12-23)
+
+**The defect.** `remove_tiny_components` removes the outer wall of a hollow plate that is too thin for the repair. It judged each closed component alone. The
+wall of the hollow space was not edited and is no residue, so it stayed: an inside-out part, and `IsClean` was true. The other direction as well: the
+wall of a thin hollow space goes, and a solid in it stays, now inside the solid around it.
+
+**The step** (`MeshRoundingRepair.EnclosedParts.cs`), before the components are removed, for every caller, only if the mesh is closed: each closed component in
+the box of a removed one is asked for its place as in section 9.6, with the removed components and without them. If it is in the right place with them and on the
+wrong side without, it goes too and is listed with the reason `EnclosingPartRemoved`. The largest volume is asked first, and each answer counts for the next: a
+solid inside the hollow space is right again when the hollow space has gone, and stays. Its volume lies inside a part that was judged already, so
+`Resolvable` is false and the result stays clean.
+
+**A result that is only such a plate.** With `KeepWhenEmptied` (an input that was thin itself, #985) the mesh is not emptied: if the wall and what goes with it
+are all of the mesh, everything stays and is counted in `ScaleDisparity`, so the result is not clean. Before, the inside-out wall alone was the result, and clean. The kept
+plate has the edits of the repair, so its volume can be far off: of 353 such results the median is 5.8 times the exact volume away, the worst 1.4e5 times.
+`VolumeChange` gives the difference; `SafeRounding = false` is within 1.1 % on all of them (median 5e-6). `NotCleanReason` of the repair names the kept parts.
+
+**Measured** (exact places and the exact union of the result with itself): random hollow plates, 1e-13 to 1e-7 thick, with a box apart from them, through them or
+around them, 154,332 results: 12,720 wrong and clean ones are right and clean now, 3,519 wrong and clean ones are kept whole and not clean. The other direction (a solid
+beside the hollow space of a plate), 31,936 results: 229 wrong and clean ones are right and clean, none is left. No right result changed. 44,760
+results of touching solids and 632 of six Thingi10K models with near copies of themselves: none changed. At most 0.3 % of the time of the Booleans of a model.
+
+**What is left.** 21 of the 154,332 are wrong and clean as before: the whole result is one tetrahedron thinner than a fifth of a unit in the last place, turned over by
+the rounding. Section 9.6 does not remove all of a mesh.

@@ -30,6 +30,12 @@ namespace g3
     /// iteratively reweighted (Cauchy weights of the plane distances) so that outliers among the neighbors
     /// do not tilt them; where the weighted neighborhood is not flat the normal is unknown, and such points
     /// are judged by their distance only.
+    /// A RANSAC fit of a cylinder or cone can settle on one of several shapes, or on a wrong one that looks good,
+    /// above all with estimated normals. So it is run a second time with another random sequence, and the closer
+    /// of the two shapes (lower truncated squared residual) is the result. If the other one differs and fits
+    /// nearly as well (see Ambiguous), Ambiguous is set and Alternative holds it. Without RANSAC the second run
+    /// only checks the result. The second run stops on its own: cylinder and cone fits take about twice as long,
+    /// several times where the first run found its shape after a few samples. Planes and spheres are fitted once.
     /// Deterministic for a given Seed.
     /// </summary>
     public class PrimitiveFit3
@@ -91,10 +97,25 @@ namespace g3
         public int InlierCount;
         /// <summary> root mean square and largest distance of the inliers to the surface </summary>
         public double RMSError = double.NaN, MaxError = double.NaN;
-        /// <summary> number of RANSAC samples drawn </summary>
+        /// <summary> number of RANSAC samples drawn (of the first run, also where the second run gave the result)</summary>
         public int Iterations;
         /// <summary> RANSAC candidates rejected by MaxRadius / MaxConeAngle </summary>
         public int RejectedByLimits;
+        /// <summary>
+        /// Cylinder or cone: the second RANSAC run ended with nothing, or on another shape that fits nearly as well.
+        /// Another shape: the two inlier sets share less than 90 % of their union. Nearly as well: its sum of
+        /// squared distances over all points, each at most the squared inlier distance, is at most twice that of
+        /// the result. Check the outputs, or look at Alternative. Often both are real shapes of the cloud, eg two
+        /// cylinders in it; cut them apart or give Normals. Alternative.InlierCount against InlierCount tells how
+        /// much of the cloud each explains. False does not prove the fit right: a wrong shape that scores best is
+        /// found by both runs, and one that fits much worse than the result does not set this.
+        /// </summary>
+        public bool Ambiguous;
+        /// <summary>
+        /// if Ambiguous: the other shape, with its outputs (Cylinder or Cone, IsInlier, InlierCount,
+        /// RMSError, MaxError). Null otherwise, and if the second run found none.
+        /// </summary>
+        public PrimitiveFit3 Alternative;
 
 
         public PrimitiveFit3(IEnumerable<Vector3d> points, IEnumerable<Vector3d> normals = null)
@@ -123,6 +144,7 @@ namespace g3
         {
             Result = Results.NotComputed;
             IsInlier = null; InlierCount = 0; RMSError = MaxError = double.NaN; Iterations = 0; RejectedByLimits = 0;
+            Ambiguous = false; Alternative = null;
             int n = (Points == null) ? 0 : Points.Length;
             int minSample = minimal_sample_size(Primitive);
             if (n < Math.Max(minSample, least_squares_size(Primitive))) {
@@ -138,6 +160,7 @@ namespace g3
             normals = Normals;
             if (normals != null && normals.Length != n)
                 normals = null;
+            bool estimated = false;
             bool needNormals = Primitive == Primitives.Cylinder || Primitive == Primitives.Cone;
             if (normals == null && needNormals) {
                 if (EstimateNormals == false) {
@@ -145,6 +168,7 @@ namespace g3
                     return false;
                 }
                 normals = estimate_normals(Points, Math.Max(3, NormalNeighbors));
+                estimated = true;
             }
             if (normals != null) {
                 Vector3d[] unit = new Vector3d[n];
@@ -155,7 +179,7 @@ namespace g3
             Model model;
             bool[] inl;
             if (UseRansac) {
-                if (ransac(out model) == false) {
+                if (ransac(Seed, out model) == false) {
                     Result = (RejectedByLimits > 0) ? Results.RejectedByLimits : Results.Failed;
                     return false;
                 }
@@ -169,6 +193,21 @@ namespace g3
                 }
             }
 
+            refine(ref model, ref inl);
+
+            if (Primitive == Primitives.Cylinder || Primitive == Primitives.Cone)
+                run_again(ref model, ref inl);
+
+            set_outputs(model, inl);
+            Result = Results.Success;
+            return true;
+        }
+
+
+        // least squares and reselection of the inliers until they no longer change
+        void refine(ref Model model, ref bool[] inl)
+        {
+            int n = Points.Length;
             for (int iter = 0; iter < Math.Max(1, RefineIterations); ++iter) {
                 Model refined;
                 if (least_squares(model, inl, out refined) == false)
@@ -184,10 +223,48 @@ namespace g3
                 inl = next;
                 if (same) break;
             }
+        }
 
-            set_outputs(model, inl);
-            Result = Results.Success;
-            return true;
+
+        // A second RANSAC run with another random sequence, compared with the fit so far. With UseRansac the closer
+        // of the two (lower truncated squared residual) becomes the fit; without, the fit is only checked. Sets
+        // Ambiguous and Alternative. Iterations and RejectedByLimits keep the first run.
+        void run_again(ref Model model, ref bool[] inl)
+        {
+            int iterations = Iterations, rejected = RejectedByLimits;
+            Model other;
+            bool found = ransac(unchecked(Seed + 7919), out other);
+            Iterations = iterations; RejectedByLimits = rejected;
+            if (found == false) {
+                Ambiguous = true;
+                return;
+            }
+            bool[] otherInl = inliers(other);
+            refine(ref other, ref otherInl);
+            int both = 0, either = 0;
+            for (int i = 0; i < inl.Length; ++i) {
+                if (inl[i] && otherInl[i]) both++;
+                if (inl[i] || otherInl[i]) either++;
+            }
+            int cnt;
+            double cost = msac_cost(model, out cnt), otherCost = msac_cost(other, out cnt);
+            int otherSeed = unchecked(Seed + 7919);
+            if (UseRansac && otherCost < cost) {
+                otherSeed = Seed;
+                Model m = model; model = other; other = m;
+                bool[] b = inl; inl = otherInl; otherInl = b;
+                double c = cost; cost = otherCost; otherCost = c;
+            }
+            if (10L * both >= 9L * either || otherCost > 2 * cost)
+                return;
+            Ambiguous = true;
+            // (with the settings of this fit, and no Normals: Compute() on it would estimate them again)
+            Alternative = new PrimitiveFit3(Points) {
+                Primitive = Primitive, Result = Results.Success, InlierDistance = InlierDistance, MaxNormalAngle = MaxNormalAngle,
+                MaxIterations = MaxIterations, Confidence = Confidence, Seed = otherSeed, RefineIterations = RefineIterations,
+                MaxRadius = MaxRadius, MaxConeAngle = MaxConeAngle, LocalOptimization = LocalOptimization, NormalNeighbors = NormalNeighbors
+            };
+            Alternative.set_outputs(other, otherInl);
         }
 
 
@@ -352,14 +429,14 @@ namespace g3
         }
 
 
-        bool ransac(out Model best)
+        bool ransac(int seed, out Model best)
         {
             int n = Points.Length;
             int k = minimal_sample_size(Primitive);
             // with normals, every other sphere sample is 2 points with normals (Schnabel et al.): found at a
             // low inlier ratio, where 4-point samples are rare, while 4 points do not suffer from noisy normals
             bool sphereFromNormals = Primitive == Primitives.Sphere && normals != null;
-            var rnd = new Random(Seed);
+            var rnd = new Random(seed);
             int[] sample = new int[k], sample2 = new int[2];
 
             // a fixed random subset for a quick pre-test of every candidate, a bail-out test as in Capel, "An
@@ -367,7 +444,7 @@ namespace g3
             // count there is within about two standard deviations of the best one's are scored on all points
             int[] perm = new int[n];
             for (int i = 0; i < n; ++i) perm[i] = i;
-            var prnd = new Random(Seed + 7919);
+            var prnd = new Random(unchecked(seed + 7919));
             for (int i = n - 1; i > 0; --i) { int j = prnd.Next(i + 1); int t = perm[i]; perm[i] = perm[j]; perm[j] = t; }
             int m = Math.Min(n, 500);
 
@@ -678,16 +755,20 @@ namespace g3
         }
 
 
-        // the model for parameters x around the base model (local parameterization, x = 0 is base)
-        Model local_model(Model b, Vector3d b1, Vector3d b2, double[] x)
+        // the model for parameters x around the base model (local parameterization, x = 0 is base). All parameters are
+        // lengths: an axis tilt or a change of the cone angle is its length x divided by the size of the fitted points.
+        // So the columns of the Jacobian have no unit; with angles as parameters they grew with the cloud against the
+        // others, and a large cloud failed the pivot test of solve, a small one the floor of the damping. The size
+        // is that of the fitted points, not of the whole cloud, where one far outlier would shrink those columns.
+        Model local_model(Model b, Vector3d b1, Vector3d b2, double[] x, double size)
         {
             switch (Primitive) {
                 case Primitives.Sphere:
                     return new Model(b.a + new Vector3d(x[0], x[1], x[2]), b.d, b.r + x[3]);
                 case Primitives.Cylinder:
-                    return new Model(b.a + x[0] * b1 + x[1] * b2, (b.d + x[2] * b1 + x[3] * b2).Normalized, b.r + x[4]);
+                    return new Model(b.a + x[0] * b1 + x[1] * b2, (b.d + (x[2] / size) * b1 + (x[3] / size) * b2).Normalized, b.r + x[4]);
                 default:
-                    return new Model(b.a + x[0] * b1 + x[1] * b2 + x[2] * b.d, (b.d + x[3] * b1 + x[4] * b2).Normalized, b.r + x[5]);
+                    return new Model(b.a + x[0] * b1 + x[1] * b2 + x[2] * b.d, (b.d + (x[3] / size) * b1 + (x[4] / size) * b2).Normalized, b.r + x[5] / size);
             }
         }
 
@@ -701,9 +782,19 @@ namespace g3
         {
             int np = parameter_count(Primitive);
             int m = idx.Length;
-            Model cur = start;
+            // cylinders and cones are fitted in coordinates relative to one of the points: far from the origin, a
+            // step of the axis or apex position would otherwise be lost in the rounding of the coordinates
+            Vector3d origin = (Primitive == Primitives.Sphere) ? Vector3d.Zero : Points[idx[0]];
+            Vector3d[] q = new Vector3d[m];
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            for (int k = 0; k < m; ++k) { q[k] = Points[idx[k]] - origin; box.Contain(q[k]); }
+            // the step of the numerical derivative: a sphere has no angle, its step follows the whole cloud
+            double size = Math.Max(box.DiagonalLength, MathUtil.Epsilon);
+            double h = ((Primitive == Primitives.Sphere) ? scale : size) * 1e-7;
+            Model cur = new Model(start.a - origin, start.d, start.r);
+            bool moved = false;
             double cost = 0;
-            foreach (int i in idx) { double d = distance(cur, Points[i]); cost += d * d; }
+            foreach (Vector3d p in q) { double d = distance(cur, p); cost += d * d; }
             double lambda = 1e-3;
             double[] r = new double[m];
             double[] J = new double[m * np];
@@ -711,15 +802,13 @@ namespace g3
                 Vector3d b1, b2;
                 Vector3d.MakePerpVectors(ref cur.d, out b1, out b2);
                 double[] zero = new double[np];
-                for (int k = 0; k < m; ++k) r[k] = distance(cur, Points[idx[k]]);
+                for (int k = 0; k < m; ++k) r[k] = distance(cur, q[k]);
                 for (int p = 0; p < np; ++p) {
-                    // parameters are lengths, except the axis tilts and the cone angle
-                    double h = (p_is_length(p) ? scale : 1) * 1e-7;
                     double[] xp = new double[np], xm = new double[np];
                     xp[p] = h; xm[p] = -h;
-                    Model mp = local_model(cur, b1, b2, xp), mm = local_model(cur, b1, b2, xm);
+                    Model mp = local_model(cur, b1, b2, xp, size), mm = local_model(cur, b1, b2, xm, size);
                     for (int k = 0; k < m; ++k)
-                        J[k * np + p] = (distance(mp, Points[idx[k]]) - distance(mm, Points[idx[k]])) / (2 * h);
+                        J[k * np + p] = (distance(mp, q[k]) - distance(mm, q[k])) / (2 * h);
                 }
                 double[] JtJ = new double[np * np], Jtr = new double[np];
                 for (int k = 0; k < m; ++k) {
@@ -739,16 +828,16 @@ namespace g3
                     }
                     double[] dx;
                     if (solve(A, g, np, out dx)) {
-                        Model cand = local_model(cur, b1, b2, dx);
-                        if (valid(cand)) {
+                        Model cand = local_model(cur, b1, b2, dx, size);
+                        if (valid(new Model(cand.a + origin, cand.d, cand.r))) {
                             double c2 = 0;
-                            foreach (int i in idx) { double d = distance(cand, Points[i]); c2 += d * d; }
+                            foreach (Vector3d p in q) { double d = distance(cand, p); c2 += d * d; }
                             if (c2 < cost) {
                                 double rel = (cost - c2) / Math.Max(cost, 1e-300);
-                                cur = cand; cost = c2;
+                                cur = cand; cost = c2; moved = true;
                                 lambda = Math.Max(lambda * 0.1, 1e-12);
                                 improved = true;
-                                if (rel < 1e-14) { result = cur; return true; }
+                                if (rel < 1e-14) { result = new Model(cur.a + origin, cur.d, cur.r); return true; }
                                 break;
                             }
                         }
@@ -758,19 +847,9 @@ namespace g3
                 if (improved == false)
                     break;
             }
-            result = cur;
+            result = moved ? new Model(cur.a + origin, cur.d, cur.r) : start;
             return true;
         }
-
-        bool p_is_length(int p)
-        {
-            switch (Primitive) {
-                case Primitives.Sphere: return true;
-                case Primitives.Cylinder: return p != 2 && p != 3;
-                default: return p < 3;
-            }
-        }
-
 
         void set_outputs(Model m, bool[] inl)
         {

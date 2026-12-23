@@ -14,8 +14,10 @@ public static class WrapCorrection
     public const double BudgetSeconds = 60.0;
     /// <summary>Half a wall and a little more: a sheet becomes 0.42 mm thick.</summary>
     public const double DistanceMm = 0.525 * PrintableCheck.MinWallMm;
+    /// <summary>Detail of the first, coarser skin.</summary>
+    public const double CoarseDetailMm = 0.25;
     /// <summary>The size of the triangles, coarse first; the finer one follows narrow grooves.</summary>
-    private static readonly double[] DetailMm = [0.25, 0.12];
+    private static readonly double[] DetailMm = [CoarseDetailMm, 0.12];
     /// <summary>The distance is too much for the shape of a smaller part, which is tried at this size too.</summary>
     public const double SmallMm = 100.0;
     private const int MaxPoints = 3000000;
@@ -75,6 +77,10 @@ public static class WrapCorrection
         catch (Exception) { }
         return new Result(strict ? whole : null, reason, whole != null, strict);
     }
+
+    /// <summary>A result that is refused for lost surface, but lost only what is hidden inside (strict reading), and keeps every other limit.</summary>
+    public static bool OnlyHiddenIsLost(DMesh3 input, DMesh3 result, PrintableCheck.Result r, double mmPerUnit) =>
+        KeepsTheVisible(r) && Strict(result, r.InputDiagonal, 1 / mmPerUnit, (skin, tolerances) => VisibleSurface.Kept(input, skin, tolerances, strict: true));
 
     /// <summary>What is visible of the input is there within the shape limits, and every limit but the shape limits themselves holds.</summary>
     public static bool KeepsTheVisible(PrintableCheck.Result r) =>

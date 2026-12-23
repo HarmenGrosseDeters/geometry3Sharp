@@ -1312,6 +1312,8 @@ which was the intent of rule 4, with the right quantity. Collapse also when h <=
   and neither merge nor prune each other. On the #3218 mesh split 4x, 433,000 of 1,318,000 windows were such descendants and one new window
   scanned 422 stored ones on average (28 after).
 
+*Rule 4 asks where the origin projects (#3492).* The plain collapse (h <= tolS) needs an origin that projects outside the edge, and what q0's slack does not hold is carried by q0: A.15.
+
 *Rule 4, silent end vertex (#3357).* The plain collapse (h <= tolS = P_c + 4 cEps) drops the fan behind the edge's end q0 as well, but asks
 nothing of q0. A flat or convex q0 emits nothing, so a straight path through the fan is lost: with q0 flat and both edges beside the shortest path
 collapsed, an `Ok` run was up to the whole extent too long, with a small bound.
@@ -1342,8 +1344,10 @@ refused (`DegenerateTriangles`): every wrong value measured had a bound above 1e
 1e-5. The bound is published as `MaxErrorBound`.
 *Bound at `WindowLimit` (#3336, #3306).* The keep test says that no later window lowers a value, not that the value is accurate: past narrow triangles it
 can carry a large `xi` or `cov` and be far too short (0.06 of the extent on bent sheets; the straight-line floor hides it only on flat ones). On every mesh a
-value is therefore kept only if `max(xi, cov)` is at most 1e-4 of the extent, or if it equals the straight line's lower bound (within 64 and 16 `cEps`),
-where it is right whatever the bound. A value below the line by more than its own bound (plus 64 `cEps`) proves that
+value is therefore kept only if `max(xi, cov)` is at most 1e-4 of the extent, or if it equals the straight line's lower bound (within 64 and 16 `cEps`)
+and `xi` alone is at most that: it is then not too long whatever `cov` says. A value raised to the line could be far too short where the way is not straight (0.511 instead of 0.612, #3540).
+Before the test `xi` is lowered by the traced path and the edges as after a complete run (A.15); this holds at any time, since d <= dist + `xi` always does. `cov` is left alone, it holds only for
+vertices that no later window lowers. A value below the line by more than its own bound (plus 64 `cEps`) proves that
 bound false and is not kept either. Complete runs are not filtered (except on thin meshes, #3306). The extra emissions on thin meshes need windows, so some
 runs that were `Ok` end `WindowLimit` at the same budget.
 
@@ -1371,6 +1375,8 @@ An uncertain end next to a snapped end (ds = 0) runs to the side the clip parame
 - Take a point x of the child's interval beyond the crossing X of an end ray, the ray from S through the parent's clip end Xp.
 - The path origin -> Xp -> x is real: Xp is in the parent's interval, so d(Xp) <= f_parent(Xp) + xi_parent by realisability, and Xp and x lie on one face.
 - So d(x) - f_child(x) <= xi_parent + E(x) + |S_parent - S_child|, with E(x) = |S Xp| + |Xp x| - |S x|.
+
+*Snapped ends (#3424).* The pivot of an end snapped to c is xc. Where xc lies outside the parent's interval, no real path turns there: 2 |B - xc| more, B the interval's nearer end; and the cut at 2 errU does not hold as it stands (`BeyondLastRay`, A.14).
 
 *Monotonicity.* The derivative of E along the edge is cos(angle at x towards Xp) - cos(angle towards S). It vanishes only where x, S and Xp are collinear, the same argument as `Dominated`: at the crossing c_k of that end ray, where E = 0. So E_k is decreasing below c_k and increasing above it.
 
@@ -1449,6 +1455,10 @@ So the merge of this note is not a proof that the ridge fragmentation disappears
 window" (3-7 % of the pairs) is **not needed for the targets** if the benchmark meets the time and memory targets of 6e; if it does
 not, the lever is reopened with this table as its reference, the trigger being the time and memory targets, not a number of windows.
 
+**Two bounds instead of one (#3492).** Since A.15 a window carries R's bound (`Xi`) and C's bound (`Cover`) separately. Where this section says xi, R's uses mean `Xi`, C's uses mean `Cover`; the rules below that need the sum of two xi use the one's `Cover` and the other's `Xi`.
+
+(Since #3346 windows of one origin that this merge leaves apart, because of the cap or because of delta, are joined by a second rule: A.16.)
+
 **Merging.** A new window w and a pending window b on one edge side with the same origin, intervals overlapping or touching,
 |c_w - c_b| <= delta and |sigma_w - sigma_b| <= delta, merge: b's interval grows to the union, b keeps its own position and sigma (no
 averaging, so on one side b never moves: no chain on a side). The merge is **charged** with the computed differences:
@@ -1498,7 +1508,7 @@ d(u) <= U(u) + xi_u, so a real path of that length exists up to the errors. No l
    got an internal `IsFlatVertex` for this (the exact flatness test, whatever the run's settings).
 4. *The cap on xi at a merge is a safeguard, 1e-6 extent.* At 1e-9 extent the merging stopped after about 70 crossings on the plane (xi had grown
    to 2e-9 through the charges of the openings) and the windows per vertex grew from 7 to 20 and then without bound; the accuracy is what the tests
-   enforce, the cap does not bound it.
+   enforce, the cap does not bound it. Next to needles xi exceeds the cap in one step; since #3346 copies above it are joined by the rule of A.16.
 5. *delta = 1e-12 extent, measured.* On the plane, the ridges and the terrain, every touching pair of one origin was either within delta (merged) or
    at least 3.9e-5 extent apart (the largest distance below 1e-6 extent was 0 on the planes and the ridges, 3.9e-5 on the 41 x 41 terrain: the
    windows of one origin at a different image).
@@ -1586,6 +1596,7 @@ overshoot.
   t = Up(fl(c - drop)) >= c - drop >= the exact c - (distOld - d). A bound rounded with a relative factor or a cEps term is not enough when the
   values are more than 2x apart: GX's counter-examples (c = 3, distOld = 4, d = 1 + 2^-52; c = 999 and 999 - 2^-45, distOld = 1000, d = 1 + 2^-44)
   are unit tests of `CoverAfterAccept`. The first value (distOld = +inf) gives cov = xi.
+- *Since #3492* R's and C's bound stay apart (A.15): the windows carry xiV in `Xi` and cov in `Cover`, `SetDist` updates cov with the candidate's `Cover`, and cov may be below xiV. Before:
 - *Emit.* The emission carries xe = max(xiV[q], cov[q]): its windows have Xi = xe + pe + DropSlack cEps, and its edge steps xi = xe + DropSlack cEps (A.7 rule 4''). R needs
   xiV (the undercut), C needs cov (the overshoot), and one Xi serves both.
 - *Cost.* Every pinned window and merge count is unchanged except two: the far-translated planes 65 and 1038 at a finite MaxDistance (1e9, rule 4'
@@ -1831,6 +1842,8 @@ over the windows and the vertices.
   cover its vertex, accepted or not (a running maximum: a lower value with a smaller xi can replace the covering one, and a covering candidate can
   arrive after a lower one; by R a candidate covers v only if d - xi <= d(v) <= dist[v] + xiV[v], which filters the others out).
 
+(Since #3492 X is the largest `Cover`, C's bound, of the windows, the candidates and the vertices with the fan they carry, A.15; xi_w in the proof's points 2 to 4 and 7 is `Cover`, xiV stays R's bound.)
+
 Keep v (its `Distance` and `NearestSource`) exactly where the computed test (dist[v] + xiV[v] + X) (1 + 8 Eps) < K holds. Every other vertex is NaN.
 The status stays `WindowLimit`.
 
@@ -1955,3 +1968,228 @@ complete run's windows, the rule keeps 75 to 96 % of the reached vertices, each 
 vertices it drops include values up to 6e-3 above the final ones, so keeping every reached value would be wrong. X is below 2e-8 there. On thin strips
 (aspect 1e5 and beyond) X grows to the strip's length, since the grazing windows' xi grows by their openings (A.7 (e)): 27 of 3278 vertices kept in
 1 of 60 limited runs (#2208); the chord rule above keeps every reached vertex of the flat ones.
+
+### A.13 A second attempt with proven bounds (#3387)
+
+`PolyhedralGeodesicDistance` refuses meshes with needle triangles or stops at its window budget. There `SecondAttempt` computes a candidate in about 106 bits
+(`PolyhedralGeodesicMmp`, a port of D. Kirsanov's MIT-licensed MMP code) and accepts it only if two bounds prove it (`PolyhedralGeodesicCheck`). The bounds do not use how the
+candidate was computed, so an error in the port, in its tolerances or in its arithmetic can cost an answer, but not make a wrong one.
+
+**The candidate.** A function f on the edges: on each edge, intervals that cover it, each with f(x) = D + |(x, 0) - (S, -H)|, H >= 0, x the arc length. Intervals narrower than 1e-9
+of the edge are left out first and their neighbours take their place (they are remains of the propagation with values far too high).
+
+**Lower bound.** For a triangle T let w_T >= 0 be such that f(x) - f(y) <= |x - y| + w_T for all points x, y on two different edges of T. Where two intervals of an edge meet, f has both
+values, and w_T holds for both. Let V be the sum over the vertices of the largest minus the smallest value f has there on the edges at the vertex, and Z the largest value at a source. Then
+d(v) >= f(v) - (sum of w_T + V + Z), f(v) the smallest value at v.
+
+*Proof.* Take a shortest path from a source to v. If it meets a triangle T more than once, replace the part between the first and the last point in T by the straight segment, which lies in T
+and is not longer. The number of triangles the path meets more than once falls, since the new segment lies in T and meets another triangle only in a common vertex or a common edge, on which the
+path then stays. (Two triangles on the same three vertices share all their edges; there the path between two points of the edges is a segment in one of them.) So some shortest path meets every triangle in at most one segment and passes every vertex and every point of an edge at most once. Cut it at the edges and vertices. A piece inside T
+between points x and y of two different edges: f(y) <= f(x) + |x - y| + w_T for each value f has at x and y. A piece along an edge runs from one end to the other; the first end is also a point of
+the triangle's other edge there, so the same holds with that edge's value. Each T is used once. An interior point of an edge needs nothing more: the bound for the piece that arrives holds for both values of f there.
+At a vertex the path may change the edge on which f is read: at most the spread there. It starts with at most Z. Adding up, f(v) <= length + the three sums. Several sources: the same for the source the path starts at.
+
+**The largest violation in a triangle.** For an interval i of one edge and j of another, with the common corner at 0 and the angle t between the edges, x = (u, 0), y = v (cos t, sin t):
+the minimum over v on the whole line of f_j(v) + |x - y| is D_j + |x - P|, where P = (S cos t - H sin t, S sin t + H cos t) is the image of j's origin behind its edge, taken at
+v0 = u (S sin t + H cos t) / (H + u sin t). The expression is convex in v, so over the piece [a, b] the minimum is at a where v0 <= a, at b where v0 >= b, else at v0. v0 < a is
+u ((S - a) sin t + H cos t) - a H < 0, linear in u: at most two cuts divide i into three parts. (If the factor of u is negative, v0 <= a holds on all of i. With H = 0 and u = 0 every v between 0 and S is a
+minimum over the line; the end a, or b, is right there too when S < a, or S > b.) On each part the violation is c + |x - (S_i, H_i)| - |x - Q| with a fixed point Q = (q, r): P or an end of j. Its derivative vanishes only where x, (S_i, H_i) and Q,
+all taken on one side of the axis, are on one line; that is a maximum only for H_i > r, and the value there is c + |(S_i, H_i) - Q|, which by the triangle inequality it exceeds nowhere. So the
+largest violation is at an end of the part, or that value where the line meets the part. No position of a maximum has to be computed, only the sign of two expressions at the ends.
+
+**Rounding.** All numbers that enter a bound are `ExactInterval`s with outward rounding, from the vertex positions on (their translation and scaling to the unit frame are exact). An uncertain sign takes the larger
+bound: the value over the whole line of j is below that over the piece, so it is always allowed; a cut is moved into the part where the sign is certain. For the inner maximum two more upper bounds are
+used where rounding hides whether it is on the part: the value at an end plus H_i + r (both points moved onto the axis, where the difference is monotone), and the lower of the two end values plus twice the length of the part. Most pairs are settled
+by squares before any root is taken; each comparison has one rounding on one side and four on the other, which the factor 1 -+ 2^-50 covers. w_T starts at 4e-15 of the extent.
+
+**Upper bound.** The length of a path from v to a source, or to a vertex that has one already, by points that lie exactly on edges (a + t (b - a), t = x / L in interval arithmetic); the sum of the upper ends of the segment lengths. The
+path is found in plain double arithmetic and may be any path. `Distance` is this number, so it is never below the true distance. Back in units of the mesh it is rounded up where the result is subnormal (`MaxErrorBound` one step more), and refused where it is infinite.
+
+**Result.** `Ok` with `Proven` if upper minus lower is at most 1e-6 of the extent at every vertex of the sources' components; `MaxErrorBound` is the largest difference.
+
+**Limits.** The work is counted (comparisons of intervals, pairs of intervals): at most 8000 per vertex and 2e8, and 32 for each window of an explicit `MaxWindows`. Above 10^6 vertices (less than 200 steps per vertex; the least a real mesh needed was 212) nothing is tried; the attempt needs about 8 kB per vertex. NaN, infinite or uncovered candidates are refused before any bound.
+
+**Measured** (2026-12-22). Generated sheets with gaps of 1e-12 to 1e-3, bent and flat, 100,000 runs with known distances: of 14,396 refused runs 14,377 are answered, of 1,774 stopped ones 1,770; no distance outside its bounds; the
+83,830 `Ok` runs are unchanged. 7 Thingi10K models, raw and as marching cubes output (514 to 27,082 vertices): the second attempt, forced on all 14 meshes, proves all of them within 2e-8 of the extent, in at most 13 s. Attempts that pass the limit took 19 s on 90,000 vertices and 19 to 44 s on 490,000 (one core).
+Against wrong candidates: `PolyhedralGeodesicSecondAttemptTests` (nine kinds of faults, the two bounds themselves under small ones, a smooth wrong wave that a check by sampling accepts, NaN, holes).
+
+### A.14 Finished runs checked with the proven bounds (#3424)
+
+On meshes with needle triangles the first run can finish with distances far too long and a small error bound: 20 of 144,459 finished runs on generated meshes (doubled polygons, cones, saddles, fans; points down to 1e-13 apart),
+up to 0.7 of the extent, all with a smallest triangle height below 2e-11 of the extent. So where that height is at most `NarrowHeight` = 1e-9 of the extent, a finished run is followed by the second attempt of A.13:
+
+- proven, and each reported distance d lies in [lower - own, upper + own], own = the run's `MaxErrorBound` plus 1e-12 of the extent, and no vertex is left out whose upper bound is below `MaxDistance` by more than own: the first result stays, bit for bit, with its paths;
+- proven and contradicted: the proven result replaces it (`Proven`, no paths);
+- not proven at every vertex, but a bound contradicts it (each single bound of A.13 holds by itself): `DegenerateTriangles`;
+- otherwise the first result stays, unproven.
+
+**Measured** (2026-12-22, new seeds): of 106,791 finished runs 43 wrong ones were replaced and 1 refused, none is left; the others kept every bit. 842 of them could not be proven: the 558 of these compared with the exact distance were right, except the one refused.
+
+**The cause on meshes with normal triangles, corrected.** A flat vertex c lies about 1e-7 of the extent behind a corner that the path turns at (a saddle or boundary vertex). The clips at a flat c are closed: an end is snapped to c although the ray to c crosses the parent's edge outside the window's interval [B0, B1], within the end error.
+The record at c carried the cost of that (`BeyondExcess`, #1936), the child window did not. Such a child had xi 2e-12 with a true error of 2e-8 or more, cut the right windows on its edge, and everything behind c came out up to one extent too long.
+
+*The charge.* The real path to a child's point x turns at the interval's nearer end B: its excess is E_B(x) = |S B| + |B x| - |S x|. By the triangle inequality E_B(x) <= E_xc(x) + 2 |B - xc| at every x, and the ray S -> xc meets the child's line at c with a certain D, so E_xc is monotone along the child and 0 at c. So the pivot xc with the surcharge 2 |B - xc| is a valid pivot of `OpeningCharge` on both sides of c:
+
+- the last ray ends before c (left child, xc > B1; right child, xc < B0): only this case was counted before #3424, and only for one of the two ends;
+- no ray reaches the child (left child, xc < B0; right child, xc > B1): here xc without its surcharge won against the pivot B.
+
+Not proven: where xc also lies outside the parent's edge, S and B can lie on opposite sides of the child's line, and E_B can peak inside the child instead of at an end. In constructed children the charge was then short by at most 6e-9 of the extent for a parent error E up to 1e-3 (none up to 1e-7); in 183 million children of real runs of the review it never was.
+
+*The bound by the nearest ray.* The charge is cut at 2 errU, which needs a ray of the window within errU of every point of the child. Outside the interval that is missing (`BeyondLastRay`):
+
+- First case: the last ray meets the child's edge between P and Q, and only the points from there to c have no ray. E_B grows towards c there, so E_B(c) bounds them: the cut is at 2 errU + E_B(c). On ordinary meshes the gap is rounding and E_B(c) is of second order in it.
+- Second case: the ray over B can be turned past the parallel to the child's line, then no ray is near, however small errU is: no cut. Example (a slit, smallest height 4e-9): a child 3e-4 long needs 0.22 and had 2 errU = 0.008.
+
+**The edges tell (every mesh).** A run also ends `DegenerateTriangles` (then A.13 answers) when two distances differ by more than the length of the edge between them plus twice the run's error bound: the edge is a path, so one of them is certainly wrong. Cost: one pass over the edges. It proves an error, it does not find every one.
+
+**Measured** with a smallest height above 1e-9 of the extent, against closed forms or proven distances:
+
+| shapes | finished runs | wrong before | wrong now |
+|---|---|---|---|
+| cones, saddles, fans | 515,642 | 2 of the same draws | 0 |
+| plates of unit squares with holes, points 2^-20 to 2^-28 from the corners | 645,251 | about 1 in 400,000 | 0 |
+| plates around the two examples of the review, shifted and renumbered | 1,003,500 | about 1 in 450 | 0 |
+
+No edge refuses a run there any more. On 10 real models (100 runs) and 18 ordinary meshes (54 runs) every status, distance and number of windows stays the same. On meshes built from near coincidences about 1 in 1,400 finished runs now ends without an answer (114 of 161,075; mostly at the window limit, since a larger xi rules out less) and the second attempt takes over (without paths). With heights below 1e-9, 7 of 68,942 first runs were still wrong (all below 1e-14 of the extent); the cause was rule 4 at an origin over the inside of an edge (A.15). `NarrowHeight` is measured, not proven.
+36 more wrong runs with heights below 1e-14, all that a second search found, are fixed as a test: each ends right or refused.
+
+### A.15 Two errors, two bounds (#3492)
+
+Next to needle triangles a finished run could state an error of up to its whole extent although its distances were right to 1e-8. On 28 finished runs of the 100 real models of #3424 whose `MaxErrorBound` was above 1e-4 of the extent, 26 had right distances (largest error 4e-8 of the extent).
+
+**The cause.** A.7 has two claims with one number for both:
+
+- R, "not too short by more than": d(x) <= f_w(x) + `Xi` for every x of the interval;
+- C, "not too long by more than": at the crossing with the shortest path that w covers, f_w <= d + `Cover`.
+
+An opening (rule 2) adds points without a real ray, so it costs R. It does not move f at a crossing that a real ray reaches, so C does not pay for it. With one number the opening next to a needle went into C as well, every emission behind it passed it on, and every later window started with it.
+
+**What each step adds.**
+
+| step | `Xi` (R) | `Cover` (C) |
+|---|---|---|
+| emission at q | xiV[q] + placement + slack | cov[q] + fan[q] + placement + slack |
+| a hop: moved origin, rounding, pin wedge 4 P_c | yes | yes |
+| opening, `BeyondExcess`, `CollapseExcess` | yes | no: the covered crossing has its ray |
+| collapse: rounding and placement of q | yes | yes |
+| merge of w into b | max(b, w + dp + ds) | the same with `Cover` |
+
+**Pruning with two bounds.** A piece of a is dropped against b where f_a > f_b + Cover_a + Xi_b + margin. At such an x, d(x) <= f_b + Xi_b < f_a - Cover_a, so a covers no shortest path there: C loses nothing, and b need not take over. The vertex test is the same with d(x) <= dist[u] + xiV[u] + |u x|. The block skip takes each direction's own sum. The former sum Xi_a + Xi_b is no smaller, so the argument is not new, only the number is tighter. A merge needs both bounds within `xiCap`.
+
+**Rule 4 at an origin over the inside of an edge.** The plain collapse (h <= P_c + 4 cEps) kept only the ray along the edge, whatever the origin's place. An origin that projects outside the edge sees it end-on: each dropped ray crosses the edge at X, and the way over q0 to X is longer by at most h + 2 P_c (proof of rule 4'). An origin that projects inside sees every point of the edge directly, in both directions, and the way over an end is longer by up to twice the distance to that end. This lost the right way in all runs that A.14 left open. The collapse now needs csx <= 0 or csx >= len. The general case handles the rest: its angle error is large there, so the child opens wide and pays in `Xi`, not in `Cover`.
+
+**Edges shorter than the slack.** Where 2 (len + cEps) <= DropSlack cEps, the way from any crossing X to an end and back is within the slack every emission carries (triangle inequality), whatever the origin. Such an edge is always left to its end q0, and nothing is stored where q0 emits. It does: a triangle at such an edge has a height below `NarrowHeight`, so every q0 passed by a collapse emits (#3357).
+
+**The fan that q0 carries.** Rule 4' and rule 4'' ask that h + 2 P_c is within an emission's slack; the plain collapse asked nothing, so C was false by up to h + 2 P_c where P_c is large. Now q0 takes the excess: fan[q0] = 4 (h + 2 P_c) if that is above the slack and above the present value, and q0's windows and edge steps carry it in `Cover`. A q0 that has emitted emits again.
+
+- The induction is that of rule 4': each hand-off shortens the rest of the edge sequence.
+- The factor 4 bounds the repeats: from 1e-12 to the extent there are at most 20 per vertex.
+- X of the keep test takes cov + fan.
+
+**What a path proves.** R's bound of a vertex can still hold the opening of the last window, although a real ray reaches the vertex. After a complete run each vertex with a bound above 1e-8 of the extent is looked at in ascending distance (`LimitByPaths`):
+
+- its path is traced back to the next vertex u (as `TracePath` does). If every piece lies on its face, its length is an upper bound of the way from u, so d(v) <= dist[u] + xiV[u] + length. A trace that fails changes nothing;
+- each edge v-u is a path: d(v) <= dist[u] + xiV[u] + len, and d(v) >= d(u) - len >= dist[u] - cov[u] - len.
+
+Every bound used is valid when it is used, whether it has been lowered or not, so the order matters only for how tight the result is. Lengths are rounded up (cEps and a factor 1 + 8 Eps per piece). The refusal of a run with a bound above 1e-4 of the extent (A.7) is judged after this step.
+
+**A large bound that is left.** Where the largest bound is still above 1e-4 of the extent, the run is refused (`DegenerateTriangles`), on every mesh and not only on those with a height below 1024 cEps (owner's decision, 2026-12-23). So `Ok` always states an error of at most 1e-4 of the extent. The second attempt (A.13) then answers it by default, without paths. Example: two needles bound a slit, the first run could state 1.57 with an error of 1.69, the distance is 3.256; this is now the answer. In 20,000 hard runs 14 are refused with the second attempt off and none with it, on 91 real models 2 of 510 and none.
+
+**The origin and the next corner on the edge's line.** The rays split at the point where the ray from the origin S to the third corner c of the next face crosses the edge. Below heights of about 1e-16 of the extent S and c can both be rounded exactly onto the edge. The crossing was then 0 / 0, neither child was made, and every way of S across that face was lost without a trace in a bound. This was the cause of three wrong first runs of 337,000 in the review of #3524. The split is now at S. Any point between S and c is as good: a ray there runs along the edge within the position error, which the children's ends hold.
+
+**Not proven.** The gap #2244 stays (a covering candidate rejected after a lower value). `NarrowHeight` is measured. The case left open in A.14 (an excess that peaks inside a child) concerns R only.
+
+**Measured** (2026-12-23, against proven distances or closed forms, wrong = off by more than the stated error plus 1e-12 of the extent):
+
+| runs | before | now |
+|---|---|---|
+| finished runs next to needles (doubled polygons, cones, plates, slits, sheets) | about 25 wrong of 540,000 | 0 wrong of 1.03 million |
+| with `MaxDistance`, or stopped by `MaxWindows` (80,000 runs) | 26 wrong | 0 wrong |
+| 20,000 hard runs: finished with a stated error above 1e-4 | 391 | 0 (14 without the second attempt) |
+| the same runs: answered by the first run alone | | 1,194 more, 32 fewer (none fewer with the second attempt) |
+| windows of the same runs | 4.535 million | 4.353 million |
+| 10 real models, 3 sources each on the file and on its marching cubes surface: largest stated error of a finished run | 0.044 | 4e-6, one run 3e-4 (really off by 3e-5, replaced by proven distances) |
+| boxes, tori, spheres and cones with needle points (the review's shapes): finished runs | 792 wrong of 34,915 | 0 wrong of 227,000 |
+| 91 real models on a runner (run 51311328116), 526 runs as above: finished | 502 | 510, none lost |
+| the same: stated error above 1e-4 of the extent | 17, up to 0.075 | 2 of one model, up to 0.003 (really off by 4e-5, replaced by proven distances) |
+| the same: time of the finished runs | | median 0.98 times, in sum 0.80 times |
+| flat sheets with gaps of 5e-15 to 1e-13 (1,050 runs), refused | 223 | 3 |
+
+On the 10 real models no distance of the 30 runs on the files changed a bit, two stopped runs now finish, and no distance lies outside the proven bounds.
+
+The price: in 246 of the 20,000 runs the stated error grew from about 1e-11 to about 1e-5. There the origin lies over a short edge and its position is not known better.
+
+### A.16 Copies of one window above the cap (#3346)
+
+Runs on marching cubes meshes did not finish: of 16 first runs on real models that did not finish, 15 were on the models' marching cubes surfaces, and 10 of 400 runs on generated ones took from 6 to over 20 s. Where a flat face lies next to a grid plane, marching cubes leaves rows of needle triangles along it.
+
+**The cause.** Every column of needles splits a window in two at a vertex and lets both pass on, so behind it the edge holds two windows of one origin with the same place to 1e-14 of the extent. On ordinary meshes they merge. Here they stay apart, for one of two reasons:
+
+1. *The cap.* The openings next to needles raise `Xi` to between 1.1e-6 and 1.7e-6 of the extent, just above `xiCap`. Above it no merge is allowed. The dominance test needs a difference of more than the two bounds, and the copies have none. Neither drops the other.
+2. *delta.* The position of a window is known only within P, which is 1e-9 to 1e-8 of the extent there. Copies that differ by less than P but more than delta = 1e-12 are kept as if they were two images.
+
+So their number doubles from column to column (24,291 windows on one side of one edge were seen), and each new window is compared with all of them.
+
+**The rule (`Absorb`).** It is asked where the merge of A.7 has not taken w. The stored window b takes a piece [l, r] of w in if
+
+- both have one origin, dp = |c_w - c_b| and ds = |sigma_w - sigma_b| are at most max(delta, P / 2), with P the larger of the two;
+- the joined `Cover`, max(Cover_b, Cover_w + dp + ds), is at most `xiCap`;
+- the intervals overlap or touch;
+- the joined `Xi` is at most 4 times the smaller of the two, and the joined P at most 4 times the smaller one (or delta);
+- no end of the edge that has emitted would have to emit again to carry the joined `Cover` on.
+
+b keeps its place; `Cover`, E (`MergedEndError`) and P (max(P_b, P_w + dp)) are those of a merge. Its `Xi` is
+
+| the piece | Xi of b afterwards |
+|---|---|
+| inside b's interval | Xi_b |
+| around b's interval | Xi_w + dp + ds |
+| equal to it | the smaller of these two |
+| partly outside | the larger |
+
+A window b that was propagated takes only a piece inside its interval, and only if its `Cover`, E and P are already as large as the joined ones: its children were made with them. Such a b does not change.
+
+**Why the bounds hold.** |f_b - f_w| <= dp + ds everywhere on the edge.
+
+- *R:* a point of the joined interval lies in b's old interval, where d <= f_b + Xi_b, or in the piece, where d <= f_w + Xi_w <= f_b + Xi_w + dp + ds. A point in both may use either, which gives the table. So `Xi` does not grow with the number of copies taken in from inside.
+- *C:* where w covered a shortest path, f_b <= f_w + dp + ds <= d + Cover_w + dp + ds. b is pending or has carried at least as much on, so what w would have passed on is passed on by b.
+- *The ends of the edge.* An end v whose path w covered now gets f_b(v), and `SetDist` only keeps a bound of the overshoot for values it accepts. So cov[v] is raised to Cover_b - (f_b(v) - dist[v]) where b reaches v. If v's last emission carried less (`sent`), v would have to emit again. Then the two windows are not joined: through a close neighbour the new windows come back to v with a little more each time, until no `Cover` is below the cap and nothing joins any more (review of #3597: 481 windows became more than 8,961).
+- P / 2 and the factor 4 are not needed for these steps. P / 2 keeps two images apart (at least an edge length, A.7 note 5). The factor keeps a good bound from being joined with a bad one, see the open step.
+
+**The open step.** The proof is not complete for the vertices that b reaches later: the third corner of the next triangle and all behind it. There f_b can be up to dp + ds above f_w. If the vertex already has a value in between, `SetDist` rejects b where it would have accepted w, and drops its `Cover`. This is the known gap #2244 (A.7), which joining makes larger: without it the lost `Cover` was about 1e-11, a joined window can carry up to `xiCap`. In the case found, a window with P = 1.3e-13 had been joined into one with P = 3.6e-8, and a vertex was 3.3e-10 of the extent too long while its own bound said 4e-12 (1 of 411,505 runs; 276 of 3,670 on meshes close to that one). With the factor on P there were 0 of 3,267 on those meshes. That removes this cause, it does not prove the step.
+
+The factor does not stop a second case: two windows with the same P = 1.1e-8 join over dp = 2.5e-9, and a later vertex already has exactly the value of the joined window. `SetDist` rejects it with its `Cover` of 2.3e-7, while the window that was taken in would have arrived 3.6e-10 lower. The vertex is 1.8e-10 too long, its own bound says 1.9e-12, and the error stated for the run is 1.2e-7 (1 of 323,349 runs; 3,700 of 50,275 on meshes close to that one).
+
+What this means for a caller: `MaxErrorBound` is the largest bound of all vertices, and it held in every finished run (483,041 in the last review), also in those with a wrong bound at one vertex and in 4,674 runs that tried to make it wrong with `MaxDistance` just behind that vertex.
+
+The ways to close the step, all tried:
+
+| at a rejected window | result |
+|---|---|
+| pass its `Cover` on, whatever window it is | also closes #2244, but refuses about a tenth of the runs that are `Ok` |
+| only for windows whose errors were joined, and what they emit | refuses 218 of 82,351 finished runs (another set of shapes: 101 of 41,651), and a marching cubes case states 9e-6 in place of 2e-6 |
+| the joined window takes the lower of the two values, so that it is never rejected where w was not | 6 of 41,651 finished runs refused, but real errors above 1e-9 that at least double: 125 in place of 2 |
+
+The skip of a block of windows asks whether a member can lie within twice that range of w, with the largest P of the block, and whether both `Cover` are within the cap; `Xi` no longer decides.
+
+**The smallest upper bound.** By R every candidate that `SetDist` is offered says d(v) <= value + `Xi`, not only the one with the smallest value. The smallest of these sums is kept (`upper`) and bounds the error of v after the run (`LimitByPaths`, A.15), together with the traced path. Joining changes which window arrives with which bound; without this step 6 of 18,000 runs were newly refused for their stated error, with it none of these, and 70 refused runs are answered.
+
+**Measured** (2026-12-23, one machine, old and new rule in one program, second attempt off, against proven distances):
+
+| runs | before | now |
+|---|---|---|
+| 200 generated marching cubes meshes (374 to 12390 vertices), 400 runs: not finished within 5 s | 12, nine of them not within 20 s | 0; these take 0.04 to 0.6 s |
+| the same: time of the 388 others, in sum | 67 s | 60 s |
+| 10 real models and their marching cubes surfaces, 60 runs: not finished within 12 s | 14 | 1 stops at the window limit after 12 s, 1 is refused after 1 s, 12 finish in 0.7 to 3.5 s |
+| the same: time of the 46 others, in sum | 23 s | 12 s |
+| 72,000 runs on shapes with needle points: `Ok` | 41,651 | 42,166 |
+| the same: finished before, refused now | | 2 (`DegenerateTriangles`; the second attempt proves both) |
+| the same: windows | 23.4 million | 19.5 million |
+
+No distance lies outside its stated error and the proven one. Runs in which nothing was joined keep every bit, among them all 30 runs on the files of the real models. The largest stated error of a run grew in 1,268 of the 41,649 runs that were `Ok` before and after (more than ten times in 290) and fell in 1,380.
+
+Other factors on `Xi`: with 1.01 fewer bounds grow (858), but 3 runs are refused, and on the real models one more is refused and the slowest take 5 to 6 s. Without the factor on P 2,291 bounds grow and 3 runs are refused.
+
+A run that reaches the window limit anyway takes longer than before (about 1.7 times in the review of #3597), because fewer blocks are skipped. With several sources, `SetDist` can raise cov[v] at an equal distance (a smaller source index) without a new emission; that is older than this rule and belongs to #2244.
+
+**Left.** Windows of one origin that really are about 25 different images along one needle row stay apart (1,008 vertices, `WindowLimit` after 12 s, the second attempt answers in 0.1 s). A run with `SecondAttempt` on waits for that first.

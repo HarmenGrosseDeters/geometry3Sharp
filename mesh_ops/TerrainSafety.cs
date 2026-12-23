@@ -1780,6 +1780,9 @@ namespace gs
             }
         }
 
+        // (the old order of the operations: SeparateSweeps and KeepNarrowGaps bring nothing on terrain bands, #2229)
+        internal static Remesher BandRemesher(DMesh3 band) => new Remesher(band) { MinTriangleQuality = 0, SeparateSweeps = false, KeepNarrowGaps = false };
+
         bool compute_along_surface()
         {
             Lines.Clear();
@@ -1848,7 +1851,7 @@ namespace gs
             RemeshedTerrain = new DSubmesh3(refined, keep).SubMesh;
             // (MeasureAlongSurface: the same band before the remeshing, connected to the sources and bowtie-free)
             DMesh3 measureBand = MeasureAlongSurface ? new DSubmesh3(refined, keep).SubMesh : null;
-            var remesher = new Remesher(RemeshedTerrain) { MinTriangleQuality = 0 };
+            Remesher remesher = BandRemesher(RemeshedTerrain);
             MeshConstraintUtil.PreserveBoundaryAndFeatures(remesher, FeatureAngle);
             remesher.SetTargetEdgeLength(h);
             remesher.SmoothSpeedT = 0.5;
@@ -1966,7 +1969,7 @@ namespace gs
             if (sources.Count == 0) return;
             var list = new List<int>(sources);
             list.Sort();
-            var pg = new PolyhedralGeodesicDistance(mesh) { MaxDistance = band };
+            var pg = new PolyhedralGeodesicDistance(mesh) { MaxDistance = band, SecondOnlyChecks = true };      // (the paths are needed, a second attempt has none: a wrong run that it replaces fails the measurement)
             PolyhedralGeodesicStatus st = pg.Compute(list);
             if (st != PolyhedralGeodesicStatus.Ok && st != PolyhedralGeodesicStatus.PartiallyReached) return;
             var tree = new DMeshAABBTree3(mesh, true);
