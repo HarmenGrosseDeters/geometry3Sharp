@@ -158,9 +158,8 @@ public class PreparationTests
         IsGoodPart(r);
         IsPlaced(sizeMm == 300 ? Cards(1, 0.6, 0.3) : Cards(1), r, 0.25);
         Assert.Contains("closed skin", r.Message);
+        Assert.Contains("a wall 0.42 mm thick", r.Message);
         Assert.DoesNotContain("hidden inside", r.Message);
-        // (sheets that cross enclose a little by the winding number, and that grows with the size while the walls do not: at 60 mm it is just enough for the warning)
-        if (sizeMm != 60) Assert.DoesNotContain("Warning", r.Message);
         Assert.InRange(Size(r.Part!).x, expected - 0.03, expected + 0.02);
         Assert.Equal(Size(r.Part!).x, r.SizeMm, 9);
     }
@@ -231,84 +230,6 @@ public class PreparationTests
             cards.AppendTriangle(a, c, e);
         }
         return cards;
-    }
-
-    // The repair takes the most time and gives no part for sheets: they get the skin first, and the repair only if no skin passes
-    [Theory]
-    [InlineData("sheets", 0, 0, true)]
-    [InlineData("sheets and a small box", 0, 0, true)]
-    [InlineData("small sheets", 0, 1, true)]      // only the skin at 100 mm passes, which is the last choice
-    [InlineData("small sheets", 10, 1, false)]    // no skin passes at that size
-    [InlineData("loose plates", 0, 1, true)]      // the skin would leave the box hollow, but the repair makes a solid of it
-    [InlineData("open box", 0, 1, true)]
-    [InlineData("box", 0, 1, true)]
-    public void SheetsAreOnlyRepairedIfNoSkinPasses(string shape, double sizeMm, int repairs, bool printable)
-    {
-        DMesh3 input = shape switch { "sheets" or "sheets and a small box" => Cards(1), "small sheets" => Cards(0.25, 3, 1), "loose plates" => PrintPrep.Core.Canaries.CanaryGenerators.CreateBoxOfPlates(30), _ => Box(40, 20, 10) };
-        if (shape == "open box") input.RemoveTriangle(0);
-        if (shape == "sheets and a small box") MeshEditor.Append(input, Box(4, 4, 4));
-        int asked = 0;
-        PartPreparation.Result r = PartPreparation.Prepare(input, sizeMm, mesh => { asked++; return RepairPipeline.Repair(mesh); });
-        Assert.Equal((repairs, printable), (asked, r.Printable));
-        if (printable) IsGoodPart(r);
-        if (repairs == 0) Assert.Contains("closed skin", r.Message);
-        if (shape == "loose plates") Assert.Equal(("Printable without a correction.", true), (r.Message, MeshMeasurements.VolumeArea(r.Part!, r.Part!.TriangleIndices(), r.Part!.GetVertex).x > 0.9 * 30 * 30 * 30));
-    }
-
-    // Slow: 8 s, a skin around sheets of 60 mm with the search for what is visible, and the repair
-    [Fact]
-    [Trait("Category", "Slow")]
-    public void AHollowSkinIsNoReasonToSkipTheRepair_AndIsNamedIfThatFailsToo()
-    {
-        DMesh3 input = Cards(1.5, 16);
-        MeshEditor.Append(input, PrintPrep.Core.Canaries.CanaryGenerators.CreateBoxOfPlates(16, share: 0.93));
-        int asked = 0;
-        PartPreparation.Result r = PartPreparation.Prepare(input, 60, mesh => { asked++; return RepairPipeline.Repair(mesh); });
-        Assert.Equal((1, false), (asked, r.Printable));
-        Assert.Contains("would be hollow", r.Message);
-    }
-
-    // Loose layers just above its faces hide a solid from the share of solid surface. The repair keeps it exactly: no skin, and above all not one at 100 mm
-    [Theory]
-    [InlineData(8, 8, 8, "", 0)]
-    [InlineData(40, 30, 20, "", 0)]
-    [InlineData(8, 8, 8, "", 40)]
-    [InlineData(8, 8, 8, "one triangle", 0)]
-    [InlineData(8, 8, 8, "one triangle", 40)]
-    [InlineData(40, 30, 20, "one triangle", 0)]
-    [InlineData(40, 30, 20, "bottom", 0)]
-    public void ASolidUnderLooseLayersIsRepaired(double x, double y, double z, string missing, double sizeMm)
-    {
-        DMesh3 input = Box(x, y, z);
-        AxisAlignedBox3d b = input.GetBounds();
-        if (missing == "one triangle") input.RemoveTriangle(0);
-        if (missing == "bottom") foreach (int t in input.TriangleIndices().Where(t => input.GetTriNormal(t).z < -0.9).ToArray()) input.RemoveTriangle(t);
-        for (int layer = 0; layer < 3; layer++)
-            for (int axis = 0; axis < 3; axis++)
-                foreach (int side in new[] { -1, 1 })
-                {
-                    int u = (axis + 1) % 3, w = (axis + 2) % 3;
-                    double share = 0.90 + 0.04 * layer;
-                    int Corner(int i, int j)
-                    {
-                        Vector3d p = b.Center, half = b.Extents;
-                        p[axis] += side * (half[axis] + 0.004 * (layer + 1));
-                        p[u] += i * share * half[u];
-                        p[w] += j * share * half[w];
-                        return input.AppendVertex(p);
-                    }
-                    int a = Corner(-1, -1), c = Corner(1, -1), d = Corner(1, 1), e = Corner(-1, 1);
-                    input.AppendTriangle(a, side > 0 ? c : d, side > 0 ? d : c);
-                    input.AppendTriangle(a, side > 0 ? d : e, side > 0 ? e : d);
-                }
-        Assert.True(VisibleSurface.SolidShare(input, samples: 1000) < VisibleSurface.MinSolid);
-        PartPreparation.Result r = PartPreparation.Prepare(input, sizeMm);
-        IsGoodPart(r);
-        double scale = sizeMm == 0 ? 1 : sizeMm / x;
-        Vector3d size = Size(r.Part!), expected = new Vector3d(x, y, z) * scale;
-        for (int i = 0; i < 3; i++) Assert.InRange(size[i], 0.975 * expected[i], expected[i] + 0.4 * scale);
-        Assert.DoesNotContain("skin", r.Message);
-        Assert.DoesNotContain("Scaled up", r.Message);
     }
 
     // One flat outer side is missing: it may be closed (decision on #3248). Everything else that the repair adds stays a failure

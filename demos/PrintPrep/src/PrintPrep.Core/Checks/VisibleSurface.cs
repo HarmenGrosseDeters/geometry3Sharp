@@ -31,9 +31,9 @@ public static class VisibleSurface
 
     /// <summary>
     /// The share of the visible surface that bounds a solid: outside on one side, inside on the other by the generalized winding number
-    /// (at most 0.25 and at least 0.75, without its sign). An open sheet has about 0.5 on both sides. Below <see cref="MinSolid"/> a file is no solid. With fewer samples it is faster and rougher.
+    /// (at most 0.25 and at least 0.75, without its sign). An open sheet has about 0.5 on both sides. Below <see cref="MinSolid"/> a file is no solid.
     /// </summary>
-    public static double SolidShare(DMesh3 input, int samples = Samples)
+    public static double SolidShare(DMesh3 input)
     {
         DMesh3 welded = Weld(input);
         new MeshRepairOrientation(welded).OrientComponents();
@@ -44,7 +44,7 @@ public static class VisibleSurface
         {
             double a = Math.Abs(tree.FastWindingNumber(p + offset * n)), b = Math.Abs(tree.FastWindingNumber(p - offset * n));
             return Math.Min(a, b) <= 0.25 && Math.Max(a, b) >= 0.75 ? 1 : 0;
-        }, samples: samples);
+        });
         return bounds.Length == 0 ? 0 : bounds.Average();
     }
 
@@ -67,19 +67,19 @@ public static class VisibleSurface
     }
 
     // value(point, normal) at the visible ones of the area-stratified samples; where lost(value), more directions decide what is visible
-    private static double[] OfVisible(DMesh3 input, Func<Vector3d, Vector3d, double> value, Func<double, bool>? lost = null, int threads = -1, int samples = Samples)
+    private static double[] OfVisible(DMesh3 input, Func<Vector3d, Vector3d, double> value, Func<double, bool>? lost = null, int threads = -1)
     {
         int[] tids = input.TriangleIndices().ToArray();
         double total = tids.Sum(input.GetTriArea), diag = input.GetBounds().DiagonalLength;
         if (!(total > 0)) return [];
         var rnd = new Random(1);
-        var points = new Vector3d[samples];
-        var normals = new Vector3d[samples];
+        var points = new Vector3d[Samples];
+        var normals = new Vector3d[Samples];
         int at = 0;
         double sum = input.GetTriArea(tids[0]);
-        for (int i = 0; i < samples; i++)
+        for (int i = 0; i < Samples; i++)
         {
-            double target = (i + rnd.NextDouble()) / samples * total;
+            double target = (i + rnd.NextDouble()) / Samples * total;
             while (sum < target && at + 1 < tids.Length) sum += input.GetTriArea(tids[++at]);
             double u = Math.Sqrt(rnd.NextDouble()), v = rnd.NextDouble();
             points[i] = (1 - u) * input.GetTriVertex(tids[at], 0) + u * (1 - v) * input.GetTriVertex(tids[at], 1) + u * v * input.GetTriVertex(tids[at], 2);
@@ -87,10 +87,10 @@ public static class VisibleSurface
         }
         Vector3d[] dirs = Sphere(Directions), more = lost == null ? [] : Sphere(LostDirections);
         var inputTree = new DMeshAABBTree3(input, true);
-        var values = new double[samples];   // NaN: not visible
+        var values = new double[Samples];   // NaN: not visible
         // a neighbouring sample is mostly blocked by the same triangle: per direction the last one is tried before the tree. Any hit blocks, so the answer
         // is the same whichever samples a thread gets
-        Parallel.For(0, samples, new ParallelOptions { MaxDegreeOfParallelism = threads }, () => (new int[dirs.Length], new int[more.Length]), (i, _, blocks) =>
+        Parallel.For(0, Samples, new ParallelOptions { MaxDegreeOfParallelism = threads }, () => (new int[dirs.Length], new int[more.Length]), (i, _, blocks) =>
         {
             Vector3d p = points[i];
             values[i] = double.NaN;

@@ -32,10 +32,10 @@ public static class WrapCorrection
 
     /// <summary>
     /// The wrapped input, judged against the input with the unchanged limits. thinWallMm: the thickness of the repaired part's thin walls, where known:
-    /// a wrap closer to the input then does as well and rounds less. onlyCloser: the usual distance was tried before.
+    /// a wrap closer to the input then does as well and rounds less.
     /// </summary>
-    public static Result Try(DMesh3 input, double thinWallMm = double.NaN, double budgetSeconds = BudgetSeconds, double mmPerUnit = 0, bool onlyCloser = false) =>
-        Try(input, thinWallMm, budgetSeconds, mmPerUnit, skin => PrintableCheck.Judge(input, skin, mmPerUnit: Unit(input, mmPerUnit)), (skin, tolerances) => VisibleSurface.Kept(input, skin, tolerances, strict: true), onlyCloser);
+    public static Result Try(DMesh3 input, double thinWallMm = double.NaN, double budgetSeconds = BudgetSeconds, double mmPerUnit = 0) =>
+        Try(input, thinWallMm, budgetSeconds, mmPerUnit, skin => PrintableCheck.Judge(input, skin, mmPerUnit: Unit(input, mmPerUnit)), (skin, tolerances) => VisibleSurface.Kept(input, skin, tolerances, strict: true));
 
     // the unit is the file's: near 5 and 300 mm the skin alone, which is larger, could be read as another size
     internal static double Unit(DMesh3 input, double mmPerUnit)
@@ -45,11 +45,11 @@ public static class WrapCorrection
     }
 
     /// <summary>With the two measures given: judge(skin), and seen(skin, tolerances) for the strict reading.</summary>
-    internal static Result Try(DMesh3 input, double thinWallMm, double budgetSeconds, double mmPerUnit, Func<DMesh3, PrintableCheck.Result> judge, Func<DMesh3, double[], double[]> seen, bool onlyCloser = false)
+    internal static Result Try(DMesh3 input, double thinWallMm, double budgetSeconds, double mmPerUnit, Func<DMesh3, PrintableCheck.Result> judge, Func<DMesh3, double[], double[]> seen)
     {
         var sw = Stopwatch.StartNew();
         double extent = input.GetBounds().MaxDim, unit = mmPerUnit > 0 ? 1 / mmPerUnit : extent / PrintableCheck.ReadSizeMm(extent);
-        List<(double Distance, double Detail)> ways = onlyCloser ? [] : [.. DetailMm.Select(d => (DistanceMm, d))];
+        List<(double Distance, double Detail)> ways = [.. DetailMm.Select(d => (DistanceMm, d))];
         if (thinWallMm > 0 && thinWallMm < PrintableCheck.MinWallMm) ways.Add((DistanceMm - 0.5 * thinWallMm, DetailMm[^1]));
         string reason = "";
         DMesh3? skin = null, whole = null;   // the last one, and the last one with all that is visible
