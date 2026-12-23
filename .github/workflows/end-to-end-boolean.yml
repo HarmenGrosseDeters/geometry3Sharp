@@ -117,7 +117,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4      # (run branch: PR 3404 alone, for the paths *_old)
         with:
-          ref: 093b03309267f06644233791a4e73092fd9df528
+          ref: 047ac17111a4c403af9438da64fccaf07902e3c4
           path: old
           persist-credentials: false
       - name: The other build outside of this checkout
