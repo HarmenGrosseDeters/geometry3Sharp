@@ -159,6 +159,8 @@ of 515 further chains all succeed, without such hulls.
 writing them back rounds each coordinate by up to 5e-10 m, more than the contact tolerance (`1e-8` of the diameter). A plate with a hole is refused at
 about half of the rotations with a size of 1 mm, at a third with 3 mm and at one in twenty with 30 mm; an L of 2 mm at one in twenty. Nearly all of
 these overlaps are at most half a unit in the last place of the coordinates. Move such parts to the origin first.
+A flat face whose corners lie at two heights a rounding step of the file apart (single precision, `1e-8` of the size) can leave a layer of that
+thickness, which later cuts split: 7 of the 23 hulls of one of 150 random models (44950). The result is valid, these hulls are not needed.
 A chain of 42 linked parts (one of 153 random Thingi10K models) needs about 190 hulls and is refused with the default `MaxHulls` of 64.
 
 ---

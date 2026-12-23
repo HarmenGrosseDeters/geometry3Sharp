@@ -1687,7 +1687,9 @@ namespace gs
                 return result;
             }
 
-            // Attach each cavity to its smallest-volume enclosing positive shell.
+            // Attach each cavity to its smallest-volume enclosing positive shell. All owners are found first: attaching changes the
+            // mesh of the owner, and its tree cannot be asked about the next cavity then.
+            var owners = new int[negShells.Count];
             for (int ni = 0; ni < negShells.Count; ++ni) {
                 Vector3d q = negShells[ni].SamplePt;
                 int bestOwner = -1;
@@ -1705,9 +1707,11 @@ namespace gs
                         bestOwner = pi;
                     }
                 }
-                if (bestOwner >= 0) {
-                    MeshEditor.Append(posShells[bestOwner].Mesh, negShells[ni].Mesh);
-                }
+                owners[ni] = bestOwner;
+            }
+            for (int ni = 0; ni < negShells.Count; ++ni) {
+                if (owners[ni] >= 0)
+                    MeshEditor.Append(posShells[owners[ni]].Mesh, negShells[ni].Mesh);
             }
 
             var outSolids = new List<DMesh3>(posShells.Count);

@@ -121,6 +121,30 @@ namespace geometry3Sharp.Tests
             Assert.Equal(layer.ConfirmedConcavity(0.3, 2000, tau), layer.ConfirmedConcavity(0.3, 2000, tau));
         }
 
+        // A block with three cavities, a loose block in one of them, and a cavity in that block. The second cavity of a solid used to throw.
+        [Fact]
+        public void SeveralCavities_StayWithTheirSolid()
+        {
+            DMesh3 Cavity(double x0, double x1, double r)
+            {
+                DMesh3 c = MeshConvexDecompositionTests.MakeBox(x0, 1 - r, 1 - r, x1, 1 + r, 1 + r);
+                c.ReverseOrientation();
+                return c;
+            }
+            DMesh3 m = MeshConvexDecompositionTests.MakeBox(0, 0, 0, 6, 2, 2);
+            foreach (DMesh3 part in new[] { Cavity(0.5, 1.5, 0.5), Cavity(2.2, 3.8, 0.8), Cavity(4.5, 5.5, 0.4),
+                                            MeshConvexDecompositionTests.MakeBox(2.5, 0.5, 0.5, 3.5, 1.5, 1.5), Cavity(2.75, 3.25, 0.25) })
+                MeshEditor.Append(m, part);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
+
+            List<DMesh3> solids = MeshConvexDecomposition.SplitCavityAwareSolids(m);
+            Assert.Equal(new[] { 0.875, 24 - 1.0 - 1.6 * 1.6 * 1.6 - 0.64 }, solids.Select(MeshConvexDecomposition.SignedVolume).OrderBy(v => v).Select(v => Math.Round(v, 9)));
+
+            var d = new MeshConvexDecomposition(m);
+            Assert.True(d.Compute(), d.Error);
+            MeshConvexDecompositionOracleTests.AssertValidDecomposition(m, d, checkCertifiedConcavity: false);
+        }
+
         // A cached split or concavity is the one computed directly; a value cut off early is not kept.
         [Fact]
         public void ProbePiece_CachedValuesEqualDirectOnes()
