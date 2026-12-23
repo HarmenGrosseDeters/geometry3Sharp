@@ -102,6 +102,60 @@ class AllShards(unittest.TestCase):
             s.plan = old
         self.assertEqual(seen, ["all", "000-000"])
 
+class ListColumnsAndEndToEnd(unittest.TestCase):
+    def e2e(self):
+        sys.path.insert(0, os.path.join(s.tm.ROOT, "benchmarks", "EndToEndBoolean"))
+        import end_to_end
+        return end_to_end
+
+    def test_licence_and_faces_come_from_the_columns_of_the_list(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "l.csv")
+            with open(p, "w") as f:
+                f.write(f"uid,shard,license,faces\n{H(1)},000-005,by-nc,5000\n{H(2)},000-006,cc0,70\n")
+            meta, paths = s.web_list(p)
+        self.assertEqual((meta[H(1)], meta[H(2)]), ({"license": "by-nc", "faceCount": 5000}, {"license": "cc0", "faceCount": 70}))
+        self.assertEqual(paths[H(2)], f"glbs/000-006/{H(2)}.glb")
+
+    def test_a_longer_list_keeps_the_sample(self):
+        def ids(n):
+            with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+                meta = {H(i): {"license": "by", "faceCount": 5000} for i in range(n)}
+                paths = {k: f"glbs/000-000/{k}.glb" for k in meta}
+                return [c["id"] for c in s.plan(os.path.join(d, "c.jsonl"), "objaverse", ["repair"], 10, "all", 1000, 50000, 1, 2, meta=meta, paths=paths)]
+        self.assertEqual(ids(50), ids(80))
+
+    def test_objaverse_is_the_one_shard_and_objaverse_all_the_list(self):
+        e, seen = self.e2e(), []
+        def source(meta_shard):
+            seen.append(meta_shard)
+            return {H(1): meta()}, {H(1): f"glbs/000-000/{H(1)}.glb"}
+        old, s.objaverse_source = s.objaverse_source, source
+        try:
+            e.web_models("objaverse", 50000)
+            e.web_models("objaverse-all", 50000)
+        finally:
+            s.objaverse_source = old
+        self.assertEqual(seen, ["000-077", "all"])
+
+    def test_both_web_sources_are_fetched_from_objaverse(self):
+        e, urls = self.e2e(), []
+        old, s.download = s.download, lambda url, path: urls.append(url)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                e.fetch_web("d", [{"source": src, "a": H(1), "b": H(2), "get": [f"glbs/000-000/{H(1)}.glb", f"glbs/000-000/{H(2)}.glb"]} for src in ("objaverse", "objaverse-all")])
+        finally:
+            s.download = old
+        self.assertEqual(sorted(urls), [f"{s.HF}/glbs/000-000/{H(1)}.glb", f"{s.HF}/glbs/000-000/{H(2)}.glb"])
+
+    def test_the_web_sample_workflow_is_manual_and_requires_the_canary(self):
+        with open(os.path.join(s.tm.ROOT, ".github", "workflows", "real-data-web-sample.yml")) as f:
+            t = f.read()
+        self.assertNotIn("schedule:", t)
+        self.assertIn("--meta-shard all", t)
+        self.assertIn("scanned_sets.py summary --require-canary", t)
+        self.assertIn("G_WORKFLOW: real-data-web-sample", t)
+
 class Canary(unittest.TestCase):
     def test_two_closed_overlapping_boxes_with_union_volume_1_5(self):
         v, f = [], []

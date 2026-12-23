@@ -37,8 +37,9 @@ def fetch(url, path):
             try:
                 urllib.request.urlretrieve(url, tmp)
                 break
-            except OSError:
-                if wait is None:
+            except OSError as e:
+                code = getattr(e, "code", None)      # (a missing file or a refused access does not heal by waiting)
+                if wait is None or (code is not None and code != 429 and code < 500):
                     raise
                 time.sleep(wait)
         os.replace(tmp, path)

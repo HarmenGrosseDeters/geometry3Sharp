@@ -78,7 +78,8 @@ def plan(out, dataset, modules, count, meta_shard, min_faces, max_faces, shard, 
         if meta is None:
             meta, paths = objaverse_source(meta_shard)
         sel = select_objaverse(meta, paths, min_faces, max_faces)
-        pool = ids or seeded(sel)
+        # (the committed list is in random order already and is read in that order, so a longer list keeps the samples drawn from it)
+        pool = ids or ([k for k in meta if k in sel] if meta_shard == "all" else seeded(sel))
         unknown = [k for k in pool if k not in sel]
         if unknown:
             sys.exit(f"ids not usable (licence, size or unknown): {unknown[:5]}")
