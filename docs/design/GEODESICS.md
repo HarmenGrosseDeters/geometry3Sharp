@@ -1345,7 +1345,7 @@ refused (`DegenerateTriangles`): every wrong value measured had a bound above 1e
 *Bound at `WindowLimit` (#3336, #3306).* The keep test says that no later window lowers a value, not that the value is accurate: past narrow triangles it
 can carry a large `xi` or `cov` and be far too short (0.06 of the extent on bent sheets; the straight-line floor hides it only on flat ones). On every mesh a
 value is therefore kept only if `max(xi, cov)` is at most 1e-4 of the extent, or if it equals the straight line's lower bound (within 64 and 16 `cEps`),
-where it is right whatever the bound. A value below the line by more than its own bound (plus 64 `cEps`) proves that
+where it is not too long whatever the bound. It is right there on a flat sheet; elsewhere a value raised to the line can be far too short (#3540). A value below the line by more than its own bound (plus 64 `cEps`) proves that
 bound false and is not kept either. Complete runs are not filtered (except on thin meshes, #3306). The extra emissions on thin meshes need windows, so some
 runs that were `Ok` end `WindowLimit` at the same budget.
 
@@ -2090,6 +2090,8 @@ An opening (rule 2) adds points without a real ray, so it costs R. It does not m
 Every bound used is valid when it is used, whether it has been lowered or not, so the order matters only for how tight the result is. Lengths are rounded up (cEps and a factor 1 + 8 Eps per piece). The refusal of meshes with a height below 1024 cEps and a bound above 1e-4 (A.7) is judged after this step.
 
 **A large bound that is left.** Where `MaxErrorBound` is still above 1e-4 of the extent, the distances of the second attempt (A.13) take the place of the first run's, on every mesh. Such a run has no paths. Callers that need paths keep the first run. Example: two needles bound a slit, the first run states 1.57 with an error of 1.69, the distance is 3.256; this is now the answer.
+
+**The origin and the next corner on the edge's line.** The rays split at the point where the ray from the origin S to the third corner c of the next face crosses the edge. Below heights of about 1e-16 of the extent S and c can both be rounded exactly onto the edge. The crossing was then 0 / 0, neither child was made, and every way of S across that face was lost without a trace in a bound. This was the cause of three wrong first runs of 337,000 in the review of #3524. The split is now at S. Any point between S and c is as good: a ray there runs along the edge within the position error, which the children's ends hold.
 
 **Not proven.** The gap #2244 stays (a covering candidate rejected after a lower value). `NarrowHeight` is measured. The case left open in A.14 (an excess that peaks inside a child) concerns R only.
 

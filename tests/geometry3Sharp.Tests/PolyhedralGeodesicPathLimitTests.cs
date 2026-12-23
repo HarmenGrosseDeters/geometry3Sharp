@@ -56,5 +56,17 @@ namespace geometry3Sharp.Tests
             Assert.False(g.OnFace(At(e, 0.5), other)); Assert.False(g.OnFace(At(e, 0.5), -1)); Assert.False(g.OnFace(At(-1, 0.5), t));
             var v = new SurfacePathPoint { Vertex = 1, Edge = -1 }; Assert.True(g.OnFace(v, t)); Assert.False(g.OnFace(v, other));
         }
+
+        // next to needles the trace of a path can step off its face; its length then proves nothing. Without that check the first mesh states 7e-12, the second one is answered (review of #3524)
+        [Fact]
+        public void TraceThatLeavesItsFace_ProvesNothing()
+        {
+            DMesh3 m = PolyhedralGeodesicStatedErrorTests.Mesh(new[] { (0, 0, 1.2499803314218205), (0.6234898018587336, 0.7818314824680298, 0.6515657005606059), (-0.22252093395631434, 0.9749279121818236, 0), (-0.900968867902419, 0.43388373911755823, 0.18313542910997543), (0.6234897942469712, 0.7818314342766883, 0.6515656989224775), (0.6234895159596207, 0.7818311239618816, 0.6515659749615851) },
+                new[] { (0, 1, 2), (0, 2, 3), (1, 0, 5), (0, 4, 5), (4, 1, 5) });
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 4 })); Assert.InRange(g.MaxErrorBound, 1e-7, 1e-5);
+            m = PolyhedralGeodesicStatedErrorTests.Mesh(new[] { (1, 0, 0.35), (0.65, 0, 4.286263797015736E-17), (0.5, 0.8660254037844385, -0.35), (-0.6750000000000006, -1.1691342951089918, 0), (-0.5000000000000003, -0.8660254037844383, -0.35), (0.6750000000000002, -1.1691342951089922, 0), (0.5000000000000001, -0.8660254037844386, 0.35), (0.32500000000000007, -0.562916512459885, 4.286263797015736E-17), (0.6500000000000116, 0, 1.1583630978948657E-14), (0.6500000000000116, 0, 1.1583630899596626E-14), (0.6089714727155763, 0.23687831271299878, -0.09573323032559378), (0.499999999964439, 0.8660254032823534, -0.34999999967455997), (0.500000000000177, 0.8660254037837388, -0.349999999999773), (0.6089714727140615, 0.23687831271474374, -0.09573323032508649) },
+                new[] { (9, 2, 1), (2, 9, 10), (1, 2, 12), (3, 5, 6), (4, 5, 3), (5, 0, 6), (6, 9, 1), (6, 1, 7), (8, 6, 0), (9, 6, 8), (2, 10, 11), (12, 7, 1), (11, 10, 13) });
+            g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, g.Compute(new[] { 13 }));
+        }
     }
 }

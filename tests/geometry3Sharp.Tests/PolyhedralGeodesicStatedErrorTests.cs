@@ -80,5 +80,39 @@ namespace geometry3Sharp.Tests
                 }
             }
         }
+
+        internal static DMesh3 Mesh((double X, double Y, double Z)[] p, (int A, int B, int C)[] t)
+        {
+            var m = new DMesh3(); foreach (var (x, y, z) in p) m.AppendVertex(new Vector3d(x, y, z));
+            foreach (var (a, b, c) in t) Assert.True(m.AppendTriangle(a, b, c) >= 0);
+            return m;
+        }
+
+        static (DMesh3 mesh, int source) OnTheLine(int which) => which == 0
+            ? (Mesh(new[] { (-1.0, 0.0, 0.3), (-1, -5.8053619637805516E-06, 1.952156708982803E-06), (-1, -0.5999919564273305, 2.010912472644241E-06), (-1, -4.736693045345984E-06, 0.29999763164611587), (-1, -8.51872390476872E-06, 0.29999574061801065), (-1, -1.464990265536211E-05, 0.29999267500808663) },
+                new[] { (0, 1, 2), (0, 2, 3), (3, 2, 4), (4, 2, 5) }), 5)
+            : (Mesh(new[] { (-1, -0.6, 0.3), (0, -0.6, 0.3), (-3.9125487789669145E-10, -4.6950585351224E-10, 0.3), (-0.9998862042579695, -0.5999317225548083, 0.3), (-0.9999990497207732, -0.5999994298324641, 0.3), (-0.9998862043706221, -0.5999317226223999, 0.3) },
+                new[] { (0, 1, 2), (0, 2, 4), (5, 4, 2), (5, 2, 3) }), 3);
+
+        // The source and the corner of the next face are both rounded onto the edge between them (heights of 1e-17): the crossing of the ray to that corner was 0 / 0, no window went on, and the
+        // way straight across the edge was lost. The first run stated less than it was off (review of #3524)
+        [Theory]
+        [InlineData(0, 1e-6)]           // (4.7e-6 too long before)
+        [InlineData(1, 5e-11)]          // (2.4e-10 too long before, stated 1.5e-11)
+        public void OriginAndNextCornerOnTheEdge_KeepTheWayAcross(int which, double before)
+        {
+            var (m, source) = OnTheLine(which);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { source }));
+            var proven = new PolyhedralGeodesicDistance(m); Assert.Equal(PolyhedralGeodesicStatus.Ok, proven.Compute(new[] { source }));
+            foreach (int v in m.VertexIndices()) {
+                double off = System.Math.Abs(g.Distance[v] - proven.Distance[v]); Assert.True(off < 0.1 * before && off <= g.MaxErrorBound + proven.MaxErrorBound + 1e-12, $"vertex {v}: off by {off}, stated {g.MaxErrorBound}");
+            }
+            foreach (double scale in new[] { 1.0 / (1 << 20), 1 << 20 }) {
+                var q = new DMesh3(m); MeshTransforms.Scale(q, scale); var h = new PolyhedralGeodesicDistance(q) { SecondAttempt = false }; Assert.Equal(PolyhedralGeodesicStatus.Ok, h.Compute(new[] { source }));
+                Assert.Equal(g.MaxErrorBound * scale, h.MaxErrorBound); foreach (int v in m.VertexIndices()) Assert.Equal(g.Distance[v] * scale, h.Distance[v]);
+            }
+            // (straight across: the flat sheet of the first case)
+            if (which == 0) Assert.Equal(m.GetVertex(source).Distance(m.GetVertex(1)), g.Distance[1], 12);
+        }
     }
 }
