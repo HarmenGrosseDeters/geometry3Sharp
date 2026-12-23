@@ -262,6 +262,12 @@ namespace gs
         public double[] AlignCreasesLadder = { 60, 45 };
         /// <summary> if set, the remeshed copy of a run with AlignCreases keeps its boundary and its sharp features (CreaseAngleDegrees); no effect without AlignCreases (default off) </summary>
         public bool FeaturePreservingRemeshedCopy = false;
+        /// <summary>
+        /// Opt-in, off by default (#2229): the retry of a closed input on a remeshed copy first makes a copy that keeps walls thinner than the target edge length
+        /// (Remesher.SeparateSweeps and KeepNarrowGaps). The plain copy eats such walls away, and quads made on it are a Success that lies too far from the input.
+        /// If that run is not taken, the plain copy follows as without the option, so no input loses its result. An input that needs no remeshed copy is unchanged bit for bit
+        /// </summary>
+        public bool RemeshedCopyKeepsWalls = false;
         /// <summary> of the last Compute(): the rung (crease angle) of RetryAlignCreases that made the result; 0 if that tier was not the result </summary>
         public double AlignCreasesRung { get; private set; }
 
@@ -895,19 +901,24 @@ namespace gs
             var sw = System.Diagnostics.Stopwatch.StartNew();
             double featureAngle = RemeshedCopyFeatureAngle;
             RemeshedCopyAngleProbe?.Invoke(featureAngle);
-            DMesh3 copy = RemeshedCopy(caller, 0.5 * TargetEdgeLength, featureAngle);
-            double remeshSeconds = sw.Elapsed.TotalSeconds;
-            if (copy == null) return false;
-            var second = (QuadRemesher)MemberwiseClone();
-            second.Mesh = copy;
-            second.RemeshRetry = false;
-            second.RetryAdaptedEdge = false;     // (the adapted edge is judged on the input, not on its remeshed copy)
-            second.RetryAlignCreases = false;     // (the crease ladder is the last tier of the top level only)
-            second.ComputeCore();       // (the whole run on the copy: its own refined copy and hole fallback, but no third level)
-            if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) return false;
-            Adopt(second, caller, remeshSeconds);
-            RemeshedRun = true;
-            return true;
+            // (the copy that keeps thin walls first; if its run is not taken, the plain copy, so that no input loses the result it has without the option)
+            for (int attempt = RemeshedCopyKeepsWalls ? 0 : 1; attempt < 2; ++attempt) {
+                DMesh3 copy = RemeshedCopy(caller, 0.5 * TargetEdgeLength, featureAngle, attempt == 0);
+                double secondsBefore = sw.Elapsed.TotalSeconds;     // (the remesh, and a run that was not taken)
+                if (copy == null) continue;
+                var second = (QuadRemesher)MemberwiseClone();
+                second.Mesh = copy;
+                second.RemeshRetry = false;
+                second.RetryAdaptedEdge = false;     // (the adapted edge is judged on the input, not on its remeshed copy)
+                second.RetryAlignCreases = false;     // (the crease ladder is the last tier of the top level only)
+                second.ComputeCore();       // (the whole run on the copy: its own refined copy and hole fallback, but no third level)
+                RemeshedRunProbe?.Invoke(second, attempt == 0);
+                if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) continue;
+                Adopt(second, caller, secondsBefore);
+                RemeshedRun = true;
+                return true;
+            }
+            return false;
         }
 
         /// <summary>
@@ -976,6 +987,9 @@ namespace gs
 
         /// <summary> (tests) called with the feature angle (-1: none) of the remeshed copy of the retry on a remeshed copy; null (default) changes nothing </summary>
         internal Action<double> RemeshedCopyAngleProbe;
+
+        /// <summary> (tests) called with each run on a remeshed copy, and whether that copy keeps walls, before the result is judged, so that a test can replace the result; null (default) changes nothing </summary>
+        internal Action<QuadRemesher, bool> RemeshedRunProbe;
 
         /// <summary> (tests) called with the run of a rung of RetryAlignCreases and its angle before the result is judged, so that a test can replace the result; null (default) changes nothing </summary>
         internal Action<QuadRemesher, double> AlignCreasesRunProbe;
@@ -1167,16 +1181,16 @@ namespace gs
         /// flips prevented, projected onto the input: the input the stage 2 gates always had), or null if the mesh is not closed, the copy would
         /// exceed the size budget of RefinedCopy (4 times the input's triangles plus 250000, estimated at 8 triangles per maxEdge^2 of area) or the
         /// remeshed copy is not closed. Deterministic (no parallel loop); the same at every 2^k scale up to the scaling, as Compute() runs on the
-        /// normalized copy of the mesh.
+        /// normalized copy of the mesh. keepWalls: with Remesher.SeparateSweeps and KeepNarrowGaps, which keep walls thinner than maxEdge better (#3454).
         /// </summary>
-        internal static DMesh3 RemeshedCopy(DMesh3 mesh, double maxEdge, double featureAngle = -1)
+        internal static DMesh3 RemeshedCopy(DMesh3 mesh, double maxEdge, double featureAngle = -1, bool keepWalls = false)
         {
             if (!(maxEdge * maxEdge > 0) || double.IsInfinity(maxEdge * maxEdge) || !mesh.IsClosed()) return null;
             double area = 0;
             foreach (int t in mesh.TriangleIndices()) area += mesh.GetTriArea(t);
             if (!(mesh.TriangleCount + 8 * (area / (maxEdge * maxEdge)) <= 4.0 * mesh.TriangleCount + 250000)) return null;
             var work = new DMesh3(mesh);
-            var rem = new Remesher(work) { SeparateSweeps = false, SmoothSpeedT = 0.5, PreventNormalFlips = true, MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false };
+            var rem = new Remesher(work) { SeparateSweeps = keepWalls, KeepNarrowGaps = keepWalls, SmoothSpeedT = 0.5, PreventNormalFlips = true, MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false };
             rem.SetProjectionTarget(MeshProjectionTarget.Auto(mesh));
             if (featureAngle > 0) MeshConstraintUtil.PreserveBoundaryAndFeatures(rem, featureAngle);
             rem.SetTargetEdgeLength(maxEdge);
