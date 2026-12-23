@@ -370,10 +370,10 @@ namespace geometry3Sharp.Tests
             BigInteger big = BigInteger.Pow(10, 90) + 7; Assert.Equal(big, ExactMeshTetCdt.ISqrt(big * big)); Assert.Equal(big - 1, ExactMeshTetCdt.ISqrt(big * big - 1));
         }
 
-        static ExactMeshTetCdt Cdt(DMesh3 m)
+        static ExactMeshTetCdt Cdt(DMesh3 m, long maxWork = long.MaxValue)
         {
             var pts = MeshTetrahedralization.to_integers(m.VertexIndices().Select(v => m.GetVertex(v)).ToList(), out _);
-            var c = new ExactMeshTetCdt(pts, m.TriangleIndices().Select(t => m.GetTriangle(t)), 20000, () => false); c.Compute();
+            var c = new ExactMeshTetCdt(pts, m.TriangleIndices().Select(t => m.GetTriangle(t)), 20000, () => false) { MaxWork = maxWork }; c.Compute();
             return c;
         }
 
@@ -386,6 +386,25 @@ namespace geometry3Sharp.Tests
             Broken("not positive", () => { int[] t = cells[5]; int x = t[0]; t[0] = t[1]; t[1] = x; });
             Broken("volumes", () => cells.RemoveAt(7));
             Broken("volumes", () => cells.Add((int[])cells[7].Clone()));
+        }
+
+        [Theory, InlineData("bumpy ball", 2115447), InlineData("cone", 2028948)]
+        public void TheStepsAreCounted(string name, long steps)
+        {
+            // pinned: a loop that is not counted any more, or counted by something that differs between machines, shows here
+            DMesh3 m;
+            if (name == "cone") {           // all points of the base on one circle: almost all of the work is the first tetrahedralization
+                var c = new List<Vector3d>(); for (int i = 0; i < 60; ++i) c.Add(Vector3d.Zero); int n = 0;
+                foreach (int k in Enumerable.Range(1, 12)) { double t = k / 13.0, x = (1 - t * t) / (1 + t * t), y = 2 * t / (1 + t * t); foreach (var p in new[] { (x, y), (-y, x), (-x, -y), (y, -x) }) c[n++] = new Vector3d(p.Item1, p.Item2, 0); }
+                c = c.Take(n).OrderBy(p => p.y < 0 ? 1 : 0).ThenBy(p => p.y < 0 ? p.x : -p.x).ToList();
+                m = new DMesh3(); foreach (Vector3d p in c) m.AppendVertex(p); int low = m.AppendVertex(Vector3d.Zero), top = m.AppendVertex(new Vector3d(0, 0, 1));
+                for (int i = 0; i < n; ++i) { m.AppendTriangle(i, (i + 1) % n, top); m.AppendTriangle((i + 1) % n, i, low); }
+            } else {
+                var rnd = new Random(1); m = Welded(new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 4 }.Generate().MakeDMesh());
+                foreach (int v in m.VertexIndices().ToArray()) m.SetVertex(v, m.GetVertex(v) * (0.5 + rnd.NextDouble()));
+            }
+            Assert.Equal(steps, Cdt(m).Work); Assert.Equal(steps, Cdt(m, steps).Work);
+            Assert.Equal(TetCdtFailure.WorkLimit, Assert.Throws<TetCdtException>(() => Cdt(m, steps - 1)).Kind);
         }
 
         [Fact]

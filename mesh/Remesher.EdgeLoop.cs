@@ -83,6 +83,8 @@ namespace g3 {
 			int a = 0, b = 0, t0 = 0, t1 = 0;
 			if ( mesh.GetEdge(edgeID, ref a, ref b, ref t0, ref t1) == false )
 				return ProcessResult.Failed_NotAnEdge;
+            if (vertex_is_held(a) || vertex_is_held(b))
+                return ProcessResult.Ignored_EdgeIsFullyConstrained;
 			bool bIsBoundaryEdge = (t1 == DMesh3.InvalidID);
             if (PreventSelfIntersections)
                 ensure_triangle_grid();

@@ -245,6 +245,15 @@ namespace gs
         public bool WrapLostPartRetry = false;
         /// <summary> the factor on alpha and offset of the retry that gave the result (WrapLostPartRetry): 1 if the default alpha was used or no retry passed </summary>
         public int WrapAlphaEscalation { get; private set; } = 1;
+        /// <summary>
+        /// opt-in (default false): refuse an alpha wrap that leaves out more than 5 % of the input's solid (WrapMissingVolume, #3494). A wrap encloses its input, so a point inside the input and outside the wrap
+        /// is lost volume: the ball passed openings wider than alpha and wrapped both sides of the surface. ThinShellWrap sees that only where the whole wrap is a shell; a solid part beside it hides it. A refused wrap is tried
+        /// again with alpha and offset x2, then x4 (as in WrapLostPartRetry; WrapAlphaEscalation reports the factor); if none passes, Apply() is false and the wrap, not simplified, stays in Mesh. A wrap that passes is untouched, bit for bit.
+        /// WrapMissingVolumeShare is the measured share. See MeshRobustRepairWrapVolume for what counts as inside
+        /// </summary>
+        public bool RefuseWrapMissingVolume = false;
+        /// <summary> RefuseWrapMissingVolume: the share of the input's solid that the alpha wrap of the result leaves out (0 to 1; sampled); NaN if it was not measured (option off, no wrap, or an input without a solid: such a wrap is not refused) </summary>
+        public double WrapMissingVolumeShare { get; private set; } = double.NaN;
         // the factor on alpha and offset in effect for the wrap of the current attempt (1, 2 or 4)
         int wrapAlphaScale = 1;
         /// <summary>
@@ -1927,6 +1936,7 @@ namespace gs
             ClusterCount = clusters.Count;
             clusterStageTerm = stageTerm;
             UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = AcceptedAsGiven = ResolvedOpenInput = false;
+            double worstShare = double.NaN;       // (of the clusters alone: the attempt as a whole is replaced)
             foreach (MeshRobustRepair c in results) {
                 UsedExactResolve |= c.UsedExactResolve;
                 UsedSolidify |= c.UsedSolidify;
@@ -1934,7 +1944,10 @@ namespace gs
                 UsedInput |= c.UsedInput;
                 AcceptedAsGiven |= c.AcceptedAsGiven;
                 ResolvedOpenInput |= c.ResolvedOpenInput;
+                if (c.WrapMissingVolumeShare > worstShare || double.IsNaN(worstShare))
+                    worstShare = c.WrapMissingVolumeShare;
             }
+            WrapMissingVolumeShare = worstShare;
             ResultReason = "";
             return true;
         }
@@ -1965,6 +1978,8 @@ namespace gs
                             ok = true;
                     }
                 }
+                else if (ok == false && UsedAlphaWrap && ResultReason == WrapMissingVolume && retry_wrap_coarser())
+                    ok = true;
             } finally {
                 asGivenCandidates.Clear();
                 lostPartInput = null;
@@ -2073,6 +2088,7 @@ namespace gs
             c.WrapReason = "";
             c.wrapWorkStopped = false;
             c.WrapAlphaEscalation = 1;
+            c.WrapMissingVolumeShare = double.NaN;
             c.ResultReason = "not repaired";
             c.wrapAlphaScale = factor;
             return c;
@@ -2142,7 +2158,7 @@ namespace gs
                 MeshRobustRepair c = carry ? carried_instance(original, wasGiven, factor) : retry_instance(original, wasGiven, factor);
                 RetryInstanceTestHook?.Invoke(c);
                 bool again = carry ? c.wrap_stage(wrapEntry.Input, wrapEntry.SolidifyFrom, wrapEntry.Reference, wrapEntry.SolidifyParts) == true : c.apply_core();
-                bool passed = again && c.UsedAlphaWrap && c.lostPartInput != null && c.CancelF() == false && c.final_lost_part(c.lostPartInput, c.Mesh) == false;
+                bool passed = again && c.UsedAlphaWrap && c.CancelF() == false && (c.lostPartInput == null || c.final_lost_part(c.lostPartInput, c.Mesh) == false);
                 if (passed) {
                     c.WrapAlphaEscalation = factor;
                     c.ResultReason = "";
@@ -2173,6 +2189,7 @@ namespace gs
         void reset_outputs()
         {
             WrapAlphaEscalation = 1;
+            WrapMissingVolumeShare = double.NaN;
             UsedSolidify = false;
             ResultReason = "not repaired";
             UsedInput = false;
@@ -2626,7 +2643,7 @@ namespace gs
             end_phase("solidify.check");
             if (SolidifyReason != "" && AlphaWrapFallback) {
                 // (the state the wrap stage needs, kept for the retries of WrapLostPartRetry: they run this stage alone, with the alpha-independent stages above carried over)
-                if (WrapLostPartRetry)
+                if (WrapLostPartRetry || RefuseWrapMissingVolume)
                     wrapEntry = new WrapEntry() { Input = input, SolidifyFrom = solidifyFrom, Reference = reference, SolidifyParts = solidifyParts, LostPartInput = lostPartInput };
                 bool? wrapped = wrap_stage(input, solidifyFrom, reference, solidifyParts);
                 if (wrapped.HasValue)
@@ -2727,6 +2744,19 @@ namespace gs
                 else {
                 AlphaWrapTriangles = AlphaWrap.Result.TriangleCount;
                 DMesh3 raw = AlphaWrap.Result;
+                if (RefuseWrapMissingVolume) {
+                    // (before the simplification, the longest step: a refused wrap does not pay for it)
+                    WrapMissingVolumeShare = MeshRobustRepairWrapVolume.MissingShare(input, reference, raw);
+                    end_phase("wrap.volume");
+                    if (CancelF())
+                        return false;
+                    if (WrapMissingVolumeShare > MeshRobustRepairWrapVolume.MaxMissingShare) {
+                        Mesh = raw;
+                        UsedAlphaWrap = true;
+                        WrapReason = ResultReason = WrapMissingVolume;
+                        return false;
+                    }
+                }
                 if (AlphaWrapSharpFeatures) {
                     var features = new AlphaWrapFeaturePass(new DMesh3(raw, true), wrapFrom, AlphaWrap.UsedAlpha, AlphaWrap.UsedOffset) {
                         CancelF = CancelF, VarifoldCreases = AlphaWrapSharpFeaturesOnSoups, MaxThreads = WrapMaxThreads };
@@ -4109,6 +4139,8 @@ namespace gs
 
         /// <summary> ResultReason when the alpha wrap is a thin shell around the input's surface, which has a solid (volume of the reference more than twice the wrap's): holes wider than alpha that the fill did not close let the ball pass, and the wrap covers both sides of the surface. Apply() is false, the shell is in Mesh </summary>
         public const string ThinShellWrap = "the wrap is a thin shell around the surface (holes wider than alpha: both sides of the surface are wrapped, a thin shell, not the solid; a smaller WrapRelativeAlpha (a larger alpha) closes wider holes, or close the holes first, eg ConfigureRepair with MeshAutoRepair.HoleFillMode)";
+        /// <summary> ResultReason when the alpha wrap leaves out more than 5 % of the input's solid (RefuseWrapMissingVolume) and a wrap with alpha x2 and x4 does too. Apply() is false, the wrap is in Mesh </summary>
+        public const string WrapMissingVolume = "the wrap leaves out a part of the input's solid (openings wider than alpha: both sides of the surface are wrapped; a smaller WrapRelativeAlpha (a larger alpha) closes wider openings)";
         /// <summary> the shell test: the volume of the wrap is at most this many times area * offset (a wrap of both sides of a sheet has volume = area * offset: 2 * offset thick, the area counted on both sides; a solid has the volume of its size) </summary>
         internal const double ThinShellVolumeFactor = 2;
 

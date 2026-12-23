@@ -522,7 +522,12 @@ namespace geometry3Sharp.Tests
             r.BasicRemeshPass();
             Assert.True(undone > 0);
             if (crossing) Assert.True(r.PassesRepeated > 0);
-            else { Assert.Equal(1, r.InvertingPassesRejected); Assert.Equal("", Invariance.Difference(start, m)); }
+            else {      // (only the ball is given back, the box is remeshed)
+                Assert.Equal(0, r.InvertingPassesRejected);
+                Assert.Equal(1, r.InvertingPartsHeld);
+                Assert.All(start.VertexIndices(), v => { if (start.GetVertex(v).x < 4) Assert.Equal(start.GetVertex(v), m.GetVertex(v)); });
+                Assert.NotEqual("", Invariance.Difference(start, m));
+            }
             foreach (int v in m.VertexIndices())
                 Assert.Equal(m.GetVertex(v).x < 4 ? 0 : 1, r.PartOfVertex[v]);
         }

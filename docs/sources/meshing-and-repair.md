@@ -622,6 +622,13 @@ Own code, written after the reference below; papers only, no external code read 
 | Inside cells: winding number by walking over the cells and counting input triangles crossed | own; the definition as in A. Jacobson, L. Kavan, O. Sorkine-Hornung, *Robust inside-outside segmentation using generalized winding numbers*, ACM TOG 32(4), 2013 |
 | Point insertion on faces and edges in the improver | B. M. Klingner, J. R. Shewchuk, *Aggressive tetrahedral mesh improvement*, IMR 16, 2007 |
 
+## Tets within a tolerance of the input (`MeshTetrahedralization.SurfaceTolerance`, #2964)
+
+| Part | Source |
+|---|---|
+| The surface may move within a small envelope, so that slivers at it can be cured | idea from Y. Hu, T. Schneider, B. Wang, D. Zorin, D. Panozzo, *Fast tetrahedral meshing in the wild*, ACM TOG 39(4), 2020; paper only, its code was run as a black box for comparison and not read |
+| Everything else | own parts of the library: exact union, `Reducer` and `RemeshQualityPass` within a tolerance, `KeepInputSurface`, `TriangleDeviationBounds` |
+
 ## Exact CDT reference for tetrahedral meshing (`benchmarks/TetCdtReference`, #2736)
 
 | Part | Source |

@@ -215,6 +215,37 @@ namespace geometry3Sharp.Tests
             CancelAcrossTheClassification((a, b) => new ExactMeshBoolean(a, b, Ops.Union) { AllowOpenMeshes = true, TracedOpenWinding = false, PerPatchOpenWinding = true });
         }
 
+        // cancelled right before the loop of the open winding numbers: it skips every piece, and classify returns before the
+        // numbers are read (they are all missing); per piece, per patch (L1) and with carried rays (L2)
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        public void Cancellation_AtTheOpenWindingLoop_StopsBeforeTheNumbersAreRead(bool traced, bool perPatch)
+        {
+            (DMesh3 a, DMesh3 b) = OpenPair();
+            Func<ExactMeshBoolean> make = () => new ExactMeshBoolean(a, b, Ops.Union) { AllowOpenMeshes = true, TracedOpenWinding = traced, PerPatchOpenWinding = perPatch };
+            ExactMeshBoolean free = make();
+            Assert.True(free.Compute(), free.Error);
+            Assert.True(free.Result.TriangleCount > 0);
+            using (var cts = new CancellationTokenSource()) {
+                ExactMeshBoolean s = make();
+                s.Cancellation = cts.Token;
+                int calls = 0;
+                s.OpenWindingStartForTests = () => { calls++; cts.Cancel(); };
+                Assert.False(s.Compute());
+                Assert.Equal(1, calls);
+                Assert.Equal(Status.Cancelled, s.Status);
+                Assert.Equal("cancelled", s.Error);
+                Assert.Null(s.Result);
+                Assert.False(s.PhaseMilliseconds.ContainsKey("classification.open_us"));
+                s.OpenWindingStartForTests = null;
+                s.Cancellation = CancellationToken.None;
+                Assert.True(s.Compute(), s.Error);
+                Assert.Equal("", Invariance.Difference(free.Result, s.Result));
+            }
+        }
+
         // ---------------------------------------------------------------- the filters
 
         static readonly double Tiny = ExactMeshBoolean.TinyCoordinate * 0.99;
