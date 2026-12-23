@@ -31,6 +31,7 @@ For an input with crossing or nested shells the solid is where the winding numbe
 
 - At most 1.2 % of the 257 usable closed files can have a wrong cut (95 % bound, the file as the unit). 0.8 % of their cuts were refused, 37 of the 43 on two files.
 - Eight of ten planes are difficult by choice and files above 100,000 triangles are left out, so this is not the rate of everyday use.
+- `MeshPlaneCut` + `FillHoles` on the 170 clean files: 2,962 right, 370 reported as success but not right, 68 refused. 313 of the 370 are `nearaxis` and `tilt` planes. Of 77 such cuts on 7 models, 61 had only nearly degenerate wall triangles, in a closed mesh; 16 crossed themselves, touched at a vertex or had a degenerate cap triangle ([#3366](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3366#issuecomment-7973886277)).
 - Details, the blind counter-check and `MeshPlaneCut` on the same planes: [#3366](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3366#issuecomment-7970812644).
 
 ```
