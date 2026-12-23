@@ -1183,6 +1183,106 @@ namespace g3
         }
 
         /// <summary>
+        /// Certified 2D motion ray <c>(X0, Y0) + t * (Vx, Vy)</c> for any non-antiparallel wavefront corner
+        /// defined by two incident planes <c>(p1, p2)</c> (convex, collinear, or reflex). Used by Idea A to compute
+        /// sound segment endpoint enclosures at candidate split times without false rejections.
+        /// </summary>
+        internal readonly struct CornerRay
+        {
+            public readonly ExactInterval X0, Y0, Vx, Vy;
+            public readonly bool HasFiniteRay;
+
+            public CornerRay(ExactInterval x0, ExactInterval y0, ExactInterval vx, ExactInterval vy, bool hasFiniteRay)
+            {
+                X0 = x0; Y0 = y0; Vx = vx; Vy = vy;
+                HasFiniteRay = hasFiniteRay;
+            }
+        }
+
+        /// <summary>
+        /// Computes a certified 2D ray <c>(X0, Y0) + t * (Vx, Vy)</c> enclosing the exact trajectory of the corner
+        /// <c>p1 cap p2</c>. Returns <c>HasFiniteRay == false</c> whenever <c>Det2(p1, p2)</c> cannot be separated
+        /// from zero or any endpoint is non-finite (conservative: caller skips rejection).
+        /// </summary>
+        internal static CornerRay ComputeCornerRay(RoofPlane p1, RoofPlane p2, int maxRadicalBits)
+        {
+            ExactInterval d = Det2Interval(p1, p2);
+            int dSign = d.Sign();
+            if (dSign == 0)
+                return default(CornerRay);
+
+            ExactInterval ux = p1.iB * p2.iL - p2.iB * p1.iL;
+            ExactInterval uy = p2.iA * p1.iL - p1.iA * p2.iL;
+            ExactInterval wx = p1.iB * p2.iC - p2.iB * p1.iC;
+            ExactInterval wy = p2.iA * p1.iC - p1.iA * p2.iC;
+
+            bool wideD = (dSign == 2) || !MathUtil.IsFinite(d.Hi - d.Lo) ||
+                         (d.Hi - d.Lo) > 1e-10 * Math.Max(Math.Abs(d.Lo), Math.Abs(d.Hi));
+            if (wideD) {
+                ExactDyadic dEx = Det2Exact(p1, p2);
+                if (dEx.Sign == 0)
+                    return default(CornerRay);
+                ExactInterval dTight = CertifiedBigIntRatioInterval(dEx.M, dEx.M, BigInteger.One, -dEx.E);
+                if (dTight.Sign() == dEx.Sign)
+                    d = dTight;
+                else if (dSign == 2)
+                    return default(CornerRay);
+
+                ExactDyadic wxEx = p1.ExactB * p2.ExactC - p2.ExactB * p1.ExactC;
+                ExactDyadic wyEx = p2.ExactA * p1.ExactC - p1.ExactA * p2.ExactC;
+                wx = wxEx.M.IsZero ? ExactInterval.Of(0.0) : CertifiedBigIntRatioInterval(wxEx.M, wxEx.M, BigInteger.One, -wxEx.E);
+                wy = wyEx.M.IsZero ? ExactInterval.Of(0.0) : CertifiedBigIntRatioInterval(wyEx.M, wyEx.M, BigInteger.One, -wyEx.E);
+
+                if (maxRadicalBits >= 128) {
+                    var uTerms = new RadicalTerm[2];
+                    uTerms[0] = p2.ScaleL(p1.ExactB);
+                    uTerms[1] = p1.ScaleL(-p2.ExactB);
+                    if (!EvalRawTermsP128(uTerms, 2, out BigInteger uxLo, out BigInteger uxHi, out int uxExp)) {
+                        ux = ExactInterval.Of(0.0);
+                    } else {
+                        ExactInterval uxTight = CertifiedBigIntRatioInterval(uxLo, uxHi, BigInteger.One, 128 - uxExp);
+                        double lo = Math.Max(ux.Lo, uxTight.Lo), hi = Math.Min(ux.Hi, uxTight.Hi);
+                        if (lo <= hi) ux = new ExactInterval(lo, hi);
+                    }
+
+                    uTerms[0] = p1.ScaleL(p2.ExactA);
+                    uTerms[1] = p2.ScaleL(-p1.ExactA);
+                    if (!EvalRawTermsP128(uTerms, 2, out BigInteger uyLo, out BigInteger uyHi, out int uyExp)) {
+                        uy = ExactInterval.Of(0.0);
+                    } else {
+                        ExactInterval uyTight = CertifiedBigIntRatioInterval(uyLo, uyHi, BigInteger.One, 128 - uyExp);
+                        double lo = Math.Max(uy.Lo, uyTight.Lo), hi = Math.Min(uy.Hi, uyTight.Hi);
+                        if (lo <= hi) uy = new ExactInterval(lo, hi);
+                    }
+                }
+            }
+
+            if (d.Sign() == 0 || d.Sign() == 2)
+                return default(CornerRay);
+
+            ExactInterval x0, y0;
+            if (!p1.IsVertical && !p2.IsVertical && p1.V.x == p2.U.x && p1.V.y == p2.U.y) {
+                x0 = ExactInterval.Of(p1.V.x);
+                y0 = ExactInterval.Of(p1.V.y);
+            } else if (p1.IsVertical && !p2.IsVertical && (p1.V.x != p1.U.x || p1.V.y != p1.U.y) &&
+                       p1.U.x == p2.U.x && p1.U.y == p2.U.y) {
+                x0 = ExactInterval.Of(p2.U.x);
+                y0 = ExactInterval.Of(p2.U.y);
+            } else {
+                x0 = wx / d;
+                y0 = wy / d;
+            }
+            ExactInterval vx = (-ux) / d;
+            ExactInterval vy = (-uy) / d;
+            bool finite =
+                MathUtil.IsFinite(x0.Lo) && MathUtil.IsFinite(x0.Hi) &&
+                MathUtil.IsFinite(y0.Lo) && MathUtil.IsFinite(y0.Hi) &&
+                MathUtil.IsFinite(vx.Lo) && MathUtil.IsFinite(vx.Hi) &&
+                MathUtil.IsFinite(vy.Lo) && MathUtil.IsFinite(vy.Hi);
+            return new CornerRay(x0, y0, vx, vy, finite);
+        }
+
+        /// <summary>
         /// Converts a certified BigInteger interval <c>[lo / den, hi / den]</c> (with <c>den &gt; 0</c>)
         /// into a sound outward-rounded <see cref="ExactInterval"/>.
         /// </summary>
