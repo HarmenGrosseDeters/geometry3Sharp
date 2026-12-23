@@ -10,7 +10,8 @@ namespace g3
         /// Remesher.KeepNarrowGaps is on, smoothing speed 0.5, and <see cref="Run(DMesh3, Func{DMesh3, Remesher}, Action{Remesher}, int)"/>
         /// removes crossings that the input did not have. A plain Remesher without held edges eats walls thinner than the edge length away from their rims.
         /// Check <paramref name="report"/>.Loss: round struts and pins thinner than an edge have no sharp edge to hold and can still lose volume. SurfaceLost
-        /// is set above 25 % only, VolumeRatio always has the number; use a shorter edge length for those. An empty mesh stays empty.
+        /// is set above 25 % only; the numbers are in VolumeRatio (closed meshes), WorstPartVolumeRatio (closed parts) and WorstPartAreaRatio (open parts). Use a
+        /// shorter edge length for those. An empty mesh stays empty.
         /// </summary>
         /// <param name="targetEdgeLength">finite and above 0, else ArgumentOutOfRangeException</param>
         /// <param name="report">the marks of the result: what it lost, and what the guard did</param>

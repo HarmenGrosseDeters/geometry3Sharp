@@ -104,9 +104,77 @@ namespace geometry3Sharp.Tests
             g.Generate();
             DMesh3 sheet = g.MakeDMesh(), result = new DMesh3(sheet);
             GuardedRemesh.Remesh(result, Edge, out GuardedRemeshReport report);
-            double area(DMesh3 m) { double a = 0; foreach (int t in m.TriangleIndices()) a += m.GetTriArea(t); return a; }
-            Assert.InRange(area(result), 1 - 1e-9, 1 + 1e-9);
-            Assert.False(report.Loss.SurfaceLost);
+            Assert.InRange(Area(result), 1 - 1e-9, 1 + 1e-9);
+            Assert.True(!report.Loss.SurfaceLost && Math.Abs(report.Loss.WorstPartAreaRatio - 1) < 1e-9);
+        }
+
+        // a flat round disc of rings x slices, z = height
+        static void AddDisc(DMesh3 m, double radius, double height, int rings = 4, int slices = 24)
+        {
+            int centre = m.AppendVertex(new Vector3d(0, 0, height)), first = m.VertexCount;
+            for (int r = 1; r <= rings; ++r)
+                for (int i = 0; i < slices; ++i)
+                    m.AppendVertex(new Vector3d(radius * r / rings * Math.Cos(2 * Math.PI * i / slices), radius * r / rings * Math.Sin(2 * Math.PI * i / slices), height));
+            for (int i = 0; i < slices; ++i) {
+                int j = (i + 1) % slices;
+                m.AppendTriangle(centre, first + i, first + j);
+                for (int r = 0; r + 1 < rings; ++r) {
+                    int a = first + r * slices;
+                    m.AppendTriangle(a + i, a + slices + i, a + slices + j);
+                    m.AppendTriangle(a + i, a + slices + j, a + j);
+                }
+            }
+        }
+
+        static double Area(DMesh3 m) { double a = 0; foreach (int t in m.TriangleIndices()) a += m.GetTriArea(t); return a; }
+
+        /// <summary> a small open disc beside a large sheet can end as one triangle within an edge length of all its points: its area tells </summary>
+        [Theory]
+        [InlineData(0.1, true)]
+        [InlineData(0.3, true)]
+        [InlineData(2, false)]
+        public void OpenDisc_IsJudgedByItsArea(double radius, bool lost)
+        {
+            var g = new GriddedRectGenerator { Width = (float)(10 * Edge), Height = (float)(10 * Edge), EdgeVertices = 11 };
+            g.Generate();
+            DMesh3 input = g.MakeDMesh();
+            double sheet = Area(input);
+            AddDisc(input, radius * Edge, 5 * Edge);
+            var result = new DMesh3(input);
+            GuardedRemesh.Remesh(result, Edge, out GuardedRemeshReport report);
+            double ratio = (Area(result) - sheet) / (Area(input) - sheet);      // (the sheet keeps its area)
+            Assert.Equal(ratio, report.Loss.WorstPartAreaRatio, 6);
+            Assert.True(ratio < 0.1 == lost && report.Loss.SurfaceLost == lost && report.Loss.PartsLost == (lost ? 1 : 0) && report.Loss.PartsNotMeasured == 0, $"{ratio}");
+            Assert.True(!lost || report.Loss.InputDistanceFound < Edge);        // (so the distance does not mark it)
+            Assert.True(double.IsNaN(report.Loss.VolumeRatio) && double.IsNaN(report.Loss.WorstPartVolumeRatio));
+        }
+
+        /// <summary> two coarse concentric balls 0.0025 apart cross after a plain remesh; the guard, with its full budget, gives them back without a crossing </summary>
+        [Fact]
+        public void CrossingsAreRemoved()
+        {
+            var input = new DMesh3();
+            foreach (double radius in new[] { 0.5, 0.4975 }) {
+                var g = new Sphere3Generator_NormalizedCube { EdgeVertices = 8, Radius = radius };
+                g.Generate();
+                DMesh3 ball = g.MakeDMesh();
+                if (radius < 0.5) ball.ReverseOrientation();
+                new MeshEditor(input).AppendMesh(ball);
+            }
+            Assert.False(MeshRepairMetrics.HasSelfIntersections(input));
+            var result = new DMesh3(input);
+            Assert.Equal(GuardedRemeshStatus.GuardedRerun, GuardedRemesh.Remesh(result, 0.1, out GuardedRemeshReport _));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(result, true));
+        }
+
+        [Fact]
+        public void LimitsOfTheAngle()
+        {
+            foreach (double angle in new[] { 0.0, 180 }) {
+                DMesh3 m = Rod(0.1, 14, 10);
+                GuardedRemesh.Remesh(m, 0.06, out GuardedRemeshReport _, 7, angle);
+                Assert.True(m.IsClosed());
+            }
         }
 
         [Fact]
