@@ -117,6 +117,104 @@ namespace geometry3Sharp.Tests
             Assert.True(o.MissingBound < 0.3 * Ad);
         }
 
+        // #2623: a cube with a flange of 2 m + t: its inset by 1 has a sheet of the thickness t that reaches 4 out (cell 0.25). Too thin to be found, so it must be reported
+        static DMesh3 CubeWithFlange(double t)
+        {
+            var u = new ExactMeshBoolean(Box(0, 0, 0, 8, 8, 8), Box(7, 0, 3, 13, 8, 5 + t), ExactMeshBoolean.Operations.Union) { SafeRounding = true };
+            Assert.True(u.Compute());
+            return u.Result;
+        }
+
+        [Theory]
+        [InlineData(0.0001)]
+        [InlineData(0.001)]     // 0.004 cells
+        [InlineData(0.003)]
+        public void SheetTooThinToRefine_IsNeverComplete(double t)
+        {
+            MeshOffset o = Run(CubeWithFlange(t), -1, true, true);
+            Assert.False(o.SurfaceComplete || o.BandCertified);
+            Assert.True(o.MissingThinPoints > 100, $"{o.MissingThinPoints}");
+            var tree = new DMeshAABBTree3(o.Result, true);
+            double end = 0;         // the far edge of the sheet, x = 12
+            for (double y = 1; y <= 7; y += 0.25) { tree.FindNearestTriangle(new Vector3d(12, y, 4), out double sq); end = Math.Max(end, Math.Sqrt(sq)); }
+            Assert.True(end > 3);
+            Assert.InRange(o.MissingThinDistance, end - 0.25, end + 1e-9);
+            Assert.True(o.MissingBound >= end, $"{o.MissingBound} {end}");
+        }
+
+        // the same with walls of strips 0.01 wide (0.04 cells): each patch lies in front of several triangles
+        [Fact]
+        public void SheetTooThinToRefine_BetweenNarrowTriangles_IsNeverComplete()
+        {
+            const int N = 300;
+            var m = new DMesh3();
+            for (int i = 0; i <= N; ++i)
+                foreach (var (y, z) in new[] { (0.0, 0.0), (3.0, 0.0), (3.0, 2.001), (0.0, 2.001) }) m.AppendVertex(new Vector3d(3.0 * i / N, y, z));
+            void quad(int a, int b, int c, int d) { m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d); }
+            for (int i = 0; i < N; ++i)
+                for (int k = 0; k < 4; ++k) quad(4 * i + k, 4 * i + (k + 1) % 4, 4 * i + 4 + (k + 1) % 4, 4 * i + 4 + k);
+            quad(3, 2, 1, 0); quad(4 * N, 4 * N + 1, 4 * N + 2, 4 * N + 3);
+            if (MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x < 0) m.ReverseOrientation();
+            Assert.True(m.IsClosed());
+            new MeshEditor(m).AppendMesh(Box(5, 0, 0, 8, 3, 3));      // (keeps the result from being empty)
+            MeshOffset o = Run(m, -1, true, false);
+            Assert.False(o.SurfaceComplete);
+            Assert.True(o.MissingThinPoints > 100 && o.MissingThinDistance > 3, $"{o.MissingThinPoints} {o.MissingThinDistance}");
+        }
+
+        // two touching boxes, the second 2.001 thick: the offset of the shared face lies in the middle of the second one, thin, but on the wrong side
+        [Fact]
+        public void ThinSheetInsideATouchingPart_IsNotReported()
+        {
+            DMesh3 m = Box(0, 0, 0, 6, 6, 2);
+            new MeshEditor(m).AppendMesh(Box(0, 0, 2, 6, 6, 4.001));
+            MeshOffset o = Run(m, 1, true, false);
+            Assert.Equal(0, o.MissingThinPoints);
+            Assert.True(o.SurfaceComplete);
+        }
+
+        // a flange of exactly 2 leaves a sheet without volume, which is none
+        [Fact]
+        public void FlangeOfExactlyTwiceTheDistance_LeavesNoSheet()
+        {
+            MeshOffset o = Run(CubeWithFlange(0), -1, true, true);
+            Assert.True(o.BandCertified);
+            Assert.Equal(0, o.MissingThinPoints);
+            Assert.Equal(0, o.MissingThinDistance);
+        }
+
+        // the same outwards: two blocks with a gap of 2 + t between them keep a gap of t
+        [Fact]
+        public void GapTooThinToRefine_IsNeverComplete()
+        {
+            DMesh3 m = Box(0, 0, 0, 6, 6, 2);
+            new MeshEditor(m).AppendMesh(Box(0, 0, 4.001, 6, 6, 6));
+            MeshOffset o = Run(m, 1, true, true);
+            Assert.False(o.SurfaceComplete || o.BandCertified);
+            Assert.True(o.MissingThinPoints > 100 && o.MissingThinDistance > 2, $"{o.MissingThinPoints} {o.MissingThinDistance}");
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void SheetTooThinToRefine_InEveryFrame_SerialAgainAndCheckAlone(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 plain = CubeWithFlange(0.001), m = Invariance.Transformed(plain, s);
+            MeshOffset one = Run(plain, -1, true, false), o = Run(m, -s.Scale, true, false), serial = Run(m, -s.Scale, true, false, parallel: false);
+            Assert.False(o.SurfaceComplete);
+            Assert.True(o.MissingThinPoints > 100);
+            Assert.InRange(o.MissingThinDistance / s.Scale, one.MissingThinDistance - 0.3, one.MissingThinDistance + 0.3);
+            Assert.Equal(o.MissingThinPoints, serial.MissingThinPoints);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(o.MissingThinDistance), BitConverter.DoubleToInt64Bits(serial.MissingThinDistance));
+            if (name.StartsWith("scale 2^")) {
+                Assert.Equal(one.MissingThinPoints, o.MissingThinPoints);
+                Assert.Equal(one.MissingThinDistance * s.Scale, o.MissingThinDistance);
+            }
+            int points = o.MissingThinPoints;
+            o.Compute();
+            Assert.Equal(points, o.MissingThinPoints);
+        }
+
         // the face shared by two touching parts has its offset inside the other part: not offset surface, not missing
         [Fact]
         public void TouchingParts_TheirContactIsNotReported()

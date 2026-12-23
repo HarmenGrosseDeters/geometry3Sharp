@@ -114,16 +114,66 @@ namespace geometry3Sharp.Tests.Spatial
             Assert.True(with < 8 * without + 64, $"visited {with} with the outlier, {without} without");
         }
 
-        [Fact]
-        public void RemovingCoincidentItemsById_DoesNotWalkTheChain()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+QuadtreeReviewRegressionTests.`) still select them
+        public class WallClock
         {
-            // 200000 items at one position share one chain. Removing from its far end used to walk all of it each time.
-            var boxes = Enumerable.Repeat(new AxisAlignedBox2d(new Vector2d(1, 1)), 200000).ToArray();
-            var tree = new LooseQuadtree2d(boxes, false);
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            for (int i = 0; i < boxes.Length; ++i) Assert.True(tree.Remove(i));
-            Assert.True(watch.Elapsed.TotalSeconds < 5, $"took {watch.Elapsed.TotalSeconds} s");
-            Assert.Equal(0, tree.Count);
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class QuadtreeReviewRegressionTests
+            {
+                [Fact]
+                public void RemovingCoincidentItemsById_DoesNotWalkTheChain()
+                {
+                    // 200000 items at one position share one chain. Removing from its far end used to walk all of it each time.
+                    var boxes = Enumerable.Repeat(new AxisAlignedBox2d(new Vector2d(1, 1)), 200000).ToArray();
+                    var tree = new LooseQuadtree2d(boxes, false);
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    for (int i = 0; i < boxes.Length; ++i) Assert.True(tree.Remove(i));
+                    Assert.True(watch.Elapsed.TotalSeconds < 5, $"took {watch.Elapsed.TotalSeconds} s");
+                    Assert.Equal(0, tree.Count);
+                }
+
+                [Fact]
+                public void InsertAndRemove_OnACellThatCannotSplit_CostNoRefit()
+                {
+                    // All items share one cell at the depth limit, as a far point stretches the root. Its count alternates around a power
+                    // of two, where an insert tries to split: a refit each time would walk all of it.
+                    var random = new Random(2);
+                    var boxes = new List<AxisAlignedBox2d> { new AxisAlignedBox2d(new Vector2d(1e30, 1e30)) };
+                    for (int i = 0; i < 262144; ++i) {
+                        double x = random.NextDouble(), y = random.NextDouble();
+                        boxes.Add(new AxisAlignedBox2d(new Vector2d(x, y)));
+                    }
+                    var tree = new LooseQuadtree2d(boxes, false);
+                    AxisAlignedBox2d box = boxes[7];
+                    int id = 7;
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    for (int i = 0; i < 10000; ++i) {
+                        Assert.True(tree.Remove(id)); // by ID: removal by value has to look through the cell
+                        id = tree.Insert(box);
+                    }
+                    Assert.True(watch.Elapsed.TotalSeconds < 5, $"took {watch.Elapsed.TotalSeconds} s");
+                    Assert.Equal(boxes.Count, tree.Count);
+                }
+
+                [Fact]
+                public void ManyEqualItemsInsertedOneByOne_StayLinear_AndCanStillSplitLater()
+                {
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    AxisAlignedBox2d same = new AxisAlignedBox2d(new Vector2d(5, 5));
+                    var tree = new LooseQuadtree2d(new[] { new AxisAlignedBox2d(0, 0, 10, 10) }, false);
+                    for (int i = 0; i < 300000; ++i) tree.Insert(same);
+                    Assert.True(watch.Elapsed.TotalSeconds < 5, $"took {watch.Elapsed.TotalSeconds} s");
+
+                    // Different items arrive in the same cell: it splits at the next attempt, and every query stays right.
+                    var found = new List<int>();
+                    for (int i = 0; i < 300000; ++i) tree.Insert(new AxisAlignedBox2d(new Vector2d(5 + (i % 1000) * 1e-3, 5)));
+                    tree.QueryRectangle(same, found);
+                    Assert.Equal(300000 + 300 + 1, found.Count); // the big one, the equal ones, and those of i % 1000 == 0
+                    int visited = Visited(tree, new AxisAlignedBox2d(5.5, 5, 5.5005, 5));
+                    Assert.True(visited < 400000, $"visited {visited}");
+                }
+            }
         }
 
         [Fact]
@@ -544,29 +594,6 @@ namespace geometry3Sharp.Tests.Spatial
             Assert.Equal(new[] { 0 }, found);
         }
 
-        [Fact]
-        public void InsertAndRemove_OnACellThatCannotSplit_CostNoRefit()
-        {
-            // All items share one cell at the depth limit, as a far point stretches the root. Its count alternates around a power
-            // of two, where an insert tries to split: a refit each time would walk all of it.
-            var random = new Random(2);
-            var boxes = new List<AxisAlignedBox2d> { new AxisAlignedBox2d(new Vector2d(1e30, 1e30)) };
-            for (int i = 0; i < 262144; ++i) {
-                double x = random.NextDouble(), y = random.NextDouble();
-                boxes.Add(new AxisAlignedBox2d(new Vector2d(x, y)));
-            }
-            var tree = new LooseQuadtree2d(boxes, false);
-            AxisAlignedBox2d box = boxes[7];
-            int id = 7;
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            for (int i = 0; i < 10000; ++i) {
-                Assert.True(tree.Remove(id)); // by ID: removal by value has to look through the cell
-                id = tree.Insert(box);
-            }
-            Assert.True(watch.Elapsed.TotalSeconds < 5, $"took {watch.Elapsed.TotalSeconds} s");
-            Assert.Equal(boxes.Count, tree.Count);
-        }
-
         // ---- cost of equal items, and of cells one ulp wide
 
         struct RegionCounter : IQuadtreeVisitor2d
@@ -599,24 +626,6 @@ namespace geometry3Sharp.Tests.Spatial
             var tree = new LooseQuadtree2d();
             foreach (AxisAlignedBox2d box in boxes) tree.Insert(box);
             return tree;
-        }
-
-        [Fact]
-        public void ManyEqualItemsInsertedOneByOne_StayLinear_AndCanStillSplitLater()
-        {
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            AxisAlignedBox2d same = new AxisAlignedBox2d(new Vector2d(5, 5));
-            var tree = new LooseQuadtree2d(new[] { new AxisAlignedBox2d(0, 0, 10, 10) }, false);
-            for (int i = 0; i < 300000; ++i) tree.Insert(same);
-            Assert.True(watch.Elapsed.TotalSeconds < 5, $"took {watch.Elapsed.TotalSeconds} s");
-
-            // Different items arrive in the same cell: it splits at the next attempt, and every query stays right.
-            var found = new List<int>();
-            for (int i = 0; i < 300000; ++i) tree.Insert(new AxisAlignedBox2d(new Vector2d(5 + (i % 1000) * 1e-3, 5)));
-            tree.QueryRectangle(same, found);
-            Assert.Equal(300000 + 300 + 1, found.Count); // the big one, the equal ones, and those of i % 1000 == 0
-            int visited = Visited(tree, new AxisAlignedBox2d(5.5, 5, 5.5005, 5));
-            Assert.True(visited < 400000, $"visited {visited}");
         }
 
         [Fact]

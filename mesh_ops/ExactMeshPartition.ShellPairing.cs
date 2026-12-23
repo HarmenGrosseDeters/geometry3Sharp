@@ -1,0 +1,592 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Threading;
+
+namespace g3
+{
+    // pairing of half-edges into shells, shell nesting and cavity checks
+    public sealed partial class ExactMeshPartition
+    {
+        // (the ties of the radial order go by the index in matTris; audit_rounded_orientations builds matTris in the order of the complex's
+        // triangles, which build_complex_output appends in the same order, so the ties fall as in ExtractMaterial, which goes by the
+        // Complex triangle id; no sheet has the same material on both sides, so neither adds a triangle twice)
+        /// <summary>
+        /// #2205: pairs the half-edges of one material's triangles as ExtractMaterial does (opposite runs at a valence-2 edge, the exact
+        /// radial order at a non-manifold edge), joins paired triangles in <paramref name="triParent"/> (when given), and returns the
+        /// union-find over the triangle corners (3 t + slot) joined across each paired edge: the classes at a vertex are its fans.
+        /// </summary>
+        static int[] pair_material_edges(Vector3d[] pos, List<Index3i> matTris, int[] triParent)
+        {
+            return pair_material_edges(pos, null, matTris, triParent);
+        }
+
+        // (the pairing at a non-manifold edge: the rounded complex pairs by the radial order of its double positions (pos), the exact complex
+        // by that of the exact points (exactPoints, pair_nonmanifold_exact_edge); one of the two is given)
+        static int[] pair_material_edges(Vector3d[] pos, ExactComplexFans exactPoints, List<Index3i> matTris, int[] triParent)
+        {
+            int nT = matTris.Count;
+            var cornerParent = new int[3 * nT];
+            for (int i = 0; i < cornerParent.Length; ++i) cornerParent[i] = i;
+            ExactMeshEdgeGroups.GroupEdges(nT, (t) => matTris[t], out long[] edgeKeys, out int[] edgeTri);
+            var groupList = new List<int>();
+            var pairs = new List<Index2i>();
+            for (int g0 = 0, g1; g0 < edgeKeys.Length; g0 = g1) {
+                long key = edgeKeys[g0];
+                g1 = g0 + 1;
+                while (g1 < edgeKeys.Length && edgeKeys[g1] == key) g1++;
+                int u = (int)(key >> 32), v = (int)(key & 0xFFFFFFFFL);
+                groupList.Clear();
+                for (int g = g0; g < g1; ++g)
+                    if (groupList.Count == 0 || groupList[groupList.Count - 1] != edgeTri[g])
+                        groupList.Add(edgeTri[g]);
+
+                pairs.Clear();
+                if (groupList.Count == 2) {
+                    int ta = groupList[0], tb = groupList[1];
+                    if (tri_runs(matTris[ta], u, v) != tri_runs(matTris[tb], u, v))
+                        pairs.Add(new Index2i(ta, tb));
+                } else if (groupList.Count > 2) {
+                    if (exactPoints != null)
+                        pair_nonmanifold_exact_edge(exactPoints, matTris, groupList, u, v, pairs);
+                    else
+                        pair_nonmanifold_shell_edge(pos, matTris, groupList, u, v, null, pairs);
+                }
+                for (int pi = 0; pi < pairs.Count; ++pi) {
+                    int ta = pairs[pi].a, tb = pairs[pi].b;
+                    if (triParent != null) uf_union(triParent, ta, tb);
+                    uf_union(cornerParent, slot_of(matTris[ta], ta, u), slot_of(matTris[tb], tb, u));
+                    uf_union(cornerParent, slot_of(matTris[ta], ta, v), slot_of(matTris[tb], tb, v));
+                }
+            }
+            return cornerParent;
+        }
+
+        /// <summary>#2205: the vertices of <paramref name="matTris"/> with more than one fan (a), and their fan counts (b), in ascending vertex
+        /// order (null when there is none).</summary>
+        static List<Index2i> vertex_fans(List<Index3i> matTris, int[] cornerParent)
+        {
+            int nT = matTris.Count;
+            var seen = new HashSet<long>(EdgeKeyComparer.Instance);
+            var count = new Dictionary<int, int>();
+            List<int> multi = null;
+            for (int corner = 0; corner < 3 * nT; ++corner) {
+                Index3i t = matTris[corner / 3];
+                int vtx = corner % 3 == 0 ? t.a : (corner % 3 == 1 ? t.b : t.c);
+                if (!seen.Add(((long)vtx << 32) | (uint)uf_find(cornerParent, corner)))
+                    continue;
+                int c = count.TryGetValue(vtx, out int prev) ? prev + 1 : 1;
+                count[vtx] = c;
+                if (c == 2)
+                    add_sorted_unique(multi ?? (multi = new List<int>()), vtx);
+            }
+            if (multi == null)
+                return null;
+            var fans = new List<Index2i>(multi.Count);
+            foreach (int vtx in multi)
+                fans.Add(new Index2i(vtx, count[vtx]));
+            return fans;
+        }
+
+        /// <summary>#2205: the fans of <paramref name="matTris"/> at <paramref name="vtx"/>, each as the sorted ids of the other vertices of its
+        /// triangles there, in the order of their smallest corner.</summary>
+        static List<int[]> fan_neighbours(IReadOnlyList<Index3i> matTris, int[] cornerParent, int vtx)
+        {
+            var rootIdx = new Dictionary<int, int>();
+            var lists = new List<List<int>>();
+            for (int t = 0; t < matTris.Count; ++t) {
+                Index3i tt = matTris[t];
+                int k = tt.a == vtx ? 0 : tt.b == vtx ? 1 : tt.c == vtx ? 2 : -1;
+                if (k < 0) continue;
+                int root = uf_find(cornerParent, 3 * t + k);
+                if (!rootIdx.TryGetValue(root, out int fi)) {
+                    fi = lists.Count;
+                    rootIdx[root] = fi;
+                    lists.Add(new List<int>());
+                }
+                if (tt.a != vtx) add_sorted_unique(lists[fi], tt.a);
+                if (tt.b != vtx) add_sorted_unique(lists[fi], tt.b);
+                if (tt.c != vtx) add_sorted_unique(lists[fi], tt.c);
+            }
+            var fans = new List<int[]>(lists.Count);
+            for (int i = 0; i < lists.Count; ++i) fans.Add(lists[i].ToArray());
+            return fans;
+        }
+
+        /// <summary>
+        /// #2205: the fans per vertex of each material in the exact complex of a rounding (the global triangles of its sheets at the
+        /// exact points as doubles, with the global vertex ids that the rounded complex keeps), computed per material on demand.
+        /// </summary>
+        internal sealed class ExactComplexFans
+        {
+            readonly ExactMeshArrangement arr;
+            readonly IReadOnlyList<int> pointIds;
+            readonly ExactPoint3[] points;
+            readonly IReadOnlyList<Index3i> tris;
+            readonly IReadOnlyList<int> sheets;
+            readonly List<Index2i> sheetKeys;
+            readonly Dictionary<int, Dictionary<int, List<int[]>>> byMaterial = new Dictionary<int, Dictionary<int, List<int[]>>>();
+
+            /// <summary>
+            /// The vertices merged into each surviving vertex by the rounding (Policy R2's and the coupled escalation's MergedVerts: survivor
+            /// id -> every id merged into it, transitively; null entries for the others; the array is read when a pinch is judged, so the
+            /// coupled state's array, updated in place, is always current). Null: no merges.
+            /// </summary>
+            internal List<int>[] Merged;
+
+            /// <param name="arr">the arrangement whose points the global vertex ids name (pointIds[g]), so the radial order at a non-manifold
+            /// edge is decided on exact points</param>
+            /// <param name="tris">the triangles of the exact complex, in global vertex ids</param>
+            internal ExactComplexFans(ExactMeshArrangement arr, IReadOnlyList<int> pointIds, IReadOnlyList<Index3i> tris, IReadOnlyList<int> sheets, List<Index2i> sheetKeys)
+            {
+                this.arr = arr; this.pointIds = pointIds; this.tris = tris; this.sheets = sheets; this.sheetKeys = sheetKeys;
+            }
+
+            /// <param name="points">the exact point of each global vertex id</param>
+            internal ExactComplexFans(ExactPoint3[] points, IReadOnlyList<Index3i> tris, IReadOnlyList<int> sheets, List<Index2i> sheetKeys)
+            {
+                this.points = points; this.tris = tris; this.sheets = sheets; this.sheetKeys = sheetKeys;
+            }
+
+            /// <summary> the exact point of a global vertex id </summary>
+            internal ExactPoint3 Point(int g) => points != null ? points[g] : arr.Exact(pointIds[g]);
+
+            internal static ExactComplexFans OfSheets(ExactMeshArrangement arr, IReadOnlyList<int> pointIds, List<Index3i>[] sheetGlobalTris, List<Index2i> sheetKeys)
+            {
+                var tris = new List<Index3i>();
+                var sheets = new List<int>();
+                for (int s = 0; s < sheetGlobalTris.Length; ++s) {
+                    if (sheetGlobalTris[s] == null) continue;
+                    foreach (Index3i t in sheetGlobalTris[s]) { tris.Add(t); sheets.Add(s); }
+                }
+                return new ExactComplexFans(arr, pointIds, tris, sheets, sheetKeys);
+            }
+
+            /// <summary> the fans of a material at each of its vertices in the exact complex, as fan_neighbours gives them </summary>
+            internal Dictionary<int, List<int[]>> Of(int material)
+            {
+                if (byMaterial.TryGetValue(material, out Dictionary<int, List<int[]>> fans))
+                    return fans;
+                var matTris = new List<Index3i>();
+                for (int i = 0; i < tris.Count; ++i) {
+                    Index2i sk = sheetKeys[sheets[i]];
+                    Index3i t = tris[i];
+                    if (sk.a == material) matTris.Add(t);
+                    if (sk.b == material) matTris.Add(new Index3i(t.a, t.c, t.b));
+                }
+                int[] cornerParent = pair_material_edges(null, this, matTris, null);
+                var vertices = new List<int>();
+                var seen = new HashSet<int>();
+                foreach (Index3i t in matTris) {
+                    if (seen.Add(t.a)) vertices.Add(t.a);
+                    if (seen.Add(t.b)) vertices.Add(t.b);
+                    if (seen.Add(t.c)) vertices.Add(t.c);
+                }
+                fans = new Dictionary<int, List<int[]>>(vertices.Count);
+                foreach (int vtx in vertices)
+                    fans[vtx] = fan_neighbours(matTris, cornerParent, vtx);
+                byMaterial[material] = fans;
+                return fans;
+            }
+
+            // the surviving vertex of each merged one (built per call: the coupled state's array changes in place between audits)
+            Dictionary<int, int> merged_into()
+            {
+                var into = new Dictionary<int, int>();
+                if (Merged != null)
+                    for (int keep = 0; keep < Merged.Length; ++keep)
+                        if (Merged[keep] != null)
+                            foreach (int drop in Merged[keep]) into[drop] = keep;
+                return into;
+            }
+
+            /// <summary>
+            /// Whether the pinch of <paramref name="material"/> at <paramref name="vtx"/> of the rounded complex, with the fans
+            /// <paramref name="roundedFans"/> (fan_neighbours), is one the exact complex has: for one exact vertex of vtx's merge class, every
+            /// rounded fan comes from its own exact fan there. A rounded fan comes from an exact fan when it has a vertex that only that exact
+            /// fan has there, and none that only another one has; the exact ids are mapped to their survivors (the rounding keeps the global
+            /// ids of the vertices it does not merge; the Stage 1 repair moves or removes only vertices inside a sheet, and new vertices match
+            /// nothing). A vertex of two exact fans (an edge pinch) credits neither, so a rounded fan with only such vertices, or with vertices
+            /// of two exact fans (glued together by the rounding), comes from none. Two rounded fans from one exact fan, a rounded fan from
+            /// none, or fans from two exact vertices that the rounding merged are a contact the rounding made (conservative: refused rather
+            /// than called clean).
+            /// </summary>
+            internal bool IsExactPinch(int material, int vtx, List<int[]> roundedFans)
+            {
+                Dictionary<int, List<int[]>> exactByVertex = Of(material);
+                Dictionary<int, int> into = merged_into();
+                var classMembers = new List<int> { vtx };
+                if (Merged != null && vtx < Merged.Length && Merged[vtx] != null)
+                    for (int k = 0; k < Merged[vtx].Count; ++k) classMembers.Add(Merged[vtx][k]);
+                // one exact vertex of the class must have all the contacts: fans of two different exact vertices that the rounding merged
+                // were not in contact before (the merge made the pinch)
+                foreach (int member in classMembers) {
+                    if (!exactByVertex.TryGetValue(member, out List<int[]> fansAt)) continue;
+                    // the exact fan that alone has each (mapped) vertex there; -1 for a vertex of two exact fans
+                    var owner = new Dictionary<int, int>();
+                    for (int j = 0; j < fansAt.Count; ++j)
+                        foreach (int w in fansAt[j]) {
+                            int sw = into.TryGetValue(w, out int k) ? k : w;
+                            if (!owner.TryGetValue(sw, out int o)) owner[sw] = j;
+                            else if (o != j) owner[sw] = -1;
+                        }
+                    var used = new bool[fansAt.Count];
+                    bool all = true;
+                    for (int i = 0; i < roundedFans.Count && all; ++i) {
+                        int from = -1;
+                        foreach (int x in roundedFans[i]) {
+                            if (!owner.TryGetValue(x, out int o) || o < 0) continue;
+                            if (from < 0) from = o;
+                            else if (from != o) { from = -1; break; }
+                        }
+                        // each rounded fan has at most one exact fan it can come from, so the assignment needs no matching
+                        if (from < 0 || used[from]) all = false;
+                        else used[from] = true;
+                    }
+                    if (all)
+                        return true;
+                }
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// #2203: sorts the correctly nested cavity shells of one material (nested in an odd number of its shells, of the expected
+        /// negative exact volume) by what ExtractMaterial and MeshRobustRepair.NotCleanReason make of them.
+        /// - touching: the cavity shares a vertex of the complex with a shell that contains it. The extraction splits that vertex into
+        ///   two at one position, a contact ("self-intersections"). The exact partition is valid there, as at an edge contact (which the
+        ///   radial pairing joins into one shell, so it never gets here) and at a pinch between cells: the #2205 decision of the owner
+        ///   keeps such exact contacts as valid output. They are returned for thin-cell absorption only. Decided on the vertex ids, so exactly.
+        /// - unclean: the other cavities when the floating-point nesting test of NotCleanReason
+        ///   (MeshPostRepairCleanup.FindInvertedComponents: interior samples and winding numbers) cannot see them nested, as one thinner
+        ///   than the ulp of its coordinates ("inside-out components"). The test runs once per material, on all its shells as separate
+        ///   components (as ExtractMaterial gives them; it nests a touching cavity, also a sub-ulp one), so no tolerance of its own enters.
+        ///   It answers for the material, not per shell: when it
+        ///   fires, every non-touching cavity is returned. A shell that is not 2-manifold on its own (a pinch inside one shell) cannot be
+        ///   built for the test: then those cavities are returned too (refused rather than called clean).
+        /// Both lists are in ascending shell order.
+        /// </summary>
+        static void cavities_not_clean_after_extraction(Vector3d[] pos, List<List<Index3i>> shells, List<(int Shell, List<int> Enclosers)> cavities,
+            out List<int> unclean, out List<int> touchingShells)
+        {
+            unclean = new List<int>();
+            touchingShells = new List<int>();
+            var isTouching = new bool[shells.Count];
+            int remaining = 0;
+            for (int ci = 0; ci < cavities.Count; ++ci) {
+                var cav = cavities[ci];
+                var cavityVerts = new HashSet<int>();
+                foreach (Index3i t in shells[cav.Shell]) {
+                    cavityVerts.Add(t.a); cavityVerts.Add(t.b); cavityVerts.Add(t.c);
+                }
+                bool touches = false;
+                foreach (int o in cav.Enclosers) {
+                    foreach (Index3i t in shells[o])
+                        if (cavityVerts.Contains(t.a) || cavityVerts.Contains(t.b) || cavityVerts.Contains(t.c)) {
+                            touches = true;
+                            break;
+                        }
+                    if (touches) break;
+                }
+                if (touches) {
+                    isTouching[cav.Shell] = true;
+                    touchingShells.Add(cav.Shell);
+                } else
+                    remaining++;
+            }
+            if (remaining == 0)
+                return;
+            // all shells of the material as separate components, in the order of the shell list (deterministic)
+            var mesh = new DMesh3();
+            bool built = true;
+            for (int k = 0; k < shells.Count && built; ++k) {
+                var map = new Dictionary<int, int>();
+                foreach (Index3i t in shells[k]) {
+                    int a = map_shell_vertex(mesh, map, pos, t.a), b = map_shell_vertex(mesh, map, pos, t.b), c = map_shell_vertex(mesh, map, pos, t.c);
+                    if (mesh.AppendTriangle(a, b, c) < 0) {
+                        built = false;
+                        break;
+                    }
+                }
+            }
+            bool fires = !built || (gs.MeshRobustRepair.FindDefects(mesh, false) & gs.MeshRobustRepair.Defects.InsideOutComponents) != 0;
+            if (!fires)
+                return;
+            for (int ci = 0; ci < cavities.Count; ++ci)
+                if (!isTouching[cavities[ci].Shell])
+                    unclean.Add(cavities[ci].Shell);
+        }
+
+        static int map_shell_vertex(DMesh3 mesh, Dictionary<int, int> map, Vector3d[] pos, int v)
+        {
+            if (!map.TryGetValue(v, out int id)) {
+                id = mesh.AppendVertex(pos[v]);
+                map[v] = id;
+            }
+            return id;
+        }
+
+        static int exact_volume_sign_of_tris(Vector3d[] pos, List<Index3i> tris, out AxisAlignedBox3d box)
+        {
+            box = AxisAlignedBox3d.Empty;
+            int nT = tris.Count;
+            if (nT == 0) return 0;
+
+            var localMap = new Dictionary<int, int>(nT);
+            var localVerts = new List<Vector3d>(nT);
+            var corners = new int[3 * nT];
+            for (int i = 0; i < nT; ++i) {
+                Index3i t = tris[i];
+                for (int k = 0; k < 3; ++k) {
+                    int gv = k == 0 ? t.a : (k == 1 ? t.b : t.c);
+                    int lv;
+                    if (!localMap.TryGetValue(gv, out lv)) {
+                        lv = localVerts.Count;
+                        localMap[gv] = lv;
+                        Vector3d p = pos[gv];
+                        localVerts.Add(p);
+                        box.Contain(p);
+                    }
+                    corners[3 * i + k] = lv;
+                }
+            }
+            var xyz = new double[3 * localVerts.Count];
+            for (int i = 0; i < localVerts.Count; ++i) {
+                Vector3d p = localVerts[i];
+                xyz[3 * i] = p.x;
+                xyz[3 * i + 1] = p.y;
+                xyz[3 * i + 2] = p.z;
+            }
+            return ExactPredicates.VolumeSign(xyz, corners);
+        }
+
+        // Exact nesting test: tests whether closed shell inner lies strictly inside closed shell outer using
+        // ExactRayTriangle.RayHitPerturbedDirection from a sample point of inner disjoint from outer's surface.
+        static bool shell_is_inside_other_exact(Vector3d[] pos, List<Index3i> inner, List<Index3i> outer, AxisAlignedBox3d outerBox)
+        {
+            var outerVerts = new HashSet<int>();
+            for (int i = 0; i < outer.Count; ++i) {
+                Index3i t = outer[i];
+                outerVerts.Add(t.a); outerVerts.Add(t.b); outerVerts.Add(t.c);
+            }
+
+            // First try a vertex of inner not in outer; fallback to triangle centroids if all vertices of inner touch outer.
+            var seen = new HashSet<int>();
+            for (int i = 0; i < inner.Count; ++i) {
+                Index3i t = inner[i];
+                for (int k = 0; k < 3; ++k) {
+                    int gv = k == 0 ? t.a : (k == 1 ? t.b : t.c);
+                    if (!seen.Add(gv) || outerVerts.Contains(gv)) continue;
+                    Vector3d p = pos[gv];
+                    if (!box_contains(outerBox, p))
+                        return false;
+                    int parity;
+                    if (try_exact_ray_parity(pos, p, outer, out parity))
+                        return (parity & 1) == 1;
+                }
+            }
+            for (int i = 0; i < inner.Count; ++i) {
+                Index3i t = inner[i];
+                Vector3d c = (pos[t.a] + pos[t.b] + pos[t.c]) * (1.0 / 3.0);
+                if (!is_finite_vec(c)) continue;
+                if (!box_contains(outerBox, c))
+                    return false;
+                int parity;
+                if (try_exact_ray_parity(pos, c, outer, out parity))
+                    return (parity & 1) == 1;
+            }
+            return false;
+        }
+
+        static bool try_exact_ray_parity(Vector3d[] pos, Vector3d origin, List<Index3i> shell, out int hits)
+        {
+            Vector3d dir = new Vector3d(1, 0, 0);
+            hits = 0;
+            for (int i = 0; i < shell.Count; ++i) {
+                Index3i t = shell[i];
+                int r = ExactRayTriangle.RayHitPerturbedDirection(origin, dir, pos[t.a], pos[t.b], pos[t.c]);
+                if (r == ExactRayTriangle.AtOrigin)
+                    return false;
+                if (r == ExactRayTriangle.Ahead)
+                    hits++;
+            }
+            return true;
+        }
+
+        // Exact radial edge pairing on rounded coordinates for audit_rounded_orientations (insertion sort avoids extra Array.Sort sites).
+        static void pair_nonmanifold_shell_edge(Vector3d[] pos, List<Index3i> tris, List<int> list, int u, int v, int[] triParent, List<Index2i> pairsOut = null)
+        {
+            Vector3d pu = pos[u], pv = pos[v];
+            if (compare_vec(pu, pv) > 0) {
+                int tmp = u; u = v; v = tmp;
+                Vector3d tv = pu; pu = pv; pv = tv;
+            }
+
+            int n = list.Count;
+            var opp = new Vector3d[n];
+            var dir = new int[n];
+            for (int i = 0; i < n; ++i) {
+                Index3i t = tris[list[i]];
+                int ov = t.a ^ t.b ^ t.c ^ u ^ v;
+                opp[i] = pos[ov];
+                dir[i] = tri_runs(t, u, v) ? 1 : -1;
+            }
+
+            int refIdx = 0, projAxis = 2, refSign2d = 0;
+            for (int ri = 0; ri < n && refSign2d == 0; ++ri) {
+                for (int ax = 0; ax < 3; ++ax) {
+                    int s = ExactPredicates.Orient2d(proj_drop_axis(pu, ax), proj_drop_axis(pv, ax), proj_drop_axis(opp[ri], ax));
+                    if (s != 0) { refIdx = ri; projAxis = ax; refSign2d = s; break; }
+                }
+            }
+            Vector2d pu2 = proj_drop_axis(pu, projAxis);
+            Vector2d pv2 = proj_drop_axis(pv, projAxis);
+
+            var half = new int[n];
+            for (int i = 0; i < n; ++i) {
+                if (i == refIdx) { half[i] = 0; continue; }
+                int o = ExactPredicates.Orient3d(pu, pv, opp[refIdx], opp[i]);
+                if (o > 0) half[i] = 1;
+                else if (o < 0) half[i] = 3;
+                else {
+                    int s = ExactPredicates.Orient2d(pu2, pv2, proj_drop_axis(opp[i], projAxis));
+                    half[i] = (s * refSign2d >= 0) ? 0 : 2;
+                }
+            }
+
+            var ord = new int[n];
+            for (int i = 0; i < n; ++i) ord[i] = i;
+            for (int i = 1; i < n; ++i) {
+                int keyIdx = ord[i];
+                int j = i - 1;
+                while (j >= 0) {
+                    int a = ord[j], b = keyIdx;
+                    int cmp = half[a].CompareTo(half[b]);
+                    if (cmp == 0 && (half[a] & 1) == 1) {
+                        int o = ExactPredicates.Orient3d(pu, pv, opp[a], opp[b]);
+                        if (o != 0) cmp = -o;
+                    }
+                    if (cmp == 0) cmp = list[a].CompareTo(list[b]);
+                    if (cmp <= 0) break;
+                    ord[j + 1] = ord[j];
+                    j--;
+                }
+                ord[j + 1] = keyIdx;
+            }
+
+            var used = new bool[n];
+            for (int k = 0; k < n; ++k) {
+                int idx = ord[k];
+                if (dir[idx] <= 0 || used[k]) continue;
+                int prev = (k - 1 + n) % n;
+                int pIdx = ord[prev];
+                if (dir[pIdx] < 0 && !used[prev]) {
+                    if (triParent != null) uf_union(triParent, list[idx], list[pIdx]);
+                    pairsOut?.Add(new Index2i(list[idx], list[pIdx]));
+                    used[k] = true; used[prev] = true;
+                }
+            }
+        }
+
+        /// <summary>
+        /// #2205: the radial pairing of pair_nonmanifold_shell_edge at a non-manifold edge of the exact complex, decided on the exact points:
+        /// orient3d is the sign of the homogeneous 4 x 4 determinant (ExactLimbSigns.Det4, which is -orient3d of ExactPredicates), and the
+        /// coplanar case's projection test is the same determinant with the fourth point pu + e_axis (its sign convention per axis cancels
+        /// in the comparison with the reference, as in the double version). The edge is directed by ascending global id and ties go by
+        /// the triangle order, so the pairing depends only on the exact geometry and the ids.
+        /// </summary>
+        static void pair_nonmanifold_exact_edge(ExactComplexFans exact, List<Index3i> tris, List<int> list, int u, int v, List<Index2i> pairsOut)
+        {
+            if (u > v) { int tmp = u; u = v; v = tmp; }
+            ExactPoint3 pu = exact.Point(u), pv = exact.Point(v);
+            int n = list.Count;
+            var opp = new ExactPoint3[n];
+            var dir = new int[n];
+            for (int i = 0; i < n; ++i) {
+                Index3i t = tris[list[i]];
+                opp[i] = exact.Point(t.a ^ t.b ^ t.c ^ u ^ v);
+                dir[i] = tri_runs(t, u, v) ? 1 : -1;
+            }
+
+            int refIdx = 0, projAxis = 2, refSign2d = 0;
+            for (int ri = 0; ri < n && refSign2d == 0; ++ri) {
+                for (int ax = 0; ax < 3; ++ax) {
+                    int s = exact_orient_axis(pu, pv, opp[ri], ax);
+                    if (s != 0) { refIdx = ri; projAxis = ax; refSign2d = s; break; }
+                }
+            }
+
+            var half = new int[n];
+            for (int i = 0; i < n; ++i) {
+                if (i == refIdx) { half[i] = 0; continue; }
+                int o = exact_orient3d(pu, pv, opp[refIdx], opp[i]);
+                if (o > 0) half[i] = 1;
+                else if (o < 0) half[i] = 3;
+                else half[i] = (exact_orient_axis(pu, pv, opp[i], projAxis) * refSign2d >= 0) ? 0 : 2;
+            }
+
+            var ord = new int[n];
+            for (int i = 0; i < n; ++i) ord[i] = i;
+            for (int i = 1; i < n; ++i) {
+                int keyIdx = ord[i];
+                int j = i - 1;
+                while (j >= 0) {
+                    int a = ord[j], b = keyIdx;
+                    int cmp = half[a].CompareTo(half[b]);
+                    if (cmp == 0 && (half[a] & 1) == 1) {
+                        int o = exact_orient3d(pu, pv, opp[a], opp[b]);
+                        if (o != 0) cmp = -o;
+                    }
+                    if (cmp == 0) cmp = list[a].CompareTo(list[b]);
+                    if (cmp <= 0) break;
+                    ord[j + 1] = ord[j];
+                    j--;
+                }
+                ord[j + 1] = keyIdx;
+            }
+
+            var used = new bool[n];
+            for (int k = 0; k < n; ++k) {
+                int idx = ord[k];
+                if (dir[idx] <= 0 || used[k]) continue;
+                int prev = (k - 1 + n) % n;
+                int pIdx = ord[prev];
+                if (dir[pIdx] < 0 && !used[prev]) {
+                    pairsOut.Add(new Index2i(list[idx], list[pIdx]));
+                    used[k] = true; used[prev] = true;
+                }
+            }
+        }
+
+        // ExactPredicates.Orient3d(a, b, c, d) = sign(((b - a) x (c - a)) . (d - a)) of exact points: the homogeneous Det4 of the rows a, b,
+        // c, d is -((b - a) x (c - a)) . (d - a) times the (positive) weights
+        internal static int exact_orient3d(ExactPoint3 a, ExactPoint3 b, ExactPoint3 c, ExactPoint3 d)
+        {
+            return -ExactLimbSigns.Det4(a, b, c, d);
+        }
+
+        // the orientation of a, b, c seen along the axis: exact_orient3d(a, b, c, a + e_axis)
+        static int exact_orient_axis(ExactPoint3 a, ExactPoint3 b, ExactPoint3 c, int axis)
+        {
+            ExactPoint3 d = ExactPoint3.CreateUnreduced(
+                axis == 0 ? a.X + a.W : a.X, axis == 1 ? a.Y + a.W : a.Y, axis == 2 ? a.Z + a.W : a.Z, a.W);
+            return exact_orient3d(a, b, c, d);
+        }
+
+        static bool shares_all_three(Index3i a, Index3i b)
+        {
+            int a0, a1, a2, b0, b1, b2;
+            sort3(a.a, a.b, a.c, out a0, out a1, out a2);
+            sort3(b.a, b.b, b.c, out b0, out b1, out b2);
+            return a0 == b0 && a1 == b1 && a2 == b2;
+        }
+
+        static int compare_sheet_key(Index2i a, Index2i b)
+        {
+            int c = a.a.CompareTo(b.a);
+            return c != 0 ? c : a.b.CompareTo(b.b);
+        }
+    }
+}

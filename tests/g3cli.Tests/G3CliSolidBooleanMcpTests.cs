@@ -229,6 +229,18 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Report_SaysWhatTheRepairDidWithInnerShells()
+        {
+            var report = new SolidBooleanReport();
+            report.RepairedInputs.Add(new SolidBooleanInputRepair { Index = 1, Method = "MeshRobustRepair", UnclearHollowSpaces = 3, UnclearShellsFilled = 2, HollowSpacesPutBack = true });
+            JsonNode r = Assert.Single(Commands.SerializeSolidBooleanReport(report)["repaired_inputs"].AsArray());
+            Assert.Equal(1, I(r["index"]));
+            Assert.Equal(3, I(r["unclear_hollow_spaces"]));
+            Assert.Equal(2, I(r["unclear_shells_filled"]));
+            Assert.True(B(r["hollow_spaces_put_back"]));
+        }
+
+        [Fact]
         public void Mcp_WorkflowB_OutwardCavityWall_BlockedByStrictAgent_ThenFixedByOrientByNesting()
         {
             // Outer box [0, 4]^3 + outward inner cavity [1, 3]^3 (winding number 2 inside cavity)

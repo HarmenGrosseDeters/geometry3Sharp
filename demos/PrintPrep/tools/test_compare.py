@@ -151,6 +151,16 @@ class Report(unittest.TestCase):
         self.assertIn("not_clean (self-intersections) 1", text)
         self.assertIn("0 of 1 right", text)
 
+    def test_the_expected_verdicts_on_the_broken_cube(self):
+        def code(tool, reason):
+            with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+                path = os.path.join(d, "r.jsonl")
+                with open(path, "w") as f:
+                    f.write(json.dumps({"set": "canary", "model": "broken cube", "tool": tool, "reason": reason, "seconds": 1.0, "wall": 2.0}))
+                return c.report(path)
+        for tool, right in (("printprep repair", "flat_side"), ("printprep wrap", "hollow"), ("printprep prepare", "flat_side")):
+            self.assertEqual((code(tool, right), code(tool, "")), (0, 1), tool)
+
     def test_meshfix_counts_with_its_best_way(self):
         rows = [{"set": "a", "model": "1", "tool": t, "reason": r} for t, r in (("meshfix", "not_clean"), ("meshfix from file", "too_thin"), ("meshlab", ""))]
         self.assertEqual([r["reason"] for r in c.best_of(rows)], ["not_clean", "too_thin", "", "too_thin"])

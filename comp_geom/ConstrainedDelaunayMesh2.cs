@@ -98,6 +98,9 @@ namespace g3
         /// <summary> Internal block count override for tests (0 = automatic). </summary>
         internal int ForceBlocksForTests;
 
+        /// <summary> For tests: called between the partition of the points and the triangulation of the leaves (a test cancels there). </summary>
+        internal Action LeavesStartForTests;
+
         /// <summary> Diagnostic for tests: whether the last <see cref="Compute"/> call used Option C D&amp;C for its initial point triangulation. </summary>
         [ThreadStatic] internal static bool LastComputeUsedDivideAndConquerOnThisThread;
 
@@ -120,13 +123,15 @@ namespace g3
             int dcMinPts = divideAndConquerOverride == true ? Math.Max(2, ParallelMinPoints) : DelaunayMesh2.DefaultParallelMinPoints;
             int maxThreads = MaxThreads;
             int forceBlocks = ForceBlocksForTests;
+            Action leavesStart = LeavesStartForTests;
             return Preprocess(input, tolerance, WedgeTolerance, cancellationToken, (snapped, snap) => new Builder(snapped, ResolveCrossings, cancellationToken) {
                 OuterRingsCollapsed = snap?.OuterRingsCollapsed ?? false,
                 SnapRounded = snap != null,
                 UseDivideAndConquer = useDc,
                 DivideAndConquerMinPoints = dcMinPts,
                 MaxThreads = maxThreads,
-                ForceBlocksForTests = forceBlocks
+                ForceBlocksForTests = forceBlocks,
+                LeavesStartForTests = leavesStart
             }.Run(), decimalPlaces);
         }
 
@@ -477,6 +482,7 @@ namespace g3
             internal int DivideAndConquerMinPoints = DelaunayMesh2.DefaultParallelMinPoints;
             internal int MaxThreads;
             internal int ForceBlocksForTests;
+            internal Action LeavesStartForTests;
 
             internal Builder(ConstrainedMesh2Input input, bool resolve, CancellationToken cancel)
             {
@@ -648,6 +654,7 @@ namespace g3
             {
                 var items = DelaunayMesh2.PartitionAlternatingCutsPacked(buildPts, leafCount, runner, out var cuts, out var leafLo, out var leafHi);
                 cancel.ThrowIfCancellationRequested();
+                LeavesStartForTests?.Invoke();
                 var assembly = DelaunayMesh2.BuildAndAssembleFlatLeaves(items, cuts, leafLo, leafHi, runner, cancel);
                 return DelaunayMesh2.MergeTree(assembly, runner, cancel, out area);
             }

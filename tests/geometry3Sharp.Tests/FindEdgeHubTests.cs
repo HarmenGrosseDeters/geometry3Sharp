@@ -88,23 +88,32 @@ namespace geometry3Sharp.Tests
             CheckAllPairs(m);
         }
 
-        [Fact]
-        public void HubWithSmallestId_BuildAndCopyAreNotQuadratic()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+FindEdgeHubTests.`) still select them
+        public class WallClock
         {
-            double build = double.MaxValue, copy = double.MaxValue;
-            for (int k = 0; k < 3; ++k) {
-                var sw = Stopwatch.StartNew();
-                DMesh3 m = Fan(30000, 0);
-                build = Math.Min(build, sw.Elapsed.TotalMilliseconds);
-                m.RemoveTriangle(0, false);     // (a mesh without gaps is copied without searching edges)
-                var c = new DMesh3();
-                sw.Restart();
-                c.CompactCopy(m);
-                copy = Math.Min(copy, sw.Elapsed.TotalMilliseconds);
-                Assert.Equal(m.EdgeCount, c.EdgeCount);
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class FindEdgeHubTests
+            {
+                [Fact]
+                public void HubWithSmallestId_BuildAndCopyAreNotQuadratic()
+                {
+                    double build = double.MaxValue, copy = double.MaxValue;
+                    for (int k = 0; k < 3; ++k) {
+                        var sw = Stopwatch.StartNew();
+                        DMesh3 m = Fan(30000, 0);
+                        build = Math.Min(build, sw.Elapsed.TotalMilliseconds);
+                        m.RemoveTriangle(0, false);     // (a mesh without gaps is copied without searching edges)
+                        var c = new DMesh3();
+                        sw.Restart();
+                        c.CompactCopy(m);
+                        copy = Math.Min(copy, sw.Elapsed.TotalMilliseconds);
+                        Assert.Equal(m.EdgeCount, c.EdgeCount);
+                    }
+                    // (about 2000 ms each before, 10 ms after, 4 cores)
+                    Assert.True(build < 400 && copy < 400, $"fan of 30000 triangles: built in {build:F0} ms, copied in {copy:F0} ms");
+                }
             }
-            // (about 2000 ms each before, 10 ms after, 4 cores)
-            Assert.True(build < 400 && copy < 400, $"fan of 30000 triangles: built in {build:F0} ms, copied in {copy:F0} ms");
         }
     }
 }

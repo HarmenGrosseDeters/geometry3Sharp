@@ -222,7 +222,10 @@ namespace g3cli
             }
             if (!o.SelfIntersectionFree)
                 warnings.Add("the result has self-intersections that the repair could not remove");
-            if (!o.SurfaceComplete)
+            bool thinPart = o.MissingThinDistance > 0 && o.MissingBound >= o.MissingThinDistance;       // (it alone makes the result incomplete: no refinement finds it)
+            if (!o.SurfaceComplete && thinPart)
+                warnings.Add("a part of the offset surface that is much thinner than a cell is missing in the result: it is up to missing_thin_distance away; only a much smaller cell_size can bring it back");
+            if (!o.SurfaceComplete && (!thinPart || o.MissingPoints > 0))
                 warnings.Add((o.MissingPoints > 0 ? "a part of the offset surface is missing in the result (thinner than about a cell): it is up to missing_bound away"
                         : "the result is not proven to hold all of the offset surface: a part of it can be up to missing_bound away")
                     + (o.RefineMissingSurface ? "; a smaller cell_size can bring it back" : "; refine_missing_surface brings most such parts back (slower)"));
@@ -232,6 +235,7 @@ namespace g3cli
                 ["distance"] = distance, ["cell_size"] = o.UsedCellSize,
                 ["band_deviation"] = MeshReport.Num(o.BandDeviation), ["band_certified"] = o.BandCertified, ["uncertified_triangles"] = o.UncertifiedTriangles,
                 ["surface_complete"] = o.SurfaceComplete, ["missing_bound"] = MeshReport.Num(o.MissingBound), ["missing_points"] = o.MissingPoints,
+                ["missing_thin_points"] = o.MissingThinPoints, ["missing_thin_distance"] = MeshReport.Num(o.MissingThinDistance),
                 ["self_intersection_free"] = o.SelfIntersectionFree, ["enclosure_claim"] = bandFinite ? "band" : "none",
             };
             r["input_mesh"] = inputMetrics;

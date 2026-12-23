@@ -135,15 +135,16 @@ namespace gs
         }
 
         /// <summary> the first part (in the order of its first triangle) that the result does not reach (see AnyLost); null if none </summary>
-        public static Part FirstLost(List<Part> parts, DMesh3 result)
+        /// <param name="except"> parts that may be missing </param>
+        public static Part FirstLost(List<Part> parts, DMesh3 result, Func<Part, bool> except = null)
         {
             if (parts == null || parts.Count == 0)
                 return null;
             if (result.TriangleCount == 0)
-                return parts[0];
+                return except == null ? parts[0] : parts.Find(p => except(p) == false);
             var tree = new DMeshAABBTree3(result, true);
             foreach (Part part in parts)
-                if (present(part, tree) == false)
+                if (present(part, tree) == false && (except == null || except(part) == false))
                     return part;
             return null;
         }
