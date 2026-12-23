@@ -1522,7 +1522,8 @@ directions and sizes room times powers of two, so a 2^k scale gives the same res
   (the tunnel demo does, and its pinned result moved with the stage on). Set to true it runs without `StrictRounding` too: an unclean result can become clean, or stay unclean and be another mesh; a clean one is the same bit for bit.
 - `SolidBooleanPipeline`: off in every run of the route. After the last step that `AutomaticSteps` allows has failed with `RoundingNotClean` and a crossing or contact was left, the route is run once more with it on (step `ConflictSearch`). If that fails too, the
   first failure is the result.
-- `MeshMiteredOffset`: the same, one last run after its own repeats (`ConflictRuns`).
+- `MeshMiteredOffset`: the same, one last run after its own repeats (`ConflictRuns`), also where only degenerate triangles were left (#2641): the joint sample of 9.4 repairs them. Of 1,033 offsets of
+  generated blocks with a gently waved top 16 needed it, and all 16 succeed and pass the final check (`MeshMiteredOffsetDegenerateLeftTests`).
 - `MeshRobustRepair`, `MeshConvexDecomposition`, `MeshSheetExtension`, `ExactMeshMinkowskiSum`: off, because they go on from an unclean union in another way. `ExactMeshSweptVolume` has no such way (an unclean union is its failure), so it is on.
 
 **Result.** The terrain replay (`benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv --survey`): 6 failed chunks before, 2 after. The two are other causes:
