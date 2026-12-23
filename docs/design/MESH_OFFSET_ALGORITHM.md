@@ -343,7 +343,11 @@ band_deviation(mesh, tree, result, d, tol, depth):
   uncertified = triangles with dev > tol;  BandDeviation = max dev, tightened for the failing ones
 ```
 
-On real data each output triangle costs exactly 5 evaluations at first sight (the top always fails the first level and splits once into 4); one nearest-triangle query per evaluation; the queries are about a third of the phase CPU, the rest is interval arithmetic (#2724 probes). The phase runs at 3.9 of 4 cores (run 49678809570, core counts) [run].
+**Shared lists** (`NearbyTriangles`, `MeshOffsetNearby.cs`, #3201). Neighbouring points need the same few input triangles, so the tree is walked once per block of space (4 mean edges of the result wide) instead of twice per evaluation. The list of a block with centre `c0` and radius `R` holds every triangle whose box can be within `Reach = U + 2 R` of `c0`, with `U` the proven upper bound of the distance at `c0`. A triangle outside the list is farther than `Reach - |p - c0|` from a point `p`, and that is checked to be more than the upper bound at `p`; else the tree is asked.
+
+The numbers are those of the tree bit for bit. For several triangles at exactly the same distance (above an edge or a corner) `DMeshAABBTree3.NearestOrder` names the one the search visits first. The result triangles are taken in the order of their blocks, so a list is made about once. Measured on 11 real models (4-core cloud machine): 1.2 to 3.5 times faster, no different bit in any triangle's bound.
+
+Counts: on real data each output triangle costs exactly 5 evaluations at first sight (the top always fails the first level and splits once into 4); one nearest-triangle query per evaluation; the queries are about a third of the phase CPU, the rest is interval arithmetic (#2724 probes). The phase runs at 3.9 of 4 cores (run 49678809570, core counts) [run].
 
 **The bound of one (sub-)triangle** (`triangle_deviation`; the corners are barycentric triples `l0, l1, l2` of `(v0, v1, v2)`, exact dyadic numbers):
 
