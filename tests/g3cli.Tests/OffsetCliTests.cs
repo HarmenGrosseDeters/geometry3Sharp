@@ -473,6 +473,22 @@ namespace g3cli.Tests
             Assert.DoesNotContain("missing", on["warnings"].ToJsonString());
         }
 
+        // the same with a slit of 0.01 cells: no option finds it, so the option is not offered
+        [Fact]
+        public void MeshOffset_MissingThinPart_IsNamed()
+        {
+            DMesh3 two = new TrivialBox3Generator { Box = new Box3d(new Vector3d(0, 0, 0), new Vector3d(0.5, 1, 1)) }.Generate().MakeDMesh();
+            MeshEditor.Append(two, new TrivialBox3Generator { Box = new Box3d(new Vector3d(1.3004, 0, 0), new Vector3d(0.5, 1, 1)) }.Generate().MakeDMesh());
+            string input = m.Path_("off_thin_slit.obj");
+            Assert.True(StandardMeshWriter.WriteMesh(input, two, WriteOptions.Defaults).code == IOCode.Ok);
+            var (exit, r) = Run("offset", input, m.Path_("off_thin_slit_out.obj"), "--distance", "0.15", "--method", "mesh_offset", "--refine-missing-surface", "--compact");
+            Assert.Equal(0, exit);
+            Assert.False(r["surface_complete"].GetValue<bool>());
+            Assert.True(r["missing_thin_points"].GetValue<int>() > 0);
+            Assert.True(r["missing_thin_distance"].GetValue<double>() > 0.5);
+            Assert.Contains("only a much smaller cell_size can bring it back", r["warnings"].ToJsonString());
+        }
+
         // sharper tips stay uncertified after refinement: the warning then names the fallback alone
         [Fact]
         public void MeshOffset_StillUncertifiedAfterRefinement_NamesTheFallbackOnly()
