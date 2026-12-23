@@ -148,10 +148,10 @@ static partial class Program
                 DMesh3 result = null; string status, how = ""; var sw = Stopwatch.StartNew(); bool ok = false; string thrown = "";
                 try {
                     if (way == "pipeline") {
-                        var op = new SolidBooleanPipeline(new DMesh3(m), tool, ExactMeshBoolean.Operations.Difference) { InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust };
+                        var op = new SolidBooleanPipeline(new DMesh3(m), tool, ExactMeshBoolean.Operations.Difference) { InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust, Cancellation = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(300)).Token };
                         ok = op.Compute(); status = op.Status.ToString(); result = op.Result; how = string.Join(",", op.Report.RepairedInputs.Select(r => r.Method));
                     } else {
-                        var op = new MeshRobustRepair(new DMesh3(m)); ok = op.Apply(); status = op.ResultReason; result = op.Mesh; how = op.ResultPath.ToString();
+                        var op = new MeshRobustRepair(new DMesh3(m)) { CancelF = () => sw.Elapsed.TotalSeconds > 300 }; ok = op.Apply(); status = op.ResultReason; result = op.Mesh; how = op.ResultPath.ToString();
                     }
                 } catch (Exception e) { status = thrown = e.GetType().Name + ": " + e.Message; }
                 double ms = sw.Elapsed.TotalMilliseconds, a = double.NaN, b = double.NaN;
