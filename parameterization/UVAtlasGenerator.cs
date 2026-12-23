@@ -35,11 +35,11 @@ namespace g3
     /// A chart that overlaps itself, has inverted triangles or exceeds MaxAreaDistortion or
     /// MaxConformalDistortion is split in two (MeshChartSegmentation.SplitInTwo) and both parts are flattened
     /// again, while there are fewer than MaxCharts charts. If the limit stops these splits with charts still over
-    /// the distortion limits, the component is done a second time: the segmentation takes only half of the budget,
-    /// and the rest goes to splitting the worst charts first (surface area times the excess over the limits); this
-    /// result is kept unless it has more surface over the limits. A component of at least 10000 triangles with more
-    /// than a fifth of its edges sharper than MaxNormalAngle (noise) would need a chart for every few triangles: it
-    /// gets at most 128 charts and one pass. A chart that still overlaps then gets the flip-free SLIM map (from the
+    /// the distortion limits, on at most half of the component's surface, a second pass is made: the segmentation
+    /// takes only half of the budget, and the rest goes to splitting the worst charts first (surface area times the
+    /// excess over the limits); its result is kept unless it has more surface over the limits. A component of at least
+    /// 10000 triangles with more than a fifth of its edges sharper than MaxNormalAngle and fewer than one in twenty
+    /// flat (noise) would need a chart for every few triangles: it gets at most 128 charts and one pass. A chart that still overlaps then gets the flip-free SLIM map (from the
     /// Tutte embedding), or the Tutte embedding itself, so the atlas is overlap-free.
     ///
     /// The result is a new mesh, AtlasMesh, with the input's triangles on vertices split along the seams
@@ -241,24 +241,51 @@ namespace g3
                     Vector3d p = work.GetVertex(vid);
                     work.SetVertex(vid, new Vector3d(ExactPoint3.ScaleB(p.x, -scaleExp), ExactPoint3.ScaleB(p.y, -scaleExp), ExactPoint3.ScaleB(p.z, -scaleExp)));
                 }
-            charts = new List<Chart>();
-
             List<List<int>> components = triangleComponents(work);
             ComponentCount = components.Count;
+            var coneCharts = new Chart[components.Count];
+            batchFrom = SingleSeedCharts;
+            batched = false;
+            if (!chartComponents(components, coneCharts, true))
+                return fail(UVAtlasStatus.Failed, Error);
+            // Several charts per segmentation pass can use up the limit where one per pass just meets it (in this or a
+            // later component): before giving up, the charts are computed again the former way
+            double over = areaOverLimits(charts);
+            if (over > 0 && batched) {
+                List<Chart> first = charts;
+                batchFrom = int.MaxValue;
+                if (!chartComponents(components, coneCharts, false) || areaOverLimits(charts) > over)
+                    charts = first;
+                Error = null;
+            }
+            assemble();
+            return Status == UVAtlasStatus.Success;
+        }
+
+
+        // one atlas chart per component from the cone flattening, or the charts of flattenCharts. coneCharts keeps the
+        // accepted cone charts; tryCones: false on the second run, which reuses them
+        bool chartComponents(List<List<int>> components, Chart[] coneCharts, bool tryCones)
+        {
+            charts = new List<Chart>();
             for (int ci = 0; ci < components.Count; ++ci) {
                 List<int> comp = components[ci];
                 int budget = Math.Max(1, MaxCharts - charts.Count - (components.Count - ci - 1));
                 if (Method == Methods.SingleChart) {
                     Chart c = flattenDisc(comp);
                     if (c == null)
-                        return fail(UVAtlasStatus.Failed, Error);
+                        return false;
                     if (!c.Injective) c = makeInjective(comp, c);
                     if (c == null)
-                        return fail(UVAtlasStatus.Failed, Error);
+                        return false;
                     charts.Add(c);
                     continue;
                 }
-                if (Method == Methods.Cones || Method == Methods.Auto) {
+                if (coneCharts[ci] != null) {
+                    charts.Add(coneCharts[ci]);
+                    continue;
+                }
+                if (tryCones && (Method == Methods.Cones || Method == Methods.Auto)) {
                     var attempt = new ConeAttempt { Triangles = comp.Count };
                     var coneWatch = System.Diagnostics.Stopwatch.StartNew();
                     Chart c = flattenCones(comp, attempt);
@@ -268,18 +295,26 @@ namespace g3
                     if (c != null && c.Injective && (Method == Methods.Cones || c.Info.WithinLimits)) {
                         attempt.Accepted = true;
                         charts.Add(c);
+                        coneCharts[ci] = c;
                         ConeComponents++;
                         ConeCount += c.Info.Cones;
                         continue;
                     }
                 }
                 if (!flattenCharts(comp, budget))
-                    return fail(UVAtlasStatus.Failed, Error);
+                    return false;
             }
-            assemble();
-            return Status == UVAtlasStatus.Success;
+            return true;
         }
 
+        double areaOverLimits(List<Chart> atlasCharts)
+        {
+            double sum = 0;
+            foreach (Chart c in atlasCharts)
+                if (!c.Info.WithinLimits)
+                    foreach (int t in c.ToWorkT) sum += work.GetTriArea(t);
+            return sum;
+        }
 
         // a chart of flattenCharts: a region, its flattening, and its place in the tree of splits (the initial chart it
         // came from, then one step per split), which gives the order of the charts in the atlas
@@ -293,8 +328,13 @@ namespace g3
         // up to this many charts the segmentation adds one per pass, above it several (the former default MaxCharts, so
         // that a segmentation which fitted it is unchanged); also the limit of a rough component
         const int SingleSeedCharts = 128;
+        int batchFrom;              // SingleSeedCharts, or int.MaxValue: one chart per segmentation pass
+        bool batched;               // a segmentation added several charts per pass
         const int RoughTriangles = 10000;
         const double RoughEdgeShare = 0.2;
+        const double RoughFlatShare = 0.05;
+        // a second pass is run only if at most this share of the component's surface is over the limits after the first
+        const double SecondPassShare = 0.5;
 
         // the charts of a component: segmentation, each chart flattened and split while it is over the limits. Where the
         // chart limit stops the splits, a second pass leaves half of the budget to them; the first pass stays unless
@@ -306,7 +346,10 @@ namespace g3
                 budget = Math.Min(budget, SingleSeedCharts);
             List<Leaf> leaves = splitCharts(comp, budget, budget, false);
             double over = areaOverLimits(leaves);
-            if (!rough && over > 0 && leaves.Count >= budget && budget > 1) {
+            // where most of the surface is still over the limits, half of the budget for splits cannot close the gap, and
+            // the second pass would cost a multiple of the first
+            if (!rough && batchFrom < int.MaxValue && over > 0 && over <= SecondPassShare * areaOf(comp)
+                && leaves.Count >= budget && budget > 1) {
                 List<Leaf> half = splitCharts(comp, budget, budget - budget / 2, true);
                 if (areaOverLimits(half) <= over)
                     leaves = half;
@@ -325,24 +368,27 @@ namespace g3
             return true;
         }
 
-        // large, and many of its interior edges turn the normal by more than a chart may span
+        // large, many of its interior edges turn the normal by more than a chart may span, and few are flat: noise.
+        // A faceted surface (knurls, voxel steps) has sharp edges too, but most of its edges lie within a facet
         bool isRough(List<int> comp)
         {
             if (comp.Count < RoughTriangles)
                 return false;
-            double minDot = Math.Cos(MaxNormalAngle * MathUtil.Deg2Rad);
+            double sharpDot = Math.Cos(MaxNormalAngle * MathUtil.Deg2Rad), flatDot = Math.Cos(MathUtil.Deg2Rad);
             var inComp = new HashSet<int>(comp);
-            int edges = 0, sharp = 0;
+            int edges = 0, sharp = 0, flat = 0;
             foreach (int t in comp) {
                 Index3i nb = work.GetTriNeighbourTris(t);
                 Vector3d n = work.GetTriNormal(t);
                 for (int j = 0; j < 3; ++j)
                     if (nb[j] > t && inComp.Contains(nb[j])) {
                         edges++;
-                        if (n.Dot(work.GetTriNormal(nb[j])) < minDot) sharp++;
+                        double dot = n.Dot(work.GetTriNormal(nb[j]));
+                        if (dot < sharpDot) sharp++;
+                        if (dot > flatDot) flat++;
                     }
             }
-            return sharp > RoughEdgeShare * edges;
+            return sharp > RoughEdgeShare * edges && flat < RoughFlatShare * edges;
         }
 
         static int compareInTree(string x, string y)
@@ -365,7 +411,8 @@ namespace g3
         {
             int[] labels;
             double maxAngle;
-            int n = MeshChartSegmentation.Segment(work, comp, MaxNormalAngle, firstCharts, 0.1, 4, 1, out labels, out maxAngle, SingleSeedCharts);
+            int n = MeshChartSegmentation.Segment(work, comp, MaxNormalAngle, firstCharts, 0.1, 4, 1, out labels, out maxAngle, batchFrom);
+            batched |= batchFrom < int.MaxValue && n > batchFrom;
             var regions = new List<int>[n];
             for (int k = 0; k < n; ++k) regions[k] = new List<int>();
             for (int i = 0; i < comp.Count; ++i) regions[labels[i]].Add(comp[i]);
@@ -408,6 +455,13 @@ namespace g3
             return leaves;
         }
 
+        double areaOf(List<int> tris)
+        {
+            double sum = 0;
+            foreach (int t in tris) sum += work.GetTriArea(t);
+            return sum;
+        }
+
         // surface area times the excess over the limits, the excess capped at 10 (a chart that folds counts as 10)
         double splitPriority(List<int> region, Chart c)
         {
@@ -419,9 +473,7 @@ namespace g3
                 double e = Math.Max(area, conformal);
                 if (e < cap) excess = Math.Max(e, 1e-3);     // NaN and infinity stay at the cap
             }
-            double sum = 0;
-            foreach (int t in region) sum += work.GetTriArea(t);
-            return sum * excess;
+            return areaOf(region) * excess;
         }
 
         // the triangles (of the work mesh) as a new mesh

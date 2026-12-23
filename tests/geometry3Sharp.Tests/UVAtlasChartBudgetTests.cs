@@ -113,11 +113,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, atlas.Overlap.InvertedTriangles);
         }
 
-        // the half pass splits the worst chart first: breadth first leaves a fourth chart over the limits
+        // the half pass splits the worst chart first: breadth first leaves five charts over the limits instead of three
         [Fact]
         public void BindingLimit_WorstChartsAreSplitFirst()
         {
-            UVAtlasGenerator atlas = Run(Bellows(16, 16, 6, 0.6), 12);
+            UVAtlasGenerator atlas = Run(Bellows(20, 16, 8, 0.8), 32);
             Assert.True(atlas.ChartsOverLimit <= 3, $"{atlas.ChartsOverLimit} charts over");
         }
 
@@ -148,6 +148,70 @@ namespace geometry3Sharp.Tests
         }
 
         // needs more than 128 charts, the former default limit
+        // n x n pyramids of height one cell, each face split into k*k triangles: a faceted surface
+        static DMesh3 Knurl(int n, int k)
+        {
+            var mesh = new DMesh3();
+            var ids = new System.Collections.Generic.Dictionary<Vector3d, int>();
+            Func<Vector3d, int> vertex = p => ids.TryGetValue(p, out int id) ? id : ids[p] = mesh.AppendVertex(p);
+            for (int x = 0; x < n; ++x)
+                for (int y = 0; y < n; ++y) {
+                    var corner = new[] { new Vector3d(x, y, 0), new Vector3d(x + 1, y, 0), new Vector3d(x + 1, y + 1, 0), new Vector3d(x, y + 1, 0) };
+                    var top = new Vector3d(x + 0.5, y + 0.5, 1);
+                    for (int side = 0; side < 4; ++side) {
+                        Vector3d a = corner[side], u = (corner[(side + 1) % 4] - a) / k, v = (top - a) / k;
+                        Func<int, int, int> at = (i, j) => vertex(a + i * u + j * v);
+                        for (int i = 0; i < k; ++i)
+                            for (int j = 0; j < k - i; ++j) {
+                                mesh.AppendTriangle(at(i, j), at(i + 1, j), at(i, j + 1));
+                                if (j < k - i - 1) mesh.AppendTriangle(at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+                            }
+                    }
+                }
+            return mesh;
+        }
+
+        // sharp edges alone are not noise: a quarter of this mesh's edges are sharp, but three quarters lie in a facet.
+        // It needs about 400 charts, so it fails where it is taken for noise and left at 128
+        [Fact]
+        public void FacetedComponent_SucceedsAsBefore()
+        {
+            DMesh3 mesh = Knurl(13, 4);
+            AssertSuccess(mesh, Run(mesh, 1024));
+        }
+
+        // several charts per segmentation pass leave the second of two components fewer than one per pass would: the
+        // charts are computed again one per pass, which leaves half as much of the surface over the limits
+        [Fact]
+        public void BatchedSegmentationThatUsesUpTheLimit_IsRedoneOneByOne()
+        {
+            DMesh3 mesh = Knurl(9, 4), other = Knurl(5, 4);
+            MeshTransforms.Translate(other, new Vector3d(40, 0, 0));
+            MeshEditor.Append(mesh, other);
+            double share = ShareOverLimits(Run(mesh, 227));
+            Assert.True(share < 0.1, $"{share} of the surface over the limits");
+        }
+
+        static double ShareOverLimits(UVAtlasGenerator atlas)
+        {
+            double all = 0, over = 0;
+            foreach (int t in atlas.AtlasMesh.TriangleIndices()) {
+                double area = atlas.AtlasMesh.GetTriArea(t);
+                all += area;
+                if (!atlas.Charts[atlas.TriangleChart[t]].WithinLimits) over += area;
+            }
+            return over / all;
+        }
+
+        // where the first computation leaves more than half of the surface over the limits there is no second one:
+        // here it would leave a quarter, after many times the work of the first on a large mesh
+        [Fact]
+        public void NoSecondPass_WhereMostOfTheSurfaceIsOverTheLimits()
+        {
+            double share = ShareOverLimits(Run(Bellows(8, 48, 10, 0.6), 6));
+            Assert.True(share > 0.5, $"{share} of the surface over the limits");
+        }
+
         [Fact]
         public void DefaultLimit_AllowsMoreThan128Charts()
         {
