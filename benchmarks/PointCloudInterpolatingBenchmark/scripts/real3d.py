@@ -81,7 +81,7 @@ with zipfile.ZipFile(sys.argv[1]) as z, tempfile.TemporaryDirectory() as tmp:
 # stop rule of issue #887 for the narrow use (Co3Ne without filling)
 def fails(r):
     c = r.get('co3ne', {})
-    return ('holes' not in c or c['holes'] > 0.05 or c['far_area'] > 0.01 or c['nm_edges'] or c['nm_verts'] or (c['seconds'] or 0) > 5)
+    return bool('holes' not in c or c['holes'] > 0.05 or c['far_area'] > 0.01 or c['nm_edges'] or c['nm_verts'] or (c['seconds'] or 0) > 5)
 failed = sum(map(fails, results))
 crossing = sum(str(r.get('co3ne', {}).get('self_intersections', '0')) != '0' for r in results)
 verdict = 'stop rule: %d of %d scans fail a limit (more than 2 stops), %d cross themselves (more than 5 stops)' % (failed, len(results), crossing)
