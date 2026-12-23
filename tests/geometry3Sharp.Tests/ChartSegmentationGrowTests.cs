@@ -63,6 +63,49 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new List<Tuple<double, int, int>>(reference), drained);
         }
 
+        // the bucket queue of large regions against the binary heap: costs across the whole double range (several share a
+        // bucket, some differ only below the bucket bits), and pushes below the last popped cost
+        [Fact]
+        public void GrowBuckets_PopsLikeGrowHeap()
+        {
+            double[] special = { 0, -0.0, double.NaN, double.PositiveInfinity, double.Epsilon, double.MaxValue, 1, 1 + 1e-15 };
+            for (int seed = 0; seed < 40; ++seed) {
+                var rng = new Random(seed);
+                var heap = new MeshChartSegmentation.GrowHeap(4);
+                var buckets = new MeshChartSegmentation.GrowBuckets();
+                for (int step = 0; step < 4000; ++step) {
+                    if (rng.Next(5) < 3) {
+                        double c = rng.Next(8) == 0 ? special[rng.Next(special.Length)]
+                            : rng.Next(3) == 0 ? rng.Next(6) * 0.25
+                            : (1 + rng.Next(1000) / 1000.0) * Math.Pow(2, rng.Next(-60, 60));
+                        int t = rng.Next(5), k = rng.Next(4);
+                        heap.Push(c, t, k);
+                        buckets.Push(c, t, k);
+                    } else
+                        samePop(heap, buckets);
+                }
+                while (samePop(heap, buckets)) { }
+            }
+        }
+
+        static bool samePop(MeshChartSegmentation.GrowQueue a, MeshChartSegmentation.GrowQueue b)
+        {
+            double ca, cb; int ta, ka, tb, kb;
+            bool ra = a.Pop(out ca, out ta, out ka), rb = b.Pop(out cb, out tb, out kb);
+            Assert.Equal(ra, rb);
+            Assert.Equal(Tuple.Create(ca, ta, ka), Tuple.Create(cb, tb, kb));
+            return ra;
+        }
+
+        // a region large enough for the bucket queue; the value is recorded with the binary heap (before GrowBuckets)
+        [Fact]
+        public void Segment_LargeRegion_UnchangedFromBinaryHeap()
+        {
+            DMesh3 mesh = PortableTorus(2, 0.7, 128, 80);
+            Assert.True(mesh.TriangleCount >= MeshChartSegmentation.BucketQueueFrom);
+            Assert.Equal(12583241830944746744UL, SegmentHash(mesh, 10, 48));
+        }
+
         static ulong Hash(int[] labels, int n)
         {
             ulong h = 14695981039346656037UL;
