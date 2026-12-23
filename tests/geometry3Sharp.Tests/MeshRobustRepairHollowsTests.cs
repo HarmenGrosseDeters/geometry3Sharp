@@ -1019,6 +1019,15 @@ namespace geometry3Sharp.Tests
             // (the weld of the reading joins the two sides of so thin a gap: only the check for lost parts sees it)
             Assert.Equal(passes ? "" : MeshRobustRepair.LostHollowSpace, r.ResultReason);
             Assert.Equal(passes ? "1 1" : "0 0", r.HollowSpacesFilled + " " + r.ThinHollowSpacesFilled);
+            // (the gap with joined corners in a loose body: both checks see it, and it is counted once)
+            r.Mesh = Joined(Loose(Joined(Box(0, 5, 4), Ball(4.8, 0.5, true))), TiltedGap(thickness));
+            Assert.True(passes == r.Apply(), r.ResultReason);
+            Assert.Equal("1 " + (passes ? 1 : 0), r.HollowSpacesFilled + " " + r.ThinHollowSpacesFilled);
+            // (the same plate as a body in the body is no hollow space: not counted as one)
+            r.Mesh = Loose(Joined(Box(0, 5, 4), Ball(4.8, 0.5, true), Reversed(TiltedGap(thickness))));
+            Assert.False(r.Apply());
+            Assert.Equal(MeshRobustRepair.LostSeparatePart, r.ResultReason);
+            Assert.Equal("0 0", r.HollowSpacesFilled + " " + r.ThinHollowSpacesFilled);
             // a real space beside it is still asked for
             r.Mesh = Loose(Joined(Box(0, 5, 4), Ball(4.8, 0.5, true), TiltedGap(thickness), Ball(-3.5, 0.05, false)));
             Assert.False(r.Apply());
