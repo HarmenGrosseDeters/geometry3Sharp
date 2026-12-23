@@ -316,5 +316,25 @@ namespace geometry3Sharp.Tests
             Assert.InRange(m.store.ExactCuts - cuts, 0, 2);
         }
 
+
+        [Fact]
+        public void CreepingIntoTheFace_InSmallPieces_DigsAndIsNotCalledInTheAir()
+        {
+            var m = Machine(MathF.PI * 0.5f - 0.3f);
+            double removed = 0.0;
+            var reasons = new List<string>();
+            for (int f = 1; f <= 1200; ++f) {   // 20 real seconds at 1x, a worker step per frame pair
+                m.engine.StepFrame(1f / 60f, 1f, new ManualControlInput { SlewInput = 1f, WheelOn = true, PreciseMode = true }, m.store.LatestHeightSnapshot);
+                if (f % 2 != 0) continue;
+                var touched = new HashSet<int>();
+                var r = m.ctrl.ProcessEgoEngineStep(m.unit, m.engine, 1f / 30f, 1f / 30f, m.store, m.net, touched);
+                if (touched.Count > 0) m.store.CaptureHeightSnapshot();
+                if (removed > 0.0) reasons.Add(r.RefusalReason);
+                removed += r.RemovedBankM3;
+            }
+            Assert.True(removed > 20.0, $"removed {removed:F0} m3");
+            Assert.DoesNotContain(EgoReasons.WheelInAir, reasons);
+        }
+
     }
 }
