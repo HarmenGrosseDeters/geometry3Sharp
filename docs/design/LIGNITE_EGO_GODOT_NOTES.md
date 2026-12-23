@@ -18,7 +18,7 @@ Windows machine, or how it looks and feels on screen.
 Other causes, read from the code:
 
 - A refused action often showed no reason, a technical one, or one that vanished at once.
-- The wheel, boom and body passed through the ground, belts and other machines.
+- The body passed through the ground, and every part passed through belts and other machines.
 - Motion and cutting run on two threads. Some refusals arrive after the move and pull the machine back.
 - The motion thread sees a height-grid snapshot, while the truth is an exact solid. The two can disagree.
 - The default time scale was 60x, so small key presses moved the machine a long way (now 10x).
@@ -36,8 +36,9 @@ Other causes, read from the code:
 | Margin to the map edge | 40 m |
 
 - One dig budget is shared by drive, slew and boom. Each motion takes its share, so none starves another.
-- A move that would leave an overhang, exceed a limit or hit something is refused before it happens.
-- Every refusal has a reason in plain words that names what to do next, stays at least 3 s and marks the spot.
+- Aim: refuse a move before it happens. In the WPF version an overhang is still found after the move.
+- Aim: every refusal says why and what to do next, and marks the spot. #3591 gives plain words and a 3 s hold, but
+  not every text names a next step and not every refusal has a spot.
 - Reasons in use: machine down, map edge, slope, boom would hit or rests on the ground, boom end stops, terrace
   depth, face above reach, belt full or disconnected, wheel in the air, wheel at full capacity, keys not reaching
   the view. The draft adds: body hits ground, ground higher than the wheel, belt in the way, machine in the way.
@@ -51,7 +52,7 @@ The draft (#3595) is unreviewed and never seen on screen. Its approach:
 - A move may not increase how deep the machine already is in something. This lets a stuck machine back out.
 - The turning wheel removes ground, but may not enter ground that stands higher than its top.
 
-Still missing: collision shapes taken from the model instead of hand-set numbers, the undercarriage against steep
+Still missing: a check of the turning wheel against belts and machines, collision shapes taken from the model instead of hand-set numbers, the undercarriage against steep
 ground, a cost measurement per frame, and the same checks for automatic mode.
 
 ## What to do differently from the start
