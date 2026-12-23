@@ -937,6 +937,7 @@ namespace gs
         void reset_apply_state()
         {
             RepeatedTrianglesDropped = 0;
+            UsedFullReading = false;
             CurvedSheetsCapped = CurvedSheetCapsRefused = 0;
             rawReferenceMesh = rawReferenceFor = null;
             lostPartInput = null;
@@ -1064,12 +1065,80 @@ namespace gs
         // part LostFarOpenPart; a closed part LostFarPart where the input's components lie far apart compared to their size (the far-part
         // switch, global_scale_share > 0: the meaning of LostFarPart), else LostSeparatePart. The earlier cleanups and checks judge sizes against the scene or the largest component, so a small
         // part could be lost with true. The parts are taken before the repair, which changes the mesh in place
+        //
+        // Two readings of the input. Welded, an input with triangles stored twice or with three or more triangles at an edge is no mesh. The plain reading leaves out what does not fit, the full
+        // one (FullReading) keeps every triangle and decides which belong together. The plain one runs first: its result stays, bit for bit, where it lacks nothing of the input
+        // (MeshRobustRepairLoss). Only else the full reading runs, on a copy, and its result is taken if it is the better one
         bool apply_reported()
         {
+            if (FullReading || plainReadingOnly || MinVolumeIoU <= 0)
+                return apply_one_reading();
+            DMesh3 given = new DMesh3(Mesh);
+            bool repeats = MeshRobustRepairRepeats.HasRepeats(given);
+            bool ok = apply_one_reading();
+            if ((repeats || inputTouching) == false)
+                return ok;
+            double loss = ok ? result_loss(given) : double.PositiveInfinity;
+            end_phase("loss");
+            // (cancelled, the measure says 0)
+            if (CancelF()) {
+                Mesh = given;
+                return false;
+            }
+            if (loss <= MeshRobustRepairLoss.MaxShare)
+                return ok;
+            MeshRobustRepair c = cluster_instance(new DMesh3(given));
+            c.MeasureResultVolumeIoU = MeasureResultVolumeIoU;
+            c.MeasureLostArea = MeasureLostArea;
+            c.MarkLostSurface = MarkLostSurface;
+            c.FullReading = true;
+            bool again = c.apply_one_reading();
+            double lossAgain = again ? c.result_loss(given) : double.PositiveInfinity;
+            if (CancelF()) {
+                Mesh = given;
+                return false;
+            }
+            bool take = again ? MeshRobustRepairLoss.IsBetter(ok, loss, lossAgain)
+                : ok && c.lacksInsideOut && MeshRobustRepairLoss.RefusalStands(MeshRobustRepairLoss.Solid(given, Mesh, true, false));
+            foreach (var kv in c.PhaseMilliseconds)
+                add_phase("full_" + kv.Key, kv.Value);
+            if (take == false) {
+                RetryCountedWork += c.counted_work();
+                return ok;
+            }
+            c.RetryCountedWork += counted_work();
+            c.FullReading = false;
+            take_over(c);
+            UsedFullReading = true;
+            return again;
+        }
+
+        /// <summary> (tests, and the second attempt of apply_reported) read the input with every triangle at once, without the plain reading before </summary>
+        internal bool FullReading;
+        /// <summary>
+        /// true if the result of the last Apply() comes from the second reading of the input, which keeps every triangle where three or more meet at an edge or where triangles are stored twice
+        /// (see RepeatedTrianglesDropped). It runs only for such inputs, and only if the result of the plain reading, which leaves triangles out, is refused or lacks more than 1 % of the
+        /// input's surface or solid
+        /// </summary>
+        public bool UsedFullReading { get; private set; }
+        // (a cluster of an attempt is read as that attempt reads the whole)
+        internal bool plainReadingOnly;
+        // the input of the last reading has an edge of three or more triangles after the weld; its result lacks a part that is inside out (InsideOutPartLost)
+        bool inputTouching, lacksInsideOut;
+
+        // what is wrong with the result in Mesh against the input as given: the larger of the shares of its surface and of its solid
+        double result_loss(DMesh3 given)
+        {
+            return MeshRobustRepairLoss.Share(given, Mesh, lost_area_tolerance(given, stage_term()), CancelF);
+        }
+
+        bool apply_one_reading()
+        {
             applyCache = DisableApplyCacheOnThisThread ? null : new RepairApplyCache();
+            inputTouching = lacksInsideOut = false;
             // (a triangle stored twice takes the edges of its real neighbours when the input is welded. Dropped from a copy: where the input stays in Mesh, it stays as given)
             DMesh3 given = Mesh, reduced = given;
-            if (MeshRobustRepairRepeats.HasRepeats(given)) {
+            if (FullReading && MeshRobustRepairRepeats.HasRepeats(given)) {
                 reduced = new DMesh3(given);
                 RepeatedTrianglesDropped = MeshRobustRepairRepeats.Drop(reduced);
                 if (RepeatedTrianglesDropped > 0)
@@ -1121,7 +1190,7 @@ namespace gs
             DMesh3 givenInput = MeasureResultVolumeIoU ? new DMesh3(Mesh) : null;
             // (the solid the volume checks used, for ResultVolumeIoU: see OrientedReference)
             // the welded, oriented copy of the input, once for the whole Apply() (apply_core, the volume IoU and the nesting reading take it)
-            givenWelded = WeldedOriented(Mesh, CancelF, RepeatedTrianglesDropped > 0, out bool givenTouching);
+            givenWelded = WeldedOriented(Mesh, CancelF, FullReading, RepeatedTrianglesDropped > 0, out inputTouching);
 
             givenFor = Mesh;
             givenStamp = Mesh.ShapeTimestamp;
@@ -1148,18 +1217,20 @@ namespace gs
                 ResultReason = ResultReason == "" ? reason : reason + "; " + ResultReason;
                 ok = false;
             }
-            // (such an input with a body inside out that could not be turned: the result, solid where the winding number is positive, does not have it)
-            if (ok && givenWelded != null && (givenTouching || RepeatedTrianglesDropped > 0) && MinVolumeIoU > 0 && CancelF() == false) {
-                if (MeshRobustRepairPatches.LacksInsideOut(oriented_copy(givenWelded), Mesh, 1 - MinVolumeIoU)) {
-                    ResultReason = ResultReason == "" ? InsideOutPartLost : InsideOutPartLost + "; " + ResultReason;
-                    ok = false;
-                }
-                end_phase("inside_out");
-            }
             if (ok || ResultReason != "not repaired") {
                 // (a stage flag: the pass-through of every part sets none)
                 ResultPath = UsedAlphaWrap ? ResultPaths.AlphaWrap : UsedSolidify ? ResultPaths.Solidify : UsedExactResolve ? ResultPaths.ExactResolve
                     : ok && PassedThroughTriangles > 0 && wholePassedThrough ? ResultPaths.PassThrough : ResultPaths.Repair;
+            }
+            // (such an input with a body inside out that could not be turned: the result, solid where the winding number is positive, does not have it)
+            if (ok && FullReading && givenWelded != null && (inputTouching || RepeatedTrianglesDropped > 0) && MinVolumeIoU > 0 && CancelF() == false) {
+                // (the reading can be the wrong one: the input as given must lack something too)
+                if (MeshRobustRepairPatches.LacksInsideOut(oriented_copy(givenWelded), Mesh, 1 - MinVolumeIoU) && MeshRobustRepairLoss.Solid(given, Mesh, true, false) > MeshRobustRepairLoss.MaxShare) {
+                    lacksInsideOut = true;
+                    ResultReason = ResultReason == "" ? InsideOutPartLost : InsideOutPartLost + "; " + ResultReason;
+                    ok = false;
+                }
+                end_phase("inside_out");
             }
             if (ok && givenInput != null && MeasureResultVolumeIoU) {
                 ResultVolumeIoU = final_volume_iou(givenSolid, Mesh);
@@ -1621,6 +1692,7 @@ namespace gs
                 int tris = clusters[i].TriangleCount;
                 MeshRobustRepair c = cluster_instance(clusters[i]);
                 c.wrapWorkBudget = MaxClusterCountedWorkForTests - ClusterCountedWork;
+                c.plainReadingOnly = FullReading == false;
                 bool ok = c.apply_reported();
                 ClusterInstanceTestHook?.Invoke(c);
                 reports.Add(new ClusterReport() { Repaired = ok, ResultPath = c.ResultPath, ResultReason = c.ResultReason, SolidifyReason = c.SolidifyReason,
@@ -1836,6 +1908,21 @@ namespace gs
             c.RetryCountedWork = work;
             c.retryPriorWork = prior;
             c.wrapAlphaScale = 1;
+            copy_fields(c);
+        }
+
+        // this instance takes the outputs and state of c, a copy that ran on its own (apply_reported); the phases are those of both
+        void take_over(MeshRobustRepair c)
+        {
+            var phases = PhaseMilliseconds;
+            var timer = phase_timer;
+            c.PhaseMilliseconds = phases;
+            c.phase_timer = timer;
+            copy_fields(c);
+        }
+
+        void copy_fields(MeshRobustRepair c)
+        {
             foreach (System.Reflection.FieldInfo f in typeof(MeshRobustRepair).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public))
                 f.SetValue(this, f.GetValue(c));
         }
@@ -2013,7 +2100,7 @@ namespace gs
             // disagree in orientation (#1548), else the input itself
             // (the welded copy of apply_reported, if Mesh is still the mesh it took it from; a pass-through of parts repairs another mesh)
             DMesh3 reference = (givenFor == Mesh && givenStamp == Mesh.ShapeTimestamp)
-                ? (givenWelded != null ? oriented_copy(givenWelded) : input) : OrientedReference(input) ?? input;
+                ? (givenWelded != null ? oriented_copy(givenWelded) : input) : OrientedReference(input, FullReading) ?? input;
             // (RawInputReference: the checks against this attempt's reference judge against this attempt's own input copy; a pass-through of parts
             // repairs another mesh, the repaired rest, which is judged against its own copy, not the whole input)
             rawReferenceSolid = null;
@@ -2586,20 +2673,17 @@ namespace gs
         internal bool coreInputWasGiven;      // (the first apply_core ran on the mesh that givenWelded was taken from: a retry must give its reference the same way)
         int givenStamp;
 
-        internal static DMesh3 OrientedReference(DMesh3 input)
+        // (full: every triangle is kept, see apply_reported)
+        internal static DMesh3 OrientedReference(DMesh3 input, bool full = false)
         {
-            DMesh3 welded = WeldedOriented(input);
+            DMesh3 welded = WeldedOriented(input, null, full, false, out _);
             return welded == null ? null : WindingContouring.OrientedCopy(welded);
         }
 
         // the welded, per component consistently oriented mesh of OrientedReference (before the nesting and the global orientation), null for a welded,
         // consistently oriented input
-        static DMesh3 WeldedOriented(DMesh3 input)
-        {
-            return WeldedOriented(input, null, false, out _);
-        }
         // touching: three or more triangles meet at an edge after the weld. repeats: triangles were stored twice; then open components that are inside out are turned too
-        static DMesh3 WeldedOriented(DMesh3 input, Func<bool> cancelF, bool repeats, out bool touching)
+        static DMesh3 WeldedOriented(DMesh3 input, Func<bool> cancelF, bool full, bool repeats, out bool touching)
         {
             touching = false;
             if (input.TriangleCount == 0)
@@ -2694,7 +2778,9 @@ namespace gs
             }
             DMesh3 m = welded_copy(input, rep, tris, null);
             touching = m == null;
-            if (touching) {
+            if (touching && full == false)
+                m = welded_copy(input, rep, tris, null, true);
+            else if (touching) {
                 // an edge of three or more triangles (eg solids that touch along a face or an edge): how many each edge has decides which of them share it.
                 // (a copy of an earlier triangle, eg a rounding apart before the weld, adds nothing)
                 var seen = new HashSet<Index3i>();
@@ -2718,9 +2804,9 @@ namespace gs
         }
 
         // the mesh of tris, triangles of representatives (rep) of the input's vertices, for WeldedOriented. Without edgeCount: null if an edge would get
-        // three triangles. With it (the triangles per edge) every triangle is kept: at an edge of three or more only two that agree in orientation share
+        // three triangles (leaveOut: such a triangle is left out). With it (the triangles per edge) every triangle is kept: at an edge of three or more only two that agree in orientation share
         // it, and a triangle that cannot be attached keeps corners of its own. Left out, the solid would have a hole there
-        static DMesh3 welded_copy(DMesh3 input, int[] rep, List<Index3i> tris, Dictionary<Index2i, int> edgeCount)
+        static DMesh3 welded_copy(DMesh3 input, int[] rep, List<Index3i> tris, Dictionary<Index2i, int> edgeCount, bool leaveOut = false)
         {
             var m = new DMesh3(false, false, false);
             var newId = new int[input.MaxVertexID];
@@ -2732,6 +2818,8 @@ namespace gs
                 bool attach = edgeCount == null
                     || (may_share(m, a, b) && may_share(m, b, c) && may_share(m, c, a));
                 if (attach && m.AppendTriangle(a, b, c) >= 0)
+                    continue;
+                if (leaveOut)
                     continue;
                 if (edgeCount == null)
                     return null;
@@ -2824,7 +2912,7 @@ namespace gs
             DMesh3 withoutFlat = WithoutFlatSheets(input);
             if (MeshRepairMetrics.InconsistentlyOrientedEdges(withoutFlat) == 0)
                 return true;
-            DMesh3 consistent = WeldedOriented(withoutFlat);
+            DMesh3 consistent = WeldedOriented(withoutFlat, null, FullReading, false, out _);
             if (consistent == null)
                 return true;
             WindingContouring.OrientedCopy(consistent, out int turnedByNesting);

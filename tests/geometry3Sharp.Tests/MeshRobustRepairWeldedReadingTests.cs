@@ -50,7 +50,7 @@ namespace geometry3Sharp.Tests
         }
         static MeshRobustRepair Repaired(DMesh3 input, double volume, double tolerance = 1e-9)
         {
-            var r = new MeshRobustRepair(new DMesh3(input));
+            var r = new MeshRobustRepair(new DMesh3(input)) { FullReading = true };
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
             Assert.True(r.Mesh.IsClosed());
@@ -167,7 +167,7 @@ namespace geometry3Sharp.Tests
         public void TheWeldedCopy_KeepsEveryTriangle(int seed)
         {
             DMesh3 a = Box(Vector3d.Zero, 2, 2), b = Box(new Vector3d(4, 4, 0), 2, 2);
-            DMesh3 r = MeshRobustRepair.OrientedReference(Soup(Joined(a, b), t => false, false, seed));
+            DMesh3 r = MeshRobustRepair.OrientedReference(Soup(Joined(a, b), t => false, false, seed), true);
             Assert.Equal(96, r.TriangleCount);
             Assert.Equal(128, Invariance.Volume(r), 9);
             var tree = new DMeshAABBTree3(r, true);
@@ -178,7 +178,7 @@ namespace geometry3Sharp.Tests
             DMesh3 soup = Soup(a, t => false, false, seed), apart = new DMesh3(a);
             MeshTransforms.Scale(apart, 1 + 1e-12);
             Add(soup, apart, 5, false);
-            r = MeshRobustRepair.OrientedReference(soup);
+            r = MeshRobustRepair.OrientedReference(soup, true);
             Assert.Equal(48, r.TriangleCount);
             Assert.True(r.IsClosed());
         }
@@ -198,7 +198,7 @@ namespace geometry3Sharp.Tests
                 both.ReverseTriOrientation(far);
             }
             for (int seed = 1; seed <= 40; ++seed) {
-                DMesh3 r = MeshRobustRepair.OrientedReference(Soup(both, t => false, false, seed));
+                DMesh3 r = MeshRobustRepair.OrientedReference(Soup(both, t => false, false, seed), true);
                 Assert.Equal(96, r.TriangleCount);
                 Assert.Equal(128, Invariance.Volume(r), 9);
                 var tree = new DMeshAABBTree3(r, true);
@@ -220,7 +220,7 @@ namespace geometry3Sharp.Tests
             }));
             double volume = Invariance.Volume(both);
             for (int seed = 1; seed <= 40; ++seed) {
-                DMesh3 r = MeshRobustRepair.OrientedReference(Soup(both, t => false, false, seed));
+                DMesh3 r = MeshRobustRepair.OrientedReference(Soup(both, t => false, false, seed), true);
                 Assert.Equal(95, r.TriangleCount);
                 Assert.Equal(volume, Invariance.Volume(r), 9);
             }
@@ -238,7 +238,7 @@ namespace geometry3Sharp.Tests
                 var rnd = new Random(seed);
                 foreach (int t in both.TriangleIndices().ToArray())
                     if (rnd.Next(6) == 0) both.ReverseTriOrientation(t);
-                DMesh3 r = MeshRobustRepair.OrientedReference(Soup(both, t => false, false, seed));
+                DMesh3 r = MeshRobustRepair.OrientedReference(Soup(both, t => false, false, seed), true);
                 Assert.Equal(216, r.TriangleCount);
                 Assert.Equal(128, Invariance.Volume(r), 9);
             }
@@ -257,7 +257,7 @@ namespace geometry3Sharp.Tests
                     if (reversed) open.ReverseOrientation();
                     int[] far = open.TriangleIndices().Where(t => open.GetTriCentroid(t).x > 5.99).ToArray();
                     if (hole >= 0) open.RemoveTriangle(far[hole]);
-                    DMesh3 r = MeshRobustRepair.OrientedReference(Soup(Joined(new DMesh3(open, true), input), t => false, false, seed));
+                    DMesh3 r = MeshRobustRepair.OrientedReference(Soup(Joined(new DMesh3(open, true), input), t => false, false, seed), true);
                     var tree = new DMeshAABBTree3(r, true);
                     Assert.InRange(tree.WindingNumber(new Vector3d(0.1, 0.2, 0.3)), 0.9, 1.1);
                     Assert.InRange(tree.WindingNumber(new Vector3d(4.1, 0.2, 0.3)), 0.8, 1.1);
@@ -289,7 +289,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Soup(Joined(open, box), t => false, false, 1), scaled = new DMesh3(input);
             double f = Math.Pow(2, power);
             MeshTransforms.Scale(scaled, f);
-            DMesh3 a = MeshRobustRepair.OrientedReference(input), b = MeshRobustRepair.OrientedReference(scaled);
+            DMesh3 a = MeshRobustRepair.OrientedReference(input, true), b = MeshRobustRepair.OrientedReference(scaled, true);
             Assert.InRange(new DMeshAABBTree3(a, true).WindingNumber(new Vector3d(4.1, 0.2, 0.3)), 0.8, 1.1);
             Assert.Equal(a.TriangleCount, b.TriangleCount);
             foreach (int t in a.TriangleIndices())
@@ -305,7 +305,7 @@ namespace geometry3Sharp.Tests
         public void AFailedCall_LeavesTheInputAsGiven(bool cancel)
         {
             DMesh3 input = Soup(Box(Vector3d.Zero, 2, 3), t => t < 10, false), given = new DMesh3(input);
-            var r = new MeshRobustRepair(input);
+            var r = new MeshRobustRepair(input) { FullReading = true };
             if (cancel) {
                 r.CancelF = () => true;
                 Assert.False(r.Apply());
@@ -330,7 +330,7 @@ namespace geometry3Sharp.Tests
             foreach (int t in new[] { 7, 80, 200 })
                 open.RemoveTriangle(t);
             DMesh3 input = Soup(Joined(Box(Vector3d.Zero, 2, 3), new DMesh3(open, true)), t => t < 4, false, seed);
-            var r = new MeshRobustRepair(input);
+            var r = new MeshRobustRepair(input) { FullReading = true };
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
             Assert.InRange(Invariance.Volume(r.Mesh), 0.98 * (64 + 27 - 9), 1.02 * (64 + 27 - 9));
@@ -431,7 +431,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 wall = Box(new Vector3d(1, 1, 0), 1, 3);
             wall.ReverseOrientation();
-            DMesh3 r = MeshRobustRepair.OrientedReference(Soup(Joined(Box(Vector3d.Zero, 2, 3), wall), t => false, false, 3));
+            DMesh3 r = MeshRobustRepair.OrientedReference(Soup(Joined(Box(Vector3d.Zero, 2, 3), wall), t => false, false, 3), true);
             var tree = new DMeshAABBTree3(r, true);
             Assert.InRange(tree.WindingNumber(new Vector3d(1.1, 0.9, 0.2)), -0.1, 0.1);
             Assert.InRange(tree.WindingNumber(new Vector3d(-1.1, -0.9, 0.2)), 0.9, 1.1);
