@@ -224,6 +224,9 @@ namespace gs
             double[] area = new double[count], found = new double[count], round = new double[count];
             // the triangles in places where some of the components run as in the input and some do not: they do not say by themselves which
             var some = new List<((Vector3d, Vector3d, Vector3d) place, int flips, double size)>[count];
+            // the walls that the input and the repaired mesh have both ways, and the components that have them: two solids or two hollow spaces that meet there
+            var walls = new List<((Vector3d, Vector3d, Vector3d) other, double size)>[count];
+            var owners = new Dictionary<(Vector3d, Vector3d, Vector3d), List<int>>();
             var hollow = new bool[count];       // may be a hollow space: it is a component of the input and encloses something
             var unclear = new bool[count];      // too little of it is kept to say so
             var box = new AxisAlignedBox3d[count];
@@ -261,8 +264,17 @@ namespace gs
                     now.TryGetValue(FromTheLeast(a, c, b), out int turnedNow);
                     if (sameNow + turnedNow > same + turned)
                         continue;
-                    // (so many of those that run this way must run the other way, as the input has fewer. Not where two solids meet in a wall: there each has its own way)
+                    // (so many of those that run this way must run the other way, as the input has fewer)
                     int flips = sameNow - same;
+                    if (flips == 0 && turnedNow > 0) {
+                        if (walls[k] == null)
+                            walls[k] = new List<((Vector3d, Vector3d, Vector3d), double)>();
+                        walls[k].Add((FromTheLeast(a, c, b), size));
+                        if (owners.TryGetValue(FromTheLeast(a, b, c), out List<int> own) == false)
+                            owners[FromTheLeast(a, b, c)] = own = new List<int>();
+                        own.Add(k);
+                        continue;
+                    }
                     if (flips > 0 && flips < sameNow) {
                         if (some[k] == null)
                             some[k] = new List<((Vector3d, Vector3d, Vector3d), int, double)>();
@@ -292,6 +304,31 @@ namespace gs
                     way[k] += sum;
                     some[k] = null;
                 }
+            // The components on the two sides of a wall that is there both ways are alike, both as in the input or both not. One without another vote takes the way of its neighbour
+            var todo = new Queue<int>();
+            var known = new bool[count];
+            for (int k = 0; k < count; ++k) {
+                known[k] = Math.Abs(way[k]) > 0.01 * area[k];
+                if (known[k])
+                    todo.Enqueue(k);
+            }
+            while (todo.Count > 0) {
+                int k = todo.Dequeue();
+                if (walls[k] == null)
+                    continue;
+                foreach (var x in walls[k]) {
+                    way[k] += Math.Sign(way[k]) * x.size;
+                    if (owners.TryGetValue(x.other, out List<int> next) == false)
+                        continue;
+                    foreach (int j in next)
+                        if (!known[j]) {
+                            known[j] = true;
+                            way[j] = Math.Sign(way[k]) * 0.02 * area[j];
+                            todo.Enqueue(j);
+                        }
+                    owners.Remove(x.other);
+                }
+            }
             for (int k = 0; k < count; ++k) {
                 bool encloses = round[k] > 1e-10 && Math.Abs(way[k]) > 0.01 * area[k];       // (what the repair fills across a thin sliver lies near its other side: both ways)
                 hollow[k] = encloses && (found[k] > 0.75 * area[k] || found[k] > 0.5 * area[k] && round[k] > 0.01);

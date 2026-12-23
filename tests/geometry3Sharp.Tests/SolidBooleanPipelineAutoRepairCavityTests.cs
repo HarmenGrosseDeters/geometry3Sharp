@@ -416,5 +416,28 @@ namespace geometry3Sharp.Tests
             parts.Reverse();
             Assert.Equal(503, Volume(Join(parts.ToArray())), 6);
         }
+
+        // hollow cells side by side in a body: a cell can share three or more of its six walls
+        [Theory]
+        [InlineData(3, 2, 1)]
+        [InlineData(2, 2, 2)]
+        [InlineData(3, 3, 3)]
+        public void ABlockOfHollowCellsWithCommonWalls_StaysHollow(int nx, int ny, int nz)
+        {
+            var parts = new List<DMesh3>() { Box(0, 10) };
+            for (int i = 0; i < nx * ny * nz; ++i) {
+                parts.Add(CellBox(1, 1, true));
+                MeshTransforms.Translate(parts[i + 1], 2 * new Vector3d(1 + i % nx, 1 + i / nx % ny, 1 + i / (nx * ny)));
+            }
+            // (what Tool() leaves of the cells: they begin at x = 2)
+            double solid = 100 * Cut - 4 * ny * nz * Math.Min(2 * nx, Cut - 2);
+            foreach (int damaged in new[] { 0, 1, nx * ny * nz }) {
+                var file = parts.ToArray();
+                file[damaged] = Open(file[damaged]);
+                Assert.Equal(solid, Volume(Join(file)), 6);
+                Array.Reverse(file);
+                Assert.Equal(solid, Volume(Join(file)), 6);
+            }
+        }
     }
 }
