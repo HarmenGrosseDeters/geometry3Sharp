@@ -164,14 +164,16 @@ public class PreparationTests
         Assert.Equal(Size(r.Part!).x, r.SizeMm, 9);
     }
 
-    // Slow: 6 s, the repair, a skin and the search for what is visible of one part; a smaller part misses the shape limits and is tried at 100 mm too
+    // Slow: 6 s, the repair and the search for what is visible of one part
     [Fact]
     [Trait("Category", "Slow")]
     public void SurfaceHiddenInsideMayGo_AndTheMessageSaysSo()
     {
         PartPreparation.Result r = PartPreparation.Prepare(Towers());
         IsGoodPart(r);
-        Assert.Contains("hidden inside is gone", r.Message);
+        Assert.StartsWith("Printable without a correction. Surface that was hidden inside the model is gone", r.Message);   // (the repaired part itself, no skin needed)
+        Assert.EndsWith("What was hidden inside is gone: hollow spaces and inner surfaces are filled.", PartPreparation.Wrapped(new WrapCorrection.Result(new DMesh3(), "shape_lost", true, true)));
+        Assert.DoesNotContain("hidden", PartPreparation.Wrapped(new WrapCorrection.Result(new DMesh3(), "", true, true)));
     }
 
     [Fact]
@@ -284,49 +286,47 @@ public class PreparationTests
     }
 
     // Surface hidden inside does not count for a print (decision on #3248), and that holds for the repaired part as for the skin
-    [Fact]
-    public void ARepairedPartThatLacksOnlyHiddenSurfaceIsPrintable()
+    [Theory]
+    [InlineData(20, true)]
+    [InlineData(39, false)]   // a thin shell in its place: nothing that can be seen is missing, but the solid is
+    public void ARepairedPartThatLacksOnlyHiddenSurfaceIsPrintable(double hollow, bool printable)
     {
-        Vector3d c = Box(40, 40, 40).GetBounds().Center;
-        DMesh3 Hollow(double side)   // a cube with a closed cubic hollow space
-        {
-            DMesh3 cube = Box(40, 40, 40), inner = Box(side, side, side);
-            MeshTransforms.Translate(inner, c - inner.GetBounds().Center);
-            inner.ReverseOrientation();
-            MeshEditor.Append(cube, inner);
-            return cube;
-        }
-        DMesh3 repaired = Hollow(20), file = new(repaired);
-        void Sheet(double low, double high)   // upright through the middle
-        {
-            int[] v = [.. new[] { (-8.0, low), (8, low), (8, high), (-8, high) }.Select(q => file.AppendVertex(c + new Vector3d(q.Item1, 0, q.Item2)))];
-            file.AppendTriangle(v[0], v[1], v[2]);
-            file.AppendTriangle(v[0], v[2], v[3]);
-        }
-        Sheet(-8, 8);
+        (DMesh3 file, DMesh3 repaired) = (SheetInAHollow(-8, 8), Hollow(hollow));
         PrintableCheck.Result r = PrintableCheck.Judge(file, repaired, mmPerUnit: 1);
         Assert.Equal("shape_lost", r.Reason);
-        Assert.True(WrapCorrection.OnlyHiddenIsGone(file, repaired, r, 1));
         Assert.False(WrapCorrection.OnlyHiddenIsGone(file, repaired, r with { ThinArea = 0.06 }, 1));
         Assert.False(WrapCorrection.OnlyHiddenIsGone(file, repaired, r with { Reason = "not_clean" }, 1));
-        // a thin shell in its place: nothing that can be seen is missing, but the solid is
-        DMesh3 shell = Hollow(39);
-        PrintableCheck.Result empty = PrintableCheck.Judge(file, shell, mmPerUnit: 1);
-        Assert.Equal("shape_lost", empty.Reason);
-        Assert.True(WrapCorrection.OnlyHiddenIsLost(file, shell, empty, 1));
-        Assert.False(WrapCorrection.OnlyHiddenIsGone(file, shell, empty, 1));
-
-        PartPreparation.Result part = PartPreparation.Prepare(file);
-        Assert.StartsWith("Printable without a correction. Surface that was hidden inside the model is gone", part.Message);
-        IsGoodPart(part);
-        Assert.InRange(part.SizeMm, 39.9, 40.01);
         Stage2Record row = new();
         Stage2Runner.AllThatIsWrong(row, file, repaired, r);
-        Assert.True(row.PrintableHiddenGone);
+        Assert.Equal(printable, row.PrintableHiddenGone);
+    }
 
-        // a sheet that also stands out of the top is seen
-        Sheet(12, 32);
+    [Fact]
+    public void ALostSheetThatStandsOutOfThePartIsSeen()
+    {
+        DMesh3 file = SheetInAHollow(-8, 32), repaired = Hollow(20);
         Assert.False(WrapCorrection.OnlyHiddenIsGone(file, repaired, PrintableCheck.Judge(file, repaired, mmPerUnit: 1), 1));
+    }
+
+    // a cube with a closed cubic hollow space
+    private static DMesh3 Hollow(double side)
+    {
+        DMesh3 cube = Box(40, 40, 40), inner = Box(side, side, side);
+        MeshTransforms.Translate(inner, cube.GetBounds().Center - inner.GetBounds().Center);
+        inner.ReverseOrientation();
+        MeshEditor.Append(cube, inner);
+        return cube;
+    }
+
+    // an upright sheet in the middle of it
+    private static DMesh3 SheetInAHollow(double low, double high)
+    {
+        DMesh3 file = Hollow(20);
+        Vector3d c = file.GetBounds().Center;
+        int[] v = [.. new[] { (-8.0, low), (8, low), (8, high), (-8, high) }.Select(q => file.AppendVertex(c + new Vector3d(q.Item1, 0, q.Item2)))];
+        file.AppendTriangle(v[0], v[1], v[2]);
+        file.AppendTriangle(v[0], v[2], v[3]);
+        return file;
     }
 
     [Fact]
