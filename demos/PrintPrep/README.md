@@ -96,8 +96,8 @@ Results of 2026-12-23: 10 random and 10 difficult Thingi10K files and 20 random 
 
 | tool | Thingi10K random, of 10 | difficult, of 10 | web, of 20 | median s: random / difficult / web | slowest s |
 |---|---:|---:|---:|---:|---:|
-| PrintPrep `prepare` (repair, closed skin, thicker walls, scale) | 10 (10) | 10 (10) | 14 (13) | 2.5 / 5.2 / 37.7 | over 300 |
-| PrintPrep, repair or else closed skin | 10 (10) | 8 (9) | 9 (16) | 1.4 / 2.3 / 5.8 | 92 |
+| PrintPrep `prepare` (repair, closed skin, thicker walls, scale) | 10 (10) | 10 (10) | 15 (14) | 2.5 / 5.2 / 37.7 | 288 |
+| PrintPrep, repair or else closed skin | 10 (10) | 8 (9) | 9 (16) | 1.4 / 2.3 / 5.8 | 77 |
 | CGAL alpha wrap (via MeshLab) | 8 (8) | 6 (8) | 4 (10) | 10.6 / 45.9 / 31.8 | over 300 |
 | fTetWild, better of two runs | 6 (6) | 6 (7) | 3 (5) | 9.3 / 31.7 / 50.4 | over 300 |
 | MeshFix, best of three ways | 5 (6) | 1 (2) | 2 (2) | 0.1 / 0.7 / 0.3 | over 300 |
@@ -112,7 +112,8 @@ How to read it:
 - The second judge looks at the part from 64 directions and does not test for self-crossing. It is milder where a skin closes narrow grooves, and to files that cross themselves.
 - It rejects one web result of `prepare` through the rounding of its single-precision rays. The same 2,089 rays in double precision find no fault.
 - Two of the difficult files were picked as too thin by our own measure.
-- 17 of the 20 web files are open. `prepare` refuses 4 of them and runs over 300 s on 2 of the 20.
+- 17 of the 20 web files are open. `prepare` refuses 5 of them. It needs over 20 s for 12 of the 20, 11 of them open files.
+- One web part was finished after 288 s, close to the limit of 300 s; on a slower processor it could miss it. That file and one other were run again, because our runs first counted twice against the limit.
 - The slicer repairs nothing and says nothing about thin walls, so its resin layers are judged: right on 19 of the 20 Thingi10K files (it fills a closed hollow in the other) and 9 of the 20 web files.
 
 ```bash
