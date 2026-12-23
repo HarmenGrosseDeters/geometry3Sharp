@@ -23,7 +23,7 @@ namespace geometry3Sharp.Tests
                 Assert.True(b.Compute(), b.Status + " " + b.Error);
                 Assert.True(b.RoundingClean);
                 Assert.True(b.Result.IsClosed());
-                Assert.Equal("", ThinPartCases.WrongPlaces(b.Result));
+                Assert.Equal("", ExactPlaces.Wrong(b.Result));
                 // (once more on the same instance: the same result)
                 var first = new DMesh3(b.Result);
                 Assert.True(b.Compute(), b.Status + " " + b.Error);

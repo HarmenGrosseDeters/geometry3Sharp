@@ -28,6 +28,10 @@ namespace g3
         public int SelfIntersectionsRejected;
         /// <summary> Remesher.InvertingPassesRejected of the kept run </summary>
         public int InvertingPassesRejected;
+        /// <summary> Remesher.InvertingPartsHeld of the kept run: closed parts that stayed as they were from some pass on, because remeshing turned them inside out </summary>
+        public int InvertingPartsHeld;
+        /// <summary> the result is the input (same vertices and triangles), eg because every pass was undone (InvertingPassesRejected) or nothing had to be done </summary>
+        public bool Unchanged;
         /// <summary> the kept run had the area floor on, because the first run left a degenerate triangle </summary>
         public bool AreaFloorUsed;
         /// <summary> with redoCollapsedParts: closed input parts that the kept result still loses, turns inside out or shrinks below half their volume (else 0) </summary>
@@ -110,6 +114,19 @@ namespace g3
             return run_kept(mesh, make, run, maxRerunTriangles, maxRerunWork, out rerunWork, out Remesher _);
         }
 
+        static bool same_mesh(DMesh3 a, DMesh3 b)
+        {
+            if (a.VertexCount != b.VertexCount || a.TriangleCount != b.TriangleCount || a.MaxVertexID != b.MaxVertexID || a.MaxTriangleID != b.MaxTriangleID)
+                return false;
+            foreach (int v in a.VertexIndices())
+                if (b.IsVertex(v) == false || a.GetVertex(v) != b.GetVertex(v))
+                    return false;
+            foreach (int t in a.TriangleIndices())
+                if (b.IsTriangle(t) == false || a.GetTriangle(t) != b.GetTriangle(t))
+                    return false;
+            return true;
+        }
+
         // a remesher without a largest edge length (collapses only: infinite, or 0) gives no length to judge by: not shown to be kept
         static RemeshLoss loss_of(DMesh3 original, DMesh3 mesh, double length)
         {
@@ -136,6 +153,8 @@ namespace g3
             report = new GuardedRemeshReport {
                 SelfIntersectionsRejected = kept.SelfIntersectionsRejected,
                 InvertingPassesRejected = kept.InvertingPassesRejected,
+                InvertingPartsHeld = kept.InvertingPartsHeld,
+                Unchanged = same_mesh(original, mesh),
                 AreaFloorUsed = floorRepeatKept,
                 Loss = loss
             };

@@ -118,9 +118,9 @@ namespace geometry3Sharp.Tests
         }
 
         // #2623: a cube with a flange of 2 m + t: its inset by 1 has a sheet of the thickness t that reaches 4 out (cell 0.25). Too thin to be found, so it must be reported
-        static DMesh3 CubeWithFlange(double t)
+        static DMesh3 CubeWithFlange(double t, double end = 13)
         {
-            var u = new ExactMeshBoolean(Box(0, 0, 0, 8, 8, 8), Box(7, 0, 3, 13, 8, 5 + t), ExactMeshBoolean.Operations.Union) { SafeRounding = true };
+            var u = new ExactMeshBoolean(Box(0, 0, 0, 8, 8, 8), Box(7, 0, 3, end, 8, 5 + t), ExactMeshBoolean.Operations.Union) { SafeRounding = true };
             Assert.True(u.Compute());
             return u.Result;
         }
@@ -140,6 +140,43 @@ namespace geometry3Sharp.Tests
             Assert.True(end > 3);
             Assert.InRange(o.MissingThinDistance, end - 0.25, end + 1e-9);
             Assert.True(o.MissingBound >= end, $"{o.MissingBound} {end}");
+        }
+
+        // the limit of one cell from both sides: the sheet reaches 0.2 or 0.6 past the cube's inset (tolerance 0.125, cell 0.25)
+        [Theory]
+        [InlineData(9.2, true)]
+        [InlineData(9.6, false)]
+        public void SheetTooThinToRefine_OnlyNamedUpToACell(double end, bool complete)
+        {
+            MeshOffset o = Run(CubeWithFlange(0.001, end), -1, true, true);
+            Assert.True(o.MissingThinPoints > 0);
+            Assert.True(complete ? o.MissingThinDistance < 0.375 : o.MissingThinDistance > 0.375 && o.MissingThinDistance < 0.875, $"{o.MissingThinDistance}");
+            Assert.Equal(complete, o.SurfaceComplete);
+            Assert.Equal(complete, o.BandCertified);
+        }
+
+        // the run at a coarser cell, which replaces the one that was refused, brings its numbers along
+        [Fact]
+        public void SheetTooThinToRefine_AtACoarserCell_IsReported()
+        {
+            DMesh3 m = CubeWithFlange(0.001);
+            MeshOffset one = Run(new DMesh3(m), -1, true, true, set: x => x.CellSize = 0.5);
+            var o = new MeshOffset(m, -1) { CellSize = 0.01, MaxGridNodes = 100000, MaxStoredNodes = 100000, AllowCoarserCell = true, RefineMissingSurface = true };
+            Assert.True(o.Compute());
+            Assert.True(o.CoarserCellUsed && o.Result.IsSameMesh(one.Result, true));
+            Assert.True(one.MissingThinPoints > 0);
+            Assert.Equal((one.MissingThinPoints, one.MissingThinDistance, one.SurfaceComplete), (o.MissingThinPoints, o.MissingThinDistance, o.SurfaceComplete));
+        }
+
+        // a sheet 0.08 cells wide and 4 long: the patches are split until their centres lie in it (244 points if they are not)
+        [Fact]
+        public void SheetTooThinToRefine_AndNarrow_IsFoundAllAlong()
+        {
+            DMesh3 m = Box(0, 0, 0, 2.02, 6, 2.001);
+            new MeshEditor(m).AppendMesh(Box(5, 0, 0, 8, 6, 3));
+            MeshOffset o = Run(m, -1, true, true);
+            Assert.False(o.SurfaceComplete);
+            Assert.True(o.MissingThinPoints > 600, $"{o.MissingThinPoints}");
         }
 
         // the same with walls of strips 0.01 wide (0.04 cells): each patch lies in front of several triangles
@@ -753,11 +790,12 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("self-intersecting", on.RefineRejectReason);
                 Assert.Equal(1, on.MissingRefineFactor);
                 Assert.True(on.Result.IsSameMesh(off.Result, true));
-                Assert.Equal((off.SurfaceComplete, off.BandCertified, off.MissingBound, off.MissingPoints, off.BandDeviation, off.UncertifiedTriangles),
-                    (on.SurfaceComplete, on.BandCertified, on.MissingBound, on.MissingPoints, on.BandDeviation, on.UncertifiedTriangles));
+                Assert.Equal((off.SurfaceComplete, off.BandCertified, off.MissingBound, off.MissingPoints, off.BandDeviation, off.UncertifiedTriangles, off.MissingThinPoints, off.MissingThinDistance),
+                    (on.SurfaceComplete, on.BandCertified, on.MissingBound, on.MissingPoints, on.BandDeviation, on.UncertifiedTriangles, on.MissingThinPoints, on.MissingThinDistance));
                 on.Compute();
             }
             Assert.False(off.SurfaceComplete);
+            Assert.True(off.MissingThinPoints > 0 && off.MissingThinDistance > 0, $"thin {off.MissingThinPoints}");
         }
 
         // Far from the origin a time limit can end in any attempt: a Success is always free of crossings, and where the limit was enough for the run with the option off there is

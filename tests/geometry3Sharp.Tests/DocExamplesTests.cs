@@ -377,6 +377,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, MeshRepairExample.LostAreaShare(Sphere(1, Vector3d.Zero), out lost, out maxDistance));
         }
 
+        static DMesh3 Repaired(DMesh3 input)
+        {
+            var repair = new MeshRobustRepair(new DMesh3(input));
+            Assert.True(repair.Apply());
+            return repair.Mesh;
+        }
+
+        [Fact]
+        public void MeshRepairExample_RepairKeepingWalls_LeavesARightResultAlone()
+        {
+            bool triedAgain, stillLost;
+            DMesh3 input = Sphere(1, Vector3d.Zero);
+            DMesh3 result = MeshRepairExample.RepairKeepingWalls(input, out triedAgain, out stillLost);
+            Assert.NotNull(result);
+            Assert.False(triedAgain);
+            Assert.False(stillLost);
+            Assert.Equal("", Invariance.Difference(Repaired(input), result));
+        }
+
         [Fact]
         public void MeshRepairExample_RepairAndCheckWalls_MarksAnOpenSheetThatIsLost()
         {
@@ -1118,6 +1137,15 @@ namespace geometry3Sharp.Tests
             Assert.NotNull(tets);
             Assert.Null(TetMeshQuality.NotValidReason(tets));
             Assert.InRange(System.Math.Abs(drift), 0, 1e-12);
+        }
+
+        [Fact]
+        public void TetSurfaceToleranceExample_FillsTheBallWithinTheTolerance()
+        {
+            TetMesh3 tets = TetSurfaceToleranceExample.Run(out bool usedFallback);
+            Assert.NotNull(tets); Assert.False(usedFallback);
+            Assert.Null(TetMeshQuality.NotValidReason(tets));
+            Assert.InRange(tets.Tets.Count, 1, 5000);
         }
 
         [Fact]
