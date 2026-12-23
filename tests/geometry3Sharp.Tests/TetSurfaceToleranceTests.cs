@@ -373,6 +373,100 @@ namespace geometry3Sharp.Tests
             Assert.True(with.Counts["boundary_refused_self"] > 0); Assert.True(with.SlidesSkipped > 0); AssertSame(without.Result(), with.Result(), 1);
         }
 
+        [Theory, InlineData(1, 15, 0), InlineData(2, 20, 0), InlineData(3, 20, 0), InlineData(3, 20, 120)]
+        public void SavedWorkChangesNothing(int seed, double target, double maxDihedral)
+        {
+            // ReferenceHillClimb tries and computes everything; passes, rescue passes and trials that are undone, with points added inside and on the boundary
+            Action<TetMeshImprover> set = i => {
+                i.TargetDegrees = target; i.MaxDihedralDegrees = maxDihedral; i.StopAtFirstPercentile = 0; i.MaxPasses = 25; i.RescuePasses = 4; i.MaxAddedPoints = 60;
+                i.RescueCompoundPasses = 1; i.RescueCompoundMaxBadTets = 0; i.MaxVisits = 4000;
+            };
+            TetMeshImprover fast = Improver(Bumpy(seed, 4), 0.002, set), all = Improver(Bumpy(seed, 4), 0.002, i => { set(i); i.ReferenceHillClimb = true; });
+            AssertSame(all.Result(), fast.Result(), 1);
+            Assert.Equal(all.Counts.OrderBy(c => c.Key, StringComparer.Ordinal), fast.Counts.OrderBy(c => c.Key, StringComparer.Ordinal));
+            Assert.Equal(0, all.VisitsSkipped); Assert.Equal(maxDihedral == 0, fast.VisitsSkipped > 0);
+            Assert.True(fast.Counts["insertions"] > 0 && fast.Counts["edge_removals"] > 0);
+        }
+
+        [Fact]
+        public void TheQualityIsThatOfAllSixAngles()
+        {
+            // only the arc tangents that can be the largest are computed; compared bit for bit with all six, above all where angles are equal or nearly so
+            var rnd = new Random(7); int compared = 0;
+            Vector3d[] regular = { new Vector3d(1, 1, 1), new Vector3d(-1, 1, -1), new Vector3d(1, -1, -1), new Vector3d(-1, -1, 1) };
+            Vector3d[] corner = { Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ };
+            Func<Vector3d> any = () => new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5);
+            for (int k = 0; k < 40000; ++k) {
+                var p = new Vector3d[4]; int kind = k % 5;
+                var q = new Quaterniond(any().Normalized, 360 * rnd.NextDouble());
+                double jitter = kind < 2 ? Math.Pow(10, -17 + 6 * rnd.NextDouble()) : 0;
+                for (int i = 0; i < 4; ++i) p[i] = kind == 0 ? q * regular[i] + jitter * any() : kind == 1 ? q * corner[i] + jitter * any() : any();
+                if (kind == 3) p[3] = (p[0] + p[1] + p[2]) / 3 + 1e-9 * any();                         // flat
+                if (kind == 4) { p[1] = p[0] + 1e-7 * any(); p[3] = p[2] + 1e-7 * any(); }             // two short edges
+                double s = new[] { 1, Math.Pow(2, 90), Math.Pow(2, -90), Math.Pow(2, -130), Math.Pow(2, 150) }[(k / 5) % 5];
+                for (int i = 0; i < 4; ++i) p[i] *= s;
+                if (ExactPredicates.Orient3d(p[0], p[1], p[2], p[3]) < 0) { Vector3d x = p[0]; p[0] = p[1]; p[1] = x; }
+                double all = SmallestOfSix(p[0], p[1], p[2], p[3]);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(all), BitConverter.DoubleToInt64Bits(TetMeshImprover.Quality(p[0], p[1], p[2], p[3])));
+                if (all > 0) compared++;
+            }
+            Assert.True(compared > 30000);
+        }
+
+        [Fact]
+        public void AnAngleLeftOutIsSmallerBeyondRounding()
+        {
+            var rnd = new Random(11); int leftOut = 0, kept = 0;
+            for (int k = 0; k < 200000; ++k) {
+                double angle = Math.PI * (k % 3 == 0 ? rnd.NextDouble() : k % 3 == 1 ? Math.Pow(10, -20 * rnd.NextDouble()) : 1 - Math.Pow(10, -16 * rnd.NextDouble()));
+                double other = angle - Math.Pow(10, -10 - 7 * rnd.NextDouble()), r = Math.Pow(2, 300 * rnd.NextDouble() - 150), ro = Math.Pow(2, 300 * rnd.NextDouble() - 150);
+                double y = r * Math.Abs(Math.Sin(angle)), x = r * Math.Cos(angle), yo = ro * Math.Abs(Math.Sin(other)), xo = ro * Math.Cos(other);
+                Assert.False(TetMeshImprover.clearly_behind(y, x, y, x));
+                if (!TetMeshImprover.clearly_behind(yo, xo, y, x)) { kept++; continue; }
+                leftOut++; Assert.True(Math.Atan2(y, x) - Math.Atan2(yo, xo) > 5e-13);
+            }
+            Assert.True(leftOut > 20000 && kept > 20000);
+        }
+
+        [Fact]
+        public void TheLinkConditionIsThatOfThePaper()
+        {
+            // Dey et al. 1999: what is in the links of both u and w is in the link of the edge (u, w), for vertices, edges and triangles; here from the sets themselves
+            List<Index4i> tets = Improver(Bumpy(2, 4), 0.002, i => { i.TargetDegrees = 20; i.StopAtFirstPercentile = 0; i.MaxPasses = 6; i.MaxAddedPoints = 60; }).AliveTets();
+            // and by hand, u = 0 and w = 1 with one tet: a shared vertex 4, a shared edge (4, 5) and a shared triangle (4, 5, 6) outside the edge's link
+            var hand = new[] { new[] { new Index4i(0, 1, 2, 3), new Index4i(0, 4, 5, 6), new Index4i(1, 4, 7, 8) }, new[] { new Index4i(0, 1, 2, 3), new Index4i(0, 1, 4, 5), new Index4i(0, 2, 4, 6), new Index4i(1, 2, 4, 7) },
+                new[] { new Index4i(0, 1, 2, 3), new Index4i(0, 1, 3, 4), new Index4i(0, 1, 2, 4), new Index4i(0, 2, 3, 4), new Index4i(1, 2, 3, 4) }, new[] { new Index4i(0, 1, 2, 3), new Index4i(0, 2, 3, 4), new Index4i(1, 2, 3, 5) } };
+            var expected = new[] { false, false, false, true };
+            for (int k = 0; k < hand.Length; ++k) Assert.Equal(expected[k], Links(hand[k].ToList()).ok);
+            var (_, yes, no) = Links(tets); Assert.True(yes > 100 && no > 100, yes + " " + no);
+        }
+
+        // every edge both ways against the definition; ok: the answer for (0, 1)
+        static (bool ok, int yes, int no) Links(List<Index4i> tets)
+        {
+            int n = 1 + tets.Max(t => Math.Max(Math.Max(t.a, t.b), Math.Max(t.c, t.d)));
+            var m = new TetMesh3(); for (int i = 0; i < n; ++i) m.Vertices.Add(new Vector3d(i, i * i, i * i * i)); m.Tets.AddRange(tets);
+            var imp = new TetMeshImprover(m); var links = new HashSet<string>[n]; int yes = 0, no = 0; bool first = false;
+            Func<IEnumerable<int>, IEnumerable<string>> faces = o => { int[] v = o.OrderBy(x => x).ToArray(); return Enumerable.Range(1, (1 << v.Length) - 1).Select(b => string.Join(",", v.Where((_, i) => (b >> i & 1) != 0))); };
+            for (int v = 0; v < n; ++v) links[v] = new HashSet<string>(tets.Where(t => t.Contains(v)).SelectMany(t => faces(t.array.Where(x => x != v))));
+            foreach (var (u, w) in tets.SelectMany(t => t.array.SelectMany(x => t.array.Where(y => y != x).Select(y => (x, y)))).Distinct()) {
+                var edge = new HashSet<string>(tets.Where(t => t.Contains(u) && t.Contains(w)).SelectMany(t => faces(t.array.Where(x => x != u && x != w))));
+                bool ok = links[u].Intersect(links[w]).All(edge.Contains); Assert.Equal(ok, imp.link_ok(u, w));
+                if (ok) yes++; else no++;
+                if (u == 0 && w == 1) first = ok;
+            }
+            return (first, yes, no);
+        }
+
+        static double SmallestOfSix(Vector3d a, Vector3d b, Vector3d c, Vector3d d)
+        {
+            if (ExactPredicates.Orient3d(a, b, c, d) <= 0) return -1;
+            Vector3d[] n = { (c - b).Cross(d - b), (d - a).Cross(c - a), (b - a).Cross(d - a), (c - a).Cross(b - a) };
+            double mn = 180;
+            for (int i = 0; i < 4; ++i) for (int j = i + 1; j < 4; ++j) mn = Math.Min(mn, 180 - Math.Atan2(n[i].Cross(n[j]).Length, n[i].Dot(n[j])) * (180 / Math.PI));
+            return mn;
+        }
+
         [Fact]
         public void AnUndoneTrialLeavesNoMemory()
         {
@@ -381,7 +475,7 @@ namespace geometry3Sharp.Tests
             // many trials fail here (19 of 59), so the last digit of the platform's arc tangent cannot leave none
             Improver(Bumpy(3, 4), 0.002, i => {
                 imp = i; i.TargetDegrees = 20; i.StopAtFirstPercentile = 0; i.MaxPasses = 6; i.MaxAddedPoints = 30; i.RescueCompoundPasses = 1; i.RescueCompoundMaxBadTets = 0;
-                i.CompoundTrialForTest = start => { if (start) before = imp.FullRollbackStateForTest(); else { ++undone; Assert.Equal(before, imp.FullRollbackStateForTest()); } };
+                i.CompoundTrialForTest = start => { if (start) before = imp.FullRollbackStateForTest(true); else { ++undone; Assert.Equal(before, imp.FullRollbackStateForTest(true)); } };
             });
             Assert.True(undone > 0);
         }
