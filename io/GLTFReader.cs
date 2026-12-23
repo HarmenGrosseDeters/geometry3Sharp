@@ -198,6 +198,16 @@ namespace g3
                             return new IOReadResult(IOCode.FileParsingError, "error reading glTF: " + ReadOptions.NonFinitePosition(pos.x, pos.y, pos.z).message);
                     }
             }
+            if (instances.Count == 0 && meshes.Count > 0)
+                emit_warning(string.Format("the glTF scene shows none of the {0} meshes of the file", meshes.Count));
+            // extensions this reader knows not to move or add triangles; any other required one may
+            foreach (object ext in get_list(root, "extensionsRequired")) {
+                string name = ext as string;
+                if (name != null && name != "KHR_mesh_quantization" && !name.StartsWith("KHR_materials_") && !name.StartsWith("KHR_texture_")
+                        && !name.StartsWith("EXT_texture_") && name != "KHR_lights_punctual" && name != "KHR_xmp_json_ld")
+                    emit_warning("glTF file requires the extension " + name + ", which is not read: geometry may be missing or misplaced");
+            }
+
             foreach (var instance in instances)
                 append_mesh(cache[instance.Key], ApplyNodeTransforms ? instance.Value : Affine3d.Identity,
                     get_string(meshes[instance.Key] as Dictionary<string, object>, "name", null), builder);
@@ -394,6 +404,8 @@ namespace g3
                         indices[i] = i;
                 }
 
+                if ((mode == 4 && indices.Length % 3 != 0) || (mode != 4 && indices.Length > 0 && indices.Length < 3))
+                    emit_warning(string.Format("glTF primitive has {0} indices, which do not make whole triangles", indices.Length));
                 prim.Triangles = new List<Index3i>();
                 if (mode == 4) {
                     for (int i = 0; i + 2 < indices.Length; i += 3)

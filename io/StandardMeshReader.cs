@@ -291,7 +291,7 @@ namespace g3
         {
             DMesh3Builder builder = new DMesh3Builder();
             IOReadResult result = ReadFile(sFilename, ReadOptions.Defaults, builder);
-            return (result.code == IOCode.Ok) ? builder.Meshes[0] : null;
+            return (result.code == IOCode.Ok && builder.Meshes.Count > 0) ? builder.Meshes[0] : null;
         }
 
 
@@ -304,7 +304,7 @@ namespace g3
         {
             DMesh3Builder builder = new DMesh3Builder();
             IOReadResult result = ReadFile(stream, sExtension, ReadOptions.Defaults, builder);
-            return (result.code == IOCode.Ok) ? builder.Meshes[0] : null;
+            return (result.code == IOCode.Ok && builder.Meshes.Count > 0) ? builder.Meshes[0] : null;
         }
 
 

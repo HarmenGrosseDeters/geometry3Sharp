@@ -226,6 +226,13 @@ namespace g3
                 Marshal.FreeHGlobal(bufptr);
             }
 
+            // bytes after the declared triangles are ignored, with a warning (writers that fill the count in at the end leave
+            // a zero there when they are interrupted)
+            Stream stream = reader.BaseStream;
+            long rest = (nRead == totalTris && stream.CanSeek) ? stream.Length - stream.Position : 0;
+            if (rest > 0)
+                emit_warning("binary STL: " + rest + " bytes after the " + totalTris + " declared triangles are ignored");
+
             // (nothing has gone to the builder yet: a damaged file leaves no partial mesh)
             if (nRead < totalTris)
                 return fail("binary STL declares " + totalTris + " triangles but the file holds only " + nRead + " (the file is truncated or damaged)");
@@ -354,6 +361,8 @@ namespace g3
                     return fail("ASCII STL solid " + solid.Name + " has " + solid.Vertices.Count + " vertices, which is not a multiple of three");
             if (nTokenLines > 0 && saw_endsolid == false && Objects.All(o => o.Vertices.Count == 0))
                 return fail("ASCII STL has no facet and no endsolid (the file is truncated, or is not an STL text file)");
+            if (in_solid)
+                emit_warning("ASCII STL ends without endsolid: the file may be truncated");
 
             foreach (STLSolid solid in Objects)
                 BuildMesh(solid, builder);
