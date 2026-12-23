@@ -266,6 +266,11 @@ class DriftReferenceTests(unittest.TestCase):
             ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); removed.Clear();'),
             ('MeshRoundingRepair.SweptParts.cs', 'movedV = saveV; movedV2 = saveV2;', 'movedV = saveV;'),
             ('MeshRoundingRepair.SweptParts.cs', 'movedMany = null;\n            begin_edit();', 'movedMany = null;'),
+            # the positions a caller forbids (#3130): a move that is allowed skips the rest, the joint move asks for one vertex only
+            ('MeshRoundingRepair.cs', 'if (AllowedPositionF != null && AllowedPositionF(v, p) == false)\n                return false;',
+             'if (AllowedPositionF != null)\n                return AllowedPositionF(v, p);'),
+            ('MeshRoundingRepair.cs', '(AllowedPositionF(u, pu) == false || AllowedPositionF(w, pw) == false)', 'AllowedPositionF(u, pu) == false'),
+            ('MeshRoundingRepair.cs', 'AllowedPositionF(b, p) == false)\n                return false;', 'AllowedPositionF(b, p) == false)\n                set_vertex(b, p);'),
         ]
         for name, old, new in changes:
             with self.subTest(change=new):

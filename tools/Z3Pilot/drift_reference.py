@@ -1254,6 +1254,8 @@ def source_contract():
     if norm("""if (u == w || pu == Mesh.GetVertex(u) || pw == Mesh.GetVertex(w) || double.IsNaN(pu.x + pu.y + pu.z) || double.IsNaN(pw.x + pw.y + pw.z)
                 || hard_fixed(u) || hard_fixed(w))
                 return false;
+            if (AllowedPositionF != null && (AllowedPositionF(u, pu) == false || AllowedPositionF(w, pw) == false))
+                return false;
             if (stopped)
                 return false;
             begin_edit();
@@ -1283,6 +1285,14 @@ def source_contract():
             touched.Add(w);
             commit_drift();""") not in pair or text.count('try_move_pair(') != 4:
         raise ValueError('try_move_pair: the joint move changed, or is called elsewhere; review drift_reference.py')
+    # the positions a caller forbids (AllowedPositionF, #3130): asked before each of the three edits begins, only to refuse it, nowhere else
+    code = norm(text)
+    if code.count('AllowedPositionF') != 8 or code.count('internalFunc<int,Vector3d,bool>AllowedPositionF=null;') != 1 \
+            or norm('if (AllowedPositionF != null && p != Mesh.GetVertex(b) && AllowedPositionF(b, p) == false) return false;') \
+            not in collapse.split('begin_edit();')[0] \
+            or norm('if (AllowedPositionF != null && AllowedPositionF(v, p) == false) return false;') \
+            not in norm(_method(text, 'bool try_move(')).split('begin_edit();')[0]:
+        raise ValueError('AllowedPositionF does more than refuse an edit before it begins; review drift_reference.py')
     # its candidates (search_pairs): each vertex by its own room over 2^j (j = 0 .. SearchSizes - 1, the levels of the two vertices
     # in the rounds of the joint stage: equal, or differing; which pairs of corners, fixed or free, only chooses the vertices: a
     # displacement edit like any other), along the 26 directions; every candidate goes through try_move_pair (the room decides sizes

@@ -17,15 +17,11 @@ namespace geometry3Sharp.Tests
         /// <summary> a box of side 1 with hole x hole of its 10 x 10 cells removed in the middle of the top, and a closed box of side 0.6 beside it </summary>
         internal static DMesh3 Scene(int hole)
         {
-            DMesh3 m = Box(Vector3d.Zero, 0.5, 10);
-            foreach (int t in m.TriangleIndices().ToArray()) {
-                Vector3d c = m.GetTriCentroid(t);
-                if (c.z > 0.499 && Math.Max(Math.Abs(c.x - 0.05 * (hole % 2)), Math.Abs(c.y - 0.05 * (hole % 2))) < 0.05 * hole)
-                    m.RemoveTriangle(t);
-            }
+            DMesh3 m = OpenBox(hole);
             MeshEditor.Append(m, Box(new Vector3d(1, 0, 0), 0.3, 4));
             return m;
         }
+
         /// <summary> the surface of a box of side 1 as n x n loose square plates per side with gaps of 15 % of a cell, and a closed box of side 0.6 beside it </summary>
         internal static DMesh3 Plates(int n)
         {
@@ -269,6 +265,79 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < 3; ++i)
                 Assert.Equal(share, MeshRobustRepairWrapVolume.MissingShare(m, m, kept));
             Assert.Equal(share, MeshRobustRepairWrapVolume.MissingShare(m, m, kept, false));
+        }
+
+        /// <summary> the 12 bars of a frame along the edges of the box: lines at the same place of every cell pass all of them (review of PR 3559) </summary>
+        [Theory]
+        [InlineData(0.004)]
+        [InlineData(0.016)]
+        [InlineData(0.05)]
+        public void BarsAlongTheAxes_AreSeen(double thick)
+        {
+            double h = thick / 2, lost = 0;
+            DMesh3 kept = Box(new Vector3d(0.5, 0.5, 0.5), 0.02, 2), all = new DMesh3(kept);
+            for (int axis = 0; axis < 3; ++axis)
+                foreach (double a in new[] { h, 1 - h })
+                    foreach (double b in new[] { h, 1 - h }) {
+                        Vector3d half = h * Vector3d.One, at = Vector3d.Zero;
+                        half[axis] = 0.5 - 1.5 * thick;
+                        at[axis] = 0.5; at[(axis + 1) % 3] = a; at[(axis + 2) % 3] = b;
+                        DMesh3 bar = Box(Vector3d.Zero, 1, 4);
+                        MeshTransforms.Scale(bar, half, Vector3d.Zero);
+                        MeshTransforms.Translate(bar, at);
+                        lost += Invariance.Volume(bar);
+                        MeshEditor.Append(all, bar);
+                    }
+            double truth = lost / (lost + Invariance.Volume(kept));
+            Assert.InRange(MeshRobustRepairWrapVolume.MissingShare(all, all, kept), 0.7 * truth, 1);
+        }
+
+        [Fact]
+        public void ASkinOfATenthOfTheSolid_IsRefused_AndTheNextInputStartsClean()
+        {
+            DMesh3 m = OpenBox(4);
+            MeshEditor.Append(m, Box(new Vector3d(1.8, 0, 0), 1, 6));
+            MeshRobustRepair r = Repair(m, true, 60);
+            Assert.False(r.Apply());
+            Assert.Equal(MeshRobustRepair.WrapMissingVolume, r.ResultReason);
+            Assert.InRange(r.WrapMissingVolumeShare, 0.06, 0.15);
+            r.Mesh = Box(Vector3d.Zero, 0.5, 4);        // (needs no wrap)
+            Assert.True(r.Apply());
+            Assert.True(double.IsNaN(r.WrapMissingVolumeShare));
+        }
+
+        /// <summary> parts repaired one by one: the share is the largest of theirs, not that of the attempt as a whole </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void PartsRepairedOneByOne_ReportTheWorstShare(bool turned)
+        {
+            // a skin of 2 % of the solid in the side of a large box; far away a box with a small opening, wrapped with all of its solid
+            DMesh3 lost = OpenBox(4), whole = OpenBox(1);
+            MeshEditor.Append(lost, Box(new Vector3d(1.8, 0, 0), 1.5, 6));
+            MeshRobustRepair alone = Repair(lost, true, Alpha);
+            Assert.True(alone.Apply(), alone.ResultReason);
+            Assert.InRange(alone.WrapMissingVolumeShare, 0.01, 0.04);
+            MeshTransforms.Translate(whole, 30, 0, 0);
+            DMesh3 m = new DMesh3(turned ? whole : lost);
+            MeshEditor.Append(m, turned ? lost : whole);
+            MeshRobustRepair r = Repair(m, true, Alpha);
+            r.NoClusterRepair = false;
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(2, r.ClusterCount);
+            Assert.Equal(alone.WrapMissingVolumeShare, r.WrapMissingVolumeShare, 3);
+        }
+
+        /// <summary> a box of side 1 with hole x hole of its 10 x 10 cells removed in the middle of the top </summary>
+        static DMesh3 OpenBox(int hole)
+        {
+            DMesh3 m = Box(Vector3d.Zero, 0.5, 10);
+            foreach (int t in m.TriangleIndices().ToArray()) {
+                Vector3d c = m.GetTriCentroid(t);
+                if (c.z > 0.499 && Math.Max(Math.Abs(c.x - 0.05 * (hole % 2)), Math.Abs(c.y - 0.05 * (hole % 2))) < 0.05 * hole)
+                    m.RemoveTriangle(t);
+            }
+            return m;
         }
     }
 }
