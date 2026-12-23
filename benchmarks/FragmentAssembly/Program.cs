@@ -19,16 +19,17 @@ namespace FragmentAssembly
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
             var levels = new List<string>(Levels.Select(l => l.name));
             int pieceCount = 10, runSeed = 1;
-            bool verbose = false;
+            bool verbose = false, census = false;
             var inputs = new List<string>();
             for (int i = 0; i < args.Length; ++i) {
                 if (args[i] == "--levels") levels = args[++i].Split(',').ToList();
                 else if (args[i] == "--pieces") pieceCount = int.Parse(args[++i]);
                 else if (args[i] == "--seed") runSeed = int.Parse(args[++i]);
                 else if (args[i] == "--verbose") verbose = true;
+                else if (args[i] == "--census") census = true;
                 else if (args[i] == "--set") {
                     var kv = args[++i].Split('=');
-                    var f = typeof(Matcher).GetField(kv[0]) ?? typeof(Faces).GetField(kv[0]);
+                    var f = typeof(Matcher).GetField(kv[0]) ?? typeof(Faces).GetField(kv[0]) ?? typeof(Degrade).GetField(kv[0]);
                     f.SetValue(null, Convert.ChangeType(kv[1], f.FieldType));
                 } else inputs.Add(args[i]);
             }
@@ -41,7 +42,7 @@ namespace FragmentAssembly
             Console.WriteLine("input,level,pieces,faces,candidates,claimed,right,wrong,largest_right,mixed,ambiguous_faces,seconds");
             foreach (var input in inputs)
                 foreach (var level in Levels.Where(l => levels.Contains(l.name)))
-                    Run(input, level.name, level.sigma, level.wear, pieceCount, runSeed, verbose);
+                    Run(input, level.name, level.sigma, level.wear, pieceCount, runSeed, verbose, census);
             return 0;
         }
 
@@ -85,7 +86,76 @@ namespace FragmentAssembly
             return fracture.Pieces.Select(p => p.Mesh).ToList();
         }
 
-        static void Run(string input, string level, double sigma, double wear, int count, int seed, bool verbose)
+        // where the true contacts are lost: one row per contact of two pieces
+        static void Census(string input, string level, List<DMesh3> exact, int[] order, List<Rigid> home, Matcher matcher)
+        {
+            (Vector3d, Vector3d, Vector3d) Key(Vector3d a, Vector3d b, Vector3d c)
+            {
+                var v = new[] { a, b, c };
+                Array.Sort(v, (x, y) => x.x != y.x ? x.x.CompareTo(y.x) : x.y != y.y ? x.y.CompareTo(y.y) : x.z.CompareTo(y.z));
+                return (v[0], v[1], v[2]);
+            }
+            var keys = exact.Select(m => new HashSet<(Vector3d, Vector3d, Vector3d)>(m.TriangleIndices().Select(t => {
+                Index3i x = m.GetTriangle(t);
+                return Key(m.GetVertex(x.a), m.GetVertex(x.b), m.GetVertex(x.c));
+            }))).ToList();
+            var at = new int[order.Length];
+            for (int i = 0; i < order.Length; ++i) at[order[i]] = i;
+            for (int a = 0; a < exact.Count; ++a)
+                for (int b = a + 1; b < exact.Count; ++b) {
+                    double area = 0, total = 0, totalB = 0;
+                    Vector3d normal = Vector3d.Zero, center = Vector3d.Zero;
+                    DMesh3 m = exact[a];
+                    foreach (int t in m.TriangleIndices()) {
+                        m.GetTriInfo(t, out Vector3d nt, out double at_, out Vector3d c);
+                        total += at_;
+                        Index3i x = m.GetTriangle(t);
+                        if (keys[b].Contains(Key(m.GetVertex(x.a), m.GetVertex(x.b), m.GetVertex(x.c)))) {
+                            area += at_; normal += nt * at_; center += c * at_;
+                        }
+                    }
+                    if (area == 0) continue;
+                    foreach (int t in exact[b].TriangleIndices()) totalB += exact[b].GetTriArea(t);
+                    center /= area; normal.Normalize();
+                    Face Find(int piece, Vector3d want)
+                    {
+                        int i = at[piece];
+                        Face best = null;
+                        foreach (var f in matcher.AllFaces)
+                            if (f.Piece == i && home[i].Turn(f.N).Dot(want) > 0.95
+                                && home[i].Map(f.Center).Distance(center) < 0.3 * Math.Sqrt(area)
+                                && Math.Abs(f.Area - area) < 0.3 * Math.Max(f.Area, area))
+                                best = f;
+                        return best;
+                    }
+                    Face fa = Find(a, normal), fb = Find(b, -normal);
+                    bool fit = fa != null && fb != null && matcher.Candidates.Any(c => (c.A == fa && c.B == fb) || (c.A == fb && c.B == fa));
+                    var edges = new Dictionary<(Vector3d, Vector3d), int>();
+                    var parts = new Dictionary<Vector3d, Vector3d>();
+                    Vector3d Root(Vector3d v) { while (parts[v] != v) v = parts[v] = parts[parts[v]]; return v; }
+                    foreach (int t in m.TriangleIndices()) {
+                        Index3i x = m.GetTriangle(t);
+                        if (!keys[b].Contains(Key(m.GetVertex(x.a), m.GetVertex(x.b), m.GetVertex(x.c)))) continue;
+                        for (int k = 0; k < 3; ++k) {
+                            Vector3d u = m.GetVertex(x[k]), v = m.GetVertex(x[(k + 1) % 3]);
+                            var e = Key(u, v, v);
+                            var id = (e.Item1, e.Item3);
+                            edges[id] = edges.TryGetValue(id, out int c) ? c + 1 : 1;
+                            parts.TryAdd(u, u); parts.TryAdd(v, v);
+                            parts[Root(u)] = Root(v);
+                        }
+                    }
+                    double rim = edges.Where(e => e.Value == 1).Sum(e => e.Key.Item1.Distance(e.Key.Item2));
+                    AxisAlignedBox3d all = AxisAlignedBox3d.Empty;
+                    foreach (var piece in exact) all.Contain(piece.CachedBounds);
+                    double width = 2 * area / rim / (Degrade.EdgeLength * all.DiagonalLength);
+                    int islands = parts.Keys.ToList().Select(Root).Distinct().Count();
+                    Console.WriteLine($"W,{System.IO.Path.GetFileNameWithoutExtension(input)},{width:F2},{islands},{(fa != null ? 1 : 0) + (fb != null ? 1 : 0)},{Math.Min(area / total, area / totalB):F3}");
+                    Console.WriteLine($"C,{System.IO.Path.GetFileNameWithoutExtension(input)},{level},{a},{b},{area / total:F3},{area / totalB:F3},{(fa != null ? 1 : 0) + (fb != null ? 1 : 0)},{(fit ? 1 : 0)}");
+                }
+        }
+
+        static void Run(string input, string level, double sigma, double wear, int count, int seed, bool verbose, bool census)
         {
             var exact = new List<DMesh3>();
             var owner = new List<int>();
@@ -120,6 +190,8 @@ namespace FragmentAssembly
 
             // scoring; only this part knows the truth
             int n = found.Count;
+            if (census)
+                Census(input, level, exact, order, home, matcher);
             var truth = new DMeshAABBTree3[n];
             var truthMesh = new DMesh3[n];
             for (int i = 0; i < n; ++i) {

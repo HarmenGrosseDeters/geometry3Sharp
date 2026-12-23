@@ -7,6 +7,8 @@ namespace FragmentAssembly
     /// <summary>Turns an exact piece into a "found" one: own triangulation, worn edges, noise, random pose.</summary>
     static class Degrade
     {
+        public static double EdgeLength = 0.015;
+
         /// <param name="scale">diagonal of the whole object; h, sigma and wear are in this unit</param>
         /// <returns>the new mesh in its random pose, and the motion that puts it back</returns>
         public static (DMesh3 mesh, Rigid home) Apply(DMesh3 piece, double scale, double sigma, double wear, Rng rng)
@@ -26,7 +28,7 @@ namespace FragmentAssembly
                 mesh.AppendTriangle(map[t.a], map[t.b], map[t.c]);
             }
 
-            double h = scale * 0.015 * (0.8 + 0.4 * rng.Next());
+            double h = scale * EdgeLength * (0.8 + 0.4 * rng.Next());
             var target = new DMesh3(mesh);
             var remesher = new Remesher(mesh);
             remesher.SetTargetEdgeLength(h);
