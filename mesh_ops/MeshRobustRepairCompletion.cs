@@ -46,14 +46,23 @@ namespace gs
             guardParts = null;
             farPartInput = null;
             secondRefused = null;
-            DMesh3 given = NoCompletion || MinVolumeIoU <= 0 ? null : new DMesh3(Mesh);
+            bool completes = NoCompletion == false && MinVolumeIoU > 0, ok;
+            DMesh3 given = completes || RepairLostSurface || MeasureAddedSurface ? new DMesh3(Mesh) : null;
             try {
-                return apply_reported() || (given != null && completed(given));
+                ok = apply_reported() || (completes && completed(given));
             } finally {
                 guardParts = null;
                 farPartInput = null;
                 secondRefused = null;
             }
+            // (of the result that stands, completed or not. The attempts of RepairLostSurface have resolves of their own; a cancel ends the attempts only: the first result is complete)
+            if (ok && RepairLostSurface)
+                repair_lost_surface(given);
+            if (MeasureAddedSurface && ResultPath != ResultPaths.None && CancelF() == false) {
+                AddedSurfaceShare = added_surface_share(given, Mesh, AddedSurfaceTolerance * MeshRepairMetrics.TriangleBounds(given).DiagonalLength);
+                end_phase("added_surface");
+            }
+            return ok;
         }
 
         // An input whose triangles do not fit together was read in two ways (apply_reported), and both results were refused. A success of the first has to be asked, as there, whether its reading left

@@ -57,6 +57,14 @@ namespace gs
         /// <summary> boundary moves only in the tangent plane of the vertex's boundary fan; false: any direction (still within the limit) </summary>
         internal bool TangentOnly = false;
         /// <summary>
+        /// if set, a moved boundary triangle has to lie within EnvelopeDistance of this mesh (TriangleDeviationBounds.IsWithin, as Reducer.MaxDeviation); then InputTree
+        /// may be null: the boundary is the input surface itself, and may move within the tolerance
+        /// </summary>
+        internal DMeshAABBTree3 EnvelopeTree;
+        internal TriangleDeviationBounds EnvelopeBounds;
+        internal double EnvelopeDistance;
+        bool slides { get { return (InputTree != null || EnvelopeTree != null) && BoundarySlideLimit > 0; } }
+        /// <summary>
         /// (#3297 prototype) without InputTree: a bad tet that nothing else improves gets a point on one of its boundary edges or faces
         /// (in place) or at its barycenter, with a cavity grown while the worst new tet improves
         /// </summary>
@@ -66,6 +74,11 @@ namespace gs
         /// contractions, which do not add tets for good, go on. 0 = off
         /// </summary>
         internal double StopAtFirstPercentile = 0;
+        /// <summary>
+        /// above 0, with StopAtFirstPercentile: as StallStopPasses, but only from the pass on that finds that target reached. A mesh that misses it goes on, so
+        /// the stop never costs the target, only small gains above it
+        /// </summary>
+        internal int StallStopAtTarget = 0;
         /// <summary>
         /// (#3297) no more points are added once this many more were added than contracted away: a mesh that does not converge otherwise grows without end.
         /// Counted, not timed. 0 = no limit
@@ -285,7 +298,7 @@ namespace gs
                 MaxDihedralDegrees = 0;
                 try { run_phase(); }
                 finally { MaxDihedralDegrees = g; }
-                splitFailed.Clear();      // a failed split of the first phase says nothing about the objective's
+                splitFailed.Clear(); slideFailed.Clear();      // a failed split of the first phase says nothing about the objective's
             }
             if (!visitCapSpent) run_phase();
             classify_left();
@@ -581,6 +594,9 @@ namespace gs
             return seeds;
         }
 
+        /// <summary> (tests) called with true before a compound trial and with false after its rollback </summary>
+        internal Action<bool> CompoundTrialForTest;
+
         bool try_compound_tet(int id, ref long attempts)
         {
             Index4i t = tets[id];
@@ -591,6 +607,7 @@ namespace gs
                 if (CancelF() || visitCapSpent) break;
                 if (MaxVisits > 0 && visits >= MaxVisits) { Counts["work_cap_reached"] = 1; visitCapSpent = true; break; }
                 visits++;
+                CompoundTrialForTest?.Invoke(true);
                 var journal = new CompoundJournal(this);
                 compoundJournal = journal; ignoreSplitFailed = true;
                 bool seeded;
@@ -606,6 +623,7 @@ namespace gs
                     local_hill_climb(localVerts, RescueCompoundLocalPasses);
                     if (!CancelF() && compound_improved(journal)) return true;
                     rollback_journal(journal);
+                    CompoundTrialForTest?.Invoke(false);
                 } finally { compoundJournal = null; ignoreSplitFailed = false; }
             }
             return false;
@@ -776,7 +794,7 @@ namespace gs
 
         void hill_climb(int maxPasses)
         {
-            StallRule stall = StallStopPasses > 0 ? new StallRule(StallStopPasses, StallMinDrop, StallMinWorstGain) : null;
+            StallRule stall = StallStopPasses > 0 ? new StallRule(StallStopPasses, StallMinDrop, StallMinWorstGain) : null, atTarget = null;
             for (int pass = 0; pass < maxPasses && !CancelF(); ++pass) {
                 Counts["passes"]++;
                 long before = Counts["edge_removals"] + Counts["face_removals"] + Counts["smooth_moves"] + Counts["boundary_moves"] + ins_count();
@@ -789,9 +807,13 @@ namespace gs
                 if (StopAtFirstPercentile > 0) {
                     int below = 0;
                     while (below < bad.Count && bad[below].q < StopAtFirstPercentile) ++below;
-                    if (below <= (nAlive - 1) / 100) { growthOff = true; Counts["target_reached"] = 1; }
+                    if (below <= (nAlive - 1) / 100) {
+                        growthOff = true; Counts["target_reached"] = 1;
+                        if (StallStopAtTarget > 0 && atTarget == null) atTarget = new StallRule(StallStopAtTarget, StallMinDrop, StallMinWorstGain);
+                    } else atTarget = null;
                 }
-                if (stall != null && stall.Observe(bad.Count, bad.Count > 0 ? bad[0].q : double.MaxValue)) {
+                double worstNow = bad.Count > 0 ? bad[0].q : double.MaxValue;
+                if (stall != null && stall.Observe(bad.Count, worstNow) || atTarget != null && atTarget.Observe(bad.Count, worstNow)) {
                     Counts["stall_stop"] = (Counts.TryGetValue("stall_stop", out long ss) ? ss : 0) + 1;
                     break;          // (the pass that judges is counted in Counts["passes"], and does not run its operations)
                 }
@@ -854,7 +876,7 @@ namespace gs
         {
             var bedges = new HashSet<(int, int)>();
             foreach (Index3i f in bfaces) for (int j = 0; j < 3; ++j) { int a = f[j], b = f[(j + 1) % 3]; bedges.Add(a < b ? (a, b) : (b, a)); }
-            if (InputTree != null && BoundarySlideLimit > 0 && cell == 0) build_grid();
+            if (slides && cell == 0) build_grid();
             dry = true;
             var snapshot = new Dictionary<string, long>(Counts);
             var add = new Dictionary<string, long>();
@@ -911,7 +933,7 @@ namespace gs
                     if (!boundaryVertex[v]) {
                         if (try_smooth(v)) { can = true; why.Add("S+"); continue; }
                         why.Add("Si"); inc("diag_smooth_interior_not_better");
-                    } else if (InputTree != null && BoundarySlideLimit > 0) {
+                    } else if (slides) {
                         if (try_smooth_boundary(v)) { can = true; why.Add("B+"); continue; }
                         why.Add("B:" + lastBoundary); inc("diag_boundary_" + lastBoundary);
                     }
@@ -959,7 +981,7 @@ namespace gs
         /// <summary> (tests) the split point of an edge instead of its midpoint, to reach the exact checks that guard the rounding </summary>
         internal Func<Vector3d, Vector3d, Vector3d> SplitPointForTest;
         /// <summary> (tests) the split of edge (a, b) as the improvement would try it </summary>
-        internal bool TrySplit(int a, int b) { if (InputTree != null && BoundarySlideLimit > 0 && cell == 0) build_grid(); return try_split(a, b); }
+        internal bool TrySplit(int a, int b) { if (slides && cell == 0) build_grid(); return try_split(a, b); }
         /// <summary> (tests) the contraction of u into w as the improvement would try it </summary>
         internal bool TryContract(int u, int w) { return try_contract(u, w); }
         /// <summary> (tests) the link condition of edge (u, w) for an interior u </summary>
@@ -986,7 +1008,7 @@ namespace gs
             foreach (var bf in bfs) sb.Append(bf.Item1).Append(',').Append(bf.Item2).Append(',').Append(bf.Item3).Append(';');
             return sb.ToString();
         }
-        /// <summary> (tests) full rollback state including lazy boundary grid, ver, slideMargin, sorted splitFailed memo, and guardTrips </summary>
+        /// <summary> (tests) full rollback state including lazy boundary grid, ver, slideMargin, sorted splitFailed and slideFailed memos, and guardTrips </summary>
         internal string FullRollbackStateForTest()
         {
             var sb = new System.Text.StringBuilder(StateForTest());
@@ -1004,6 +1026,9 @@ namespace gs
             sf.Sort();
             sb.Append("#SF:");
             foreach (var e in sf) sb.Append(e.a).Append(',').Append(e.b).Append(',').Append(e.c).Append(',').Append(e.d).Append('=').Append(e.sig).Append(';');
+            var failedSlides = new List<int>(slideFailed.Keys); failedSlides.Sort();
+            sb.Append("#SL:");
+            foreach (int v in failedSlides) sb.Append(v).Append('=').Append(slideFailed[v]).Append(';');
             sb.Append("#GT:").Append(guardTrips);
             return sb.ToString();
         }
@@ -1025,14 +1050,39 @@ namespace gs
             if (Insertion && !growthOff && alive[id] && tets[id] == t && try_split_tet(id)) return;
             for (int i = 0; i < 4; ++i)
                 if (alive[id] && tets[id] == t && !boundaryVertex[t[i]] && try_smooth(t[i])) return;
-            if (InputTree != null && BoundarySlideLimit > 0)
+            if (slides)
                 for (int i = 0; i < 4; ++i)
                     if (alive[id] && tets[id] == t && boundaryVertex[t[i]] && try_smooth_boundary(t[i])) return;
         }
 
         // ---- boundary smoothing ----
 
+        // with an envelope: the vertices whose last move failed, with the state of their star. The same star fails again (its quality, the tried places and the
+        // envelope depend on nothing else), so it is not tried twice; a move refused by another boundary triangle is, since that one may have moved
+        readonly Dictionary<int, long> slideFailed = new Dictionary<int, long>();
+        long star_signature(int v)
+        {
+            long h = 17;
+            foreach (int id in vtets[v]) { Index4i q = tets[id]; for (int k = 0; k < 4; ++k) h = h * 31 + ((long)q[k] << 20) + ver_of(q[k]); }
+            return h;
+        }
+        /// <summary> (tests) moves that were not tried again </summary>
+        internal long SlidesSkipped;
+        internal bool SlideMemo = true;
+
         bool try_smooth_boundary(int v)
+        {
+            // (in a trial that may be undone the memory is off: the undo takes the version counts back, and a later star could look like one of the trial)
+            if (EnvelopeTree == null || !SlideMemo || compoundJournal != null || tetLog != null) return try_smooth_boundary_core(v);
+            long sig = star_signature(v);
+            if (slideFailed.TryGetValue(v, out long s0) && s0 == sig) { SlidesSkipped++; return false; }
+            long self = Counts["boundary_refused_self"];
+            if (try_smooth_boundary_core(v)) return true;
+            if (Counts["boundary_refused_self"] == self) slideFailed[v] = sig;
+            return false;
+        }
+
+        bool try_smooth_boundary_core(int v)
         {
             if (cell == 0) build_grid();
             List<int> star = vtets[v];
@@ -1124,6 +1174,10 @@ namespace gs
                 Vector3d a = pos[t[(j + 1) % 3]], b = pos[t[(j + 2) % 3]];
                 if (TetTouchesInput(p0, p, a, b)) { Counts["boundary_refused_input"]++; return false; }
             }
+            if (EnvelopeTree != null) foreach (int f in vfaces[v]) {
+                Index3i t = bfaces[f];
+                if (!EnvelopeBounds.IsWithin(EnvelopeTree, pos[t.a], pos[t.b], pos[t.c], EnvelopeDistance, 10)) { Counts["boundary_refused_input"]++; return false; }
+            }
             // the moved triangles against the other boundary triangles near them (exact, beyond shared corners)
             foreach (int f in vfaces[v]) {
                 Index3i ia = bfaces[f];
@@ -1182,7 +1236,7 @@ namespace gs
 
         bool TetTouchesInput(Vector3d a, Vector3d b, Vector3d c, Vector3d d)
         {
-            return MeshTetrahedralization.Refiner.TetTouchesMesh(InputTree, a, b, c, d);
+            return InputTree != null && MeshTetrahedralization.Refiner.TetTouchesMesh(InputTree, a, b, c, d);
         }
 
         // ---- vertex insertion: edge split + smoothing of the new vertex, kept only if the neighbourhood improves ----
@@ -1318,9 +1372,20 @@ namespace gs
             var vtetsSnap = new List<(int, List<int>, int)>();
             foreach (int x in nb) vtetsSnap.Add((x, new List<int>(vtets[x]), ver_of(x)));
             int v = pos.Count;
-            pos.Add(m); orig.Add(m); vtets.Add(new List<int>()); vfaces.Add(new List<int>());
+            // a point on a boundary that may move: its cap counts from the first positions of its edge or face, as in try_split. Without that a new
+            // point would start with a full cap at a place that has already moved
+            Vector3d om = m; double margin = 0;
+            if (split.Count > 0 && slides) {
+                Index3i ft = bfaces[split[0]]; int[] on = ea >= 0 ? new[] { ea, eb } : new[] { ft.a, ft.b, ft.c };
+                om = Vector3d.Zero;
+                foreach (int x in on) { om += orig[x]; margin = Math.Max(margin, slide_margin(x)); }
+                om /= on.Length;
+                foreach (int x in on) margin += 8 * MathUtil.Epsilon * orig[x].MaxAbs;
+                if (!(m.Distance(om) <= BoundarySlideLimit - margin)) return false;
+            }
+            pos.Add(m); orig.Add(om); vtets.Add(new List<int>()); vfaces.Add(new List<int>());
             while (slideMargin.Count < v) slideMargin.Add(0);
-            slideMargin.Add(0);
+            slideMargin.Add(margin);
             boundaryVertex.Add(split.Count > 0);
             tetLog = new List<(int, Index4i, bool, bool)>();
             gridLog = new List<List<int>>();
@@ -1403,7 +1468,7 @@ namespace gs
         bool try_split(int a, int b)
         {
             bool be = is_bedge(a, b);
-            if (be && (InputTree == null || !(BoundarySlideLimit > 0))) return false;
+            if (be && !slides) return false;
             var ringT = new List<int>();
             foreach (int id in vtets[a]) if (idx2(tets[id], b)) ringT.Add(id);
             if (ringT.Count == 0) return false;

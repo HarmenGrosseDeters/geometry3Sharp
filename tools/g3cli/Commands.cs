@@ -206,6 +206,8 @@ namespace g3cli
             c.Params.Add(new Param("exact_resolve_rounds", ParamType.Integer, "robust: resolves of the exact stage at most (rounding the new vertices to double can create tiny self-intersections: resolve again), 1..64") { Default = 4 });
             c.Params.Add(new Param("wrap_relative_alpha", ParamType.Number, "robust alpha wrap fallback: alpha = bounding box diagonal / this value, 1..1e6") { Default = 300.0 });
             c.Params.Add(new Param("wrap_relative_offset", ParamType.Number, "robust alpha wrap fallback: offset = bounding box diagonal / this value, 1..1e6") { Default = 3000.0 });
+            c.Params.Add(new Param("refuse_wrap_missing_volume", ParamType.Boolean, "robust alpha wrap fallback: refuse a wrap that leaves out more than 5 % of the input's solid (it passed openings wider than alpha), " +
+                "after a try with alpha and offset x2 and x4 (MeshRobustRepair.RefuseWrapMissingVolume)") { Default = false });
             c.Params.Add(new Param("alpha_wrap_quality_pass", ParamType.Boolean, "robust alpha wrap fallback: improve the triangle quality after the simplification (about 30 % more time, adds little)") { Default = false });
             c.Params.Add(new Param("wrap_target_triangles", ParamType.Integer, "robust alpha wrap fallback: reduce the simplified wrap further to at most this many triangles, with the wrap's guarantees kept (0 = off; MeshRobustRepair.WrapTargetTriangles; takes precedence over wrap_target_factor)") { Default = 0 });
             c.Params.Add(new Param("measure_result_iou", ParamType.Boolean, "robust: also report result_volume_iou, the volume IoU of the final result against the input (MeshRobustRepair.MeasureResultVolumeIoU; a diagnostic, not a check: the result is the same; costs about 15-25 % of the time on a clean or resolved input)") { Default = false });
@@ -270,6 +272,7 @@ namespace g3cli
                         ExactResolveRounds = resolveRounds,
                         WrapRelativeAlpha = args.Number("wrap_relative_alpha"),
                         WrapRelativeOffset = args.Number("wrap_relative_offset"),
+                        RefuseWrapMissingVolume = args.Bool("refuse_wrap_missing_volume"),
                         AlphaWrapQualityPass = args.Bool("alpha_wrap_quality_pass"),
                         PassThroughCleanParts = args.Bool("passthrough_clean_parts"),
                         SeparateFraction = separate,
@@ -369,6 +372,7 @@ namespace g3cli
                     o["solidify_resolved"] = repair.SolidifyResolved;
                     o["lost_parts_put_back"] = repair.LostPartsPutBack;
                     o["wrap_reason"] = repair.WrapReason == "" ? null : repair.WrapReason;
+                    o["wrap_missing_volume_share"] = MeshReport.Num(repair.WrapMissingVolumeShare);
                     o["result_reason"] = repair.ResultReason == "" ? null : repair.ResultReason;
                     // (the short codes of the two scale reasons, whose texts are long; null for any other reason)
                     o["result_code"] = ReasonCode(repair.ResultReason);
@@ -496,7 +500,7 @@ namespace g3cli
             return list;
         }
 
-        /// <summary> the short machine code of MeshRobustRepair's ScaleNotFinite, ScaleDisparity, OutsideRange, LostFarPart, LostFarOpenPart, LostSeparatePart, LostHollowSpace, WrapTooCoarse, NestingAmbiguous, HollowFilled, InsideOutPartLost, ThinShellWrap, SolidifyTooCoarse and WrapPartNotKept reasons, else null (a test checks that every reason constant has one) </summary>
+        /// <summary> the short machine code of MeshRobustRepair's ScaleNotFinite, ScaleDisparity, OutsideRange, LostFarPart, LostFarOpenPart, LostSeparatePart, LostHollowSpace, WrapTooCoarse, NestingAmbiguous, HollowFilled, InsideOutPartLost, ThinShellWrap, WrapMissingVolume, SolidifyTooCoarse and WrapPartNotKept reasons, else null (a test checks that every reason constant has one) </summary>
         internal static JsonNode ReasonCode(string reason)
         {
             // (MeshRobustRepair appends text to a reason: the code is set where the constant's text is part of it)
@@ -515,6 +519,7 @@ namespace g3cli
             if (reason.Contains(MeshRobustRepair.ThinShellWrap)) return "thin_shell_wrap";
             if (reason.Contains(MeshRobustRepair.SolidifyTooCoarse)) return "solidify_too_coarse";
             if (reason.Contains(MeshRobustRepair.WrapPartNotKept)) return "wrap_part_not_kept";
+            if (reason.Contains(MeshRobustRepair.WrapMissingVolume)) return "wrap_missing_volume";
             return null;
         }
 

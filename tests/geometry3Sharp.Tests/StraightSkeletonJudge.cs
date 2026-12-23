@@ -387,6 +387,9 @@ namespace geometry3Sharp.Tests
             // --- J3: Height equals perpendicular distance to edge's supporting line ---
             CheckSkeletonHeights(v, skel, faceInputEdge, expectedMaxTime);
 
+            // --- J6: Borders between coplanar same-direction faces are perpendicular and start at pocket closure ---
+            CheckCollinearCoplanarBorders(v, skel, faceInputEdge);
+
             return v;
         }
 
@@ -887,6 +890,207 @@ namespace geometry3Sharp.Tests
             }
 
             return true;
+        }
+
+        readonly struct NodePairKey : IEquatable<NodePairKey>
+        {
+            public readonly int A;
+            public readonly int B;
+            public NodePairKey(int a, int b) { A = a; B = b; }
+            public bool Equals(NodePairKey other) => A == other.A && B == other.B;
+            public override bool Equals(object obj) => obj is NodePairKey o && Equals(o);
+            public override int GetHashCode() => unchecked((A * 397) ^ B);
+        }
+
+        static bool AreSameSupportingLineAndDirection(JudgeInputEdge a, JudgeInputEdge b)
+        {
+            JDyadic dxA = JDyadic.FromDouble(a.V.x) - JDyadic.FromDouble(a.U.x);
+            JDyadic dyA = JDyadic.FromDouble(a.V.y) - JDyadic.FromDouble(a.U.y);
+            JDyadic dxB = JDyadic.FromDouble(b.V.x) - JDyadic.FromDouble(b.U.x);
+            JDyadic dyB = JDyadic.FromDouble(b.V.y) - JDyadic.FromDouble(b.U.y);
+
+            // Must be parallel (cross == 0) and same direction (dot > 0)
+            if ((dxA * dyB - dyA * dxB).Sign != 0) return false;
+            if ((dxA * dxB + dyA * dyB).Sign <= 0) return false;
+
+            // Must lie on the exact same supporting line: (b.U - a.U) x (a.V - a.U) == 0
+            JDyadic ux = JDyadic.FromDouble(b.U.x) - JDyadic.FromDouble(a.U.x);
+            JDyadic uy = JDyadic.FromDouble(b.U.y) - JDyadic.FromDouble(a.U.y);
+            return (ux * dyA - uy * dxA).Sign == 0;
+        }
+
+        static JDyadic WallDistanceNumerator(Vector2d p, JudgeInputEdge wall)
+        {
+            JDyadic dx = JDyadic.FromDouble(wall.V.x) - JDyadic.FromDouble(wall.U.x);
+            JDyadic dy = JDyadic.FromDouble(wall.V.y) - JDyadic.FromDouble(wall.U.y);
+            JDyadic px = JDyadic.FromDouble(p.x) - JDyadic.FromDouble(wall.U.x);
+            JDyadic py = JDyadic.FromDouble(p.y) - JDyadic.FromDouble(wall.U.y);
+            return py * dx - px * dy;
+        }
+
+        /// <summary>
+        /// Clause J6: wherever two neighbouring faces lie on the exact same supporting roof plane (same line
+        /// and same inward direction), their shared border must be perpendicular to the supporting wall within
+        /// the exact binary64 rounding envelope and must begin at the exact pocket closure (incident to at least
+        /// two distinct non-coplanar faces) or at the shared 180-degree input vertex (at t = 0).
+        /// </summary>
+        static void CheckCollinearCoplanarBorders(
+            Verdict v,
+            StraightSkeleton2dResult skel,
+            JudgeInputEdge[] faceInputEdge)
+        {
+            int nFaces = skel.Faces.Count;
+            var directedEdgeOwner = new Dictionary<NodePairKey, int>(nFaces * 4);
+            var nodeFaces = new Dictionary<int, List<int>>(skel.Nodes.Count);
+
+            for (int f = 0; f < nFaces; ++f) {
+                if (faceInputEdge[f] == null) continue;
+                int[] bn = skel.Faces[f].BoundaryNodes;
+                if (bn == null || bn.Length < 3) continue;
+                for (int k = 0; k < bn.Length; ++k) {
+                    int u = bn[k];
+                    int w = bn[(k + 1) % bn.Length];
+                    if (!nodeFaces.TryGetValue(u, out List<int> fl)) {
+                        fl = new List<int>(4);
+                        nodeFaces[u] = fl;
+                    }
+                    fl.Add(f);
+                    var key = new NodePairKey(u, w);
+                    if (!directedEdgeOwner.ContainsKey(key))
+                        directedEdgeOwner[key] = f;
+                }
+            }
+
+            var truncNodes = new HashSet<int>();
+            if (skel.TruncationLoops != null) {
+                for (int li = 0; li < skel.TruncationLoops.Count; ++li) {
+                    int[] loop = skel.TruncationLoops[li];
+                    if (loop == null) continue;
+                    for (int k = 0; k < loop.Length; ++k) truncNodes.Add(loop[k]);
+                }
+            }
+
+            // Collect all shared internal borders between coplanar same-direction faces
+            var coplanarBorders = new List<(int FaceA, int FaceB, int LoNode, int HiNode, JudgeInputEdge Wall)>();
+            var seenUndirected = new HashSet<NodePairKey>();
+
+            foreach (KeyValuePair<NodePairKey, int> kv in directedEdgeOwner) {
+                int u = kv.Key.A, w = kv.Key.B;
+                int fA = kv.Value;
+                if (!directedEdgeOwner.TryGetValue(new NodePairKey(w, u), out int fB) || fB == fA)
+                    continue;
+                int nMin = u < w ? u : w, nMax = u < w ? w : u;
+                if (!seenUndirected.Add(new NodePairKey(nMin, nMax)))
+                    continue;
+
+                JudgeInputEdge ieA = faceInputEdge[fA];
+                JudgeInputEdge ieB = faceInputEdge[fB];
+                if (ieA == null || ieB == null) continue;
+                if (!AreSameSupportingLineAndDirection(ieA, ieB)) continue;
+
+                StraightSkeleton2dNode ndU = skel.Nodes[u];
+                StraightSkeleton2dNode ndW = skel.Nodes[w];
+                JDyadic sU = WallDistanceNumerator(ndU.Position, ieA);
+                JDyadic sW = WallDistanceNumerator(ndW.Position, ieA);
+                int cmpS = (sU - sW).Sign;
+                if (cmpS == 0) {
+                    v.Fail("J6_CollinearCut", $"Coplanar faces {fA} and {fB} share a horizontal border edge ({u}->{w}) parallel to their supporting wall.");
+                    return;
+                }
+                int loId = cmpS < 0 ? u : w;
+                int hiId = cmpS < 0 ? w : u;
+                coplanarBorders.Add((fA, fB, loId, hiId, ieA));
+            }
+
+            if (coplanarBorders.Count == 0) return;
+
+            for (int i = 0; i < coplanarBorders.Count; ++i) {
+                var cb = coplanarBorders[i];
+                StraightSkeleton2dNode lo = skel.Nodes[cb.LoNode];
+                StraightSkeleton2dNode hi = skel.Nodes[cb.HiNode];
+                JudgeInputEdge wall = cb.Wall;
+
+                // 1. Exact perpendicularity check: |(hi - lo) . (V - U)| <= 8 * ulp(maxCoord) * |V - U|
+                JDyadic dx = JDyadic.FromDouble(wall.V.x) - JDyadic.FromDouble(wall.U.x);
+                JDyadic dy = JDyadic.FromDouble(wall.V.y) - JDyadic.FromDouble(wall.U.y);
+                JDyadic l2 = dx * dx + dy * dy;
+                JDyadic ex = JDyadic.FromDouble(hi.Position.x) - JDyadic.FromDouble(lo.Position.x);
+                JDyadic ey = JDyadic.FromDouble(hi.Position.y) - JDyadic.FromDouble(lo.Position.y);
+                JDyadic dot = ex * dx + ey * dy;
+
+                double maxCoord = Math.Max(
+                    Math.Max(Math.Max(Math.Abs(lo.Position.x), Math.Abs(lo.Position.y)),
+                             Math.Max(Math.Abs(hi.Position.x), Math.Abs(hi.Position.y))),
+                    Math.Max(Math.Max(Math.Abs(wall.U.x), Math.Abs(wall.U.y)),
+                             Math.Max(Math.Abs(wall.V.x), Math.Abs(wall.V.y))));
+                double tol = 8.0 * DoubleUlp(maxCoord);
+                if (!MathUtil.IsFinite(tol)) {
+                    v.Fail("J6_CollinearCut", $"Perpendicularity rounding bound overflowed for coplanar border ({cb.LoNode}->{cb.HiNode}).");
+                    return;
+                }
+                JDyadic jTol = JDyadic.FromDouble(tol);
+                if ((dot * dot - jTol * jTol * l2).Sign > 0) {
+                    v.Fail("J6_CollinearCut", $"Coplanar border ({cb.LoNode}->{cb.HiNode}) between faces {cb.FaceA} and {cb.FaceB} is not perpendicular to the supporting wall.");
+                    return;
+                }
+
+                // 2. Chain start check: if no lower coplanar border on the same supporting line ends at lo,
+                //    then lo must be either a shared 180-degree input vertex or a pocket closure (incident to >= 2 non-coplanar faces).
+                bool hasLowerPred = false;
+                bool hasUpperSucc = false;
+                for (int j = 0; j < coplanarBorders.Count; ++j) {
+                    if (j == i) continue;
+                    var other = coplanarBorders[j];
+                    if (!AreSameSupportingLineAndDirection(wall, other.Wall)) continue;
+                    if (other.HiNode == cb.LoNode) hasLowerPred = true;
+                    if (other.LoNode == cb.HiNode) hasUpperSucc = true;
+                }
+
+                if (!hasLowerPred) {
+                    if (lo.IsInputVertex) {
+                        bool hasEnding = false, hasStarting = false;
+                        for (int f = 0; f < nFaces; ++f) {
+                            JudgeInputEdge ie = faceInputEdge[f];
+                            if (ie == null || !AreSameSupportingLineAndDirection(wall, ie)) continue;
+                            if (ie.V.x == lo.Position.x && ie.V.y == lo.Position.y) hasEnding = true;
+                            if (ie.U.x == lo.Position.x && ie.U.y == lo.Position.y) hasStarting = true;
+                        }
+                        if (!hasEnding || !hasStarting) {
+                            v.Fail("J6_CollinearCut", $"Coplanar border ({cb.LoNode}->{cb.HiNode}) starts at input vertex {cb.LoNode} that is not a shared 180-degree collinear corner.");
+                            return;
+                        }
+                    } else {
+                        int nonCoplanarFaces = 0;
+                        if (nodeFaces.TryGetValue(cb.LoNode, out List<int> inc)) {
+                            for (int k = 0; k < inc.Count; ++k) {
+                                JudgeInputEdge ie = faceInputEdge[inc[k]];
+                                if (ie != null && !AreSameSupportingLineAndDirection(wall, ie))
+                                    nonCoplanarFaces++;
+                            }
+                        }
+                        if (nonCoplanarFaces < 2) {
+                            v.Fail("J6_CollinearCut", $"Coplanar border ({cb.LoNode}->{cb.HiNode}) between faces {cb.FaceA} and {cb.FaceB} starts at node {cb.LoNode} with only {nonCoplanarFaces} non-coplanar incident face(s) (expected pocket closure >= 2).");
+                            return;
+                        }
+                    }
+                }
+
+                // 3. Chain end check: upper endpoint must terminate at a truncation loop or at least 1 non-coplanar face.
+                if (!hasUpperSucc && !truncNodes.Contains(cb.HiNode)) {
+                    int nonCoplanarTop = 0;
+                    if (nodeFaces.TryGetValue(cb.HiNode, out List<int> incTop)) {
+                        for (int k = 0; k < incTop.Count; ++k) {
+                            JudgeInputEdge ie = faceInputEdge[incTop[k]];
+                            if (ie != null && !AreSameSupportingLineAndDirection(wall, ie))
+                                nonCoplanarTop++;
+                        }
+                    }
+                    if (nonCoplanarTop < 1) {
+                        v.Fail("J6_CollinearCut", $"Coplanar border ({cb.LoNode}->{cb.HiNode}) upper end {cb.HiNode} does not terminate on a non-coplanar face or truncation loop.");
+                        return;
+                    }
+                }
+            }
         }
 
         static void CheckRoofMesh(
