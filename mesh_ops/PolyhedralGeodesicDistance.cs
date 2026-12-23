@@ -1193,13 +1193,13 @@ namespace g3
             Finish(ref cw2, e2, s2);
         }
 
-        // The excess of a child whose end is snapped to the vertex c though xc, where the ray to c crosses the parent's edge, lies outside the parent's interval
-        // [B0, B1] (the closed clips at a flat c). The rays between the interval's end and c are not the window's, and OpeningCharge takes xc as the pivot of a
-        // real path. The real path turns at the interval's end; the farther beyond, the more it costs, so c, which carries this as a record too, bounds it for
-        // the whole child (#3424: without it a child on a short edge ruled out the right windows)
-        // (c is the end Q of a left child, snapped as end 1, and the end P of a right one, snapped as end 0)
+        // The excess of a child that is closed onto the vertex c (its end Q for a left child, P for a right one) though the parent's interval [B0, B1] ends before
+        // xc, where the ray to c crosses the parent's edge (the closed clips at a flat c). The rays between the interval's end and c are not the window's, and
+        // the opening does not hold them: it opens the other end. The real path turns at the interval's end; from the ray through that end to c the detour
+        // grows, so c, which carries it as a record too, bounds it (#3424). Where the interval begins only beyond xc no ray reaches the child: the ray through
+        // the interval's end meets the line beyond c, the whole child is an opening, and OpeningCharge holds the detour
         internal static double SnapExcess(bool left, bool snap0, bool snap1, double sx, double syP, double syV, double xc, double B0, double B1, double Px, double Py, double Qx, double Qy) =>
-            left ? (snap1 ? BeyondExcess(sx, syP, syV, xc, B0, B1, Qx, Qy) : 0) : (snap0 ? BeyondExcess(sx, syP, syV, xc, B0, B1, Px, Py) : 0);
+            left ? (snap1 && xc > B1 ? PivotExcess(sx, syP, syV, B1, Qx, Qy) : 0) : (snap0 && xc < B0 ? PivotExcess(sx, syP, syV, B0, Px, Py) : 0);
 
         // the charge of an opening (GEODESICS.md A.7 rule 2 (e)): the smaller of rule 2's Lipschitz bound open = 2 errU and the larger of the low
         // and the high range's bound, each the smaller over the two pivots Xp_k = (t_k, 0) of the parent's frame (the clip ends, in the child's
@@ -1218,7 +1218,8 @@ namespace g3
             double e10 = EndE(a1, Hyp(x0 - p1x, p1y), c0, dHop), e11 = EndE(a1, Hyp(x1 - p1x, p1y), c1, dHop);
             // a snapped pivot at a flat c may lie up to Es beyond the parent's interval (the closed clips): the real path then turns at the
             // interval's end, which costs at most twice that gap more
-            double g0 = snap0 ? 2 * Math.Max(0, B0 - xc) : 0, g1 = snap1 ? 2 * Math.Max(0, xc - B1) : 0;
+            // (on either side of it: also where the whole clip lies beyond, a left child with xc < B0 or a right one with xc > B1, #3424)
+            double beyond = 2 * Math.Max(0, Math.Max(B0 - xc, xc - B1)), g0 = snap0 ? beyond : 0, g1 = snap1 ? beyond : 0;
             e00 += g0; e01 += g0; e10 += g1; e11 += g1;
             double lo0 = ok0 ? e00 : Math.Max(e00, e01), hi0 = ok0 ? e01 : Math.Max(e00, e01);
             double lo1 = ok1 ? e10 : Math.Max(e10, e11), hi1 = ok1 ? e11 : Math.Max(e10, e11);

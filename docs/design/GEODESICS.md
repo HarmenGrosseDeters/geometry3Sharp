@@ -1372,7 +1372,7 @@ An uncertain end next to a snapped end (ds = 0) runs to the side the clip parame
 - The path origin -> Xp -> x is real: Xp is in the parent's interval, so d(Xp) <= f_parent(Xp) + xi_parent by realisability, and Xp and x lie on one face.
 - So d(x) - f_child(x) <= xi_parent + E(x) + |S_parent - S_child|, with E(x) = |S Xp| + |Xp x| - |S x|.
 
-*Snapped ends (#3424).* The pivot of an end snapped to c is xc. Where xc lies outside the parent's interval, no real path turns there: the child is charged the excess of c on top (A.14).
+*Snapped ends (#3424).* The pivot of an end snapped to c is xc. Where xc lies outside the parent's interval, no real path turns there: 2 |B - xc| more, B the interval's nearer end; where the last ray ends before c the child also carries the excess of c (A.14).
 
 *Monotonicity.* The derivative of E along the edge is cos(angle at x towards Xp) - cos(angle towards S). It vanishes only where x, S and Xp are collinear, the same argument as `Dominated`: at the crossing c_k of that end ray, where E = 0. So E_k is decreasing below c_k and increasing above it.
 
@@ -2015,8 +2015,10 @@ up to 0.7 of the extent, all with a smallest triangle height below 2e-11 of the 
 **Measured** (2026-12-22, new seeds): of 106,791 finished runs 43 wrong ones were replaced and 1 refused, none is left; the others kept every bit. 842 of them could not be proven: the 558 of these compared with the exact distance were right, except the one refused.
 
 **The cause on meshes with normal triangles, corrected.** A flat vertex c lies about 1e-7 of the extent behind a corner that the path turns at (a saddle or boundary vertex). The clips at a flat c are closed: an end is snapped to c although the ray to c crosses the parent's edge outside the window's interval [B0, B1], within the end error.
-The record at c carried the cost of that (`BeyondExcess`, #1936); the child window did not: rule 2 (e) takes the snapped end xc as the pivot of a real path, which it is not outside [B0, B1], and charges nothing. Such a child had xi 2e-12 with a true error of 2e-8, cut the right windows on its edge, and everything behind c came out up to one extent too long.
-Now the child's xi carries the excess of c too. It bounds the whole child: the real path turns at the interval's end B, and for the child's points between the ray through B and c the excess |S B| + |B x| - |S x| grows towards c (the monotonicity of A.7 (e)).
+The record at c carried the cost of that (`BeyondExcess`, #1936), the child window did not. Such a child had xi 2e-12 with a true error of 2e-8 or more, cut the right windows on its edge, and everything behind c came out up to one extent too long. The real path turns at the interval's end B; its excess at a child's point x is E(x) = |S B| + |B x| - |S x|, 0 where the ray S -> B meets the child's line and growing away from there (A.7 (e)). Two cases:
+
+- *The last ray ends before c* (left child, xc > B1; right child, xc < B0). The ray over B meets the edge before c. Between them E grows towards c, so the excess of c bounds it: `SnapExcess`, added to the child's xi. The opening does not hold it, since errU belongs to the other end.
+- *No ray reaches the child* (left child, xc < B0; right child, xc > B1). The ray over B meets the line beyond c, the whole child is an opening, and E grows away from c. `OpeningCharge` holds it with the pivot B; but it takes the smaller of two pivots, and the other one, xc, is on no real path. Its surcharge 2 |B - xc| (a real path to xc turns at B) counted only the first case; now it counts both.
 
 **The edges tell (every mesh).** A run also ends `DegenerateTriangles` (then A.13 answers) when two distances differ by more than the length of the edge between them plus twice the run's error bound: the edge is a path, so one of them is certainly wrong. Cost: one pass over the edges. It proves an error, it does not find every one.
 
@@ -2024,8 +2026,9 @@ Now the child's xi carries the excess of c too. It bounds the whole child: the r
 
 | shapes | finished runs | wrong before | wrong now |
 |---|---|---|---|
-| cones, saddles, fans | 1,169,315 | 5 or more | 0 |
-| plates of unit squares with holes, points 2^-20 to 2^-28 from the corners | 1,201,170 | 3 | 0 |
+| cones, saddles, fans | 515,642 | 2 of the same draws | 0 |
+| plates of unit squares with holes, points 2^-20 to 2^-28 from the corners | 645,251 | about 1 in 400,000 | 0 |
+| plates around the two examples of the review, shifted and renumbered | 1,003,500 | about 1 in 450 | 0 |
 
-No edge refuses a run there any more. On 10 real models all 94 finished runs keep every distance bit for bit. With heights below 1e-9, 5 of 60,000 first runs are still wrong (all below 1e-14 of the extent, another cause, not traced); the comparison above is for these. `NarrowHeight` is measured, not proven.
+No edge refuses a run there any more. On 10 real models (100 runs) and 18 ordinary meshes (54 runs) every status, distance and number of windows stays the same. On meshes built from near coincidences about 1 in 1,400 finished runs now ends without an answer (114 of 161,075; mostly at the window limit, since a larger xi rules out less) and the second attempt takes over (without paths). With heights below 1e-9, 7 of 68,942 first runs are still wrong (all below 1e-14 of the extent, another cause, not traced); the comparison above is for these. `NarrowHeight` is measured, not proven.
 36 more wrong runs with heights below 1e-14, all that a second search found, are fixed as a test: each ends right or refused.

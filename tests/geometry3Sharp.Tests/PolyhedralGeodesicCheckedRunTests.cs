@@ -132,19 +132,54 @@ namespace geometry3Sharp.Tests
         }
 
         // the smallest case (found by the review of #3453): an L shape, 3 its inner corner, 8 a flat vertex 1.3e-7 behind it. From 2 the way to 9 turns at 3: 1 + sqrt(1.25); it was 2.5, and no edge showed it
-        static DMesh3 SmallL(bool renumbered = false)
+        static DMesh3 SmallL()
         {
-            const double u = 1.0 / (1 << 26); var m = new DMesh3(); int Id(int v) => renumbered ? 9 - v : v;
-            var at = new[] { (0.0, 0.0), (2, 0), (0, 1), (1, 1), (1, 2), (u, 1), (2, 16 * u), (2, 2), (1 + 6 * u, 1 + 6 * u), (1.5, 2) }; for (int v = 0; v < 10; ++v) m.AppendVertex(new Vector3d(at[Id(v)].Item1, at[Id(v)].Item2, 0));
-            foreach (var (a, b, c) in new[] { (0, 5, 2), (5, 6, 3), (1, 5, 0), (5, 1, 6), (6, 8, 3), (9, 6, 7), (8, 6, 4), (8, 4, 3), (4, 6, 9) }) Assert.True(m.AppendTriangle(Id(a), Id(b), Id(c)) >= 0);
+            const double u = 1.0 / (1 << 26); var m = new DMesh3();
+            var at = new[] { (0.0, 0.0), (2, 0), (0, 1), (1, 1), (1, 2), (u, 1), (2, 16 * u), (2, 2), (1 + 6 * u, 1 + 6 * u), (1.5, 2) }; for (int v = 0; v < 10; ++v) m.AppendVertex(new Vector3d(at[v].Item1, at[v].Item2, 0));
+            foreach (var (a, b, c) in new[] { (0, 5, 2), (5, 6, 3), (1, 5, 0), (5, 1, 6), (6, 8, 3), (9, 6, 7), (8, 6, 4), (8, 4, 3), (4, 6, 9) }) Assert.True(m.AppendTriangle(a, b, c) >= 0);
             return m;
         }
-        // (each edge runs the other way: the other child of the window is the wrong one)
+        // the same with a longer edge behind 8 (found by round 2 of the review of #3453): the detour of the lost rays grows away from 8, its value at 8 is not enough. 7 was 2.634
         [Fact]
-        public void SmallL_Renumbered_TurnsAtTheInnerCorner()
+        public void LongerL_TurnsAtTheInnerCorner()
         {
-            var g = new PolyhedralGeodesicDistance(SmallL(true)) { SecondAttempt = false }; Assert.Equal(Ok, g.Compute(new[] { 9 - 2 })); Assert.InRange(g.Distance[9 - 9], 2.1180339, 2.1180341);
+            const double u = 1.0 / (1 << 26); var m = new DMesh3();
+            foreach (var (x, y) in new[] { (0.0, 0.0), (2, 0), (0, 1), (1, 1), (1, 2), (29 * u, 1), (2, 16 * u), (2.015625, 2), (1 + 6 * u, 1 + 6 * u), (1.5, 2), (1.25 + 3 * u, 1 + 7 * u), (2 - 96 * u, 64 * u) }) m.AppendVertex(new Vector3d(x, y, 0));
+            foreach (var (a, b, c) in new[] { (0, 5, 2), (5, 11, 3), (1, 5, 0), (5, 1, 11), (6, 8, 3), (9, 6, 7), (8, 6, 10), (8, 4, 3), (4, 6, 9), (6, 4, 10), (4, 8, 10), (11, 6, 3), (11, 1, 6) }) Assert.True(m.AppendTriangle(a, b, c) >= 0);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(Ok, g.Compute(new[] { 2 }));
+            Assert.InRange(g.Distance[7], 2.425304928997651 - g.MaxErrorBound - 1e-12, 2.425304928997651 + 1e-9);
+            PolyhedralGeodesicPath path = g.TracePath(7); if (path.Status != PolyhedralGeodesicPathStatus.TraceFailed) { Assert.Equal(PolyhedralGeodesicPathStatus.Ok, path.Status); Assert.InRange(path.Distance, 2.4253049, 2.425305); }
         }
+
+        // the run reports the detour of a child closed onto a vertex beyond the last ray (without it in the child the bound was 6e-11 of the extent)
+        [Fact]
+        public void DetourOfAClosedChild_IsInTheReportedBound()
+        {
+            DMesh3 m = Rays(189858, 1, 20, 0, 0, out _); var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
+            Assert.Equal(Ok, g.Compute(new[] { 21 })); Assert.InRange(g.MaxErrorBound / m.CachedBounds.MaxDim, 1e-6, 1e-5);
+        }
+
+        // a child snapped to c though the parent's interval [B0, B1] lies wholly beyond xc: every ray turns at the near end of the interval, and the charge holds that detour for every point of the child
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void IntervalWhollyBeyondTheSnappedEnd_ChargeHoldsTheDetourEverywhere(bool left)
+        {
+            var r = new Random(7); double least = double.PositiveInfinity; double Sq(double x) => x * x;
+            for (int k = 0; k < 20000; ++k) {
+                // the left child runs from (0, 0) to c, the interval begins a gap right of xc; the right one is its mirror image about x = 1/2
+                double sx = 3 * r.NextDouble() - 1, sy = -ExactPoint3.ScaleB(1 + r.NextDouble(), -r.Next(0, 20)), xc = r.NextDouble() * 0.9, t = r.NextDouble() + 0.01, cx = xc + t * (xc - sx), cy = -t * sy, B = xc + ExactPoint3.ScaleB(r.NextDouble(), -r.Next(4, 30));
+                if (B > 1) continue;
+                double len = Math.Sqrt(cx * cx + cy * cy), ux = cx / len, uy = cy / len, csx = ux * sx + uy * sy, csy = -Math.Abs(ux * sy - uy * sx), need = 0;
+                double M(double x) => left ? x : 1 - x; double mx = left ? ux : -ux;
+                for (int i = 0; i <= 16; ++i) { double x = ux * len * i / 16, y = uy * len * i / 16; need = Math.Max(need, Math.Sqrt(Sq(B - sx) + sy * sy) + Math.Sqrt(Sq(x - B) + y * y) - Math.Sqrt(Sq(x - sx) + Sq(y - sy))); }
+                double sgn = mx * (sy - 0) - uy * (M(sx) - M(0)) > 0 ? -1 : 1;
+                double charge = PolyhedralGeodesicDistance.OpeningCharge(double.MaxValue, 0, len, left ? B : M(xc), left ? xc : M(B), M(0), 0, mx, uy, sgn, csx, csy, len, left, 0, !left, left, true, true, left ? B : 0, left ? 1 : M(B), M(xc));
+                Assert.True(charge >= need - 1e-14, $"{k}: {charge} {need}"); if (need > 1e-9) least = Math.Min(least, charge / need);
+            }
+            Assert.InRange(least, 1, 2);        // (and not far above it where it is tight)
+        }
+
         [Theory]
         [MemberData(nameof(Frames))]
         public void SmallL_TurnsAtTheInnerCorner(string name)
@@ -158,18 +193,18 @@ namespace geometry3Sharp.Tests
             var h = new PolyhedralGeodesicDistance(one) { SecondAttempt = false }; Assert.Equal(Ok, h.Compute(new[] { 2 })); foreach (int v in m.VertexIndices()) Assert.Equal(h.Distance[v] * s, g.Distance[v]);
         }
 
-        // a child snapped to a vertex c that the parent's rays do not reach carries the detour over the end of the parent's interval, on either side
+        // a child closed onto a vertex c that lies beyond the last ray of the parent carries the detour over the end of the parent's interval [0, 2]
         [Theory]
-        [InlineData(1.0, 0.0, 0.0, 0.0)]            // the ray to c crosses inside [0, 2]
-        [InlineData(3.0, 1.0, 2.0, 0.5)]            // right of it: over (2, 0)
-        [InlineData(-1.0, 1.0, 0.0, 0.5)]           // left of it: over (0, 0)
-        public void ChildSnappedBeyondTheInterval_CarriesTheDetour(double xc, double beyond, double turn, double height)
+        [InlineData(1.0, 0, 0)]             // the ray to c crosses inside
+        [InlineData(3.0, 1, 2)]             // right of it: the left child, over (2, 0)
+        [InlineData(-1.0, -1, 0)]           // left of it: the right child, over (0, 0)
+        public void ChildClosedOntoAVertexBeyondTheInterval_CarriesTheDetour(double xc, int side, double turn)
         {
-            double sx = 1, sy = -1, cx = sx + (xc - sx) * (1 + height), cy = height;     // (c on the ray from S over xc)
-            double detour = beyond == 0 ? 0 : Math.Sqrt((turn - sx) * (turn - sx) + sy * sy) + Math.Sqrt((cx - turn) * (cx - turn) + cy * cy) - Math.Sqrt((cx - sx) * (cx - sx) + (cy - sy) * (cy - sy));
-            Assert.True(beyond == 0 || detour > 0.01);
-            Assert.Equal(detour, PolyhedralGeodesicDistance.SnapExcess(true, false, true, sx, sy, sy, xc, 0, 2, 0, 0, cx, cy), 13);        // (the left child, from (0, 0) to c)
-            Assert.Equal(detour, PolyhedralGeodesicDistance.SnapExcess(false, true, false, sx, sy, sy, xc, 0, 2, cx, cy, 2, 0), 13);       // (the right one, from c to (2, 0))
+            double sx = 1, sy = -1, cx = sx + (xc - sx) * 1.5, cy = 0.5;     // (c on the ray from S over xc)
+            double detour = side == 0 ? 0 : Math.Sqrt((turn - sx) * (turn - sx) + sy * sy) + Math.Sqrt((cx - turn) * (cx - turn) + cy * cy) - Math.Sqrt((cx - sx) * (cx - sx) + (cy - sy) * (cy - sy));
+            Assert.True(side == 0 || detour > 0.01);
+            Assert.Equal(side > 0 ? detour : 0, PolyhedralGeodesicDistance.SnapExcess(true, false, true, sx, sy, sy, xc, 0, 2, 9, 9, cx, cy), 13);
+            Assert.Equal(side < 0 ? detour : 0, PolyhedralGeodesicDistance.SnapExcess(false, true, false, sx, sy, sy, xc, 0, 2, cx, cy, 9, 9), 13);
             foreach (bool left in new[] { false, true }) Assert.Equal(0, PolyhedralGeodesicDistance.SnapExcess(left, false, false, sx, sy, sy, xc, 0, 2, cx, cy, cx, cy));
         }
 
@@ -319,6 +354,12 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(PolyhedralGeodesicPathStatus.Ok, q.Status); Assert.Equal(p.Points, q.Points);
             }
             Assert.True(asked > 20, $"{asked}");
+        }
+
+        [Fact]
+        public void CallersThatNeedThePaths_StillCheckAFinishedRun()
+        {
+            var g = new PolyhedralGeodesicDistance(Grid(1e-10)) { SecondOnlyChecks = true }; Assert.Equal(Ok, g.Compute(new[] { 7 })); Assert.True(g.SecondWork > 0); Assert.False(g.Proven);
         }
 
         [Fact]
