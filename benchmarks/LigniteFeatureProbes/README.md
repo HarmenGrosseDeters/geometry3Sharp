@@ -13,7 +13,8 @@ Modes: `canary`, `walls` (procedural timing case), `sweep`, `chain`, `mink`, `co
 `cut` (plane cut), `reduce`, `remesh`, `geodesic`, `hole`, `round` (`MeshOffset`), `deform`; with `-dry` (eg `cut-dry`) they
 run on a procedural ground.
 Third round: `tet` (`MeshTetrahedralization` on the block, default and `KeepInputSurface`), `missing` (offset surface that `MeshOffset` lacks), also with `-dry`.
-Their results follow on issue #3204.
+With `G3_TERRAIN_RAW` (float32, 10,000 x 10,000, north row first) and `G3_TERRAIN_SOURCE`, the real modes run on 1 m heights from another
+source; results on issue #3204.
 One JSON row per case on stdout, without geometry or local paths. The first row has the commit, whether tracked files differ
 from it, and the library build. The real modes download the NRW DGM1 tiles (dl-de/zero-2-0) into the user's cache folder; they
 are never committed. Every run starts with the canaries and ends with exit code 1 if one is wrong.
