@@ -79,9 +79,9 @@ namespace geometry3Sharp.Tests
             ["MeshStitchLoops"] = ("loop start and direction after a reflection (the band between the loops twists differently): area within 1e-3, volume within 3e-2", 0.15, -1),
             ["Remesher"] = ("edge visiting order after a reflection: area within 2e-2, triangles within 2e-2", 0.1, 0.05),
             ["SmoothedHoleFill"] = ("loop start and direction after a reflection: area within 3e-3", 0.05, -1),
-            // (two results in all: the remesher visits the edges in another order after a reflection, and the fill of the first attempt (edge length 0.15) then crosses itself and is refused; the
-            // second one uses 0.75 times the mean edge of the loop, 0.24: 10 fill triangles instead of 32. The largest differences are 0.0506 in area and 22 of 326 triangles; the limits are just above)
-            ["SmoothedHoleFill.KeepSurroundings"] = ("loop start and direction after a reflection: another attempt passes: area 12.318 against 12.368, 304 triangles against 326", 0.055, 0.07),
+            // (two results in all, by the vertex the loop starts at, which a reflection shifts: the remesher visits the edges in another order. At an edge length of 0.15 the fill
+            // of the first attempt crosses itself for some starts and is refused, and the results are 326 and 304 triangles; the sweep uses 0.2, where every first attempt holds)
+            ["SmoothedHoleFill.KeepSurroundings"] = ("loop start after a reflection: area within 6e-3, 308 triangles against 306", 0.01, 0.01),
         };
 
         /// <summary> not run: the operation is documented as not robust and has a replacement under test below ("operation" -> reason) </summary>
