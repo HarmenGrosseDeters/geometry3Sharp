@@ -178,6 +178,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(17, below.Count + above.Count);
         }
 
+        // The rule for a moved cut by itself: each side counts alone, only a loss counts, and only parts above 1e-5 of the volume.
+        [Fact]
+        public void JoinsParts_CountsEachSide_WithoutFilms()
+        {
+            List<DMesh3> Parts(params double[] volumes) => new List<double>(volumes).ConvertAll(v => MeshConvexDecompositionTests.MakeBox(0, 0, 0, 1, 1, v));
+            Assert.True(MeshConvexDecomposition.JoinsParts(Parts(0.4), Parts(0.6), Parts(0.2, 0.2), Parts(0.6), 1));
+            Assert.True(MeshConvexDecomposition.JoinsParts(Parts(0.4), Parts(0.6), Parts(0.4), Parts(0.3, 0.3), 1));
+            Assert.True(MeshConvexDecomposition.JoinsParts(Parts(0.4), Parts(0.3, 0.3), Parts(0.2, 0.2), Parts(0.6), 1));    // a gain on the other side does not make up for it
+            Assert.True(MeshConvexDecomposition.JoinsParts(Parts(0.4), Parts(0.6), Parts(0.4, 2e-5), Parts(0.6), 1));         // a small part is a part
+            Assert.False(MeshConvexDecomposition.JoinsParts(Parts(0.4), Parts(0.6), Parts(0.4), Parts(0.6), 1));
+            Assert.False(MeshConvexDecomposition.JoinsParts(Parts(0.2, 0.2), Parts(0.6), Parts(0.4), Parts(0.6), 1));
+            Assert.False(MeshConvexDecomposition.JoinsParts(Parts(0.4), Parts(0.6), Parts(0.4, 5e-6), Parts(5e-6, 0.6), 1)); // without the films of the cut at the plane
+        }
+
         // A block with three cavities, a loose block in one of them, and a cavity in that block. The second cavity of a solid used to throw.
         [Theory]
         [InlineData(false)]

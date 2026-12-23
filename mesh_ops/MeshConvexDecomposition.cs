@@ -1602,7 +1602,7 @@ namespace gs
         // Does a cut moved by a rounding step leave parts joined that the cut at the plane itself separates? The plane lies in a face then, and the
         // moved cut leaves a film of that face under them. The score adds up the parts, so it prefers one joined part to many clean ones.
         // Parts below 1e-5 of the volume are not counted: a moved cut is there to avoid such films.
-        static bool JoinsParts(List<DMesh3> nc, List<DMesh3> pc, List<DMesh3> nc0, List<DMesh3> pc0, double pieceVol)
+        internal static bool JoinsParts(List<DMesh3> nc, List<DMesh3> pc, List<DMesh3> nc0, List<DMesh3> pc0, double pieceVol)
         {
             int Count(List<DMesh3> parts) => parts.FindAll(m => SignedVolume(m) > 1e-5 * pieceVol).Count;
             return Count(nc) < Count(nc0) || Count(pc) < Count(pc0);
