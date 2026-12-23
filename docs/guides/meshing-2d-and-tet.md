@@ -147,7 +147,7 @@ The default mesher fills an alpha wrap, a surface near the input. `KeepInputSurf
 
 ### Tets within a tolerance of the input (`SurfaceTolerance`)
 
-`SurfaceTolerance = 0.001` first tries to mesh a simplified copy of the input that stays within 0.1 % of the bounding box diagonal, and uses the alpha wrap only if that is refused. It suits detailed models: about 8 times fewer tets than the wrap, narrow gaps and hollow spaces stay open. Example: [TetSurfaceToleranceExample.cs](../examples/TetSurfaceToleranceExample.cs)
+`SurfaceTolerance = 0.001` first tries to mesh a simplified copy of the input that stays within 0.1 % of the bounding box diagonal, and uses the alpha wrap only if that is refused. It suits detailed models: about 8 times fewer tets than the wrap at the median, narrow gaps and hollow spaces stay open. It is no way to mesh what the wrap cannot: it solved 88 of 100 random models, the wrap 86. Example: [TetSurfaceToleranceExample.cs](../examples/TetSurfaceToleranceExample.cs)
 
 - **Which one was used:** `SurfaceToleranceRefusal` is null and `Counts["surface_tolerance"]` is 1 if the result is within the tolerance. Otherwise `SurfaceToleranceRefusal` says why the wrap ran, `Counts["surface_tolerance_fallback"]` is 1, and the result is the same as without the option.
 - **Reasons for the wrap:** the input is open, has more than `SurfaceToleranceMaxTriangles` triangles (default `250000`), stays too detailed after simplifying, needs too much work, loses a part on the way, has more than 1 % of its tets below 5°, or misses `MaxVolumeError`, `RequireSameTopology` or `MaxRelativeDistance`. A wall about as thin as 40 times the tolerance or less can miss the volume limit.
@@ -157,7 +157,7 @@ The default mesher fills an alpha wrap, a surface near the input. `KeepInputSurf
 - **Hollow solids** keep the space inside empty; with `FillEnclosedCavities` it is filled.
 - **Edges** of the input can move by the tolerance too, so sharp edges are not kept exactly. Use `KeepInputSurface` for that; if both are set, `KeepInputSurface` counts.
 - **Other options:** size, wrap and crease options act on the wrap only. `CancelF` ends the call without starting the wrap.
-- **Time:** about ten times that of the wrap, from seconds to several minutes. The work is limited by counts, not by a clock, so a result is the same on every machine.
+- **Time:** about three times that of the wrap at the median, from seconds to several minutes; a try that ends in the wrap costs its time on top. The work is limited by counts, not by a clock, so a result is the same on every machine.
 
 ### Limit: enclosed cavities are refused (#2081)
 

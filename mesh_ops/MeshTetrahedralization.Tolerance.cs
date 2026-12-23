@@ -11,7 +11,7 @@ namespace gs
     {
         /// <summary>
         /// above 0: first try to mesh a simplified copy of the input that stays within this fraction of the bounding box diagonal (0.001 = 0.1 % is what the
-        /// measurements used), instead of an alpha wrap. Far fewer tets than the wrap and closer to the input, holes and narrow gaps stay open; it takes about ten times as long. If the input does
+        /// measurements used), instead of an alpha wrap. Far fewer tets than the wrap and closer to the input, holes and narrow gaps stay open; it takes about three times as long, up to minutes. If the input does
         /// not suit it (open, too large, or no mesh with good angles), the wrap runs as if this were 0: SurfaceToleranceRefusal says why, and
         /// Counts["surface_tolerance_fallback"] is 1; else Counts["surface_tolerance"] is 1. So the option never gives a worse status than without it.
         /// No point of the result is farther from the input than the tolerance, and no vertex of the input that lies on the outside farther than twice the tolerance from the result. Size, wrap and

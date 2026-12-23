@@ -35,6 +35,9 @@ Two changes made the improvement about 5 times faster on the models measured (ow
 - **100 random models** (Thingi10K, registered before, run 51226754760, #2964 comment 7978417583) with the trial code: 69 meshes, the wrap alone 77, either of them 89. 94 of the 100 are solvable by any of the three meshers compared. The registered bar was 75 % of those; the route reached 73.4 % and **missed it**, which is why it is an option with a fallback and not a replacement.
 - **Tets:** median 7.8 times fewer than the wrap. **Time:** median 36 s against 4 s.
 - **Why it refused:** open inputs, work limit, facet recovery, parts that touch, volume of thin parts, angles.
+- **100 unused random models with the library** (run 51366309297, #2964, volumes judged by exact booleans): 88 solved, the defaults 86, none lost. The registered bar of 5 more was **missed**. 65 came from this route, all right, with 7.9 times fewer tets at the median (6 of 62 have more).
+- **Quality there:** median distance 0.10 % of the diagonal against 0.78 %, volume error 1.1 % against 3.0 %, 1st percentile of the angles about 8.5° against 11.6°. Time 13 s against 4 s at the median, at most 180 s.
+- **An earlier 100** (run 51340832638) had shown the fault in the volume check (step 8): 3 of 61 route meshes were above 5 %. With the check as it is now it gives 85 against 79.
 
 ## 4. Limits
 
