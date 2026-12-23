@@ -242,7 +242,7 @@ namespace geometry3Sharp.Tests
             Remesher r = Remesh(with, input, target, minQuality, true, pro);
             Assert.Equal(new Index2i(1, 1), Remesher.ClosedComponentSigns(with));
             Assert.False(InsideOut(with));
-            Assert.True(r.InvertingPassesRejected > 0);
+            Assert.True(r.InvertingPassesRejected == 0 && r.InvertingPartsHeld == 1);
         }
 
         // a part and a cavity that change sign in the same pass (one + to -, one - to +) leave the counts of positive
@@ -273,7 +273,8 @@ namespace geometry3Sharp.Tests
             Assert.False(InsideOut(mesh));
             r.RejectInvertingPasses = true;
             r.BasicRemeshPass();
-            Assert.Equal(1, r.InvertingPassesRejected);
+            Assert.Equal(0, r.InvertingPassesRejected);
+            Assert.Equal(2, r.InvertingPartsHeld);
             Assert.False(InsideOut(mesh));
         }
 
@@ -303,7 +304,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(asCavity ? new Index2i(1, 0) : new Index2i(0, 0), Remesher.ClosedComponentSigns(without));
             Remesher r = Remesh(with, input, edge, 0, true, pro);
             Assert.Equal(signs, Remesher.ClosedComponentSigns(with));
-            Assert.True(r.InvertingPassesRejected > 0);
+            Assert.True(asCavity ? r.InvertingPassesRejected == 0 && r.InvertingPartsHeld == 1 : r.InvertingPassesRejected > 0);
         }
 
         // a pass rolled back leaves the mesh (ids, coordinates, edges) and the constraints as they were before it
@@ -560,9 +561,14 @@ namespace geometry3Sharp.Tests
             DMesh3 restored = new DMesh3(mesh);
             r.RejectInvertingPasses = true;
             r.BasicRemeshPass();
-            Assert.Equal(1, r.InvertingPassesRejected);
+            Assert.Equal(0, r.InvertingPassesRejected);
+            Assert.Equal(1, r.InvertingPartsHeld);
             Assert.False(InsideOut(mesh));
-            Assert.Equal("", Invariance.Difference(restored, mesh));
+            Assert.Equal(new Index2i(2, 1), Remesher.ClosedComponentSigns(mesh));
+            // the tube is as before, the box and its cavity were remeshed
+            Assert.All(restored.VertexIndices(), v => { if (restored.GetVertex(v).x > 200) Assert.Equal(restored.GetVertex(v), mesh.GetVertex(v)); });
+            Assert.Equal(restored.TriangleIndices().Count(t => restored.GetTriCentroid(t).x > 200), mesh.TriangleIndices().Count(t => mesh.GetTriCentroid(t).x > 200));
+            Assert.NotEqual("", Invariance.Difference(restored, mesh));
         }
     }
 }
