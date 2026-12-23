@@ -74,6 +74,47 @@ static partial class Program
         return cc.Components.All(c => { var p = result.GetVertex(result.GetTriangle(c.Indices[0]).a); return Math.Abs((ins.At(p, out _) ? -1 : 1) * dist.Distance(p) - d) <= tol; });
     }
 
+    /// <summary> points of the offset surface: faces, edges and corners of the ground moved by d, kept where the ground is nowhere nearer than |d|; depth: how thick the part is there (straight on by t, the ground is t / 2 farther) </summary>
+    static (Vector3d[] pts, double[] depth) OffsetPoints(DMesh3 m, DistanceOracle dist, double d, int count)
+    {
+        var tris = m.TriangleIndices().ToArray(); var sum = new double[tris.Length]; double a = 0; for (int i = 0; i < tris.Length; ++i) sum[i] = a += m.GetTriArea(tris[i]);
+        var edges = m.EdgeIndices().Where(e => !m.IsBoundaryEdge(e)).ToArray(); var verts = m.VertexIndices().ToArray(); var pts = new Vector3d[count]; var keep = new bool[count]; var depth = new double[count];
+        System.Threading.Tasks.Parallel.For(0, count, i => {
+            var r = new Random(unchecked(i * 7919 + 13)); Vector3d p, n;
+            if (i % 20 < 12) { int k = Array.BinarySearch(sum, r.NextDouble() * a); if (k < 0) k = Math.Min(~k, tris.Length - 1); double u = Math.Sqrt(r.NextDouble()), v = r.NextDouble(); var t = m.GetTriangle(tris[k]); p = (1 - u) * m.GetVertex(t.a) + u * (1 - v) * m.GetVertex(t.b) + u * v * m.GetVertex(t.c); n = m.GetTriNormal(tris[k]); }
+            else if (i % 20 < 17) { int e = edges[r.Next(edges.Length)]; var ev = m.GetEdgeV(e); var et = m.GetEdgeT(e); double s = r.NextDouble(), w = r.NextDouble(); p = (1 - s) * m.GetVertex(ev.a) + s * m.GetVertex(ev.b); n = (1 - w) * m.GetTriNormal(et.a) + w * m.GetTriNormal(et.b); }
+            else { int v = verts[r.Next(verts.Length)]; p = m.GetVertex(v); n = Vector3d.Zero; foreach (int t in m.VtxTrianglesItr(v)) n += -Math.Log(1 - r.NextDouble()) * m.GetTriNormal(t); }
+            if (n.Length < 1e-6) return; pts[i] = p + d * n.Normalized; keep[i] = dist.Distance(pts[i]) >= Math.Abs(d) - 1e-7; if (!keep[i]) return;
+            n = n.Normalized; double ad = Math.Abs(d); foreach (double t in new[] { 0.0005, 0.001, 0.002, 0.003, 0.004, 0.005, 0.01, 0.02 }) if (dist.Distance(p + Math.Sign(d) * (ad + t) * n) >= ad + 0.5 * t) depth[i] = t; else break;
+        });
+        return (pts.Where((_, i) => keep[i]).ToArray(), depth.Where((_, i) => keep[i]).ToArray());
+    }
+    static double[] Gaps(Vector3d[] pts, DMesh3 result) { var o = new DistanceOracle(result, 1); var w = new double[pts.Length]; System.Threading.Tasks.Parallel.For(0, pts.Length, i => w[i] = o.Distance(pts[i])); return w; }
+
+    static void MissingGround(Ground g)
+    {
+        var dist = new DistanceOracle(g.Mesh, 2); string only = Environment.GetEnvironmentVariable("G3_ONLY");
+        foreach (double d in new[] { 1.0, -1.0 }) {
+            if (only != null && only != g.Kind + "/" + d) continue; var (pts, depth) = OffsetPoints(g.Mesh, dist, d, 200000); double cellFirst = 0;
+            for (int round = 0; round < 2; ++round) {
+                var op = new MeshOffset(g.Mesh, d); if (round == 1) op.RefineMissingSurface = op.RefineUncertified = op.FallbackToFinerCell = true;
+                var sw = Stopwatch.StartNew(); bool ok = op.Compute() && op.ResultStatus == MeshOffset.Status.Success; double ms = sw.Elapsed.TotalMilliseconds, tol = 0.15 + 1e-6, own = double.PositiveInfinity, ownThin = 0, thinDepth = 0, planted = 0; string clean = ""; bool shape = false, seen = false; int far = 0, beyond = 0; double cell = op.UsedCellSize;
+                if (round == 0) cellFirst = cell; double band = 0.5 * cellFirst;      // (the tolerance stays that of the first cell)
+                if (ok) {
+                    clean = Clean(op.Result); shape = JudgeRound(g.Mesh, dist, op.Result, d, Math.Min(tol, op.BandDeviation + 1e-6), 20000, 4).Right && PiecesAt(g.Mesh, dist, op.Result, d, Math.Min(tol, op.BandDeviation + 1e-6));
+                    var w = Gaps(pts, op.Result); own = 0; for (int i = 0; i < w.Length; ++i) if (depth[i] >= 0.02 * cell) { own = Math.Max(own, w[i]); if (w[i] > band) ++far; } else { ownThin = Math.Max(ownThin, w[i]); if (w[i] > op.MissingBound + 1e-6) { ++beyond; thinDepth = Math.Max(thinDepth, depth[i]); } }
+                    int c = pts.Length / 2; for (int tries = 0; tries < 20 && !seen; ++tries, c = (c + 7919) % pts.Length) {      // (a second sheet nearer than the hole can hide it)
+                        var holed = new DMesh3(op.Result); foreach (int t in op.Result.TriangleIndices()) if ((op.Result.GetTriCentroid(t) - pts[c]).Length < 0.5 || op.Result.GetTriangle(t).array.Any(v => (op.Result.GetVertex(v) - pts[c]).Length < 0.5)) holed.RemoveTriangle(t);
+                        var near = pts.Where((q, i) => i != c && (q - pts[c]).Length < 1).ToArray(); planted = near.Length == 0 ? 0 : Gaps(near, holed).Max(); seen = planted > 0.25 && (planted > op.MissingBound || !op.SurfaceComplete);
+                    }
+                }
+                bool honest = own <= op.MissingBound + 1e-6;
+                Row(new { kind = "round-missing", verdict = Verdict("round missing", ok, ok && shape && clean == "" && honest && (!op.BandCertified || own <= band + 1e-6), seen), g.Id, g.Class, ground = g.Kind, d, refine = round == 1, status = op.ResultStatus.ToString(), ms = Math.Round(ms), tris = op.Result?.TriangleCount ?? 0, clean, shape, points = pts.Length, ownMissing = own, ownThin, beyond, thinDepth, thinPoints = depth.Count(x => x < 0.02 * cell), far, honest, planted, op.BandCertified, op.BandDeviation, op.SurfaceComplete, op.MissingBound, op.MissingPoints, op.MissingDistance, op.OffsetPointsChecked, cell, band, finer = op.FinerCellUsed, op.RefineRejectReason });
+                if (op.BandCertified) break;
+            }
+        }
+    }
+
     static void RoundOffsetGround(Ground g)
     {
         var dist = new DistanceOracle(g.Mesh, 2);
