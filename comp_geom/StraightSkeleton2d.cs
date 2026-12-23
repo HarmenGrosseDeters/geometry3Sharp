@@ -1643,7 +1643,11 @@ namespace g3
                             if (!uS.BirthEvent.HasXY) uS.BirthEvent = WithEventXY(uS.BirthEvent, bx, by);
                             sSB = pk.iB * (bx - ux) - pk.iA * (by - uy);
                         } else {
-                            sSB = ExactInterval.Of(0.0);
+                            CompactNodeRef crS = nodeRefs[uS.StartNodeId];
+                            if (crS.X == pk.U.x && crS.Y == pk.U.y)
+                                sSB = ExactInterval.Of(0.0);
+                            else
+                                sSB = pk.iB * (ExactInterval.Of(crS.X) - ux) - pk.iA * (ExactInterval.Of(crS.Y) - uy);
                         }
                         ExactInterval sEB;
                         if (uE.HasBirthEvent) {
@@ -1651,7 +1655,11 @@ namespace g3
                             if (!uE.BirthEvent.HasXY) uE.BirthEvent = WithEventXY(uE.BirthEvent, bx, by);
                             sEB = pk.iB * (bx - ux) - pk.iA * (by - uy);
                         } else {
-                            sEB = ExactInterval.Square(pk.iB) + ExactInterval.Square(pk.iA);
+                            CompactNodeRef crE = nodeRefs[uE.StartNodeId];
+                            if (crE.X == pk.V.x && crE.Y == pk.V.y)
+                                sEB = ExactInterval.Square(pk.iB) + ExactInterval.Square(pk.iA);
+                            else
+                                sEB = pk.iB * (ExactInterval.Of(crE.X) - ux) - pk.iA * (ExactInterval.Of(crE.Y) - uy);
                         }
                         if (sHit.Hi < sSB.Lo || sHit.Lo > sEB.Hi)
                             continue;

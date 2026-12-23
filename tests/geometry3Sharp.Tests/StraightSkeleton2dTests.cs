@@ -2015,25 +2015,26 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void IrrationalCollinearMerge_OuterPocket_FullBevelStartCornersMirrorAndExtremePow2()
         {
-            // Asymmetric triangular notch on bottom wall y = 0:
-            //   left pocket wall (8,0)->(9,2) has length sqrt(5), right pocket wall (9,2)->(12,0) has length sqrt(13).
-            // Pocket closes at an irrational x* in Q(sqrt(5), sqrt(13)) where e0=[0,8] and e3=[12,20] merge.
+            // Asymmetric outward triangular pocket on bottom wall y = 0:
+            //   left pocket wall (8,0)->(9,-2) has length sqrt(5), right pocket wall (9,-2)->(12,0) has length sqrt(13).
+            // Pocket closes at t_merge = 8 / (sqrt(5) + sqrt(13) - 4) ~ 4.344 at irrational x* ~ 10.685 in Q(sqrt(5), sqrt(13))
+            // where e0=[0,8] and e3=[12,20] merge, strictly below the ridge at t = 7.
             GeneralPolygon2d poly = MakePoly(
-                (0, 0), (8, 0), (9, 2), (12, 0), (20, 0),
+                (0, 0), (8, 0), (9, -2), (12, 0), (20, 0),
                 (20, 14), (0, 14));
 
-            AssertFullAndBevelClean(poly, bevelFraction: 0.35);
-            AssertEveryStartCornerAndMirrorMatch(poly, bevelFraction: 0.35, checkAllStarts: true);
+            AssertFullAndBevelClean(poly, bevelFraction: 0.80);
+            AssertEveryStartCornerAndMirrorMatch(poly, bevelFraction: 0.80, checkAllStarts: true);
 
-            // Bevel that cuts across the vertical chord into the flat-top truncation loop (kills M19)
-            PolygonRoofResult bevelMid = PolygonRoofGenerator.GenerateBevel(poly, 3.5);
+            // Bevel at t = 5.5 > t_merge ~ 4.344 cuts across the vertical chord into the flat-top truncation loop (kills M19)
+            PolygonRoofResult bevelMid = PolygonRoofGenerator.GenerateBevel(poly, 5.5);
             Assert.True(bevelMid.Ok, $"Mid Bevel refused ({bevelMid.Status}): {bevelMid.FailureReason}");
-            Assert.True(StraightSkeletonJudge.JudgeRoof(poly, bevelMid, PolygonRoofMode.Bevel, 3.5, 1.0).Passed);
+            Assert.True(StraightSkeletonJudge.JudgeRoof(poly, bevelMid, PolygonRoofMode.Bevel, 5.5, 1.0).Passed);
 
             // Extreme 2^k bit-identity including k = -600 and k = +600 (both FullRoof and Bevel with irrational cut)
             foreach (int k in new[] { -600, -10, 10, 600 }) {
                 AssertPow2BitIdenticalRoof(poly, PolygonRoofMode.FullRoof, 0.0, k);
-                AssertPow2BitIdenticalRoof(poly, PolygonRoofMode.Bevel, 3.5, k);
+                AssertPow2BitIdenticalRoof(poly, PolygonRoofMode.Bevel, 5.5, k);
             }
 
             // Reuse check: repeated runs yield bit-identical results
@@ -2052,86 +2053,86 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void IrrationalCollinearMerge_TiltedWall_OuterWithHole_AndHoleWithHole()
         {
-            // 1. Non-axis-aligned (tilted 3-4-5 slope) wall with asymmetric irrational pocket:
-            //    Apply exact dyadic integer rotation (4x - 3y, 3x + 4y) to a pocket shape so the collinear
-            //    supporting line is 3x - 4y = 0 (non-axis-aligned) and the pocket walls have distinct irrationals.
+            // 1. Non-axis-aligned (tilted 3-4-5 slope) wall with asymmetric irrational outward pocket:
+            //    Apply exact dyadic integer rotation (4x - 3y, 3x + 4y) to the outward pocket shape so the collinear
+            //    supporting line is 3x - 4y = 0 (non-axis-aligned) and the pocket closes at irrational sigma*.
             (double x, double y) Tilt(double u, double v) => (4.0 * u - 3.0 * v, 3.0 * u + 4.0 * v);
             GeneralPolygon2d tilted = MakePoly(
-                Tilt(0, 0), Tilt(8, 0), Tilt(9, 2), Tilt(12, 0), Tilt(20, 0),
+                Tilt(0, 0), Tilt(8, 0), Tilt(9, -2), Tilt(12, 0), Tilt(20, 0),
                 Tilt(20, 14), Tilt(0, 14));
-            AssertFullAndBevelClean(tilted, bevelFraction: 0.35);
-            AssertEveryStartCornerAndMirrorMatch(tilted, bevelFraction: 0.35, checkAllStarts: true);
+            AssertFullAndBevelClean(tilted, bevelFraction: 0.80);
+            AssertEveryStartCornerAndMirrorMatch(tilted, bevelFraction: 0.80, checkAllStarts: true);
 
             // 2. Outer-with-hole irrational collinear merge:
             //    An outer ledge on y = 10 (interior above y = 10) merges with the top edge of a CW hole
-            //    also lying on y = 10 (interior above y = 10) across an asymmetric irrational gap.
+            //    also lying on y = 10 across an asymmetric irrational gap (sqrt(17) vs 2*sqrt(5), t_merge ~ 1.67).
             GeneralPolygon2d outerWithHole = MakePoly(
-                (0, 10), (8, 10), (9, 6), (8, 0), (26, 0), (26, 22), (0, 22));
-            outerWithHole.AddHole(MakeRing((14, 10), (20, 10), (20, 6), (12, 6)), bCheckContainment: false, bCheckOrientation: false);
-            AssertFullAndBevelClean(outerWithHole, bevelFraction: 0.35);
-            AssertEveryStartCornerAndMirrorMatch(outerWithHole, bevelFraction: 0.35, checkAllStarts: true);
+                (0, 10), (8, 10), (9, 6), (8, 0), (26, 0), (26, 24), (0, 24));
+            outerWithHole.AddHole(MakeRing((12, 10), (20, 10), (20, 6), (14, 6)), bCheckContainment: false, bCheckOrientation: false);
+            AssertFullAndBevelClean(outerWithHole, bevelFraction: 0.50);
+            AssertEveryStartCornerAndMirrorMatch(outerWithHole, bevelFraction: 0.50, checkAllStarts: true);
 
             // 3. Hole-with-hole irrational collinear merge (as in Thingi10K 267663):
             //    Two CW holes whose top edges both lie on y = 6 (outward normal +y) separated by an
-            //    asymmetric irrational pocket (right wall of hole 1 has slope 1/3 -> sqrt(10), left wall of hole 2 has slope 2 -> sqrt(5)).
+            //    asymmetric irrational pocket (sqrt(10) vs 1.5*sqrt(5), t_merge ~ 1.50).
             GeneralPolygon2d holeWithHole = MakePoly((0, 0), (30, 0), (30, 24), (0, 24));
             holeWithHole.AddHole(MakeRing((3, 6), (11, 6), (10, 3), (3, 3)), bCheckContainment: false, bCheckOrientation: false);
             holeWithHole.AddHole(MakeRing((14, 6), (25, 6), (25, 3), (12.5, 3)), bCheckContainment: false, bCheckOrientation: false);
-            AssertFullAndBevelClean(holeWithHole, bevelFraction: 0.35);
-            AssertEveryStartCornerAndMirrorMatch(holeWithHole, bevelFraction: 0.35, checkAllStarts: true);
+            AssertFullAndBevelClean(holeWithHole, bevelFraction: 0.50);
+            AssertEveryStartCornerAndMirrorMatch(holeWithHole, bevelFraction: 0.50, checkAllStarts: true);
         }
 
         [Fact]
         public void IrrationalCollinearMerge_ThreeChainedEdges_SharedHorizontalAndSlopedArcs_KillsM20()
         {
-            // 1. Three collinear edges on y = 0 separated by TWO asymmetric irrational pockets;
+            // 1. Three collinear edges on y = 0 separated by TWO asymmetric outward irrational pockets;
             //    both vertical cuts hit the SAME horizontal top ridge (in FullRoof) and SAME truncation edge (in Bevel).
             //    Reversing multi-hit sort order along the shared arc (M20) breaks face ordering (J2/J6).
             GeneralPolygon2d threeHoriz = MakePoly(
-                (0, 0), (6, 0), (7, 2), (10, 0), (16, 0), (17.5, 2), (21, 0), (28, 0),
-                (28, 14), (0, 14));
-            AssertFullAndBevelClean(threeHoriz, bevelFraction: 0.35);
-            AssertEveryStartCornerAndMirrorMatch(threeHoriz, bevelFraction: 0.35, checkAllStarts: true);
+                (0, 0), (6, 0), (7, -2), (10, 0), (16, 0), (17.5, -2), (21, 0), (28, 0),
+                (28, 16), (0, 16));
+            AssertFullAndBevelClean(threeHoriz, bevelFraction: 0.75);
+            AssertEveryStartCornerAndMirrorMatch(threeHoriz, bevelFraction: 0.75, checkAllStarts: true);
 
-            // 2. Same 3 chained collinear bottom edges with a SLOPED top roof wall (28, 12) -> (0, 18),
+            // 2. Same 3 chained collinear bottom edges with a SLOPED top roof wall (28, 15) -> (0, 21),
             //    so both vertical cuts hit the SAME non-horizontal bisector arc at distinct times (exercises
             //    CompareCutHitTimes sorting on non-horizontal arcs and kills M20 on the sloped branch).
             GeneralPolygon2d threeSloped = MakePoly(
-                (0, 0), (6, 0), (7, 2), (10, 0), (16, 0), (17.5, 2), (21, 0), (28, 0),
-                (28, 12), (0, 18));
-            AssertFullAndBevelClean(threeSloped, bevelFraction: 0.35);
-            AssertEveryStartCornerAndMirrorMatch(threeSloped, bevelFraction: 0.35, checkAllStarts: true);
+                (0, 0), (6, 0), (7, -2), (10, 0), (16, 0), (17.5, -2), (21, 0), (28, 0),
+                (28, 15), (0, 21));
+            AssertFullAndBevelClean(threeSloped, bevelFraction: 0.75);
+            AssertEveryStartCornerAndMirrorMatch(threeSloped, bevelFraction: 0.75, checkAllStarts: true);
         }
 
         [Fact]
         public void IrrationalCollinearMerge_OppositeCoincidentRidgeHits_AndMirroredSpikesTipToTipAboveMergedEdge()
         {
-            // 1. Symmetric top and bottom walls each with an identical irrational pocket at the same x*:
+            // 1. Symmetric top and bottom walls each with an identical outward irrational pocket at the same x* ~ 10.685:
             //    both opposite vertical cuts hit the central horizontal ridge y = 7 at the EXACT same irrational point
-            //    (exercises cmpPrev == Zero hit deduplication with zero orphan nodes).
+            //    (exercises cmpPrev == Zero hit deduplication with zero orphan nodes; kills M22).
             GeneralPolygon2d oppCoincident = MakePoly(
-                (0, 0), (8, 0), (9, 2), (12, 0), (20, 0),
-                (20, 14), (12, 14), (9, 12), (8, 14), (0, 14));
-            AssertFullAndBevelClean(oppCoincident, bevelFraction: 0.35);
-            AssertEveryStartCornerAndMirrorMatch(oppCoincident, bevelFraction: 0.35, checkAllStarts: true);
+                (0, 0), (8, 0), (9, -2), (12, 0), (20, 0),
+                (20, 14), (12, 14), (9, 16), (8, 14), (0, 14));
+            AssertFullAndBevelClean(oppCoincident, bevelFraction: 0.80);
+            AssertEveryStartCornerAndMirrorMatch(oppCoincident, bevelFraction: 0.80, checkAllStarts: true);
 
             // 2. Two mirrored spikes meeting tip-to-tip directly above a merged irrational collinear edge:
-            //    Bottom wall has irrational pocket (e0=[-14,-3], pocket (-3,0)->(-2,2)->(1,0), e3=[1,14]) merging at t < 2.
-            //    Above y = 0, two symmetric side spikes from x = +-14 meet tip-to-tip at (0, 8) after the merge.
+            //    Bottom wall has outward irrational pocket (-1,0)->(-0.75,-1)->(0.5,0) closing at t_merge ~ 1.325.
+            //    Above y = 0, two symmetric side spikes from x = +-14 meet tip-to-tip at t_tip ~ 3.64 > t_merge.
             GeneralPolygon2d mirroredSpikes = MakePoly(
-                (-14, 0), (-3, 0), (-2, 2), (1, 0), (14, 0),
-                (14, 6), (4, 8), (14, 11), (14, 18),
-                (-14, 18), (-14, 11), (-4, 8), (-14, 6));
-            AssertFullAndBevelClean(mirroredSpikes, bevelFraction: 0.35);
-            AssertEveryStartCornerAndMirrorMatch(mirroredSpikes, bevelFraction: 0.35, checkAllStarts: true);
+                (-14, 0), (-1, 0), (-0.75, -1), (0.5, 0), (14, 0),
+                (14, 6), (8, 9), (14, 13), (14, 22),
+                (-14, 22), (-14, 13), (-8, 9), (-14, 6));
+            AssertFullAndBevelClean(mirroredSpikes, bevelFraction: 0.65);
+            AssertEveryStartCornerAndMirrorMatch(mirroredSpikes, bevelFraction: 0.65, checkAllStarts: true);
 
-            // 3. Variant where the two mirrored spikes are even closer to the merge x* and create an acute reflex junction
-            GeneralPolygon2d mirroredSpikesSymmetricTop = MakePoly(
-                (-12, 0), (-4, 0), (-3, 1.5), (0, 0), (12, 0),
-                (12, 5), (3, 7), (12, 10), (12, 16),
-                (-12, 16), (-12, 10), (-3, 7), (-12, 5));
-            AssertFullAndBevelClean(mirroredSpikesSymmetricTop, bevelFraction: 0.35);
-            AssertEveryStartCornerAndMirrorMatch(mirroredSpikesSymmetricTop, bevelFraction: 0.35, checkAllStarts: true);
+            // 3. Variant with deeper pocket and closer side spikes meeting above the merged wall
+            GeneralPolygon2d mirroredSpikesClose = MakePoly(
+                (-12, 0), (-2, 0), (-1.5, -1), (0.5, 0), (12, 0),
+                (12, 5), (6, 8), (12, 11), (12, 18),
+                (-12, 18), (-12, 11), (-6, 8), (-12, 5));
+            AssertFullAndBevelClean(mirroredSpikesClose, bevelFraction: 0.65);
+            AssertEveryStartCornerAndMirrorMatch(mirroredSpikesClose, bevelFraction: 0.65, checkAllStarts: true);
         }
 
         [Fact]
@@ -2172,28 +2173,32 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void IdeaA_CollinearMergeWakeup_ExactTimeTie_KillsM21()
         {
-            // Exercises the exact-time wake-up tie branch in WakeDeferredSplitsForChangedEdges:
-            //   cmpCur == ExactSignResult.Zero && edgeId <= v.SplitCursorEdgeId
+            // Exercises BOTH:
+            //   (1) exact-time wake-up tie branch in WakeDeferredSplitsForChangedEdges (kills M21):
+            //       cmpCur == ExactSignResult.Zero && edgeId <= v.SplitCursorEdgeId
+            //   (2) Idea A.1 birth-slab endpoint lookup for a merged collinear edge carrying an initial input vertex
+            //       from the absorbed edge e3 != e0 (kills M24 / unseen:139765 regression).
             // Construction:
-            // - Edge 0 = (0,0)->(8,0) and Edge 3 = (11,0)->(22,0) lie on the exact same plane y = t (0 < 3).
-            // - Asymmetric irrational pocket (8,0)->(8.5,1)->(11,0) closes at t_merge < 1, unifying Edge 3 into Edge 0.
-            // - Downward reflex spike v at (15, 10) sits strictly over Edge 3 (outside Edge 0's initial [0, 8]):
+            // - Edge 0 = (0,0)->(8,0) and Edge 3 = (9.5,0)->(22,0) lie on the exact same plane y = t (0 < 3).
+            // - Asymmetric outward irrational pocket (8,0)->(8.25,-1)->(9.5,0) closes at t_merge ~ 1.325, unifying
+            //   Edge 3 into Edge 0 (with initial endpoint (22, 0) still having HasBirthEvent == false).
+            // - Downward reflex spike v at (15, 14) sits strictly over Edge 3 (outside Edge 0's initial [0, 8]):
             //   at t = 0, Idea A certifies (v, Edge 0) misses Edge 0 and parks it in DeferredSplits[0], while
-            //   (v, Edge 3) hits at exact time t_hit > t_merge and sets v.SplitCursor = (t_hit, Edge 3).
+            //   (v, Edge 3) hits at exact time t_hit ~ 2.733 > t_merge and sets v.SplitCursor = (t_hit, Edge 3).
             // - When Edge 0 absorbs Edge 3 at t_merge, Edge 3 dies and WakeDeferredSplitsForChangedEdges wakes (v, Edge 0)
-            //   with cmpCur == Zero and 0 <= 3. Without the tie branch (mutant M21), (v, Edge 0) is not pushed directly
-            //   and is skipped by the cursor past (t_hit, 3), causing v to fly through the merged bottom wall.
+            //   with cmpCur == Zero and 0 <= 3. Without the tie branch (M21), (v, Edge 0) is skipped by the cursor;
+            //   without the A.1 endpoint lookup (M24), (v, Edge 0) is falsely re-parked against s(V_0) = 64.
             GeneralPolygon2d poly = MakePoly(
                 (0, 0),
                 (8, 0),
-                (8.5, 1),
-                (11, 0),
+                (8.25, -1),
+                (9.5, 0),
                 (22, 0),
-                (22, 18),
-                (17, 18),
-                (15, 10),
-                (13, 18),
-                (0, 18));
+                (22, 22),
+                (17, 22),
+                (15, 14),
+                (13, 22),
+                (0, 22));
 
             PolygonRoofResult full = PolygonRoofGenerator.GenerateFullRoof(poly);
             Assert.True(full.Ok, $"FullRoof failed ({full.Status}): {full.FailureReason}");
@@ -2211,8 +2216,8 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(spikeHitBottom, "Expected woken reflex spike to split the merged bottom wall.");
 
-            AssertFullAndBevelClean(poly, bevelFraction: 0.35);
-            AssertEveryStartCornerAndMirrorMatch(poly, bevelFraction: 0.35, checkAllStarts: true);
+            AssertFullAndBevelClean(poly, bevelFraction: 0.45);
+            AssertEveryStartCornerAndMirrorMatch(poly, bevelFraction: 0.45, checkAllStarts: true);
         }
     }
 }
