@@ -10,6 +10,7 @@ namespace geometry3Sharp.Tests
     /// QA 2.0 T1 finding R34: a sphere at subnormal scale (1e-310) made MeshWallThickness.Compute hang (the absolute
     /// float floor of the distance was 1e303 times the mesh); at 2^k scales the result must equal that at scale 1
     /// </summary>
+    [Collection(WallClockCollection.Name)]      // (its helper waits with a deadline)
     public class WallThicknessExtremeScaleTests
     {
         static DMesh3 Scaled(double s)

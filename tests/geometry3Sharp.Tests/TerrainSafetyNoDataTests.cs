@@ -34,28 +34,37 @@ namespace geometry3Sharp.Tests
 
         const int SpikeId = 22 + 41 * 20;     // vertex (22, 20), 2 m from the source line
 
-        [Theory]
-        [InlineData(TerrainSafetyLines.Modes.Horizontal)]
-        [InlineData(TerrainSafetyLines.Modes.Guaranteed)]
-        [InlineData(TerrainSafetyLines.Modes.AlongSurface)]
-        public void NoDataSpike_NearSource_IsRefusedFast(TerrainSafetyLines.Modes mode)
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+TerrainSafetyNoDataTests.`) still select them
+        public class WallClock
         {
-            // the scenario that ran out of memory: z = -9999 at one vertex next to the crest
-            DMesh3 m = Grid(40, (i, j) => (i == 22 && j == 20) ? -9999 : 0);
-            Assert.Equal(-9999, m.GetVertex(SpikeId).z);
-            var sw = Stopwatch.StartNew();
-            var sl = new TerrainSafetyLines(m, Crest(), 5) { Mode = mode };
-            Assert.False(sl.Compute());
-            Assert.True(sw.ElapsedMilliseconds < 5000, sw.ElapsedMilliseconds + " ms");
-            Assert.Equal(TerrainSafetyLines.Statuses.OutlierVertex, sl.Status);
-            Assert.Equal(new[] { SpikeId }, sl.OutlierVertices);
-            Assert.Null(sl.RefinedTerrain);
-            Assert.Empty(sl.Lines);
-            // named as nodata: its own status
-            sl.NoDataValue = -9999;
-            Assert.False(sl.Compute());
-            Assert.Equal(TerrainSafetyLines.Statuses.NoDataVertex, sl.Status);
-            Assert.Equal(new[] { SpikeId }, sl.OutlierVertices);
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class TerrainSafetyNoDataTests
+            {
+                [Theory]
+                [InlineData(TerrainSafetyLines.Modes.Horizontal)]
+                [InlineData(TerrainSafetyLines.Modes.Guaranteed)]
+                [InlineData(TerrainSafetyLines.Modes.AlongSurface)]
+                public void NoDataSpike_NearSource_IsRefusedFast(TerrainSafetyLines.Modes mode)
+                {
+                    // the scenario that ran out of memory: z = -9999 at one vertex next to the crest
+                    DMesh3 m = Grid(40, (i, j) => (i == 22 && j == 20) ? -9999 : 0);
+                    Assert.Equal(-9999, m.GetVertex(SpikeId).z);
+                    var sw = Stopwatch.StartNew();
+                    var sl = new TerrainSafetyLines(m, Crest(), 5) { Mode = mode };
+                    Assert.False(sl.Compute());
+                    Assert.True(sw.ElapsedMilliseconds < 5000, sw.ElapsedMilliseconds + " ms");
+                    Assert.Equal(TerrainSafetyLines.Statuses.OutlierVertex, sl.Status);
+                    Assert.Equal(new[] { SpikeId }, sl.OutlierVertices);
+                    Assert.Null(sl.RefinedTerrain);
+                    Assert.Empty(sl.Lines);
+                    // named as nodata: its own status
+                    sl.NoDataValue = -9999;
+                    Assert.False(sl.Compute());
+                    Assert.Equal(TerrainSafetyLines.Statuses.NoDataVertex, sl.Status);
+                    Assert.Equal(new[] { SpikeId }, sl.OutlierVertices);
+                }
+            }
         }
 
         [Fact]
