@@ -72,9 +72,14 @@ namespace geometry3Sharp.Tests
             foreach (bool copies in new[] { true, false })
                 for (int seed = 0; seed < 4; ++seed) {
                     DMesh3 input = copies ? Soup(Box(Vector3d.Zero, 2), seed, twice: t => t % 3 == 0) : Soup(TouchingBoxes(), seed, turned: t => t % 5 == 0);
+                    DMesh3 asStored = null;
                     foreach (DMesh3 m in new[] { input, Reversed(input) }) {
                         MeshRobustRepair r = Repaired(m);
                         AssertRight(r, copies ? 64 : 128, 0.02);
+                        // (a file that is inside out as a whole is read as if it were not)
+                        if (r.UsedFullReading && asStored != null)
+                            Assert.Equal("", Invariance.Difference(asStored, r.Mesh));
+                        asStored = r.UsedFullReading ? r.Mesh : null;
                         if (r.UsedFullReading) {
                             ++used;
                             Assert.True(MeshRobustRepairLoss.Share(m, Repaired(m, true).Mesh, 1e-3, null) > MeshRobustRepairLoss.MaxShare);
@@ -266,15 +271,57 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, MeshRobustRepairLoss.Share(new DMesh3(), one, 1e-3, null));
         }
 
-        // two shells that run the same way, one in the other: a body in a body, or a hollow with its wall the wrong way round. The hollow lacks nothing; the solid is counted as filled, so that the full reading is asked
+        // two shells that run the same way, one in the other: a body in a body, or a hollow with its wall the wrong way round. Neither lacks anything, unless the other result has it solid
         [Fact]
-        public void BetweenTwoWallsThatRunTheSameWay_AHollowLacksNothing()
+        public void BetweenTwoWallsThatRunTheSameWay_OnlyWhatWasSolidBeforeIsLost()
         {
-            DMesh3 outer = Box(Vector3d.Zero, 2), inner = Box(Vector3d.Zero, 1.5), given = Joined(outer, inner);
-            Assert.InRange(Loss(given, outer), 27 / 64.0 - 0.02, 27 / 64.0 + 0.02);
-            Assert.Equal(0, MeshRobustRepairLoss.Solid(given, outer, true, false));
-            Assert.Equal(0, Loss(given, Joined(outer, Reversed(inner))));
-            Assert.Equal(0, Loss(Reversed(given), Joined(outer, Reversed(inner))));
+            DMesh3 outer = Box(Vector3d.Zero, 2), inner = Box(Vector3d.Zero, 1.5), given = Joined(outer, inner), hollow = Joined(outer, Reversed(inner));
+            foreach (DMesh3 m in new[] { given, Reversed(given) }) {
+                Assert.Equal(0, Loss(m, outer));
+                Assert.Equal(0, Loss(m, hollow));
+                Assert.Equal(1, MeshRobustRepairLoss.Solid(m, hollow, true, true, MeshRobustRepairLoss.HasToBeSolid(true, outer)));
+                Assert.Equal(0, MeshRobustRepairLoss.Solid(m, hollow, true, true, MeshRobustRepairLoss.HasToBeSolid(true, hollow)));
+                Assert.Equal(0, MeshRobustRepairLoss.Solid(m, outer, true, true, p => true));
+                Assert.Equal(1, MeshRobustRepairLoss.Solid(m, hollow, true, true, MeshRobustRepairLoss.HasToBeSolid(false, hollow)));
+            }
+            // half of the inner wall turned: the winding number in it is about 1, by chance. No two solids, so nothing has to be solid
+            var mixed = Box(Vector3d.Zero, 1.5, 9);
+            foreach (int t in mixed.TriangleIndices().Where(t => t % 2 == 0).ToArray())
+                mixed.ReverseTriOrientation(t);
+            Assert.Equal(0, MeshRobustRepairLoss.Solid(Joined(outer, mixed), hollow, true, true, p => true));
+            // a lost surface does not hide it: with a thin plate beside that both results lack, 72 of 168 of the surface
+            DMesh3 plate = new GridBox3Generator() { Box = new Box3d(new Vector3d(5, 0, 0), new Vector3d(0.001, 2, 2)), EdgeVertices = 3, NoSharedVertices = false }.Generate().MakeDMesh();
+            double surface = MeshRobustRepairLoss.Share(Joined(given, plate), hollow, 1e-3, null), both = MeshRobustRepairLoss.Share(Joined(given, plate), hollow, 1e-3, null, true, p => true);
+            Assert.InRange(surface, 0.1, 0.2);
+            Assert.Equal(1, both);
+            // up to 1 % is noise: 0.4 of 64, and 1.1
+            foreach (double half in new[] { 0.37, 0.52 }) {
+                DMesh3 small = Box(Vector3d.Zero, half);
+                Assert.Equal(half > 0.5 ? 1 : 0, MeshRobustRepairLoss.Solid(Joined(outer, small), Joined(outer, Reversed(small)), true, true, p => true));
+            }
+        }
+
+        [Fact]
+        public void AnInputRunsInward_OnlyIfAllOfItDoes()
+        {
+            DMesh3 box = Box(Vector3d.Zero, 2), apart = Box(new Vector3d(6, 0, 0), 1);
+            Assert.False(MeshRobustRepairLoss.RunsInward(box));
+            Assert.True(MeshRobustRepairLoss.RunsInward(Reversed(box)));
+            Assert.True(MeshRobustRepairLoss.RunsInward(Reversed(Joined(box, Box(new Vector3d(1, 1, 1), 2)))));
+            // an eighth outward beside it: 8 of 72; a 64th is none
+            Assert.False(MeshRobustRepairLoss.RunsInward(Joined(Reversed(box), apart)));
+            Assert.True(MeshRobustRepairLoss.RunsInward(Joined(Reversed(box), Box(new Vector3d(6, 0, 0), 0.5))));
+            Assert.False(MeshRobustRepairLoss.RunsInward(new DMesh3()));
+            // open: a box without its top, whose walls alone make the signed volume negative about most points
+            DMesh3 open = new DMesh3(box);
+            foreach (int t in open.TriangleIndices().Where(t => open.GetTriCentroid(t).z > 1.99).ToArray())
+                open.RemoveTriangle(t);
+            Assert.False(MeshRobustRepairLoss.RunsInward(new DMesh3(open, true)));
+            Assert.True(MeshRobustRepairLoss.RunsInward(Reversed(new DMesh3(open, true))));
+            foreach (Similarity sim in Similarity.All()) {
+                Assert.True(MeshRobustRepairLoss.RunsInward(Invariance.Transformed(Reversed(box), sim)), sim.ToString());
+                Assert.False(MeshRobustRepairLoss.RunsInward(Invariance.Transformed(box, sim)), sim.ToString());
+            }
         }
 
         // a thin wall has hardly a point in it: its surface tells
@@ -315,9 +362,9 @@ namespace geometry3Sharp.Tests
         }
 
         // a box with a square hole from the top, its inner surface stored the wrong way round: it has the winding number 2 in the hole, but it meets the outer surface at the rim, so the hole is one
-        // (887959 of Thingi10K). A second box touches it, so that three and more triangles meet at some edges
+        // (887959 of Thingi10K). Only the rim says so, and the full reading may not empty what the plain one has solid (two bodies that overlap look the same from inside): it stays as today. A second box touches it, so that three and more triangles meet at some edges
         [Fact]
-        public void ACupWithItsInsideTurned_IsACup()
+        public void ACupWithItsInsideTurned_StaysAsToday()
         {
             var cut = new ExactMeshBoolean(Box(Vector3d.Zero, 2), Box(new Vector3d(0, 0, 2), 1), ExactMeshBoolean.Operations.Difference);
             Assert.True(cut.Compute());
@@ -332,11 +379,61 @@ namespace geometry3Sharp.Tests
                 DMesh3 input = Soup(body, seed, turned: inside);
                 Assert.InRange(new DMeshAABBTree3(input, true).WindingNumber(new Vector3d(0.1, 0.2, 1.2)), 1.2, 2.1);
                 foreach (DMesh3 m in new[] { input, Reversed(input) }) {
-                    MeshRobustRepair r = Repaired(m);
-                    AssertRight(r, 124, 0.02);
-                    Assert.True(new DMeshAABBTree3(r.Mesh, true).WindingNumber(new Vector3d(0.1, 0.2, 1.2)) < 0.5, "seed " + seed);
+                    MeshRobustRepair plain = Repaired(m, true), r = Repaired(m);
+                    Assert.False(r.UsedFullReading);
+                    Assert.Equal("", Invariance.Difference(plain.Mesh, r.Mesh));
                 }
             }
+        }
+
+        static DMesh3 GridBox(int x0, int y0, int z0, int x1, int y1, int z1)
+        {
+            var c = new Vector3d(x0 + x1, y0 + y1, z0 + z1) / 2;
+            var m = new GridBox3Generator() { Box = new Box3d(c, new Vector3d(x1, y1, z1) - c), EdgeVertices = 3, NoSharedVertices = false }.Generate().MakeDMesh();
+            if (Invariance.Volume(m) < 0) m.ReverseOrientation();
+            return m;
+        }
+
+        // overlapping boxes, all inside out: the full reading has their overlap empty (33 of 39)
+        [Fact]
+        public void TheOverlapOfTwoBodiesInsideOut_IsNotLost()
+        {
+            DMesh3 input = Reversed(Joined(GridBox(0, 0, 0, 3, 2, 3), GridBox(1, 1, 0, 4, 4, 3)));
+            for (int seed = 0; seed < 3; ++seed)
+                foreach (DMesh3 m in new[] { input, Reversed(input) })
+                    AssertRight(Repaired(Soup(m, seed)), 39, 0.001);
+        }
+        // the same beside a part that the full reading brings back: the gain there does not hide the loss
+        [Fact]
+        public void AGainElsewhere_DoesNotHideALostOverlap()
+        {
+            // (every unit square two triangles, each with its own corners, in the order of the faces: today 37.59 of 40, the full reading 34.22)
+            var input = new DMesh3();
+            foreach (int[] b in new[] { new[] { 0, 0, 2, 3, 3, 5, 1 }, new[] { 1, 1, 2, 2, 3, 4, 1 }, new[] { 13, 1, 0, 14, 2, 3, 1 }, new[] { 13, 1, 1, 15, 3, 4, 0 } }) {
+                Vector3i size = new Vector3i(b[3] - b[0], b[4] - b[1], b[5] - b[2]);
+                void Face(Func<int, int, Vector3i> at, int nu, int nv, bool turned)
+                {
+                    int V(int u, int v) => input.AppendVertex(new Vector3d(b[0], b[1], b[2]) + (Vector3d)at(u, v));
+                    for (int u = 0; u < nu; ++u)
+                        for (int v = 0; v < nv; ++v) {
+                            if (turned == (b[6] == 0)) { input.AppendTriangle(V(u, v), V(u + 1, v), V(u + 1, v + 1)); input.AppendTriangle(V(u, v), V(u + 1, v + 1), V(u, v + 1)); }
+                            else { input.AppendTriangle(V(u, v), V(u + 1, v + 1), V(u + 1, v)); input.AppendTriangle(V(u, v), V(u, v + 1), V(u + 1, v + 1)); }
+                        }
+                }
+                Face((u, v) => new Vector3i(u, v, 0), size.x, size.y, false);
+                Face((u, v) => new Vector3i(u, v, size.z), size.x, size.y, true);
+                Face((u, v) => new Vector3i(u, 0, v), size.x, size.z, true);
+                Face((u, v) => new Vector3i(u, size.y, v), size.x, size.z, false);
+                Face((u, v) => new Vector3i(0, u, v), size.y, size.z, false);
+                Face((u, v) => new Vector3i(size.x, u, v), size.y, size.z, true);
+            }
+            Assert.Equal(-22, Invariance.Volume(input), 9);       // (-27 - 4 - 3 + 12)
+            var plain = new MeshRobustRepair(new DMesh3(input)) { plainReadingOnly = true };
+            var r = new MeshRobustRepair(new DMesh3(input));
+            Assert.True(plain.Apply() && r.Apply());
+            Assert.InRange(Invariance.Volume(plain.Mesh), 37, 38);
+            Assert.False(r.UsedFullReading);
+            Assert.Equal("", Invariance.Difference(plain.Mesh, r.Mesh));
         }
     }
 }

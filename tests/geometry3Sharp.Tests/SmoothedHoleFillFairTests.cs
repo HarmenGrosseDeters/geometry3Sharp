@@ -13,7 +13,7 @@ namespace geometry3Sharp.Tests
         static readonly Vector3d Axes = new Vector3d(10, 9, 8);
 
         static SmoothedHoleFill Fill(DMesh3 m, EdgeLoop l, bool fair = true, bool inner = true)
-            => new SmoothedHoleFill(m, l) { TargetEdgeLength = SmoothedHoleFillLiepaStartBaseTests.MeanEdge(l), ConstrainToHoleInterior = inner, RefineAndFair = fair };
+            => new SmoothedHoleFill(m, l) { KeepSurroundings = false, TargetEdgeLength = SmoothedHoleFillLiepaStartBaseTests.MeanEdge(l), ConstrainToHoleInterior = inner, RefineAndFair = fair };
 
         static DMesh3 UnevenBox(int seed, out EdgeLoop loop) => SmoothedHoleFillUnevenHoleTests.UnevenBox(seed, out loop);
 

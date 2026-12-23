@@ -500,16 +500,16 @@ namespace gs
         /// </summary>
         public double LostAreaMaxDistance = double.NaN;
         /// <summary>
-        /// Opt-in mark (#3248), additive: changes no result, status, reason or other output. Sets Losses.OuterSurface in ResultLosses where more than
+        /// Mark (#3248), on by default, additive: changes no result, status, reason or other output. Sets a flag in ResultLosses (OuterSurface, OpenSurface) where more than
         /// LostSurfaceMarkShare of the input's area lies outside the result's solid and farther from the result than LostSurfaceMarkTolerance times the diagonal of
         /// the input's largest part (components whose boxes meet, so that empty space between parts does not hide a lost wall). The measure of LostOutsideShare, but with one tolerance for every path: the derived tolerance of MeasureLostArea is 2 grid cells after a
         /// Solidify (1.6 % of the diagonal), so a wall thinner than that which the grid lost reads as present there. Independent of MeasureLostArea and its outputs.
-        /// It says that surface is gone, not what is right: a result that a coarse grid moved by more than the tolerance is marked too. An open sheet or a fin that a
+        /// It says that surface is gone, not what is right, and does not make Apply() false. An open sheet or a fin that a
         /// solid cannot keep has a flag of its own, Losses.OpenSurface. It does not see a loss below LostSurfaceMarkShare, a filled hollow, nor added volume. Costs a
         /// copy of the input and a report of its own, for the input's triangles that are not in the result unchanged.
-        /// Cancelling (CancelF) during it makes Apply() false, as in any stage
+        /// Cancelling (CancelF) during it ends the mark only: Apply() keeps its value, LostSurfaceShare is NaN
         /// </summary>
-        public bool MarkLostSurface = false;
+        public bool MarkLostSurface = true;
         /// <summary> MarkLostSurface: the distance beyond which surface counts as lost, relative to the diagonal of the input's largest part (components whose boxes meet) </summary>
         public const double LostSurfaceMarkTolerance = 1e-3;
         /// <summary> MarkLostSurface: the share of the input's area above which ResultLosses has OuterSurface </summary>
@@ -710,7 +710,7 @@ namespace gs
         /// <summary>
         /// if true, an input that is inside out as a whole (its signed volume with every open boundary loop capped is negative: WindingContouring.OrientedCopy's
         /// rule, the same in every frame; a tie does not count) is reversed before any other stage, so that every shell is judged as in its mirror. Default false (#2609,
-        /// #2628): the nonzero rule then reads the shells as given, and an outward cavity that touches the wall of an inside-out body is reversed with the body, so the
+        /// #2628): the nonzero rule then reads the shells as given, and an outward cavity that dents the wall of an inside-out body is reversed with the body, so the
         /// scene differs from its mirror; with the option it is the repair of the mirror, a hollow body stays hollow. The result is outward. A failed Apply() that
         /// leaves the input in Mesh leaves it as given. See InputReversedAsAWhole
         /// </summary>
@@ -961,6 +961,9 @@ namespace gs
             lostFarRejected = false;
             reset_outputs();
             ComponentsFlippedByNesting = 0;
+            HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = 0;
+            HollowsAskedTwice = false;
+            HollowSpacesPutBack = false;
             ResultVolumeIoU = double.NaN;
             reset_lost_area();
             ResultPath = ResultPaths.None;
@@ -1091,13 +1094,17 @@ namespace gs
             }
             if (loss <= MeshRobustRepairLoss.MaxShare)
                 return ok;
-            MeshRobustRepair c = cluster_instance(new DMesh3(given));
+            // (a file that is inside out as a whole is read as its mirror image in storage: the reading keeps the direction of the input, and one that runs inward throughout says less)
+            DMesh3 outward = new DMesh3(given);
+            if (MeshRobustRepairLoss.RunsInward(given))
+                outward.ReverseOrientation();
+            MeshRobustRepair c = cluster_instance(outward);
             c.MeasureResultVolumeIoU = MeasureResultVolumeIoU;
             c.MeasureLostArea = MeasureLostArea;
             c.MarkLostSurface = MarkLostSurface;
             c.FullReading = true;
             bool again = c.apply_one_reading();
-            double lossAgain = again ? c.result_loss(given) : double.PositiveInfinity;
+            double lossAgain = again ? c.result_loss(given, MeshRobustRepairLoss.HasToBeSolid(ok, Mesh)) : double.PositiveInfinity;
             if (CancelF()) {
                 Mesh = given;
                 return false;
@@ -1131,9 +1138,9 @@ namespace gs
         bool inputTouching, lacksInsideOut;
 
         // what is wrong with the result in Mesh against the input as given: the larger of the shares of its surface and of its solid
-        double result_loss(DMesh3 given)
+        double result_loss(DMesh3 given, Func<Vector3d, bool> nestedSolid = null)
         {
-            return MeshRobustRepairLoss.Share(given, Mesh, lost_area_tolerance(given, stage_term()), CancelF);
+            return MeshRobustRepairLoss.Share(given, Mesh, lost_area_tolerance(given, stage_term()), CancelF, true, nestedSolid);
         }
 
         bool apply_one_reading()
@@ -1200,6 +1207,9 @@ namespace gs
             givenStamp = Mesh.ShapeTimestamp;
             DMesh3 givenSolid = MeasureResultVolumeIoU ? (givenWelded != null ? oriented_copy(givenWelded) : givenInput) : null;
             end_phase("pre_reference");
+            // (HollowSpacesFilled: a copy, apply_checked() may change the input in place; null without a shell that may lie inside another, the common case)
+            DMesh3 hollowGiven = MeshRobustRepairHollows.HasInnerShell(givenWelded ?? Mesh) ? new DMesh3(Mesh) : null;
+            DMesh3 hollowReading = hollowGiven == null ? null : givenWelded ?? hollowGiven;
             DMesh3 nestedReading, nestedUnion;
             int nested, nestedOutward;
             MeshPostRepairCleanup.NestingReadingsOutwardCached(givenWelded ?? Mesh, out nestedReading, out nestedUnion, out nested, out nestedOutward, applyCache?.Inverted);
@@ -1213,6 +1223,18 @@ namespace gs
             if (ok == false && parts != null)
                 skipped = "not reached";
             LostPartCheckSkipped = skipped;
+            MeshRobustRepairHollows.Counts? hollowCounts = null;
+            // (#3248) the walls of the hollow spaces that the result fills are put back, before the check for lost parts, which asks for pieces of them too
+            if (ok && hollowReading != null && NoHollowsPutBack == false) {
+                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF, out MeshRobustRepairHollows.Counts before);
+                if (withWalls == null)
+                    hollowCounts = before;      // (the same result: not asked again)
+                HollowSpacesPutBack = withWalls != null;
+                Mesh = withWalls ?? Mesh;
+                // (a cancel during the step is a cancel: false, as in every stage; the result stays in Mesh)
+                ok = CancelF() == false;
+                end_phase("hollows");
+            }
             MeshRobustRepairLostParts.Part lost = ok ? MeshRobustRepairLostParts.FirstLost(parts, Mesh) : null;
             if (ok && parts != null)
                 end_phase("lost_parts");
@@ -1225,6 +1247,19 @@ namespace gs
                 // (a stage flag: the pass-through of every part sets none)
                 ResultPath = UsedAlphaWrap ? ResultPaths.AlphaWrap : UsedSolidify ? ResultPaths.Solidify : UsedExactResolve ? ResultPaths.ExactResolve
                     : ok && PassedThroughTriangles > 0 && wholePassedThrough ? ResultPaths.PassThrough : ResultPaths.Repair;
+            }
+            // (what could not be put back is refused, owner 2026-12-22)
+            if (hollowReading != null && ResultPath != ResultPaths.None && Mesh.TriangleCount > 0) {
+                MeshRobustRepairHollows.Counts counts = hollowCounts ?? MeshRobustRepairHollows.Count(hollowReading, hollowGiven, Mesh);
+                HollowsAskedTwice = NoHollowsPutBack == false && hollowCounts == null;
+                HollowSpacesFilled = counts.Filled;
+                ThinHollowSpacesFilled = counts.Thin;
+                UnclearShellsFilled = counts.Unclear;
+                if (counts.Filled > counts.Thin && RefuseFilledHollows) {
+                    ResultReason = ResultReason == "" ? HollowFilled : HollowFilled + "; " + ResultReason;
+                    ok = false;
+                }
+                end_phase("hollows_check");
             }
             // (such an input with a body inside out that could not be turned: the result, solid where the winding number is positive, does not have it)
             if (ok && FullReading && givenWelded != null && (inputTouching || RepeatedTrianglesDropped > 0) && MinVolumeIoU > 0 && CancelF() == false) {
@@ -1243,7 +1278,10 @@ namespace gs
             ComponentsFlippedByNesting = nested;
             // (#1566) outward shells inside others, taken for cavities: the solid differs from the union of the shells, which no reference derived the
             // same way can see
-            if (ok && nestedOutward > 0 && MinVolumeIoU > 0 && CancelF() == false) {
+            bool nestingToCheck = ok && nestedOutward > 0 && MinVolumeIoU > 0;
+            if (nestingToCheck && CancelF()) {
+                ok = false;         // (a check of the result that did not run is no success)
+            } else if (nestingToCheck) {
                 double nestingIoU;
                 var readingSolid = applyCache != null
                     ? new MeshRepairMetrics.SolidReference(nestedReading, applyCache.GetOrientedCopy)
@@ -1264,8 +1302,7 @@ namespace gs
                 end_phase("lost_area");
             }
             if (MarkLostSurface && lostAreaInput != null && (ok || ResultPath != ResultPaths.None)) {
-                if (mark_lost_surface(lostAreaInput, Mesh) == false)
-                    ok = false;
+                mark_lost_surface(lostAreaInput, Mesh);      // (a cancel ends the mark only: the result is complete, and its success does not depend on the note)
                 end_phase("lost_surface");
             }
             return ok;
@@ -1280,18 +1317,16 @@ namespace gs
             ResultLosses = Losses.None;
         }
 
-        // MarkLostSurface, in the working frame (a share does not depend on it). false if cancelled
-        bool mark_lost_surface(DMesh3 input, DMesh3 result)
+        // MarkLostSurface, in the working frame (a share does not depend on it). Cancelled: not measured
+        void mark_lost_surface(DMesh3 input, DMesh3 result)
         {
             double tol = LostSurfaceMarkTolerance * MeshRepairMetrics.LargestPartDiagonal(input);
             // (nothing to measure, or coordinates that are not finite: not marked, and LostSurfaceShare says that it was not measured)
             if (input.TriangleCount == 0 || !(tol > 0 && tol < double.PositiveInfinity))
-                return true;
+                return;
             MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF, true, Math.Max(tol, stage_term()));
-            if (rep == null)
-                return false;
-            if (!(rep.InputArea > 0 && rep.InputArea < double.PositiveInfinity))
-                return true;
+            if (rep == null || !(rep.InputArea > 0 && rep.InputArea < double.PositiveInfinity))
+                return;
             LostSurfaceShare = (rep.LostOutsideArea - rep.MovedArea) / rep.InputArea;
             LostOpenSurfaceShare = rep.LostOpenArea / rep.InputArea;
             double solid = LostSurfaceShare - LostOpenSurfaceShare;
@@ -1302,7 +1337,6 @@ namespace gs
             // (both small, together above the limit: the larger one)
             if (LostSurfaceShare > LostSurfaceMarkShare && ResultLosses == Losses.None)
                 ResultLosses |= solid >= LostOpenSurfaceShare ? Losses.OuterSurface : Losses.OpenSurface;
-            return true;
         }
 
         // MeasureLostArea (MeshRobustRepairLostArea), in the working frame: the tolerance from the stage of the result, the lengths back to the caller's
@@ -2253,7 +2287,8 @@ namespace gs
             // outward shell inside another, and the nonzero rule merges those: the orientation evidence is the input's. A result whose components do not
             // follow the input's solid is oriented by it (only for an input with an inward closed component next to another part, whatever encloses
             // it, an open body too; and only if a component is reversed by it)
-            if (result != null && result.TriangleCount > 0 && reference.TriangleCount > 0 && has_inward_closed_part((givenFor == Mesh && givenStamp == Mesh.ShapeTimestamp ? givenWelded : null) ?? input)) {
+            if (result != null && result.TriangleCount > 0 && reference.TriangleCount > 0
+                && has_inward_closed_part((givenFor == Mesh && givenStamp == Mesh.ShapeTimestamp ? givenWelded : null) ?? input)) {
                 DMesh3 byInput = oriented_by_reference_cached(result, reference, out int reversedByInput);
                 if (reversedByInput > 0)
                     result = byInput;
@@ -2967,6 +3002,33 @@ namespace gs
         /// reports the count. An inward shell inside an inward one (the same orientation) merges and is never refused
         /// </summary>
         public int ComponentsFlippedByNesting { get; private set; }
+        /// <summary>
+        /// Apply() is false (ResultReason HollowFilled) if its result fills a hollow space of the input: a shell inside the solid that runs against it, closed or with
+        /// holes. The wall of such a space is put back first, as the input has it (HollowSpacesPutBack); refused is only what cannot be, eg a wall that crosses the
+        /// result of a coarse fallback, and is thicker than 1 / 100,000 of the body around it somewhere (a thinner gap is rounding: only counted, ThinHollowSpacesFilled).
+        /// false: reported only (HollowSpacesFilled), eg where only the outside counts
+        /// </summary>
+        public bool RefuseFilledHollows = true;
+        /// <summary> (tests, benchmarks: an A/B in one build) the walls are not put back </summary>
+        internal bool NoHollowsPutBack;
+        /// <summary> (tests) the check of the hollow spaces, up to half of the time of a repair with 1000 inner shells, did not take over what the put back had found </summary>
+        internal bool HollowsAskedTwice { get; private set; }
+        /// <summary> ResultReason of an Apply() that is false because its result, left in Mesh, fills a hollow space of the input (RefuseFilledHollows) </summary>
+        public const string HollowFilled = "a hollow space of the input is filled";
+        /// <summary> walls of hollow spaces of the input that the last Apply()'s repair had filled were put back into its result </summary>
+        public bool HollowSpacesPutBack { get; private set; }
+        /// <summary>
+        /// the number of hollow spaces of the last Apply()'s input that the result in Mesh fills (#3248), also for a false Apply() that leaves one
+        /// </summary>
+        public int HollowSpacesFilled { get; private set; }
+        /// <summary> how many of HollowSpacesFilled are nowhere thicker than 1 / 100,000 of the body of the result around them (0.001 mm in a body of 100 mm): they do not refuse the result </summary>
+        public int ThinHollowSpacesFilled { get; private set; }
+        /// <summary>
+        /// the number of shells inside the solid of the last Apply()'s input that run the same way as it and that the result fills: the wall of a hollow space with the
+        /// wrong orientation, or a body inside another; the input does not say which, and the repair takes it for solid (#2609). Unlike ComponentsFlippedByNesting it
+        /// also sees shells and bodies with holes, and looks at the result. Only reported
+        /// </summary>
+        public int UnclearShellsFilled { get; private set; }
 
         /// <summary>
         /// ResultReason of an Apply() that is false because the input has an outward shell inside an outward one (#2609) whose volume is more than half
