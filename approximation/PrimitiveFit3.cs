@@ -768,12 +768,19 @@ namespace g3
         {
             int np = parameter_count(Primitive);
             int m = idx.Length;
+            // cylinders and cones are fitted in coordinates relative to one of the points: far from the origin, a
+            // step of the axis or apex position would otherwise be lost in the rounding of the coordinates
+            Vector3d origin = (Primitive == Primitives.Sphere) ? Vector3d.Zero : Points[idx[0]];
+            Vector3d[] q = new Vector3d[m];
             AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
-            foreach (int i in idx) box.Contain(Points[i]);
+            for (int k = 0; k < m; ++k) { q[k] = Points[idx[k]] - origin; box.Contain(q[k]); }
+            // the step of the numerical derivative: a sphere has no angle, its step follows the whole cloud
             double size = Math.Max(box.DiagonalLength, MathUtil.Epsilon);
-            Model cur = start;
+            double h = ((Primitive == Primitives.Sphere) ? scale : size) * 1e-7;
+            Model cur = new Model(start.a - origin, start.d, start.r);
+            bool moved = false;
             double cost = 0;
-            foreach (int i in idx) { double d = distance(cur, Points[i]); cost += d * d; }
+            foreach (Vector3d p in q) { double d = distance(cur, p); cost += d * d; }
             double lambda = 1e-3;
             double[] r = new double[m];
             double[] J = new double[m * np];
@@ -781,14 +788,13 @@ namespace g3
                 Vector3d b1, b2;
                 Vector3d.MakePerpVectors(ref cur.d, out b1, out b2);
                 double[] zero = new double[np];
-                for (int k = 0; k < m; ++k) r[k] = distance(cur, Points[idx[k]]);
+                for (int k = 0; k < m; ++k) r[k] = distance(cur, q[k]);
                 for (int p = 0; p < np; ++p) {
-                    double h = size * 1e-7;
                     double[] xp = new double[np], xm = new double[np];
                     xp[p] = h; xm[p] = -h;
                     Model mp = local_model(cur, b1, b2, xp, size), mm = local_model(cur, b1, b2, xm, size);
                     for (int k = 0; k < m; ++k)
-                        J[k * np + p] = (distance(mp, Points[idx[k]]) - distance(mm, Points[idx[k]])) / (2 * h);
+                        J[k * np + p] = (distance(mp, q[k]) - distance(mm, q[k])) / (2 * h);
                 }
                 double[] JtJ = new double[np * np], Jtr = new double[np];
                 for (int k = 0; k < m; ++k) {
@@ -809,15 +815,15 @@ namespace g3
                     double[] dx;
                     if (solve(A, g, np, out dx)) {
                         Model cand = local_model(cur, b1, b2, dx, size);
-                        if (valid(cand)) {
+                        if (valid(new Model(cand.a + origin, cand.d, cand.r))) {
                             double c2 = 0;
-                            foreach (int i in idx) { double d = distance(cand, Points[i]); c2 += d * d; }
+                            foreach (Vector3d p in q) { double d = distance(cand, p); c2 += d * d; }
                             if (c2 < cost) {
                                 double rel = (cost - c2) / Math.Max(cost, 1e-300);
-                                cur = cand; cost = c2;
+                                cur = cand; cost = c2; moved = true;
                                 lambda = Math.Max(lambda * 0.1, 1e-12);
                                 improved = true;
-                                if (rel < 1e-14) { result = cur; return true; }
+                                if (rel < 1e-14) { result = new Model(cur.a + origin, cur.d, cur.r); return true; }
                                 break;
                             }
                         }
@@ -827,7 +833,7 @@ namespace g3
                 if (improved == false)
                     break;
             }
-            result = cur;
+            result = moved ? new Model(cur.a + origin, cur.d, cur.r) : start;
             return true;
         }
 
