@@ -1673,3 +1673,28 @@ changed, 0.1 to 0.3 % of the time of the Booleans.
 
 **What is left.** Results of `ExactMeshImprint` and of a direct `MeshRoundingRepair` do not take the step (their mesh need not bound a solid). An open result has
 no sides and is not looked at.
+
+### 9.7 What lay inside of a removed part (#3609, 2026-12-23)
+
+**The defect.** `remove_tiny_components` removes the outer wall of a hollow plate that is too thin for the repair. It judged each closed component alone. The
+wall of the hollow space was not edited and is no residue, so it stayed: an inside-out part, and `IsClean` was true. The other direction as well: the
+wall of a thin hollow space goes, and a solid in it stays, now inside the solid around it.
+
+**The step** (`MeshRoundingRepair.EnclosedParts.cs`), before the components are removed, for every caller, only if the mesh is closed: each closed component in
+the box of a removed one is asked for its place as in section 9.6, with the removed components and without them. If it is in the right place with them and on the
+wrong side without, it goes too and is listed with the reason `EnclosingPartRemoved`. The largest volume is asked first, and each answer counts for the next: a
+solid inside the hollow space is right again when the hollow space has gone, and stays. Its volume lies inside a part that was judged already, so
+`Resolvable` is false and the result stays clean.
+
+**A result that is only such a plate.** With `KeepWhenEmptied` (an input that was thin itself, #985) the mesh is not emptied: if the wall and what goes with it
+are all of the mesh, everything stays and is counted in `ScaleDisparity`, so the result is not clean. Before, the inside-out wall alone was the result, and clean. The kept
+plate has the edits of the repair, so its volume can be far off: of 353 such results the median is 5.8 times the exact volume away, the worst 1.4e5 times.
+`VolumeChange` gives the difference; `SafeRounding = false` is within 1.1 % on all of them (median 5e-6). `NotCleanReason` of the repair names the kept parts.
+
+**Measured** (exact places and the exact union of the result with itself): random hollow plates, 1e-13 to 1e-7 thick, with a box apart from them, through them or
+around them, 154,332 results: 12,720 wrong and clean ones are right and clean now, 3,519 wrong and clean ones are kept whole and not clean. The other direction (a solid
+beside the hollow space of a plate), 31,936 results: 229 wrong and clean ones are right and clean, none is left. No right result changed. 44,760
+results of touching solids and 632 of six Thingi10K models with near copies of themselves: none changed. At most 0.3 % of the time of the Booleans of a model.
+
+**What is left.** 21 of the 154,332 are wrong and clean as before: the whole result is one tetrahedron thinner than a fifth of a unit in the last place, turned over by
+the rounding. Section 9.6 does not remove all of a mesh.

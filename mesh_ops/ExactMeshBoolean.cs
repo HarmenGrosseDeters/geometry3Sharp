@@ -631,7 +631,10 @@ namespace g3
         /// rounding (exact check; contacts at duplicated vertices of one exact point, where solids touch, are not
         /// intersections; vertices of different exact points that the rounding put at one position are, until the repair
         /// separates them). False with Status Success means that defects remain (Rounding.RemainingIntersections,
-        /// RemainingDegenerate, RemainingFalseContacts, RemainingCrossedContacts: sheets that cross in an edge where the solid touches itself, #3379).
+        /// RemainingDegenerate, RemainingFalseContacts, RemainingCrossedContacts: sheets that cross in an edge where the solid touches itself, #3379),
+        /// that a part was kept that the repair took as too thin (Rounding.ScaleDisparity; without any defect left, but its volume can be many times the exact
+        /// one, Rounding.VolumeChange), that a part was removed that its coordinates resolve (Rounding.RemovedResolvable), or that the scale or the coordinates are
+        /// outside the range of the repair (ScaleNotFinite, OutsideRange). Rounding.NotCleanReason says which.
         /// It says nothing about the orientation of the components: a closed sliver of the exact result whose thickness is below
         /// the resolution of its coordinates can come out of the rounding inside out (the volume of its doubles is negative). It
         /// meets nothing and has no degenerate triangle, so RoundingClean is true, and MeshRobustRepair.NotCleanReason(Result)

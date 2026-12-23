@@ -137,6 +137,7 @@ public static class Stage2Runner
                 ThinWallCorrection.Result? thickened = ThinWallCorrection.Try(input, repaired, r);
                 rec.PrintableThickened = thickened == null ? null : thickened.Part != null;
                 rec.ThickenedBy = thickened?.By;
+                rec.HollowSpacesFilledThickened = thickened?.Filled.Count;
                 rec.NotPrintableThickenedReason = thickened?.Reason;
             }, reason => (rec.PrintableThickened, rec.NotPrintableThickenedReason) = (false, reason));
             if (rec.PrintableScaled == false && rec.PrintableThickened == false && r.SizeMm < SizeCorrection.MaxSizeMm)
@@ -249,9 +250,11 @@ public static class Stage2Runner
         bool TimedOut() => totalSw.Elapsed.TotalSeconds > timeoutSec;
 
         // Upstream: Repair
-        RepairResult repair = RepairPipeline.Repair(inputMesh, TimedOut);
+        RepairResult repair = RepairPipeline.RepairForPrint(inputMesh, TimedOut);
         rec.RepairSeconds = repair.ElapsedSeconds;
         rec.RepairPath = repair.ResultPath.ToString();
+        rec.HollowSpacesFilled = repair.HollowSpacesFilled;
+        if (repair.Filled.Count > 0) rec.HollowVolumeFilled = repair.Filled.Sum(s => s.Volume);
         rec.RepairReason = Short(repair.ResultReason);
         rec.RepairNotClean = Short(repair.NotCleanReason);
         rec.ExceptionMessage = repair.ExceptionMessage == null ? null : Short(repair.ExceptionMessage);

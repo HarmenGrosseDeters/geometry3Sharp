@@ -160,7 +160,7 @@ public static class LostVolume
         return tree;
     }
 
-    private static Vector3d[] Points(AxisAlignedBox3d box, int side, int seed)
+    internal static Vector3d[] Points(AxisAlignedBox3d box, int side, int seed)
     {
         var rnd = new Random(seed);
         var at = new Vector3d[side * side * side];

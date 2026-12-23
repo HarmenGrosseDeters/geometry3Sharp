@@ -464,5 +464,95 @@ namespace geometry3Sharp.Tests
             Assert.False(v.Passed);
             Assert.True(v.HasClause("J5_Pow2"), v.Summary());
         }
+
+        [Fact]
+        public void PlantedError_J6_ShiftedCollinearCutUpperEndpoint_IsCaught()
+        {
+            // Two collinear edges on y = 0 (wall length 20) separated by a symmetric rectangular notch:
+            //   e0 = (0,0)->(8,0), notch (8,0)->(8,-2)->(12,-2)->(12,0), e4 = (12,0)->(20,0), top at y = 10.
+            // The notch closes at p* = (10, 2) and the true vertical cut rises perpendicularly to q* = (10, 5)
+            // on the horizontal ridge y = 5. Moving q* horizontally along y = 5 preserves J1, J2, and J3
+            // (both incident faces lie in the same plane z = y), so only J6_CollinearCut catches it.
+            var poly = new GeneralPolygon2d(new Polygon2d(new[] {
+                new Vector2d(0, 0), new Vector2d(8, 0),
+                new Vector2d(8, -2), new Vector2d(12, -2), new Vector2d(12, 0),
+                new Vector2d(20, 0), new Vector2d(20, 10), new Vector2d(0, 10)
+            }));
+
+            StraightSkeleton2dResult skel = StraightSkeleton2d.Compute(poly);
+            Assert.True(skel.Ok, skel.FailureReason);
+            StraightSkeletonJudge.Verdict clean = StraightSkeletonJudge.JudgeSkeleton(poly, skel);
+            Assert.True(clean.Passed, clean.Summary());
+
+            // Locate the upper cut node q* = (10, 5) shared by coplanar faces 0 and 4
+            int qId = -1;
+            for (int i = 0; i < skel.Nodes.Count; ++i) {
+                var n = skel.Nodes[i];
+                if (!n.IsInputVertex && Math.Abs(n.Position.x - 10.0) < 1e-9 && Math.Abs(n.Position.y - 5.0) < 1e-9) {
+                    qId = i;
+                    break;
+                }
+            }
+            Assert.True(qId >= 0, "Expected upper vertical cut node at (10, 5).");
+
+            foreach (double xShift in new[] { 10.001, 10.5, 12.0, 14.9 }) {
+                var nodes = skel.Nodes.ToArray();
+                nodes[qId] = new StraightSkeleton2dNode(qId, new Vector2d(xShift, 5.0), 5.0, false, -2, -1);
+                StraightSkeleton2dResult broken = CloneSkeletonWith(skel, nodes: nodes);
+                StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeSkeleton(poly, broken);
+                Assert.False(v.Passed, $"Shifted cut endpoint x={xShift} was not caught!");
+                Assert.True(v.HasClause("J6_CollinearCut"), $"Expected J6_CollinearCut for x={xShift}, got: {v.Summary()}");
+                Assert.False(v.HasClause("J1_Bijection") || v.HasClause("J2_SingleCover") || v.HasClause("J3_Height"),
+                    $"Expected only J6_CollinearCut to fail (confirming J1-J3 miss this defect), got: {v.Summary()}");
+            }
+        }
+
+        [Fact]
+        public void PlantedError_J6_ParallelCutWithDetachedLowerStart_IsCaught()
+        {
+            // Same collinear-wall polygon: replace the vertical cut (10,2)->(10,5) with a staircase
+            // (10,2)->(10.5,2)->(10.5,5) shared between the two coplanar faces. Both J1-J3 stay valid
+            // (every node sits on z = y with exact single cover), but J6 must reject the bogus border.
+            var poly = new GeneralPolygon2d(new Polygon2d(new[] {
+                new Vector2d(0, 0), new Vector2d(8, 0),
+                new Vector2d(8, -2), new Vector2d(12, -2), new Vector2d(12, 0),
+                new Vector2d(20, 0), new Vector2d(20, 10), new Vector2d(0, 10)
+            }));
+
+            StraightSkeleton2dResult skel = StraightSkeleton2d.Compute(poly);
+            Assert.True(skel.Ok, skel.FailureReason);
+
+            int pId = -1, qId = -1;
+            for (int i = 0; i < skel.Nodes.Count; ++i) {
+                var n = skel.Nodes[i];
+                if (!n.IsInputVertex && Math.Abs(n.Position.x - 10.0) < 1e-9 && Math.Abs(n.Position.y - 2.0) < 1e-9) pId = i;
+                if (!n.IsInputVertex && Math.Abs(n.Position.x - 10.0) < 1e-9 && Math.Abs(n.Position.y - 5.0) < 1e-9) qId = i;
+            }
+            Assert.True(pId >= 0 && qId >= 0);
+
+            var nodes = skel.Nodes.ToList();
+            nodes[qId] = new StraightSkeleton2dNode(qId, new Vector2d(10.5, 5.0), 5.0, false, -2, -1);
+            int kneeId = nodes.Count;
+            nodes.Add(new StraightSkeleton2dNode(kneeId, new Vector2d(10.5, 2.0), 2.0, false, -2, -1));
+
+            var faces = skel.Faces.ToArray();
+            for (int f = 0; f < faces.Length; ++f) {
+                int[] bn = faces[f].BoundaryNodes;
+                var next = new List<int>(bn.Length + 1);
+                for (int k = 0; k < bn.Length; ++k) {
+                    int a = bn[k], b = bn[(k + 1) % bn.Length];
+                    next.Add(a);
+                    if ((a == pId && b == qId) || (a == qId && b == pId))
+                        next.Add(kneeId);
+                }
+                if (next.Count != bn.Length)
+                    faces[f] = new StraightSkeleton2dFace(faces[f].InputEdgeId, faces[f].RingIndex, faces[f].EdgeIndex, next.ToArray());
+            }
+
+            StraightSkeleton2dResult broken = CloneSkeletonWith(skel, nodes: nodes.ToArray(), faces: faces);
+            StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeSkeleton(poly, broken);
+            Assert.False(v.Passed, "Detached staircase coplanar border was not caught!");
+            Assert.True(v.HasClause("J6_CollinearCut"), $"Expected J6_CollinearCut, got: {v.Summary()}");
+        }
     }
 }
