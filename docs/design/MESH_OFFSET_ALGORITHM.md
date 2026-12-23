@@ -441,7 +441,7 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
                   of a sheet with nearly parallel sides is split down to h/128: 178 million patches for 116 triangles, now 5 million
          thin     (an `empty` patch by the step rule only, and not near the result): the same tests with step = 0.0001 h decide whether there is a thinner part. A point of
                   one farther than tol from the final result counts as MissingThinPoints; it is nothing to refine for. Farther than tol + h: SurfaceComplete is false. A part
-                  narrower than about h/32 can be passed over. Below 0.0001 h it is a sheet without volume, or the rounding of the coordinates
+                  narrower than about h/32 can be passed over; once a block has used its work limit for these, a patch that is not decided counts as missing. Below 0.0001 h it is a sheet without volume, or the rounding of the coordinates
          missing  if y itself is a point of the offset surface and farther than tol from the result
          else split; at r <= h/128 (h/1024 where y is within tol) it stays open. A patch of r <= h/16 not farther than one known to be missing is left open too
   work limit: a block that has used 1024 patches for each of its first ones (about one is usual) splits only down to r <= h/16 from there on; cancelling is read every 1024 patches
