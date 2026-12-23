@@ -1,0 +1,211 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// MeshRobustRepair.KeepExactOnLoss (#3248): an exact result that was refused only for its volume takes the place of the result of the solidify or the wrap, if it lacks less of the input.
+    /// Damaged shapes with a known solid, so the results are judged by that solid and not by a measure of the repair
+    /// </summary>
+    public class MeshRobustRepairKeepExactTests
+    {
+        static DMesh3 Box(Vector3d center, double half, int n = 2)
+        {
+            DMesh3 m = new GridBox3Generator() { Box = new Box3d(center, half * Vector3d.One), EdgeVertices = n + 1, NoSharedVertices = false }.Generate().MakeDMesh();
+            if (Invariance.Volume(m) < 0) m.ReverseOrientation();
+            return m;
+        }
+        // m without the share of its triangles that rnd takes
+        static DMesh3 Torn(DMesh3 m, double share, int seed)
+        {
+            var rnd = new Random(seed);
+            var torn = new DMesh3(m);
+            foreach (int t in m.TriangleIndices().ToArray())
+                if (rnd.NextDouble() < share) torn.RemoveTriangle(t);
+            return new DMesh3(torn, true);
+        }
+        static DMesh3 Joined(params DMesh3[] parts)
+        {
+            var m = new DMesh3();
+            foreach (DMesh3 p in parts) MeshEditor.Append(m, p);
+            return m;
+        }
+        static MeshRobustRepair Repair(DMesh3 input, bool keep = true)
+        {
+            var r = new MeshRobustRepair(new DMesh3(input)) { KeepExactOnLoss = keep, SolidifyResolution = 48, WrapRelativeAlpha = 20 };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
+            return r;
+        }
+        // the share of points in the box of both that lie in one of the solids and not in the other, of those in either
+        static double Wrong(DMesh3 result, Func<Vector3d, bool> solid, DMesh3 bounds)
+        {
+            Func<Vector3d, bool> inside = MeshRepairMetrics.SolidInside(result);
+            AxisAlignedBox3d box = bounds.CachedBounds;
+            box.Contain(result.CachedBounds);
+            var rnd = new Random(5);
+            int wrong = 0, any = 0;
+            for (int i = 0; i < 20000; ++i) {
+                Vector3d p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
+                bool a = inside(p), b = solid(p);
+                if (a != b) ++wrong;
+                if (a || b) ++any;
+            }
+            return wrong / (double)any;
+        }
+
+        static string Bits(DMesh3 m)
+        {
+            var h = new HashCode();
+            foreach (int v in m.VertexIndices()) h.Add(m.GetVertex(v));
+            foreach (int t in m.TriangleIndices()) h.Add(m.GetTriangle(t));
+            return m.TriangleCount + ":" + h.ToHashCode();
+        }
+
+        // a cube without 30 % of its triangles: every corner is still there, so the cube is known
+        [Theory]
+        [InlineData(2, 3)]
+        [InlineData(2, 5)]
+        [InlineData(3, 3)]
+        [InlineData(4, 1)]
+        public void TornCube_IsTheCube_InsteadOfTheGridsResult(int n, int seed)
+        {
+            DMesh3 cube = Box(Vector3d.Zero, 1, n), torn = Torn(cube, 0.3, seed);
+            MeshRobustRepair off = Repair(torn, false), on = Repair(torn);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, off.ResultPath);
+            Assert.False(off.ExactKeptOnLoss);
+            Assert.True(Invariance.Volume(off.Mesh) < 7.6);
+            Assert.True(on.ExactKeptOnLoss);
+            Assert.False(on.UsedSolidify || on.UsedAlphaWrap);
+            Assert.NotEqual(MeshRobustRepair.ResultPaths.Solidify, on.ResultPath);
+            Assert.Equal(8, Invariance.Volume(on.Mesh), 6);
+            Assert.Equal(0, on.LostSurfaceShare, 6);
+            Assert.Equal(MeshRobustRepair.Losses.None, on.ResultLosses);
+        }
+
+        // where the step before the grid closes the input, the option asks nothing
+        [Fact]
+        public void ClosedCube_IsTheSameWithTheOptionOff()
+        {
+            DMesh3 cube = Box(Vector3d.Zero, 1);
+            MeshRobustRepair off = Repair(cube, false), on = Repair(cube);
+            Assert.False(on.ExactKeptOnLoss);
+            Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
+        }
+
+        [Fact]
+        public void Frames_GiveTheSameCube()
+        {
+            DMesh3 torn = Torn(Box(new Vector3d(0.3, -0.2, 0.1), 1), 0.3, 3);
+            string bits = Bits(Repair(torn).Mesh);
+            foreach (Similarity sim in Similarity.All()) {
+                var moved = new DMesh3(torn);
+                foreach (int v in moved.VertexIndices()) moved.SetVertex(v, sim.Apply(moved.GetVertex(v)));
+                MeshRobustRepair r = Repair(moved);
+                Assert.True(r.ExactKeptOnLoss, sim.Name);
+                foreach (int v in r.Mesh.VertexIndices()) r.Mesh.SetVertex(v, sim.Inverse(r.Mesh.GetVertex(v)));
+                Assert.Equal(8, Invariance.Volume(r.Mesh), 4);
+                if (sim.IsExact)
+                    Assert.Equal(bits, Bits(r.Mesh));
+            }
+        }
+
+        [Fact]
+        public void Reused_AndRepeated_GiveTheSame()
+        {
+            DMesh3 torn = Torn(Box(Vector3d.Zero, 1), 0.3, 3), closed = Box(Vector3d.Zero, 1);
+            MeshRobustRepair r = Repair(torn);
+            string first = Bits(r.Mesh);
+            r.Mesh = new DMesh3(closed);
+            Assert.True(r.Apply());
+            Assert.False(r.ExactKeptOnLoss);
+            r.Mesh = new DMesh3(torn);
+            Assert.True(r.Apply());
+            Assert.True(r.ExactKeptOnLoss);
+            Assert.Equal(first, Bits(r.Mesh));
+            for (int i = 0; i < 2; ++i)
+                Assert.Equal(first, Bits(Repair(torn).Mesh));
+        }
+
+        // Up to three boxes and balls, some with a hollow space, with missing, doubled and turned triangles. The solid is known.
+        // Every seed here is one that got worse, or stayed at the grid's result, without one of the conditions
+        [Theory]
+        [InlineData(352, 0.99)]     // hollow spaces whose wall has holes: filled without the condition on the walls inside
+        [InlineData(342, 0.97)]
+        [InlineData(223, 0.93)]
+        [InlineData(33, 0.94)]
+        [InlineData(225, 0.94)]
+        [InlineData(140, 0.99)]     // the second reading's result passed every check, the kept one of the first did not
+        [InlineData(209, 0.88)]
+        [InlineData(425, 0.99)]
+        [InlineData(48, 0.965)]     // better than the grid's result (0.959)
+        [InlineData(330, 0.995)]
+        [InlineData(495, 0.995)]
+        public void DamagedShape_IsAsGoodAsWithoutTheOption(int seed, double minIoU)
+        {
+            List<(DMesh3 outer, DMesh3 hollow)> shapes;
+            DMesh3 input = DamagedShapes(seed, out shapes);
+            MeshRobustRepair r = Repair(input);
+            var solids = shapes.Select(p => (MeshRepairMetrics.SolidInside(p.outer), p.hollow == null ? null : MeshRepairMetrics.SolidInside(p.hollow))).ToList();
+            double wrong = Wrong(r.Mesh, p => solids.Exists(z => z.Item1(p) && (z.Item2 == null || z.Item2(p) == false)), Joined(shapes.Select(p => p.outer).ToArray()));
+            Assert.True(1 - wrong >= minIoU, $"{1 - wrong:F4} {r.ResultPath}");
+        }
+
+        static DMesh3 DamagedShapes(int seed, out List<(DMesh3 outer, DMesh3 hollow)> shapes)
+        {
+            var r = new Random(seed);
+            var input = new DMesh3();
+            shapes = new List<(DMesh3, DMesh3)>();
+            int n = r.Next(1, 4);
+            for (int i = 0; i < n; ++i) {
+                double s = new[] { 0.25, 0.5, 1 }[r.Next(3)];
+                var center = new Vector3d(r.Next(5) * 0.4, r.Next(3) * 0.3, r.Next(2) * 0.5);
+                DMesh3 m;
+                if (r.Next(2) == 0) {
+                    m = new GridBox3Generator() { Box = new Box3d(center, s * Vector3d.One), EdgeVertices = r.Next(2, 4) }.Generate().MakeDMesh();
+                } else {
+                    m = new Sphere3Generator_NormalizedCube() { Radius = s, EdgeVertices = 4 }.Generate().MakeDMesh();
+                    MeshTransforms.Translate(m, center);
+                }
+                if (Invariance.Volume(m) < 0) m.ReverseOrientation();
+                DMesh3 hollow = null;
+                if (r.Next(3) == 0) {
+                    hollow = new DMesh3(m);
+                    Vector3d c = hollow.CachedBounds.Center;
+                    MeshTransforms.Translate(hollow, -c);
+                    MeshTransforms.Scale(hollow, 0.6);
+                    MeshTransforms.Translate(hollow, c);
+                }
+                shapes.Add((m, hollow));
+                AppendDamaged(input, m, false, r);
+                if (hollow != null) AppendDamaged(input, hollow, true, r);
+            }
+            return input;
+        }
+        static void AppendDamaged(DMesh3 to, DMesh3 m, bool hollow, Random r)
+        {
+            bool soup = r.Next(2) == 0;
+            double missing = new[] { 0, 0.03, 0.1, 0.3 }[r.Next(4)], turned = new[] { 0, 0, 0.1, 0.4, 1 }[r.Next(5)], doubled = new[] { 0, 0.05 }[r.Next(2)];
+            if (soup == false) {
+                var part = new DMesh3(m);
+                if (hollow != (turned == 1)) part.ReverseOrientation();
+                foreach (int t in m.TriangleIndices())
+                    if (r.NextDouble() < missing) part.RemoveTriangle(t);
+                MeshEditor.Append(to, new DMesh3(part, true));
+            }
+            foreach (int t in m.TriangleIndices()) {
+                if (soup ? r.NextDouble() < missing : r.NextDouble() >= doubled) continue;
+                bool flip = hollow != (r.NextDouble() < turned);
+                Vector3d a = Vector3d.Zero, b = a, c = a;
+                m.GetTriVertices(t, ref a, ref b, ref c);
+                if (flip) (b, c) = (c, b);
+                for (int k = soup && r.NextDouble() < doubled ? 2 : 1; k > 0; --k)
+                    to.AppendTriangle(to.AppendVertex(a), to.AppendVertex(b), to.AppendVertex(c));
+            }
+        }
+    }
+}
