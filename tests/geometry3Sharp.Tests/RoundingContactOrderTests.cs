@@ -51,7 +51,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3[] solids = BooleanManySolidsCases.Make(family, seed, out _);
             ExactMeshBoolean before = RunWithoutTheStage(solids, rule), after = Run(solids, rule);
-            Assert.True(before.RoundingClean && after.RoundingClean);
+            Assert.True(before.RoundingClean == false && after.RoundingClean);
             int crossed = ContactEdgeOrder.WrongEdges(before.Result);
             Assert.True(crossed > 0);
             Assert.NotEqual("", Overlap(before.Result));
@@ -91,9 +91,9 @@ namespace geometry3Sharp.Tests
                 if (solids.All(ConvexCellOracle.IsSolid) == false) continue;
                 foreach (string rule in new[] { "any", "odd" }) {
                     ExactMeshBoolean before = RunWithoutTheStage(solids, rule), after = Run(solids, rule);
-                    Assert.Equal(before.RoundingClean, after.RoundingClean);
-                    if (before.RoundingClean) Assert.Equal(ContactEdgeOrder.WrongEdges(before.Result), before.Rounding.InitialCrossedContacts);
+                    if (before.RoundingClean) Assert.Equal(0, ContactEdgeOrder.WrongEdges(before.Result));
                     if (before.Rounding.InitialCrossedContacts > 0) continue;
+                    Assert.Equal(before.RoundingClean, after.RoundingClean);
                     Assert.Equal(0, after.Rounding.ContactOrderMoves);
                     Assert.Equal("", BooleanFuzzCheck.SameBits(before.Result, after.Result, 1));
                     if (after.Result.Vertices().Distinct().Count() < after.Result.VertexCount) ++contacts;
@@ -162,7 +162,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = TwoSheets(0.05, new Vector3d(0, 0.25, 0.25)), copy = new DMesh3(m);
             MeshRoundingRepair r = RepairOf(m);
-            Assert.True(r.Apply());
+            Assert.False(r.Apply());
             Assert.Equal(3, r.InitialCrossedContacts);
             Assert.Equal(3, r.RemainingCrossedContacts);
             Assert.Equal("", BooleanFuzzCheck.SameBits(copy, m, 1));
@@ -181,12 +181,99 @@ namespace geometry3Sharp.Tests
                 DMesh3 m = At(Math.Pow(2, 40) + (past ? 4 : -0.5)), copy = new DMesh3(m);
                 MeshRoundingRepair r = RepairOf(m);
                 r.UlpFactor = 8;
-                Assert.True(r.Apply());
+                Assert.Equal(past, r.Apply());
                 Assert.Equal(8 * unit, r.MaxLength);
                 Assert.Equal(3, r.InitialCrossedContacts);
                 Assert.Equal(past ? 0 : 3, r.RemainingCrossedContacts);
                 if (past == false) Assert.Equal("", BooleanFuzzCheck.SameBits(copy, m, 1));
             }
+        }
+
+        /// <summary>
+        /// degenerate triangles are left: the crossed edges are still counted (a caller can accept those triangles), and not repaired. An edge at a
+        /// triangle without any area is left out, its side of the edge is not defined
+        /// </summary>
+        [Fact]
+        public void WithDegenerateTrianglesLeft_TheEdgesAreCounted()
+        {
+            foreach (bool atCrossed in new[] { false, true }) {
+                DMesh3 m = TwoSheets(1.0 / (1L << 20), new Vector3d(0, 0.25, 0.25)), copy;
+                // (two triangles without area through an edge, in both directions: one of the three crossed edges, or another one)
+                Vector3d along = atCrossed ? Vector3d.AxisY : Vector3d.AxisX;
+                int o = m.VertexCount;
+                foreach (double d in new[] { 0, 1, 1.5, 1.75 }) m.AppendVertex(d * along);
+                m.AppendTriangle(o, o + 1, o + 2);
+                m.AppendTriangle(o + 1, o, o + 3);
+                copy = new DMesh3(m);
+                MeshRoundingRepair r = RepairOf(m);
+                r.MaxPasses = 0;
+                Assert.False(r.Apply());
+                Assert.Equal((0, 2, 0), (r.RemainingIntersections, r.RemainingDegenerate, r.RemainingFalseContacts));
+                Assert.Equal((atCrossed ? 2 : 3, 0), (r.RemainingCrossedContacts, r.ContactOrderMoves));
+                Assert.Equal("", BooleanFuzzCheck.SameBits(copy, m, 1));
+            }
+        }
+
+        /// <summary> sheets that cross in the exact result too are no defect: at an open part, and where the target of an imprint crosses itself as it was given </summary>
+        [Fact]
+        public void WhatCrossesExactly_IsNoDefect()
+        {
+            DMesh3 deep = TwoSheets(0.05, new Vector3d(0, 0.25, 0.25)), open = new DMesh3(deep);
+            int cuts = 0;
+            Assert.True(MeshRoundingRepair.HasCrossedContacts(deep));
+            Assert.False(MeshRoundingRepair.HasCrossedContacts(TwoSheets(-0.05, new Vector3d(0, 0.25, 0.25))));
+
+            // (one of the two crossed parts is open, away from the crossed edges)
+            int total = Applied(deep, false).crossed_left();
+            Assert.Equal(3, total);
+            foreach (int t in open.TriangleIndices().ToArray()) {
+                var cut = new DMesh3(open);
+                cut.RemoveTriangle(t);
+                MeshRoundingRepair r = Applied(cut, true);
+                // (without one of its triangles an edge is at the rim: not counted)
+                if (r.RemainingCrossedContacts == 0)
+                    continue;
+                Assert.Equal(r.RemainingCrossedContacts, r.CrossedAtOpenParts);
+                Assert.False(r.RemainingDefectLocated);
+                ++cuts;
+            }
+            Assert.True(cuts > 0);
+
+            // (a triangle on its own, far away: the mesh is open, the crossed parts are not)
+            open.AppendTriangle(open.AppendVertex(new Vector3d(3, 0, 0)), open.AppendVertex(new Vector3d(4, 0, 0)), open.AppendVertex(new Vector3d(3, 1, 0)));
+            Assert.Equal((3, 0), (Applied(open, false).RemainingCrossedContacts, Applied(open, false).CrossedAtOpenParts));
+
+            DMesh3 tool = BooleanFuzzShapes.Box(new Vector3d(0.5, -1, -1), new Vector3d(2, 2, 2));
+            var imprint = new ExactMeshImprint() { Target = new DMesh3(deep), Cutter = tool, StrictRounding = true };
+            Assert.True(imprint.Compute(), imprint.Error);
+            Assert.True(imprint.CurveEdges.Count > 0 && imprint.RoundingClean);
+            Assert.Equal(3, imprint.Rounding.RemainingCrossedContacts);
+        }
+
+        /// <summary> two crossed pairs of parts, one part of the first pair with a hole that no triangle at a crossed edge has a side of: only the second pair is a defect, and its place is given </summary>
+        [Fact]
+        public void OnlyThePartsThatAreOpen_AreExcepted()
+        {
+            DMesh3 m = ManySheets(0, 2);
+            Assert.Equal((6, 0), (Applied(m, false).RemainingCrossedContacts, Applied(m, false).CrossedAtOpenParts));
+            int hole = m.TriangleIndices().First();
+            Assert.True(m.GetTriCentroid(hole).x < 2);
+            for (int k = 0; k < 2; ++k) {
+                Assert.Equal(MeshResult.Ok, m.PokeTriangle(hole, out DMesh3.PokeTriangleInfo info));
+                hole = info.new_t1;
+            }
+            Assert.Equal(MeshResult.Ok, m.RemoveTriangle(hole));
+            MeshRoundingRepair r = Applied(m, false);
+            Assert.Equal((6, 3, 3), (r.RemainingCrossedContacts, r.CrossedAtOpenParts, r.crossed_left()));
+            Assert.True(r.RemainingDefectLocated && r.RemainingDefectAt.x > 2);
+        }
+
+        static MeshRoundingRepair Applied(DMesh3 mesh, bool clean)
+        {
+            MeshRoundingRepair r = RepairOf(new DMesh3(mesh));
+            Assert.Equal(clean, r.Apply());
+            Assert.Equal(clean, r.IsClean);
+            return r;
         }
 
         // pairs of sheets side by side, the first ones too deep to be solved
@@ -239,19 +326,20 @@ namespace geometry3Sharp.Tests
         /// possible at a position searched before
         /// </summary>
         [Theory]
-        [InlineData(18, 3, new[] { 0, 69, 111, 121, 134, 1560, 13558 })] [InlineData(17.5, 1.5, new[] { 30108, 30156, 33266, 33272 })]
+        [InlineData(18, 3, new[] { 0, 69, 111, 121, 134, 1560, 3482, 13558 })] [InlineData(17.5, 1.5, new[] { 30108, 30156, 33266, 33272 })]
         public void NeighbouringCrossedEdges_WhatIsNotSearchedAgainChangesNothing(double shallow, double span, int[] seeds)
         {
             foreach (int seed in seeds) {
                 DMesh3 m = TouchingGrids(seed, shallow, span), all = new DMesh3(m);
                 MeshRoundingRepair r = RepairOf(m), s = RepairOf(all);
-                Assert.True(r.Apply());
+                bool clean = r.Apply();
                 MeshRoundingRepair.ContactOrderSearchAllOnThisThread = true;
-                try { Assert.True(s.Apply()); } finally { MeshRoundingRepair.ContactOrderSearchAllOnThisThread = false; }
+                try { Assert.Equal(clean, s.Apply()); } finally { MeshRoundingRepair.ContactOrderSearchAllOnThisThread = false; }
                 Assert.Equal("", BooleanFuzzCheck.SameBits(all, m, 1));
                 Assert.Equal((s.InitialCrossedContacts, s.RemainingCrossedContacts, s.ContactOrderMoves), (r.InitialCrossedContacts, r.RemainingCrossedContacts, r.ContactOrderMoves));
                 Assert.True(r.ContactOrderTests <= s.ContactOrderTests);
                 Assert.Equal(ContactEdgeOrder.WrongEdges(m), r.RemainingCrossedContacts);
+                Assert.Equal(r.RemainingCrossedContacts == 0, clean);
                 Assert.True(r.ContactOrderMoves > 0, seed + " no move");
             }
         }
@@ -267,7 +355,7 @@ namespace geometry3Sharp.Tests
             {
                 DMesh3 m = ManySheets(solvable, deep);
                 MeshRoundingRepair r = RepairOf(m);
-                Assert.True(r.Apply());
+                Assert.Equal(deep == 0, r.Apply());
                 Assert.Equal(3 * (solvable + deep), r.InitialCrossedContacts);
                 Assert.Equal(3 * deep, r.RemainingCrossedContacts);
                 Assert.Equal(solvable, r.ContactOrderMoves);
@@ -278,8 +366,8 @@ namespace geometry3Sharp.Tests
                 return r.ContactOrderTests;
             }
             long one = Work(1, 0), deepOne = Work(0, 1);
-            // (the three crossed edges of a pair share their positions; each position is searched once, not once per edge)
-            Assert.InRange(deepOne, 1, 12000);
+            // (the three crossed edges of a pair share their positions; each position is searched once per set of directions, not once per edge)
+            Assert.InRange(deepOne, 1, 20000);
             Assert.InRange(Work(400, 0), one, 440 * one);
             Assert.InRange(Work(100, 10), one, 110 * one + 11 * deepOne);
         }
@@ -290,9 +378,9 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = ManySheets(0, 4);
             MeshRoundingRepair full = RepairOf(new DMesh3(m)), limited = RepairOf(new DMesh3(m));
-            Assert.True(full.Apply());
+            Assert.False(full.Apply());
             limited.MaxPairTests = 2000;
-            Assert.True(limited.Apply());
+            Assert.False(limited.Apply());
             Assert.False(limited.EvaluationLimitReached);
             Assert.InRange(limited.ContactOrderTests, 1, 2000);
             Assert.True(full.ContactOrderTests > 4 * limited.ContactOrderTests);
@@ -301,7 +389,7 @@ namespace geometry3Sharp.Tests
             MeshRoundingRepair.ContactOrderEvaluationsOnThisThread = 1;
             try {
                 ExactMeshBoolean one = Run(BooleanManySolidsCases.Make("near", 1485, out _), "odd");
-                Assert.True(one.RoundingClean && one.Rounding.RemainingCrossedContacts > 0);
+                Assert.True(one.RoundingClean == false && one.Rounding.RemainingCrossedContacts > 0);
             } finally {
                 MeshRoundingRepair.ContactOrderEvaluationsOnThisThread = 0;
             }
