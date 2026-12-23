@@ -203,12 +203,13 @@ namespace g3 {
             bool completed = true;
             if (SeparateSweeps) {
                 try {
+                    begin_sizing();
                     foreach (Operations op in new[] { Operations.Split, Operations.Collapse, Operations.Flip }) {
                         sweepOperations = op;
                         if (completed)
                             completed = process_edges();
                     }
-                } finally { sweepOperations = Operations.All; }
+                } finally { sweepOperations = Operations.All; end_sizing(); }
             } else {
                 completed = process_edges();
             }
