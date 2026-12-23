@@ -197,10 +197,17 @@ static class Program
             if (!finite) defects.Add("non-finite");
             if (!string.IsNullOrEmpty(notClean)) { defects.Add("not-clean"); row[p + "not_clean"] = Head(notClean); }
             if (!op.SelfIntersectionFree) defects.Add("intersecting");
-            if (!op.BandCertified) defects.Add("band-uncertified");
+            row[p + "surface_complete"] = op.SurfaceComplete;
+            row[p + "missing_points"] = op.MissingPoints;
+            row[p + "missing_distance_over_d"] = op.MissingDistance / dd;
+            row[p + "missing_bound_over_d"] = op.MissingBound / dd;
+            bool band = op.BandCertified || op.UncertifiedTriangles == 0;      // (the certificate needs both: the result near the offset surface, and all of that surface there)
+            if (!band) defects.Add("band-uncertified");
+            if (!op.SurfaceComplete) defects.Add("missing-surface");
+            if (p == "" && !op.SurfaceComplete) RefineMissing(input, op, signedDistance, row);
             if (defects.Count > 0) {
                 verdict = "defect"; row[p + "defects"] = string.Join(",", defects);
-                if (p == "" && !op.BandCertified) BandDiagnostics(input, op, signedDistance, row);
+                if (p == "" && !band) BandDiagnostics(input, op, signedDistance, row);
             }
             else verdict = "ok";
         }
@@ -208,6 +215,35 @@ static class Program
         if (p != "") row[p + "verdict"] = verdict;
         return op;
     }
+
+    // #2623: the same case with RefineMissingSurface, where the default result does not hold all of the offset surface: what comes back, and its cost in the same process (rm_*)
+    static void RefineMissing(DMesh3 input, MeshOffset plain, double signedDistance, Dictionary<string, object> row)
+    {
+        double dd = Math.Abs(signedDistance);
+        row["peak_mb"] = PeakMB();
+        var sw = Stopwatch.StartNew();
+        try {
+            var op = new MeshOffset(new DMesh3(input), signedDistance) { BandTolerance = plain.BandTolerance, RefineMissingSurface = true,
+                RefineUncertified = optRefine, FallbackToFinerCell = optFallback, AllowCoarserCell = optCoarser };
+            op.Compute();
+            row["rm_ms"] = sw.ElapsedMilliseconds;
+            row["rm_peak_mb"] = PeakMB();
+            row["rm_status"] = op.ResultStatus.ToString();
+            if (op.Result == null) return;
+            row["rm_tris"] = op.Result.TriangleCount;
+            row["rm_band_certified"] = op.BandCertified;
+            row["rm_uncertified_tris"] = op.UncertifiedTriangles;
+            row["rm_surface_complete"] = op.SurfaceComplete;
+            row["rm_missing_points"] = op.MissingPoints;
+            row["rm_missing_distance_over_d"] = op.MissingDistance / dd;
+            row["rm_missing_bound_over_d"] = op.MissingBound / dd;
+            row["rm_factor"] = op.MissingRefineFactor;
+            row["rm_reject"] = op.RefineRejectReason;
+            row["rm_self_intersection_free"] = op.SelfIntersectionFree;
+            row["rm_clean"] = op.Result.IsClosed() && string.IsNullOrEmpty(CheckNotClean(op.Result, true, AllFinite(op.Result)).Item1);
+        } catch (Exception e) { row["rm_status"] = "error"; row["rm_error"] = Head(e.GetType().Name + ": " + e.Message); }
+    }
+    static double PeakMB() { using (var me = Process.GetCurrentProcess()) return Math.Round(me.PeakWorkingSet64 / 1048576.0); }
 
     // #2623: is a band-uncertified result really off by more than the tolerance, or is the certificate loose? The true error |sd(x) - Distance| / |Distance| at
     // up to 300000 sampled points of the result (a triangle's centroid and two other barycentric points; exact nearest distance, sign from the parity test),
