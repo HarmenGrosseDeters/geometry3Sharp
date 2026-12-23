@@ -55,6 +55,25 @@ namespace geometry3Sharp.Tests
             return new[] { box, plate };
         }
 
+        /// <summary>
+        /// the other direction (#3609, second variant): a plate 2^-23 thick with a hollow space and a small solid in it, and a prism that passes 8e-14 beside that
+        /// solid; the repair of the union removes the wall of the hollow space, and the small solid is then inside the plate
+        /// </summary>
+        public static DMesh3[] RemovedHollow()
+        {
+            Vector3d at(double x, double y, double units) => new Vector3d(x, y, 1 + units * Math.Pow(2, -27));
+            var plate = new DMesh3();
+            Add(plate, Corners(at(1, 0, 0), at(5, 4, 16)), Box, true);
+            Add(plate, new[] { at(2, 1, 4), at(4, 1, 4), at(2, 3, 4), at(2, 1, 12) }, new[] { 0, 1, 2, 0, 3, 1, 1, 3, 2, 2, 3, 0 }, true);
+            Add(plate, Corners(at(2.25, 1.25, 5), at(2.5, 1.5, 6)), Box, true);
+            var prism = new DMesh3();
+            double x0 = 2.5000000000000755, x1 = 3.5000000000000755, y0 = -0.7187499999570532, y1 = 1.2812500000429468;
+            double z0 = -1.9999999617979947, z1 = 3.820200533688478E-08, z2 = 1.0000000382020053;
+            Add(prism, new[] { new Vector3d(x0, y1, z2), new Vector3d(x0, y0, z1), new Vector3d(x0, y1, z0), new Vector3d(x1, y1, z2), new Vector3d(x1, y0, z1), new Vector3d(x1, y1, z0) },
+                new[] { 0, 2, 1, 3, 4, 5, 0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4, 2, 0, 3, 2, 3, 5 }, true);
+            return new[] { plate, prism };
+        }
+
         /// <summary> a plate 1e-13 to 1e-7 thick, turned, with 1 to 3 hollow spaces of three shapes, some with a solid inside, and a box apart from it, through it or around it </summary>
         public static DMesh3[] Random(int seed)
         {

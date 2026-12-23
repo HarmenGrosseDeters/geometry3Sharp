@@ -1677,7 +1677,8 @@ no sides and is not looked at.
 ### 9.7 What lay inside of a removed part (#3609, 2026-12-23)
 
 **The defect.** `remove_tiny_components` removes the outer wall of a hollow plate that is too thin for the repair. It judged each closed component alone. The
-wall of the hollow space was not edited and is no residue, so it stayed: an inside-out part, and `IsClean` was true.
+wall of the hollow space was not edited and is no residue, so it stayed: an inside-out part, and `IsClean` was true. The other direction as well: the
+wall of a thin hollow space goes, and a solid in it stays, now inside the solid around it.
 
 **The step** (`MeshRoundingRepair.EnclosedParts.cs`), before the components are removed, for every caller, only if the mesh is closed: each closed component in
 the box of a removed one is asked for its place as in section 9.6, with the removed components and without them. If it is in the right place with them and on the
@@ -1689,7 +1690,8 @@ solid inside the hollow space is right again when the hollow space has gone, and
 are all of the mesh, everything stays and is counted in `ScaleDisparity`, so the result is not clean. Before, the inside-out wall alone was the result, and clean.
 
 **Measured** (exact places and the exact union of the result with itself): random hollow plates, 1e-13 to 1e-7 thick, with a box apart from them, through them or
-around them, 154,332 results: 12,720 wrong and clean ones are right and clean now, 3,519 wrong and clean ones are kept whole and not clean. No right result changed. 44,760
+around them, 154,332 results: 12,720 wrong and clean ones are right and clean now, 3,519 wrong and clean ones are kept whole and not clean. The other direction (a solid
+beside the hollow space of a plate), 31,936 results: 229 wrong and clean ones are right and clean, none is left. No right result changed. 44,760
 results of touching solids and 632 of six Thingi10K models with near copies of themselves: none changed. At most 0.3 % of the time of the Booleans of a model.
 
 **What is left.** 21 of the 154,332 are wrong and clean as before: the whole result is one tetrahedron thinner than a fifth of a unit in the last place, turned over by

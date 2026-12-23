@@ -23,6 +23,18 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void AHollowSpaceThatGoes_LeavesNoSolidInsideTheSolid()
+        {
+            DMesh3[] m = HollowPlates.RemovedHollow();
+            var b = new ExactMeshBoolean(m[0], m[1], ExactMeshBoolean.Operations.Union);
+            Assert.True(b.Compute(), b.Status + " " + b.Error);
+            Assert.True(b.RoundingClean);
+            Assert.Equal("", ExactPlaces.Wrong(b.Result));
+            Assert.Equal("", BooleanOracle.CleanReason(b.Result));
+            Assert.Equal(28, b.Result.TriangleCount);
+        }
+
+        [Fact]
         public void RandomHollowPlates_WhatIsCalledCleanIsRight()
         {
             int clean = 0;

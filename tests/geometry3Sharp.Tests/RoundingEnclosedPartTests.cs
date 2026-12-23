@@ -41,6 +41,21 @@ namespace geometry3Sharp.Tests
             Assert.True(info.Volume < 0 && info.Resolvable == false);
         }
 
+        /// <summary> the other direction: the wall of the hollow space is removed, and the solid in it, now inside the solid, goes too </summary>
+        [Fact]
+        public void TheSolidInAHollowSpace_GoesWithIt()
+        {
+            DMesh3[] m = HollowPlates.RemovedHollow();
+            ExactMeshBoolean before = Run(m, ExactMeshBoolean.Operations.Union, without: true), after = Run(m, ExactMeshBoolean.Operations.Union);
+            Assert.True(before.RoundingClean && after.RoundingClean);
+            Assert.Equal(40, before.Result.TriangleCount);
+            Assert.NotEqual("", ExactPlaces.Wrong(before.Result));
+            Assert.Equal(28, after.Result.TriangleCount);
+            Assert.Equal("", ExactPlaces.Wrong(after.Result));
+            MeshRoundingRepair.RemovedComponentInfo info = after.Rounding.RemovedComponentInfos.Single(i => i.Reason == Reasons.EnclosingPartRemoved);
+            Assert.True(info.Triangles == 12 && info.Volume > 0);
+        }
+
         /// <summary> a solid in the hollow space is right without it and stays, also with a hollow space of its own: the parts are judged from the outside to the inside, in whatever order they are stored </summary>
         [Theory]
         [InlineData(3, false, 16)] [InlineData(3, true, 16)] [InlineData(4, false, 20)] [InlineData(4, true, 20)]
