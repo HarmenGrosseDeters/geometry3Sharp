@@ -628,6 +628,111 @@ namespace geometry3Sharp.Tests
             Assert.True(pn.ConfidentFraction >= pn.MinConfidentFraction, "refused by the count of the points alone");
         }
 
+        // a hollow ball: n points, the share on the outer side, the rest on a sphere smaller by wall
+        static List<Vector3d> TwoSheets(int seed, int n, double outer, double wall, Similarity s)
+        {
+            var rnd = new Random(seed);
+            var pts = new List<Vector3d>();
+            for (int i = 0; i < n; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 2 * Math.PI * rnd.NextDouble(), r = Math.Sqrt(1 - z * z);
+                var d = new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z);
+                pts.Add(s.Apply(rnd.NextDouble() < outer ? d : (1 - wall) * d));
+            }
+            return pts;
+        }
+
+        // wrong Success results get the warning: a sparse inner side and a thin wall (points deep inside the wrap), and a sparse
+        // outer side within its own point spacing of the dense one (points off the plane of their neighbours)
+        [Theory]
+        [MemberData(nameof(SimilarityNames))]
+        public void SecondSheet_IsSuspected(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            foreach (var (n, outer, wall) in new[] { (6000, 0.95, 0.15), (6000, 0.5, 0.05), (6000, 0.15, 0.05) }) {
+                var pn = new PointCloudNormals(TwoSheets(1, n, outer, wall, s));
+                Assert.True(pn.Compute(), pn.Status.ToString());
+                Assert.True(pn.SecondSheetSuspected, "wall " + wall + ", outer share " + outer);
+            }
+        }
+
+        [Theory]
+        [InlineData(0.0)]
+        [InlineData(0.002)]
+        public void SecondSheet_IsNotSuspected_OnASolid(double noise)
+        {
+            var rnd = new Random(3);
+            var pts = new List<Vector3d>();
+            for (int i = 0; i < 6000; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 2 * Math.PI * rnd.NextDouble(), r = Math.Sqrt(1 - z * z);
+                pts.Add((1 + noise * (2 * rnd.NextDouble() - 1)) * new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z));
+            }
+            var pn = new PointCloudNormals(pts);
+            Assert.True(pn.Compute(), pn.Status.ToString());
+            Assert.False(pn.SecondSheetSuspected);
+        }
+
+        // a ball with a few other points: none of them makes a second sheet
+        [Theory]
+        [InlineData("scattered inside", 100, 0)]     // deep, but at all distances
+        [InlineData("a knot at the centre", 39, 0)]  // deep, at one distance, but fewer than 40
+        [InlineData("a few inside", 20, 0)]          // off their neighbours' plane, at all distances
+        [InlineData("five outside", 5, 0)]           // off the plane, but fewer than 8
+        [InlineData("seven outside", 7, 1)]          // too little off the plane for their neighbourhood
+        public void SecondSheet_IsNotSuspected_BesideAFewPoints(string kind, int extra, int seed)
+        {
+            var rnd = new Random(seed);
+            Vector3d Direction()
+            {
+                double z = 2 * rnd.NextDouble() - 1, a = 2 * Math.PI * rnd.NextDouble(), r = Math.Sqrt(1 - z * z);
+                return new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z);
+            }
+            var pts = new List<Vector3d>();
+            for (int i = 0; i < 2000; ++i) pts.Add(Direction());
+            for (int i = 0; i < extra; ++i) {
+                if (kind == "a knot at the centre") pts.Add(0.05 * Direction());
+                else if (kind.EndsWith("outside")) pts.Add(1.05 * Direction());
+                else {
+                    double radius = 0.85 * Math.Pow(rnd.NextDouble(), 1.0 / 3);
+                    pts.Add(radius * Direction());
+                }
+            }
+            var pn = new PointCloudNormals(pts);
+            Assert.True(pn.Compute(), pn.Status.ToString());
+            Assert.False(pn.SecondSheetSuspected);
+        }
+
+        // the scanner orients both sheets of a hollow ball, so there is nothing to warn about
+        [Theory]
+        [InlineData(0.5, 0.15)]     // points deep inside the wrap without the scanner
+        [InlineData(0.15, 0.05)]    // points off the plane of their neighbours without the scanner
+        public void SecondSheet_IsNotSuspected_WithScannerPositions(double outer, double wall)
+        {
+            var pts = TwoSheets(1, 6000, outer, wall, Similarity.ByName("identity"));
+            var pn = new PointCloudNormals(pts) {
+                ScannerPositions = pts.ConvertAll(q => q.Length > 1 - wall / 2 ? q + 5 * q.Normalized : 0.5 * q),
+                CheckScannerAgainstProbes = false
+            };
+            Assert.True(pn.Compute(), pn.Status.ToString());
+            for (int i = 0; i < pts.Count; ++i) Assert.True(pn.Normals[i].Dot(pts[i]) * (pts[i].Length > 1 - wall / 2 ? 1 : -1) > 0);
+            Assert.False(pn.SecondSheetSuspected);
+        }
+
+        // only a Success with Orient true carries the warning, and a second run on the same instance forgets the first
+        [Fact]
+        public void SecondSheet_IsSetOnlyForAnOrientedSuccess()
+        {
+            var pn = new PointCloudNormals(TwoSheets(1, 6000, 0.95, 0.15, Similarity.ByName("identity")));
+            Assert.True(pn.Compute() && pn.SecondSheetSuspected);
+            pn.Orient = false;
+            Assert.True(pn.Compute());
+            Assert.False(pn.SecondSheetSuspected);
+            pn.Orient = true;
+            Assert.True(pn.Compute() && pn.SecondSheetSuspected);
+            pn.MinConfidentFraction = 1.1;
+            Assert.False(pn.Compute());
+            Assert.False(pn.SecondSheetSuspected);
+        }
+
         // a hollow ball with very few points on the inner side keeps its Success: the dense outer side is right
         [Theory]
         [InlineData(0.3)]

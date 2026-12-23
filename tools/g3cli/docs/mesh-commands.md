@@ -29,6 +29,8 @@ g3cli repair scan.obj scan_fixed.stl --rounding-max-displacement 1e-6
 - **`--refuse-filled-hollows`** (default `true`): `--method robust` puts the wall of a hollow space that the repair filled back into the result; where it cannot, it fails with `operation_failed` (`result_code: "hollow_filled"`) and writes nothing. `false` writes the result and only counts them (`hollow_spaces_filled`).
 - **Clean input:** a `robust` input that is clean as a whole (one or more parts) is returned as it is (`result_path: PassThrough`; `volume_iou` and `phase_milliseconds` are empty) unless `--tolerance` is set.
 
+- **`--refuse-wrap-missing-volume`** (default `false`): refuses an alpha wrap that leaves out more than 5 % of the input's solid (`result_code: "wrap_missing_volume"`), after a try with alpha and offset x2 and x4. The measured share is `wrap_missing_volume_share`.
+
 ### Additive Result Fields (`repair`)
 
 - `result_path`: winning stage (`PassThrough`, `Repair`, `ExactResolve`, `Solidify`, `AlphaWrap`).
