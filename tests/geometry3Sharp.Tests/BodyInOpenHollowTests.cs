@@ -42,7 +42,7 @@ namespace geometry3Sharp.Tests
         [InlineData(3.5, 3)]
         [InlineData(4.6, 2)]
         [InlineData(4.6, 3)]
-        public void TheSolidify_KeepsTheBody(double radius, double height)
+        public void TheRepair_KeepsTheBody(double radius, double height)
         {
             DMesh3 m = OpenShell(radius);
             MeshEditor.Append(m, Box(new Vector3d(0, 0, height), 1, 4));
@@ -52,6 +52,18 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Winding(r.Mesh, new Vector3d(0.1, 0.05, height)), 0.99, 1.01);
             Assert.InRange(Winding(r.Mesh, new Vector3d(4.6, 0.1, 0.2)), 0.99, 1.01);       // (the wall)
             Assert.InRange(Winding(r.Mesh, new Vector3d(3, 3, -3)), -0.01, 0.01);           // (the hollow)
+        }
+
+        [Fact]
+        public void TheSolidify_KeepsTheBody()
+        {
+            DMesh3 m = OpenShell(2.5);
+            MeshEditor.Append(m, Box(new Vector3d(0, 0, 2), 1, 4));
+            var solidify = new MeshWindingNumberSolidify(m) { GridResolution = 48 };
+            Assert.True(solidify.Compute());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(solidify.Result, true));
+            Assert.InRange(Winding(solidify.Result, new Vector3d(0.1, 0.05, 2)), 0.99, 1.01);
+            Assert.InRange(Winding(solidify.Result, new Vector3d(3, 3, -3)), -0.01, 0.01);
         }
 
         [Fact]
