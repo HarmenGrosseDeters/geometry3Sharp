@@ -1,0 +1,274 @@
+using System;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// RefuseWrapMissingVolume (#3494): an alpha wrap that passed openings wider than alpha covers both sides of the surface, and the solid is gone. A closed body beside it hides
+    /// that from the thin-shell check. Small scenes with a coarse alpha; the solidify is made to fail, so that the wrap runs.
+    /// </summary>
+    public class MeshRobustRepairWrapMissingVolumeTests
+    {
+        const double Alpha = 40;
+
+        /// <summary> a box of side 1 with hole x hole of its 10 x 10 cells removed in the middle of the top, and a closed box of side 0.6 beside it </summary>
+        internal static DMesh3 Scene(int hole)
+        {
+            DMesh3 m = Box(Vector3d.Zero, 0.5, 10);
+            foreach (int t in m.TriangleIndices().ToArray()) {
+                Vector3d c = m.GetTriCentroid(t);
+                if (c.z > 0.499 && Math.Max(Math.Abs(c.x - 0.05 * (hole % 2)), Math.Abs(c.y - 0.05 * (hole % 2))) < 0.05 * hole)
+                    m.RemoveTriangle(t);
+            }
+            MeshEditor.Append(m, Box(new Vector3d(1, 0, 0), 0.3, 4));
+            return m;
+        }
+        /// <summary> the surface of a box of side 1 as n x n loose square plates per side with gaps of 15 % of a cell, and a closed box of side 0.6 beside it </summary>
+        internal static DMesh3 Plates(int n)
+        {
+            var m = new DMesh3();
+            for (int axis = 0; axis < 3; ++axis)
+                for (int side = -1; side <= 1; side += 2)
+                    for (int i = 0; i < n; ++i)
+                        for (int j = 0; j < n; ++j) {
+                            Vector3d normal = Vector3d.Zero, u = Vector3d.Zero;
+                            normal[axis] = side;
+                            u[(axis + 1) % 3] = 1;
+                            Vector3d v = normal.Cross(u), c = 0.5 * normal + ((i + 0.5) / n - 0.5) * u + ((j + 0.5) / n - 0.5) * v;
+                            double h = 0.425 / n;
+                            int p = m.AppendVertex(c - h * u - h * v), q = m.AppendVertex(c + h * u - h * v), r = m.AppendVertex(c + h * u + h * v), s = m.AppendVertex(c - h * u + h * v);
+                            m.AppendTriangle(p, q, r);
+                            m.AppendTriangle(p, r, s);
+                        }
+            MeshEditor.Append(m, Box(new Vector3d(1, 0, 0), 0.3, 4));
+            return m;
+        }
+        internal static DMesh3 Box(Vector3d c, double half, int cells)
+        {
+            DMesh3 m = new GridBox3Generator() { Box = new Box3d(c, half * Vector3d.One), EdgeVertices = cells + 1, NoSharedVertices = false }.Generate().MakeDMesh();
+            if (Invariance.Volume(m) < 0)
+                m.ReverseOrientation();
+            return m;
+        }
+        internal static MeshRobustRepair Repair(DMesh3 m, bool refuse, double relativeAlpha)
+        {
+            return new MeshRobustRepair(new DMesh3(m)) { RepairF = x => new DMesh3(x), ExactResolve = false, SolidifyResolution = 1, NoClusterRepair = true,
+                WrapRelativeAlpha = relativeAlpha, WrapRelativeOffset = 10 * relativeAlpha, RefuseWrapMissingVolume = refuse };
+        }
+
+        static double[] Coordinates(DMesh3 m)
+        {
+            return m.TriangleIndices().SelectMany(t => { Index3i v = m.GetTriangle(t); return new[] { v.a, v.b, v.c }; })
+                .SelectMany(v => { Vector3d p = m.GetVertex(v); return new[] { p.x, p.y, p.z }; }).ToArray();
+        }
+
+        static double Winding(DMesh3 m, Vector3d p) { return new DMeshAABBTree3(m, true).WindingNumber(p); }
+
+        [Fact]
+        public void ASkinBesideASolid_IsRefused_AndSuccessWithoutTheOption()
+        {
+            DMesh3 m = Scene(2);
+            MeshRobustRepair off = Repair(m, false, Alpha);
+            Assert.True(off.Apply());
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, off.ResultPath);
+            Assert.True(double.IsNaN(off.WrapMissingVolumeShare));
+            Assert.InRange(Winding(off.Mesh, new Vector3d(0.2, 0.1, -0.1)), -0.01, 0.01);       // (the solid of the open box is gone)
+
+            MeshRobustRepair on = Repair(m, true, Alpha);
+            for (int run = 0; run < 2; ++run) {     // (and once more on the same instance)
+                on.Mesh = new DMesh3(m);
+                Assert.False(on.Apply());
+                Assert.Equal(MeshRobustRepair.WrapMissingVolume, on.ResultReason);
+                Assert.Equal(1, on.WrapAlphaEscalation);
+                Assert.InRange(on.WrapMissingVolumeShare, 0.75, 0.9);       // (1 of 1.216)
+                Assert.True(on.Mesh.TriangleCount > 0);
+            }
+            // an instance that refused one wrap and gets another input: nothing is left of the first
+            on.Mesh = Scene(1);
+            Assert.True(on.Apply());
+            Assert.Equal("", on.ResultReason);
+            Assert.Equal(0, on.WrapMissingVolumeShare);
+        }
+
+        [Fact]
+        public void AWrapThatKeepsTheSolid_IsTheSameBitForBit()
+        {
+            DMesh3 m = Scene(1);
+            MeshRobustRepair off = Repair(m, false, Alpha), on = Repair(m, true, Alpha);
+            Assert.True(off.Apply());
+            Assert.True(on.Apply());
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, on.ResultPath);
+            Assert.Equal(0, on.WrapMissingVolumeShare);
+            Assert.Equal(Coordinates(off.Mesh), Coordinates(on.Mesh));
+        }
+
+        /// <summary> the gaps between the plates are wider than alpha, but not wider than twice alpha: the second wrap keeps the solid </summary>
+        [Fact]
+        public void ACoarserWrapThatKeepsTheSolid_IsTaken()
+        {
+            DMesh3 m = Plates(2);
+            MeshRobustRepair off = Repair(m, false, 60);
+            Assert.True(off.Apply());
+            Assert.InRange(Winding(off.Mesh, new Vector3d(0.2, 0.1, -0.1)), -0.01, 0.01);
+            MeshRobustRepair on = Repair(m, true, 60);
+            Assert.True(on.Apply());
+            Assert.Equal(2, on.WrapAlphaEscalation);
+            Assert.Equal(0, on.WrapMissingVolumeShare);
+            Assert.Equal("", on.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh, true));
+            Assert.InRange(Winding(on.Mesh, new Vector3d(0.2, 0.1, -0.1)), 0.99, 1.01);
+            Assert.InRange(Winding(on.Mesh, new Vector3d(1, 0.1, -0.1)), 0.99, 1.01);
+        }
+
+        /// <summary> cancelled at any call: false, and not refused for the volume </summary>
+        [Fact]
+        public void Cancelled_AtAnyCall_IsFalse()
+        {
+            DMesh3 m = Scene(1);
+            int calls = 0;
+            MeshRobustRepair r = Repair(m, true, Alpha);
+            r.CancelF = () => { ++calls; return false; };
+            Assert.True(r.Apply());
+            int all = calls;
+            // (the number of calls differs by a few from run to run: parallel stages)
+            foreach (int at in new[] { 1, all / 4, all / 2, 3 * all / 4 }) {
+                calls = 0;
+                r = Repair(m, true, Alpha);
+                r.CancelF = () => ++calls >= at;
+                Assert.False(r.Apply());
+                Assert.NotEqual(MeshRobustRepair.WrapMissingVolume, r.ResultReason);
+            }
+        }
+
+        /// <summary> the share itself, for results whose missing volume is known </summary>
+        [Fact]
+        public void TheShare_IsTheMissingVolume()
+        {
+            DMesh3 body = Box(Vector3d.Zero, 0.5, 2), small = Box(new Vector3d(2, 0, 0), 0.5, 2), two = new DMesh3(body);
+            MeshEditor.Append(two, small);
+            Assert.Equal(0, MeshRobustRepairWrapVolume.MissingShare(two, two, two));
+            Assert.InRange(MeshRobustRepairWrapVolume.MissingShare(two, two, body), 0.45, 0.55);
+            // the space between two walls that both run outward is solid; the space in a wall that runs inward is not, and does not count where the wrap has it empty
+            DMesh3 nested = new DMesh3(body), hollow = new DMesh3(body), inner = Box(Vector3d.Zero, 0.4, 2);
+            MeshEditor.Append(nested, inner);
+            DMesh3 wall = new DMesh3(inner);
+            wall.ReverseOrientation();
+            MeshEditor.Append(hollow, wall);
+            Assert.Equal(0, MeshRobustRepairWrapVolume.MissingShare(hollow, hollow, hollow));
+            Assert.InRange(MeshRobustRepairWrapVolume.MissingShare(nested, nested, hollow), 0.45, 0.58);     // (0.8^3)
+            // (the oriented reference has a hollow there: the two readings contradict each other, nothing is missing)
+            Assert.Equal(0, MeshRobustRepairWrapVolume.MissingShare(nested, hollow, hollow));
+            // stored inside out it is the same solid
+            DMesh3 reversed = new DMesh3(two);
+            reversed.ReverseOrientation();
+            Assert.Equal(MeshRobustRepairWrapVolume.MissingShare(two, two, body), MeshRobustRepairWrapVolume.MissingShare(reversed, reversed, body));
+            // no solid, no share: a sheet, a flat box, no triangles
+            DMesh3 sheet = new DMesh3();
+            sheet.AppendTriangle(sheet.AppendVertex(Vector3d.Zero), sheet.AppendVertex(Vector3d.AxisX), sheet.AppendVertex(new Vector3d(1, 1, 0.2)));
+            Assert.True(double.IsNaN(MeshRobustRepairWrapVolume.MissingShare(sheet, sheet, body)));
+            Assert.True(double.IsNaN(MeshRobustRepairWrapVolume.MissingShare(new DMesh3(), new DMesh3(), body)));
+            Assert.True(double.IsNaN(MeshRobustRepairWrapVolume.MissingShare(body, body, new DMesh3())));
+        }
+
+        /// <summary> walls far thinner than the distance of the lines: a hollow box whose walls the skin covers on both sides, beside a closed box, in several directions </summary>
+        [Theory]
+        [InlineData(0.02)]
+        [InlineData(0.005)]
+        [InlineData(0.0005)]
+        public void AThinWall_CountsWithItsVolume(double thickness)
+        {
+            DMesh3 m = Box(Vector3d.Zero, 0.5, 4), inner = Box(Vector3d.Zero, 0.5 - thickness, 4), solid = Box(new Vector3d(1, 0, 0), 0.1, 2);
+            inner.ReverseOrientation();
+            MeshEditor.Append(m, inner);
+            double alone = MeshRobustRepairWrapVolume.MissingShare(m, m, solid);
+            Assert.Equal(1, alone);
+            MeshEditor.Append(m, solid);
+            double wall = 1 - Math.Pow(1 - 2 * thickness, 3), expected = wall / (wall + 0.008);
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 there = Invariance.Transformed(m, s);
+                Assert.InRange(MeshRobustRepairWrapVolume.MissingShare(there, there, Invariance.Transformed(solid, s)), expected - 0.06, expected + 0.06);
+                Assert.Equal(0, MeshRobustRepairWrapVolume.MissingShare(there, there, there));
+            }
+        }
+
+        /// <summary> the same through the repair: the outer skin of a wall is open, the wrap goes in and empties the wall; twice the alpha does not fit in </summary>
+        [Fact]
+        public void AWallThatTheWrapEmpties_IsWrappedCoarser()
+        {
+            DMesh3 m = Scene(2), inner = Box(Vector3d.Zero, 0.44, 10);
+            inner.ReverseOrientation();
+            MeshEditor.Append(m, inner);
+            MeshRobustRepair off = Repair(m, false, 100), on = Repair(m, true, 100);
+            off.SimplifyAlphaWrap = on.SimplifyAlphaWrap = false;
+            Vector3d inWall = new Vector3d(0.47, 0.1, -0.1);
+            Assert.True(off.Apply());
+            Assert.InRange(Winding(off.Mesh, inWall), -0.01, 0.01);
+            Assert.True(on.Apply());
+            Assert.Equal(2, on.WrapAlphaEscalation);
+            Assert.InRange(Winding(on.Mesh, inWall), 0.99, 1.01);
+        }
+
+        /// <summary> a cup of one sheet holds a solid by the winding number: a wrap that covers the sheet on both sides leaves it out, and is refused </summary>
+        [Fact]
+        public void ACupOfOneSheet_CountsAsSolid()
+        {
+            DMesh3 m = Scene(10);
+            Assert.InRange(MeshRobustRepairWrapVolume.MissingShare(m, m, Box(new Vector3d(1, 0, 0), 0.3, 4)), 0.7, 0.85);
+            MeshRobustRepair r = Repair(m, true, Alpha);
+            Assert.False(r.Apply());
+            Assert.Equal(MeshRobustRepair.WrapMissingVolume, r.ResultReason);
+        }
+
+        /// <summary> between walls that run in mixed directions the winding number can be about 1 where no solid is: neither the oriented copy nor the rays agree, so nothing is missing there </summary>
+        [Fact]
+        public void BetweenMixedWalls_NothingIsMissing()
+        {
+            DMesh3 outer = Box(Vector3d.Zero, 0.5, 9), inner = Box(Vector3d.Zero, 0.4, 9), oriented = new DMesh3(outer), given = new DMesh3(outer), wall = new DMesh3(inner);
+            wall.ReverseOrientation();
+            MeshEditor.Append(oriented, wall);
+            foreach (int t in inner.TriangleIndices().Where(t => t % 2 == 0).ToArray())
+                inner.ReverseTriOrientation(t);
+            MeshEditor.Append(given, inner);
+            Assert.InRange(new DMeshAABBTree3(given, true).WindingNumber(new Vector3d(0.05, 0.03, 0.02)), 0.6, 1.4);
+            Assert.InRange(MeshRobustRepairWrapVolume.MissingShare(given, oriented, oriented), 0, 0.02);    // (the oriented copy; some points close to the walls count)
+            Assert.InRange(MeshRobustRepairWrapVolume.MissingShare(given, given, oriented), 0, 0.02);       // (the rays)
+        }
+
+        [Fact]
+        public void TheShare_AndTheRefusal_DoNotDependOnTheFrame()
+        {
+            DMesh3 m = Scene(2);
+            MeshRobustRepair first = Repair(m, true, Alpha);
+            Assert.False(first.Apply());
+            DMesh3 kept = Box(new Vector3d(1, 0, 0), 0.3, 4);
+            double share = MeshRobustRepairWrapVolume.MissingShare(m, m, kept);
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 moved = Invariance.Transformed(m, s);
+                double there = MeshRobustRepairWrapVolume.MissingShare(moved, moved, Invariance.Transformed(kept, s));
+                if (s.IsExact)
+                    Assert.Equal(share, there);
+                else
+                    Assert.InRange(there, share - 0.03, share + 0.03);      // (the cells of the box around a rotated scene are others)
+            }
+            foreach (Similarity s in Similarity.All().Where(s => s.IsExact && s.Scale != 1).Take(1)) {
+                MeshRobustRepair r = Repair(Invariance.Transformed(m, s), true, Alpha);
+                Assert.False(r.Apply());
+                Assert.Equal(first.WrapMissingVolumeShare, r.WrapMissingVolumeShare);
+                Assert.Equal(Coordinates(first.Mesh).Select(x => s.Scale * x), Coordinates(r.Mesh));
+            }
+        }
+
+        [Fact]
+        public void TheShare_IsTheSame_InParallelAndInSeries()
+        {
+            DMesh3 m = Scene(3), kept = Box(new Vector3d(1, 0, 0), 0.3, 4);
+            double share = MeshRobustRepairWrapVolume.MissingShare(m, m, kept);
+            for (int i = 0; i < 3; ++i)
+                Assert.Equal(share, MeshRobustRepairWrapVolume.MissingShare(m, m, kept));
+            Assert.Equal(share, MeshRobustRepairWrapVolume.MissingShare(m, m, kept, false));
+        }
+    }
+}

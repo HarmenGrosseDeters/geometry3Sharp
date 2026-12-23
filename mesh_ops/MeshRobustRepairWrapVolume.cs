@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using g3;
 
 namespace gs
@@ -7,8 +8,12 @@ namespace gs
     /// The share of an input's solid that an alpha wrap of it leaves out (MeshRobustRepair.RefuseWrapMissingVolume, #3494). A wrap encloses its input, so a
     /// point inside the input and outside the wrap is lost volume: the ball passed openings wider than alpha, and the wrap covers both sides of the surface.
     ///
-    /// Inside the input is judged at the centers of Grid^3 cells of its bounding box. An open input with parts turned both ways has no exact inside, so a point
-    /// counts only where three readings agree:
+    /// Measured along Grid x Grid lines through the bounding box in each of its three axes. The input's surface cuts a line into pieces, longer ones are cut to
+    /// 1 / Pieces of the box, and each piece is asked at its midpoint. So a wall is met however thin it is, where the points of a grid lie beside it. A
+    /// thin wall is met along one axis only, a thick body along all three: a point weighs 1 / sum of 1 / length over the pieces of the three axes through it.
+    /// (That sum is how densely the lines of all axes sample the place, so the weights add up to the volume in both cases: the balance heuristic of sampling.)
+    ///
+    /// An open input with parts turned both ways has no exact inside, so a point counts only where three readings agree:
     /// - |generalized winding number| of the input as given above Winding,
     /// - the same for the oriented reference: between walls wound in mixed directions the two contradict each other,
     /// - at least half of the rays in Directions cross the input an odd number of times: the space between double walls gives an even number. Not asked
@@ -23,10 +28,13 @@ namespace gs
         internal const double Winding = 0.6;
         internal const double NestedWinding = 1.5;
         internal const int Grid = 24;
+        internal const int Pieces = 8;
+        // (where in its cell a line runs: not the center, where it would meet the edges of a regular mesh)
+        const double LineU = 0.4142, LineV = 0.5772;
         internal const int Directions = 32;
 
-        /// <summary> the share (0 to 1); NaN if no sample is inside the input </summary>
-        internal static double MissingShare(DMesh3 given, DMesh3 reference, DMesh3 wrap)
+        /// <summary> the share (0 to 1); NaN if the input has no solid on any of the lines </summary>
+        internal static double MissingShare(DMesh3 given, DMesh3 reference, DMesh3 wrap, bool parallel = true)
         {
             AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(given);
             if (given.TriangleCount == 0 || wrap.TriangleCount == 0 || !(box.Volume > 0))
@@ -36,31 +44,79 @@ namespace gs
             var wrapTree = tree(wrap, box.Center);
             var rays = directions();
             const int n = Grid;
-            Vector3d d = new Vector3d(box.Width / n, box.Height / n, box.Depth / n);
-            var kept = new int[n];
-            var missing = new int[n];
-            // (counted per slab in parallel, summed in order: deterministic)
-            gParallel.ForEach(Interval1i.Range(n), (i) => {
-                for (int j = 0; j < n; ++j)
-                    for (int k = 0; k < n; ++k) {
-                        Vector3d q = new Vector3d(box.Min.x + (i + 0.5) * d.x, box.Min.y + (j + 0.5) * d.y, box.Min.z + (k + 0.5) * d.z);
+            var kept = new double[3 * n];
+            var missing = new double[3 * n];
+            // (summed per slab of lines in parallel, the slabs in order: deterministic)
+            Action<int> slab = (i) => {
+                int axis = i / n, u = (axis + 1) % 3, v = (axis + 2) % 3;
+                Vector3d size = box.Max - box.Min, direction = Vector3d.Zero, start = box.Min;
+                direction[axis] = 1;
+                double piece = size[axis] / Pieces;
+                start[u] += (i % n + LineU) * (size[u] / n);
+                start[axis] -= piece;       // (outside, so that a side of the box is hit too)
+                var hits = new List<int>();
+                var cuts = new List<double>();
+                for (int k = 0; k < n; ++k) {
+                    Vector3d origin = start;
+                    origin[v] += (k + LineV) * (size[v] / n);
+                    var ray = new Ray3d(origin, direction);
+                    hits.Clear();
+                    givenTree.FindAllHitTriangles(ray, hits);
+                    cuts.Clear();
+                    for (int c = 0; c <= Pieces; ++c)
+                        cuts.Add((c + 1) * piece);
+                    foreach (int t in hits) {
+                        double at = MeshQueries.TriangleIntersection(given, t, ray).RayParameter;
+                        if (at > piece && at < (Pieces + 1) * piece)
+                            cuts.Add(at);
+                    }
+                    cuts.Sort();
+                    for (int c = 1; c < cuts.Count; ++c) {
+                        double length = cuts[c] - cuts[c - 1];
+                        if (!(length > 0))
+                            continue;
+                        Vector3d q = origin;
+                        q[axis] += 0.5 * (cuts[c] + cuts[c - 1]);
                         double w = Math.Abs(givenTree.FastWindingNumber(q));
                         if (!(w > Winding))
                             continue;
                         if (referenceTree != givenTree && !(Math.Abs(referenceTree.FastWindingNumber(q)) > Winding))
                             continue;
+                        double weight = 1 / (size[axis] / length + size[u] / piece_length(givenTree, q, u, box) + size[v] / piece_length(givenTree, q, v, box));
                         if (wrapTree.FastWindingNumber(q) > 0.5)
-                            kept[i]++;
+                            kept[i] += weight;
                         else if (w >= NestedWinding || crossed_oddly(givenTree, q, rays))
-                            missing[i]++;
+                            missing[i] += weight;
                     }
-            });
-            long k0 = 0, m0 = 0;
-            for (int i = 0; i < n; ++i) {
-                k0 += kept[i];
-                m0 += missing[i];
+                }
+            };
+            if (parallel)
+                gParallel.ForEach(Interval1i.Range(3 * n), slab);
+            else
+                for (int i = 0; i < 3 * n; ++i)
+                    slab(i);
+            double solid = 0, lost = 0;
+            for (int i = 0; i < 3 * n; ++i) {
+                solid += kept[i] + missing[i];
+                lost += missing[i];
             }
-            return k0 + m0 == 0 ? double.NaN : m0 / (double)(k0 + m0);
+            return solid > 0 ? lost / solid : double.NaN;
+        }
+
+        // the length of the piece around q of the line through q along an axis
+        static double piece_length(DMeshAABBTree3 tree, Vector3d q, int axis, AxisAlignedBox3d box)
+        {
+            double piece = (box.Max[axis] - box.Min[axis]) / Pieces, before = q[axis] - box.Min[axis];
+            before -= Math.Floor(before / piece) * piece;
+            Vector3d direction = Vector3d.Zero;
+            direction[axis] = 1;
+            return hit_distance(tree, new Ray3d(q, direction), piece - before) + hit_distance(tree, new Ray3d(q, -direction), before);
+        }
+
+        static double hit_distance(DMeshAABBTree3 tree, Ray3d ray, double limit)
+        {
+            int t = tree.FindNearestHitTriangle(ray, limit);
+            return t == DMesh3.InvalidID ? limit : Math.Min(limit, MeshQueries.TriangleIntersection(tree.Mesh, t, ray).RayParameter);
         }
 
         static bool crossed_oddly(DMeshAABBTree3 tree, Vector3d q, Vector3d[] rays)

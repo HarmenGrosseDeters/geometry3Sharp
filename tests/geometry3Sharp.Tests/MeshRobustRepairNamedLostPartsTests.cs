@@ -202,7 +202,21 @@ namespace geometry3Sharp.Tests
                 MeshEditor.Append(kept, body);
             if (reversed)
                 input.ReverseOrientation();
+            // (the wall is put back if the body around it is there: nothing is lost then)
+            MeshRobustRepair back = Losing(new DMesh3(input), kept);
+            Assert.Equal(bodyLost == false, back.Apply());
+            Assert.Equal(bodyLost == false, back.HollowSpacesPutBack);
+            Assert.Equal(bodyLost ? 2 : 0, back.LostParts.Count);
+            // both checks see a space that is not put back: it is filled, and its wall is a lost part
+            MeshRobustRepair both = Losing(new DMesh3(input), kept);
+            both.NoHollowsPutBack = true;
+            Assert.False(both.Apply());
+            Assert.Equal(bodyLost ? 0 : 1, both.HollowSpacesFilled);
+            if (bodyLost == false)
+                Assert.Equal(MeshRobustRepair.HollowFilled + "; " + MeshRobustRepair.LostHollowSpace, both.ResultReason);
             MeshRobustRepair r = Losing(input, kept);
+            r.NoHollowsPutBack = true;
+            r.RefuseFilledHollows = false;      // (the check for lost parts does not depend on it)
             Assert.False(r.Apply());
             Assert.Equal(bodyLost ? 2 : 1, r.LostParts.Count);
             Assert.True(r.LostParts.Last().Hollow);
