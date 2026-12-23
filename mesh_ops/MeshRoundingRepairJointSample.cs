@@ -141,10 +141,10 @@ namespace g3
         }
 
         // for tests, after Apply: is this proposal within the cheap tests, with at most mostBad degenerate triangles; and its crossings with the rest
-        internal bool SampleForTests(IEnumerable<KeyValuePair<int, Vector3d>> at, int mostBad, int mostCross)
+        // (pairTestsMost: the pair tests it may take)
+        internal bool SampleForTests(IEnumerable<KeyValuePair<int, Vector3d>> at, int mostBad, int mostCross, long pairTestsMost = long.MaxValue / 2)
         {
             sample_clear();
-            samplePairTestsEnd = long.MaxValue;
             foreach (KeyValuePair<int, Vector3d> a in at) {
                 sampleOrder.Add(a.Key);
                 sampleAt[a.Key] = a.Value;
@@ -152,6 +152,7 @@ namespace g3
                     sampleTris.Add(t);
             }
             sync_near();
+            samplePairTestsEnd = pairTests + pairTestsMost;
             bool ok = sample_valid(mostBad) && sample_crossings(mostCross);
             sample_clear();
             return ok;

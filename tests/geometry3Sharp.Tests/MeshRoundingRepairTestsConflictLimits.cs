@@ -178,6 +178,21 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Fact]
+        public void OneProposalOfTheJointSample_AtAHub_StaysWithinThePairTests()
+        {
+            // (each two of the hub's 1,000 triangles are a pair, about 500,000 tests for one proposal: the limit holds within it too)
+            const int k = 1000, hub = 2 * k + 1, most = 5000;
+            MeshRoundingRepair r = Repair(Fan(k), x => { x.MaxDisplacement = 1e-6; x.RemoveTinyComponents = false; }, false);
+            var up = new[] { new KeyValuePair<int, Vector3d>(hub, r.Mesh.GetVertex(hub) + 0.5 * r.MaxLength * Vector3d.AxisZ) };
+            long before = r.ExactPairTests;
+            Assert.True(r.SampleForTests(up, 0, 100));
+            Assert.True(r.ExactPairTests - before > 20 * most, "tests: " + (r.ExactPairTests - before));
+            before = r.ExactPairTests;
+            Assert.False(r.SampleForTests(up, 0, 100, most));
+            Assert.InRange(r.ExactPairTests - before, 1, most);
+        }
+
         // ---- the operations with an answer of their own ----
 
         static T Without<T>(Func<T> f)
