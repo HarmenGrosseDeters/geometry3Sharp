@@ -794,9 +794,10 @@ namespace gs
             int unc;
             var badTriangles = (RefineUncertified && !suppressRefine) ? new List<int>() : null;
             var coarseBad = badTriangles ?? (RefineMissingSurface ? new List<int>() : null);
+            double[] coarseDev = RefineMissingSurface ? new double[result.MaxTriangleID] : null;
             double dev = band_deviation(mesh, tree, result, d, tol, MaxBandSplitDepth, UseParallel, out unc, coarseBad,
-                ExtraCertifyDepth, CancelF);
-            LocalBase localBase = RefineMissingSurface && dcLast != null ? new LocalBase { Coarse = result, CoarseBad = coarseBad, CoarseDev = dev, CoarseFree = SelfIntersectionFree, Cells = cellsLast, Contour = contourLast, Reversed = dcLast.ResultReversed } : null;
+                ExtraCertifyDepth, CancelF, coarseDev);
+            LocalBase localBase = RefineMissingSurface && dcLast != null ? new LocalBase { Coarse = result, CoarseBad = coarseBad, CoarseDev = coarseDev, CoarseFree = SelfIntersectionFree, Cells = cellsLast, Contour = contourLast, Reversed = dcLast.ResultReversed } : null;
             phase("band");
             List<Vector3i> region = null;
             if (badTriangles != null && unc > 0 && dev > tol && dcLast != null && NonManifoldTriangles == 0 && !CancelF()) {
@@ -1139,7 +1140,7 @@ namespace gs
         static bool finite_vertex(Vector3d p) { return MathUtil.IsFinite(p.x) && MathUtil.IsFinite(p.y) && MathUtil.IsFinite(p.z); }
 
         internal static double band_deviation(DMesh3 input, DMeshAABBTree3 tree, DMesh3 surface, double d, double tol, int maxDepth, bool parallel,
-            out int uncertified, List<int> badTriangles = null, int extraCertDepth = 0, Func<bool> cancelF = null)
+            out int uncertified, List<int> badTriangles = null, int extraCertDepth = 0, Func<bool> cancelF = null, double[] perTriangle = null)
         {
             int[] tris = surface.TriangleIndices().ToArray();
             double[] dev = new double[tris.Length];
@@ -1165,6 +1166,8 @@ namespace gs
                 var st = new BandQueryState(input, closed);
                 for (int i = 0; i < tris.Length; ++i) one(i, st);
             }
+            Action keep = () => { if (perTriangle != null) for (int i = 0; i < tris.Length; ++i) perTriangle[tris[i]] = dev[i]; };
+            keep();
             double m = 0;
             uncertified = 0;
             bool nan = false;
@@ -1235,6 +1238,7 @@ namespace gs
                         }
                     }
                     if (changed) {
+                        keep();
                         m = 0; uncertified = 0;
                         if (badTriangles != null) badTriangles.Clear();
                         for (int i = 0; i < tris.Length; ++i) {

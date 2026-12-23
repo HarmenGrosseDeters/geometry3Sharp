@@ -5,7 +5,7 @@ using g3;
 namespace gs
 {
     // (#2623) The rounds of RefineMissingSurface on the cells around the missing surface only. A vertex of the contour depends on the field in its cell and the cells
-    // next to it, so away from the refined cells the contour with them is the one without, bit for bit: only a neighbourhood is contoured again and joined to the rest,
+    // next to it, so away from the refined cells the contour with them is the one without (except where intersecting triangles were moved apart): only a neighbourhood is contoured again and joined to the rest,
     // and only its triangles are certified and its part of the offset surface is covered again.
     public partial class MeshOffset
     {
@@ -14,7 +14,7 @@ namespace gs
         {
             public DMesh3 Coarse;
             public List<int> CoarseBad;      // its uncertified triangles
-            public double CoarseDev;
+            public double[] CoarseDev;       // the deviation of each of its triangles
             public bool CoarseFree;
             public List<Vector3i> Cells;
             public Func<List<Vector3i>, DualContouring> Contour;
@@ -136,7 +136,9 @@ namespace gs
                 dev = Math.Max(dev, band_deviation(input, tree, kept, d, tol, MaxBandSplitDepth, UseParallel, out uncKept, bad, ExtraCertifyDepth, CancelF));
                 add_corners(kept, bad, badCorners);
             }
-            dev = Math.Max(dev, Math.Min(b.CoarseDev, tol));
+            var again = new HashSet<int>(b.CoarseBad);
+            foreach (int t in coarse.TriangleIndices())
+                if (!again.Contains(t) && !dropped(coarse.GetTriangle(t))) dev = Math.Max(dev, b.CoarseDev[t]);
             unc = uncAdded + uncKept;
             nearby = (y) => within(y, LocalCovered);
             ++LocalRounds;

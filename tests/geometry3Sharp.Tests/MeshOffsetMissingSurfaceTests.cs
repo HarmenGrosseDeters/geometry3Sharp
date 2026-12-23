@@ -684,7 +684,7 @@ namespace geometry3Sharp.Tests
             AssertClean(part);
             Assert.Equal(whole.MissingRefineFactor, part.MissingRefineFactor);
             Assert.Equal(whole.UncertifiedTriangles, part.UncertifiedTriangles);
-            Assert.InRange(part.BandDeviation, whole.BandDeviation * (1 - 1e-12), 0.5 * H * (1 + 1e-12));      // (a bound: that of the kept part is the one of the first mesh)
+            Assert.Equal(whole.BandDeviation, part.BandDeviation);
             Assert.Equal(TriangleSet(whole.Result), TriangleSet(part.Result));
             Assert.True(part.OffsetPointsChecked < whole.OffsetPointsChecked);
             Assert.InRange(part.LocalTriangles, 100, part.Result.TriangleCount / 2);      // (the part does not spread along the connected surface)
@@ -735,6 +735,38 @@ namespace geometry3Sharp.Tests
             Assert.Equal(whole.UncertifiedTriangles, part.UncertifiedTriangles);
             Assert.Equal(whole.BandDeviation, part.BandDeviation, 12);
             Assert.Equal(TriangleSet(whole.Result), TriangleSet(part.Result));
+        }
+
+        [Fact]
+        public void TheRepairOfAPart_FarFromTheOrigin_KeepsTheCertificate()
+        {
+            // the way back to the input's position adds a rounding term to the bound: the kept part must bring its own deviation, not the whole tolerance
+            DMesh3 m = BlockWithSmallPlate("plate");
+            MeshTransforms.Translate(m, new Vector3d(1234.567, -777.1, 333.3));
+            var part = Run(m, -Ad, true, true, set: o => o.BandTolerance = 0.3 * H);
+            var whole = Run(m, -Ad, true, true, set: o => { o.BandTolerance = 0.3 * H; o.LocalRefinement = false; });
+            Assert.True(part.LocalRounds > 0);
+            Assert.True(whole.BandCertified);
+            Assert.True(part.BandCertified);
+            Assert.Equal(whole.BandDeviation, part.BandDeviation);
+            Assert.Equal(TriangleSet(whole.Result), TriangleSet(part.Result));
+        }
+
+        [Fact]
+        public void TheRepairOfAPart_StillReportsAPlateThatStaysMissing()
+        {
+            // the plate of 0.4 cells is found by the finer cells, a second one of 0.03 cells beside it by none of them
+            var u = new ExactMeshBoolean(BlockWithSmallPlate("plate"), Box(2, 1.2, Z0 + 1.0, 3.9, 2, Z0 + 1.0 + 2 * Ad + 0.03 * H), ExactMeshBoolean.Operations.Union);
+            Assert.True(u.Compute());
+            var part = Run(u.Result, -Ad, true, true);
+            var whole = Run(u.Result, -Ad, true, true, set: o => o.LocalRefinement = false);
+            Assert.True(part.LocalRounds > 0);
+            Assert.True(part.MissingRefineFactor > 1);
+            Assert.False(part.SurfaceComplete);
+            Assert.False(part.BandCertified);
+            Assert.Equal(whole.MissingBound, part.MissingBound);
+            Assert.Equal(whole.MissingPoints, part.MissingPoints);
+            Assert.Equal(whole.OpenPatches, part.OpenPatches);
         }
 
         [Fact]
