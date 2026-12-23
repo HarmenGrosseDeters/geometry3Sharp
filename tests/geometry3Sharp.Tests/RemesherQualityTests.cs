@@ -97,7 +97,7 @@ namespace geometry3Sharp.Tests
             Func<double?, DMesh3> run = q => {
                 DMesh3 m = new DMesh3(input);
                 var r = new Remesher(m) { SmoothSpeedT = 0.5, EnableParallelSmooth = false, EnableParallelProjection = false };
-                if (q.HasValue) { r.MinTriangleQuality = q.Value; r.SeparateSweeps = false; }
+                if (q.HasValue) { r.MinTriangleQuality = q.Value; r.SeparateSweeps = r.KeepNarrowGaps = false; }
                 r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
                 MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
                 r.SetTargetEdgeLength(target);
@@ -437,7 +437,7 @@ namespace geometry3Sharp.Tests
             foreach (var (name, input) in Inputs())
                 foreach (double quality in new[] { 0.0, 0.2 }) {
                     DMesh3 mesh = new DMesh3(input);
-                    var r = new FlipCountingRemesher(mesh) { SmoothSpeedT = 0.5, MinTriangleQuality = quality };
+                    var r = new FlipCountingRemesher(mesh) { KeepNarrowGaps = false /* (with it no pass flips a triangle here) */, SmoothSpeedT = 0.5, MinTriangleQuality = quality };
                     r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
                     MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
                     r.SetTargetEdgeLength(0.15 * MeanEdge(input));
