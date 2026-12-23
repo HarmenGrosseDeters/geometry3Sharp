@@ -1330,7 +1330,8 @@ def source_contract():
     if text.count('within_bound(') != 2 or text.count('proposed_drift(') != 2 or text.count('commit_drift();') != 8:
         raise ValueError('within_bound, proposed_drift or commit_drift is called elsewhere; review drift_reference.py')
     # improves: a refusal of folding edits (it only reads, and can only refuse), then improves_core, which checks the drift
-    # first, with the bound of the edit's component; what follows only records an accept for the partner lists and the diagnostics
+    # first, with the bound of the edit's component; what follows can only refuse the edit (a jump over a separate part, #3463: checked below)
+    # and records an accept for the partner lists and the diagnostics
     if norm(_method(text, 'bool improves(')) != norm("""bool improves(double displacement = 0, double surface = 0, bool hasSurface = false, bool removesContact = false)
         {
             recordPending = false;
@@ -1342,6 +1343,11 @@ def source_contract():
                 return false;
             }
             bool accepted = improves_core(displacement, surface, hasSurface, removesContact);
+            if (accepted && AllowPartJumpsOnThisThread == false && (jumps_over_part() || part_moves_in())) {
+                PartJumpsRefused++;
+                rejectedBy = RejectNewDefect;
+                accepted = false;
+            }
             if (diagRec != null)
                 diag_note(accepted);
             if (accepted && lastEvalCached)
@@ -1353,6 +1359,37 @@ def source_contract():
             return accepted;
         }""") or norm(re.sub(r'//[^\n]*', '', text)).count('improves_core(') != 2:
         raise ValueError('improves: more than improves_core decides an accept; review drift_reference.py')
+    # the refusal of a jump over a part (MeshRoundingRepair.SweptParts.cs) reads the proposed edit: it writes neither the mesh nor a drift
+    # record, puts the moved vertices back after its box query, and lists triangles of an edit only for a step outside improves, which it clears
+    swept = re.sub(r'//[^\n]*', '', (ROOT / 'mesh_ops/MeshRoundingRepair.SweptParts.cs').read_text(encoding='utf-8-sig'))
+    query, outside = _method(swept, 'void near_stored('), _method(swept, 'internal bool moves_to_wrong_side(')
+    rest = swept.replace(query, '').replace(outside, '')
+    if (norm(query) != norm("""void near_stored(AxisAlignedBox3d region)
+        {
+            int saveV = movedV, saveV2 = movedV2;
+            movedV = movedV2 = -1;
+            near(region, sweptNear);
+            movedV = saveV; movedV2 = saveV2;
+        }""") or norm(outside) != norm("""internal bool moves_to_wrong_side(Dictionary<int, Vector3d> at, IEnumerable<int> tris)
+        {
+            if (AllowPartJumpsOnThisThread || at.Count == 0)
+                return false;
+            begin_edit();
+            foreach (int t in tris) {
+                removed.Add(t);
+                added.Add(Mesh.GetTriangle(t));
+            }
+            movedMany = at;
+            bool wrong = jumps_over_part() || part_moves_in();
+            movedMany = null;
+            begin_edit();
+            if (wrong)
+                PartJumpsRefused++;
+            return wrong;
+        }""") or re.search(r'\bMesh\.(Set|Append|Remove|Insert|Split|Collapse|Flip|Compact|Reverse|Merge|Clear)|\b(refAnchor|refCarry|ghostsAt|edit[A-Z]\w*)\b'
+                         r'|\b(set_vertex|set_reference|begin_edit|commit_drift|improves|improves_core)\('
+                         r'|\b(movedV2?|movedPos2?|movedMany|vanishing)\s*=[^=]|\b(removed|added|addedFrom|addedIds)\.(Add|Clear|Remove|Insert)', rest)):
+        raise ValueError('the refusal of a jump over a part does more than read the proposed edit; review drift_reference.py')
     core = norm(_method(text, 'bool improves_core('))
     accept = norm("""double step = hasSurface ? surface : displacement;
             double bound = removed.Count > 0 ? maxLength_of(Mesh.GetTriangle(removed[0]).a) : double.NaN;
