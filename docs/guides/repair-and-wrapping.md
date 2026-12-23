@@ -160,10 +160,14 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
 
 `ResultLosses` is a set of flags that says what the result in `Mesh` is known to have lost of the input. It is set after a successful `Apply()` and after a false one that leaves a result; the reason of a false `Apply()` stays in `ResultReason`.
 
-- **`OuterSurface`** (only with `MarkLostSurface = true`, off by default): more than 1 % of the input's area (`LostSurfaceMarkShare`) lies outside the result's solid and farther from it than 0.1 % of the diagonal of the input's largest part (`LostSurfaceMarkTolerance`). `LostSurfaceShare` is the measured share, `NaN` if not measured. The typical case is a thin wall that the grid of the solidify fallback does not resolve.
+Both flags need `MarkLostSurface = true` (off by default) and are set where more than 1 % of the input's area (`LostSurfaceMarkShare`) is gone: outside the result's solid and farther from it than 0.1 % of the diagonal of the input's largest part (`LostSurfaceMarkTolerance`). `LostSurfaceShare` is the share of both together, `NaN` if not measured.
+
+- **`OuterSurface`:** the surface bounded a solid, and that solid is gone too. The typical case is a thin wall that the grid of the solidify fallback does not resolve. Surface that the grid only moved is not counted.
+- **`OpenSurface`:** the surface bounded no solid, eg an open sheet or a fin (`LostOpenSurfaceShare`). No closed result can keep it as it is; give it a thickness first if it is needed.
 - **Difference to `MeasureLostArea`:** the derived tolerance there is two grid cells after a solidify, so a thin wall next to kept surface reads as present. The mark uses one tolerance for every path. The two switches do not affect each other.
-- **What it does not say:** which result would be right. A fin or an open sheet that no solid can keep is marked as well. Dropped interior walls, filled hollows and added volume are not seen.
-- **Cost:** a copy of the input and one lost-area report. `Mesh`, `ResultReason` and the other outputs are bit for bit the same with and without it. A cancel during the report makes `Apply()` false.
+- **No mark does not mean that nothing is lost.** Not seen are: losses below 1 % of the area, even if they are whole small parts; relief on a thick body that is lower than two cells of the grid (or the offset of the wrap) after such a stage; walls closer than the distance above to other kept surface; dropped interior walls; filled hollows and added volume; and a solid that was hollowed out while its surface is still there (an alpha wrap can enter an open part through its gaps). Compare volumes (`MeasureResultVolumeIoU`) where that matters.
+- **It does not say which result would be right.** In a file whose triangles disagree in orientation, a wall can count as an open sheet.
+- **Cost:** a copy of the input and one lost-area report for the triangles that are not in the result unchanged. `Mesh`, `ResultReason` and the other outputs are bit for bit the same with and without it. A cancel during the report makes `Apply()` false.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairAndCheckWalls`).
 
 ---

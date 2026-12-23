@@ -240,7 +240,7 @@ namespace geometry3Sharp.Tests
                 var on = Run(BoxWithFin(1), configure);
                 Assert.True(double.IsNaN(off.LostSurfaceShare));
                 Assert.Equal(MeshRobustRepair.Losses.None, off.ResultLosses);
-                Assert.Equal(MeshRobustRepair.Losses.OuterSurface, on.ResultLosses);
+                Assert.Equal(MeshRobustRepair.Losses.OpenSurface, on.ResultLosses);
                 Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
                 Assert.Equal(off.ResultReason, on.ResultReason);
                 Assert.Equal(off.ResultPath, on.ResultPath);
@@ -258,19 +258,20 @@ namespace geometry3Sharp.Tests
             var r = Run(BoxWithFin(1));
             double first = r.LostSurfaceShare;
             Assert.Equal(1.0 / 7.1, first, 2);
+            Assert.Equal(first, r.LostOpenSurfaceShare);
             // the result as input: nothing is lost
             Assert.True(r.Apply());
             Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
             Assert.Equal(0.0, r.LostSurfaceShare);
             r.Mesh.Copy(BoxWithFin(1));
             Assert.True(r.Apply());
-            Assert.Equal(MeshRobustRepair.Losses.OuterSurface, r.ResultLosses);
+            Assert.Equal(MeshRobustRepair.Losses.OpenSurface, r.ResultLosses);
             Assert.Equal(BitConverter.DoubleToInt64Bits(first), BitConverter.DoubleToInt64Bits(r.LostSurfaceShare));
             r.MarkLostSurface = false;
             r.Mesh.Copy(BoxWithFin(1));
             Assert.True(r.Apply());
             Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
-            Assert.True(double.IsNaN(r.LostSurfaceShare));
+            Assert.True(double.IsNaN(r.LostSurfaceShare) && double.IsNaN(r.LostOpenSurfaceShare));
         }
 
         [Fact]
@@ -304,6 +305,133 @@ namespace geometry3Sharp.Tests
             Assert.NotEqual(MeshRobustRepair.ResultPaths.None, r.ResultPath);
             Assert.Equal(MeshRobustRepair.Losses.OuterSurface, r.ResultLosses);
             Assert.Equal(0.0225 / 1.0225, r.LostSurfaceShare, 9);
+        }
+
+        // a repair result in place of the repair's own, with no other stage and no pass-through
+        static MeshRobustRepair With(DMesh3 input, DMesh3 result)
+        {
+            var r = new MeshRobustRepair(input) { MarkLostSurface = true };
+            GridOnly(r);
+            r.PassThroughCleanParts = false;
+            r.RepairF = m => new DMesh3(result);
+            r.Apply();
+            Assert.Equal(MeshRobustRepair.ResultPaths.Repair, r.ResultPath);
+            return r;
+        }
+
+        [Fact]
+        public void AnOpenSheetAndAWall_HaveTheirOwnFlags()
+        {
+            DMesh3 box = Box(new Vector3d(0.5, 0.5, 0.5), new Vector3d(.5, .5, .5));
+            // the wall alone, reversed too
+            DMesh3 plate = BoxWithThinPlate(), reversed = new DMesh3(box), turned = Box(new Vector3d(0.5, 0.5, 1.042), new Vector3d(.5, .5, .002));
+            turned.ReverseOrientation();
+            MeshEditor.Append(reversed, turned);
+            foreach (DMesh3 m in new DMesh3[] { plate, reversed }) {
+                var wall = With(m, box);
+                Assert.Equal(MeshRobustRepair.Losses.OuterSurface, wall.ResultLosses);
+                Assert.Equal(2.016 / 8.016, wall.LostSurfaceShare, 9);
+                Assert.Equal(0.0, wall.LostOpenSurfaceShare);
+            }
+            // the sheet alone, and both
+            var fin = With(BoxWithFin(1), box);
+            Assert.Equal(MeshRobustRepair.Losses.OpenSurface, fin.ResultLosses);
+            Assert.Equal(fin.LostSurfaceShare, fin.LostOpenSurfaceShare);
+            DMesh3 two = BoxWithFin(1);
+            MeshEditor.Append(two, Box(new Vector3d(0.5, 0.5, 1.042), new Vector3d(.5, .5, .002)));
+            var both = With(two, box);
+            Assert.Equal(MeshRobustRepair.Losses.OuterSurface | MeshRobustRepair.Losses.OpenSurface, both.ResultLosses);
+            Assert.Equal(2.016 / 9.116, both.LostSurfaceShare - both.LostOpenSurfaceShare, 9);
+        }
+
+        [Theory]
+        [InlineData(0.09, 0.034, 4)]
+        [InlineData(0.075, 0.049, 16)]
+        public void TwoSmallLosses_TogetherAboveTheLimit_SetTheLargerOne(double side, double height, int flag)
+        {
+            // of an area of about 6.2: a cube of 6 * side^2 and a sheet of 1 * height outside the box, each below 1 % alone
+            DMesh3 box = Box(new Vector3d(0.5, 0.5, 0.5), new Vector3d(.5, .5, .5)), m = BoxWithFin(height);
+            MeshEditor.Append(m, Box(new Vector3d(0.5, 0.5, 2), new Vector3d(side / 2, side / 2, side / 2)));
+            var r = With(m, box);
+            o.WriteLine($"share {r.LostSurfaceShare} open {r.LostOpenSurfaceShare}");
+            Assert.True(r.LostOpenSurfaceShare <= 0.01 && r.LostSurfaceShare - r.LostOpenSurfaceShare <= 0.01 && r.LostSurfaceShare > 0.01);
+            Assert.Equal((MeshRobustRepair.Losses)flag, r.ResultLosses);
+        }
+
+        [Fact]
+        public void SurfaceThatTheGridMoved_IsNotGone_AsLongAsTheSolidBehindItIsThere()
+        {
+            // a turned box on a coarse grid: the contour cuts its edges and corners by more than 0.1 % of the diagonal
+            DMesh3 m = Box(Vector3d.Zero, new Vector3d(.5, .5, .5));
+            MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 33));
+            var r = Run(m, c => { GridOnly(c); c.PassThroughCleanParts = false; c.SolidifyResolution = 16; });
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, r.ResultPath);
+            double tol = MeshRobustRepair.LostSurfaceMarkTolerance * MeshRepairMetrics.LargestPartDiagonal(m);
+            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(m, r.Mesh, tol);
+            o.WriteLine($"outside {rep.LostOutsideArea / rep.InputArea} share {r.LostSurfaceShare} cell {r.Solidify.UsedCellSize}");
+            Assert.True(rep.LostOutsideArea / rep.InputArea > 0.02, "the surface moved, " + rep.LostOutsideArea / rep.InputArea);
+            Assert.True(r.LostSurfaceShare < 0.002, "share " + r.LostSurfaceShare);
+            Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
+        }
+
+        [Fact]
+        public void ALostBoss_IsGone_AlsoWithTheBodyBelowIt()
+        {
+            // a boss of 0.4 x 0.4 x 0.2 on the unit box: half way from its top through the body is solid in the result, just below the top is not
+            DMesh3 box = Box(Vector3d.Zero, new Vector3d(.5, .5, .5)), m = new DMesh3(box);
+            MeshEditor.Append(m, Box(new Vector3d(0, 0, 0.6), new Vector3d(.2, .2, .1001)));
+            var r = With(m, box);
+            Assert.Equal(MeshRobustRepair.Losses.OuterSurface, r.ResultLosses);
+            Assert.InRange(r.LostSurfaceShare, 0.07, 0.08);      // its top and sides, 0.48 of 6.64
+        }
+
+        [Fact]
+        public void UnchangedTriangles_AreNotMeasured_AndTheShareIsTheSame()
+        {
+            DMesh3 input = BoxWithFin(1), result = Box(new Vector3d(0.5, 0.5, 0.5), new Vector3d(.5, .5, .5));
+            MeshRobustRepairLostArea.Report all = MeshRobustRepairLostArea.Measure(input, result, 1e-3), some = MeshRobustRepairLostArea.Measure(input, result, 1e-3, true, null, true, 1e-3);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(all.LostOutsideArea), BitConverter.DoubleToInt64Bits(some.LostOutsideArea));
+            Assert.Equal(all.InputArea, some.InputArea);
+            Assert.True(some.Samples > 0 && some.Samples < all.Samples / 2, some.Samples + " of " + all.Samples);
+            MeshRobustRepairLostArea.Report serial = MeshRobustRepairLostArea.Measure(input, result, 1e-3, false, null, true, 1e-3);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(some.LostOpenArea), BitConverter.DoubleToInt64Bits(serial.LostOpenArea));
+            Assert.Equal(0, MeshRobustRepairLostArea.Measure(result, new DMesh3(result), 1e-3, true, null, true, 1e-3).Samples);
+            // (the same corners in another order are the other side of the triangle: its surface is there as well)
+            DMesh3 turned = new DMesh3(result);
+            turned.ReverseOrientation();
+            Assert.Equal(0, MeshRobustRepairLostArea.Measure(result, turned, 1e-3, true, null, true, 1e-3).Samples);
+        }
+
+        [Fact]
+        public void ManyLostSamples_OnlySomeAreLookedAt_TheSharesStay()
+        {
+            // a ball and an open square, both gone, with more samples than are looked at one by one
+            DMesh3 kept = Sphere(1, 12), ball = Sphere(1, 40), input = new DMesh3(kept);
+            MeshTransforms.Translate(ball, new Vector3d(4, 0, 0));
+            MeshEditor.Append(input, ball);
+            const int n = 100;
+            var square = new DMesh3();
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; j <= n; ++j)
+                    square.AppendVertex(new Vector3d(-4 + 3.0 * i / n, 3.0 * j / n, 0.3));
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j) {
+                    int v = i * (n + 1) + j;
+                    square.AppendTriangle(v, v + n + 1, v + n + 2);
+                    square.AppendTriangle(v, v + n + 2, v + 1);
+                }
+            MeshEditor.Append(input, square);
+            int calls = 0;
+            MeshRobustRepairLostArea.Report r = MeshRobustRepairLostArea.Measure(input, kept, 1e-3, false, () => { calls++; return false; }, true, 1e-3);
+            o.WriteLine($"samples {r.Samples} lost {r.LostOutsideArea} open {r.LostOpenArea} moved {r.MovedArea} calls {calls}");
+            Assert.True(r.Samples > 3 * MeshRobustRepairLostArea.MaxSorted / 2, "samples " + r.Samples);
+            Assert.InRange(r.LostOpenArea, 9 * 0.98, 9 * 1.02);
+            Assert.Equal(0.0, r.MovedArea);
+            MeshRobustRepairLostArea.Report parallel = MeshRobustRepairLostArea.Measure(input, kept, 1e-3, true, null, true, 1e-3);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(r.LostOpenArea), BitConverter.DoubleToInt64Bits(parallel.LostOpenArea));
+            // a cancel in the last batch of the looking at
+            int left = calls;
+            Assert.Null(MeshRobustRepairLostArea.Measure(input, kept, 1e-3, false, () => --left == 0, true, 1e-3));
         }
 
         public static IEnumerable<object[]> Names() { return Similarity.Names(); }

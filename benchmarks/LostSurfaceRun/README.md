@@ -4,6 +4,7 @@ Does `MeshRobustRepair.MarkLostSurface` mark right results on real files? Regist
 
 `Program.cs` runs one model per process with two arms: the default repair (`def`) and the solidify grid alone (`grid`).
 A judge that does not use the mark measures each result against the file (its header has the definitions).
+The mark counted here is `OuterSurface`; a row also holds all flags (`flags`, `OpenSurface` = 16) and the share of the open sheets (`open`). The registered run was made before that flag existed: its marks are both together.
 `lost_surface.py` plans, fetches, runs and sums up; its header has the commands. The models are fetched outside the repository. Rows hold ids and numbers only.
 
 **Nothing is gone** if the default repair succeeds, at most 1 % of the file's visible surface is farther than 0.1 % of the diagonal of its largest part (parts whose boxes meet: the scale
