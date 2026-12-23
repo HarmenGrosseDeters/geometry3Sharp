@@ -134,12 +134,7 @@ namespace geometry3Sharp.Tests
             p.Inputs[1] = Box(100, 0.25);
             Assert.True(p.Compute(), p.Error);
             Assert.False(p.Report.RepairVolumeNotConfirmed);
-            var sheet = new DMesh3();
-            foreach (Vector3d v in new[] { new Vector3d(-20, -20, 30), new Vector3d(50, -20, 30), new Vector3d(50, 50, 30), new Vector3d(-20, 50, 30) })
-                sheet.AppendVertex(v);
-            sheet.AppendTriangle(0, 1, 2);
-            sheet.AppendTriangle(0, 2, 3);
-            p = new SolidBooleanPipeline(file, sheet, Ops.Difference) { InputRepair = Modes.AutoRepair, InputRoles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet } };
+            p = new SolidBooleanPipeline(file, Sheet(30), Ops.Difference) { InputRepair = Modes.AutoRepair, InputRoles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet } };
             Assert.False(p.Compute());
             p = new SolidBooleanPipeline(file, Far(), Ops.Union) { InputRepair = Modes.AutoRepairThenRobust };
             Assert.True(p.Compute(), p.Error);
@@ -256,6 +251,163 @@ namespace geometry3Sharp.Tests
                     right++;
                 }
             Assert.True(right >= 12, right + " of 24 right");
+        }
+
+        static SolidBooleanPipeline Run(DMesh3 a, DMesh3 b, Ops op, Modes mode = Modes.AutoRepair)
+        {
+            var p = new SolidBooleanPipeline(a, b, op) { InputRepair = mode };
+            p.Compute();
+            return p;
+        }
+
+        // a small box beside a large ball is less than 1 % of the input, so the copy without it passes: where the operation takes the box alone, the result has nothing of it
+        [Fact]
+        public void ASmallPartThatTheCopyLost_IsRefusedWhereItIsAllOfTheResult()
+        {
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 file = Ball();
+                MeshEditor.Append(file, Cracked(Box(15, 0.33), 5e-6, 1));
+                Func<DMesh3, DMesh3> at = m => Invariance.Transformed(m, s);
+                double small = Math.Pow(0.66, 3);
+                foreach ((SolidBooleanPipeline p, double volume) in new[] { (Run(at(file), at(Box(15, 0.5)), Ops.Intersection), small), (Run(at(Box(15, 0.5)), at(file), Ops.Difference), 1 - small) }) {
+                    if (s.Name.Contains("1e-3, utm")) {       // (so small that far away the rounding of the coordinates closes the cracks)
+                        Assert.True(p.Result != null, p.Error);
+                        Assert.Equal(volume, Invariance.Volume(p.Result) / Math.Pow(s.Scale, 3), 2);
+                        continue;
+                    }
+                    Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
+                    Assert.Contains("does not agree with the inputs as given", p.Error);
+                    Assert.Null(p.Result);
+                }
+                // (with the ball it is a small part that is missing: marked. Without it nothing is)
+                SolidBooleanPipeline all = Run(at(file), at(Far()), Ops.Union), ball = Run(at(file), at(Box(0, 5)), Ops.Intersection);
+                Assert.True(all.Result != null && (s.Name.Contains("1e-3, utm") || all.Report.RepairVolumeNotConfirmed), all.Error);
+                Assert.True(ball.Result != null && !ball.Report.RepairVolumeNotConfirmed, ball.Error);
+                Assert.Equal(1000, Invariance.Volume(ball.Result) / Math.Pow(s.Scale, 3), 4);
+            }
+        }
+
+        static DMesh3 BallAt(double x, double radius)
+        {
+            DMesh3 m = Ball();
+            MeshTransforms.Scale(m, radius / 10);
+            MeshTransforms.Translate(m, new Vector3d(x, 0, 0));
+            return m;
+        }
+
+        static DMesh3 Bowl()
+        {
+            DMesh3 m = Ball();
+            foreach (int t in m.TriangleIndices().ToList())
+                if (m.GetTriCentroid(t).z > 4)
+                    m.RemoveTriangle(t);
+            return m;
+        }
+
+        // nobody knows how a bowl was closed: its copy is not refused, but marked. It is right again where the operation does not come near the opening
+        [Fact]
+        public void ACopyThatMayDiffer_IsMarkedNotRefused()
+        {
+            SolidBooleanPipeline p = Run(Bowl(), Far(), Ops.Union);
+            Assert.True(p.Result != null, p.Error);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+            Assert.DoesNotContain(p.Report.Route, r => r.Change.Contains("another solid than the input"));
+            DMesh3 tool = Box(0, 2);
+            MeshTransforms.Translate(tool, new Vector3d(0, 0, -5));
+            p = Run(Bowl(), tool, Ops.Intersection);
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+            Assert.Equal(64, Invariance.Volume(p.Result), 4);
+        }
+
+        static DMesh3 Sheet(double z)
+        {
+            var sheet = new DMesh3();
+            foreach (Vector3d v in new[] { new Vector3d(-20, -20, z), new Vector3d(50, -20, z), new Vector3d(50, 50, z), new Vector3d(-20, 50, z) })
+                sheet.AppendVertex(v);
+            sheet.AppendTriangle(0, 1, 2);
+            sheet.AppendTriangle(0, 2, 3);
+            return sheet;
+        }
+
+        // most of what differs is at the opening of the bowl, where nothing is clear. The ball that is missing is clear, but only 1.4 % of the solid: the first samples do not show it
+        [Fact]
+        public void TheResult_IsSampledUntilTheClearPointsDecide()
+        {
+            DMesh3 file = Bowl();
+            MeshEditor.Append(file, Cracked(BallAt(20, 2.35), 1e-3, 1));
+            SolidBooleanPipeline p = Run(file, Far(), Ops.Union);
+            Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
+            Assert.Contains("does not agree with the inputs as given", p.Error);
+        }
+
+        // the six sides of a box, each by itself: the weld joins corners that are up to twice its distance apart
+        [Fact]
+        public void SidesAsFarApartAsTheWidestWeldJoins_AreClosed()
+        {
+            DMesh3 box = Box(0, 5), sides = new DMesh3();
+            double apart = 1.1e-6 * box.CachedBounds.DiagonalLength;
+            foreach (int t in box.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero, n = apart * box.GetTriNormal(t);
+                box.GetTriVertices(t, ref a, ref b, ref c);
+                sides.AppendTriangle(sides.AppendVertex(a + n), sides.AppendVertex(b + n), sides.AppendVertex(c + n));
+            }
+            SolidBooleanPipeline p = Run(sides, Far(), Ops.Union);
+            Assert.True(p.Result != null, p.Error);
+            Assert.Equal(1001, Invariance.Volume(p.Result), 2);
+        }
+
+        // a copy that lost a ball and filled what may be a hollow space: the report says both
+        [Fact]
+        public void ALossyCopy_SaysWhatItFilledToo()
+        {
+            DMesh3 file = Box(0, 5);
+            foreach (Vector3d v in new[] { new Vector3d(-1, -1, -1), new Vector3d(1, 1, -1), new Vector3d(1, -1, 1), new Vector3d(-1, 1, 1) })
+                file.AppendVertex(v);
+            int k = file.MaxVertexID - 4;
+            file.AppendTriangle(k, k + 2, k + 1);
+            file.AppendTriangle(k, k + 1, k + 3);
+            MeshEditor.Append(file, Cracked(BallAt(40, 10), 1e-3, 1));
+            SolidBooleanPipeline p = Run(file, Box(0, 6), Ops.Intersection);
+            Assert.True(p.Result != null, p.Error);
+            Assert.Contains("another solid than the input", p.Report.Route.Single(r => r.Name == "InputRepair").Change);
+            Assert.Equal(1, p.Report.RepairedInputs.Single().UnclearHollowSpaces);
+        }
+
+        // MeshRobustRepair makes a new surface: the small ball grows by 9 %. That shows where the operation takes it alone
+        [Fact]
+        public void ARobustCopy_IsMarkedWhereTheResultDiffers()
+        {
+            DMesh3 file = Cracked(Ball(), 7e-3, 1);
+            MeshEditor.Append(file, Cracked(BallAt(15, 0.5), 7e-5, 1));
+            SolidBooleanPipeline small = Run(file, BoxAt(15, 0.65), Ops.Intersection, Modes.AutoRepairThenRobust), all = Run(file, Far(), Ops.Union, Modes.AutoRepairThenRobust);
+            Assert.True(small.Result != null && all.Result != null, small.Error + all.Error);
+            Assert.Equal("MeshRobustRepair", small.Report.RepairedInputs.Single().Method);
+            Assert.True(small.Report.RepairVolumeNotConfirmed);
+            Assert.False(all.Report.RepairVolumeNotConfirmed);
+        }
+
+        // both repairs lose a part, MeshRobustRepair a larger one (the box): the copy that lost less is used
+        [Fact]
+        public void ARobustCopyThatLostMore_IsNotUsed()
+        {
+            DMesh3 file = Ball(), box = BoxAt(24, 2.5);
+            file.RemoveTriangle(3);
+            box.RemoveTriangle(3);
+            MeshEditor.Append(file, box);
+            MeshEditor.Append(file, Cracked(BoxAt(15, 2.5), 2.5e-4, 1));
+            MeshEditor.Append(file, Cracked(BallAt(35, 0.3), 1e-4, 2));
+            SolidBooleanPipeline p = Run(file, BoxAt(24, 6), Ops.Intersection, Modes.AutoRepairThenRobust);
+            Assert.True(p.Result != null, p.Error);
+            Assert.Equal("MeshAutoRepair", p.Report.RepairedInputs.Single().Method);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+            Assert.Equal(125, Invariance.Volume(p.Result), 4);
+        }
+
+        static DMesh3 BoxAt(double x, double half)
+        {
+            DMesh3 m = Box(0, half);
+            MeshTransforms.Translate(m, new Vector3d(x, 0, 0));
+            return m;
         }
     }
 }
