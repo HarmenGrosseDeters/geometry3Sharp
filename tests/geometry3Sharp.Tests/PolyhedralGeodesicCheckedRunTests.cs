@@ -154,14 +154,17 @@ namespace geometry3Sharp.Tests
         // no window may promise more than the true distance allows: here 5-3 and 3-0 bound a slit, and the way from 0 to 5 turns at 4 or 3. The ray over the end of an interval is turned past the parallel
         // to the short edge 5-6, so no ray is near any point of the child there, and the bound by the nearest ray (2 errU) gave it 0.008 instead of 0.22 (found by round 3 of the review of #3453)
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void EveryWindow_AllowsTheTrueDistance_AlsoWhereNoRayReachesTheChild(bool mirrored)
+        [InlineData(false, "01234567")]
+        [InlineData(true, "01234567")]
+        [InlineData(false, "10465327")]         // (numbered so that it is a left child: the side follows the numbers, not the mirror image)
+        [InlineData(true, "10465327")]
+        public void EveryWindow_AllowsTheTrueDistance_AlsoWhereNoRayReachesTheChild(bool mirrored, string numbers)
         {
-            var m = new DMesh3(); foreach (var (x, y) in new[] { (-1.5684864526847377, -8.493079803884029E-07), (-1.5684858363238163, -8.535571396350861E-07), (0.5, -1), (0.8438436455908231, -5.029141902923584E-08), (1, 0), (0, 0), (0.0005730929551646113, 8.032657206058502E-09), (0.5, 1) }) m.AppendVertex(new Vector3d(x, mirrored ? -y : y, 0));
-            foreach (var (a, b, c) in new[] { (0, 1, 3), (0, 2, 1), (1, 2, 3), (3, 2, 4), (5, 3, 4), (5, 4, 6), (5, 6, 7), (6, 4, 7) }) Assert.True((mirrored ? m.AppendTriangle(b, a, c) : m.AppendTriangle(a, b, c)) >= 0);
-            var proven = new PolyhedralGeodesicDistance(m) { MaxWindows = 1, WorkFollowsMaxWindows = false }; Assert.Equal(Ok, proven.Compute(new[] { 0 })); Assert.True(proven.Proven); Assert.InRange(proven.Distance[5], 3.25617, 3.25618);
-            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(Ok, g.Compute(new[] { 0 })); int ends = 0;
+            int N(int v) => numbers[v] - '0'; var m = new DMesh3(); var at0 = new[] { (-1.5684864526847377, -8.493079803884029E-07), (-1.5684858363238163, -8.535571396350861E-07), (0.5, -1), (0.8438436455908231, -5.029141902923584E-08), (1, 0), (0, 0), (0.0005730929551646113, 8.032657206058502E-09), (0.5, 1) };
+            for (int v = 0; v < 8; ++v) { var (x, y) = at0[numbers.IndexOf((char)('0' + v))]; m.AppendVertex(new Vector3d(x, mirrored ? -y : y, 0)); }
+            foreach (var (a, b, c) in new[] { (0, 1, 3), (0, 2, 1), (1, 2, 3), (3, 2, 4), (5, 3, 4), (5, 4, 6), (5, 6, 7), (6, 4, 7) }) Assert.True((mirrored ? m.AppendTriangle(N(b), N(a), N(c)) : m.AppendTriangle(N(a), N(b), N(c))) >= 0);
+            var proven = new PolyhedralGeodesicDistance(m) { MaxWindows = 1, WorkFollowsMaxWindows = false }; Assert.Equal(Ok, proven.Compute(new[] { N(0) })); Assert.True(proven.Proven); Assert.InRange(proven.Distance[N(5)], 3.25617, 3.25618);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(Ok, g.Compute(new[] { N(0) })); int ends = 0;
             foreach (var (a, b, at, largest) in g.WindowEnds()) {
                 double length = m.GetVertex(a).Distance(m.GetVertex(b)), least = Math.Max(proven.Distance[a] - at, proven.Distance[b] - (length - at)) - proven.MaxErrorBound;
                 Assert.True(largest >= least - 1e-12, $"edge {a}-{b} at {at}: {largest} < {least}"); ++ends;
