@@ -360,6 +360,15 @@ namespace geometry3Sharp.Tests
             Assert.True(Solid(r.Mesh, -2.5));
         }
 
+        // every triangle with corners of its own
+        static DMesh3 Loose(DMesh3 m)
+        {
+            var loose = new DMesh3();
+            foreach (int t in m.TriangleIndices())
+                loose.AppendTriangle(loose.AppendVertex(m.GetTriVertex(t, 0)), loose.AppendVertex(m.GetTriVertex(t, 1)), loose.AppendVertex(m.GetTriVertex(t, 2)));
+            return loose;
+        }
+
         static DMesh3 Reversed(DMesh3 m)
         {
             m.ReverseOrientation();
@@ -593,6 +602,34 @@ namespace geometry3Sharp.Tests
             Assert.Null(MeshRobustRepairHollows.WithWalls(reading, given, Box(0, 5, 2), true, () => false));
             MeshRobustRepairHollows.Count(reading, reading, Box(0, 5, 2), out filled, out _);
             Assert.Equal(1, filled);
+            // solid in the file as given, but without another side of the wall there: no evidence against the space
+            MeshRobustRepairHollows.Count(reading, Box(0, 5, 6), Box(0, 5, 2), out filled, out _);
+            Assert.Equal(1, filled);
+        }
+
+        // the weld may have moved the vertices of the one side a little: the other side is then beside it, not on it
+        [Fact]
+        public void TheOtherSideALittleBesideTheWall_IsTheOtherSide()
+        {
+            DMesh3 reading = Joined(Box(0, 5, 6), Ball(1, 2, false)), other = Ball(1, 2, true);
+            var rnd = new Random(3);
+            foreach (int vid in other.VertexIndices())
+                other.SetVertex(vid, other.GetVertex(vid) + 1e-3 * new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5));
+            foreach (Similarity sim in Similarity.All()) {
+                MeshRobustRepairHollows.Count(Invariance.Transformed(reading, sim), Invariance.Transformed(Joined(reading, other), sim), Invariance.Transformed(Box(0, 5, 2), sim), out int filled, out _);
+                Assert.True(filled == 0, sim.ToString());
+            }
+        }
+
+        // a loose ball fills most of the space and runs the other way close to the wall, but it is not the other side of the wall. Two of five wall triangles are turned
+        [Fact]
+        public void ABallCloseToATurnedWall_IsNotTheOtherSideOfIt()
+        {
+            DMesh3 wall = Ball(0, 2, false), turned = new DMesh3(wall), body = Box(0, 5, 6), ball = Ball(0, 1.9, true);
+            foreach (int t in wall.TriangleIndices().Where(t => t % 5 < 2))
+                turned.ReverseTriOrientation(t);
+            MeshRobustRepairHollows.Count(Joined(body, wall, ball), Joined(body, turned, ball), Box(0, 5, 2), out int filled, out _);
+            Assert.Equal(1, filled);
         }
 
         // the tops of the dents lie in the plane of the face up to the rounding only: a cut there would leave films without a thickness, which overlap each other
@@ -757,6 +794,41 @@ namespace geometry3Sharp.Tests
                 turned.ReverseTriOrientation(t);
             MeshRobustRepairHollows.Count(Joined(body, wall), Joined(body, turned), Box(0, 5, 2), out int filled, out int unclear);
             Assert.Equal("1 0", filled + " " + unclear);
+        }
+
+        // up to nearly half of them, at random or all on one side: the file as given reads solid in the space from 3/8 on, and only half would leave open which side is solid
+        [Theory]
+        [InlineData(0.3, false)]
+        [InlineData(0.35, false)]
+        [InlineData(0.45, false)]
+        [InlineData(0.35, true)]
+        [InlineData(0.45, true)]
+        public void AWallWithManyTurnedTriangles_StaysEmpty(double share, bool oneSide)
+        {
+            for (int seed = 0; seed < 4; ++seed) {
+                DMesh3 body = Box(0, 5, 4), wall = seed % 2 == 0 ? Ball(0.5, 2, false) : Reversed(Box(0.5, 2, 4)), turned = new DMesh3(wall);
+                var rnd = new Random(seed);
+                int[] order = wall.TriangleIndices().OrderBy(t => oneSide ? wall.GetTriCentroid(t).x : rnd.NextDouble()).ToArray();
+                foreach (int t in order.Take((int)(share * order.Length)))
+                    turned.ReverseTriOrientation(t);
+                MeshRobustRepairHollows.Count(Joined(body, wall), Joined(body, turned), Box(0, 5, 2), out int filled, out int unclear);
+                Assert.Equal("1 0", filled + " " + unclear);
+                if (seed > 1)
+                    continue;
+                var r = new MeshRobustRepair(Loose(Joined(body, turned))) { ExactResolve = false, SolidifyResolution = 32, SkipSolidifyForTests = true, WrapRelativeAlpha = 20 };
+                Assert.True(r.Apply(), seed + ": " + r.ResultReason);
+                AssertClean(r.Mesh);
+                Assert.InRange(new DMeshAABBTree3(r.Mesh, true).WindingNumber(new Vector3d(0.6, 0.7, 0.8)), -0.1, 0.1);
+            }
+        }
+
+        // a ball in the space that the file itself has inside out: no wall of a space, because nothing around it is solid, so the space comes back with the ball as a body
+        [Fact]
+        public void ABallInsideOutInTheFile_InTheSpace_IsABody()
+        {
+            DMesh3 back = PutBack(Joined(Box(0, 5, 4), Ball(0, 3, false), Ball(0, 1.5, false)), Box(0, 5, 2));
+            AssertClean(back);
+            Assert.Equal(1000 - Invariance.Volume(Ball(0, 3, true)) + Invariance.Volume(Ball(0, 1.5, true)), Invariance.Volume(back), 6);
         }
 
         // the same for the space in a body in a space: it is no solid that has to be kept

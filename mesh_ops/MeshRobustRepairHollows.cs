@@ -81,6 +81,13 @@ namespace gs
                 AxisAlignedBox3d box = shells[k].Box;
                 var rnd = new Random(1 + 7919 * k);
                 int hollow = 0, hollowFilled = 0, hollowOutward = 0, same = 0, sameFilled = 0, outside = 0, solidAsGiven = 0;
+                // (the file as given has a say against a hollow space only where it has another side of the wall. Asked when first needed: most walls never do)
+                int otherSide = -1;
+                Func<bool> twoSides = () => {
+                    if (otherSide < 0)
+                        otherSide = runs_the_other_way(reading, shells[k].Triangles, givenTree) ? 1 : 0;
+                    return otherSide == 1;
+                };
                 Action<Vector3d> look = (p) => {
                     double w = own.FastWindingNumber(p);
                     if (Math.Abs(w) < 0.75)
@@ -92,16 +99,15 @@ namespace gs
                         return;
                     }
                     // (what the file as given has solid is no hollow space: the weld can keep only one of two sides)
-                    if (emptyAsGiven || (Math.Abs(all) <= 0.25 && givenTree.FastWindingNumber(p) < 0.5)) {
+                    if (emptyAsGiven || (Math.Abs(all) <= 0.25 && (givenTree.FastWindingNumber(p) < 0.5 || twoSides() == false))) {
                         ++hollow;
                         if (solid(p)) ++hollowFilled;
                         if (w > 0) ++hollowOutward;
                     } else if (w * rest > 0) {
                         ++same;
                         if (solid(p)) ++sameFilled;
-                    } else if (givenTree.FastWindingNumber(p) > 0.75) {
-                        // (the weld has turned a part, joined two sides that both run inward, or kept the inward one of two sides only. Not from 1/2 on: a few turned
-                        // triangles in the wall of a real space can bring the file as given there)
+                    } else if (givenTree.FastWindingNumber(p) > 0.75 && twoSides()) {
+                        // (the weld has turned a part, joined two sides that both run inward, or kept the inward one of two sides only)
                         ++solidAsGiven;
                     }
                 };
@@ -134,6 +140,36 @@ namespace gs
                 if ((shells[k].Kind == Kinds.HollowFilled || shells[k].Kind == Kinds.HollowKept) && (lies_on_others(tree, component, shells[k]) || (shells[k].Outward && in_an_inward_shell(reading, shells, k))))
                     shells[k].Kind = Kinds.None;
             return shells;
+        }
+
+        // does the file as given have, for more than half of the area of these triangles of the reading, a triangle at the same place that runs the other way? A body that the weld has turned
+        // and one that is stored with two sides have it nearly everywhere, the wall of a real hollow space with some triangles turned has it for those only. By the centroids: the other side
+        // can have other diagonals. The distance is what the weld may move, a hundredth of an edge
+        static bool runs_the_other_way(DMesh3 reading, int[] triangles, DMeshAABBTree3 givenTree)
+        {
+            DMesh3 given = givenTree.Mesh;
+            double other = 0, all = 0;
+            foreach (int t in triangles) {
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                reading.GetTriVertices(t, ref a, ref b, ref c);
+                double area = MathUtil.Area(a, b, c);
+                if (!(area > 0))
+                    continue;
+                all += area;
+                Vector3d at = (a + b + c) / 3, normal = MathUtil.Normal(a, b, c);
+                double near = 0.02 * Math.Sqrt(Math.Min(a.DistanceSquared(b), Math.Min(b.DistanceSquared(c), c.DistanceSquared(a))));
+                bool found = false;
+                givenTree.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
+                    NextBoxDF = (box, depth) => found == false && box.Distance(at) <= near,
+                    NextTriangleF = (g) => {
+                        if (found == false && given.GetTriNormal(g).Dot(normal) < -0.9)
+                            found = MeshQueries.TriDistanceSqr(given, g, at) <= near * near;
+                    }
+                });
+                if (found)
+                    other += area;
+            }
+            return 2 * other > all;
         }
 
         // is shell k in the space of another shell? If k runs outward it is then a body in that space, also where a body around both with large holes does not reach with its winding number
@@ -228,7 +264,7 @@ namespace gs
                 wallOf[wall] = s.Triangles;
             }
             // (what is solid in the spaces: the result without the walls' solids would lose it)
-            List<Inside> insides = solids_in(reading, given, shells, walls, wallOf);
+            List<Inside> insides = solids_in(reading, shells, walls, wallOf);
             // (a wall with a pillar from floor to ceiling in it, or with a body that is there twice or crosses another: put_back takes only bodies that lie apart)
             var through = new HashSet<DMesh3>();
             foreach (Inside s in insides)
@@ -328,7 +364,7 @@ namespace gs
             public readonly MeshConnectedComponents Comps;
             public readonly AxisAlignedBox3d[] Boxes;
             readonly Part[] parts;      // null for a component that is not asked for
-            readonly DMeshAABBTree3 readingTree, givenTree;
+            readonly DMeshAABBTree3 readingTree;
             readonly ConcurrentDictionary<Index2i, bool> contains = new ConcurrentDictionary<Index2i, bool>(), on = new ConcurrentDictionary<Index2i, bool>();
             sealed class Part
             {
@@ -338,14 +374,13 @@ namespace gs
             }
 
             // spaces: the boxes in which it is asked
-            public Material(DMesh3 mesh, DMesh3 given, List<AxisAlignedBox3d> spaces)
+            public Material(DMesh3 mesh, List<AxisAlignedBox3d> spaces)
             {
                 Mesh = mesh;
                 Comps = new MeshConnectedComponents(mesh);
                 Comps.FindConnectedT();
                 parts = new Part[Comps.Count];
                 readingTree = with_winding(mesh);
-                givenTree = with_winding(given);
                 Boxes = new AxisAlignedBox3d[Comps.Count];
                 for (int i = 0; i < Boxes.Length; ++i) {
                     Boxes[i] = AxisAlignedBox3d.Empty;
@@ -361,11 +396,11 @@ namespace gs
 
             public DMeshAABBTree3 Tree(int i) { return parts[i].Tree; }
 
-            // does a part of component i run inward by the weld alone?
+            // does a part of component i run inward with nothing solid around it?
             public bool Turned(int i) { return parts[i].Turned; }
 
-            // the winding number of component i at p. The weld can turn a part of a shell the wrong way round, eg one of two bodies that touch: where a component runs
-            // inward and the reading is negative, but the file as given is solid, it counts as outward
+            // the winding number of component i at p. The weld can turn a part of a shell the wrong way round, eg one of two bodies that touch: where a component runs inward and nothing
+            // around it is solid (the reading is negative), it is no wall and counts as outward. So does a body that is inside out in the file
             public double Number(int i, Vector3d p)
             {
                 double w = Tree(i).FastWindingNumber(p);
@@ -379,15 +414,15 @@ namespace gs
                 // (by the majority of up to Points random points)
                 AxisAlignedBox3d box = Boxes[i];
                 var rnd = new Random(1);
-                int inward = 0, solid = 0;
+                int inward = 0, negative = 0;
                 for (int k = 0; k < 512 && inward < Points; ++k) {
                     var p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
                     if (part.Tree.FastWindingNumber(p) > -0.75)
                         continue;
                     ++inward;
-                    if (readingTree.FastWindingNumber(p) <= -0.5 && givenTree.FastWindingNumber(p) > 0.5) ++solid;
+                    if (readingTree.FastWindingNumber(p) <= -0.5) ++negative;
                 }
-                part.Turned = 2 * solid > inward;
+                part.Turned = 2 * negative > inward;
                 return part;
             }
 
@@ -465,9 +500,9 @@ namespace gs
         }
 
         // the solids in the spaces of the walls, except a body around one. wallOf: the walls' own triangles. Sets the kind of the bodies that lie apart in shells
-        static List<Inside> solids_in(DMesh3 m, DMesh3 given, Shell[] shells, List<DMesh3> walls, Dictionary<DMesh3, int[]> wallOf)
+        static List<Inside> solids_in(DMesh3 m, Shell[] shells, List<DMesh3> walls, Dictionary<DMesh3, int[]> wallOf)
         {
-            var file = new Material(m, given, walls.ConvertAll(wall => wall.CachedBounds));
+            var file = new Material(m, walls.ConvertAll(wall => wall.CachedBounds));
             var componentOf = new Dictionary<int, int>();
             for (int i = 0; i < file.Boxes.Length; ++i)
                 componentOf[file.Comps[i].Indices[0]] = i;
