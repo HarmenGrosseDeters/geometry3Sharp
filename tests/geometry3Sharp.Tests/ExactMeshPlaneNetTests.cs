@@ -222,7 +222,7 @@ namespace geometry3Sharp.Tests
             if (Volume(tool) < 0) tool.ReverseOrientation();
             var path = new[] { Vector3d.Zero, new Vector3d(0, 0, 30), new Vector3d(1.5, 0, 30), new Vector3d(1.5, 0, 0) };
             var ops = new List<ExactMeshBoolean>();
-            var plain = new ExactMeshSweptVolume(tool, path) { BooleanCreatedHook = b => { lock (ops) ops.Add(b); } };
+            var plain = new ExactMeshSweptVolume(tool, path) { MergePlanes = false, BooleanCreatedHook = b => { lock (ops) ops.Add(b); } };
             Assert.True(plain.Compute(), plain.Error);
             long before = ops.Sum(b => b.Counts["points"]);
             ops.Clear();
@@ -373,7 +373,7 @@ namespace geometry3Sharp.Tests
             DMesh3 tool = TurnedComb(12, angleDeg);
             var path = new List<Vector3d>() { Vector3d.Zero };
             for (int i = 0; i < ways; ++i) path.Add(path[i] + (i % 2 == 0 ? new Vector3d(0.25, 0, 0) : new Vector3d(0, 0.25, 0)));
-            var plain = new ExactMeshSweptVolume(tool, path.ToArray());
+            var plain = new ExactMeshSweptVolume(tool, path.ToArray()) { MergePlanes = false };
             var op = new ExactMeshSweptVolume(tool, path.ToArray()) { MergePlanes = true };
             long[] pieces = new long[2];
             for (int k = 0; k < 2; ++k) {
@@ -404,7 +404,7 @@ namespace geometry3Sharp.Tests
         public void Sweep_InBatches_IsTheSameSolid()
         {
             DMesh3 tool = Gear(5, false);
-            var plain = new ExactMeshSweptVolume(tool, stairs) { BatchSegments = 1 };
+            var plain = new ExactMeshSweptVolume(tool, stairs) { BatchSegments = 1, MergePlanes = false };
             var op = new ExactMeshSweptVolume(tool, stairs) { BatchSegments = 1, MergePlanes = true };
             var ops = new List<ExactMeshBoolean>();
             op.BooleanCreatedHook = b => ops.Add(b);
@@ -564,7 +564,7 @@ namespace geometry3Sharp.Tests
             }
             // (a short path keeps a part of the cavity)
             Vector3d[] path = cavity ? stairs.Take(3).Select(p => 0.25 * p).ToArray() : stairs;
-            var plain = new ExactMeshSweptVolume(tool, path);
+            var plain = new ExactMeshSweptVolume(tool, path) { MergePlanes = false };
             var ops = new List<ExactMeshBoolean>();
             plain.BooleanCreatedHook = b => { lock (ops) ops.Add(b); };
             Assert.True(plain.Compute(), plain.Error);
@@ -672,11 +672,11 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Sweep_WithGroups_IsNotMerged_AndTheMergeIsOffByDefault()
+        public void Sweep_WithGroups_IsNotMerged_AndTheMergeIsOnByDefault()
         {
             DMesh3 tool = Gear(5, false);
-            Assert.False(new ExactMeshSweptVolume().MergePlanes);
-            var plain = new ExactMeshSweptVolume(tool, stairs) { TrackSegmentGroups = true };
+            Assert.True(new ExactMeshSweptVolume().MergePlanes);
+            var plain = new ExactMeshSweptVolume(tool, stairs) { TrackSegmentGroups = true, MergePlanes = false };
             var op = new ExactMeshSweptVolume(tool, stairs) { TrackSegmentGroups = true, MergePlanes = true };
             Assert.True(plain.Compute(), plain.Error);
             Assert.True(op.Compute(), op.Error);

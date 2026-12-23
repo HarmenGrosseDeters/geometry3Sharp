@@ -21,8 +21,10 @@ namespace g3
     /// The certificate of one triangle against a candidate list follows the cascading bounds of Sacht and Jacobson
     /// (SGP 2024), as TriangleDeviationBounds does against a tree: the distance to one triangle is convex, so its maximum
     /// over a triangle is at a corner; otherwise the largest corner distance plus the covering radius; otherwise split
-    /// into 4, up to maxDepth levels; a corner farther than eps from every candidate refuses. Floating point, like
-    /// IsWithin (no explicit rounding term).
+    /// into 4, up to maxDepth levels; a corner farther than eps from every candidate refuses. Before the first split the
+    /// triangle is cut along the edges of the candidates instead (cut_along_candidates), which decides nearly all of them
+    /// with a few parts where the splitting needs thousands (a triangle much larger than eps across the edge between two
+    /// output triangles). Floating point, like IsWithin (no explicit rounding term).
     ///
     /// Use: Check() before a collapse (no state is changed), Commit() right after the collapse that Check() accepted,
     /// with the same arguments and nothing else changed in between. Not thread-safe; Check() runs the per-input
@@ -214,30 +216,44 @@ namespace g3
         /// <summary>
         /// is every point of the triangle (p0, p1, p2) within eps of the union of tris? Conservative (false if that cannot
         /// be shown with maxDepth levels of subdivision). used gets the indices into tris of the triangles the
-        /// certificate relied on (the triangle is within eps of their union), possibly with repeats.
+        /// certificate relied on (the triangle is within eps of their union), possibly with repeats. maxParts: the most parts the
+        /// cuts may make before the subdivision takes over (0: twice the candidates plus 8).
         /// </summary>
-        internal static bool Within(Vector3d p0, Vector3d p1, Vector3d p2, List<Triangle3d> tris, double eps, int maxDepth, List<int> used)
+        internal static bool Within(Vector3d p0, Vector3d p1, Vector3d p2, List<Triangle3d> tris, double eps, int maxDepth, List<int> used, int maxParts = 0)
         {
             int n = tris.Count;
             if (n == 0) return false;
-            double[] d0 = distances(p0, tris), d1 = distances(p1, tris), d2 = distances(p2, tris);
-            return within(p0, p1, p2, d0, d1, d2, tris, eps, maxDepth, used);
+            var c = new Candidates { Tris = tris, Ids = new int[n], MaxParts = maxParts };
+            for (int k = 0; k < n; ++k) c.Ids[k] = k;
+            return within(ref p0, ref p1, ref p2, distances(ref p0, ref c), distances(ref p1, ref c), distances(ref p2, ref c), ref c, eps, maxDepth, true, used);
         }
 
-        static double[] distances(Vector3d p, List<Triangle3d> tris)
+        // some of the candidates of a certificate: Ids are indices into Tris
+        struct Candidates
         {
-            var d = new double[tris.Count];
-            for (int k = 0; k < d.Length; ++k) {
-                Triangle3d t = tris[k];
-                d[k] = Math.Sqrt(DistPoint3Triangle3.DistanceSqr(ref p, ref t, out Vector3d _, out Vector3d _));
-            }
+            public List<Triangle3d> Tris;
+            public int[] Ids;
+            public int MaxParts;
+        }
+
+        static double distance(ref Vector3d p, List<Triangle3d> tris, int id)
+        {
+            Triangle3d t = tris[id];
+            return Math.Sqrt(DistPoint3Triangle3.DistanceSqr(ref p, ref t, out Vector3d _, out Vector3d _));
+        }
+
+        static double[] distances(ref Vector3d p, ref Candidates c)
+        {
+            var d = new double[c.Ids.Length];
+            for (int k = 0; k < d.Length; ++k)
+                d[k] = distance(ref p, c.Tris, c.Ids[k]);
             return d;
         }
 
-        static bool within(Vector3d p0, Vector3d p1, Vector3d p2, double[] d0, double[] d1, double[] d2,
-            List<Triangle3d> tris, double eps, int depthLeft, List<int> used)
+        static bool within(ref Vector3d p0, ref Vector3d p1, ref Vector3d p2, double[] d0, double[] d1, double[] d2,
+            ref Candidates c, double eps, int depthLeft, bool whole, List<int> used)
         {
-            int n = tris.Count;
+            int n = c.Ids.Length;
             int i0 = argmin(d0), i1 = argmin(d1), i2 = argmin(d2);
             // (a NaN distance is never accepted: every test below is false for it)
             if (!(d0[i0] <= eps) || !(d1[i1] <= eps) || !(d2[i2] <= eps))
@@ -245,25 +261,126 @@ namespace g3
             // the distance to one triangle is convex: its maximum over the triangle is at a corner
             for (int k = 0; k < n; ++k) {
                 if (Math.Max(d0[k], Math.Max(d1[k], d2[k])) <= eps) {
-                    used.Add(k);
+                    used.Add(c.Ids[k]);
                     return true;
                 }
             }
             // every point is within the covering radius of a corner, and each corner within its distance of its nearest
-            double e01 = p0.Distance(p1), e12 = p1.Distance(p2), e20 = p2.Distance(p0);
+            double radius = TriangleDeviationBounds.covering_radius(p0.Distance(p1), p1.Distance(p2), p2.Distance(p0));
             double dmax = Math.Max(d0[i0], Math.Max(d1[i1], d2[i2]));
-            if (dmax + TriangleDeviationBounds.covering_radius(e01, e12, e20) <= eps) {
-                used.Add(i0); used.Add(i1); used.Add(i2);
+            if (dmax + radius <= eps) {
+                used.Add(c.Ids[i0]); used.Add(c.Ids[i1]); used.Add(c.Ids[i2]);
                 return true;
             }
             if (depthLeft <= 0)
                 return false;
+            // a candidate farther than eps + radius from all corners is farther than eps from every point of the triangle: it decides nothing below
+            Candidates near = c;
+            double reach = (eps + radius) * (1 + 1e-9);
+            int kept = 0;
+            for (int k = 0; k < n; ++k)
+                if (!(Math.Min(d0[k], Math.Min(d1[k], d2[k])) > reach)) kept++;
+            if (kept < n) {
+                near.Ids = new int[kept];
+                double[] a0 = d0, a1 = d1, a2 = d2;
+                d0 = new double[kept]; d1 = new double[kept]; d2 = new double[kept];
+                for (int k = 0, m = 0; k < n; ++k)
+                    if (!(Math.Min(a0[k], Math.Min(a1[k], a2[k])) > reach)) {
+                        near.Ids[m] = c.Ids[k];
+                        d0[m] = a0[k]; d1[m] = a1[k]; d2[m] = a2[k];
+                        m++;
+                    }
+            }
+            if (whole) {
+                int decided = cut_along_candidates(ref p0, ref p1, ref p2, ref near, eps, used);
+                if (decided >= 0) return decided > 0;
+            }
             Vector3d m01 = 0.5 * (p0 + p1), m12 = 0.5 * (p1 + p2), m20 = 0.5 * (p2 + p0);
-            double[] e0 = distances(m01, tris), e1 = distances(m12, tris), e2 = distances(m20, tris);
-            return within(p0, m01, m20, d0, e0, e2, tris, eps, depthLeft - 1, used)
-                && within(m01, p1, m12, e0, d1, e1, tris, eps, depthLeft - 1, used)
-                && within(m20, m12, p2, e2, e1, d2, tris, eps, depthLeft - 1, used)
-                && within(m01, m12, m20, e0, e1, e2, tris, eps, depthLeft - 1, used);
+            double[] e0 = distances(ref m01, ref near), e1 = distances(ref m12, ref near), e2 = distances(ref m20, ref near);
+            return within(ref p0, ref m01, ref m20, d0, e0, e2, ref near, eps, depthLeft - 1, false, used)
+                && within(ref m01, ref p1, ref m12, e0, d1, e1, ref near, eps, depthLeft - 1, false, used)
+                && within(ref m20, ref m12, ref p2, e2, e1, d2, ref near, eps, depthLeft - 1, false, used)
+                && within(ref m01, ref m12, ref m20, e0, e1, e2, ref near, eps, depthLeft - 1, false, used);
+        }
+
+        // The triangle cut along the edges of the candidates below it: the part over a candidate is convex and its distance to that candidate too, so its
+        // corners decide it. As many parts as candidates lie below the triangle, where the subdivision goes down to the size of eps all along their edges.
+        // 1: covered, 0: a point of the triangle is farther than eps from every candidate, -1: not decided (the subdivision decides)
+        static int cut_along_candidates(ref Vector3d p0, ref Vector3d p1, ref Vector3d p2, ref Candidates c, double eps, List<int> used)
+        {
+            int n = c.Ids.Length, start = used.Count, budget = c.MaxParts > 0 ? c.MaxParts : 2 * n + 8;
+            var parts = new Stack<Vector3d[]>();
+            parts.Push(new Vector3d[] { p0, p1, p2 });
+            while (parts.Count > 0) {
+                Vector3d[] part = parts.Pop();
+                Vector3d center = Vector3d.Zero;
+                for (int i = 0; i < part.Length; ++i) center += part[i] / part.Length;
+                int near = -1;
+                double dmin = double.MaxValue;
+                for (int k = 0; k < n; ++k) {
+                    double d = distance(ref center, c.Tris, c.Ids[k]);
+                    if (d < dmin) { dmin = d; near = k; }
+                }
+                if (!(dmin <= eps) || --budget < 0) {
+                    used.RemoveRange(start, used.Count - start);
+                    return (dmin <= eps) ? -1 : 0;
+                }
+                int id = c.Ids[near];
+                if (holds(part, c.Tris, id, eps) == false) {
+                    // what lies beyond an edge of the candidate is for its neighbours
+                    Triangle3d t = c.Tris[id];
+                    part = cut(part, ref t.V0, ref t.V1, ref t.V2, parts);
+                    if (part != null) part = cut(part, ref t.V1, ref t.V2, ref t.V0, parts);
+                    if (part != null) part = cut(part, ref t.V2, ref t.V0, ref t.V1, parts);
+                    if (part == null || holds(part, c.Tris, id, eps) == false) {
+                        used.RemoveRange(start, used.Count - start);
+                        return -1;
+                    }
+                }
+                used.Add(id);
+            }
+            return 1;
+        }
+
+        static bool holds(Vector3d[] part, List<Triangle3d> tris, int id, double eps)
+        {
+            for (int i = 0; i < part.Length; ++i)
+                if (!(distance(ref part[i], tris, id) <= eps)) return false;
+            return true;
+        }
+
+        // the side of the convex polygon on which c lies, of the plane through a and b that is perpendicular to the triangle a b c (null: nothing there);
+        // otherwise the other side goes to beyond. A corner on the plane (up to rounding) belongs to both, so the two sides always cover the polygon
+        static Vector3d[] cut(Vector3d[] part, ref Vector3d a, ref Vector3d b, ref Vector3d c, Stack<Vector3d[]> beyond)
+        {
+            Vector3d ab = b - a, ac = c - a;
+            double length = ab.Length;
+            if (!(length > 0)) return null;
+            Vector3d u = ab / length, m = ac - ac.Dot(u) * u;
+            double zero = 1e-12 * length * m.Length;
+            int n = part.Length, inside = 0, outside = 0;
+            var side = new double[n];
+            for (int i = 0; i < n; ++i) {
+                double s = m.Dot(part[i] - a);
+                side[i] = (Math.Abs(s) <= zero) ? 0 : s;
+                if (side[i] > 0) inside++;
+                else if (side[i] < 0) outside++;
+            }
+            if (outside == 0) return part;
+            if (inside == 0) return null;
+            var kept = new List<Vector3d>(n + 1);
+            var rest = new List<Vector3d>(n + 1);
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1 == n) ? 0 : i + 1;
+                if (!(side[i] < 0)) kept.Add(part[i]);
+                if (!(side[i] > 0)) rest.Add(part[i]);
+                if ((side[i] > 0 && side[j] < 0) || (side[i] < 0 && side[j] > 0)) {
+                    Vector3d x = part[i] + (side[i] / (side[i] - side[j])) * (part[j] - part[i]);
+                    kept.Add(x); rest.Add(x);
+                }
+            }
+            beyond.Push(rest.ToArray());
+            return kept.ToArray();
         }
 
         static int argmin(double[] d)
