@@ -782,24 +782,32 @@ namespace g3
 
         internal bool AbsorbCopies { get; set; } = true;      // (for the tests: false is the state before #3346, also in the skip of a block and in LimitByPaths)
         internal long Absorbed { get; private set; }          // (diagnostics: windows, or pieces of them, taken in by Absorb in the last Compute)
-        internal const double CopyDistance = 0.5, CopyXiFactor = 4;
+        internal List<(int A, double AtA, int B, double AtB, double Cover)> JoinLog { get; set; }      // (for the tests: the joined windows that wait, with the ends of the edge they reach (or -1) and their values there)
+        internal const double CopyDistance = 0.5, CopyErrorFactor = 4;
 
         // Copies that the merge above leaves apart (GEODESICS.md A.16, #3346): one origin, and either an Xi above xiCap, or positions farther apart than delta but not farther than
         // half their own error P, so that nothing tells them apart. Every column of needles splits a window into two of them, so left alone they double from column to column. b takes the piece of
-        // win in and carries win's Cover, E and P; its Xi only if its interval grows, since realisability speaks of b alone where it does not. Not where that would make either Xi more than
-        // CopyXiFactor times larger. A propagated b takes a piece inside its interval, and only if it already carries as much (its children are made).
+        // win in and carries win's Cover, E and P; its Xi only if its interval grows, since realisability speaks of b alone where it does not. Only windows known about equally
+        // well join: the joined Xi and P are at most CopyErrorFactor times the smaller one (or delta). Else a good window arrives as one that is a little too
+        // long with a large Cover, a vertex with a slightly smaller value rejects it, and that Cover is lost there. This keeps the loss rare and small, it does not exclude it: the gap #2244 of
+        // SetDist stays open for joined windows too, with a Cover of up to xiCap (A.16).
+        // No join either that an end of the edge would have to pass on by emitting again: through a close neighbour that comes back to it, a little larger each time, until nothing joins.
+        // A propagated b takes a piece inside its interval, and only if it already carries as much (its children are made).
         // Returns whether b changed
         bool Absorb(int cur, ref Window b, in Window win, ref List<(double l, double r)> segs, int e, int side)
         {
-            var keep = segB; keep.Clear(); double L = elen[e];
-            int taken = TakeCopy(ref b, in win, segs, keep, L, delta, xiCap, cEps);
+            var keep = segB; keep.Clear(); double L = elen[e]; int va = edgeA[e], vb = edgeB[e]; Window joined = b;
+            int taken = TakeCopy(ref joined, in win, segs, keep, L, delta, xiCap, cEps);
             if (taken == 0) return false;
-            Absorbed += taken; segB = segs; segA = keep; segs = keep;
+            bool toA = joined.B0 <= EP(joined, 0, L), toB = joined.B1 >= L - EP(joined, L, L);
+            if (joined.Side >= 0 && ((toA && EmittedWithLess(va, FAt(joined, 0), joined.Cover)) || (toB && EmittedWithLess(vb, FAt(joined, L), joined.Cover)))) return false;
+            b = joined; Absorbed += taken; segB = segs; segA = keep; segs = keep;
             if (b.Side < 0) return false;
+            JoinLog?.Add((b.B0 <= 0 ? va : -1, FAt(b, 0), b.B1 >= L ? vb : -1, FAt(b, L), b.Cover));
             Push(cur, LowerKey(b));
             RecordEnds(ref b, e, side);
-            if (b.B0 <= EP(b, 0, L)) RaiseCover(edgeA[e], FAt(b, 0), b.Cover);
-            if (b.B1 >= L - EP(b, L, L)) RaiseCover(edgeB[e], FAt(b, L), b.Cover);
+            if (toA) cov[va] = RaisedCover(cov[va], dist[va], FAt(b, 0), b.Cover);
+            if (toB) cov[vb] = RaisedCover(cov[vb], dist[vb], FAt(b, L), b.Cover);
             return true;
         }
 
@@ -809,9 +817,10 @@ namespace g3
             double dp = Hyp(b.Sx - win.Sx, b.Sy - win.Sy), ds = Math.Abs(b.Sigma - win.Sigma), near = CopyRange(b.P, win.P, delta);
             if (!(dp <= near && ds <= near)) return 0;
             double cover = Math.Max(b.Cover, win.Cover + dp + ds), end = MergedEndError(in b, in win, len, dp, cEps), pos = Math.Max(b.P, win.P + dp);
+            if (pos > CopyErrorFactor * Math.Max(Math.Min(b.P, win.P), delta)) return 0;
             bool pending = b.Side >= 0;
             if (cover > cap || (!pending && !CarriesAsMuch(b.Cover, b.E, b.P, cover, end, pos))) return 0;
-            double xiWin = win.Xi + dp + ds, most = CopyXiFactor * Math.Min(b.Xi, win.Xi); int taken = 0;
+            double xiWin = win.Xi + dp + ds, most = CopyErrorFactor * Math.Min(b.Xi, win.Xi); int taken = 0;
             foreach (var sg in segs) {
                 double x = XiWithPiece(b.B0, b.B1, b.Xi, sg.l, sg.r, xiWin, pending);
                 if (!(x <= most)) { keep.Add(sg); continue; }
@@ -849,22 +858,13 @@ namespace g3
             return around ? xiWin : Math.Max(xi, xiWin);
         }
 
-        // The overshoot bound of a vertex at `dist`, whose covering candidate is worth d with the bound cover (d >= dist)
+        // The overshoot bound of a vertex at `dist`, whose covering candidate is worth d with the bound cover (d >= dist): cover less what d lies above dist, rounded up
         internal static double RaisedCover(double cov, double dist, double d, double cover) => Math.Max(cov, ExactInterval.Up(cover - ExactInterval.Down(d - dist)));
 
         static double CopyRange(double p0, double p1, double delta) => Math.Max(delta, CopyDistance * Math.Max(p0, p1));
 
-        // the window that covers v's shortest path was taken in by one that gave v the value d before: v's overshoot is at most cover less what d lies above dist[v]. A v that has emitted
-        // with less does so again, with four times the bound (as in CarryFan): its own windows can come back to it with a little more each time. No slack: an emission's is spent on the dropped fan
-        void RaiseCover(int v, double d, double cover)
-        {
-            if (!(dist[v] < double.PositiveInfinity)) return;
-            double c = RaisedCover(cov[v], dist[v], d, cover);
-            if (!(c > cov[v])) return;
-            bool again = c > sent[v] && kind[v] == 1 && emitted[v] < double.PositiveInfinity;
-            cov[v] = again ? 4 * c : c;
-            if (again) { emitted[v] = double.PositiveInfinity; Push(~v, dist[v]); }
-        }
+        // Whether v's last emission carried less than v's cov is with a candidate of value d and bound cover
+        bool EmittedWithLess(int v, double d, double cover) => kind[v] == 1 && emitted[v] < double.PositiveInfinity && RaisedCover(cov[v], dist[v], d, cover) > sent[v];
 
         // The angular error of the rays of the window b after a merge with w (GEODESICS.md A.7 "Merging"): b keeps its origin and takes the
         // union of the intervals, w's ends come from an origin dp away. Seen from b's origin, the ray to a point at distance R turns by at most
