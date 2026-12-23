@@ -3035,8 +3035,9 @@ namespace geometry3Sharp.Tests
             const double rOut = 60.0, h = 30.0;
             st.CarveSector(500.0, 500.0, 0.0, 0.5, 0.5, 10.0, rOut, 70.0, h, Math.Tan(askedDeg * Math.PI / 180.0), out double removed);
             Assert.True(removed > 1000.0, "the cut must remove something");
-            double rise = st.SampleHeight(500.0 + rOut + 30.0, 500.0) - st.SampleHeight(500.0 + rOut + 10.0, 500.0);
-            Assert.InRange(Math.Atan(rise / 20.0) * 180.0 / Math.PI, minDeg, maxDeg);
+            // both samples lie on the face for any angle up to 62 degrees (30 m high: a 55 degree face is 21 m deep)
+            double rise = st.SampleHeight(500.0 + rOut + 15.0, 500.0) - st.SampleHeight(500.0 + rOut + 5.0, 500.0);
+            Assert.InRange(Math.Atan(rise / 10.0) * 180.0 / Math.PI, minDeg, maxDeg);
         }
 
         /// <summary> Canary of the detectors: a belt laid up a steep slope and a machine capacity bound that is too low are reported (the checks can see a violation). </summary>
