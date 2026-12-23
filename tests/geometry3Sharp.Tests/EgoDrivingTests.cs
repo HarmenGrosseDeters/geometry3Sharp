@@ -1,0 +1,150 @@
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+using G3Demos.Demos;
+using LigniteDesktop;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary> Driving the excavator by hand (ego mode of the lignite demo), without a window. </summary>
+    public class EgoDrivingTests
+    {
+        // flat floor at 0 m up to y = 420, then a 16 m face at 38 degrees
+        static DgmTileStore Bench()
+        {
+            var store = DgmTileStore.CreateFlatForTest(zMin: -60.0, zMax: 80.0, flatZ: 0.0, tiles: 1, digMode: DigMode.ExactBoolean);
+            int ts = DgmTileStore.TileSize;
+            double tanFace = Math.Tan(38.0 * Math.PI / 180.0);
+            for (int y = 0; y < ts; ++y) {
+                int row = ts - 1 - y;
+                for (int x = 0; x < ts; ++x) {
+                    double z = y + 0.5 <= 420.0 ? 0.0 : Math.Min(16.0, (y + 0.5 - 420.0) * tanFace);
+                    store.Tiles[0][row * ts + x] = (ushort)((int)Math.Round((z + 60.0) / 140.0 * 32767.0) << 1);
+                }
+            }
+            return store;
+        }
+
+        static (DgmTileStore store, ConveyorNetwork net, AutoExcavatorUnit unit, EgoKinematicsEngine engine, ManualExcavatorController ctrl) Machine(float boomSlew)
+        {
+            var store = Bench();
+            var spec = ExcavatorSpec.Bagger288;
+            var opts = new MiningOptions { Spec = spec, CutDepth = 6f, FaceRight = false };
+            var bench = new List<Vector2> { new Vector2(300, 420), new Vector2(700, 420) };
+            var stations = new List<Station> { new Station { Pivot = new Vector2(500, 345), TravelHeading = 0f, Axis = MathF.PI * 0.5f, Lo = 0.5f, Hi = 0.5f } };
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, stations[0].Pivot, new List<Vector2> { new Vector2(300, 140), new Vector2(700, 140) }, benchLine: bench, faceOnRight: false);
+            var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", spec, bench, stations, opts);
+            unit.ControlMode = ControlMode.Manual;
+            unit.SyncGround(store);
+            unit.EnsureManualGeometryInitialized();
+            unit.ApplyManualBoomSlew(boomSlew);
+            var engine = new EgoKinematicsEngine();
+            engine.Attach(unit, 0, store.CaptureHeightSnapshot());
+            var ctrl = new ManualExcavatorController();
+            ctrl.Attach(unit);
+            return (store, net, unit, engine, ctrl);
+        }
+
+        [Theory]
+        [InlineData(1f, 0f, 0f, 0f)]   // drive
+        [InlineData(0f, 1f, 0f, 0f)]   // steer
+        [InlineData(0f, 0f, 1f, 0f)]   // slew
+        [InlineData(0f, 0f, 0f, 1f)]   // boom down
+        [InlineData(0f, 0f, 0f, -1f)]  // boom up
+        public void AtRealTime_TheFirstFrameAfterAKeyPressMoves(float drive, float steer, float slew, float pitch)
+        {
+            var m = Machine(-MathF.PI * 0.5f);   // boom over the flat floor
+            var snap = m.store.LatestHeightSnapshot;
+            for (int f = 0; f < 7; ++f) m.engine.StepFrame(1f / 60f, 1f, default, snap);
+            var before = m.engine.LatestPose;
+            var after = m.engine.StepFrame(1f / 60f, 1f, new ManualControlInput { DriveThrottle = drive, Steer = steer, SlewInput = slew, PitchInput = pitch }, snap);
+            Assert.True(after.Pos != before.Pos || after.Yaw != before.Yaw || after.BoomSlew != before.BoomSlew || after.BoomPitch != before.BoomPitch);
+        }
+
+        [Fact]
+        public void InTheFace_TheWheelDigsNoFasterThanTheMachine_AndSaysSo()
+        {
+            var m = Machine(MathF.PI * 0.5f);   // boom into the face
+            const float scale = 30f;
+            double capacityPerSec = ExcavatorSpec.Bagger288.CapacityLooseM3PerHour / (SpreaderAgent.SwellFactor * 3600.0);
+            double removed = 0.0, simSeconds = 0.0;
+            string reason = "";
+            for (int f = 1; f <= 600; ++f) {
+                var pose = m.engine.StepFrame(1f / 60f, scale, new ManualControlInput { SlewInput = f < 300 ? 1f : -1f, WheelOn = true }, m.store.LatestHeightSnapshot);
+                if (pose.LocalRefusalReason.Contains("full capacity")) reason = pose.LocalRefusalReason;
+                simSeconds += scale / 60.0;
+                if (f % 30 == 0) {
+                    var touched = new HashSet<int>();
+                    removed += m.ctrl.ProcessEgoEngineStep(m.unit, m.engine, 6f, 0.5f, m.store, m.net, touched).RemovedBankM3;
+                    if (touched.Count > 0) m.store.CaptureHeightSnapshot();
+                    m.net.Step(6f, _ => null);
+                }
+            }
+            Assert.Equal(300.0, simSeconds, 6);
+            Assert.InRange(removed, 0.2 * capacityPerSec * simSeconds, 1.5 * capacityPerSec * simSeconds);
+            Assert.Contains("full capacity", reason);
+        }
+
+        [Fact]
+        public void InTheAir_TheWheelSlewsAtKeySpeed()
+        {
+            var m = Machine(-MathF.PI * 0.5f);
+            var snap = m.store.LatestHeightSnapshot;
+            float start = m.engine.BoomSlew;
+            for (int f = 0; f < 120; ++f) m.engine.StepFrame(1f / 60f, 6f, new ManualControlInput { SlewInput = 1f, WheelOn = true }, snap);
+            Assert.Equal(ManualExcavatorController.SlewRateRadPerS * 12f, m.engine.BoomSlew - start, 2);
+            Assert.Equal(1.0, m.engine.DigRateFraction);
+        }
+
+        [Fact]
+        public void ReleasingTheKey_SendsTheWholeSwingToTheCutter()
+        {
+            var m = Machine(-MathF.PI * 0.5f);
+            var snap = m.store.LatestHeightSnapshot;
+            for (int f = 0; f < 50; ++f) m.engine.StepFrame(1f / 60f, 1f, new ManualControlInput { SlewInput = 1f, WheelOn = true }, snap);
+            m.engine.StepFrame(1f / 60f, 1f, new ManualControlInput { WheelOn = true }, snap);
+            var segments = new List<WheelSweepSegment>();
+            m.engine.DrainAllSweepSegments("Bagger_1", segments);
+            Assert.Equal(m.engine.BoomSlew, segments[^1].EndPose.BoomSlew);
+            for (int i = 1; i < segments.Count; ++i)
+                Assert.Equal(segments[i - 1].EndPose.BoomSlew, segments[i].StartPose.BoomSlew);
+        }
+
+        [Fact]
+        public void AfterAnOverhangRefusal_NoSweepReachesPastTheStop()
+        {
+            var m = Machine(-MathF.PI * 0.5f);
+            var snap = m.store.LatestHeightSnapshot;
+            var swing = new ManualControlInput { SlewInput = 1f, WheelOn = true };
+            float anchor = m.engine.BoomSlew;
+            for (int f = 0; f < 70; ++f) m.engine.StepFrame(1f / 60f, 1f, swing, snap);
+            m.engine.DrainAllSweepSegments("Bagger_1", new List<WheelSweepSegment>());
+            m.engine.PublishFeedback(new ManualCutFeedback { LastCutRefusedOverhang = true, OverhangRefusalSeq = 1, OverhangRefusedSlewSign = 1, OverhangStopAnchorSlew = anchor });
+            for (int f = 0; f < 60; ++f) m.engine.StepFrame(1f / 60f, 1f, swing, snap);
+            var after = new List<WheelSweepSegment>();
+            m.engine.DrainAllSweepSegments("Bagger_1", after);
+            Assert.Equal(anchor, m.engine.BoomSlew);
+            foreach (var seg in after) {
+                Assert.Equal(anchor, seg.StartPose.BoomSlew);
+                Assert.Equal(anchor, seg.EndPose.BoomSlew);
+            }
+        }
+
+        [Fact]
+        public void DrivingAndSwingingInTheFace_BothMove()
+        {
+            var m = Machine(MathF.PI * 0.5f);
+            var snap = m.store.LatestHeightSnapshot;
+            var startPos = m.engine.Pos;
+            float startSlew = m.engine.BoomSlew;
+            for (int f = 0; f < 300; ++f) m.engine.StepFrame(1f / 60f, 30f, new ManualControlInput { DriveThrottle = -1f, SlewInput = 1f, WheelOn = true }, snap);
+            var p = m.engine.Pos;
+            for (int f = 0; f < 300; ++f) m.engine.StepFrame(1f / 60f, 30f, new ManualControlInput { DriveThrottle = 1f, SlewInput = 1f, WheelOn = true }, snap);
+            Assert.True(Vector2.Distance(p, m.engine.Pos) > 0.05f, "drive stuck");
+            Assert.True(MathF.Abs(m.engine.BoomSlew - startSlew) > 0.01f, "swing stuck");
+            Assert.NotEqual(startPos, m.engine.Pos);
+        }
+    }
+}
