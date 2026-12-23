@@ -18,3 +18,6 @@ One line per item: id, owner, raised, status. The daily retro reads this first a
 | R1222-1 | HANDOVER entry for the night of 12-22 (merges, merge-owner changes, decisions, held PRs); entry per merge batch | ops | 2026-12-22 | open |
 | R1222-2 | list results that used ResultVolumeIoU / MeshFidelityMetrics on open multi-part inputs; inside-out open part as canary | repair / assessment thread | 2026-12-22 | open |
 | R1222-3 | owner-facing results carry head SHA, real sample n and counter-review state, else 'preliminary' | coordinator | 2026-12-22 | open |
+| R1223-1 | label open wrong successes, known-limit line each and the changed defaults in the release notes | release / assessment thread | 2026-12-23 | open |
+| R1223-2 | volume-missing check on PrintPrep C3 passes; C preliminary until then | PrintPrep thread | 2026-12-23 | open |
+| R1223-3 | master batch must not show success after a red run on the same SHA (CI change) | Harmen (OK), CI thread | 2026-12-23 | open |
