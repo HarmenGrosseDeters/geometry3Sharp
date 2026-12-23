@@ -419,6 +419,7 @@ namespace g3
             for (int i = 0; i < wcount; ++i) X = Math.Max(X, W(i).Cover);
             if (RecordStopState) { StopWindowsXi = Up(X); StopXiSeen = Up(xiSeen); }
             X = Math.Max(X, xiSeen);
+            LimitByPaths(false);
             for (int v = 0; v < n; ++v) if (cov[v] + fan[v] > X) X = cov[v] + fan[v];      // (#2228: C's overshoot bound of a frontier vertex, A.11 (4))
             bool chord = ChordRule && sources.Length <= ChordSourceLimit;
             if (RecordStopState) { StopKey = Up(K); StopMaxXi = Up(X); StopChordSlack = Up(cEps); ReachedAtStop = new double[n]; XiAtStop = new double[n]; CovAtStop = new double[n]; FanAtStop = new double[n]; ChordAtStop = new double[n]; }
@@ -431,8 +432,9 @@ namespace g3
                 if (RecordStopState) { ReachedAtStop[v] = reached ? Up(dist[v]) : double.NaN; XiAtStop[v] = reached ? Up(xiV[v]) : double.NaN; CovAtStop[v] = reached ? Up(cov[v]) : double.NaN; FanAtStop[v] = reached ? Up(fan[v]) : double.NaN; ChordAtStop[v] = Up(L); }
                 if (candidate && !keep && chord) keep = IsChordFinal(dist[v], L, cEps);
                 // the keep test says no later window lowers d, not that d is accurate: a value past narrow triangles carries a large bound of its
-                // own and can be far too short (#3336). It is kept only within BoundLimit, or where it is the straight line's lower bound
-                if (keep && Math.Max(xiV[v], cov[v]) > BoundLimit * extent) keep = chord && IsOnChord(dist[v], double.IsNaN(L) ? ChordLower(v) : L, cEps);
+                // own and can be far too short (#3336). It is kept only within BoundLimit; on the straight line's lower bound only the bound for too short counts. That one is
+                // needed there too: Report raises a value to the line, and on a surface that is not flat the way can be far longer (#3540)
+                if (keep && Math.Max(xiV[v], cov[v]) > BoundLimit * extent) keep = xiV[v] <= BoundLimit * extent && chord && IsOnChord(dist[v], double.IsNaN(L) ? ChordLower(v) : L, cEps);
                 // a value below the straight line by more than its own bound proves that bound false (the chord rules accept any value not above the line)
                 if (keep && chord && (double.IsNaN(L) ? L = ChordLower(v) : L) - dist[v] > Math.Max(xiV[v], cov[v]) + 64 * cEps) keep = false;
                 if (keep) Report(v);
