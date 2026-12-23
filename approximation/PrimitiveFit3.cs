@@ -678,16 +678,20 @@ namespace g3
         }
 
 
-        // the model for parameters x around the base model (local parameterization, x = 0 is base)
-        Model local_model(Model b, Vector3d b1, Vector3d b2, double[] x)
+        // the model for parameters x around the base model (local parameterization, x = 0 is base). All parameters are
+        // lengths: an axis tilt or a change of the cone angle is its length x divided by the size of the fitted points.
+        // So the columns of the Jacobian have no unit; with angles as parameters they grew with the cloud against the
+        // others, and a large cloud failed the pivot test of solve, a small one the floor of the damping. The size
+        // is that of the fitted points, not of the whole cloud, where one far outlier would shrink those columns.
+        Model local_model(Model b, Vector3d b1, Vector3d b2, double[] x, double size)
         {
             switch (Primitive) {
                 case Primitives.Sphere:
                     return new Model(b.a + new Vector3d(x[0], x[1], x[2]), b.d, b.r + x[3]);
                 case Primitives.Cylinder:
-                    return new Model(b.a + x[0] * b1 + x[1] * b2, (b.d + x[2] * b1 + x[3] * b2).Normalized, b.r + x[4]);
+                    return new Model(b.a + x[0] * b1 + x[1] * b2, (b.d + (x[2] / size) * b1 + (x[3] / size) * b2).Normalized, b.r + x[4]);
                 default:
-                    return new Model(b.a + x[0] * b1 + x[1] * b2 + x[2] * b.d, (b.d + x[3] * b1 + x[4] * b2).Normalized, b.r + x[5]);
+                    return new Model(b.a + x[0] * b1 + x[1] * b2 + x[2] * b.d, (b.d + (x[3] / size) * b1 + (x[4] / size) * b2).Normalized, b.r + x[5] / size);
             }
         }
 
@@ -701,9 +705,19 @@ namespace g3
         {
             int np = parameter_count(Primitive);
             int m = idx.Length;
-            Model cur = start;
+            // cylinders and cones are fitted in coordinates relative to one of the points: far from the origin, a
+            // step of the axis or apex position would otherwise be lost in the rounding of the coordinates
+            Vector3d origin = (Primitive == Primitives.Sphere) ? Vector3d.Zero : Points[idx[0]];
+            Vector3d[] q = new Vector3d[m];
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            for (int k = 0; k < m; ++k) { q[k] = Points[idx[k]] - origin; box.Contain(q[k]); }
+            // the step of the numerical derivative: a sphere has no angle, its step follows the whole cloud
+            double size = Math.Max(box.DiagonalLength, MathUtil.Epsilon);
+            double h = ((Primitive == Primitives.Sphere) ? scale : size) * 1e-7;
+            Model cur = new Model(start.a - origin, start.d, start.r);
+            bool moved = false;
             double cost = 0;
-            foreach (int i in idx) { double d = distance(cur, Points[i]); cost += d * d; }
+            foreach (Vector3d p in q) { double d = distance(cur, p); cost += d * d; }
             double lambda = 1e-3;
             double[] r = new double[m];
             double[] J = new double[m * np];
@@ -711,15 +725,13 @@ namespace g3
                 Vector3d b1, b2;
                 Vector3d.MakePerpVectors(ref cur.d, out b1, out b2);
                 double[] zero = new double[np];
-                for (int k = 0; k < m; ++k) r[k] = distance(cur, Points[idx[k]]);
+                for (int k = 0; k < m; ++k) r[k] = distance(cur, q[k]);
                 for (int p = 0; p < np; ++p) {
-                    // parameters are lengths, except the axis tilts and the cone angle
-                    double h = (p_is_length(p) ? scale : 1) * 1e-7;
                     double[] xp = new double[np], xm = new double[np];
                     xp[p] = h; xm[p] = -h;
-                    Model mp = local_model(cur, b1, b2, xp), mm = local_model(cur, b1, b2, xm);
+                    Model mp = local_model(cur, b1, b2, xp, size), mm = local_model(cur, b1, b2, xm, size);
                     for (int k = 0; k < m; ++k)
-                        J[k * np + p] = (distance(mp, Points[idx[k]]) - distance(mm, Points[idx[k]])) / (2 * h);
+                        J[k * np + p] = (distance(mp, q[k]) - distance(mm, q[k])) / (2 * h);
                 }
                 double[] JtJ = new double[np * np], Jtr = new double[np];
                 for (int k = 0; k < m; ++k) {
@@ -739,16 +751,16 @@ namespace g3
                     }
                     double[] dx;
                     if (solve(A, g, np, out dx)) {
-                        Model cand = local_model(cur, b1, b2, dx);
-                        if (valid(cand)) {
+                        Model cand = local_model(cur, b1, b2, dx, size);
+                        if (valid(new Model(cand.a + origin, cand.d, cand.r))) {
                             double c2 = 0;
-                            foreach (int i in idx) { double d = distance(cand, Points[i]); c2 += d * d; }
+                            foreach (Vector3d p in q) { double d = distance(cand, p); c2 += d * d; }
                             if (c2 < cost) {
                                 double rel = (cost - c2) / Math.Max(cost, 1e-300);
-                                cur = cand; cost = c2;
+                                cur = cand; cost = c2; moved = true;
                                 lambda = Math.Max(lambda * 0.1, 1e-12);
                                 improved = true;
-                                if (rel < 1e-14) { result = cur; return true; }
+                                if (rel < 1e-14) { result = new Model(cur.a + origin, cur.d, cur.r); return true; }
                                 break;
                             }
                         }
@@ -758,19 +770,9 @@ namespace g3
                 if (improved == false)
                     break;
             }
-            result = cur;
+            result = moved ? new Model(cur.a + origin, cur.d, cur.r) : start;
             return true;
         }
-
-        bool p_is_length(int p)
-        {
-            switch (Primitive) {
-                case Primitives.Sphere: return true;
-                case Primitives.Cylinder: return p != 2 && p != 3;
-                default: return p < 3;
-            }
-        }
-
 
         void set_outputs(Model m, bool[] inl)
         {
