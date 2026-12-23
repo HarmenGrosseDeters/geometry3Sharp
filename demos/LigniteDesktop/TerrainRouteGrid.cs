@@ -64,26 +64,40 @@ namespace LigniteDesktop
                 double Tan(double factor) => Math.Tan(maxSlopeDeg * factor * Math.PI / 180.0);
 
                 // the factors of TerrainPlanner.Plan; a smaller factor only removes moves, so it is only tried after a search that found a path
-                bool foundAt90 = false;
                 int near90 = start;
-                List<Vector2> toNear90 = null;   // without a path at 0.9: the path to the reached node closest to the goal
-                foreach (double factor in new[] { 0.9, 0.8, 0.7 }) {
-                    var nodes = Search(start, goal, Tan(factor), ct, out int near, out var toNear);
-                    if (factor == 0.9) { near90 = near; toNear90 = nodes ?? toNear; }   // a path whose finished route fails can still be offered up to its last node
-                    if (nodes == null) break;
-                    foundAt90 = true;
-                    var path = TerrainPlanner.FinishRoute(s, from, to, nodes, Tan(factor), limit, out double g);
-                    if (path != null) { Set(result, path, g); return result; }
-                    ct.ThrowIfCancellationRequested();
-                }
-                // no path with the 10 % reserve: try the limit itself before saying no (the finished route is measured like every other one)
-                if (!foundAt90) {
-                    var nodes = Search(start, goal, Tan(1.0), ct, out _, out _);
-                    if (nodes != null) {
-                        var path = TerrainPlanner.FinishRoute(s, from, to, nodes, Tan(1.0), limit, out double g);
-                        if (path != null) { Set(result, path, g); return result; }
+                List<Vector2> toNear90 = null;   // without a route: the path at 0.9 to the goal, or to the reached node closest to it
+                List<Vector2> found = null;
+                double foundGrade = 0.0;
+                bool anyPath = false;
+                bool anyPathAt90 = true;
+                // the factors of TerrainPlanner.Plan, then the limit itself before saying no (every finished route is measured against the limit)
+                foreach (double factor in new[] { 0.9, 0.8, 0.7, 1.0 }) {
+                    if (found != null) break;
+                    if (factor < 0.9 && !anyPathAt90) continue;   // a smaller factor only removes moves
+                    var banned = new HashSet<long>();             // moves around which a finished route broke the limit
+                    for (int round = 0; round < MaxRepairs; ++round) {
+                        var nodes = Search(start, goal, Tan(factor), banned, ct, out int near, out var toNear);
+                        if (factor == 0.9 && round == 0) { near90 = near; toNear90 = nodes ?? toNear; anyPathAt90 = nodes != null; }
+                        if (nodes == null) break;
+                        anyPath = true;
+                        var path = TerrainPlanner.FinishRoute(s, from, to, nodes, Tan(factor), limit, out double g);
+                        if (path != null) { found = path; foundGrade = g; break; }
+                        ct.ThrowIfCancellationRequested();
+                        if (BanSteepMoves(s, nodes, limit, banned) == 0) break;
                     }
                 }
+
+                // The 8 m nodes of this grid lie elsewhere than those of TerrainPlanner.Plan's window, and now and then only one of the two hits a narrow
+                // passage. Ask the planner too where that can matter: after a long detour, or when paths existed but no finished route kept the limit.
+                if (found != null ? TerrainPlanner.PathLength(found) > DetourRatio * Vector2.Distance(from, to) : anyPath) {
+                    var other = TerrainPlanner.Plan(s, from, to, maxSlopeDeg, out _, wide: false);
+                    if (other != null && (found == null || TerrainPlanner.PathLength(other) < TerrainPlanner.PathLength(found))) {
+                        found = other;
+                        foundGrade = TerrainPlanner.MaxGradeDeg(s, other);
+                    }
+                    ct.ThrowIfCancellationRequested();
+                }
+                if (found != null) { Set(result, found, foundGrade); return result; }
 
                 // offer the closest point only if driving there brings the machine noticeably nearer and the route there keeps the limit
                 var end = Position(near90);
@@ -101,6 +115,26 @@ namespace LigniteDesktop
                 result.BlockingGradeDeg = TerrainPlanner.MaxGradeDeg(s, TerrainPlanner.Resample(new List<Vector2> { end, to }, 6f));
                 return result;
             }
+        }
+
+        const int MaxRepairs = 6;
+        const float DetourRatio = 1.5f;
+
+        long Move(int a, int b) => (long)Math.Min(a, b) * _h.Length + Math.Max(a, b);
+
+        /// <summary>
+        /// The move tests look at one move, the contract over 6 m of the finished route: bans the moves of a found path around which the route breaks the
+        /// limit, so that the next search goes elsewhere. Returns how many moves are new.
+        /// </summary>
+        int BanSteepMoves(DgmTileStore s, List<Vector2> nodes, double limitDeg, HashSet<long> banned)
+        {
+            int added = 0;
+            for (int i = 0; i + 1 < nodes.Count; ++i) {
+                int lo = Math.Max(0, i - 1), hi = Math.Min(nodes.Count - 1, i + 2);
+                if (TerrainPlanner.MaxGradeDeg(s, TerrainPlanner.Resample(nodes.GetRange(lo, hi - lo + 1), 6f)) <= limitDeg) continue;
+                if (banned.Add(Move(NodeAt(nodes[i]), NodeAt(nodes[i + 1])))) ++added;
+            }
+            return added;
         }
 
         static void Set(DriveRoute r, List<Vector2> path, double grade)
@@ -181,7 +215,7 @@ namespace LigniteDesktop
         /// A* over the stored moves; null if the goal cannot be reached, and then <paramref name="toNearest"/> is the path to <paramref name="nearest"/>,
         /// the reached node closest to the goal.
         /// </summary>
-        List<Vector2> Search(int start, int goal, double tanMax, CancellationToken ct, out int nearest, out List<Vector2> toNearest)
+        List<Vector2> Search(int start, int goal, double tanMax, HashSet<long> banned, CancellationToken ct, out int nearest, out List<Vector2> toNearest)
         {
             int nx = _nx, ny = _ny, gi = goal % nx, gj = goal / nx;
             var g = new float[nx * ny];
@@ -223,6 +257,7 @@ namespace LigniteDesktop
                     double gr = _grad[n];
                     if (gr > tanMax * 1.5) continue;
                     if (_fine[4 * (AtTarget[k] ? n : cur) + Slot[k]] > tanMax * 1.1) continue;
+                    if (banned.Count > 0 && banned.Contains(Move(cur, n))) continue;
                     double rel = slope / tanMax, relG = gr / (tanMax * 1.5);
                     float ng = g[cur] + (float)(dist * (1.0 + 3.0 * rel * rel + 2.0 * relG * relG));
                     if (ng < g[n]) {
