@@ -113,8 +113,8 @@ How to read it:
 
 - The second row is the like-for-like one: no other tool thickens walls or scales a part, and `prepare` does both. Where the repair fails, its time and the time of the skin are added.
 - Times are the first call in a process on 4 processors, with reading and writing; failed runs count. The processors differ: Xeon 8370C for the Thingi10K files, EPYC 9V74 for the web files.
-- `prepare` had 15 of the web files before the volume check. For two of them it is not clear whether they are meant as solid, and the skin would be a thin shell, so it refuses them now. The third needed 288 s then and over 300 s now.
-- The volume check holds for every tool: two skins of CGAL's alpha wrap around difficult files are hollow.
+- `prepare` had 15 of the web files before the volume check. For two of them it is not clear whether they are meant as solid, and the skin would be a thin shell, so it refuses them now. The third needed 288 s then, on a faster Xeon 6975P-C (330 s on a slower one), and over 300 s here.
+- The volume check holds for every tool: two skins of CGAL's alpha wrap around difficult files are hollow. fTetWild has one difficult file less than before because it ran into the limit.
 - The second judge does not check the volume. It looks at the part from 64 directions and does not test for self-crossing. It is milder where fine or recessed surface is lost, to files that cross themselves, and to thin walls: on one difficult file it accepts walls that our judge calls too thin.
 - It rejects one web result of `prepare` through the rounding of its single-precision rays. The same 2,089 rays in double precision find no fault.
 - Two of the difficult files were picked as too thin by our own measure.
