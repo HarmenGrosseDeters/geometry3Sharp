@@ -24,6 +24,13 @@ namespace gs
             /// <summary> the points in the solid by any of the three (reading, file, result), and those of them that are clear by the file: its word counts only where at least a third are (44 % on the real
             /// pair that showed the fault). With fewer, what is left is noise of turned triangles </summary>
             public int FileAny, FileClear;
+            /// <summary>
+            /// The points where the winding numbers of all inputs as given are close to whole numbers, so that nobody reads them in another way: those in the solid of the operation, those where the
+            /// result differs, and those of them that are missing although an input runs the other way around them (its winding number is negative: a part that is inside out, not one that is lost)
+            /// </summary>
+            public int ClearSolid, ClearWrong, ClearInsideOut;
+            /// <summary> whether more than maxShare is certainly wrong at the clear points </summary>
+            public bool ClearlyExceeds(double maxShare) { return Bound(ClearSolid, ClearWrong, -1) > maxShare; }
             /// <summary> the operation gives nothing because the boxes of the inputs have no common volume: no point is needed to know that </summary>
             public bool NothingByBoxes;
             /// <summary>
@@ -74,8 +81,8 @@ namespace gs
             /// <summary> the parts of the inputs as given that the result lost: a solid that is missing, or a hollow space that is filled, however small it is (see LostPartsOf) </summary>
             public int LostParts;
 
-            /// <summary> null if it was cancelled </summary>
-            public static ResultCheck Run(List<DMesh3> given, ExactMeshBoolean.Operations op, DMesh3 result, double maxShare, CancellationToken cancel, bool serial = false)
+            /// <summary> null if it was cancelled. untilClear: goes on until the clear points decide too, and does not look for lost parts where they show an error (ClearlyExceeds) </summary>
+            public static ResultCheck Run(List<DMesh3> given, ExactMeshBoolean.Operations op, DMesh3 result, double maxShare, CancellationToken cancel, bool serial = false, bool untilClear = false)
             {
                 var check = new ResultCheck();
                 var inputs = new List<Func<Vector3d, bool>>();
@@ -113,7 +120,6 @@ namespace gs
                     return check;
                 Func<Vector3d, bool> resultInside = Inside(result);
                 Func<Vector3d, bool> expected = p => Expected(inputs, op, p);
-                var fileInputs = fileWindings.ConvertAll<Func<Vector3d, bool>>(w => p => Math.Abs(w(p)) >= 0.5);
                 var region = new MeshRepairMetrics.SampleRegion(boxes, true);
                 var rnd = new Random(1);
                 for (int done = 0, count = FirstSamples; done < MaxSamples; done += count, count = done) {
@@ -124,26 +130,45 @@ namespace gs
                         pts[k] = region.Next(rnd);
                     var cls = new byte[count];
                     gParallel.BlockStartEnd(0, count - 1, (start, end) => {
-                        for (int k = start; k <= end; ++k)
-                            cls[k] = (byte)((expected(pts[k]) ? 1 : 0) | (resultInside(pts[k]) ? 2 : 0)
-                                | (!contradicts ? 0 : (fileWindings.TrueForAll(w => Clear(w(pts[k]))) ? 4 : 0) | (Expected(fileInputs, op, pts[k]) ? 8 : 0)));
+                        var file = new double[given.Count];
+                        for (int k = start; k <= end; ++k) {
+                            bool clear = true, negative = false;
+                            for (int i = 0; i < file.Length; ++i) {
+                                file[i] = fileWindings[i](pts[k]);
+                                clear &= Clear(file[i]);
+                                negative |= file[i] <= -0.5;
+                            }
+                            bool byFile = Expected(file.Length, op, i => Math.Abs(file[i]) >= 0.5);
+                            cls[k] = (byte)((contradicts ? expected(pts[k]) : byFile) ? 1 : 0);
+                            cls[k] |= (byte)((resultInside(pts[k]) ? 2 : 0) | (clear ? 4 : 0) | (byFile ? 8 : 0) | (negative ? 16 : 0));
+                        }
                     }, 256, serial);
                     foreach (byte c in cls) {
                         check.Solid += c & 1;
                         check.Wrong += (c & 3) == 1 || (c & 3) == 2 ? 1 : 0;
+                        bool byFile = (c & 8) != 0, inResult = (c & 2) != 0;
+                        if ((c & 4) != 0) {
+                            check.ClearSolid += byFile ? 1 : 0;
+                            check.ClearWrong += byFile != inResult ? 1 : 0;
+                            check.ClearInsideOut += byFile && !inResult && (c & 16) != 0 ? 1 : 0;
+                        }
                         if (!contradicts)
                             continue;
                         check.FileAny += (c & 11) != 0 ? 1 : 0;
                         if ((c & 4) != 0) {
                             check.FileClear += (c & 11) != 0 ? 1 : 0;
-                            check.FileSolid += c >> 3;
-                            check.FileWrong += (c >> 3) != (c >> 1 & 1) ? 1 : 0;
+                            check.FileSolid += byFile ? 1 : 0;
+                            check.FileWrong += byFile != inResult ? 1 : 0;
                         }
                     }
+                    if (untilClear && !check.ClearlyExceeds(maxShare) && Bound(check.ClearSolid, check.ClearWrong, 1) > maxShare)
+                        continue;
                     // (no point in the solid yet says nothing, unless the result has points there: then all of it is wrong)
                     if (check.Solid + check.Wrong > 0 && (check.Lower() > maxShare || check.Upper() <= maxShare && (!contradicts || 3 * check.FileClear < check.FileAny || check.FileExceeds(maxShare) || Bound(check.FileSolid, check.FileWrong, 1) <= maxShare)))
                         break;
                 }
+                if (untilClear && check.ClearlyExceeds(maxShare))
+                    return check;
                 check.LostParts = LostPartsOf(read, windings, inputs, op, resultInside, cancel, serial);
                 return check.LostParts < 0 ? null : check;
             }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Numerics;
 using System.Threading;
 using g3;
@@ -85,17 +86,81 @@ namespace gs
                     : miter.Result;
                 return new SolidBooleanInputRepair { Index = i, Method = "MeshMiteredOffset", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
             }
-            var auto = new MeshAutoRepair(new DMesh3(input));
-            if (SkipAutoRepairForTests == false)
+            // (cracks wider than the weld distance are closed only in part, and the repair then throws away what it left loose (#3414): a wider weld is tried where the copy is open or lost the solid)
+            DMesh3 passed = null;       // the first copy that passes; one of a wider weld that intersects itself (cracks welded in part) only if no later one is better
+            int unclear = 0;
+            bool marked = false;
+            DMesh3 lossy = null;        // the closed copy that differs least from the input, where none passes
+            int lossyUnclear = 0;
+            double lossyShare = double.MaxValue;
+            for (int k = 0; k < WeldDistances.Length && !SkipAutoRepairForTests && !Cancellation.IsCancellationRequested; ++k) {
+                var auto = new MeshAutoRepair(new DMesh3(input));
+                if (k > 0)
+                    auto.RelativeRepairTolerance = WeldDistances[k];
                 auto.Apply();
-            if (SkipAutoRepairForTests == false && ExactMeshBoolean.IsWindingClosed(auto.Mesh) && auto.Mesh.TriangleCount > 0) {
-                repaired = auto.Mesh;
-                TurnCavitiesBack(input, repaired, out int unclear);
-                Report.RepairVolumeNotConfirmed |= unclear > 0;
+                if (auto.Mesh.TriangleCount == 0 || !ExactMeshBoolean.IsWindingClosed(auto.Mesh))
+                    continue;
+                TurnCavitiesBack(input, auto.Mesh, out int filled);
+                ResultCheck check = ResultCheck.Run(new List<DMesh3> { input }, ExactMeshBoolean.Operations.Union, auto.Mesh, RepairOnRefusalMaxResultError, Cancellation, false, true);
+                if (check == null)
+                    return null;
+                if (check.ClearlyExceeds(RepairOnRefusalMaxResultError)) {
+                    double share = (double)check.ClearWrong / Math.Max(1, check.ClearSolid);
+                    if (share < lossyShare) {
+                        lossy = auto.Mesh;
+                        lossyShare = share;
+                        lossyUnclear = filled;
+                    }
+                    continue;
+                }
+                int pairs = k == 0 ? 0 : selfIntersectingPairs(auto.Mesh);
+                if (pairs < 0)
+                    return null;
+                if (passed == null || pairs == 0) {
+                    passed = auto.Mesh;
+                    unclear = filled;
+                    marked = filled > 0 || check.Exceeds(RepairOnRefusalMaxResultError) || check.LostParts > 0;
+                }
+                if (pairs == 0)
+                    break;
+            }
+            if (Cancellation.IsCancellationRequested)
+                return null;
+            if (passed != null) {
+                Report.RepairVolumeNotConfirmed |= marked;
+                repaired = passed;
                 return new SolidBooleanInputRepair { Index = i, Method = "MeshAutoRepair", UnclearHollowSpaces = unclear, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
             }
-            if (InputRepair != InputRepairModes.AutoRepairThenRobust)
+            if (InputRepair == InputRepairModes.AutoRepairThenRobust && robustCopy(i, input, clock, out repaired) is SolidBooleanInputRepair r)
+                return r;
+            if (lossy == null || Cancellation.IsCancellationRequested)
                 return null;
+            // (what it lost may lie where the operation does not look: the result decides, see lossyCopyRefused)
+            lastLossyInput = i;
+            lossyCopy = "every closed copy of MeshAutoRepair is another solid than the input: " + (100 * lossyShare).ToString("G3", CultureInfo.InvariantCulture) + " % of it is missing or added";
+            repaired = lossy;
+            return new SolidBooleanInputRepair { Index = i, Method = "MeshAutoRepair", UnclearHollowSpaces = lossyUnclear, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
+        }
+
+        // an input was closed by a copy that lost or added a part of the solid
+        int lastLossyInput;
+        string lossyCopy;
+
+        // Whether the result of an operation with such a copy is refused: more than RepairOnRefusalMaxResultError of the solid that the inputs as given should give is clearly wrong in it. A sheet
+        // has no solid that a point can be in, so nothing speaks for the copy. (Where too few points are clear, eg a solid as thin as a sheet, the mark says that nothing confirms it)
+        bool lossyCopyRefused(List<DMesh3> given, List<int> active, DMesh3 result)
+        {
+            ResultCheck check = null;
+            if (active.TrueForAll(i => !isSheet(i))) {
+                check = ResultCheck.Run(active.ConvertAll(i => given[i]), Operation, result, RepairOnRefusalMaxResultError, Cancellation, false, true);
+            }
+            return check == null || check.ClearlyExceeds(RepairOnRefusalMaxResultError);
+        }
+
+        // the copy of MeshRobustRepair, or null (robustRefusal says why)
+        SolidBooleanInputRepair robustCopy(int i, DMesh3 input, Stopwatch clock, out DMesh3 repaired)
+        {
+            repaired = null;
             var robust = new MeshRobustRepair(new DMesh3(input));
             robust.CancelF = () => Cancellation.IsCancellationRequested;
             RobustRepairSetupForTests?.Invoke(robust);
@@ -209,7 +274,10 @@ namespace gs
             return turn.Count;
         }
 
-        // how far the repair may move a triangle that counts as kept, relative to the diagonal of the input: above its weld distance
+        // the weld distances of MeshAutoRepair that are tried, relative to the diagonal of the input; the first is its default
+        static readonly double[] WeldDistances = { 1e-8, 1e-7, 1e-6 };
+
+        // how far the repair may move a triangle that counts as kept, relative to the diagonal of the input: not less than the widest of WeldDistances (a weld moves a corner by at most half of the 2 x that it joins)
         internal const double KeptDistance = 1e-6;
 
         static Dictionary<(Vector3d, Vector3d, Vector3d), int> trianglesByPosition(DMesh3 mesh)
