@@ -2757,6 +2757,7 @@ namespace gs
 
         // the welded, per component consistently oriented mesh of OrientedReference (before the nesting and the global orientation), null for a welded,
         // consistently oriented input
+        public static bool ProbeReached(DMesh3 m) { MeshPostRepairCleanup.ProbeCount = 0; MeshPostRepairCleanup.OrientationFlips(m, null); DMesh3 w = WeldedOriented(m); if (w != null) MeshPostRepairCleanup.OrientationFlips(w, null); return MeshPostRepairCleanup.ProbeCount > 0; }   // PROBE
         static DMesh3 WeldedOriented(DMesh3 input)
         {
             if (input.TriangleCount == 0)

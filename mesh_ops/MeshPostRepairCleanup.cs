@@ -687,6 +687,8 @@ namespace gs
             return find_inverted(mesh, cache, true);
         }
 
+        public static int ProbeCount; public static bool ProbeOff;
+        static bool ProbeTaken() { System.Threading.Interlocked.Increment(ref ProbeCount); return !ProbeOff; }   // PROBE
         static List<int[]> find_inverted(DMesh3 mesh, InvertedComponentsCache cache, bool nonzero)
         {
             if (nonzero == false)
@@ -801,7 +803,7 @@ namespace gs
                     bool flag = inverted[i] ? around != 1 : (signs[i] > 0 && around == -1);
                     // (#3513) the inward shell around an outward one can be the wall of a hollow in a nearly closed open body, which no closed component shows: then it is
                     // no inverted body, and what lies in the hollow is solid (as below, this only takes a flag back)
-                    if (flag && inverted[i] == false && nestedIn.Any(j => inverted[j] && openBodies.Encloses(closed[j], vols[j], volAreas[j].y)))
+                    if (flag && inverted[i] == false && nestedIn.Any(j => inverted[j] && openBodies.Encloses(closed[j], vols[j], volAreas[j].y)) && ProbeTaken())   // PROBE
                         continue;
                     if (flag == false)
                         continue;

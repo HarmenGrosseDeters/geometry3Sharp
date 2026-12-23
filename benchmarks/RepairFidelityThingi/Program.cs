@@ -28,6 +28,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
+using System.Linq;
 using g3;
 using gs;
 
@@ -89,6 +90,143 @@ static class Program
             Emit(row, "probe");
             return 0;
         }
+        try {
+            // PROBE (never merged): MeshRobustRepair with the old and the new welded reading, same process; measures only where the outputs differ
+            var arms = new Dictionary<string, DMesh3>();
+            var hashes = new Dictionary<string, string>();
+            bool onFirst = Hash(mesh)[^1] % 2 == 0; row["on_first"] = onFirst;     // (the second run is faster: half of the files each way)
+            bool control = int.Parse(Hash(mesh)[^2..], System.Globalization.NumberStyles.HexNumber) % 64 == 1;
+            bool reached = MeshRobustRepair.ProbeReached(mesh); row["canary"] = MeshRobustRepair.ProbeReached(Canary()); row["reached"] = reached; row["control"] = control; row["hollow_body_probe"] = true;
+            if (!reached && !control) { row["same"] = true; row["skipped"] = true; Emit(row, "ab"); return 0; }
+            bool used = false;
+            foreach (string arm in new[] { "on", "off", "rev" }) {
+                if (arm == "rev" && !used) break;
+                var given = new DMesh3(mesh); if (arm == "rev") given.ReverseOrientation();
+                var r = new MeshRobustRepair(new DMesh3(given)) { SafeRounding = rounding, MeasureLostArea = true }; MeshPostRepairCleanup.ProbeOff = arm == "off"; MeshPostRepairCleanup.ProbeCount = 0;
+                var t = Stopwatch.StartNew();
+                bool rok = r.Apply();
+                row[arm + "_ms"] = t.ElapsedMilliseconds;
+                row[arm + "_ok"] = rok; row[arm + "_used"] = MeshPostRepairCleanup.ProbeCount;
+                row[arm + "_path"] = r.ResultPath.ToString();
+                row[arm + "_second_ms"] = r.PhaseMilliseconds.Where(k => k.Key.StartsWith("full_") || k.Key == "loss").Sum(k => (double)k.Value);
+                row[arm + "_as_given"] = r.AcceptedAsGiven; row[arm + "_vol_iou"] = r.RepairVolumeIoU;
+                row[arm + "_lost"] = r.LostAreaShare; row[arm + "_lost_outside"] = r.LostOutsideShare;
+                row[arm + "_reason"] = Head(r.ResultReason);
+                row[arm + "_exact_reason"] = Head(r.ExactResolveReason);
+                if (arm == "on") {
+                    used = MeshPostRepairCleanup.ProbeCount > 0;
+                    if (!used && !control) { row["same"] = true; Emit(row, "ab"); return 0; }
+                }
+                var res = r.Mesh;
+                row[arm + "_tris"] = res?.TriangleCount ?? 0;
+                row[arm + "_not_clean"] = res == null || res.TriangleCount == 0 ? "empty" : Head(MeshRobustRepair.NotCleanReason(res, true));
+                hashes[arm] = rok + " " + r.ResultPath + " " + Hash(res); row[arm + "_hash"] = hashes[arm];
+                arms[arm] = res;
+                if (res != null && res.TriangleCount > 0) { AsGiven(row, arm, given, res); if (used) ByRays(row, arm, given, res); }
+                Console.Error.WriteLine("apply_done " + arm + " ms=" + t.ElapsedMilliseconds);
+            }
+            bool same = hashes["off"] == hashes["on"];
+            row["same"] = same;
+            if (!same)
+                foreach (string arm in new[] { "off", "on" }) {
+                    var res = arms[arm];
+                    if (res == null || res.TriangleCount == 0) continue;
+                    var m = new Dictionary<string, object>();
+                    Measure(m, mesh, res, diag, budget);
+                    row[arm + "_measures"] = m;
+                }
+            Emit(row, "ab");
+            return 0;
+        } catch (Exception e) {
+            row["error"] = Head(e.GetType().Name + ": " + e.Message);
+            Emit(row, "exception");
+            return 0;
+        }
+    }
+
+    // the result against the winding number of the file as given, at 20,000 fixed points of its box: miss of solid (above 0.9), extra of empty (within 0.1 of 0)
+    static void AsGiven(Dictionary<string, object> row, string arm, DMesh3 mesh, DMesh3 res)
+    {
+        var g = new DMeshAABBTree3(mesh, true); g.FastWindingNumber(Vector3d.Zero);
+        var t = new DMeshAABBTree3(res, true); t.FastWindingNumber(Vector3d.Zero);
+        var rnd = new Random(1); var bx = mesh.CachedBounds; int solid = 0, miss = 0, empty = 0, extra = 0;
+        for (int i = 0; i < 20000; ++i) {
+            var q = bx.Min + new Vector3d(rnd.NextDouble() * bx.Width, rnd.NextDouble() * bx.Height, rnd.NextDouble() * bx.Depth);
+            double w = g.FastWindingNumber(q); bool s = t.FastWindingNumber(q) > 0.5;
+            if (w > 0.9) { ++solid; if (!s) ++miss; } else if (Math.Abs(w) < 0.1) { ++empty; if (s) ++extra; }
+        }
+        row[arm + "_solid"] = solid; row[arm + "_miss"] = miss; row[arm + "_empty"] = empty; row[arm + "_extra"] = extra;
+    }
+
+    // PROBE: the same without any orientation: solid where at least 24 of 32 rays cross the input oddly, empty where at most 8 do. even2: winding number 1.5 or more and at most 8 (a body in a body, or a turned wall)
+    static void ByRays(Dictionary<string, object> row, string arm, DMesh3 mesh, DMesh3 res)
+    {
+        var g = new DMeshAABBTree3(mesh, true); g.FastWindingNumber(Vector3d.Zero);
+        var t = new DMeshAABBTree3(res, true); t.FastWindingNumber(Vector3d.Zero);
+        const int N = 20000; var rnd = new Random(7); var bx = mesh.CachedBounds; var p = new Vector3d[N]; var kind = new int[N]; var ins = new bool[N];
+        for (int i = 0; i < N; ++i) p[i] = bx.Min + new Vector3d(rnd.NextDouble() * bx.Width, rnd.NextDouble() * bx.Height, rnd.NextDouble() * bx.Depth);
+        System.Threading.Tasks.Parallel.For(0, N, i => {
+            int odd = 0;
+            for (int k = 0; k < 32; ++k) { double z = 1 - 2 * (k + .5) / 32, f = k * 2.39996, q = Math.Sqrt(1 - z * z); odd += g.FindAllHitTriangles(new Ray3d(p[i], new Vector3d(q * Math.Cos(f), q * Math.Sin(f), z))) & 1; }
+            kind[i] = odd >= 24 ? 1 : odd > 8 ? 2 : Math.Abs(g.FastWindingNumber(p[i])) >= 1.5 ? 3 : 0; ins[i] = t.FastWindingNumber(p[i]) > 0.5;
+        });
+        int C(int k, bool s) { int n = 0; for (int i = 0; i < N; ++i) if (kind[i] == k && ins[i] == s) ++n; return n; }
+        row[arm + "_rsolid"] = C(1, true) + C(1, false); row[arm + "_rmiss"] = C(1, false); row[arm + "_rextra"] = C(0, true); row[arm + "_even2"] = C(3, true) + C(3, false); row[arm + "_even2_in"] = C(3, true);
+    }
+
+    // PROBE: a body in the hollow of a box without its top
+    static DMesh3 Canary()
+    {
+        DMesh3 B(double z, double h, int n, bool inward) { var b = new GridBox3Generator() { Box = new Box3d(new Vector3d(0, 0, z), h * Vector3d.One), EdgeVertices = n + 1, NoSharedVertices = false }.Generate().MakeDMesh();
+            if ((MeshMeasurements.VolumeArea(b, b.TriangleIndices(), b.GetVertex).x < 0) != inward) b.ReverseOrientation(); return b; }
+        var m = B(0, 5, 20, false);
+        foreach (int t in m.TriangleIndices().ToArray()) { var c = m.GetTriCentroid(t); if (c.z > 4.99 && c.x * c.x + c.y * c.y < 6) m.RemoveTriangle(t); }
+        MeshEditor.Append(m, B(0, 4.2, 10, true)); MeshEditor.Append(m, B(2, 1, 4, false));
+        return m;
+    }
+
+    static string Hash(DMesh3 m)
+    {
+        if (m == null) return "null";
+        ulong h = 1469598103934665603UL;
+        void Add(long v) { h = (h ^ (ulong)v) * 1099511628211UL; }
+        foreach (int tid in m.TriangleIndices()) {
+            var t = m.GetTriangle(tid);
+            for (int j = 0; j < 3; ++j) {
+                var v = m.GetVertex(t[j]);
+                Add(BitConverter.DoubleToInt64Bits(v.x)); Add(BitConverter.DoubleToInt64Bits(v.y)); Add(BitConverter.DoubleToInt64Bits(v.z));
+            }
+        }
+        return m.TriangleCount + ":" + h.ToString("x16");
+    }
+
+    // closed components of negative volume: "stray" (inside-out in empty space: the whole mesh's winding number just inside them is below -0.5) against
+    // cavities of a solid (about 0). The point is the centroid of a triangle moved along its normal (into the region an inside-out shell encloses), majority of 5
+    static void Stray(Dictionary<string, object> row, string arm, DMesh3 m)
+    {
+        var cc = new MeshConnectedComponents(m); cc.FindConnectedT();
+        double diag = MeshRepairMetrics.TriangleBounds(m).DiagonalLength, pos = 0, neg = 0, stray = 0;
+        int nneg = 0, nstray = 0;
+        DMeshAABBTree3 tree = null;
+        foreach (var comp in cc.Components) {
+            double v = MeshMeasurements.VolumeArea(m, comp.Indices, m.GetVertex).x;
+            if (v >= 0) { pos += v; continue; }
+            ++nneg; neg -= v;
+            if (tree == null) tree = new DMeshAABBTree3(m, true);
+            int votes = 0;
+            for (int k = 0; k < 5; ++k) {
+                int tid = comp.Indices[(int)((long)comp.Indices.Length * k / 5)];
+                var p = m.GetTriCentroid(tid) + 1e-7 * diag * m.GetTriNormal(tid);
+                if (tree.FastWindingNumber(p) < -0.5) ++votes;
+            }
+            if (votes >= 3) { ++nstray; stray -= v; }
+        }
+        row[arm + "_neg"] = nneg; row[arm + "_stray"] = nstray;
+        row[arm + "_neg_share"] = pos > 0 ? neg / pos : 0.0; row[arm + "_stray_share"] = pos > 0 ? stray / pos : 0.0;
+    }
+
+    static int Unused(string[] args, DMesh3 mesh, Dictionary<string, object> row, bool rounding, double diag, double budget, string id)
+    {
         try {
             var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
             var sw = Stopwatch.StartNew();
@@ -367,7 +505,7 @@ static class Program
         var o = new Dictionary<string, object>();
         foreach (var kv in row)   // (NaN and infinities as strings: JSON has no literal for them)
             o[kv.Key] = kv.Value is double d && (double.IsNaN(d) || double.IsInfinity(d)) ? (object)d.ToString(ci) : kv.Value;
-        Console.WriteLine(JsonSerializer.Serialize(o));
+        Console.WriteLine(JsonSerializer.Serialize(o, new JsonSerializerOptions { NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals }));
         Console.Out.Flush();
     }
 
