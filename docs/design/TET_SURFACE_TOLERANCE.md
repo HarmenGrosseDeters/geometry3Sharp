@@ -8,18 +8,20 @@ All in the frame where the bounding box diagonal is in [1, 2) (scaled by a power
 
 1. **Refuse at once** what cannot work: no triangles, a coordinate that is not finite, more than `SurfaceToleranceMaxTriangles` triangles, an open surface.
 2. **Enclosed cavities** are dropped with `FillEnclosedCavities`; otherwise they stay empty.
-3. **Join parts that cross** with `ExactMeshBoolean`. The result is the reference surface for all distances below.
+3. **Join parts that cross** or touch with `ExactMeshBoolean.Resolve`. The result is the reference surface for all distances below. Refuse if it is open, as with a loose sheet.
+   - The joining keeps what has a positive winding number and drops what has a negative one: a part that is stored inside out. The same joining of the reversed surface gives exactly the dropped rest. Refuse unless every triangle of it is certified to lie within `d` of the reference surface.
+   - Of 27 real models 12 cross themselves. 7 of them have no such rest, 4 one within `d` (at most 0.0002 of the diagonal, from rounding and small folds), 1 one of about `d`.
 4. **Simplify** with `Reducer` within 0.8 `d`, both ways, without new crossings. Its normal check is off (`EdgeFlipTolerance = -1`): at needle triangles it kept edges far shorter than the tolerance.
 5. **Even out** the triangles with `RemeshQualityPass` within `d`. More than 5,000 vertices left: refuse.
 6. **Exact tets** of that surface with `KeepInputSurface` ([TET_KEEP_SURFACE.md](TET_KEEP_SURFACE.md)). A tet that rounding makes flat goes to the improvement, and the exact final check decides.
 7. **Improve**; points on the boundary may move by at most `d` from their first place, and every moved boundary triangle is certified to lie within `d` of the reference surface (`TriangleDeviationBounds.IsWithin`).
-8. **Judge** against the input as for the wrap: valid, at most 1 % of the tets below 5°, `MaxVolumeError`, `RequireSameTopology`, `MaxRelativeDistance`. Always, also with these off: no vertex on the outside of the input may be more than 2 `d` from the tets. The steps before compare with the surface of step 3 only, and step 3 drops a part that is stored inside out and crosses another (found in the review; 120 of 120 such scenes were a success without the part).
+8. **Judge** against the input as for the wrap: valid, at most 1 % of the tets below 5°, `MaxVolumeError`, `RequireSameTopology`, `MaxRelativeDistance`. Always, also with these off: no vertex on the outside of the input may be more than 2 `d` from the tets. The steps before compare with the surface of step 3; this one compares with the input as given, a second net under the check of step 3.
 
 Any refusal starts the wrap as if the option were off. Cancelling does not.
 
 ## 2. Work limits
 
-Counts, not time, so that the result does not depend on the machine: triangles (step 1), vertices (step 5), 12,000 edge splits (or fewer with `KeepSurfaceMaxEdgeSplits`) and 4e9 steps of the exact mesher, without a second try (step 6), at most `max(100000, 15 x tets)` visits of the improvement, and never more than 300,000 (step 7). The real models measured reached 5° with 2 to 14 visits per tet of the start, below 200,000 in all.
+Counts, not time, so that the result does not depend on the machine: triangles (step 1), vertices (step 5), 12,000 edge splits (or fewer with `KeepSurfaceMaxEdgeSplits`) and 4e9 steps of the exact mesher (its input check included; a step takes 10 to 90 ns, so at most some minutes), without a second try (step 6), at most `max(100000, 15 x tets)` visits of the improvement, and never more than 300,000 (step 7). The real models measured reached 5° with 2 to 14 visits per tet of the start, below 200,000 in all.
 
 Two changes made the improvement about 5 times faster on the models measured (own machine):
 

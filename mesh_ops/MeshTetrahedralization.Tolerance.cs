@@ -24,9 +24,10 @@ namespace gs
         /// <summary> why the last Compute() with SurfaceTolerance used the wrap; null if it did not </summary>
         public string SurfaceToleranceRefusal { get; private set; }
 
+        internal double SurfaceToleranceMaxFactor = 2;        // of the tolerance: from the input to the tets
         internal int SurfaceToleranceMaxVertices = 5000;       // of the simplified copy
         // of the exact mesher, counted and not timed, so the same on every machine: the wrap is there, and what needs more took minutes and then had bad angles or no mesh.
-        // The largest real models meshed so far needed 9,735 split points and 2.4e9 units of work (one to two minutes)
+        // The largest real model meshed so far needed 9,735 split points and stayed within both; two typical large ones took 1.7e8 and 1.1e9 steps
         internal int SurfaceToleranceMaxSplits = 12000; internal long SurfaceToleranceMaxWork = 4000000000, SurfaceToleranceMaxVisits = 300000;
         // (the run on the simplified copy) its boundary may move within EnvelopeDistance of Envelope
         internal DMesh3 Envelope; internal double EnvelopeDistance;
@@ -43,6 +44,23 @@ namespace gs
                 foreach (var (x, y) in new[] { (a, b), (b, c), (c, a) }) { var k = new Index2i(Math.Min(x, y), Math.Max(x, y)); count.TryGetValue(k, out int n); count[k] = n + (x < y ? 1 : -1); }
             }
             return count.Values.Count(n => n != 0);
+        }
+
+        // the joining keeps what has a positive winding number and drops what has a negative one: the same joining of the reversed surface gives exactly that.
+        // true if a triangle of it is not certified to lie within d of the joined surface (rounding and small folds leave such rests, thinner than any real part)
+        static bool loses_inside_out(DMesh3 crossing, DMesh3 joined, double d)
+        {
+            var reversed = new DMesh3(crossing, true); reversed.ReverseOrientation();
+            DMesh3 lost = ExactMeshBoolean.Resolve(reversed);
+            if (lost == null) return true;
+            if (lost.TriangleCount == 0) return false;
+            if (joined.TriangleCount == 0) return true;
+            var tree = new DMeshAABBTree3(joined, true); var bounds = new TriangleDeviationBounds(joined) { PatchBound = true };
+            foreach (int t in lost.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = a, c0 = a; lost.GetTriVertices(t, ref a, ref b, ref c0);
+                if (!bounds.IsWithin(tree, a, b, c0, d)) return true;
+            }
+            return false;
         }
 
         // false with Status Cancelled, or with SurfaceToleranceRefusal
@@ -74,16 +92,17 @@ namespace gs
             new MergeCoincidentEdges(m) { MergeDistance = 0 }.Apply();
             m = new DMesh3(m, true);
             if (CancelF()) return cancelled();
+            double d = SurfaceTolerance * ExactPoint3.ScaleB(diagonal, -exponent);
             if (MeshRepairMetrics.HasSelfIntersections(m)) {
-                m = ExactMeshBoolean.Resolve(m);
-                if (m == null) return refuse("the crossing faces of the input could not be resolved");
-                m = new DMesh3(m, true);
+                DMesh3 joined = ExactMeshBoolean.Resolve(m);
+                if (joined == null) return refuse("the crossing faces of the input could not be resolved");
+                if (loses_inside_out(m, joined, d)) return refuse("a part of the input that is inside out crosses another part, and joining them would lose it");
+                m = new DMesh3(joined, true);
             }
             if (CancelF()) return cancelled();
             int open = OpenEdges(m);
             if (open > 0) return refuse("the surface is open or not consistently oriented (" + open + " edges)");
 
-            double d = SurfaceTolerance * ExactPoint3.ScaleB(diagonal, -exponent);
             var s = new DMesh3(m, true);
             // (EdgeFlipTolerance: the normal of a needle says nothing, and the check on it would keep edges far shorter than the tolerance; crossings are checked)
             new Reducer(s) { EdgeFlipTolerance = -1, MaxDeviation = 0.8 * d, MaxDeviationTwoSided = true, PreventSelfIntersections = true, Progress = new ProgressCancel(CancelF) }.ReduceToTriangleCount(4);
@@ -114,8 +133,8 @@ namespace gs
             Judge();
             List<string> misses = Misses(Fidelity);
             if (misses.Count > 0) return refuse("the tets do not follow the input: " + string.Join("; ", misses));
-            // always, whatever limits are set: the steps are checked against the surface after the joining, and that drops a part that is inside out and crosses another
-            if (!(Fidelity.SurfaceDistance <= 2 * SurfaceTolerance * diagonal))
+            // always, whatever limits are set: the steps before are checked against the joined surface, this against the input as given
+            if (!(Fidelity.SurfaceDistance <= SurfaceToleranceMaxFactor * SurfaceTolerance * diagonal))
                 return refuse("a part of the input is more than twice the tolerance away from the tets");
             Counts["surface_tolerance"] = 1; Counts["surface_tolerance_vertices"] = s.VertexCount;
             Status = TetStatus.Success;

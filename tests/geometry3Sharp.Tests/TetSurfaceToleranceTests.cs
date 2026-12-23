@@ -182,7 +182,7 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [InlineData("empty", "no triangles"), InlineData("nan", "not finite"), InlineData("point", "no size"), InlineData("open", "open"), InlineData("too many triangles", "SurfaceToleranceMaxTriangles")]
-        [InlineData("too many vertices", "vertices, too many"), InlineData("work limit", "split points"), InlineData("split limit", "more than 1 split points"), InlineData("steps", "too much work"), InlineData("visits", "stay below"), InlineData("angles", "stay below"), InlineData("distance", "do not follow"), InlineData("thin slab", "volume is off")]
+        [InlineData("too many vertices", "vertices, too many"), InlineData("work limit", "split points"), InlineData("split limit", "more than 1 split points"), InlineData("steps", "too much work"), InlineData("visits", "stay below"), InlineData("far", "more than twice the tolerance"), InlineData("angles", "stay below"), InlineData("distance", "do not follow"), InlineData("thin slab", "volume is off")]
         public void FallsBackWithAReason(string name, string reason)
         {
             DMesh3 m = Shape("ball"); Action<MeshTetrahedralization> set = null;
@@ -196,6 +196,7 @@ namespace geometry3Sharp.Tests
                 case "work limit": set = t => t.KeepSurfaceMaxEdgeSplits = 0; m = Shape("crossing"); break;
                 case "split limit": set = t => t.SurfaceToleranceMaxSplits = 1; m = Shape("crossing"); break;
                 case "steps": set = t => t.SurfaceToleranceMaxWork = 100; m = Shape("crossing"); break;
+                case "far": set = t => t.SurfaceToleranceMaxFactor = 0.01; break;
                 case "visits": set = t => t.SurfaceToleranceMaxVisits = 1; break;         // (without it this ball is solved)
                 case "angles": set = t => { t.KeepSurfacePercentileDegrees = 65; t.ImprovePasses = 2; }; m = Shape("box"); break;
                 case "thin slab": m = Shape(name); set = t => t.ImprovePasses = 5; break;         // moving its sides by the tolerance changes its volume by more than MaxVolumeError
@@ -213,8 +214,59 @@ namespace geometry3Sharp.Tests
             DMesh3 ball = Bumpy(1, 6, 0.01); MeshTransforms.Scale(ball, 0.3); MeshTransforms.Translate(ball, new Vector3d(0.5, 0.5, 1));
             DMesh3 m = Both(Both(Box(Vector3d.Zero, Vector3d.One, 4), ball), Box(new Vector3d(0.9, 0.3, 0.3), new Vector3d(1.5, 0.3 + width, 0.3 + width), 3, true));
             Action<MeshTetrahedralization> set = t => { t.FidelityRetries = 0; if (!limits) { t.MaxVolumeError = 0; t.RequireSameTopology = false; } };
-            MeshTetrahedralization tm = Run(m, set); AssertFellBack(tm, "more than twice the tolerance", set);
+            MeshTetrahedralization tm = Run(m, set); AssertFellBack(tm, "inside out", set);
             Assert.True(tm.Result.ToSurfaceMesh().GetBounds().Max.x >= 1.5);       // (the wrap keeps it, up to its end)
+        }
+
+        // two boxes and a bar between them that is stored inside out: its corners lie inside the boxes (over 0.1), or on them (0)
+        static DMesh3 Bridge(double over, double width, bool insideOut)
+        {
+            DMesh3 m = Both(Box(Vector3d.Zero, Vector3d.One, 2), Box(new Vector3d(1.6, 0, 0), new Vector3d(2.6, 1, 1), 2));
+            return Both(m, Box(new Vector3d(1 - over, 0.3, 0.3), new Vector3d(1.6 + over, 0.3 + width, 0.3 + width), 1, insideOut));
+        }
+
+        [Theory, InlineData(0.1, 0.4, true), InlineData(0.1, 0.05, true), InlineData(0.1, 0.05, false), InlineData(0, 0.05, false)]
+        public void AnInsideOutBarBetweenTwoParts_IsNotLost(double over, double width, bool limits)
+        {
+            // no corner of the bar is far from the boxes, so the distance from the corners of the input to the tets does not show the loss
+            Action<MeshTetrahedralization> set = t => { t.FidelityRetries = 0; if (!limits) { t.MaxVolumeError = 0; t.RequireSameTopology = false; } };
+            MeshTetrahedralization tm = Run(Bridge(over, width, true), set); AssertFellBack(tm, "inside out", set);
+            tm = Run(Bridge(over, width, false), set); Assert.Null(tm.SurfaceToleranceRefusal); Assert.InRange(Volume(tm.Result), 1.97 + 0.6 * width * width, 2.03 + 0.6 * width * width);
+        }
+
+        [Theory, InlineData(true, 0.5), InlineData(true, 1), InlineData(false, 0.5), InlineData(false, 1)]
+        public void AnInsideOutPartThatTouches_IsNotLost(bool insideOut, double height)
+        {
+            // it fills the gap, or its lower half; without the check its volume would be missing and no corner far away
+            DMesh3 m = Both(Both(Box(Vector3d.Zero, Vector3d.One, 1), Box(new Vector3d(1.6, 0, 0), new Vector3d(2.6, 1, 1), 1)), Box(new Vector3d(1, 0, 0), new Vector3d(1.6, 1, height), 1, insideOut));
+            Action<MeshTetrahedralization> set = t => { t.FidelityRetries = 0; t.MaxVolumeError = 0; t.RequireSameTopology = false; };
+            MeshTetrahedralization tm = Run(m, set);
+            if (insideOut) AssertFellBack(tm, "inside out", set); else { Assert.Null(tm.SurfaceToleranceRefusal); Assert.InRange(Volume(tm.Result), 1.97 + 0.6 * height, 2.03 + 0.6 * height); }
+        }
+
+        [Fact]
+        public void AnInsideOutPartOnItsOwn_IsKept()
+        {
+            DMesh3 m = Both(Box(Vector3d.Zero, Vector3d.One, 2), Box(new Vector3d(1.2, 0, 0), new Vector3d(1.6, 1, 1), 2, true));
+            MeshTetrahedralization tm = Run(m); Assert.Null(tm.SurfaceToleranceRefusal); Assert.InRange(Volume(tm.Result), 1.38, 1.42);
+        }
+
+        [Theory, InlineData(0.3, true), InlineData(3, false)]
+        public void AnInsideOutRestThinnerThanTheTolerance_IsAllowed(double times, bool solved)
+        {
+            // rounding and small folds leave such rests on real models: here a thin plate, half in the top of the box
+            double h = times * Tolerance * Math.Sqrt(3);
+            MeshTetrahedralization tm = Run(Both(Box(Vector3d.Zero, Vector3d.One, 2), Box(new Vector3d(0.3, 0.3, 1 - h), new Vector3d(0.6, 0.6, 1 + h), 2, true)));
+            if (solved) Assert.Null(tm.SurfaceToleranceRefusal); else Assert.Contains("inside out", tm.SurfaceToleranceRefusal);
+        }
+
+        [Theory, InlineData(0.9, 1.7), InlineData(0.2, 0.8)]
+        public void ALooseSheetBetweenTwoPartsOrInOne_GoesToTheWrap(double from, double to)
+        {
+            // its corners lie inside the parts, so their distance shows nothing
+            var sheet = new DMesh3(); foreach (var p in new[] { new Vector3d(from, 0.8, 0.8), new Vector3d(to, 0.8, 0.8), new Vector3d(to, 0.9, 0.8) }) sheet.AppendVertex(p);
+            sheet.AppendTriangle(0, 1, 2); MeshTetrahedralization tm = Run(Both(Bridge(0.1, 0.4, false), sheet));
+            Assert.Contains("open", tm.SurfaceToleranceRefusal);
         }
 
         [Fact]
