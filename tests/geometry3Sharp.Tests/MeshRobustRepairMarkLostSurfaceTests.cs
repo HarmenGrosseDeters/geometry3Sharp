@@ -436,6 +436,33 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, MeshRobustRepairLostArea.Measure(result, turned, 1e-3, true, null, true, 1e-3).Samples);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SamplesInsideAClosedResult_AreAskedNoDistance_AndTheSharesStay(bool openResult)
+        {
+            // a box with an interior wall, a fin and a plate above it: the result keeps the box alone, 0.01 lower on top
+            DMesh3 input = BoxWithInteriorWall(), result = Box(new Vector3d(0.5, 0.5, 0.495), new Vector3d(.5, .5, .495));
+            MeshEditor.Append(input, BoxWithFin(1));
+            MeshEditor.Append(input, BoxWithThinPlate());
+            if (openResult)
+                result.RemoveTriangle(result.TriangleIndices().First(), true, false);
+            Assert.Equal(!openResult, result.IsClosed());
+            foreach (double tol in new[] { 1e-3, 0.02 }) {
+                MeshRobustRepairLostArea.Report all = MeshRobustRepairLostArea.Measure(input, result, tol), some = MeshRobustRepairLostArea.Measure(input, result, tol, true, null, true, 1e-3);
+                Assert.True(all.LostOutsideArea > 1 && all.LostArea > all.LostOutsideArea + 0.9);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(all.LostOutsideArea), BitConverter.DoubleToInt64Bits(some.LostOutsideArea));
+                Assert.Equal(all.Samples, all.Distances);
+                if (openResult)
+                    Assert.Equal(some.Samples, some.Distances);
+                else
+                    Assert.InRange(some.Distances, 1, some.Samples - 16);
+                MeshRobustRepairLostArea.Report serial = MeshRobustRepairLostArea.Measure(input, result, tol, false, null, true, 1e-3);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(some.LostOutsideArea), BitConverter.DoubleToInt64Bits(serial.LostOutsideArea));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(some.LostOpenArea), BitConverter.DoubleToInt64Bits(serial.LostOpenArea));
+            }
+        }
+
         [Fact]
         public void ManyLostSamples_OnlySomeAreLookedAt_TheSharesStay()
         {
