@@ -26,13 +26,13 @@ namespace g3
             };
         }
 
-        // the flip of edge ab (opposite vertices c in t0 and d) would create a triangle that turns by more than 30 degrees from both old ones, eg one that cuts
+        // the flip of edge ab (opposite vertices c and d) would create a triangle that turns by more than 30 degrees from both old ones, eg one that cuts
         // the corner of a held rim: its two rim edges stay, so the triangle over them lies on the wrong side of the face beyond the rim. (A flat triangle has no
         // direction: if both old ones are flat, or the new one is, this says nothing.)
-        internal bool flip_turns_triangle(int a, int b, int c, int d, int t0)
+        internal bool flip_turns_triangle(int a, int b, int c, int d)
         {
-            IndexUtil.orient_tri_edge(ref a, ref b, mesh.GetTriangle(t0));
             Vector3d vA = mesh.GetVertex(a), vB = mesh.GetVertex(b), vC = mesh.GetVertex(c), vD = mesh.GetVertex(d);
+            // (all four normals change their sign if t0 has the edge as ba)
             Vector3d old0 = (vB - vA).Cross(vC - vA), old1 = (vA - vB).Cross(vD - vB);
             return turns_from_both((vD - vC).Cross(vB - vC), old0, old1) || turns_from_both((vC - vD).Cross(vA - vD), old0, old1);
         }

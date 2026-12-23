@@ -122,11 +122,11 @@ namespace geometry3Sharp.Tests
                     m.AppendVertex(Vector3d.Zero); m.AppendVertex(Vector3d.Zero);
                     m.SetVertex(v, s * new Vector3d(0, -tip, 0)); m.SetVertex(w, s * new Vector3d(0, 1, 0));
                     m.AppendVertex(s * new Vector3d(-1, 0, 0)); m.AppendVertex(s * new Vector3d(Math.Cos(a), 0, Math.Sin(a)));
-                    int t0 = m.AppendTriangle(v, w, 2), t1 = m.AppendTriangle(w, v, 3);
+                    m.AppendTriangle(v, w, 2); m.AppendTriangle(w, v, 3);
                     var r = new Remesher(m);
-                    Assert.Equal(turns, r.flip_turns_triangle(0, 1, 2, 3, t0));
-                    Assert.Equal(turns, r.flip_turns_triangle(1, 0, 2, 3, t0));
-                    Assert.Equal(turns, r.flip_turns_triangle(0, 1, 3, 2, t1));
+                    Assert.Equal(turns, r.flip_turns_triangle(0, 1, 2, 3));
+                    Assert.Equal(turns, r.flip_turns_triangle(1, 0, 2, 3));
+                    Assert.Equal(turns, r.flip_turns_triangle(0, 1, 3, 2));
                 }
         }
 
@@ -139,7 +139,7 @@ namespace geometry3Sharp.Tests
                 var m = new DMesh3();
                 m.AppendVertex(new Vector3d(0, -1, 0)); m.AppendVertex(new Vector3d(0, 1, 0)); m.AppendVertex(c); m.AppendVertex(d);
                 m.AppendTriangle(0, 1, 2); m.AppendTriangle(1, 0, 3);
-                return new Remesher(m).flip_turns_triangle(0, 1, 2, 3, 0);
+                return new Remesher(m).flip_turns_triangle(0, 1, 2, 3);
             }
             Assert.False(turned(Vector3d.Zero, new Vector3d(1, 0, 0)));             // c on the edge: the flip removes the flat triangle
             Assert.False(turned(new Vector3d(-1, 0, 0), Vector3d.Zero));
