@@ -1602,7 +1602,7 @@ number of the surface there. It is counted exactly along a vertical ray (`Orient
   removes a crossing: a part with corners on both sides crosses the surface. Eight real models: 0.1 to 0.8 % of the time of a Boolean on seven of them, 2.2 %
   on one with many small parts.
 
-**Measured.** 228,000 Booleans of a turned block with thin small solids at its top (`ThinPartCases`): 91 wrong and called clean before, 4 after. The set of
+**Measured.** 308,000 Booleans of a turned block with thin small solids at its top (`ThinPartCases`): 124 wrong and called clean before, 7 after. The set of
 `ExactBooleanManySolidsTests` (56,154 results): exactly the same results are clean, 6 of them differ, and none overlaps itself before or after (exact union of the
 result with itself). Ten real models united with nearly coincident copies of themselves (2,328 results): none wrong before, none changed; five of the models
 have results with a small part within the displacement bound of another one.
@@ -1610,8 +1610,8 @@ have results with a small part within the displacement bound of another one.
 **What is left.**
 
 - The coordinate rounding itself can put a part of less than a unit in the last place of thickness on the other side of the surface, with no edit at all (the
-  four cases left). The repair does not look for it.
-- An edit that has to be refused can be the one that repairs a defect: 2 of the 228,000 results are no longer clean, 6 are newly clean.
+  seven cases left). The repair does not look for it.
+- An edit that has to be refused can be the one that repairs a defect: 4 of the 308,000 results are no longer clean, 9 are newly clean.
 - A part that touches the surface with all its corners crosses nothing, so an edit that takes it inside is not seen: 1 of 28,900 solids rounded to a coarse
   grid (1e-9 to 1e-6), none of the Booleans.
 - A part of more than 1000 corners is not judged by its last corner.

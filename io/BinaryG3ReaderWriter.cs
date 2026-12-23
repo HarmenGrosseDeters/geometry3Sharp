@@ -53,6 +53,8 @@ namespace g3
         public IOReadResult Read(BinaryReader reader, ReadOptions options, IMeshBuilder builder)
         {
             int nMeshes = reader.ReadInt32();
+            if (nMeshes < 0)      // (read as a file without meshes)
+                return new IOReadResult(IOCode.FileParsingError, "g3mesh file declares a negative number of meshes");
             var meshes = new List<DMesh3>();
             for (int k = 0; k < nMeshes; ++k) {
                 DMesh3 m = new DMesh3();
