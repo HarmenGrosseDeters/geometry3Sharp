@@ -581,6 +581,21 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(near > 300 && far > 300, $"{near} near, {far} not");
         }
+
+        // A patch that is near the input at its corners and in its middle, but not everywhere, is not dropped. The input is a block with its top at z = 0, the result is far away
+        [Theory]
+        [InlineData(0.001, -0.3, 0.9, 0)]        // an arc, highest beside its middle: 0.001 over |d| there
+        [InlineData(-5e-6, 0, 0, 1e-5)]          // a flat patch, nearer than |d| by less than its error
+        public void ASearch_KeepsAPatch_ThatIsNotNearEverywhere(double up, double t0, double t1, double error)
+        {
+            const double d = 0.25, h = 0.125;
+            DMesh3 block = Box(-1, -1, -1, 1, 1, 0), far = Box(0, 0, 3, 0.1, 0.1, 3.1);
+            var search = new MeshOffset.PatchSearch(new DMeshAABBTree3(block, true), new DMeshAABBTree3(far, true), d, h, 0.05 * h, 1000000, () => false);
+            var a = new Vector3d(0.013, 0.021, up);
+            if (error == 0) search.Edge(a, Vector3d.AxisX, Vector3d.AxisZ, Vector3d.AxisY, 0, 0.02, t0, t1, 0);
+            else search.Face(a, Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ, 0.02, 0, 0.02, 0, 0.02, 0, 0.02, error);
+            Assert.True(search.Missing.Count + search.Open.Count > 0 && search.Bound > 2, $"{search.Missing.Count} missing, {search.Open.Count} open, bound {search.Bound}");
+        }
         static double tree_distance2(DMeshAABBTree3 tree, Vector3d y) { double sq; tree.FindNearestTriangle(y, out sq); return sq; }
 
         // The tip of a needle just above a plate: the offset has a small cap there, over the vertex only. The corners of the first patch over the tip are all nearer to the
