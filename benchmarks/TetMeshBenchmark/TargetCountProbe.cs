@@ -90,13 +90,13 @@ static class TargetCountProbe
     {
         MeshTetrahedralization RunDef()
         {
-            var tm = new MeshTetrahedralization(mesh) { RelativeAlpha = 40, RelativeOffset = 600, CurvatureSizingFactor = curvFactor, MinSizeFactor = minSizeFactor };
+            var tm = new MeshTetrahedralization(mesh) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 40, RelativeOffset = 600, CurvatureSizingFactor = curvFactor, MinSizeFactor = minSizeFactor };
             tm.Compute();
             return tm;
         }
         MeshTetrahedralization RunTgt()
         {
-            var tm = new MeshTetrahedralization(mesh) { RelativeOffset = 600, TargetTetCount = target, CurvatureSizingFactor = curvFactor, MinSizeFactor = minSizeFactor };
+            var tm = new MeshTetrahedralization(mesh) { MaxVolumeError = 0, RequireSameTopology = false, RelativeOffset = 600, TargetTetCount = target, CurvatureSizingFactor = curvFactor, MinSizeFactor = minSizeFactor };
             tm.Compute();
             return tm;
         }

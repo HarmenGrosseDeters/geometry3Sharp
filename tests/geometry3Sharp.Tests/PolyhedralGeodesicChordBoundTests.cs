@@ -60,7 +60,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = which == "strip" ? PolyhedralGeodesicChordKeepTests.Strip(1e-8, 9, 5, true) : PolyhedralGeodesicWindowLimitTests.Family("saddle");
             int src = which == "strip" ? 0 : PolyhedralGeodesicWindowLimitTests.Centre;
-            var g = new PolyhedralGeodesicDistance(m) { RecordStopState = true, MaxWindows = which == "strip" ? 0 : 20000 };
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, RecordStopState = true, MaxWindows = which == "strip" ? 0 : 20000 };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { src }));
             Assert.Equal(16 * Eps * (which == "strip" ? 2 : 1.0), g.StopChordSlack);      // 16 Eps times the extent
             int keep = 0, chord = 0, reached = 0;
@@ -83,7 +83,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = PolyhedralGeodesicChordKeepTests.Strip(1e-8, 9, 9, false);
             int[] Sources(int k) => Enumerable.Range(0, k).ToArray();
             foreach (int k in new[] { PolyhedralGeodesicDistance.ChordSourceLimit, PolyhedralGeodesicDistance.ChordSourceLimit + 1 }) {
-                var g = new PolyhedralGeodesicDistance(m) { RecordStopState = true, MaxWindows = 200 };
+                var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, RecordStopState = true, MaxWindows = 200 };
                 Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(Sources(k)));
                 bool on = k <= PolyhedralGeodesicDistance.ChordSourceLimit;
                 Assert.Equal(on, m.VertexIndices().Any(v => !double.IsNaN(g.ChordAtStop[v])));

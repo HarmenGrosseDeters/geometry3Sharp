@@ -70,7 +70,7 @@ namespace geometry3Sharp.Tests
         [InlineData("hollow cube inside out")]
         public void EnclosedCavity_IsRefused(string name)
         {
-            var tm = new MeshTetrahedralization(Input(name)) { RelativeAlpha = Alpha };
+            var tm = new MeshTetrahedralization(Input(name)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = Alpha };
             Assert.False(tm.Compute());
             Assert.Equal("CavityInput", tm.Status.ToString());
             Assert.Null(tm.Result);
@@ -80,7 +80,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TwoDisjointBoxes_AreMeshed()
         {
-            var tm = new MeshTetrahedralization(Input("two boxes")) { RelativeAlpha = Alpha };
+            var tm = new MeshTetrahedralization(Input("two boxes")) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = Alpha };
             Assert.True(tm.Compute());
             AssertResult(tm, 2, 2.0, 2.1, "two boxes");
         }
@@ -90,7 +90,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void BoxInsideABox_SameOrientation_IsTheOuterSolid()
         {
-            var tm = new MeshTetrahedralization(Input("box in box")) { RelativeAlpha = Alpha };
+            var tm = new MeshTetrahedralization(Input("box in box")) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = Alpha };
             Assert.True(tm.Compute());
             AssertResult(tm, 1, 8.0, 8.2, "box in box");
         }
@@ -102,12 +102,12 @@ namespace geometry3Sharp.Tests
         public void Refusal_AndResult_AreInvariantUnderSimilarities(string frame)
         {
             Similarity sim = Similarity.ByName(frame);
-            var hollow = new MeshTetrahedralization(Invariance.Transformed(Input("hollow cube"), sim)) { RelativeAlpha = Alpha };
+            var hollow = new MeshTetrahedralization(Invariance.Transformed(Input("hollow cube"), sim)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = Alpha };
             Assert.False(hollow.Compute());
             Assert.Equal("CavityInput", hollow.Status.ToString());
-            var baseTm = new MeshTetrahedralization(Input("two boxes")) { RelativeAlpha = Alpha };
+            var baseTm = new MeshTetrahedralization(Input("two boxes")) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = Alpha };
             baseTm.Compute();
-            var tm = new MeshTetrahedralization(Invariance.Transformed(Input("two boxes"), sim)) { RelativeAlpha = Alpha };
+            var tm = new MeshTetrahedralization(Invariance.Transformed(Input("two boxes"), sim)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = Alpha };
             Assert.True(tm.Compute(), frame + ": " + tm.Status);
             double s3 = sim.Scale * sim.Scale * sim.Scale;
             AssertResult(tm, 2, 2.0 * s3, 2.1 * s3, frame);
@@ -121,7 +121,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Compute_Twice_ThenAnotherInput()
         {
-            var tm = new MeshTetrahedralization(Input("hollow cube")) { RelativeAlpha = Alpha };
+            var tm = new MeshTetrahedralization(Input("hollow cube")) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = Alpha };
             Assert.False(tm.Compute());
             Assert.False(tm.Compute());
             Assert.Equal("CavityInput", tm.Status.ToString());

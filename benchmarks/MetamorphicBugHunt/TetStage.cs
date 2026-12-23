@@ -66,7 +66,7 @@ namespace MetamorphicBugHunt
             foreach (var (on, opt) in options) {
                 string c = name + " | " + on;
                 try {
-                    Func<DMesh3, double, MeshTetrahedralization> run = (m, s) => { var t = new MeshTetrahedralization(new DMesh3(m, true)) { RelativeAlpha = 20, RelativeOffset = 300 }; opt(t, s); t.Compute(); return t; };
+                    Func<DMesh3, double, MeshTetrahedralization> run = (m, s) => { var t = new MeshTetrahedralization(new DMesh3(m, true)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 20, RelativeOffset = 300 }; opt(t, s); t.Compute(); return t; };
                     MeshTetrahedralization tet = Program.Timed(() => run(input, 1), out long ms);
                     Program.Report(S, c + " | time", "", ms);
                     if (tet.Status != MeshTetrahedralization.TetStatus.Success) { Program.Report(S, c + " | status", $"{tet.Status} wrap {tet.WrapStatus}"); if (tet.Result == null) continue; }
@@ -96,7 +96,7 @@ namespace MetamorphicBugHunt
                     TetMesh3 first = tet.Result;
                     tet.Compute();
                     Program.Report(S, c + " | reuse", SameTets(first, tet.Result));
-                    var one = new MeshTetrahedralization(new DMesh3(input, true)) { RelativeAlpha = 20, RelativeOffset = 300, MaxThreads = 1 }; opt(one, 1); one.Compute();
+                    var one = new MeshTetrahedralization(new DMesh3(input, true)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 20, RelativeOffset = 300, MaxThreads = 1 }; opt(one, 1); one.Compute();
                     Program.Report(S, c + " | one thread", SameTets(first, one.Result));
                     foreach (double s in new[] { 1.0 / 1024, 1024.0 }) {
                         MeshTetrahedralization ts = run(Shapes.Map(input, p => p * s), s);
@@ -114,7 +114,7 @@ namespace MetamorphicBugHunt
                     }
                     {
                         DMesh3 two = Shapes.Combine(input, Shapes.Map(input, p => p + new Vector3d(8, 0, 0)));
-                        var t2 = new MeshTetrahedralization(two) { RelativeAlpha = 20 * Checks.Bounds(two).Diagonal.Length / Checks.Bounds(input).Diagonal.Length, RelativeOffset = 300 * Checks.Bounds(two).Diagonal.Length / Checks.Bounds(input).Diagonal.Length };
+                        var t2 = new MeshTetrahedralization(two) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 20 * Checks.Bounds(two).Diagonal.Length / Checks.Bounds(input).Diagonal.Length, RelativeOffset = 300 * Checks.Bounds(two).Diagonal.Length / Checks.Bounds(input).Diagonal.Length };
                         opt(t2, 1); t2.Compute();
                         if (t2.Result == null) { Program.Report(S, c + " | far copy", "status " + t2.Status); continue; }
                         Program.Report(S, c + " | far copy valid", TetChecks.Valid(t2.Result, out double v2, out DMesh3 b2));
