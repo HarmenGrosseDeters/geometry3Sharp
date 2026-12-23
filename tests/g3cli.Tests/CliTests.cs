@@ -777,6 +777,24 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Remesh_PartThatTurnsInsideOut_IsKeptBack()
+        {
+            // the thin tube beside a box: the tube turns inside out and stays as it is, the box is remeshed
+            DMesh3 mesh = StandardMeshReader.ReadMesh(WriteThinTube(m));
+            var box = new GridBox3Generator() { Box = new Box3d(new Vector3d(100, 0, 0), new Vector3d(40, 40, 40)), EdgeVertices = 2, NoSharedVertices = false }.Generate().MakeDMesh();
+            new MeshEditor(mesh).AppendMesh(box);
+            string input = m.Path_("tube_and_box.stl");
+            StandardMeshWriter.WriteMesh(input, mesh, WriteOptions.Defaults);
+            var (exit, r) = Run("remesh", input, m.Path_("tube_and_box_out.stl"), "--edge-length", "20", "--min-quality", "0", "--keep-gaps", "false", "--guard-fallback", "false");
+            AssertOk(exit, r);
+            Assert.True(I(r["parts_kept_back"]) == 1, r.ToJsonString());
+            Assert.Equal(0, I(r["rejected_passes"]));
+            Assert.Null(r["unchanged"]);       // (only GuardedRemesh compares)
+            Assert.Equal(0, I(r["mesh"]["inverted_components"]));
+            Assert.Contains(r["warnings"].AsArray().Select(w => S(w)), w => w.Contains("kept as they were"));
+        }
+
+        [Fact]
         public void Remesh_ThicknessSizing_KeepsTheThinWalls()
         {
             // the tube of 135363 at its mean edge length 11.6 (walls 0.75): with the edges kept at the wall thickness the

@@ -1489,11 +1489,11 @@ namespace gs
                                 bool okM = localAttempts < maxAttemptsPerSplit && TryNudgedCut(piece, cp.Normal, cp.Offset - delta, minSolidVol, out ncM, out pcM, out _, out crM, ref localAttempts, ref exactCutAttempts);
                                 double bestSc = double.PositiveInfinity;
                                 List<DMesh3> bestNc = null, bestPc = null;
-                                if (okP) {
+                                if (okP && !JoinsParts(ncP, pcP, nc0, pc0, pieceVol)) {
                                     double scP = ScoreCutComponents(ncP, pcP, volumeWeight);
                                     if (scP < bestSc) { bestSc = scP; bestNc = ncP; bestPc = pcP; crossing = crP; }
                                 }
-                                if (okM) {
+                                if (okM && !JoinsParts(ncM, pcM, nc0, pc0, pieceVol)) {
                                     double scM = ScoreCutComponents(ncM, pcM, volumeWeight);
                                     if (scM < bestSc) { bestSc = scM; bestNc = ncM; bestPc = pcM; crossing = crM; }
                                 }
@@ -1597,6 +1597,15 @@ namespace gs
                 if (!ValidateCutComponent(pc[k], minSolidVol, out error)) return false;
             error = null;
             return true;
+        }
+
+        // Does a cut moved by a rounding step leave parts joined that the cut at the plane itself separates? The plane lies in a face then, and the
+        // moved cut leaves a film of that face under them. The score adds up the parts, so it prefers one joined part to many clean ones.
+        // Parts below 1e-5 of the volume are not counted: a moved cut is there to avoid such films.
+        internal static bool JoinsParts(List<DMesh3> nc, List<DMesh3> pc, List<DMesh3> nc0, List<DMesh3> pc0, double pieceVol)
+        {
+            int Count(List<DMesh3> parts) => parts.FindAll(m => SignedVolume(m) > 1e-5 * pieceVol).Count;
+            return Count(nc) < Count(nc0) || Count(pc) < Count(pc0);
         }
 
         static double ScoreCutComponents(List<DMesh3> nc, List<DMesh3> pc, double volumeWeight)
