@@ -933,6 +933,12 @@ namespace g3
             }
         }
 
+        /// <summary> the winding number of one triangle as the direct sum counts it: 0 for a point in its plane </summary>
+        internal static double TriangleTerm(Vector3d a, Vector3d b, Vector3d c, Vector3d p)
+        {
+            return in_plane_within_box(p, a, b, c) ? 0 : safe_tri_solid_angle(a, b, c, p) / MathUtil.FourPI;
+        }
+
         double direct_sum(Vector3d p)
         {
             double sum = 0.0;
