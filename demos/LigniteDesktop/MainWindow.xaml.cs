@@ -948,6 +948,7 @@ namespace LigniteDesktop
                     var livePose = _egoEngine.StepFrame(realDt, _egoFunSpeedScale, manualInput, hSnap);
                     Viewport.SetLiveEgoPose(livePose, hSnap);
                     Viewport.SetPendingEgoSweeps(_egoEngine.GetPendingOverlaySweeps());
+                    ShowEgoReason(livePose);
                 }
             }
             Volatile.Write(ref _heroPose, new HeroExcavatorPose((float)Viewport.ExcX, (float)Viewport.ExcY, Viewport.ExcYaw));
@@ -2446,6 +2447,7 @@ namespace LigniteDesktop
             Viewport.EgoControlActive = false;
             Viewport.SetLiveEgoPose(null, null);
             Viewport.SetPendingEgoSweeps(null);
+            ClearEgoReason();
             Viewport.ResetEgoPoseSmoothing();
             Viewport.ControlledExcavatorIndex = -1;
             Viewport.CameraMode = ViewportCameraMode.Orbit;
@@ -2523,14 +2525,6 @@ namespace LigniteDesktop
                     ? $"Tasten: [{keysTxt}] · Geschw.: {hud.SpeedMs:F2} m/s · Neigung: {hud.GroundSlopeDeg:F1}° (Quer {hud.CrossSlopeDeg:F1}° / Limit {hud.GradeLimitDeg:F1}°) · Ausleger: {hud.BoomPitchDeg:F1}° · Rad: {wheelTxt} · Band: {hud.BeltFillPct:F0}% · Abbau: {hud.ManualBankM3:N0} m³ · Zeit: {hud.FunSpeedTimeScale:F0}x{aheadTxt}"
                     : $"Keys: [{keysTxt}] · Speed: {hud.SpeedMs:F2} m/s · Slope: {hud.GroundSlopeDeg:F1}° (cross {hud.CrossSlopeDeg:F1}° / lim {hud.GradeLimitDeg:F1}°) · Pitch: {hud.BoomPitchDeg:F1}° · Wheel: {wheelTxt} · Belt: {hud.BeltFillPct:F0}% · Dug: {hud.ManualBankM3:N0} m³ · Time: {hud.FunSpeedTimeScale:F0}x{aheadTxt}";
                 if (EgoHudMetricsText.Text != mTxt) EgoHudMetricsText.Text = mTxt;
-            }
-            if (EgoHudRefusalText != null) {
-                bool isCuttingProgress = !string.IsNullOrEmpty(hud.RefusalReason) && hud.RefusalReason.StartsWith("Cutting ", StringComparison.Ordinal);
-                string rTxt = string.IsNullOrEmpty(hud.RefusalReason) ? "" : (isCuttingProgress ? hud.RefusalReason : $"⚠ {hud.RefusalReason}");
-                if (EgoHudRefusalText.Text != rTxt) EgoHudRefusalText.Text = rTxt;
-                EgoHudRefusalText.Foreground = isCuttingProgress
-                    ? System.Windows.Media.Brushes.DeepSkyBlue
-                    : System.Windows.Media.Brushes.Salmon;
             }
         }
 

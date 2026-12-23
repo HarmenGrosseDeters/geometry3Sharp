@@ -760,7 +760,7 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="EgoHudTitleText" Grid.Column="0" Text="EGO: Bagger 288" FontWeight="Bold" FontSize="12" Foreground="#FBBF24" Margin="0,0,12,0" VerticalAlignment="Center" />
                     <TextBlock x:Name="EgoHudMetricsText" Grid.Column="1" Text="Speed: 0.00 m/s · Slope: 0.0° / 3.2° · Pitch: 0.0° · Wheel: OFF · Belt: 0% · Dug: 0 m³" FontFamily="Consolas" FontSize="11.5" Foreground="#E2E8F0" Margin="0,0,12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                    <TextBlock x:Name="EgoHudRefusalText" Grid.Column="2" Text="" FontWeight="Bold" FontSize="12" Foreground="#F87171" Margin="0,0,12,0" VerticalAlignment="Center" />
+                    <TextBlock x:Name="EgoHudRefusalText" Grid.Column="2" Text="" FontWeight="Bold" FontSize="14" Foreground="#F87171" Margin="0,0,12,0" VerticalAlignment="Center" />
                     <Button x:Name="EgoHudCamBtn" Grid.Column="3" Content="Camera (C)" Padding="7,2" Margin="0,0,6,0" FontSize="11" Background="#1E293B" Foreground="#F1F5F9" BorderBrush="#38BDF8" BorderThickness="1" Click="EgoCamera_Click" />
                     <Button x:Name="EgoHudReleaseBtn" Grid.Column="4" Content="Release (Esc)" Padding="7,2" Margin="0" FontSize="11" Background="#7F1D1D" Foreground="#FEE2E2" BorderBrush="#DC2626" BorderThickness="1" Click="EgoRelease_Click" />
                 </Grid>

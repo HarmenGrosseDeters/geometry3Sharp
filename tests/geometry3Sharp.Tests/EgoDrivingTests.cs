@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using G3Demos.Demos;
 using LigniteDesktop;
@@ -145,6 +146,57 @@ namespace geometry3Sharp.Tests
             Assert.True(Vector2.Distance(p, m.engine.Pos) > 0.05f, "drive stuck");
             Assert.True(MathF.Abs(m.engine.BoomSlew - startSlew) > 0.01f, "swing stuck");
             Assert.NotEqual(startPos, m.engine.Pos);
+        }
+
+        [Fact]
+        public void EveryReason_HasASentenceInBothLanguages()
+        {
+            var reasons = typeof(EgoReasons).GetFields().Where(f => f.IsLiteral && f.FieldType == typeof(string)).Select(f => (string)f.GetRawConstantValue()).ToList();
+            Assert.True(reasons.Count >= 17);
+            foreach (string r in reasons) {
+                string reason = r == EgoReasons.AtCapacityPrefix ? r + " — moving at 7 % of key speed" : r;
+                foreach (bool de in new[] { false, true }) {
+                    string text = EgoReasons.Text(reason, de);
+                    Assert.True(text.EndsWith('.') && text != reason && text.Contains(' '), $"no sentence for '{reason}': '{text}'");
+                }
+            }
+            Assert.Contains("7 %", EgoReasons.Text(EgoReasons.AtCapacityPrefix + " — moving at 7 % of key speed", false));
+        }
+
+        [Fact]
+        public void AtTheEndStop_TheBoomSaysWhy()
+        {
+            var m = Machine(-MathF.PI * 0.5f);
+            var snap = m.store.LatestHeightSnapshot;
+            EgoPoseHandoff pose = null;
+            for (int f = 0; f < 120; ++f) pose = m.engine.StepFrame(1f / 60f, 15f, new ManualControlInput { PitchInput = -1f }, snap);
+            Assert.Equal(EgoReasons.BoomAtTop, pose.LocalRefusalReason);
+        }
+
+        [Fact]
+        public void SwingingALoweredBoomIntoTheSlope_MarksThePlaceAtTheSlope()
+        {
+            var m = Machine(-MathF.PI * 0.5f);
+            var snap = m.store.LatestHeightSnapshot;
+            for (int f = 0; f < 200; ++f) m.engine.StepFrame(1f / 60f, 15f, new ManualControlInput { PitchInput = 1f }, snap);
+            EgoPoseHandoff pose = null;
+            for (int f = 0; f < 600 && pose?.LocalRefusalReason != EgoReasons.BoomCollision; ++f)
+                pose = m.engine.StepFrame(1f / 60f, 15f, new ManualControlInput { SlewInput = 1f }, snap);
+            Assert.Equal(EgoReasons.BoomCollision, pose.LocalRefusalReason);
+            Assert.NotNull(pose.RefusalSpot);
+            Assert.True(pose.RefusalSpot.Value.Y > 400f, $"spot {pose.RefusalSpot}");
+        }
+
+        [Fact]
+        public void AReasonStaysOnScreenAfterTheKeyIsReleased()
+        {
+            var hold = new EgoMessageHold();
+            var spot = new Vector3(1f, 2f, 3f);
+            Assert.Equal(EgoReasons.Slope, hold.Update(EgoReasons.Slope, spot, 10.0));
+            Assert.Equal(EgoReasons.Slope, hold.Update("", null, 12.0));
+            Assert.Equal(spot, hold.Spot);
+            Assert.Equal("", hold.Update("", null, 13.5));
+            Assert.Null(hold.Spot);
         }
     }
 }

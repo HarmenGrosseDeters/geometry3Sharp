@@ -1134,6 +1134,9 @@ float4 PSMain(PSIn i) : SV_TARGET
 
         ID3D11Buffer _underVB, _underIB, _superVB, _superIB, _boomVB, _boomIB, _wheelVB, _wheelIB, _ovVB, _ovIB, _volVB, _volIB, _pendingSweepVB, _pendingSweepIB;
         int _pendingSweepIdx;
+        ID3D11Buffer _markVB, _markIB;
+        int _markIdx;
+        Vector3? _markAt;
         (int count, long firstSeq, long lastSeq) _pendingSweepSig;
         int _underIdx, _superIdx, _boomIdx, _wheelIdx, _ovIdx, _volIdx;
         bool _useExternalExcavator;
@@ -1221,6 +1224,22 @@ float4 PSMain(PSIn i) : SV_TARGET
         /// <see cref="EgoKinematicsEngine"/> that are awaiting asynchronous ExactBoolean commit.
         /// Closes display latency without dropping or throttling cuts.
         /// </summary>
+        public void SetRefusalMarker(Vector3? at)
+        {
+            if (_device == null) return;
+            if (at.HasValue == _markAt.HasValue && (!at.HasValue || Vector3.DistanceSquared(at.Value, _markAt.Value) < 1f)) return;
+            _markAt = at;
+            _markVB?.Dispose(); _markIB?.Dispose(); _markVB = null; _markIB = null; _markIdx = 0;
+            if (!at.HasValue) return;
+            var v = new List<VertexPNColor>(); var idx = new List<uint>();
+            var red = new Vector3(1.0f, 0.18f, 0.10f);
+            AddRod(v, idx, at.Value, at.Value + new Vector3(0f, 0f, 34f), 1.2f, red);
+            AddBox(v, idx, at.Value + new Vector3(0f, 0f, 38f), new Vector3(7f, 7f, 7f), red);
+            _markIdx = idx.Count;
+            _markVB = _device.CreateBuffer(v.ToArray().AsSpan(), BindFlags.VertexBuffer);
+            _markIB = _device.CreateBuffer(idx.ToArray().AsSpan(), BindFlags.IndexBuffer);
+        }
+
         public void SetPendingEgoSweeps(IReadOnlyList<WheelSweepSegment> sweeps)
         {
             if (_device == null) return;
@@ -3512,6 +3531,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             UpdateAndDrawParticles(vp, lightVP, sunDir);
 
             if (_ovVB != null && _ovIdx > 0) DrawMesh(_ovVB, _ovIB, _ovIdx, Matrix4x4.Identity, vp, lightVP, sunDir, shadowStrength);
+            if (_markVB != null && _markIdx > 0) DrawMesh(_markVB, _markIB, _markIdx, Matrix4x4.Identity, vp, lightVP, sunDir, 0f);
             if (_volVB != null && _volIdx > 0 && VolumeOverlayAlpha > 0.005f) {
                 _ctx.OMSetBlendState(_blendAlpha);
                 _ctx.OMSetDepthStencilState(_dssNoWrite);
@@ -3743,6 +3763,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             _hopperVB?.Dispose(); _hopperIB?.Dispose(); _bridgeVB?.Dispose(); _bridgeIB?.Dispose(); _cableVB?.Dispose(); _cableIB?.Dispose();
             _bvVB?.Dispose(); _bvIB?.Dispose(); _convVB?.Dispose(); _convIB?.Dispose(); _partVB?.Dispose(); _partIB?.Dispose(); _dustVB?.Dispose(); _dustIB?.Dispose();
             _ovVB?.Dispose(); _ovIB?.Dispose(); _volVB?.Dispose(); _volIB?.Dispose();
+            _markVB?.Dispose(); _markIB?.Dispose();
             _pendingSweepVB?.Dispose(); _pendingSweepIB?.Dispose();
             _centerVB?.Dispose(); _centerIB?.Dispose(); _ringIB?.Dispose();
             _terrainCB?.Dispose(); _meshCB?.Dispose(); _shadowCB?.Dispose(); _cutAtlasCB?.Dispose();
