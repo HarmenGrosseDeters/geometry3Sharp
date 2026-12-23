@@ -381,6 +381,31 @@ time B / A: median 1.41x, max 1.65x (target about 2x).
 - The reverse check runs last in `CollapseEdge` (after flip, fold, deviation and self-intersection checks), so it is paid
   only for collapses that would otherwise be done; it refuses few of them (0-213 per run).
 
+### Certificate by cuts (2026-12-23, #3204)
+
+`rough block 62` is new: a noisy raster of ground with walls, as in the terrain work, with input edges about 20 times eps. Before is master
+543be5782, after is the certificate that cuts the triangle along the edges of the candidates. Quiet Linux container, 4 cores, net10.0; before:
+one round for `rough block 62`, else 3; `srtm` are 62 x 62 cells of real SRTM elevation (fetched, not committed), one round.
+
+| mesh | triangles | eps / diag | one-sided, ms | two-sided before, ms | two-sided after, ms | after / one-sided |
+|---|---|---|---|---|---|---|
+| rough block 62 | 8432 | 0.001 | 984 | 63592 | 2025 | 2.06x |
+| rough block 62 | 8432 | 0.003 | 955 | 14278 | 1884 | 1.97x |
+| bumpy sphere 40 | 18252 | 0.001 | 690 | 2163 | 1521 | 2.20x |
+| bumpy sphere 40 | 18252 | 0.003 | 811 | 1749 | 1628 | 2.01x |
+| spiky sphere 60 | 41772 | 0.001 | 1787 | 5020 | 4097 | 2.29x |
+| spiky sphere 60 | 41772 | 0.003 | 1941 | 3862 | 3712 | 1.91x |
+| terrain 80 | 12800 | 0.001 | 493 | 1238 | 888 | 1.80x |
+| terrain 80 | 12800 | 0.003 | 478 | 1045 | 866 | 1.81x |
+| srtm1 | 7688 | 0.001 | 294 | 843 | 663 | 2.25x |
+| srtm1 | 7688 | 0.003 | 320 | 660 | 538 | 1.68x |
+| srtm2 | 7688 | 0.001 | 261 | 546 | 478 | 1.83x |
+| srtm2 | 7688 | 0.003 | 395 | 521 | 516 | 1.31x |
+
+- Only the rough block shows a large gain. The one-sided times also differ by up to 1.4 between the two runs, so the smaller differences are noise.
+- The bound holds everywhere (upper bounds at most 1.009 eps in both directions). Triangle counts are the same as before in this table; on one
+  Thingi10K model (267659 at 0.003) the new certificate accepts three collapses more and the result has 1946 triangles instead of 1948.
+
 ### FastCollapsePass (#792)
 
 Since #792 the option also covers `FastCollapsePass` (midpoint collapses of short edges). The second table of the same

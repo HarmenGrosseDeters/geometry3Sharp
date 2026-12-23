@@ -73,6 +73,20 @@ class PrintableSectionTests(unittest.TestCase):
         self.assertIn("if 64 directions decided what is hidden: 1\n", text)
         self.assertNotIn("C1", census.printable_section([row(1)], []))
 
+    def test_a_hollow_skin_does_not_count_and_a_flat_side_is_a_number_of_its_own(self):
+        kept, hollow, unclear = ({"verdict": v} for v in ("kept", "hollow", "unclear"))
+        rows = [row(1), row(2, False, "shape_lost", printable_wrapped=True, wrapped_volume=kept, scaled_wrapped_volume=None),
+                row(3, False, "large_cap", printable_wrapped=True, wrapped_volume=hollow, scaled_wrapped_volume=None, printable_flat_cap=True),
+                row(4, False, "shape_lost", printable_wrapped=True, wrapped_volume=unclear, scaled_wrapped_volume=None),
+                row(5, False, "shape_lost", printable_wrapped=False, wrapped_visible_kept_strict=True, wrapped_volume=hollow, printable_scaled_wrapped=True, scaled_wrapped_volume=kept),
+                row(6, False, "shape_lost", printable_wrapped=True, wrapped_volume=None, scaled_wrapped_volume=None),      # could not be measured
+                row(7, False, "large_cap", printable_wrapped=False, printable_flat_cap=False, wrapped_volume=None, scaled_wrapped_volume=None)]
+        text = census.printable_section(rows, [])
+        self.assertIn("(looked at from 2,048 directions): 3 / 7", text)
+        self.assertIn("no progress of the code): 4 / 7", text)
+        self.assertIn("no reference for it can be trusted: 3\n", text)
+        self.assertIn("A, printable as a solid part: 1 / 7", text)
+
     def test_web_files_that_are_no_solids_are_counted_apart(self):
         web = lambda i, ok, share: row(i, ok, "" if ok else "too_thin", stratum="web-by", solid_share=share)
         text = census.printable_section([web(1, True, 1.0), web(2, False, 0.5), web(3, True, 0.49), web(4, False, 0.0), web(5, False, None)], ["6"])

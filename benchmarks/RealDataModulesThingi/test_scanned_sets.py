@@ -1,5 +1,5 @@
 # python3 benchmarks/RealDataModulesThingi/test_scanned_sets.py: planning, licence filter, canary, zip extraction and summary of scanned_sets.py (no network, no dotnet)
-import contextlib, io, json, os, re, sys, tempfile, unittest, zipfile
+import contextlib, io, json, os, re, subprocess, sys, tempfile, unittest, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import scanned_sets as s
 s_mod = s
@@ -63,6 +63,98 @@ class Plan(unittest.TestCase):
 
     def test_seeded_order_is_fixed(self):
         self.assertEqual(s.seeded(["x", "y", "z", "w"]), s.seeded(["w", "z", "y", "x"]))
+
+class AllShards(unittest.TestCase):
+    def test_the_committed_list_spans_the_shards_and_holds_only_usable_objects(self):
+        meta, paths = s.web_list()
+        sel = s.select_objaverse(meta, paths, 100, 1000000)
+        self.assertEqual(len(sel), len(meta))      # (free licence, a valid id and path, faces in range)
+        self.assertGreaterEqual(len(meta), 6000)
+        self.assertEqual({p.split("/")[1] for p in paths.values()}, set(s.ALL_SHARDS))
+
+    def test_all_plans_from_the_list_without_a_download(self):
+        old, s.read_json = s.read_json, lambda url: self.fail(f"downloads {url}")
+        try:
+            with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+                cases = s.plan(os.path.join(d, "c.jsonl"), "objaverse", ["repair"], 100, "all", 1000, 50000, 0, 1)
+        finally:
+            s.read_json = old
+        real = [c for c in cases if c["id"] != s.CANARY]
+        self.assertEqual(len(real), 100)
+        self.assertGreater(len({c["path"].split("/")[1] for c in real}), 40)
+
+    def test_one_shard_is_read_from_its_metadata(self):
+        seen = []
+        old, s.read_json = s.read_json, lambda url: seen.append(url.rsplit("/", 1)[1]) or {}
+        try:
+            s.objaverse_source("000-007")
+        finally:
+            s.read_json = old
+        self.assertEqual(seen, ["000-007.json.gz", "object-paths.json.gz"])
+
+    def test_the_command_line_draws_from_all_shards_by_default(self):
+        seen = []
+        old, s.plan = s.plan, lambda out, dataset, modules, count, meta_shard, *a, **k: seen.append(meta_shard)
+        try:
+            s.main(["plan", "c.jsonl", "--dataset", "objaverse"])
+            s.main(["plan", "c.jsonl", "--dataset", "objaverse", "--meta-shard", "000-000"])
+        finally:
+            s.plan = old
+        self.assertEqual(seen, ["all", "000-000"])
+
+class ListColumnsAndEndToEnd(unittest.TestCase):
+    def e2e(self):
+        sys.path.insert(0, os.path.join(s.tm.ROOT, "benchmarks", "EndToEndBoolean"))
+        import end_to_end
+        return end_to_end
+
+    def test_licence_and_faces_come_from_the_columns_of_the_list(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "l.csv")
+            with open(p, "w") as f:
+                f.write(f"uid,shard,license,faces\n{H(1)},000-005,by-nc,5000\n{H(2)},000-006,cc0,70\n")
+            meta, paths = s.web_list(p)
+        self.assertEqual((meta[H(1)], meta[H(2)]), ({"license": "by-nc", "faceCount": 5000}, {"license": "cc0", "faceCount": 70}))
+        self.assertEqual(paths[H(2)], f"glbs/000-006/{H(2)}.glb")
+
+    def test_a_longer_list_keeps_the_sample(self):
+        def ids(n):
+            with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+                meta = {H(i): {"license": "by", "faceCount": 5000} for i in range(n)}
+                paths = {k: f"glbs/000-000/{k}.glb" for k in meta}
+                return [c["id"] for c in s.plan(os.path.join(d, "c.jsonl"), "objaverse", ["repair"], 10, "all", 1000, 50000, 1, 2, meta=meta, paths=paths)]
+        self.assertEqual(ids(50), ids(80))
+
+    def test_objaverse_is_the_one_shard_and_objaverse_all_the_list(self):
+        e, seen = self.e2e(), []
+        def source(meta_shard):
+            seen.append(meta_shard)
+            return {H(1): meta()}, {H(1): f"glbs/000-000/{H(1)}.glb"}
+        old, s.objaverse_source = s.objaverse_source, source
+        try:
+            e.web_models("objaverse", 50000)
+            e.web_models("objaverse-all", 50000)
+        finally:
+            s.objaverse_source = old
+        self.assertEqual(seen, ["000-077", "all"])
+
+    def test_both_web_sources_are_fetched_from_objaverse(self):
+        e, urls = self.e2e(), []
+        old, s.download = s.download, lambda url, path: urls.append(url)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                e.fetch_web("d", [{"source": src, "a": H(1), "b": H(2), "get": [f"glbs/000-000/{H(1)}.glb", f"glbs/000-000/{H(2)}.glb"]} for src in ("objaverse", "objaverse-all")])
+        finally:
+            s.download = old
+        self.assertEqual(sorted(urls), [f"{s.HF}/glbs/000-000/{H(1)}.glb", f"{s.HF}/glbs/000-000/{H(2)}.glb"])
+
+    def test_the_web_sample_workflow_is_manual_and_requires_the_canary(self):
+        with open(os.path.join(s.tm.ROOT, ".github", "workflows", "real-data-web-sample.yml")) as f:
+            t = f.read()
+        self.assertNotIn("schedule:", t)
+        self.assertIn("--meta-shard all", t)
+        self.assertIn("scanned_sets.py summary --require-canary", t)
+        self.assertIn("G_WORKFLOW: real-data-web-sample", t)
 
 class Canary(unittest.TestCase):
     def test_two_closed_overlapping_boxes_with_union_volume_1_5(self):
@@ -182,8 +274,11 @@ class Workflow(unittest.TestCase):
 
     def test_every_input_used_has_a_default_for_the_scheduled_run(self):
         # a scheduled run has no inputs: `inputs.x` alone would be empty (and `inputs.ref` would check out nothing)
+        # (a step that runs for a manual dispatch only, the dispatch guard, may read the inputs as they are)
         import re
-        for m in re.finditer(r"\$\{\{ ([^}]*inputs\.(\w+)[^}]*) \}\}", self.text()):
+        steps = re.split(r"(?m)^(?=      - )", self.text())
+        scheduled = "".join(b for b in steps if not re.search(r"(?m)^        if: github\.event_name == 'workflow_dispatch'", b))
+        for m in re.finditer(r"\$\{\{ ([^}]*inputs\.(\w+)[^}]*) \}\}", scheduled):
             expr, name = m.group(1), m.group(2)
             self.assertTrue("||" in expr or name == "compare_previous" or "== 'gso'" in expr, expr)
 
@@ -194,6 +289,25 @@ class Workflow(unittest.TestCase):
         self.assertIn("actions: read", t)
         self.assertNotIn("contents: write", t)
         self.assertNotIn("secrets.", t)
+
+class WeeklyDraw(unittest.TestCase):
+    def text(self):
+        return Workflow.text(self)
+
+    def test_the_scheduled_run_draws_from_all_shards(self):
+        t = self.text()
+        self.assertEqual(t.count("META_SHARD: ${{ inputs.meta_shard || 'all' }}"), 2)
+        self.assertNotIn("|| '000-000'", t)
+
+    def test_the_plan_step_accepts_all_and_one_shard(self):
+        t = self.text()
+        script = t[t.index("python3 - <<'PY'\n") + len("python3 - <<'PY'\n"):t.index("\n          PY\n")]
+        script = "\n".join(l[10:] for l in script.split("\n"))
+        env = {"DATASET": "objaverse", "MODULES": "repair", "COUNT": "400", "MAX_FACES": "50000", "SHARDS": "32", "TIMEOUT_S": "300", "BUDGET_S": "60"}
+        with tempfile.TemporaryDirectory() as d:
+            for shard, ok in (("all", True), ("000-000", True), ("alle", False), ("", False)):
+                r = subprocess.run([sys.executable, "-c", script], env=dict(os.environ, META_SHARD=shard, GITHUB_OUTPUT=os.path.join(d, "o"), **env), capture_output=True)
+                self.assertEqual(r.returncode == 0, ok, (shard, r.stderr))
 
 class Caps(unittest.TestCase):
     def test_zip_member_over_the_cap_is_refused(self):

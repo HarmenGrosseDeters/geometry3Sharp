@@ -11,10 +11,10 @@ namespace g3
 {
 	/// <summary>
 	/// Write ascii OFF mesh format https://en.wikipedia.org/wiki/OFF_(file_format)
-	/// OFF only stores one mesh, so all input meshes are combined. Coordinates are written with
-	/// options.RealPrecisionDigits decimals (the exact decimal value rounded to the nearest, ties to even, as "F" on .NET 10: the same text
-	/// on every framework; a coordinate reads back exactly where the decimals give 17 significant digits, eg |x| &gt;= 10 with the
-	/// default 15).
+	/// OFF only stores one mesh, so all input meshes are combined. With options.RealPrecisionDigits
+	/// of 15 (the default) or more a coordinate is the shortest text that reads back as the same double, with an exponent for very small
+	/// or large values; below 15 it has that many decimals (the exact decimal value rounded to the nearest, ties to even). The same
+	/// text on every framework.
 	/// Only positions and triangles are written.
 	/// The BinaryWriter overload returns FormatNotSupportedError.
 	/// </summary>
@@ -38,10 +38,10 @@ namespace g3
 
             writer.WriteLine("OFF");
 
-            // the fixed format of every framework (.NET Framework's "F" keeps only 15 significant digits, #1826)
+            // the same text on every framework (MeshIOUtil.FormatCoordinate; #1826, #3429)
             int digits = options.RealPrecisionDigits;
             string three_floats(Vector3d p) =>
-                MeshIOUtil.FormatFixed(p.x, digits) + " " + MeshIOUtil.FormatFixed(p.y, digits) + " " + MeshIOUtil.FormatFixed(p.z, digits);
+                MeshIOUtil.FormatCoordinate(p.x, digits) + " " + MeshIOUtil.FormatCoordinate(p.y, digits) + " " + MeshIOUtil.FormatCoordinate(p.z, digits);
 
             int nTotalV = 0, nTotalT = 0, nTotalE = 0;
 

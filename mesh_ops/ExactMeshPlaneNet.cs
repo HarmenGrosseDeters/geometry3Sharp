@@ -29,7 +29,7 @@ namespace g3
         /// <summary>
         /// a plane keeps its triangles if more than one in so many triangles of its net is a sliver with an area (0: no limit). Such slivers come from rounded crossings:
         /// the straight edges of the walls miss the rounded edges of the net by almost nothing and cut the triangles and slivers there into tiny pieces, which costs
-        /// more than the net saves. Measured on random prisms: up to 12.5 % slivers the net was faster, from about 14 % on slower
+        /// more than the net saves. Measured on random prisms: up to 12.5 % slivers the net was faster in the median, from about 14 % on slower
         /// </summary>
         public int MinTrianglesPerSliver = 8;
         public CancellationToken Cancellation = default(CancellationToken);
