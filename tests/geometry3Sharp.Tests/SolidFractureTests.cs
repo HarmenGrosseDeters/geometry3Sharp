@@ -54,7 +54,8 @@ namespace geometry3Sharp.Tests
             return d;
         }
 
-        static void CheckPieces(DMesh3 solid, SolidFracture f)
+        // tolerance: relative volume and surface distance; a rounding repair may move vertices by 1e-5 of the diagonal
+        static void CheckPieces(DMesh3 solid, SolidFracture f, double surface = 1e-7, double volume = 1e-9)
         {
             Assert.True(f.Status == SolidFractureStatus.Success, f.Status + " " + f.Error);
             double total = Volume(solid);
@@ -82,15 +83,16 @@ namespace geometry3Sharp.Tests
                 foreach (int tid in p.Mesh.TriangleIndices()) {
                     Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
                     p.Mesh.GetTriVertices(tid, ref a, ref b, ref c);
-                    if (p.Mesh.GetTriangleGroup(tid) == f.InteriorGroupID) {
+                    if (p.Mesh.GetTriangleGroup(tid) == f.InteriorGroup) {
                         Assert.True(faces.ContainsKey(Key(a, c, b)), "inner triangle without its twin");
                     } else {
+                        Assert.False(faces.ContainsKey(Key(a, c, b)), "a common triangle with a surface group");
                         Vector3d q = p.Mesh.GetTriCentroid(tid);
-                        Assert.True(Math.Sqrt(NearestSqr(tree, q)) <= 1e-7 * diag, "outer triangle off the surface");
+                        Assert.True(Math.Sqrt(NearestSqr(tree, q)) <= surface * diag, "outer triangle off the surface");
                     }
                 }
             }
-            Assert.InRange(f.Pieces.Sum(p => p.Volume), total * (1 - 1e-9), total * (1 + 1e-9));
+            Assert.InRange(f.Pieces.Sum(p => p.Volume), total * (1 - volume), total * (1 + volume));
             foreach (var c in f.Contacts) {
                 var op = new ExactMeshBoolean(f.Pieces[c.PieceA].Mesh, f.Pieces[c.PieceB].Mesh, ExactMeshBoolean.Operations.Intersection);
                 Assert.True(op.Compute(), op.Error);
@@ -103,6 +105,227 @@ namespace geometry3Sharp.Tests
             var f = new SolidFracture(solid, seeds) { MinPieceFraction = minPiece };
             f.Compute();
             return f;
+        }
+
+        // every point of a piece's inside is nearer to the piece's seed than to any other one
+        static void CheckNearestSeed(SolidFracture f)
+        {
+            Assert.True(f.Status == SolidFractureStatus.Success, f.Status + " " + f.Error);
+            var trees = f.Pieces.Select(p => new DMeshAABBTree3(p.Mesh, true)).ToList();
+            AxisAlignedBox3d box = f.Solid.GetBounds();
+            var random = new Random(11);
+            for (int n = 0; n < 400; ++n) {
+                var q = new Vector3d(box.Min.x + random.NextDouble() * box.Width, box.Min.y + random.NextDouble() * box.Height,
+                    box.Min.z + random.NextDouble() * box.Depth);
+                var d = f.Seeds.Select(s => s.Distance(q)).ToList();
+                double nearest = d.Min();
+                for (int i = 0; i < trees.Count; ++i) {
+                    if (trees[i].WindingNumber(q) > 0.5)
+                        Assert.True(d[f.Pieces[i].SeedIndex] <= nearest + 1e-9, $"{q} is in a piece of a farther seed");
+                }
+            }
+        }
+
+        static List<Vector3d> RotatedGrid(int nx, int ny, int nz, double step, double aDegrees, double bDegrees)
+        {
+            double a = aDegrees * MathUtil.Deg2Rad, b = bDegrees * MathUtil.Deg2Rad;
+            double c = Math.Cos(a), s = Math.Sin(a), c2 = Math.Cos(b), s2 = Math.Sin(b);
+            var seeds = new List<Vector3d>();
+            for (int x = 0; x < nx; ++x)
+                for (int y = 0; y < ny; ++y)
+                    for (int z = 0; z < nz; ++z) {
+                        double X = step * (x - (nx - 1) / 2.0), Y = step * (y - (ny - 1) / 2.0), Z = step * (z - (nz - 1) / 2.0);
+                        double Y1 = s * X + c * Y;
+                        seeds.Add(new Vector3d(c * X - s * Y, c2 * Y1 - s2 * Z, s2 * Y1 + c2 * Z));
+                    }
+            return seeds;
+        }
+
+        // seeds on common spheres with rounding noise: the circumcentres of the flat tetrahedra must be exact
+        [Theory]
+        [InlineData(2, 2, 3, 5, 10)]
+        [InlineData(3, 3, 3, 20, 35)]
+        [InlineData(4, 4, 4, 40, 15)]
+        public void RotatedGridSeeds_GiveTheSeedsCells(int nx, int ny, int nz, double a, double b)
+        {
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            var f = Run(box, RotatedGrid(nx, ny, nz, 0.9 / Math.Max(nz, 3), a, b), 0);
+            CheckPieces(box, f);
+            CheckNearestSeed(f);
+        }
+
+        [Theory]
+        [InlineData(1e5)]
+        [InlineData(1e9)]
+        public void AFarSeed_DoesNotMoveTheCells(double far)
+        {
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            var seeds = new[] { new Vector3d(far, 0, 0), Vector3d.Zero, new Vector3d(.1, .1, 0),
+                new Vector3d(-.2, .3, .1), new Vector3d(-.1, -.2, .3) };
+            var f = Run(box, seeds, 0);
+            CheckPieces(box, f);
+            CheckNearestSeed(f);
+            Assert.Equal(4, f.Pieces.Count);
+        }
+
+        [Fact]
+        public void SeedsNearlyTogether()
+        {
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            var f = Run(box, new[] { new Vector3d(.1, .1, .1), new Vector3d(.1 + 1e-15, .1, .1),
+                new Vector3d(-.2, .3, 0), new Vector3d(.1, .1 + 1e-15, .1) }, 0);
+            CheckPieces(box, f);
+        }
+
+        [Fact]
+        public void InsideOutParts_AreRefused()
+        {
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            box.ReverseOrientation();
+            Assert.Equal(SolidFractureStatus.InvalidInput, Run(box, new[] { Vector3d.Zero }).Status);
+            DMesh3 two = Box(Vector3d.Zero, 0.5);
+            DMesh3 other = Box(new Vector3d(3, 0, 0), 0.5);
+            other.ReverseOrientation();
+            MeshEditor.Append(two, other);
+            var f = Run(two, new[] { Vector3d.Zero, new Vector3d(3, 0, 0) });
+            Assert.Equal(SolidFractureStatus.InvalidInput, f.Status);
+            Assert.Empty(f.Pieces);
+        }
+
+        [Fact]
+        public void UnusedVertices_ChangeNothing()
+        {
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            var seeds = SolidFracture.RandomSeeds(box, 12, 4);
+            var expected = Positions(Run(box, seeds, 0));
+            box.AppendVertex(new Vector3d(1e10, 0, 0));
+            box.AppendVertex(new Vector3d(double.NaN, 0, 0));
+            Assert.Equal(seeds, SolidFracture.RandomSeeds(box, 12, 4));
+            Assert.Equal(expected, Positions(Run(box, seeds, 0)));
+            Assert.Equal(10, box.VertexCount);
+        }
+
+        [Fact]
+        public void ThinPlate_AndFlatSeedCircle_KeepTheSurfaceGroup()
+        {
+            DMesh3 plate = Box(Vector3d.Zero, 1);
+            foreach (int v in plate.VertexIndices()) {
+                Vector3d p = plate.GetVertex(v);
+                plate.SetVertex(v, new Vector3d(p.x, p.y * 1e-7, p.z));
+            }
+            CheckPieces(plate, Run(plate, SolidFracture.RandomSeeds(plate, 20, 1)));
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            var circle = Enumerable.Range(0, 16).Select(i => new Vector3d(
+                0.3 * Math.Cos(i * Math.PI / 8), 0.3 * Math.Sin(i * Math.PI / 8), 0)).ToList();
+            CheckPieces(box, Run(box, circle));
+        }
+
+        [Fact]
+        public void TwoSurfaceGroups_AreKept()
+        {
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            box.EnableTriangleGroups();
+            foreach (int tid in box.TriangleIndices())
+                box.SetTriangleGroup(tid, box.GetTriNormal(tid).y > 0.5 ? 1 : 2);
+            var f = Run(box, SolidFracture.RandomSeeds(box, 4, 1));
+            var area = new double[4];
+            foreach (var p in f.Pieces)
+                foreach (int tid in p.Mesh.TriangleIndices())
+                    area[p.Mesh.GetTriangleGroup(tid)] += p.Mesh.GetTriArea(tid);
+            Assert.InRange(area[1], 1 - 1e-9, 1 + 1e-9);
+            Assert.InRange(area[2], 5 - 1e-9, 5 + 1e-9);
+            // used again with the solid's groups changed, the inner group follows
+            Assert.Equal(3, f.InteriorGroup);
+            foreach (int tid in box.TriangleIndices())
+                box.SetTriangleGroup(tid, 7);
+            Assert.True(f.Compute());
+            Assert.Equal(8, f.InteriorGroup);
+        }
+
+        [Fact]
+        public void Merging_TakesTheLargestContact_AndTheSeedWithTheMostVolume()
+        {
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            var f = Run(box, new[] { new Vector3d(-.3, 0, 0), new Vector3d(.2, 0, 0), new Vector3d(.45, .42, 0) }, 0.5);
+            CheckPieces(box, f);
+            Assert.Equal(2, f.Pieces.Count);
+            Assert.InRange(f.Pieces[0].Volume, 0.44, 0.46);
+            var one = Run(box, new[] { new Vector3d(-.1, 0, 0), new Vector3d(.4, 0, 0) }, 0.9);
+            Assert.Equal(0, Assert.Single(one.Pieces).SeedIndex);
+        }
+
+        // a cavity goes with the part around it, not with the largest part of its cell
+        [Fact]
+        public void ACavityStaysWithItsOwnPart()
+        {
+            DMesh3 solid = Box(new Vector3d(.5, .5, .5), 1);
+            DMesh3 hole = Box(new Vector3d(.5, .5, .5), 0.1);
+            hole.ReverseOrientation();
+            MeshEditor.Append(solid, hole);
+            MeshEditor.Append(solid, Box(new Vector3d(5, 0, 0), 2));
+            var f = Run(solid, new[] { Vector3d.Zero });
+            CheckPieces(solid, f);
+            Assert.Equal(2, f.Pieces.Count);
+        }
+
+        // here a union of two pieces would touch itself without a common vertex
+        [Fact]
+        public void Merging_GivesOnlyCleanPieces()
+        {
+            int[] q = { 1,2,1, -1,-2,1, -2,0,0, -2,-1,1, 0,2,1, 0,1,0, 2,2,-2, -2,2,2, 0,0,0, 1,2,-1, -2,2,-2 };
+            var seeds = Enumerable.Range(0, q.Length / 3).Select(i => new Vector3d(q[3 * i], q[3 * i + 1], q[3 * i + 2]) / 4).ToList();
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            CheckPieces(box, Run(box, seeds, 1));
+        }
+
+        // a cut that only touches the tip of a cavity: the piece touches itself, so the seeds are moved a little
+        [Fact]
+        public void ACutThatTouchesACavity_MovesTheSeeds()
+        {
+            DMesh3 solid = Box(Vector3d.Zero, 0.5);
+            var hole = new DMesh3();
+            var tips = new[] { new Vector3d(.2, 0, 0), new Vector3d(0, 0, 0), new Vector3d(.1, .1, 0),
+                new Vector3d(.1, -.1, 0), new Vector3d(.1, 0, .1), new Vector3d(.1, 0, -.1) };
+            foreach (Vector3d v in tips)
+                hole.AppendVertex(v);
+            foreach (var f0 in new[] { new Index3i(0, 2, 4), new Index3i(2, 1, 4), new Index3i(1, 3, 4), new Index3i(3, 0, 4),
+                new Index3i(2, 0, 5), new Index3i(1, 2, 5), new Index3i(3, 1, 5), new Index3i(0, 3, 5) })
+                hole.AppendTriangle(f0);
+            Assert.True(Volume(hole) > 0);
+            hole.ReverseOrientation();
+            MeshEditor.Append(solid, hole);
+            var f = Run(solid, new[] { new Vector3d(-.25, 0, 0), new Vector3d(.25, 0, 0) });
+            CheckPieces(solid, f, 1e-5, 1e-5);
+            Assert.True(f.SeedsMoved);
+            Assert.False(Run(Box(Vector3d.Zero, 0.5), new[] { new Vector3d(-.25, 0, 0), new Vector3d(.25, 0, 0) }).SeedsMoved);
+        }
+
+        [Fact]
+        public void GridSeeds_FarFromTheOrigin()
+        {
+            var offset = new Vector3d(1e7, -1e7, 3.3e6);
+            DMesh3 box = Box(offset, 0.5);
+            var seeds = new List<Vector3d>();
+            for (int x = -1; x <= 1; ++x)
+                for (int y = -1; y <= 1; ++y)
+                    for (int z = -1; z <= 1; ++z)
+                        seeds.Add(offset + new Vector3d(x, y, z) / 3.0);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var f = Run(box, seeds);
+            output.WriteLine($"grid at an offset: {f.Status} {f.Error} {f.Pieces.Count} pieces, {watch.ElapsedMilliseconds} ms");
+            Assert.Equal(SolidFractureStatus.Success, f.Status);
+            Assert.Equal(27, f.Pieces.Count);
+        }
+
+        [Fact]
+        public void Cancelled_HasNoPieces()
+        {
+            var source = new System.Threading.CancellationTokenSource();
+            source.Cancel();
+            var f = new SolidFracture(Box(Vector3d.Zero, 0.5), new[] { Vector3d.Zero }) { Cancellation = source.Token };
+            Assert.False(f.Compute());
+            Assert.Equal(SolidFractureStatus.Cancelled, f.Status);
+            Assert.Empty(f.Pieces);
         }
 
         [Fact]
@@ -182,7 +405,7 @@ namespace geometry3Sharp.Tests
                 box.SetTriangleGroup(tid, 5);
             var f = Run(box, SolidFracture.RandomSeeds(box, 4, 1));
             CheckPieces(box, f);
-            Assert.Equal(6, f.InteriorGroupID);
+            Assert.Equal(6, f.InteriorGroup);
             var groups = f.Pieces.SelectMany(p => p.Mesh.TriangleIndices().Select(t => p.Mesh.GetTriangleGroup(t))).Distinct();
             Assert.Equal(new[] { 5, 6 }, groups.OrderBy(g => g));
         }

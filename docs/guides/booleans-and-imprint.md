@@ -900,7 +900,9 @@ Both `ExactMeshBoolean` and `SolidBooleanPipeline` keep triangle groups and face
 - **Seeds:** any points you give. `SolidFracture.RandomSeeds` spreads them evenly, `SolidFracture.ImpactSeeds` puts many near a point, so the pieces are small where the solid was hit. Both give the same seeds on every platform.
 - **Small pieces:** a piece below `MinPieceFraction` (default `0.01`) of the mean piece volume is joined with its largest neighbour. `0` keeps every piece.
 - **Materials:** the new surfaces get the triangle group `InteriorGroupID`; the solid's surface keeps its groups. `Contacts` lists the pieces that share a surface, with its area.
-- **Refusals:** an open solid gives `OpenInput`; a repeated or non-finite seed gives `InvalidInput`; if the rounded pieces would not be clean the status is `PartitionFailed` and there are no pieces.
+- **Refusals:** an open solid gives `OpenInput`; a repeated or non-finite seed gives `InvalidInput`; a solid with an inside-out part gives `InvalidInput`.
+- **Retry:** if the pieces would not be clean, eg where a cut only touches a cavity, `Compute()` tries again with every seed moved by up to `1e-7` of the diagonal per axis and sets `SeedsMoved`. If that does not help either, the status is `PartitionFailed` and there are no pieces.
+- **Slow case:** many seeds close to one circle make all cells meet on one line; this can take seconds, tens of seconds for a tilted circle.
 - **Example:** [SolidFractureExample.cs](../examples/SolidFractureExample.cs); design: [SOLID_FRACTURE.md](../design/SOLID_FRACTURE.md).
 
 ## Tolerance-Band / Interval-Solid Booleans (`ToleranceBandBoolean`)

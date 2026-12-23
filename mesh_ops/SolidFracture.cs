@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Numerics;
 using System.Threading;
+using gs;
 
 namespace g3
 {
@@ -34,9 +36,9 @@ namespace g3
         /// <summary>One piece.</summary>
         public sealed class Piece
         {
-            /// <summary>The piece as a closed mesh with outward normals. Triangle groups: see <see cref="InteriorGroupID"/>.</summary>
+            /// <summary>The piece as a closed mesh with outward normals. Triangle groups: see <see cref="InteriorGroup"/>.</summary>
             public DMesh3 Mesh { get; internal set; }
-            /// <summary>Index of the seed whose cell holds most of the piece's volume.</summary>
+            /// <summary>Index of the seed whose cell holds most of the piece's volume (the lowest one of equals).</summary>
             public int SeedIndex { get; internal set; }
             /// <summary>Volume of the piece.</summary>
             public double Volume { get; internal set; }
@@ -68,16 +70,26 @@ namespace g3
 
         /// <summary>
         /// Triangle group of the new (inner) surfaces, for a second material. Triangles on the solid's surface keep the
-        /// group of the solid's triangle (0 if the solid has no groups). Default -1: after Compute() it is one above the
-        /// largest group of the solid, or 1.
+        /// group of the solid's triangle (0 if the solid has no groups). Default -1: one above the largest group of the
+        /// solid, or 1. <see cref="InteriorGroup"/> is the group that was used.
         /// </summary>
         public int InteriorGroupID = -1;
+
+        /// <summary>The triangle group of the inner surfaces in the last Success result.</summary>
+        public int InteriorGroup { get; private set; } = -1;
 
         /// <summary>Cancels Compute().</summary>
         public CancellationToken Cancellation;
 
         /// <summary>Result code of the last Compute().</summary>
         public SolidFractureStatus Status { get; private set; }
+
+        /// <summary>
+        /// True if the last result was computed with every seed moved by up to 1e-7 of the solid's diagonal along each axis. That is done
+        /// when the cells of the seeds as given give pieces that are not clean, eg where a cut only touches a cavity, or
+        /// where many seeds lie on one circle. The moves are the same on every platform.
+        /// </summary>
+        public bool SeedsMoved { get; private set; }
 
         /// <summary>What went wrong, or null.</summary>
         public string Error { get; private set; }
@@ -101,7 +113,9 @@ namespace g3
         /// </summary>
         public static List<Vector3d> RandomSeeds(DMesh3 solid, int count, int randomSeed)
         {
-            AxisAlignedBox3d box = solid.GetBounds();
+            if (solid == null)
+                throw new ArgumentNullException(nameof(solid));
+            AxisAlignedBox3d box = triangle_bounds(solid);
             var rng = new SplitMix((ulong)randomSeed);
             return sample(solid, count, () => new Vector3d(
                 box.Min.x + rng.NextDouble() * box.Width,
@@ -116,6 +130,8 @@ namespace g3
         /// </summary>
         public static List<Vector3d> ImpactSeeds(DMesh3 solid, Vector3d impact, double radius, int count, int randomSeed)
         {
+            if (solid == null)
+                throw new ArgumentNullException(nameof(solid));
             var rng = new SplitMix((ulong)randomSeed);
             return sample(solid, count, () => {
                 Vector3d d;
@@ -127,6 +143,19 @@ namespace g3
                 double u = rng.NextDouble();
                 return impact + d * (radius * u * u / Math.Sqrt(len2));
             });
+        }
+
+        // the bounds of the triangles: vertices that no triangle uses change nothing
+        static AxisAlignedBox3d triangle_bounds(DMesh3 mesh)
+        {
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i t = mesh.GetTriangle(tid);
+                box.Contain(mesh.GetVertex(t.a));
+                box.Contain(mesh.GetVertex(t.b));
+                box.Contain(mesh.GetVertex(t.c));
+            }
+            return box;
         }
 
         static List<Vector3d> sample(DMesh3 solid, int count, Func<Vector3d> next)
@@ -163,17 +192,30 @@ namespace g3
             public List<Index3i> T = new List<Index3i>();
             public List<int> G = new List<int>();
             public int Seed;
-            public double SeedVolume;
+            public SortedDictionary<int, double> SeedVolumes = new SortedDictionary<int, double>();
             public double Volume;
         }
 
         /// <summary>Computes the pieces. Returns true if Status is Success.</summary>
         public bool Compute()
         {
+            SeedsMoved = false;
+            for (int attempt = 0; ; ++attempt) {
+                if (compute(attempt))
+                    return true;
+                if (Status != SolidFractureStatus.PartitionFailed || attempt == 2)
+                    return false;
+                SeedsMoved = true;
+            }
+        }
+
+        bool compute(int attempt)
+        {
             Status = SolidFractureStatus.NotComputed;
             Error = null;
             Pieces = new Piece[0];
             Contacts = new Contact[0];
+            InteriorGroup = -1;
 
             if (Solid == null || Solid.TriangleCount == 0)
                 return fail(SolidFractureStatus.InvalidInput, "the solid is null or empty");
@@ -181,36 +223,61 @@ namespace g3
                 return fail(SolidFractureStatus.InvalidInput, "there are no seeds");
             if (!(MinPieceFraction >= 0) || double.IsInfinity(MinPieceFraction))
                 return fail(SolidFractureStatus.InvalidInput, "MinPieceFraction must be finite and >= 0");
+            // without the vertices that no triangle uses (triangle ids stay)
+            DMesh3 solid = Solid;
             foreach (int vid in Solid.VertexIndices()) {
-                if (!Solid.GetVertex(vid).IsFinite)
+                if (Solid.GetVtxTriangleCount(vid) == 0) {
+                    if (solid == Solid)
+                        solid = new DMesh3(Solid);
+                    solid.RemoveVertex(vid);
+                }
+            }
+            foreach (int vid in solid.VertexIndices()) {
+                if (!solid.GetVertex(vid).IsFinite)
                     return fail(SolidFractureStatus.InvalidInput, "the solid has a non-finite vertex");
             }
-            AxisAlignedBox3d solidBox = Solid.GetBounds();
+            AxisAlignedBox3d solidBox = triangle_bounds(solid);
             AxisAlignedBox3d allBox = solidBox;
-            foreach (Vector3d s in Seeds) {
-                if (!s.IsFinite)
+            foreach (Vector3d seed in Seeds) {
+                if (!seed.IsFinite)
                     return fail(SolidFractureStatus.InvalidInput, "a seed is not finite");
-                allBox.Contain(s);
+                allBox.Contain(seed);
             }
             if (!(solidBox.MaxDim > 0))
                 return fail(SolidFractureStatus.InvalidInput, "the solid has no extent");
+            if (!(largest_coordinate(allBox) < 1e100))
+                return fail(SolidFractureStatus.InvalidInput, "a coordinate is beyond 1e100");
 
             List<DMesh3> cells;
             List<int> cellSeed;
-            if (!build_cells(solidBox, allBox, out cells, out cellSeed))
+            IReadOnlyList<Vector3d> seeds = Seeds;
+            if (attempt > 0) {
+                var rng = new SplitMix((ulong)attempt);
+                double reach = 1e-7 * solidBox.DiagonalLength;
+                var moved = new Vector3d[Seeds.Count];
+                for (int i = 0; i < moved.Length; ++i) {
+                    var d = new Vector3d(2 * rng.NextDouble() - 1, 2 * rng.NextDouble() - 1, 2 * rng.NextDouble() - 1);
+                    moved[i] = Seeds[i] + reach * d;
+                    allBox.Contain(moved[i]);
+                }
+                seeds = moved;
+            }
+            if (!build_cells(seeds, solidBox, allBox, out cells, out cellSeed))
                 return false;
             if (Cancellation.IsCancellationRequested)
                 return fail(SolidFractureStatus.Cancelled, "cancelled");
 
             int n = cells.Count;
-            var inputs = new List<DMesh3>(n + 1) { Solid };
+            var inputs = new List<DMesh3>(n + 1) { solid };
             inputs.AddRange(cells);
             var partition = new ExactMeshPartition(inputs) {
                 Rule = PartitionMaterialRule.Custom,
                 // the cell surfaces cancel, so inside the solid the cell windings add up to 1 and one of them is positive;
                 // material n + 1 would be a gap and is checked below
                 MaterialOf = w => {
-                    if (w[0] <= 0)
+                    if (w[0] < 0)
+                        return w.Length + 1;   // inside an inside-out part
+                    if (w[0] == 0)
                         return 0;
                     for (int i = 1; i < w.Length; ++i) {
                         if (w[i] > 0)
@@ -228,17 +295,22 @@ namespace g3
                     : SolidFractureStatus.PartitionFailed;
                 return fail(status, partition.Error);
             }
+            if (Array.IndexOf(partition.MaterialIds, n + 2) >= 0)
+                return fail(SolidFractureStatus.InvalidInput, "the solid has inside-out parts");
             if (Array.IndexOf(partition.MaterialIds, n + 1) >= 0)
                 return fail(SolidFractureStatus.PartitionFailed, "a part of the solid is in no cell");
 
             int interior = InteriorGroupID;
             if (interior < 0) {
                 interior = 1;
-                if (Solid.HasTriangleGroups) {
-                    foreach (int tid in Solid.TriangleIndices())
-                        interior = Math.Max(interior, Solid.GetTriangleGroup(tid) + 1);
+                if (solid.HasTriangleGroups) {
+                    foreach (int tid in solid.TriangleIndices()) {
+                        int g = solid.GetTriangleGroup(tid);
+                        if (g == int.MaxValue)
+                            return fail(SolidFractureStatus.InvalidInput, "no triangle group is left for the inner surfaces; set InteriorGroupID");
+                        interior = Math.Max(interior, g + 1);
+                    }
                 }
-                InteriorGroupID = interior;
             }
 
             var soups = new List<Soup>();
@@ -248,8 +320,14 @@ namespace g3
                 add_parts(partition, material, cellSeed[material - 1], interior, soups);
             }
 
+            if (soups.Count == 0)
+                return fail(SolidFractureStatus.InvalidInput, "the solid encloses no volume");
             merge_small(soups, MinPieceFraction * total_volume(soups) / Seeds.Count);
-            output(soups);
+            if (Cancellation.IsCancellationRequested)
+                return fail(SolidFractureStatus.Cancelled, "cancelled");
+            if (!output(soups))
+                return false;
+            InteriorGroup = interior;
             Status = SolidFractureStatus.Success;
             return true;
         }
@@ -259,6 +337,43 @@ namespace g3
             Status = status;
             Error = error;
             return false;
+        }
+
+        static double largest_coordinate(AxisAlignedBox3d box)
+        {
+            double m = Math.Max(Math.Max(Math.Abs(box.Min.x), Math.Abs(box.Min.y)), Math.Abs(box.Min.z));
+            return Math.Max(m, Math.Max(Math.Max(Math.Abs(box.Max.x), Math.Abs(box.Max.y)), Math.Abs(box.Max.z)));
+        }
+
+        // the circumcentre of a tetrahedron, computed exactly and rounded once. Floating point is arbitrarily wrong for the
+        // flat tetrahedra of seeds on a common sphere (a rotated grid) or far apart, and the cells would not be the seeds'
+        static Vector3d circumcentre(Vector3d a, Vector3d b, Vector3d c, Vector3d d)
+        {
+            var m = new BigInteger[12];
+            var e = new int[12];
+            int emin = int.MaxValue;
+            for (int i = 0; i < 12; ++i) {
+                Vector3d p = i < 3 ? a : i < 6 ? b : i < 9 ? c : d;
+                ExactPoint3.Decompose(p[i % 3], out m[i], out e[i]);
+                if (!m[i].IsZero)
+                    emin = Math.Min(emin, e[i]);
+            }
+            for (int i = 0; i < 12; ++i)
+                m[i] = m[i].IsZero ? m[i] : m[i] << (e[i] - emin);
+
+            BigInteger ux = m[3] - m[0], uy = m[4] - m[1], uz = m[5] - m[2];
+            BigInteger vx = m[6] - m[0], vy = m[7] - m[1], vz = m[8] - m[2];
+            BigInteger wx = m[9] - m[0], wy = m[10] - m[1], wz = m[11] - m[2];
+            BigInteger uu = ux * ux + uy * uy + uz * uz, vv = vx * vx + vy * vy + vz * vz, ww = wx * wx + wy * wy + wz * wz;
+            BigInteger vwx = vy * wz - vz * wy, vwy = vz * wx - vx * wz, vwz = vx * wy - vy * wx;
+            BigInteger wux = wy * uz - wz * uy, wuy = wz * ux - wx * uz, wuz = wx * uy - wy * ux;
+            BigInteger uvx = uy * vz - uz * vy, uvy = uz * vx - ux * vz, uvz = ux * vy - uy * vx;
+            // not zero: the cells of Delaunay3 have positive volume
+            BigInteger den = 2 * (ux * vwx + uy * vwy + uz * vwz);
+            return new Vector3d(
+                ExactPoint3.ToDouble(m[0] * den + uu * vwx + vv * wux + ww * uvx, den, emin),
+                ExactPoint3.ToDouble(m[1] * den + uu * vwy + vv * wuy + ww * uvy, den, emin),
+                ExactPoint3.ToDouble(m[2] * den + uu * vwz + vv * wuz + ww * uvz, den, emin));
         }
 
         static double total_volume(List<Soup> soups)
@@ -271,7 +386,7 @@ namespace g3
 
         // ---- the cells ----
 
-        bool build_cells(AxisAlignedBox3d solidBox, AxisAlignedBox3d allBox, out List<DMesh3> cells, out List<int> cellSeed)
+        bool build_cells(IReadOnlyList<Vector3d> seeds, AxisAlignedBox3d solidBox, AxisAlignedBox3d allBox, out List<DMesh3> cells, out List<int> cellSeed)
         {
             cells = new List<DMesh3>();
             cellSeed = new List<int>();
@@ -284,10 +399,10 @@ namespace g3
             for (int i = 0; i < 8; ++i)
                 siteSeed.Add(-1);
             int hint = -1;
-            for (int i = 0; i < Seeds.Count; ++i) {
+            for (int i = 0; i < seeds.Count; ++i) {
                 if (Cancellation.IsCancellationRequested)
                     return fail(SolidFractureStatus.Cancelled, "cancelled");
-                Delaunay3.InsertResult r = delaunay.Insert(Seeds[i], hint, 0, out int v);
+                Delaunay3.InsertResult r = delaunay.Insert(seeds[i], hint, 0, out int v);
                 if (r != Delaunay3.InsertResult.Inserted)
                     return fail(SolidFractureStatus.InvalidInput,
                         string.Format(CultureInfo.InvariantCulture, "seed {0} repeats an earlier seed", new object[] { i }));
@@ -299,12 +414,18 @@ namespace g3
             // one vertex per tetrahedron, its circumcentre; equal or nearly equal ones (cospherical sites) are one vertex
             var points = new List<Vector3d>();
             var cellPoint = new Dictionary<int, int>();
-            var welder = new Welder(1e-10 * solidBox.DiagonalLength, points);
+            // (at least a few units of the last place of the coordinates: rounding alone moves a vertex that far)
+            double tolerance = Math.Max(1e-10 * solidBox.DiagonalLength, largest_coordinate(solidBox) * (8 * MathUtil.Epsilon));
+            var welder = new Welder(tolerance, solidBox.Center, points);
             var edges = new SortedDictionary<long, int>();
             foreach (int c in delaunay.CellIndices()) {
-                Vector3d cc = delaunay.Circumcenter(c);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(SolidFractureStatus.Cancelled, "cancelled");
+                Index4i sites = delaunay.GetCell(c);
+                Vector3d cc = circumcentre(delaunay.GetVertex(sites.a), delaunay.GetVertex(sites.b),
+                    delaunay.GetVertex(sites.c), delaunay.GetVertex(sites.d));
                 if (!cc.IsFinite)
-                    return fail(SolidFractureStatus.InvalidInput, "seeds are too close together for a cell vertex");
+                    return fail(SolidFractureStatus.InvalidInput, "a cell vertex is beyond the range of double");
                 cellPoint[c] = welder.Add(cc);
                 for (int a = 0; a < 3; ++a) {
                     for (int b = a + 1; b < 4; ++b) {
@@ -403,23 +524,24 @@ namespace g3
         sealed class Welder
         {
             readonly double tol;
+            readonly Vector3d origin;
             readonly List<Vector3d> points;
-            readonly Dictionary<Vector3i, List<int>> grid = new Dictionary<Vector3i, List<int>>();
+            readonly Dictionary<(long, long, long), List<int>> grid = new Dictionary<(long, long, long), List<int>>();
 
-            public Welder(double tol, List<Vector3d> points)
+            public Welder(double tol, Vector3d origin, List<Vector3d> points)
             {
                 this.tol = tol;
+                this.origin = origin;
                 this.points = points;
             }
 
             public int Add(Vector3d p)
             {
-                // a point far outside the grid's integer range only welds with an identical one (same cell)
-                var key = new Vector3i(cell(p.x), cell(p.y), cell(p.z));
-                for (int dx = -1; dx <= 1; ++dx) {
-                    for (int dy = -1; dy <= 1; ++dy) {
-                        for (int dz = -1; dz <= 1; ++dz) {
-                            if (grid.TryGetValue(new Vector3i(key.x + dx, key.y + dy, key.z + dz), out List<int> near)) {
+                long x = cell(p.x - origin.x), y = cell(p.y - origin.y), z = cell(p.z - origin.z);
+                for (long dx = -1; dx <= 1; ++dx) {
+                    for (long dy = -1; dy <= 1; ++dy) {
+                        for (long dz = -1; dz <= 1; ++dz) {
+                            if (grid.TryGetValue((x + dx, y + dy, z + dz), out List<int> near)) {
                                 foreach (int q in near) {
                                     if (points[q].Distance(p) <= tol)
                                         return q;
@@ -428,17 +550,17 @@ namespace g3
                         }
                     }
                 }
-                if (!grid.TryGetValue(key, out List<int> list))
-                    grid[key] = list = new List<int>();
+                if (!grid.TryGetValue((x, y, z), out List<int> list))
+                    grid[(x, y, z)] = list = new List<int>();
                 list.Add(points.Count);
                 points.Add(p);
                 return points.Count - 1;
             }
 
-            int cell(double x)
+            long cell(double offset)
             {
-                double c = Math.Floor(x / (4 * tol));
-                return (int)Math.Max(-1e9, Math.Min(1e9, c));
+                // (vertices beyond the clamp, very far from the solid, share the outermost cells)
+                return (long)Math.Max(-9e15, Math.Min(9e15, Math.Floor(offset / (4 * tol))));
             }
         }
 
@@ -466,7 +588,14 @@ namespace g3
                 outer.Add(im.a == 0 || im.b == 0);
                 source.Add(partition.ResultProvenance[tid]);
             }
-            var faceTree = new DMeshAABBTree3(faces, true);
+            var byCorners = new Dictionary<(Vector3d, Vector3d, Vector3d), int>();
+            foreach (int f in faces.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                faces.GetTriVertices(f, ref a, ref b, ref c);
+                byCorners[face_key(a, b, c)] = f;
+                byCorners[face_key(a, c, b)] = f;
+            }
+            DMeshAABBTree3 faceTree = null;
             DMesh3 solid = partition.Inputs[0];
 
             int[] parent = new int[mesh.MaxVertexID];
@@ -497,7 +626,11 @@ namespace g3
                 }
                 s.T.Add(new Index3i(vmap[t.a], vmap[t.b], vmap[t.c]));
 
-                int f = faceTree.FindNearestTriangle(mesh.GetTriCentroid(tid));
+                // the same triangle, by its corners; only a triangle that the extraction split (a pinched edge) is looked up by place
+                if (!byCorners.TryGetValue(face_key(mesh.GetVertex(t.a), mesh.GetVertex(t.b), mesh.GetVertex(t.c)), out int f)) {
+                    faceTree ??= new DMeshAABBTree3(faces, true);
+                    f = faceTree.FindNearestTriangle(mesh.GetTriCentroid(tid));
+                }
                 int group = interior;
                 if (outer[f]) {
                     TriangleProvenance p = source[f];
@@ -534,7 +667,7 @@ namespace g3
             }
             foreach (Soup s in shells) {
                 s.Volume = signed_volume(s);
-                s.SeedVolume = s.Volume;
+                s.SeedVolumes[seed] = s.Volume;
                 soups.Add(s);
             }
         }
@@ -632,56 +765,75 @@ namespace g3
 
         void merge_small(List<Soup> soups, double minVolume)
         {
-            var refused = new HashSet<(Soup, Soup)>();
-            while (!Cancellation.IsCancellationRequested) {
-                var small = new List<int>();
-                for (int i = 0; i < soups.Count; ++i) {
-                    if (soups[i] != null && soups[i].Volume < minVolume)
-                        small.Add(i);
-                }
-                if (small.Count == 0)
-                    break;
-                small.Sort((a, b) => soups[a].Volume != soups[b].Volume ? soups[a].Volume.CompareTo(soups[b].Volume) : a.CompareTo(b));
-                SortedDictionary<(int, int), double> touching = contacts(soups);
+            // the area each piece shares with each other one; a union keeps the contacts of its two parts
+            var touching = new SortedDictionary<int, double>[soups.Count];
+            for (int i = 0; i < soups.Count; ++i)
+                touching[i] = new SortedDictionary<int, double>();
+            foreach (KeyValuePair<(int, int), double> c in contacts(soups)) {
+                touching[c.Key.Item1][c.Key.Item2] = c.Value;
+                touching[c.Key.Item2][c.Key.Item1] = c.Value;
+            }
 
-                bool merged = false;
-                foreach (int i in small) {
-                    int best = -1;
-                    double bestArea = 0;
-                    foreach (KeyValuePair<(int, int), double> c in touching) {
-                        int other = c.Key.Item1 == i ? c.Key.Item2 : c.Key.Item2 == i ? c.Key.Item1 : -1;
-                        if (other >= 0 && c.Value > bestArea && !refused.Contains((soups[i], soups[other]))) {
-                            best = other;
-                            bestArea = c.Value;
-                        }
-                    }
-                    if (best < 0)
+            var small = new SortedSet<(double, int)>();
+            for (int i = 0; i < soups.Count; ++i) {
+                if (soups[i].Volume < minVolume)
+                    small.Add((soups[i].Volume, i));
+            }
+            var neighbours = new List<KeyValuePair<int, double>>();
+            while (small.Count > 0 && !Cancellation.IsCancellationRequested) {
+                (double, int) entry = small.Min;
+                small.Remove(entry);
+                int i = entry.Item2;
+                // the neighbours by common area, the largest first; the first one that gives a clean union
+                neighbours.Clear();
+                neighbours.AddRange(touching[i]);
+                neighbours.Sort((a, b) => a.Value != b.Value ? b.Value.CompareTo(a.Value) : a.Key.CompareTo(b.Key));
+                foreach (KeyValuePair<int, double> n in neighbours) {
+                    int j = n.Key;
+                    Soup union = unite(soups[j], soups[i]);
+                    if (union == null)
                         continue;
-                    Soup union = unite(soups[best], soups[i]);
-                    if (union == null) {
-                        refused.Add((soups[i], soups[best]));
-                    } else {
-                        soups[best] = union;
-                        soups[i] = null;
+                    small.Remove((soups[j].Volume, j));
+                    soups[j] = union;
+                    soups[i] = null;
+                    foreach (KeyValuePair<int, double> other in touching[i]) {
+                        touching[other.Key].Remove(i);
+                        if (other.Key == j)
+                            continue;
+                        touching[j].TryGetValue(other.Key, out double sum);
+                        touching[j][other.Key] = sum + other.Value;
+                        touching[other.Key][j] = sum + other.Value;
                     }
-                    merged = true;
+                    if (union.Volume < minVolume)
+                        small.Add((union.Volume, j));
                     break;
                 }
-                if (!merged)
-                    break;
             }
             soups.RemoveAll(s => s == null);
         }
 
-        // the union of two neighbours: without the common triangles, joined along them only. null if that is not manifold
+        static bool is_clean(Soup s)
+        {
+            return string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(to_mesh(s)));
+        }
+
+        // the union of two neighbours: without the common triangles, joined along them only. null if that is not a clean mesh
+        // (not manifold, or two sheets of it touch without sharing a vertex)
         static Soup unite(Soup a, Soup b)
         {
             var all = new Soup();
             append_soup(all, a);
             append_soup(all, b);
-            Soup main = a.SeedVolume >= b.SeedVolume ? a : b;
-            all.Seed = main.Seed;
-            all.SeedVolume = main.SeedVolume;
+            var seedVolumes = new SortedDictionary<int, double>(a.SeedVolumes);
+            foreach (KeyValuePair<int, double> v in b.SeedVolumes) {
+                seedVolumes.TryGetValue(v.Key, out double sum);
+                seedVolumes[v.Key] = sum + v.Value;
+            }
+            foreach (KeyValuePair<int, double> v in seedVolumes) {
+                if (!seedVolumes.TryGetValue(all.Seed, out double most) || v.Value > most)
+                    all.Seed = v.Key;
+            }
+            all.SeedVolumes = seedVolumes;
             all.Volume = a.Volume + b.Volume;
 
             var inA = new Dictionary<(Vector3d, Vector3d, Vector3d), int>();
@@ -707,7 +859,7 @@ namespace g3
                 }
             }
 
-            var result = new Soup { Seed = all.Seed, SeedVolume = all.SeedVolume, Volume = all.Volume };
+            var result = new Soup { Seed = all.Seed, SeedVolumes = all.SeedVolumes, Volume = all.Volume };
             var map = new int[all.V.Count];
             for (int v = 0; v < map.Length; ++v)
                 map[v] = -1;
@@ -730,10 +882,10 @@ namespace g3
                 result.T.Add(u);
                 result.G.Add(all.G[i]);
             }
-            return result;
+            return is_clean(result) ? result : null;
         }
 
-        void output(List<Soup> soups)
+        bool output(List<Soup> soups)
         {
             var order = new int[soups.Count];
             for (int i = 0; i < order.Length; ++i)
@@ -744,13 +896,20 @@ namespace g3
                 sorted.Add(soups[i]);
 
             var pieces = new Piece[sorted.Count];
-            for (int i = 0; i < pieces.Length; ++i)
+            for (int i = 0; i < pieces.Length; ++i) {
+                if (Cancellation.IsCancellationRequested)
+                    return fail(SolidFractureStatus.Cancelled, "cancelled");
                 pieces[i] = new Piece { Mesh = to_mesh(sorted[i]), SeedIndex = sorted[i].Seed, Volume = signed_volume(sorted[i]) };
+                string reason = MeshRobustRepair.NotCleanReason(pieces[i].Mesh);
+                if (!string.IsNullOrEmpty(reason))
+                    return fail(SolidFractureStatus.PartitionFailed, "a piece is not clean: " + reason);
+            }
             var list = new List<Contact>();
             foreach (KeyValuePair<(int, int), double> c in contacts(sorted))
                 list.Add(new Contact(c.Key.Item1, c.Key.Item2, c.Value));
             Pieces = pieces;
             Contacts = list;
+            return true;
         }
     }
 }

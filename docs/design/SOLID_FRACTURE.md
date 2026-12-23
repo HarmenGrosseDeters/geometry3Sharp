@@ -5,14 +5,16 @@ Owner request 2026-12-23. Checks registered before the first measurement on issu
 ## Construction
 
 1. `Delaunay3` of the seeds in a box 32 times the size of the input. The box corners are sites too; they are far enough that their cells do not reach the solid.
-2. One vertex per tetrahedron (its circumcentre). Vertices nearer than `1e-10` of the solid's diagonal are one vertex (cospherical seeds, eg a grid).
+2. One vertex per tetrahedron: its circumcentre, computed exactly with integers and rounded once. In floating point it is arbitrary for the flat tetrahedra of seeds on a common sphere (a rotated grid) or far apart; the pieces still fit, but they are not the seeds' cells. Vertices nearer than `1e-10` of the solid's diagonal (at least 8 ulps of the largest coordinate) are one vertex.
 3. One face per Delaunay edge: the circumcentres of the tetrahedra around it, in rotation order. The order comes from the tetrahedra's orientation, not from coordinates. The face is triangulated once and used by both cells with opposite orientation.
 4. `ExactMeshPartition` of the solid and the cells. The material of a point inside the solid is the first cell with a positive winding number there.
 5. Each material's connected parts are the pieces; a cavity shell goes with the part around it. Small pieces are joined with a neighbour by dropping their common triangles.
 
 ## Why there are no gaps and no overlaps
 
-Every inner face is in two cell surfaces with opposite orientation, so the sum of the cell surfaces is the surface between the seeds' cells and the far corner cells. So inside the solid the winding numbers of the cells add up to 1 at every point, whatever rounding did to the circumcentres, also where a tiny face is inverted: at least one of them is positive. The partition then assigns every point to exactly one material. A point with no cell would get a material of its own, and `Compute()` fails on it.
+Every inner face is in two cell surfaces with opposite orientation, so the sum of the cell surfaces is the surface between the seeds' cells and the far corner cells. So inside the solid the winding numbers of the cells add up to 1 at every point, whatever rounding did to the circumcentres, also where a tiny face is inverted: at least one of them is positive. The partition then assigns every point to exactly one material. A point with no cell would get a material of its own, and `Compute()` fails on it; so does a point inside an inside-out part of the solid (negative winding number).
+
+The pieces are checked with `MeshRobustRepair.NotCleanReason`. A union of small pieces that is not clean is not made. If a piece is still not clean, or the partition refuses to round, the computation is repeated with the seeds moved by up to `1e-7` of the diagonal per axis (`SeedsMoved`).
 
 ## Results (linux, net10.0, 30 seeds, one cloud machine)
 
@@ -26,5 +28,6 @@ Every inner face is in two cell surfaces with opposite orientation, so the sum o
 ## Limits and open points
 
 - The inner faces are flat. Rough fracture surfaces (noise on the inner faces) are not done.
+- 12 seeds on a tilted circle take 5 to 20 s: the first attempt fails in the partition's rounding before the retry succeeds.
 - Seeds are sites of an ordinary Voronoi diagram; the size of a piece is set only by the seed density. A weighted (power) diagram would set sizes directly.
 - The cells are built for all seeds at once; the cost of the partition grows with the number of cell triangles.
