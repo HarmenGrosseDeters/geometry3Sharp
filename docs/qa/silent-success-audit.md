@@ -105,7 +105,7 @@ Already tracked, not re-filed: #1548 (volume reference of an unoriented soup, cl
 | PolyhedralGeodesicPath | Ok: "Points is the shortest path" | the walk reached a source; Length not compared with Distance | (a) | not reproduced: on a jittered sphere, cone and remeshed box (1067 targets) the polyline length equals Distance within 1.2e-15 |
 | MeshDeviation | "certified interval" of the one-sided Hausdorff distance | drops `Converged`, `CertifiedUpper` not set (MeshDeviation.cs:279-289); triangle bounds without the certified mode | (d) | unprobed: the interval is still valid when wide; the upper end is good up to the floating-point distance queries (as MeshHausdorffDistance documents) |
 | TerrainSafetyLines (Guaranteed) | Success | `Certified \|\| RequireCertified == false` (TerrainSafety.cs:771): Success with `Certified` false by default | (d) | unprobed |
-| MeshOffset | Success | closed, manifold, finite, no bowtie; `BandCertified` and `SelfIntersectionFree` do not gate it; the band is one-sided | (c) | unprobed |
+| MeshOffset | Success | closed, manifold, finite, no bowtie; `BandCertified` and `SelfIntersectionFree` do not gate it; missing surface makes `BandCertified` false since PR 3397 (#2623) | (c) | unprobed |
 | UVAtlasGenerator | Success | exact overlap test on the double UVs; float UVs written can overlap (`FloatRoundingDefects`, reported) | (d), documented | unprobed |
 | MeshParameterization (SLIM) | no flips | `RejectFlipped` not called on the SLIM path; flip-freedom checked on the start map only | (d) | unprobed |
 | CrossField | Success | independent of `Converged` (documented) | (d), documented | unprobed |

@@ -13,8 +13,9 @@ namespace g3
     /// <summary>
     /// Write STL, binary (BinaryWriter overload) or ascii (TextWriter overload); StandardMeshWriter picks one
     /// from options.bWriteBinary. Facet normals are computed from the triangle vertices, coordinates are written
-    /// as float in binary and with options.RealPrecisionDigits decimals in ascii (the exact decimal value rounded, the same text on every
-    /// framework: .NET Framework's "F" keeps only 15 significant digits, so the decimals are computed there, #1803).
+    /// as float in binary. In ascii, with options.RealPrecisionDigits of 15 (the default) or more a coordinate is the shortest text that
+    /// reads back as the same double (with an exponent for very small or large values), below 15 it has that many decimals. The same
+    /// text on every framework.
     /// Binary STL writes all meshes as one triangle list. Ascii writes one solid per mesh (named by WriteMesh.Name
     /// or "mesh_N"), or one solid "mesh" if options.bCombineMeshes is set. Normals, colors and UVs are not written.
     /// </summary>
@@ -100,9 +101,9 @@ namespace g3
                 writer.WriteLine("solid \"mesh\"");
 
             int digits = options.RealPrecisionDigits;
-            // the exact decimals on every framework (MeshIOUtil.FormatFixed: .NET Framework's "F" keeps 15 significant digits only, #1803)
+            // the same text on every framework (MeshIOUtil.FormatCoordinate; #1803, #3429)
             string three_floats(double x, double y, double z) =>
-                MeshIOUtil.FormatFixed(x, digits) + " " + MeshIOUtil.FormatFixed(y, digits) + " " + MeshIOUtil.FormatFixed(z, digits);
+                MeshIOUtil.FormatCoordinate(x, digits) + " " + MeshIOUtil.FormatCoordinate(y, digits) + " " + MeshIOUtil.FormatCoordinate(z, digits);
 
             for (int mi = 0; mi < vMeshes.Count; ++mi) {
 

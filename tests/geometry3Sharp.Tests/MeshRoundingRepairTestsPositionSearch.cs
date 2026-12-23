@@ -320,7 +320,7 @@ namespace geometry3Sharp.Tests
             var m = new DMesh3();
             int apex = m.AppendVertex(new Vector3d(1 - depth, 0.3, 0.6));
             int a = m.AppendVertex(new Vector3d(2, 0.1, 0.4)), b = m.AppendVertex(new Vector3d(2, 0.5, 0.4)), c = m.AppendVertex(new Vector3d(2, 0.3, 0.9));
-            m.AppendTriangle(apex, a, b); m.AppendTriangle(apex, b, c); m.AppendTriangle(apex, c, a); m.AppendTriangle(a, c, b);
+            m.AppendTriangle(apex, b, a); m.AppendTriangle(apex, c, b); m.AppendTriangle(apex, a, c); m.AppendTriangle(a, b, c);
             MeshEditor.Append(m, DegenerateFamilies.Box(Vector3d.Zero, Vector3d.One));
             return m;
         }

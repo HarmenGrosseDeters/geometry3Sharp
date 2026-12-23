@@ -10,6 +10,20 @@ added in #792). With the check last in `CollapseEdge` it costs 1.41x the one-sid
 `benchmarks/ReducerBenchmark` README, "twosided"), well under the probe's 2.4-8.2x; the 12 Thingi10K cases run only
 in the benchmark, the PR tests use procedural meshes.
 
+**Certificate by cuts (2026-12-22, #3204):** that cost holds while eps is not much smaller than the edges near where the output
+bends or has an edge. With input edges about 20 times eps (a noisy raster of ground with walls) the split into 4 went down to
+pieces of the size of the remaining margin all along each output edge under an input triangle: about 1,200 pieces per
+certificate, 14 to 62 times the time of the one-sided reduction. Before the first split the triangle is now cut along the edges of the candidates: take
+the candidate nearest to the middle of a part, cut off what lies beyond the planes through its three edges and perpendicular to it, and test the
+corners of the rest against that candidate alone. The part is convex and the distance to one triangle is convex, so the corners
+decide the part; the parts cut off go to their own nearest candidates. The two sides of a cut share its computed end points, so
+together they cover the triangle as the midpoint split does (floating point, no explicit rounding term, as before). A part whose middle is
+farther than eps from every candidate refuses the collapse; a part that its candidate does not hold leaves the decision to the split into 4. So
+every triangle accepted before against the same candidates is still accepted, and some at the depth limit are accepted in addition. The
+result of a whole reduction can differ: one more accepted collapse, or another candidate recorded for a triangle, changes what is tried later. It
+differs in 17 of 1,104 procedural reductions, 1 of 30 on real models and 23 of 70 on real terrain, by a few triangles either way; the results are as
+clean and within the same limit.
+
 Result in short:
 - The library already proves, per collapse, the output side: `h(S, M) <= ε` (`Reducer.MaxDeviation`), closed and
   manifold (link condition), no self-intersections (`PreventSelfIntersections`, exact). Missing is `h(M, S) <= ε`.

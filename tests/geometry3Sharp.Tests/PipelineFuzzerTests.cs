@@ -812,9 +812,12 @@ namespace geometry3Sharp.Tests
             Assert.Null(rSmall.Error);
             Assert.Equal(smallPatch.TriangleCount, rSmall.Mesh.TriangleCount);
 
-            // 3. Tiny mesh below 1e-5 extent skips OFF (F15 fixed-point rounding limit)
-            DMesh3 tinyBox = ScenarioParts.Box(Vector3d.Zero, new Vector3d(1e-8, 1e-8, 1e-8));
-            Assert.True(io.Run(tinyBox, new Random(offSeed)).Skipped);
+            // 3. A tiny mesh goes through OFF with every digit (#3429; 15 fixed decimals cut digits off, so the step skipped it)
+            DMesh3 tinyBox = ScenarioParts.Box(Vector3d.Zero, new Vector3d(1e-8 / 3, 1e-8, 1e-8));
+            FuzzStepResult rTiny = io.Run(tinyBox, new Random(offSeed));
+            Assert.False(rTiny.Skipped, "tiny mesh should not skip off");
+            Assert.True(rTiny.Error == null, rTiny.Error);
+            Assert.Equal(tinyBox.GetBounds(), rTiny.Mesh.GetBounds());
 
             // 4. Unreferenced vertex far from the mesh must not trigger a false bounds mismatch on STL (both SolidIoRoundTrip and IoRoundTrip)
             DMesh3 withUnused = ScenarioParts.Box(Vector3d.Zero, new Vector3d(1, 1, 0.6));

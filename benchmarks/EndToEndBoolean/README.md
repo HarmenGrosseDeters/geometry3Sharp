@@ -6,7 +6,8 @@ start from filtered clean models (`BooleanComparison`, `thingi-pairs`) or stop a
 - **Models:** pairs drawn at random from all Thingi10K files up to 200k triangles (`end_to_end.py plan`, seed 20261222); no filter on quality. Each pair
   is scaled to a longest side of 1 and placed in three poses: `random` (rotated), `flush` (lowest points in one plane, exactly coplanar where both have
   a flat bottom) and `near` (as `flush`, tilted by 1e-7 rad). Union, intersection and difference each.
-- **Other sources:** `--source objaverse` (web models, CC-BY and CC0 only) and `--source gso` (Google Scanned Objects), through
+- **Other sources:** `--source objaverse-all` (web models, CC-BY and CC0 only, from the random list over all 160 metadata shards: use it for every new
+  sample), `--source objaverse` (metadata shard 000-077 only, to repeat the published and registered pairs) and `--source gso` (Google Scanned Objects), through
   `RealDataModulesThingi/scanned_sets.py`. Every mesh of a file is read, as `StandardMeshReader.ReadMergedMesh` does (#3266), so that older refs of the library can be measured too.
 - **Paths:** `exact` (`ExactMeshBoolean` on the file), `pipeline` (`SolidBooleanPipeline` defaults), `pipeline_repair` (the pipeline with
   `AutoRepairThenRobust` and `ByNesting`), `repair` (`MeshRobustRepair` of both, then `ExactMeshBoolean`: the way the guide recommends),
@@ -76,7 +77,8 @@ All paths, on 113 of the pairs 0 to 119 (4 multi-part pairs and the 3 pairs chan
 
 Manifold documents that its input must not intersect itself, and MeshFix keeps one part of a model by design.
 
-**Web models** (Objaverse, pose `random`, 3 operations):
+**Web models** (Objaverse, pose `random`, 3 operations). **Limit:** every web number here comes from metadata shard 000-077, one of 160 (about 2,500
+usable objects); it is not a rate of the whole collection:
 
 | Path | Pairs 0 to 99 (56 judged) | Pairs 100 to 199 (49 judged) |
 |---|---|---|
