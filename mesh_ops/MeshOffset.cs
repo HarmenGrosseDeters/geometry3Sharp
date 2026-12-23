@@ -829,11 +829,17 @@ namespace gs
                 phase("missing");
                 if (RefineMissingSurface && !suppressRefine && !suppressMissing && dcLast != null && NonManifoldTriangles == 0) {
                     var badCells = new List<Vector3i>();
+                    var again = new RejectedCells();
                     for (int F = Math.Max(2, 1 << RefineRounds); F <= 8 && cover.Bound > near && !CancelF(); F *= 2) {
                         List<Vector3i> region2 = region; double dev2 = dev; int unc2 = unc;
                         Func<Vector3d, bool> nearby = null; bool free2 = SelfIntersectionFree;
                         DMesh3 refined = refine_missing(dcLast, localBase, nodeValueLast, originLast, hLast, tree, mesh, result, cover.Missing.Concat(cover.Open).ToList(), badCells, d, tol, F, ref region2, ref dev2, ref unc2, ref free2, out nearby);
-                        if (refined == null) { if (RefineRejectReason == "node limit") break; continue; }
+                        if (refined == null) {
+                            if (RefineRejectReason == "node limit") break;
+                            // (a few triangles, mostly at the border of the finer cells, are not certified: the same round once more with their cells among the finer ones)
+                            if (RefineRejectReason == "bound not lower" && again.Add(badCells, F)) F /= 2;
+                            continue;
+                        }
                         Cover left = cover_offset(mesh, tree, refined, d, h, near, UseParallel, CancelF, nearby);
                         if (CancelF()) break;
                         if (!left.BetterThan(cover, h)) { RefineRejectReason = "not less missing"; continue; }

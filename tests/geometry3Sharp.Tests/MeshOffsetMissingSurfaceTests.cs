@@ -235,19 +235,158 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        // the sheet is back at half the cell, but with a larger band deviation than before: that round is not kept, and the next one refines the cells of its
-        // uncertified triangles too, which certifies the whole result
-        [Fact]
-        public void ARoundWithAWorseBand_IsNotKept_AndItsUncertifiedCellsJoinTheNext()
+        // the sheet is back at half the cell, but a few triangles have a larger band deviation than before: the round is repeated with their cells among the finer ones, which
+        // certifies the whole result
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ARoundWithAWorseBand_IsRepeated_WithTheCellsOfItsUncertifiedTriangles(bool part)
         {
             DMesh3 m = Rotated(new ExactMeshBoolean(Box(0, 0, 0, 2, 2, 2), Box(1, 0.3, Z0, 3, 1.8, Z0 + 2 * Ad + 0.6 * H), ExactMeshBoolean.Operations.Union) is var u && u.Compute() ? u.Result : null, 50);
-            MeshOffset check = Run(m, -Ad, true, false, set: x => x.BandTolerance = 0.09 * Ad), o = Run(m, -Ad, true, true, set: x => x.BandTolerance = 0.09 * Ad);
+            Action<MeshOffset> set = x => { x.BandTolerance = 0.09 * Ad; x.LocalRefinement = part; };
+            MeshOffset check = Run(m, -Ad, true, false, set: set), o = Run(m, -Ad, true, true, set: set);
             Assert.False(check.BandCertified);
             Assert.True(check.MissingPoints > 100);
-            Assert.Equal(4, o.MissingRefineFactor);
+            Assert.Equal(2, o.MissingRefineFactor);
             Assert.Equal(0, o.MissingPoints);
+            Assert.True(o.SurfaceComplete);
             Assert.Equal("", o.RefineRejectReason);
             AssertClean(o);
+            var first = TriangleSet(o.Result);
+            Assert.True(o.Compute());
+            Assert.Equal(first, TriangleSet(o.Result));
+            Assert.Equal("", Invariance.Difference(o.Result, Run(m, -Ad, true, true, parallel: false, set: set).Result));
+        }
+
+        [Fact]
+        public void ARepeatedRound_IsScaleInvariant()
+        {
+            DMesh3 m = Rotated(new ExactMeshBoolean(Box(0, 0, 0, 2, 2, 2), Box(1, 0.3, Z0, 3, 1.8, Z0 + 2 * Ad + 0.6 * H), ExactMeshBoolean.Operations.Union) is var u && u.Compute() ? u.Result : null, 50);
+            MeshOffset at1 = Run(m, -Ad, true, true, set: x => x.BandTolerance = 0.09 * Ad);
+            Assert.True(at1.SurfaceComplete && at1.BandCertified);
+            foreach (Similarity s in new[] { Similarity.Pow2Small, Similarity.Pow2Large }) {
+                MeshOffset o = Run(Invariance.Transformed(m, s), s.ApplyLength(-Ad), true, true, set: x => x.BandTolerance = s.ApplyLength(0.09 * Ad));
+                Assert.True(o.SurfaceComplete && o.BandCertified, s.Name);
+                Assert.Equal(at1.MissingRefineFactor, o.MissingRefineFactor);
+                Assert.Equal("", Invariance.Difference(at1.Result, Invariance.MappedBack(o.Result, s)));
+            }
+        }
+
+        static DMesh3 BoxWithSheetGap(int degrees, double w, double length, double width) => Rotated(new ExactMeshBoolean(Box(0, 0, 0, 2, 2, 2),
+            Box(1, 0.3, 0.8, length, width, 0.8 + 2 * Ad + w * H), ExactMeshBoolean.Operations.Union) is var u && u.Compute() ? u.Result : null, degrees);
+
+        // with the cells of the uncertified triangles alone the repeated round stays as uncertified as before; with those around them it is kept, and the surface is complete
+        [Fact]
+        public void ARepeatedRound_NeedsTheCellsAroundTheUncertifiedOnes()
+        {
+            MeshOffset o = Run(BoxWithSheetGap(112, 0.6, 2.6, 1.2), -Ad, true, true, set: x => x.BandTolerance = 0.06 * Ad);
+            Assert.True(o.SurfaceComplete);
+            Assert.Equal(8, o.MissingRefineFactor);
+            Assert.True(o.SelfIntersectionFree);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
+        }
+
+        // the finer contour has one flat triangle (the second box, far off, makes the limit larger): before, it rejected the round, and the surface stayed incomplete
+        [Theory]
+        [InlineData(67, 0.3, 2.8, true)]
+        [InlineData(18, 0.15, 2.9, true)]
+        [InlineData(159, 0.3, 2.7, false)]
+        [InlineData(11, 0.1, 2.9, false)]
+        public void AFlatTriangleOfTheFinerContour_DoesNotRejectTheRound(int degrees, double w, double length, bool part)
+        {
+            DMesh3 m = BoxWithSheetGap(degrees, w, length, 1.2);
+            MeshEditor.Append(m, Box(40, 0, 0, 41, 1, 1));
+            MeshOffset o = Run(m, -Ad, true, true, set: x => x.LocalRefinement = part);
+            Assert.True(o.SurfaceComplete && o.BandCertified, o.RefineRejectReason);
+            AssertClean(o);
+        }
+
+        // a box with one more vertex on an edge at the distance eps from its end: two triangles with the short edge between both. Far off a small box, so that the
+        // diagonal of the mesh is about 1e4 and triangles of an area below 2e-4 count as flat
+        static DMesh3 BoxWithShortEdge(double eps, out int corner, out int near)
+        {
+            DMesh3 m = Box(0, 0, 0, 1, 1, 1);
+            corner = m.VertexIndices().First(v => m.GetVertex(v) == new Vector3d(1, 1, 1));
+            int other = m.VertexIndices().First(v => m.GetVertex(v) == new Vector3d(1, 1, 0));
+            DMesh3.EdgeSplitInfo info;
+            Assert.Equal(MeshResult.Ok, m.SplitEdge(m.FindEdge(corner, other), out info));
+            near = info.vNew;
+            m.SetVertex(near, new Vector3d(1, 1, 1 - eps));
+            MeshEditor.Append(m, Box(1e4, 0, 0, 1e4 + 1, 1, 1));
+            return m;
+        }
+
+        [Fact]
+        public void AFlatTriangle_IsCollapsed()
+        {
+            DMesh3 m = BoxWithShortEdge(1e-4, out int corner, out int near);
+            int n = m.TriangleCount;
+            Assert.True(MeshOffset.collapse_flat(m, 0) > 0);
+            Assert.Equal(n - 2, m.TriangleCount);
+            Assert.True(m.IsVertex(corner) != m.IsVertex(near));
+            Assert.True(m.CheckValidity(eFailMode: FailMode.ReturnOnly));
+            Assert.True(m.IsClosed());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m, checkSelfIntersections: true) ?? "");
+        }
+
+        [Fact]
+        public void NoFlatTriangle_NothingIsCollapsed()
+        {
+            DMesh3 m = BoxWithShortEdge(1e-2, out _, out _), before = new DMesh3(m);
+            Assert.Equal(0, MeshOffset.collapse_flat(m, 0));
+            Assert.Equal("", Invariance.Difference(before, m));
+        }
+
+        // triangles from before the join stay as they are: with one of them at each end of the short edge nothing is collapsed
+        [Fact]
+        public void AFlatTriangle_WithOlderTrianglesAround_Stays()
+        {
+            DMesh3 m = BoxWithShortEdge(1e-4, out int corner, out int near);
+            int from = 1 + Math.Max(m.VtxTrianglesItr(corner).Min(), m.VtxTrianglesItr(near).Min());
+            DMesh3 before = new DMesh3(m);
+            Assert.Equal(0, MeshOffset.collapse_flat(m, from));
+            Assert.Equal("", Invariance.Difference(before, m));
+        }
+
+        // random clusters of vertices at short edges, next to each other and to a second part: a collapse leaves the mesh closed and free of crossings, and every one takes a flat
+        // triangle away without a new one
+        [Fact]
+        public void FlatTriangles_InRandomClusters_CollapseCleanly()
+        {
+            var r = new Random(7);
+            int tried = 0, all = 0;
+            for (int n = 0; n < 1500; ++n) {
+                DMesh3 m = Box(0, 0, 0, 1, 1, 1);
+                double eps = Math.Pow(10, -1.5 - 2.5 * r.NextDouble());
+                var close = new List<int> { m.VertexIndices().First(v => m.GetVertex(v) == new Vector3d(1, 1, 1)) };
+                for (int k = 0; k < 5; ++k) {
+                    int v = close[r.Next(close.Count)];
+                    int[] edges = m.VtxEdgesItr(v).ToArray();
+                    DMesh3.EdgeSplitInfo info;
+                    Assert.Equal(MeshResult.Ok, m.SplitEdge(edges[r.Next(edges.Length)], out info));
+                    Vector3d along = m.GetVertex(info.vNew) - m.GetVertex(v);
+                    along *= Math.Min(1, eps * (0.2 + r.NextDouble()) / along.Length);
+                    m.SetVertex(info.vNew, m.GetVertex(v) + along + 0.3 * along.Length * new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5));
+                    close.Add(info.vNew);
+                }
+                Vector3d c = new Vector3d(1, 1, 1) + eps * new Vector3d(r.NextDouble() - 0.7, r.NextDouble() - 0.7, r.NextDouble() - 0.7);
+                double e = 0.05 * eps;
+                MeshEditor.Append(m, Box(c.x - e, c.y - e, c.z - e, c.x + e, c.y + e, c.z + e));
+                if (MeshRepairMetrics.HasSelfIntersections(m)) continue;
+                ++tried;
+                MeshEditor.Append(m, Box(1e4, 0, 0, 1e4 + 1, 1, 1));
+                double floor = 2e-12 * m.GetBounds().DiagonalLength * m.GetBounds().DiagonalLength;
+                Func<int> flat = () => m.TriangleIndices().Count(t => m.GetTriArea(t) < floor);
+                var at = new DMesh3(m);
+                int before = flat(), collapsed = MeshOffset.collapse_flat(m, 0);
+                all += collapsed;
+                Assert.True(flat() <= before - collapsed, $"case {n}");
+                foreach (int t in m.TriangleIndices())
+                    if (at.GetTriArea(t) >= floor) Assert.True(m.GetTriArea(t) >= floor && (collapsed > 1 || m.GetTriNormal(t).Dot(at.GetTriNormal(t)) > 0), $"case {n} triangle {t}");
+                Assert.False(MeshRepairMetrics.HasSelfIntersections(m), $"case {n}");
+                Assert.True(m.IsClosed() && m.CheckValidity(eFailMode: FailMode.ReturnOnly), $"case {n}");
+            }
+            Assert.True(tried > 1000 && all > 1870, $"{tried} meshes, {all} collapses");     // (1253 and 1882)
         }
 
         static DMesh3 Cylinder(int slices) => new CappedCylinderGenerator { BaseRadius = 1, TopRadius = 1, Height = 1, Slices = slices, NoSharedVertices = false }.Generate().MakeDMesh();

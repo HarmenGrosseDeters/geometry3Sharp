@@ -87,7 +87,6 @@ namespace gs
             // and those of the new one there
             var freshMap = new int[fresh.MaxVertexID];
             for (int v = 0; v < freshMap.Length; ++v) freshMap[v] = -1;
-            var added = new DMesh3();
             var use = new List<Index3i>();
             foreach (Index3i v in fresh.Triangles())
                 if (within(fresh.GetVertex(v.a), LocalReplace) || within(fresh.GetVertex(v.b), LocalReplace) || within(fresh.GetVertex(v.c), LocalReplace)) use.Add(v);
@@ -106,13 +105,14 @@ namespace gs
                     at[k] = id;
                 }
                 if (result.AppendTriangle(at.a, at.b, at.c) < 0) return null;
-                added.AppendTriangle(added.AppendVertex(fresh.GetVertex(v.a)), added.AppendVertex(fresh.GetVertex(v.b)), added.AppendVertex(fresh.GetVertex(v.c)));
             }
+            collapse_flat(result, joinedFrom);
             string reject = refined_reject_reason(dc, first, result, false);
             if (reject == "degenerate triangle") RefineRejectReason = reject;      // (the contour of the whole grid has the same triangle)
             if (reject != "") return null;
             // (the mesh does not check it: along every edge the two triangles run in opposite directions)
             for (int t = joinedFrom; t < result.MaxTriangleID; ++t) {
+                if (!result.IsTriangle(t)) continue;
                 Index3i v = result.GetTriangle(t), nb = result.GetTriNeighbourTris(t);
                 for (int k = 0; k < 3; ++k) {
                     Index3i o = result.GetTriangle(nb[k]);
@@ -122,6 +122,9 @@ namespace gs
             }
 
             // the band: the kept triangles are those certified before, except the ones that were not
+            var added = new DMesh3();
+            for (int t = joinedFrom; t < result.MaxTriangleID; ++t)
+                if (result.IsTriangle(t)) added.AppendTriangle(added.AppendVertex(result.GetTriVertex(t, 0)), added.AppendVertex(result.GetTriVertex(t, 1)), added.AppendVertex(result.GetTriVertex(t, 2)));
             int uncAdded, uncKept = 0;
             var bad = new List<int>();
             dev = band_deviation(input, tree, added, d, tol, MaxBandSplitDepth, UseParallel, out uncAdded, bad, ExtraCertifyDepth, CancelF);

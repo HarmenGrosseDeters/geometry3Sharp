@@ -447,7 +447,10 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
       on its cell and the cells next to it, so this is the contour of the whole grid, up to the choice of moved vertices where triangles intersected. The band is certified for the new triangles, the uncertified ones that stay are tested
       again, and only patches within 6 rings are covered again. The part is open, so its orientation is that of the first contour, not that of its volume. Not possible (the first contour
       or the part intersects itself, the seam does not close, or the part is over half of the cells): the whole grid
+    collapse_flat: a triangle below twice the degenerate area of NotCleanReason loses its shortest edge, if the triangles around it keep their side and area and cross nothing
+      (one or two in a million of the finest triangles; before, one of them rejected the round)
     contour, accept if as clean as before, band bound <= max(tolerance, bound before), and MissingBound lower (or about the same with fewer patches left)
+    band bound larger: the round again with the cells of the triangles that were not certified, and the 26 around each, among the region (`RejectedCells`; at most 3 times, while cells are new)
   no attempt of M6 free with the finer cells: the first grid without them, if that is free
 ```
 
