@@ -371,6 +371,9 @@ namespace gs
             return Math.Abs(tree.FastWindingNumber(q)) <= limit && (referenceTree == tree || Math.Abs(referenceTree.FastWindingNumber(q)) <= limit);
         }
 
+        // most rays from q cross the input an odd number of times: solid, whatever way its triangles are turned
+        internal bool IsLeftOddly(Vector3d q) { return MeshRobustRepairWrapVolume.crossed_oddly(tree, q, rays); }
+
         bool is_exposed(int i)
         {
             for (int side = -1; side <= 1; side += 2) {
@@ -450,7 +453,8 @@ namespace gs
                     return;
                 right[i] = input.IsLow(points[i] + 1e-4 * diagonal * normals[i], MeshRobustRepairFilledSpace.Winding);
                 Vector3d behind = points[i] - depth * normals[i];
-                solid[i] = right[i] && tree.FastWindingNumber(behind) > 0.5 && !input.IsLow(behind, 0.5);
+                // (winding numbers say nothing where triangles are turned both ways: there the solid is what most rays leave by an odd number of triangles)
+                solid[i] = tree.FastWindingNumber(behind) > 0.5 && ((right[i] && !input.IsLow(behind, 0.5)) || input.IsLeftOddly(behind));
                 Vector3d before = points[i] + depth * normals[i];
                 open[i] = right[i] && !(tree.FastWindingNumber(before) > 0.5) && input.IsLow(before, MeshRobustRepairFilledSpace.Winding);
             });

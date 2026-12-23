@@ -334,6 +334,52 @@ namespace geometry3Sharp.Tests
             Assert.False(kept.Keeps(skin));
         }
 
+        // half of the small box's triangles are turned: the winding numbers of the input say nothing about it, only how often a ray crosses it
+        [Fact]
+        public void ASmallSolid_WithTrianglesTurnedBothWays_IsNotEmptied()
+        {
+            DMesh3 block = Box(1, 0), small = Box(0.1, 2), turned = new DMesh3();
+            foreach (int t in small.TriangleIndices()) {
+                Index3i v = small.GetTriangle(t);
+                int a = turned.AppendVertex(small.GetVertex(v.a)), b = turned.AppendVertex(small.GetVertex(v.b)), c = turned.AppendVertex(small.GetVertex(v.c));
+                turned.AppendTriangle(a, t % 2 == 0 ? b : c, t % 2 == 0 ? c : b);
+            }
+            DMesh3 given = Together(block, turned), first = Together(block, small);
+            Vector3d wall = 0.004 * Vector3d.One, min = small.CachedBounds.Min, max = small.CachedBounds.Max;
+            DMesh3 inside = Box(min + wall, max - wall);
+            inside.ReverseOrientation();
+            Assert.True(Keeps(given, first, first));
+            Assert.False(Keeps(given, first, Together(first, inside)));     // (the surface is all there, the solid is not)
+        }
+
+        // the same through Apply(): the exact result brings the plate back, but has only two thirds of the box that the first result has whole
+        [Fact]
+        public void ASmallBox_WithTrianglesTurnedBothWays_IsNotEmptiedByAnAttempt()
+        {
+            DMesh3 small = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0, -0.4145, 0.143), 0.143 * Vector3d.One) }.Generate().MakeDMesh(), turned = new DMesh3();
+            foreach (int t in small.TriangleIndices()) {
+                Index3i v = small.GetTriangle(t);
+                bool turn = (2948 >> t & 1) != 0;
+                int a = turned.AppendVertex(small.GetVertex(v.a)), b = turned.AppendVertex(small.GetVertex(v.b)), c = turned.AppendVertex(small.GetVertex(v.c));
+                turned.AppendTriangle(a, turn ? c : b, turn ? b : c);
+            }
+            DMesh3 m = Together(turned, WithoutFaces(Box(new Vector3d(0.05, 0.51, 0), new Vector3d(0.72, 1.18, 1.15)), -Vector3d.AxisZ),
+                WithoutFaces(Box(new Vector3d(1.32, 0.05, 0), new Vector3d(2.03, 0.76, 0.82)), Vector3d.AxisX, Vector3d.AxisY),
+                Box(new Vector3d(-1, 0, 0.41), new Vector3d(1.04, 0.74, 0.415)));
+            m.ReverseOrientation();
+            double Solid(DMesh3 r)
+            {
+                var tree = new DMeshAABBTree3(r, true);
+                int n = 0;
+                for (int i = 0; i < 1000; ++i)
+                    if (tree.WindingNumber(new Vector3d(0, -0.4145, 0.143) + 0.14 * new Vector3d(-0.9 + 0.2 * (i % 10), -0.9 + 0.2 * (i / 10 % 10), -0.9 + 0.2 * (i / 100))) > 0.5)
+                        n++;
+                return n / 1000.0;
+            }
+            Assert.True(Solid(Run(m, false).Mesh) > 0.95);
+            Assert.True(Solid(Run(m, true).Mesh) > 0.8);
+        }
+
         [Fact]
         public void AHollowSmallerThanTheDistance_IsKept()
         {

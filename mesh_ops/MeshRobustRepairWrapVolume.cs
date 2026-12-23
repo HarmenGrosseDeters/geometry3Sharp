@@ -119,7 +119,7 @@ namespace gs
             return t == DMesh3.InvalidID ? limit : Math.Min(limit, MeshQueries.TriangleIntersection(tree.Mesh, t, ray).RayParameter);
         }
 
-        static bool crossed_oddly(DMeshAABBTree3 tree, Vector3d q, Vector3d[] rays)
+        internal static bool crossed_oddly(DMeshAABBTree3 tree, Vector3d q, Vector3d[] rays)
         {
             int odd = 0;
             foreach (Vector3d r in rays)
