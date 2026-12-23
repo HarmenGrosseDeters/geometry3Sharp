@@ -587,9 +587,18 @@ namespace gs
         void Judge()
         {
             List<(int[] Cavity, int[] Encloser)> cavities = FillEnclosedCavities && !KeepInputSurface ? MeshPostRepairCleanup.FindEnclosedCavities(Mesh) : null;
-            if (cavities == null || cavities.Count == 0) { Fidelity.Judge(Result, Mesh); return; }
-            var filled = new HashSet<int>(); foreach (var c in cavities) filled.UnionWith(c.Cavity);
-            Fidelity.JudgeAgainst(Result, new DSubmesh3(Mesh, Mesh.TriangleIndices().Where(t => !filled.Contains(t)).ToArray()).SubMesh);
+            DMesh3 solid = Mesh;
+            if (cavities == null || cavities.Count == 0) Fidelity.Judge(Result, Mesh);
+            else {
+                var filled = new HashSet<int>(); foreach (var c in cavities) filled.UnionWith(c.Cavity);
+                solid = new DSubmesh3(Mesh, Mesh.TriangleIndices().Where(t => !filled.Contains(t)).ToArray()).SubMesh;
+                Fidelity.JudgeAgainst(Result, solid);
+            }
+            // samples scatter (0.4 % at 5 %) and are wrong near triangles that are turned over, so they alone do not refuse a result: a closed input is measured exactly first
+            if (LimitOn(MaxVolumeError) && !(Fidelity.VolumeError <= MaxVolumeError) && Fidelity.VolumeBySamples && OpenEdges(solid, turned: true) == 0) {
+                var exact = new TetMeshFidelity(); exact.MeasureVolumesExactly(Result, solid);
+                if (!double.IsNaN(exact.VolumeError)) Fidelity.TakeVolumes(exact);
+            }
         }
         static bool LimitOn(double limit) { return limit > 0 && !double.IsInfinity(limit); }
 

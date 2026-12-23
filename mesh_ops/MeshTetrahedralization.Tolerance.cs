@@ -33,8 +33,8 @@ namespace gs
         internal DMesh3 Envelope; internal double EnvelopeDistance;
 
         // edges that are not used equally often in both directions, with the vertices at equal positions taken as one (as the exact mesher counts them): the
-        // simplified copy would be open too, and that would show only after the slow part
-        static int OpenEdges(DMesh3 m)
+        // simplified copy would be open too, and that would show only after the slow part. turned: a triangle may be turned over, an edge only needs an even number of triangles
+        static int OpenEdges(DMesh3 m, bool turned = false)
         {
             var ids = new Dictionary<Vector3d, int>(); var count = new Dictionary<Index2i, int>();
             int id(int v) { Vector3d p = m.GetVertex(v) + Vector3d.Zero; if (!ids.TryGetValue(p, out int i)) ids[p] = i = ids.Count; return i; }
@@ -43,7 +43,7 @@ namespace gs
                 if (a == b || b == c || a == c) continue;
                 foreach (var (x, y) in new[] { (a, b), (b, c), (c, a) }) { var k = new Index2i(Math.Min(x, y), Math.Max(x, y)); count.TryGetValue(k, out int n); count[k] = n + (x < y ? 1 : -1); }
             }
-            return count.Values.Count(n => n != 0);
+            return count.Values.Count(n => turned ? n % 2 != 0 : n != 0);
         }
 
         // the joining keeps what has a positive winding number and drops what has a negative one: the same joining of the reversed surface gives exactly that.

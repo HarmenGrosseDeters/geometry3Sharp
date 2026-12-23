@@ -25,7 +25,7 @@ namespace gs
         /// <summary>
         /// the volume error for a limit (MeshTetrahedralization.MaxVolumeError), 0.05 for 5 %: the volume of the tets outside the input plus the volume of the input without
         /// tets, over the volume of the input. |VolumeDrift| where that is the same (closed, consistently oriented, one component that does not cross itself), else from
-        /// ExcessVolume and MissingVolume. NaN until Judge ran (Compute() calls it with a limit only: it costs a winding number tree)
+        /// ExcessVolume and MissingVolume, which exact booleans measure before samples refuse a closed input. NaN until Judge ran (Compute() calls it with a limit only: it costs a winding number tree)
         /// </summary>
         public double VolumeError { get; private set; } = double.NaN;
         /// <summary>
@@ -47,6 +47,8 @@ namespace gs
         bool crosses(DMesh3 input) { return (InputCrosses = InputCrosses ?? MeshRepairMetrics.HasSelfIntersections(input)).Value; }
         // the input's volume by the samples; NaN for an input that is closed
         internal double SampledInputVolume = double.NaN;
+        // VolumeError comes from samples: it scatters, and near triangles that are turned over it is wrong
+        internal bool VolumeBySamples { get; private set; }
         /// <summary>
         /// the distance for a limit (MeshTetrahedralization.MaxRelativeDistance), in the input's units: the larger of the two vertex distances, without input vertices inside the
         /// solid (a part that lies in another one is not on its surface). NaN until Judge ran
@@ -120,10 +122,10 @@ namespace gs
             // (a wrap covers a closed input, so there the samples are needed only for other tets, or where a part crosses itself: the signed volume is above the solid)
             double gone = closed && !(VolumeDrift < -0.015) ? 0 : missing_volume(boundary, input, parts, within);
             MissingVolume = gone > 0 ? gone / (within + gone) : gone;
-            VolumeError = ExcessVolume * (1 - MissingVolume) + MissingVolume;
+            VolumeError = ExcessVolume * (1 - MissingVolume) + MissingVolume; VolumeBySamples = true;
             SampledInputVolume = closed ? double.NaN : within + gone;
             // the signed volume is exact where it is the volume of the solid; a part that crosses itself counts some of it twice or as negative
-            if (parts.Count == 1 && !double.IsNaN(drift) && !crosses(input)) VolumeError = drift;
+            if (parts.Count == 1 && !double.IsNaN(drift) && !crosses(input)) { VolumeError = drift; VolumeBySamples = false; }
             if (input.TriangleCount == 0 || boundary.TriangleCount == 0) return;
             SurfaceDistance = Math.Max(MaxBoundaryVertexToInput, exposed_distance(input, boundary));
             Topology = compare_topology(input, parts, boundary);
@@ -134,7 +136,7 @@ namespace gs
         // As in Judge a part that is inside out counts as solid. NaN if a boolean does not finish
         internal void MeasureVolumesExactly(TetMesh3 result, DMesh3 solid)
         {
-            VolumeError = ExcessVolume = MissingVolume = SampledInputVolume = double.NaN;
+            VolumeError = ExcessVolume = MissingVolume = SampledInputVolume = double.NaN; VolumeBySamples = false;
             DMesh3 boundary = result.ToSurfaceMesh(); double input = 0, covered = 0;
             if (boundary.TriangleCount != result.BoundaryTriangles.Count) return;       // (an edge used more than twice)
             for (int side = 0; side < 2; ++side) {
@@ -143,7 +145,7 @@ namespace gs
                 if (part == null) return;
                 if (part.TriangleCount == 0) continue;
                 var both = new ExactMeshBoolean(boundary, part, ExactMeshBoolean.Operations.Intersection);
-                if (!both.Compute()) return;
+                if (!both.Compute()) return;       // (OpenInput too: an open input has no volume of its own)
                 input += SignedVolume(part); covered += SignedVolume(both.Result);
             }
             if (!(input > 0) || !(covered > 0)) return;
@@ -151,7 +153,7 @@ namespace gs
             VolumeError = (extra + missing) / input; ExcessVolume = extra / covered; MissingVolume = missing / input;
         }
 
-        internal void TakeVolumes(TetMeshFidelity f) { VolumeError = f.VolumeError; ExcessVolume = f.ExcessVolume; MissingVolume = f.MissingVolume; SampledInputVolume = f.SampledInputVolume; }
+        internal void TakeVolumes(TetMeshFidelity f) { VolumeError = f.VolumeError; ExcessVolume = f.ExcessVolume; MissingVolume = f.MissingVolume; SampledInputVolume = f.SampledInputVolume; VolumeBySamples = f.VolumeBySamples; }
 
         // Judge against another solid than the input (FillEnclosedCavities: the input without its cavities)
         internal void JudgeAgainst(TetMesh3 result, DMesh3 solid)
