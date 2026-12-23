@@ -298,5 +298,48 @@ namespace geometry3Sharp.Tests
             var p = new SolidBooleanPipeline(Join(Open(Box(0, 10)), spaces), Tool(), Ops.Difference) { InputRepair = Modes.AutoRepair };
             Assert.True(p.Compute() == false || p.Report.RepairVolumeNotConfirmed || Invariance.Volume(p.Result) < Side(0, 10) - 1, "filled, volume " + (p.Result == null ? 0 : Invariance.Volume(p.Result)));
         }
+
+        // walls that lie on each other: a solid that fills a hollow space exactly and has a hollow space itself (#3446). Each wall is there both ways. (Tool() leaves 503 of the full box and 498.88 with the space 4..6)
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void AnInsertWithAHollowSpace_KeepsIt(int damaged)
+        {
+            DMesh3[] parts = { Box(0, 10), Hollow(3, 7), Box(3, 7), Hollow(4, 6) };
+            parts[damaged] = Open(parts[damaged]);
+            Assert.Equal(498.88, Volume(Join(parts)), 6);
+            Array.Reverse(parts);
+            Assert.Equal(498.88, Volume(Join(parts)), 6);
+        }
+
+        // a body stored twice and boxes stored more than once in it: only as many copies are turned as face inward in the file. The closed files count the same (503: solid, 498.88: hollow)
+        [Theory]
+        [InlineData(2, 1, 0, 503)]
+        [InlineData(2, 2, 1, 503)]
+        [InlineData(2, 2, 0, 498.88)]
+        [InlineData(1, 2, 1, 498.88)]
+        [InlineData(1, 1, 1, 503)]
+        public void PartsStoredMoreThanOnce_AreTurnedAsOftenAsInTheFile(int bodies, int inward, int outward, double expected)
+        {
+            var parts = new List<DMesh3>();
+            for (int i = 0; i < inward; ++i)
+                parts.Add(Hollow(4, 6));
+            for (int i = 0; i < outward; ++i)
+                parts.Add(Box(4, 6));
+            for (int i = 0; i < bodies; ++i)
+                parts.Add(Box(0, 10));
+            for (int first = 0; first < 2; ++first) {
+                DMesh3 closed = Join(parts.ToArray());
+                var p = new SolidBooleanPipeline(closed, Tool(), Ops.Difference);
+                Assert.True(p.Compute(), p.Error);
+                Assert.Equal(expected, Invariance.Volume(p.Result), 6);
+                DMesh3[] open = parts.ToArray();
+                open[first == 0 ? parts.Count - 1 : 0] = Open(Box(0, 10));
+                Assert.Equal(expected, Volume(Join(open)), 6);
+                parts.Reverse();
+            }
+        }
     }
 }

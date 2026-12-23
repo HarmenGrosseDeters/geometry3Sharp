@@ -154,7 +154,7 @@ namespace geometry3Sharp.Tests
             { "flush rim", "7cda64828b72e221" },
             { "stated short sheet", "a068af7e08159211" },
             { "routed short sheet", "fd1137064d138ece" },
-            { "routed short sheet with repair", "391e5afd5d07d1f7" },      // recaptured with SolidBooleanInputRepair.ResultReason ("") and again with RepairVolumeNotConfirmed (true for this closed sheet, #3414), the only changes: the other seven are unchanged
+            { "routed short sheet with repair", "a4cdb3dee3da876e" },      // recaptured with SolidBooleanInputRepair.ResultReason (""), the only change: the other seven are unchanged
             { "two stated short sheets", "704e632acdaca692" },
             { "sheet that cuts", "5d783914cee7ab89" },          // re-pinned for #2230 / #2257 Step B (min-degree removal order: cocircular tie / triangle order), the other seven are unchanged
             { "stated deep sheet", "b49e1f61c966bc3a" },
