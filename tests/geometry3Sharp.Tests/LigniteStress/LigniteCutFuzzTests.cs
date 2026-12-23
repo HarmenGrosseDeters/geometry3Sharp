@@ -124,7 +124,7 @@ namespace geometry3Sharp.Tests
         [InlineData(0.3, 0, 64)]        // missed by the 1 m columns
         [InlineData(0.3, 1.0, 64)]      // the 1 m columns count it as a full metre
         [InlineData(0.8, 0.8, 0)]       // the 1 m columns are near enough: they are kept, scaled
-        [InlineData(0.01, 0, 1)]        // missed by the 4 x 4 columns too: its centroid
+        [InlineData(0.01, 0, 2)]        // the 4 x 4 columns are shifted from row to row: some meet it
         [InlineData(1e-4, 0, 1)]
         public void RemovedColumns_LieInTheSheet_AndStandForItsVolume(double thickness, double coarseWidth, int minColumns)
         {
@@ -148,6 +148,26 @@ namespace geometry3Sharp.Tests
             }
             Assert.Empty(ExactDigWorld.RemovedColumns(before, new DMeshAABBTree3(before, true), before, new DMeshAABBTree3(before, true), cells, coarse, 0, 7120, 5616, 200).columns);
             Assert.Empty(ExactDigWorld.RemovedColumns(before, new DMeshAABBTree3(before, true), before, new DMeshAABBTree3(before, true), cells, coarse, -1e-3, 7120, 5616, 200).columns);
+        }
+
+        // the same for a sheet of 1 cm along the other axis
+        [Fact]
+        public void RemovedColumns_AThinSheetAlongX_IsMetByColumns()
+        {
+            DMesh3 Box(double depth) {
+                var g = new TrivialBox3Generator { Box = new Box3d(new Vector3d(7112.5, 5600.5 + depth / 2, -100), new Vector3d(8, depth / 2, 200)) }; g.Generate(); DMesh3 m = g.MakeDMesh();
+                if (ExactDigWorld.SignedVolume(m) < 0) m.ReverseOrientation();
+                return m;
+            }
+            DMesh3 before = Box(16), after = Box(15.99);
+            var (columns, area) = ExactDigWorld.RemovedColumns(before, new DMeshAABBTree3(before, true), after, new DMeshAABBTree3(after, true),
+                Enumerable.Range(0, 256).Select(i => (7104 + i % 16, 5600 + i / 16)).ToList(), new List<(double, double, double, double)>(), 64, 7120, 5616, 200);
+            Assert.True(columns.Count >= 2, $"{columns.Count}");
+            Assert.Equal(64, columns.Sum(c => c.zTop - c.zBot) * area, 8);
+            foreach (var (x, y, top, bottom) in columns) {
+                Assert.InRange(y, 5616.49 - 1e-3, 5616.5 + 1e-3);
+                Assert.Equal(100, top, 6); Assert.Equal(-300, bottom, 6);
+            }
         }
 
         // a plate too thin for all columns, away from the middle of the chunk in every direction: booked where it was

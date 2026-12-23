@@ -644,7 +644,7 @@ namespace LigniteDesktop
         /// <summary>
         /// The columns that book the volume <paramref name="exactM3"/> which a cut removed from one chunk, and the plan area each of them stands for: columns times area is exactly that volume.
         /// One column per 1 m cell (<paramref name="coarse"/>) shows which layers were cut, but a sheet of ground thinner than a cell can lie between all columns or fill too many of them
-        /// (#3415). If the columns alone are off by more than a factor of 1.5, the cells are sampled again 4 x 4; if that misses the sheet as well, the volume is booked at its centroid.
+        /// (#3415). If the columns alone are off by more than a factor of 1.5, the cells are sampled again 4 x 4, each row shifted against the next; if that misses the sheet as well, the volume is booked at its centroid.
         /// </summary>
         internal static (List<(double x, double y, double zTop, double zBot)> columns, double areaM2) RemovedColumns(DMesh3 before, DMeshAABBTree3 beforeTree, DMesh3 after, DMeshAABBTree3 afterTree,
             List<(int x, int y)> cells, List<(double x, double y, double zTop, double zBot)> coarse, double exactM3, int x1, int y1, double zRay)
@@ -660,7 +660,9 @@ namespace LigniteDesktop
             foreach (var (x, y) in cells) {
                 if (x >= x1 || y >= y1) continue;       // (a sample on the chunk's far seam: its cell belongs to the neighbour)
                 for (int k = 0; k < N * N; ++k) {
-                    double px = x + 0.5 + (k % N + 0.4637) / N, py = y + 0.5 + (k / N + 0.5311) / N;
+                    // (each row is shifted against the next one by the golden ratio: a thin sheet along an axis cannot lie between all of them)
+                    double gx = (y * N + k / N) * 0.6180339887498949, gy = (x * N + k % N) * 0.6180339887498949;
+                    double px = x + 0.5 + (k % N + gx - Math.Floor(gx)) / N, py = y + 0.5 + (k / N + gy - Math.Floor(gy)) / N;
                     var hOld = ColumnHits(before, beforeTree, px, py, zRay, scratch);
                     var hNew = ColumnHits(after, afterTree, px, py, zRay, scratch);
                     if (hOld.Count % 2 == 0 && hNew.Count % 2 == 0) AddRemoved(fine, px, py, hOld, hNew);
