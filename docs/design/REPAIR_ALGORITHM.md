@@ -454,6 +454,7 @@ after AlphaWrap.Compute() in apply_core:
   WrapPartNotKept   a separable part below 16 alpha is replaced by a blob (MeshRobustRepairSolidifyGuard.TooCoarse with UsedAlpha) -> same
      (both fall through to the solidify: if Solidify.StoppedOnSelfIntersections the repair runs Solidify.FinishPostProcess(), else it takes Mesh = Solidify.Result, UsedSolidify, ResultReason = SolidifyReason)
 else:
+  WrapMissingVolume (RefuseWrapMissingVolume, off by default; key wrap.volume): the raw wrap leaves out > 5 % of the solid -> ResultReason, raw wrap in Mesh; then alpha and offset x2, x4
   features (AlphaWrapSharpFeatures, off by default; AlphaWrapFeaturePass, key wrap.features): snap raw vertices onto offset planes, creases and 3-plane corners  # BEFORE the simplification
   simplify_wrap(raw)   # key wrap.simplify: 8 slabs, collapses within half the offset (tiers 0.5 and 0.8 of the allowed deviation), quality >= 0.3,
                        # KeepClearOf, certified; the retries are below
@@ -462,6 +463,7 @@ else:
   ThinShellWrap     wrapped input has a boundary, wrap volume <= 2 area offset, input solid (|w| > 0.6 on 32^3) above twice that -> ResultReason, wrap kept in Mesh
 ```
 
+- `WrapMissingVolume` (`MeshRobustRepairWrapVolume`, #3494): a wrap encloses its input, so a point in the input's solid and outside the wrap is lost volume. The share is measured along 24 x 24 lines per axis of the bounding box: the surface cuts a line into pieces (at most 1/8 of the box), and the midpoint of a piece weighs 1 / (sum of 1 / length over the three pieces through it), so thin walls and thick bodies count with their volume. A midpoint counts as solid only where three readings agree: the winding number of the input as given and that of the oriented reference are above 0.6 in size, and at least 16 of 32 rays cross the input an odd number of times (not asked from a winding number of 1.5 on: bodies in one another).
 - `WrapTooCoarse` applies to a `Success` or `PointLimitReached` wrap: in lost-part mode (`lostPartInput` set) with at most 64 parts, else only with 2 to 64 parts whose all-triangle diagonal exceeds 13 times the largest part's; it refuses unless `alpha + offset <= 0.05` of the largest part's diagonal. `WrapPartNotKept` uses the per-part solidify guard with `UsedAlpha`.
 - `SimplifyWithin` (`SimplifyAlphaWrap`, on): tolerance half the offset, quality at least 0.3, 8 slabs, `keepClearOf` the wrap input, self-intersections checked. Reduce; an unclean result gives null. Certify within the distance; else retry sampled (half the distance; failing slabs only, padded by `max(4 gap, 4 maxDistance)`, else whole); else retry at 0.8 of the maximum deviation (localized slabs first, then whole); else the raw wrap is kept.
 

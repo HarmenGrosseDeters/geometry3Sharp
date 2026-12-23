@@ -152,6 +152,7 @@ namespace geometry3Sharp.Tests
             var f = Run(box, RotatedGrid(nx, ny, nz, 0.9 / Math.Max(nz, 3), a, b), 0);
             CheckPieces(box, f);
             CheckNearestSeed(f);
+            Assert.False(f.EdgesStopped);
         }
 
         [Theory]
@@ -420,6 +421,42 @@ namespace geometry3Sharp.Tests
             output.WriteLine($"grid at an offset: {f.Status} {f.Error} {f.Pieces.Count} pieces, {watch.ElapsedMilliseconds} ms");
             Assert.Equal(SolidFractureStatus.Success, f.Status);
             Assert.Equal(27, f.Pieces.Count);
+        }
+
+        // all cells meet on the circle's axis and their edges lie on each other: seen before the split (#3586)
+        [Fact]
+        public void SeedsOnATiltedCircle_AreMovedAtOnce()
+        {
+            var u = new Vector3d(1, 0, 0);
+            var w = u.UnitCross(new Vector3d(0, .1, 1));
+            var seeds = Enumerable.Range(0, 12).Select(i =>
+                .3 * (Math.Cos(Math.PI * i / 6) * u + Math.Sin(Math.PI * i / 6) * w)).ToList();
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            var f = Run(box, seeds);
+            CheckPieces(box, f, 1e-5, 1e-5);
+            // without this the speed-up could be lost unseen: the split of the seeds as given also succeeds, only slowly
+            Assert.True(f.EdgesStopped);
+            Assert.True(f.SeedsMoved);
+            Assert.Equal(12, f.Pieces.Count);
+            // ordinary seeds are split as given, also on the same instance
+            Assert.False(Run(box, SolidFracture.RandomSeeds(box, 200, 1)).EdgesStopped);
+        }
+
+        // Nightly: the check is the run, about 80 s of rounding on the slivers (#3586). On this circle both moved attempts
+        // fail, so the given seeds are split after all; without that fallback the result is PartitionFailed.
+        [Fact]
+        [Trait("Category", "Nightly")]
+        public void SeedsOnATiltedCircle_WhereNoMoveHelps_AreSplitAsGiven()
+        {
+            var u = new Vector3d(1, .3, .2).Normalized;
+            var w = u.UnitCross(new Vector3d(0, .1, 1));
+            var seeds = Enumerable.Range(0, 24).Select(i =>
+                .3 * (Math.Cos(Math.PI * i / 12) * u + Math.Sin(Math.PI * i / 12) * w)).ToList();
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            var f = Run(box, seeds);
+            CheckPieces(box, f, 1e-5, 1e-5);
+            Assert.False(f.SeedsMoved);
+            Assert.Equal(24, f.Pieces.Count);
         }
 
         [Fact]

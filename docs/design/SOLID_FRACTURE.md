@@ -30,7 +30,7 @@ Moving two seeds by `m` moves their cut by about `m` times their distance from t
 ## Limits and open points
 
 - The inner faces are flat. Rough fracture surfaces (noise on the inner faces) are not done.
-- 12 to 24 seeds on a tilted circle take 5 to 104 s, spent in the partition's coupled rounding of very thin slivers (issue #3586).
+- Many seeds on one circle make all cells meet on its axis, with cell edges on each other; rounding the slivers there takes up to 104 s (issue #3586). So the first attempt is given up before the split if a cell vertex lies inside another cell edge near the solid (within `1e-9` of the diagonal), and the seeds are moved at once. If no moved attempt succeeds, the given seeds are split after all; a tilted circle of 24 seeds where this happens still takes about 80 s. Moved seeds cost accuracy on such input: the slivers are rounded within the partition's bound, so corners of the cuts and the outer surface can be off by up to about `1e-5` of the diagonal, also where the split of the seeds as given would have been exact to about `1e-8`.
 - Seeds farther than `1e6` diagonals are refused: a cell vertex is rounded to double, so a cut with only far vertices would be in the wrong place (error about `1e-16` times the distance).
 - Seeds are sites of an ordinary Voronoi diagram; the size of a piece is set only by the seed density. A weighted (power) diagram would set sizes directly.
 - The cells are built for all seeds at once; the cost of the partition grows with the number of cell triangles.

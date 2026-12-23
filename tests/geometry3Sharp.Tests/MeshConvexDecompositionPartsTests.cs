@@ -153,6 +153,45 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, d.Hulls.Count);
         }
 
+        // A plate with 16 separate L-shaped walls on it. The cut along the top of the plate separates all of them; moved by a rounding step into the
+        // plate it leaves them joined by a film, and the score preferred that.
+        [Theory]
+        [InlineData(0)]
+        [InlineData(30)]
+        public void WallsOnAPlate_AreSeparatedByOneCut(double degrees)
+        {
+            var parts = new List<DMesh3> { MeshConvexDecompositionTests.MakeBox(0, 0, 0, 8, 8, 1) };
+            for (int i = 0; i < 16; ++i) {
+                double x = 2 * (i % 4) + 0.3, y = 2 * (i / 4) + 0.3;
+                parts.Add(MeshConvexDecompositionTests.MakeBox(x, y, 0.5, x + 1.4, y + 0.3, 2.5));
+                parts.Add(MeshConvexDecompositionTests.MakeBox(x, y, 0.5, x + 0.3, y + 1.4, 2.5));
+            }
+            var union = new ExactMeshBoolean(parts.ToArray(), ExactMeshBoolean.Operations.Union) { SafeRounding = true, StrictRounding = true };
+            Assert.True(union.Compute(), union.Error);
+            DMesh3 plate = MeshConvexDecompositionReliabilityTests.Rotated(union.Result, degrees);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(plate, true));
+            List<MeshConvexDecomposition.CuttingPlane> top = MeshConvexDecomposition.ExtractConcaveEdgePlanes(plate, 8).GetRange(0, 1);
+            Vector3d corner = plate.GetVertex(0);
+            Assert.Equal(1.0, Math.Abs(top[0].Offset - corner.Dot(top[0].Normal)), 9);
+            long attempts = 0;
+            Assert.True(MeshConvexDecomposition.TryCommitExactCut(plate, top, 0.3, out var below, out var above, out _, out string error, ref attempts), error);
+            Assert.Equal(17, below.Count + above.Count);
+        }
+
+        // The rule for a moved cut by itself: each side counts alone, only a loss counts, and only parts above 1e-5 of the volume.
+        [Fact]
+        public void JoinsParts_CountsEachSide_WithoutFilms()
+        {
+            List<DMesh3> Parts(params double[] volumes) => new List<double>(volumes).ConvertAll(v => MeshConvexDecompositionTests.MakeBox(0, 0, 0, 1, 1, v));
+            Assert.True(MeshConvexDecomposition.JoinsParts(Parts(0.4), Parts(0.6), Parts(0.2, 0.2), Parts(0.6), 1));
+            Assert.True(MeshConvexDecomposition.JoinsParts(Parts(0.4), Parts(0.6), Parts(0.4), Parts(0.3, 0.3), 1));
+            Assert.True(MeshConvexDecomposition.JoinsParts(Parts(0.4), Parts(0.3, 0.3), Parts(0.2, 0.2), Parts(0.6), 1));    // a gain on the other side does not make up for it
+            Assert.True(MeshConvexDecomposition.JoinsParts(Parts(0.4), Parts(0.6), Parts(0.4, 2e-5), Parts(0.6), 1));         // a small part is a part
+            Assert.False(MeshConvexDecomposition.JoinsParts(Parts(0.4), Parts(0.6), Parts(0.4), Parts(0.6), 1));
+            Assert.False(MeshConvexDecomposition.JoinsParts(Parts(0.2, 0.2), Parts(0.6), Parts(0.4), Parts(0.6), 1));
+            Assert.False(MeshConvexDecomposition.JoinsParts(Parts(0.4), Parts(0.6), Parts(0.4, 5e-6), Parts(5e-6, 0.6), 1)); // without the films of the cut at the plane
+        }
+
         // A block with three cavities, a loose block in one of them, and a cavity in that block. The second cavity of a solid used to throw.
         [Theory]
         [InlineData(false)]
