@@ -308,6 +308,80 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
         }
 
+        // a long triangular prism along z with a box at its lower end, which leaves a sheet thinner than a cell there
+        static DMesh3 PrismWithBox(double angle, double a, double b, double turn, Vector3d lo, Vector3d hi)
+        {
+            double r = angle * MathUtil.Deg2Rad;
+            var p = new DMesh3();
+            foreach (double z in new[] { 0.0, 4.0 }) {
+                p.AppendVertex(new Vector3d(0, 0, z)); p.AppendVertex(new Vector3d(a, 0, z)); p.AppendVertex(new Vector3d(b * Math.Cos(r), b * Math.Sin(r), z));
+            }
+            p.AppendTriangle(0, 2, 1); p.AppendTriangle(3, 4, 5);
+            for (int i = 0; i < 3; ++i) { int j = (i + 1) % 3; p.AppendTriangle(i, j, 3 + j); p.AppendTriangle(i, 3 + j, 3 + i); }
+            var u = new ExactMeshBoolean(p, Box(lo.x, lo.y, lo.z, hi.x, hi.y, hi.z), ExactMeshBoolean.Operations.Union);
+            Assert.True(u.Compute());
+            MeshTransforms.Rotate(u.Result, Vector3d.Zero, Quaterniond.AxisAngleD(Vector3d.AxisZ, turn));
+            return u.Result;
+        }
+        static DMesh3 LongEdge(int shape) => shape == 0 ? PrismWithBox(74, 1.28, 1.2, 163, new Vector3d(0.345, 0.0725, -0.6), new Vector3d(0.7711, 0.771, 0.393))
+            : PrismWithBox(73.3, 1.358, 1.08, 143, new Vector3d(0.112, -0.193, -0.6), new Vector3d(0.7016, 0.3805, 0.151));
+
+        // the finer cells end on an edge that looks the same all along z, where the border leaves the same uncertified triangles wherever it is: a repeat with one more row of cells
+        // changes nothing. The cells along the edge up to its end do
+        [Theory]
+        [InlineData(0, 2)] [InlineData(1, 4)]
+        public void ABorderOnALongEdge_IsMovedToItsEnd(int shape, int factor)
+        {
+            DMesh3 m = LongEdge(shape);
+            Action<MeshOffset> cell = x => x.CellSize = 0.125;
+            Assert.False(Run(m, -0.25, true, false, set: cell).SurfaceComplete);
+            MeshOffset o = Run(m, -0.25, true, true, set: cell);
+            Assert.True(o.SurfaceComplete, o.RefineRejectReason);
+            Assert.Equal(factor, o.MissingRefineFactor);
+            AssertClean(o);
+            Assert.Equal("", Invariance.Difference(o.Result, Run(m, -0.25, true, true, parallel: false, set: cell).Result));
+            var first = TriangleSet(o.Result);
+            Assert.True(o.Compute());
+            Assert.Equal(first, TriangleSet(o.Result));
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ABorderOnALongEdge_IsMovedToItsEnd_AtEveryPosition(string name)
+        {
+            DMesh3 m = LongEdge(0);
+            Similarity s = Similarity.ByName(name);
+            MeshOffset at1 = Run(m, -0.25, true, true, set: x => x.CellSize = 0.125);
+            MeshOffset o = Run(Invariance.Transformed(m, s), -0.25 * s.Scale, true, true, set: x => x.CellSize = 0.125 * s.Scale);
+            Assert.True(o.SurfaceComplete && o.BandCertified, o.RefineRejectReason);
+            if (s == Similarity.Pow2Small || s == Similarity.Pow2Large) Assert.Equal("", Invariance.Difference(at1.Result, Invariance.MappedBack(o.Result, s)));
+        }
+
+        // the cells of a rejected round: the same number and deviation twice means that the bad ones only moved, and the way they went is followed to the end of the grid, once
+        [Fact]
+        public void RejectedCells_FollowTheWayOfABorderThatChangesNothing()
+        {
+            Func<MeshOffset.RejectedCells, int, double, Vector3i[], (bool, List<Vector3i>)> add = (r, unc, dev, cells) => { var bad = cells.ToList(); bool again = r.Add(bad, 2, unc, dev); return (again, bad); };
+            foreach (int sign in new[] { 1, -1 })
+                for (int axis = 0; axis < 3; ++axis)
+                    foreach (var (unc, dev, follows) in new[] { (5, 0.5, true), (4, 0.5, false), (5, 0.4999, false), (5, 0.5 + 1e-9, true) }) {
+                        var end = new Vector3i(40, 41, 42);
+                        var cells = new MeshOffset.RejectedCells(end);
+                        Vector3i c = new Vector3i(20, 20, 20), far = c;
+                        Assert.True(add(cells, 5, 0.5, new[] { c }).Item1);
+                        c[axis] += 2 * sign;
+                        var (again, all) = add(cells, unc, dev, new[] { c });
+                        Assert.True(again);
+                        far[axis] = sign > 0 ? end[axis] : 0;
+                        Assert.Equal(follows, all.Contains(far));
+                        for (Vector3i on = c; follows && on[axis] >= 0 && on[axis] <= end[axis]; on[axis] += sign) Assert.Contains(on, all);
+                        Assert.True(all.All(v => v.x >= 0 && v.y >= 0 && v.z >= 0 && v[axis] <= end[axis] + 2));
+                        // (elsewhere, so that there are new cells: the same number and deviation after the way was followed is the end of the repeats)
+                        c[(axis + 1) % 3] = 90;
+                        Assert.Equal(!follows, add(cells, 5, 0.5, new[] { c }).Item1);
+                    }
+        }
+
         // the finer contour has one flat triangle (the second box, far off, makes the limit larger): before, it rejected the round, and the surface stayed incomplete
         [Theory]
         [InlineData(67, 0.3, 2.8, true)]

@@ -393,27 +393,51 @@ namespace gs
         }
 
         // the cells of the triangles that were not certified in a rejected round, with the 26 around each: they join the finer ones when it is repeated
-        sealed class RejectedCells
+        internal sealed class RejectedCells
         {
             const int MaxRepeats = 3;
             readonly HashSet<long> keys = new HashSet<long>(EdgeKeyComparer.Instance);
-            readonly List<Vector3i> all = new List<Vector3i>();
-            int factor, repeats;
-            // adds bad, and gives all of the cells back in it; true: some are new, so that the round at the factor F is worth repeating
-            public bool Add(List<Vector3i> bad, int F)
+            readonly List<Vector3i> all = new List<Vector3i>(), last = new List<Vector3i>();
+            readonly Vector3i end;
+            int factor, repeats, uncertified; double deviation; bool followed;
+            // end: the last cells that hold a part of the contour
+            public RejectedCells(Vector3i end) { this.end = end; }
+
+            // adds bad, and gives all of the cells back in it; true: some are new, so that the round at the factor F is worth repeating. unc and dev: the uncertified triangles and
+            // the deviation of the rejected round. Both the same as before: the border of the finer cells only moved along a straight edge or a thin part that looks the same
+            // everywhere, and would do so at each repeat. Then once the cells along that way up to its end, and no more repeats if that is no better
+            public bool Add(List<Vector3i> bad, int F, int unc, double dev)
             {
-                if (F != factor) { factor = F; repeats = 0; }
+                if (F != factor) { factor = F; repeats = 0; followed = false; }
+                bool same = repeats > 0 && unc == uncertified && Math.Abs(dev - deviation) <= 1e-6 * dev && bad.Count == last.Count, stop = same && followed;
+                uncertified = unc; deviation = dev;
                 int before = all.Count;
-                foreach (Vector3i c in bad)
-                    for (int q = 0; q < 27; ++q) {
-                        var o = new Vector3i(c.x - 1 + q % 3, c.y - 1 + (q / 3) % 3, c.z - 1 + q / 9);
-                        if (o.x >= 0 && o.y >= 0 && o.z >= 0 && keys.Add(pack(o.x, o.y, o.z))) all.Add(o);
+                for (int i = 0; i < bad.Count; ++i) {
+                    around(bad[i]);
+                    if (!same || stop) continue;
+                    Vector3i way = bad[i] - last[i];
+                    int m = Math.Max(Math.Abs(way.x), Math.Max(Math.Abs(way.y), Math.Abs(way.z)));
+                    if (m == 0) continue;
+                    var c = bad[i];
+                    for (int t = 1; c.x >= 0 && c.y >= 0 && c.z >= 0 && c.x <= end.x && c.y <= end.y && c.z <= end.z; ++t) {
+                        c = new Vector3i(bad[i].x + (int)Math.Round((double)t * way.x / m), bad[i].y + (int)Math.Round((double)t * way.y / m), bad[i].z + (int)Math.Round((double)t * way.z / m));
+                        around(c);
                     }
-                bad.Clear();
-                bad.AddRange(all);
-                return all.Count > before && ++repeats <= MaxRepeats;
+                }
+                followed |= same;
+                last.Clear(); last.AddRange(bad);
+                bad.Clear(); bad.AddRange(all);
+                return all.Count > before && ++repeats <= MaxRepeats && !stop;
+            }
+            void around(Vector3i c)
+            {
+                for (int q = 0; q < 27; ++q) {
+                    var o = new Vector3i(c.x - 1 + q % 3, c.y - 1 + (q / 3) % 3, c.z - 1 + q / 9);
+                    if (o.x >= 0 && o.y >= 0 && o.z >= 0 && keys.Add(pack(o.x, o.y, o.z))) all.Add(o);
+                }
             }
         }
+        int rejectedUnc; double rejectedDev;      // of the last round rejected as "bound not lower"
 
         // One contour with the cells around the missing points (and those of prior) at h / F; null: rejected. The region grows through every coarse face that the
         // finer surface crosses where the coarse grid sees no crossing, so that the transition to the coarse cells joins the same surface on both sides
@@ -498,7 +522,7 @@ namespace gs
             if (CancelF() || RefineRejectReason != "") return null;
             if (joined != null) {
                 next_cells(bad, origin, h, badCells);
-                if (!(dev2 <= Math.Max(tol, dev))) { RefineRejectReason = "bound not lower"; return null; }
+                if (!(dev2 <= Math.Max(tol, dev))) { RefineRejectReason = "bound not lower"; rejectedUnc = unc2; rejectedDev = dev2; return null; }
                 dev = dev2; unc = unc2; region = cells; free = local.CoarseFree;
                 return joined;
             }
@@ -515,7 +539,7 @@ namespace gs
             round.Bad = badTids;
             add_corners(second, badTids, bad);
             next_cells(bad, origin, h, badCells);
-            if (!(dev2 <= Math.Max(tol, dev))) { RefineRejectReason = "bound not lower"; return null; }
+            if (!(dev2 <= Math.Max(tol, dev))) { RefineRejectReason = "bound not lower"; rejectedUnc = unc2; rejectedDev = dev2; return null; }
             dev = dev2; unc = unc2; region = cells; free = dc.SelfIntersectionFree;
             return second;
         }

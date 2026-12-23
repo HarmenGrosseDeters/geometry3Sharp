@@ -859,7 +859,7 @@ namespace gs
                 if (RepairsMissing && !suppressRefine && !suppressMissing && dcLast != null && NonManifoldTriangles == 0) {
                     repairing = cover.Bound > near;
                     var badCells = new List<Vector3i>();
-                    var again = new RejectedCells();
+                    var again = new RejectedCells(cell_at(mesh.CachedBounds.Max + ad * Vector3d.One, originLast, hLast));
                     MissingRound finest = null;      // (the round at the finest cells, if it is kept)
                     for (int F = Math.Max(2, 1 << RefineRounds); F <= FinestRound && cover.Bound > near && !CancelF(); F *= 2) {
                         List<Vector3i> region2 = region; double dev2 = dev; int unc2 = unc;
@@ -869,7 +869,7 @@ namespace gs
                         if (refined == null) {
                             if (RefineRejectReason == "node limit") break;
                             // (a few triangles, mostly at the border of the finer cells, are not certified: the same round once more with their cells among the finer ones)
-                            if (RefineRejectReason == "bound not lower" && again.Add(badCells, F)) F /= 2;
+                            if (RefineRejectReason == "bound not lower" && again.Add(badCells, F, rejectedUnc, rejectedDev)) F /= 2;
                             continue;
                         }
                         Cover left = cover_offset(mesh, tree, refined, d, h, near, UseParallel, CancelF, nearby);

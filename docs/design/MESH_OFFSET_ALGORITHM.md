@@ -456,6 +456,8 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
       (one or two in a million of the finest triangles, and small groups at the edge of a tip; before, one of them rejected the round)
     contour, accept if as clean as before, band bound <= max(tolerance, bound before), and MissingBound lower (or about the same with fewer patches left)
     band bound larger: the round again with the cells of the triangles that were not certified, and the 26 around each, among the region (`RejectedCells`; at most 3 times, while cells are new)
+      the same number of them with the same deviation as the time before: the border only moved along an edge or a thin part that looks the same everywhere (a prismatic solid), and would at every
+      repeat. Then once all cells along that way, up to the end of the grid; if that changes nothing either, no more repeats
   still MissingBound > tol after F = 8 (the edge of a wedge of slope s misses a strip of about h / (8 s)): refine_tips (MeshOffsetTips.cs), F = 16, 32, 64
     the contour with the cells h/8 is the coarse one now, its cells of h/8 the grid, and a round as above runs on them at F/8, only as a part (never on the whole grid)
     region of a round = the h/8 cells of all patches that this coarse contour or the kept result still misses, and 2 around each. Patches farther than `covered_reach`
