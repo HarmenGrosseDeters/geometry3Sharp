@@ -214,6 +214,36 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(MeshRobustRepair.LostHollowSpace, r.ResultReason);
         }
 
+        /// <summary> a part of 1e-9 at coordinates of 5e6 has no inside that its coordinates can tell: closed, not hollow </summary>
+        [Fact]
+        public void APartBelowTheResolutionOfItsCoordinates_IsNotCalledHollow()
+        {
+            foreach (int step in new[] { 4, 64, 1 << 20 }) {
+                double h = step * Math.Pow(2, -30);     // (the coordinates' own step is 2^-30)
+                var at = new Vector3d(5e6, 5e6, 5e6);
+                DMesh3 input = OpenBox(Vector3d.Zero, 0);
+                foreach (int v in input.VertexIndices())
+                    input.SetVertex(v, at + h * input.GetVertex(v));
+                Assert.Equal(MeshRobustRepairLostPartKind.Kind.Closed, new MeshRobustRepairLostPartKind(input).Of(input.TriangleIndices().ToList(), input.GetBounds().DiagonalLength));
+            }
+        }
+
+        [Fact]
+        public void APart_IsThere_UpToAQuarterOfItsDiagonal()
+        {
+            foreach (double scale in new[] { 1.0, Math.Pow(2, -500), Math.Pow(2, 400) }) {
+                DMesh3 input = OpenBox(Vector3d.Zero, 0);
+                MeshEditor.Append(input, OpenBox(new Vector3d(5, 0, 0), 0));
+                MeshTransforms.Scale(input, scale);
+                List<MeshRobustRepairLostParts.Part> parts = MeshRobustRepairLostParts.Parts(input);
+                foreach ((double distance, int lost) in new[] { (0.24, 1), (0.26, 2) }) {
+                    DMesh3 result = OpenBox(new Vector3d(-1 - distance * Math.Sqrt(3), 0, 0), 0);
+                    MeshTransforms.Scale(result, scale);
+                    Assert.Equal(lost, MeshRobustRepairLostParts.AllLost(parts, result).Count);
+                }
+            }
+        }
+
         /// <summary> a solid stored inside another one is no hollow space </summary>
         [Fact]
         public void ALostInsert_IsClosed_AndNotHollow()

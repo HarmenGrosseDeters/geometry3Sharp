@@ -16,6 +16,8 @@ namespace gs
         internal const double FlatTolerance = 1e-9;
         /// <summary> how far from the surface the winding number is read, a fraction of the part's diagonal </summary>
         internal const double ProbeDistance = 1e-5;
+        /// <summary> and at least this fraction of the coordinates there (64 ulps); a part for which that is more than a hundredth of its diagonal is too small for its coordinates to tell </summary>
+        internal const double ProbeResolution = 1.0 / (1L << 46);
 
         readonly DMesh3 mesh;
         DMeshAABBTree3 tree;        // (of the whole input, built for the first closed part)
@@ -87,9 +89,12 @@ namespace gs
                 return Kind.Closed;     // (no side to tell inside from outside)
             // a hollow space: no solid of the whole input inside the part. A wall changes the winding number by one, so there is solid around it (whichever way the
             // part or the solid is turned)
+            double probe = Math.Max(ProbeDistance * diagonal, ProbeResolution * o.MaxAbs);
+            if (probe > 0.01 * diagonal)
+                return Kind.Closed;
             if (tree == null)
                 tree = new DMeshAABBTree3(mesh, true);
-            Vector3d inward = (volume > 0 ? -ProbeDistance : ProbeDistance) * diagonal * normal;
+            Vector3d inward = (volume > 0 ? -probe : probe) * normal;
             return Math.Abs(tree.FastWindingNumber(o + inward)) < 0.5 ? Kind.Hollow : Kind.Closed;
         }
     }
