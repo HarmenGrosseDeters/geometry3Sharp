@@ -79,8 +79,8 @@ namespace geometry3Sharp.Tests
                     MeshOffset.NearbyAnswersForTests = 0;
                     MeshOffset.BandEvaluationsForTests = 0;
                     double[] got = Certify(input, tree, surface, d, tol, false, block, out double dev, out int unc);
-                    if (block == 4 && d0 > 0)     // (the lists are used: nearly every point is answered by them)
-                        Assert.True(MeshOffset.NearbyAnswersForTests > 0.9 * MeshOffset.BandEvaluationsForTests, $"{MeshOffset.NearbyAnswersForTests} of {MeshOffset.BandEvaluationsForTests}");
+                    if (block == 4 && d0 > 0)     // (the lists are used: most points are answered by them, the rest is near the fine plate, where they would be too long)
+                        Assert.True(MeshOffset.NearbyAnswersForTests > 0.5 * MeshOffset.BandEvaluationsForTests, $"{MeshOffset.NearbyAnswersForTests} of {MeshOffset.BandEvaluationsForTests}");
                     Assert.Equal(BitConverter.DoubleToInt64Bits(wantDev), BitConverter.DoubleToInt64Bits(dev));
                     Assert.Equal(wantUnc, unc);
                     Assert.Equal(Bits(want), Bits(got));
@@ -101,6 +101,26 @@ namespace geometry3Sharp.Tests
             foreach (DMesh3 surface in new[] { Box(new Vector3d(-40, -40, -40), new Vector3d(40, 40, 40), 6), Box(new Vector3d(-3, -3, -3), new Vector3d(3, 3, 3), 2) }) {
                 double[] want = Certify(input, tree, surface, 1, 0.2, false, 0, out double wantDev, out int wantUnc);
                 double[] got = Certify(input, tree, surface, 1, 0.2, false, 4, out double dev, out int unc);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(wantDev), BitConverter.DoubleToInt64Bits(dev));
+                Assert.Equal(wantUnc, unc);
+                Assert.Equal(Bits(want), Bits(got));
+            }
+        }
+
+        /// <summary> a distance much larger than the input's triangles: a list would hold more of them (here 400 to 1000) than it pays for (the certificate took up to four times as long as with
+        /// the tree alone), so the tree is asked. With small blocks the lists are short again and answer. The numbers stay </summary>
+        [Fact]
+        public void Certificate_WhereListsAreLong_AsksTheTree()
+        {
+            DMesh3 input = Box(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1), 12), surface = Box(new Vector3d(-0.3, -0.3, -0.3), new Vector3d(1.3, 1.3, 1.3), 12);
+            var tree = new DMeshAABBTree3(input, true);
+            double[] want = Certify(input, tree, surface, 0.3, 0.1, false, 0, out double wantDev, out int wantUnc);
+            foreach (double block in new[] { 4, 0.25 }) {
+                MeshOffset.NearbyAnswersForTests = 0;
+                MeshOffset.BandEvaluationsForTests = 0;
+                double[] got = Certify(input, tree, surface, 0.3, 0.1, false, block, out double dev, out int unc);
+                double share = MeshOffset.NearbyAnswersForTests / (double)MeshOffset.BandEvaluationsForTests;
+                Assert.True(block == 4 ? share < 0.05 : share > 0.2, $"block {block}: {share}");
                 Assert.Equal(BitConverter.DoubleToInt64Bits(wantDev), BitConverter.DoubleToInt64Bits(dev));
                 Assert.Equal(wantUnc, unc);
                 Assert.Equal(Bits(want), Bits(got));
