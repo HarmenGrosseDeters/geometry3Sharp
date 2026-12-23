@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
     public class MeshRobustRepairNamedLostPartsTests
     {
         // a unit box without the first skip triangles
-        static DMesh3 OpenBox(Vector3d lo, int skip)
+        internal static DMesh3 OpenBox(Vector3d lo, int skip)
         {
             DMesh3 m = new TrivialBox3Generator() { Box = new Box3d(lo + 0.5 * Vector3d.One, 0.5 * Vector3d.One) }.Generate().MakeDMesh();
             foreach (int t in m.TriangleIndices().Take(skip).ToList())
@@ -87,7 +87,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 input = OpenBox(Vector3d.Zero, 0), kept = new DMesh3(input);
             MeshEditor.Append(input, OpenBox(new Vector3d(5, 0, 0), 0));
-            var r = new MeshRobustRepair(input) { RepairF = m => new DMesh3(kept), PassThroughCleanParts = false, ExactResolve = false, AlphaWrapFallback = false, MinVolumeIoU = 0.1 };
+            var r = new MeshRobustRepair(input) { RepairF = m => new DMesh3(kept), PassThroughCleanParts = false, ExactResolve = false, AlphaWrapFallback = false, MinVolumeIoU = 0.1, NoCompletion = true };
             Assert.False(r.Apply());
             Assert.Equal(MeshRobustRepair.LostSeparatePart, r.ResultReason);
             MeshRobustRepair.LostPart lost = Assert.Single(r.LostParts);
@@ -105,7 +105,7 @@ namespace geometry3Sharp.Tests
             double size = input.GetBounds().MaxDim, middle = input.GetBounds().Max.x + size;
             MeshEditor.Append(input, OpenBox(new Vector3d(middle + size, 0, 0), 0));
             double end = input.GetBounds().Max.x;
-            var r = new MeshRobustRepair(new DMesh3(input)) {
+            var r = new MeshRobustRepair(new DMesh3(input)) { NoCompletion = true,
                 AfterApplyCoreTestHook = result => {
                     double cut = result.GetBounds().Max.x * (middle / end);         // (in the working frame)
                     if (result.GetBounds().Min.x < cut)
@@ -123,7 +123,7 @@ namespace geometry3Sharp.Tests
         }
 
         // every triangle with corners of its own, as many web models store their faces
-        static DMesh3 Unjoined(DMesh3 m)
+        internal static DMesh3 Unjoined(DMesh3 m)
         {
             var u = new DMesh3();
             foreach (Index3i t in m.Triangles()) {
@@ -147,7 +147,7 @@ namespace geometry3Sharp.Tests
         // the repair's result is replaced by the kept mesh (a stage that loses the rest)
         static MeshRobustRepair Losing(DMesh3 input, DMesh3 kept)
         {
-            return new MeshRobustRepair(input) { RepairF = m => new DMesh3(kept), PassThroughCleanParts = false, ExactResolve = false, AlphaWrapFallback = false, MinVolumeIoU = 0.1 };
+            return new MeshRobustRepair(input) { RepairF = m => new DMesh3(kept), PassThroughCleanParts = false, ExactResolve = false, AlphaWrapFallback = false, MinVolumeIoU = 0.1, NoCompletion = true };
         }
 
         [Theory]

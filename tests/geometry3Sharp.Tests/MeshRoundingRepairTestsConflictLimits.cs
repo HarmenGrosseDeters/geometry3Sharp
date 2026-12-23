@@ -361,7 +361,7 @@ namespace geometry3Sharp.Tests
             }
             Assert.Equal(byDefault, found);
             off.Sort(StringComparer.Ordinal);
-            Assert.Equal(new[] { "ExactMeshMinkowskiSum.PatchSweep.cs", "MeshConvexDecomposition.Merge.cs", "MeshRobustRepair.cs", "MeshSheetExtension.cs" }, off);
+            Assert.Equal(new[] { "ExactMeshMinkowskiSum.PatchSweep.cs", "MeshConvexDecomposition.Merge.cs", "MeshRobustRepair.cs", "MeshRobustRepairCompletion.cs", "MeshSheetExtension.cs" }, off);
         }
 #endif
 

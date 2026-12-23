@@ -116,7 +116,7 @@ namespace gs
     /// compared to their size are handled up to the limits of ScaleDisparity (Apply() false beyond, the mesh is kept);
     /// the extent of the whole input is below about 1e154 (ScaleNotFinite). Outside the coordinate range the result is not guaranteed.
     /// </summary>
-    public class MeshRobustRepair
+    public partial class MeshRobustRepair
     {
         /// <summary> input mesh; after a successful Apply() the repaired (or solidified) result </summary>
         public DMesh3 Mesh;
@@ -659,7 +659,7 @@ namespace gs
         /// "solidify", "solidify." + the phases of MeshWindingNumberSolidify, "solidify.check" (cleanness of
         /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap), "solidify.finish" (post-processing a solidify that was
         /// stopped on self-intersections, if the wrap failed) and "clusters" (per-cluster repair in apply_checked_whole, #1930, when it runs). After the stages (#2432): "rest" (from the stages' last phase to their end),
-        /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "result_iou" (ResultVolumeIoU), "nesting" (the check of
+        /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "completion" (SolidifyResolved, LostPartsPutBack: the final checks once more with that step), "result_iou" (ResultVolumeIoU), "nesting" (the check of
         /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea) and "lost_surface" (MarkLostSurface) when they run, and "frame" (the result scaled back from the
         /// working frame). One timer runs through them all: every name without a dot, and "solidify.check", "solidify.finish" and the
         /// "wrap." names, follow each other, so with the time from Apply()'s start to its first phase counted in that phase they add up to
@@ -769,7 +769,7 @@ namespace gs
             // (a tiny extent far from the origin).
             double s = RepairF == null && NoWorkingFrame == false && Mesh.TriangleCount > 0 && repair_settings_allow_frame() ? MeshRepairMetrics.unit_scale_for_mesh(Mesh, false, 0, 0) : 1;
             if (s == 1)
-                return apply_reported();
+                return apply_or_complete();
             frameScale = s;
             double roundingAbsolute = RoundingAbsoluteTolerance;
             DMesh3 callersMesh = Mesh;
@@ -777,7 +777,7 @@ namespace gs
             RoundingAbsoluteTolerance = roundingAbsolute * s;
             bool ok = false;
             try {
-                ok = apply_reported();
+                ok = apply_or_complete();
             } finally {
                 RoundingAbsoluteTolerance = roundingAbsolute;
                 map_back(1 / s, callersMesh);
@@ -1138,6 +1138,7 @@ namespace gs
                 : ok && c.lacksInsideOut && MeshRobustRepairLoss.RefusalStands(MeshRobustRepairLoss.Solid(given, Mesh, true, false));
             foreach (var kv in c.PhaseMilliseconds)
                 add_phase("full_" + kv.Key, kv.Value);
+            secondRefused = again ? null : c;
             if (take == false) {
                 RetryCountedWork += c.counted_work();
                 return ok;
@@ -1262,7 +1263,7 @@ namespace gs
             if (nested > 0 && nestedUnion != null)
                 applyCache?.StoreOrientedCopy(givenWelded ?? Mesh, nestedUnion);
             end_phase("pre_nesting_refs");
-            bool ok = apply_checked();
+            bool ok = completing != null ? take_refused() : apply_checked();
             // (#2432) the time after the stages' last phase, then the final checks, each a phase of its own when it runs
             end_phase("rest");
             if (ok == false && parts != null)
@@ -1279,6 +1280,11 @@ namespace gs
                 // (a cancel during the step is a cancel: false, as in every stage; the result stays in Mesh)
                 ok = CancelF() == false;
                 end_phase("hollows");
+            }
+            if (ok && completing != null) {
+                if (parts != null)
+                    put_back_lost_parts(parts, partsInput, partKind);
+                ok = CancelF() == false && (farPartInput == null || final_lost_part(farPartInput, Mesh) == false);
             }
             MeshRobustRepairLostParts.Part lost = ok ? MeshRobustRepairLostParts.FirstLost(parts, Mesh) : null;
             // (the wall of a gap at rounding level is no lost part: such a gap is counted, not refused. The reading does not have it where the weld has joined its two sides)
@@ -2106,7 +2112,8 @@ namespace gs
         void reset_outputs()
         {
             WrapAlphaEscalation = 1;
-            UsedSolidify = false;
+            UsedSolidify = SolidifyResolved = false;
+            LostPartsPutBack = 0;
             ResultReason = "not repaired";
             UsedInput = false;
             AcceptedAsGiven = false;
@@ -2320,7 +2327,7 @@ namespace gs
             // open pieces that are no separate parts: its tolerances stay relative to the whole)
             farParts = disparity && BypassEarlyLostPartChecks == false && input.IsClosed() && few_parts(input);
             if (MinVolumeIoU > 0 && disparity)
-                lostPartInput = input;
+                farPartInput = lostPartInput = input;
             // the share of the scene's diagonal that its largest part has (1: one part): the lengths by which the cleanups may move or remove surface
             // are fractions of the part, not of the empty space between parts
             double wholeDiagonal = MeshRepairMetrics.TriangleBounds(input).DiagonalLength, partDiagonal = MeshRepairMetrics.LargestPartDiagonal(input);
@@ -2555,6 +2562,7 @@ namespace gs
             string guardSkipped = "no volume checks";
             MeshRobustRepairSolidifyGuard.Input solidifyParts = MinVolumeIoU > 0 ? MeshRobustRepairSolidifyGuard.Parts(solidifyFrom, out guardSkipped) : null;
             PartGuardSkipped = guardSkipped;
+            guardParts = solidifyParts;
             bool solidifyCoarse = solidified && solidify_too_coarse(solidifyParts);
             end_phase("solidify.check");
             if (SolidifyReason != "" && AlphaWrapFallback) {

@@ -397,7 +397,7 @@ namespace gs
             bool differs = decides ? check.Exceeds(RepairOnRefusalMaxResultError) : !sheets || !repairs.TrueForAll(r => r.VolumeIoU >= RepairOnRefusalMinVolumeIoU);
             // (an input that encloses nothing, VolumeIoU NaN, has no solid that the result could be compared with)
             // (a tool closed although it may be a cutting surface, ClosedSurface, is open by more than that too)
-            return Report.RepairVolumeNotConfirmed |= differs || Report.RepairLostParts > 0 || !repairs.TrueForAll(r => r.OpenShare <= RepairOnRefusalMarkOpenShare && !double.IsNaN(r.VolumeIoU));
+            return Report.RepairVolumeNotConfirmed |= differs || Report.RepairLostParts > 0 || !repairs.TrueForAll(r => r.OpenShare <= RepairOnRefusalMarkOpenShare && !double.IsNaN(r.VolumeIoU) && r.OpenPartsLost == 0);
         }
 
         // the route with the copies in place of the inputs. destroyed: it gave an empty result that is not taken (as in the other retries: the first run had a boolean
@@ -495,7 +495,8 @@ namespace gs
                 bool ok = robust.Apply();
                 if (Cancellation.IsCancellationRequested)
                     return false;
-                if (!ok || robust.Mesh.TriangleCount == 0)
+                bool sheetsLost = !ok && lostOnlySheets(robust, given[i]);
+                if ((!ok && !sheetsLost) || robust.Mesh.TriangleCount == 0)
                     e.Refused = robust.ResultReason != "" ? robust.ResultReason : "no triangles left";
                 else {
                     e.Repaired = robust.Mesh;
@@ -504,6 +505,10 @@ namespace gs
                     e.VolumeIoU = robust.ResultVolumeIoU;
                     e.UnclearShellsFilled = robust.UnclearShellsFilled;
                     e.HollowSpacesPutBack = robust.HollowSpacesPutBack;
+                    foreach (MeshRobustRepair.LostPart part in robust.LostParts) {
+                        e.OpenPartsLost++;
+                        e.OpenPartsLostAreaShare += part.AreaShare;
+                    }
                 }
                 RepairOnRefusalCache?.Add(e);
             }
@@ -513,12 +518,29 @@ namespace gs
             }
             if (e.Path == MeshRobustRepair.ResultPaths.PassThrough)
                 return true;
-            var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = e.Path, VolumeIoU = e.VolumeIoU, UnclearShellsFilled = e.UnclearShellsFilled, HollowSpacesPutBack = e.HollowSpacesPutBack, ClosedSurface = surface, OpenShare = OpenShare(given[i]), Reused = reused, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = e.Repaired.TriangleCount };
+            var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = e.Path, VolumeIoU = e.VolumeIoU, UnclearShellsFilled = e.UnclearShellsFilled, HollowSpacesPutBack = e.HollowSpacesPutBack, OpenPartsLost = e.OpenPartsLost, OpenPartsLostAreaShare = e.OpenPartsLostAreaShare, ClosedSurface = surface, OpenShare = OpenShare(given[i]), Reused = reused, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = e.Repaired.TriangleCount };
             MeasureInput(given[i], out r.VolumeBefore, out r.AreaBefore);
             MeasureInput(e.Repaired, out r.VolumeAfter, out r.AreaAfter);
             r.Milliseconds = clock.ElapsedMilliseconds;
             repairs.Add(r);
             copies[i] = e.Repaired;
+            return true;
+        }
+
+        // The repair is refused only because loose sheets of the input are missing in its clean result: every lost part it names is open and encloses nothing. A sheet adds nothing to a
+        // solid, so the copy can be used (always marked, markRepaired). Not where a lost part may be a solid with a hole: OpenShare up to RepairOnRefusalMaxOpenShare, as for a tool
+        bool lostOnlySheets(MeshRobustRepair robust, DMesh3 input)
+        {
+            if (robust.ResultReason != MeshRobustRepair.LostFarOpenPart || !robust.LostPartsSearched || robust.LostParts.Count == 0)
+                return false;
+            foreach (MeshRobustRepair.LostPart part in robust.LostParts) {
+                if (!part.Open)
+                    return false;
+                double share = OpenShare(new DSubmesh3(input, part.TriangleIds).SubMesh);
+                // (no boundary and Open: two layers of one sheet)
+                if (share > 0 && share <= RepairOnRefusalMaxOpenShare)
+                    return false;
+            }
             return true;
         }
 
@@ -529,6 +551,7 @@ namespace gs
                 parts.Add("input " + r.Index + " by " + r.RepairPath + ", " + r.TrianglesBefore + " -> " + r.TrianglesAfter + " triangles, volume "
                     + r.VolumeBefore.ToString("G6", CultureInfo.InvariantCulture) + " -> " + r.VolumeAfter.ToString("G6", CultureInfo.InvariantCulture) + ", volume IoU " + r.VolumeIoU.ToString("G4", CultureInfo.InvariantCulture)
                     + (r.ClosedSurface ? ", an open tool that may be a cutting surface, closed into a solid" : "")
+                    + (r.OpenPartsLost > 0 ? ", loose open parts left out: " + r.OpenPartsLost : "")
                     + innerShellsText(r));
             return string.Join("; ", parts);
         }

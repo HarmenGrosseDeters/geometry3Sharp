@@ -365,6 +365,9 @@ namespace g3cli
                     o["hollow_spaces_filled"] = repair.HollowSpacesFilled;
                     o["thin_hollow_spaces_filled"] = repair.ThinHollowSpacesFilled;
                     o["unclear_shells_filled"] = repair.UnclearShellsFilled;
+                    // (what completed a result that would have been refused)
+                    o["solidify_resolved"] = repair.SolidifyResolved;
+                    o["lost_parts_put_back"] = repair.LostPartsPutBack;
                     o["wrap_reason"] = repair.WrapReason == "" ? null : repair.WrapReason;
                     o["result_reason"] = repair.ResultReason == "" ? null : repair.ResultReason;
                     // (the short codes of the two scale reasons, whose texts are long; null for any other reason)
