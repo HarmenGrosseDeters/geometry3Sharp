@@ -14,7 +14,7 @@ namespace gs
         /// measurements used), instead of an alpha wrap. Far fewer tets than the wrap and closer to the input, holes and narrow gaps stay open; it takes about ten times as long. If the input does
         /// not suit it (open, too large, or no mesh with good angles), the wrap runs as if this were 0: SurfaceToleranceRefusal says why, and
         /// Counts["surface_tolerance_fallback"] is 1; else Counts["surface_tolerance"] is 1. So the option never gives a worse status than without it.
-        /// The distance is certified from the result to the input for every triangle the improvement moved; the other way it can be a little larger. Size, wrap and
+        /// No point of the result is farther from the input than the tolerance, and no vertex of the input that lies on the outside farther than twice the tolerance from the result. Size, wrap and
         /// crease options are used by the wrap only. Hollow spaces stay empty unless FillEnclosedCavities. CancelF is asked in every step but the exact joining of parts that cross. Not used with KeepInputSurface, which is stricter.
         /// 0 (default), a negative value, NaN or infinity: off, the output as before bit for bit.
         /// </summary>
@@ -25,6 +25,9 @@ namespace gs
         public string SurfaceToleranceRefusal { get; private set; }
 
         internal int SurfaceToleranceMaxVertices = 5000;       // of the simplified copy
+        // of the exact mesher, counted and not timed, so the same on every machine: the wrap is there, and what needs more took minutes and then had bad angles or no mesh.
+        // The largest real models meshed so far needed 9,735 split points and 2.4e9 units of work (one to two minutes)
+        internal int SurfaceToleranceMaxSplits = 12000; internal long SurfaceToleranceMaxWork = 4000000000, SurfaceToleranceMaxVisits = 300000;
         // (the run on the simplified copy) its boundary may move within EnvelopeDistance of Envelope
         internal DMesh3 Envelope; internal double EnvelopeDistance;
 
@@ -95,7 +98,8 @@ namespace gs
                 KeepInputSurface = true, KeepSurfaceMaxVertices = int.MaxValue, Envelope = m, EnvelopeDistance = d, CancelF = CancelF, Improve = Improve, ImprovePasses = ImprovePasses,
                 SliverDihedralDegrees = SliverDihedralDegrees, MaxRadiusEdgeRatio = MaxRadiusEdgeRatio, RescuePasses = RescuePasses, RescueCompoundPasses = RescueCompoundPasses,
                 RescueCompoundMaxBadTets = RescueCompoundMaxBadTets, StallStopPasses = StallStopPasses, ContractEdges = ContractEdges, SplitEdges = SplitEdges,
-                MaxImproveVisitsPerVertex = MaxImproveVisitsPerVertex, KeepSurfaceMaxEdgeSplits = KeepSurfaceMaxEdgeSplits, KeepSurfacePercentileDegrees = KeepSurfacePercentileDegrees
+                MaxImproveVisitsPerVertex = MaxImproveVisitsPerVertex, KeepSurfaceMaxEdgeSplits = KeepSurfaceMaxEdgeSplits, KeepSurfacePercentileDegrees = KeepSurfacePercentileDegrees,
+                SurfaceToleranceMaxSplits = SurfaceToleranceMaxSplits, SurfaceToleranceMaxWork = SurfaceToleranceMaxWork, SurfaceToleranceMaxVisits = SurfaceToleranceMaxVisits
             };
             inner.ComputeKeepSurface();
             if (inner.Status == TetStatus.Cancelled) return cancelled();
@@ -107,11 +111,12 @@ namespace gs
                 Result.Vertices[i] = new Vector3d(ExactPoint3.ScaleB(p.x, exponent), ExactPoint3.ScaleB(p.y, exponent), ExactPoint3.ScaleB(p.z, exponent));
             }
             Fidelity = TetMeshFidelity.Measure(Result, Mesh);
-            if (LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || RequireSameTopology) {
-                Judge();
-                List<string> misses = Misses(Fidelity);
-                if (misses.Count > 0) return refuse("the tets do not follow the input: " + string.Join("; ", misses));
-            }
+            Judge();
+            List<string> misses = Misses(Fidelity);
+            if (misses.Count > 0) return refuse("the tets do not follow the input: " + string.Join("; ", misses));
+            // always, whatever limits are set: the steps are checked against the surface after the joining, and that drops a part that is inside out and crosses another
+            if (!(Fidelity.SurfaceDistance <= 2 * SurfaceTolerance * diagonal))
+                return refuse("a part of the input is more than twice the tolerance away from the tets");
             Counts["surface_tolerance"] = 1; Counts["surface_tolerance_vertices"] = s.VertexCount;
             Status = TetStatus.Success;
             return true;

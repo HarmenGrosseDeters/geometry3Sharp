@@ -13,13 +13,13 @@ All in the frame where the bounding box diagonal is in [1, 2) (scaled by a power
 5. **Even out** the triangles with `RemeshQualityPass` within `d`. More than 5,000 vertices left: refuse.
 6. **Exact tets** of that surface with `KeepInputSurface` ([TET_KEEP_SURFACE.md](TET_KEEP_SURFACE.md)). A tet that rounding makes flat goes to the improvement, and the exact final check decides.
 7. **Improve**; points on the boundary may move by at most `d` from their first place, and every moved boundary triangle is certified to lie within `d` of the reference surface (`TriangleDeviationBounds.IsWithin`).
-8. **Judge** against the input as for the wrap: valid, at most 1 % of the tets below 5°, `MaxVolumeError`, `RequireSameTopology`, `MaxRelativeDistance`.
+8. **Judge** against the input as for the wrap: valid, at most 1 % of the tets below 5°, `MaxVolumeError`, `RequireSameTopology`, `MaxRelativeDistance`. Always, also with these off: no vertex on the outside of the input may be more than 2 `d` from the tets. The steps before compare with the surface of step 3 only, and step 3 drops a part that is stored inside out and crosses another (found in the review; 120 of 120 such scenes were a success without the part).
 
 Any refusal starts the wrap as if the option were off. Cancelling does not.
 
 ## 2. Work limits
 
-Counts, not time, so that the result does not depend on the machine: triangles (step 1), vertices (step 5), 20,000 edge splits without a second try (step 6), at most `max(40000, 15 x tets)` visits of the improvement (step 7). The models measured reached 5° with at most 9 visits per tet; model 170133 was still far from it after 13.
+Counts, not time, so that the result does not depend on the machine: triangles (step 1), vertices (step 5), 12,000 edge splits (or fewer with `KeepSurfaceMaxEdgeSplits`) and 4e9 steps of the exact mesher, without a second try (step 6), at most `max(100000, 15 x tets)` visits of the improvement, and never more than 300,000 (step 7). The real models measured reached 5° with 2 to 14 visits per tet of the start, below 200,000 in all.
 
 Two changes made the improvement about 5 times faster on the models measured (own machine):
 
@@ -34,7 +34,7 @@ Two changes made the improvement about 5 times faster on the models measured (ow
 
 ## 4. Limits
 
-- The certificate of step 7 goes from the tets to the input. The other way the distance is not certified: 0.105 % was the largest seen at a tolerance of 0.1 % in the models checked here. `MaxRelativeDistance` limits both.
+- The certificate of step 7 goes from the tets to the input. The other way it is measured at the vertices of the input and limited to 2 `d`. Shapes built for it reached 1.8 `d` (a fin about as thick as the tolerance); 0.105 % was the largest on the real models checked here at a tolerance of 0.1 %.
 - A thin wall can lose volume: both sides may move by `d`. The volume check then starts the wrap.
 - No parallel path in the exact part.
 

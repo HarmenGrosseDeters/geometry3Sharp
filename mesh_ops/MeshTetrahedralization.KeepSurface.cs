@@ -99,19 +99,19 @@ namespace gs
             var recut = new TetSurfaceRecut(verts, tris, KeepSurfaceFlatness * box.DiagonalLength, KeepSurfaceMaxVolumeChange);
             recut.Flip();
             if (needleRatio > 0 && !recut.SplitNeedles(needleRatio, KeepSurfaceMaxNeedleSplits)) return null;
-            ExactMeshTetCdt cdt; int scale;
+            ExactMeshTetCdt cdt; int scale, maxSplits = Envelope != null ? Math.Min(KeepSurfaceMaxEdgeSplits, SurfaceToleranceMaxSplits) : KeepSurfaceMaxEdgeSplits;
             try {
-                cdt = new ExactMeshTetCdt(to_integers(recut.Vertices, out scale), recut.Triangles, KeepSurfaceMaxEdgeSplits, CancelF);
+                cdt = new ExactMeshTetCdt(to_integers(recut.Vertices, out scale), recut.Triangles, maxSplits, CancelF) { MaxWork = Envelope != null ? SurfaceToleranceMaxWork : long.MaxValue };
                 cdt.Compute();
                 counts["surface_flips"] = recut.Flips; counts["surface_splits"] = recut.Splits;
             }
             catch (TetCdtException e) when (e.Kind == TetCdtFailure.Input && recut.Flips + recut.Splits > 0) {
                 // the recut made faces cross, or the input is not usable: the input as it is decides
-                cdt = new ExactMeshTetCdt(to_integers(verts, out scale), tris, KeepSurfaceMaxEdgeSplits, CancelF);
+                cdt = new ExactMeshTetCdt(to_integers(verts, out scale), tris, maxSplits, CancelF) { MaxWork = Envelope != null ? SurfaceToleranceMaxWork : long.MaxValue };
                 cdt.Compute();
                 counts["surface_recut_dropped"] = 1;
             }
-            counts["edge_splits"] = cdt.Splits; counts["facets_recovered"] = cdt.FacetsRecovered;
+            counts["edge_splits"] = cdt.Splits; counts["facets_recovered"] = cdt.FacetsRecovered; counts["exact_work"] = cdt.Work;
 
             // the inside cells in doubles; every one has to stay positive
             var m = new TetMesh3(); var ids = new Dictionary<int, int>(); List<ExactPoint3> pts = cdt.Points.ToList();
@@ -138,7 +138,7 @@ namespace gs
                     InPlaneInsertion = SplitEdges, StopAtFirstPercentile = KeepSurfacePercentileDegrees,
                     MaxAddedPoints = Math.Max(KeepSurfaceMinGrowth, (long)(KeepSurfaceGrowth * m.Tets.Count)) };
                 // the work limit: models that reach the target need at most about 35 visits per tet of the start (250 on tiny ones), others would go on for all passes
-                imp.MaxVisits = Envelope != null ? Math.Max(40000, 15L * m.Tets.Count) : Math.Max(100000, 50L * m.Tets.Count);       // (with an envelope at most about 9 per tet were needed)
+                imp.MaxVisits = Envelope != null ? Math.Min(SurfaceToleranceMaxVisits, Math.Max(100000, 15L * m.Tets.Count)) : Math.Max(100000, 50L * m.Tets.Count);       // (with an envelope up to about 14 per tet were needed)
                 if (MaxImproveVisitsPerVertex > 0 && !double.IsInfinity(MaxImproveVisitsPerVertex))
                     imp.MaxVisits = (long)Math.Min(Math.Ceiling(MaxImproveVisitsPerVertex * m.Vertices.Count), long.MaxValue / 2);
                 if (Envelope != null) {

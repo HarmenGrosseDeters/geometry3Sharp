@@ -149,10 +149,13 @@ namespace gs
                 Vector3d n = Vector3d.Zero, p = input.GetVertex(v);
                 foreach (int t in input.VtxTrianglesItr(v)) { Index3i i = input.GetTriangle(t); n += (input.GetVertex(i.b) - input.GetVertex(i.a)).Cross(input.GetVertex(i.c) - input.GetVertex(i.a)); }
                 double l = n.Length;
-                if (!(l > 0)) return d;
                 own = own ?? new DMeshAABBTree3(input, autoBuild: true);
-                n *= step / l;
-                if (Math.Abs(own.FastWindingNumber(p + n)) < 0.5 || Math.Abs(own.FastWindingNumber(p - n)) < 0.5) return d;
+                if (l > 0) n *= step / l;
+                // no normal (a sheet folded onto itself, triangles without area): the three axes instead, so that such a sheet inside the solid does not count as surface
+                for (int k = 0; k < (l > 0 ? 1 : 3); ++k) {
+                    if (!(l > 0)) n = step * (k == 0 ? Vector3d.AxisX : k == 1 ? Vector3d.AxisY : Vector3d.AxisZ);
+                    if (!(Math.Abs(own.FastWindingNumber(p + n)) >= 0.5 && Math.Abs(own.FastWindingNumber(p - n)) >= 0.5)) return d;
+                }
             }
             return 0;
         }

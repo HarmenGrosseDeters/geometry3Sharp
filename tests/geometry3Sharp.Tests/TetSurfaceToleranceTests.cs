@@ -77,7 +77,7 @@ namespace geometry3Sharp.Tests
             Assert.Null(TetMeshQuality.NotValidReason(tm.Result));
             Assert.True(TetMeshQuality.Measure(tm.Result).MinDihedral.Worst1Percent >= 5);
             DMesh3 b = tm.Result.ToSurfaceMesh(), of = surface ?? tm.Mesh; double limit = tm.SurfaceTolerance * tm.Mesh.GetBounds().DiagonalLength, area = b.TriangleIndices().Sum(t => b.GetTriArea(t));
-            Assert.InRange(Farthest(b, of), 0, limit * (1 + 1e-9)); Assert.InRange(Farthest(of, b), 0, 1.5 * limit);
+            Assert.InRange(Farthest(b, of), 0, limit * (1 + 1e-9)); Assert.InRange(Farthest(of, b), 0, 2 * limit);
             if (volume >= 0) Assert.InRange(Volume(tm.Result), volume - limit * area, volume + limit * area);
         }
         static void AssertFellBack(MeshTetrahedralization tm, string reason, Action<MeshTetrahedralization> set = null)
@@ -182,7 +182,7 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [InlineData("empty", "no triangles"), InlineData("nan", "not finite"), InlineData("point", "no size"), InlineData("open", "open"), InlineData("too many triangles", "SurfaceToleranceMaxTriangles")]
-        [InlineData("too many vertices", "vertices, too many"), InlineData("work limit", "split points"), InlineData("angles", "stay below"), InlineData("distance", "do not follow"), InlineData("thin slab", "volume is off")]
+        [InlineData("too many vertices", "vertices, too many"), InlineData("work limit", "split points"), InlineData("split limit", "more than 1 split points"), InlineData("steps", "too much work"), InlineData("visits", "stay below"), InlineData("angles", "stay below"), InlineData("distance", "do not follow"), InlineData("thin slab", "volume is off")]
         public void FallsBackWithAReason(string name, string reason)
         {
             DMesh3 m = Shape("ball"); Action<MeshTetrahedralization> set = null;
@@ -194,13 +194,45 @@ namespace geometry3Sharp.Tests
                 case "too many triangles": set = t => t.SurfaceToleranceMaxTriangles = m.TriangleCount - 1; break;
                 case "too many vertices": set = t => t.SurfaceToleranceMaxVertices = 10; break;
                 case "work limit": set = t => t.KeepSurfaceMaxEdgeSplits = 0; m = Shape("crossing"); break;
+                case "split limit": set = t => t.SurfaceToleranceMaxSplits = 1; m = Shape("crossing"); break;
+                case "steps": set = t => t.SurfaceToleranceMaxWork = 100; m = Shape("crossing"); break;
+                case "visits": set = t => t.SurfaceToleranceMaxVisits = 1; break;         // (without it this ball is solved)
                 case "angles": set = t => { t.KeepSurfacePercentileDegrees = 65; t.ImprovePasses = 2; }; m = Shape("box"); break;
                 case "thin slab": m = Shape(name); set = t => t.ImprovePasses = 5; break;         // moving its sides by the tolerance changes its volume by more than MaxVolumeError
                 case "distance": set = t => { t.MaxRelativeDistance = 1e-5; t.FidelityRetries = 0; }; break;
             }
             MeshTetrahedralization tm = Run(m, set); AssertFellBack(tm, reason, set);
             // an open surface is seen before it is simplified and handed to the exact mesher
-            Assert.Equal(name == "work limit", tm.SurfaceToleranceRefusal.StartsWith("KeepInputSurface"));
+            Assert.Equal(name == "work limit" || name == "split limit" || name == "steps", tm.SurfaceToleranceRefusal.StartsWith("KeepInputSurface"));
+        }
+
+        [Theory, InlineData(0.02, true), InlineData(0.1, true), InlineData(0.2, true), InlineData(0.1, false)]
+        public void APartThatTheJoiningDrops_IsNotLost(double width, bool limits)
+        {
+            // a box stored inside out through the side of another: the exact joining drops it, and neither its volume nor the parts and holes show that
+            DMesh3 ball = Bumpy(1, 6, 0.01); MeshTransforms.Scale(ball, 0.3); MeshTransforms.Translate(ball, new Vector3d(0.5, 0.5, 1));
+            DMesh3 m = Both(Both(Box(Vector3d.Zero, Vector3d.One, 4), ball), Box(new Vector3d(0.9, 0.3, 0.3), new Vector3d(1.5, 0.3 + width, 0.3 + width), 3, true));
+            Action<MeshTetrahedralization> set = t => { t.FidelityRetries = 0; if (!limits) { t.MaxVolumeError = 0; t.RequireSameTopology = false; } };
+            MeshTetrahedralization tm = Run(m, set); AssertFellBack(tm, "more than twice the tolerance", set);
+            Assert.True(tm.Result.ToSurfaceMesh().GetBounds().Max.x >= 1.5);       // (the wrap keeps it, up to its end)
+        }
+
+        [Fact]
+        public void AThinFinStays()
+        {
+            // about as thick as the tolerance: simplified within a one-sided distance it would be gone, and with a longer way for the boundary points it would shrink
+            var rnd = new Random(3); double w = 0.005 + 0.02 * rnd.NextDouble(), h = 0.1 + 0.3 * rnd.NextDouble();
+            DMesh3 m = ExactMeshBoolean.Resolve(Both(Box(Vector3d.Zero, Vector3d.One, 5), Box(new Vector3d(0.2, 0.45, 0.8), new Vector3d(0.8, 0.45 + w, 1 + h), 2)));
+            MeshTetrahedralization tm = Run(m); AssertWithin(tm); Assert.InRange(Farthest(m, tm.Result.ToSurfaceMesh()) / (Tolerance * m.GetBounds().DiagonalLength), 0, 1.2);
+        }
+
+        [Fact]
+        public void TheRimOfALensStays()
+        {
+            // evening out within a one-sided distance takes more of the rim away: 1.76 instead of 1.44 tolerances
+            var rnd = new Random(14); double flat = 0.03 + 0.05 * rnd.NextDouble(); DMesh3 m = Bumpy(14, 9, 0); foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); m.SetVertex(v, new Vector3d(p.x, p.y, p.z * flat)); }
+            MeshTetrahedralization tm = Run(m, t => { t.MaxVolumeError = 0; t.RequireSameTopology = false; }); AssertWithin(tm);
+            Assert.InRange(Farthest(m, tm.Result.ToSurfaceMesh()) / (Tolerance * m.GetBounds().DiagonalLength), 0, 1.6);
         }
 
         [Fact]
