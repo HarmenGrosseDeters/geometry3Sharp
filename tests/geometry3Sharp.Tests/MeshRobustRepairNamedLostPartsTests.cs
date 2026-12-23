@@ -349,7 +349,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AnEmptyResult_LacksEveryPart_AndNoResultNamesNone()
         {
-            var empty = new MeshRobustRepair(BoxWithTwoDiscs()) {
+            var empty = new MeshRobustRepair(BoxWithTwoDiscs()) { NoCompletion = true,
                 AfterApplyCoreTestHook = result => {
                     foreach (int t in result.TriangleIndices().ToList())
                         result.RemoveTriangle(t, true, false);
