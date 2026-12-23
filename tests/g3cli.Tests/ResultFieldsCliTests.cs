@@ -31,6 +31,7 @@ namespace g3cli.Tests
             Assert.Equal(I(b["contacts"]), I(b["counts"]["contacts"]));
             Assert.Equal(0, I(b["rounding"]["initial_false_contacts"]));
             Assert.Equal(0, I(b["rounding"]["remaining_false_contacts"]));
+            Assert.Equal(0, I(b["rounding"]["remaining_crossed_contacts"]));
             Assert.Equal(0, I(b["rounding"]["vertex_removals"]));
             Assert.Null(b["rounding"]["smallest_rejected_drift"]);              // no edit was rejected
             Assert.Null(b["rounding"]["remaining_defect_at"]);
