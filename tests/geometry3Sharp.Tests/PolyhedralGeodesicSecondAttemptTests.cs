@@ -19,7 +19,7 @@ namespace geometry3Sharp.Tests
         {
             var m = new DMesh3(); flat = new Vector2d[xs.Length * ys.Length];
             var column = new Vector2d[xs.Length];
-            for (int i = 1; i < xs.Length; ++i) { double a = bend * i; column[i] = column[i - 1] + (xs[i] - xs[i - 1]) * new Vector2d(Math.Cos(a), Math.Sin(a)); }
+            for (int i = 1; i < xs.Length; ++i) { double a = bend * i; column[i] = column[i - 1] + (xs[i] - xs[i - 1]) * new Vector2d(CoreMath.Cos(a), CoreMath.Sin(a)); }
             for (int j = 0; j < ys.Length; ++j) for (int i = 0; i < xs.Length; ++i) { flat[j * xs.Length + i] = new Vector2d(xs[i], ys[j]); m.AppendVertex(new Vector3d(column[i].x, ys[j], column[i].y)); }
             for (int j = 0; j + 1 < ys.Length; ++j)
                 for (int i = 0; i + 1 < xs.Length; ++i) { int a = j * xs.Length + i, b = a + 1, c = a + xs.Length, d = c + 1; m.AppendTriangle(a, b, d); m.AppendTriangle(a, d, c); }
@@ -32,7 +32,7 @@ namespace geometry3Sharp.Tests
             double[] Axis(int n, int gaps)
             {
                 var x = new double[n]; var narrow = new HashSet<int>(); for (int k = 0; k < gaps; ++k) narrow.Add(r.Next(1, n));
-                double w = Math.Pow(10, -12 + 5 * r.NextDouble());
+                double w = CoreMath.Exp(2.302585092994046 * (-12 + 5 * r.NextDouble()));
                 for (int i = 1; i < n; ++i) x[i] = x[i - 1] + (narrow.Contains(i) ? w * (1 + r.NextDouble()) : 0.3 + r.NextDouble());
                 return x;
             }

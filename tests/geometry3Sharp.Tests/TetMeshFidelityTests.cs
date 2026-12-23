@@ -323,6 +323,34 @@ namespace geometry3Sharp.Tests
             Assert.Equal(name == "overlapping" || name == "open" ? TetMeshFidelity.TopologyResult.NotComparable : TetMeshFidelity.TopologyResult.Same, f.Topology);
         }
 
+        [Theory]
+        [InlineData(1, 2, 0.25), InlineData(3, 6, 2), InlineData(5, 6, 2)]                    // inside: not surface; partly and all outside: surface
+        [InlineData(1, 1, 0.25), InlineData(6, 6, 2)]                                         // the same without area
+        [InlineData(1, 2, 1.25, 0, true), InlineData(1, 1, 1.25, 0, true)]                    // in a hollow of the solid: surface
+        [InlineData(1, 2, 0.501, 1.001), InlineData(1, 1, 0.501, 1.001)]                      // just above the top, farther from the (here lower) tets than the top itself
+        public void ASheetFoldedOntoItself_CountsOnlyOutsideTheSolid(double from, double to, double expected, double z = 0, bool hollow = false)
+        {
+            // two triangles back to back: the normals at their vertices cancel out (Thingi10K 37731 has one inside)
+            foreach (int exponent in new[] { 0, -40, 40 }) {
+                double s = Math.Pow(2, exponent); DMesh3 m = Box(new Vector3d(4, 2, 1) * s); if (hollow) { DMesh3 h = Box(new Vector3d(3, 1, 0.5) * s); h.ReverseOrientation(); MeshEditor.Append(m, h); }
+                int a = m.AppendVertex(new Vector3d(from, 0, z) * s), b = m.AppendVertex(new Vector3d(to, 0, z) * s), c = m.AppendVertex(new Vector3d(from, 0.5, z) * s);
+                m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, b);
+                TetMesh3 tets = BoxTets(4 * s, 2 * s, (z > 0 ? 0.5 : 1.25) * s); TetMeshFidelity f = TetMeshFidelity.Measure(tets, m); f.Judge(tets, m);
+                Assert.InRange(f.SurfaceDistance / s, expected - 1e-9, expected + 0.1);
+            }
+        }
+
+        [Theory, InlineData(0), InlineData(1), InlineData(2)]
+        public void ASheetAtAThinSlit_IsSurface(int axis)
+        {
+            // only one direction leads out of the solid: across a slit thinner than the way looked. The slit's own vertices are near the sides, 0.1 from the tets' boundary
+            Vector3d R(double x, double y, double z) => axis == 0 ? new Vector3d(z, x, y) : axis == 1 ? new Vector3d(y, z, x) : new Vector3d(x, y, z);
+            DMesh3 m = Box(R(4, 2, 1)), slit = Box(R(3.9, 1.9, 0.001)); slit.ReverseOrientation(); MeshEditor.Append(m, slit);
+            int a = m.AppendVertex(R(0, 0, 0.0015)), b = m.AppendVertex(R(1, 0, 0.0015)), c = m.AppendVertex(R(0, 0.5, 0.0015)); m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, b);
+            Vector3d t = R(4, 2, 1.25); TetMesh3 tets = BoxTets(t.x, t.y, t.z); TetMeshFidelity f = TetMeshFidelity.Measure(tets, m); f.Judge(tets, m);
+            Assert.InRange(f.SurfaceDistance, 1.24, 1.25);
+        }
+
         [Fact]
         public void AHoleFilledAndAPartJoined_DoNotCancelOut()
         {

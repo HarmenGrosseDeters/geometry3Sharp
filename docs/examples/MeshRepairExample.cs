@@ -54,13 +54,13 @@ namespace g3.Examples
         }
 
         /// <summary>
-        /// Repair with a check of the outside (MarkLostSurface, opt-in): wallLost says that the result has lost surface there, eg a wall that is
+        /// Repair with a check of the outside (MarkLostSurface, on by default): wallLost says that the result has lost surface there, eg a wall that is
         /// thinner than a cell of the solidify's grid; sheetLost, that an open sheet is gone, which no closed result can keep (thicken it first). The result
         /// is a clean solid either way; whether it is still useful is the caller's to say.
         /// </summary>
         public static DMesh3 RepairAndCheckWalls(DMesh3 input, out bool wallLost, out bool sheetLost, out double lostShare)
         {
-            var repair = new MeshRobustRepair(new DMesh3(input)) { MarkLostSurface = true };
+            var repair = new MeshRobustRepair(new DMesh3(input));
             bool ok = repair.Apply();
             wallLost = (repair.ResultLosses & MeshRobustRepair.Losses.OuterSurface) != 0;
             sheetLost = (repair.ResultLosses & MeshRobustRepair.Losses.OpenSurface) != 0;
