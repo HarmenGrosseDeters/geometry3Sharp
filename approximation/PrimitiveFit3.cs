@@ -30,13 +30,23 @@ namespace g3
     /// iteratively reweighted (Cauchy weights of the plane distances) so that outliers among the neighbors
     /// do not tilt them; where the weighted neighborhood is not flat the normal is unknown, and such points
     /// are judged by their distance only.
+    /// With estimated normals a RANSAC fit of a cylinder or cone can settle on a wrong shape that looks
+    /// good (a small residual, many inliers). Such a fit is therefore repeated with a second random sequence;
+    /// if the two inlier sets share less than 90 % of their union, Compute returns false with Result
+    /// Ambiguous (issue #3555). This about doubles the time of these fits; with given normals, for planes and
+    /// spheres and without RANSAC nothing is repeated.
     /// Deterministic for a given Seed.
     /// </summary>
     public class PrimitiveFit3
     {
         public enum Primitives { Plane, Sphere, Cylinder, Cone }
-        /// <summary> RejectedByLimits: no model, and candidates were rejected by MaxRadius / MaxConeAngle (raise them for very flat shapes) </summary>
-        public enum Results { NotComputed, Success, TooFewPoints, NoNormals, Failed, RejectedByLimits }
+        /// <summary>
+        /// RejectedByLimits: no model, and candidates were rejected by MaxRadius / MaxConeAngle (raise them for very flat shapes).
+        /// Ambiguous: cylinder or cone with estimated normals, and a second RANSAC run found another set of
+        /// inliers. The outputs hold the better of the two shapes, which may be wrong; give Normals, or cut
+        /// other shapes out of the points first.
+        /// </summary>
+        public enum Results { NotComputed, Success, TooFewPoints, NoNormals, Failed, RejectedByLimits, Ambiguous }
 
         public Vector3d[] Points;
         /// <summary> optional unit normals per point (orientation does not matter; zero = unknown) </summary>
@@ -138,6 +148,7 @@ namespace g3
             normals = Normals;
             if (normals != null && normals.Length != n)
                 normals = null;
+            bool estimated = false;
             bool needNormals = Primitive == Primitives.Cylinder || Primitive == Primitives.Cone;
             if (normals == null && needNormals) {
                 if (EstimateNormals == false) {
@@ -145,6 +156,7 @@ namespace g3
                     return false;
                 }
                 normals = estimate_normals(Points, Math.Max(3, NormalNeighbors));
+                estimated = true;
             }
             if (normals != null) {
                 Vector3d[] unit = new Vector3d[n];
@@ -155,7 +167,7 @@ namespace g3
             Model model;
             bool[] inl;
             if (UseRansac) {
-                if (ransac(out model) == false) {
+                if (ransac(Seed, out model) == false) {
                     Result = (RejectedByLimits > 0) ? Results.RejectedByLimits : Results.Failed;
                     return false;
                 }
@@ -169,6 +181,20 @@ namespace g3
                 }
             }
 
+            refine(ref model, ref inl);
+
+            bool ambiguous = estimated && UseRansac && second_run_disagrees(ref model, ref inl);
+
+            set_outputs(model, inl);
+            Result = ambiguous ? Results.Ambiguous : Results.Success;
+            return !ambiguous;
+        }
+
+
+        // least squares and reselection of the inliers until they no longer change
+        void refine(ref Model model, ref bool[] inl)
+        {
+            int n = Points.Length;
             for (int iter = 0; iter < Math.Max(1, RefineIterations); ++iter) {
                 Model refined;
                 if (least_squares(model, inl, out refined) == false)
@@ -184,9 +210,33 @@ namespace g3
                 inl = next;
                 if (same) break;
             }
+        }
 
-            set_outputs(model, inl);
-            Result = Results.Success;
+
+        // A second RANSAC run with another random sequence. True if its inliers differ from those of the first;
+        // model and inl then become the shape of lower cost. Iterations and RejectedByLimits keep the first run.
+        bool second_run_disagrees(ref Model model, ref bool[] inl)
+        {
+            int iterations = Iterations, rejected = RejectedByLimits;
+            Model other;
+            bool found = ransac(unchecked(Seed + 7919), out other);
+            Iterations = iterations; RejectedByLimits = rejected;
+            if (found == false)
+                return true;
+            bool[] otherInl = inliers(other);
+            refine(ref other, ref otherInl);
+            int both = 0, either = 0;
+            for (int i = 0; i < inl.Length; ++i) {
+                if (inl[i] && otherInl[i]) both++;
+                if (inl[i] || otherInl[i]) either++;
+            }
+            if (10L * both >= 9L * either)
+                return false;
+            int count1, count2;
+            if (msac_cost(other, out count2) < msac_cost(model, out count1)) {
+                model = other;
+                inl = otherInl;
+            }
             return true;
         }
 
@@ -352,14 +402,14 @@ namespace g3
         }
 
 
-        bool ransac(out Model best)
+        bool ransac(int seed, out Model best)
         {
             int n = Points.Length;
             int k = minimal_sample_size(Primitive);
             // with normals, every other sphere sample is 2 points with normals (Schnabel et al.): found at a
             // low inlier ratio, where 4-point samples are rare, while 4 points do not suffer from noisy normals
             bool sphereFromNormals = Primitive == Primitives.Sphere && normals != null;
-            var rnd = new Random(Seed);
+            var rnd = new Random(seed);
             int[] sample = new int[k], sample2 = new int[2];
 
             // a fixed random subset for a quick pre-test of every candidate, a bail-out test as in Capel, "An
@@ -367,7 +417,7 @@ namespace g3
             // count there is within about two standard deviations of the best one's are scored on all points
             int[] perm = new int[n];
             for (int i = 0; i < n; ++i) perm[i] = i;
-            var prnd = new Random(Seed + 7919);
+            var prnd = new Random(unchecked(seed + 7919));
             for (int i = n - 1; i > 0; --i) { int j = prnd.Next(i + 1); int t = perm[i]; perm[i] = perm[j]; perm[j] = t; }
             int m = Math.Min(n, 500);
 
