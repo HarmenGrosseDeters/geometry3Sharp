@@ -156,7 +156,7 @@ public static class PartPreparation
     // The skin goes in through a missing side and lines the inside, which no check of the surface sees. null: the solid is in it
     private static string? Hollow(DMesh3 file, DMesh3 skin)
     {
-        LostVolume.Result lost = LostVolume.Measure(file, skin);
+        LostVolume.Result lost = LostVolume.Measure(file, skin, verdictOnly: true);
         return lost.TooMuch ? $"The part would be hollow instead of solid: {Text(Math.Round(100 * lost.OfSolid))} % of the volume inside the surface would be empty, because a part of the surface is missing in the file. Close it and try again."
             : lost.Unclear ? "It is not clear whether the model is meant as solid: its surface has a large opening, and the part would be a thin shell. Close the opening, or give the walls a thickness, and try again."
             : null;
