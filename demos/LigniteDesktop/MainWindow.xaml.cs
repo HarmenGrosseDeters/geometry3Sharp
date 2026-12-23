@@ -367,7 +367,7 @@ namespace LigniteDesktop
 
         readonly TerrainRouteGrid _routeGrid = new TerrainRouteGrid();   // kept between clicks: only changed tiles are computed again
         CancellationTokenSource _driveSearch;                            // the route search that is running, if any
-        (Vector2 Target, Vector2 Reachable)? _driveOffer;                // the last unreachable target and the closest point the excavator can get to
+        (DgmTileStore Store, Vector2 Target)? _driveOffer;               // the last unreachable target for which the closest reachable point was offered
 
         bool CancelDriveSearch()
         {
@@ -382,8 +382,8 @@ namespace LigniteDesktop
         {
             CancelDriveSearch();
             bool de = UiStrings.Current == UiLanguage.De;
-            // a second click on a target that could not be reached accepts the offered closest point
-            if (_driveOffer is { } offer && Vector2.Distance(offer.Target, target) < 30f) target = offer.Reachable;
+            // a second click on a target that could not be reached accepts the offer; it is planned again, so a ramp built meanwhile is used
+            bool acceptsOffer = _driveOffer is { } offer && offer.Store == _store && Vector2.Distance(offer.Target, target) < 30f;
             _driveOffer = null;
             if (_auto.HasMachines && !_auto.IsActive) {
                 using (AcquireSimExclusive()) {
@@ -394,6 +394,7 @@ namespace LigniteDesktop
             var store = _store;
             var from = new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY);
             float limit = (float)SlopeSlider.Value;
+            bool fleet = _auto.HasMachines, fleetActive = _auto.IsActive;
             var search = _driveSearch = new CancellationTokenSource();
             var ct = search.Token;
             _driveRoute = null; _rampSegment = null;
@@ -420,15 +421,25 @@ namespace LigniteDesktop
             if (_driveSearch != search) return;   // a later click or Esc took over
             _driveSearch = null;
             Viewport.Cursor = null;
-            if (_store != store || _running || _loading) return;
+            // the window stayed usable meanwhile: drop the route if the terrain, the fleet or the machine is no longer what it was planned for
+            if (_store != store || _running || _loading || _auto.HasMachines != fleet || _auto.IsActive != fleetActive || Viewport.EgoControlActive
+                || Vector2.Distance(from, new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY)) > 1f) {
+                Say(de ? "Routensuche verworfen." : "Route search discarded.");
+                return;
+            }
 
-            if (found.Route == null) {
+            var route = found.Route ?? (acceptsOffer ? found.NearestRoute : null);
+            if (route == null) {
                 string rise = found.MissingRiseM >= 0 ? (de ? "höher" : "higher") : (de ? "tiefer" : "lower");
                 string msg = de
                     ? $"Kein Weg mit höchstens {limit:F0}° Steigung: {found.MissingM:F0} m vor dem Ziel ist Schluss. Das Ziel liegt {Math.Abs(found.MissingRiseM):F0} m {rise}, dazwischen sind bis zu {found.BlockingGradeDeg:F0}°."
                     : $"No route within {limit:F0}°: the excavator gets to {found.MissingM:F0} m from the target. The target is {Math.Abs(found.MissingRiseM):F0} m {rise}, with slopes up to {found.BlockingGradeDeg:F0}° in between.";
-                if (found.NearestRoute != null) {
-                    _driveOffer = (target, found.NearestRoute[found.NearestRoute.Count - 1]);
+                if (found.NearestRoute == null)
+                    msg = de
+                        ? $"Kein Weg mit höchstens {limit:F0}° Steigung, und näher als jetzt kommt der Bagger nicht an das Ziel ({found.MissingM:F0} m entfernt, {Math.Abs(found.MissingRiseM):F0} m {rise}, dazwischen bis zu {found.BlockingGradeDeg:F0}°)."
+                        : $"No route within {limit:F0}°, and the excavator cannot get closer to the target than it is now ({found.MissingM:F0} m away, {Math.Abs(found.MissingRiseM):F0} m {rise}, slopes up to {found.BlockingGradeDeg:F0}° in between).";
+                else {
+                    _driveOffer = (store, target);
                     _driveRoute = found.NearestRoute;   // shown, not driven
                     msg += de ? " Nochmal auf das Ziel klicken, um bis dorthin zu fahren." : " Click the target again to drive that far.";
                 }
@@ -436,7 +447,6 @@ namespace LigniteDesktop
                 Say(msg);
                 return;
             }
-            var route = found.Route;
             _driveRoute = route;
             RefreshOverlay();
             Say(de ? $"Fahre: Route {found.LengthM:F0} m, max. Steigung {found.GradeDeg:F1}° (Grenze {limit:F0}°)"

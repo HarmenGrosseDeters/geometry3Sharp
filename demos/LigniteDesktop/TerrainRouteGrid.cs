@@ -69,7 +69,7 @@ namespace LigniteDesktop
                 List<Vector2> toNear90 = null;   // without a path at 0.9: the path to the reached node closest to the goal
                 foreach (double factor in new[] { 0.9, 0.8, 0.7 }) {
                     var nodes = Search(start, goal, Tan(factor), ct, out int near, out var toNear);
-                    if (factor == 0.9) { near90 = near; toNear90 = toNear; }
+                    if (factor == 0.9) { near90 = near; toNear90 = nodes ?? toNear; }   // a path whose finished route fails can still be offered up to its last node
                     if (nodes == null) break;
                     foundAt90 = true;
                     var path = TerrainPlanner.FinishRoute(s, from, to, nodes, Tan(factor), limit, out double g);
@@ -85,13 +85,9 @@ namespace LigniteDesktop
                     }
                 }
 
+                // offer the closest point only if driving there brings the machine noticeably nearer and the route there keeps the limit
                 var end = Position(near90);
-                if (near90 == start) end = from;
-                result.MissingM = Vector2.Distance(end, to);
-                result.MissingRiseM = s.SampleHeight(to.X, to.Y) - s.SampleHeight(end.X, end.Y);
-                result.BlockingGradeDeg = TerrainPlanner.MaxGradeDeg(s, TerrainPlanner.Resample(new List<Vector2> { end, to }, 6f));
-                // offer the closest point only if driving there brings the machine noticeably nearer
-                if (toNear90 != null && result.MissingM < Vector2.Distance(from, to) - 3 * Cell) {
+                if (toNear90 != null && Vector2.Distance(end, to) < Vector2.Distance(from, to) - 3 * Cell) {
                     var path = TerrainPlanner.FinishRoute(s, from, end, toNear90, Tan(0.9), limit, out _);
                     if (path != null) {
                         result.NearestRoute = path;
@@ -99,6 +95,10 @@ namespace LigniteDesktop
                         result.GradeDeg = TerrainPlanner.MaxGradeDeg(s, path);
                     }
                 }
+                if (result.NearestRoute == null) end = from;   // never claim a point the machine cannot be taken to
+                result.MissingM = Vector2.Distance(end, to);
+                result.MissingRiseM = s.SampleHeight(to.X, to.Y) - s.SampleHeight(end.X, end.Y);
+                result.BlockingGradeDeg = TerrainPlanner.MaxGradeDeg(s, TerrainPlanner.Resample(new List<Vector2> { end, to }, 6f));
                 return result;
             }
         }

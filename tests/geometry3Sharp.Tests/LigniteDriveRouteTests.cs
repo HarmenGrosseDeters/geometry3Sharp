@@ -93,6 +93,21 @@ namespace g3.Tests
         }
 
         [Fact]
+        public void TargetInAHoleBesideASearchNode_OffersTheNode()
+        {
+            const int n = DgmTileStore.TileSize;
+            var raw = new float[n * n];
+            for (int row = 0; row < n; ++row)
+                for (int col = 482; col <= 485; ++col) raw[row * n + col] = -3f;
+            var store = DgmTileStore.FromRasterTiles(1, 1, new[] { raw }, 0, 0, "hole");
+            Vector2 from = new Vector2(150, 200), to = new Vector2(483.5f, 200);
+            var r = new TerrainRouteGrid().Plan(store, from, to, Limit);
+            Assert.Null(r.Route);
+            AssertDrivable(store, r.NearestRoute, from, new Vector2(480, 200));
+            Assert.InRange(r.MissingM, 3.0, 4.0);
+        }
+
+        [Fact]
         public void KeptGrid_RecomputesOnlyAfterAChange_AndThenAgreesWithAFreshOne()
         {
             var store = PlateauStore();
