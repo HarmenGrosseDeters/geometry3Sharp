@@ -375,7 +375,8 @@ namespace gs
     /// <summary>
     /// What a repair result has right, and whether another result keeps it (MeshRobustRepair.RepairLostSurface). Shares over the whole input do not see that a small part beside large ones was filled or
     /// emptied, so this is asked sample by sample. Surface is right if it lies on the input and has empty space of the input in front of it: it must be near the other result's surface, or that
-    /// result has filled the space (or lost the part). Behind it, where both the first result and the input are solid, the other result must be solid too, for most of each part
+    /// result has filled the space (or lost the part). Behind it, where both the first result and the input are solid, the other result must be solid too: a part of the first result is emptied
+    /// if that fails for more than MaxEmptied of its whole surface (not of the surface that is right: of a blob that is wrong nearly everywhere that is a few samples)
     /// </summary>
     internal sealed class MeshRobustRepairKeptSurface
     {
@@ -438,8 +439,7 @@ namespace gs
             for (int i = 0; i < points.Length; ++i) {
                 if (gone[i])
                     return false;
-                if (solid[i])
-                    all[part[i]] += weights[i];
+                all[part[i]] += weights[i];
                 if (emptied[i])
                     lost[part[i]] += weights[i];
             }

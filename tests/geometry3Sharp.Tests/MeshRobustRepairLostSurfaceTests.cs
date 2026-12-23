@@ -302,6 +302,9 @@ namespace geometry3Sharp.Tests
             DMesh3 emptied = Together(large, outside, inside);
             Assert.False(Keeps(given, solid, emptied));
             Assert.True(Keeps(given, solid, solid));
+            // a blob that is on the input in one place only has little to keep
+            DMesh3 blob = Together(large, Box(2.6, -0.3));
+            Assert.True(Keeps(given, blob, emptied));
         }
 
         [Fact]
