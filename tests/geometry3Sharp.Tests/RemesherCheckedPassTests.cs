@@ -173,7 +173,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Join(Sphere(Vector3d.Zero, 1, 24), Sphere(Vector3d.Zero, 3, 3));
             int dense = Sphere(Vector3d.Zero, 1, 24).VertexCount;
-            var r = new Remesher(m) { PreventSelfIntersections = true, CheckedPasses = true, EnableSmoothing = false, SeparateSweeps = false };     // (one walk: splits right after collapses reuse their ids)
+            var r = new Remesher(m) { PreventSelfIntersections = true, CheckedPasses = true, EnableSmoothing = false, SeparateSweeps = false, KeepNarrowGaps = false };     // (one walk: splits right after collapses reuse their ids)
             r.SetTargetEdgeLength(0.5);
             r.BasicRemeshPass();
             int outer = m.VertexIndices().Count(v => m.GetVertex(v).Length > 1.5);
@@ -526,7 +526,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = RemesherSafePresetTests.Tube(16, 4, 1, 0.03, 3), m = new DMesh3(input);
             Remesher used = null;
             GuardedRemeshStatus status = GuardedRemesh.Run(m, c => {
-                used = new Remesher(c) { SeparateSweeps = false, SmoothSpeedT = 0.5 };
+                used = new Remesher(c) { SeparateSweeps = false, KeepNarrowGaps = false, SmoothSpeedT = 0.5 };
                 used.SetProjectionTarget(MeshProjectionTarget.Auto(input));
                 used.SetTargetEdgeLength(0.8);
                 return used;
@@ -578,7 +578,7 @@ namespace geometry3Sharp.Tests
 
         static Remesher Checked(DMesh3 m, DMesh3 input, double edge, bool on, bool parallel = false)
         {
-            var r = new Remesher(m) { MinTriangleQuality = 0.2, SeparateSweeps = false };       // (the old order makes the crossings these cases need)
+            var r = new Remesher(m) { MinTriangleQuality = 0.2, SeparateSweeps = false, KeepNarrowGaps = false };       // (the old order makes the crossings these cases need)
             RemesherSafePresetTests.Setup(r, input, edge, false, parallel);
             r.PreventSelfIntersections = r.CheckedPasses = on;
             return r;

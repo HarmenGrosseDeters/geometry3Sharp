@@ -57,7 +57,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 mesh = new DMesh3(input);
             Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
-            r.SeparateSweeps = sweeps;      // (off: the old order makes the crossings that the guard has to refuse)
+            r.SeparateSweeps = r.KeepNarrowGaps = sweeps;      // (off: the old order makes the crossings that the guard has to refuse)
             r.SmoothSpeedT = 0.5;
             r.MinTriangleQuality = minQuality;
             r.PreventSelfIntersections = prevent;
@@ -143,7 +143,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Gear(24, 0.2, 3);
             foreach (bool prevent in new[] { true, false }) {
                 DMesh3 mesh = new DMesh3(input);
-                var r = new Remesher(mesh) { MinTriangleQuality = 0, EnableSmoothing = false, PreventSelfIntersections = prevent };
+                var r = new Remesher(mesh) { MinTriangleQuality = 0, EnableSmoothing = false, PreventSelfIntersections = prevent, KeepNarrowGaps = false };
                 MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
                 r.SetTargetEdgeLength(2 * MeanEdge(input));
                 r.BasicRemeshPass();

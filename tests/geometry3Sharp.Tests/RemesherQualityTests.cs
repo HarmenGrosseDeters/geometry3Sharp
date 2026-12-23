@@ -97,7 +97,7 @@ namespace geometry3Sharp.Tests
             Func<double?, DMesh3> run = q => {
                 DMesh3 m = new DMesh3(input);
                 var r = new Remesher(m) { SmoothSpeedT = 0.5, EnableParallelSmooth = false, EnableParallelProjection = false };
-                if (q.HasValue) { r.MinTriangleQuality = q.Value; r.SeparateSweeps = false; }
+                if (q.HasValue) { r.MinTriangleQuality = q.Value; r.SeparateSweeps = r.KeepNarrowGaps = false; }
                 r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
                 MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
                 r.SetTargetEdgeLength(target);

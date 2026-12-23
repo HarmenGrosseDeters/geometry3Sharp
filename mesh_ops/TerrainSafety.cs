@@ -1780,8 +1780,8 @@ namespace gs
             }
         }
 
-        // (the old order of the operations: SeparateSweeps is not measured on terrain bands, #2229)
-        internal static Remesher BandRemesher(DMesh3 band) => new Remesher(band) { MinTriangleQuality = 0, SeparateSweeps = false };
+        // (the old order of the operations: SeparateSweeps and KeepNarrowGaps bring nothing on terrain bands, #2229)
+        internal static Remesher BandRemesher(DMesh3 band) => new Remesher(band) { MinTriangleQuality = 0, SeparateSweeps = false, KeepNarrowGaps = false };
 
         bool compute_along_surface()
         {

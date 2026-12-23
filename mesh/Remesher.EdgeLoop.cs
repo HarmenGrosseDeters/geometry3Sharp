@@ -250,6 +250,9 @@ namespace g3 {
                 if (bTryFlip && MinTriangleQuality > 0 && flip_creates_feature_fold(a, b, c, d, t0, t1, maxEdgeLen))
                     bTryFlip = false;
 
+                if (bTryFlip && KeepNarrowGaps && flip_turns_triangle(a, b, c, d, t0))
+                    bTryFlip = false;
+
                 if (bTryFlip && MinCollapseTriangleArea > 0 && flip_area_rejects(ref vA, ref vB, c, d))
                     bTryFlip = false;
 

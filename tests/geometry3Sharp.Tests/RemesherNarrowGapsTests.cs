@@ -6,7 +6,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> Remesher.KeepNarrowGaps (#2229): smoothing in the tangent plane, collapses that do not bend the surface </summary>
+    /// <summary> Remesher.KeepNarrowGaps (#2229): smoothing in the tangent plane, collapses and flips that do not bend the surface </summary>
     public class RemesherNarrowGapsTests
     {
         static DMesh3 Sphere(double radius, bool cavity)
@@ -55,7 +55,7 @@ namespace geometry3Sharp.Tests
 
         // Guide claim: remeshing-and-deformation#remesher
         [Fact]
-        public void DefaultIsOff() => Assert.False(new Remesher(new DMesh3()).KeepNarrowGaps);
+        public void DefaultIsOn() => Assert.True(new Remesher(new DMesh3()).KeepNarrowGaps);
 
         // Guide claim: remeshing-and-deformation#remesher
         [Theory]
@@ -100,6 +100,71 @@ namespace geometry3Sharp.Tests
             var p = new Vector3d(0, 0, Math.Tan(degrees * Math.PI / 180));
             Assert.Equal(turns, r.collapse_turns_triangle(1, 0, ref p));
             Assert.False(r.collapse_turns_triangle(0, 1, ref p));
+        }
+
+        // the edge V(0) W(1) along y with the triangle over C(2) flat and the one over D(3) bent up by the angle; the flip gives CDW and DCV, which lie between the
+        // two if the quad is convex, and stand on edge if V lies at the line CD
+        [Theory]
+        [InlineData(0, 1.0, false)]
+        [InlineData(30, 1.0, false)]        // (each new triangle is 21 degrees from an old one)
+        [InlineData(60, 1.0, true)]         // (41)
+        [InlineData(90, 1.0, true)]
+        [InlineData(50, 0.05, true)]        // (one new triangle has its tip near the line CD: 77 degrees)
+        [InlineData(0, 0.05, false)]
+        public void FlipTurnsATriangle_AboveThirtyDegrees(double degrees, double tip, bool turns)
+        {
+            double a = degrees * Math.PI / 180;
+            foreach (int e in new[] { 0, -400, 400 })
+                foreach (bool turnedIds in new[] { false, true }) {
+                    double s = Math.Pow(2, e);
+                    int v = turnedIds ? 1 : 0, w = 1 - v;
+                    var m = new DMesh3();
+                    m.AppendVertex(Vector3d.Zero); m.AppendVertex(Vector3d.Zero);
+                    m.SetVertex(v, s * new Vector3d(0, -tip, 0)); m.SetVertex(w, s * new Vector3d(0, 1, 0));
+                    m.AppendVertex(s * new Vector3d(-1, 0, 0)); m.AppendVertex(s * new Vector3d(Math.Cos(a), 0, Math.Sin(a)));
+                    int t0 = m.AppendTriangle(v, w, 2), t1 = m.AppendTriangle(w, v, 3);
+                    var r = new Remesher(m);
+                    Assert.Equal(turns, r.flip_turns_triangle(0, 1, 2, 3, t0));
+                    Assert.Equal(turns, r.flip_turns_triangle(1, 0, 2, 3, t0));
+                    Assert.Equal(turns, r.flip_turns_triangle(0, 1, 3, 2, t1));
+                }
+        }
+
+        // a flat triangle has no direction: it neither allows nor forbids a flip
+        [Fact]
+        public void FlipOfFlatTriangles_IsJudgedByTheOtherOne()
+        {
+            bool turned(Vector3d c, Vector3d d)
+            {
+                var m = new DMesh3();
+                m.AppendVertex(new Vector3d(0, -1, 0)); m.AppendVertex(new Vector3d(0, 1, 0)); m.AppendVertex(c); m.AppendVertex(d);
+                m.AppendTriangle(0, 1, 2); m.AppendTriangle(1, 0, 3);
+                return new Remesher(m).flip_turns_triangle(0, 1, 2, 3, 0);
+            }
+            Assert.False(turned(Vector3d.Zero, new Vector3d(1, 0, 0)));             // c on the edge: the flip removes the flat triangle
+            Assert.False(turned(new Vector3d(-1, 0, 0), Vector3d.Zero));
+            Assert.False(turned(new Vector3d(0, 0.5, 0), new Vector3d(0, -0.5, 0)));        // all flat
+            Assert.True(turned(new Vector3d(0, 3, 0), new Vector3d(1, 0, 0)));      // the flat one beyond the end of the edge: one new triangle faces the other way
+        }
+
+        // a cone of 12 sides with its rim held: the collapses at the unheld side edges are refused, and before the rule for flips one of them was flipped across a corner
+        // of the rim, so that the face beyond it was folded over (62 of 80 rotated cones crossed themselves)
+        [Theory]
+        [InlineData(12, 0.15)]
+        [InlineData(12, 0.2)]
+        [InlineData(24, 0.6)]
+        public void HeldRimOfACone_NoCrossings(int slices, double factor)
+        {
+            DMesh3 cone = new ConeGenerator() { BaseRadius = 1f, Height = 2f, Slices = slices, NoSharedVertices = false }.Generate().MakeDMesh();
+            double edge = factor * cone.EdgeIndices().Average(e => { Index2i ev = cone.GetEdgeV(e); return cone.GetVertex(ev.a).Distance(cone.GetVertex(ev.b)); });
+            for (int k = 0; k < 6; ++k) {
+                var input = new DMesh3(cone);
+                var q = new Quaterniond(new Vector3d(1, 0.3 * k, 0.2).Normalized, 50 * k);
+                if (k > 0) MeshTransforms.Rotate(input, Vector3d.Zero, q);
+                DMesh3 m = Run(input, edge, true, 7, false, r => { r.MinTriangleQuality = 0.2; MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30); });
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
+                Assert.InRange(Volume(m) / Volume(input), slices == 24 ? 0.85 : 0.97, 1.001);      // (0.6: a few triangles per side)
+            }
         }
 
         // a short edge across the ridge of a roof (90 degrees): refused whichever id the ridge vertex has, also if the other end is fixed

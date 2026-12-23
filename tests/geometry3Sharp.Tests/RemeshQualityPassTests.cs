@@ -21,7 +21,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = new DMesh3(input);
             // (the old order: whether the two-sided and the very thin band can be certified at the start depends on the triangles the fixture happens to have)
-            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5, SeparateSweeps = false };
+            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5, SeparateSweeps = false, KeepNarrowGaps = false };
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, featureAngle);
             r.SetTargetEdgeLength(target);

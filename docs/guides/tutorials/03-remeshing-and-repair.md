@@ -25,6 +25,7 @@ classicRemesh.SetTargetEdgeLength(targetEdge);
 classicRemesh.MinTriangleQuality = 0;           // 1.0.324 default
 classicRemesh.PreventSelfIntersections = false; // 1.0.324 default
 classicRemesh.SeparateSweeps = false;           // 1.0.324: one walk over the edges
+classicRemesh.KeepNarrowGaps = false;           // 1.0.324: collapse to the middle of the edge
 classicRemesh.SmoothSpeedT = 0.5f;
 for (int k = 0; k < 10; ++k)
     classicRemesh.BasicRemeshPass();
@@ -33,9 +34,9 @@ for (int k = 0; k < 10; ++k)
 
 ### Now (Safe preset + `RemeshQualityPass` + `RemeshCertificate`)
 
-The fork defaults already tighten `Remesher.MinTriangleQuality` to `0.2` (matching the quality threshold of `ApplySafePreset()`, while `PreventSelfIntersections` remains opt-in). Enabling `ApplySafePreset()`, `MaxDeviation = 0.16`, and `MeshConstraintUtil.PreserveBoundaryAndFeatures(..., 30.0)` keeps the vertical web sharp with `0` self-intersections across `734` triangles.
+The fork defaults already tighten `Remesher.MinTriangleQuality` to `0.2` (matching the quality threshold of `ApplySafePreset()`, while `PreventSelfIntersections` remains opt-in). Enabling `ApplySafePreset()`, `MaxDeviation = 0.16`, and `MeshConstraintUtil.PreserveBoundaryAndFeatures(..., 30.0)` keeps the vertical web sharp with `0` self-intersections across `778` triangles.
 
-Running `RemeshQualityPass` (`TwoSided = true`) then applies `56` local operations (`706` triangles, `Status = Improved`), lifts the minimum angle from `9.87` to `23.17` degrees and the worst-1% angle from `19.49` to `30.66` degrees. `RemeshCertificate` checks the result (`Passed = true`, `WithinBand = true`, `Hausdorff <= 1.60e-5` both ways, no topology change):
+Running `RemeshQualityPass` (`TwoSided = true`) then applies `72` local operations (`714` triangles, `Status = Improved`), lifts the minimum angle from `8.39` to `29.98` degrees and the worst-1% angle from `15.48` to `30.84` degrees. `RemeshCertificate` checks the result (`Passed = true`, `WithinBand = true`, `Hausdorff <= 1.60e-5` both ways, no topology change):
 
 <!-- snippet: Tutorial03RemeshingAndRepairExample.cs#t03-safe-remesh-quality -->
 ```csharp
@@ -67,8 +68,8 @@ RemeshCertificate cert = RemeshCertificate.Compute(input, qualityMesh, maxDeviat
 |---|---|---|---|---|---|---|
 | Input creased stepped plate | `340` | — | — | `0` | `0` | — |
 | Classic `1.0.324` (`MinQuality=0`, no constraints) | `134` | `0.98°` | `13.52°` | `4` | `3.224` | `false` |
-| Safe preset + constraints (`6` passes) | `734` | `9.87°` | `19.49°` | `0` | — | — |
-| Safe + `RemeshQualityPass` (`TwoSided`) | `706` | `23.17°` | `30.66°` | `0` | `1.60e-5` | `true` (`WithinBand = true`) |
+| Safe preset + constraints (`6` passes) | `778` | `8.39°` | `15.48°` | `0` | — | — |
+| Safe + `RemeshQualityPass` (`TwoSided`) | `714` | `29.98°` | `30.84°` | `0` | `1.60e-5` | `true` (`WithinBand = true`) |
 
 ---
 
