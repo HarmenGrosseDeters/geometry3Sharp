@@ -31,7 +31,7 @@ static class J {
     public static List<Vector3d[]> Soup(DMesh3 m) => m.TriangleIndices().Select(t => new[]{m.GetTriVertex(t,0),m.GetTriVertex(t,1),m.GetTriVertex(t,2)}).ToList();
     static bool Hit(Vector3d o, Vector3d d, Vector3d[] t) => Distance(o,d,t) > 0;
     // the ray parameter of the hit, -1 if none
-    static double Distance(Vector3d o, Vector3d d, Vector3d[] t) {
+    public static double Distance(Vector3d o, Vector3d d, Vector3d[] t) {
         Vector3d e1=t[1]-t[0], e2=t[2]-t[0], p=d.Cross(e2); double det=e1.Dot(p); if (det==0) return -1;
         Vector3d s=o-t[0]; double u=s.Dot(p)/det; if (u<0||u>1) return -1;
         Vector3d q=s.Cross(e1); double v=d.Dot(q)/det; if (v<0||u+v>1) return -1;
@@ -254,7 +254,8 @@ class Program {
         else (o.GetType().GetProperty(name) ?? throw new InvalidOperationException("this library has no " + name)).SetValue(o, value);
     }
     static int Main(string[] a) {
-        if (a[0]=="plant") return Plant.Run();
+        if (a[0]=="plant") return Plant.Run() + Cells.Plant();
+        if (a[0]=="cells") { Console.WriteLine(Cells.Row(StandardMeshReader.ReadMesh(a[1]), 120)); return 0; }
         double timeout = a.Length > 1 ? double.Parse(a[1], System.Globalization.CultureInfo.InvariantCulture) : 120;
         Console.WriteLine(JsonSerializer.Serialize(Row(StandardMeshReader.ReadMesh(a[0]), timeout)));
         return 0;
