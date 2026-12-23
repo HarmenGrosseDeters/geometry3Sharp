@@ -126,9 +126,17 @@ namespace g3 {
                 } else if ( collapse_to == a ) {
                     iKeep = a; iCollapse = b;
                     vNewPos = vA;
-                } else if (KeepNarrowGaps)
+                } else if (KeepNarrowGaps) {
                     vNewPos = vB;
-                else
+                    // a vertex of a knife edge only moves along that edge: the one beside it goes instead, and two of them join only over the edge itself
+                    if (on_knife_edge(mesh, a)) {
+                        if (on_knife_edge(mesh, b) == false) {
+                            iKeep = a; iCollapse = b;
+                            vNewPos = vA;
+                        } else if (is_folded_edge(mesh, edgeID) == false)
+                            goto abort_collapse;
+                    }
+                } else
                     vNewPos = get_projected_collapse_position(iKeep, vNewPos);
 
                 if (KeepNarrowGaps && collapse_turns_triangle(iCollapse, iKeep, ref vNewPos))
@@ -250,7 +258,7 @@ namespace g3 {
                 if (bTryFlip && MinTriangleQuality > 0 && flip_creates_feature_fold(a, b, c, d, t0, t1, maxEdgeLen))
                     bTryFlip = false;
 
-                if (bTryFlip && KeepNarrowGaps && flip_turns_triangle(a, b, c, d, t0))
+                if (bTryFlip && KeepNarrowGaps && flip_turns_triangle(a, b, c, d))
                     bTryFlip = false;
 
                 if (bTryFlip && MinCollapseTriangleArea > 0 && flip_area_rejects(ref vA, ref vB, c, d))

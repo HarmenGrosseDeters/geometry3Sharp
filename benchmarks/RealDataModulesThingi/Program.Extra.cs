@@ -44,7 +44,7 @@ static partial class Program
         string inFile = System.IO.Path.Combine(dir, "in.off");
         WriteOff(mesh, inFile);
         // all arms one after another in this process's time, order by the seed; ours at the final settings (checked passes, separate sweeps, 7 passes)
-        // base: KeepNarrowGaps off (the default until now); k20: KeepNarrowGaps as measured on two sets of 200 models; new: with the rule for flips
+        // base: KeepNarrowGaps off; k20: on, with the rule for flips (measured in run 51277201955); new: also with the rule for knife edges
         var arms = seed % 3 == 0 ? new[] { "base_", "k20_", "new_" } : seed % 3 == 1 ? new[] { "k20_", "new_", "base_" } : new[] { "new_", "base_", "k20_" };
         for (int arm = 0; arm < arms.Length; ++arm) {
             string pre = arms[arm];
@@ -58,12 +58,20 @@ static partial class Program
                     if (round > 0) { double q = Math.Sqrt(res.TriangleCount / (double)want); if (Math.Abs(q - 1) < 0.01) break; if (pre == "ku_") tu *= q; else dev *= q * q; }
                     sw.Restart();
                     var field = pre == "kd_" || pre == "km_" ? RemeshSizing.FromCurvature(mesh, dev, 0.2 * target) : null;
-                    Func<DMesh3, Remesher> make = c => { used = Recipe(mesh, tu)(c); used.KeepNarrowGaps = pre != "base_"; Remesher.MeasureOldFlips = pre == "k20_"; used.TargetEdgeLengthF = field; return used; };
+                    Func<DMesh3, Remesher> make = c => { used = Recipe(mesh, tu)(c); used.KeepNarrowGaps = pre != "base_"; Remesher.MeasureOldKnife = pre == "k20_"; used.TargetEdgeLengthF = field; return used; };
                     res = new DMesh3(mesh);
                     st = GuardedRemesh.Run(res, make, r => { for (int k = 0; k < 7; ++k) r.BasicRemeshPass(); }, 0, GuardedRemesh.DefaultMaxRerunWork, out work);
                 }
                 row[pre + "ms"] = sw.ElapsedMilliseconds;
                 { var plain = new DMesh3(mesh); var pr = Recipe(mesh, target)(plain); pr.KeepNarrowGaps = pre != "base_"; for (int k = 0; k < 7; ++k) pr.BasicRemeshPass(); row[pre + "plain_pairs"] = MeshRepairMetrics.SelfIntersections(plain); }
+                // the plain Remesher without held edges (KeepNarrowGaps on knife edges)
+                { var bare = new DMesh3(mesh); var br = new Remesher(bare) { SmoothSpeedT = 0.5, KeepNarrowGaps = pre != "base_" }; br.SetProjectionTarget(MeshProjectionTarget.Auto(mesh)); br.SetTargetEdgeLength(target);
+                  var bw = Stopwatch.StartNew(); for (int k = 0; k < 7; ++k) br.BasicRemeshPass(); row[pre + "bare_ms"] = bw.ElapsedMilliseconds;
+                  row[pre + "bare_pairs"] = MeshRepairMetrics.SelfIntersections(bare); row[pre + "bare_tris"] = bare.TriangleCount;
+                  row[pre + "bare_vol"] = MeshMeasurements.VolumeArea(bare, bare.TriangleIndices(), bare.GetVertex).x / vol.Sum();
+                  var bt = new DMeshAABBTree3(bare, true); bt.FastWindingNumber(Vector3d.Zero); int bww = 0, bgw = 0;
+                  for (int i = 0; i < points.Count; ++i) if ((Math.Abs(bt.FastWindingNumber(points[i])) > 0.5) != isWall[i]) { if (isWall[i]) bww++; else bgw++; }
+                  row[pre + "bare_walls_wrong"] = bww; row[pre + "bare_gaps_wrong"] = bgw; }
                 row[pre + "status"] = st.ToString(); row[pre + "work"] = work; row[pre + "undone"] = used.InvertingPassesRejected;
             } else {
                 string outFile = System.IO.Path.Combine(dir, pre + "out.off");

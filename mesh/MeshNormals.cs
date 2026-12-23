@@ -148,14 +148,31 @@ namespace g3
         /// </summary>
         public static Vector3d QuickCompute(DMesh3 mesh, int vid, NormalsTypes type = NormalsTypes.Vertex_OneRingFaceAverage_AreaWeighted)
         {
+            return QuickCompute(mesh, vid, out _);
+        }
+
+        // The same, and oneWay: no triangle of vid turns by more than about 72 degrees from the first one, so no two of them by 154. (Without the cost of a second
+        // walk around vid. A product that under- or overflows compares as false, so oneWay is false then)
+        internal static Vector3d QuickCompute(DMesh3 mesh, int vid, out bool oneWay)
+        {
             // (summed in triangle id order, as Compute() does, so both give the same normal bit for bit)
-            Vector3d sum = Vector3d.Zero;
+            Vector3d sum = Vector3d.Zero, first = Vector3d.Zero;
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            double firstSquared = -1;
+            oneWay = true;
             List<int> tris = new List<int>(mesh.VtxTrianglesItr(vid));
             tris.Sort();
             foreach ( int tid in tris) {
                 mesh.GetTriVertices(tid, ref a, ref b, ref c);
-                sum += AreaNormal(a, b, c);
+                Vector3d n = AreaNormal(a, b, c);
+                sum += n;
+                if (firstSquared < 0) {
+                    first = n;
+                    firstSquared = n.LengthSquared;
+                } else if (oneWay) {
+                    double d = n.Dot(first);
+                    oneWay = d > 0 && d * d > 0.09 * firstSquared * n.LengthSquared;
+                }
             }
             return UnitOrZero(sum);
         }
