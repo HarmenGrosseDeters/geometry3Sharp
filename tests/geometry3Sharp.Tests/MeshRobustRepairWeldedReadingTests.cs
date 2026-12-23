@@ -285,6 +285,133 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(f * a.GetVertex(v), b.GetVertex(v));
         }
 
+        // the caller's mesh keeps its copies, also as Mesh after a call that found no result: a repair stage that throws, and a cancel
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AFailedCall_LeavesTheInputAsGiven(bool cancel)
+        {
+            DMesh3 input = Soup(Box(Vector3d.Zero, 2, 3), t => t < 10, false), given = new DMesh3(input);
+            var r = new MeshRobustRepair(input);
+            if (cancel) {
+                r.CancelF = () => true;
+                Assert.False(r.Apply());
+            } else {
+                r.RepairF = m => throw new InvalidOperationException("no repair");
+                Assert.Throws<InvalidOperationException>(() => r.Apply());
+                Assert.Same(input, r.Mesh);
+            }
+            Assert.Equal(10, r.RepeatedTrianglesDropped);
+            Assert.Equal("", Invariance.Difference(given, input));
+        }
+
+        // three triangles missing and a copy: nothing meets at an edge of three once the copy is gone, and the box is open, so no volume says that it is inside out
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void AnOpenBoxInsideOut_ThatCrossesAnother_IsKept(int seed)
+        {
+            DMesh3 open = Box(new Vector3d(2.5, 0.3, 0.2), 1.5, 5);
+            open.ReverseOrientation();
+            foreach (int t in new[] { 7, 80, 200 })
+                open.RemoveTriangle(t);
+            DMesh3 input = Soup(Joined(Box(Vector3d.Zero, 2, 3), new DMesh3(open, true)), t => t < 4, false, seed);
+            var r = new MeshRobustRepair(input);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            Assert.InRange(Invariance.Volume(r.Mesh), 0.98 * (64 + 27 - 9), 1.02 * (64 + 27 - 9));
+        }
+
+        // a closed surface of which one half is inside out (two boxes, a tube from the top of one to the top of the other) cannot be turned. Where a cube shares a face with it, the call is refused
+        [Fact]
+        public void AHalfThatIsInsideOutAndLost_IsRefused()
+        {
+            DMesh3 m = TwoBoxesWithATube();
+            Assert.True(m.IsClosed());
+            m = Soup(Joined(m, Box(new Vector3d(4.5, 0.5, 0.5), 0.5, 1)), t => false, false);
+            var r = new MeshRobustRepair(m);
+            Assert.False(r.Apply());
+            Assert.Contains(MeshRobustRepair.InsideOutPartLost, r.ResultReason);
+            Assert.True(r.Mesh.TriangleCount > 0);
+        }
+
+        [Fact]
+        public void WhatIsInsideOutAndNotInTheResult_IsSeen()
+        {
+            DMesh3 box = Box(Vector3d.Zero, 2, 2), other = Box(new Vector3d(5, 0, 0), 1, 2), inward = new DMesh3(other);
+            inward.ReverseOrientation();
+            DMesh3 reading = Joined(box, inward);
+            Assert.True(MeshRobustRepairPatches.LacksInsideOut(reading, box, 0.01));
+            Assert.False(MeshRobustRepairPatches.LacksInsideOut(reading, box, 0.15));       // (8 of 72)
+            Assert.False(MeshRobustRepairPatches.LacksInsideOut(reading, Joined(box, other), 0.01));
+            Assert.False(MeshRobustRepairPatches.LacksInsideOut(Joined(box, other), box, 0.01));        // (lost, but not inside out: the other checks)
+        }
+
+        [Fact]
+        public void ManyTouchingBoxes_TheSame_InParallelAndSerial()
+        {
+            var parts = new List<DMesh3>();
+            var rnd = new Random(4);
+            for (int i = 0; i < 6; ++i)
+                for (int j = 0; j < 6; ++j)
+                    for (int k = 0; k < 6; ++k)
+                        if ((i + j + k) % 2 == 0) {
+                            DMesh3 b = Box(new Vector3d(i, j, k), 0.5, 1);
+                            if (rnd.Next(3) == 0) b.ReverseOrientation();
+                            b.RemoveTriangle(rnd.Next(12));
+                            parts.Add(new DMesh3(b, true));
+                        }
+            DMesh3 m = Joined(parts.ToArray());
+            var ids = new Dictionary<Vector3d, int>();
+            int[] rep = m.VertexIndices().Select(v => ids.TryGetValue(m.GetVertex(v), out int first) ? first : ids[m.GetVertex(v)] = v).ToArray();
+            var runs = new List<List<Index3i>>();
+            foreach (bool parallel in new[] { false, true, true }) {
+                List<Index3i> tris = m.TriangleIndices().Select(t => m.GetTriangle(t)).Select(t => new Index3i(rep[t.a], rep[t.b], rep[t.c])).ToList();
+                var edges = new Dictionary<Index2i, int>();
+                foreach (Index3i t in tris)
+                    for (int e = 0; e < 3; ++e)
+                        edges[MeshRobustRepairPatches.Edge(t, e)] = edges.TryGetValue(MeshRobustRepairPatches.Edge(t, e), out int n) ? n + 1 : 1;
+                MeshRobustRepairPatches.Orient(m, tris, edges, null, parallel);
+                runs.Add(tris);
+            }
+            Assert.Equal(runs[0], runs[1]);
+            Assert.Equal(runs[0], runs[2]);
+            Assert.NotEqual(runs[0], m.TriangleIndices().Select(t => m.GetTriangle(t)).Select(t => new Index3i(rep[t.a], rep[t.b], rep[t.c])).ToList());
+        }
+
+        // boxes of 4 x 4 x 1 above each other, the upper one inside out, and a tube from the open top of the lower one to that of the upper one: one closed surface that agrees with itself
+        static DMesh3 TwoBoxesWithATube()
+        {
+            var m = new DMesh3();
+            var ids = new Dictionary<Vector3d, int>();
+            Func<double, double, double, int> at = (x, y, z) => ids.TryGetValue(new Vector3d(x, y, z), out int v) ? v : ids[new Vector3d(x, y, z)] = m.AppendVertex(new Vector3d(x, y, z));
+            Action<int, int, int, int, bool> quad = (a, b, c, d, inward) => {
+                m.AppendTriangle(a, inward ? c : b, inward ? b : c);
+                m.AppendTriangle(a, inward ? d : c, inward ? c : d);
+            };
+            foreach (double z in new[] { 0.0, 1.2 }) {
+                bool inward = z > 0;
+                for (int i = 0; i < 4; ++i) {
+                    for (int j = 0; j < 4; ++j) {
+                        quad(at(i, j, z), at(i, j + 1, z), at(i + 1, j + 1, z), at(i + 1, j, z), inward);
+                        if (i != 1 || j != 1)
+                            quad(at(i, j, z + 1), at(i + 1, j, z + 1), at(i + 1, j + 1, z + 1), at(i, j + 1, z + 1), inward);
+                    }
+                    quad(at(i, 0, z), at(i + 1, 0, z), at(i + 1, 0, z + 1), at(i, 0, z + 1), inward);
+                    quad(at(i + 1, 4, z), at(i, 4, z), at(i, 4, z + 1), at(i + 1, 4, z + 1), inward);
+                    quad(at(0, i + 1, z), at(0, i, z), at(0, i, z + 1), at(0, i + 1, z + 1), inward);
+                    quad(at(4, i, z), at(4, i + 1, z), at(4, i + 1, z + 1), at(4, i, z + 1), inward);
+                }
+            }
+            var corners = new[] { (1, 1), (2, 1), (2, 2), (1, 2) };
+            for (int k = 0; k < 4; ++k) {
+                (int x, int y) p = corners[k], q = corners[(k + 1) % 4];
+                quad(at(p.x, p.y, 1), at(q.x, q.y, 1), at(q.x, q.y, 2.2), at(p.x, p.y, 2.2), false);
+            }
+            return m;
+        }
+
         // the wall of a hollow space has the solid behind it: it is not inside out, also where it touches the outside along an edge
         [Fact]
         public void AHollowSpaceThatMeetsTheFace_IsNotTurned()

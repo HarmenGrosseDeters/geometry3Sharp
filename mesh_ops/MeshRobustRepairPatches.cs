@@ -20,7 +20,7 @@ namespace gs
         const double AreaPerBorder = 0.25;
 
         /// <summary> turns triangles of tris (vertices of mesh, each triangle once); edges: how many of them each edge has (smaller vertex first) </summary>
-        public static void Orient(DMesh3 mesh, List<Index3i> tris, Dictionary<Index2i, int> edges)
+        public static void Orient(DMesh3 mesh, List<Index3i> tris, Dictionary<Index2i, int> edges, Func<bool> cancelF = null, bool parallel = true)
         {
             // the triangles at each edge, as 3 * triangle + its edge
             var ids = new Dictionary<Index2i, int>(edges.Count);
@@ -131,7 +131,7 @@ namespace gs
             // turning either side of a seam closes it equally well, so the border does not say which of them is inside out. Nothing in a solid has the winding number -1: the
             // patches with -1 in front of them are turned together, and the border is made short again. It stays if it is no longer than before
             find();
-            List<int> insideOut = inside_out(mesh, tris, turned, members, share, area);
+            List<int> insideOut = inside_out(mesh, tris, turned, members, share, area, cancelF, parallel);
             if (insideOut.Count > 0) {
                 double before = border(surplus, length);
                 var turnedBefore = (bool[])turned.Clone();
@@ -146,6 +146,100 @@ namespace gs
                     tris[t] = new Index3i(tris[t].a, tris[t].c, tris[t].b);
         }
 
+        /// <summary>
+        /// turns the components of m (triangle ids without gaps) that are open and inside out: a closed one is oriented by its volume, an open one has none that is sure. Together with the others
+        /// the winding number says it
+        /// </summary>
+        public static int TurnOpenInsideOut(DMesh3 m, Func<bool> cancelF, bool parallel = true)
+        {
+            var comps = new MeshConnectedComponents(m);
+            comps.FindConnectedT();
+            if (comps.Count < 2)
+                return 0;
+            var tris = new List<Index3i>();
+            var area = new double[m.MaxTriangleID];
+            for (int t = 0; t < m.MaxTriangleID; ++t) {
+                tris.Add(m.GetTriangle(t));
+                area[t] = m.GetTriArea(t);
+            }
+            var members = new List<List<int>>();
+            var share = new List<Dictionary<int, int>>();
+            foreach (var c in comps.Components) {
+                members.Add(new List<int>(c.Indices));
+                var open = new Dictionary<int, int>();
+                foreach (int t in c.Indices)
+                    if (m.IsBoundaryTriangle(t)) { open[t] = 1; break; }
+                share.Add(open);
+            }
+            var turned = new bool[tris.Count];
+            Func<List<int>, double> areaOf = (list) => {
+                double sum = 0;
+                foreach (int c in list)
+                    foreach (int t in members[c])
+                        sum += area[t];
+                return sum;
+            };
+            Action<List<int>> turn = (list) => {
+                foreach (int c in list)
+                    foreach (int t in members[c])
+                        turned[t] = !turned[t];
+            };
+            // (one that is turned can show another: as long as less is inside out)
+            List<int> found = inside_out(m, tris, turned, members, share, area, cancelF, parallel);
+            for (int round = 0; found.Count > 0 && round < MaxTurns; ++round) {
+                turn(found);
+                List<int> next = inside_out(m, tris, turned, members, share, area, cancelF, parallel);
+                if (areaOf(next) >= areaOf(found)) {
+                    turn(found);
+                    break;
+                }
+                found = next;
+            }
+            int n = 0;
+            for (int t = 0; t < tris.Count; ++t)
+                if (turned[t]) {
+                    m.ReverseTriOrientation(t);
+                    ++n;
+                }
+            return n;
+        }
+        const int MaxTurns = 8;
+
+        /// <summary>
+        /// has the reading a region that is inside out (winding number below -1/2) and that result does not have, of more than maxShare of its solid (winding number not 0)? By points at random
+        /// </summary>
+        public static bool LacksInsideOut(DMesh3 reading, DMesh3 result, double maxShare)
+        {
+            const int Points = 1 << 14, Block = 256;
+            if (reading.TriangleCount == 0)
+                return false;
+            var tree = new DMeshAABBTree3(reading, true);
+            tree.FastWindingNumber(Vector3d.Zero);
+            Func<Vector3d, bool> solid = MeshRepairMetrics.SolidInside(result);
+            solid(Vector3d.Zero);
+            AxisAlignedBox3d box = reading.CachedBounds;
+            var lacks = new int[Points / Block];
+            var all = new int[Points / Block];
+            gParallel.ForEach(Interval1i.Range(lacks.Length), (b) => {
+                var rnd = new Random(1 + b);
+                for (int i = 0; i < Block; ++i) {
+                    Vector3d p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
+                    double w = tree.FastWindingNumber(p);
+                    if (Math.Abs(w) <= 0.5)
+                        continue;
+                    all[b]++;
+                    if (w < -0.5 && solid(p) == false)
+                        lacks[b]++;
+                }
+            });
+            int n = 0, m = 0;
+            for (int b = 0; b < all.Length; ++b) {
+                n += lacks[b];
+                m += all[b];
+            }
+            return n > maxShare * m;
+        }
+
         static double border(int[] surplus, double[] length)
         {
             double sum = 0;
@@ -156,7 +250,8 @@ namespace gs
 
         // the patches that are inside out: the surface as it is oriented now has the winding number -1 in front of most of the patch and 0 behind it. The wall of a hollow space is none,
         // it has 0 in front and the solid behind it. Only patches that meet others: whole components are oriented later, by their volume and nesting
-        static List<int> inside_out(DMesh3 mesh, List<Index3i> tris, bool[] turned, List<List<int>> members, List<Dictionary<int, int>> share, double[] area)
+        static List<int> inside_out(DMesh3 mesh, List<Index3i> tris, bool[] turned, List<List<int>> members, List<Dictionary<int, int>> share, double[] area,
+            Func<bool> cancelF, bool parallel)
         {
             const int Samples = 64;
             var found = new List<int>();
@@ -166,10 +261,12 @@ namespace gs
                 m.AppendTriangle(m.AppendVertex(mesh.GetVertex(q.a)), m.AppendVertex(mesh.GetVertex(q.b)), m.AppendVertex(mesh.GetVertex(q.c)));
             }
             var tree = new DMeshAABBTree3(m, true);
+            tree.FastWindingNumber(Vector3d.Zero);      // (built here: the queries below run in parallel)
             double off = 1e-5 * m.CachedBounds.DiagonalLength;
-            for (int p = 0; p < members.Count; ++p) {
-                if (share[p].Count == 0)
-                    continue;
+            var turn = new bool[members.Count];
+            Action<int> judge = (p) => {
+                if (share[p].Count == 0 || (cancelF != null && cancelF()))
+                    return;
                 double inside = 0, all = 0;
                 int n = Math.Min(Samples, members[p].Count);
                 for (int i = 0; i < n; ++i) {
@@ -181,9 +278,15 @@ namespace gs
                     if (tree.FastWindingNumber(c + off * normal) < -0.5 && Math.Abs(tree.FastWindingNumber(c - off * normal)) < 0.5)
                         inside += area[t];
                 }
-                if (inside > 0.5 * all)
+                turn[p] = inside > 0.5 * all;
+            };
+            if (parallel)
+                gParallel.ForEach(Interval1i.Range(members.Count), judge);
+            else
+                gParallel.ForEach_Sequential(Interval1i.Range(members.Count), judge);
+            for (int p = 0; p < turn.Length; ++p)
+                if (turn[p])
                     found.Add(p);
-            }
             return found;
         }
 

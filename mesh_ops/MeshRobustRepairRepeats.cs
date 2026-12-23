@@ -18,6 +18,9 @@ namespace gs
     /// </summary>
     internal static class MeshRobustRepairRepeats
     {
+        /// <summary> does Drop have anything to look at? (two triangles of equal corners, or of an equal hash) </summary>
+        public static bool HasRepeats(DMesh3 mesh) { return HasEqualKeys(mesh); }
+
         /// <summary> drops the repeated triangles of mesh, returns how many (0: mesh is not touched) </summary>
         public static int Drop(DMesh3 mesh)
         {
