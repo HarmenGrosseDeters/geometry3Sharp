@@ -1565,5 +1565,43 @@ namespace geometry3Sharp.Tests
             Assert.Equal(BigInteger.One, pPyth34.ExactRadicand);
             Assert.Equal(BigInteger.One, pPyth68.ExactRadicand);
         }
+
+        [Fact]
+        public void Kernel_DeferredEventXY_And_TryCreateSplitEventTriple_MatchExact()
+        {
+            var pi = new RoofPlane(0, new Vector2d(0, 0), new Vector2d(10, 0), isVertical: false);
+            var pj = new RoofPlane(1, new Vector2d(10, 0), new Vector2d(18, -3), isVertical: false);
+            var pk = new RoofPlane(2, new Vector2d(25, 14), new Vector2d(5, 16), isVertical: false);
+            var probe = new RoofPlane(3, new Vector2d(12, 2), new Vector2d(14, 18), isVertical: false);
+
+            Assert.Equal(ExactSignResult.Negative, TryCreateEventTriple(pi, pj, pk, 512, out EventTriple eager, computeXY: true));
+            Assert.True(eager.HasXY);
+
+            Assert.Equal(ExactSignResult.Negative, TryCreateEventTriple(pi, pj, pk, 512, out EventTriple lazy, computeXY: false));
+            Assert.False(lazy.HasXY);
+            Assert.Equal(eager.TimeInterval.Lo, lazy.TimeInterval.Lo);
+            Assert.Equal(eager.TimeInterval.Hi, lazy.TimeInterval.Hi);
+
+            ComputeEventXY(lazy, out ExactInterval lx, out ExactInterval ly);
+            Assert.Equal(eager.XInterval.Lo, lx.Lo);
+            Assert.Equal(eager.XInterval.Hi, lx.Hi);
+            Assert.Equal(eager.YInterval.Lo, ly.Lo);
+            Assert.Equal(eager.YInterval.Hi, ly.Hi);
+
+            Assert.Equal(EvaluatePlaneAtEvent(probe, eager, 512), EvaluatePlaneAtEvent(probe, lazy, 512));
+            Assert.Equal(ExactSignResult.Positive, SameEventPointAtEqualTime(eager, lazy, 512));
+            Assert.Equal(ExactSignResult.Zero, CompareEventPointsAlongEdge(eager, lazy, pk, 512));
+
+            // Fused TryCreateSplitEventTriple agrees with TryCreateEventTriple and rejects out-of-window splits
+            var pre = new SplitVertexPrecomp(pi, pj, -10.0, 40.0, -10.0, 30.0, 512);
+            Assert.Equal(ExactSignResult.Negative, TryCreateSplitEventTriple(pre, pk, 0.0, 100.0, 512, out EventTriple splitEv));
+            Assert.False(splitEv.HasXY);
+            Assert.Equal(ExactSignResult.Zero, CompareEventTimes(eager, splitEv, 512));
+            Assert.Equal(ExactSignResult.Positive, SameEventPointAtEqualTime(eager, splitEv, 512));
+
+            // Out-of-window rejection when tMaxHi < exact time or tMinLo > exact time
+            Assert.NotEqual(ExactSignResult.Negative, TryCreateSplitEventTriple(pre, pk, 0.0, eager.TimeInterval.Lo * 0.5, 512, out _));
+            Assert.NotEqual(ExactSignResult.Negative, TryCreateSplitEventTriple(pre, pk, eager.TimeInterval.Hi * 2.0, 100.0, 512, out _));
+        }
     }
 }

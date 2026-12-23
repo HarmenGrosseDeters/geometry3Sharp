@@ -1070,7 +1070,7 @@ namespace g3
                 int dEnd = Det2Sign(pEdge, pEnd);
                 if (dStart == 0 || dEnd == 0) return true;
 
-                ExactSignResult mSign = TryCreateEventTriple(pStart, pEdge, pEnd, maxRadicalBits, out EventTriple triple);
+                ExactSignResult mSign = TryCreateEventTriple(pStart, pEdge, pEnd, maxRadicalBits, out EventTriple triple, computeXY: false);
                 if (mSign == ExactSignResult.Undecidable) {
                     predicateUndecidable = true;
                     undecidableReason = "Exact denominator sign for edge event exceeded radical precision budget.";
@@ -1548,13 +1548,9 @@ namespace g3
 
                 RoofPlane pk = target.Plane;
 
-                // O(1) certified double-interval rejection (no division, no BigInteger, zero false positives)
-                if (pre.CanCertifyRejectSplit(pk, tMinLo, tMaxHi))
-                    return true;
-
-                // Necessary condition for reflex vertex v = (pi, pj) (D_ij < 0) approaching edge pk from its inward side:
-                // n_k . v - 1 = -M_ijk / (L_k * D_ij) < 0  <=>  M_ijk < 0.
-                ExactSignResult mSign = TryCreateEventTriple(pi, pj, pk, maxRadicalBits, out EventTriple triple);
+                // Fused O(1) certified rejection + time-only EventTriple creation (reuses pre.Ux/Uy/UL/X0/Y0 once,
+                // skips X/Y interval divisions until needed).
+                ExactSignResult mSign = TryCreateSplitEventTriple(pre, pk, tMinLo, tMaxHi, maxRadicalBits, out EventTriple triple);
                 if (mSign == ExactSignResult.Undecidable) {
                     predicateUndecidable = true;
                     undecidableReason = "Exact split-event denominator exceeded radical precision budget.";
@@ -1564,9 +1560,20 @@ namespace g3
 
                 // Global upper bound & outer bounding-box filter (100% conservative using certified intervals)
                 if (triple.TimeInterval.Lo > tGlobalMax) return true;
-                if (triple.XInterval.Hi < bboxMinX || triple.XInterval.Lo > bboxMaxX ||
-                    triple.YInterval.Hi < bboxMinY || triple.YInterval.Lo > bboxMaxY)
-                    return true;
+                if (pre.HasFiniteRay) {
+                    ExactInterval xIv = pre.X0 + triple.TimeInterval * pre.Vx;
+                    ExactInterval yIv = pre.Y0 + triple.TimeInterval * pre.Vy;
+                    if (xIv.Hi < bboxMinX || xIv.Lo > bboxMaxX ||
+                        yIv.Hi < bboxMinY || yIv.Lo > bboxMaxY)
+                        return true;
+                    triple = WithEventXY(triple, xIv, yIv);
+                } else {
+                    ComputeEventXY(triple, out ExactInterval xIv, out ExactInterval yIv);
+                    if (xIv.Hi < bboxMinX || xIv.Lo > bboxMaxX ||
+                        yIv.Hi < bboxMinY || yIv.Lo > bboxMaxY)
+                        return true;
+                    triple = WithEventXY(triple, xIv, yIv);
+                }
 
                 // Must be >= birth time / current time, and strictly after cursor (SplitCursorTime, SplitCursorEdgeId)
                 if (v.HasSplitCursor) {
@@ -1806,12 +1813,18 @@ namespace g3
                     return SplitHitKind.None;
                 }
 
-                ExactSignResult sStartRaw = EvaluatePlaneAtEvent(pStart, ev, maxRadicalBits);
+                EventTriple evXY = ev;
+                if (!evXY.HasXY) {
+                    ComputeEventXY(evXY, out ExactInterval ex, out ExactInterval ey);
+                    evXY = WithEventXY(evXY, ex, ey);
+                }
+
+                ExactSignResult sStartRaw = EvaluatePlaneAtEvent(pStart, evXY, maxRadicalBits);
                 if (sStartRaw == ExactSignResult.Undecidable) { undecidable = true; return SplitHitKind.None; }
                 int sStart = (int)sStartRaw * dStart;
                 if (sStart < 0) return SplitHitKind.None;
 
-                ExactSignResult sEndRaw = EvaluatePlaneAtEvent(pEnd, ev, maxRadicalBits);
+                ExactSignResult sEndRaw = EvaluatePlaneAtEvent(pEnd, evXY, maxRadicalBits);
                 if (sEndRaw == ExactSignResult.Undecidable) { undecidable = true; return SplitHitKind.None; }
                 int sEnd = (int)sEndRaw * dEnd;
                 if (sEnd < 0) return SplitHitKind.None;
