@@ -75,6 +75,13 @@ def plan(out, dataset, modules, count, meta_shard, min_faces, max_faces, shard, 
     """the cases of this shard; meta/paths/names are only injected by the tests (no network)"""
     cases = []
     if dataset == "objaverse":
+        # probe of #3248: the 80 largest web models of the PrintPrep sample whose repair ends in the grid, instead of the random list
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "pair_count_ids.csv"), newline="", encoding="utf-8") as f:
+            for r in list(csv.DictReader(f))[:count or None]:
+                if not UID.fullmatch(r["uid"]) or not OBJAVERSE_PATH.fullmatch(r["path"]):
+                    sys.exit("bad row in pair_count_ids.csv")
+                cases.append({"case": f"{r['uid']}-repair", "id": r["uid"], "module": "repair", "tris": int(r["tris"]), "path": r["path"]})
+    elif dataset == "objaverse":
         if meta is None:
             meta, paths = objaverse_source(meta_shard)
         sel = select_objaverse(meta, paths, min_faces, max_faces)

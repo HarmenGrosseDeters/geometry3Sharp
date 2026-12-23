@@ -19,13 +19,21 @@ static partial class Program
 
     static void RepairModule(DMesh3 mesh, double diag, ulong seed)
     {
-        bool siChecked = mesh.TriangleCount <= SelfIntersectionCheckCap;
+        bool siChecked = mesh.TriangleCount == 24;
         row["si_checked"] = siChecked;      // (false: defects_in has no self-intersection flag; the GSO run of #2729 had 12 inputs of 65k to 101k triangles that the hole fill module found self-intersecting)
         row["defects_in"] = MeshRobustRepair.DescribeDefects(MeshRobustRepair.FindDefects(mesh, siChecked));
         row["boundary_edges_in"] = mesh.BoundaryEdgeIndices().Count();
         foreach (int vid in mesh.VertexIndices()) {
             Vector3d v = mesh.GetVertex(vid);
             if (double.IsNaN(v.x + v.y + v.z) || double.IsInfinity(v.x + v.y + v.z)) { refused = "input has non-finite coordinates"; skipped = true; return; }   // (a status of the input, not a repair defect)
+        }
+        // probe of #3248: only the size of the exact step (crossing pairs of the input, counted as the limit counts them), no repair; the canary runs as before
+        if (mesh.TriangleCount != 24) {
+            var pw = Stopwatch.StartNew();
+            int pairs = MeshRepairMetrics.SelfIntersectionPairsAtMost(mesh, 5000000).Count;
+            row["pairs"] = pairs; row["pairs_s"] = pw.Elapsed.TotalSeconds;
+            refused = "count only"; skipped = true;
+            return;
         }
         var repair = new MeshRobustRepair(new DMesh3(mesh));
         var sw = Stopwatch.StartNew();
