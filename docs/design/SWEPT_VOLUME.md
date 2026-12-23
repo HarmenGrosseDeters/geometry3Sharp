@@ -95,6 +95,7 @@ If the caller passes a multi-body tool whose shells overlap ($w_M(x) \ge 2$ some
 A sweep along an axis stacks its caps and wall strips in few planes. The arrangement cuts all of them against each other: about $n^2$ pieces for $n$ strips.
 `ExactMeshPlaneNet` replaces the triangles of a plane that is normal to an axis or along one, with at least 16 of them, by a triangulation of their sum. Each region is in it
 once, with the number of times that the triangles cover it, counted with their orientation. `ExactMeshBoolean.TriangleWeights` (internal) takes these numbers.
+Only `Compute` does this; `BuildExactSweepCycle` and `ToExactMesh` give the plain cycle.
 
 **Why the solid does not change.** The old and the new chain lie in the plane and have the same boundary, edge for edge. Their difference is a closed chain in a plane,
 and its winding number is 0 at every point off the plane. So $w$ is the same everywhere off the plane, whatever was rounded inside it: the crossings that the 2D
