@@ -52,7 +52,7 @@ A fixed count of 7 passes is a good start for a target near the input's edge len
 
 ### Thin parts need kept features
 
-A plain `Remesher` without kept features and borders eats thin parts away from their edges, also with a projection target. `KeepNarrowGaps` (on by default) slows this down: thin plates (0.1 to 1.5 edges thick) keep 83 to 99 % of their volume in 7 passes instead of 14 to 94 %. With false, ten Thingi10K models with walls thinner than the target edge length lost 28 to 98 %, and three of the results had no defect that a check of the mesh could find (#3454). One call keeps such parts:
+A plain `Remesher` without kept features and borders eats thin parts away from their edges, also with a projection target. `KeepNarrowGaps` (on by default) slows this down: thin plates (0.1 to 1.5 edges thick, 10 and 20 edges wide) keep 83 to 99 % of their volume in 7 passes instead of 14 to 94 %; smaller ones lose more (about 4 edges wide: down to 57 %). With false, ten Thingi10K models with walls thinner than the target edge length lost 28 to 98 %, and three of the results had no defect that a check of the mesh could find (#3454). One call keeps such parts:
 
 ```csharp
 GuardedRemesh.Remesh(mesh, edgeLength, out GuardedRemeshReport report);      // (in place)
