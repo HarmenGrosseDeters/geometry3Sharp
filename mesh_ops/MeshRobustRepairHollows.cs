@@ -188,7 +188,7 @@ namespace gs
         {
             var gaps = new ThinGaps(result);
             for (int k = 0; k < shells.Length; ++k)
-                shells[k].Thin = shells[k].Kind == Kinds.HollowFilled && gaps.Contains(reading, shells[k].Triangles);
+                shells[k].Thin = shells[k].Kind == Kinds.HollowFilled && gaps.Contains(reading, shells[k].Triangles, out _);
         }
 
         /// <summary>
@@ -211,10 +211,10 @@ namespace gs
             }
 
             /// <summary> triangles: the shell, triangles of mesh (joined or with their own corners) </summary>
-            public bool Contains(DMesh3 mesh, IEnumerable<int> triangles)
+            public bool Contains(DMesh3 mesh, IEnumerable<int> triangles, out Vector3d inside)
             {
                 var own = new DMeshAABBTree3(new DSubmesh3(mesh, triangles).SubMesh, true);
-                if (is_thin(own, all, out Vector3d inside) == false)        // (nearly every hollow space)
+                if (is_thin(own, all, out inside) == false)        // (nearly every hollow space)
                     return false;
                 if (bodies == null) {
                     bodies = new MeshConnectedComponents(result);

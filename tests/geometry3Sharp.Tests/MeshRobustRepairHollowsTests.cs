@@ -1000,6 +1000,9 @@ namespace geometry3Sharp.Tests
                 MeshRobustRepairHollows.Counts c = MeshRobustRepairHollows.Count(Invariance.Transformed(hollow, sim), Invariance.Transformed(twice, sim), Invariance.Transformed(body, sim));
                 Assert.Equal(sim.Name + " 0 1", sim.Name + " " + c.Filled + " " + c.Unclear);
             }
+            // the weld has turned the wall itself: the file has its other side, nothing is counted
+            MeshRobustRepairHollows.Count(hollow, Joined(Box(0, 5, 4), Ball(0, 1, true)), body, out int turnedFilled, out int turnedUnclear);
+            Assert.Equal("0 0", turnedFilled + " " + turnedUnclear);
             // the result has the space: nothing is filled
             MeshRobustRepairHollows.Count(hollow, twice, hollow, out int filled, out int unclear);
             Assert.Equal("0 0", filled + " " + unclear);
@@ -1010,6 +1013,8 @@ namespace geometry3Sharp.Tests
 
         /// <summary> triangles with their own corners: the wall of a gap is then a separate part, which the check for lost parts must not ask for where the gap may be filled </summary>
         [Theory]
+        [InlineData(1e-8, true)]
+        [InlineData(0.3e-4, true)]
         [InlineData(0.9e-4, true)]
         [InlineData(1.1e-4, false)]
         public void AGapAtRoundingLevel_OfLooseTriangles_IsNoLostPart(double thickness, bool passes)
@@ -1026,7 +1031,8 @@ namespace geometry3Sharp.Tests
             // (the same plate as a body in the body is no hollow space: not counted as one)
             r.Mesh = Loose(Joined(Box(0, 5, 4), Ball(4.8, 0.5, true), Reversed(TiltedGap(thickness))));
             Assert.False(r.Apply());
-            Assert.Equal(MeshRobustRepair.LostSeparatePart, r.ResultReason);
+            if (thickness > 0.5e-4)      // (thinner: named an open part)
+                Assert.Equal(MeshRobustRepair.LostSeparatePart, r.ResultReason);
             Assert.Equal("0 0", r.HollowSpacesFilled + " " + r.ThinHollowSpacesFilled);
             // a real space beside it is still asked for
             r.Mesh = Loose(Joined(Box(0, 5, 4), Ball(4.8, 0.5, true), TiltedGap(thickness), Ball(-3.5, 0.05, false)));

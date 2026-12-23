@@ -1285,8 +1285,9 @@ namespace gs
             var thinWalls = new List<AxisAlignedBox3d>();
             if (lost != null) {
                 var gaps = new MeshRobustRepairHollows.ThinGaps(Mesh);
+                DMeshAABBTree3 partsTree = null;
                 lost = MeshRobustRepairLostParts.FirstLost(parts, Mesh, part => {
-                    if (partKind.Of(part.Triangles, part.Diagonal) != MeshRobustRepairLostPartKind.Kind.Hollow || gaps.Contains(partsInput, part.Triangles.FindAll(partsInput.IsTriangle)) == false)
+                    if (gaps.Contains(partsInput, part.Triangles.FindAll(partsInput.IsTriangle), out Vector3d inside) == false || Math.Abs((partsTree = partsTree ?? new DMeshAABBTree3(partsInput, true)).FastWindingNumber(inside)) > 0.5)
                         return false;
                     thinWalls.Add(part.Bounds);
                     return true;
