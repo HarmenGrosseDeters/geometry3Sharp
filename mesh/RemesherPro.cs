@@ -273,12 +273,14 @@ namespace gs
             //SmoothSpeedT = 0;
             //MinEdgeLength = MinEdgeLength * 0.1;
             //EnableFlips = false;
+            object volumeBefore = begin_unguarded_volume();
             for (int k = 0; k < nTuneIterations; ++k) {
                 if (Cancelled())
                     break;
                 TrackedFaceProjectionPass();
                 //RemeshIteration();
             }
+            end_unguarded_volume(volumeBefore);
 
             SmoothSpeedT = smooth_speed;
             UseFaceAlignedProjection = save_use_face_aligned;

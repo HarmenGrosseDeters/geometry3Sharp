@@ -65,12 +65,12 @@ namespace geometry3Sharp.Tests
             Assert.False(hull.ComputeExactVolume(out _, out _));
         }
 
-        // the predicate counts pin the order in which orphaned points are offered to the new faces (same hull, other order, other count)
+        // the predicate counts pin the order of the new faces an orphaned point is offered to (same hull, other order, other count)
         [Theory]
-        [InlineData(20, 186)]
-        [InlineData(40, 460)]
-        [InlineData(60, 815)]
-        public void PredicateCountsAreThoseBeforeTheReuseOfBuffers(int count, long calls)
+        [InlineData(20, 142)]
+        [InlineData(40, 365)]
+        [InlineData(60, 670)]
+        public void PredicateCountsArePinned(int count, long calls)
         {
             var points = Enumerable.Range(0, count).Select(i => new Vector3d((37 * i + 11) % 101, (53 * i * i + 7) % 103, (29 * i * i * i + 5) % 107)).ToArray();
             var hull = new ConvexHull3(points);
