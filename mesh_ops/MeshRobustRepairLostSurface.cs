@@ -52,7 +52,8 @@ namespace gs
             if (ResultLosses == Losses.None)
                 return true;
             DMesh3 reference = OrientedReference(given) ?? given;
-            var space = new MeshRobustRepairFilledSpace(given);
+            // (a welded input is its own reference: there parts that are inside out, but no cavities, are still to be turned)
+            var space = new MeshRobustRepairFilledSpace(given, ReferenceEquals(reference, given) ? WindingContouring.OrientedCopy(given) : reference);
             ShapeLoss best;
             if (shape_loss(given, reference, space, Mesh, LostSurfaceShare, out best) == false)
                 return false;
@@ -116,6 +117,8 @@ namespace gs
                 c.RefuseWrapMissingVolume = true;
                 // (the triangles of the file need not be connected: each would be a hole to fill)
                 c.WrapFillLoopAlphas = 0;
+                // (a file of few triangles gets a coarse alpha in the default wrap, which moves the surface by more than this option allows)
+                c.SmallInputWrapTriangles = 0;
                 c.wrapAlphaScale = factor;
                 c.WrapAlphaEscalation = factor;
                 c.phase_timer.Start();
@@ -184,8 +187,8 @@ namespace gs
 
     /// <summary>
     /// The empty space of an input that a repair result fills, as a share of the result's solid (MeshRobustRepair.RepairLostSurface). The counterpart of MeshRobustRepairWrapVolume. A point is
-    /// empty in the input if its |generalized winding number| is at most Winding, at least a quarter of the rays from it leave without a hit, and it is farther than Tolerance from the
-    /// surface (a wrap has a wall thickness, and gives a single sheet one). A hollow wound along with its body has the winding number 2: the file does not say that it is empty
+    /// empty in the input if its |generalized winding number| is at most Winding in the file as given and in the oriented reference, either at least a quarter of the rays from it leave without a hit (open space) or at most a quarter of them cross
+    /// the surface an odd number of times (a closed hollow), and it is farther than Tolerance from the surface (a wrap has a wall thickness, and gives a single sheet one). A hollow wound along with its body has the winding number 2: the file does not say that it is empty
     /// </summary>
     internal sealed class MeshRobustRepairFilledSpace
     {
@@ -195,15 +198,16 @@ namespace gs
 
         internal readonly double Tolerance;
         readonly AxisAlignedBox3d box;
-        readonly DMeshAABBTree3 tree;
+        readonly DMeshAABBTree3 tree, referenceTree;
         readonly sbyte[] empty = new sbyte[Grid * Grid * Grid];     // (0 not asked yet, 1 empty, -1 not)
         readonly Vector3d[] rays = MeshRobustRepairWrapVolume.directions();
 
-        internal MeshRobustRepairFilledSpace(DMesh3 given)
+        internal MeshRobustRepairFilledSpace(DMesh3 given, DMesh3 reference)
         {
             box = MeshRepairMetrics.TriangleBounds(given);
             Tolerance = RelativeTolerance * box.DiagonalLength;
             tree = MeshRobustRepairWrapVolume.tree(given, box.Center);
+            referenceTree = ReferenceEquals(given, reference) ? tree : MeshRobustRepairWrapVolume.tree(reference, box.Center);
         }
 
         internal double FilledShare(DMesh3 result)
@@ -241,14 +245,21 @@ namespace gs
         {
             if (!(Math.Abs(tree.FastWindingNumber(q)) <= Winding))
                 return false;
+            // (two bodies that overlap, one of them inside out, cancel in the file as given, not in the oriented reference)
+            if (referenceTree != tree && !(Math.Abs(referenceTree.FastWindingNumber(q)) <= Winding))
+                return false;
             double d2;
             if (tree.FindNearestTriangle(q, out d2, Tolerance) != DMesh3.InvalidID)
                 return false;
-            int free = 0;
-            foreach (Vector3d r in rays)
-                if (tree.FindNearestHitTriangle(new Ray3d(q, r)) == DMesh3.InvalidID)
+            int free = 0, odd = 0;
+            foreach (Vector3d r in rays) {
+                int hits = tree.FindAllHitTriangles(new Ray3d(q, r));
+                if (hits == 0)
                     free++;
-            return 4 * free >= rays.Length;
+                odd += hits & 1;
+            }
+            // (open to the outside, or a closed hollow: a solid whose parts are turned both ways can have the winding number 0 too, but is left by odd numbers)
+            return 4 * free >= rays.Length || 4 * odd <= rays.Length;
         }
     }
 }
