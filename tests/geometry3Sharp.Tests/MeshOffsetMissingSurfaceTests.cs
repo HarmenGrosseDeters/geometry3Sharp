@@ -540,6 +540,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, on.Attempts);       // (with finer cells)
         }
 
+        // the result without the finer cells says of itself what the run with the option off says, also when computed again on the same instance.
+        // 706 and 357: from the attempt with finer cells; 1890: from a later grid
+        [Theory]
+        [InlineData(706)] [InlineData(357)] [InlineData(1890)]
+        public void FarFromTheOrigin_TheResultWithoutFinerCells_ReportsWhatIsMissing(int seed)
+        {
+            DMesh3 m = FarBlockWithPlate(seed);
+            MeshOffset off = Run(new DMesh3(m), -0.25, true, false, set: o => o.CellSize = 0.125), on = Run(m, -0.25, true, true, set: o => { o.CellSize = 0.125; o.MaxAttempts = seed == 1890 ? 4 : 1; });
+            for (int round = 0; round < 2; ++round) {
+                Assert.Equal("self-intersecting", on.RefineRejectReason);
+                Assert.Equal(1, on.MissingRefineFactor);
+                Assert.True(on.Result.IsSameMesh(off.Result, true));
+                Assert.Equal((off.SurfaceComplete, off.BandCertified, off.MissingBound, off.MissingPoints, off.BandDeviation, off.UncertifiedTriangles),
+                    (on.SurfaceComplete, on.BandCertified, on.MissingBound, on.MissingPoints, on.BandDeviation, on.UncertifiedTriangles));
+                on.Compute();
+            }
+            Assert.False(off.SurfaceComplete);
+        }
+
         // Far from the origin a time limit can end in any attempt: a Success is always free of crossings, and where the limit was enough for the run with the option off there is
         // a result. 706: the first grid is free without the finer cells only; 884: not even that, the second grid is
         [Theory]
