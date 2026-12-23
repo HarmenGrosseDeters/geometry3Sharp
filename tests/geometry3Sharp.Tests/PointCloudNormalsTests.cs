@@ -608,6 +608,26 @@ namespace geometry3Sharp.Tests
             Assert.True(pn.ConfidentFraction >= pn.MinConfidentFraction, "refused by the count of the points alone: the test does not reach the area check");
         }
 
+        // a hollow ball, wall 0.3, with 3 % of the points on the outer side: the wrap only puts a bubble around each of them, they are too
+        // few for the count and lie too far apart to count as area one by one, but together they are a surface (#3529)
+        [Theory]
+        [MemberData(nameof(SimilarityNames))]
+        public void VeryFewOuterPoints_OfAThickWall_IsNotASuccess(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            var rnd = new Random(1);
+            var pts = new List<Vector3d>();
+            for (int i = 0; i < 6000; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 2 * Math.PI * rnd.NextDouble(), r = Math.Sqrt(1 - z * z);
+                var d = new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z);
+                pts.Add(s.Apply(rnd.NextDouble() < 0.03 ? d : 0.7 * d));
+            }
+            var pn = new PointCloudNormals(pts);
+            Assert.False(pn.Compute());
+            Assert.Equal(PointCloudNormals.NormalsStatus.AmbiguousOrientation, pn.Status);
+            Assert.True(pn.ConfidentFraction >= pn.MinConfidentFraction, "refused by the count of the points alone");
+        }
+
         // stray points all around a solid: they are never confident and far from everything, but they stand for no area
         [Theory]
         [InlineData(0.03)]

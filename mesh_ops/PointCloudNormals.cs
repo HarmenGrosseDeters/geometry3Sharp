@@ -64,6 +64,10 @@ namespace gs
     /// distance to its 6th neighbour (at most 16 times the median's): a sparsely sampled part holds few points but much area
     /// (AmbiguousOrientation, #3465).
     ///
+    /// A wall with very few points on one side is refused too if the points the wrap only bubbles around form a surface of their own
+    /// (#3529). Not detected: a wall thinner than the point spacing of its sparse side; the dense side can then come out inverted
+    /// with Success.
+    ///
     /// Limits: a surface that is not the boundary of a solid has no outside (an open sheet, a wall thinner than about
     /// 2 * (Alpha + Offset) * ProbeFactor); its points are reported as not confident. Holes larger than Alpha that the wrap enters
     /// make the points near them not confident. Normals of points whose neighbourhood is degenerate (coincident or collinear
@@ -367,7 +371,8 @@ namespace gs
             }
             else if (!AlphaConditionMet) Status = NormalsStatus.AlphaBelowCondition;
             else if (ConfidentFraction < MinConfidentFraction || toScanner == null
-                && ConfidentShareByArea(d6, map, tree, unit) < Math.Min(MinConfidentShareByArea, MinConfidentFraction))
+                && (ConfidentShareByArea(d6, map, tree, unit) < Math.Min(MinConfidentShareByArea, MinConfidentFraction)
+                    || ConfidentShareBesideBubbles(d6, map, pts, unit) < Math.Min(MinConfidentShareByArea, MinConfidentFraction)))
                 Status = NormalsStatus.AmbiguousOrientation;
             else Status = NormalsStatus.Success;
             return Status == NormalsStatus.Success;
@@ -391,6 +396,67 @@ namespace gs
             }
             return total > 0 ? confidentArea / total : 0;
         }
+
+        // A wall with very few points on one side: the wrap follows the dense side and only puts a small bubble around each point of
+        // the sparse one. Those points are not confident, lie far apart (so they look stray to the area check) and are few. Among
+        // themselves they still lie on a surface (their tangent planes agree), whose area is the square of the distance to the 6th of them.
+        double ConfidentShareBesideBubbles(double[] d6, int[] map, Vector3d[] pts, Vector3d[] unit)
+        {
+            if (Wrap == null) return 1;
+            MeshConnectedComponents parts = new MeshConnectedComponents(Wrap);
+            parts.FindConnectedT();
+            int[] part = new int[Wrap.MaxTriangleID];
+            double[] area = new double[parts.Count];
+            for (int c = 0; c < parts.Count; ++c)
+                foreach (int t in parts.Components[c].Indices) { part[t] = c; area[c] += Wrap.GetTriArea(t); }
+            double largest = area.Length > 0 ? area.Max() : 0;
+
+            DMeshAABBTree3 tree = null;
+            List<Vector3d> loose = new List<Vector3d>();
+            bool[] seen = new bool[unit.Length];
+            for (int i = 0; i < map.Length; ++i) {
+                int u = map[i];
+                if (Confident[i] || seen[u]) continue;
+                seen[u] = true;
+                if (tree == null) tree = new DMeshAABBTree3(Wrap, true);
+                int t = tree.FindNearestTriangle(pts[u]);
+                if (t != DMesh3.InvalidID && area[part[t]] < BubbleArea * largest)
+                    loose.Add(unit[u]);
+            }
+            if (loose.Count < MinSheetPoints) return 1;
+
+            // on a surface, neighbouring points agree on their tangent plane; stray points in a volume do not
+            Vector3d[] points = loose.ToArray();
+            PointTree near = new PointTree(points);
+            Work work = new Work(SpacingNeighbour + 1);
+            Vector3d[] axes = new Vector3d[points.Length];
+            int[] neighbours = new int[points.Length * (SpacingNeighbour + 1)];
+            double looseArea = 0, confidentArea = 0;
+            int flat = 0;
+            for (int i = 0; i < points.Length; ++i) {
+                near.Nearest(i, SpacingNeighbour + 1, work.Index, work.Dist2);
+                axes[i] = PcaAxis(points, work.Index, SpacingNeighbour + 1, work.Solver, out double lambdaMin, out bool degenerate);
+                if (degenerate || lambdaMin <= SheetFlatness * work.Dist2[SpacingNeighbour]) ++flat;
+                Array.Copy(work.Index, 0, neighbours, i * (SpacingNeighbour + 1), SpacingNeighbour + 1);
+                looseArea += work.Dist2[SpacingNeighbour];
+            }
+            int pairs = 0, agree = 0;
+            for (int i = 0; i < neighbours.Length; ++i) {
+                int u = i / (SpacingNeighbour + 1), v = neighbours[i];
+                if (u == v) continue;
+                ++pairs;
+                if (Math.Abs(axes[u].Dot(axes[v])) > SameTangentCosine) ++agree;
+            }
+            if (agree < SurfaceAgreement * pairs || flat < SurfaceFlat * points.Length) return 1;
+            double median = Median(d6.ToArray()), cap = AreaWeightCap * median * median;
+            for (int i = 0; i < map.Length; ++i)
+                if (Confident[i]) confidentArea += Math.Min(d6[map[i]] * d6[map[i]], cap);
+            return confidentArea + looseArea > 0 ? confidentArea / (confidentArea + looseArea) : 1;
+        }
+
+        const double BubbleArea = 0.02, SameTangentCosine = 0.8, SurfaceAgreement = 0.75;
+        const int MinSheetPoints = 40;
+        const double SheetFlatness = 0.025, SurfaceFlat = 0.6;
 
         // the point and its 6 nearest neighbours fill a volume rather than lie flat, or the point is far from most of them on their
         // own spacing: a stray point beside a sparsely sampled body has its neighbours on a small patch of it, which looks flat
