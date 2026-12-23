@@ -136,9 +136,18 @@ namespace g3
             // add charts one at a time with one Lloyd iteration each, then converge with the full iterations
             maxAngleDeg = 0;
             bool final = false;
+            // from batchFrom charts on: a pass regrows only the charts that got a new seed (their triangles stay connected
+            // to one of the two seeds), and everything again when the chart count has grown by a quarter
+            List<int> changed = null;
+            int lastFull = 0;
+            int[] owner = labels;
+            Action regrow = () => {
+                if (changed == null || final) grow(seeds, nbr, owner, cost);
+                else growIn(changed, seeds, nbr, owner, cost);
+            };
             while (true) {
                 for (int iter = 0; iter < (final ? Math.Max(1, lloydIterations) : 1); ++iter) {
-                    grow(seeds, nbr, labels, cost);
+                    regrow();
                     // update the proxies, then the seeds (triangle of least cost in each chart)
                     int K = seeds.Count;
                     var sumN = new Vector3d[K]; var sumC = new Vector3d[K]; var sumA = new double[K];
@@ -159,7 +168,7 @@ namespace g3
                         if (c < bestCost[labels[t]]) { bestCost[labels[t]] = c; seeds[labels[t]] = t; }
                     }
                 }
-                grow(seeds, nbr, labels, cost);
+                regrow();
 
                 // worst triangle: largest normal deviation (ties, eg in a flat chart: farthest from the seed);
                 // slivers (eg from marching cubes) have arbitrary normals and do not count
@@ -195,6 +204,9 @@ namespace g3
                         }
                 }
                 int batch = worstAngle >= 1e-3 && seeds.Count >= batchFrom ? Math.Min(seeds.Count / 64, maxCharts - seeds.Count) : 1;
+                bool near = worstAngle >= 1e-3 && seeds.Count >= batchFrom && 4 * seeds.Count < 5 * lastFull;
+                if (!near) lastFull = seeds.Count;
+                int old = seeds.Count, worstChart = labels[worst];
                 List<int> more = batch > 1 ? worstPerChart(seeds, pN, nrm, cen, area, sliverArea, labels, maxNormalAngleDeg, labels[worst], batch - 1) : null;
                 seeds.Add(worst);
                 pN.Add(nrm[worst]); pC.Add(cen[worst]);
@@ -203,6 +215,13 @@ namespace g3
                         seeds.Add(t);
                         pN.Add(nrm[t]); pC.Add(cen[t]);
                     }
+                changed = null;
+                if (near) {
+                    changed = new List<int> { worstChart };
+                    if (more != null)
+                        foreach (int t in more) changed.Add(labels[t]);
+                    for (int k = old; k < seeds.Count; ++k) changed.Add(k);
+                }
             }
             return seeds.Count;
         }
@@ -246,6 +265,29 @@ namespace g3
                 labels[seeds[k]] = k;
             }
             for (int k = 0; k < seeds.Count; ++k)
+                foreach (int m in nbr[seeds[k]])
+                    if (labels[m] < 0) heap.Push(cost(m, k), m, k);
+            double c; int t0, k0;
+            while (heap.Pop(out c, out t0, out k0)) {
+                if (labels[t0] >= 0) continue;
+                labels[t0] = k0;
+                foreach (int m in nbr[t0])
+                    if (labels[m] < 0) heap.Push(cost(m, k0), m, k0);
+            }
+        }
+
+        // as grow, for the charts in `changed` only: their triangles are given out again among their seeds
+        static void growIn(List<int> changed, List<int> seeds, int[][] nbr, int[] labels, Func<int, int, double> cost)
+        {
+            var isChanged = new bool[seeds.Count];
+            foreach (int k in changed) isChanged[k] = true;
+            int n = labels.Length;
+            for (int t = 0; t < n; ++t)
+                if (labels[t] >= 0 && isChanged[labels[t]]) labels[t] = -1;
+            var heap = new GrowHeap(1024);
+            foreach (int k in changed)
+                labels[seeds[k]] = k;
+            foreach (int k in changed)
                 foreach (int m in nbr[seeds[k]])
                     if (labels[m] < 0) heap.Push(cost(m, k), m, k);
             double c; int t0, k0;
