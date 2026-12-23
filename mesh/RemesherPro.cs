@@ -129,7 +129,8 @@ namespace gs
             bool taken = false;
             modified_edges_lock.Enter(ref taken);
 
-            modified_edges.Add(eid);
+            if (modified_edges != null)         // (null after an undone pass: the next iteration takes all edges)
+                modified_edges.Add(eid);
 
             modified_edges_lock.Exit();
         }
@@ -728,12 +729,19 @@ namespace gs
             // under min/max edge length thresholds
             gParallel.ForEachSmall(mesh.VertexIndices(), (vID) => {
                 vModifiedV[vID] = false;
-                if (!(vBufferVWeights[vID] > 0))     // (weights are areas: no absolute threshold)
-                    return;
                 if (vertex_is_constrained(vID))
                     return;
                 if (VertexControlF != null && (VertexControlF(vID) & VertexControl.NoProject) != 0)
                     return;
+                if (!(vBufferVWeights[vID] > 0)) {   // (weights are areas: no absolute threshold)
+                    // the target faces the other way everywhere around the vertex, eg because it was smoothed past the middle of a thin wall: no projection
+                    // brings it back, so the smoothing step is taken back as for a refused projection (#3338)
+                    if (beforeSmoothing != null && beforeSmoothing.TryGetValue(vID, out Vector3d was)) {
+                        vModifiedV[vID] = true;
+                        vBufferV[vID] = was;
+                    }
+                    return;
+                }
 
                 Vector3d curpos = mesh.GetVertex(vID);
                 Vector3d projPos = vBufferV[vID] / vBufferVWeights[vID];
@@ -759,7 +767,7 @@ namespace gs
 
 
             // update vertices
-            ApplyVertexBuffer(true);
+            apply_projection_buffer(true);
         }
 
 
