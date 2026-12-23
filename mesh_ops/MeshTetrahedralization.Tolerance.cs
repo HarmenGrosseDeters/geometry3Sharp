@@ -83,7 +83,7 @@ namespace gs
             // in the frame where the diagonal is in [1, 2): the same steps at every scale by a power of 2
             double diagonal = given.GetBounds().DiagonalLength;
             if (!(diagonal > 0) || double.IsInfinity(diagonal)) return refuse("the input has no size");
-            int exponent = MeshAlphaWrap.Pow2Exp(diagonal);
+            int exponent = Pow2Exp(diagonal);
             var m = new DMesh3(given, true);
             foreach (int v in m.VertexIndices()) {
                 Vector3d p = m.GetVertex(v), q = new Vector3d(ExactPoint3.ScaleB(p.x, -exponent), ExactPoint3.ScaleB(p.y, -exponent), ExactPoint3.ScaleB(p.z, -exponent));
