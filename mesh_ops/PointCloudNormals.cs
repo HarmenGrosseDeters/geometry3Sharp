@@ -64,8 +64,8 @@ namespace gs
     /// distance to its 6th neighbour (at most 16 times the median's): a sparsely sampled part holds few points but much area
     /// (AmbiguousOrientation, #3465).
     ///
-    /// A wall with very few points on one side is refused too if the points the wrap only bubbles around form a surface of their own
-    /// (#3529). Not detected: a wall thinner than the point spacing of its sparse side; the dense side can then come out inverted
+    /// A wall with very few points on one side is often refused too: if the points the wrap only bubbles around form a surface of
+    /// their own that lies outward of most of the confident ones (#3529). Not detected, among others: a wall thinner than the point spacing of its sparse side; the dense side can then come out inverted
     /// with Success.
     ///
     /// Limits: a surface that is not the boundary of a solid has no outside (an open sheet, a wall thinner than about
@@ -400,6 +400,7 @@ namespace gs
         // A wall with very few points on one side: the wrap follows the dense side and only puts a small bubble around each point of
         // the sparse one. Those points are not confident, lie far apart (so they look stray to the area check) and are few. Among
         // themselves they still lie on a surface (their tangent planes agree), whose area is the square of the distance to the 6th of them.
+        // It counts only if it lies outward of at least half of the confident area: a sparse floor or ring near an object does not.
         double ConfidentShareBesideBubbles(double[] d6, int[] map, Vector3d[] pts, Vector3d[] unit)
         {
             if (Wrap == null) return 1;
@@ -431,7 +432,7 @@ namespace gs
             Work work = new Work(SpacingNeighbour + 1);
             Vector3d[] axes = new Vector3d[points.Length];
             int[] neighbours = new int[points.Length * (SpacingNeighbour + 1)];
-            double looseArea = 0, confidentArea = 0;
+            double looseArea = 0, confidentArea = 0, squares = 0;
             int flat = 0;
             for (int i = 0; i < points.Length; ++i) {
                 near.Nearest(i, SpacingNeighbour + 1, work.Index, work.Dist2);
@@ -439,6 +440,7 @@ namespace gs
                 if (degenerate || lambdaMin <= SheetFlatness * work.Dist2[SpacingNeighbour]) ++flat;
                 Array.Copy(work.Index, 0, neighbours, i * (SpacingNeighbour + 1), SpacingNeighbour + 1);
                 looseArea += work.Dist2[SpacingNeighbour];
+                squares += work.Dist2[SpacingNeighbour];
             }
             int pairs = 0, agree = 0;
             for (int i = 0; i < neighbours.Length; ++i) {
@@ -448,15 +450,25 @@ namespace gs
                 if (Math.Abs(axes[u].Dot(axes[v])) > SameTangentCosine) ++agree;
             }
             if (agree < SurfaceAgreement * pairs || flat < SurfaceFlat * points.Length) return 1;
+            // the other side of an inverted wall lies outward of nearly every confident point; a floor or a wall beside an object
+            // only of the points on that side
             double median = Median(d6.ToArray()), cap = AreaWeightCap * median * median;
-            for (int i = 0; i < map.Length; ++i)
-                if (Confident[i]) confidentArea += Math.Min(d6[map[i]] * d6[map[i]], cap);
+            double radius = FacingRadius * Math.Sqrt(squares / points.Length), facingArea = 0;
+            for (int i = 0; i < map.Length; ++i) {
+                if (!Confident[i]) continue;
+                int u = map[i];
+                double weight = Math.Min(d6[u] * d6[u], cap);
+                confidentArea += weight;
+                // (the unit frame is within [-1, 1]^3: beyond 4 there is no point)
+                if (near.AnyInCylinder(unit[u], unit[u] + 4 * Normals[i], radius)) facingArea += weight;
+            }
+            if (facingArea < FacingShare * confidentArea) return 1;
             return confidentArea + looseArea > 0 ? confidentArea / (confidentArea + looseArea) : 1;
         }
 
         const double BubbleArea = 0.02, SameTangentCosine = 0.8, SurfaceAgreement = 0.75;
         const int MinSheetPoints = 40;
-        const double SheetFlatness = 0.025, SurfaceFlat = 0.6;
+        const double SheetFlatness = 0.025, SurfaceFlat = 0.6, FacingRadius = 0.7, FacingShare = 0.5;
 
         // the point and its 6 nearest neighbours fill a volume rather than lie flat, or the point is far from most of them on their
         // own spacing: a stray point beside a sparsely sampled body has its neighbours on a small patch of it, which looks flat
