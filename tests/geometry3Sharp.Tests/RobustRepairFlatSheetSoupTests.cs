@@ -157,6 +157,34 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void LargeSoupSolid_LeavesOutTheSameSet_WithoutATermForEveryTriangle()
+        {
+            // 800 open tetrahedra (2,400 triangles, each with as many open edges): the full sum has a term for every triangle at every query,
+            // 538 s for 93,604 queries on a real file of 181,000 loose triangles
+            DMesh3 m = OpenTetrahedra(5, 800);
+            MeshEditor.Append(m, RobustRepairCrossingSheetsFrameTests.Sheet((u, v) => new Vector3d(0.1, -1.6 + 3.2 * u, -1.6 + 3.2 * v), 3));
+            var rnd = new Random(11);
+            Func<Vector3d> pt = () => new Vector3d(rnd.NextDouble() * 3 - 1.5, rnd.NextDouble() * 3 - 1.5, rnd.NextDouble() * 3 - 1.5);
+            for (int i = 0; i < 400; ++i)
+                AddSoupTriangle(m, pt(), pt(), pt());
+            // (triangles that share their only corner inside: the side of a position is asked once and kept)
+            var solidTree = new DMeshAABBTree3(OpenTetrahedra(5, 800), true);
+            Vector3d apex = pt();
+            while (!(solidTree.WindingNumber(apex) > 0.8))
+                apex = pt();
+            int fan = m.MaxTriangleID;
+            for (int i = 0; i < 12; ++i)
+                AddSoupTriangle(m, apex, new Vector3d(4 + 0.1 * i, Math.Cos(0.5 * i), Math.Sin(0.5 * i)), new Vector3d(4 + 0.1 * i, Math.Cos(0.5 * i + 0.2), Math.Sin(0.5 * i + 0.2)));
+            HashSet<int> expected = ReferenceLeftOut(m);
+            Assert.InRange(expected.Count, 20, 400);
+            Assert.All(System.Linq.Enumerable.Range(fan, 12), t => Assert.Contains(t, expected));
+            MeshRobustRepair.WindingQueriesOfFlatSheets = SolidBooleanPipeline.ResultCheck.WindingNumber.FullSumsOfSide = 0;
+            Assert.Equal(expected.OrderBy(t => t), LeftOut(m).OrderBy(t => t));
+            long queries = MeshRobustRepair.WindingQueriesOfFlatSheets, full = SolidBooleanPipeline.ResultCheck.WindingNumber.FullSumsOfSide;
+            Assert.True(queries > 500 && full < 0.35 * queries, $"{full} full sums of {queries}");
+        }
+
+        [Fact]
         public void LeftOutSet_SomeSoupTrianglesStay_AndTheSheetAndCrossingOnesGo()
         {
             // the scene is not trivial: of the flat components some are left out (the sheet, soup triangles through the sphere) and some stay
