@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Collections;
 using System.Diagnostics;
+using System.Linq;
 
 namespace g3 {
 	public partial class Remesher
@@ -100,6 +101,8 @@ namespace g3 {
         protected object begin_inversion_guard()
         {
             guardRemovedVertices = null;
+            repeatPass = false;
+            release_changed_parts();
             if (RejectInvertingPasses == false)
                 return null;
             update_component_signs();
@@ -124,19 +127,95 @@ namespace g3 {
             if (componentChanged == false && signs.Counts.a == snapshot.Signs.Counts.a && signs.Counts.b == snapshot.Signs.Counts.b) {
                 count_volume(snapshot.Signs, signs);
                 signsCached = signs;
-                signsTimestamp = mesh.Timestamp;
+                signsTimestamp = heldTimestamp = mesh.Timestamp;
+                holdAttempts = 0;
                 return false;
             }
+            // (an attempt of CheckedPasses with the guard near the crossings only is repeated with the guard everywhere first)
+            bool hold = (inCheckedPass == false || guardRegion == null) && holdAttempts < MaxHoldAttempts && hold_inverting_parts(snapshot, signs, removed);
             count_volume(snapshot.Signs, snapshot.Signs);       // (undone: nothing is lost)
             mesh.Copy(snapshot.Mesh);
             signsCached = snapshot.Signs;
-            signsTimestamp = mesh.Timestamp;
+            signsTimestamp = heldTimestamp = mesh.Timestamp;
             if (constraints != null)
                 constraints.CopyFrom(snapshot.Constraints);
             PartOfVertex = snapshot.Parts;
             ModifiedEdgesLastPass = 0;
-            InvertingPassesRejected++;
+            repeatPass = hold;
+            holdAttempts = hold ? holdAttempts + 1 : 0;
+            if (hold == false)
+                InvertingPassesRejected++;
             OnPassRolledBack();
+            return true;
+        }
+
+        // a pass is repeated at most this often: each attempt visits the edges in another order (the ids of the new vertices differ), so another part can turn
+        // inside out in it. The parts found so far stay held in the next pass
+        const int MaxHoldAttempts = 5;
+        int holdAttempts;
+        private protected bool repeatPass;      // the pass that end_inversion_guard undid has to be repeated, with more parts held
+
+        // heldVertices is valid while the mesh is as the last guarded pass left it, and for the edge lengths of that pass
+        int heldTimestamp = -1;
+        Vector2d heldLengths;
+
+        /// <summary>
+        /// status: the number of closed parts that RejectInvertingPasses keeps as they are, because a pass turned them inside out or flattened them, while the
+        /// rest of the mesh is remeshed. They are tried again after a change of the mesh by the caller or of MinEdgeLength or MaxEdgeLength
+        /// </summary>
+        public int InvertingPartsHeld { get; private set; }
+
+        void release_changed_parts()
+        {
+            var lengths = new Vector2d(MinEdgeLength, MaxEdgeLength);
+            if (heldVertices != null && (RejectInvertingPasses == false || mesh.Timestamp != heldTimestamp || lengths != heldLengths)) {
+                heldVertices = null;
+                InvertingPartsHeld = 0;
+            }
+            heldLengths = lengths;
+        }
+
+        // finds the parts of the snapshot that the pass turned inside out (or flattened, or gave a volume) and adds them to heldVertices. False: none was found, or nothing
+        // else is left to remesh
+        bool hold_inverting_parts(InversionSnapshot snapshot, ComponentSigns after, bool[] removed)
+        {
+            DMesh3 before = snapshot.Mesh;
+            var parts = new MeshConnectedComponents(before);
+            parts.FindConnectedT();
+            bool[] held = new bool[before.MaxVertexID];
+            int found = 0, kept = 0;
+            foreach (MeshConnectedComponents.Component part in parts) {
+                bool wasHeld = part.Indices.All(t => { Index3i tv = before.GetTriangle(t); return vertex_is_held(tv.a) && vertex_is_held(tv.b) && vertex_is_held(tv.c); });
+                bool inverted = false;
+                if (wasHeld == false) {
+                    // most of its vertices that are still there are in a part with another sign now
+                    long same = 0, other = 0;
+                    foreach (int t in part.Indices) {
+                        Index3i tv = before.GetTriangle(t);
+                        for (int k = 0; k < 3; ++k) {
+                            int v = tv[k];
+                            if (removed[v] || mesh.IsVertex(v) == false)
+                                continue;
+                            if (after.VertexSign[v] == snapshot.Signs.VertexSign[v]) same++; else other++;
+                        }
+                    }
+                    inverted = other > same;
+                }
+                if (wasHeld == false && inverted == false) {
+                    kept++;
+                    continue;
+                }
+                if (inverted)
+                    found++;
+                foreach (int t in part.Indices) {
+                    Index3i tv = before.GetTriangle(t);
+                    held[tv.a] = held[tv.b] = held[tv.c] = true;
+                }
+            }
+            if (found == 0 || kept == 0)
+                return false;
+            heldVertices = held;
+            InvertingPartsHeld += found;
             return true;
         }
 
