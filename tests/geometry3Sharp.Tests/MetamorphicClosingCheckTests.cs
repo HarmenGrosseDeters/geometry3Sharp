@@ -18,16 +18,17 @@ namespace geometry3Sharp.Tests
     {
         const double Rc = 0.45;     // the coarsest RelativeCellSize the option allows, as the metamorphic suite uses
 
-        internal static MeshOffset Dilate(DMesh3 mesh, double d, double rc = Rc)
+        // repair false: the plain contour. The check is tested with the loss at the tips, which RefineMissingSurface removes (TheDefaultClosing_KeepsTheTips)
+        internal static MeshOffset Dilate(DMesh3 mesh, double d, double rc = Rc, bool repair = false)
         {
-            var dil = new MeshOffset(new DMesh3(mesh), d) { RelativeCellSize = rc };
+            var dil = new MeshOffset(new DMesh3(mesh), d) { RelativeCellSize = rc, RefineMissingSurface = repair };
             Assert.True(dil.Compute() && dil.ResultStatus == MeshOffset.Status.Success);
             return dil;
         }
 
-        internal static MeshOffset Erode(MeshOffset dilate, double d, double rc = Rc)
+        internal static MeshOffset Erode(MeshOffset dilate, double d, double rc = Rc, bool repair = false)
         {
-            var cl = new MeshOffset(new DMesh3(dilate.Result), -d) { RelativeCellSize = rc };
+            var cl = new MeshOffset(new DMesh3(dilate.Result), -d) { RelativeCellSize = rc, RefineMissingSurface = repair };
             Assert.True(cl.Compute() && cl.ResultStatus == MeshOffset.Status.Success);
             return cl;
         }
@@ -39,11 +40,11 @@ namespace geometry3Sharp.Tests
         public sealed class Case
         {
             public DMesh3 Mesh; public double D; public MeshOffset Dilate, Closing; public double Slack;
-            internal Case(DMesh3 mesh, double d, double rcDilate = Rc, double rcErode = Rc)
+            internal Case(DMesh3 mesh, double d, double rcDilate = Rc, double rcErode = Rc, bool repair = false)
             {
                 Mesh = mesh; D = d;
-                Dilate = MetamorphicClosingCheckTests.Dilate(mesh, d, rcDilate);
-                Closing = MetamorphicClosingCheckTests.Erode(Dilate, d, rcErode);
+                Dilate = MetamorphicClosingCheckTests.Dilate(mesh, d, rcDilate, repair);
+                Closing = MetamorphicClosingCheckTests.Erode(Dilate, d, rcErode, repair);
                 Slack = MetamorphicClosingCheckTests.Slack(Dilate, Closing, d);
             }
             internal string Check(string label, H.ClosingTips tips) =>
@@ -179,6 +180,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", c.Check("with the allowance", tips));
             Assert.Contains("A in closing", c.Check("without it", null));
             Assert.Contains("A in closing", c.Check("with half of it", tips.Scaled(0.5)));
+        }
+
+        [Theory]
+        [InlineData(1001112)] [InlineData(1001113)]
+        public void TheDefaultClosing_KeepsTheTips(int seed)
+        {
+            // the same closings with the default options: the finer cells of the erosion bring the tips back, so no allowance is needed
+            var plain = fx.Seeds[seed];
+            var c = new Case(plain.Mesh, plain.D, repair: true);
+            Assert.True(new MeshOffset(c.Mesh, c.D).RefineMissingSurface);
+            Assert.True(!plain.Closing.SurfaceComplete && c.Closing.SurfaceComplete && c.Closing.MissingRefineFactor > 1);
+            Assert.True(c.Closing.SelfIntersectionFree);
+            Assert.Equal("", c.Check("default, no allowance", null));
         }
 
         [Fact]
