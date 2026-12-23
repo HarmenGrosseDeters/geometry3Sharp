@@ -559,6 +559,8 @@ namespace g3
         /// It sets the repair's degenerate area only; whether an input is thin or tiny (KeepWhenEmptied) is judged at 1e-12.
         /// </summary>
         internal double RoundingDegenerateArea = 1e-12;
+        /// <summary> above 0: RoundingDegenerateArea is relative to this diagonal, not to that of the result (which is judged as a part of something larger) </summary>
+        internal double RoundingDegenerateDiagonal = 0;
         /// <summary>
         /// SafeRounding's effort budget (MeshRoundingRepair.MaxPairTests): no edit is evaluated once the effort of its
         /// evaluations exceeds it (the exact triangle pair tests made plus the box neighbours enumerated divided by 16, #2380; grown with the initial defects by up to 4 times, RoundingPairTestsDefectScale / RoundingPairTestsMaxGrowth, and added per part of the mesh that holds defects, #2763: MeshRoundingRepair.PairTestsMaxParts, PairTestsPartTriangles). Past it, the repair stops editing (Rounding.EvaluationLimitReached) and the result is valid with the
@@ -633,6 +635,8 @@ namespace g3
         /// the wrong orientation (MeshRoundingRepair.remove_tiny_components, #1067). Seen at coarse coordinates (eg millimetre
         /// parts at UTM coordinates) and with inputs a few units in the last place apart
         /// (docs/research/EXACT_BOOLEAN_FUZZ_2026-11.md, section 5.1). Where the orientation matters, check NotCleanReason too.
+        /// Nor does it say that no two sheets cross in an edge where the solid touches itself: the rounding repairs most of these and counts
+        /// the rest in Rounding.RemainingCrossedContacts (rare; the overlap is within the bound; #3379).
         /// </summary>
         public bool RoundingClean { get { return Rounding != null && (Rounding.IsClean || roundingAcceptedThin); } }
 
@@ -1042,6 +1046,12 @@ namespace g3
         /// The result is the same surface; the triangulation of coplanar clusters differs. The stack walk is not used with it.
         /// </summary>
         internal bool RegionClipping = true;
+        // per vertex of the first mesh: made by the caller inside a flat face (ExactMeshPlaneNet), so SimplifyFlatRegions may remove it like a point of its own. null: none
+        internal bool[] AddedVertices;
+        // per triangle id of the first mesh, how often it counts in the winding numbers (at least 1): the same solid as that many copies of the triangle, but cut
+        // only once. null: every triangle once. The first mesh must be closed with these numbers. Only for the plain operations on solids: not with sheets,
+        // open first meshes, orientation by nesting or RetainClassification
+        internal int[] TriangleWeights;
 
         // the arrangement of Compute() with this instance's settings (also the one-mesh arrangement of nest_input)
         /// <summary>
@@ -1086,6 +1096,11 @@ namespace g3
         /// <summary> of the last Compute with a CoverMesh: ExactMeshArrangement.CoverCrossings, CoverDeepCrossings, and whether the covers were used or all lines cut </summary>
         internal double CoverCrossings, CoverDeepCrossings;
         internal bool UsedCovers;
+        /// <summary>
+        /// ExactMeshArrangement.OnlyAskCovers: where the covers do not pay, Compute is the one with all lines; where they do, it returns false with UsedCovers and the status NotComputed,
+        /// before anything is cut, and the caller takes another way (MeshMiteredOffset, the shell of a closed solid)
+        /// </summary>
+        internal bool OnlyAskCovers;
         /// <summary> ExactMeshArrangement.CoversMayBeNegative </summary>
         internal bool CoversMayBeNegative;
 
@@ -1107,14 +1122,14 @@ namespace g3
         ExactMeshArrangement new_arrangement(List<DMesh3> inputs)
         {
             return new ExactMeshArrangement(inputs) {
-                CoverMesh = CoverMesh, CoversMayBeNegative = CoversMayBeNegative, CoverFacets = CoverFacets, CoverCellDepth = CoverCellDepth, CoverMinCrossings = CoverMinCrossings, CoverMaxCrossings = CoverMaxCrossings,
+                CoverMesh = CoverMesh, CoversMayBeNegative = CoversMayBeNegative, OnlyAskCovers = OnlyAskCovers, CoverFacets = CoverFacets, CoverCellDepth = CoverCellDepth, CoverMinCrossings = CoverMinCrossings, CoverMaxCrossings = CoverMaxCrossings,
                 SkipSelfPairs = skip_self_pairs_of(inputs), SelfIntersections = true, DisableFilters = DisableFilters, CandidateBatchSize = CandidateBatchSize,
                 FixedWidthPoints = FixedWidthPoints, MaxPieces = MaxPieces, Cancellation = Cancellation, LocalFilters = LocalTriangulationFilters,
                 HashSalt = ArrangementHashSalt, SingleShard = ArrangementSingleShard, PreDecideCoplanar = ArrangementPreDecideCoplanar,
                 LinearCoplanarPairs = ArrangementLinearCoplanarPairs && CoverMesh == null, LinearProxyCostRatio = ArrangementLinearProxyCostRatio,
                 ParallelProxySelfJoin = ArrangementParallelProxySelfJoin,
                 RecordEdgeLines = CoplanarWalk && CoverMesh == null, EdgeLinesMinCoplanar = CoplanarWalkMinCoplanar, RegionClipping = RegionClipping,
-                PreserveTriangleGroups = PreserveTriangleGroups };
+                PreserveTriangleGroups = PreserveTriangleGroups, TriangleWeights = TriangleWeights };
         }
 
         // #2641: a repair of the exact result before rounding with the settings of an earlier one and another edit order
@@ -1132,7 +1147,7 @@ namespace g3
                 SharedPositionsTouch = like.SharedPositionsTouch, FixedVertexF = like.FixedVertexF, FixedWhereCoarse = like.FixedWhereCoarse,
                 PointIdF = like.PointIdF, ExactVertexF = like.ExactVertexF,
                 UlpFactor = like.UlpFactor, AbsoluteTolerance = like.AbsoluteTolerance,
-                MaxDisplacement = like.MaxDisplacement, DegenerateArea = like.DegenerateArea, MaxPairTests = like.MaxPairTests,
+                MaxDisplacement = like.MaxDisplacement, DegenerateArea = like.DegenerateArea, DegenerateAreaDiagonal = like.DegenerateAreaDiagonal, MaxPairTests = like.MaxPairTests,
                 PairTestsDefectScale = like.PairTestsDefectScale, PairTestsMaxGrowth = like.PairTestsMaxGrowth,
                 KeepWhenEmptied = like.KeepWhenEmptied, ConflictSearch = conflictSearch, OrderVariant = variant
             };
@@ -1266,6 +1281,15 @@ namespace g3
                 if (sheet[0])
                     return refuse_sheet(SheetRefusal.AsFirstOperand, "a sheet cannot be the first operand of a Difference");
             }
+            if (TriangleWeights != null) {
+                if (sheet != null || Orientation == OrientationModes.ByNesting || RetainClassification || ForceGeneralizedWinding)
+                    return fail(BooleanStatus.InvalidInput, "TriangleWeights is for closed solids: not with sheets, orientation by nesting, RetainClassification or ForceGeneralizedWinding");
+                if (TriangleWeights.Length < inputs[0].MaxTriangleID)
+                    return fail(BooleanStatus.InvalidInput, "TriangleWeights has fewer entries than the first mesh has triangle ids");
+                for (int t = 0; t < inputs[0].MaxTriangleID; ++t)
+                    if (inputs[0].IsTriangle(t) && TriangleWeights[t] < 1)
+                        return fail(BooleanStatus.InvalidInput, "a triangle weight is below 1");
+            }
             // inconsistently oriented inputs (flipped triangles, as from broken files) are oriented consistently per
             // component first, on copies: their winding numbers are not meaningful otherwise (the generalized
             // winding number jumps the wrong way across a flipped triangle, so next to it the inside reads as outside)
@@ -1307,6 +1331,8 @@ namespace g3
                 if (Orientation == OrientationModes.Refuse && prepared[m].ReorientedInClosed > 0)
                     return fail(BooleanStatus.InconsistentOrientation, "input mesh " + m + " is inconsistently oriented: " + prepared[m].ReorientedInClosed + " of its " +
                         prepared[m].Source.TriangleCount + " triangles disagree with the orientation of the larger part of a closed component (Orientation = AreaMajority reorients by area)");
+            if (TriangleWeights != null && ExactWinding[0] == false)
+                return fail(BooleanStatus.OpenInput, "the first mesh is not closed when its triangles count as often as TriangleWeights says");
             ExactWindingA = ExactWinding[0];
             ExactWindingB = inputs.Count > 1 && ExactWinding[1];
             if (sheet != null && ExactWinding[0] == false)
@@ -1362,6 +1388,11 @@ namespace g3
                 return compute_with_all_lines();        // (nothing is cut yet)
             }
             UsedCovers = CoverMesh != null;
+            if (OnlyAskCovers && UsedCovers) {
+                Status = BooleanStatus.NotComputed;
+                Error = "the covered cut lines are to be left out";
+                return false;
+            }
             ArrangementPreDecidedPairs = arr.PreDecidedPairs;
             ArrangementUsedPrecomputedSelfPairs = arr.UsedPrecomputedSelfPairs;
             IntersectingPairs = arr.IntersectingPairs - arr.SelfIntersectingPairs;
@@ -1542,7 +1573,7 @@ namespace g3
                     // of them are exact triangles of the arrangement)
                     ExactVertexF = (v) => v < fixedV.Length && fixedV[v],
                     UlpFactor = StrictRounding ? 0 : RoundingUlpFactor, AbsoluteTolerance = StrictRounding ? 0 : RoundingAbsoluteTolerance,
-                    MaxDisplacement = RoundingMaxDisplacement, DegenerateArea = RoundingDegenerateArea, MaxPairTests = RoundingMaxPairTests, PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
+                    MaxDisplacement = RoundingMaxDisplacement, DegenerateArea = RoundingDegenerateArea, DegenerateAreaDiagonal = RoundingDegenerateDiagonal, MaxPairTests = RoundingMaxPairTests, PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
                     // (#985: where an exact input is itself thin or tiny, a result of thin pieces only is that input's
                     // shape, not slivers of nearly coincident surfaces: it is kept, and counted. Whether an input is tiny is
                     // judged at the clean check's 1e-12, not at RoundingDegenerateArea (#2145): a property of the input)
@@ -1595,6 +1626,7 @@ namespace g3
                 Counts["rounding_removed_resolvable"] = Rounding.RemovedResolvable;
                 Counts["rounding_vertex_removals"] = Rounding.VertexRemovals;
                 Counts["rounding_false_contacts"] = Rounding.InitialFalseContacts;
+                Counts["rounding_crossed_contacts"] = Rounding.InitialCrossedContacts;
                 Counts["rounding_scale_disparity"] = Rounding.ScaleDisparity;
                 Counts["rounding_scale_not_finite"] = Rounding.ScaleNotFinite ? 1 : 0;
                 Counts["rounding_outside_range"] = Rounding.OutsideRange ? 1 : 0;

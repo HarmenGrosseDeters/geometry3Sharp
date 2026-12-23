@@ -115,8 +115,8 @@ namespace geometry3Sharp.Tests
             // triangulation: with the two options (as before #1441) sharp-cylinder met them at 15 and 16 passes and missed
             // them at 12, 13, 14, 17, 18 and 20 (coverage 90 to 95 %), with the options since #1441 it misses them at all
             // of these (90.0 % at 15), without the options the shapes meet them at 14 and 20 and miss them at 15
-            // (sharp-cylinder) and 16 (gear). Issue #1452.
-            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5 };
+            // (sharp-cylinder) and 16 (gear). Issue #1452. SeparateSweeps off for the same reason.
+            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5, SeparateSweeps = false };
             r.SetProjectionTarget(MeshProjectionTarget.Auto(src));
             r.SetTargetEdgeLength(h);
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
@@ -934,7 +934,7 @@ namespace geometry3Sharp.Tests
             Assert.True(cut.FillHoles());
             double s = 0.2;
             DMesh3 src = new DMesh3(dome);
-            var rem = new Remesher(dome) { SmoothSpeedT = 0.5, PreventNormalFlips = true, MinTriangleQuality = 0.2 };
+            var rem = new Remesher(dome) { SeparateSweeps = false, SmoothSpeedT = 0.5, PreventNormalFlips = true, MinTriangleQuality = 0.2 };
             rem.SetProjectionTarget(MeshProjectionTarget.Auto(src));
             rem.SetTargetEdgeLength(0.5 * s);
             MeshConstraintUtil.PreserveBoundaryAndFeatures(rem, 30);

@@ -182,7 +182,10 @@ namespace g3
             Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0; MaxErrorBound = double.NaN;
             StopKey = StopMaxXi = StopWindowsXi = StopXiSeen = StopChordSlack = double.NaN; ReachedAtStop = XiAtStop = CovAtStop = ChordAtStop = null;
             try {
+                Proven = false; LastCheck = null; SecondWork = 0; kind = null; flat = null;
                 Status = Run(sourceVertices);
+                if (SecondAttempt && (Status == PolyhedralGeodesicStatus.DegenerateTriangles || Status == PolyhedralGeodesicStatus.WindowLimit || Status == PolyhedralGeodesicStatus.PartiallyReached))
+                    Status = TrySecond(Status);
             } finally {
                 edgeA = edgeB = sideOpp = sideLeftE = sideRightE = sideLeftS = sideRightS = null;
                 sideCx = sideCy = null;

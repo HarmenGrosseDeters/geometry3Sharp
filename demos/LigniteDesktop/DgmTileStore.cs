@@ -1222,8 +1222,14 @@ namespace LigniteDesktop
 
         internal void AddExcavated(double m3) { ExcavatedM3 += m3; }
 
-        /// <summary> books the material between zBottom and zTop of the 1 m2 column at (x, y) to the classes (an exact cut can remove an interval below the top) </summary>
-        internal void BookRemoved(double x, double y, double zTop, double zBottom) => AddToClasses(x, y, zTop, zBottom);
+        readonly double[] _columnClasses = new double[5];
+        /// <summary> books the material between zBottom and zTop of the column at (x, y), which stands for areaM2 of ground, to the classes (an exact cut can remove an interval below the top) </summary>
+        internal void BookRemoved(double x, double y, double zTop, double zBottom, double areaM2)
+        {
+            Array.Clear(_columnClasses, 0, _columnClasses.Length);
+            AddToClasses(x, y, zTop, zBottom, _columnClasses);
+            for (int c = 0; c < _columnClasses.Length; ++c) RemovedByClass[c] += _columnClasses[c] * areaM2;
+        }
 
         /// <summary> lowers one cell to z (quantised) if that is a real drop; sets the cut flag, books the class volumes. Returns true if written. </summary>
         internal bool ApplyCutHeight(int gx, int gy, double z, double span, HashSet<int> touched, out double drop, bool book = true)
