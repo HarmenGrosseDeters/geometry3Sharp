@@ -72,7 +72,7 @@ For a closed, positively oriented input `M` with the offset distance `d > 0`:
 |---|---|
 | `Outward` | `M` united with the miter-limited offset: points within `d` of `M`, with convex edges and vertices mitered (bevel-clamped above `MiterLimit d`). Same-orientation overlapping or nested shells count as one solid; an inside-out shell is refused. |
 | `Inward` | `M` minus the same family built on the inside: points deeper than `d`. An empty inset is `Status = Empty` with `Compute()` true. |
-| `DoubleSided` | Closed or open sheet thickened to the union of its two offsets, thickness `2 d`; vertices within `1.10 d` of an open boundary edge are exempt from the lower bound of the distance window (P5). |
+| `DoubleSided` | Closed or open sheet thickened to the union of its two offsets, thickness `2 d`; for a clean closed solid exactly `Outward` minus `Inward`; vertices within `1.10 d` of an open boundary edge are exempt from the lower bound of the distance window (P5). |
 
 What the output guarantees when `Status = Success` and `SafeRounding` is on: closed, 2-manifold except counted exact
 contacts, positively oriented, no crossing self-intersection, no degenerate triangle (area below `1e-12` of the squared diagonal).
@@ -262,6 +262,8 @@ In `Outward` and `Inward` a tip that still reaches the box after these cuts ends
 
 In `DoubleSided` the cut-back corner is bounded further, because nothing removes a tip that leaves the sheet (`Outward` and `Inward` union it with, or subtract it from, the solid). A vertex on the rim of an open sheet gets no cut-back corner: the sheet ends flush there, and the corner reaches the box only because no rim plane holds it (eg a finely stepped round rim that is reflex by noise). For the other vertices three planes, each at least `d` from the vertex, so no gap can open:
 
+A corner of an open sheet can have the same long flat tip and still end inside the box (#3278). It ends at the natural miter too, unless that is above `MiterLimit`: such a corner has a bevel cap, whose corners rightly lie a little beyond the limit. The natural miter says nothing at a saddle, nor where a sliver with a stray normal lies among the faces. There a tip that comes out on the other side of a face of the vertex is cut at the longest miter of the vertex's ridge edges (`longest_ridge_miter`), again only below `MiterLimit`. Cutting every `DoubleSided` corner like this was tried and dropped: at a closed solid it takes away volume that `Outward` has. If the rounding then refuses the result, Compute runs again with these cuts 0.3 % and 10 % farther out (`sheet_tip_runs`), and after all other runs once with the plain union without cuts (`plain_union_run`, P4). "Open" is decided for each edge-connected part of the input, so a closed solid beside an open sheet keeps the corners of `Outward` and `Inward`. Tests: `MeshMiteredOffsetTwoSidedShellTests`.
+
 - `rim_plane_across`: if the edge across is a rim, the plane flush with it. It is refused where a vertex of the umbrella lies beyond it (a reflex rim).
 - `cut_tips`: vertices farther out than the natural miter of the corner (`natural_miter`: 1 / cos of the smallest cone around the face normals, `sqrt(2)` at a right-angled edge, `sqrt(3)` at a cube corner, 1 at a saddle; the wedges are separate pieces and keep their own reach) are cut at that distance. The other planes see only the faces next to the umbrella: a tip along an almost flat, narrow strip runs on past them (4.6 `d` on a real model). A corner that is unbounded before this cut stays rejected, except where a rim plane was refused, since no plane holds it there.
 - `wall_plane_across`: if the edge across is a valley from this side, the offset plane of that face on its other side; else the tip runs through a thin wall. It clips after the box check, since it must not make an unbounded corner acceptable.
@@ -309,7 +311,10 @@ Owner decisions of 2026-12-09 that bound this phase [doc, strategy note section 
 
 - `CancelExactOppositeTriangles` removed pairs of triangles with bit-identical vertices and opposite orientation; the arrangement sees one closed 2-cycle (PWN: every cell has an integer winding number).
 - `Outward`: the union is `w(M) + w(C) >= 1`. This holds only if `w(M)` is 0 or 1 everywhere, which a pre-check of `workMesh` alone establishes: an inside-out cell (or an undecided one) -> refuse `InsideOut`; winding above 1 -> `resolve_self_overlapping_work_mesh` (exact self-union, cells with winding at least 1 become the solid) and offset again; clean -> cancel across `workMesh` and `combined` into one unwelded 2-cycle plus an empty second operand (so the cell graph stays active).
-- `Inward`: `Difference(workMesh, cancelled combined)` with cancellation inside `combined` only; its `InsideOut` and winding checks are made on that boolean's classification, after it (as for every two-mesh `Outward`). `DoubleSided`: a single-mesh `Union` of `combined` with cancellation of shared walls and opposite prism bottoms.
+- `Inward`: `Difference(workMesh, cancelled combined)` with cancellation inside `combined` only; its `InsideOut` and winding checks are made on that boolean's classification, after it (as for every two-mesh `Outward`). `DoubleSided` of open parts alone, a soup or overlapping solids: a single-mesh `Union` of `combined` with cancellation of shared walls and opposite prism bottoms.
+- `DoubleSided` with clean closed solids `M` (the edge-connected parts without an odd edge; winding 0 or 1, checked by a boolean of `M` alone, which also says no when `MaxPieces` stops it; inside-out solids are turned over first) keeps the polyhedra of the two sides apart (#3278): `Difference(M + C_out + S, M - C_in - S)`, where `S` are the polyhedra of the open parts (none for a closed input; in the second operand only those whose box meets a solid). The winding of `M + C_out` is at least 1 exactly in the outward offset, that of `M - C_in` exactly in the inward one, so the shell is `Outward` minus `Inward`, united with the slabs of the sheets. Solids that touch along an edge are the exception: there the shell also has the wedge across the gap (P2). Where covered cut lines are left out, the two surfaces of the shell are computed by two booleans ([MITERED_COVERED_CUT_LINES.md](MITERED_COVERED_CUT_LINES.md)); both are judged at the size of the whole shell.
+- `plain_union_run`: the last run of `DoubleSided`, only after a refusal: the plain union of the polyhedra of both sides without cut tips. It runs where solids touch along an edge and the distance check refuses the shell (`Inward` can have a gap there) or refuses a sheet with cut tips (seen where a sheet hangs on an edge of a solid), and where the rounding of the exact shell or of a sheet with cut tips left a defect. Such a result can still have a tip outside the shell.
+- A triangle folded back by exactly 180 degrees gets a wedge on each side. In one union the part of a corner that lies on the other side of `M` stayed: `Outward` absorbs it into the solid, the shell showed it as a tip of up to `MiterLimit d`. The corners are those of `Outward` and `Inward`, without the extra planes of an open sheet (P3).
 
 **Algorithm**
 
@@ -323,6 +328,7 @@ Outward:  if nonPositivePolyhedron: Union(workMesh, combined)                   
                pre failed (e.g. BudgetExceeded) -> Union(workMesh, combined), uncancelled
 Inward:   cancelled = Cancel(combined); Difference(workMesh, cancelled)
 DoubleSided: cancelled = Cancel(combined); Union(cancelled, empty)
+             clean closed solid: Difference(Cancel(workMesh + combined), Cancel(workMesh - combinedNeg))
 after the boolean (Inward and every two-mesh Outward): InsideOut cell of the input -> refuse InsideOut;
           winding outside {0,1} -> resolve_self_overlapping_work_mesh    # these two checks use the boolean's own classification
 options passed on: SafeRounding, StrictRounding = SafeRounding, AcceptThinRemovedThickness (non-zero only in run 3), RoundingMaxDisplacement,
@@ -357,7 +363,7 @@ resolve_self_overlapping_work_mesh: a negative-winding check first (InsideOut), 
 **Invariants after the phase**
 
 - With `SafeRounding`: the rounding repair (`MeshRoundingRepair`, inside `ExactMeshBoolean`) ends with no intersecting pair, no false contact and no degenerate triangle, or the call refuses (`StrictRounding`).
-- Every vertex moved at most `RoundingMaxDisplacement = min(1e-5, 0.05 d / max(1, diag))`, diag the diagonal of the bounds of `combined` and (unless `DoubleSided`) `workMesh` (tied to `dWork` so a repair at small `d` never moves the surface by multiples of `d`).
+- Every vertex moved at most `RoundingMaxDisplacement = min(1e-5, 0.05 d / max(1, diag))`, diag the diagonal of the bounds of `combined`, `combinedNeg` and (unless `DoubleSided`) `workMesh` (tied to `dWork` so a repair at small `d` never moves the surface by multiples of `d`).
 - Removed slivers: components thinner than `1e-5 d` that the repair removes are accepted as a documented bound (`AcceptedRemovedVolume`, #2642, #2654), only in run 3 of `compute_runs` (P0), after the default and small-offset runs were refused.
 
 **Algorithm**
