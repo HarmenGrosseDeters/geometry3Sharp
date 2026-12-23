@@ -24,7 +24,7 @@ namespace geometry3Sharp.Tests
         {
             result = new DMesh3(input);
             return GuardedRemesh.Run(result, m => {
-                var r = new Remesher(m) { SmoothSpeedT = 0.5 };
+                var r = new Remesher(m) { SmoothSpeedT = 0.5, KeepNarrowGaps = false };
                 r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
                 if (features) MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
                 r.SetTargetEdgeLength(edge);
@@ -58,7 +58,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 input = Plate(1);
             Remesher make(DMesh3 m) {
-                var r = new Remesher(m) { EnableSplits = false, MaxEdgeLength = maxEdgeLength, MinEdgeLength = 0.066, SeparateSweeps = false };
+                var r = new Remesher(m) { EnableSplits = false, MaxEdgeLength = maxEdgeLength, MinEdgeLength = 0.066, SeparateSweeps = false, KeepNarrowGaps = false };
                 r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
                 return r;
             }
@@ -150,7 +150,7 @@ namespace geometry3Sharp.Tests
                 part.SetVertex(part.VertexIndices().OrderByDescending(v => part.GetVertex(v).z).First(), center - 1.5 * Edge * Vector3d.AxisZ);
             Assert.Equal(crosses, MeshRepairMetrics.HasSelfIntersections(part));
             DMesh3 mesh = Joined(Plate(0.5), part);
-            GuardedRemesh.Run(mesh, m => { var r = new Remesher(m); r.SetTargetEdgeLength(Edge); return r; }, r => {
+            GuardedRemesh.Run(mesh, m => { var r = new Remesher(m) { KeepNarrowGaps = false }; r.SetTargetEdgeLength(Edge); return r; }, r => {
                 foreach (int v in r.Mesh.VertexIndices())
                     if (r.Mesh.GetVertex(v).z > 0.3) r.Mesh.SetVertex(v, center + scale * (r.Mesh.GetVertex(v) - center));
             }, 0, GuardedRemesh.DefaultMaxRerunWork, out long _, out GuardedRemeshReport report);
@@ -179,7 +179,7 @@ namespace geometry3Sharp.Tests
                 int[] v = Enumerable.Range(0, 3).Select(k => mesh.AppendVertex(corners[i] * 1.8 + (Vector3d)(f.X * (float)Math.Cos(k * 2.1)) + (Vector3d)(f.Y * (float)Math.Sin(k * 2.1)))).ToArray();
                 tetra(i, v[0], v[1], v[2]);
             }
-            GuardedRemesh.Run(mesh, m => { var r = new Remesher(m); r.SetTargetEdgeLength(0.5); return r; }, r => { }, 0, GuardedRemesh.DefaultMaxRerunWork, out long _, out report);
+            GuardedRemesh.Run(mesh, m => { var r = new Remesher(m) { KeepNarrowGaps = false }; r.SetTargetEdgeLength(0.5); return r; }, r => { }, 0, GuardedRemesh.DefaultMaxRerunWork, out long _, out report);
             Assert.True(report.Loss.PartsNotMeasured == 1 && report.Loss.PartsLost == 0 && Math.Abs(report.Loss.WorstPartVolumeRatio - 1) < 1e-12, $"{report.Loss.PartsNotMeasured} {report.Loss.PartsLost} {report.Loss.WorstPartVolumeRatio}");
         }
 
@@ -195,7 +195,7 @@ namespace geometry3Sharp.Tests
                 mesh.AppendTriangle(k, a, b);
             }
             RemeshLoss loss(DMesh3 m) {
-                GuardedRemesh.Run(m, x => { var r = new Remesher(x); r.SetTargetEdgeLength(0.5); return r; }, r => { }, 0, GuardedRemesh.DefaultMaxRerunWork, out long _, out GuardedRemeshReport report);
+                GuardedRemesh.Run(m, x => { var r = new Remesher(x) { KeepNarrowGaps = false }; r.SetTargetEdgeLength(0.5); return r; }, r => { }, 0, GuardedRemesh.DefaultMaxRerunWork, out long _, out GuardedRemeshReport report);
                 return report.Loss;
             }
             RemeshLoss shared = loss(new DMesh3(mesh));
@@ -232,7 +232,7 @@ namespace geometry3Sharp.Tests
             crossing.SetVertex(crossing.VertexIndices().OrderByDescending(v => crossing.GetVertex(v).z).First(), new Vector3d(0, 0, 0.5 - 1.5 * Edge));
             foreach (DMesh3 part in new[] { Ball(0.9 * Edge, new Vector3d(0, 0, 0.5)), crossing }) {
                 DMesh3 mesh = Joined(Plate(0.5), part);
-                GuardedRemesh.Run(mesh, m => { var r = new Remesher(m); r.SetTargetEdgeLength(Edge); return r; }, r => {
+                GuardedRemesh.Run(mesh, m => { var r = new Remesher(m) { KeepNarrowGaps = false }; r.SetTargetEdgeLength(Edge); return r; }, r => {
                     foreach (int t in r.Mesh.TriangleIndices().ToArray())
                         if (r.Mesh.GetTriCentroid(t).z > 0.3) r.Mesh.RemoveTriangle(t);
                 }, 0, GuardedRemesh.DefaultMaxRerunWork, out long _, out GuardedRemeshReport report);

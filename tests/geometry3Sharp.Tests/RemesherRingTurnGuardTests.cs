@@ -158,7 +158,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = JitteredSphere(seed, jit);
             Remesher r = Make(m, pro, 0, false);
-            r.SeparateSweeps = false;       // (the digests are from before it)
+            r.SeparateSweeps = r.KeepNarrowGaps = false;       // (the digests are from before it)
             for (int pass = 0; pass < 6; ++pass)
                 Pass(r);
             Assert.Equal((triangles, digest.ToString("X16")), (m.TriangleCount, Digest(m).ToString("X16")));

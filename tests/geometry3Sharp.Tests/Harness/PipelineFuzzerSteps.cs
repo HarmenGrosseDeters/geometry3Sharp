@@ -14,7 +14,7 @@ namespace geometry3Sharp.Tests
     {
         public override string Name => "Remesh";
         /// <summary>
-        /// Remesher.SeparateSweeps. False, not the default: a recorded chain (its text, or a seed) has to give the mesh it was recorded with, or a
+        /// Remesher.SeparateSweeps and Remesher.KeepNarrowGaps. False, not the default: a recorded chain (its text, or a seed) has to give the mesh it was recorded with, or a
         /// regression test silently tests something else. PipelineFuzzer.DefaultRemesherSteps has the default
         /// </summary>
         public bool SeparateSweeps = false;
@@ -23,7 +23,7 @@ namespace geometry3Sharp.Tests
             double edge = Extent(m) * (0.05 + 0.1 * rng.NextDouble());
             bool closed = IsClosedMesh(m);
             var work = new DMesh3(m);
-            var r = new Remesher(work) { MinTriangleQuality = 0, SeparateSweeps = SeparateSweeps };
+            var r = new Remesher(work) { MinTriangleQuality = 0, SeparateSweeps = SeparateSweeps, KeepNarrowGaps = SeparateSweeps };
             r.ApplySafePreset();
             r.SetTargetEdgeLength(edge);
             r.SetProjectionTarget(MeshProjectionTarget.Auto(m));
@@ -49,12 +49,14 @@ namespace geometry3Sharp.Tests
     /// <summary> MeshOffset by a fraction of the extent, inwards or outwards; applies to a clean solid (closed, no self-intersection) </summary>
     public sealed class OffsetStep : PipelineStep
     {
+        /// <summary> false: the plain contour, for a fixed chain whose later step needs the mesh it was recorded with </summary>
+        public bool RefineMissingSurface = true;
         public override string Name => "Offset";
         public override FuzzStepResult Run(DMesh3 m, Random rng)
         {
             double sign = rng.Next(2) == 0 ? 1 : -1, d = sign * Extent(m) * (0.02 + 0.06 * rng.NextDouble());
             if (!IsClosedMesh(m) || MeshRobustRepair.NotCleanReason(m) != "") return FuzzStepResult.Skip();
-            var o = new MeshOffset(m, d) { RelativeCellSize = 0.5 };
+            var o = new MeshOffset(m, d) { RelativeCellSize = 0.5, RefineMissingSurface = RefineMissingSurface };
             o.Compute();
             switch (o.ResultStatus) {
                 case MeshOffset.Status.Success:
