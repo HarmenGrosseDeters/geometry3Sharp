@@ -15,6 +15,11 @@ namespace geometry3Sharp.Tests
         static void append(DMesh3 m, (List<Vector3d> v, List<Index3i> f) part, Func<Vector3d, Vector3d> map) => RobustRepairLostPartTests.append(m, part, map);
         static DMesh3 Scene(string kind, int r, int f) => RobustRepairLostPartTests.Scene(kind, r, f);
 
+        static List<MeshRobustRepairLostPartKind.Kind> Kinds(DMesh3 m)
+        {
+            return MeshRobustRepairLostParts.Parts(m).ConvertAll(p => new MeshRobustRepairLostPartKind(m).Of(p.Triangles, p.Diagonal));
+        }
+
         [Fact]
         public void Parts_PaddedBoxRule()
         {
@@ -24,9 +29,8 @@ namespace geometry3Sharp.Tests
             // open: a part with a boundary edge (the small sphere with 6 triangles removed), not the closed unit sphere
             var open = MeshRobustRepairLostParts.Parts(Scene("open", 4, 16));
             Assert.Equal(2, open.Count);
-            Assert.False(open[0].Open);
-            Assert.True(open[1].Open);
-            Assert.All(MeshRobustRepairLostParts.Parts(Scene("boxes", 16, 2)), p => Assert.False(p.Open));
+            Assert.Equal(new[] { MeshRobustRepairLostPartKind.Kind.Closed, MeshRobustRepairLostPartKind.Kind.Open }, Kinds(Scene("open", 4, 16)));
+            Assert.All(Kinds(Scene("boxes", 16, 2)), k => Assert.Equal(MeshRobustRepairLostPartKind.Kind.Closed, k));
             // one part: not checked
             var sphere = new DMesh3();
             append(sphere, icosphere(1, 1, Vector3d.Zero), p => p);

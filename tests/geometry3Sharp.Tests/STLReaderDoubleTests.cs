@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// #1803: STLReader parses the vertices of ascii STL as double (STLWriter writes them with RealPrecisionDigits decimals),
+    /// #1803: STLReader parses the vertices of ascii STL as double (STLWriter writes them as the shortest exact text, #3429),
     /// and its welding strategies compare them in double; binary STL stays float by the format and is read as before.
     /// Before, ascii was parsed as float: a 0.3 m box at UTM coordinates came back flat, and a fine mesh lost closure.
     /// </summary>
@@ -60,8 +60,8 @@ namespace geometry3Sharp.Tests
             return builder.Meshes[0];
         }
 
-        // every vertex of read is a vertex of input within the writer's printed digits (exact on .NET Core: F15 prints
-        // the double exactly enough to read it back), and the counts agree: the round trip is the input up to vertex order
+        // every vertex of read is a vertex of input (within 0.5e-15, far above the parser's error: the written text is
+        // exact), and the counts agree: the round trip is the input up to vertex order
         static void AssertSameVertices(DMesh3 input, DMesh3 read)
         {
             Assert.Equal(input.VertexCount, read.VertexCount);

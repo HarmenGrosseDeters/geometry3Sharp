@@ -264,5 +264,23 @@ namespace geometry3Sharp.Tests
             }
             Assert.InRange(hits, 300, 2700);
         }
+
+        // the probes at the inner side of a thin hollow wall can be sure and wrong: they must not overrule right scanner positions
+        [Fact]
+        public void HollowSphere_ScannedFromInsideAndOutside_IsNotOverruledByWrongProbes()
+        {
+            var rnd = new Random(0);
+            var pts = new List<Vector3d>(); var scanners = new List<Vector3d>(); var truth = new List<Vector3d>();
+            for (int i = 0; i < 8000; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 6.283185307 * rnd.NextDouble(), h = Math.Sqrt(1 - z * z);
+                var d = new Vector3d(h * Math.Cos(a), h * Math.Sin(a), z);
+                bool outer = rnd.NextDouble() < 0.5;
+                pts.Add((outer ? 1 : 0.88) * d); scanners.Add(outer ? 3 * d : Vector3d.Zero); truth.Add(outer ? d : -d);
+            }
+            var normals = new PointCloudNormals(pts) { ScannerPositions = scanners };
+            normals.Compute();
+            Assert.Equal(PointCloudNormals.NormalsStatus.Success, normals.Status);
+            for (int i = 0; i < pts.Count; ++i) Assert.True(normals.Normals[i].Dot(truth[i]) > 0);
+        }
     }
 }

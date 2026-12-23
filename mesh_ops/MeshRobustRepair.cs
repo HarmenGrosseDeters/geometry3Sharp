@@ -47,7 +47,7 @@ namespace gs
     /// with true). Only for inputs whose components lie so far apart that a triangle of one is below that area; the relative cleanups and tolerances only for a closed input of at most 64 components (a cracked surface or a soup has pieces, not parts), the lost part checks only with MinVolumeIoU &gt; 0; independent of CheckLostComponents, which judges relative to all triangles and stays off by default.
     /// Last, for any input of two or more separable parts (components whose boxes, padded by 1e-3 of their own diagonals, meet; closed
     /// and open), every part of at least 4 triangles is judged against its own diagonal: one the result does not reach makes Apply() false
-    /// with LostFarOpenPart (open), LostFarPart (closed, components far apart as above) or LostSeparatePart (closed, otherwise), also where
+    /// with LostFarOpenPart (open), LostHollowSpace (the wall of a hollow space), LostFarPart (closed, components far apart as above) or LostSeparatePart (closed, otherwise), also where
     /// the far-part switch above does not fire (MeshRobustRepairLostParts;
     /// only with MinVolumeIoU &gt; 0, as the other checks against the input). Also a speck below 1e-3 of the largest component, which the
     /// repair removes and LostComponents does not judge, is reported then (the owner's rule of 2026-11-10: no silent loss of a part).
@@ -500,16 +500,16 @@ namespace gs
         /// </summary>
         public double LostAreaMaxDistance = double.NaN;
         /// <summary>
-        /// Opt-in mark (#3248), additive: changes no result, status, reason or other output. Sets Losses.OuterSurface in ResultLosses where more than
+        /// Mark (#3248), on by default, additive: changes no result, status, reason or other output. Sets a flag in ResultLosses (OuterSurface, OpenSurface) where more than
         /// LostSurfaceMarkShare of the input's area lies outside the result's solid and farther from the result than LostSurfaceMarkTolerance times the diagonal of
         /// the input's largest part (components whose boxes meet, so that empty space between parts does not hide a lost wall). The measure of LostOutsideShare, but with one tolerance for every path: the derived tolerance of MeasureLostArea is 2 grid cells after a
         /// Solidify (1.6 % of the diagonal), so a wall thinner than that which the grid lost reads as present there. Independent of MeasureLostArea and its outputs.
-        /// It says that surface is gone, not what is right: a result that a coarse grid moved by more than the tolerance is marked too. An open sheet or a fin that a
+        /// It says that surface is gone, not what is right, and does not make Apply() false. An open sheet or a fin that a
         /// solid cannot keep has a flag of its own, Losses.OpenSurface. It does not see a loss below LostSurfaceMarkShare, a filled hollow, nor added volume. Costs a
         /// copy of the input and a report of its own, for the input's triangles that are not in the result unchanged.
-        /// Cancelling (CancelF) during it makes Apply() false, as in any stage
+        /// Cancelling (CancelF) during it ends the mark only: Apply() keeps its value, LostSurfaceShare is NaN
         /// </summary>
-        public bool MarkLostSurface = false;
+        public bool MarkLostSurface = true;
         /// <summary> MarkLostSurface: the distance beyond which surface counts as lost, relative to the diagonal of the input's largest part (components whose boxes meet) </summary>
         public const double LostSurfaceMarkTolerance = 1e-3;
         /// <summary> MarkLostSurface: the share of the input's area above which ResultLosses has OuterSurface </summary>
@@ -567,6 +567,29 @@ namespace gs
         /// an unclean solidify or alpha wrap result returns false with the defect reason here and the mesh kept in Mesh.
         /// </summary>
         public string ResultReason = "";
+        /// <summary> a separable part of the input that a refused result does not reach (LostParts) </summary>
+        public sealed class LostPart
+        {
+            /// <summary> its triangles (ids of the input) </summary>
+            public List<int> TriangleIds { get; internal set; }
+            /// <summary> it encloses nothing: an open sheet (also one stored in two layers), or a body with a gap. Corners at equal positions count as joined </summary>
+            public bool Open { get; internal set; }
+            /// <summary> it is the wall of a hollow space: closed, with solid of the input around it and none inside </summary>
+            public bool Hollow { get; internal set; }
+            /// <summary> its share of the input's area </summary>
+            public double AreaShare { get; internal set; }
+            /// <summary> its box, in the input's coordinates </summary>
+            public AxisAlignedBox3d Bounds { get; internal set; }
+        }
+        /// <summary>
+        /// The separate parts of the input that the result in Mesh does not reach (the test behind LostFarPart, LostFarOpenPart, LostSeparatePart and LostHollowSpace, #3499), so that the caller knows
+        /// what to remove or to thicken. Only after a false Apply() that leaves a result in Mesh, in the order of their first triangles; else empty (see LostPartsSearched). Not every loss: a
+        /// piece of fewer than 4 triangles, one closer to the result than a quarter of its own diagonal, and one whose box touches another component's box can be gone without being listed.
+        /// How much surface is gone in all is LostSurfaceShare: a part named here is often the smaller loss
+        /// </summary>
+        public IReadOnlyList<LostPart> LostParts { get; private set; } = new LostPart[0];
+        /// <summary> lost parts were looked for. false: after a success, a cancel or a refusal without a result, and for an input that has no separate parts to judge (one part, more than 4,096 components, MinVolumeIoU 0) </summary>
+        public bool LostPartsSearched { get; private set; }
         /// <summary> why the solidify result was not used ("" if it was or did not run) </summary>
         public string SolidifyReason = "";
         /// <summary> true if the result is the alpha wrap (last resort) </summary>
@@ -680,7 +703,7 @@ namespace gs
         /// false if cancelled, if the input is empty, if its diagonal is not finite (ResultReason ScaleNotFinite) or coordinates are out of range (OutsideRange), if
         /// both the solidify fallback (eg the grid would be too large) and the alpha wrap failed (Mesh is then not replaced), or if the fallback result stays unclean
         /// (an unclean solidify result when the alpha wrap is off, failed, or rejected, or an unclean alpha wrap: ResultReason names the defect, mesh kept in Mesh). Also false with
-        /// LostFarPart, LostSeparatePart (a closed part) or LostFarOpenPart (an open part), the result in Mesh, if a separable part of an input
+        /// LostFarPart, LostSeparatePart (a closed part), LostFarOpenPart (an open part) or LostHollowSpace, the result in Mesh, if a separable part of an input
         /// of two or more parts is not in the result (MeshRobustRepairLostParts: judged against the part's own size), or if the alpha wrap is a thin shell around an input that has a solid (ThinShellWrap, in Mesh), or if the solidify result does not keep a part its grid does not resolve and the wrap is not taken (SolidifyTooCoarse, in Mesh), or on NestingAmbiguous / ScaleDisparity.
         /// </returns>
         public bool Apply()
@@ -1009,6 +1032,8 @@ namespace gs
                 if (m != null && done.Add(m))
                     MeshRepairMetrics.ScaleVertices(m, s);
             };
+            foreach (LostPart part in LostParts)
+                part.Bounds = new AxisAlignedBox3d(s * part.Bounds.Min, s * part.Bounds.Max);
             back(callersMesh);          // (the mesh the caller handed over, which Mesh may no longer be: it was scaled into the frame)
             back(Mesh);
             if (Solidify != null) {
@@ -1088,6 +1113,9 @@ namespace gs
             end_phase("pre_input");
             // (#2011) the qualifying curved open sheets capped first; the lost-area report compares with the input as given
             DMesh3 lostAreaInput = MeasureLostArea || MarkLostSurface ? new DMesh3(Mesh) : null;
+            // (the repair changes the mesh in place: the lost parts are described as they are in the input, before the caps)
+            DMesh3 given = lostAreaInput ?? (NoLostPartCheck || MinVolumeIoU <= 0 ? null : new DMesh3(Mesh));
+            var partKind = new MeshRobustRepairLostPartKind(given);
             // (not with RepairF or ConfigureRepair: the caller's repair stage, or its settings, own the hole filling)
             int refusedCaps = 0;
             CurvedSheetsCapped = RepairF == null && ConfigureRepair == null ? CapCurvedSheets(Mesh, out refusedCaps) : 0;
@@ -1130,7 +1158,9 @@ namespace gs
             if (ok && parts != null)
                 end_phase("lost_parts");
             if (lost != null) {
-                string reason = lost.Open ? LostFarOpenPart : far ? LostFarPart : LostSeparatePart;
+                MeshRobustRepairLostPartKind.Kind kind = partKind.Of(lost.Triangles, lost.Diagonal);
+                string reason = kind == MeshRobustRepairLostPartKind.Kind.Open ? LostFarOpenPart : kind == MeshRobustRepairLostPartKind.Kind.Hollow ? LostHollowSpace
+                    : far ? LostFarPart : LostSeparatePart;
                 ResultReason = ResultReason == "" ? reason : reason + "; " + ResultReason;
                 ok = false;
             }
@@ -1146,7 +1176,10 @@ namespace gs
             ComponentsFlippedByNesting = nested;
             // (#1566) outward shells inside others, taken for cavities: the solid differs from the union of the shells, which no reference derived the
             // same way can see
-            if (ok && nestedOutward > 0 && MinVolumeIoU > 0 && CancelF() == false) {
+            bool nestingToCheck = ok && nestedOutward > 0 && MinVolumeIoU > 0;
+            if (nestingToCheck && CancelF()) {
+                ok = false;         // (a check of the result that did not run is no success)
+            } else if (nestingToCheck) {
                 double nestingIoU;
                 var readingSolid = applyCache != null
                     ? new MeshRepairMetrics.SolidReference(nestedReading, applyCache.GetOrientedCopy)
@@ -1167,11 +1200,31 @@ namespace gs
                 end_phase("lost_area");
             }
             if (MarkLostSurface && lostAreaInput != null && (ok || ResultPath != ResultPaths.None)) {
-                if (mark_lost_surface(lostAreaInput, Mesh) == false)
-                    ok = false;
+                mark_lost_surface(lostAreaInput, Mesh);      // (a cancel ends the mark only: the result is complete, and its success does not depend on the note)
                 end_phase("lost_surface");
             }
+            if (ok == false && parts != null && ResultPath != ResultPaths.None && CancelF() == false) {
+                name_lost_parts(parts, given, partKind);
+                end_phase("lost_parts");
+            }
             return ok;
+        }
+
+        // (after a refusal only: the check itself stops at the first lost part)
+        void name_lost_parts(List<MeshRobustRepairLostParts.Part> parts, DMesh3 given, MeshRobustRepairLostPartKind partKind)
+        {
+            var named = new List<LostPart>();
+            double area = MeshMeasurements.AreaT(given, given.TriangleIndices());
+            foreach (MeshRobustRepairLostParts.Part part in MeshRobustRepairLostParts.AllLost(parts, Mesh)) {
+                List<int> ids = part.Triangles.FindAll(given.IsTriangle);       // (without the caps)
+                MeshRobustRepairLostPartKind.Kind kind = partKind.Of(ids, part.Diagonal);
+                named.Add(new LostPart() {
+                    TriangleIds = ids, Open = kind == MeshRobustRepairLostPartKind.Kind.Open, Hollow = kind == MeshRobustRepairLostPartKind.Kind.Hollow,
+                    AreaShare = area > 0 ? MeshMeasurements.AreaT(given, ids) / area : 0, Bounds = part.Bounds
+                });
+            }
+            LostParts = named;
+            LostPartsSearched = true;
         }
 
         void reset_lost_area()
@@ -1181,20 +1234,20 @@ namespace gs
                 LostTriangleIds = new List<int>();
             LostSurfaceShare = LostOpenSurfaceShare = double.NaN;
             ResultLosses = Losses.None;
+            LostParts = new LostPart[0];
+            LostPartsSearched = false;
         }
 
-        // MarkLostSurface, in the working frame (a share does not depend on it). false if cancelled
-        bool mark_lost_surface(DMesh3 input, DMesh3 result)
+        // MarkLostSurface, in the working frame (a share does not depend on it). Cancelled: not measured
+        void mark_lost_surface(DMesh3 input, DMesh3 result)
         {
             double tol = LostSurfaceMarkTolerance * MeshRepairMetrics.LargestPartDiagonal(input);
             // (nothing to measure, or coordinates that are not finite: not marked, and LostSurfaceShare says that it was not measured)
             if (input.TriangleCount == 0 || !(tol > 0 && tol < double.PositiveInfinity))
-                return true;
+                return;
             MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF, true, Math.Max(tol, stage_term()));
-            if (rep == null)
-                return false;
-            if (!(rep.InputArea > 0 && rep.InputArea < double.PositiveInfinity))
-                return true;
+            if (rep == null || !(rep.InputArea > 0 && rep.InputArea < double.PositiveInfinity))
+                return;
             LostSurfaceShare = (rep.LostOutsideArea - rep.MovedArea) / rep.InputArea;
             LostOpenSurfaceShare = rep.LostOpenArea / rep.InputArea;
             double solid = LostSurfaceShare - LostOpenSurfaceShare;
@@ -1205,7 +1258,6 @@ namespace gs
             // (both small, together above the limit: the larger one)
             if (LostSurfaceShare > LostSurfaceMarkShare && ResultLosses == Losses.None)
                 ResultLosses |= solid >= LostOpenSurfaceShare ? Losses.OuterSurface : Losses.OpenSurface;
-            return true;
         }
 
         // MeasureLostArea (MeshRobustRepairLostArea), in the working frame: the tolerance from the stage of the result, the lengths back to the caller's
@@ -2582,6 +2634,8 @@ namespace gs
         /// triangles (also a sliver of the large part sets it), not a distance. The result stays in Mesh
         /// </summary>
         public const string LostSeparatePart = "a separate part of the input is lost (the result does not reach it)";
+        /// <summary> ResultReason of an Apply() that is false because the wall of a hollow space of the input is not in the result (the space is filled, or gone with the solid around it), where that wall is a separable part (see LostFarOpenPart). The result stays in Mesh </summary>
+        public const string LostHollowSpace = "a hollow space of the input is lost (the result has no wall there)";
         /// <summary>
         /// ResultReason when Apply() returns false because the input's diagonal is not finite: an extent above about
         /// 1e154 (eg finite coordinates near +-1e308), or infinite coordinates (and NaN ones where they show in the
