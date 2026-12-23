@@ -1142,7 +1142,10 @@ namespace gs
             ComponentsFlippedByNesting = nested;
             // (#1566) outward shells inside others, taken for cavities: the solid differs from the union of the shells, which no reference derived the
             // same way can see
-            if (ok && nestedOutward > 0 && MinVolumeIoU > 0 && CancelF() == false) {
+            bool nestingToCheck = ok && nestedOutward > 0 && MinVolumeIoU > 0;
+            if (nestingToCheck && CancelF()) {
+                ok = false;         // (a check of the result that did not run is no success)
+            } else if (nestingToCheck) {
                 double nestingIoU;
                 var readingSolid = applyCache != null
                     ? new MeshRepairMetrics.SolidReference(nestedReading, applyCache.GetOrientedCopy)

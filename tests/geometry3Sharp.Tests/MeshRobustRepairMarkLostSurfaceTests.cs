@@ -311,6 +311,34 @@ namespace geometry3Sharp.Tests
             Assert.True(double.IsNaN(r.LostSurfaceShare));
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ACancelAtTheNestingCheck_IsNoSuccess(bool mark)
+        {
+            // a ball inside a ball, both outward, and a box across the outer wall: refused, because the two readings of the inner ball differ
+            Func<MeshRobustRepair> make = () => {
+                DMesh3 m = Sphere(0.5, 6);
+                MeshEditor.Append(m, Sphere(0.46, 6));
+                MeshEditor.Append(m, Box(new Vector3d(0.5, 0, 0), new Vector3d(.1, .1, .1)));
+                return new MeshRobustRepair(m) { MarkLostSurface = mark };
+            };
+            var plain = make();
+            int polls = 0;
+            // (ResultPath is set after the stages and before the nesting check: the first poll after it is that of the check)
+            plain.CancelF = () => { polls += plain.ResultPath != MeshRobustRepair.ResultPaths.None ? 1 : 0; return false; };
+            Assert.False(plain.Apply());
+            Assert.StartsWith(MeshRobustRepair.NestingAmbiguous, plain.ResultReason);
+            Assert.True(polls >= 1);
+            var r = make();
+            r.CancelF = () => r.ResultPath != MeshRobustRepair.ResultPaths.None;
+            Assert.False(r.Apply());
+            Assert.Equal("", r.ResultReason);
+            Assert.Equal(plain.ResultPath, r.ResultPath);
+            Assert.True(double.IsNaN(r.LostSurfaceShare));
+            Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
+        }
+
         [Fact]
         public void AFalseApplyThatLeavesAResult_IsMarkedToo()
         {
@@ -461,6 +489,16 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(BitConverter.DoubleToInt64Bits(some.LostOutsideArea), BitConverter.DoubleToInt64Bits(serial.LostOutsideArea));
                 Assert.Equal(BitConverter.DoubleToInt64Bits(some.LostOpenArea), BitConverter.DoubleToInt64Bits(serial.LostOpenArea));
             }
+        }
+
+        [Fact]
+        public void AnInsideOutClosedResult_HasNoInside_ForTheFasterOrderToo()
+        {
+            DMesh3 input = BoxWithInteriorWall(), result = Box(new Vector3d(0.5, 0.5, 0.5), new Vector3d(.5, .5, .5));
+            result.ReverseOrientation();
+            MeshRobustRepairLostArea.Report all = MeshRobustRepairLostArea.Measure(input, result, 1e-3), some = MeshRobustRepairLostArea.Measure(input, result, 1e-3, true, null, true, 1e-3);
+            Assert.True(all.LostOutsideArea > 0.9, all.LostOutsideArea.ToString());
+            Assert.Equal(BitConverter.DoubleToInt64Bits(all.LostOutsideArea), BitConverter.DoubleToInt64Bits(some.LostOutsideArea));
         }
 
         [Fact]
