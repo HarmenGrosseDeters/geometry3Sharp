@@ -16,6 +16,14 @@ namespace geometry3Sharp.Tests
             RemesherSafePresetTests.Setup(r, input, edge, false, false);
             return r;
         };
+        // a subclass can keep state of its own, so its reruns do not repeat single passes (Remesher.CheckedPasses): the guard is on everywhere,
+        // and only these reruns use up a budget that the reruns of a Remesher keep far away from
+        sealed class SubclassedRemesher : Remesher { public SubclassedRemesher(DMesh3 m) : base(m) { } }
+        static Func<DMesh3, Remesher> MakeSubclass(DMesh3 input, double edge) => m => {
+            var r = new SubclassedRemesher(m) { MinTriangleQuality = 0.2 };
+            RemesherSafePresetTests.Setup(r, input, edge, false, false);
+            return r;
+        };
         static readonly Action<Remesher> Passes = r => RemesherSafePresetTests.Run(r, false);
 
         static DMesh3 Plain(DMesh3 input, double edge, bool guard)
@@ -31,7 +39,7 @@ namespace geometry3Sharp.Tests
 
         // Guide claim: remeshing-and-deformation#remesher
         [Fact]
-        public void CrossingResult_IsRemeshedAgainWithTheGuard_BitIdenticalToTheGuardedRemesher()
+        public void CrossingResult_IsRemeshedAgainWithTheGuard_WithoutCrossings()
         {
             DMesh3 input = FoldedTube();
             Assert.True(MeshRepairMetrics.SelfIntersections(Plain(input, 0.8, false)) > 0, "without the guard the walls fold through each other");
@@ -42,7 +50,17 @@ namespace geometry3Sharp.Tests
             GuardedRemesh.run_kept(new DMesh3(input), Make(input, 0.8), Passes, 0, 0, out long _, out Remesher rerun);
             Assert.True(rerun.PreventSelfIntersections);
             Assert.Equal(0, MeshRepairMetrics.SelfIntersections(m));
+            // (the crossings of a pass and the region around them cover this whole small tube: the result is the one of the guard everywhere,
+            // so a repeated pass starts from exactly the mesh, the constraints and the grid of the first attempt)
+            Assert.True(rerun.PassesRepeated > 0);
             Assert.Equal("", Invariance.Difference(Plain(input, 0.8, true), m));
+            // a subclass always has the guard everywhere
+            var sub = new DMesh3(input);
+            GuardedRemesh.run_kept(sub, MakeSubclass(input, 0.8), Passes, 0, 0, out long _, out Remesher subclass);
+            Assert.Equal(0, subclass.PassesRepeated);
+            Assert.True(rerun.SelfIntersectionsRejected > 0);
+            Assert.Equal(subclass.SelfIntersectionsRejected, rerun.SelfIntersectionsRejected);      // (the attempts that were undone do not count)
+            Assert.Equal("", Invariance.Difference(Plain(input, 0.8, true), sub));
         }
 
         [Fact]
@@ -133,7 +151,7 @@ namespace geometry3Sharp.Tests
 
         static long FullWork(DMesh3 input, double edge)
         {
-            Assert.Equal(GuardedRemeshStatus.GuardedRerun, GuardedRemesh.Run(new DMesh3(input), Make(input, edge), Passes, 0, 0, out long work));
+            Assert.Equal(GuardedRemeshStatus.GuardedRerun, GuardedRemesh.Run(new DMesh3(input), MakeSubclass(input, edge), Passes, 0, 0, out long work));
             return work;
         }
 
@@ -147,12 +165,12 @@ namespace geometry3Sharp.Tests
             Assert.True(MeshRepairMetrics.HasSelfIntersections(Plain(input, edge, false)));
             long work = FullWork(input, edge);
             var m = new DMesh3(input);
-            Assert.Equal(GuardedRemeshStatus.GuardedRegionRerun, GuardedRemesh.Run(m, Make(input, edge), Passes, 0, work - 1, out long used));
+            Assert.Equal(GuardedRemeshStatus.GuardedRegionRerun, GuardedRemesh.Run(m, MakeSubclass(input, edge), Passes, 0, work - 1, out long used));
             Assert.True(used > work - 1);       // (the work of the stopped rerun; the region reruns are not in it)
             Assert.True(used < work + work / 20);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
             var again = new DMesh3(input);
-            GuardedRemesh.Run(again, Make(input, edge), Passes, 0, work - 1, out long _);
+            GuardedRemesh.Run(again, MakeSubclass(input, edge), Passes, 0, work - 1, out long _);
             Assert.Equal("", Invariance.Difference(m, again));
         }
 
@@ -162,11 +180,11 @@ namespace geometry3Sharp.Tests
             DMesh3 input = TubeAndBox(12, 0.05);
             long budget = FullWork(input, 1.0) - 1;
             var m0 = new DMesh3(input);
-            Assert.Equal(GuardedRemeshStatus.GuardedRegionRerun, GuardedRemesh.Run(m0, Make(input, 1.0), Passes, 0, budget, out long _));
+            Assert.Equal(GuardedRemeshStatus.GuardedRegionRerun, GuardedRemesh.Run(m0, MakeSubclass(input, 1.0), Passes, 0, budget, out long _));
             foreach (Similarity s in Similarity.All()) {
                 DMesh3 inp = Invariance.Transformed(input, s);
                 var m = new DMesh3(inp);
-                var st = GuardedRemesh.Run(m, Make(inp, s.ApplyLength(1.0)), Passes, 0, budget, out long _);
+                var st = GuardedRemesh.Run(m, MakeSubclass(inp, s.ApplyLength(1.0)), Passes, 0, budget, out long _);
                 if (s.IsExact) {
                     Assert.Equal(GuardedRemeshStatus.GuardedRegionRerun, st);
                     Assert.Equal("", Invariance.Difference(m0, Invariance.MappedBack(m, s)));
@@ -335,7 +353,7 @@ namespace geometry3Sharp.Tests
             {
                 m = new DMesh3(inp);
                 Func<DMesh3, Remesher> make = x => {
-                    var r = new Remesher(x) { MinTriangleQuality = 0.2 };
+                    var r = new SubclassedRemesher(x) { MinTriangleQuality = 0.2 };
                     RemesherSafePresetTests.Setup(r, inp, 1.0 * scale, false, false);
                     r.MinEdgeLength = 0; r.MaxEdgeLength = 0.1;
                     return r;
@@ -409,7 +427,11 @@ namespace geometry3Sharp.Tests
                 return w;
             };
             long w0 = work(input, 0.8, false);
-            Assert.Equal(16213L, w0);       // (pinned: the exact pair tests of the edge operations of the guarded rerun; a change of the count is a change of the budget scale. 39171 before #3329 on this input: the folded tube drifted and its edge operations met more neighbours)
+            Assert.Equal(17635L, w0);       // (pinned: the exact pair tests of the edge operations of the guarded rerun; a change of the count is a change of the budget scale)
+            // the guard everywhere, as the rerun of a subclass has it: the same, as the region around the crossings covers this whole small tube.
+            // (16213 with one grid query per new triangle: the same pairs, but a rejected operation stops at another first crossing)
+            GuardedRemesh.Run(new DMesh3(input), MakeSubclass(input, 0.8), Passes, 0, 0, out long everywhere);
+            Assert.Equal(17635L, everywhere);
             Assert.Equal(w0, work(input, 0.8, false));
             Assert.Equal(w0, work(input, 0.8, true));
             foreach (Similarity s in Similarity.All())

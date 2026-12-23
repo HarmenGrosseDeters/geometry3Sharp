@@ -5,7 +5,7 @@ import plane_cut as pc
 
 class Summary(unittest.TestCase):
     def test_groups_kinds_and_missing_rows(self):
-        row = {"verdict": "ok", "tris": 10, "defects": "", "solid": True, "cuts": 3, "exact": 1, "contacts": 0, "solid_ms": 5, "solid_max_ms": 9, "bad": ["edge 2: volume 1e-2"]}
+        row = {"verdict": "ok", "tris": 10, "defects": "", "solid": True, "cuts": 3, "exact": 1, "contacts": 0, "solid_ms": 5, "solid_max_ms": 9, "points_redrawn": 2, "points_unused": 0, "bad": ["edge 2: volume 1e-2"]}
         rows = [dict(row, case="1", id="1", cells={"plain random right": 2, "plain edge wrong": 1, "solid random right": 2, "solid edge wrong": 1}),
                 dict(row, case="2", id="2", solid=False, defects="not closed", bad=[], cells={"plain axis refused": 3, "solid axis refused": 3}), {"case": "3", "id": "3", "verdict": "timeout"}]
         with tempfile.TemporaryDirectory() as d:
@@ -22,8 +22,16 @@ class Summary(unittest.TestCase):
         self.assertIn("| `SolidPlaneCut` (both halves) | difficult, 1 | 0 | 1 | 0 | 1 |", text)
         self.assertIn("| `SolidPlaneCut` (both halves) | ordinary, 3 | 0 | 0 | 3 | 0 |", text)
         self.assertIn("- 1: edge 2: volume 1e-2", text); self.assertIn("- 3: timeout", text)
+        self.assertIn("4 drawn again, 0 left out, in 2 models", text)
 
 class Local(unittest.TestCase):
+    def test_the_jobs_follow_the_cores_and_the_free_memory(self):
+        for cores, free, jobs in ((28, 64e9, 13), (28, 13e9, 8), (4, 14e9, 1), (8, 1e9, 1), (2, 64e9, 1), (28, None, 4), (None, 64e9, 1)):
+            self.assertEqual(pc.default_jobs(cores, free), jobs, (cores, free))
+        free = pc.free_memory()
+        if sys.platform in ("linux", "win32"):      # (the others do not tell)
+            self.assertTrue(free is not None and 1e6 < free < 1e14, free)
+
     def test_a_failed_case_is_tried_again_and_its_last_row_counts(self):
         tries, running, most = {}, set(), []
         def measure(c, d, timeout, tool):
@@ -37,9 +45,10 @@ class Local(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
                 out, cases = os.path.join(d, "rows.jsonl"), [{"case": k, "id": k} for k in ("a", "slow", "bad", "b", "long")]
                 got = pc.run_parallel(cases, d, out, 1, "", 3)
-                self.assertEqual({"a": "ok", "slow": "ok", "bad": "process failed", "b": "ok", "long": "ok"}, {k: r["verdict"] for k, r in got.items()})
-                self.assertEqual({"slow", "long"}, {k for k, r in got.items() if r["alone"]})
-                self.assertEqual([1, 1], most[-2:])
+                self.assertEqual({"a": "ok", "slow": "ok", "bad": "ok", "b": "ok", "long": "ok"}, {k: r["verdict"] for k, r in got.items()})
+                self.assertEqual({"slow", "bad", "long"}, {k for k, r in got.items() if r["alone"]})
+                self.assertEqual({"a": 3, "slow": 1, "bad": 1, "b": 3, "long": 1}, {k: r["jobs"] for k, r in got.items()})
+                self.assertEqual([1, 1, 1], most[-3:])
                 with open(out, "a") as f:
                     f.write('{"case": "a", "verd')      # (a line cut off)
                 self.assertEqual({"ok"}, {r["verdict"] for r in pc.run_parallel(cases, d, out, 1, "", 3).values()})

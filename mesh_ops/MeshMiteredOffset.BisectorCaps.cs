@@ -22,6 +22,11 @@ namespace gs
         /// <summary> Number of interior core vertices whose corners were replaced by shared-wall bisector-cap cells in the last Compute(). </summary>
         internal int BisectorCapVertexCount;
 
+        /// <summary> (tests) of the last Compute: core faces that got their prisms as well (<see cref="BisectorCapData.IsMixedBorderVert"/>) </summary>
+        internal int BisectorBorderPrismCount;
+        /// <summary> (tests) of the last Compute: edges between two core faces that got their wedge as well </summary>
+        internal int BisectorBorderWedgeCount;
+
         /// <summary> (tests) number of emitted bisector cells that failed is_strictly_positive_polyhedron in the last Compute(). </summary>
         internal int BisectorNonPositiveCells;
 
@@ -214,6 +219,8 @@ namespace gs
             public readonly bool[] IsCapVert;           // vertex has valid pos/neg cap chains
             public readonly bool[] IsCoreFace;          // all 3 vertices of face are IsCapVert, cell validated, and coupled to an interior core vertex
             public readonly bool[] IsInteriorCoreVert;  // vertex is IsCapVert and ALL incident faces are IsCoreFace
+            /// <summary> a vertex where the core region ends (cells for a part of its faces only) and that has convex and concave edges, see find_mixed_border_verts </summary>
+            public readonly bool[] IsMixedBorderVert;
             public readonly Dictionary<int, List<Vector3d>>[] PosCaps;
             public readonly Dictionary<int, List<Vector3d>>[] NegCaps;
             public int InteriorCoreVertCount;
@@ -223,6 +230,7 @@ namespace gs
                 IsCapVert = new bool[nv];
                 IsCoreFace = new bool[nt];
                 IsInteriorCoreVert = new bool[nv];
+                IsMixedBorderVert = new bool[nv];
                 PosCaps = doPos ? new Dictionary<int, List<Vector3d>>[nv] : null;
                 NegCaps = doNeg ? new Dictionary<int, List<Vector3d>>[nv] : null;
             }
@@ -492,10 +500,6 @@ namespace gs
                 return null;
 
             // Step 3b: Count strictly-interior vs border-ring core faces for the Step 4 net-yield gate.
-            // Because !hasOpenOrOddEdge restricts bisector caps to closed meshes, any concave cutback of a
-            // border-ring core cell lies strictly closer than d to the continuing non-core surface (covered
-            // by adjacent non-core prisms, edge wedges, and border vertex corners), so core faces never need
-            // redundant standard border prisms.
             int validFaces = 0;
             int strictCoreFaces = 0;
             int borderCoreFaces = 0;
@@ -519,8 +523,41 @@ namespace gs
                     return null;
             }
 
+            find_mixed_border_verts(data, workVerts, tris, faceNormal, patchId, edgeInc);
             data.InteriorCoreVertCount = interiorCount;
             return data;
+        }
+
+        /// <summary>
+        /// (#2363) The cell of a face ends at the bisector planes to its neighbours around a vertex. Behind such a plane the cell of the neighbour goes on, but where the core region ends the
+        /// neighbour can be an ordinary face, whose prism ends at its own edges. If the vertex has only convex edges on a side, the cells contain the prisms and wedges there. If it has only
+        /// concave ones, the nearest plane of a point near the vertex is also its nearest face, so nothing is missing either. With both, the nearest plane can belong to a face that does not
+        /// reach there, and a hole down to the vertex stayed open. The corner polyhedron of the vertex was missing too when only one of its convex edges lies outside the core region, since the
+        /// edges between core faces had no wedge and were not counted. And quads whose two triangles are almost coplanar leave slits between a cell and the ordinary prism next to it. At these vertices the core faces and the edges between them get their prisms and wedges in addition to the cells, so every
+        /// piece that an ordinary vertex has is there.
+        /// </summary>
+        static void find_mixed_border_verts(BisectorCapData data, Vector3d[] verts, List<Index3i> tris, Vector3d[] normal, int[] patchId, Dictionary<long, List<HalfEdgeInc>> edgeInc)
+        {
+            var border = new bool[verts.Length];
+            for (int t = 0; t < tris.Count; ++t) {
+                if (!data.IsCoreFace[t]) continue;
+                for (int k = 0; k < 3; ++k)
+                    if (!data.IsInteriorCoreVert[tris[t][k]]) border[tris[t][k]] = true;
+            }
+            var convex = new bool[verts.Length];
+            var concave = new bool[verts.Length];
+            foreach (var inc in edgeInc.Values) {
+                if (inc.Count != 2) continue;       // (a vertex of a core face has manifold edges only)
+                HalfEdgeInc e0 = inc[0], e1 = inc[1];
+                if (!(border[e0.u] || border[e0.v]) || is_same_offset_plane(patchId[e0.tri], normal[e0.tri], patchId[e1.tri], normal[e1.tri])) continue;
+                int o = manifold_edge_orient(verts[e0.u], verts[e0.v], verts[e0.opp], verts[e1.opp], normal[e0.tri], normal[e1.tri]);
+                if (o == 0) continue;
+                bool[] kind = o < 0 ? convex : concave;
+                kind[e0.u] = true;
+                kind[e0.v] = true;
+            }
+            for (int v = 0; v < verts.Length; ++v)
+                data.IsMixedBorderVert[v] = border[v] && convex[v] && concave[v];
         }
 
         internal static Dictionary<int, List<Vector3d>> build_vertex_distributive_cap(
