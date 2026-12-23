@@ -10,6 +10,8 @@ namespace FragmentAssembly
 {
     static class Program
     {
+        public static bool CongruentRule = true;    // count a piece on the true place of a congruent one as right
+
         static readonly (string name, double sigma, double wear)[] Levels = {
             ("L0", 0, 0), ("L1", 0.001, 0.005), ("L2", 0.0025, 0.01), ("L3", 0.005, 0.02), ("L4", 0.01, 0.04)
         };
@@ -29,7 +31,7 @@ namespace FragmentAssembly
                 else if (args[i] == "--census") census = true;
                 else if (args[i] == "--set") {
                     var kv = args[++i].Split('=');
-                    var f = typeof(Matcher).GetField(kv[0]) ?? typeof(Faces).GetField(kv[0]) ?? typeof(Degrade).GetField(kv[0]);
+                    var f = typeof(Matcher).GetField(kv[0]) ?? typeof(Faces).GetField(kv[0]) ?? typeof(Degrade).GetField(kv[0]) ?? typeof(Program).GetField(kv[0]);
                     f.SetValue(null, Convert.ChangeType(kv[1], f.FieldType));
                 } else inputs.Add(args[i]);
             }
@@ -209,7 +211,7 @@ namespace FragmentAssembly
                 if (Math.Sqrt(sum / found[i].VertexCount) <= limit)
                     return true;
                 // or on the true place of a congruent piece
-                for (int j = 0; j < n; ++j) {
+                for (int j = 0; CongruentRule && j < n; ++j) {
                     if (j == i || owner[order[j]] != owner[order[i]]) continue;
                     double d = 0;
                     foreach (int v in found[i].VertexIndices()) {
