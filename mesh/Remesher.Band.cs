@@ -53,7 +53,7 @@ namespace g3 {
             bandTris.Clear();
             var seen = new HashSet<int>();
             foreach (int v in new[] { a, b })
-                foreach (int tid in mesh.VtxTrianglesItr(v)) {
+                foreach (int tid in mesh.VtxTrianglesFast(v)) {
                     if (!seen.Add(tid)) continue;
                     Index3i t = mesh.GetTriangle(tid);
                     bool hasA = t.a == a || t.b == a || t.c == a, hasB = t.a == b || t.b == b || t.c == b;
@@ -82,7 +82,7 @@ namespace g3 {
             if (mesh.GetVertex(vNew) == vMid)
                 return;
             bandTris.Clear();
-            foreach (int tid in mesh.VtxTrianglesItr(vNew)) {
+            foreach (int tid in mesh.VtxTrianglesFast(vNew)) {
                 Index3i t = mesh.GetTriangle(tid);
                 bandTris.Add(new Triangle3d(mesh.GetVertex(t.a), mesh.GetVertex(t.b), mesh.GetVertex(t.c)));
             }
@@ -112,7 +112,7 @@ namespace g3 {
             var dirty = new IdBitSet(mesh.MaxTriangleID);
             foreach (int vid in mesh.VertexIndices())
                 if (vModifiedV[vid])
-                    foreach (int tid in mesh.VtxTrianglesItr(vid))
+                    foreach (int tid in mesh.VtxTrianglesFast(vid))
                         dirty.Add(tid);
             Vector3d pos(int v) { return vModifiedV[v] ? vBufferV[v] : mesh.GetVertex(v); }
             bool first = true;
@@ -146,7 +146,7 @@ namespace g3 {
                     OnVertexMoveRejected(vid);
                 }
                 foreach (int vid in revert)
-                    foreach (int tid in mesh.VtxTrianglesItr(vid))
+                    foreach (int tid in mesh.VtxTrianglesFast(vid))
                         dirty.Add(tid);
             }
             return reverted;
