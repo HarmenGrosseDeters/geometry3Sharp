@@ -22,9 +22,9 @@ import time
 import zipfile
 
 OURS = {"printprep repair": "repair", "printprep wrap": "wrap", "printprep prepare": "prepare"}
-# what the test cubes have to give, or the run is invalid: the repair closes the missing side, which the judge calls a large cap,
+# what the test cubes have to give, or the run is invalid: the repair closes the missing side, which the judge calls a flat side,
 # and the closed skin around a hollow cube leaves the hollow out
-CANARY = {("broken cube", "printprep repair"): "large_cap", ("hollow cube", "printprep wrap"): "hidden_lost"}
+CANARY = {("broken cube", "printprep repair"): "flat_side", ("hollow cube", "printprep wrap"): "hidden_lost"}
 OTHERS = ["meshfix", "meshfix all parts", "meshfix from file", "meshlab", "cgal wrap (meshlab)", "ftetwild", "trimesh"]
 SLICER = "prusaslicer"
 WALL_MM = 0.4
@@ -418,14 +418,15 @@ def run(a):
                     if name == "printprep prepare":
                         # judged inside, at the size and place it was brought to
                         row["reason"] = row.get("reason") or ("" if row["ok"] else "refused")
+                        row["reason"] = row["reason"] or ("flat_side" if message.startswith("One flat side") else "")
                         row["corrected"] = message.startswith(("Scaled", "Walls", "The whole"))
                         row["scaled"] = "Scaled up" in message
                     elif row["ok"] and (written := next((p for p in (result, result + ".stl") if os.path.exists(p)), None)):
                         judged = timed([a.cli, "compare", "judge", source, written], 900, folder)
-                        if judged.get("Reason") not in ("", "hidden_lost") and os.path.exists(first):
+                        if judged.get("Reason") not in ("", "hidden_lost", "flat_side") and os.path.exists(first):
                             # fTetWild gives another result in every run: the better of its two runs counts
                             again = timed([a.cli, "compare", "judge", source, first], 900, folder)
-                            if again.get("Reason") in ("", "hidden_lost"):
+                            if again.get("Reason") in ("", "hidden_lost", "flat_side"):
                                 judged, row["other_run"] = again, True
                                 shutil.copy(first, result)
                         row.update({k: judged[k] for k in ("Reason", "NotClean", "Triangles", "Kept", "KeptFine", "VisibleKept", "NearInput", "ThinArea") if k in judged})
@@ -449,7 +450,7 @@ BEST = {"MeshFix, best of its ways": ("meshfix", "meshfix all parts", "meshfix f
 
 
 def best_of(rows):
-    order = ["", "hidden_lost", "unclear", "hollow", "too_thin", "large_cap", "shape_added", "detail_lost", "shape_lost", "not_clean"]
+    order = ["", "hidden_lost", "flat_side", "unclear", "hollow", "too_thin", "large_cap", "shape_added", "detail_lost", "shape_lost", "not_clean"]
     out = []
     for group, model in dict.fromkeys((r["set"], r["model"]) for r in rows):
         for title, tools in BEST.items():
@@ -457,7 +458,7 @@ def best_of(rows):
             if ways:
                 best = {**min(ways, key=lambda r: order.index(r["reason"]) if r["reason"] in order else len(order)), "tool": title}
                 repair, skin = (next((r for r in ways if r["tool"] == t), None) for t in ("printprep repair", "printprep wrap"))
-                if repair and skin and repair["reason"] not in ("", "hidden_lost"):     # the skin comes after the failed repair, and takes its time too
+                if repair and skin and repair["reason"] not in ("", "hidden_lost", "flat_side"):     # the skin comes after the failed repair, and takes its time too
                     both = [repair, skin]
                     best["seconds"] = sum(r.get("seconds", r["wall"]) for r in both)
                     if all(r.get("one_thread") for r in both):
@@ -474,20 +475,20 @@ def report(path):
     unread = [r["model"] for r in rows if "unreadable" in r]
     rows = best_of([r for r in rows if "unreadable" not in r])
     print("Counts per tool. *Right shape*: closed, clean, and nothing lost or added (thin walls or surface hidden inside may be left). *Printable*: also thick enough, "
-          "surface hidden inside does not count. *Seconds*: reading the original file, the work and writing an STL, first call in the process, on all processors and on one; failed runs count. A *large cap* closes an open file with much surface that is not in it: right for a missing side, wrong for a sheet.\n")
+          "surface hidden inside does not count, and the solid is not empty. *Seconds*: reading the original file, the work and writing an STL, first call in the process, on all processors and on one; failed runs count. A *large cap* closes an open file with much surface that is not in it: right for a missing side, wrong for a sheet.\n")
     groups = {}
     for r in rows:
         groups.setdefault(r["set"], []).append(r)
         if r["set"] != "canary" and "closed" in r:
             groups.setdefault(r["set"] + (", closed files" if r["closed"] else ", open files"), []).append(r)
     for group, mine in groups.items():
-        print(f"### {group}: {len({r['model'] for r in mine})} files\n\n| tool | clean | right shape | closed with a large cap | printable | printable, second judge | median s | slowest s | one thread: median s | slowest s | why not |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
+        print(f"### {group}: {len({r['model'] for r in mine})} files\n\n| tool | clean | right shape | closed with a large cap | printable | also with one flat side closed | printable, second judge | median s | slowest s | one thread: median s | slowest s | why not |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
         for name in dict.fromkeys(r["tool"] for r in mine if r["tool"] != SLICER):
             t = [r for r in mine if r["tool"] == name]
             bad = ("not_clean", "no result", "refused", "timeout", "not judged", "exit")
             clean = [r for r in t if not r["reason"].startswith(bad)]
-            shape = [r for r in clean if r["reason"] in ("", "too_thin", "hidden_lost")]
-            capped = sum(r["reason"] == "large_cap" for r in clean)
+            shape = [r for r in clean if r["reason"] in ("", "too_thin", "hidden_lost", "flat_side")]
+            capped = sum(r["reason"] in ("large_cap", "flat_side") for r in clean)
             why = {}
             for r in t:
                 if r["reason"]:
@@ -495,7 +496,7 @@ def report(path):
                     why[key] = why.get(key, 0) + 1
             seconds = [r.get("seconds", r["wall"]) for r in t]
             alone = [r["one_thread"].get("seconds", r["one_thread"].get("wall", 0)) for r in t if r.get("one_thread")]
-            print(f"| {name} | {len(clean)} | {len(shape)} | {capped} | {sum(r['reason'] in ('', 'hidden_lost') for r in t)} | {sum(r.get('second') == '' for r in t) if any('second' in r for r in t) else '-'} | {statistics.median(seconds):.2f} | {max(seconds):.1f} | "
+            print(f"| {name} | {len(clean)} | {len(shape)} | {capped} | {sum(r['reason'] in ('', 'hidden_lost') for r in t)} | {sum(r['reason'] in ('', 'hidden_lost', 'flat_side') for r in t)} | {sum(r.get('second') == '' for r in t) if any('second' in r for r in t) else '-'} | {statistics.median(seconds):.2f} | {max(seconds):.1f} | "
                   + (f"{statistics.median(alone):.2f} | {max(alone):.1f} | " if alone else "- | - | ")
                   + ", ".join(f"{k} {n}" for k, n in sorted(why.items())) + " |")
         s = [r for r in mine if r["tool"] == SLICER]

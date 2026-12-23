@@ -29,6 +29,10 @@ public class CompareTests
         Assert.Equal("shape_lost", CompareCommand.Judge(two, block).Reason);             // a part is gone
         Assert.Equal("hidden_lost", CompareCommand.Judge(hollow, block).Reason);         // only what nobody sees is gone
         Assert.Equal("too_thin", CompareCommand.Judge(Box(0, 0, 0, 40, 40, 0.2), Box(0, 0, 0, 40, 40, 0.2)).Reason);
+        DMesh3 open = Box(0, 0, 0, 40, 40, 40);
+        foreach (int t in open.TriangleIndices().Where(t => open.GetTriNormal(t).z < -0.9).ToArray()) open.RemoveTriangle(t);
+        Assert.Equal("flat_side", CompareCommand.Judge(open, block).Reason);             // closed below
+        Assert.Equal("hollow", CompareCommand.Judge(block, With(block, Box(0.5, 0.5, 0.5, 39.5, 39.5, 39.5), inward: true)).Reason);   // a shell of 0.5 mm
         CompareCommand.Verdict crossing = CompareCommand.Judge(two, With(block, Box(30, 0, 0, 60, 30, 30)));
         Assert.Equal(("not_clean", "self-intersections"), (crossing.Reason, crossing.NotClean));
     }
