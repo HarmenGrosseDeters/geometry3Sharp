@@ -29,7 +29,8 @@ Faster reaction alone did not cure the feeling. Tried on real terrain, digging t
   grew into thousands. Bound the queue: join waiting sweeps, and let the machine wait for the ground.
 - A cut over already dug ground removes nothing but adds triangles, until one cut takes a minute. Do not cut where
   nothing stands above the wheel.
-- The real capacity as a speed limit left 1 % of key speed in a face. Show the load instead.
+- The real capacity as a speed limit left 1 % of key speed in a face. Show the load instead. #3591 turns the limit off
+  by default, so the capacity row in the table above holds only with the limit switched on.
 - A stopped or slow simulation looked like a working one. Say it on screen.
 
 ## Rules that do not depend on WPF
@@ -44,19 +45,19 @@ Faster reaction alone did not cure the feeling. Tried on real terrain, digging t
 | Travel grade limit; dozer micro slope | 3.18°; 8.5° |
 | Margin to the map edge | 40 m |
 
-- One dig budget is shared by drive, slew and boom. Each motion takes its share, so none starves another.
+- With the dig limit on, one dig budget is shared by drive, slew and boom. Each motion takes its share, so none starves another.
 - Aim: refuse a move before it happens. In the WPF version an overhang is still found after the move.
 - Aim: every refusal says why and what to do next, and marks the spot. #3591 gives plain words and a 3 s hold, but
   not every text names a next step and not every refusal has a spot.
 - Reasons in use: machine down, map edge, slope, boom would hit or rests on the ground, boom end stops, terrace
-  depth, face above reach, belt full or disconnected, wheel in the air, wheel at full capacity, keys not reaching
-  the view. The draft adds: body hits ground, ground higher than the wheel, belt in the way, machine in the way.
+  depth, face above reach, belt full or disconnected, wheel in the air, wheel at full capacity (only with the dig limit
+  on), waiting for the cut, stopped simulation, failed cut, keys not reaching the view. The draft adds: body hits ground, ground higher than the wheel, belt in the way, machine in the way.
 
 ## What collisions need
 
 The draft (#3595) is unreviewed and never seen on screen. Its approach:
 
-- Sample points with radii on the boom truss, counterweight and deck; belts as thick segments with a clear height;
+- Sample points on the boom truss (with a radius), counterweight and deck; belts as thick segments with a clear height;
   other machines as cylinders.
 - A move may not increase how deep the machine already is in something. This lets a stuck machine back out.
 - The turning wheel removes ground, but may not enter ground that stands higher than its top.
@@ -74,7 +75,8 @@ These are proposals, not tested.
 - Every command returns either the motion done or a typed reason. The screen text is made from the type.
 - Draw dug ground from the exact cut mesh, or at 1 m or finer all around the cut. A vertical wall drawn from a
   height grid with 2 or 4 m vertex spacing gets 2 to 4 m teeth.
-- Slope the two end walls of each sweep as well as the outer arc. Today only the arc gets the batter.
+- Slope the two end walls of each sweep as well as the outer arc. Today only the arc of an automatic-mode cut gets the
+  batter; ego-mode cuts have none.
 - Plan routes with the sideways tilt limit from the start. In the WPF demo 81 of 129 test routes exceed it (#3603).
 - Route search got fast in #3588: cache the move tests of the whole terrain and redo only changed tiles, reject bad
   joints in the search and before the costly smoothing, run the slope-reserve variants in parallel, and plan off the
