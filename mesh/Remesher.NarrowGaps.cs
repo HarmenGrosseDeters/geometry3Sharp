@@ -13,6 +13,8 @@ namespace g3
         const double CosMaxFlipTurn = 0.86602540378443865;
         // the normals of two sides that meet in a knife edge (KeepNarrowGaps): more than about 154 degrees apart
         const double CosKnifeEdge = -0.9;
+        // cosine of 45 degrees: the smallest bend of a crease whose vertices only move along it (KeepNarrowGaps)
+        const double CosCrease = 0.70710678118654752;
 
         // CustomSmoothF, or the weights of SmoothType, with KeepNarrowGaps without the part of the move along the vertex normal
         private protected Func<DMesh3, int, double, Vector3d> smoothing_function()
@@ -26,13 +28,14 @@ namespace g3
             return (mesh, vid, t) => {
                 Vector3d p = mesh.GetVertex(vid);
                 var fan = new NormalFan(mesh, vid);
-                if (fan.IsFlat || MeasureOldKnife) {
+                bool folded = false, crease = MeasureOldKnife == false && fan.IsFlat == false && on_crease(mesh, vid, out folded);
+                // (a knife edge stays: at a rim that bends, a move along it goes outwards or inwards all the same)
+                if (folded && on_knife_edge(mesh, vid))
+                    return p;
+                if (crease == false) {
                     Vector3d m = smooth(mesh, vid, 1) - p;
                     return p + t * (m - fan.Normal.Dot(m) * fan.Normal);
                 }
-                // (a knife edge stays: at a rim that bends, a move along it goes outwards or inwards all the same)
-                if (on_knife_edge(mesh, vid))
-                    return p;
                 return p + t * fan.RemoveNormalParts(smooth(mesh, vid, 1) - p);
             };
         }
@@ -110,6 +113,20 @@ namespace g3
             }
         }
 
+        // two edges of vid bend by more than 45 degrees in the same direction: a crease of the shape. (A wrinkle in a thin wall has bends in both directions; a vertex
+        // held on it would keep it.) folded: one of its edges is nearly folded onto itself, as at a knife edge
+        static bool on_crease(DMesh3 mesh, int vid, out bool folded)
+        {
+            int convex = 0, concave = 0;
+            folded = false;
+            foreach (int eid in mesh.VtxEdgesFast(vid)) {
+                int bend = bent_edge_side(mesh, eid, CosCrease, out bool isFolded);
+                folded |= isFolded;
+                if (bend > 0) convex++; else if (bend < 0) concave++;
+            }
+            return convex >= 2 || concave >= 2;
+        }
+
         // vid is on a knife edge, where the two sides of a part meet at less than about 26 degrees (the rim of a flat lens, a trailing edge): the sides around
         // it lie over each other, and the edge goes on at both ends, bent the same way. The second condition tells it from a vertex that was pushed over its neighbours, which
         // has the same ring, but whose neighbours lie in one sheet: smoothing has to move that one back
@@ -121,7 +138,7 @@ namespace g3
             int convex = 0, concave = 0;
             foreach (int eid in mesh.VtxEdgesFast(vid)) {
                 Index2i ev = mesh.GetEdgeV(eid);
-                int fold = folded_edge_side(mesh, eid);
+                int fold = bent_edge_side(mesh, eid, CosKnifeEdge, out _);
                 if (fold == 0 || sides_overlap(mesh, ev.a == vid ? ev.b : ev.a) == false)
                     continue;
                 if (fold > 0) convex++; else concave++;
@@ -129,13 +146,18 @@ namespace g3
             return convex >= 2 || concave >= 2;
         }
 
-        // 0 unless the two triangles of an inner edge have nearly opposite normals: then 1 at the outer edge of a thin part, -1 at the bottom of a narrow slit
-        // (0 too if all four vertices lie in one plane: that is a sheet folded onto itself)
-        static int folded_edge_side(DMesh3 mesh, int eid)
+        // 0 unless the normals of the two triangles of an edge are farther apart than the cosine: then 1 at the outer edge of a part, -1 at the bottom of a groove
+        // (0 too if all four vertices lie in one plane: that is a sheet folded onto itself). isFolded: they are nearly opposite, as at a knife edge
+        static int bent_edge_side(DMesh3 mesh, int eid, double cos, out bool isFolded)
         {
+            isFolded = false;
             Index2i et = mesh.GetEdgeT(eid);
+            if (et.b == DMesh3.InvalidID)
+                return 0;
             Vector3d n0 = triangle_direction(mesh, et.a), n1 = triangle_direction(mesh, et.b);
-            if (!(n0.Dot(n1) < CosKnifeEdge * n0.Length * n1.Length))
+            double dot = n0.Dot(n1), length = n0.Length * n1.Length;
+            isFolded = dot < CosKnifeEdge * length;
+            if (!(dot < cos * length))
                 return 0;
             Vector3d d = by_largest_component(mesh.GetVertex(mesh.GetEdgeOpposingV(eid).b) - mesh.GetVertex(mesh.GetEdgeV(eid).a));
             double side = d.Dot(n0), limit = 1e-12 * d.Length * n0.Length;
