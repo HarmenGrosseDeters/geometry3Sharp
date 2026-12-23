@@ -1,4 +1,28 @@
-﻿using System;
+﻿// ALTERED VERSION of the biarc interpolation code of Ryan Juckett: ported to C# and changed in geometry3Sharp.
+//
+// Copyright (c) 2014 Ryan Juckett
+// http://www.ryanjuckett.com/
+//
+// This software is provided 'as-is', without any express or implied
+// warranty. In no event will the authors be held liable for any damages
+// arising from the use of this software.
+//
+// Permission is granted to anyone to use this software for any purpose,
+// including commercial applications, and to alter it and redistribute it
+// freely, subject to the following restrictions:
+//
+// 1. The origin of this software must not be misrepresented; you must not
+//    claim that you wrote the original software. If you use this software
+//    in a product, an acknowledgment in the product documentation would be
+//    appreciated but is not required.
+//
+// 2. Altered source versions must be plainly marked as such, and must not be
+//    misrepresented as being the original software.
+//
+// 3. This notice may not be removed or altered from any source
+//    distribution.
+
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -170,6 +194,11 @@ namespace g3
             return vLen >= 1e-3 && vLen <= 1e3;
         }
 
+        static double l1(Vector2d a, Vector2d b)
+        {
+            return Math.Abs(a.x - b.x) + Math.Abs(a.y - b.y);
+        }
+
         Arc2d get_arc(int i)
         {
             Arc a = (i == 0) ? arc1 : arc2;
@@ -182,13 +211,14 @@ namespace g3
             }
             Arc2d arc = new Arc2d(a.Center, a.Radius, start_deg, end_deg);
 
+            // (the second test: an arc shorter than the absolute tolerance has both ends "at" the point)
             // [RMS] code above does not preserve CW/CCW of arcs. 
             //  It would be better to fix that. But for now, just check if
             //  we preserved start and end points, and if not reverse curves.
             if (is_moderate_scale()) {
-                if (i == 0 && arc.SampleT(0.0).DistanceSquared(Point1) > MathUtil.ZeroTolerance)
+                if (i == 0 && (arc.SampleT(0.0).DistanceSquared(Point1) > MathUtil.ZeroTolerance || l1(arc.SampleT(0.0), Point1) > l1(arc.SampleT(1.0), Point1)))
                     arc.Reverse();
-                if (i == 1 && arc.SampleT(1.0).DistanceSquared(Point2) > MathUtil.ZeroTolerance)
+                if (i == 1 && (arc.SampleT(1.0).DistanceSquared(Point2) > MathUtil.ZeroTolerance || l1(arc.SampleT(1.0), Point2) > l1(arc.SampleT(0.0), Point2)))
                     arc.Reverse();
             } else {
                 if (i == 0) {

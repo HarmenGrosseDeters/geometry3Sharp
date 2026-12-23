@@ -1,0 +1,88 @@
+Third-party notices for geometry3Sharp
+
+This package contains code from the following sources, in part changed or ported to C#. The rest of the package is under the
+Boost Software License 1.0, see LICENSE. Details, also on ports that are under the Boost license themselves, are in
+docs/sources in the repository.
+
+
+A. MIT License
+
+1. CORE-MATH, correctly rounded sin, cos, tan, atan2, acos, exp and log
+   Copyright (c) 2022-2026 Alexei Sibidanov, Paul Zimmermann, INRIA and CERN
+   Source: https://core-math.gitlabpages.inria.fr/
+
+2. CoreMathSharp, the C# port of CORE-MATH that the code was taken from
+   Copyright (c) 2026 Andante
+   Source: https://github.com/andanteyk/CoreMathSharp, commit 77505b1bdb34c73655740b7d08947654d8b7eb63
+
+3. musl libc, the algorithms of fma and scalbn
+   Copyright (c) 2005-2020 Rich Felker, et al.
+   Source: https://musl.libc.org/
+
+   (1 to 3: math/CoreMath in the repository; the changes are listed in docs/sources/exact-arithmetic-and-booleans.md)
+
+4. quatSVD, the 3x3 singular value decomposition FastQuaternionSVD
+   Copyright 2017 Ben Jones
+   Source: https://github.com/benjones/quatSVD
+
+5. High Speed Priority Queue for C#, the design of IndexPriorityQueue and DynamicPriorityQueue
+   Copyright (c) 2013 Daniel "BlueRaja" Pflughoeft
+   Source: https://github.com/BlueRaja/High-Speed-Priority-Queue-for-C-Sharp
+
+6. Exact geodesic for triangular meshes, the interval propagation of PolyhedralGeodesicMmp (ported to C# and changed)
+   Copyright (C) 2008 Danil Kirsanov
+   as distributed with pygeodesic 0.1.11, https://github.com/mhogg/pygeodesic
+
+All six are under the MIT License:
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of
+the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+B. Other permissive licenses
+
+7. softSurfer (geomalgorithms.com), the side of a line, the winding number of a polygon and the Douglas-Peucker simplification in
+   MathUtil, Polygon2d and PolyLine2d
+
+   Copyright 2000 softSurfer, 2012 Dan Sunday
+   Copyright 2002, softSurfer (www.softsurfer.com)
+   This code may be freely used and modified for any purpose
+   providing that this copyright notice is included with it.
+   SoftSurfer makes no warranty for this code, and cannot be held
+   liable for any real or imagined damage resulting from its use.
+   Users of this code must verify correctness for their application.
+
+8. Biarc interpolation, BiArcFit2 (an altered version: ported to C# and changed)
+   Source: https://www.ryanjuckett.com/biarc-interpolation/
+
+   Copyright (c) 2014 Ryan Juckett
+   http://www.ryanjuckett.com/
+
+   This software is provided 'as-is', without any express or implied
+   warranty. In no event will the authors be held liable for any damages
+   arising from the use of this software.
+
+   Permission is granted to anyone to use this software for any purpose,
+   including commercial applications, and to alter it and redistribute it
+   freely, subject to the following restrictions:
+
+   1. The origin of this software must not be misrepresented; you must not
+      claim that you wrote the original software. If you use this software
+      in a product, an acknowledgment in the product documentation would be
+      appreciated but is not required.
+
+   2. Altered source versions must be plainly marked as such, and must not be
+      misrepresented as being the original software.
+
+   3. This notice may not be removed or altered from any source
+      distribution.

@@ -49,6 +49,8 @@
                            5. TryAdaptedRun (2 * p05 inscribed-sphere thickness, opt-in RetryAdaptedEdge)
                            6. TryAlignCreasesLadder ({60, 45} deg, opt-in RetryAlignCreases)
                            7. Final backstop: open closed-result or coverage < MinOpenCoverage (0.5) -> NoFaces
+                           8. CheckResult (ResultCheck = RefuseFolded, default): unclean -> TryCleanRun ({0.85, 0.75} * s,
+                              RetryNotClean, default on); still folded or inside out -> NotClean
 ```
 
 ### 0.2 The central idea: local field-aligned extraction plus verified fallbacks
@@ -59,9 +61,11 @@
 
 ### 0.3 The output specification
 
-[code (read)] `QuadRemesher.Compute()` returns a `QuadRemeshStatus` (`Success`, `InvalidInput`, `FieldFailed`, `PositionFieldFailed`, `NoFaces`, `NotComputed`; `mesh_ops/QuadRemesher.cs`) without modifying the caller's `DMesh3` (`mesh_ops/QuadRemesher.cs`). On `Success`, `Result` is a `DPolyMesh` (`mesh/SimpleQuadMesh.cs`) with face sides in `[3, MaxFaceSides]` (default `MaxFaceSides = 6`, `mesh_ops/QuadRemesher.cs`).
+[code (read)] `QuadRemesher.Compute()` returns a `QuadRemeshStatus` (`Success`, `InvalidInput`, `FieldFailed`, `PositionFieldFailed`, `NoFaces`, `NotClean`, `NotComputed`; `mesh_ops/QuadRemesher.cs`) without modifying the caller's `DMesh3` (`mesh_ops/QuadRemesher.cs`). On `Success`, `Result` is a `DPolyMesh` (`mesh/SimpleQuadMesh.cs`) with face sides in `[3, MaxFaceSides]` (default `MaxFaceSides = 6`, `mesh_ops/QuadRemesher.cs`).
 
 [code (read)] When `ClosedOutputGuard` is true (default, `mesh_ops/QuadRemesher.cs`), `Success` on a closed input guarantees two properties checked before return (`mesh_ops/QuadRemesher.cs`): `OpenReason(Result) == null` (zero polygon boundary vertices AND zero skipped faces and zero boundary edges after `DPolyMesh.ToDMesh3`), and area coverage `>= MinOpenCoverage` (`0.5`, `mesh_ops/QuadRemesher.cs`). On an open input, `Success` guarantees total area coverage `>= MinOpenCoverage` (`mesh_ops/QuadRemesher.cs`).
+
+[code (read)] The result is then checked (`CheckResult`, `mesh_ops/QuadRemesher.cs`; `PolyRemeshCheck`): by default (`ResultCheck = RefuseFolded`, `RetryNotClean`) a closed input whose result is not clean (folded, degenerate faces, inside out or farther than `MaxResultDistance`) is run again at 0.85 and 0.75 of the edge (`TryCleanRun`), and `Success` on a closed input also means no folded face found. Degenerate faces and the distance are reported, not refused.
 
 [code (read)] When `PureQuads` is true (`mesh_ops/QuadRemesher.cs`), `PureQuadStatus` reports `Success` only if every face is a quad, the polygon mesh is closed and manifold (`PolyMeshMetrics.IsManifold && QuadFraction == 1 && BoundaryVertices == 0`), all vertices are finite, `InvertedTriangles == 0`, and `FlippedQuads == 0` (`mesh_ops/QuadFlowRepair.cs`). Otherwise `Result` stays the Q4 quad-dominant mesh and `PureQuadStatus` names the first failed check of the first attempt (`mesh_ops/QuadRemesher.cs`).
 
@@ -417,7 +421,7 @@ QuadFlowRepair.Run():                                             # mesh_ops/Qua
 
 ### Contract
 
-[code (read)] In: the Q4/Q5 result, caller `Mesh`, `closed = caller.IsClosed()`, and guard/retry flags (`ClosedOutputGuard = true`, `HoleFallback = true`, `RemeshRetry = true`, opt-in `RetryFinerScales = false`, `RetryAdaptedEdge = false`, `RetryAlignCreases = false`; `mesh_ops/QuadRemesher.cs`). Out: either a verified `Success` (closed polygon and triangulated mesh covering `>= MinOpenCoverage` for closed inputs, or total coverage `>= MinOpenCoverage` for open inputs) or an explicit `NoFaces` refusal keeping the open/partial `Result` for diagnosis (`mesh_ops/QuadRemesher.cs`).
+[code (read)] In: the Q4/Q5 result, caller `Mesh`, `closed = caller.IsClosed()`, and guard/retry flags (`ClosedOutputGuard = true`, `HoleFallback = true`, `RemeshRetry = true`, opt-in `RetryFinerScales = false`, `RetryAdaptedEdge = false`, `RetryAlignCreases = false`; `mesh_ops/QuadRemesher.cs`). Out: either a verified `Success` (closed polygon and triangulated mesh covering `>= MinOpenCoverage` for closed inputs, or total coverage `>= MinOpenCoverage` for open inputs) or an explicit refusal keeping the `Result` for diagnosis: `NoFaces` (open or partial), or `NotClean` from the check after these steps (closed, but folded or inside out) (`mesh_ops/QuadRemesher.cs`).
 
 ### Invariants after the phase
 
@@ -431,7 +435,7 @@ Q6 guard & retry ladder (ComputeCore, after first ComputeStages): # mesh_ops/Qua
   openOf(r) = memoized OpenReason(r):
     BoundaryVertices > 0 -> open; else ToDMesh3 -> skipped > 0 or BoundaryEdges > 0 -> open
   1. RefinedCopy retry (closed: NoFaces or open; open: NoFaces or leastCompCov < 0.9):
-       fine = RefinedCopy(caller, 0.5 * s)                        # midpoint splits, budget 4*T+250000, needle cap
+       fine = RefinedCopy(caller, 0.5 * s)                        # midpoint splits, budget 4*T+250000, needle cap, stop at a standstill (#3342)
        run clone on fine; keep if closed (or higher coverage on open)
   2. QuadHoleFill.TryClose (closed & open != null & PureQuadStatus != Success):  # mesh_ops/QuadHoleFill.cs
        extract boundary hole cycles (splitting figure-8 revisits) # mesh_ops/QuadHoleFill.cs

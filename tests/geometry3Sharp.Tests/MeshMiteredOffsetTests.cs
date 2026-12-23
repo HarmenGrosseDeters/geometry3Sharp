@@ -1419,7 +1419,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the cone of #1806: radius 1, height 3, tip radius 0.01; an Inward inset by 0.05 makes all lateral face prisms overlap
-        // around the tip, so the pieces of the boolean grow as slices^3 (32 slices: about 384 thousand after #2114 2-chain cancellation; about 1.5 million before)
+        // around the tip, so the pieces of the boolean of all cut lines grow as slices^3 (32 slices: about 377 thousand; about 7 thousand without the covered parts)
         static DMesh3 NeedleCone(int slices) =>
             new CappedCylinderGenerator { BaseRadius = 1.0f, TopRadius = 0.01f, Height = 3.0f, Slices = slices }.Generate().MakeDMesh();
 
@@ -1427,15 +1427,20 @@ namespace geometry3Sharp.Tests
         public void MaxPieces_RefusesTheNeedleConeInset_BeforeTheTriangulation()
         {
             // (the budget is the general path's: the exactly convex cone takes the convex fast path since #1806, switched off here)
-            var op = new MeshMiteredOffset { Mesh = NeedleCone(32), Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05, MaxPieces = 300000, ConvexInsetEnabled = false };
+            var op = new MeshMiteredOffset { Mesh = NeedleCone(32), Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05, MaxPieces = 5000, ConvexInsetEnabled = false };
             Assert.False(op.Compute());
             Assert.Equal(MeshMiteredOffset.OffsetStatus.BudgetExceeded, op.Status);
             Assert.Null(op.Result);
-            Assert.Contains("MaxPieces = 300000", op.Error);
-            // the predicted count is named, and it is above the budget (383,886 after #2114 2-chain cancellation vs ~1.5M before)
+            Assert.Contains("MaxPieces = 5000", op.Error);
+            // the predicted count is named, and it is above the budget: 7,486 pieces without the covered parts of the cut lines (#2363), 376,806 with them
             var m = System.Text.RegularExpressions.Regex.Match(op.Error, @"would have (\d+) pieces");
             Assert.True(m.Success, op.Error);
+            Assert.InRange(long.Parse(m.Groups[1].Value), 5001, 15000);
+            op.LeaveOutCoveredLines = false;
+            Assert.False(op.Compute());
+            m = System.Text.RegularExpressions.Regex.Match(op.Error, @"would have (\d+) pieces");
             Assert.True(long.Parse(m.Groups[1].Value) > 350000, op.Error);
+            op.LeaveOutCoveredLines = true;
 
             op.MaxPieces = -1;
             Assert.False(op.Compute());
@@ -1465,7 +1470,7 @@ namespace geometry3Sharp.Tests
             Assert.True(plain.RoundingClean);
 
             // one instance: refused, then with a budget above the count (the result of no budget, bit for bit), then refused again
-            var op = new MeshMiteredOffset { Mesh = cone, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05, MaxPieces = 3000, ConvexInsetEnabled = false };
+            var op = new MeshMiteredOffset { Mesh = cone, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05, MaxPieces = 1000, ConvexInsetEnabled = false };
             Assert.False(op.Compute());
             Assert.Equal(MeshMiteredOffset.OffsetStatus.BudgetExceeded, op.Status);
             Assert.Null(op.Result);
@@ -1476,7 +1481,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(plain.Result, op.Result));
             Assert.Equal("", op.Error);
             Assert.Equal(plain.PolyhedraCount, op.PolyhedraCount);
-            op.MaxPieces = 3000;
+            op.MaxPieces = 1000;
             Assert.False(op.Compute());
             Assert.Null(op.Result);
             Assert.Equal(refusal, op.Error);
@@ -1492,7 +1497,7 @@ namespace geometry3Sharp.Tests
             foreach (Similarity sim in Similarity.All()) {
                 var op = new MeshMiteredOffset {
                     Mesh = Invariance.Transformed(cone, sim), Mode = MeshMiteredOffset.OffsetModes.Inward,
-                    Distance = sim.ApplyLength(0.05), MaxPieces = 3000, ConvexInsetEnabled = false
+                    Distance = sim.ApplyLength(0.05), MaxPieces = 1000, ConvexInsetEnabled = false
                 };
                 Assert.False(op.Compute(), sim.Name);
                 Assert.Equal(MeshMiteredOffset.OffsetStatus.BudgetExceeded, op.Status);
@@ -2720,14 +2725,14 @@ namespace geometry3Sharp.Tests
         public void SmallDistance_RotatedCube_NeverExceedsOffsetDistanceBound()
         {
             // B2 + M2: At tiny d, SafeRounding's displacement bound is tied to d and post-verification
-            // rejects any vertex outside [0.90*d, MiterLimit*sqrt(3)*1.05*d].
+            // rejects any vertex outside [0.95*d, MiterLimit*sqrt(3)*1.05*d].
             Quaterniond rot1 = Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37.0);
             DMesh3 rotCube = Box(Vector3d.Zero, Vector3d.One);
             MeshTransforms.Rotate(rotCube, Vector3d.Zero, rot1);
 
             // 1. Rotated unit cube at d = 1e-11:
             //    SafeRounding = true fails closed (kills M2: StrictRounding = SafeRounding must reject unclean tiny-d rounding);
-            //    SafeRounding = false succeeds cleanly within exact miter bound [0.90*d, sqrt(3)*1.06*d].
+            //    SafeRounding = false succeeds cleanly within exact miter bound [0.95*d, sqrt(3)*1.06*d].
             double dTiny = 1e-11;
             var opTinySafe = new MeshMiteredOffset { Mesh = rotCube, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = dTiny, SafeRounding = true };
             Assert.False(opTinySafe.Compute(), "expected strict SafeRounding to refuse d=1e-11 on rotated cube rather than spiking");
@@ -2742,7 +2747,7 @@ namespace geometry3Sharp.Tests
             Assert.True(maxExact <= Math.Sqrt(3.0) * 1.06 * dTiny, $"exact maxD={maxExact:E3}");
 
             // 2. Rotated unit cube at d = 1e-7: must either fail closed or stay within bound (never spike);
-            //    at d = 1e-4 (above sqrt(1e-12) corner-facet area floor): SafeRounding = true succeeds cleanly within [0.90*d, sqrt(3)*1.06*d].
+            //    at d = 1e-4 (above sqrt(1e-12) corner-facet area floor): SafeRounding = true succeeds cleanly within [0.95*d, sqrt(3)*1.06*d].
             double dMid = 1e-7;
             var opMid = new MeshMiteredOffset { Mesh = rotCube, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = dMid, SafeRounding = true };
             if (opMid.Compute()) {

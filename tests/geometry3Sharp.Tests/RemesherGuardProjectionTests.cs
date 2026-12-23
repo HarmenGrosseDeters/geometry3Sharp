@@ -1,0 +1,142 @@
+using System;
+using System.Globalization;
+using System.Linq;
+using System.Runtime.InteropServices;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    // PreventSelfIntersections with a projection target: a refused projection takes the smoothing step back (issue #3329)
+    public class RemesherGuardProjectionTests
+    {
+        // two concentric spheres, the wall between them thinner than the target edge
+        static DMesh3 Shell(double wall)
+        {
+            DMesh3 outer = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 10 }.Generate().MakeDMesh();
+            new MergeCoincidentEdges(outer).Apply();
+            if (Invariance.Volume(outer) < 0)
+                outer.ReverseOrientation();
+            var inner = new DMesh3(outer);
+            foreach (int vid in inner.VertexIndices().ToList())
+                inner.SetVertex(vid, inner.GetVertex(vid) * (1 - wall));
+            inner.ReverseOrientation();
+            new MeshEditor(outer).AppendMesh(inner);
+            return outer;
+        }
+
+        static DMesh3 Remesh(DMesh3 input, double edge, bool guard, bool pro = false, bool parallelSmooth = true,
+            bool parallelProject = true)
+        {
+            var mesh = new DMesh3(input);
+            Remesher r = pro ? new RemesherPro(mesh) : new Remesher(mesh);
+            r.SmoothSpeedT = 0.5;
+            r.PreventSelfIntersections = guard;
+            r.EnableParallelSmooth = parallelSmooth;
+            r.EnableParallelProjection = parallelProject;
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+            MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+            r.SetTargetEdgeLength(edge);
+            for (int k = 0; k < 12; ++k) {
+                if (r is RemesherPro queued)
+                    queued.RemeshIteration();
+                else
+                    r.BasicRemeshPass();
+            }
+            return mesh;
+        }
+
+        static double MeanRadius(DMesh3 m) => m.VertexIndices().Average(v => m.GetVertex(v).Length);
+
+        [Theory]
+        [InlineData(0.03, 0.25, false)]
+        [InlineData(0.01, 0.35, false)]
+        [InlineData(0.03, 0.25, true)]
+        [InlineData(0.01, 0.35, true)]
+        public void Guard_KeepsAThinShellInPlace(double wall, double edge, bool pro)
+        {
+            DMesh3 input = Shell(wall);
+            DMesh3 result = Remesh(input, edge, true, pro);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(result, true));
+            // before: 0.82, 0.71, 0.83 and 0.80
+            Assert.InRange(MeanRadius(result), 0.93, 1.0);
+        }
+
+        [Fact]
+        public void Guard_ThinShell_InvarianceOverSimilarities()
+        {
+            DMesh3 input = Shell(0.03);
+            DMesh3 expected = Remesh(input, 0.25, true);
+            foreach (Similarity s in Similarity.All().Where(x => x.IsExact)) {
+                DMesh3 moved = Invariance.Transformed(input, s);
+                DMesh3 got = Remesh(moved, s.ApplyLength(0.25), true);
+                Assert.Equal(expected.TriangleCount, got.TriangleCount);
+                foreach (int vid in expected.VertexIndices())
+                    Assert.Equal(s.Apply(expected.GetVertex(vid)), got.GetVertex(vid));
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Guard_ThinShell_ParallelEqualsSerial(bool pro)
+        {
+            DMesh3 input = Shell(0.03);
+            DMesh3 serial = Remesh(input, 0.25, true, pro, false, false);
+            Assert.Equal("", Invariance.Difference(serial, Remesh(input, 0.25, true, pro)));
+            Assert.Equal("", Invariance.Difference(serial, Remesh(input, 0.25, true, pro, false, false)));
+        }
+
+        // the way back is the guarded mode's only: without the guard a projection move that the flip check refuses keeps the smoothed
+        // position, as before (pinned on Linux x64, where it was taken on the base of #3329: the feature detection uses Math.Acos)
+        [Fact]
+        public void NoGuard_RefusedProjections_KeepTheSmoothedPosition()
+        {
+            if (!(RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && RuntimeInformation.ProcessArchitecture == Architecture.X64))
+                return;
+            DMesh3 input = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 6 }.Generate().MakeDMesh();
+            new MergeCoincidentEdges(input).Apply();
+            var random = new Random(1);
+            foreach (int vid in input.VertexIndices().ToList())
+                input.SetVertex(vid, input.GetVertex(vid) * (1 + 0.6 * (random.NextDouble() - 0.5)));
+            var mesh = new DMesh3(input);
+            var r = new Remesher(mesh) { SmoothSpeedT = 0.5, SeparateSweeps = false };     // (the pinned number is from the old order)
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+            r.SetTargetEdgeLength(0.25);
+            for (int k = 0; k < 12; ++k)
+                r.BasicRemeshPass();
+            double sum = mesh.VertexIndices().Sum(v => mesh.GetVertex(v).x + 3 * mesh.GetVertex(v).y + 7 * mesh.GetVertex(v).z);
+            Assert.Equal("9.279291994034416", sum.ToString("R", CultureInfo.InvariantCulture));
+        }
+
+        // a vertex left off its constraint curve gets back by the smoothing move. The whole step would flip a triangle
+        // here (the vertex below it lies between the vertex and the curve): with the guard a part of the step is taken
+        [Theory]
+        [InlineData(true, 0.75)]
+        [InlineData(false, 1.0)]
+        public void CurveVertexOffItsCurve_TakesAPartOfTheStep_WithTheGuardOnly(bool guard, double expected)
+        {
+            var mesh = new DMesh3();
+            int v = mesh.AppendVertex(new Vector3d(0, 1, 0));
+            int left = mesh.AppendVertex(new Vector3d(-1, 0, 0)), below = mesh.AppendVertex(new Vector3d(0, 0.5, 0));
+            int right = mesh.AppendVertex(new Vector3d(1, 0, 0)), above = mesh.AppendVertex(new Vector3d(0, 2, 0));
+            mesh.AppendTriangle(v, above, left);
+            mesh.AppendTriangle(v, left, below);
+            mesh.AppendTriangle(v, below, right);
+            mesh.AppendTriangle(v, right, above);
+            var line = new DCurveProjectionTarget(new DCurve3(new[] { new Vector3d(-2, 0, 0), new Vector3d(2, 0, 0) }, false));
+            var constraints = new MeshConstraints();
+            foreach (int end in new[] { left, right })
+                constraints.SetOrUpdateEdgeConstraint(mesh.FindEdge(v, end), new EdgeConstraint(EdgeRefineFlags.NoFlip, line));
+            constraints.SetOrUpdateVertexConstraint(v, new VertexConstraint(line));
+            foreach (int w in new[] { left, below, right, above })
+                constraints.SetOrUpdateVertexConstraint(w, VertexConstraint.Pinned);
+            var r = new Remesher(mesh) { SmoothSpeedT = 1, PreventSelfIntersections = guard,
+                EnableSplits = false, EnableCollapses = false, EnableFlips = false };
+            r.SetExternalConstraints(constraints);
+            r.BasicRemeshPass();
+            Assert.Equal(new Vector3d(0, expected, 0), mesh.GetVertex(v));
+        }
+    }
+}

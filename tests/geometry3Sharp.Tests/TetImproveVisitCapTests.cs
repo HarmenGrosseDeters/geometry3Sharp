@@ -32,17 +32,17 @@ namespace geometry3Sharp.Tests
         [InlineData("torus thin", 581502297912579406UL)]
         public void Default_OutputIsPinned(string shape, ulong golden)
         {
-            var tm = new MeshTetrahedralization(TetMeshingStage2Tests.Input(shape)) { RelativeAlpha = TetMeshingStage2SplitTests.MechanismAlpha };
+            var tm = new MeshTetrahedralization(TetMeshingStage2Tests.Input(shape)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = TetMeshingStage2SplitTests.MechanismAlpha };
             Assert.True(tm.Compute());
             Assert.False(tm.Counts.ContainsKey("improve_work_cap_reached"));
             Assert.Equal(golden, Digest(tm));
         }
 
-        static MeshTetrahedralization MakeV(DMesh3 input, double cap) => new MeshTetrahedralization(input) { RelativeAlpha = TetMeshingStage2SplitTests.MechanismAlpha, MaxImproveVisitsPerVertex = cap };
+        static MeshTetrahedralization MakeV(DMesh3 input, double cap) => new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = TetMeshingStage2SplitTests.MechanismAlpha, MaxImproveVisitsPerVertex = cap };
 
         static TetMeshImprover ImproverV(long visits)
         {
-            var tm = new MeshTetrahedralization(Thin()) { Improve = false, RelativeAlpha = TetMeshingStage2SplitTests.MechanismAlpha };
+            var tm = new MeshTetrahedralization(Thin()) { MaxVolumeError = 0, RequireSameTopology = false, Improve = false, RelativeAlpha = TetMeshingStage2SplitTests.MechanismAlpha };
             Assert.True(tm.Compute());
             var imp = new TetMeshImprover(tm.Result) { TargetDegrees = 10, MaxPasses = 50, RescuePasses = 150, Insertion = true, Contraction = true, MaxVisits = visits,
                 InputTree = new DMeshAABBTree3(Thin(), true), BoundarySlideLimit = tm.BoundarySlideFactor * tm.UsedOffset };
@@ -78,7 +78,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Visits_SpentInTheMainPhase_SkipsTheRescue()
         {
-            var tm = new MeshTetrahedralization(Thin()) { Improve = false, RelativeAlpha = TetMeshingStage2SplitTests.MechanismAlpha };
+            var tm = new MeshTetrahedralization(Thin()) { MaxVolumeError = 0, RequireSameTopology = false, Improve = false, RelativeAlpha = TetMeshingStage2SplitTests.MechanismAlpha };
             Assert.True(tm.Compute());
             var imp = new TetMeshImprover(tm.Result) { TargetDegrees = 89, MaxPasses = 3, RescuePasses = 50, MaxVisits = 5 };
             imp.Run();
@@ -91,7 +91,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Visits_SpentInTheFirstStagedPhase_SkipsTheSecond()
         {
-            var tm = new MeshTetrahedralization(Thin()) { Improve = false, RelativeAlpha = TetMeshingStage2SplitTests.MechanismAlpha };
+            var tm = new MeshTetrahedralization(Thin()) { MaxVolumeError = 0, RequireSameTopology = false, Improve = false, RelativeAlpha = TetMeshingStage2SplitTests.MechanismAlpha };
             Assert.True(tm.Compute());
             TetMeshImprover Run(bool staged)
             {
@@ -109,7 +109,7 @@ namespace geometry3Sharp.Tests
         public void Visits_OffAndOptionEdges_AreBitForBit()
         {
             var off = MakeV(Thin(), 0); Assert.True(off.Compute());
-            var plain = new MeshTetrahedralization(Thin()) { RelativeAlpha = TetMeshingStage2SplitTests.MechanismAlpha }; Assert.True(plain.Compute());
+            var plain = new MeshTetrahedralization(Thin()) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = TetMeshingStage2SplitTests.MechanismAlpha }; Assert.True(plain.Compute());
             Assert.Equal(plain.Result.Tets, off.Result.Tets);
             Assert.Equal(plain.Counts, off.Counts);
             foreach (double v in new[] { -1, double.NaN, double.PositiveInfinity, double.NegativeInfinity, 1e308, double.MaxValue, 1e6 }) {

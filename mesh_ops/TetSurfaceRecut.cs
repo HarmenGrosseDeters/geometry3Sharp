@@ -8,7 +8,7 @@ namespace gs
     /// <summary>
     /// Recuts the flat parts of a closed surface before it is tetrahedralized (#3297, docs/design/TET_KEEP_SURFACE.md): Delaunay flips of edges whose two
     /// triangles are flat within a tolerance (C. L. Lawson 1977), and longest-edge splits of needle triangles (M.-C. Rivara 1997). Thin triangles inside a flat
-    /// face otherwise force their edges on the tets. The surface moves by at most the tolerance per flip; the caller checks that no faces cross
+    /// face otherwise force their edges on the tets. The surface moves by at most the tolerance per flip, and the volume of a part changes by at most MaxVolumeChange of it; the caller checks that no faces cross
     /// afterwards. Basic arithmetic and square roots only: the same result on every platform.
     /// </summary>
     internal sealed class TetSurfaceRecut
@@ -19,13 +19,25 @@ namespace gs
         readonly Queue<(int, int)> queue = new Queue<(int, int)>();
         readonly HashSet<(int, int)> queued = new HashSet<(int, int)>();
         readonly double tolerance;
+        // per vertex its part (triangles joined by vertices) and per part the volume its flips may still change: a plate about as thin as the tolerance passes the test for flat
+        // across its edges, and flips there would take a share of it away
+        internal readonly List<int> part = new List<int>(); readonly double[] volumeLeft;
+        internal const double MaxVolumeChange = 1e-5;
         public int Flips { get; private set; }
         public int Splits { get; private set; }
 
-        public TetSurfaceRecut(IEnumerable<Vector3d> vertices, IEnumerable<Index3i> triangles, double tolerance)
+        public TetSurfaceRecut(IEnumerable<Vector3d> vertices, IEnumerable<Index3i> triangles, double tolerance, double maxVolumeChange = MaxVolumeChange)
         {
             Vertices = vertices.ToList(); Triangles = triangles.ToList(); this.tolerance = tolerance;
             for (int t = 0; t < Triangles.Count; ++t) foreach (var e in edges_of(Triangles[t])) add(e, t);
+            for (int i = 0; i < Vertices.Count; ++i) part.Add(i);
+            int root(int i) { while (part[i] != i) i = part[i] = part[part[i]]; return i; }
+            foreach (Index3i t in Triangles) { int a = root(t.a); part[root(t.b)] = a; part[root(t.c)] = a; }
+            for (int i = 0; i < part.Count; ++i) part[i] = root(i);
+            // (relative to a vertex of the part, so that coordinates far from the origin cancel)
+            volumeLeft = new double[part.Count];
+            foreach (Index3i t in Triangles) { Vector3d o = Vertices[part[t.a]]; volumeLeft[part[t.a]] += (Vertices[t.a] - o).Dot((Vertices[t.b] - o).Cross(Vertices[t.c] - o)) / 6; }
+            for (int i = 0; i < volumeLeft.Length; ++i) volumeLeft[i] = maxVolumeChange * Math.Abs(volumeLeft[i]);
         }
 
         static (int, int) key(int a, int b) { return a < b ? (a, b) : (b, a); }
@@ -76,6 +88,9 @@ namespace gs
             Vector3d u = Vertices[a] - Vertices[c], v = Vertices[b] - Vertices[c], r = Vertices[a] - Vertices[d], s = Vertices[b] - Vertices[d];
             double sum = u.Cross(v).Length * r.Dot(s) + u.Dot(v) * r.Cross(s).Length;
             if (!(sum < -1e-9 * u.Length * v.Length * r.Length * s.Length)) return false;
+            double change = Math.Abs(normal(a, b, c).Dot(Vertices[d] - Vertices[a])) / 6;                // the tet between the old and the new pair of triangles
+            if (!(change <= volumeLeft[part[a]])) return false;
+            volumeLeft[part[a]] -= change;
             replace(t0, new Index3i(a, d, c)); replace(t1, new Index3i(d, b, c));
             enqueue(a, d); enqueue(d, b); enqueue(b, c); enqueue(c, a);
             ++Flips;
@@ -122,7 +137,7 @@ namespace gs
         {
             int[] ts = edges[(a, b)].ToArray(); int m = Vertices.Count;
             if (ts.Length != 2) return false;
-            Vertices.Add(0.5 * (Vertices[a] + Vertices[b]));
+            Vertices.Add(0.5 * (Vertices[a] + Vertices[b])); part.Add(part[a]);
             foreach (int t in ts) {
                 Index3i old = Triangles[t]; int c = third(old, a, b); bool ab = directed(old, a, b); int u = ab ? a : b, v = ab ? b : a;
                 replace(t, new Index3i(u, m, c)); replace(Triangles.Count, new Index3i(m, v, c));

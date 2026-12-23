@@ -559,6 +559,8 @@ namespace g3
         /// It sets the repair's degenerate area only; whether an input is thin or tiny (KeepWhenEmptied) is judged at 1e-12.
         /// </summary>
         internal double RoundingDegenerateArea = 1e-12;
+        /// <summary> above 0: RoundingDegenerateArea is relative to this diagonal, not to that of the result (which is judged as a part of something larger) </summary>
+        internal double RoundingDegenerateDiagonal = 0;
         /// <summary>
         /// SafeRounding's effort budget (MeshRoundingRepair.MaxPairTests): no edit is evaluated once the effort of its
         /// evaluations exceeds it (the exact triangle pair tests made plus the box neighbours enumerated divided by 16, #2380; grown with the initial defects by up to 4 times, RoundingPairTestsDefectScale / RoundingPairTestsMaxGrowth, and added per part of the mesh that holds defects, #2763: MeshRoundingRepair.PairTestsMaxParts, PairTestsPartTriangles). Past it, the repair stops editing (Rounding.EvaluationLimitReached) and the result is valid with the
@@ -576,9 +578,21 @@ namespace g3
         /// at most MaxLength times its area. A different order is still deterministic and 2^k scale invariant
         /// </summary>
         public int RoundingRetryOrders = 0;
+        /// <summary>
+        /// SafeRounding's last resort for a crossing, or a contact the rounding made, that is left after everything else (MeshRoundingRepair.ConflictSearch,
+        /// #2978: thin sheets of nearly coplanar inputs). It runs only where the result would not be rounding clean, so a clean result is the same with
+        /// and without it, bit for bit. null (the default): on with StrictRounding, where a result that is not clean is a failure, and off without it, so
+        /// that no result of a successful Compute depends on it; set it to true to have it there too. Operations of the library that answer a boolean that is
+        /// not clean with a step of their own (a grid, another run, another method) set it to false for that boolean, so that their results stay the same
+        /// </summary>
+        public bool? RoundingConflictSearch = null;
         // for tests (#2641): >= 0 sets MaxPasses of the first repair (a handicap, so that the first run ends with defects and the retry runs)
         internal int FirstRepairMaxPassesForTests = -1, RetryMaxPassesForTests = -1, RetryRunsForTests;
         internal double FirstRepairMaxDisplacementForTests = -1, RetryMaxDisplacementForTests = -1;
+        // for tests (#2978): the orders of the retries as they ran, negative for a run with the conflict search; and the orders (bits 1..3) whose run without it counts as
+        // one that left a crossing
+        internal readonly List<int> RetryOrdersForTests = new List<int>();
+        internal int RetryCrossingLeftForTests = 0;
         /// <summary> its ceiling, as a factor of RoundingMaxPairTests (MeshRoundingRepair.PairTestsMaxGrowth) </summary>
         public double RoundingPairTestsMaxGrowth = 4;
         /// <summary>
@@ -599,6 +613,11 @@ namespace g3
         public double AcceptThinRemovedThickness = 0;
         /// <summary> the summed |volume| (before the edits) of the removed components that AcceptThinRemovedThickness accepted, else 0 </summary>
         public double AcceptedRemovedVolume;
+        // with StrictRounding: a degenerate triangle left by the rounding is accepted where it is a triangle of an input, unchanged, and not degenerate for that input alone
+        // (MeshRoundingRepair.DegenerateLeftFromInputs, #1786); removed components beside it need AcceptThinRemovedThickness. RoundingClean is false then
+        internal bool AcceptInputDegenerates = false;
+        // the triangles that AcceptInputDegenerates accepted
+        internal int AcceptedInputDegenerates;
         bool roundingAcceptedThin;
         /// <summary> the repair run by SafeRounding (its counts), or null </summary>
         public MeshRoundingRepair Rounding;
@@ -616,6 +635,8 @@ namespace g3
         /// the wrong orientation (MeshRoundingRepair.remove_tiny_components, #1067). Seen at coarse coordinates (eg millimetre
         /// parts at UTM coordinates) and with inputs a few units in the last place apart
         /// (docs/research/EXACT_BOOLEAN_FUZZ_2026-11.md, section 5.1). Where the orientation matters, check NotCleanReason too.
+        /// Nor does it say that no two sheets cross in an edge where the solid touches itself: the rounding repairs most of these and counts
+        /// the rest in Rounding.RemainingCrossedContacts (rare; the overlap is within the bound; #3379).
         /// </summary>
         public bool RoundingClean { get { return Rounding != null && (Rounding.IsClean || roundingAcceptedThin); } }
 
@@ -1056,15 +1077,52 @@ namespace g3
             return skip;
         }
 
+        /// <summary>
+        /// ExactMeshArrangement.CoverMesh (docs/design/MITERED_COVERED_CUT_LINES.md): closed polyhedra strictly inside which no point is on the result's boundary; the caller
+        /// guarantees it (each is part of the operands, and no operand has a negative winding number there). Null (default), or an input that is not closed: the arrangement is complete.
+        /// </summary>
+        internal DMesh3 CoverMesh;
+        /// <summary> (tests) ExactMeshArrangement.CoverFacets and CoverCellDepth: without the outer planes of the covers, without the open cells </summary>
+        internal bool CoverFacets = true;
+        internal int CoverCellDepth = ExactMeshArrangement.DefaultCoverCellDepth;
+        /// <summary> ExactMeshArrangement.CoverMinCrossings, CoverMaxCrossings </summary>
+        internal double CoverMinCrossings, CoverMaxCrossings = double.MaxValue;
+        /// <summary> of the last Compute with a CoverMesh: ExactMeshArrangement.CoverCrossings, CoverDeepCrossings, and whether the covers were used or all lines cut </summary>
+        internal double CoverCrossings, CoverDeepCrossings;
+        internal bool UsedCovers;
+        /// <summary>
+        /// ExactMeshArrangement.OnlyAskCovers: where the covers do not pay, Compute is the one with all lines; where they do, it returns false with UsedCovers and the status NotComputed,
+        /// before anything is cut, and the caller takes another way (MeshMiteredOffset, the shell of a closed solid)
+        /// </summary>
+        internal bool OnlyAskCovers;
+        /// <summary> ExactMeshArrangement.CoversMayBeNegative </summary>
+        internal bool CoversMayBeNegative;
+
+        // the same boolean as with CoverMesh null, bit for bit
+        bool compute_with_all_lines()
+        {
+            DMesh3 covers = CoverMesh;
+            double crossings = CoverCrossings, deepCrossings = CoverDeepCrossings;
+            CoverMesh = null;
+            try {
+                return Compute();
+            } finally {
+                CoverMesh = covers;
+                CoverCrossings = crossings;
+                CoverDeepCrossings = deepCrossings;
+            }
+        }
+
         ExactMeshArrangement new_arrangement(List<DMesh3> inputs)
         {
             return new ExactMeshArrangement(inputs) {
+                CoverMesh = CoverMesh, CoversMayBeNegative = CoversMayBeNegative, OnlyAskCovers = OnlyAskCovers, CoverFacets = CoverFacets, CoverCellDepth = CoverCellDepth, CoverMinCrossings = CoverMinCrossings, CoverMaxCrossings = CoverMaxCrossings,
                 SkipSelfPairs = skip_self_pairs_of(inputs), SelfIntersections = true, DisableFilters = DisableFilters, CandidateBatchSize = CandidateBatchSize,
                 FixedWidthPoints = FixedWidthPoints, MaxPieces = MaxPieces, Cancellation = Cancellation, LocalFilters = LocalTriangulationFilters,
                 HashSalt = ArrangementHashSalt, SingleShard = ArrangementSingleShard, PreDecideCoplanar = ArrangementPreDecideCoplanar,
-                LinearCoplanarPairs = ArrangementLinearCoplanarPairs, LinearProxyCostRatio = ArrangementLinearProxyCostRatio,
+                LinearCoplanarPairs = ArrangementLinearCoplanarPairs && CoverMesh == null, LinearProxyCostRatio = ArrangementLinearProxyCostRatio,
                 ParallelProxySelfJoin = ArrangementParallelProxySelfJoin,
-                RecordEdgeLines = CoplanarWalk, EdgeLinesMinCoplanar = CoplanarWalkMinCoplanar, RegionClipping = RegionClipping,
+                RecordEdgeLines = CoplanarWalk && CoverMesh == null, EdgeLinesMinCoplanar = CoplanarWalkMinCoplanar, RegionClipping = RegionClipping,
                 PreserveTriangleGroups = PreserveTriangleGroups };
         }
 
@@ -1077,15 +1135,15 @@ namespace g3
                 && r.ScaleDisparity == 0 && r.ScaleNotFinite == false && r.OutsideRange == false;
         }
 
-        internal static MeshRoundingRepair retry_repair(DMesh3 mesh, MeshRoundingRepair like, int variant)
+        internal static MeshRoundingRepair retry_repair(DMesh3 mesh, MeshRoundingRepair like, int variant, bool conflictSearch)
         {
             return new MeshRoundingRepair(mesh) {
                 SharedPositionsTouch = like.SharedPositionsTouch, FixedVertexF = like.FixedVertexF, FixedWhereCoarse = like.FixedWhereCoarse,
                 PointIdF = like.PointIdF, ExactVertexF = like.ExactVertexF,
                 UlpFactor = like.UlpFactor, AbsoluteTolerance = like.AbsoluteTolerance,
-                MaxDisplacement = like.MaxDisplacement, DegenerateArea = like.DegenerateArea, MaxPairTests = like.MaxPairTests,
+                MaxDisplacement = like.MaxDisplacement, DegenerateArea = like.DegenerateArea, DegenerateAreaDiagonal = like.DegenerateAreaDiagonal, MaxPairTests = like.MaxPairTests,
                 PairTestsDefectScale = like.PairTestsDefectScale, PairTestsMaxGrowth = like.PairTestsMaxGrowth,
-                KeepWhenEmptied = like.KeepWhenEmptied, OrderVariant = variant
+                KeepWhenEmptied = like.KeepWhenEmptied, ConflictSearch = conflictSearch, OrderVariant = variant
             };
         }
 
@@ -1106,8 +1164,10 @@ namespace g3
             Error = null;
             Status = BooleanStatus.NotComputed;
             RetryRunsForTests = 0;
+            RetryOrdersForTests.Clear();
             Rounding = null;
             roundingAcceptedThin = false;
+            AcceptedInputDegenerates = 0;
             AcceptedRemovedVolume = 0;
             ResultExactVertices = null;
             ResultProvenance = null;
@@ -1118,7 +1178,8 @@ namespace g3
             SimplifyParallelComponents = 0;
             SimplifyKernelFallbacks = SimplifyRemoveDegreeSum = SimplifyDelaunayScans = 0;
             ArrangementPreDecidedPairs = ArrangementUsedPrecomputedSelfPairs = 0;
-            UsedCellGraph = false;
+            UsedCellGraph = UsedCovers = false;
+            CoverCrossings = CoverDeepCrossings = 0;
             CellGraphPatches = CellGraphCells = CellGraphAnchorRays = CellGraphChainReused = CellGraphFastCase1 = CellGraphFastCase2 = CellGraphRadialFallbacks = 0;
             fullVertexCopies = null;
             SplitBowtieVertices = 0;
@@ -1261,6 +1322,10 @@ namespace g3
                 return refuse_sheet(SheetRefusal.WorkpieceNotClosed, "the first mesh (the workpiece of a sheet) must be closed (every edge used equally often in both directions)");
             if (AllowOpenMeshes == false && any_generalized())
                 return fail(BooleanStatus.OpenInput, open_input_error());
+            // (the paths of open inputs, eg CrossingGrid and TouchesMesh, take the recorded lines as every contact of two meshes)
+            for (int m = 0; m < inputs.Count; ++m)
+                if (CoverMesh != null && ExactWinding[m] == false)
+                    return compute_with_all_lines();
 
             inputClock.Lap("input");
             if (Cancellation.IsCancellationRequested)
@@ -1298,6 +1363,19 @@ namespace g3
                 }
             }
             arr.Compute();
+            if (CoverMesh != null) {
+                CoverCrossings = arr.CoverCrossings;
+                CoverDeepCrossings = arr.CoverDeepCrossings;
+            }
+            if (arr.CoversDoNotPay) {
+                return compute_with_all_lines();        // (nothing is cut yet)
+            }
+            UsedCovers = CoverMesh != null;
+            if (OnlyAskCovers && UsedCovers) {
+                Status = BooleanStatus.NotComputed;
+                Error = "the covered cut lines are to be left out";
+                return false;
+            }
             ArrangementPreDecidedPairs = arr.PreDecidedPairs;
             ArrangementUsedPrecomputedSelfPairs = arr.UsedPrecomputedSelfPairs;
             IntersectingPairs = arr.IntersectingPairs - arr.SelfIntersectingPairs;
@@ -1473,12 +1551,12 @@ namespace g3
                 DMesh3 beforeRepair = RoundingRetryOrders > 0 ? new DMesh3(Result, false, MeshComponents.VertexNormals) : null;
                 Rounding = new MeshRoundingRepair(Result) {
                     SharedPositionsTouch = true, FixedVertexF = (v) => v < fixedV.Length && fixedV[v], FixedWhereCoarse = false,
-                    PointIdF = (v) => v < pointId.Length ? pointId[v] : -1,
+                    PointIdF = (v) => v < pointId.Length ? pointId[v] : -1, ConflictSearch = RoundingConflictSearch ?? StrictRounding,
                     // (the input points are doubles, so the rounding leaves them where they are: the triangles with three
                     // of them are exact triangles of the arrangement)
                     ExactVertexF = (v) => v < fixedV.Length && fixedV[v],
                     UlpFactor = StrictRounding ? 0 : RoundingUlpFactor, AbsoluteTolerance = StrictRounding ? 0 : RoundingAbsoluteTolerance,
-                    MaxDisplacement = RoundingMaxDisplacement, DegenerateArea = RoundingDegenerateArea, MaxPairTests = RoundingMaxPairTests, PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
+                    MaxDisplacement = RoundingMaxDisplacement, DegenerateArea = RoundingDegenerateArea, DegenerateAreaDiagonal = RoundingDegenerateDiagonal, MaxPairTests = RoundingMaxPairTests, PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
                     // (#985: where an exact input is itself thin or tiny, a result of thin pieces only is that input's
                     // shape, not slivers of nearly coincident surfaces: it is kept, and counted. Whether an input is tiny is
                     // judged at the clean check's 1e-12, not at RoundingDegenerateArea (#2145): a property of the input)
@@ -1489,21 +1567,31 @@ namespace g3
                 if (FirstRepairMaxDisplacementForTests >= 0)
                     Rounding.MaxDisplacement = FirstRepairMaxDisplacementForTests;
                 Rounding.Apply();
-                for (int variant = 1; variant <= Math.Min(3, RoundingRetryOrders) && beforeRepair != null
-                        && retry_eligible(Rounding)
-                        && Cancellation.IsCancellationRequested == false; ++variant) {
+                // (the orders run without the conflict search first, #2978: a call that one of them answers keeps its result. Only if all of them fail, those that left a crossing
+                // or a contact, the only runs that the search can change, run once more with it)
+                int orders = beforeRepair != null ? Math.Min(3, RoundingRetryOrders) : 0;
+                bool search = Rounding.ConflictSearch;
+                var conflictLeft = new bool[orders + 1];
+                for (int run = 1; run <= (search ? 2 * orders : orders) && retry_eligible(Rounding) && Cancellation.IsCancellationRequested == false; ++run) {
+                    bool again = run > orders;
+                    int variant = again ? run - orders : run;
+                    if (again && conflictLeft[variant] == false)
+                        continue;
                     DMesh3 keepFailed = Result;
                     MeshRoundingRepair failed = Rounding;
                     Result = new DMesh3(beforeRepair, false, MeshComponents.VertexNormals);
-                    Rounding = retry_repair(Result, failed, variant);
+                    Rounding = retry_repair(Result, failed, variant, again);
                     ++RetryRunsForTests;
                     if (RetryMaxPassesForTests >= 0)
                         Rounding.MaxPasses = RetryMaxPassesForTests;
                     if (RetryMaxDisplacementForTests >= 0)
                         Rounding.MaxDisplacement = RetryMaxDisplacementForTests;
+                    RetryOrdersForTests.Add(again ? -variant : variant);
                     Rounding.Apply();
-                    if (Rounding.IsClean == false) {
+                    bool left = again == false && ((RetryCrossingLeftForTests >> variant) & 1) != 0;
+                    if (Rounding.IsClean == false || left) {
                         // (not better: the first run's result and diagnosis stay)
+                        conflictLeft[variant] = left || Rounding.RemainingIntersections > 0 || Rounding.RemainingFalseContacts > 0;
                         Result = keepFailed;
                         Rounding = failed;
                     } else {
@@ -1521,6 +1609,7 @@ namespace g3
                 Counts["rounding_removed_resolvable"] = Rounding.RemovedResolvable;
                 Counts["rounding_vertex_removals"] = Rounding.VertexRemovals;
                 Counts["rounding_false_contacts"] = Rounding.InitialFalseContacts;
+                Counts["rounding_crossed_contacts"] = Rounding.InitialCrossedContacts;
                 Counts["rounding_scale_disparity"] = Rounding.ScaleDisparity;
                 Counts["rounding_scale_not_finite"] = Rounding.ScaleNotFinite ? 1 : 0;
                 Counts["rounding_outside_range"] = Rounding.OutsideRange ? 1 : 0;
@@ -1535,7 +1624,15 @@ namespace g3
                     AcceptedRemovedVolume = acceptedVolume;
                     Counts["rounding_accepted_removed"] = Rounding.RemovedResolvable;
                 }
-                if (StrictRounding && Rounding.IsClean == false && roundingAcceptedThin == false) {
+                if (StrictRounding && AcceptInputDegenerates && Rounding.RemainingDegenerate > 0) {
+                    int fromInputs = Rounding.DegenerateLeftFromInputs(Meshes ?? new List<DMesh3>() { MeshA, MeshB });
+                    if (fromInputs > 0 && Rounding.OnlyResiduesBlock(AcceptThinRemovedThickness, fromInputs, out double lost)) {
+                        AcceptedInputDegenerates = fromInputs;
+                        AcceptedRemovedVolume = lost;
+                        Counts["rounding_accepted_input_degenerate"] = fromInputs;
+                    }
+                }
+                if (StrictRounding && Rounding.IsClean == false && roundingAcceptedThin == false && AcceptedInputDegenerates == 0) {
                     // (the head names a removed component that its coordinates resolve where nothing else remains, and the place of a defect is
                     // given where one is located: #1805)
                     Rounding.DescribeBlocker(out string head, out string at);

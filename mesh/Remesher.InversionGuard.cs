@@ -19,6 +19,7 @@ namespace g3 {
             public DMesh3 Mesh;
             public MeshConstraints Constraints;
             public ComponentSigns Signs;
+            public int[] Parts;        // (PartOfVertex)
         }
 
         // the signs after the last guarded pass, valid while mesh.Timestamp is unchanged (saves one count per pass)
@@ -44,7 +45,8 @@ namespace g3 {
                 return null;
             guardRemovedVertices = new bool[mesh.MaxVertexID];
             return new InversionSnapshot() {
-                Mesh = new DMesh3(mesh), Constraints = constraints?.Copy(), Signs = signsCached
+                Mesh = new DMesh3(mesh), Constraints = constraints?.Copy(), Signs = signsCached,
+                Parts = (int[])PartOfVertex?.Clone()
             };
         }
 
@@ -67,6 +69,7 @@ namespace g3 {
             signsTimestamp = mesh.Timestamp;
             if (constraints != null)
                 constraints.CopyFrom(snapshot.Constraints);
+            PartOfVertex = snapshot.Parts;
             ModifiedEdgesLastPass = 0;
             InvertingPassesRejected++;
             OnPassRolledBack();

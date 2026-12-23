@@ -1,0 +1,529 @@
+using System;
+using System.Collections.Generic;
+using g3;
+
+namespace gs
+{
+    /// <summary>
+    /// Cuts a solid with a plane into two closed solids, or says why it cannot. Compute() returns true only for checked halves: each is empty, or closed,
+    /// manifold, without degenerate triangles and crossings (MeshRobustRepair.NotCleanReason is ""), or it only touches itself where the exact half does
+    /// (HalfKind.SolidWithContacts). The input mesh is not changed.
+    ///
+    /// Each half is first cut with <see cref="MeshPlaneCut"/> and checked, also its volume against the volume of the input on that side of the plane.
+    /// Where a check fails (a plane nearly in a face, through the corners of holes, crossing or nested shells) both are computed again with
+    /// <see cref="SolidBooleanPipeline"/> against a box with one face in the plane. So hollow spaces stay hollow, and shells that cross or lie inside each other
+    /// facing the same way become one solid (nonzero rule) then; the halves add up to the volume of that solid, else to the signed volume of the input.
+    ///
+    /// Triangle groups are kept (see CutGroupID). Vertex normals, colors and UVs are kept only while IsExact is false.
+    ///
+    /// Parts thinner than about 1e-6 of the diagonal of the bounds beside larger ones may be dropped or deformed (the plane beside a face); a layer
+    /// of less than 1e-10 whose walls, the parts of the input triangles there, are degenerate counts as empty. Refused are an
+    /// input that is not closed, inconsistently oriented or has an inside-out component (also a hollow that breaks through the surface may count as one; repair it first, <see cref="MeshRobustRepair"/>,
+    /// or use MeshPlaneCut, which cuts surfaces and checks only its caps), a solid with a mean thickness (twice the volume over the area) below 1e-8 of the diagonal or
+    /// a thousand roundings of its coordinates, and a PlaneOrigin so far away that its rounding leaves the plane open. The exact way needs coordinates
+    /// between about 2^-200 and 2^200.
+    /// </summary>
+    public class SolidPlaneCut
+    {
+        /// <summary> the outcome of Compute() </summary>
+        public enum CutStatus
+        {
+            /// <summary> Compute() has not run </summary>
+            NotComputed = 0,
+            /// <summary> Kept (and Removed, with ComputeRemoved) are set and checked </summary>
+            Success = 1,
+            /// <summary> no mesh, a coordinate that is not finite, a normal without a direction, or a plane origin too far away </summary>
+            InvalidInput = 2,
+            /// <summary> the mesh has boundary edges or no triangles: it bounds no solid </summary>
+            OpenInput = 3,
+            /// <summary> the triangles of the mesh are not consistently oriented, or a component is inside-out </summary>
+            InconsistentOrientation = 4,
+            /// <summary> neither way gave a right half, or the solid is too thin (see Error) </summary>
+            Failed = 5
+        }
+
+        /// <summary> what a half is, after Success </summary>
+        public enum HalfKind
+        {
+            /// <summary> not computed </summary>
+            None = 0,
+            /// <summary> nothing of the solid is on this side </summary>
+            Empty = 1,
+            /// <summary> a clean solid </summary>
+            Solid = 2,
+            /// <summary> a solid that touches itself at points or along edges in the plane, with a vertex per part there </summary>
+            SolidWithContacts = 3
+        }
+
+        // Inputs
+        /// <summary> the solid to cut (not changed) </summary>
+        public DMesh3 Mesh;
+        /// <summary> a point on the plane </summary>
+        public Vector3d PlaneOrigin;
+        /// <summary> plane normal, of any length: Removed is on the side it points to </summary>
+        public Vector3d PlaneNormal;
+        /// <summary> also compute Removed (default true). If one half fails, both are null. false: crossing shells on the removed side alone are not noticed </summary>
+        public bool ComputeRemoved = true;
+
+        // Outputs
+        /// <summary> the half on the side the normal points away from (compact, may be empty), or null </summary>
+        public DMesh3 Kept { get; private set; }
+        /// <summary> the half on the side the normal points to (compact, may be empty), or null </summary>
+        public DMesh3 Removed { get; private set; }
+        /// <summary> what Kept is </summary>
+        public HalfKind KeptKind { get; private set; }
+        /// <summary> what Removed is </summary>
+        public HalfKind RemovedKind { get; private set; }
+        /// <summary> the halves come from the exact boolean (always both, so that they add up also where it merged shells) </summary>
+        public bool IsExact { get; private set; }
+        /// <summary> the triangle group of the cut faces in both halves, if Mesh has triangle groups (else -1): one that Mesh does not use. The other triangles keep theirs </summary>
+        public int CutGroupID { get; private set; }
+        /// <summary> the outcome </summary>
+        public CutStatus Status { get; private set; }
+        /// <summary> why it failed, or "" </summary>
+        public string Error { get; private set; }
+
+        /// <summary> cut mesh with the plane through origin; Removed is the side normal points to </summary>
+        public SolidPlaneCut(DMesh3 mesh, Vector3d origin, Vector3d normal)
+        {
+            Mesh = mesh;
+            PlaneOrigin = origin;
+            PlaneNormal = normal;
+            reset();
+        }
+
+        void reset()
+        {
+            Kept = Removed = null;
+            KeptKind = RemovedKind = HalfKind.None;
+            IsExact = false;
+            CutGroupID = -1;
+            Status = CutStatus.NotComputed;
+            Error = "";
+            origin = PlaneOrigin;
+            merged = null;
+            UsedVanishing = false;
+        }
+
+        /// <summary> compute the halves; true for Status Success </summary>
+        public bool Compute()
+        {
+            reset();
+            if (Mesh == null)
+                return fail(CutStatus.InvalidInput, "no mesh");
+            if (!PlaneOrigin.IsFinite || !PlaneNormal.IsFinite)
+                return fail(CutStatus.InvalidInput, "the plane is not finite");
+            double m = PlaneNormal.MaxAbs;
+            if (m == 0)
+                return fail(CutStatus.InvalidInput, "the plane normal is zero");
+            AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
+            foreach (int vid in Mesh.VertexIndices()) {
+                if (Mesh.GetVtxEdgeCount(vid) == 0)
+                    continue;
+                Vector3d v = Mesh.GetVertex(vid);
+                if (!v.IsFinite)
+                    return fail(CutStatus.InvalidInput, "vertex " + vid + " is not finite");
+                bounds.Contain(v);
+            }
+            if (Mesh.TriangleCount == 0 || !Mesh.IsClosed())
+                return fail(CutStatus.OpenInput, "the mesh is not closed");
+            if (MeshRepairMetrics.InconsistentlyOrientedEdges(Mesh) > 0)
+                return fail(CutStatus.InconsistentOrientation, "the triangles are not consistently oriented");
+
+            // (a unit normal stays as it is, so that the fast path is the cut MeshPlaneCut makes)
+            Vector3d n = PlaneNormal;
+            if (!(Math.Abs(n.LengthSquared - 1) < 1e-12)) {
+                n = new Vector3d(n.x / m, n.y / m, n.z / m);
+                n /= n.Length;
+            }
+            if (Mesh.HasTriangleGroups)
+                CutGroupID = unused_group();
+
+            if (!set_origin(n, bounds))
+                return fail(CutStatus.InvalidInput, "the plane origin is too far from the mesh to place the plane: give a point of the plane near the mesh");
+            double rounding = coordinate_rounding(bounds), thickness = mean_thickness(bounds);
+            // a component that faces the wrong way for its nesting: only the exact way decides then. It sees the whole mesh, also for one half, and refuses
+            // it if it is inside-out
+            bool misoriented = MeshPostRepairCleanup.OrientationFlips(Mesh, null).Count > 0;
+            if (!(thickness >= MinThickness * bounds.DiagonalLength && rounding <= 1e-3 * thickness)) {
+                // (the volumes of an inside-out mesh may cancel: then that is the reason)
+                HalfKind kind;
+                if (misoriented && exact_half(n, bounds, out kind) == null && Status == CutStatus.InconsistentOrientation)
+                    return false;
+                return fail(CutStatus.Failed, "the solid is too thin for its size, or for its distance from the origin of the coordinates");
+            }
+
+            DMesh3 kept = null, removed = null;
+            // (MeshPlaneCut takes every vertex within 16 roundings as on the plane)
+            if (!SkipFastPath && 16 * rounding <= MaxFastMove * bounds.DiagonalLength && !misoriented) {
+                kept = fast_half(n, bounds);
+                if (kept != null && ComputeRemoved)
+                    removed = fast_half(-n, bounds);
+            }
+            if (kept != null && (removed != null || !ComputeRemoved)) {
+                KeptKind = kind_of(kept);
+                if (ComputeRemoved)
+                    RemovedKind = kind_of(removed);
+            } else {
+                HalfKind keptKind = HalfKind.Empty, removedKind = HalfKind.None;
+                bool keptVanishes = vanishes(n, bounds);
+                // (the other half is computed, also where it is not asked for: the exact way refuses a mesh that is inside-out)
+                if (keptVanishes && !ComputeRemoved && exact_half(-n, bounds, out _) == null)
+                    return false;
+                kept = keptVanishes ? empty_half() : exact_half(n, bounds, out keptKind);
+                if (kept == null)
+                    return false;
+                if (ComputeRemoved && !keptVanishes && vanishes(-n, bounds)) {
+                    removed = empty_half();
+                    removedKind = HalfKind.Empty;
+                } else if (ComputeRemoved && (removed = exact_half(-n, bounds, out removedKind)) == null)
+                    return false;
+                KeptKind = keptKind;
+                RemovedKind = removedKind;
+                IsExact = true;
+            }
+            merged = null;
+            Kept = kept;
+            Removed = removed;
+            Status = CutStatus.Success;
+            return true;
+        }
+
+        static HalfKind kind_of(DMesh3 clean)
+        {
+            return clean.TriangleCount == 0 ? HalfKind.Empty : HalfKind.Solid;
+        }
+
+        bool fail(CutStatus status, string error)
+        {
+            Status = status;
+            Error = error;
+            return false;
+        }
+
+        // (tests) take the exact path always
+        internal bool SkipFastPath;
+
+        // the point of the plane that is used: PlaneOrigin, or the one next to the mesh if that is far away
+        Vector3d origin;
+
+        // in diagonals of the bounds: the thinnest solid that is cut (mean_thickness)
+        const double MinThickness = 1e-8;
+        // in diagonals of the bounds: MeshPlaneCut collapses edges on the cut up to this length (RelativeDegenerateEdgeTol)
+        const double MaxFastMove = 1e-6;
+        // in diagonals of the bounds: the rounding of the exact boolean moves the surface by at most this (ExactMeshBoolean.RoundingMaxDisplacement)
+        const double MaxExactMove = 1e-5;
+
+        static double coordinate_rounding(AxisAlignedBox3d bounds)
+        {
+            return MathUtil.Epsilon * Math.Max(bounds.Min.MaxAbs, bounds.Max.MaxAbs);
+        }
+
+        // sets origin; false if the rounding of the distance to a far PlaneOrigin leaves open where the plane meets the mesh
+        bool set_origin(Vector3d n, AxisAlignedBox3d bounds)
+        {
+            origin = PlaneOrigin;
+            double d = bounds.DiagonalLength;
+            Vector3d center = bounds.Center, delta = center - PlaneOrigin;
+            if (delta.MaxAbs <= 4 * d)
+                return true;
+            double height = delta.Dot(n);
+            double error = 4 * MathUtil.Epsilon * (Math.Abs(delta.x * n.x) + Math.Abs(delta.y * n.y) + Math.Abs(delta.z * n.z));
+            if (!(error <= 1e-6 * d || Math.Abs(height) - error > d))
+                return false;
+            // (a plane that misses the bounds: any on its side does, and one near the mesh keeps its resolution)
+            origin = center - Math.Max(-2 * d, Math.Min(2 * d, height)) * n;
+            return true;
+        }
+
+        // the first triangle group above all of the mesh, or, if there is none, an unused one
+        int unused_group()
+        {
+            int max = -1;
+            foreach (int tid in Mesh.TriangleIndices())
+                max = Math.Max(max, Mesh.GetTriangleGroup(tid));
+            if (max < int.MaxValue)
+                return max + 1;
+            var used = new HashSet<int>();
+            foreach (int tid in Mesh.TriangleIndices())
+                used.Add(Mesh.GetTriangleGroup(tid));
+            int g = 0;
+            while (used.Contains(g))
+                ++g;
+            return g;
+        }
+
+        // twice the volume over the area: the thickness of a plate
+        double mean_thickness(AxisAlignedBox3d bounds)
+        {
+            Vector3d c = bounds.Center;
+            double d = bounds.DiagonalLength, volume = 0, area = 0;
+            foreach (int tid in Mesh.TriangleIndices())
+                add_triangle(Mesh, tid, c, d, ref volume, ref area);
+            return d * (2.0 / 3.0) * volume / area;
+        }
+
+        // adds six times the signed volume seen from c and twice the area, in units of d
+        static void add_triangle(DMesh3 mesh, int tid, Vector3d c, double d, ref double volume, ref double area)
+        {
+            Index3i t = mesh.GetTriangle(tid);
+            Vector3d p = (mesh.GetVertex(t.a) - c) / d, q = (mesh.GetVertex(t.b) - c) / d, r = (mesh.GetVertex(t.c) - c) / d;
+            volume += p.Dot(q.Cross(r));
+            area += (q - p).Cross(r - p).Length;
+        }
+
+        // the checked result of MeshPlaneCut, or null
+        DMesh3 fast_half(Vector3d n, AxisAlignedBox3d bounds)
+        {
+            var mesh = new DMesh3(Mesh);
+            var cut = new MeshPlaneCut(mesh, origin, n);
+            try {
+                cut.Cut();
+            } catch (Exception) {      // (an edge that cannot be split)
+                return null;
+            }
+            if (cut.CutLoopsFailed || cut.FoundOpenSpans || !cut.FillHoles(Math.Max(CutGroupID, 0)))
+                return null;
+            if (mesh.TriangleCount > 0 && MeshRobustRepair.NotCleanReason(mesh) != "")
+                return null;
+            return has_volume_of_side(mesh, n, bounds) ? new DMesh3(mesh, true) : null;
+        }
+
+        // in diagonals of the bounds: a part that reaches less far over the plane can vanish (vanishes)
+        const double MaxVanishingDepth = 1e-10;
+        // in squared diagonals: the area below which a triangle is degenerate (NotCleanReason, ExactMeshBoolean.RoundingDegenerateArea)
+        const double DegenerateArea = 1e-12;
+
+        // (tests) no shortcut for a part that vanishes; whether the last Compute() took it
+        internal bool SkipVanishing, UsedVanishing;
+
+        DMesh3 empty_half()
+        {
+            var empty = new DMesh3();
+            if (CutGroupID >= 0)
+                empty.EnableTriangleGroups();
+            return empty;
+        }
+
+        // True if the part of the solid on the side n points away from is a layer without a meaning at this size: it reaches at most MaxVanishingDepth over
+        // the plane, and all that joins it to the plane is parts of input triangles that are degenerate. The fast way refuses it for these walls. The exact
+        // boolean took it apart edge by edge, for most of the time of the cut, and left nothing, a flat remainder that is clean but has another shape than
+        // the layer, or a refusal (#3366). So it counts as empty at once. A flat roof that leaves the plane without such walls is not this case: it can be a solid, in both ways
+        bool vanishes(Vector3d n, AxisAlignedBox3d bounds)
+        {
+            double d = bounds.DiagonalLength;
+            if (SkipVanishing || !(d > 0))
+                return false;
+            var height = new double[Mesh.MaxVertexID];
+            foreach (int vid in Mesh.VertexIndices()) {
+                if (Mesh.GetVtxEdgeCount(vid) == 0)
+                    continue;
+                height[vid] = (Mesh.GetVertex(vid) - origin).Dot(n) / d;
+                if (!(height[vid] >= -MaxVanishingDepth))
+                    return false;
+            }
+            var layer = new HashSet<int>();         // the triangles all over the plane, not yet reached from a wall
+            var reached = new Stack<int>();
+            foreach (int tid in Mesh.TriangleIndices()) {
+                Index3i t = Mesh.GetTriangle(tid);
+                double a = height[t.a], b = height[t.b], c = height[t.c];
+                if (Math.Min(a, Math.Min(b, c)) >= 0)
+                    continue;
+                if (Math.Max(a, Math.Max(b, c)) < 0) {
+                    layer.Add(tid);
+                    continue;
+                }
+                if (!(area_below(tid, a, b, c, d) < DegenerateArea))
+                    return false;
+                reached.Push(tid);
+            }
+            if (reached.Count == 0)
+                return false;
+            while (reached.Count > 0) {
+                Index3i next = Mesh.GetTriNeighbourTris(reached.Pop());
+                for (int j = 0; j < 3; ++j)
+                    if (layer.Remove(next[j]))
+                        reached.Push(next[j]);
+            }
+            return UsedVanishing = layer.Count == 0 && has_volume_of_side(empty_half(), n, bounds, MaxExactMove, 1e-2);
+        }
+
+        // the area of the part of a triangle with negative heights a, b, c of its corners, in squared diagonals
+        double area_below(int tid, double a, double b, double c, double d)
+        {
+            Index3i t = Mesh.GetTriangle(tid);
+            Vector3d p = Mesh.GetVertex(t.a), u = (Mesh.GetVertex(t.b) - p) / d, v = (Mesh.GetVertex(t.c) - p) / d;
+            double area = 0.5 * u.Cross(v).Length;
+            int below = (a < 0 ? 1 : 0) + (b < 0 ? 1 : 0) + (c < 0 ? 1 : 0);
+            if (below == 2 && Math.Max(a, Math.Max(b, c)) == 0)
+                return area;
+            // (the corner alone on its side cuts off the share of its two edges)
+            double alone = below == 1 ? Math.Min(a, Math.Min(b, c)) : Math.Max(a, Math.Max(b, c)), share = 1;
+            bool skipped = false;
+            for (int j = 0; j < 3; ++j) {
+                double h = j == 0 ? a : j == 1 ? b : c;
+                if (h == alone && !skipped)
+                    skipped = true;
+                else
+                    share *= alone / (alone - h);
+            }
+            return area * (below == 1 ? share : 1 - share);
+        }
+
+        // the part of the solid on the side n points away from, or null (Status and Error are set)
+        DMesh3 exact_half(Vector3d n, AxisAlignedBox3d bounds, out HalfKind kind)
+        {
+            kind = HalfKind.None;
+            DMesh3 box = half_space_box(n, bounds);
+            if (box == null) {
+                fail(CutStatus.Failed, "the size of the mesh is zero or too large for the exact cut");
+                return null;
+            }
+            var op = new SolidBooleanPipeline(Mesh, box, ExactMeshBoolean.Operations.Intersection);
+            if (CutGroupID >= 0) {
+                op.PreserveTriangleGroups = true;
+                op.GroupOffsets = new int[] { 0, CutGroupID };
+            }
+            if (!op.Compute()) {
+                CutStatus status = CutStatus.Failed;
+                if (op.Status == SolidBooleanPipeline.PipelineStatus.OpenInput)
+                    status = CutStatus.OpenInput;
+                else if (op.Status == SolidBooleanPipeline.PipelineStatus.InsideOutInput || op.Status == SolidBooleanPipeline.PipelineStatus.InconsistentOrientation)
+                    status = CutStatus.InconsistentOrientation;
+                fail(status, op.Status + ": " + op.Error);
+                return null;
+            }
+            if (op.Result.TriangleCount == 0)
+                kind = HalfKind.Empty;
+            else if (op.Report.Clean)
+                kind = HalfKind.Solid;
+            else if (op.Report.OnlyContacts)
+                kind = HalfKind.SolidWithContacts;
+            else {
+                fail(CutStatus.Failed, "the result is not clean: " + op.Report.NotCleanReason);
+                return null;
+            }
+            if (!is_in_bounds(op.Result, n, bounds)
+                    || !(has_volume_of_side(op.Result, n, bounds, MaxExactMove, 1e-2) || has_volume_of_merged(op.Result, n, bounds))) {
+                kind = HalfKind.None;
+                fail(CutStatus.Failed, "the rounding of the result changed its shape");
+                return null;
+            }
+            return op.Result;
+        }
+
+        // the mesh with crossing shells and shells inside others merged, computed where the signed volume of Mesh is not the volume of the solid
+        DMesh3 merged;
+
+        bool has_volume_of_merged(DMesh3 half, Vector3d n, AxisAlignedBox3d bounds)
+        {
+            if (merged == null) {
+                try {
+                    merged = ExactMeshBoolean.Resolve(Mesh);
+                } catch (Exception) {
+                    return false;
+                }
+            }
+            return merged != null && volumes_agree(merged, half, n, bounds, MaxExactMove, 1e-2);
+        }
+
+        // no vertex of an exact half lies out of the bounds or over the plane by more than the rounding may move it, or by much of the thickness
+        internal bool is_in_bounds(DMesh3 half, Vector3d n, AxisAlignedBox3d bounds)
+        {
+            double move = Math.Min(MaxExactMove * bounds.DiagonalLength, 1e-2 * mean_thickness(bounds)) + 4 * coordinate_rounding(bounds);
+            AxisAlignedBox3d around = bounds;
+            around.Expand(move);
+            foreach (int vid in half.VertexIndices()) {
+                Vector3d v = half.GetVertex(vid);
+                if (!around.Contains(v) || (v - origin).Dot(n) > move)
+                    return false;
+            }
+            return true;
+        }
+
+        // a box around the part of the bounds on the kept side, one face in the plane; null if it leaves the range of double
+        DMesh3 half_space_box(Vector3d n, AxisAlignedBox3d bounds)
+        {
+            double d = bounds.DiagonalLength;
+            if (!(d > 0))
+                return null;
+            Vector3d center = bounds.Center;
+            double height = (center - origin).Dot(n);
+            height = Math.Max(-2 * d, Math.Min(2 * d, height));
+            Vector3d c = center - height * n, x = Vector3d.Zero, y = Vector3d.Zero;
+            Vector3d.ComputeOrthogonalComplement(1, n, ref x, ref y);
+            double half = 2 * d, depth = 4 * d;
+            var box = new DMesh3();
+            if (CutGroupID >= 0)
+                box.EnableTriangleGroups();
+            for (int k = 0; k < 2; ++k) {
+                for (int i = 0; i < 4; ++i) {
+                    Vector3d p = c + (i == 0 || i == 3 ? -half : half) * x + (i < 2 ? -half : half) * y - (k == 0 ? depth : 0) * n;
+                    if (!p.IsFinite)
+                        return null;
+                    box.AppendVertex(p);
+                }
+            }
+            box.AppendTriangle(4, 5, 6, 0);
+            box.AppendTriangle(4, 6, 7, 0);
+            box.AppendTriangle(0, 2, 1, 0);
+            box.AppendTriangle(0, 3, 2, 0);
+            for (int i = 0; i < 4; ++i) {
+                int j = (i + 1) % 4;
+                box.AppendTriangle(i, j, j + 4, 0);
+                box.AppendTriangle(i, j + 4, i + 4, 0);
+            }
+            if (x.Cross(y).Dot(n) < 0)
+                box.ReverseOrientation();
+            return box;
+        }
+
+        // The volumes are sums over the triangles of the signed volumes seen from the point of the plane next to the center of the bounds: the cut face lies
+        // in the plane and adds nothing, so the input side needs only its own triangles, clipped at the plane. A result vertex moves by at most
+        // move (in diagonals) and the rounding of its coordinates, so the volume by at most that times the area. On a thin solid that is much of the
+        // volume, so the part for move is also at most 3 share of the volume of the solid.
+        internal bool has_volume_of_side(DMesh3 result, Vector3d n, AxisAlignedBox3d bounds, double move = MaxFastMove, double share = 1e-6)
+        {
+            return volumes_agree(Mesh, result, n, bounds, move, share);
+        }
+
+        bool volumes_agree(DMesh3 solid, DMesh3 result, Vector3d n, AxisAlignedBox3d bounds, double move, double share)
+        {
+            double d = bounds.DiagonalLength;
+            Vector3d center = bounds.Center;
+            Vector3d o = center - (center - origin).Dot(n) * n;
+            if (!(d > 0) || !o.IsFinite)
+                return false;
+            double want = 0, whole = 0, area = 0, got = 0, unused = 0;
+            var q = new Vector3d[4];
+            foreach (int tid in solid.TriangleIndices()) {
+                add_triangle(solid, tid, o, d, ref whole, ref area);
+                Index3i t = solid.GetTriangle(tid);
+                Vector3d a = (solid.GetVertex(t.a) - o) / d, b = (solid.GetVertex(t.b) - o) / d, c = (solid.GetVertex(t.c) - o) / d;
+                int k = 0;
+                clip_edge(a, b, n, q, ref k);
+                clip_edge(b, c, n, q, ref k);
+                clip_edge(c, a, n, q, ref k);
+                for (int j = 2; j < k; ++j)
+                    want += q[0].Dot(q[j - 1].Cross(q[j]));
+            }
+            foreach (int tid in result.TriangleIndices())
+                add_triangle(result, tid, o, d, ref got, ref unused);
+            // (six times the volume, twice the area)
+            double rounding = 16 * coordinate_rounding(bounds) / d;
+            return Math.Abs(got - want) <= 3 * (Math.Min(move * area, share * Math.Abs(whole)) + rounding * area);
+        }
+
+        // appends a, if it is on the kept side, and the crossing of the edge ab with the plane through the origin
+        static void clip_edge(Vector3d a, Vector3d b, Vector3d n, Vector3d[] q, ref int k)
+        {
+            double fa = a.Dot(n), fb = b.Dot(n);
+            if (fa <= 0)
+                q[k++] = a;
+            if ((fa < 0 && fb > 0) || (fa > 0 && fb < 0)) {
+                double t = fa / (fa - fb);
+                q[k++] = (1 - t) * a + t * b;
+            }
+        }
+    }
+}

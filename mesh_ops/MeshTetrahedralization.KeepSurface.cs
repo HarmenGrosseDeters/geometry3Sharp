@@ -24,8 +24,11 @@ namespace gs
         /// </summary>
         public int KeepSurfaceMaxVertices = 400;
 
-        internal const double KeepSurfaceFlatness = 1e-6, KeepSurfacePercentileDegrees = 5, KeepSurfaceNeedleRatio = 4;
+        internal const double KeepSurfaceFlatness = 1e-6, KeepSurfaceNeedleRatio = 4;
+        internal double KeepSurfacePercentileDegrees = 5;
         internal int KeepSurfaceMaxNeedleSplits = 500, KeepSurfaceMaxEdgeSplits = 20000;
+        internal double KeepSurfaceMaxVolumeChange = TetSurfaceRecut.MaxVolumeChange;
+        internal long KeepSurfaceMinGrowth = 4000; internal double KeepSurfaceGrowth = 2;     // points the improver may add: the larger of the two, the second per tet of the start
 
         bool ComputeKeepSurface()
         {
@@ -61,7 +64,7 @@ namespace gs
             }
         }
 
-        static bool keep_surface_target_met(TetMesh3 m) { return TetMeshQuality.Measure(m).MinDihedral.Worst1Percent >= KeepSurfacePercentileDegrees; }
+        bool keep_surface_target_met(TetMesh3 m) { return TetMeshQuality.Measure(m).MinDihedral.Worst1Percent >= KeepSurfacePercentileDegrees; }
 
         /// <summary> the triangles with vertices at equal positions merged (a triangle with two equal corners is dropped), numbered in the order of the triangles </summary>
         void read_surface(out List<Vector3d> verts, out List<Index3i> tris)
@@ -91,7 +94,7 @@ namespace gs
             counts = new Dictionary<string, long>();
             var box = AxisAlignedBox3d.Empty;
             foreach (Vector3d v in verts) box.Contain(v);
-            var recut = new TetSurfaceRecut(verts, tris, KeepSurfaceFlatness * box.DiagonalLength);
+            var recut = new TetSurfaceRecut(verts, tris, KeepSurfaceFlatness * box.DiagonalLength, KeepSurfaceMaxVolumeChange);
             recut.Flip();
             if (needleRatio > 0 && !recut.SplitNeedles(needleRatio, KeepSurfaceMaxNeedleSplits)) return null;
             ExactMeshTetCdt cdt; int scale;
@@ -128,7 +131,7 @@ namespace gs
                     TargetDegrees = SliverDihedralDegrees, CancelF = CancelF, MaxPasses = ImprovePasses, RescuePasses = RescuePasses, RescueCompoundPasses = RescueCompoundPasses,
                     RescueCompoundMaxBadTets = RescueCompoundMaxBadTets, StallStopPasses = StallStopPasses, Contraction = ContractEdges, Insertion = SplitEdges,
                     InPlaneInsertion = SplitEdges, StopAtFirstPercentile = KeepSurfacePercentileDegrees,
-                    MaxAddedPoints = Math.Max(4000, 2L * m.Tets.Count) };
+                    MaxAddedPoints = Math.Max(KeepSurfaceMinGrowth, (long)(KeepSurfaceGrowth * m.Tets.Count)) };
                 // the work limit: models that reach the target need at most about 35 visits per tet of the start (250 on tiny ones), others would go on for all passes
                 imp.MaxVisits = Math.Max(100000, 50L * m.Tets.Count);
                 if (MaxImproveVisitsPerVertex > 0 && !double.IsInfinity(MaxImproveVisitsPerVertex))

@@ -9,14 +9,16 @@ namespace gs
     /// <summary>
     /// Delaunay tetrahedralization of exact points by incremental insertion (Bowyer 1981, Watson 1981), for <see cref="ExactMeshTetCdt"/>. Four far
     /// points (0 to 3) make a tetrahedron around the input, so every input face has a cell on both sides. Cospherical points: the cavity is the
-    /// set of cells whose sphere strictly contains the new point, so the insertion order decides, and grows over faces coplanar with the point.
+    /// set of cells whose sphere strictly contains the new point, so the insertion order decides.
     /// </summary>
     internal sealed class TetCdtDelaunay
     {
         public const int Far = 4;
         public readonly List<TetCdtPoint> Points = new List<TetCdtPoint>();
         /// <summary> positively oriented; the order depends only on the insertion order </summary>
-        public readonly List<int[]> Cells = new List<int[]>();
+        public List<int[]> Cells { get { return list.Where(c => c != null).ToList(); } }
+        // removed cells leave a null, squeezed out when they are half of the list: an insertion costs its cavity, not the whole list
+        readonly List<int[]> list = new List<int[]>(); readonly Dictionary<int[], int> place = new Dictionary<int[], int>();
         readonly Dictionary<(int, int, int), int[][]> adjacent = new Dictionary<(int, int, int), int[][]>();
         readonly Dictionary<(int, int), int> edges = new Dictionary<(int, int), int>();
         int[] last;
@@ -31,7 +33,7 @@ namespace gs
             AddFar(c - span, c - span, c - span); AddFar(c + 4 * span, c - span, c - span); AddFar(c - span, c + 4 * span, c - span); AddFar(c - span, c - span, c + 4 * span);
             Points.AddRange(pts);
             last = oriented(0, 1, 2, 3);
-            Cells.Add(last); link(last);
+            append(last);
             if (reversed) for (int i = pts.Count - 1; i >= 0; --i) insert(i + Far); else for (int i = 0; i < pts.Count; ++i) insert(i + Far);
         }
 
@@ -65,7 +67,6 @@ namespace gs
             return o > 0 ? new[] { a, b, c, d } : new[] { a, c, b, d };
         }
         bool in_sphere(int[] t, int p) { return TetCdtPoint.InSphere(Points[t[0]], Points[t[1]], Points[t[2]], Points[t[3]], Points[p]) > 0; }
-        bool coplanar((int, int, int) f, int p) { return TetCdtPoint.Orient(Points[f.Item1], Points[f.Item2], Points[f.Item3], Points[p]) == 0; }
 
         void link(int[] t)
         {
@@ -82,13 +83,14 @@ namespace gs
                 if (o[0] == null) adjacent.Remove(f);
             }
         }
+        void append(int[] t) { place[t] = list.Count; list.Add(t); link(t); }
         int[] across((int, int, int) f, int[] t) { int[][] o = adjacent[f]; return ReferenceEquals(o[0], t) ? o[1] : o[0]; }
 
         /// <summary> a cell whose sphere contains p: a walk from the last cell, a scan if the walk fails </summary>
         int[] start_cell(int p)
         {
             int[] c = last;
-            for (int step = 0, max = Cells.Count + 8; step < max && c != null; ++step) {
+            for (int step = 0, max = place.Count + 8; step < max && c != null; ++step) {
                 int[] next = null; bool outside = false;
                 for (int i = 0; i < 4 && !outside; ++i) {
                     var f = key_opposite(c, i);
@@ -99,7 +101,7 @@ namespace gs
                 if (!outside) { if (in_sphere(c, p)) return c; break; }
                 c = next;
             }
-            foreach (int[] t in Cells) if (in_sphere(t, p)) return t;
+            foreach (int[] t in list) if (t != null && in_sphere(t, p)) return t;
             throw new TetCdtException(TetCdtFailure.Internal, "a point outside the far tetrahedron or a repeated point");
         }
 
@@ -111,28 +113,25 @@ namespace gs
                 int[] c = queue.Dequeue();
                 for (int i = 0; i < 4; ++i) {
                     var f = key_opposite(c, i); int[] n = across(f, c);
-                    if (n == null) { if (coplanar(f, p)) throw new TetCdtException(TetCdtFailure.Internal, "a point on the far tetrahedron"); continue; }
-                    // (a cell outside can be reached over another face too: the coplanar rule is per face, so it is asked for each)
-                    if (cavity.Contains(n)) continue;
-                    if ((!outside.Contains(n) && in_sphere(n, p)) || coplanar(f, p)) { cavity.Add(n); queue.Enqueue(n); }
-                    else outside.Add(n);
+                    // (no new cell is flat: a point in the plane of f and inside the sphere of c is inside the circle of f, so inside the sphere of n too)
+                    if (n == null || cavity.Contains(n) || outside.Contains(n)) continue;
+                    if (in_sphere(n, p)) { cavity.Add(n); queue.Enqueue(n); } else outside.Add(n);
                 }
             }
             // the cavity's border in the order of the cell list, so the new cells do not depend on the search order
-            var count = new Dictionary<(int, int, int), int>(); var order = new List<(int, int, int)>(); var keep = new List<int[]>(Cells.Count + 8);
-            foreach (int[] c in Cells) {
-                if (!cavity.Contains(c)) { keep.Add(c); continue; }
+            var count = new Dictionary<(int, int, int), int>(); var order = new List<(int, int, int)>();
+            foreach (int[] c in cavity.OrderBy(c => place[c])) {
                 for (int i = 0; i < 4; ++i) { var f = key_opposite(c, i); if (count.TryGetValue(f, out int n)) count[f] = n + 1; else { count[f] = 1; order.Add(f); } }
-                unlink(c);
+                unlink(c); list[place[c]] = null; place.Remove(c);
             }
             last = null;
             foreach (var f in order) {
                 if (count[f] != 1) continue;
                 int[] t = oriented(f.Item1, f.Item2, f.Item3, p);
-                keep.Add(t); link(t);
+                append(t);
                 last = last ?? t;
             }
-            Cells.Clear(); Cells.AddRange(keep);
+            if (list.Count > 2 * place.Count + 64) { list.RemoveAll(c => c == null); for (int i = 0; i < list.Count; ++i) place[list[i]] = i; }
         }
     }
 

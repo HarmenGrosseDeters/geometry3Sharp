@@ -237,16 +237,28 @@ namespace g3
         /// </summary>
         public bool Trim(double each_end_dist)
         {
-            if (ArcLength < 2 * each_end_dist)
+            if (ArcLength <= 2 * each_end_dist)
                 return false;
-            return (TrimEnd(each_end_dist) == false) 
-                ? false : TrimStart(each_end_dist);
+            // trim a copy, so a refusal (rounding at almost the full length) leaves the polyline as it was
+            PolyLine2d trimmed = new PolyLine2d(this);
+            if (trimmed.TrimEnd(each_end_dist) == false || trimmed.TrimStart(each_end_dist) == false)
+                return false;
+            vertices.Clear();      // in place: the Vertices view stays valid
+            vertices.AddRange(trimmed.vertices);
+            Timestamp++;
+            return true;
         }
 
 
 
         // Polyline simplification (converted from Polyogon2d.simplifyDP)
         // code adapted from: http://softsurfer.com/Archive/algorithm_0205/algorithm_0205.htm
+        // Copyright 2002, softSurfer (www.softsurfer.com)
+        // This code may be freely used and modified for any purpose
+        // providing that this copyright notice is included with it.
+        // SoftSurfer makes no warranty for this code, and cannot be held
+        // liable for any real or imagined damage resulting from its use.
+        // Users of this code must verify correctness for their application.
         // simplifyDP():
         //  This is the Douglas-Peucker recursive simplification routine
         //  It just marks vertices that are part of the simplified polyline

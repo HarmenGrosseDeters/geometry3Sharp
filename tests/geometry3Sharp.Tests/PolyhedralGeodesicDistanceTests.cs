@@ -283,7 +283,7 @@ namespace geometry3Sharp.Tests
         {
             // the bound of the class docs: at most 128 bytes x (MaxWindows + 2 x the largest valence) + 97 bytes per vertex (+ result arrays + 80 transient bytes/edge for precomputed side frames, released on return)
             int n = 41; var m = Grid(1, n, (x, y) => 0); int c = (n / 2) * n + n / 2;
-            long limit = 2000; var g = new PolyhedralGeodesicDistance(m) { MaxWindows = limit };
+            long limit = 2000; var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = limit };
             int valence = m.VertexIndices().Max(v => m.GetVtxEdgeCount(v));
             var full = Run(m, c); GC.Collect();                         // warm up (JIT, statics)
             long before = GC.GetAllocatedBytesForCurrentThread();
@@ -339,7 +339,7 @@ namespace geometry3Sharp.Tests
             var m = Grid(-1, -1e-8, 1, 1e-8, 21, 5, (x, y) => 0);
             int limited = 0;
             foreach (int src in new[] { 10, 0 }) {
-                var g = new PolyhedralGeodesicDistance(m); var st = g.Compute(new[] { src });
+                var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; var st = g.Compute(new[] { src });
                 Assert.True(st == PolyhedralGeodesicStatus.Ok || st == PolyhedralGeodesicStatus.WindowLimit, st.ToString());
                 if (st != PolyhedralGeodesicStatus.Ok) ++limited;
                 int nan = m.VertexIndices().Count(v => double.IsNaN(g.Distance[v]));
@@ -519,16 +519,16 @@ namespace geometry3Sharp.Tests
         public void ThinStrip_MergeGuardMatchesFullScan()
         {
             // With the xiCap guard removed, the block skip misses a merge on this strip.
-            // The full scan and the optimized scan both finish under the small budget.
+            // (another strip than before #3357, where the guard no longer mattered: 552 windows and 17 merges without it.)
             double h = Math.Pow(2, -28);
-            DMesh3 mesh = Grid(-1, -h, 1, h, 9, 5, (x, y) => 0, alternating: false);
-            var indexed = new PolyhedralGeodesicDistance(mesh) { MaxWindows = 1500 };
-            var full = new PolyhedralGeodesicDistance(mesh) { MaxWindows = 1500 };
+            DMesh3 mesh = Grid(-1, -h, 1, h, 9, 3, (x, y) => 0, alternating: true);
+            var indexed = new PolyhedralGeodesicDistance(mesh) { MaxWindows = 2000 };
+            var full = new PolyhedralGeodesicDistance(mesh) { MaxWindows = 2000 };
             PropertyInfo useFull = typeof(PolyhedralGeodesicDistance).GetProperty("UseFullWindowScan", BindingFlags.Instance | BindingFlags.NonPublic);
             Assert.NotNull(useFull);
             useFull.SetValue(full, true);
-            Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(new[] { 18 }));
-            Assert.Equal(PolyhedralGeodesicStatus.Ok, indexed.Compute(new[] { 18 }));
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(new[] { 0 }));
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, indexed.Compute(new[] { 0 }));
             Assert.Equal(full.Windows, indexed.Windows);
             Assert.Equal(full.Merges, indexed.Merges);
             Assert.Equal(full.Distance.Select(BitConverter.DoubleToInt64Bits), indexed.Distance.Select(BitConverter.DoubleToInt64Bits));
@@ -542,7 +542,7 @@ namespace geometry3Sharp.Tests
             // small budgets also make the regression check cheap with the original full scan.
             double h = 1.0 / (1 << 26);
             DMesh3 mesh = Grid(-1, -h, 1, h, 5, 5, (x, y) => 0);
-            var g = new PolyhedralGeodesicDistance(mesh);
+            var g = new PolyhedralGeodesicDistance(mesh) { SecondAttempt = false };
             // The test also compiles against the pre-index library in the New tests on base job.
             PropertyInfo counter = typeof(PolyhedralGeodesicDistance).GetProperty("WindowVisits", BindingFlags.Instance | BindingFlags.NonPublic);
             long Visits(long budget)
@@ -650,13 +650,13 @@ namespace geometry3Sharp.Tests
 
         public static IEnumerable<object[]> Pins()
         {
-            yield return new object[] { "sliver 1e-6", 2741L, 325L };      // #3218: was 2765 / 331 (a merge adds the turn dp / R of the rays, not dp / h: narrower ends). #1965: was 2753 / 331 (the hop error derived in GEODESICS.md A.10: the parent's P turned by the direction error, the placement 16 Eps |A|: one more merge). #1792: was 1661 / 57 (P includes the hop error of the strip's short edges: more windows; xi below xiCap: more merges); 3084 / 291 before each end opened by its own error (#1850), 2934 / 305 before the review of 2026-11-29 (the margin 8 dHop: 2969 / 306; the opening's R in the canonical frame: 2753 / 331)
-            yield return new object[] { "sliver 1e-4 rotated", 552L, 54L };   // #1792: was 1591 / 110 (xi no longer grows at the ring: more pruning)
-            yield return new object[] { "pyramid rotated", 3433L, 265L };     // #1792: was 3387 (smaller xi: more pruning)
+            yield return new object[] { "sliver 1e-6", 2859L, 348L };      // #3218: was 2765 / 331 (a merge adds the turn dp / R of the rays, not dp / h: narrower ends). #1965: was 2753 / 331 (the hop error derived in GEODESICS.md A.10: the parent's P turned by the direction error, the placement 16 Eps |A|: one more merge). #1792: was 1661 / 57 (P includes the hop error of the strip's short edges: more windows; xi below xiCap: more merges); 3084 / 291 before each end opened by its own error (#1850), 2934 / 305 before the review of 2026-11-29 (the margin 8 dHop: 2969 / 306; the opening's R in the canonical frame: 2753 / 331)
+            yield return new object[] { "sliver 1e-4 rotated", 556L, 54L };   // #1792: was 1591 / 110 (xi no longer grows at the ring: more pruning)
+            yield return new object[] { "pyramid rotated", 3132L, 258L };     // #1792: was 3387 (smaller xi: more pruning)
             yield return new object[] { "plane corner", 2927L, 637L };
-            yield return new object[] { "plane two sources rotated", 1615L, 212L };
-            yield return new object[] { "valley rotated", 2905L, 354L };
-            yield return new object[] { "jittered plane rotated", 4922L, 85L };
+            yield return new object[] { "plane two sources rotated", 1587L, 212L };
+            yield return new object[] { "valley rotated", 2160L, 232L };
+            yield return new object[] { "jittered plane rotated", 4923L, 85L };
         }
 
         [Theory]
@@ -677,7 +677,7 @@ namespace geometry3Sharp.Tests
         {
             var (m, src) = PinMesh("pyramid rotated");
             var g = Run(m, src);
-            Assert.Equal((3433L, 265L), (g.Windows, g.Merges));
+            Assert.Equal((3132L, 258L), (g.Windows, g.Merges));
             AssertAgreesWithOracle(m, g, src);
         }
 

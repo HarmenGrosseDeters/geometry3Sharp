@@ -189,10 +189,10 @@ namespace LigniteDesktop
         // edge of 4.5e-5 m, which moved one chunk's volume by 6.0e-4 m3, more than the volume identity (1e-6 relative) allows; the exact result needs about 1e-9 m there (#2978)
         internal const double RoundingDisplacement = 1e-6;
 
-        // the booleans of the survey, the whole difference and the slab of a band: both with the survey's bound
+        // the booleans of the survey, the whole difference and the slab of a band: both with the survey's bound and the conflict search
         static ExactMeshBoolean Boolean(DMesh3 a, DMesh3 b, ExactMeshBoolean.Operations operation, Action<ExactMeshBoolean> configure)
         {
-            var op = new ExactMeshBoolean(a, b, operation) { RoundingMaxDisplacement = RoundingDisplacement };
+            var op = new ExactMeshBoolean(a, b, operation) { RoundingMaxDisplacement = RoundingDisplacement, RoundingConflictSearch = true };     // (a result that is not clean fails the chunk, #2978)
             configure?.Invoke(op);
             return op;
         }

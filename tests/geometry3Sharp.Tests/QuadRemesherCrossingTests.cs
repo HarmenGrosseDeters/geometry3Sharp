@@ -164,7 +164,7 @@ namespace geometry3Sharp.Tests
             bool defect = (name == "sharp-box" && passes == 26) || (name == "gear" && passes == 18);
             DMesh3 m = QuadRemesherClosedOutputTests.Shape(name, passes);
             double s = QuadRemesherClosedOutputTests.TargetOf(name);
-            var without = new QuadRemesher(m) { TargetEdgeLength = s, PreserveCreases = true, SkipCrossingRepair = true, ClosedOutputGuard = false };
+            var without = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, PreserveCreases = true, SkipCrossingRepair = true, ClosedOutputGuard = false };
             Assert.Equal(QuadRemeshStatus.Success, without.Compute());
             QuadRemesher with = QuadRemesherClosedOutputTests.Run(QuadRemesherClosedOutputTests.Shape(name, passes), s);
             Assert.Equal(defect, without.DroppedFaces > 0);       // the switch of the repair works
@@ -222,8 +222,8 @@ namespace geometry3Sharp.Tests
                 : half == 0 ? new[] { 10, 12, 14, 16, 18, 20, 22, 24, 26 } : new[] { 27, 28, 29, 30, 32, 35, 40, 50, 60 };
             foreach (int passes in passList) {
                 double s = QuadRemesherClosedOutputTests.TargetOf(name);
-                var before = new QuadRemesher(QuadRemesherClosedOutputTests.Shape(name, passes)) { TargetEdgeLength = s, SkipCrossingRepair = true, ClosedOutputGuard = false };
-                var after = new QuadRemesher(QuadRemesherClosedOutputTests.Shape(name, passes)) { TargetEdgeLength = s, SkipSurfaceRepair = true, ClosedOutputGuard = false };     // the crossing repair alone (#1689 is tested apart)
+                var before = new QuadRemesher(QuadRemesherClosedOutputTests.Shape(name, passes)) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, SkipCrossingRepair = true, ClosedOutputGuard = false };
+                var after = new QuadRemesher(QuadRemesherClosedOutputTests.Shape(name, passes)) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, SkipSurfaceRepair = true, ClosedOutputGuard = false };     // the crossing repair alone (#1689 is tested apart)
                 Assert.Equal(QuadRemeshStatus.Success, before.Compute());
                 Assert.Equal(QuadRemeshStatus.Success, after.Compute());
                 PolyMeshMetrics mb = PolyMeshMetrics.Compute(before.Result), ma = PolyMeshMetrics.Compute(after.Result);

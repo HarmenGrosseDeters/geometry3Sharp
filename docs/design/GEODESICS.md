@@ -1286,12 +1286,66 @@ which was the intent of rule 4, with the right quantity. Collapse also when h <=
 - The path q -> X_u (along the edge) -> x (along the ray) is a surface path from q. Its excess over the straight |S* x| is
   g(u) = |S* q| + u - |S* X_u| = sqrt(d^2 + h*^2) + u - sqrt((d + u)^2 + h*^2).
 - g(0) = 0 and g'(u) = 1 - (d + u) / sqrt((d + u)^2 + h*^2) >= 0, so g grows towards its limit sqrt(d^2 + h*^2) - d <= h*.
-- So q's windows, which exist because q is a pseudo-source, reach every point of the dropped fan within h* + |S - S*| <= h + 2 P_c of its distance. They start from q's recorded distance, at most sigma + |S q| because w reaches q (with + xi there, the slack PinSlack cEps would not cover the fan).
-- Every emission window carries PinSlack cEps (64 cEps) in its xi, which covers this.
+- So q's windows, which exist because q is a pseudo-source, reach every point of the dropped fan within h* + |S - S*| <= h + 2 P_c of its distance. They start from q's recorded distance, at most sigma + |S q| because w reaches q (with + xi there, the slack of one emission would not cover the fan).
+- Every emission carries at least PinSlack cEps (64 cEps) in its xi (DropSlack since rule 4''), which covers this.
+- The hand-off cannot go round in a circle (two pseudo-sources closer than the slack collapse onto each other): q's path runs along e2 and then
+  the dropped ray, so for a target it crosses only edges that the dropped window's chain crosses after e2. Each hand-off shortens the remaining
+  edge sequence, so the induction ends.
 
 *Realisability.* Unchanged: rule 4' collapses in a subset of the cases rule 4 did.
 
+*Rule 4'' (#3249): no window where q covers the fan.* Where the collapse applies and also (a) q is a pseudo-source, (b) the origin lies beyond q
+(csx <= 0 for q = the edge's end a, csx >= len for b), (c) h + 2 P_c <= DropSlack cEps, (d) MaxDistance is infinite, the child is not stored at all.
+- The coverage proof above applies to the whole fan, the ray along the edge included (g(u) is that path): q's windows reach every point of it
+  within h + 2 P_c of its distance, and q's distance is already recorded from w (w reaches q, checked as for the collapse).
+- The collapsed window adds nothing q's own emission does not: its rays run from q along the edge, and q's emission records the far vertex at
+  d(q) + len.
+- So every emission, its windows and its edge steps, now carries DropSlack cEps = 1024 cEps in its xi (before: PinSlack = 64 cEps in the windows,
+  1 cEps in the edge steps; the pins of (d) below still require PinSlack, which this includes). That is about 2e-12 of the extent. The edge steps
+  get it too because they are part of q's cover of the fan. It applies with a finite MaxDistance as well, where nothing is dropped.
+- The known gap #2244 reaches further: the stored collapsed window carried w.Xi along the edge itself, now only q's emission covers that ray. Where
+  w's candidate at q is the covering one but is rejected after a lower value, cov[q] does not hold w.Xi. Distances do not get longer by this (q's
+  value is the lower one); only the claimed bound is affected.
+- The circle argument of rule 4' holds unchanged.
+- With 64 cEps the drop rarely applied: the position error P_c of the dropped children was mostly between 64 and 1024 cEps.
+- Why it matters: the collapsed window is at most 1e-9 of the extent wide, its descendants are as narrow, carry distinct origins on one line
+  and neither merge nor prune each other. On the #3218 mesh split 4x, 433,000 of 1,318,000 windows were such descendants and one new window
+  scanned 422 stored ones on average (28 after).
+
+*Rule 4, silent end vertex (#3357).* The plain collapse (h <= tolS = P_c + 4 cEps) drops the fan behind the edge's end q0 as well, but asks
+nothing of q0. A flat or convex q0 emits nothing, so a straight path through the fan is lost: with q0 flat and both edges beside the shortest path
+collapsed, an `Ok` run was up to the whole extent too long, with a small bound.
+- How wide the fan is: the true origin lies R behind q0 and at most h + P_c <= 2 tolS off the edge's line, so the fan opens at q0 by about 2 tolS / R.
+- So a vertex c of the face beyond is in it only if its angle at q0 is that small: |c_y| R <= 4 tolS |q0 c| (`FanHoldsVertex`; the factor 2 on top is
+  for the placement of c). Then q0 emits from now on. An emission is a set of paths on the surface, so R holds; q0's windows cover the fan as in the
+  proof of rule 4'.
+- It takes a product, not a short edge alone: rows 1.9e-5 apart with columns 1e-11 apart failed too. A limit on R alone (1e7 cEps) left 42 of 215 wrong runs.
+- A fan that passes the first face without a vertex can hold one farther on. The angle test alone left 6 wrong `Ok` runs of 720,000 (up to 0.3 of the
+  extent, found in review), all on meshes whose smallest triangle height was below 1e-9 of the extent. On such a mesh (`NarrowHeight`) q0 therefore emits
+  after every plain collapse. The limit is measured, not derived: a wrong result needs a collapse on both sides of the shortest path. Above the limit no
+  wrong run is known, but a fan's later faces are not proven empty there.
+- Neither rule is enough alone: without the angle test, runs with a smallest height of 1.1e-9 to 1.3e-8 of the extent were wrong again.
+- Emitting after every collapse on all meshes costs 22 % (from a corner) to 118 % more windows on regular grids. The windows of a mesh without narrow triangles or such angles do not change.
+- A promotion during a run can pass on a value below the queue's current key, which the keep test of A.11 does not foresee, as it did not foresee
+  the loss itself.
+
 *Without rule 4' but with P alone*, the far-translated planes (UTM-like) needed 10 to 90 times the windows. Input rounding leaves origins about 1e-13 off grid lines, and only (e) below fixes their cost.
+
+*Vertices of thin triangles emit (#3306).* The collapse by position (h <= P_c + 4 cEps) assumes that the origin's distance from the edge's ends is
+large against h: then the dropped fan is narrow. Where the origin lies within a few cEps of a vertex q itself (a triangle with a height near cEps,
+eg two vertices 1e-14 apart in a unit mesh), the fan behind q spans up to 180 degrees and nothing covers it unless q emits. A flat or convex q did
+not, and the run ended `Ok` with distances such as 2.41 instead of 1 (measured on flat grids: every gap from 1e-15 to 1e-14 had wrong sources). So
+all three vertices of a triangle with height <= DropHeight cEps (1024, about 2e-12 of the extent) over its longest edge are pseudo-sources from the
+start. An emission is a set of paths on the surface, so R is unaffected; C gains the cover around q. Meshes without such a triangle run unchanged. The emissions remove the values that were too long; values that are too short, within their bound, remain (random flat grids with
+non-integer coordinates, review of #3309). So a mesh with such a triangle whose largest bound exceeds ThinBoundLimit = 1e-4 of the extent is
+refused (`DegenerateTriangles`): every wrong value measured had a bound above 1e-2, right answers on the real models with such triangles are below
+1e-5. The bound is published as `MaxErrorBound`.
+*Bound at `WindowLimit` (#3336, #3306).* The keep test says that no later window lowers a value, not that the value is accurate: past narrow triangles it
+can carry a large `xi` or `cov` and be far too short (0.06 of the extent on bent sheets; the straight-line floor hides it only on flat ones). On every mesh a
+value is therefore kept only if `max(xi, cov)` is at most 1e-4 of the extent, or if it equals the straight line's lower bound (within 64 and 16 `cEps`),
+where it is right whatever the bound. A value below the line by more than its own bound (plus 64 `cEps`) proves that
+bound false and is not kept either. Complete runs are not filtered (except on thin meshes, #3306). The extra emissions on thin meshes need windows, so some
+runs that were `Ok` end `WindowLimit` at the same budget.
 
 *(d) Vertex pins (rule 2, addition).* At a clip end pinned at a vertex p, rule 2 (c)'s angle term `4 cEps / R` is dropped when the wedge it covers is covered otherwise. The pinned ends are:
 - an end snapped to the split vertex;
@@ -1532,7 +1586,7 @@ overshoot.
   t = Up(fl(c - drop)) >= c - drop >= the exact c - (distOld - d). A bound rounded with a relative factor or a cEps term is not enough when the
   values are more than 2x apart: GX's counter-examples (c = 3, distOld = 4, d = 1 + 2^-52; c = 999 and 999 - 2^-45, distOld = 1000, d = 1 + 2^-44)
   are unit tests of `CoverAfterAccept`. The first value (distOld = +inf) gives cov = xi.
-- *Emit.* The emission carries xe = max(xiV[q], cov[q]): its windows have Xi = xe + pe + PinSlack cEps, and its edge steps xi = xe + cEps. R needs
+- *Emit.* The emission carries xe = max(xiV[q], cov[q]): its windows have Xi = xe + pe + DropSlack cEps, and its edge steps xi = xe + DropSlack cEps (A.7 rule 4''). R needs
   xiV (the undercut), C needs cov (the overshoot), and one Xi serves both.
 - *Cost.* Every pinned window and merge count is unchanged except two: the far-translated planes 65 and 1038 at a finite MaxDistance (1e9, rule 4'
   off) gain 3 and 1 windows (6248 -> 6251, 8976 -> 8977). There the accept rule carries the larger bound at a few emissions where master's xiV was
@@ -1542,6 +1596,10 @@ overshoot.
   overshoot too, but tracking it (the "reject rule", with re-emission when the bound rises after q emitted) costs about 45 % more windows on the
   sliver families, and `WindowLimit` on one of them: near-tied rejected candidates with a large xi raise the bound though they do not cover. #2244
   holds the measurements and the idea of a tighter cover test.
+
+**Straight-line floor (#3320).** No path is shorter than the straight line from a point to the nearest source, so a reported value more than 64 cEps
+below that line (a window value next to slivers, within its xi) is raised to it: vertices in complete runs and at `WindowLimit`, and face points of
+`TracePath`. Where the line is beyond `MaxDistance` no value is reported. Up to 64 sources (the chord rule's limit). Smaller shortfalls stay.
 
 ### A.8 Exact paths: `TracePath` (2026-11-19, issue #1; for review)
 
@@ -1580,6 +1638,12 @@ The distance of a point is therefore `min` of enclosure-free values: it carries 
 jittered plane, pyramid, dome, ridge, saddle, terrain, cube, sphere, tube, L-shape, sliver, two sources; every vertex and about 1/3 of the triangles with random points), and
 at the 101, 201 and 317 vertices a side of the benchmark (terrain, plane, saddle; about 2000 vertices each) 1.1e-15 to 2.5e-15 on terrain and saddle, 3.9e-15, 5.9e-15 and 6.0e-15 on the plane (paths of 143 to 469
 points: the error grows with the number of crossings, about 1e-17 per crossing). The class docs state 1e-14 relative as a measurement, not a bound (windows merge within 1e-12 extent, A.7; the leg keeps the stored image); the tests at 15 to 31 vertices enforce the tolerance of the distances (5e-15 relative + 5e-16 extent), one test at 101 enforces 1e-14.
+**Narrow triangles (2026-12-22).** A triangle of width w turns the unfolded source image by about eps / w (5e-9 of the extent at w = 1e-7), far
+above the corner tolerance, so the leg walked past its source and continued elsewhere: `Ok` with a path up to 3.2 too long (random grids with
+narrow rows and columns: 23 of 12,110 paths). Now (a) the leg ends at its own origin vertex within 1e-7 of the extent when that vertex is the
+third corner, and (b) a finished path whose length differs from the distance by more than 1e-6 of the extent is `TraceFailed`. Same sweep: none
+wrong, `TraceFailed` 262 -> 72.
+
 **Limits, measured (review 2026-11-19).** All of it assumes that no edge of the mesh is much shorter than 1e-7 of the extent. A grid of 9 x 9 with two columns a gap g apart (plane and a terrain): g = 1e-6, 1e-7, 1e-8: every vertex traced, deviation <= 4.7e-16
 (one of 99 plane vertices TraceFailed at 1e-8); g = 1e-9 and 1e-10: deviations of 4e-10 to 1e-9 relative (the distance itself is that wide: merges at 1e-12 extent, the margins), no TraceFailed. A strip of aspect 1e8 leaves unreached vertices (the class remarks) and some reached ones
 give TraceFailed, never a wrong Ok in the test. The tolerance for 'at a vertex' in the leg is the smaller of 1e-9 extent and a millionth of the smallest edge of the triangle being crossed; the point where the ray crosses back over the edge of the vertex it starts at is not snapped by a distance
@@ -1776,7 +1840,7 @@ tested families it is, bit for bit (below).
 
 *Known gap: A.7's C does not hold in one case yet (#2244).* The proof uses C as A.7 states it. #2228 made `Emit` carry the overshoot bound of
 the accepted values (A.7, amendment of 2026-12-06), which closes the case of the Gemini cross-review of #2219 where a lower, non-covering value
-replaces the covering one. It leaves open the case where the covering candidate arrives after a lower value and is rejected (#2244). There an
+replaces the covering one (rule 4'' of A.7 adds to the rays that rest on it). It leaves open the case where the covering candidate arrives after a lower value and is rejected (#2244). There an
 emitted window can overshoot d by more than its Xi, and the overshoot can grow along a chain of pseudo-sources. So where that case occurs, the upper
 bound dist[v] <= d(v) + xi_c does not hold, neither for an `Ok` run nor for a kept value. What holds without C is R, the lower bound; the upper bound
 and the frontier argument (3, 4) both rest on C. Measured, every kept value on the tested families is the complete run's, bit for bit (below).
@@ -1819,7 +1883,7 @@ left on gamma, so xi_c comes from the chain that reached v (Gemini cross-review 
    (1 - Eps)^3 (1 + 8 Eps) >= 1 + 4.9 Eps is below K, which (3) and (4) need with (1 + Eps)^4. In unit scale X >= 64 cEps >= 2^-44 once a
    window exists and distances stay below 2^31, so no subnormal or overflow enters.
 7. *Why both xi sets enter X.* The frontier window's own xi bounds (3). In (4) the candidate that covered q is a window, a terminal window on a
-   boundary edge (which no window list holds), or the step along an edge from a pseudo-source (`Emit`'s edges, xi = xiV of the emitter + cEps);
+   boundary edge (which no window list holds), or the step along an edge from a pseudo-source (`Emit`'s edges, xi = max(xiV, cov) of the emitter + DropSlack cEps);
    it may have been rejected (a lower value was there first) or replaced in `xiV[q]` since, while dist[q] is bounded only by it. So X takes every
    window's xi and the running maximum over every candidate that can cover (review of #1966 and Gemini 2.2). Neither term dominates the other: next
    to a sliver ring of 1e-3 around the source (12 x 12 fan) the running maximum exceeds every window's xi at early stops, and on grids the windows'
@@ -1891,3 +1955,47 @@ complete run's windows, the rule keeps 75 to 96 % of the reached vertices, each 
 vertices it drops include values up to 6e-3 above the final ones, so keeping every reached value would be wrong. X is below 2e-8 there. On thin strips
 (aspect 1e5 and beyond) X grows to the strip's length, since the grazing windows' xi grows by their openings (A.7 (e)): 27 of 3278 vertices kept in
 1 of 60 limited runs (#2208); the chord rule above keeps every reached vertex of the flat ones.
+
+### A.13 A second attempt with proven bounds (#3387)
+
+`PolyhedralGeodesicDistance` refuses meshes with needle triangles or stops at its window budget. There `SecondAttempt` computes a candidate in about 106 bits
+(`PolyhedralGeodesicMmp`, a port of D. Kirsanov's MIT-licensed MMP code) and accepts it only if two bounds prove it (`PolyhedralGeodesicCheck`). The bounds do not use how the
+candidate was computed, so an error in the port, in its tolerances or in its arithmetic can cost an answer, but not make a wrong one.
+
+**The candidate.** A function f on the edges: on each edge, intervals that cover it, each with f(x) = D + |(x, 0) - (S, -H)|, H >= 0, x the arc length. Intervals narrower than 1e-9
+of the edge are left out first and their neighbours take their place (they are remains of the propagation with values far too high).
+
+**Lower bound.** For a triangle T let w_T >= 0 be such that f(x) - f(y) <= |x - y| + w_T for all points x, y on two different edges of T. Where two intervals of an edge meet, f has both
+values, and w_T holds for both. Let V be the sum over the vertices of the largest minus the smallest value f has there on the edges at the vertex, and Z the largest value at a source. Then
+d(v) >= f(v) - (sum of w_T + V + Z), f(v) the smallest value at v.
+
+*Proof.* Take a shortest path from a source to v. If it meets a triangle T more than once, replace the part between the first and the last point in T by the straight segment, which lies in T
+and is not longer. The number of triangles the path meets more than once falls, since the new segment lies in T and meets another triangle only in a common vertex or a common edge, on which the
+path then stays. (Two triangles on the same three vertices share all their edges; there the path between two points of the edges is a segment in one of them.) So some shortest path meets every triangle in at most one segment and passes every vertex and every point of an edge at most once. Cut it at the edges and vertices. A piece inside T
+between points x and y of two different edges: f(y) <= f(x) + |x - y| + w_T for each value f has at x and y. A piece along an edge runs from one end to the other; the first end is also a point of
+the triangle's other edge there, so the same holds with that edge's value. Each T is used once. An interior point of an edge needs nothing more: the bound for the piece that arrives holds for both values of f there.
+At a vertex the path may change the edge on which f is read: at most the spread there. It starts with at most Z. Adding up, f(v) <= length + the three sums. Several sources: the same for the source the path starts at.
+
+**The largest violation in a triangle.** For an interval i of one edge and j of another, with the common corner at 0 and the angle t between the edges, x = (u, 0), y = v (cos t, sin t):
+the minimum over v on the whole line of f_j(v) + |x - y| is D_j + |x - P|, where P = (S cos t - H sin t, S sin t + H cos t) is the image of j's origin behind its edge, taken at
+v0 = u (S sin t + H cos t) / (H + u sin t). The expression is convex in v, so over the piece [a, b] the minimum is at a where v0 <= a, at b where v0 >= b, else at v0. v0 < a is
+u ((S - a) sin t + H cos t) - a H < 0, linear in u: at most two cuts divide i into three parts. (If the factor of u is negative, v0 <= a holds on all of i. With H = 0 and u = 0 every v between 0 and S is a
+minimum over the line; the end a, or b, is right there too when S < a, or S > b.) On each part the violation is c + |x - (S_i, H_i)| - |x - Q| with a fixed point Q = (q, r): P or an end of j. Its derivative vanishes only where x, (S_i, H_i) and Q,
+all taken on one side of the axis, are on one line; that is a maximum only for H_i > r, and the value there is c + |(S_i, H_i) - Q|, which by the triangle inequality it exceeds nowhere. So the
+largest violation is at an end of the part, or that value where the line meets the part. No position of a maximum has to be computed, only the sign of two expressions at the ends.
+
+**Rounding.** All numbers that enter a bound are `ExactInterval`s with outward rounding, from the vertex positions on (their translation and scaling to the unit frame are exact). An uncertain sign takes the larger
+bound: the value over the whole line of j is below that over the piece, so it is always allowed; a cut is moved into the part where the sign is certain. For the inner maximum two more upper bounds are
+used where rounding hides whether it is on the part: the value at an end plus H_i + r (both points moved onto the axis, where the difference is monotone), and the lower of the two end values plus twice the length of the part. Most pairs are settled
+by squares before any root is taken; each comparison has one rounding on one side and four on the other, which the factor 1 -+ 2^-50 covers. w_T starts at 4e-15 of the extent.
+
+**Upper bound.** The length of a path from v to a source, or to a vertex that has one already, by points that lie exactly on edges (a + t (b - a), t = x / L in interval arithmetic); the sum of the upper ends of the segment lengths. The
+path is found in plain double arithmetic and may be any path. `Distance` is this number, so it is never below the true distance. Back in units of the mesh it is rounded up where the result is subnormal (`MaxErrorBound` one step more), and refused where it is infinite.
+
+**Result.** `Ok` with `Proven` if upper minus lower is at most 1e-6 of the extent at every vertex of the sources' components; `MaxErrorBound` is the largest difference.
+
+**Limits.** The work is counted (comparisons of intervals, pairs of intervals): at most 8000 per vertex and 2e8, and 32 for each window of an explicit `MaxWindows`. Above 10^6 vertices (less than 200 steps per vertex; the least a real mesh needed was 212) nothing is tried; the attempt needs about 8 kB per vertex. NaN, infinite or uncovered candidates are refused before any bound.
+
+**Measured** (2026-12-22). Generated sheets with gaps of 1e-12 to 1e-3, bent and flat, 100,000 runs with known distances: of 14,396 refused runs 14,377 are answered, of 1,774 stopped ones 1,770; no distance outside its bounds; the
+83,830 `Ok` runs are unchanged. 7 Thingi10K models, raw and as marching cubes output (514 to 27,082 vertices): the second attempt, forced on all 14 meshes, proves all of them within 2e-8 of the extent, in at most 13 s. Attempts that pass the limit took 19 s on 90,000 vertices and 19 to 44 s on 490,000 (one core).
+Against wrong candidates: `PolyhedralGeodesicSecondAttemptTests` (nine kinds of faults, the two bounds themselves under small ones, a smooth wrong wave that a check by sampling accepts, NaN, holes).

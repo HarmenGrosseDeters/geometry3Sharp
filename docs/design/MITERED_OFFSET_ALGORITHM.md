@@ -42,7 +42,7 @@ per-face cell of a smooth closed `DoubleSided` region whose walls cancel exactly
    |
  P4 rounding                 nearest doubles, repaired within a bound (SafeRounding)                      fail: Failed (RoundingNotClean)
    |
- P5 check and cleanup        distance window, flat-region simplification (verified, may roll back)         fail: Failed (distance, thin blade)
+ P5 check and cleanup        distance window, flat-region simplification (verified, may roll back)         fail: Failed (distance)
    |
  P6 unscale, world repair    result in input units; repair in world coordinates where an origin was used   fail: Failed
    v
@@ -61,7 +61,7 @@ per-face cell of a smooth closed `DoubleSided` region whose walls cancel exactly
   neighbouring pieces meet only up to the rounding of the input. Everything in P1 and P2 exists to make neighbours agree
   bit for bit (one plane per patch, one function per plane point, identical triangulation of shared walls), and the exact
   cancellation of bit-identical opposite triangles (P3) removes the shared walls before the boolean sees them.
-- **Safety net.** Rounding is verified and repaired (P4), the result must keep every vertex between `0.9 d` and about
+- **Safety net.** Rounding is verified and repaired (P4), the result must keep every vertex between `0.95 d` and about
   `1.05 sqrt(3) MiterLimit d` from the input (P5), and the whole result must be a clean solid. Otherwise the call refuses.
 
 ### 0.3 The output specification
@@ -72,12 +72,12 @@ For a closed, positively oriented input `M` with the offset distance `d > 0`:
 |---|---|
 | `Outward` | `M` united with the miter-limited offset: points within `d` of `M`, with convex edges and vertices mitered (bevel-clamped above `MiterLimit d`). Same-orientation overlapping or nested shells count as one solid; an inside-out shell is refused. |
 | `Inward` | `M` minus the same family built on the inside: points deeper than `d`. An empty inset is `Status = Empty` with `Compute()` true. |
-| `DoubleSided` | Closed or open sheet thickened to the union of its two offsets, thickness `2 d`; vertices within `1.10 d` of an open boundary edge are exempt from the lower bound of the distance window (P5). |
+| `DoubleSided` | Closed or open sheet thickened to the union of its two offsets, thickness `2 d`; for a clean closed solid exactly `Outward` minus `Inward`; vertices within `1.10 d` of an open boundary edge are exempt from the lower bound of the distance window (P5). |
 
 What the output guarantees when `Status = Success` and `SafeRounding` is on: closed, 2-manifold except counted exact
 contacts, positively oriented, no crossing self-intersection, no degenerate triangle (area below `1e-12` of the squared diagonal).
 `MeshRobustRepair.NotCleanReason` is empty except for exact touching contacts, which are counted in `Contacts` and accepted
-(`is_pure_contacts_only`). Every vertex lies between `0.9 d` and the upper bound from the nearest input point.
+(`is_pure_contacts_only`). Every vertex lies between `0.95 d` and the upper bound from the nearest input point.
 
 What it does not guarantee: the triangulation (it depends on the input order and on the frame, see P0 and #2764); the exact
 distance of every vertex (only the window); that the surface is the exact offset where the repair moved a vertex (at most
@@ -173,7 +173,7 @@ Order in the code: the convex fast path runs before the wedge and corner plannin
 
 **Failure modes**
 
-- Patch averaging tilts the normals of near-antiparallel blades (#2062): a thin blade (tip faces antiparallel within `1e-4`, `NearRazorSumLength`, one of them in a patch of nearly coplanar faces) loses the polyhedron of its rim corner; P5 then replaces the distance failure with the documented `ThinBladeRefusal` (a tip thicker than about `1.8e-6` of its length is fine).
+- Patch averaging tilts the normals of near-antiparallel blades (#2062): the direction of `n1 + n2` is then that of the tilt. The wedges and corners of a blade take their bevel direction from the edge instead ([MITERED_BLADE_JOINS.md](MITERED_BLADE_JOINS.md)).
 - A patch with spread is offset by its highest vertex, so most of its faces are off their own `d` by up to the spread; the rule is therefore active only when the spread is at most `1e-3 d` (`PatchPlanes`). Nothing was measured about this on the terrain case (#2979); no claim is made about its effect there.
 - The per-plane rule fixed one family of 1-ulp membranes (#2363 cause 1, 2); it holds only for faces that read the plane. A primitive that computes its own `v + d n` brings the membrane back (see P2).
 
@@ -213,11 +213,29 @@ emit wedges:  WedgeClipBook closes the clip planes over shared caps; emit_edge_w
 non-manifold edges: one wedge per material sector under pi (Outward), per interior sector over pi (Inward); DoubleSided: exterior over pi on +n, interior over pi on -n (#1956)
 corners:     per (vertex, umbrella) with at least two convex edges: strictly convex Tier-1 vertices -> Voronoi-cone cell with exact end-cap matching (C1, falls back to legacy);
              other corners -> emit_vertex_corner_clipped (clipped by the planes of the incident faces, back stop plane, bevel cap)
-             a corner that was not built at a thin-blade rim is detected here (thin_rim_corner_lost) and refused in P5
+             a corner at a blade (an edge whose miter is longer than MiterLimit) is cut at the miter limit instead of dropped (#2062, MITERED_BLADE_JOINS.md)
+             exactly one convex edge and a face that is off its offset plane -> append_flat_vertex_cells (#2363, below)
 octree drop: buried prisms, wedges and corners were skipped where the octree proves them dead; the filler cuboids are emitted after the corners.
              Two fallbacks re-run the whole phase without the drop: OctreeFellBackThinRim (a rim corner was lost) and, Outward only,
              OctreeFellBackNoBenefit (fewer than OctreeMinDropsPerFiller = 10 drops per filler box)
 ```
+
+**The cells over a vertex with one convex edge** (`append_flat_vertex_cells`, #2363). The faces of a patch take its mean normal, so an edge `e` of such a face is not exactly perpendicular to it (`|n . e|` up to about `1e-5` for a unit `e`). The offset planes of two such neighbours then meet in a line that does not run through the two prism corners `v + d n` at the edge, and the prisms stand apart at the vertex by about `1e-5 d`.
+
+- With two or more convex edges the corner polyhedron covers this. With exactly one there was no polyhedron, and a hole about `1e-5 d` wide could reach down to `v`: a clean result with a vertex at `0 d`, refused by the check of P5.
+- The cells are the tetrahedra of `v` and a fan of the polygon of the prism corners `v + d n` around `v`, bit for bit the prisms' points. Between the two corners of the convex edge they also take the points of the wedge's end, so the two share that polygon; without them a gap of an ulp stayed.
+- They are added only at a closed umbrella where some `|n . e| > 1e-12`. All their points are at most `(1 + 1e-6) d` from `v` (a shifted plane: as far as its prisms), so they stay in the ball around `v` that the offset contains anyway.
+- An open sheet (`DoubleSided`) ends flat at its rim, so near the rim the offset does not contain that ball. A vertex with a rim nearer than `1.002 d` gets no cells; a hole there is still refused.
+- The exact orientation of each cell is tested, not `is_strictly_positive_polyhedron`: the rounded centroid of so thin a cell can lie outside it.
+- Tests: `MeshMiteredOffsetNarrowFanTests`, `MeshMiteredOffsetFlatVertexCellTests`.
+
+**Where a region of bisector-cap cells ends** (`find_mixed_border_verts`, #2363). The cell of a face ends at the bisector planes to its neighbours around a vertex, and behind such a plane the neighbour's cell goes on. At the border of the region the neighbour can be an ordinary face, whose prism ends at its own edges.
+
+- Only convex edges at the vertex: the cells contain the prisms and wedges, nothing is added.
+- Only concave edges: near the vertex the nearest offset plane also belongs to the nearest face, nothing is added.
+- Both kinds (`IsMixedBorderVert`): the core faces there and the edges between them get their ordinary prisms and wedges as well as the cells. The wedges are also recorded, so the corner polyhedron counts all convex edges. The vertex then has every piece that a vertex outside the region has.
+
+Without these pieces a slit down to the vertex stayed open and the offset was refused.
 
 **The wedge cross-section** (`emit_edge_wedge`; `n1`, `n2` the two face normals on the side being offset):
 
@@ -238,7 +256,19 @@ The wedge is dropped unless every fan triangle of the section has the same stric
 
 **The shared-cap key** (`WedgeClipBook`): a wedge is booked under `(isNegSide, refTriA, refTriB)`. Two caps are the same polygon if they have the same length and apex and their points are equal in the same or in the reverse order (`same_cap`, value equality). `Propagate` groups the wedge ends with the same cap at a vertex and, until nothing changes, hands a plane that splits one member's cap (points more than `Eps` on both sides) to the others; a shared wedge clips all planes in the order (normal, origin, offset, patch). Tests: `MeshMiteredOffsetSharedCapTests.Book_*`.
 
-**Clipped corners** (`emit_vertex_corner_clipped`, in units of `d`): needs 3 distinct face planes. Box `[-B, B]^3` with `B = 16` doubled until `>= 4 MiterLimit`; clip tolerance `max(1e-11, 1e-13 B)`; a vertex at `0.5 B` or beyond rejects the corner. Edge planes are `dir . p <= min(0.02, 0.25 |e| / d)` (#2213); a back stop `-nAvg . p <= min(0.01, 0.25 |e| / d)` exists where an axis with `nAvg . n_i > 1e-9` for all `i` is found (normal sum, else negated edge sum, else the dual-cone centroid). Bevel and partner planes, and the boundary-rim planes of open sheets, also clip the box. With a back stop: a protrusion along `nAvg` beyond `MiterLimit (1 + 1e-5)` is clipped by `nAvg . p <= MiterLimit`, else each oblique outer apex (positive against all normals, 3 planes within `1e-4`) with `|p|` above that gets such a clamp; then, for every remaining outer apex, each edge plane it violates relaxes to `min(|e|/d, dir . p + 0.02)`. If no bevel cap was applied, a last clamp cuts every vertex direction still beyond `MiterLimit (1 + 1e-5)`. The corner is emitted if six times its volume is above `1e-12`.
+**Clipped corners** (`emit_vertex_corner_clipped`, in units of `d`): needs 3 distinct face planes. Box `[-B, B]^3` with `B = 16` doubled until `>= 4 MiterLimit`; clip tolerance `max(1e-11, 1e-13 B)`; a vertex at `0.5 B` or beyond rejects the corner (after the cut back described at the end of this paragraph). Edge planes are `dir . p <= min(0.02, 0.25 |e| / d)` (#2213); a back stop `-nAvg . p <= min(0.01, 0.25 |e| / d)` exists where an axis with `nAvg . n_i > 1e-9` for all `i` is found (normal sum, else negated edge sum, else the dual-cone centroid). Bevel and partner planes, and the boundary-rim planes of open sheets, also clip the box. With a back stop: a protrusion along `nAvg` beyond `MiterLimit (1 + 1e-5)` is clipped by `nAvg . p <= MiterLimit`, else each oblique outer apex (positive against all normals, 3 planes within `1e-4`) with `|p|` above that gets such a clamp; then, for every remaining outer apex, each edge plane it violates relaxes to `min(|e|/d, dir . p + 0.02)`. If the corner reaches `0.5 B`, it is cut back with the unrelaxed edge planes; a tip still longer than `MiterLimit` is cut by the offset plane of the face across the ridge (`ridge_plane_across`: the face across the edge opposite to the vertex, if the vertex lies on its inner side; every point within `d` of the vertex satisfies that plane, so the cut cannot open a gap); it is rejected only if it then still reaches `0.5 B` (#2363, the exposed vertex below). If no bevel cap was applied, a last clamp cuts every vertex direction still beyond `MiterLimit (1 + 1e-5)`. The corner is emitted if six times its volume is above `1e-12`.
+
+In `Outward` and `Inward` a tip that still reaches the box after these cuts ends at the natural miter of the corner (`cut_tips`, below), if the face normals have a strict cone (`hasBackStop`). Without one the corner stays rejected: at a saddle it is unbounded, and at a knife edge (#2062) the cut would leave a gap of 0.90 to 0.95 `d`, so a corner with a blade edge is cut at the miter limit instead.
+
+In `DoubleSided` the cut-back corner is bounded further, because nothing removes a tip that leaves the sheet (`Outward` and `Inward` union it with, or subtract it from, the solid). A vertex on the rim of an open sheet gets no cut-back corner: the sheet ends flush there, and the corner reaches the box only because no rim plane holds it (eg a finely stepped round rim that is reflex by noise). For the other vertices three planes, each at least `d` from the vertex, so no gap can open:
+
+A corner of an open sheet can have the same long flat tip and still end inside the box (#3278). It ends at the natural miter too, unless that is above `MiterLimit`: such a corner has a bevel cap, whose corners rightly lie a little beyond the limit. The natural miter says nothing at a saddle, nor where a sliver with a stray normal lies among the faces. There a tip that comes out on the other side of a face of the vertex is cut at the longest miter of the vertex's ridge edges (`longest_ridge_miter`), again only below `MiterLimit`. Cutting every `DoubleSided` corner like this was tried and dropped: at a closed solid it takes away volume that `Outward` has. If the rounding then refuses the result, Compute runs again with these cuts 0.3 % and 10 % farther out (`sheet_tip_runs`), and after all other runs once with the plain union without cuts (`plain_union_run`, P4). "Open" is decided for each edge-connected part of the input, so a closed solid beside an open sheet keeps the corners of `Outward` and `Inward`. Tests: `MeshMiteredOffsetTwoSidedShellTests`.
+
+- `rim_plane_across`: if the edge across is a rim, the plane flush with it. It is refused where a vertex of the umbrella lies beyond it (a reflex rim).
+- `cut_tips`: vertices farther out than the natural miter of the corner (`natural_miter`: 1 / cos of the smallest cone around the face normals, `sqrt(2)` at a right-angled edge, `sqrt(3)` at a cube corner, 1 at a saddle; the wedges are separate pieces and keep their own reach) are cut at that distance. The other planes see only the faces next to the umbrella: a tip along an almost flat, narrow strip runs on past them (4.6 `d` on a real model). A corner that is unbounded before this cut stays rejected, except where a rim plane was refused, since no plane holds it there.
+- `wall_plane_across`: if the edge across is a valley from this side, the offset plane of that face on its other side; else the tip runs through a thin wall. It clips after the box check, since it must not make an unbounded corner acceptable.
+
+The distance check allows about 7 `d` at the default miter limit and does not see such a spike. Reference for a closed solid: the volume of the shell is that of the outward offset minus that of the inward one.
 
 **Convex C1 corner** (`try_emit_c1_convex_corner`): needs at least 3 non-coplanar incident edges, each a manifold edge matched with an unclipped convex wedge of at least 4 profile points, and a cone axis; every slab face of the cell must match a wedge end cap one to one with no unsnapped vertex, and any miss falls back to the clipped corner. It makes the same clips at `rhs = 0` for the edge planes, no back stop. A vertex is excluded if it touches a coplanar patch of two or more triangles whose vertex heights spread more than `C1PatchPlanarityUlps` = 64 times the ulp of the largest world coordinate in the work frame (`compute_c1_non_planar_patch_verts`). Profile points of the wedges must satisfy the planes within `1e-6`; vertices snap to the pool of wedge points within `min(1e-6, 0.25 x the smallest pool distance)`, which must exceed `1e-12`. Tests: `MeshMiteredOffsetTests_ConvexC1CornersInternals` (the planarity slack: `CornerLift_NearCoplanarNonPlanarPatch_SkipsTopCornersAndMatchesBound`, `Float32RotatedSubdividedBox_SkipsBentPatches_WhileDoubleKeepsC1`).
 
@@ -250,9 +280,11 @@ Owner decisions of 2026-12-09 that bound this phase [doc, strategy note section 
 
 - Membranes: shared caps or walls that differ in triangulation or by an ulp leave a hair-thin slab that the exact union keeps; it shows as a result vertex at `0 d` or `0.03 d` from the input (#2579, #2363 causes 1, 2, 4, #2979: the hinge crack, see the wall nudge below).
 
-- For the `0 d` vertex of #2640 the diagnostics (#2640 comments 7664063844, 7664882626, 7665714758) show that neither `SimplifyFlatRegions = false` nor `PerPlaneFacesEnabled = false` removes it; in the `Outward` provenance run only wedge triangles (5 to 8) meet there and no corner triangle, while in the `Inward` runs also corner-overlap-slab or prism triangles appear at some vertices. That a corner is missing because the vertex has fewer than two convex edges is a hypothesis from the code, not confirmed.
+- Earlier diagnostics of the `0 d` vertex (#2640 comments 7664063844, 7664882626, 7665714758): neither `SimplifyFlatRegions = false` nor `PerPlaneFacesEnabled = false` removes it, and in the `Outward` provenance run only wedge triangles (5 to 8) meet there. Both fit the missing corner, which also occurs without shifted planes.
+- The exposed vertex (#2640, #2363; fixed 2026-12-21): where the face normals at a vertex lie nearly on one great circle (a finely faceted cylinder, a crease that bends slightly) or a shifted patch plane meets a nearly parallel one, three planes meet many `d` out along an edge. The edge plane relaxed to that point let the corner grow to the box, the corner was rejected, and the gap between the end caps of the wedges reached the vertex (`0 d`). A vertex a little off a straight ridge lost its corner the same way: its two nearly opposite edges leave a flat tip `0.02 d / sin(gap)` long. The relaxation is not needed for coverage: beyond an edge plane the wedge and the prisms of that edge cover everything below the offset planes. The tip ends at the offset plane of the face across the ridge, where the offset ends. Smaller margins shorten the tip too, but below the rounding noise of the patch planes they left gaps in a sweep (0.6 to 0.98 `d`). Tests: `MeshMiteredOffsetExposedVertexTests`, `MeshMiteredOffsetTests_CutBackCorners`.
+
 - Piece blow-up: unpartitioned overlapping prisms, deliberate overlap slabs (`rhs = 0.02`) and high-face corners give `O(n^3)` pieces (#1806, #2040, #2299, #2464, #2114). `MaxPieces` refuses with `BudgetExceeded` before triangulation.
-- Thin blades and knife edges: a corner without a back stop gets a spurious cone (#2062 refused at `0 d`; the `0.5 d` knife edge is #2363 cause 3; #2214).
+- Thin blades and knife edges: a corner without a back stop got a spurious cone or was dropped (#2062; the `0.5 d` knife edge of #2363 cause 3; #2214). Solved by the joins of [MITERED_BLADE_JOINS.md](MITERED_BLADE_JOINS.md).
 - Path sprawl: clipped and unclipped wedge builders, two corner builders, bisector caps and the C1 cell are parallel paths; every new change must remove one.
 
 **Decisions and dropped ideas**
@@ -279,7 +311,10 @@ Owner decisions of 2026-12-09 that bound this phase [doc, strategy note section 
 
 - `CancelExactOppositeTriangles` removed pairs of triangles with bit-identical vertices and opposite orientation; the arrangement sees one closed 2-cycle (PWN: every cell has an integer winding number).
 - `Outward`: the union is `w(M) + w(C) >= 1`. This holds only if `w(M)` is 0 or 1 everywhere, which a pre-check of `workMesh` alone establishes: an inside-out cell (or an undecided one) -> refuse `InsideOut`; winding above 1 -> `resolve_self_overlapping_work_mesh` (exact self-union, cells with winding at least 1 become the solid) and offset again; clean -> cancel across `workMesh` and `combined` into one unwelded 2-cycle plus an empty second operand (so the cell graph stays active).
-- `Inward`: `Difference(workMesh, cancelled combined)` with cancellation inside `combined` only; its `InsideOut` and winding checks are made on that boolean's classification, after it (as for every two-mesh `Outward`). `DoubleSided`: a single-mesh `Union` of `combined` with cancellation of shared walls and opposite prism bottoms.
+- `Inward`: `Difference(workMesh, cancelled combined)` with cancellation inside `combined` only; its `InsideOut` and winding checks are made on that boolean's classification, after it (as for every two-mesh `Outward`). `DoubleSided` of open parts alone, a soup or overlapping solids: a single-mesh `Union` of `combined` with cancellation of shared walls and opposite prism bottoms.
+- `DoubleSided` with clean closed solids `M` (the edge-connected parts without an odd edge; winding 0 or 1, checked by a boolean of `M` alone, which also says no when `MaxPieces` stops it; inside-out solids are turned over first) keeps the polyhedra of the two sides apart (#3278): `Difference(M + C_out + S, M - C_in - S)`, where `S` are the polyhedra of the open parts (none for a closed input; in the second operand only those whose box meets a solid). The winding of `M + C_out` is at least 1 exactly in the outward offset, that of `M - C_in` exactly in the inward one, so the shell is `Outward` minus `Inward`, united with the slabs of the sheets. Solids that touch along an edge are the exception: there the shell also has the wedge across the gap (P2). Where covered cut lines are left out, the two surfaces of the shell are computed by two booleans ([MITERED_COVERED_CUT_LINES.md](MITERED_COVERED_CUT_LINES.md)); both are judged at the size of the whole shell.
+- `plain_union_run`: the last run of `DoubleSided`, only after a refusal: the plain union of the polyhedra of both sides without cut tips. It runs where solids touch along an edge and the distance check refuses the shell (`Inward` can have a gap there) or refuses a sheet with cut tips (seen where a sheet hangs on an edge of a solid), and where the rounding of the exact shell or of a sheet with cut tips left a defect. Such a result can still have a tip outside the shell.
+- A triangle folded back by exactly 180 degrees gets a wedge on each side. In one union the part of a corner that lies on the other side of `M` stayed: `Outward` absorbs it into the solid, the shell showed it as a tip of up to `MiterLimit d`. The corners are those of `Outward` and `Inward`, without the extra planes of an open sheet (P3).
 
 **Algorithm**
 
@@ -293,6 +328,7 @@ Outward:  if nonPositivePolyhedron: Union(workMesh, combined)                   
                pre failed (e.g. BudgetExceeded) -> Union(workMesh, combined), uncancelled
 Inward:   cancelled = Cancel(combined); Difference(workMesh, cancelled)
 DoubleSided: cancelled = Cancel(combined); Union(cancelled, empty)
+             clean closed solid: Difference(Cancel(workMesh + combined), Cancel(workMesh - combinedNeg))
 after the boolean (Inward and every two-mesh Outward): InsideOut cell of the input -> refuse InsideOut;
           winding outside {0,1} -> resolve_self_overlapping_work_mesh    # these two checks use the boolean's own classification
 options passed on: SafeRounding, StrictRounding = SafeRounding, AcceptThinRemovedThickness (non-zero only in run 3), RoundingMaxDisplacement,
@@ -327,7 +363,7 @@ resolve_self_overlapping_work_mesh: a negative-winding check first (InsideOut), 
 **Invariants after the phase**
 
 - With `SafeRounding`: the rounding repair (`MeshRoundingRepair`, inside `ExactMeshBoolean`) ends with no intersecting pair, no false contact and no degenerate triangle, or the call refuses (`StrictRounding`).
-- Every vertex moved at most `RoundingMaxDisplacement = min(1e-5, 0.05 d / max(1, diag))`, diag the diagonal of the bounds of `combined` and (unless `DoubleSided`) `workMesh` (tied to `dWork` so a repair at small `d` never moves the surface by multiples of `d`).
+- Every vertex moved at most `RoundingMaxDisplacement = min(1e-5, 0.05 d / max(1, diag))`, diag the diagonal of the bounds of `combined`, `combinedNeg` and (unless `DoubleSided`) `workMesh` (tied to `dWork` so a repair at small `d` never moves the surface by multiples of `d`).
 - Removed slivers: components thinner than `1e-5 d` that the repair removes are accepted as a documented bound (`AcceptedRemovedVolume`, #2642, #2654), only in run 3 of `compute_runs` (P0), after the default and small-offset runs were refused.
 
 **Algorithm**
@@ -349,7 +385,7 @@ if refused with RoundingNotClean and d < SmallOffsetLimit (1e-4 of the diagonal)
 
 - The repair is chaotic in its edit order; the leftover is 1 to 5 degenerate triangles at distance `d` at convex or flat input edges ([run] #2363 comment 7725700669: all 7 cases analysed end in that leftover; none of the 22 refusals involved the fast path). A bound factor above 1 on the drift bound rescued 4 to 5 of 14 refusals but created 1 to 4 new ones at 1.01 to 1.1 and none at 1.5 (not monotone, [run] #2641 comment 7783461052): the repair is not a function of the bound alone.
 - The retry (opt-in): [run] 26 of 40 qualifying refusals rescued, 0 bad, 1708 earlier successes with identical triangle counts (step-0 probe, #2641 comment 7795004681; not a mesh hash); library control, retry on (run 49976069007) against off (50017544890), #2641 comment 7807338616: non-budget flips 24 to 11, non-budget refusals 88 to 62, 26 control refusals became successes, none the other way; one rescued case took 2.34 times the time (waived by the owner; #2641 comments 7800995619, 7803040630). Every boolean keeps a copy of its mesh from before the repair while `RepairRetryOrders > 0`.
-- Classes outside the retry: more than 5 degenerate triangles left; a vertex below `0.9 d` (P5); pair-test budget stops (the 12 merged-front prism pairs need 5.0 to 8.1 million tests, [run] #2763 and PR 2891).
+- Classes outside the retry: more than 5 degenerate triangles left; a vertex below `0.95 d` (P5); pair-test budget stops (the 12 merged-front prism pairs need 5.0 to 8.1 million tests, [run] #2763 and PR 2891).
 
 **Decisions and dropped ideas**
 
@@ -371,24 +407,23 @@ if refused with RoundingNotClean and d < SmallOffsetLimit (1e-4 of the diagonal)
 ```
 verify_result_distances(result, input): for every vertex, dist = distance to the input surface; slack = 64 ulp of the coordinate scale
     dist > MiterLimit sqrt(3) 1.05 d + slack          -> Failed (too far; 1.02 instead of 1.05 if a wedge has a tapered clip plane, P2)
-    dist < 0.90 d - slack                              -> Failed (too near), unless DoubleSided and the vertex is within 1.10 d + slack of a boundary edge (segment BVH)
-    a failure after thin_rim_corner_lost is reported as ThinBladeRefusal
+    dist < 0.95 d - slack                              -> Failed (too near), unless DoubleSided and the vertex is within 1.10 d + slack of a boundary edge (segment BVH)
 try_simplify_coplanar_faces (if SimplifyFlatRegions): CoplanarSimplifier on a work budget; the candidate is checked (closed, clean when SafeRounding, volume, distance window);
     a localized self-intersection locks the pairs' vertices and retries up to 2 times, bailing out above FinalCheckPairCap pairs; else the unsimplified result stays
 both run inside compute_in_work_frame right after the boolean, also with SafeRounding = false (the simplifier then skips the cleanliness checks)
 compute_once, before P6: an empty result is Empty for Inward, Failed for Outward and DoubleSided
 ```
 
-**Names**: `verify_result_distances`, `try_simplify_coplanar_faces`, `CoplanarSimplifier`, `thin_rim_corner_lost`.
+**Names**: `verify_result_distances`, `try_simplify_coplanar_faces`, `CoplanarSimplifier`.
 
 **Invariants after the phase**
 
-- Distance window (`verify_result_distances`): every vertex lies between `0.90 d` and `MiterLimit * sqrt(3) * 1.05 * d` from the input surface (`DoubleSided`: a vertex within `1.10 d` of any open boundary edge is exempt from the lower bound only, via a segment BVH of the boundary edges). A `0.90` to `1.0 d` notch passes silently; a `0.99 d` bound is an owner decision ([run] #2740 comment 7783594891: 3285 successes had minimum `0.998 d`).
+- Distance window (`verify_result_distances`): every vertex lies between `0.95 d` and `MiterLimit * sqrt(3) * 1.05 * d` from the input surface (`DoubleSided`: a vertex within `1.10 d` of any open boundary edge is exempt from the lower bound only, via a segment BVH of the boundary edges). The bound was `0.90 d` until #2740 (owner 2026-12-21): a `0.93 d` notch passed.
 - Simplification (`try_simplify_coplanar_faces`, `CoplanarSimplifier`, #2080): flat patches get one fixed plane from their largest non-sliver triangle; redundant interior and straight-crease vertices are removed with exact 2D `Orient2d` and `InCircle`; seams, boundary edges, non-manifold edges and contacts are locked. The candidate must be closed, clean, volume-consistent and inside the window; localized self-intersections lock the offending 1-rings and retry up to two times (#2345, #2416), else roll back to the unsimplified result.
 
 **Failure modes**
 
-- A result vertex far below `0.9 d`: a membrane or notch left by P2 (`0 d` at an input crease, #2579; `0.5 d` knife edges, #2363 cause 3; thin blades, #2062; `0.03 d` on the terrain block, #2979). With a lost thin-blade rim corner the message is replaced by `ThinBladeRefusal`.
+- A result vertex far below `0.95 d`: a membrane, notch or missing corner left by P2 (`0 d` at an input crease, #2579, or at an exposed vertex, #2363; `0.5 d` knife edges, #2363 cause 3; thin blades, #2062; `0.03 d` on the terrain block, #2979).
 - Before #2416 (merged 2026-12-08), sub-ulp origin shifts flipped whether a few localized triangles crossed a fold in the simplifier's candidate, and the triangle count changed up to 4.7 times on one case (#2345, [doc] strategy note).
 
 **Decisions and dropped ideas**
@@ -449,7 +484,7 @@ origin != 0:  record exact point ids; unscale; has_new_false_contact on the unsc
 | Problem | Phase | What the document shows |
 |---|---|---|
 | #2979 terrain block refused (7920 and 3024 triangles) | P2 and P4 | 7920: one degenerate triangle is left (P4), rescued by the retry at 56 s ([run] #2979 comment 7816624651). 3024: the exact union keeps a double-sided membrane on wedge, prism and corner faces (P2); P4 ends clean, so the retry cannot act, and P5 refuses. It lies on an interior grid line; the wall faces are exact. Cause (found 2026-12-18): the hinge crack of the wall nudge in section 3; with the nudge the 3024-triangle case is a clean success (the repository test is a smaller analogue, a terrain block of 560 triangles). The 7920-triangle case is the P4 case named first in this row (#2979 comments 7818622864, 7820852425, 7820908067, 7834407037). |
-| #2640 result vertex below `0.9 d` (closed 2026-12-17, folded into #2363) | P2, checked in P5 | Not caused by `SimplifyFlatRegions` or the per-plane rule (both tried off, #2640 comments 7664063844, 7664882626). In the `Outward` provenance run only wedge triangles met at the vertex (comment 7665714758). The #2979 terrain block is separate: its vertices stay with `SafeRounding` and the simplifier off (own trace, #2979 comment 7818070559). |
+| #2640 result vertex below `0.9 d` (closed 2026-12-17, folded into #2363) | P2, checked in P5 | Not caused by `SimplifyFlatRegions` or the per-plane rule (both tried off, #2640 comments 7664063844, 7664882626). In the `Outward` provenance run only wedge triangles met at the vertex (comment 7665714758). Cause found 2026-12-21: the corner of the vertex was rejected (the exposed vertex in section 3). The #2979 terrain block is separate: its vertices stay with `SafeRounding` and the simplifier off (own trace, #2979 comment 7818070559). |
 | #2641 retry as default | P4 | The retry only acts on a refusal, so it cannot change a success. A default flip needs a mesh hash of the successes on a runner corpus (the earlier check compared triangle counts), the oracle on rescued results (the driver runs it on every success row, 0 failures so far) and a memory measurement (with the retry on, every boolean with `SafeRounding` keeps a copy of the result from before the repair; with `RoundingRetryOrders = 0` it keeps none). |
 
 What the document shows: the three problems sit in different phases. P4 problems get more orders and a larger budget. The `0 d` and `0.03 d` vertices are P2 construction defects that P4 cannot reach. The reading "faces on one shared exact plane would remove the fins" is not supported: the plane table already exists and the wall faces are exact. The terrain fins need a trace of the sloped faces along the grid line, not a plane-definition change.
@@ -464,7 +499,7 @@ What the document shows: the three problems sit in different phases. P4 problems
 | `2^k` scalings give bit-identical results | invariance tests over the exact similarities of `Similarity.All()` (the check is `s.IsExact`), e.g. `MeshMiteredOffsetCellGraphTests`, `MeshMiteredOffsetConvexInsetTests`, `MeshMiteredOffsetCreaseVertexTests`, `MeshMiteredOffsetSharedCapTests` |
 | Shared caps and per-plane faces (membranes) | `MeshMiteredOffsetSharedCapTests`, `MeshMiteredOffsetCreaseVertexTests`, `MeshMiteredOffsetTests_WedgeWallBehindPrism` (the nudge at unit level and a terrain block through the pipeline) |
 | Convex inset fast path | `MeshMiteredOffsetConvexInsetTests` |
-| Bisector caps, cell graph, thin acceptance, small distances | `MeshMiteredOffsetTests_BisectorCaps`, `MeshMiteredOffsetCellGraphTests`, `MeshMiteredOffsetTests_AcceptThin`, `MeshMiteredOffsetSmallDistanceTests` |
+| Bisector caps, cell graph, thin acceptance, small distances | `MeshMiteredOffsetTests_BisectorCaps`, `MeshMiteredOffsetSharedCellBorderTests` (where the cells end), `MeshMiteredOffsetCellGraphTests`, `MeshMiteredOffsetTests_AcceptThin`, `MeshMiteredOffsetSmallDistanceTests` |
 | Repair retry ladder (opt-in) | `MeshRoundingRetryOrdersTests` |
 | Real inputs: refusal and flip classes | the Thingi10K runner workflow `mitered-offset-thingi.yml` (runners only), rows in the job logs |
 

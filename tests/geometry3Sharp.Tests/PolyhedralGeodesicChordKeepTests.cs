@@ -44,8 +44,8 @@ namespace geometry3Sharp.Tests
         }
 
         // flat strips: every limited run keeps the vertices it reached, at the straight distance (the geodesic of a convex flat domain): at most
-        // the rule's cEps (16 Eps times the extent 2) above it, and below it only within the value's xi (R; measured 1.1e-15). Measured 2622 kept
-        // in the 62 limited runs of 180, every reached vertex, against 27 with the keep test alone
+        // the rule's cEps (16 Eps times the extent 2) above it, and below it only within the value's xi (R; measured 1.1e-15). Measured 2016 kept
+        // in the 43 limited runs of 180, every reached vertex (before #3357: 2622 in 65; the other 22 runs are Ok now)
         [Fact]
         public void ThinStrips_KeepTheReachedVertices_AtTheStraightDistance()
         {
@@ -53,7 +53,7 @@ namespace geometry3Sharp.Tests
             foreach (var (h, nx, ny, alt) in StripFamily()) {
                 DMesh3 m = Strip(h, nx, ny, alt);
                 foreach (int src in new[] { 0, (ny / 2) * nx + nx / 2 }) {
-                    var g = new PolyhedralGeodesicDistance(m);
+                    var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
                     if (g.Compute(new[] { src }) != PolyhedralGeodesicStatus.WindowLimit) continue;
                     ++limited;
                     Assert.Equal(0.0, g.Distance[src]);
@@ -66,8 +66,8 @@ namespace geometry3Sharp.Tests
                     }
                 }
             }
-            Assert.True(limited >= 40, $"{limited} limited runs (measured 62)");
-            Assert.True(kept >= 2400, $"{kept} kept (measured 2622)");
+            Assert.True(limited >= 40, $"{limited} limited runs (measured 43 flat, 45 bent)");
+            Assert.True(kept >= 1900, $"{kept} kept (measured 2016)");
         }
 
         // bent strips (z = 0.3 x^2): the geodesic is longer than the chord across a fold, so the rule keeps fewer, and each kept value lies
@@ -79,7 +79,7 @@ namespace geometry3Sharp.Tests
             foreach (var (h, nx, ny, alt) in StripFamily()) {
                 DMesh3 m = Strip(h, nx, ny, alt, 0.3);
                 foreach (int src in new[] { 0, (ny / 2) * nx + nx / 2 }) {
-                    var g = new PolyhedralGeodesicDistance(m);
+                    var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
                     if (g.Compute(new[] { src }) != PolyhedralGeodesicStatus.WindowLimit) continue;
                     ++limited;
                     foreach (int v in m.VertexIndices()) {
@@ -90,8 +90,8 @@ namespace geometry3Sharp.Tests
                     }
                 }
             }
-            Assert.True(limited >= 40, $"{limited} limited runs (measured 62)");
-            Assert.True(kept >= 1000, $"{kept} kept (measured 1148, against 111 with the keep test alone)");
+            Assert.True(limited >= 40, $"{limited} limited runs (measured 43 flat, 45 bent)");
+            Assert.True(kept >= 750, $"{kept} kept (measured 811; before #3357 1148, in 17 more limited runs that are Ok now)");
         }
 
         // the slack is cEps, not more: a strip bent by a tiny 5e-8 x^2 (or 7e-8) ends in WindowLimit with the far column's values a few cEps above
@@ -104,7 +104,7 @@ namespace geometry3Sharp.Tests
         public void SlightlyBentStrip_ValuesAFewCEpsAboveTheChord_AreNotKept(double h, double bend, int expectedKept)
         {
             DMesh3 m = Strip(h, 5, 5, true, bend);
-            var g = new PolyhedralGeodesicDistance(m);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0 }));
             int kept = 0;
             foreach (int v in m.VertexIndices()) {
@@ -127,9 +127,9 @@ namespace geometry3Sharp.Tests
             int s2 = m.AppendVertex(new Vector3d(-0.8, 0, 0)), a = m.AppendVertex(new Vector3d(-0.4, 0.3, 0)), b = m.AppendVertex(new Vector3d(-0.4, -0.3, 0));
             int v = m.AppendVertex(Vector3d.Zero), s1 = m.AppendVertex(new Vector3d(1, 0, 0));
             foreach (var t in new[] { new Index3i(s2, b, a), new Index3i(a, b, v), new Index3i(v, b, s1), new Index3i(v, s1, a) }) Assert.True(m.AppendTriangle(t) >= 0);
-            var full = new PolyhedralGeodesicDistance(m); Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(new[] { s1, s2 }));
+            var full = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(new[] { s1, s2 }));
             Assert.Equal(0.8, full.Distance[v], 12);
-            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 1 };
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = 1 };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { s1, s2 }));
             Assert.True(double.IsNaN(g.Distance[v]), $"vertex v kept: {g.Distance[v]:R}");
             Assert.Equal(0.0, g.Distance[s1]);
@@ -145,8 +145,8 @@ namespace geometry3Sharp.Tests
             Similarity s = Similarity.ByName(name);
             DMesh3 a = Strip(1e-7, 9, 5, true), b = Invariance.Transformed(a, s);
             // (the budget of 64 per vertex, the former default: the case needs the run to end in WindowLimit, and the default is 256 since #2208's census)
-            var ga = new PolyhedralGeodesicDistance(a) { MaxWindows = 64L * a.VertexCount }; Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, ga.Compute(new[] { 0 }));
-            var gb = new PolyhedralGeodesicDistance(b) { MaxWindows = 64L * b.VertexCount };
+            var ga = new PolyhedralGeodesicDistance(a) { SecondAttempt = false, MaxWindows = 64L * a.VertexCount }; Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, ga.Compute(new[] { 0 }));
+            var gb = new PolyhedralGeodesicDistance(b) { SecondAttempt = false, MaxWindows = 64L * b.VertexCount };
             PolyhedralGeodesicStatus st = gb.Compute(new[] { 0 });
             // (scaled by 1e-3 and moved to UTM, the strip's height 2e-10 lies below the rounding unit 9e-10 of its coordinates: it collapses)
             if (s == Similarity.RotatedUtmMillimetre) { Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, st); return; }
@@ -169,8 +169,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ChordRule_Reuse_SameBits()
         {
-            DMesh3 m = Strip(1e-8, 9, 5, false);
-            var g = new PolyhedralGeodesicDistance(m);
+            DMesh3 m = Strip(1e-7, 9, 5, false);      // (1e-8 before #3357: that run is Ok now)
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 22 }));
             double[] d1 = (double[])g.Distance.Clone(); int[] s1 = (int[])g.NearestSource.Clone();
             Assert.Contains(d1, d => d > 0);

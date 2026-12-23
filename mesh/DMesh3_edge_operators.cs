@@ -306,6 +306,10 @@ namespace g3
 			Index3i T0tv = GetTriangle(t0);
 			int[] T0tv_array = T0tv.array;
 			int c = IndexUtil.orient_tri_edge_and_find_other_vtx(ref a, ref b, T0tv_array);
+            // the two triangles of a closed two-triangle piece have the same third vertex: the split would need two edges
+            // between it and the new vertex, so refuse
+            if (IsBoundaryEdge(eab) == false && IndexUtil.find_tri_other_vtx(a, b, GetTriangle(edges[eab_i + 3]).array) == c)
+                return MeshResult.Failed_InvalidNeighbourhood;
             if (vertices_refcount.rawRefCount(c) > 32764)
                 return MeshResult.Failed_HitValenceLimit;
             if (a != edges[eab_i])
@@ -490,7 +494,9 @@ namespace g3
 				return MeshResult.Failed_BrokenTopology;
 			}
 
-			int flipped = find_edge(c,d);
+			// c == d: a closed two-triangle piece, the flipped edge would join a vertex with itself (find_edge(c,c) finds
+			// some edge of c or none, depending on the vertex ids)
+			int flipped = (c == d) ? eab : find_edge(c,d);
 			if ( flipped != InvalidID )
 				return MeshResult.Failed_FlippedEdgeExists;
 
@@ -830,11 +836,25 @@ namespace g3
 
 			public Vector2i eRemovedExtra;      // bonus collapsed edge, or InvalidID
 			public Vector2i eKeptExtra;			// edge paired w/ eRemovedExtra
+
+			/// <summary> (removed, kept) edges of the pairs after the first one at an end, which eRemovedExtra / eKeptExtra have no room for; null if there are none (#3288) </summary>
+			public Index2i[] MoreExtraPairs;
 		}
 		/// <summary>
-		/// Merge two boundary edges. Returns Failed_HitValenceLimit if a vertex would get more than 32,766 triangles (its count is a short, #1684): the mesh is then unchanged.
+		/// Merge two boundary edges. Boundary edges from both merged vertices to the same neighbour are merged, too. Returns Failed_InvalidNeighbourhood, with the mesh unchanged,
+		/// where the merge would put more than two triangles on an edge, or two edges between the same vertices (#3288). Returns Failed_HitValenceLimit if a vertex would get more than 32,766 triangles (its count is a short, #1684): the mesh is then unchanged.
 		/// </summary>
 		public MeshResult MergeEdges(int eKeep, int eDiscard, out MergeEdgesInfo merge_info) 
+		{
+			return MergeEdges(eKeep, eDiscard, out merge_info, false);
+		}
+
+		/// <summary>
+		/// MergeEdges, with allowFlippedNeighbours: also merge further edge pairs at the two ends whose triangles run the same
+		/// way, which leaves the mesh inconsistently oriented. Only for a caller that re-orients the mesh afterwards
+		/// (<see cref="gs.MeshAutoRepair"/>).
+		/// </summary>
+		internal MeshResult MergeEdges(int eKeep, int eDiscard, out MergeEdgesInfo merge_info, bool allowFlippedNeighbours)
 		{
 			merge_info = new MergeEdgesInfo();
 			if (IsEdge(eKeep) == false || IsEdge(eDiscard) == false)
@@ -881,12 +901,16 @@ namespace g3
                 return MeshResult.Failed_InvalidNeighbourhood;
             if (b != d && find_edge(b, d) != DMesh3.InvalidID)
                 return MeshResult.Failed_InvalidNeighbourhood;
+            // an edge a-d or b-c would become a third edge between the merged vertices (#3288)
+            if (a != c && b != d && (find_edge(a, d) != DMesh3.InvalidID || find_edge(b, c) != DMesh3.InvalidID))
+                return MeshResult.Failed_InvalidNeighbourhood;
 
             // if vertices at either end already share a common neighbour vertex, and we 
             // do the merge, that would create duplicate edges. This is something like the
             // 'link condition' in edge collapses. 
             // Note that we have to catch cases where both edges to the shared vertex are
             // boundary edges, in that case we will also merge this edge later on
+            int pairs_a = 0, pairs_b = 0;       // the edge pairs to merge at a and at b
             if ( a != c ) {
                 int ea = 0, ec = 0, other_v = (b == d) ? b : -1;
                 foreach ( int cnbr in VtxVerticesItr(c) ) {
@@ -894,6 +918,9 @@ namespace g3
                         ec = find_edge(c, cnbr);
                         if (IsBoundaryEdge(ea) == false || IsBoundaryEdge(ec) == false)
                             return MeshResult.Failed_InvalidNeighbourhood;
+                        if (allowFlippedNeighbours == false && same_direction(ea, a, ec, c))
+                            return MeshResult.Failed_SameOrientation;
+                        pairs_a++;
                     }
                 }
             }
@@ -904,6 +931,9 @@ namespace g3
                         ed = find_edge(d, dnbr);
                         if (IsBoundaryEdge(eb) == false || IsBoundaryEdge(ed) == false)
                             return MeshResult.Failed_InvalidNeighbourhood;
+                        if (allowFlippedNeighbours == false && same_direction(eb, b, ed, d))
+                            return MeshResult.Failed_SameOrientation;
+                        pairs_b++;
                     }
                 }
             }
@@ -983,50 +1013,46 @@ namespace g3
 			// Once we merge ab to cd, there may be additional edges (now) connected
 			// to either a or b that are connected to the same vertex on their 'other' side.
 			// So we now have two boundary edges connecting the same two vertices - disaster!
-			// We need to find and merge these edges. 
-			// Q: I don't think it is possible to have multiple such edge-pairs at a or b
-			//    But I am not certain...is a bit tricky to handle because we modify edges_v...
+			// We need to find and merge these edges. The checks above counted them: several per end are possible, where both
+			// vertices are corners of a bowtie (#3288).
 			merge_info.eRemovedExtra = new Vector2i(InvalidID, InvalidID);
 			merge_info.eKeptExtra = merge_info.eRemovedExtra;
 			for (int vi = 0; vi < 2; ++vi) {
-				int v1 = a, v2 = c;   // vertices of merged edge
-				if ( vi == 1 ) {
-					v1 = b; v2 = d;
-				}
-				if (v1 == v2)
+				int v1 = (vi == 0) ? a : b;
+				int pairs = (vi == 0) ? pairs_a : pairs_b;
+				if (pairs == 0)
 					continue;
-                List<int> edges_v = vertex_edges_list(v1);
-                int Nedges = edges_v.Count;
-				bool found = false;
-				// in this loop, we compare 'other' vert_1 and vert_2 of edges around v1.
+				List<int> edges_v = vertex_edges_list(v1);
+				int found = 0;
+				// we compare 'other' vert_1 and vert_2 of edges around v1.
 				// problem case is when vert_1 == vert_2  (ie two edges w/ same other vtx).
-                //restart_merge_loop:
-				for (int i = 0; i < Nedges && found == false; ++i) {
+				for (int i = 0; i < edges_v.Count && found < pairs; ++i) {
 					int edge_1 = edges_v[i];
-					if ( IsBoundaryEdge(edge_1) == false)
+					if (IsBoundaryEdge(edge_1) == false)
 						continue;
 					int vert_1 = edge_other_v(edge_1, v1);
-					for (int j = i + 1; j < Nedges; ++j) {
+					for (int j = i + 1; j < edges_v.Count; ++j) {
 						int edge_2 = edges_v[j];
-						int vert_2 = edge_other_v(edge_2, v1);
-						if (vert_1 == vert_2 && IsBoundaryEdge(edge_2)) { // if ! boundary here, we are in deep trouble...
-							// replace edge_2 w/ edge_1 in tri, update edge and vtx-edge-nbr lists
-							int tri_1 = edges[4 * edge_1 + 2];
-							int tri_2 = edges[4 * edge_2 + 2];
-							replace_triangle_edge(tri_2, edge_2, edge_1);
-							set_edge_triangles(edge_1, tri_1, tri_2);
-                            vertex_edges.Remove(v1, edge_2);
-                            vertex_edges.Remove(vert_1, edge_2);
-							edges_refcount.decrement(edge_2);
+						if (edge_other_v(edge_2, v1) != vert_1)
+							continue;
+						// replace edge_2 w/ edge_1 in tri, update edge and vtx-edge-nbr lists
+						int tri_1 = edges[4 * edge_1 + 2];
+						int tri_2 = edges[4 * edge_2 + 2];
+						replace_triangle_edge(tri_2, edge_2, edge_1);
+						set_edge_triangles(edge_1, tri_1, tri_2);
+						vertex_edges.Remove(v1, edge_2);
+						vertex_edges.Remove(vert_1, edge_2);
+						edges_refcount.decrement(edge_2);
+						edges_v.RemoveAt(j);
+						if (found++ == 0) {
 							merge_info.eRemovedExtra[vi] = edge_2;
 							merge_info.eKeptExtra[vi] = edge_1;
-
-                            //edges_v = vertex_edges_list(v1);      // this code allows us to continue checking, ie in case we had
-                            //Nedges = edges_v.Count;               // multiple such edges. but I don't think it's possible.
-                            //goto restart_merge_loop;
-                            found = true;			  // exit outer i loop
-                            break;					  // exit inner j loop
-                        }
+						} else {
+							int n = (merge_info.MoreExtraPairs == null) ? 0 : merge_info.MoreExtraPairs.Length;
+							Array.Resize(ref merge_info.MoreExtraPairs, n + 1);
+							merge_info.MoreExtraPairs[n] = new Index2i(edge_2, edge_1);
+						}
+						break;
 					}
 				}
 			}
@@ -1038,6 +1064,21 @@ namespace g3
 
 
 
+
+
+
+        // MergeEdges: boundary edges e1 = (v1,w) and e2 = (v2,w) become one edge when v1 and v2 are merged. Their triangles
+        // must run through it in opposite directions.
+        bool same_direction(int e1, int v1, int e2, int v2)
+        {
+            return leaves_vertex(e1, v1) == leaves_vertex(e2, v2);
+        }
+        // true if the triangle of boundary edge eid runs from v along that edge
+        bool leaves_vertex(int eid, int v)
+        {
+            Index3i tri = GetTriangle(edges[4 * eid + 2]);
+            return IndexUtil.find_tri_ordered_edge(v, edge_other_v(eid, v), tri.array) != InvalidID;
+        }
 
 
 

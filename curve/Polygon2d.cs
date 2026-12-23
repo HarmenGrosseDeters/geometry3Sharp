@@ -155,8 +155,13 @@ namespace g3
         {
             Vector2d next = vertices[(i + 1) % vertices.Count];
             Vector2d prev = vertices[i == 0 ? vertices.Count - 1 : i - 1];
-            next -= vertices[i]; next.Normalize();
-            prev -= vertices[i]; prev.Normalize();
+            return face_avg_normal(prev, vertices[i], next);
+        }
+
+        static Vector2d face_avg_normal(Vector2d prev, Vector2d v, Vector2d next)
+        {
+            next -= v; next.Normalize();
+            prev -= v; prev.Normalize();
 
             Vector2d n = (next.Perp - prev.Perp);
             double len = n.Normalize();
@@ -294,7 +299,13 @@ namespace g3
 		/// </summary>
 		public bool Contains(Vector2d P)
 		{
-			// based on http://geomalgorithms.com/a03-_inclusion.html	
+			// based on http://geomalgorithms.com/a03-_inclusion.html
+			// Copyright 2000 softSurfer, 2012 Dan Sunday
+			// This code may be freely used and modified for any purpose
+			// providing that this copyright notice is included with it.
+			// SoftSurfer makes no warranty for this code, and cannot be held
+			// liable for any real or imagined damage resulting from its use.
+			// Users of this code must verify correctness for their application.
 			int nWindingNumber = 0;
 
 			int N = vertices.Count;
@@ -552,10 +563,20 @@ namespace g3
             // [TODO] possibly can do with half as many normalizes if we do w/ sequential edges,
             //  rather than centering on each v?
             Vector2d[] newv = new Vector2d[vertices.Count];
+            // the nearest neighbours that differ from each vertex (a repeated vertex gives no edge direction), in two
+            // rounds so that a run of equal vertices across the start is complete
+            int N = vertices.Count;
+            Vector2d[] nexts = vertices.ToArray(), prevs = vertices.ToArray();
+            for (int i = 2 * N - 1; i >= 0; --i) {
+                int k = i % N, j = (k + 1) % N;
+                nexts[k] = (vertices[j] != vertices[k]) ? vertices[j] : nexts[j];
+            }
+            for (int i = 0; i < 2 * N; ++i) {
+                int k = i % N, j = (k + N - 1) % N;
+                prevs[k] = (vertices[j] != vertices[k]) ? vertices[j] : prevs[j];
+            }
             for ( int k = 0; k < vertices.Count; ++k ) {
-                Vector2d v = vertices[k];
-                Vector2d next = vertices[(k + 1) % vertices.Count];
-                Vector2d prev = vertices[k == 0 ? vertices.Count - 1 : k - 1];
+                Vector2d v = vertices[k], next = nexts[k], prev = prevs[k];
                 Vector2d dn = (next - v).Normalized;
                 Vector2d dp = (prev - v).Normalized;
                 Line2d ln = new Line2d(v + dist * dn.Perp, dn);
@@ -563,7 +584,7 @@ namespace g3
 
                 newv[k] = ln.IntersectionPoint(ref lp);
                 if (newv[k] == Vector2d.MaxValue) {
-                    newv[k] = vertices[k] + dist * GetNormal_FaceAvg(k);
+                    newv[k] = v + dist * face_avg_normal(prev, v, next);
                 }
             }
             for (int k = 0; k < vertices.Count; ++k)
@@ -576,6 +597,12 @@ namespace g3
 
         // Polygon simplification
         // code adapted from: http://softsurfer.com/Archive/algorithm_0205/algorithm_0205.htm
+        // Copyright 2002, softSurfer (www.softsurfer.com)
+        // This code may be freely used and modified for any purpose
+        // providing that this copyright notice is included with it.
+        // SoftSurfer makes no warranty for this code, and cannot be held
+        // liable for any real or imagined damage resulting from its use.
+        // Users of this code must verify correctness for their application.
         // simplifyDP():
         //  This is the Douglas-Peucker recursive simplification routine
         //  It just marks vertices that are part of the simplified polyline

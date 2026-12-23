@@ -125,7 +125,8 @@ g3cli remesh part.stl part_remeshed.obj --sharp-vertex-angle 0   # disable sharp
 
 - `--min-quality` defaults to `0.2` in `g3cli` (set `0` to disable, e.g., for very thin walls below edge length). With it, collapses and valence flips that turn a triangle away from the surface around the edge are rejected (issue #1441: triangles facing into a smooth surface; measured on jittered spheres, not a guarantee). This changed the output of `remesh` with `--min-quality` above 0.
 - `--sharp-vertex-angle` defaults to `75` degrees (`sharp_vertices_pinned` in output).
-- Without `--safe` the remesh runs without the self-intersection guard and tests the result; only if it has a crossing the input did not have, the input is remeshed again with the guard, within a work budget of 19.4M exact tests (`GuardedRemesh`; `self_intersection_guard` in the output: `Unguarded`, `GuardedRerun`, `RerunBudgetExceeded`, `InputIntersecting`; a warning for the last two). `--guard-work-budget N` changes the budget (0 = none); `--guard-fallback false` switches the check and rerun off.
+- Without `--safe` the remesh runs without the self-intersection guard and tests the result; only if it has a crossing the input did not have, the input is remeshed again with a test after each pass and the guard near the crossings a pass made, within a work budget of 19.4M exact tests (`GuardedRemesh`; `self_intersection_guard` in the output: `Unguarded`, `GuardedRerun`, `GuardedRegionRerun`, `RerunBudgetExceeded`, `InputIntersecting`; a warning for the last two).
+- A rerun stopped by the budget is followed by reruns with the guard only near the crossings, kept only if clean and not much farther from the input. `--guard-work-budget N` changes the budget (0 = none); `--guard-fallback false` switches the check and rerun off.
 - `--safe` enables `Remesher.ApplySafePreset()` (`MinTriangleQuality = 0.2` + `PreventSelfIntersections`; reports `self_intersections_rejected`).
 - Passes that would turn a closed component inside out are rolled back (`rejected_passes`); warns if target edge length exceeds `4×` estimated wall thickness.
 
@@ -160,7 +161,7 @@ g3cli offset part.stl part_offset.stl --distance 0.5 --method mesh_offset
 ```
 
 - **`--method sdf_mc` (default):** `--cell-size` / `--relative-cell-size` (default `0.01` of diagonal), `--max-cells`, `--root-mode` (`single_lerp`, `lerp_steps`, `bisection`, `linear_edges`). `linear_edges` fails with `offset_status: "linear_edges_precondition"` without writing on precondition violations. Always reports `enclosure_claim: "none"`.
-- **`--method mesh_offset`:** Dual-contours the exact distance field (default cell `|distance| / 4`, max `|distance| / 2`; `--max-cells` up to `2^28` (it also bounds the stored nodes of the sparse grid, which runs where the dense grid exceeds it, #2624); refuses `--root-mode`/`--root-steps`). Reports `enclosure_claim: "band"`, `band_deviation`, `band_certified`, `uncertified_triangles`, and exact `self_intersection_free`. `offset_status: "empty"` (`operation_failed`, nothing written) means that nothing is left (proven from the distances at the grid nodes). An inset that may have left a part thinner than about a cell between the nodes first refines the cell (twice, within `--max-cells` and a refinement budget of 4 million nodes); if the part is still not found the status is `not_resolved` (`operation_failed`) and the message gives a `cell_size` to try, and says so when `--max-cells` or the budget stopped the refinement (raise `--max-cells`) (#1597).
+- **`--method mesh_offset`:** Dual-contours the exact distance field (default cell `|distance| / 4`, max `|distance| / 2`; `--max-cells` up to `2^28` (it also bounds the stored nodes of the sparse grid, which runs where the dense grid exceeds it, #2624); refuses `--root-mode`/`--root-steps`). Reports `enclosure_claim: "band"`, `band_deviation`, `band_certified`, `uncertified_triangles`, and exact `self_intersection_free`. `--refine-uncertified` and `--fallback-to-finer-cell` (both off by default, slower) certify most results that are not certified; the warning names them. `offset_status: "empty"` (`operation_failed`, nothing written) means that nothing is left (proven from the distances at the grid nodes). An inset that may have left a part thinner than about a cell between the nodes first refines the cell (twice, within `--max-cells` and a refinement budget of 4 million nodes); if the part is still not found the status is `not_resolved` (`operation_failed`) and the message gives a `cell_size` to try, and says so when `--max-cells` or the budget stopped the refinement (raise `--max-cells`) (#1597).
 
 ---
 
@@ -235,6 +236,7 @@ g3cli quad part.stl part_pure.ply --edge-length 2.5 --pure-quads
   - `--align-creases` / `--crease-angle <deg>`: align the cross field with crease edges above `crease_angle` (`0..180`).
   - `--corner-angle <deg>`: boundary corner threshold (`0..180`) for pinning boundary vertices as lattice corners.
 - **`--pure-quads` (closed meshes only):** On fallback, writes the quad-dominant mesh with `pure_quads_fell_back: true`, a warning, and `pure_quad_status` naming the first failed check (open meshes give `flow_infeasible`).
+- **Check of the result:** a result that is folded, has degenerate faces or lies farther from the input than one edge is run again at 0.85 and 0.75 of the edge (`finer_scale` below 1: that run was taken); if it stays folded the command fails with `quad_status: "not_clean"` and writes no file. One that stays too far off or has degenerate faces is written with a warning (`not_clean_reason`, `result_distance_edges`, `folded_faces`).
 - Reports `quad_status`, `size_adaptation` / `size_adaptation_applied` (`curl_before`, `curl_after`, `min_spacing`, `max_spacing`), `pure_quad_status`, `faces` (`total`, `quads`, `non_quads`, by sides), `irregular_vertices`, `closed`, `manifold`, `quad_quality` (`median`, `p95`, `p99`, `max` for corner deviation and aspect), and `timings_seconds` (including `size_adaptation`).
 
 ---
@@ -248,12 +250,14 @@ g3cli tetmesh part.stl part.msh                              # Gmsh 4.1 (--forma
 g3cli tetmesh part.stl part.mesh --relative-alpha 80 --deviation
 g3cli tetmesh part.stl part.msh --curvature-sizing-factor 0.15 --boundary-follows-size
 g3cli tetmesh part.stl part.msh --target-tet-count 10000
+g3cli tetmesh part.stl part.msh --max-volume-error 0.02       # finer wraps until the volume is right within 2 %, or an error
 ```
 
 - **Formats (writers only):** Medit `.mesh`, Gmsh `.msh`, legacy ASCII VTK `.vtk`.
 - **Enclosed cavities (#2081):** An input with a closed inward shell inside an outward one (a hollow solid) returns `operation_failed` with `tet_status: "cavity_input"` (no `wrap_status`: the wrap did not run); the message names the cavity and its encloser. No file is written. `--fill-enclosed-cavities` meshes it as before, the cavity filled.
 - **Options:** `--relative-alpha`, `--relative-offset`, `--min-dihedral` (default `10`), `--max-radius-edge` (default `2`), `--max-circumradius`, `--target-edge-length`, `--grading-factor`, `--curvature-sizing-factor` (default `0` = off), `--target-tet-count` (default `0` = off), `--boundary-follows-size` (default `false`), `--max-steiner-points`, `--no-improve`, `--no-markers`, `--deviation`.
-- **Fidelity:** `fidelity` reports `volume_drift` (against the input's signed volume; `0.41` is 41 % more, `null` for an open input) and the largest vertex distances both ways. `success` does not bound them.
+- **Fidelity:** by default the volume has to be within 5 % of the input's, with the same through holes and parts: up to two finer wraps are tried, and if none is, the best one is written with `tet_status: "input_not_followed"` and a warning. With `--max-volume-error` given the command fails instead and writes nothing; `0` turns both checks off.
+- **`fidelity` values:** `volume_drift` (against the signed volume; `0.41` is 41 % more, `null` for an open input), `volume_error` (also for open and overlapping inputs), `surface_distance`, `topology` (`same`, `different`, `not_comparable`) and the largest vertex distances both ways. A distance above 2 % of the diagonal, a filled through hole and joined parts are warnings.
 - **Markers & targets:** Boundary triangle refs store `marker + 1` (nearest input group ID or triangle ID) and tet refs store `region + 1` (`0` = unmarked). `targets` reports `min_dihedral_met` and `radius_edge_met` as measured facts; if a target is missed (`targets.met` false) `warnings` says how many tets and how bad (exit code unchanged).
 
 | Size-control flag (all off by default) | Library property | Notes |
@@ -365,7 +369,8 @@ g3cli plane_cut box.stl half.stl --origin 0,0,0 --normal 1,0,0 --fill-holes
 ```
 
 - **Flags:** `input`, `output`, `--origin 'x,y,z'` (required), `--normal 'x,y,z'` (required, non-zero), `--fill-holes` (default `true`), `--collapse-degenerate` (default `true`), `--self-intersections`, `--binary`.
-- **JSON fields:** `input`, `output`, `origin`, `normal`, `cut_loops`, `cut_loops_failed`, `holes_filled`, `mesh`, `warnings`. If `FillHoles` does not close all loops, `holes_filled` is `false` and a warning is emitted.
+- **JSON fields:** `input`, `output`, `origin`, `normal`, `cut_loops`, `cut_loops_failed`, `holes_filled`, `exact_cut`, `mesh`, `warnings`. If `FillHoles` does not close all loops, or a cap is degenerate or crosses the mesh, `holes_filled` is `false` and a warning is emitted.
+- **Closed input, `--fill-holes`:** if a cap or the capped half is not clean, it is cut again with `gs.SolidPlaneCut`. `exact_cut` is `true` if that needed the exact boolean; the result then has no vertex normals, colors or UVs (a warning says so), `--collapse-degenerate` does not apply to the second cut, and an empty half gives `empty_mesh`. `cut_loops` and `cut_loops_failed` describe the first cut. If the exact cut refuses, the first result is written with a warning that names the defect.
 - **Errors:** returns `empty_mesh` if the cut removes all triangles, or `operation_failed` if `Cut()` fails.
 
 ---

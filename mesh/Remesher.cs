@@ -41,6 +41,17 @@ namespace g3 {
 		public bool EnableCollapses = true;
 		/// <summary> allow splits of edges longer than MaxEdgeLength </summary>
 		public bool EnableSplits = true;
+		/// <summary>
+		/// Each pass does all splits, then all collapses, then all flips, each over all edges, as Botsch and Kobbelt's remeshing does, and a
+		/// collapse that would leave an edge longer than MaxEdgeLength is refused. The default since #2229 (before: false). False: one walk over the
+		/// edges that does the first of collapse, flip and split that applies to each, without that limit. A collapse to a long edge cuts across
+		/// thin walls and bends, and is split again later: with separate sweeps the result has fewer self-intersections, lies closer to the input
+		/// and has fewer edges that are too short after the same number of passes, and needs fewer passes.
+		/// With MinTriangleQuality an edge beside a longer edge that may not be split (a coarse fixed border) is not split if that only flattens the
+		/// triangle there. RegionRemesher, EdgeLoopRemesher and
+		/// RemesherPro (whose own passes keep their queue) start with false: they were not measured with it.
+		/// </summary>
+		public bool SeparateSweeps = true;
 		/// <summary> run a smoothing pass after the edge operations of each pass </summary>
 		public bool EnableSmoothing = true;
 
@@ -62,6 +73,15 @@ namespace g3 {
         /// 25 of some thousand triangles in the cases measured).
         /// </remarks>
         public bool PreventNormalFlips = false;
+
+        /// <summary>
+        /// Area floor, relative to the squared diagonal of the bounds of the mesh at the start of each pass (default 0 = off; 1e-12 is the "degenerate
+        /// triangles" threshold of MeshRobustRepair.NotCleanReason). An edge flip that would make a triangle below the floor
+        /// and smaller than the smaller triangle of the pair it replaces is refused, and so is a collapse (with PreventNormalFlips or
+        /// MinTriangleQuality) by the same rule as Reducer.MinCollapseTriangleAreaRelative. A quality ratio is scale free and does not see a
+        /// small well-shaped triangle in a cluster of nearly coincident vertices; the area does (#2229).
+        /// </summary>
+        public double MinTriangleAreaRelative = 0;
 
 		/// <summary> edges shorter than this are collapsed. Usually set with SetTargetEdgeLength() </summary>
 		public double MinEdgeLength = 0.001f;
@@ -141,7 +161,10 @@ namespace g3 {
         /// </summary>
         public bool RejectInvertingPasses = true;
 
-        /// <summary> status: the number of passes rolled back by RejectInvertingPasses so far </summary>
+        /// <summary>
+        /// status: the number of passes rolled back by RejectInvertingPasses so far. With GuardedRemesh also those undone because a self-intersection was
+        /// left or a part had passed through another one
+        /// </summary>
         public int InvertingPassesRejected = 0;
 
         /// <summary>
@@ -156,7 +179,8 @@ namespace g3 {
         /// MinTriangleQuality until no triangle at a reverted vertex flips; the first round in parallel when the pass
         /// is, each round as a set, so the result does not depend on the thread timing). The inline projection of a
         /// collapse or smoothing move is part of the checked position. Triangles kept in a hash grid that is rebuilt
-        /// when the mesh was changed outside the remesher. A mesh without self-intersections stays without them;
+        /// when the mesh was changed outside the remesher. A vertex whose projection (AfterRefinement) is refused goes back to its position
+        /// before the smoothing, so thin double sheets do not drift inwards. A mesh without self-intersections stays without them;
         /// intersections the mesh already has are not removed, and the operations and moves near them are blocked.
         /// Not guarded: EnableSmoothInPlace, and in RegionRemesher the rest of the base mesh (only the region is
         /// checked). The first round of the move check finds candidates with DMeshAABBTree3, whose boxes are padded
@@ -226,7 +250,6 @@ namespace g3 {
         /// GuardedRemesh uses it as a budget.
         /// </summary>
         public long GuardWork { get; private set; }
-        bool countGuardWork;
 
         /// <summary>
         /// Opt-in band (default 0 = off, docs/design/CERTIFIED_REMESHING.md section 10): if positive, every triangle a

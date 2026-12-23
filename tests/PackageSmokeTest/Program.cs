@@ -21,8 +21,14 @@ static class Program
                 foreach (string expected in new[] {
                         "lib/net10.0/geometry3Sharp.dll", "lib/net10.0/geometry3Sharp.xml",
                         "lib/netstandard2.0/geometry3Sharp.dll", "lib/netstandard2.0/geometry3Sharp.xml",
-                        "README.md", "LICENSE" })
+                        "README.md", "LICENSE", "THIRD-PARTY-NOTICES.txt" })
                     check(entries.Contains(expected), "package contains " + expected);
+                ZipArchiveEntry notices = zip.GetEntry("THIRD-PARTY-NOTICES.txt");
+                string noticeText = (notices == null) ? "" : new StreamReader(notices.Open()).ReadToEnd();
+                foreach (string holder in new[] { "Alexei Sibidanov", "Andante", "Rich Felker", "Ben Jones", "Pflughoeft", "softSurfer", "Ryan Juckett" })
+                    check(noticeText.Contains(holder), "third-party notices name " + holder);
+                string spec = new StreamReader(zip.Entries.First(e => e.FullName.EndsWith(".nuspec")).Open()).ReadToEnd();
+                check(spec.Contains("<license type=\"expression\">BSL-1.0 AND MIT AND Zlib</license>"), "license expression BSL-1.0 AND MIT AND Zlib (math/CoreMath is MIT, BiArcFit2 zlib)");
             }
         }
 
