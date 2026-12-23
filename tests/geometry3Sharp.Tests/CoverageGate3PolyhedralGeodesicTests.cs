@@ -29,7 +29,7 @@ namespace geometry3Sharp.Tests
             // fix ends it with WindowLimit (the documented aspect-ratio limit, coordinator decision 2026-11-29, #1825), so the TraceFailed branch
             // after a partial run is not reachable through this input any more: a trace after WindowLimit is NotComputed
             var m = Strip();
-            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = 2000 };      // (the full run ends Ok after 4382 since #3492)
             var st = g.Compute(new[] { 31 });
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, st);
             var r = g.TracePath(28);

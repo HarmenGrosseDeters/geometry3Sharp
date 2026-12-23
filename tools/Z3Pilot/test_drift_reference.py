@@ -264,6 +264,11 @@ class DriftReferenceTests(unittest.TestCase):
             ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); refCarry[0] = 0;'),
             ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); movedPos2 = movedPos;'),
             ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); removed.Clear();'),
+            ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); DMesh3 m = Mesh; m.SetVertex(0, movedPos);'),
+            ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); movedPos.x = 0;'),
+            ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); removed[0] = 0;'),
+            ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); maxLength = 1e9;'),
+            ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); apply();'),
             ('MeshRoundingRepair.SweptParts.cs', 'movedV = saveV; movedV2 = saveV2;', 'movedV = saveV;'),
             ('MeshRoundingRepair.SweptParts.cs', 'movedMany = null;\n            begin_edit();', 'movedMany = null;'),
             # the positions a caller forbids (#3130): a move that is allowed skips the rest, the joint move asks for one vertex only
