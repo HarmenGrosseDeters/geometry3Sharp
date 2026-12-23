@@ -56,11 +56,12 @@ namespace geometry3Sharp.Tests
 
         static void Exec(bool measured, Action run)
         {
-            MeshRoundingRepair.NoMeasuredDriftOnThisThread = !measured;
+            // (without it, nor the joint sample stage after it, which repairs some of the states it leaves)
+            MeshRoundingRepair.NoMeasuredDriftOnThisThread = MeshRoundingRepair.NoJointSampleOnThisThread = !measured;
             try {
                 run();
             } finally {
-                MeshRoundingRepair.NoMeasuredDriftOnThisThread = false;
+                MeshRoundingRepair.NoMeasuredDriftOnThisThread = MeshRoundingRepair.NoJointSampleOnThisThread = false;
             }
         }
 
