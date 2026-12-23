@@ -447,7 +447,7 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
     fine cells by Lipschitz pruning of each region cell (|sd(centre)| against |d|); more than 8 MaxStoredNodes evaluations or MaxStoredNodes / 4 such cells: stop, the result so far stays
     contour only the cells within 6 rings of the region, and take from it the triangles with a corner within 3 rings; the others stay those of the contour without finer cells. A vertex depends
       on its cell and the cells next to it, so this is the contour of the whole grid, up to the choice of moved vertices where triangles intersected. The band is certified for the new triangles, the uncertified ones that stay are tested
-      again, and only patches within 6 rings are covered again. The part is open, so its orientation is that of the first contour, not that of its volume. Not possible (the first contour
+      again, and only patches within max(h, 1.5 tol) + tol + 4 cells (`covered_reach`: 6 rings) are covered again: a patch is up to a cell wide. The part is open, so its orientation is that of the first contour, not that of its volume. Not possible (the first contour
       or the part intersects itself, the seam does not close, or the part is over half of the cells): the whole grid
     collapse_flat: a triangle below twice the degenerate area of NotCleanReason loses an edge (the shortest that can go), if fewer flat triangles are left around it and nothing crosses
       (one or two in a million of the finest triangles, and small groups at the edge of a tip; before, one of them rejected the round)
@@ -455,7 +455,8 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
     band bound larger: the round again with the cells of the triangles that were not certified, and the 26 around each, among the region (`RejectedCells`; at most 3 times, while cells are new)
   still MissingBound > tol after F = 8 (the edge of a wedge of slope s misses a strip of about h / (8 s)): refine_tips (MeshOffsetTips.cs), F = 16, 32, 64
     the contour with the cells h/8 is the coarse one now, its cells of h/8 the grid, and a round as above runs on them at F/8, only as a part (never on the whole grid)
-    region of a round = the h/8 cells of all patches that this coarse contour or the kept result still misses, and 2 around each. Patches outside a round are not tested again, so none may be left out
+    region of a round = the h/8 cells of all patches that this coarse contour or the kept result still misses, and 2 around each. Patches farther than `covered_reach`
+      (a cell of the first grid + tol + 4 cells of h/8, taken as 3 first cells) are not tested again, so none may be left out
     seam: every h/8 cell within 6 of the region has to lie in the region of the round F = 8. At the border of that one the contour differs from one with fine cells on both sides, and the seam
       would stay open. Where it does not, the round F = 8 is contoured once more with a wider region (12). That also gives the coarse contour where F = 8 was not kept (a gap along the grid's axes).
       A band bound that got larger repeats that round as above

@@ -24,8 +24,10 @@ namespace gs
 
         // rings of cells around the refined ones: triangles with a corner within Replace come from the new contour, the others from the coarse one; those that differ have a
         // corner within one ring, or a few more where intersecting triangles were moved. The new contour is wrong at its rim, the cells of the rings up to Contoured + 1.
-        // A covering triangle is at most a cell away from a patch centre: outside Covered it did not change
-        const int LocalReplace = 3, LocalContoured = 6, LocalCovered = 6;
+        const int LocalReplace = 3, LocalContoured = 6;
+        // A patch reaches up to a cell h0 of the first grid (or 1.5 tol) from its centre, the triangle that covers it lies within tol of it, and one that was replaced within a cell
+        // of the replaced rings: patches farther than that from the region (in cells) are covered as before
+        internal static double covered_reach(double h, double h0, double tol) { return (Math.Max(h0, 1.5 * tol) + tol) / h + LocalReplace + 1; }
         internal bool LocalRefinement = true;      // (tests: false gives the contour of the whole grid)
         internal int LocalRounds { get; private set; }
         internal int LocalTriangles { get; private set; }      // (tests) of the last contour of a part
@@ -36,13 +38,12 @@ namespace gs
         {
             nearby = null;
             if (!b.CoarseFree || (!b.Finest && (!LocalRefinement || tol > h))) return null;
-            // (a covering triangle is within tol of a patch centre, and the patch within half a cell of the first grid)
-            int covered = b.Finest ? Math.Max(LocalCovered, (int)Math.Ceiling(tol / h) + 5) : LocalCovered;
+            int covered = (int)Math.Ceiling(covered_reach(h, h, tol) - 1e-9);      // (6 at the default tolerance)
             // the rings, as the distance of a cell from the region
             var ring = new Dictionary<long, int>(EdgeKeyComparer.Instance);
             var front = new List<Vector3i>(cells);
             foreach (Vector3i c in cells) ring[pack(c.x, c.y, c.z)] = 0;
-            for (int r = 1; r <= Math.Max(LocalContoured, covered); ++r) {
+            for (int r = 1; r <= (b.Finest ? LocalContoured : Math.Max(LocalContoured, covered)); ++r) {
                 var next = new List<Vector3i>();
                 foreach (Vector3i c in front)
                     for (int q = 0; q < 27; ++q) {
@@ -162,7 +163,21 @@ namespace gs
                 foreach (int t in bad) round.Bad.Add(keptAs[t]);
             }
             unc = uncAdded + uncKept;
-            nearby = (y) => within(y, covered);
+            // (which patches to cover again. At the tips the reach is mostly that of a first cell, 8 cells here, so it is counted in cells of the first grid, and one more)
+            if (b.Finest) {
+                var firsts = new HashSet<long>(EdgeKeyComparer.Instance);
+                foreach (Vector3i c in cells) firsts.Add(pack(c.x / FinestRound, c.y / FinestRound, c.z / FinestRound));
+                int reach = 1 + (int)Math.Ceiling(covered_reach(h, h * FinestRound, tol) / FinestRound - 1e-9);
+                var around = new HashSet<long>(EdgeKeyComparer.Instance);
+                foreach (Vector3i c in cells)
+                    if (firsts.Remove(pack(c.x / FinestRound, c.y / FinestRound, c.z / FinestRound)))
+                        for (int i = -reach; i <= reach; ++i) for (int j = -reach; j <= reach; ++j) for (int l = -reach; l <= reach; ++l) {
+                            var o = new Vector3i(c.x / FinestRound + i, c.y / FinestRound + j, c.z / FinestRound + l);
+                            if (o.x >= 0 && o.y >= 0 && o.z >= 0) around.Add(pack(o.x, o.y, o.z));
+                        }
+                nearby = (y) => { Vector3i c = cell_at(y, origin, h * FinestRound); return c.x >= 0 && c.y >= 0 && c.z >= 0 && around.Contains(pack(c.x, c.y, c.z)); };
+            } else
+                nearby = (y) => within(y, covered);
             ++LocalRounds;
             return result;
         }

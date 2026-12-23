@@ -109,6 +109,16 @@ namespace geometry3Sharp.Tests
             Assert.All(MeshOffset.outside(new List<Vector3i> { new Vector3i(1, 1, 1) }, margin, new HashSet<Vector3i>()), c => Assert.True(c.x >= 0 && c.y >= 0 && c.z >= 0));
         }
 
+        // a patch at a vertex of the input is up to a whole cell of the first grid wide (1.5 tolerances if that is more): such a patch beside the replaced triangles is tested again
+        [Theory]
+        [InlineData(1, 1, 0.5, 5.5)]        // a round on the grid at the default tolerance: 6 rings
+        [InlineData(1, 1, 1, 6.5)]          // and at a tolerance of a cell: 7
+        [InlineData(0.125, 1, 0.5, 16)]     // the tips: cells of h / 8, the patches of the grid
+        public void TheReachOfAPatch_CountsAWholeFirstCell(double h, double first, double tol, double rings)
+        {
+            Assert.Equal(rings, MeshOffset.covered_reach(h, first, tol), 12);
+        }
+
         // the outside of the same shape as a gap: a wedge cut out of a block, whose thin end an offset nearly closes
         [Fact]
         public void TheTipOfAGap_IsComplete()
