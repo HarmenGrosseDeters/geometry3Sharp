@@ -36,7 +36,7 @@ def run(a):
         for name, dll in arms:
             if (c["id"], name) in done:
                 continue
-            env = dict(os.environ, HOLLOW_RESOLVE_OPEN="1" if name in a.resolve_open else "0", HOLLOW_REPAIR_ALL="1" if a.repair_all else "0")
+            env = dict(os.environ, HOLLOW_RESOLVE_OPEN="1" if name in a.resolve_open else "0", HOLLOW_REPAIR_ALL="1" if a.repair_all or os.environ.get("HOLLOW_REPAIR_ALL") == "1" else "0")   # (the variable: tools/local_bench.py has no such switch)
             t0 = time.time()
             try:
                 p = subprocess.run(["dotnet", dll, tf.mesh_path(a.data, c["id"]), str(a.timeout)], capture_output=True, text=True, timeout=2 * a.timeout + 60, env=env)
