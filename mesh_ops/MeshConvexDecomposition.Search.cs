@@ -327,8 +327,8 @@ namespace gs
             int maxKeep = Math.Min(validIdx.Count, maxKeepCap);
             var selectedIdx = new List<int>(maxKeep);
             var picked = new HashSet<int>();
-            // 0. A single cut that solves the piece. A body with many concave edges in its rim (a perforated disc) has more planes of step 1
-            // than places, and the one cut that is enough was never looked at. Tried is the best plane of each frame axis that looks solved.
+            // 0. A single cut that solves the piece. Up to 12 planes come from concave edges (step 1), so a large piece has 6 places left for the
+            // three axes, and on a perforated disc the one cut that is enough got none. Tried is the best plane of each axis that looks solved.
             int tried = 0;
             for (int k = 0; k < validIdx.Count && tried != 7; ++k) {
                 int idx = validIdx[k];
