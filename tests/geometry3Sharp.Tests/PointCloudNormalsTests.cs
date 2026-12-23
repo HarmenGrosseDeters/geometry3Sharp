@@ -451,6 +451,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal(parallel.Normals, again.Normals);
         }
 
+        // a hollow ball, wall 0.3, with 8 % of the points on the outer side: the wrap is chosen for the dense inner side, and the inner
+        // points pass their probes as if they bounded a solid ball (#3465: Success with all signs wrong)
+        [Theory]
+        [MemberData(nameof(SimilarityNames))]
+        public void SparseOuterSide_IsNotASuccess(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            var rnd = new Random(1);
+            var pts = new List<Vector3d>();
+            for (int i = 0; i < 8000; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 2 * Math.PI * rnd.NextDouble(), r = Math.Sqrt(1 - z * z);
+                var d = new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z);
+                pts.Add(s.Apply(rnd.NextDouble() < 0.08 ? d : 0.7 * d));
+            }
+            var pn = new PointCloudNormals(pts);
+            Assert.False(pn.Compute());
+            Assert.Equal(PointCloudNormals.NormalsStatus.AmbiguousOrientation, pn.Status);
+            Assert.True(pn.ConfidentFraction >= pn.MinConfidentFraction, "refused by the count of the points alone: the test does not reach the area check");
+        }
+
         [Fact]
         public void PointTree_NearestMatchesBruteForce()
         {

@@ -159,6 +159,7 @@ Read and write point sets via `StandardMeshReader` / `StandardMeshWriter` using 
 - **Namespace & class:** `gs.PointCloudNormals`
 - **How it works** (an implementation note, not a guarantee: the method may change): Computes unoriented axes via 16-nearest-neighbor PCA, then resolves outward sign using two probe points at `1.5 * (Alpha + Offset)` against an alpha wrap of the cloud (`Alpha` auto-selected from spacing/noise and widened up to 3× if a hole leaks inside). The contract is the diagnostics and statuses below.
 - **Diagnostics:** Reports `Confident[i]`, `ConfidentFraction`, `Spacing`, `NoiseSigma`, `DegenerateCount`, and `Status` (`AlphaBelowCondition`, `AmbiguousOrientation` for open sheets/thin walls, `DegenerateInput`, `WrapFailed`). Exact duplicate points are merged.
+- **Uneven density:** A cloud whose sparsely sampled parts are not confident is `AmbiguousOrientation` even if they are few points: the confident points must also stand for 75 % of the area, estimated from the local point distances.
 
 ### 3. Detailed Surface Reconstruction (`PointCloudSurface`)
 

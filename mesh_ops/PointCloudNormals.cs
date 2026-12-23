@@ -38,6 +38,10 @@ namespace gs
     /// self-intersections; otherwise a coarser Alpha is tried (Alpha chosen by the class, up to MaxEscalations times), and then the status is WrapFailed. DegenerateCount tells how many
     /// points have a zero normal also when the run is a Success.
     ///
+    /// A Success also needs the confident points to stand for at least 75 % of the area, each point counted with the square of the
+    /// distance to its 6th neighbour (at most 16 times the median's): a sparsely sampled part holds few points but much area
+    /// (AmbiguousOrientation, #3465).
+    ///
     /// Limits: a surface that is not the boundary of a solid has no outside (an open sheet, a wall thinner than about
     /// 2 * (Alpha + Offset) * ProbeFactor); its points are reported as not confident. Holes larger than Alpha that the wrap enters
     /// make the points near them not confident. Normals of points whose neighbourhood is degenerate (coincident or collinear
@@ -274,10 +278,27 @@ namespace gs
             for (int i = 0; i < n; ++i) Confident[i] = confident[map[i]];
 
             if (!AlphaConditionMet) Status = NormalsStatus.AlphaBelowCondition;
-            else if (ConfidentFraction < MinConfidentFraction) Status = NormalsStatus.AmbiguousOrientation;
+            else if (ConfidentFraction < MinConfidentFraction || ConfidentShareByArea(d6, map) < MinConfidentShareByArea)
+                Status = NormalsStatus.AmbiguousOrientation;
             else Status = NormalsStatus.Success;
             return Status == NormalsStatus.Success;
         }
+
+        // The share of the confident points with each point weighted by the area it stands for (the square of the distance to its 6th
+        // neighbour, at most AreaWeightCap times the median's). A sparsely sampled side of a wall holds few points but much area: the
+        // wrap is chosen for the dense side, goes through the sparse one and gives the dense side the signs of a solid body (#3465).
+        double ConfidentShareByArea(double[] d6, int[] map)
+        {
+            double median = Median(d6.ToArray()), cap = AreaWeightCap * median * median, total = 0, confidentArea = 0;
+            for (int i = 0; i < map.Length; ++i) {
+                double d = d6[map[i]], w = Math.Min(d * d, cap);
+                total += w;
+                if (Confident[i]) confidentArea += w;
+            }
+            return total > 0 ? confidentArea / total : 0;
+        }
+
+        const double AreaWeightCap = 16, MinConfidentShareByArea = 0.75;
 
         /// <summary> 2^e as a double, exact, for e in [-1023, 1023] </summary>
         static double PowerOfTwo(int e)
