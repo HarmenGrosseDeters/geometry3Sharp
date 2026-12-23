@@ -379,6 +379,7 @@ namespace gs
         }
 
         internal Action BeforeResultCheckForTests;
+        public double CheckMs;      // (run branch only)
 
         // sets Report.RepairVolumeNotConfirmed (returned) and RepairResultError of a result with repaired copies
         bool markRepaired(List<DMesh3> given, List<SolidBooleanInputRepair> repairs, bool sheets)
@@ -388,7 +389,9 @@ namespace gs
                 sheets |= statedSheet(i);
             BeforeResultCheckForTests?.Invoke();
             // (null where it was cancelled: the result was there first, so it stays, marked)
+            var watch = System.Diagnostics.Stopwatch.StartNew();
             ResultCheck check = sheets ? null : ResultCheck.Run(given, Operation, Result, RepairOnRefusalMaxResultError, Cancellation);
+            CheckMs = watch.Elapsed.TotalMilliseconds;
             Report.RepairResultError = check != null ? check.Error(RepairOnRefusalMaxResultError) : double.NaN;
             Report.RepairLostParts = check != null ? check.LostParts : 0;
             // (no error seen, but too few points in the solid to exclude one: the volumes of the repaired copies decide, as for a surface)
