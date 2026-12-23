@@ -528,7 +528,7 @@ namespace gs
             // The cuts of a plan come in no useful order. If the first one takes off a sliver, the same plan is found again after it, and the
             // search cuts slivers until MaxDepth, or until it sees a plan that solves the piece. Then the cut of the plan that helps most on its
             // own is made first. (Only then: the later cuts of a plan are meant for one piece, and through the whole they can make more pieces.)
-            if (root.Children.Count > 0 && root.Children[0].BestPlan.Count > 1
+            if (root.Children.Count > 0 && root.Children[0].BestPlan != null && root.Children[0].BestPlan.Count > 1
                 && LargestShare(root.Children[0].Pieces) > 1.0 - MinSeparatedShare) {
                 double best = double.PositiveInfinity;
                 CuttingPlane bestPlane = root.Children[0].PlaneFromParent;
