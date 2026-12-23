@@ -191,7 +191,7 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary> the same through the repair: the outer skin of a wall is open, the wrap goes in and empties the wall; twice the alpha does not fit in </summary>
-        [Fact]
+        [Fact, Trait("Category", "Slow")]      // 6 s: two whole wraps, and a coarser alpha is not faster
         public void AWallThatTheWrapEmpties_IsWrappedCoarser()
         {
             DMesh3 m = Scene(2), inner = Box(Vector3d.Zero, 0.44, 10);
@@ -234,21 +234,27 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void TheShare_AndTheRefusal_DoNotDependOnTheFrame()
+        public void TheShare_DoesNotDependOnTheFrame()
         {
             DMesh3 m = Scene(2);
-            MeshRobustRepair first = Repair(m, true, Alpha);
-            Assert.False(first.Apply());
             DMesh3 kept = Box(new Vector3d(1, 0, 0), 0.3, 4);
-            double share = MeshRobustRepairWrapVolume.MissingShare(m, m, kept);
+            double share = MeshRobustRepairWrapVolume.MissingShare(m, m, kept, grid: 24);
             foreach (Similarity s in Similarity.All()) {
                 DMesh3 moved = Invariance.Transformed(m, s);
-                double there = MeshRobustRepairWrapVolume.MissingShare(moved, moved, Invariance.Transformed(kept, s));
+                double there = MeshRobustRepairWrapVolume.MissingShare(moved, moved, Invariance.Transformed(kept, s), grid: 24);
                 if (s.IsExact)
                     Assert.Equal(share, there);
                 else
                     Assert.InRange(there, share - 0.03, share + 0.03);      // (the cells of the box around a rotated scene are others)
             }
+        }
+
+        [Fact]
+        public void TheRefusal_DoesNotDependOnTheFrame()
+        {
+            DMesh3 m = Scene(2);
+            MeshRobustRepair first = Repair(m, true, Alpha);
+            Assert.False(first.Apply());
             foreach (Similarity s in Similarity.All().Where(s => s.IsExact && s.Scale != 1).Take(1)) {
                 MeshRobustRepair r = Repair(Invariance.Transformed(m, s), true, Alpha);
                 Assert.False(r.Apply());
@@ -261,10 +267,10 @@ namespace geometry3Sharp.Tests
         public void TheShare_IsTheSame_InParallelAndInSeries()
         {
             DMesh3 m = Scene(3), kept = Box(new Vector3d(1, 0, 0), 0.3, 4);
-            double share = MeshRobustRepairWrapVolume.MissingShare(m, m, kept);
+            double share = MeshRobustRepairWrapVolume.MissingShare(m, m, kept, grid: 24);
             for (int i = 0; i < 3; ++i)
-                Assert.Equal(share, MeshRobustRepairWrapVolume.MissingShare(m, m, kept));
-            Assert.Equal(share, MeshRobustRepairWrapVolume.MissingShare(m, m, kept, false));
+                Assert.Equal(share, MeshRobustRepairWrapVolume.MissingShare(m, m, kept, grid: 24));
+            Assert.Equal(share, MeshRobustRepairWrapVolume.MissingShare(m, m, kept, false, 24));
         }
 
         /// <summary> the 12 bars of a frame along the edges of the box: lines at the same place of every cell pass all of them (review of PR 3559) </summary>

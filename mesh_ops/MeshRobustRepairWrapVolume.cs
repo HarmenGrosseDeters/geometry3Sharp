@@ -35,7 +35,7 @@ namespace gs
         internal const int Directions = 32;
 
         /// <summary> the share (0 to 1); NaN if the input has no solid on any of the lines </summary>
-        internal static double MissingShare(DMesh3 given, DMesh3 reference, DMesh3 wrap, bool parallel = true)
+        internal static double MissingShare(DMesh3 given, DMesh3 reference, DMesh3 wrap, bool parallel = true, int grid = Grid)
         {
             AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(given);
             if (given.TriangleCount == 0 || wrap.TriangleCount == 0 || !(box.Volume > 0))
@@ -44,7 +44,7 @@ namespace gs
             var referenceTree = ReferenceEquals(given, reference) ? givenTree : tree(reference, box.Center);
             var wrapTree = tree(wrap, box.Center);
             var rays = directions();
-            const int n = Grid;
+            int n = grid;
             var kept = new double[3 * n];
             var missing = new double[3 * n];
             // (summed per slab of lines in parallel, the slabs in order: deterministic)
