@@ -30,15 +30,21 @@ namespace g3
         public int InvertingPassesRejected;
         /// <summary> the kept run had the area floor on, because the first run left a degenerate triangle </summary>
         public bool AreaFloorUsed;
+        /// <summary> with redoCollapsedParts: closed input parts that the kept result still loses, turns inside out or shrinks below half their volume (else 0) </summary>
+        public int CollapsedParts;
+        /// <summary> with redoCollapsedParts: the finer runs whose result replaced the one before (else 0) </summary>
+        public int PartRedoRounds;
     }
 
     /// <summary>
     /// Remeshing with the self-intersection guard only where it is needed (issue #2664, "option C"): run the remesher without
     /// PreventSelfIntersections, test the result exactly (MeshRepairMetrics.SelfIntersections, about 6 % of the time of the run
     /// on Thingi10K), and only if it has a crossing that the input did not have, remesh the input again with the guard.
-    /// The guard costs about 5 to 8 times the time of the run without it (benchmarks/RealDataModulesThingi, remesh module); on the
-    /// Thingi10K models most results are clean without it only in 57 % (default recipe, creases 30 degrees, projection), on ABC
-    /// models in 99 %. The result of a rerun is the result PreventSelfIntersections gives: bit-identical to a Remesher with the guard on.
+    /// The first result is free of crossings on 57 % of the Thingi10K models (default recipe, creases 30 degrees, projection) and on 99 % of the ABC models.
+    /// The guard on everywhere costs about 5 to 8 times the time of the run without it, and less than one operation in a thousand needs it. The rerun
+    /// therefore tests the whole mesh after each pass and repeats a pass that made crossings with the guard near them (Remesher.CheckedPasses): no pass
+    /// ends with a crossing or with a closed part on another side of another one. Its result is not the one PreventSelfIntersections
+    /// gives. The rerun of a subclass of Remesher has the guard on everywhere, as PreventSelfIntersections.
     /// The rerun is stopped at a work budget (DefaultMaxRerunWork: exact pair tests, the same on every run; 40 of 3129 Thingi10K models took more
     /// than 20 s with the guard always on, 2 with the budget); a size limit (maxRerunTriangles) is optional.
     /// A rerun that the budget stopped is followed by up to MaxRegionRounds region reruns: the guard only tests against the mesh near the crossing
@@ -49,7 +55,7 @@ namespace g3
     /// Remesher.MinTriangleAreaRelative = 1e-12. That result replaces the first only if it has no degenerate triangle, no defect that neither the
     /// input nor the first result has, lies at most MaxEdgeLength farther from the input than the first, and has no crossings if the first has none.
     /// </summary>
-    public static class GuardedRemesh
+    public static partial class GuardedRemesh
     {
         /// <summary>
         /// Default of the work budget of the rerun: exact triangle pair tests of its edge operations (Remesher.GuardWork), the 95th percentile of the
@@ -171,6 +177,7 @@ namespace g3
             DMesh3 again = new DMesh3(original);
             Remesher r2 = make(again);
             r2.PreventSelfIntersections = true;
+            r2.CheckedPasses = r2.GetType() == typeof(Remesher);      // (a subclass can keep state that a repeated pass would not restore)
             if (maxRerunWork > 0)
                 r2.Progress = new ProgressCancel(() => r2.GuardWork > maxRerunWork);
             run(r2);
