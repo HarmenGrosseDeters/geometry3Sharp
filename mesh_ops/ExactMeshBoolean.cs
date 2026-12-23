@@ -454,6 +454,8 @@ namespace g3
         // tests: called with the input triangle of each component's ray before it is shot (it may throw InvalidOperationException,
         // as a ray that finds no direction does)
         internal Action<int> CountRayObserverForTests;
+        /// <summary>called once Patches is known, before the patches' winding numbers: a test cancels there</summary>
+        internal Action PatchesReadyForTests;
         /// <summary>
         /// compute InsideOutCells (default false: it stays 0). It costs a welding of the closed inputs' vertices, an edge table and
         /// a component traversal at their preparation, and one exact ray per component: measured up to about 10 percent of a
