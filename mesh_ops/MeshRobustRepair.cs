@@ -498,16 +498,16 @@ namespace gs
         /// </summary>
         public double LostAreaMaxDistance = double.NaN;
         /// <summary>
-        /// Opt-in mark (#3248), additive: changes no result, status, reason or other output. Sets Losses.OuterSurface in ResultLosses where more than
+        /// Mark (#3248), on by default, additive: changes no result, status, reason or other output. Sets a flag in ResultLosses (OuterSurface, OpenSurface) where more than
         /// LostSurfaceMarkShare of the input's area lies outside the result's solid and farther from the result than LostSurfaceMarkTolerance times the diagonal of
         /// the input's largest part (components whose boxes meet, so that empty space between parts does not hide a lost wall). The measure of LostOutsideShare, but with one tolerance for every path: the derived tolerance of MeasureLostArea is 2 grid cells after a
         /// Solidify (1.6 % of the diagonal), so a wall thinner than that which the grid lost reads as present there. Independent of MeasureLostArea and its outputs.
-        /// It says that surface is gone, not what is right: a result that a coarse grid moved by more than the tolerance is marked too. An open sheet or a fin that a
+        /// It says that surface is gone, not what is right, and does not make Apply() false. An open sheet or a fin that a
         /// solid cannot keep has a flag of its own, Losses.OpenSurface. It does not see a loss below LostSurfaceMarkShare, a filled hollow, nor added volume. Costs a
         /// copy of the input and a report of its own, for the input's triangles that are not in the result unchanged.
         /// Cancelling (CancelF) during it makes Apply() false, as in any stage
         /// </summary>
-        public bool MarkLostSurface = false;
+        public bool MarkLostSurface = true;
         /// <summary> MarkLostSurface: the distance beyond which surface counts as lost, relative to the diagonal of the input's largest part (components whose boxes meet) </summary>
         public const double LostSurfaceMarkTolerance = 1e-3;
         /// <summary> MarkLostSurface: the share of the input's area above which ResultLosses has OuterSurface </summary>

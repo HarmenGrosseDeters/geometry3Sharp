@@ -232,9 +232,28 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Off_ByDefault_NothingIsMeasured_AndTheMarkChangesNoOtherOutput()
+        public void OnByDefault_ALostWallAndALostSheetAreMarked_TheRepairStaysASuccess()
         {
-            Assert.False(new MeshRobustRepair(new DMesh3()).MarkLostSurface);
+            var wall = new MeshRobustRepair(BoxWithThinPlate());
+            GridOnly(wall);
+            wall.SolidifyResolution = 48;
+            Assert.True(wall.Apply(), wall.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(wall.Mesh));
+            Assert.Equal(MeshRobustRepair.Losses.OuterSurface, wall.ResultLosses);
+            Assert.InRange(wall.LostSurfaceShare, 0.24, 0.27);
+            var sheet = new MeshRobustRepair(BoxWithFin(1));
+            Assert.True(sheet.Apply(), sheet.ResultReason);
+            Assert.Equal(MeshRobustRepair.Losses.OpenSurface, sheet.ResultLosses);
+            // a clean input is passed through: measured, nothing lost
+            var clean = new MeshRobustRepair(Box(Vector3d.Zero, new Vector3d(.5, .5, .5)));
+            Assert.True(clean.Apply());
+            Assert.Equal(MeshRobustRepair.Losses.None, clean.ResultLosses);
+            Assert.Equal(0.0, clean.LostSurfaceShare);
+        }
+
+        [Fact]
+        public void SwitchedOff_NothingIsMeasured_AndTheMarkChangesNoOtherOutput()
+        {
             foreach (Action<MeshRobustRepair> configure in new Action<MeshRobustRepair>[] { c => { }, c => c.MeasureLostArea = true }) {
                 var off = Run(BoxWithFin(1), configure, mark: false);
                 var on = Run(BoxWithFin(1), configure);

@@ -94,7 +94,7 @@ namespace gs
             }
             if (InputRepair != InputRepairModes.AutoRepairThenRobust)
                 return null;
-            var robust = new MeshRobustRepair(new DMesh3(input));
+            var robust = new MeshRobustRepair(new DMesh3(input)) { MarkLostSurface = false };       // (the report of this class does not carry it)
             robust.CancelF = () => Cancellation.IsCancellationRequested;
             RobustRepairSetupForTests?.Invoke(robust);
             // Apply() false: the mesh in robust.Mesh is not a repair of the input (a thin shell around a solid, a part lost, ambiguous nesting, a
