@@ -86,6 +86,16 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Dgm_GridWithoutAHeight_IsAWarning()
+        {
+            string path = m.Path_("empty.asc");
+            File.WriteAllText(path, "ncols 2\nnrows 2\nxllcorner 0\nyllcorner 0\ncellsize 1\nnodata_value 7\n7 7 7 7\n");
+            var (exit, r) = Run("dgm", path);
+            Assert.True(exit == 0, r.ToJsonString());
+            Assert.Contains("grid_note: no node has a height", r["warnings"].ToJsonString());
+        }
+
+        [Fact]
         public void Dgm_Errors_HaveResultCodes()
         {
             Assert.Equal(ResultCodes.ReadError, S(Run("dgm", m.Path_("missing.xyz")).result["code"]));
