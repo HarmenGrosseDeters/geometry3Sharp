@@ -80,9 +80,10 @@ namespace gs
         /// Measure the input against the result. tolerance is an absolute length (a sample at a distance of more than it is lost). Returns null if
         /// cancelled. parallel: the batch queries on all cores (the report is the same either way). classify: with LostOpenArea and MovedArea (moved: the length by which
         /// the stage that made the result may move surface), and triangles that are in the
-        /// result unchanged (the same three corners) are not sampled, as nothing of them is lost (they are missing in Samples and MaxDistance)
+        /// result unchanged (the same three corners) are not sampled, as nothing of them is lost (they are missing in Samples and MaxDistance). outsideArea false:
+        /// without LostOutsideArea (0), whose winding numbers take minutes where the result is a file of many loose triangles; not with classify
         /// </summary>
-        public static Report Measure(DMesh3 input, DMesh3 result, double tolerance, bool parallel = true, Func<bool> cancel = null, bool classify = false, double moved = 0)
+        public static Report Measure(DMesh3 input, DMesh3 result, double tolerance, bool parallel = true, Func<bool> cancel = null, bool classify = false, double moved = 0, bool outsideArea = true)
         {
             if (double.IsNaN(tolerance) || tolerance < 0)
                 throw new ArgumentOutOfRangeException("tolerance", "the tolerance of the lost-area report must be a number of at least 0");
@@ -151,7 +152,7 @@ namespace gs
                 var outside = new bool[lostPoints.Count];
                 if (tree == null) {
                     for (int j = 0; j < outside.Length; ++j) outside[j] = true;
-                } else if (outside.Length > 0) {
+                } else if (outside.Length > 0 && (outsideArea || classify)) {
                     Action<int> wn = (j) => { outside[j] = !(tree.WindingNumber(lostPoints[j]) > 0.5); };
                     if (parallel)
                         gParallel.ForEach(Interval1i.Range(outside.Length), wn);

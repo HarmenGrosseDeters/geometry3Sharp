@@ -185,7 +185,7 @@ namespace gs
             if (CancelF())
                 return false;
             // (the lost-area report the other way round: surface of the result far from the input)
-            var added = MeshRobustRepairLostArea.Measure(result, given, space.Tolerance, false, CancelF);
+            var added = MeshRobustRepairLostArea.Measure(result, given, space.Tolerance, true, CancelF, outsideArea: false);
             if (added == null)
                 return false;
             loss.AddedSurface = added.InputArea > 0 ? added.LostArea / added.InputArea : 0;

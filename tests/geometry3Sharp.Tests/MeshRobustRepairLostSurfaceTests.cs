@@ -221,6 +221,19 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void LostArea_WithoutTheOutsideShare_IsTheSameOtherwise()
+        {
+            DMesh3 a = BlockWithSheet(), b = new Sphere3Generator_NormalizedCube() { Radius = 0.6, EdgeVertices = 12 }.Generate().MakeDMesh();
+            var full = MeshRobustRepairLostArea.Measure(a, b, 0.01);
+            var part = MeshRobustRepairLostArea.Measure(a, b, 0.01, outsideArea: false);
+            Assert.True(full.LostOutsideArea > 0 && full.LostArea > 0);
+            Assert.Equal(0, part.LostOutsideArea);
+            Assert.Equal(full.LostArea, part.LostArea);
+            Assert.Equal(full.MaxDistance, part.MaxDistance);
+            Assert.Equal(full.LostTriangles, part.LostTriangles);
+        }
+
+        [Fact]
         public void FilledSpace_SeesAHollowAndARoom_ButNoWallThickness()
         {
             DMesh3 outer = Box(Vector3d.Zero, Vector3d.One), hollow = Box(new Vector3d(0.2, 0.2, 0.2), new Vector3d(0.8, 0.8, 0.8));
