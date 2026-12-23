@@ -50,7 +50,7 @@ namespace geometry3Sharp.Tests
         {
             var loops = new MeshBoundaryLoops(m);
             Assert.Equal(1, loops.Count);
-            var f = new SmoothedHoleFill(m, loops[0]) { TargetEdgeLength = 0.2 };
+            var f = new SmoothedHoleFill(m, loops[0]) { KeepSurroundings = false, TargetEdgeLength = 0.2 };
             set?.Invoke(f);
             return f;
         }
@@ -126,7 +126,7 @@ namespace geometry3Sharp.Tests
             SmoothedHoleFill Make(out DMesh3 mesh, List<int> regions)
             {
                 SmoothedHoleFill f;
-                if (fallback) { mesh = PunchedBox(11, out EdgeLoop loop); f = new SmoothedHoleFill(mesh, loop) { TargetEdgeLength = MeanEdge(loop) }; }
+                if (fallback) { mesh = PunchedBox(11, out EdgeLoop loop); f = new SmoothedHoleFill(mesh, loop) { KeepSurroundings = false, TargetEdgeLength = MeanEdge(loop) }; }
                 else { mesh = Lossy(); f = Fill(mesh); }
                 f.ConfigureRemesherF = (r, first) => regions.Add(((RegionRemesher)r).CurrentBaseTriangles.Length);
                 return f;
@@ -150,7 +150,7 @@ namespace geometry3Sharp.Tests
         {
             // as Guard_FillReachedBeyondTheRecord_IsKept, where the unconstrained fill fails: what is left is not the input, so nothing is built on it
             DMesh3 m = TorusWithHole(out EdgeLoop loop);
-            var f = new SmoothedHoleFill(m, loop) { TargetEdgeLength = MeanEdge(loop) };
+            var f = new SmoothedHoleFill(m, loop) { KeepSurroundings = false, TargetEdgeLength = MeanEdge(loop) };
             f.ConfigureRemesherF = (r, first) => { if (!first) PokeAround(m, ((RegionRemesher)r).CurrentBaseTriangles); };
             Assert.False(f.Apply());
             Assert.True(f.RestoreIncomplete);
@@ -204,7 +204,7 @@ namespace geometry3Sharp.Tests
             foreach (int t in m.TriangleIndices().ToList())
                 if (m.GetTriCentroid(t).Distance(new Vector3d(6.5, 6.5, 0)) < 2.5) m.RemoveTriangle(t, true, false);
             var loops = new MeshBoundaryLoops(m);
-            var f = new SmoothedHoleFill(m, loops.OrderBy(l => l.VertexCount).First()) { TargetEdgeLength = 1 };
+            var f = new SmoothedHoleFill(m, loops.OrderBy(l => l.VertexCount).First()) { KeepSurroundings = false, TargetEdgeLength = 1 };
             Assert.True(f.Apply());
             Assert.False(f.VolumeGuardRetried);
             Assert.True(f.VolumeChange > -0.03, "change " + f.VolumeChange);
@@ -309,14 +309,14 @@ namespace geometry3Sharp.Tests
         public void Fallback_TorusHoleTheUnconstrainedFillDeclines_IsFilledConstrained()
         {
             DMesh3 m0 = TorusWithHole(out EdgeLoop l0);
-            var old = new SmoothedHoleFill(m0, l0) { TargetEdgeLength = MeanEdge(l0), FallBackToConstrained = false };
+            var old = new SmoothedHoleFill(m0, l0) { KeepSurroundings = false, TargetEdgeLength = MeanEdge(l0), FallBackToConstrained = false };
             Assert.False(old.Apply());                        // the reproducer of #3208
             Assert.False(old.ConstrainedFallbackUsed);
             Assert.Equal(8, new MeshBoundaryLoops(m0).Loops[0].VertexCount);
 
             DMesh3 m = TorusWithHole(out EdgeLoop l);
             int[] loopVertices = l.Vertices.ToArray();
-            var f = new SmoothedHoleFill(m, l) { TargetEdgeLength = MeanEdge(l) };
+            var f = new SmoothedHoleFill(m, l) { KeepSurroundings = false, TargetEdgeLength = MeanEdge(l) };
             Assert.True(f.Apply());
             Assert.True(f.ConstrainedFallbackUsed);
             AssertClosedManifold(m);
@@ -333,7 +333,7 @@ namespace geometry3Sharp.Tests
         public void Fallback_NotUsedWithOffset()
         {
             DMesh3 m = TorusWithHole(out EdgeLoop l);
-            var f = new SmoothedHoleFill(m, l) { TargetEdgeLength = MeanEdge(l), OffsetDistance = 0.01, OffsetDirection = Vector3d.AxisZ };
+            var f = new SmoothedHoleFill(m, l) { KeepSurroundings = false, TargetEdgeLength = MeanEdge(l), OffsetDistance = 0.01, OffsetDirection = Vector3d.AxisZ };
             f.Apply();
             Assert.False(f.ConstrainedFallbackUsed);
         }
@@ -343,7 +343,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = TorusWithHole(out EdgeLoop l);
             var before = new DMesh3(m);
-            var f = new SmoothedHoleFill(m, l) { TargetEdgeLength = MeanEdge(l), FallBackToConstrained = false };
+            var f = new SmoothedHoleFill(m, l) { KeepSurroundings = false, TargetEdgeLength = MeanEdge(l), FallBackToConstrained = false };
             Assert.False(f.Apply());
             Assert.Equal(before.TriangleCount, m.TriangleCount);
             Assert.Equal(before.VertexCount, m.VertexCount);
@@ -365,7 +365,7 @@ namespace geometry3Sharp.Tests
         public void Reuse_TheOutputsAreThoseOfTheLastApply()
         {
             DMesh3 torus = TorusWithHole(out EdgeLoop l), lossy = Lossy(), again = TorusWithHole(out EdgeLoop l2), fresh = TorusWithHole(out EdgeLoop l3);
-            var f = new SmoothedHoleFill(torus, l) { TargetEdgeLength = MeanEdge(l) };
+            var f = new SmoothedHoleFill(torus, l) { KeepSurroundings = false, TargetEdgeLength = MeanEdge(l) };
             Assert.True(f.Apply());
             Assert.True(f.ConstrainedFallbackUsed); Assert.False(f.VolumeGuardRetried); Assert.Equal(0, f.VolumeChange);
             f.Mesh = lossy; f.FillLoop = new MeshBoundaryLoops(lossy)[0]; f.TargetEdgeLength = 0.2;
@@ -374,7 +374,7 @@ namespace geometry3Sharp.Tests
             f.Mesh = again; f.FillLoop = l2; f.TargetEdgeLength = MeanEdge(l2);
             Assert.True(f.Apply());
             Assert.True(f.ConstrainedFallbackUsed); Assert.False(f.VolumeGuardRetried); Assert.Equal(0, f.VolumeChange);
-            Assert.True(new SmoothedHoleFill(fresh, l3) { TargetEdgeLength = MeanEdge(l3) }.Apply());
+            Assert.True(new SmoothedHoleFill(fresh, l3) { KeepSurroundings = false, TargetEdgeLength = MeanEdge(l3) }.Apply());
             Assert.Equal(fresh.TriangleCount, again.TriangleCount);
             Assert.Equal(Volume(fresh), Volume(again));
         }
@@ -424,7 +424,7 @@ namespace geometry3Sharp.Tests
 
             // and through the public options
             DMesh3 p = PunchedBox(seed, out EdgeLoop lp);
-            var f = new SmoothedHoleFill(p, lp) { TargetEdgeLength = MeanEdge(lp) };
+            var f = new SmoothedHoleFill(p, lp) { KeepSurroundings = false, TargetEdgeLength = MeanEdge(lp) };
             if (f.Apply() && (f.VolumeGuardRetried || f.ConstrainedFallbackUsed)) Assert.False(SmoothedHoleFill.HasSliver(p, f.FillTriangles));
         }
 

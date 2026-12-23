@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using g3;
@@ -81,6 +82,7 @@ namespace gs
             public double Largest, Bound;
             public readonly List<Vector3d> Open = new List<Vector3d>();
             public long Patches;
+            public Func<Vector3d, bool> Nearby;      // (if set: only the patches there are searched, the others are known to be covered)
             public bool Cancelled;
             readonly long limit;
             readonly Func<bool> cancelF;
@@ -97,10 +99,11 @@ namespace gs
             bool open(Vector3d p, Vector3d n, double size, double error, bool onPatch, ref bool sided)
             {
                 if (Cancelled) return false;
+                Vector3d y = p + ad * n;
+                if (Nearby != null && !sided && !Nearby(y)) return false;
                 if ((++Patches & 1023) == 0 && cancelF()) { Cancelled = true; return false; }
                 bool capped = Patches > limit;
                 double r = size + error + slack;
-                Vector3d y = p + ad * n;
                 if (r < tol && result.FindNearestTriangle(y, tol - r) != DMesh3.InvalidID) return false;
                 double deep = ad + 0.5 * step, r2 = r * (1 + step / ad);
                 Vector3d y2 = p + (ad + step) * n;
@@ -201,7 +204,7 @@ namespace gs
         static double face_error(double error, double ad, double longest) { return 3 * error * (ad + 2 * longest) + 1e-15 * longest + 1e-14 * ad; }
         const double NeedleError = 1.0 / 2048;      // (in cells: small against the smallest patch)
 
-        internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, double block = 512)
+        internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, Func<Vector3d, bool> nearby = null, double block = 512)
         {
             double ad = Math.Abs(d), sign = d < 0 ? -1 : 1;
             var resultTree = new DMeshAABBTree3(result, true);
@@ -231,7 +234,7 @@ namespace gs
             long limit = (long)(PatchesPerFirst * Math.Max(block, 512));
             Action<int> one = (blk) => {
                 if (cancelF()) return;
-                var s = new PatchSearch(tree, resultTree, d, h, tol, limit, cancelF);
+                var s = new PatchSearch(tree, resultTree, d, h, tol, limit, cancelF) { Nearby = nearby };
                 for (int k = starts[blk]; k < starts[blk + 1]; ++k) {
                     PatchRows w = items[k];
                     if (w.Element < nt) cover_face(input, tids[w.Element], sign, ad, h, w.From, w.To, s);
@@ -346,11 +349,35 @@ namespace gs
                 search.Vertex(c, spokes, new Vector3d((o & 1) == 0 ? 1 : -1, 0, 0), new Vector3d(0, (o & 2) == 0 ? 1 : -1, 0), new Vector3d(0, 0, (o & 4) == 0 ? 1 : -1));
         }
 
+        // the cells of the triangles that were not certified in a rejected round, with the 26 around each: they join the finer ones when it is repeated
+        sealed class RejectedCells
+        {
+            const int MaxRepeats = 3;
+            readonly HashSet<long> keys = new HashSet<long>(EdgeKeyComparer.Instance);
+            readonly List<Vector3i> all = new List<Vector3i>();
+            int factor, repeats;
+            // adds bad, and gives all of the cells back in it; true: some are new, so that the round at the factor F is worth repeating
+            public bool Add(List<Vector3i> bad, int F)
+            {
+                if (F != factor) { factor = F; repeats = 0; }
+                int before = all.Count;
+                foreach (Vector3i c in bad)
+                    for (int q = 0; q < 27; ++q) {
+                        var o = new Vector3i(c.x - 1 + q % 3, c.y - 1 + (q / 3) % 3, c.z - 1 + q / 9);
+                        if (o.x >= 0 && o.y >= 0 && o.z >= 0 && keys.Add(pack(o.x, o.y, o.z))) all.Add(o);
+                    }
+                bad.Clear();
+                bad.AddRange(all);
+                return all.Count > before && ++repeats <= MaxRepeats;
+            }
+        }
+
         // One contour with the cells around the missing points (and those of prior) at h / F; null: rejected. The region grows through every coarse face that the
         // finer surface crosses where the coarse grid sees no crossing, so that the transition to the coarse cells joins the same surface on both sides
-        DMesh3 refine_missing(DualContouring dc, Func<Vector3i, double> nodeValue, Vector3d origin, double h, DMeshAABBTree3 tree, DMesh3 input, DMesh3 first,
-            List<Vector3d> missing, List<Vector3i> badCells, double d, double tol, int F, ref List<Vector3i> region, ref double dev, ref int unc)
+        DMesh3 refine_missing(DualContouring dc, LocalBase local, Func<Vector3i, double> nodeValue, Vector3d origin, double h, DMeshAABBTree3 tree, DMesh3 input, DMesh3 first,
+            List<Vector3d> missing, List<Vector3i> badCells, double d, double tol, int F, ref List<Vector3i> region, ref double dev, ref int unc, ref bool free, out Func<Vector3d, bool> nearby)
         {
+            nearby = null;
             double ad = Math.Abs(d), hf = h / F;
             int log2F = F == 2 ? 1 : F == 4 ? 2 : 3;
             Func<Vector3i, double> fine = fine_node_value(tree, nodeValue, origin, h, d, F);
@@ -414,29 +441,104 @@ namespace gs
             if (!any) return null;
             Comparison<Vector3i> order = (a, b) => a.z != b.z ? a.z.CompareTo(b.z) : (a.y != b.y ? a.y.CompareTo(b.y) : a.x.CompareTo(b.x));
             cells.Sort(order); fineCells.Sort(order);
+            int unc2 = 0; double dev2 = 0;
+            var bad = new List<Vector3d>();
+            RefineRejectReason = "";
+            DMesh3 joined = refine_local(local, origin, h, tree, input, first, cells, fineCells, fine, d, tol, F, ref dev2, ref unc2, bad, out nearby);
+            if (CancelF() || RefineRejectReason != "") return null;
+            if (joined != null) {
+                next_cells(bad, origin, h, badCells);
+                if (!(dev2 <= Math.Max(tol, dev))) { RefineRejectReason = "bound not lower"; return null; }
+                dev = dev2; unc = unc2; region = cells; free = local.CoarseFree;
+                return joined;
+            }
             dc.SetRefinement(F, cells, fineCells, fine);
             dc.Generate();
             DMesh3 second = dc.Mesh;
             if (CancelF()) return null;
+            collapse_flat(second, 0);
             string reject = refined_reject_reason(dc, first, second, SelfIntersectionFree);
             if (reject != "") { RefineRejectReason = reject; return null; }
-            int unc2;
-            var bad = new List<int>();
-            double dev2 = band_deviation(input, tree, second, d, tol, MaxBandSplitDepth, UseParallel, out unc2, bad, ExtraCertifyDepth, CancelF);
-            // the cells of triangles that are not certified join the next, finer region
-            badCells.Clear();
-            foreach (int tid in bad) {
-                Index3i t = second.GetTriangle(tid);
-                for (int k = 0; k < 3; ++k) {
-                    Vector3d v = second.GetVertex(t[k]);
-                    var c = new Vector3i((int)Math.Floor((v.x - origin.x) / h), (int)Math.Floor((v.y - origin.y) / h), (int)Math.Floor((v.z - origin.z) / h));
-                    if (badCells.Count == 0 || badCells[badCells.Count - 1] != c) badCells.Add(c);
-                }
-            }
+            var badTids = new List<int>();
+            dev2 = band_deviation(input, tree, second, d, tol, MaxBandSplitDepth, UseParallel, out unc2, badTids, ExtraCertifyDepth, CancelF);
+            add_corners(second, badTids, bad);
+            next_cells(bad, origin, h, badCells);
             if (!(dev2 <= Math.Max(tol, dev))) { RefineRejectReason = "bound not lower"; return null; }
-            dev = dev2; unc = unc2; region = cells;
+            dev = dev2; unc = unc2; region = cells; free = dc.SelfIntersectionFree;
             return second;
         }
+
+        // A flat triangle (below twice the area that NotCleanReason calls degenerate) with a short edge, one or two in a million of the finest ones: the edge is collapsed where the
+        // triangles around it keep their side and area and meet nothing new. Only among the triangles from tid from on; where it is not possible the triangle stays, and the round is rejected
+        internal static int collapse_flat(DMesh3 mesh, int from)
+        {
+            double diag = mesh.GetBounds().DiagonalLength, floor = 2e-12 * diag * diag;
+            int collapsed = 0;
+            foreach (int t in mesh.TriangleIndices().Where(t => t >= from && mesh.GetTriArea(t) < floor).ToArray()) {
+                if (!mesh.IsTriangle(t) || !(mesh.GetTriArea(t) < floor)) continue;
+                Index3i v = mesh.GetTriangle(t);
+                int k = 0;
+                for (int i = 1; i < 3; ++i)
+                    if (mesh.GetVertex(v[i]).DistanceSquared(mesh.GetVertex(v[(i + 1) % 3])) < mesh.GetVertex(v[k]).DistanceSquared(mesh.GetVertex(v[(k + 1) % 3]))) k = i;
+                if (collapse_into(mesh, v[k], v[(k + 1) % 3], from, floor) || collapse_into(mesh, v[(k + 1) % 3], v[k], from, floor)) ++collapsed;
+            }
+            return collapsed;
+        }
+
+        // moves the triangles of vertex gone to vertex keep, if they stay as they are but for that small step
+        static bool collapse_into(DMesh3 mesh, int keep, int gone, int from, double floor)
+        {
+            Vector3d p = mesh.GetVertex(keep);
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            foreach (int t in mesh.VtxTrianglesItr(gone)) {
+                if (t < from) return false;
+                Index3i v = mesh.GetTriangle(t);
+                if (v.a == keep || v.b == keep || v.c == keep) continue;
+                Vector3d a = mesh.GetVertex(v.a), b = mesh.GetVertex(v.b), c = mesh.GetVertex(v.c);
+                Vector3d a2 = v.a == gone ? p : a, b2 = v.b == gone ? p : b, c2 = v.c == gone ? p : c;
+                Vector3d n = (b - a).Cross(c - a), n2 = (b2 - a2).Cross(c2 - a2);
+                if (!(0.5 * n2.Length >= floor && n.Dot(n2) > 0.5 * n.Length * n2.Length)) return false;
+                box.Contain(a2); box.Contain(b2); box.Contain(c2);
+            }
+            // the triangles near the moved ones, with these in their new place: nothing may cross there
+            var part = new DMesh3();
+            var map = new Dictionary<int, int>();
+            foreach (int t in mesh.TriangleIndices()) {
+                Index3i v = mesh.GetTriangle(t);
+                AxisAlignedBox3d b = mesh.GetTriBounds(t);
+                // (not Intersects, which is false where they only touch: a moved triangle that lay in the plane of a side of the box)
+                if (b.Min.x > box.Max.x || b.Max.x < box.Min.x || b.Min.y > box.Max.y || b.Max.y < box.Min.y || b.Min.z > box.Max.z || b.Max.z < box.Min.z) continue;
+                for (int i = 0; i < 3; ++i) if (v[i] == gone) v[i] = keep;
+                if (v.a == v.b || v.b == v.c || v.c == v.a) continue;
+                for (int i = 0; i < 3; ++i) {
+                    int id;
+                    if (!map.TryGetValue(v[i], out id)) map[v[i]] = id = part.AppendVertex(mesh.GetVertex(v[i]));
+                    v[i] = id;
+                }
+                if (part.AppendTriangle(v) < 0) return false;
+            }
+            if (MeshRepairMetrics.HasSelfIntersections(part)) return false;
+            DMesh3.EdgeCollapseInfo info;
+            return mesh.CollapseEdge(keep, gone, out info) == MeshResult.Ok;
+        }
+
+        static void add_corners(DMesh3 mesh, List<int> tids, List<Vector3d> corners)
+        {
+            foreach (int tid in tids) {
+                Index3i t = mesh.GetTriangle(tid);
+                for (int k = 0; k < 3; ++k) corners.Add(mesh.GetVertex(t[k]));
+            }
+        }
+        // the cells of the corners of triangles that are not certified: they join the next, finer region
+        static void next_cells(List<Vector3d> corners, Vector3d origin, double h, List<Vector3i> cells)
+        {
+            cells.Clear();
+            foreach (Vector3d v in corners) {
+                Vector3i c = cell_at(v, origin, h);
+                if (cells.Count == 0 || cells[cells.Count - 1] != c) cells.Add(c);
+            }
+        }
+        static Vector3i cell_at(Vector3d v, Vector3d origin, double h) { return new Vector3i((int)Math.Floor((v.x - origin.x) / h), (int)Math.Floor((v.y - origin.y) / h), (int)Math.Floor((v.z - origin.z) / h)); }
 
         // the fine cells of the cube of size^3 fine cells at lo with a sign change; F = d - sd is 1-Lipschitz, so a cube whose centre is farther from the offset surface than its half diagonal has none
         internal static void crossed_fine_cells(DMeshAABBTree3 tree, Func<Vector3i, double> fine, Vector3d origin, double h, double ad, Vector3i lo, int size, int F, List<Vector3i> found, ref long evaluations)
