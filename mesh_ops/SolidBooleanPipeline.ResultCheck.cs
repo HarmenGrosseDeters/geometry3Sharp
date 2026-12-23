@@ -443,14 +443,15 @@ namespace gs
                 foreach (Group g in merged)
                     if (g.Triangles >= 4 && !(singles && g.Parts.Count == 1))
                         groups.Add(g);
-                if (singles && open.Exists(g => g.Triangles >= 4 && g.Flat)) {
-                    // (once more with the flat ones looking farther: the walls of a box with gaps between them. Beside the groups above, not in their place: in a larger group a lost part shows less)
-                    foreach (Group g in open)
-                        if (g.Triangles >= 4 && g.Flat)
-                            g.Reach.Expand(LooseReach * g.Size);
+                List<Group> flat = singles ? open.FindAll(g => g.Triangles >= 4 && g.Flat) : new List<Group>();
+                if (flat.Count > 1) {
+                    // (once more the flat ones alone, looking farther: the walls of a box with gaps between them, also beside a larger body. Beside the groups above, not in their place: in a
+                    // larger group a lost part shows less)
+                    foreach (Group g in flat)
+                        g.Reach.Expand(LooseReach * g.Size);
                     var known = new HashSet<(List<int>, int)>(merged.ConvertAll(g => (first(g), g.Parts.Count)));
-                    foreach (Group g in Merged(open, MaxBoxTests))
-                        if (!known.Contains((first(g), g.Parts.Count)))
+                    foreach (Group g in Merged(flat, MaxBoxTests))
+                        if (g.Parts.Count > 1 && !known.Contains((first(g), g.Parts.Count)))
                             groups.Add(g);
                 }
                 return groups;

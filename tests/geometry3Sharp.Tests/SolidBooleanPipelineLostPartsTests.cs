@@ -113,6 +113,14 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(Run(given, big, Ops.Intersection).LostParts, Run(given, big, Ops.Intersection, null, true).LostParts);
             }
             Assert.Equal(0, Run(Join(Box(0, 10), Walls(at, 0.5, 0.1, 1)), big, Ops.Intersection).LostParts);
+            // beside a body with a hole, which the walls touch: with the body in one group a box this small does not count
+            DMesh3 body = Box(0, 10);
+            body.RemoveTriangle(3);
+            var by = new Vector3d(10.5, 5, 5);
+            foreach (double gap in new[] { 0.001, 0.03 }) {
+                Assert.Equal(1, Run(Join(body, Walls(by, 0.5, gap)), big, Ops.Intersection).LostParts);
+                Assert.Equal(0, Run(Join(body, Walls(by, 0.5, gap)), Join(Box(0, 10), Box(by - 0.5 * Vector3d.One, by + 0.5 * Vector3d.One)), Ops.Intersection).LostParts);
+            }
         }
 
         // the walls by themselves and once together, whether they are close or not; other open parts are not joined across such a gap
