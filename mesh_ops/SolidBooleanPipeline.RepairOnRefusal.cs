@@ -395,13 +395,20 @@ namespace gs
             CheckMs = watch.Elapsed.TotalMilliseconds;
             // (run branch only: the check with the full sums, up to 12 s, must count the same)
             CheckSame = null;
-            if (check != null && given.Exists(m => new ResultCheck.WindingNumber(ResultCheck.Reading(m)).Fast)) {
+            string files = "";
+            bool many = false;
+            foreach (DMesh3 g in given) {
+                var c0 = new DMeshAABBTree3(ResultCheck.Reading(g), true).GetExactWindingCache();
+                many |= Math.Min(c0.BoundaryCount, c0.TriangleCount) >= ResultCheck.WindingNumber.FastTerms;
+                files += " " + (new ResultCheck.WindingNumber(ResultCheck.Reading(g)).Fast ? "fast" : "full") + ":" + c0.TriangleCount + "/" + c0.BoundaryCount;
+            }
+            if (check != null && many) {
                 using (var limit = System.Threading.CancellationTokenSource.CreateLinkedTokenSource(Cancellation)) {
-                    limit.CancelAfter(12000);
+                    limit.CancelAfter(60000);
                     watch.Restart();
                     ResultCheck full = ResultCheck.Run(given, Operation, Result, RepairOnRefusalMaxResultError, limit.Token, fastTerms: int.MaxValue);
                     Func<ResultCheck, string> text = c => string.Join(",", c.Solid, c.Wrong, c.FileSolid, c.FileWrong, c.FileAny, c.FileClear, c.ClearSolid, c.ClearWrong, c.ClearInsideOut, c.LostParts, c.NothingByBoxes);
-                    CheckSame = full == null ? "slow" : text(full) == text(check) ? "same" : "DIFFERS " + text(check) + " full " + text(full);
+                    CheckSame = (full == null ? "slow" : text(full) == text(check) ? "same" : "DIFFERS " + text(check) + " full " + text(full)) + " |" + files;
                     CheckFullMs = watch.Elapsed.TotalMilliseconds;
                 }
             }
