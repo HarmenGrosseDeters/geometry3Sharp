@@ -58,7 +58,7 @@ Pick any folder on a drive with room. In PowerShell, with `E:\bench` as an examp
 ```
 git clone https://github.com/HarmenGrosseDeters/geometry3Sharp.git E:\bench\src
 git -C E:\bench\src checkout --detach <commit>
-python -I E:\bench\src\tools\local_pairs.py --work E:\bench\run --jobs 6 --push
+python -I E:\bench\src\tools\local_pairs.py --work E:\bench\run --jobs 3 --push
 ```
 
 The work folder holds the models, the temporary files and the package caches; the clone holds the build output. The .NET SDK

@@ -34,6 +34,20 @@ def scrub(value):
     return text
 
 
+def for_upload(value):
+    """a row as it leaves the machine: of the output of a crashed process only the names of the exceptions, because end_to_end.py cuts that text to its
+    last characters and so can cut a path in the middle, where scrub does not see it"""
+    if isinstance(value, dict):
+        crash = value.get("status") == "crash"
+        return {k: names_only(v) if k == "error" or (k == "why" and crash) or (k == "prepare" and isinstance(v, str)) else for_upload(v) for k, v in value.items()}
+    return [for_upload(v) for v in value] if isinstance(value, list) else scrub(value)
+
+
+def names_only(text):
+    found = re.findall(r"\b[A-Z][A-Za-z]*(?:Exception|Error|Expired)\b", str(text))
+    return " ".join(["crash"] * str(text).startswith("crash") + list(dict.fromkeys(found))) or "crash"
+
+
 def rows_in(path):
     """the complete rows of a rows file (a line cut off by an interruption is left out)"""
     rows = []
@@ -53,10 +67,12 @@ def write_lines(path, lines):
 
 
 def failed(row):
-    """a row without a full answer: an error, a timeout or a crash, which load or the memory limit can cause"""
-    if "error" in row or str(row.get("prepare", "")).startswith("crash"):
+    """a row without a full answer: an error, a timeout, a crash, memory that ran out or a result that was not checked, which load or the memory limit can cause.
+    (EndToEndBoolean catches an OutOfMemoryException and reports the operation as refused)"""
+    if "error" in row or str(row.get("prepare", "")).startswith("crash") or "OutOfMemory" in json.dumps(row):
         return True
-    return any(isinstance(r, dict) and r.get("status") in ("timeout", "crash") for p in row.get("paths", {}).values() for r in p.values())
+    return any(isinstance(r, dict) and (r.get("status") in ("timeout", "crash") or (r.get("status") == "ok" and "defects" not in r))
+               for p in row.get("paths", {}).values() for r in p.values())
 
 
 def sh(cmd, **kw):
@@ -132,10 +148,11 @@ def push(work, result, sha):
         shutil.rmtree(d, onerror=lambda f, p, e: (os.chmod(p, 0o700), f(p)))    # (git objects are read-only on Windows)
     shutil.copytree(result, os.path.join(d, "web-pairs"))
     url = sh(["git", "-C", REPO, "remote", "get-url", "origin"]).strip()
-    git = ["git", "-C", d, "-c", "user.name=geometry3Sharp CI", "-c", "user.email=ci@example.invalid", "-c", "commit.gpgsign=false"]
+    git = ["git", "-C", d, "-c", "commit.gpgsign=false"]
     sh(git + ["init", "-q"])
     sh(git + ["add", "web-pairs"])
-    sh(git + ["commit", "-q", "-m", f"web pairs: local result for {sha[:8]}"])
+    who = {f"GIT_{r}_{k}": v for r in ("AUTHOR", "COMMITTER") for k, v in (("NAME", "geometry3Sharp CI"), ("EMAIL", "ci@example.invalid"))}      # (before any setting of git)
+    sh(git + ["commit", "-q", "-m", f"web pairs: local result for {sha[:8]}"], env=dict(os.environ, **who))
     branch = f"runs/web-pairs-{sha[:8]}-{int(time.time())}"
     sh(git + ["push", "-q", url, f"HEAD:refs/heads/{branch}"])
     print("pushed to branch", branch)
@@ -158,6 +175,8 @@ def main(argv=None):
         sys.exit("the .NET 10 SDK is needed")
     os.environ.update(keep_in(work), DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1")
     sha = sh(["git", "-C", REPO, "rev-parse", "HEAD"]).strip()
+    if sh(["git", "-C", REPO, "status", "--porcelain", "--untracked-files=no"]).strip():
+        sys.exit("the checkout has local changes, so the result would not belong to its commit")
     for d in ("cases", "data/meshes", "result"):
         os.makedirs(os.path.join(work, d), exist_ok=True)
     mark = os.path.join(work, "commit")
@@ -175,6 +194,8 @@ def main(argv=None):
         write_lines(os.path.join(work, "result", "canary-failed.txt"), [scrub((canary.stdout + canary.stderr)[-20000:])])
         sys.exit("STOPPED, canary wrong. Send result/canary-failed.txt from the work folder.")
     print("canary: ok")
+    if os.path.exists(os.path.join(work, "result", "canary-failed.txt")):
+        os.remove(os.path.join(work, "result", "canary-failed.txt"))      # (of an earlier start; it would be pushed with the result)
 
     data, cases_file = os.path.join(work, "data"), os.path.join(work, "cases.jsonl")
     if not os.path.exists(cases_file):
@@ -182,18 +203,20 @@ def main(argv=None):
         os.replace(cases_file + ".tmp", cases_file)
     cases = {c["pair"]: c for c in rows_in(cases_file)}
     print(f"fetching the models of {len(cases)} pairs ...", flush=True)
+    lost = set()      # (not measured: a failed download says nothing about the library; the same command tries it again)
     for n, (i, c) in enumerate(sorted(cases.items()), 1):
         path = os.path.join(work, "cases", f"{i}.case")
         write_lines(path, [json.dumps(c)])
         if not rows_in(os.path.join(work, "cases", f"{i}.rows")):
             p = subprocess.run([python, E2E, "fetch", data, path], capture_output=True, text=True, errors="replace")
             if p.returncode != 0:
+                lost.add(i)
                 print(f"pair {i}: a model could not be fetched")
         if n % 20 == 0:
             print(f"  {n}/{len(cases)}", flush=True)
 
     done = lambda i: bool(rows_in(os.path.join(work, "cases", f"{i}.rows")))
-    todo = [i for i in sorted(cases) if not done(i)]
+    todo = [i for i in sorted(cases) if not done(i) and i not in lost]
     pilot, rest = todo[:5], todo[5:]
     phase(python, work, pilot, a.jobs, a.timeout, HEAP_PARALLEL, "pilot")
     broken = [r for i in pilot for r in rows_in(os.path.join(work, "cases", f"{i}.rows")) if "error" in r or "paths" not in r]
@@ -203,7 +226,7 @@ def main(argv=None):
 
     alone = os.path.join(work, "alone.txt")      # the pairs that had their second try
     tried = set(open(alone).read().split()) if os.path.exists(alone) else set()
-    again = [i for i in sorted(cases) if str(i) not in tried and (not done(i) or any(map(failed, rows_in(os.path.join(work, "cases", f"{i}.rows")))))]
+    again = [i for i in sorted(cases) if i not in lost and str(i) not in tried and (not done(i) or any(map(failed, rows_in(os.path.join(work, "cases", f"{i}.rows")))))]
     if again:
         print(f"{len(again)} pairs without a full answer run again, one at a time")
         for i in again:
@@ -215,7 +238,7 @@ def main(argv=None):
     rows = [r for i in sorted(cases) for r in rows_in(os.path.join(work, "cases", f"{i}.rows"))]
     result = os.path.join(work, "result")
     rows_file = os.path.join(result, "rows.jsonl")
-    write_lines(rows_file, [json.dumps(scrub(r)) for r in rows])
+    write_lines(rows_file, [json.dumps(for_upload(r)) for r in rows])
     summary = sh([python, E2E, "summary", rows_file], env=dict(os.environ, PYTHONUTF8="1"))
     sys.path.insert(0, os.path.dirname(E2E))
     import end_to_end as e      # (its top-level imports are the standard library)
@@ -226,8 +249,8 @@ def main(argv=None):
     write_lines(os.path.join(result, "summary.txt"), [scrub(l) for l in head + [""] + summary.splitlines()])
     missing = [i for i in sorted(cases) if not done(i)]
     write_lines(os.path.join(result, "commit.txt"), [f"library and scripts {sha}", f"web pairs (objaverse-all) 0 to {a.pairs - 1}, pose random",
-                f"pairs without a row: {missing}", "canary: ok", f"logical CPUs {os.cpu_count()}, {a.jobs} pairs at a time, {platform.system()}",
-                "times are not comparable with the runners"])
+                f"pairs without a row (not measured): {missing}", "canary: ok", f"logical CPUs {os.cpu_count()}, {a.jobs} pairs at a time, {platform.system()}",
+                "a pair without a full answer had a second try alone, which a runner does not give", "times are not comparable with the runners"])
     shutil.rmtree(data, ignore_errors=True)
     print("\n" + "\n".join(head))
     print("result folder: result/ in the work folder")
