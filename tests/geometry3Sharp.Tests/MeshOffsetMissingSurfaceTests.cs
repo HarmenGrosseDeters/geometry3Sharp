@@ -1132,7 +1132,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = BlockWithPlate(0.4);
             var o = new MeshOffset(m, -Ad) { RefineMissingSurface = true };
-            o.CancelF = () => o.PhaseMilliseconds.ContainsKey("missing");
+            o.CancelF = () => o.PhaseMilliseconds.ContainsKey("band");
             Assert.False(o.Compute());
             Assert.Equal(MeshOffset.Status.Cancelled, o.ResultStatus);
             Assert.Null(o.Result);
