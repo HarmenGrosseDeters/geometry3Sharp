@@ -429,6 +429,173 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Theory]
+        [InlineData(4, 600)]
+        [InlineData(4, 4000)]
+        [InlineData(5, 1000)]
+        public void AWholeThinPin_IsNotDamagedWithSuccess_BesideAPartFarAway(int edgeVertices, double distance)
+        {
+            // both parts are undamaged; the far one is loose triangles, so that the repair runs. Before the limits per part this was refused with the pin whole, or the pin kept 96 %;
+            // with them the second exact run took small triangles of the pin away and passed
+            const double half = 3e-4;
+            DMesh3 mesh = Box(Vector3d.Zero, new Vector3d(1, half, half), edgeVertices);
+            MeshEditor.Append(mesh, Soup(Box(new Vector3d(0.6, 0.64, 0.48) * distance, new Vector3d(1, 0.5, 0.03), 2)));
+
+            var repair = new MeshRobustRepair(mesh);
+            bool ok = repair.Apply();
+            var tree = new DMeshAABBTree3(repair.Mesh, true);
+            int solid = Enumerable.Range(0, 100).Count(i => tree.WindingNumber(new Vector3d(-0.97 + 1.94 * i / 99, 0.3 * half, 0.2 * half)) > 0.5);
+            Assert.True(ok == false || solid >= 95, $"success with {solid} % of the pin");
+            if (ok == false)
+                Assert.NotEqual("", repair.ResultReason);
+        }
+
+        // a whole pin 2 long (EdgeVertices per edge) and loose triangles of a box far away, so that the repair runs
+        static DMesh3 PinScene(int edgeVertices, double half, double distance, double angle)
+        {
+            DMesh3 mesh = Box(Vector3d.Zero, new Vector3d(1, half, half), edgeVertices);
+            foreach (int v in mesh.VertexIndices())
+                mesh.SetVertex(v, PinTurn(angle) * mesh.GetVertex(v));
+            MeshEditor.Append(mesh, Soup(Box(new Vector3d(0.6, 0.64, 0.48) * distance, new Vector3d(1, 0.5, 0.03), 2)));
+            return mesh;
+        }
+
+        static Quaterniond PinTurn(double angle) { return new Quaterniond(new Vector3d(0.3, 1, 0.2).Normalized, angle); }
+
+        // of 100 points along the pin, those that are solid
+        static int PinSolid(DMesh3 m, double half, double angle, double scale = 1)
+        {
+            var tree = new DMeshAABBTree3(m, true);
+            return Enumerable.Range(0, 100).Count(i => tree.WindingNumber(scale * (PinTurn(angle) * new Vector3d(-0.97 + 1.94 * i / 99, 0.3 * half, 0.2 * half))) > 0.5);
+        }
+
+        // where the limits of the part give a clean result that lost some of a part, those of the scene run too, and the better of both is taken
+        [Theory]
+        [InlineData(3, 1e-4, 600, 33, 65)]      // after the repair stage: 14 with the limits of the part, 69 with those of the scene
+        [InlineData(4, 1e-4, 100, 33, 20)]      // after the exact step: 0 and 23
+        public void AThinPin_KeepsWhatTheLimitsOfTheSceneKeep(int edgeVertices, double half, double distance, double angle, int atLeast)
+        {
+            var repair = new MeshRobustRepair(PinScene(edgeVertices, half, distance, angle));
+            for (int run = 0; run < 2; ++run) {
+                Assert.True(repair.Apply(), repair.ResultReason);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
+                Assert.InRange(PinSolid(repair.Mesh, half, angle), atLeast, 100);
+                Assert.Contains("partlimits_part_solid", repair.PhaseMilliseconds.Keys);
+                // (a second Apply() starts with the limits of the part again)
+                repair.Mesh = PinScene(edgeVertices, half, distance, angle);
+            }
+        }
+
+        // the limits of the part give a clean result with two thirds of the pin, those of the scene a refusal with the whole pin in the returned mesh
+        [Fact]
+        public void AThinPin_IsRefusedWhole_RatherThanAcceptedDamaged()
+        {
+            var repair = new MeshRobustRepair(PinScene(3, 2e-4, 600, 0));
+            Assert.False(repair.Apply());
+            Assert.Equal(MeshRobustRepair.ScaleDisparity, repair.ResultReason);
+            Assert.Equal(100, PinSolid(repair.Mesh, 2e-4, 0));
+        }
+
+        // The second exact run removes small triangles by the limit of the scene. Its result does not stand where that limit ends in a refusal, also if the pin is whole here
+        [Fact]
+        public void WhatTheLimitsOfTheSceneRefuse_TheSecondExactRunDoesNotAccept()
+        {
+            var repair = new MeshRobustRepair(PinScene(4, 5e-4, 600, 0));
+            Assert.False(repair.Apply());
+            Assert.Equal(MeshRobustRepair.ScaleDisparity, repair.ResultReason);
+            Assert.Equal(100, PinSolid(repair.Mesh, 5e-4, 0));
+        }
+
+        // where the limits of the scene are no better, the result of the limits of the part stands, and the other pass counts in the phases and the work
+        [Fact]
+        public void WhereTheLimitsOfTheSceneAreNoBetter_TheFirstResultStands()
+        {
+            var repair = new MeshRobustRepair(PinScene(2, 1e-4, 600, 33));
+            Assert.True(repair.Apply(), repair.ResultReason);
+            Assert.InRange(PinSolid(repair.Mesh, 1e-4, 33), 70, 100);
+            Assert.Contains("part_solid", repair.PhaseMilliseconds.Keys);
+            Assert.Contains("scenelimits_repair", repair.PhaseMilliseconds.Keys);
+            Assert.DoesNotContain("partlimits_repair", repair.PhaseMilliseconds.Keys);
+            Assert.True(repair.RetryCountedWork > 0);
+
+            // (nothing lost: no other pass)
+            var whole = new MeshRobustRepair(Scene(0.0033, 600, true, 0));
+            Assert.True(whole.Apply(), whole.ResultReason);
+            Assert.Contains("part_solid", whole.PhaseMilliseconds.Keys);
+            Assert.DoesNotContain(whole.PhaseMilliseconds.Keys, k => k.StartsWith("scenelimits_") || k.StartsWith("partlimits_"));
+            Assert.Equal(0, whole.RetryCountedWork);
+        }
+
+        // a box with cracks, a ball in it, and a small box with cracks far away
+        static DMesh3 SceneWithTinyFarBox(int seed, int n, double crack, double far, int farN, double farHalf, double farCrack, bool split = false)
+        {
+            var rnd = new Random(seed);
+            DMesh3 box = Box(Vector3d.Zero, new Vector3d(1, 0.6, 0.4), n);
+            if (split) {
+                DMesh3.EdgeSplitInfo info;
+                Assert.Equal(MeshResult.Ok, box.SplitEdge(6, out info, 0.001));
+            }
+            DMesh3 mesh = Damaged(box, rnd, crack, 0, 0);
+            MeshEditor.Append(mesh, Ball(new Vector3d(0.1, 0.1, 0.02), 0.12, 4));
+            MeshEditor.Append(mesh, Damaged(Box(new Vector3d(far, 0, 0), farHalf * new Vector3d(1, 0.6, 0.4), farN), rnd, farCrack, 0, 0));
+            return mesh;
+        }
+
+        // the limits of the part lose the small box altogether: the points of its solid do not show it (it has cracks), the checks of the end of Apply() do, and those of the
+        // scene give a clean result with it
+        [Fact]
+        public void WhereAPartIsMissing_TheLimitsOfTheSceneDecide()
+        {
+            var repair = new MeshRobustRepair(SceneWithTinyFarBox(17, 4, 1e-7, 2500, 3, 0.005, 1e-5));
+            Assert.True(repair.Apply(), repair.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
+            Assert.True(new DMeshAABBTree3(repair.Mesh, true).WindingNumber(new Vector3d(2500, 0, 0)) > 0.5);
+            Assert.Contains("partlimits_part_solid", repair.PhaseMilliseconds.Keys);
+        }
+
+        // the limits of the scene give a clean mesh without the small box, which the end of Apply() refuses: a result of the other limits does not stand against that
+        [Fact]
+        public void WhereTheLimitsOfTheSceneMissAPart_TheirRefusalStands()
+        {
+            var repair = new MeshRobustRepair(SceneWithTinyFarBox(12, 2, 1e-6, 100, 2, 0.05, 2e-6, split: true));
+            Assert.False(repair.Apply());
+            Assert.Contains("part of the input is lost", repair.ResultReason);
+        }
+
+        // loose triangles that fit, no cracks: the repair's welded reading lost some of the plate, so the comparison is with the input as it is given
+        [Fact]
+        public void AThinPlate_IsComparedWithTheInput_NotWithItsReading()
+        {
+            const double half = 2e-5;
+            var rnd = new Random(10);
+            DMesh3 mesh = Damaged(Box(Vector3d.Zero, new Vector3d(1, 0.6, half), 3), rnd, 0, 0, 0);
+            MeshEditor.Append(mesh, Damaged(Box(new Vector3d(0, 0, 1.5), new Vector3d(1, 1, 0.5), 3), rnd, 0, 0, 0));
+            MeshEditor.Append(mesh, Soup(Box(new Vector3d(60, 64, 48), new Vector3d(1, 0.5, 0.03))));
+            var repair = new MeshRobustRepair(mesh);
+            Assert.True(repair.Apply(), repair.ResultReason);
+            var tree = new DMeshAABBTree3(repair.Mesh, true);
+            int solid = Enumerable.Range(0, 400).Count(i => tree.WindingNumber(new Vector3d(-0.97 + 1.94 * (i % 20) / 19, 0.57 * (-1 + 2 * (i / 20) / 19.0), 0.2 * half)) > 0.5);
+            Assert.InRange(solid, 180, 400);        // (219 of 400; 133 by the reading alone)
+        }
+
+        [Theory]
+        [MemberData(nameof(Names))]
+        public void Invariance_WhereBothLimitsRun(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            if (s.IsExact == false)
+                return;     // (what is left of a pin of 1e-4 depends on the rounding of a moved input; the exact frames must give the same bits)
+            foreach (int n in new int[] { 2, 3 }) {
+                DMesh3 input = PinScene(n, 1e-4, 600, 33);
+                var first = new MeshRobustRepair(new DMesh3(input));
+                var moved = new MeshRobustRepair(Invariance.Transformed(input, s));
+                Assert.True(first.Apply() && moved.Apply());
+                Assert.Equal(first.Mesh.TriangleCount, moved.Mesh.TriangleCount);
+                foreach (int v in first.Mesh.VertexIndices())
+                    Assert.Equal(first.Mesh.GetVertex(v) * s.Scale, moved.Mesh.GetVertex(v));
+            }
+        }
+
         // the share of points inside the plate, beyond the box, that are solid in m
         static double PlateShare(DMesh3 m, double half, double angle)
         {

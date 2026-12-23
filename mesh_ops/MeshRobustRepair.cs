@@ -1639,6 +1639,7 @@ namespace gs
         {
             bool ok;
             sceneLimits = false;
+            raisedResult = null;
             lostPartCheckedInput = null;
             lostPartCheckedMesh = null;
             lostPartCheckedStamp = 0;
@@ -1663,6 +1664,7 @@ namespace gs
             } finally {
                 asGivenCandidates.Clear();
                 lostPartInput = null;
+                raisedResult = null;
                 lostPartCheckedInput = null;
                 lostPartCheckedMesh = null;
                 lostPartCheckedStamp = 0;
@@ -1709,6 +1711,7 @@ namespace gs
             c.inputSolidOf = null;
             c.lostFarRejected = false;
             c.lostPartInput = null;
+            c.raisedResult = null;
             c.lostPartCheckedInput = null;
             c.lostPartCheckedMesh = null;
             c.lostPartCheckedStamp = 0;
@@ -1977,6 +1980,12 @@ namespace gs
             MeshRobustRepair c = retry_instance(input, coreInputWasGiven, 1);
             c.sceneLimits = true;
             bool ok = c.apply_core();
+            take_over_scene_limits(c);
+            return ok;
+        }
+
+        void take_over_scene_limits(MeshRobustRepair c)
+        {
             // (the phases of the attempt before become "partlimits_" + name; the pre_ steps before the stages stay)
             foreach (string name in new List<string>(PhaseMilliseconds.Keys)) {
                 if (name.StartsWith("pre_", StringComparison.Ordinal) || name.StartsWith("attempt1_", StringComparison.Ordinal))
@@ -1986,7 +1995,55 @@ namespace gs
             }
             adopt_retry(c, "");
             phase_timer.Restart();     // (the time of the copy is in its phases)
-            return ok;
+        }
+
+        // a separate part of the input is not in res: what the checks at the end of Apply() refuse
+        bool misses_a_part(DMesh3 input, DMesh3 res)
+        {
+            return (lostPartInput != null && lost_part(lostPartInput, res))
+                || (NoLostPartCheck == false && MeshRobustRepairLostParts.FirstLost(MeshRobustRepairLostParts.Parts(input), res) != null);
+        }
+
+        // A clean result res of the limits of the part. They remove less than those of the scene, but what follows (the resolve, hole fills) can still lose a thin
+        // part that the longer collapses would have kept. So where a part of the input lost some of its solid (MeshRobustRepairPartSamples) or is missing, the same
+        // stages also run with every length relative to the scene. res stands only where they succeed too and keep no part better; otherwise their outcome is taken
+        // (true; ok: what apply_core returns), so what they refuse is not accepted damaged. always: also where nothing was seen to be lost (the second exact run,
+        // partShareRaised, which removes small triangles by the limit of the scene). True with ok false if cancelled
+        bool scene_limits_decide(DMesh3 input, DMesh3 res, bool always, out bool ok)
+        {
+            ok = false;
+            MeshRobustRepairPartSamples samples = MeshRobustRepairPartSamples.Take(input, CancelF);
+            int[] kept = samples?.Kept(res, CancelF);
+            if (kept == null)
+                return true;
+            // (or a part that the checks at the end of Apply() would refuse)
+            bool missing = misses_a_part(input, res);
+            end_phase("part_solid");
+            if (always == false && missing == false && samples.FirstWorse(kept, samples.Count) < 0)
+                return false;
+            MeshRobustRepair c = retry_instance(input, coreInputWasGiven, 1);
+            c.sceneLimits = true;
+            bool sceneOk = c.apply_core();
+            if (CancelF())
+                return true;
+            bool stands = missing == false && sceneOk && c.misses_a_part(input, c.Mesh) == false;
+            if (stands) {
+                int[] keptThere = samples.Kept(c.Mesh, CancelF);
+                if (keptThere == null)
+                    return true;
+                stands = samples.FirstWorse(kept, keptThere) < 0;
+            }
+            if (stands == false) {
+                take_over_scene_limits(c);
+                ok = sceneOk;
+                return true;
+            }
+            foreach (var kv in c.PhaseMilliseconds)
+                add_phase("scenelimits_" + kv.Key, kv.Value);
+            LostPartCallsRun += c.LostPartCallsRun;
+            RetryCountedWork += c.counted_work() - ClusterCountedWork;
+            phase_timer.Restart();
+            return false;
         }
 
         bool apply_core()
@@ -2107,6 +2164,8 @@ namespace gs
             }
             UsedInput = solidifyFrom == reference;
             if (FallbackReason == "") {
+                if (partShare < 1 && scene_limits_decide(input, result, false, out bool sceneOk))
+                    return sceneOk;
                 Mesh = result;
                 ResultReason = "";
                 return true;
@@ -2164,6 +2223,8 @@ namespace gs
                 if (CancelF())
                     return false;
                 if (exact != null) {
+                    if (partShare < 1 && scene_limits_decide(input, exact, ReferenceEquals(exact, raisedResult), out bool sceneOk))
+                        return sceneOk;
                     if (ResolveOpenInputs && MinVolumeIoU > 0) {
                         DMesh3 fuller = resolve_with_more_surface(input, fromResult ? result : solidifyFrom, reference, exact);
                         end_phase("open");
@@ -3820,10 +3881,11 @@ namespace gs
         // the solid of the mesh with its self-intersections resolved exactly, or null (ExactResolveReason says why)
         // (largestScale: the cleanups relative to the diagonal of the largest component, and a resolve clean but for the
         // degenerate area of NotCleanReason kept as scaleOnly)
+        // (nonzero: the space that a part encloses the other way round is solid too (ResolveOpenInputs), in the resolve and in the checks)
         // Parts far from each other (partShare below 1): the cleanups may move surface by a fraction of the largest part only. Real triangles of a small part
         // can lie below the degenerate area of NotCleanReason, which is relative to all triangles, and then need more: where the result is not clean
-        // that way, once more with the limit relative to all triangles, but only for triangles below that area (partShareRaised)
-        // (nonzero: the space that a part encloses the other way round is solid too (ResolveOpenInputs), in the resolve and in the checks)
+        // that way, once more with the limit relative to all triangles, but only for triangles below that area (partShareRaised).
+        // That limit can take a thin part along, so apply_core accepts such a result only where the limits of the scene succeed too and keep no part better (scene_limits_decide)
         DMesh3 resolve_exactly(DMesh3 from, DMesh3 input, bool orientByInput, bool largestScale = false, bool nonzero = false)
         {
             DMesh3 res = resolve_exactly_once(from, input, orientByInput, largestScale, nonzero);
@@ -3833,13 +3895,14 @@ namespace gs
             partShare = 1;
             partShareRaised = true;
             try {
-                return resolve_exactly_once(from, input, orientByInput, largestScale, nonzero);
+                return raisedResult = resolve_exactly_once(from, input, orientByInput, largestScale, false);
             } finally {
                 partShare = share;
                 partShareRaised = false;
             }
         }
         bool partShareRaised;       // above the part's own limit
+        DMesh3 raisedResult;        // the result of that run
 
         DMesh3 resolve_exactly_once(DMesh3 from, DMesh3 input, bool orientByInput, bool largestScale, bool nonzero)
         {
