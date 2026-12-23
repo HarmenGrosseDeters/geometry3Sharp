@@ -22,7 +22,7 @@ namespace gs
         sealed class NearbyTriangles
         {
             const int Slots = 64;               // blocks kept per thread
-            const int MaxPerBlock = 1024;       // a longer list is slower than the tree
+            const int MaxPerBlock = 384;        // about where a list is no faster than the tree (an input much finer than the result)
             const int TrialBlocks = 128, MinPointsPerBlock = 6;     // fewer points per list do not pay for making it
 
             sealed class Block
@@ -50,6 +50,7 @@ namespace gs
             double reachSq;
             long points, made;
             int last;
+            readonly int[] close = new int[MaxPerBlock];
             bool off;
 
             /// <summary> size: the edge of a block. Any size gives the same results </summary>
@@ -161,16 +162,20 @@ namespace gs
                 double nearest = double.MaxValue, stop = double.MaxValue;
                 bool several = false;
                 if (last < n) stop = MeshQueries.TriDistanceSqr(ref tris[last].A, ref tris[last].B, ref tris[last].C, ref p) + b.Tie;
+                int k = 0;
                 for (int i = 0; i < n; ++i) {
                     if (box_gap_sq(ref tris[i], ref p) > stop) continue;
+                    close[k++] = i;
                     double d = MeshQueries.TriDistanceSqr(ref tris[i].A, ref tris[i].B, ref tris[i].C, ref p);
                     if (d < nearest) { nearest = d; best = i; several = false; if (d + b.Tie < stop) stop = d + b.Tie; }
                     else if (d == nearest) several = true;
                 }
                 if (best < 0) return false;
                 if (several) {      // (eg the two triangles of an edge: the search returns the one it visits first)
-                    for (int i = best + 1; i < n; ++i) {
-                        if (box_gap_sq(ref tris[i], ref p) > stop) continue;
+                    int first = best;
+                    for (int j = 0; j < k; ++j) {
+                        int i = close[j];
+                        if (i <= first || box_gap_sq(ref tris[i], ref p) > stop) continue;
                         if (MeshQueries.TriDistanceSqr(ref tris[i].A, ref tris[i].B, ref tris[i].C, ref p) != nearest) continue;
                         if (!visited(ref tris[i], p, nearest, b.Mag)) return false;
                         if (order.Before(tris[i].Id, tris[best].Id, p)) best = i;
@@ -184,7 +189,10 @@ namespace gs
                 double hi = CertifiedTriangleBounds.PointTriangleUpper(p, tri.V0, tri.V1, tri.V2, bary.y, bary.z);
                 if (!((hi + CertifiedTriangleBounds.LengthUpper(p, b.Centre)) * 1.00001 < b.Reach)) return false;
                 double lo = hi, loSq = ExactInterval.Up(hi * hi);
-                for (int i = 0; i < n; ++i) {
+                // (a triangle left out above has a box farther than stop, so its lower bound is not below hi if stop is above the square of hi)
+                bool all = !(loSq < stop * (1.0 - 1e-15));
+                for (int j = 0; j < (all ? n : k); ++j) {
+                    int i = all ? j : close[j];
                     if (box_gap_sq(ref tris[i], ref p) * (1.0 - 1e-15) >= loSq) continue;
                     if (tri_aabb_lower_sq(tris[i].A, tris[i].B, tris[i].C, p) >= loSq) continue;
                     tri = new Triangle3d(tris[i].A, tris[i].B, tris[i].C);
