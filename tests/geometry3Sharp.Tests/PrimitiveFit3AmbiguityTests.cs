@@ -7,8 +7,8 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Cylinder and cone fits with estimated normals: a shape that a second RANSAC run does not find again stays
-    /// a Success, with Ambiguous set and the other shape in Alternative (#3555). The clouds come from the seeded
+    /// Cylinder and cone fits run RANSAC twice and keep the closer shape; if the other one fits nearly as well it stays
+    /// a Success, with Ambiguous set and that shape in Alternative (#3555). The clouds come from the seeded
     /// generator of that search.
     /// </summary>
     public class PrimitiveFit3AmbiguityTests
@@ -76,31 +76,43 @@ namespace geometry3Sharp.Tests
             return s.Points.Take(s.Surface).Count(p => Math.Abs(fit.SignedDistance(p)) < 2 * s.InlierDistance);
         }
 
-        // the first run keeps fewer than 90 % of the surface points on its shape; Result, InlierCount and
-        // Iterations are those of that run alone, the right shape is the Alternative
+        // the first run of these ends on a wrong shape and the second one is closer: it is the result, and the
+        // wrong one fits too badly to be offered. Iterations are those of the first run
         [Theory]
-        [InlineData(303, 66, 95, 112)]
-        [InlineData(3559, 99, 133, 192)]
-        public void WrongFirstShape_IsMarked_AndTheAlternativeIsRight(int seed, int inliers, int iterations, int alternativeInliers)
+        [InlineData(303, 112, 95)]
+        [InlineData(3559, 192, 133)]
+        public void CloserSecondShape_IsTheResult(int seed, int inliers, int iterations)
         {
             Scene s = Make(seed);
             var fit = Fit(s, seed);
             Assert.True(fit.Compute());
-            Assert.Equal(PrimitiveFit3.Results.Success, fit.Result);
-            Assert.True(fit.Ambiguous);
+            Assert.False(fit.Ambiguous);
+            Assert.Null(fit.Alternative);
             Assert.Equal(inliers, fit.InlierCount);
             Assert.Equal(iterations, fit.Iterations);
-            Assert.True(OnShape(s, fit) <= 0.9 * s.Surface);
+            Assert.True(OnShape(s, fit) > 0.9 * s.Surface, OnShape(s, fit) + " of " + s.Surface);
+        }
+
+        // the second shape is closer, and the first one still fits nearly as well: it becomes the Alternative
+        [Fact]
+        public void SwappedShapes_KeepTheirSeeds_AndAreMarked()
+        {
+            Scene s = Make(1763);
+            var fit = Fit(s, 1763);
+            Assert.True(fit.Compute());
+            Assert.True(fit.Ambiguous);
+            Assert.True(OnShape(s, fit) > 0.9 * s.Surface);
+            Assert.Equal(78, fit.InlierCount);
+            Assert.Equal(1099, fit.Iterations);
             PrimitiveFit3 other = fit.Alternative;
-            Assert.True(OnShape(s, other) > 0.9 * s.Surface, OnShape(s, other) + " of " + s.Surface);
+            Assert.Equal(fit.Seed, other.Seed);
             Assert.Equal(PrimitiveFit3.Results.Success, other.Result);
             Assert.False(other.Ambiguous);
-            Assert.Equal(s.Points.Count, other.IsInlier.Length);
+            Assert.Equal(28, other.InlierCount);
             Assert.Equal(other.InlierCount, other.IsInlier.Count(b => b));
-            Assert.True(other.InlierCount > inliers && other.RMSError > 0 && other.RMSError <= other.MaxError);
-            Assert.Equal(alternativeInliers, other.InlierCount);
+            Assert.Equal(s.Points.Count, other.IsInlier.Length);
+            Assert.True(other.RMSError > 0 && other.RMSError <= other.MaxError);
             Assert.Equal(fit.InlierDistance, other.InlierDistance);
-            Assert.Equal(fit.Seed + 7919, other.Seed);
         }
 
         [Fact]
@@ -131,11 +143,10 @@ namespace geometry3Sharp.Tests
             Assert.True(OnShape(s, fit) > 0.9 * s.Surface);
         }
 
-        // nothing is run twice with given normals
         [Theory]
         [InlineData(303)]
         [InlineData(3559)]
-        public void GivenNormals_AreNotSecondGuessed(int seed)
+        public void GivenNormals_OfOneShape_AreNotMarked(int seed)
         {
             Scene s = Make(seed);
             var fit = Fit(s, seed, givenNormals: true);
@@ -144,16 +155,30 @@ namespace geometry3Sharp.Tests
             Assert.Null(fit.Alternative);
         }
 
-        // without RANSAC there is no second run
+        // without RANSAC the least squares fit is the result; a RANSAC run that finds a closer shape only marks it
         [Theory]
-        [InlineData(303)]
-        [InlineData(3559)]
-        public void WithoutRansac_IsNotMarked(int seed)
+        [InlineData(3)]
+        [InlineData(7)]
+        public void WithoutRansac_AWrongFitIsMarkedButKept(int seed)
         {
             Scene s = Make(seed);
             var fit = Fit(s, seed);
             fit.UseRansac = false;
-            fit.Compute();
+            Assert.True(fit.Compute());
+            Assert.True(fit.Ambiguous);
+            Assert.True(OnShape(s, fit) <= 0.9 * s.Surface);
+            Assert.True(OnShape(s, fit.Alternative) > 0.9 * s.Surface);
+        }
+
+        [Theory]
+        [InlineData(2)]
+        [InlineData(6)]
+        public void WithoutRansac_ARightFitIsNotMarked(int seed)
+        {
+            Scene s = Make(seed);
+            var fit = Fit(s, seed);
+            fit.UseRansac = false;
+            Assert.True(fit.Compute());
             Assert.False(fit.Ambiguous);
             Assert.Null(fit.Alternative);
         }
@@ -202,26 +227,29 @@ namespace geometry3Sharp.Tests
             var centers = new[] { fit.Cylinder.Axis.Origin.x, fit.Alternative.Cylinder.Axis.Origin.x }.OrderBy(v => v).ToArray();
             Assert.InRange(centers[0], -0.02, 0.02);
             Assert.InRange(centers[1], 4.98, 5.02);
-            // with normals the fit is run once
             var given = new PrimitiveFit3(pts, pts.Select((p, i) => new Vector3d(p.x - (i < 300 ? 0 : 5), p.y, 0).Normalized)) {
                 Primitive = PrimitiveFit3.Primitives.Cylinder, InlierDistance = 0.02
             };
             Assert.True(given.Compute());
-            Assert.False(given.Ambiguous);
+            Assert.True(given.Ambiguous);
         }
 
         [Fact]
         public void SameInstance_GivesTheSameAnswerAndResets()
         {
-            Scene s = Make(3559);
-            var fit = Fit(s, 3559);
+            Scene s = Make(1763);
+            var fit = Fit(s, 1763);
             Assert.True(fit.Compute());
             bool[] first = fit.IsInlier, other = fit.Alternative.IsInlier;
             Assert.True(fit.Compute());
             Assert.True(fit.Ambiguous);
             Assert.Equal(first, fit.IsInlier);
             Assert.Equal(other, fit.Alternative.IsInlier);
-            fit.Normals = s.Normals.ToArray();
+            Scene clear = Make(1054);
+            fit.Points = clear.Points.ToArray();
+            fit.Primitive = clear.Primitive;
+            fit.Seed = 1054;
+            fit.InlierDistance = clear.InlierDistance;
             Assert.True(fit.Compute());
             Assert.False(fit.Ambiguous);
             Assert.Null(fit.Alternative);
@@ -230,7 +258,7 @@ namespace geometry3Sharp.Tests
         public static IEnumerable<object[]> Frames()
         {
             foreach (Similarity frame in Similarity.All())
-                foreach (int seed in new[] { 1055, 3559 })
+                foreach (int seed in new[] { 1055, 1763, 3559 })
                     yield return new object[] { frame.Name, seed };
         }
 

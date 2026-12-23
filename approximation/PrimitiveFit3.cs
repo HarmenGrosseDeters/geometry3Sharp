@@ -30,12 +30,12 @@ namespace g3
     /// iteratively reweighted (Cauchy weights of the plane distances) so that outliers among the neighbors
     /// do not tilt them; where the weighted neighborhood is not flat the normal is unknown, and such points
     /// are judged by their distance only.
-    /// With estimated normals a RANSAC fit of a cylinder or cone can settle on one of several shapes, or on a
-    /// wrong one that looks good (a small residual, many inliers). Such a fit is therefore repeated with a
-    /// second random sequence; if it ends on another shape that fits nearly as well (see Ambiguous), the fit is
-    /// still a Success and Ambiguous is set, with the other shape in Alternative. This adds a second run to the time of these
-    /// fits, which stops on its own: where the first run found its shape after a few samples and the second does
-    /// not, the fit takes several times as long. With given normals, for planes and spheres and without RANSAC nothing is repeated.
+    /// A RANSAC fit of a cylinder or cone can settle on one of several shapes, or on a wrong one that looks good,
+    /// above all with estimated normals. So it is run a second time with another random sequence, and the closer
+    /// of the two shapes (lower truncated squared residual) is the result. If the other one differs and fits
+    /// nearly as well (see Ambiguous), Ambiguous is set and Alternative holds it. Without RANSAC the second run
+    /// only checks the result. The second run stops on its own: cylinder and cone fits take about twice as long,
+    /// several times where the first run found its shape after a few samples. Planes and spheres are fitted once.
     /// Deterministic for a given Seed.
     /// </summary>
     public class PrimitiveFit3
@@ -97,23 +97,22 @@ namespace g3
         public int InlierCount;
         /// <summary> root mean square and largest distance of the inliers to the surface </summary>
         public double RMSError = double.NaN, MaxError = double.NaN;
-        /// <summary> number of RANSAC samples drawn </summary>
+        /// <summary> number of RANSAC samples drawn (of the first run, also where the second run gave the result)</summary>
         public int Iterations;
         /// <summary> RANSAC candidates rejected by MaxRadius / MaxConeAngle </summary>
         public int RejectedByLimits;
         /// <summary>
-        /// Cylinder or cone with estimated normals: a second RANSAC run ended with nothing, or on another shape
-        /// that fits nearly as well. Another shape: the two inlier sets share less than 90 % of their union.
-        /// Nearly as well: its sum of squared distances over all points, each at most the squared inlier distance,
-        /// is at most twice that of the result. The outputs are those of the first run; check them, or look at
-        /// Alternative. Often both are real shapes of the cloud, eg two cylinders in it; cut them apart or give
-        /// Normals. Alternative.InlierCount against InlierCount tells how much of the cloud each explains. False
-        /// does not prove the fit right: a wrong shape that scores best is found by both runs, and one that fits
-        /// much worse than the result does not set this.
+        /// Cylinder or cone: the second RANSAC run ended with nothing, or on another shape that fits nearly as well.
+        /// Another shape: the two inlier sets share less than 90 % of their union. Nearly as well: its sum of
+        /// squared distances over all points, each at most the squared inlier distance, is at most twice that of
+        /// the result. Check the outputs, or look at Alternative. Often both are real shapes of the cloud, eg two
+        /// cylinders in it; cut them apart or give Normals. Alternative.InlierCount against InlierCount tells how
+        /// much of the cloud each explains. False does not prove the fit right: a wrong shape that scores best is
+        /// found by both runs, and one that fits much worse than the result does not set this.
         /// </summary>
         public bool Ambiguous;
         /// <summary>
-        /// if Ambiguous: the shape of the second run, with its outputs (Cylinder or Cone, IsInlier, InlierCount,
+        /// if Ambiguous: the other shape, with its outputs (Cylinder or Cone, IsInlier, InlierCount,
         /// RMSError, MaxError). Null otherwise, and if the second run found none.
         /// </summary>
         public PrimitiveFit3 Alternative;
@@ -196,8 +195,8 @@ namespace g3
 
             refine(ref model, ref inl);
 
-            if (estimated && UseRansac)
-                run_again(model, inl);
+            if (Primitive == Primitives.Cylinder || Primitive == Primitives.Cone)
+                run_again(ref model, ref inl);
 
             set_outputs(model, inl);
             Result = Results.Success;
@@ -227,9 +226,10 @@ namespace g3
         }
 
 
-        // A second RANSAC run with another random sequence, compared with the inliers of the first: sets Ambiguous
-        // and Alternative. Iterations and RejectedByLimits keep the first run.
-        void run_again(Model model, bool[] inl)
+        // A second RANSAC run with another random sequence, compared with the fit so far. With UseRansac the closer
+        // of the two (lower truncated squared residual) becomes the fit; without, the fit is only checked. Sets
+        // Ambiguous and Alternative. Iterations and RejectedByLimits keep the first run.
+        void run_again(ref Model model, ref bool[] inl)
         {
             int iterations = Iterations, rejected = RejectedByLimits;
             Model other;
@@ -247,13 +247,21 @@ namespace g3
                 if (inl[i] || otherInl[i]) either++;
             }
             int cnt;
-            if (10L * both >= 9L * either || msac_cost(other, out cnt) > 2 * msac_cost(model, out cnt))
+            double cost = msac_cost(model, out cnt), otherCost = msac_cost(other, out cnt);
+            int otherSeed = unchecked(Seed + 7919);
+            if (UseRansac && otherCost < cost) {
+                otherSeed = Seed;
+                Model m = model; model = other; other = m;
+                bool[] b = inl; inl = otherInl; otherInl = b;
+                double c = cost; cost = otherCost; otherCost = c;
+            }
+            if (10L * both >= 9L * either || otherCost > 2 * cost)
                 return;
             Ambiguous = true;
             // (with the settings of this fit, and no Normals: Compute() on it would estimate them again)
             Alternative = new PrimitiveFit3(Points) {
                 Primitive = Primitive, Result = Results.Success, InlierDistance = InlierDistance, MaxNormalAngle = MaxNormalAngle,
-                MaxIterations = MaxIterations, Confidence = Confidence, Seed = unchecked(Seed + 7919), RefineIterations = RefineIterations,
+                MaxIterations = MaxIterations, Confidence = Confidence, Seed = otherSeed, RefineIterations = RefineIterations,
                 MaxRadius = MaxRadius, MaxConeAngle = MaxConeAngle, LocalOptimization = LocalOptimization, NormalNeighbors = NormalNeighbors
             };
             Alternative.set_outputs(other, otherInl);
