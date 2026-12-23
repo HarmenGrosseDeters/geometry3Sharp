@@ -46,7 +46,7 @@ namespace geometry3Sharp.Tests
         }
 
         // a plate with four square holes
-        static DMesh3 Plate()
+        internal static DMesh3 Plate()
         {
             DMesh3 plate = Box(0, 0, 0, 7, 7, 1);
             for (int i = 0; i < 4; ++i) {
@@ -57,7 +57,7 @@ namespace geometry3Sharp.Tests
         }
 
         // a bar with a V notch in its top: two ridges of height 2, the valley and the ends at height 1
-        static DMesh3 TwoRidges()
+        internal static DMesh3 TwoRidges()
         {
             double[] top = { 1, 2, 1, 2, 1 };
             int n = top.Length;
@@ -530,7 +530,7 @@ namespace geometry3Sharp.Tests
         }
 
         // planes of the difficult kinds (through a vertex, along an edge, in a face, beside a face, nearly along an axis)
-        static List<KeyValuePair<Vector3d, Vector3d>> DifficultPlanes(DMesh3 mesh, int count, int seed)
+        internal static List<KeyValuePair<Vector3d, Vector3d>> DifficultPlanes(DMesh3 mesh, int count, int seed)
         {
             var random = new Random(seed);
             var planes = new List<KeyValuePair<Vector3d, Vector3d>>();
