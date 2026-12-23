@@ -124,15 +124,18 @@ namespace geometry3Sharp.Tests
         /// for an exponent of magnitude BooleanKnownDefectFrom or more, a flattened row can be not clean where the unflattened one is
         /// (degenerate triangles: the flattened input itself is degenerate by the relative threshold; or a component the repair's
         /// edits turned inside out), always reported (RoundingClean false). Never open or empty: the census asserts it. Measured:
-        /// 258 of the 1656 rows of the sweep (6 families, 3 axes, 92 exponents; 689 rows before the fix, all open; 301 until
+        /// 249 of the 1656 rows of the sweep (6 families, 3 axes, 92 exponents; 689 rows before the fix, all open; 301 until
         /// #1464 gave the result's ids by its geometry, and with them the repair another order of edits; 285 until #1410 made
         /// the conversion of an exact vertex round to nearest; 282 until #1659 let the rounding repair's joint stage move
         /// soft-fixed corners, which cleared 22 "shared edge" rows of the Difference at axis 0, 2^23 to 2^46 except 2^37 and 2^38; 260
         /// until #2373 stopped zip_strip stamping the strip drift onto unsplit outer triangles, which cleared two inside-out rows at
-        /// axis 0: "overlapping" Difference 2^37 and "shared edge" Union 2^38). Below the magnitude every row passes.
+        /// axis 0: "overlapping" Difference 2^37 and "shared edge" Union 2^38; 258 until #3466 let the rounding repair work on the inner surface of a
+        /// hollow solid, which cleared the degenerate triangle of nine rows of the "nested" Difference: 2^20, 2^21 and 2^22 on each axis. A
+        /// tenth, axis 0 at 2^35, lost it too, but its hollow lies outside of the solid and is turned around; NegativeParts sees that).
+        /// Below the magnitude every row passes.
         /// </summary>
         public const int BooleanKnownDefectFrom = 18;
-        public const int BooleanKnownDefectRows = 258;
+        public const int BooleanKnownDefectRows = 249;
 
         /// <summary> "" if the relation holds for the row, else the violation (for the 3 operations; the first one reported) </summary>
         static string BooleanViolation(string family, int axis, int e)
@@ -147,10 +150,33 @@ namespace geometry3Sharp.Tests
                 if (r.IsClosed() && !rf.IsClosed()) return $"{family} {op} axis {axis} 2^{e}: the result is not closed, the unflattened one is";
                 if (BooleanOracle.CleanReason(r) == "" && BooleanOracle.CleanReason(rf) != "")
                     return $"{family} {op} axis {axis} 2^{e}: not clean ({BooleanOracle.CleanReason(rf)}), the unflattened one is";
+                // CleanReason does not see a hollow that is turned around outside of the solid (it looks like a second solid)
+                if (NegativeParts(r) != NegativeParts(rf))
+                    return $"{family} {op} axis {axis} 2^{e}: not clean ({NegativeParts(rf)} parts of negative volume, the unflattened one has {NegativeParts(r)})";
                 string c = MetamorphicRelations.CountBound($"{family} {op} axis {axis} 2^{e} triangles", r.TriangleCount, rf.TriangleCount, 0);
                 if (c != "") return c;
             }
             return "";
+        }
+
+        /// <summary> the number of connected parts of negative volume (exact): the hollows of a closed result, and what is inside out </summary>
+        static int NegativeParts(DMesh3 mesh) => MeshConnectedComponents.Separate(mesh).Count(part => BooleanOracle.ExactSixVolume(part).Sign < 0);
+
+        /// <summary> the check of the census itself: a hollow turned around outside of its solid is clean for CleanReason, NegativeParts sees it </summary>
+        [Fact]
+        public void NegativeParts_SeesAHollowThatIsTurnedAround()
+        {
+            DMesh3 WithBox(double x, bool hollow)
+            {
+                DMesh3 m = DegenerateFamilies.Box(Vector3d.Zero, 8 * Vector3d.One), part = DegenerateFamilies.Box(new Vector3d(x, 1, 1), new Vector3d(x + 1, 2, 2));
+                if (hollow) part.ReverseOrientation();
+                new MeshEditor(m).AppendMesh(part);
+                return m;
+            }
+            Assert.Equal(1, NegativeParts(WithBox(1, true)));
+            DMesh3 turned = WithBox(20, false);
+            Assert.Equal("", BooleanOracle.CleanReason(turned));
+            Assert.Equal(0, NegativeParts(turned));
         }
 
         static void A1_Boolean(string family, int axis, int e)

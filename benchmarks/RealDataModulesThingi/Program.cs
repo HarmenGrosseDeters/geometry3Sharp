@@ -488,8 +488,8 @@ static partial class Program
                             minimalReason = f.FailureReason;
                             break;
                         }
-                        case "smoothed": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; row[k + "_guard_retried"] = f.VolumeGuardRetried; row[k + "_guard_change"] = f.VolumeChange; row[k + "_fallback"] = f.ConstrainedFallbackUsed; break; }
-                        case "smoothed0": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge, VolumeGuard = 0, FallBackToConstrained = false }; ok = f.Apply(); fillTris = f.FillTriangles; break; }
+                        case "smoothed": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; row[k + "_guard_retried"] = f.VolumeGuardRetried; row[k + "_guard_change"] = f.VolumeChange; row[k + "_fallback"] = f.ConstrainedFallbackUsed; row[k + "_remeshed"] = f.SurroundingsRemeshed; break; }
+                        case "smoothed0": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge, KeepSurroundings = false, VolumeGuard = 0, FallBackToConstrained = false }; ok = f.Apply(); fillTris = f.FillTriangles; break; }
                         case "liepa": { var f = new LiepaHoleFill(m, lp); ok = f.Apply(); fillTris = f.FillTriangles; break; }
                         case "biharmonic": { var f = new BiharmonicHoleFill(m, lp) { MaxFillTriangles = 200000 }; ok = f.Apply(); fillTris = f.FillTriangles; if (!ok) row[k + "_reason"] = Head(f.FailureReason); break; }
                         default: { var f = new AutoHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; row[k + "_used"] = f.UsedFill; break; }
@@ -564,7 +564,7 @@ static partial class Program
                 }
                 double fillArea = fillTris.Sum(t => m.GetTriArea(t));
                 // (#2749, owner OK 2026-12-17: the area of the fill is judged against the surface it replaces: the removed hole plus the triangles of the punched mesh that the filler
-                // took away with it (SmoothedHoleFill remeshes the ring around the hole unless ConstrainToHoleInterior is set; against the removed area alone every small hole "blew up", about 10x at 20 triangles).
+                // took away with it (SmoothedHoleFill with KeepSurroundings = false remeshes the ring around the hole; against the removed area alone every small hole "blew up", about 10x at 20 triangles).
                 // The raw ratio stays in the row as _area_ratio_raw)
                 double replacedOld = 0;
                 {
