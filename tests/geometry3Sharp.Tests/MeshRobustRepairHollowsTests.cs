@@ -163,14 +163,15 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
+        static string Count(DMesh3 reading, DMesh3 result)
+        {
+            MeshRobustRepairHollows.Count(reading, reading, result, out int filled, out int unclear);
+            return filled + " " + unclear;
+        }
+
         [Fact]
         public void OnlyWhatTheResultFills_IsCounted()
         {
-            string Count(DMesh3 reading, DMesh3 result)
-            {
-                MeshRobustRepairHollows.Count(reading, reading, result, out int filled, out int unclear);
-                return filled + " " + unclear;
-            }
             DMesh3 full = Box(0, 5, 2), hollow = Joined(Box(0, 5, 6), Ball(0.5, 3, false));
             Assert.Equal("1 0", Count(hollow, full));
             Assert.Equal("0 0", Count(hollow, hollow));
@@ -479,6 +480,45 @@ namespace geometry3Sharp.Tests
             DMesh3 back = PutBack(Joined(around, island, pillar), Box(0, 5, 2));
             AssertClean(back);
             Assert.Equal(Invariance.Volume(around) + Invariance.Volume(island) + 1.2 * 1.2 * 2, Invariance.Volume(back), 6);
+        }
+
+        // the same hole, seen from a body in the space: the winding numbers of space and body alone cancel, but it runs outward in a wall that runs inward
+        [Fact]
+        public void ABodyInTheSpaceOfABodyWithALargeHole_IsNoHollowSpace()
+        {
+            DMesh3 outer = Box(0, 5, 2);
+            foreach (int t in outer.TriangleIndices().ToArray())
+                if (outer.GetTriNormal(t).z > -0.5 && outer.GetTriNormal(t).x > -0.5) outer.RemoveTriangle(t);      // (two of six faces stay)
+            outer = new DMesh3(outer, true);
+            DMesh3 body = Ball(3, 1, true), input = Joined(outer, Reversed(Box(0, 4.5, 4)), body);
+            Assert.Equal("0 0", Count(input, Joined(Box(0, 5, 2), Reversed(Box(0, 4.5, 4)), body)));
+            // (turned alone, without the wall around it, it is one)
+            input = Joined(Box(0, 5, 2), Ball(3, 1, false));
+            Assert.Equal("1 0", Count(input, Box(0, 5, 2)));
+        }
+
+        // the body around two spaces has a large hole, so its winding number at the wall is small: it is still no solid in the space, which it would fill, and the kept space with it
+        [Fact]
+        public void TheBodyAroundWithALargeHole_IsNoSolidInTheSpace()
+        {
+            // (two triangles missing, in every pair; where they meet at an edge of the body, its winding number at the corner of the wall is about 1/4)
+            DMesh3 kept = Ball(-4.2, 0.5, false), filled = Reversed(Outward(new GridBox3Generator() { Box = new Box3d(new Vector3d(0, 0, 0.7), new Vector3d(4.8, 4.8, 4.1)),
+                EdgeVertices = 8, NoSharedVertices = false }.Generate().MakeDMesh()));
+            int seen = 0;
+            for (int pair = 0; pair < 144; ++pair) {
+                if (pair / 12 >= pair % 12)
+                    continue;
+                DMesh3 body = Box(0, 5, 2);
+                body.RemoveTriangle(pair / 12);
+                body.RemoveTriangle(pair % 12);
+                DMesh3 back = PutBack(Joined(new DMesh3(body, true), kept, filled), Joined(Box(0, 5, 2), kept));
+                if (back == null)
+                    continue;       // (the hole is so near that the space is no space for the check)
+                ++seen;
+                AssertClean(back);
+                Assert.Equal(1000 + Invariance.Volume(kept) + Invariance.Volume(filled), Invariance.Volume(back), 6);
+            }
+            Assert.InRange(seen, 30, 66);
         }
 
         // the body in the space is almost all space itself: random points in it miss its wall

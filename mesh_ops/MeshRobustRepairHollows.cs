@@ -54,6 +54,7 @@ namespace gs
             public int[] Triangles;
             public AxisAlignedBox3d Box;
             public Kinds Kind;
+            public bool Outward;        // at the points of a hollow space: does the shell by itself run outward?
         }
 
         static Shell[] judge(DMesh3 reading, DMesh3 given, DMesh3 result, bool parallel)
@@ -78,7 +79,7 @@ namespace gs
                 var own = new DMeshAABBTree3(new DSubmesh3(reading, shells[k].Triangles).SubMesh, true);
                 AxisAlignedBox3d box = shells[k].Box;
                 var rnd = new Random(1 + 7919 * k);
-                int hollow = 0, hollowFilled = 0, same = 0, sameFilled = 0, outside = 0;
+                int hollow = 0, hollowFilled = 0, hollowOutward = 0, same = 0, sameFilled = 0, outside = 0;
                 Action<Vector3d> look = (p) => {
                     double w = own.FastWindingNumber(p);
                     if (Math.Abs(w) < 0.75)
@@ -93,6 +94,7 @@ namespace gs
                     if (emptyAsGiven || (Math.Abs(all) <= 0.25 && givenTree.FastWindingNumber(p) < 0.5)) {
                         ++hollow;
                         if (solid(p)) ++hollowFilled;
+                        if (w > 0) ++hollowOutward;
                     } else if (w * rest > 0) {
                         ++same;
                         if (solid(p)) ++sameFilled;
@@ -102,10 +104,11 @@ namespace gs
                     look(box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth));
                 // (a gap much thinner than its box: random points miss it)
                 if (hollow < MinPoints && same < MinPoints && outside < MinPoints) {
-                    hollow = hollowFilled = same = sameFilled = outside = 0;
+                    hollow = hollowFilled = hollowOutward = same = sameFilled = outside = 0;
                     foreach (Vector3d p in halfway(own))
                         look(p);
                 }
+                shells[k].Outward = 2 * hollowOutward > hollow;
                 if (hollow >= MinPoints && 4 * outside <= hollow)
                     shells[k].Kind = 2 * hollowFilled > hollow ? Kinds.HollowFilled : Kinds.HollowKept;
                 else if (same >= MinPoints && 4 * outside <= same && 2 * sameFilled > same)
@@ -123,9 +126,27 @@ namespace gs
                 foreach (int t in comps[i].Indices)
                     component[t] = i;
             for (int k = 0; k < shells.Length; ++k)
-                if ((shells[k].Kind == Kinds.HollowFilled || shells[k].Kind == Kinds.HollowKept) && lies_on_others(tree, component, shells[k]))
+                if ((shells[k].Kind == Kinds.HollowFilled || shells[k].Kind == Kinds.HollowKept) && (lies_on_others(tree, component, shells[k]) || (shells[k].Outward && in_an_inward_shell(reading, shells, k))))
                     shells[k].Kind = Kinds.None;
             return shells;
+        }
+
+        // is shell k in the space of another shell? If k runs outward it is then a body in that space, also where a body around both with large holes does not reach with its winding number
+        static bool in_an_inward_shell(DMesh3 m, Shell[] shells, int k)
+        {
+            int[] own = shells[k].Triangles;
+            int n = Math.Min(16, own.Length);
+            for (int j = 0; j < shells.Length; ++j) {
+                if (j == k || shells[j].Box.Contains(shells[k].Box) == false)
+                    continue;
+                var tree = new DMeshAABBTree3(new DSubmesh3(m, shells[j].Triangles).SubMesh, true);
+                int inside = 0;
+                for (int i = 0; i < n; ++i)
+                    if (tree.FastWindingNumber(m.GetTriCentroid(own[(int)((long)i * own.Length / n)])) < -0.75) ++inside;
+                if (2 * inside > n)
+                    return true;
+            }
+            return false;
         }
 
         // does the shell lie on the surface of the other components, at 7 of 10 of its triangles by area (the other side can have holes)? It is then the other side of a body stored with two sides,
@@ -415,8 +436,10 @@ namespace gs
                         continue;
                     space ??= new DMeshAABBTree3(wall, true);
                     wallTriangles ??= System.Linq.Enumerable.ToArray(wall.TriangleIndices());
-                    // (the body around the space, which would fill it: the space is empty of it only by the wall, and the wall of m can have holes)
-                    if (lies_in(file.Tree(i), wall, wallTriangles))
+                    // (a body around the space, which would fill it: the space is empty of it only by the wall. If holes make its winding number small at the wall: none of its surface is
+                    // in the space)
+                    if (lies_in(file.Tree(i), wall, wallTriangles)
+                        || (space.FastWindingNumber(m.GetTriCentroid(file.Comps[i].Indices[0])) < 0.5 && file.Tree(i).TestIntersection(space) == false))
                         continue;
                     int[] triangles = file.Triangles(i);
                     AxisAlignedBox3d common = file.Boxes[i].Intersect(box);
