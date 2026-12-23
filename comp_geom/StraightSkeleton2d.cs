@@ -274,7 +274,7 @@ namespace g3
             bool budgetExceeded;
             string undecidableReason;
 
-            const int SplitCacheCapacity = 32;
+            const int SplitCacheCapacity = 1;
             const int SplitBvhLeafSize = 8;
 
             struct SplitBvhNode
@@ -302,11 +302,43 @@ namespace g3
                 }
             }
 
+            readonly struct DeferredSplitCandidate
+            {
+                public readonly WaveVertex Vertex;
+                public readonly EventTriple Triple;
+
+                public DeferredSplitCandidate(WaveVertex vertex, in EventTriple triple)
+                {
+                    Vertex = vertex;
+                    Triple = triple;
+                }
+            }
+
+            readonly struct RefillDeferredEntry
+            {
+                public readonly int EdgeId;
+                public readonly EventTriple Triple;
+
+                public RefillDeferredEntry(int edgeId, in EventTriple triple)
+                {
+                    EdgeId = edgeId;
+                    Triple = triple;
+                }
+            }
+
             SplitBvhNode[] bvhNodes;
             int[] bvhEdgeOrder;
             int[] bvhLeafOfEdge;
             BvhQueueItem[] bvhHeap;
             int bvhHeapCount;
+
+            // Idea A: reusable buffers for deferred split parking and per-batch changed-edge wake-up
+            readonly List<RefillDeferredEntry> refillDeferred = new List<RefillDeferredEntry>(32);
+            readonly List<int> batchChangedEdgeIds = new List<int>(16);
+            readonly HashSet<int> batchChangedEdgeSet = new HashSet<int>();
+            readonly List<DeferredSplitCandidate> wakeDrainBuffer = new List<DeferredSplitCandidate>(32);
+            readonly HashSet<int> wakeSeenVertices = new HashSet<int>();
+            bool trackBatchEdgeChanges;
 
             sealed class InputEdge
             {
@@ -317,6 +349,7 @@ namespace g3
                 public readonly int EndNodeId;
                 public readonly RoofPlane Plane;
                 public readonly List<WaveSegment> ActiveSegments = new List<WaveSegment>(2);
+                public List<DeferredSplitCandidate> DeferredSplits;
 
                 public InputEdge(int id, int ringIndex, int origEdgeIndex, int startNodeId, int endNodeId, RoofPlane plane)
                 {
@@ -373,6 +406,10 @@ namespace g3
                 public EventTriple BirthEvent;
                 public int TruncNodeId = -1;
 
+                // Cached certified 2D motion ray for Idea A (lazily computed at most once per vertex)
+                public bool HasCornerRay;
+                public CornerRay CornerRay;
+
                 // Lazy split-candidate state (O(1) memory per reflex vertex)
                 public bool HasSplitPrecomp;
                 public SplitVertexPrecomp SplitPrecomp;
@@ -417,6 +454,7 @@ namespace g3
                 public readonly WaveVertex ExpectedEnd;   // Edge event staleness check
                 public readonly WaveVertex ReflexVertex;  // Split event
                 public readonly int TargetInputEdgeId;    // Split event
+                public readonly bool IsWokenSplit;        // True for deferred splits woken by a target edge corner change
 
                 public QueueEvent(int seqId, in EventTriple triple, WaveSegment seg)
                 {
@@ -428,9 +466,10 @@ namespace g3
                     ExpectedEnd = seg.End;
                     ReflexVertex = null;
                     TargetInputEdgeId = -1;
+                    IsWokenSplit = false;
                 }
 
-                public QueueEvent(int seqId, in EventTriple triple, WaveVertex reflexVertex, int targetInputEdgeId)
+                public QueueEvent(int seqId, in EventTriple triple, WaveVertex reflexVertex, int targetInputEdgeId, bool isWokenSplit = false)
                 {
                     Kind = QueueEventKind.Split;
                     SeqId = seqId;
@@ -440,6 +479,7 @@ namespace g3
                     ExpectedEnd = null;
                     ReflexVertex = reflexVertex;
                     TargetInputEdgeId = targetInputEdgeId;
+                    IsWokenSplit = isWokenSplit;
                 }
             }
 
@@ -1025,6 +1065,12 @@ namespace g3
                 arcs.Add(new StraightSkeleton2dArc(arcs.Count, startNode, endNode, leftFace, rightFace, isRidge, isTruncation));
             }
 
+            void MarkInputEdgeChanged(int inputEdgeId)
+            {
+                if (trackBatchEdgeChanges && batchChangedEdgeSet.Add(inputEdgeId))
+                    batchChangedEdgeIds.Add(inputEdgeId);
+            }
+
             WaveSegment CreateSegment(int inputEdgeId)
             {
                 var seg = new WaveSegment(allSegments.Count, inputEdgeId, inputEdges[inputEdgeId].Plane);
@@ -1033,6 +1079,7 @@ namespace g3
                 active.Add(seg);
                 if (active.Count == 1 && bvhNodes != null)
                     UpdateBvhEdgeAlive(inputEdgeId, +1);
+                MarkInputEdgeChanged(inputEdgeId);
                 return seg;
             }
 
@@ -1044,6 +1091,7 @@ namespace g3
                 active.Remove(seg);
                 if (active.Count == 0 && bvhNodes != null)
                     UpdateBvhEdgeAlive(seg.InputEdgeId, -1);
+                MarkInputEdgeChanged(seg.InputEdgeId);
             }
 
             WaveVertex CreateVertex(int startNodeId)
@@ -1070,7 +1118,7 @@ namespace g3
                 int dEnd = Det2Sign(pEdge, pEnd);
                 if (dStart == 0 || dEnd == 0) return true;
 
-                ExactSignResult mSign = TryCreateEventTriple(pStart, pEdge, pEnd, maxRadicalBits, out EventTriple triple);
+                ExactSignResult mSign = TryCreateEventTriple(pStart, pEdge, pEnd, maxRadicalBits, out EventTriple triple, computeXY: false);
                 if (mSign == ExactSignResult.Undecidable) {
                     predicateUndecidable = true;
                     undecidableReason = "Exact denominator sign for edge event exceeded radical precision budget.";
@@ -1427,12 +1475,224 @@ namespace g3
                 return true;
             }
 
+            bool EnsureCornerRay(WaveVertex u)
+            {
+                if (u.HasCornerRay)
+                    return u.CornerRay.HasFiniteRay;
+                u.HasCornerRay = true;
+                if (u.IsAntiparallel || u.InSeg == null || u.OutSeg == null) {
+                    u.CornerRay = default(CornerRay);
+                    return false;
+                }
+                if (u.HasSplitPrecomp) {
+                    u.CornerRay = new CornerRay(
+                        u.SplitPrecomp.X0, u.SplitPrecomp.Y0,
+                        u.SplitPrecomp.Vx, u.SplitPrecomp.Vy,
+                        u.SplitPrecomp.HasFiniteRay);
+                    return u.CornerRay.HasFiniteRay;
+                }
+                u.CornerRay = ComputeCornerRay(u.PlaneForOutSegStart(), u.OutSeg.Plane, maxRadicalBits);
+                return u.CornerRay.HasFiniteRay;
+            }
+
+            /// <summary>
+            /// Returns true iff candidate split <paramref name="triple"/> (on supporting line of <paramref name="edgeId"/>)
+            /// is mathematically certified to miss every currently active segment of <paramref name="edgeId"/> at event
+            /// time <c>triple.TimeInterval</c>, assuming no corner or segment of <paramref name="edgeId"/> changes before
+            /// that time (Idea A: A.1 convex-bounded slab fast path + A.2 velocity-bounded 2D segment AABB).
+            /// Never has false positives while endpoints of <paramref name="edgeId"/> remain unchanged.
+            /// </summary>
+            bool CanCertifySplitMissesEdge(int edgeId, in EventTriple triple)
+            {
+                List<WaveSegment> segs = inputEdges[edgeId].ActiveSegments;
+                if (segs.Count == 0) return false;
+
+                ComputeEventXY(triple, out ExactInterval xIv, out ExactInterval yIv);
+                if (!MathUtil.IsFinite(xIv.Lo) || !MathUtil.IsFinite(xIv.Hi) ||
+                    !MathUtil.IsFinite(yIv.Lo) || !MathUtil.IsFinite(yIv.Hi))
+                    return false;
+
+                RoofPlane pk = inputEdges[edgeId].Plane;
+                ExactInterval tHit = triple.TimeInterval;
+                bool finiteT = MathUtil.IsFinite(tHit.Lo) && MathUtil.IsFinite(tHit.Hi);
+
+                bool hasSHit = false;
+                ExactInterval sHit = default(ExactInterval);
+                ExactInterval ux = ExactInterval.Of(pk.U.x);
+                ExactInterval uy = ExactInterval.Of(pk.U.y);
+
+                for (int i = 0; i < segs.Count; ++i) {
+                    WaveSegment seg = segs[i];
+                    if (!seg.Alive) continue;
+                    WaveVertex uS = seg.Start;
+                    WaveVertex uE = seg.End;
+                    if (uS == null || uE == null || uS.IsAntiparallel || uE.IsAntiparallel)
+                        return false;
+
+                    // A.1 fast path: when both endpoints are non-reflex (convex or collinear), uS moves monotonically
+                    // in +d_k and uE in -d_k, so seg(t) stays inside its birth slab for all t >= t_birth until a corner changes.
+                    if (!uS.IsReflex && !uE.IsReflex) {
+                        if (!hasSHit) {
+                            sHit = pk.iB * (xIv - ux) - pk.iA * (yIv - uy);
+                            hasSHit = true;
+                        }
+                        ExactInterval sSB;
+                        if (uS.HasBirthEvent) {
+                            ComputeEventXY(uS.BirthEvent, out ExactInterval bx, out ExactInterval by);
+                            if (!uS.BirthEvent.HasXY) uS.BirthEvent = WithEventXY(uS.BirthEvent, bx, by);
+                            sSB = pk.iB * (bx - ux) - pk.iA * (by - uy);
+                        } else {
+                            sSB = ExactInterval.Of(0.0);
+                        }
+                        ExactInterval sEB;
+                        if (uE.HasBirthEvent) {
+                            ComputeEventXY(uE.BirthEvent, out ExactInterval bx, out ExactInterval by);
+                            if (!uE.BirthEvent.HasXY) uE.BirthEvent = WithEventXY(uE.BirthEvent, bx, by);
+                            sEB = pk.iB * (bx - ux) - pk.iA * (by - uy);
+                        } else {
+                            sEB = ExactInterval.Square(pk.iB) + ExactInterval.Square(pk.iA);
+                        }
+                        if (sHit.Hi < sSB.Lo || sHit.Lo > sEB.Hi)
+                            continue;
+                    }
+
+                    // A.2 velocity-bounded 2D segment AABB at exact hit time t* in tHit:
+                    // seg(t*) is the closed segment [uS(t*), uE(t*)], which lies strictly inside the bounding box of
+                    // the certified endpoint enclosures uS.CornerRay(tHit) and uE.CornerRay(tHit) until a corner changes.
+                    if (!finiteT || !EnsureCornerRay(uS) || !EnsureCornerRay(uE))
+                        return false;
+
+                    ExactInterval xSH = uS.CornerRay.X0 + tHit * uS.CornerRay.Vx;
+                    ExactInterval xEH = uE.CornerRay.X0 + tHit * uE.CornerRay.Vx;
+                    if (!double.IsNaN(xSH.Lo) && !double.IsNaN(xEH.Lo) && !double.IsNaN(xSH.Hi) && !double.IsNaN(xEH.Hi)) {
+                        double xMin = xSH.Lo < xEH.Lo ? xSH.Lo : xEH.Lo;
+                        double xMax = xSH.Hi > xEH.Hi ? xSH.Hi : xEH.Hi;
+                        if (xIv.Hi < xMin || xIv.Lo > xMax)
+                            continue;
+                    }
+
+                    ExactInterval ySH = uS.CornerRay.Y0 + tHit * uS.CornerRay.Vy;
+                    ExactInterval yEH = uE.CornerRay.Y0 + tHit * uE.CornerRay.Vy;
+                    if (!double.IsNaN(ySH.Lo) && !double.IsNaN(yEH.Lo) && !double.IsNaN(ySH.Hi) && !double.IsNaN(yEH.Hi)) {
+                        double yMin = ySH.Lo < yEH.Lo ? ySH.Lo : yEH.Lo;
+                        double yMax = ySH.Hi > yEH.Hi ? ySH.Hi : yEH.Hi;
+                        if (yIv.Hi < yMin || yIv.Lo > yMax)
+                            continue;
+                    }
+
+                    return false;
+                }
+
+                return true;
+            }
+
+            void RegisterRefillDeferred(WaveVertex v, double tMaxHi)
+            {
+                for (int i = 0; i < refillDeferred.Count; ++i) {
+                    RefillDeferredEntry e = refillDeferred[i];
+                    // Any deferred split with t_hit > tMaxHi lies strictly beyond v.SplitCache[last]; if v survives
+                    // past v.SplitCache[last], RefillSplitCache will revisit e.EdgeId with its updated corners.
+                    if (MathUtil.IsFinite(tMaxHi) && e.Triple.TimeInterval.Lo > tMaxHi)
+                        continue;
+                    InputEdge ie = inputEdges[e.EdgeId];
+                    if (ie.DeferredSplits == null)
+                        ie.DeferredSplits = new List<DeferredSplitCandidate>(4);
+                    ie.DeferredSplits.Add(new DeferredSplitCandidate(v, e.Triple));
+                }
+                refillDeferred.Clear();
+            }
+
+            /// <summary>
+            /// Re-evaluates deferred split candidates on every input edge whose active segments or endpoints changed
+            /// during the current simultaneous batch at <c>currentTimeEvent</c>, bringing back any candidate that is
+            /// no longer certified outside the edge (Idea A corner-change wake-up).
+            /// </summary>
+            bool WakeDeferredSplitsForChangedEdges()
+            {
+                if (batchChangedEdgeIds.Count == 0)
+                    return true;
+
+                for (int ei = 0; ei < batchChangedEdgeIds.Count; ++ei) {
+                    int edgeId = batchChangedEdgeIds[ei];
+                    InputEdge ie = inputEdges[edgeId];
+                    List<DeferredSplitCandidate> list = ie.DeferredSplits;
+                    if (list == null || list.Count == 0)
+                        continue;
+
+                    wakeDrainBuffer.Clear();
+                    wakeDrainBuffer.AddRange(list);
+                    list.Clear();
+
+                    if (ie.ActiveSegments.Count == 0)
+                        continue;
+
+                    wakeSeenVertices.Clear();
+                    for (int i = 0; i < wakeDrainBuffer.Count; ++i) {
+                        DeferredSplitCandidate dc = wakeDrainBuffer[i];
+                        WaveVertex v = dc.Vertex;
+                        if (!v.Alive || !v.IsReflex || !wakeSeenVertices.Add(v.Id))
+                            continue;
+
+                        if (++workSteps > maxWorkSteps) {
+                            budgetExceeded = true;
+                            return false;
+                        }
+
+                        EventTriple triple = dc.Triple;
+                        // At the instant t* of a corner/segment change, seg(t*) still equals its pre-change point set,
+                        // so any candidate certified outside seg at t_hit <= t* cannot hit seg at or before t*.
+                        ExactSignResult cmpNow = CompareToCurrentTime(ref triple);
+                        if (cmpNow == ExactSignResult.Undecidable) {
+                            predicateUndecidable = true;
+                            undecidableReason = "Exact wake-up time comparison exceeded radical precision budget.";
+                            return false;
+                        }
+                        if (cmpNow != ExactSignResult.Positive)
+                            continue;
+
+                        // Still certified outside all updated segments of edgeId? Re-park without pushing to heap.
+                        if (CanCertifySplitMissesEdge(edgeId, triple)) {
+                            ie.DeferredSplits.Add(new DeferredSplitCandidate(v, triple));
+                            continue;
+                        }
+
+                        // No longer certified outside: bring candidate back!
+                        bool needsDirectWakePush = v.SplitExhausted;
+                        if (!needsDirectWakePush && v.HasSplitCursor) {
+                            ExactSignResult cmpCur = CompareEventTimes(ref triple, ref v.SplitCursorTime, maxRadicalBits);
+                            if (cmpCur == ExactSignResult.Undecidable) {
+                                predicateUndecidable = true;
+                                undecidableReason = "Exact wake-up cursor comparison exceeded radical precision budget.";
+                                return false;
+                            }
+                            if (cmpCur == ExactSignResult.Negative || (cmpCur == ExactSignResult.Zero && edgeId <= v.SplitCursorEdgeId))
+                                needsDirectWakePush = true;
+                        }
+
+                        if (needsDirectWakePush) {
+                            // Main cursor already passed (t_hit, edgeId) or v was exhausted: push directly onto heap.
+                            heap.Push(new QueueEvent(nextEventSeq++, triple, v, edgeId, isWokenSplit: true));
+                            if (predicateUndecidable)
+                                return false;
+                        } else if (v.SplitCache != null) {
+                            // Still strictly after v's pending split cursor: invalidate cached suffix so v refills past cursor.
+                            v.SplitCachePos = v.SplitCache.Count;
+                        }
+                    }
+                }
+
+                batchChangedEdgeIds.Clear();
+                batchChangedEdgeSet.Clear();
+                return true;
+            }
+
             /// <summary>
             /// Finds up to <see cref="SplitCacheCapacity"/> earliest alive input-edge split candidates (plus all exact
-            /// ties at the boundary) ordered strictly by <c>(exact time, targetEdgeId)</c>, using ONLY invariant
-            /// supporting-line conditions (fixing Felkel Errors 1-3). Uses the certified best-first dual-plane BVH
-            /// when <c>totalInputEdges &gt; SplitBvhLeafSize</c>, producing the exact same events bit-for-bit as an
-            /// exhaustive scan.
+            /// ties at the boundary) ordered strictly by <c>(exact time, targetEdgeId)</c>, using invariant
+            /// supporting-line conditions (fixing Felkel Errors 1-3) plus Idea A certified segment-extent rejection
+            /// with exact corner-change wake-up. Uses the certified best-first dual-plane BVH when
+            /// <c>totalInputEdges &gt; SplitBvhLeafSize</c>, producing canonical exact-bit identical skeleton nodes,
+            /// faces, truncation loops, and 3D roof meshes as an exhaustive scan.
             /// </summary>
             bool RefillSplitCache(WaveVertex v)
             {
@@ -1444,6 +1704,7 @@ namespace g3
                 if (v.SplitCache == null) v.SplitCache = new List<SplitCandidate>(SplitCacheCapacity + 2);
                 else v.SplitCache.Clear();
                 v.SplitCachePos = 0;
+                refillDeferred.Clear();
 
                 if (!v.HasSplitPrecomp) {
                     v.SplitPrecomp = new SplitVertexPrecomp(pi, pj, bboxMinX, bboxMaxX, bboxMinY, bboxMaxY, maxRadicalBits);
@@ -1463,6 +1724,7 @@ namespace g3
                         if (!TryProcessSplitEdgeCandidate(v, pi, pj, pre, inEdgeId, outEdgeId, k, tMinLo, ref tMaxHi))
                             return false;
                     }
+                    RegisterRefillDeferred(v, tMaxHi);
                     return true;
                 }
 
@@ -1527,6 +1789,7 @@ namespace g3
                     }
                 }
 
+                RegisterRefillDeferred(v, tMaxHi);
                 return true;
             }
 
@@ -1548,13 +1811,9 @@ namespace g3
 
                 RoofPlane pk = target.Plane;
 
-                // O(1) certified double-interval rejection (no division, no BigInteger, zero false positives)
-                if (pre.CanCertifyRejectSplit(pk, tMinLo, tMaxHi))
-                    return true;
-
-                // Necessary condition for reflex vertex v = (pi, pj) (D_ij < 0) approaching edge pk from its inward side:
-                // n_k . v - 1 = -M_ijk / (L_k * D_ij) < 0  <=>  M_ijk < 0.
-                ExactSignResult mSign = TryCreateEventTriple(pi, pj, pk, maxRadicalBits, out EventTriple triple);
+                // Fused O(1) certified rejection + time-only EventTriple creation (reuses pre.Ux/Uy/UL/X0/Y0 once,
+                // skips X/Y interval divisions until needed).
+                ExactSignResult mSign = TryCreateSplitEventTriple(pre, pk, tMinLo, tMaxHi, maxRadicalBits, out EventTriple triple);
                 if (mSign == ExactSignResult.Undecidable) {
                     predicateUndecidable = true;
                     undecidableReason = "Exact split-event denominator exceeded radical precision budget.";
@@ -1564,9 +1823,20 @@ namespace g3
 
                 // Global upper bound & outer bounding-box filter (100% conservative using certified intervals)
                 if (triple.TimeInterval.Lo > tGlobalMax) return true;
-                if (triple.XInterval.Hi < bboxMinX || triple.XInterval.Lo > bboxMaxX ||
-                    triple.YInterval.Hi < bboxMinY || triple.YInterval.Lo > bboxMaxY)
-                    return true;
+                if (pre.HasFiniteRay) {
+                    ExactInterval xIv = pre.X0 + triple.TimeInterval * pre.Vx;
+                    ExactInterval yIv = pre.Y0 + triple.TimeInterval * pre.Vy;
+                    if (xIv.Hi < bboxMinX || xIv.Lo > bboxMaxX ||
+                        yIv.Hi < bboxMinY || yIv.Lo > bboxMaxY)
+                        return true;
+                    triple = WithEventXY(triple, xIv, yIv);
+                } else {
+                    ComputeEventXY(triple, out ExactInterval xIv, out ExactInterval yIv);
+                    if (xIv.Hi < bboxMinX || xIv.Lo > bboxMaxX ||
+                        yIv.Hi < bboxMinY || yIv.Lo > bboxMaxY)
+                        return true;
+                    triple = WithEventXY(triple, xIv, yIv);
+                }
 
                 // Must be >= birth time / current time, and strictly after cursor (SplitCursorTime, SplitCursorEdgeId)
                 if (v.HasSplitCursor) {
@@ -1607,6 +1877,12 @@ namespace g3
                         return false;
                     }
                     if (cmpWorst == ExactSignResult.Positive) return true;
+                }
+
+                // Idea A: if certified outside every currently active segment of edge k at t_hit, defer and wake on corner change
+                if (CanCertifySplitMissesEdge(k, triple)) {
+                    refillDeferred.Add(new RefillDeferredEntry(k, triple));
+                    return true;
                 }
 
                 // Insert in exact sorted order by (Triple, TargetEdgeId)
@@ -1747,7 +2023,7 @@ namespace g3
                                 }
                             }
 
-                            if (!hitAny) {
+                            if (!hitAny && !ev.IsWokenSplit) {
                                 // Phantom split event: advance reflex vertex to next candidate in (t, k) order
                                 if (!AdvanceAndScheduleNextSplit(ev.ReflexVertex, out QueueEvent? sameTimeNext, checkSameTime: true, ref first.Triple)) {
                                     if (budgetExceeded)
@@ -1806,12 +2082,18 @@ namespace g3
                     return SplitHitKind.None;
                 }
 
-                ExactSignResult sStartRaw = EvaluatePlaneAtEvent(pStart, ev, maxRadicalBits);
+                EventTriple evXY = ev;
+                if (!evXY.HasXY) {
+                    ComputeEventXY(evXY, out ExactInterval ex, out ExactInterval ey);
+                    evXY = WithEventXY(evXY, ex, ey);
+                }
+
+                ExactSignResult sStartRaw = EvaluatePlaneAtEvent(pStart, evXY, maxRadicalBits);
                 if (sStartRaw == ExactSignResult.Undecidable) { undecidable = true; return SplitHitKind.None; }
                 int sStart = (int)sStartRaw * dStart;
                 if (sStart < 0) return SplitHitKind.None;
 
-                ExactSignResult sEndRaw = EvaluatePlaneAtEvent(pEnd, ev, maxRadicalBits);
+                ExactSignResult sEndRaw = EvaluatePlaneAtEvent(pEnd, evXY, maxRadicalBits);
                 if (sEndRaw == ExactSignResult.Undecidable) { undecidable = true; return SplitHitKind.None; }
                 int sEnd = (int)sEndRaw * dEnd;
                 if (sEnd < 0) return SplitHitKind.None;
@@ -1829,6 +2111,9 @@ namespace g3
                 List<QueueEvent> validEdgeEvents,
                 List<ResolvedSplitHit> validSplitHits)
             {
+                batchChangedEdgeIds.Clear();
+                batchChangedEdgeSet.Clear();
+                trackBatchEdgeChanges = true;
                 var clusters = new List<EventCluster>(validEdgeEvents.Count + validSplitHits.Count);
 
                 EventCluster FindOrCreateCluster(in EventTriple triple, out bool undec)
@@ -2053,7 +2338,15 @@ namespace g3
 
                 // 7. Immediately resolve all same-edge collinear reunions and 0-degree antiparallel pairs (horizontal ridges) at time t*
                 StraightSkeleton2dResult apErr = ResolveAntiparallelQueue(antiparallelQueue, sameEdgeMergeQueue, newlyCreatedVerts, mergedSegments);
+                trackBatchEdgeChanges = false;
                 if (apErr != null) return apErr;
+
+                // 7b. Idea A: wake deferred split candidates on any input edge whose segments or endpoints changed at t*
+                if (!WakeDeferredSplitsForChangedEdges()) {
+                    if (budgetExceeded)
+                        return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.BudgetExceeded, $"Exceeded global work budget ({maxWorkSteps} steps).", workSteps);
+                    return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, undecidableReason ?? "Wake-up of deferred split candidates exceeded precision budget.", workSteps);
+                }
 
                 // 8. Schedule edge events and reflex split events for all newly created alive vertices and merged segments
                 var scheduledEdgeSegs = new HashSet<int>();
@@ -2102,6 +2395,8 @@ namespace g3
                 newV.BirthEvent = birthEvent;
                 sIn.End = newV;
                 sOut.Start = newV;
+                MarkInputEdgeChanged(sIn.InputEdgeId);
+                MarkInputEdgeChanged(sOut.InputEdgeId);
 
                 int dSign = Det2Sign(sIn.Plane, sOut.Plane);
                 if (dSign != 0) {
@@ -2174,6 +2469,7 @@ namespace g3
                         m.Alive = false;
                         msIn.End = mw;
                         mw.InSeg = msIn;
+                        MarkInputEdgeChanged(msIn.InputEdgeId);
                         KillSegment(msOut);
                         mergedSegments.Add(msIn);
                     }

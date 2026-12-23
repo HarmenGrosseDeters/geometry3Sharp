@@ -1441,45 +1441,40 @@ namespace geometry3Sharp.Tests
             // > 8 edges so BVH is active (SplitBvhLeafSize = 8).
             // 1. Place 7 tiny convex chamfer edges right at the origin (0,0) after e0 = (-60,0)->(0,0):
             //    all 8 edges share normal ~(0,+1) and c ~ 0 so they pack into the same BVH leaf, and all 7
-            //    chamfer edges die by t < 0.2 (dropping leaf AliveCount 8 -> 1).
-            // 2. Tooth 1 splits e0 at t = 0.8 (KillSegment drops ActiveSegments 1->0, CreateSegment restores 0->1).
-            // 3. 20 shallow notches on the top-right ceiling create > 32 phantom supporting lines that intersect
-            //    Tooth 2's downward ray at t in (0.5, 3.5), filling SplitCacheCapacity (32) BEFORE e0 (t ~ 4.0).
-            //    Tooth 2 must therefore refill its SplitCache AFTER t = 0.8; if CreateSegment skipped +1 on BVH
-            //    AliveCount (mutant M10), e0's leaf stays at AliveCount == 0 and Tooth 2 misses e0!
+            //    chamfer edges die by t < 0.02 (dropping leaf AliveCount 8 -> 1).
+            // 2. Tooth 1 at x = -48, tip y = 1.0 splits e0 at t ~ 0.41 (KillSegment drops ActiveSegments 1->0,
+            //    CreateSegment restores 0->1).
+            // 3. A chimney cavity at x in [-32, -18] has two tilted horizontal spikes meeting tip-to-tip strictly
+            //    AFTER t = 0.41, birthing a brand-new downward-pointing reflex corner whose very first RefillSplitCache
+            //    runs AFTER e0 was split and resurrected. If CreateSegment skipped +1 on BVH AliveCount (mutant M10),
+            //    e0's leaf stays at AliveCount == 0 and the newly born reflex corner misses e0 regardless of Idea A!
             var pts = new List<Vector2d> {
                 new Vector2d(-60, 0), new Vector2d(0, 0)
             };
             double cx = 0.0, cy = 0.0;
             for (int i = 1; i <= 7; ++i) {
                 double ang = (2 * i) * (Math.PI / 180.0);
-                cx += 0.004 * Math.Cos(ang);
-                cy += 0.004 * Math.Sin(ang);
-                pts.Add(new Vector2d(Math.Round(cx * 16384.0) / 16384.0, Math.Round(cy * 16384.0) / 16384.0));
+                cx += 0.0005 * Math.Cos(ang);
+                cy += 0.0005 * Math.Sin(ang);
+                pts.Add(new Vector2d(Math.Round(cx * 65536.0) / 65536.0, Math.Round(cy * 65536.0) / 65536.0));
             }
-            pts.Add(new Vector2d(2.0, 100));
-            // Tooth 2 at x = -35, tip y = 86.0 (splits e0 after cache refill past 36 closer left-wall ledges)
-            pts.Add(new Vector2d(-33, 100));
-            pts.Add(new Vector2d(-35, 86.0));
-            pts.Add(new Vector2d(-37, 100));
-            // Tooth 1 at x = -48, tip y = 1.0 (splits e0 early at t ~ 0.35, after the 7 chamfer edges die at t < 0.15)
-            pts.Add(new Vector2d(-46, 100));
-            pts.Add(new Vector2d(-48, 1.0));
-            pts.Add(new Vector2d(-50, 100));
-            pts.Add(new Vector2d(-60, 100));
-            // 36 outward ledges along the left wall at y in [2.0, 81.2] with height 1.5 (survive until t = 0.75 > 0.35),
-            // staggered slightly in x so no vertical segments are collinear: each ledge's horizontal bottom edge has
-            // normal (0,+1) strictly between Tooth 2 (y=86) and e0 (y=0), so Tooth 2's first 32 cached phantom splits
-            // are popped at t >= 0.4 > 0.35 and its refill runs AFTER e0 was split!
-            for (int k = 35; k >= 0; --k) {
-                double yBot = 2.0 + k * 2.25;
-                double yTop = yBot + 1.5;
-                double xWall = -60.0 - 0.0625 * (35 - k);
-                pts.Add(new Vector2d(xWall, yTop));
-                pts.Add(new Vector2d(xWall - 1.5, yTop));
-                pts.Add(new Vector2d(xWall - 1.5, yBot));
-                pts.Add(new Vector2d(xWall - 0.0625, yBot));
-            }
+            pts.Add(new Vector2d(2.0, 20.0));
+            pts.Add(new Vector2d(-18.0, 20.0));
+            pts.Add(new Vector2d(-18.0, 22.0));
+            pts.Add(new Vector2d(-22.0, 11.0));
+            pts.Add(new Vector2d(-18.0, 26.0));
+            pts.Add(new Vector2d(-18.0, 32.0));
+            pts.Add(new Vector2d(-32.0, 32.0));
+            pts.Add(new Vector2d(-32.0, 26.0));
+            pts.Add(new Vector2d(-28.0, 11.0));
+            pts.Add(new Vector2d(-32.0, 22.0));
+            pts.Add(new Vector2d(-32.0, 20.0));
+            pts.Add(new Vector2d(-45.0, 20.0));
+            pts.Add(new Vector2d(-45.0, 4.0));
+            pts.Add(new Vector2d(-48.0, 1.0));
+            pts.Add(new Vector2d(-51.0, 4.0));
+            pts.Add(new Vector2d(-51.0, 20.0));
+            pts.Add(new Vector2d(-60.0, 20.0));
 
             AssertFullAndBevelClean(new GeneralPolygon2d(new Polygon2d(pts.ToArray())), bevelFraction: 0.4);
         }
@@ -1584,6 +1579,214 @@ namespace geometry3Sharp.Tests
             var pPyth68 = new RoofPlane(13, new Vector2d(1, 1), new Vector2d(7, 9), isVertical: false);
             Assert.Equal(BigInteger.One, pPyth34.ExactRadicand);
             Assert.Equal(BigInteger.One, pPyth68.ExactRadicand);
+        }
+
+        [Fact]
+        public void Kernel_DeferredEventXY_And_TryCreateSplitEventTriple_MatchExact()
+        {
+            var pi = new RoofPlane(0, new Vector2d(0, 0), new Vector2d(10, 0), isVertical: false);
+            var pj = new RoofPlane(1, new Vector2d(10, 0), new Vector2d(18, -3), isVertical: false);
+            var pk = new RoofPlane(2, new Vector2d(25, 14), new Vector2d(5, 16), isVertical: false);
+            var probe = new RoofPlane(3, new Vector2d(12, 2), new Vector2d(14, 18), isVertical: false);
+
+            Assert.Equal(ExactSignResult.Negative, TryCreateEventTriple(pi, pj, pk, 512, out EventTriple eager, computeXY: true));
+            Assert.True(eager.HasXY);
+
+            Assert.Equal(ExactSignResult.Negative, TryCreateEventTriple(pi, pj, pk, 512, out EventTriple lazy, computeXY: false));
+            Assert.False(lazy.HasXY);
+            Assert.Equal(eager.TimeInterval.Lo, lazy.TimeInterval.Lo);
+            Assert.Equal(eager.TimeInterval.Hi, lazy.TimeInterval.Hi);
+
+            ComputeEventXY(lazy, out ExactInterval lx, out ExactInterval ly);
+            Assert.Equal(eager.XInterval.Lo, lx.Lo);
+            Assert.Equal(eager.XInterval.Hi, lx.Hi);
+            Assert.Equal(eager.YInterval.Lo, ly.Lo);
+            Assert.Equal(eager.YInterval.Hi, ly.Hi);
+
+            Assert.Equal(EvaluatePlaneAtEvent(probe, eager, 512), EvaluatePlaneAtEvent(probe, lazy, 512));
+            Assert.Equal(ExactSignResult.Positive, SameEventPointAtEqualTime(eager, lazy, 512));
+            Assert.Equal(ExactSignResult.Zero, CompareEventPointsAlongEdge(eager, lazy, pk, 512));
+
+            // Fused TryCreateSplitEventTriple agrees with TryCreateEventTriple and rejects out-of-window splits
+            var pre = new SplitVertexPrecomp(pi, pj, -10.0, 40.0, -10.0, 30.0, 512);
+            Assert.Equal(ExactSignResult.Negative, TryCreateSplitEventTriple(pre, pk, 0.0, 100.0, 512, out EventTriple splitEv));
+            Assert.False(splitEv.HasXY);
+            Assert.Equal(ExactSignResult.Zero, CompareEventTimes(eager, splitEv, 512));
+            Assert.Equal(ExactSignResult.Positive, SameEventPointAtEqualTime(eager, splitEv, 512));
+
+            // Out-of-window rejection when tMaxHi < exact time or tMinLo > exact time
+            Assert.NotEqual(ExactSignResult.Negative, TryCreateSplitEventTriple(pre, pk, 0.0, eager.TimeInterval.Lo * 0.5, 512, out _));
+            Assert.NotEqual(ExactSignResult.Negative, TryCreateSplitEventTriple(pre, pk, eager.TimeInterval.Hi * 2.0, 100.0, 512, out _));
+
+            // Boundary soundness (kills M16): TryCreateSplitEventTriple must NEVER reject an event when
+            // [tMinLo, tMaxHi] equals its own certified TimeInterval (including wide near-cancellation intervals).
+            var rng = new Random(17);
+            int checkedTriples = 0;
+            for (int iter = 0; iter < 5000; ++iter) {
+                var e = new RoofPlane[3];
+                for (int k = 0; k < 3; ++k) {
+                    Vector2d a, b;
+                    do {
+                        a = new Vector2d(rng.Next(13) - 6, rng.Next(13) - 6);
+                        b = new Vector2d(rng.Next(13) - 6, rng.Next(13) - 6);
+                    } while (a.x == b.x && a.y == b.y);
+                    e[k] = new RoofPlane(k, a, b, isVertical: false);
+                }
+                if (TryCreateEventTriple(e[0], e[1], e[2], 512, out EventTriple et, computeXY: false) != ExactSignResult.Negative ||
+                    !(et.TimeInterval.Lo >= 0.0) || !MathUtil.IsFinite(et.TimeInterval.Hi))
+                    continue;
+                checkedTriples++;
+                var preR = new SplitVertexPrecomp(e[0], e[1]);
+                Assert.Equal(ExactSignResult.Negative, TryCreateSplitEventTriple(preR, e[2], et.TimeInterval.Lo, et.TimeInterval.Hi, 512, out _));
+            }
+            Assert.True(checkedTriples > 500);
+        }
+
+        [Fact]
+        public void Kernel_ComputeCornerRay_EnclosesConvexCollinearReflexAndNearParallelCorners()
+        {
+            // 1. 90-degree convex corner (0,10)->(0,0)->(10,0): exact origin (0,0), velocity (+1, +1)
+            var pLeft = new RoofPlane(0, new Vector2d(0, 10), new Vector2d(0, 0), isVertical: false);
+            var pBot = new RoofPlane(1, new Vector2d(0, 0), new Vector2d(10, 0), isVertical: false);
+            CornerRay rConv = ComputeCornerRay(pLeft, pBot, 512);
+            Assert.True(rConv.HasFiniteRay);
+            Assert.Equal(0.0, rConv.X0.Lo); Assert.Equal(0.0, rConv.X0.Hi);
+            Assert.Equal(0.0, rConv.Y0.Lo); Assert.Equal(0.0, rConv.Y0.Hi);
+            Assert.True(rConv.Vx.Lo <= 1.0 && 1.0 <= rConv.Vx.Hi);
+            Assert.True(rConv.Vy.Lo <= 1.0 && 1.0 <= rConv.Vy.Hi);
+
+            // 2. 270-degree reflex corner (0,0)->(10,0)->(10,-10): exact origin (10,0), velocity (+1, +1)
+            var pDown = new RoofPlane(2, new Vector2d(10, 0), new Vector2d(10, -10), isVertical: false);
+            CornerRay rRefl = ComputeCornerRay(pBot, pDown, 512);
+            Assert.True(rRefl.HasFiniteRay);
+            Assert.Equal(10.0, rRefl.X0.Lo); Assert.Equal(10.0, rRefl.X0.Hi);
+            Assert.Equal(0.0, rRefl.Y0.Lo); Assert.Equal(0.0, rRefl.Y0.Hi);
+            Assert.True(rRefl.Vx.Lo <= 1.0 && 1.0 <= rRefl.Vx.Hi);
+            Assert.True(rRefl.Vy.Lo <= 1.0 && 1.0 <= rRefl.Vy.Hi);
+
+            // 3. Initial 180-degree collinear corner (vertical bisector at (10,0) perpendicular to (10,0)->(20,0)):
+            //    exact origin (10,0), velocity (0, +1)
+            var pBot2 = new RoofPlane(3, new Vector2d(10, 0), new Vector2d(20, 0), isVertical: false);
+            var pVertInit = new RoofPlane(4, new Vector2d(10, 0), new Vector2d(20, 0), isVertical: true);
+            CornerRay rColInit = ComputeCornerRay(pVertInit, pBot2, 512);
+            Assert.True(rColInit.HasFiniteRay);
+            Assert.Equal(10.0, rColInit.X0.Lo); Assert.Equal(10.0, rColInit.X0.Hi);
+            Assert.Equal(0.0, rColInit.Y0.Lo); Assert.Equal(0.0, rColInit.Y0.Hi);
+            Assert.True(rColInit.Vx.Lo <= 0.0 && 0.0 <= rColInit.Vx.Hi);
+            Assert.True(rColInit.Vy.Lo <= 1.0 && 1.0 <= rColInit.Vy.Hi);
+
+            // 4. Mid-propagation exact dyadic vertical plane x = 5 (A=1, B=0, C=-5, U=V=(0,0)) paired with
+            //    origin-anchored pBot (0,0)->(10,0) where p1.U == p2.U == (0,0) (kills M13):
+            //    must NOT falsely snap X0 to pBot.U = (0, 0); must enclose (5, 0) + t*(0, 1)!
+            var pVertMid = new RoofPlane(5, ExactDyadic.Of(1.0), ExactDyadic.Zero, ExactDyadic.Of(-5.0));
+            CornerRay rColMid = ComputeCornerRay(pVertMid, pBot, 512);
+            Assert.True(rColMid.HasFiniteRay);
+            Assert.True(rColMid.X0.Lo <= 5.0 && 5.0 <= rColMid.X0.Hi);
+            Assert.True(rColMid.Y0.Lo <= 0.0 && 0.0 <= rColMid.Y0.Hi);
+            Assert.True(rColMid.Vx.Lo <= 0.0 && 0.0 <= rColMid.Vx.Hi);
+            Assert.True(rColMid.Vy.Lo <= 1.0 && 1.0 <= rColMid.Vy.Hi);
+
+            // 5. Near-180-degree corner (1e-7 tilt) exercising wideD 128-bit tightening path
+            var pNear = new RoofPlane(6, new Vector2d(10, 0), new Vector2d(20, -1e-7), isVertical: false);
+            CornerRay rNear = ComputeCornerRay(pBot, pNear, 512);
+            Assert.True(rNear.HasFiniteRay);
+            Assert.Equal(10.0, rNear.X0.Lo); Assert.Equal(10.0, rNear.X0.Hi);
+            Assert.True(rNear.Vy.Lo <= 1.0 && 1.0 <= rNear.Vy.Hi);
+
+            // 6. Antiparallel pair returns HasFiniteRay == false (conservative: caller never rejects)
+            var pAnti = new RoofPlane(7, new Vector2d(10, 4), new Vector2d(0, 4), isVertical: false);
+            CornerRay rAnti = ComputeCornerRay(pBot, pAnti, 512);
+            Assert.False(rAnti.HasFiniteRay);
+        }
+
+        [Fact]
+        public void Kernel_CornerRayOfANearlyStraightCorner_IsTightAndRunsAlongBothPlanes()
+        {
+            // Nearly straight corners whose Det2 loses about half its digits in doubles, so the 128-bit path runs.
+            var rng = new Random(5);
+            for (int k = 0; k < 40; ++k) {
+                double Rnd() { return rng.NextDouble() * 2 - 1; }
+                var a = new Vector2d(Rnd(), Rnd());
+                var b = new Vector2d(Rnd(), Rnd());
+                var c = new Vector2d(2 * b.x - a.x + 1e-8 * Rnd(), 2 * b.y - a.y + 1e-8 * Rnd());
+                var p = new RoofPlane(0, a, b, isVertical: false);
+                var q = new RoofPlane(1, b, c, isVertical: false);
+                Assert.True(Det2Interval(p, q).Hi - Det2Interval(p, q).Lo > 1e-10 * Math.Abs(Det2Interval(p, q).Lo));
+                CornerRay ray = ComputeCornerRay(p, q, 512);
+                Assert.True(ray.HasFiniteRay);
+                double wide = Math.Max(ray.Vx.Hi - ray.Vx.Lo, ray.Vy.Hi - ray.Vy.Lo);
+                Assert.True(wide >= 0.0 && wide < 1e-14, $"{k}: width {wide:R}");
+                // A x + B y = L t - C on both planes, so A Vx + B Vy = L.
+                foreach (RoofPlane r in new[] { p, q }) {
+                    ExactInterval gap = r.iA * ray.Vx + r.iB * ray.Vy - r.iL;
+                    Assert.True(gap.Lo <= 0.0 && gap.Hi >= 0.0, $"{k}: [{gap.Lo:R}, {gap.Hi:R}]");
+                }
+            }
+        }
+
+        [Fact]
+        public void IdeaA_ConvexEdgeCornerChange_WakesRejectedSplit_KillsM11()
+        {
+            // Idea A corner-change wake-up trap (kills both M11 and M15):
+            // Edge 0 = (0, 0) -> (20, 0) starts strictly between TWO CONVEX corners:
+            //   - v0 = (0, 0): 90-degree convex corner moving at (+1, +1)
+            //   - v1 = (20, 0): acute 18.4-degree convex corner into e_short = (20, 0) -> (17, 1) shrinking at v_x = -6.16.
+            // Top reflex spike at (14.5, 7.5) hits edge 0's supporting line at t ~ 1.4, where v1's initial ray is at
+            // x ~ 11.4 < 14.5, so A.2 certifies at t = 0 that (spike, edge 0) misses edge 0 and defers it.
+            // At t = 0.675, a pure edge event collapses e_short, rewiring edge 0's right endpoint to (17, 1)->(28, 14)
+            // (v_x = -0.46), so edge 0 still spans x = 14.5 at t ~ 1.4 and MUST wake the deferred split!
+            // Disabling WakeDeferredSplitsForChangedEdges (mutant M11) causes the spike to miss edge 0 and fail with
+            // TopologyInvariantFailed.
+            GeneralPolygon2d poly = MakePoly(
+                (0, 0),
+                (20, 0),
+                (17.0, 1.0),
+                (28.0, 14.0),
+                (28.0, 22.0),
+                (18.5, 22.0),
+                (14.5, 7.5),
+                (10.5, 22.0),
+                (0, 22.0));
+
+            PolygonRoofResult full = PolygonRoofGenerator.GenerateFullRoof(poly);
+            Assert.True(full.Ok, $"FullRoof failed: {full.FailureReason}");
+
+            // Verify the top spike (edges 5 & 6) genuinely split edge 0
+            bool edge0TouchesSpike = false;
+            foreach (StraightSkeleton2dArc a in full.Skeleton.Arcs) {
+                if ((a.LeftFace == 0 && (a.RightFace == 5 || a.RightFace == 6)) ||
+                    (a.RightFace == 0 && (a.LeftFace == 5 || a.LeftFace == 6))) {
+                    edge0TouchesSpike = true;
+                    break;
+                }
+            }
+            Assert.True(edge0TouchesSpike, "Expected woken top reflex spike to split edge 0 after e_short edge event.");
+
+            AssertFullAndBevelClean(poly, bevelFraction: 0.35);
+
+            // Subcase 2 (kills M15): e_next goes strictly vertical UP (17,1)->(17,22), so NO edge besides edge 0
+            // approaches the downward spike -> at t = 0, edge 0 is deferred and v.SplitExhausted becomes true!
+            // WakeDeferredSplitsForChangedEdges MUST directly push the woken split when v.SplitExhausted == true.
+            GeneralPolygon2d exhaustedWakePoly = MakePoly(
+                (0, 0),
+                (20, 0),
+                (17.0, 1.0),
+                (17.0, 22.0),
+                (16.5, 22.0),
+                (13.5, 7.5),
+                (10.5, 22.0),
+                (0, 22.0));
+            AssertFullAndBevelClean(exhaustedWakePoly, bevelFraction: 0.35);
+
+            // Subcase 3: WakeDeferredSplitsForChangedEdges after a same-edge collinear reunion (sameEdgeMergeQueue):
+            // an early central notch splits edge 0 into two fragments separated by a gap, then collapses and reunites
+            // edge 0 into a single segment before a higher symmetric spike splits the reunited middle.
+            GeneralPolygon2d reunitePoly = MakePoly(
+                (0, 0), (20, 0), (20, 18), (12.5, 18), (10, 9.0), (7.5, 18), (0, 18));
+            reunitePoly.AddHole(new Polygon2d(new[] {
+                new Vector2d(9.5, 1.0), new Vector2d(10.0, 2.2), new Vector2d(10.5, 1.0)
+            }), false, false);
+            AssertFullAndBevelClean(reunitePoly, bevelFraction: 0.35);
         }
     }
 }
