@@ -43,8 +43,8 @@ namespace g3
         /// <summary>
         /// RejectedByLimits: no model, and candidates were rejected by MaxRadius / MaxConeAngle (raise them for very flat shapes).
         /// Ambiguous: cylinder or cone with estimated normals, and a second RANSAC run found another set of
-        /// inliers. The outputs hold the better of the two shapes, which may be wrong; give Normals, or cut
-        /// other shapes out of the points first.
+        /// inliers. The outputs hold the better of the two shapes, which may be wrong, and Alternative the other
+        /// one; give Normals, or cut other shapes out of the points first.
         /// </summary>
         public enum Results { NotComputed, Success, TooFewPoints, NoNormals, Failed, RejectedByLimits, Ambiguous }
 
@@ -105,6 +105,11 @@ namespace g3
         public int Iterations;
         /// <summary> RANSAC candidates rejected by MaxRadius / MaxConeAngle </summary>
         public int RejectedByLimits;
+        /// <summary>
+        /// Result Ambiguous: the other shape found, with its outputs (Cylinder or Cone, IsInlier, InlierCount,
+        /// RMSError, MaxError), so that the caller can choose. Null otherwise, and if the second run found none.
+        /// </summary>
+        public PrimitiveFit3 Alternative;
 
 
         public PrimitiveFit3(IEnumerable<Vector3d> points, IEnumerable<Vector3d> normals = null)
@@ -133,6 +138,7 @@ namespace g3
         {
             Result = Results.NotComputed;
             IsInlier = null; InlierCount = 0; RMSError = MaxError = double.NaN; Iterations = 0; RejectedByLimits = 0;
+            Alternative = null;
             int n = (Points == null) ? 0 : Points.Length;
             int minSample = minimal_sample_size(Primitive);
             if (n < Math.Max(minSample, least_squares_size(Primitive))) {
@@ -234,9 +240,12 @@ namespace g3
                 return false;
             int count1, count2;
             if (msac_cost(other, out count2) < msac_cost(model, out count1)) {
-                model = other;
-                inl = otherInl;
+                Model first = model; bool[] firstInl = inl;
+                model = other; inl = otherInl;
+                other = first; otherInl = firstInl;
             }
+            Alternative = new PrimitiveFit3(Points) { Primitive = Primitive, Result = Results.Ambiguous };
+            Alternative.set_outputs(other, otherInl);
             return true;
         }
 
