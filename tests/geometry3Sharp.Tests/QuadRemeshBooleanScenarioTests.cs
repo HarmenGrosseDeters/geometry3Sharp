@@ -69,7 +69,7 @@ namespace geometry3Sharp.Tests
         internal static DMesh3 SafeRemesh(DMesh3 input, double h, bool separateSweeps = true)
         {
             var m = new DMesh3(input);
-            var r = new Remesher(m) { MinTriangleQuality = 0, SeparateSweeps = separateSweeps };
+            var r = new Remesher(m) { MinTriangleQuality = 0, SeparateSweeps = separateSweeps, KeepNarrowGaps = separateSweeps };
             r.ApplySafePreset();
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             r.SetTargetEdgeLength(h);

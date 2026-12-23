@@ -121,7 +121,7 @@ namespace g3
         /// v normalized if it is not zero and finite, else Zero (no absolute threshold). Divided by its largest component
         /// first, so that the squares in the length neither overflow nor underflow (exact under power-of-two scaling).
         /// </summary>
-        static Vector3d UnitOrZero(Vector3d v)
+        internal static Vector3d UnitOrZero(Vector3d v)
         {
             double m = v.MaxAbs;
             if (!(m > 0) || double.IsInfinity(m))

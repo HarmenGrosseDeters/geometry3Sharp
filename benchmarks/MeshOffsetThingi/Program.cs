@@ -204,6 +204,8 @@ static class Program
             if (!op.SelfIntersectionFree) defects.Add("intersecting");
             row[p + "surface_complete"] = op.SurfaceComplete;
             row[p + "missing_points"] = op.MissingPoints;
+            row[p + "missing_thin_points"] = op.MissingThinPoints;
+            row[p + "missing_thin_distance_over_d"] = op.MissingThinDistance / dd;
             row[p + "missing_distance_over_d"] = op.MissingDistance / dd;
             row[p + "missing_bound_over_d"] = op.MissingBound / dd;
             bool band = op.BandCertified || op.UncertifiedTriangles == 0;      // (the certificate needs both: the result near the offset surface, and all of that surface there)

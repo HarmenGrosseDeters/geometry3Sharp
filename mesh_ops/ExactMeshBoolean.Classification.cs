@@ -200,6 +200,7 @@ namespace g3
                 }
             }
             Patches = firsts.Count;
+            PatchesReadyForTests?.Invoke();
             steps.LapMicroseconds("classification.firsts");
             // (the closed meshes per patch: their winding numbers are integers, the same in front of every piece of a
             // patch)

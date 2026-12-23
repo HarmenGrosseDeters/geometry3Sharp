@@ -31,10 +31,10 @@ namespace geometry3Sharp.Tests
         static Vector3d Apex(DMesh3 cone) => cone.Vertices().OrderByDescending(v => v.y).First();
 
         // as g3cli remesh (20 passes, smoothing 0.5, projection, 30 degree creases), with the sharp vertices pinned
-        static DMesh3 Remesh(DMesh3 input, double edge, double minQuality, bool pin, bool parallel = true, bool pro = false)
+        static DMesh3 Remesh(DMesh3 input, double edge, double minQuality, bool pin, bool parallel = true, bool pro = false, bool gaps = true)
         {
             DMesh3 mesh = new DMesh3(input);
-            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0, KeepNarrowGaps = gaps };
             r.SmoothSpeedT = 0.5;
             r.MinTriangleQuality = minQuality;
             r.EnableParallelSmooth = r.EnableParallelProjection = parallel;
@@ -131,12 +131,12 @@ namespace geometry3Sharp.Tests
                     Assert.True(mesh.Vertices().All(v => v.IsFinite), name);
                     var hd = new MeshHausdorffDistance(input, mesh) { Tolerance = 0.01 * edge };
                     Assert.True(hd.Compute());
-                    // 0.20..0.67 target in these 24 cases (without the pin 1.37..3.15; the same ranges over all
+                    // 0.20..0.67 target in these 24 cases (without the pin and KeepNarrowGaps 1.37..3.15; the same ranges over all
                     // 48 cone cases of benchmarks/RemeshQualityBenchmark with and without MinTriangleQuality)
                     Assert.True(hd.UpperBound < 0.75 * edge, $"{name}: {hd.UpperBound / edge} target from the input");
                     if (f == 0.1 && q == 0) {
-                        // the reason: without the pin it is rounded off
-                        var hd0 = new MeshHausdorffDistance(input, Remesh(input, edge, q, false)) { Tolerance = 0.01 * edge };
+                        // the reason: without the pin it is rounded off (less with KeepNarrowGaps: 0.54 target for 24 slices)
+                        var hd0 = new MeshHausdorffDistance(input, Remesh(input, edge, q, false, gaps: false)) { Tolerance = 0.01 * edge };
                         Assert.True(hd0.Compute());
                         Assert.True(hd0.UpperBound > edge, $"{name}: {hd0.UpperBound / edge} target without the pin");
                     }

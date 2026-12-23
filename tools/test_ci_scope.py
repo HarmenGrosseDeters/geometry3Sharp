@@ -790,6 +790,39 @@ class BenchmarkAnalysisStep(unittest.TestCase):
         self.assertEqual([], untimed)
 
 
+class Z3PilotPaths(unittest.TestCase):
+    """.github/workflows/z3-pilot.yml runs when a source that a proof reads changes (2026-12-23: four such files started no run)"""
+
+    def test_every_source_of_a_proof_contract_starts_the_z3_run(self):
+        import glob, subprocess
+        files = set(subprocess.run(["git", "-C", ROOT, "ls-files", "*.cs", "*.spec"], capture_output=True, text=True, check=True,
+                                   timeout=60).stdout.splitlines())
+        by_name = {}
+        for f in files:
+            by_name.setdefault(os.path.basename(f), []).append(f)
+        sources = {}
+        for path in glob.glob(os.path.join(ROOT, "tools", "Z3Pilot", "*.py")):
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            # every quoted name of a source, however the path around it is built: by its path, else every file of that name
+            for name in re.findall(r"""['"]([\w./-]+\.(?:cs|spec))['"]""", text):
+                for source in [name] if name in files else by_name.get(os.path.basename(name), []):
+                    sources.setdefault(source, os.path.basename(path))
+        self.assertGreater(len(sources), 40)
+        with open(os.path.join(ROOT, ".github", "workflows", "z3-pilot.yml"), encoding="utf-8") as f:
+            paths = f.read().split("    paths:\n")[1].split("workflow_dispatch")[0]
+        patterns = [re.escape(p).replace(r"\*\*", ".*").replace(r"\*", "[^/]*") for p in re.findall(r"^\s*- '([^']+)'", paths, re.M)]
+        missing = [f"{s} (read by {by})" for s, by in sorted(sources.items()) if not any(re.fullmatch(p, s) for p in patterns)]
+        self.assertEqual([], missing)
+
+        # check_pilot_obligations.read_source reads the sources it names together with their partial files: a split adds such a file
+        with open(os.path.join(ROOT, "tools", "Z3Pilot", "check_pilot_obligations.py"), encoding="utf-8") as f:
+            stems = [n[:-3] for n in re.findall(r"""['"]([\w./-]+\.cs)['"]""", f.read()) if n in files]
+        self.assertGreater(len(stems), 1)
+        parts = [s for s in sorted(files) if any(s.startswith(stem + ".") for stem in stems)]
+        self.assertEqual([], [s for s in parts if not any(re.fullmatch(p, s) for p in patterns)])
+
+
 class Quick(unittest.TestCase):
     def _net48_builds_bytes(self):
         import io
