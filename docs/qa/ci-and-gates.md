@@ -224,8 +224,11 @@ master does not count): every full-stage job ran to a result, success or failure
 that run's head is master's head, or when only Markdown that no test reads changed since then (`docs_only`). A batch of tool or
 benchmark changes only runs the full stage with the library suites skipped (the suites from `tools/ci_scope.py` on the diff), so
 the tool tests, the benchmark builds and the error bound audit of `linux` run on master's head. Everything else runs the full
-matrix, and so does a run that finds no tested run or whose diff fails. A red run on an unchanged head is not repeated: a flake
-needs "Re-run failed jobs" or a dispatch. When the last tested head was red, the next batch runs every suite, also for a batch of
+matrix, and so does a run that finds no tested run or whose diff fails. A red run on an unchanged head is not repeated, and the
+batch that skips it **fails** instead of showing green (owner 2026-12-23; also when only Markdown changed since, or when a newer
+run failed a job but did not finish its full stage): a flake needs "Re-run failed jobs" or a dispatch without `batch`. A batch
+skips green only after a run that GitHub reports as successful; if that cannot be told (cancelled, jobs unreadable), it runs
+the full matrix. When the last tested head was red, the next batch runs every suite, also for a batch of
 tool changes only, so a red library state cannot turn green without the library tests. The nightly, coverage and runtime-watch
 workflows are unchanged.
 
