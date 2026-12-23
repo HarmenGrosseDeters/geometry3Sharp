@@ -9,6 +9,7 @@ namespace g3
         // cosine of 20 degrees: the largest turn of a triangle in a collapse with KeepNarrowGaps
         const double CosMaxCollapseTurn = 0.93969262078590838;
         // cosine of 30 degrees: the largest turn of a triangle in a flip with KeepNarrowGaps
+        public static bool MeasureOldFlips = false;     // MEASUREMENT BRANCH ONLY
         const double CosMaxFlipTurn = 0.86602540378443865;
 
         // CustomSmoothF, or the weights of SmoothType, with KeepNarrowGaps without the part of the move along the vertex normal
@@ -31,6 +32,7 @@ namespace g3
         // direction: if both old ones are flat, or the new one is, this says nothing.)
         internal bool flip_turns_triangle(int a, int b, int c, int d, int t0)
         {
+            if (MeasureOldFlips) return false;
             IndexUtil.orient_tri_edge(ref a, ref b, mesh.GetTriangle(t0));
             Vector3d vA = mesh.GetVertex(a), vB = mesh.GetVertex(b), vC = mesh.GetVertex(c), vD = mesh.GetVertex(d);
             Vector3d old0 = (vB - vA).Cross(vC - vA), old1 = (vA - vB).Cross(vD - vB);
