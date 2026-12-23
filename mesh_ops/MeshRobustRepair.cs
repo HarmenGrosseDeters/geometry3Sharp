@@ -1058,7 +1058,7 @@ namespace gs
             applyCache = DisableApplyCacheOnThisThread ? null : new RepairApplyCache();
             // (a triangle stored twice takes the edges of its real neighbours when the input is welded. Dropped from a copy: where the input stays in Mesh, it stays as given)
             DMesh3 given = Mesh, reduced = given;
-            if (MeshRobustRepairRepeats.HasRepeats(given)) {
+            if (OldWeld == false && MeshRobustRepairRepeats.HasRepeats(given)) {
                 reduced = new DMesh3(given);
                 RepeatedTrianglesDropped = MeshRobustRepairRepeats.Drop(reduced);
                 if (RepeatedTrianglesDropped > 0)
@@ -1138,7 +1138,7 @@ namespace gs
                 ok = false;
             }
             // (such an input with a body inside out that could not be turned: the result, solid where the winding number is positive, does not have it)
-            if (ok && givenWelded != null && (givenTouching || RepeatedTrianglesDropped > 0) && MinVolumeIoU > 0 && CancelF() == false) {
+            if (OldWeld == false && ok && givenWelded != null && (givenTouching || RepeatedTrianglesDropped > 0) && MinVolumeIoU > 0 && CancelF() == false) {
                 if (MeshRobustRepairPatches.LacksInsideOut(oriented_copy(givenWelded), Mesh, 1 - MinVolumeIoU)) {
                     ResultReason = ResultReason == "" ? InsideOutPartLost : InsideOutPartLost + "; " + ResultReason;
                     ok = false;
@@ -2576,6 +2576,7 @@ namespace gs
 
         // the welded, per component consistently oriented mesh of OrientedReference (before the nesting and the global orientation), null for a welded,
         // consistently oriented input
+        public static bool OldWeld;   // PROBE
         static DMesh3 WeldedOriented(DMesh3 input)
         {
             return WeldedOriented(input, null, false, out _);
@@ -2676,6 +2677,16 @@ namespace gs
             }
             DMesh3 m = welded_copy(input, rep, tris, null);
             touching = m == null;
+            if (touching && OldWeld) {
+                touching = false;
+                m = new DMesh3(false, false, false);
+                var newId = new int[maxV];
+                foreach (int vid in input.VertexIndices())
+                    if (rep[vid] == vid)
+                        newId[vid] = m.AppendVertex(input.GetVertex(vid));
+                foreach (Index3i t in tris)
+                    m.AppendTriangle(newId[t.a], newId[t.b], newId[t.c]);
+            }
             if (touching) {
                 // an edge of three or more triangles (eg solids that touch along a face or an edge): how many each edge has decides which of them share it.
                 // (a copy of an earlier triangle, eg a rounding apart before the weld, adds nothing)
