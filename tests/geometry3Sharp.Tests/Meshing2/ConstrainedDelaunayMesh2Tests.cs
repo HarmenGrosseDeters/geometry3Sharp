@@ -332,21 +332,25 @@ namespace geometry3Sharp.Tests
             Assert.Throws<OperationCanceledException>(() => new ConstrainedDelaunayMesh2().Compute(input, new CancellationToken(true)));
         }
 
-        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
-        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+ConstrainedDelaunayMesh2Tests.`) still select them
         public class WallClock
         {
-            [Fact]
-            public void ManyCrossings_StayLinearish()
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class ConstrainedDelaunayMesh2Tests
             {
-                // a grid of 60 x 60 crossing lines: 3600 crossings, each found by a walk, no quadratic search
-                var input = new Mesh2Input { X = new double[0], Y = new double[0] };
-                for (int i = 0; i < 60; ++i) { AddSegment(input, 0.5 + i, 0.25, 0.5 + i, 60.25); AddSegment(input, 0.25, 0.5 + i, 60.25, 0.5 + i); }
-                var watch = System.Diagnostics.Stopwatch.StartNew();
-                var o = new ConstrainedDelaunayMesh2Candidate().Run(input);
-                Assert.Equal(Mesh2Status.Success, o.Status);
-                Assert.Equal(240 + 3600, o.VX.Length);
-                Assert.True(watch.Elapsed.TotalSeconds < 20, watch.Elapsed.ToString());
+                [Fact]
+                public void ManyCrossings_StayLinearish()
+                {
+                    // a grid of 60 x 60 crossing lines: 3600 crossings, each found by a walk, no quadratic search
+                    var input = new Mesh2Input { X = new double[0], Y = new double[0] };
+                    for (int i = 0; i < 60; ++i) { AddSegment(input, 0.5 + i, 0.25, 0.5 + i, 60.25); AddSegment(input, 0.25, 0.5 + i, 60.25, 0.5 + i); }
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    var o = new ConstrainedDelaunayMesh2Candidate().Run(input);
+                    Assert.Equal(Mesh2Status.Success, o.Status);
+                    Assert.Equal(240 + 3600, o.VX.Length);
+                    Assert.True(watch.Elapsed.TotalSeconds < 20, watch.Elapsed.ToString());
+                }
             }
         }
 

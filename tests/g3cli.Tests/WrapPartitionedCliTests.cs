@@ -475,42 +475,46 @@ namespace g3cli.Tests
             }
         }
 
-        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
-        [Collection(g3cli.Tests.WallClockCollection.Name)]
-        public class WallClock : IClassFixture<TestMeshes>
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+WrapPartitionedCliTests.`) still select them
+        public class WallClock
         {
-            readonly TestMeshes m;
-            public WallClock(TestMeshes meshes) { m = meshes; }
-
-            // PR #2100 review (High): a pin whose long decoy segments exhaust the 2048-split pre-check budget must be
-            // refused fail-closed with invalid_arguments instead of bypassing the CLI safety floor into an unbounded wrap.
-            [Fact]
-            public void PassageWrap_DecoyPinExhaustingPrecheckBudget_IsRefusedFast()
+            [Collection(g3cli.Tests.WallClockCollection.Name)]
+            public class WrapPartitionedCliTests : IClassFixture<TestMeshes>
             {
-                string cubePath = m.Path_("pw_decoy_cube.obj");
-                if (!File.Exists(cubePath)) {
-                    DMesh3 cube = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, Vector3d.One) }.Generate().MakeDMesh();
-                    StandardMeshWriter.WriteMesh(cubePath, cube, WriteOptions.Defaults);
-                }
-                var sb = new StringBuilder();
-                sb.Append("[{\"axis\":[[1.002,0,0],[3,0,0],[3,0,1.5]");
-                for (int i = 0; i < 9990; ++i) {
-                    double x = (i % 2 == 0) ? -3.0 : 3.0;
-                    double z = 1.5 + 1e-5 * i;
-                    sb.AppendFormat(CultureInfo.InvariantCulture, ",[{0:G17},0,{1:G17}]", x, z);
-                }
-                sb.Append("],\"radius\":0.0001}]");
-                string pinsFile = m.Path_("pw_decoy_pins.json");
-                File.WriteAllText(pinsFile, sb.ToString());
-                string outPath = m.Path_("pw_decoy_out.obj");
+                readonly TestMeshes m;
+                public WrapPartitionedCliTests(TestMeshes meshes) { m = meshes; }
 
-                var sw = Stopwatch.StartNew();
-                var (exit, r) = Run("passage_wrap", cubePath, outPath, "--pins", "@" + pinsFile, "--compact");
-                sw.Stop();
-                AssertError(exit, r, "invalid_arguments");
-                Assert.Contains("pre-check budget", S(r["message"]));
-                Assert.False(File.Exists(outPath));
-                Assert.True(sw.Elapsed.TotalSeconds < 5.0, $"Decoy pin pre-check took {sw.Elapsed.TotalSeconds:F2} s");
+                // PR #2100 review (High): a pin whose long decoy segments exhaust the 2048-split pre-check budget must be
+                // refused fail-closed with invalid_arguments instead of bypassing the CLI safety floor into an unbounded wrap.
+                [Fact]
+                public void PassageWrap_DecoyPinExhaustingPrecheckBudget_IsRefusedFast()
+                {
+                    string cubePath = m.Path_("pw_decoy_cube.obj");
+                    if (!File.Exists(cubePath)) {
+                        DMesh3 cube = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, Vector3d.One) }.Generate().MakeDMesh();
+                        StandardMeshWriter.WriteMesh(cubePath, cube, WriteOptions.Defaults);
+                    }
+                    var sb = new StringBuilder();
+                    sb.Append("[{\"axis\":[[1.002,0,0],[3,0,0],[3,0,1.5]");
+                    for (int i = 0; i < 9990; ++i) {
+                        double x = (i % 2 == 0) ? -3.0 : 3.0;
+                        double z = 1.5 + 1e-5 * i;
+                        sb.AppendFormat(CultureInfo.InvariantCulture, ",[{0:G17},0,{1:G17}]", x, z);
+                    }
+                    sb.Append("],\"radius\":0.0001}]");
+                    string pinsFile = m.Path_("pw_decoy_pins.json");
+                    File.WriteAllText(pinsFile, sb.ToString());
+                    string outPath = m.Path_("pw_decoy_out.obj");
+
+                    var sw = Stopwatch.StartNew();
+                    var (exit, r) = Run("passage_wrap", cubePath, outPath, "--pins", "@" + pinsFile, "--compact");
+                    sw.Stop();
+                    AssertError(exit, r, "invalid_arguments");
+                    Assert.Contains("pre-check budget", S(r["message"]));
+                    Assert.False(File.Exists(outPath));
+                    Assert.True(sw.Elapsed.TotalSeconds < 5.0, $"Decoy pin pre-check took {sw.Elapsed.TotalSeconds:F2} s");
+                }
             }
         }
 

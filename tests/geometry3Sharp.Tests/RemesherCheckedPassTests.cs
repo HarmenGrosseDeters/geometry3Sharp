@@ -271,80 +271,84 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
-        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+RemesherCheckedPassTests.`) still select them
         public class WallClock
         {
-            // coarse triangles that are not parallel to an axis: their boxes are as large as the mesh. The cost of the region must not grow with
-            // the volume of the boxes in edge lengths (as cells of a grid: 0.6 to 7 s and up to 900 MB for one of them)
-            [Fact]
-            public void CoarseRotatedFaces_CostNoMoreThanTheGuardEverywhere()
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class RemesherCheckedPassTests
             {
-                double edge = 2.0 / 120;
-                DMesh3 input = CubeShell(edge / 16);
-                double[] ms = new double[2];
-                foreach (bool on in new[] { false, true }) {
-                    var m = new DMesh3(input);
-                    var r = new Remesher(m) { SmoothSpeedT = 0.5, PreventSelfIntersections = true, CheckedPasses = on };
-                    r.SetTargetEdgeLength(edge);
-                    var sw = System.Diagnostics.Stopwatch.StartNew();
-                    for (int pass = 0; pass < 4; ++pass) r.BasicRemeshPass();
-                    ms[on ? 1 : 0] = sw.Elapsed.TotalMilliseconds;
-                    if (on) {
-                        Assert.True(r.PassesRepeated > 0);
-                        Assert.False(MeshRepairMetrics.HasSelfIntersections(m));
+                // coarse triangles that are not parallel to an axis: their boxes are as large as the mesh. The cost of the region must not grow with
+                // the volume of the boxes in edge lengths (as cells of a grid: 0.6 to 7 s and up to 900 MB for one of them)
+                [Fact]
+                public void CoarseRotatedFaces_CostNoMoreThanTheGuardEverywhere()
+                {
+                    double edge = 2.0 / 120;
+                    DMesh3 input = CubeShell(edge / 16);
+                    double[] ms = new double[2];
+                    foreach (bool on in new[] { false, true }) {
+                        var m = new DMesh3(input);
+                        var r = new Remesher(m) { SmoothSpeedT = 0.5, PreventSelfIntersections = true, CheckedPasses = on };
+                        r.SetTargetEdgeLength(edge);
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        for (int pass = 0; pass < 4; ++pass) r.BasicRemeshPass();
+                        ms[on ? 1 : 0] = sw.Elapsed.TotalMilliseconds;
+                        if (on) {
+                            Assert.True(r.PassesRepeated > 0);
+                            Assert.False(MeshRepairMetrics.HasSelfIntersections(m));
+                        }
                     }
+                    Assert.True(ms[1] < 10 * ms[0] + 1000, $"{ms[1]} ms, with the guard everywhere {ms[0]} ms");       // (with the grid of cells: 45 s)
                 }
-                Assert.True(ms[1] < 10 * ms[0] + 1000, $"{ms[1]} ms, with the guard everywhere {ms[0]} ms");       // (with the grid of cells: 45 s)
-            }
 
-            // many cavities: one traversal per part, not one loop over the outer part for each (1000 cavities, 208000 triangles: 11 s so)
-            [Fact]
-            public void ShellNesting_ManyCavities_CostsAboutACrossingTest()
-            {
-                var parts = new List<DMesh3> { Sphere(Vector3d.Zero, 20, 100) };
-                for (int i = 0; i < 1000; ++i)
-                    parts.Add(Sphere(new Vector3d(2 * (i % 10) - 9, 2 * (i / 10 % 10) - 9, 2 * (i / 100) - 9), 0.6, 5, true));
-                DMesh3 m = Join(parts.ToArray());
-                var sw = System.Diagnostics.Stopwatch.StartNew();
-                ShellNesting nesting = ShellNesting.Of(m);
-                Assert.True(nesting.SameAs(ShellNesting.Of(m), null));
-                double ms = sw.Elapsed.TotalMilliseconds;
-                Assert.Equal(1000, nesting.PairCount);
-                Assert.True(ms < 3000, $"{ms} ms for {m.TriangleCount} triangles");
-            }
-
-            // no part lies in another one, or each only in its own: rays and box pairs must not go through all parts of the row, plate or grid
-            [Theory]
-            [InlineData("row x", false)]
-            [InlineData("row y", false)]
-            [InlineData("plate", false)]
-            [InlineData("row x", true)]
-            [InlineData("row x in one shell", false)]
-            public void ShellNesting_ManySeparateParts_CostsAboutACrossingTest(string name, bool nested)
-            {
-                const int n = 3000;
-                var parts = new List<DMesh3>();
-                if (name.EndsWith("shell")) {
-                    DMesh3 shell = Sphere(Vector3d.Zero, 1);
-                    foreach (int v in shell.VertexIndices().ToArray()) { Vector3d q = shell.GetVertex(v); shell.SetVertex(v, new Vector3d((q.x + 0.5) * 3 * n, 4 * q.y, 4 * q.z)); }
-                    parts.Add(shell);
-                }
-                for (int i = 0; i < n; ++i) {
-                    Vector3d c = name == "plate" ? new Vector3d(3 * (i % 60), 3 * (i / 60), 0) : name == "row y" ? new Vector3d(0, 3 * i, 0) : new Vector3d(3 * i, 0, 0);
-                    parts.Add(Sphere(c, 1, 3));
-                    if (nested) parts.Add(Sphere(c, 0.3, 3));
-                }
-                DMesh3 m = Join(parts.ToArray());
-                ShellNesting nesting = null;
-                double ms = double.MaxValue;            // (the best of up to 3 runs: a busy machine can stop one of them for seconds)
-                for (int k = 0; k < 3 && ms >= 1500; ++k) {
+                // many cavities: one traversal per part, not one loop over the outer part for each (1000 cavities, 208000 triangles: 11 s so)
+                [Fact]
+                public void ShellNesting_ManyCavities_CostsAboutACrossingTest()
+                {
+                    var parts = new List<DMesh3> { Sphere(Vector3d.Zero, 20, 100) };
+                    for (int i = 0; i < 1000; ++i)
+                        parts.Add(Sphere(new Vector3d(2 * (i % 10) - 9, 2 * (i / 10 % 10) - 9, 2 * (i / 100) - 9), 0.6, 5, true));
+                    DMesh3 m = Join(parts.ToArray());
                     var sw = System.Diagnostics.Stopwatch.StartNew();
-                    nesting = ShellNesting.Of(m);
-                    ms = Math.Min(ms, sw.Elapsed.TotalMilliseconds);
+                    ShellNesting nesting = ShellNesting.Of(m);
+                    Assert.True(nesting.SameAs(ShellNesting.Of(m), null));
+                    double ms = sw.Elapsed.TotalMilliseconds;
+                    Assert.Equal(1000, nesting.PairCount);
+                    Assert.True(ms < 3000, $"{ms} ms for {m.TriangleCount} triangles");
                 }
-                Assert.Equal(nested || name.EndsWith("shell") ? n : 0, nesting.PairCount);
-                Assert.True(ms < 1500, $"{ms} ms for {m.TriangleCount} triangles");
+
+                // no part lies in another one, or each only in its own: rays and box pairs must not go through all parts of the row, plate or grid
+                [Theory]
+                [InlineData("row x", false)]
+                [InlineData("row y", false)]
+                [InlineData("plate", false)]
+                [InlineData("row x", true)]
+                [InlineData("row x in one shell", false)]
+                public void ShellNesting_ManySeparateParts_CostsAboutACrossingTest(string name, bool nested)
+                {
+                    const int n = 3000;
+                    var parts = new List<DMesh3>();
+                    if (name.EndsWith("shell")) {
+                        DMesh3 shell = Sphere(Vector3d.Zero, 1);
+                        foreach (int v in shell.VertexIndices().ToArray()) { Vector3d q = shell.GetVertex(v); shell.SetVertex(v, new Vector3d((q.x + 0.5) * 3 * n, 4 * q.y, 4 * q.z)); }
+                        parts.Add(shell);
+                    }
+                    for (int i = 0; i < n; ++i) {
+                        Vector3d c = name == "plate" ? new Vector3d(3 * (i % 60), 3 * (i / 60), 0) : name == "row y" ? new Vector3d(0, 3 * i, 0) : new Vector3d(3 * i, 0, 0);
+                        parts.Add(Sphere(c, 1, 3));
+                        if (nested) parts.Add(Sphere(c, 0.3, 3));
+                    }
+                    DMesh3 m = Join(parts.ToArray());
+                    ShellNesting nesting = null;
+                    double ms = double.MaxValue;            // (the best of up to 3 runs: a busy machine can stop one of them for seconds)
+                    for (int k = 0; k < 3 && ms >= 1500; ++k) {
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        nesting = ShellNesting.Of(m);
+                        ms = Math.Min(ms, sw.Elapsed.TotalMilliseconds);
+                    }
+                    Assert.Equal(nested || name.EndsWith("shell") ? n : 0, nesting.PairCount);
+                    Assert.True(ms < 1500, $"{ms} ms for {m.TriangleCount} triangles");
+                }
             }
         }
 

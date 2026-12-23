@@ -74,33 +74,37 @@ namespace geometry3Sharp.Tests
             Assert.InRange(x.UncertifiedSegments, 0, totalSegments);
         }
 
-        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
-        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+TerrainSafetySlopeTightExcessTests.`) still select them
         public class WallClock
         {
-            // Slope-30 terrain at ExcessTolerance = 0.05 (SafetyDistance 5, 16 x 16 m ramp, default MaxSteinerPoints 12:
-            // same edge spacing as the 40 x 40 m benchmark so M ends uncertified at S = 12 and R is worse at S = 3, while
-            // staying well under 5 s): checks finite lines, segment counts, safe side, reported excess, deterministic work
-            // bound (fails on master where R runs S = 3, 6, 12 with ~2.3e8 relaxations), and runtime (< 20 s).
-            [Fact]
-            public void Slope30_Excess005_FinishesFast_WithFiniteResult()
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class TerrainSafetySlopeTightExcessTests
             {
-                var sw = Stopwatch.StartNew();
-                var x = SlopeSafety(Similarity.Identity, 16, 30, 5.0, 0.05);
-                Assert.True(x.Compute(), x.Error);
-                sw.Stop();
+                // Slope-30 terrain at ExcessTolerance = 0.05 (SafetyDistance 5, 16 x 16 m ramp, default MaxSteinerPoints 12:
+                // same edge spacing as the 40 x 40 m benchmark so M ends uncertified at S = 12 and R is worse at S = 3, while
+                // staying well under 5 s): checks finite lines, segment counts, safe side, reported excess, deterministic work
+                // bound (fails on master where R runs S = 3, 6, 12 with ~2.3e8 relaxations), and runtime (< 20 s).
+                [Fact]
+                public void Slope30_Excess005_FinishesFast_WithFiniteResult()
+                {
+                    var sw = Stopwatch.StartNew();
+                    var x = SlopeSafety(Similarity.Identity, 16, 30, 5.0, 0.05);
+                    Assert.True(x.Compute(), x.Error);
+                    sw.Stop();
 
-                AssertValidResult(x);
-                Assert.False(x.Certified);
-                Assert.False(x.CertifyBudgetExhausted);
-                Assert.NotSame(x.RefinedTerrain, x.CertificateMesh);
-                Assert.Equal(12, x.UsedSteinerPoints);
-                Assert.True(x.MaxExcess > x.ExcessTolerance && x.MaxExcess < 0.1);
-                Assert.True(x.UncertifiedSegments > 0);
-                // Deterministic work check: M (S=3,6,12) + R (S=3 probe only) is well under 6e7 relaxations;
-                // without the early stop, R doubles to S=6,12 (~2.3e8 relaxations).
-                Assert.True(x.CertifyRelaxations < 80_000_000L, $"Unexpectedly high relaxations: {x.CertifyRelaxations}");
-                Assert.True(sw.Elapsed.TotalSeconds < 20.0, $"Slope-30 ExcessTolerance=0.05 took {sw.Elapsed.TotalSeconds:F2} s (>= 20 s)");
+                    AssertValidResult(x);
+                    Assert.False(x.Certified);
+                    Assert.False(x.CertifyBudgetExhausted);
+                    Assert.NotSame(x.RefinedTerrain, x.CertificateMesh);
+                    Assert.Equal(12, x.UsedSteinerPoints);
+                    Assert.True(x.MaxExcess > x.ExcessTolerance && x.MaxExcess < 0.1);
+                    Assert.True(x.UncertifiedSegments > 0);
+                    // Deterministic work check: M (S=3,6,12) + R (S=3 probe only) is well under 6e7 relaxations;
+                    // without the early stop, R doubles to S=6,12 (~2.3e8 relaxations).
+                    Assert.True(x.CertifyRelaxations < 80_000_000L, $"Unexpectedly high relaxations: {x.CertifyRelaxations}");
+                    Assert.True(sw.Elapsed.TotalSeconds < 20.0, $"Slope-30 ExcessTolerance=0.05 took {sw.Elapsed.TotalSeconds:F2} s (>= 20 s)");
+                }
             }
         }
 

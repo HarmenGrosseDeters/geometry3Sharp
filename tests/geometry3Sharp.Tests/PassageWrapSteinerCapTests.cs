@@ -29,22 +29,26 @@ namespace geometry3Sharp.Tests
 
         static double Cap => 4.0 * new MeshAlphaWrap((DMesh3)null).MaxSteinerPoints;
 
-        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
-        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+PassageWrapSteinerCapTests.`) still select them
         public class WallClock
         {
-            [Fact]
-            public void TinyPin_DefaultBudget_IsRefusedUpFront()
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class PassageWrapSteinerCapTests
             {
-                var sw = Stopwatch.StartNew();
-                PassageWrap w = Run(Cube(), 1e-4);
-                sw.Stop();
-                Assert.Equal(PassageWrap.PassageStatus.BudgetExceeded, w.Status);
-                Assert.Null(w.Result);
-                Assert.Empty(w.WrapCounts);
-                Assert.True(w.EstimatedTriangles > Cap, w.EstimatedTriangles.ToString());
-                Assert.Contains("MaxSteinerPoints", w.Error);
-                Assert.True(sw.Elapsed.TotalSeconds < 5, sw.Elapsed.TotalSeconds.ToString());
+                [Fact]
+                public void TinyPin_DefaultBudget_IsRefusedUpFront()
+                {
+                    var sw = Stopwatch.StartNew();
+                    PassageWrap w = Run(Cube(), 1e-4);
+                    sw.Stop();
+                    Assert.Equal(PassageWrap.PassageStatus.BudgetExceeded, w.Status);
+                    Assert.Null(w.Result);
+                    Assert.Empty(w.WrapCounts);
+                    Assert.True(w.EstimatedTriangles > Cap, w.EstimatedTriangles.ToString());
+                    Assert.Contains("MaxSteinerPoints", w.Error);
+                    Assert.True(sw.Elapsed.TotalSeconds < 5, sw.Elapsed.TotalSeconds.ToString());
+                }
             }
         }
 

@@ -31,35 +31,39 @@ namespace geometry3Sharp.Tests
 
         // ---- 1. the cost of the surface check ---------------------------------------------------------------------------------------
 
-        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
-        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+MeshSheetExtensionReviewTests.`) still select them
         public class WallClock
         {
-            [Fact]
-            public void Diagnosis_OfASheetOf80000Triangles_GrowsLinearly()
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class MeshSheetExtensionReviewTests
             {
-                // protects against the quadratic check of the sheet's edges (a Dictionary<long, int> keyed a << 32 | b hashes a ^ b: the ids of a grid collide, 3.3 s at 80,000 triangles).
-                // The limit is a ratio between two sizes of one run, no absolute time (that would fail on a loaded machine): 8 against 4 for linear and 16 for quadratic.
-                // Robust against a GC pause or a scheduler hiccup (issue #1600: one sample per size gave 8.17 once): the best of Rounds runs per size, each on a fresh
-                // operation, the two sizes interleaved so a slow phase of the machine hits both, and the floor of 20 ms for the small size
-                const int Rounds = 5;
-                DMesh3 sphere = SheetGeometry.Sphere(Vector3d.Zero, 5, 14);
-                int[] sizes = { 100, 200 };
-                DMesh3[] sheets = sizes.Select(n => SheetGeometry.Grid(SheetGeometry.Lin(-8, 8, n), SheetGeometry.Lin(-8, 4.5, n), (x, y) => 0.5, true)).ToArray();
-                for (int i = 0; i < 2; ++i) Assert.Equal(2 * sizes[i] * sizes[i], sheets[i].TriangleCount);
-                new MeshSheetExtension { Sheet = sheets[0], Workpiece = sphere }.Diagnose();       // warm-up
-                // the small size is run 4 times per sample, which takes about as long as 1 run of the large one if the time is linear:
-                // load then slows both sides alike
-                int[] runs = { 4, 1 };
-                double[] ms = { double.MaxValue, double.MaxValue };
-                for (int r = 0; r < Rounds; ++r)
-                    for (int i = 0; i < 2; ++i) {
-                        var ops = Enumerable.Range(0, runs[i]).Select(_ => Make(sheets[i], sphere)).ToArray();
-                        var sw = Stopwatch.StartNew();
-                        foreach (var op in ops) Assert.True(op.Diagnose());
-                        ms[i] = Math.Min(ms[i], sw.Elapsed.TotalMilliseconds / runs[i]);
-                    }
-                Assert.True(ms[1] < 8 * Math.Max(ms[0], 20), "20,000 triangles " + ms[0] + " ms, 80,000 triangles " + ms[1] + " ms: not linear");
+                [Fact]
+                public void Diagnosis_OfASheetOf80000Triangles_GrowsLinearly()
+                {
+                    // protects against the quadratic check of the sheet's edges (a Dictionary<long, int> keyed a << 32 | b hashes a ^ b: the ids of a grid collide, 3.3 s at 80,000 triangles).
+                    // The limit is a ratio between two sizes of one run, no absolute time (that would fail on a loaded machine): 8 against 4 for linear and 16 for quadratic.
+                    // Robust against a GC pause or a scheduler hiccup (issue #1600: one sample per size gave 8.17 once): the best of Rounds runs per size, each on a fresh
+                    // operation, the two sizes interleaved so a slow phase of the machine hits both, and the floor of 20 ms for the small size
+                    const int Rounds = 5;
+                    DMesh3 sphere = SheetGeometry.Sphere(Vector3d.Zero, 5, 14);
+                    int[] sizes = { 100, 200 };
+                    DMesh3[] sheets = sizes.Select(n => SheetGeometry.Grid(SheetGeometry.Lin(-8, 8, n), SheetGeometry.Lin(-8, 4.5, n), (x, y) => 0.5, true)).ToArray();
+                    for (int i = 0; i < 2; ++i) Assert.Equal(2 * sizes[i] * sizes[i], sheets[i].TriangleCount);
+                    new MeshSheetExtension { Sheet = sheets[0], Workpiece = sphere }.Diagnose();       // warm-up
+                    // the small size is run 4 times per sample, which takes about as long as 1 run of the large one if the time is linear:
+                    // load then slows both sides alike
+                    int[] runs = { 4, 1 };
+                    double[] ms = { double.MaxValue, double.MaxValue };
+                    for (int r = 0; r < Rounds; ++r)
+                        for (int i = 0; i < 2; ++i) {
+                            var ops = Enumerable.Range(0, runs[i]).Select(_ => Make(sheets[i], sphere)).ToArray();
+                            var sw = Stopwatch.StartNew();
+                            foreach (var op in ops) Assert.True(op.Diagnose());
+                            ms[i] = Math.Min(ms[i], sw.Elapsed.TotalMilliseconds / runs[i]);
+                        }
+                    Assert.True(ms[1] < 8 * Math.Max(ms[0], 20), "20,000 triangles " + ms[0] + " ms, 80,000 triangles " + ms[1] + " ms: not linear");
+                }
             }
         }
 

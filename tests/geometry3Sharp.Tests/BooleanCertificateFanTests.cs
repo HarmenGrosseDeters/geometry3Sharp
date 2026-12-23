@@ -334,29 +334,66 @@ namespace geometry3Sharp.Tests
             Assert.True(checkedSources >= 2, $"{checkedSources} sources with a piece straddling several triangles");
         }
 
-        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
-        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+BooleanCertificateFanTests.`) still select them
         public class WallClock
         {
-            readonly ITestOutputHelper log;
-            public WallClock(ITestOutputHelper log) { this.log = log; }
-
-            /// <summary>
-            /// The scaling of #1632: 120 slices (480 input triangles each, 15878 classified pieces; C2 took 32 s before, 4.8 s after). Nightly: the
-            /// boolean, C0 and C1 take a few seconds on their own, and the run is what is checked (the cost, not a verdict).
-            /// </summary>
-            [Fact]
-            [Trait("Category", "Nightly")]
-            public void ShiftedFan_120Slices_C2Finishes_Nightly()
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class BooleanCertificateFanTests
             {
-                DMesh3 a = Cylinder(120);
-                BooleanCertificate c = Run(a, Shifted(a, 2), Ops.Union);
-                Assert.Equal("", c.CheckInputs());
-                Assert.Equal("", c.CheckPieces());
-                var sw = Stopwatch.StartNew();
-                Assert.Equal("", c.CheckEmbedding());
-                log.WriteLine($"C2 {sw.ElapsedMilliseconds} ms, {c.EmbeddingPairs} pairs");
-                Assert.True(sw.ElapsedMilliseconds < 20000, $"C2 {sw.ElapsedMilliseconds} ms");
+                readonly ITestOutputHelper log;
+                public BooleanCertificateFanTests(ITestOutputHelper log) { this.log = log; }
+
+                /// <summary>
+                /// The scaling of #1632: 120 slices (480 input triangles each, 15878 classified pieces; C2 took 32 s before, 4.8 s after). Nightly: the
+                /// boolean, C0 and C1 take a few seconds on their own, and the run is what is checked (the cost, not a verdict).
+                /// </summary>
+                [Fact]
+                [Trait("Category", "Nightly")]
+                public void ShiftedFan_120Slices_C2Finishes_Nightly()
+                {
+                    DMesh3 a = Cylinder(120);
+                    BooleanCertificate c = Run(a, Shifted(a, 2), Ops.Union);
+                    Assert.Equal("", c.CheckInputs());
+                    Assert.Equal("", c.CheckPieces());
+                    var sw = Stopwatch.StartNew();
+                    Assert.Equal("", c.CheckEmbedding());
+                    log.WriteLine($"C2 {sw.ElapsedMilliseconds} ms, {c.EmbeddingPairs} pairs");
+                    Assert.True(sw.ElapsedMilliseconds < 20000, $"C2 {sw.ElapsedMilliseconds} ms");
+                }
+
+                /// <summary>
+                /// The cost of C5 on the sliced cylinders (#1683): the area sums of CheckSameChain were 97 % of it (running sums with unreduced
+                /// denominators, 4.4 s at 60 slices, 66 s at 120); the verdict is "" and the time of C5 alone stays far below the old one.
+                /// </summary>
+                [Fact]
+                [Trait("Category", "Slow")] // (whole test 3.2 s locally: cylinders, boolean, C0/C1 and C5 at 60 slices; a smaller count does not separate the sums by cost)
+                public void ShiftedFan_60Slices_C5IsCheap()
+                {
+                    var total = Stopwatch.StartNew();
+        #if NETFRAMEWORK
+                    // (net48: its BigInteger multiplies by the schoolbook method, C5 took 12.7 s at 60 slices there: a smaller case, the verdict only;
+                    // the cost bound is checked on .NET 10, where the time rule is judged)
+                    DMesh3 a = Cylinder(30);
+        #else
+                    DMesh3 a = Cylinder(60);
+        #endif
+                    BooleanCertificate c = Run(a, Shifted(a, 2), Ops.Union);
+                    Assert.Equal("", c.CheckInputs());
+                    Assert.Equal("", c.CheckPieces());
+                    var sw = Stopwatch.StartNew();
+                    Assert.Equal("", c.CheckResult());
+                    long c5 = sw.ElapsedMilliseconds;
+                    // (the count, independent of the speed of the runner: no plane of the fan has both orientations, so no exact area sum is taken)
+                    Assert.Equal(0, c.AreaPlanesExact);
+                    Assert.True(c.AreaPlanesSkipped > 0);
+                    log.WriteLine($"C5 {c5} ms, whole test {total.ElapsedMilliseconds} ms");
+                    // (the running sums took 4.4 s here and C5 takes 1.0-1.2 s now: the bound is half of the old time, so the quadratic sums fail it
+                    // on a machine of the same speed and a runner up to 1.8x slower still passes; 120 slices took 66 s before and 5 s now, in the PR)
+        #if !NETFRAMEWORK
+                    Assert.True(c5 < 2200, $"C5 {c5} ms (4400 before)");
+        #endif
+                }
             }
         }
 
@@ -385,39 +422,6 @@ namespace geometry3Sharp.Tests
                     Assert.True(pn * qd == qn * pd, $"{k} terms, 1..{k - 1}");
                 }
             }
-        }
-
-        /// <summary>
-        /// The cost of C5 on the sliced cylinders (#1683): the area sums of CheckSameChain were 97 % of it (running sums with unreduced
-        /// denominators, 4.4 s at 60 slices, 66 s at 120); the verdict is "" and the time of C5 alone stays far below the old one.
-        /// </summary>
-        [Fact]
-        [Trait("Category", "Slow")] // (whole test 3.2 s locally: cylinders, boolean, C0/C1 and C5 at 60 slices; a smaller count does not separate the sums by cost)
-        public void ShiftedFan_60Slices_C5IsCheap()
-        {
-            var total = Stopwatch.StartNew();
-#if NETFRAMEWORK
-            // (net48: its BigInteger multiplies by the schoolbook method, C5 took 12.7 s at 60 slices there: a smaller case, the verdict only;
-            // the cost bound is checked on .NET 10, where the time rule is judged)
-            DMesh3 a = Cylinder(30);
-#else
-            DMesh3 a = Cylinder(60);
-#endif
-            BooleanCertificate c = Run(a, Shifted(a, 2), Ops.Union);
-            Assert.Equal("", c.CheckInputs());
-            Assert.Equal("", c.CheckPieces());
-            var sw = Stopwatch.StartNew();
-            Assert.Equal("", c.CheckResult());
-            long c5 = sw.ElapsedMilliseconds;
-            // (the count, independent of the speed of the runner: no plane of the fan has both orientations, so no exact area sum is taken)
-            Assert.Equal(0, c.AreaPlanesExact);
-            Assert.True(c.AreaPlanesSkipped > 0);
-            log.WriteLine($"C5 {c5} ms, whole test {total.ElapsedMilliseconds} ms");
-            // (the running sums took 4.4 s here and C5 takes 1.0-1.2 s now: the bound is half of the old time, so the quadratic sums fail it
-            // on a machine of the same speed and a runner up to 1.8x slower still passes; 120 slices took 66 s before and 5 s now, in the PR)
-#if !NETFRAMEWORK
-            Assert.True(c5 < 2200, $"C5 {c5} ms (4400 before)");
-#endif
         }
 
         /// <summary> the skip of the exact area sums gives the verdict and the plane counts of the exact path, and takes no exact sum on a fan </summary>

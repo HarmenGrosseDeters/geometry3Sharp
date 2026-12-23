@@ -202,33 +202,37 @@ namespace geometry3Sharp.Tests
                 Assert.True(Math.Abs(counts[0] - counts[1]) <= 0.05 * counts[0], $"{counts[0]} vs {counts[1]} triangles");
         }
 
-        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
-        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+AlphaWrapIssueCasesTests.`) still select them
         public class WallClock
         {
-            [Fact]
-            public void TooSmallAlpha_StopsAtThePointLimit()
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class AlphaWrapIssueCasesTests
             {
-                // https://github.com/MeshInspector/MeshLib/issues/5528: with a too fine voxel (here: alpha) for the model
-                // size, a rebuild ran for hours instead of minutes. Correct: the point limit stops the refinement in bounded
-                // time, with a closed result that still encloses the input (PointLimitReached, documented).
-                DMesh3 input = MeshRepairIssueCasesTests.Sphere(Vector3d.Zero, 1, 6);
-                Expect(nameof(TooSmallAlpha_StopsAtThePointLimit), () => {
-                    var sw = Stopwatch.StartNew();
-                    var w = new MeshAlphaWrap(input) { RelativeAlpha = 1e5, RelativeOffset = 1e6, MaxSteinerPoints = 2000 };
-                    w.Compute();
-                    Assert.Equal(MeshAlphaWrap.WrapStatus.PointLimitReached, w.Status);
-                    Assert.Equal(2000, w.Counts["steiner_points"]);
-                    // (a small limit: the work to the limit grows faster than linearly, 20000 points took 67 s on net48 in CI, issue #1601;
-                    // without the limit this input runs for hours, so a run that ends here is the proof of the limit)
-                    Assert.True(sw.Elapsed.TotalSeconds < 20, $"{sw.Elapsed.TotalSeconds} s");
-                    // (with the limit reached, box corners can be vertices: no distance bound, only the topology and enclosure)
-                    ResultChecks.AssertClosed(w.Result);
-                    Assert.Equal(0, MeshRepairMetrics.SelfIntersections(w.Result));
-                    var tree = new DMeshAABBTree3(w.Result, true);
-                    foreach (Vector3d p in AlphaWrapTests.Vertices(input))
-                        Assert.True(tree.WindingNumber(p) > 0.99, "input point outside of the wrap");
-                });
+                [Fact]
+                public void TooSmallAlpha_StopsAtThePointLimit()
+                {
+                    // https://github.com/MeshInspector/MeshLib/issues/5528: with a too fine voxel (here: alpha) for the model
+                    // size, a rebuild ran for hours instead of minutes. Correct: the point limit stops the refinement in bounded
+                    // time, with a closed result that still encloses the input (PointLimitReached, documented).
+                    DMesh3 input = MeshRepairIssueCasesTests.Sphere(Vector3d.Zero, 1, 6);
+                    Expect(nameof(TooSmallAlpha_StopsAtThePointLimit), () => {
+                        var sw = Stopwatch.StartNew();
+                        var w = new MeshAlphaWrap(input) { RelativeAlpha = 1e5, RelativeOffset = 1e6, MaxSteinerPoints = 2000 };
+                        w.Compute();
+                        Assert.Equal(MeshAlphaWrap.WrapStatus.PointLimitReached, w.Status);
+                        Assert.Equal(2000, w.Counts["steiner_points"]);
+                        // (a small limit: the work to the limit grows faster than linearly, 20000 points took 67 s on net48 in CI, issue #1601;
+                        // without the limit this input runs for hours, so a run that ends here is the proof of the limit)
+                        Assert.True(sw.Elapsed.TotalSeconds < 20, $"{sw.Elapsed.TotalSeconds} s");
+                        // (with the limit reached, box corners can be vertices: no distance bound, only the topology and enclosure)
+                        ResultChecks.AssertClosed(w.Result);
+                        Assert.Equal(0, MeshRepairMetrics.SelfIntersections(w.Result));
+                        var tree = new DMeshAABBTree3(w.Result, true);
+                        foreach (Vector3d p in AlphaWrapTests.Vertices(input))
+                            Assert.True(tree.WindingNumber(p) > 0.99, "input point outside of the wrap");
+                    });
+                }
             }
         }
 

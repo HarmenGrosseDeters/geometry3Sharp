@@ -9,8 +9,9 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Every assertion on wall time runs alone: it stands in a class of a collection that does not run beside others (WallClockCollection).
-    /// The check reads the test sources, so it sees an assertion on Elapsed, or on a value taken from it or from GetTimestamp in the same
-    /// test, and the phase sums of MeshRobustRepair. A time that reaches an assertion through a helper's return value is not seen.
+    /// The check reads the test sources. It sees an assertion (or an `if` that fails the test) on a clock or on a value taken from one in the
+    /// same test, a Wait or Join with a deadline of less than a minute in such a condition, and the phase sums of MeshRobustRepair. It does not see a time that a
+    /// helper returns or another method stores, nor a time budget of the library followed by an assertion on the status.
     /// </summary>
     public class WallClockGuardTests
     {
@@ -39,62 +40,91 @@ namespace geometry3Sharp.Tests
             throw new InvalidOperationException("repository root not found above " + AppContext.BaseDirectory);
         }
 
-        [Fact]
-        public void TheCheck_SeesAnAssertionBesideOtherTests_AndAcceptsOneInTheCollection()
+        [Theory]
+        [InlineData("Assert.True(sw.Elapsed.TotalSeconds < 1);")]
+        [InlineData("double took = sw.Elapsed.TotalSeconds;\nAssert.True(\n    took < 1);")]
+        [InlineData("var t = sw.ElapsedTicks;\nvar u = t * 2;\nAssert.True(u < 5);")]
+        [InlineData("var all = new List<double>();\nall.Add(sw.Elapsed.TotalSeconds);\nAssert.True(all.Min() < 1);")]
+        [InlineData("var t0 = DateTime.UtcNow;\nAssert.True((DateTime.UtcNow - t0).TotalSeconds < 1);")]
+        [InlineData("Assert.Equal(0, Environment.TickCount64 - start);")]
+        [InlineData("Assert.True(task.Wait(TimeSpan.FromSeconds(2)));")]
+        [InlineData("Assert.True(thread.Join(10000), \"hangs\");")]
+        [InlineData("if (!done.WaitOne(5000))\n    Assert.Fail(\"hangs\");")]
+        [InlineData("AssertPhasesAddUp(rr, total, Again);")]
+        public void TheCheck_SeesAnAssertionBesideOtherTests_AndAcceptsOneInTheCollection(string body)
         {
-            string beside = "    public class A\n    {\n        [Fact]\n        public void T()\n        {\n            var sw = Stopwatch.StartNew();\n"
-                + "            double took = sw.Elapsed.TotalSeconds;\n            Assert.True(took < 1, \"took \" + took);\n        }\n    }\n";
-            string alone = beside.Replace("    public class A\n", "    [Collection(WallClockCollection.Name)]\n    public class A\n");
+            string beside = "public class A\n{\n    [Fact]\n    public void T()\n    {\n        " + body.Replace("\n", "\n        ") + "\n    }\n}\n";
             var serial = new HashSet<string> { WallClockCollection.Name };
-            Assert.Equal(new[] { 8 }, Outside(beside, serial));
-            Assert.Empty(Outside(alone, serial));
+            Assert.Single(Outside(beside, serial));
+            Assert.Empty(Outside("[Collection(WallClockCollection.Name)]\n" + beside, serial));
         }
 
         static string Name(string argument) => argument == "Name" || argument.EndsWith("WallClockCollection.Name", StringComparison.Ordinal)
             ? WallClockCollection.Name : argument.Trim('"');
 
+        // what reads a clock, and what waits with a deadline
+        const string Clock = @"(\.Elapsed(Milliseconds|Ticks)?\b|\b(GetTimestamp|GetElapsedTime|TickCount\w*|UtcNow|DateTime\.Now|TotalProcessorTime)\b)";
+        // (a deadline of less than a minute; a longer one only stops a hang)
+        const string Deadline = @"\.(Wait|Join|WaitOne)\(\s*(TimeSpan\.FromSeconds\(\s*[1-5]?\d\s*\)|TimeSpan\.FromMilliseconds\(\s*\d+\s*\)|[1-9]\d{0,3}|[1-5]\d{4})\s*\)";
+
         /// <summary> the 1-based lines of the assertions on wall time that are not in a class of a serial collection </summary>
         static List<int> Outside(string source, HashSet<string> serial)
         {
             var result = new List<int>();
-            if (!source.Contains("Elapsed") && !source.Contains("GetTimestamp") && !source.Contains("AssertPhasesAddUp("))
-                return result;      // (nothing to see; the line patterns over every test file would take longer than a test may)
-            string[] lines = source.Replace("\r\n", "\n").Split('\n');
-            var timed = new HashSet<string>();
-            for (int i = 0; i < lines.Length; ++i) {
-                if (!lines[i].Contains("Elapsed") && !lines[i].Contains("GetTimestamp") && !lines[i].Contains("Assert") && !lines[i].Contains("["))
-                    continue;
-                string line = Regex.Replace(lines[i], @"\$?""(?:[^""\\]|\\.)*""", "S");      // (a message or a sample asserts nothing)
-                if (Regex.IsMatch(line, @"^\s*\[\w*(Fact|Theory)\b"))
-                    timed.Clear();      // (names are per test: "t" or "ms" mean something else in the next one)
-                if (line.Contains("Elapsed") || line.Contains("GetTimestamp"))
-                    foreach (Match m in Regex.Matches(line, @"(\w+)(\[[^\]]*\])?\s*=(?!=)[^;]*(\bElapsed|GetTimestamp\(\))"))
-                        timed.Add(m.Groups[1].Value);
-                Match assert = Regex.Match(line, @"\bAssert\.(True|False|InRange)\(");
-                bool phases = line.Contains("AssertPhasesAddUp(") && !line.Contains("void AssertPhasesAddUp(");
-                if (!assert.Success && !phases)
-                    continue;
-                if (assert.Success && !phases) {
-                    string condition = FirstArgument(line.Substring(assert.Index + assert.Length));
-                    if (!condition.Contains("Elapsed") && !timed.Any(n => Regex.IsMatch(condition, @"\b" + n + @"\b")))
-                        continue;
+            if (!Regex.IsMatch(source, Clock + "|" + Deadline + @"|AssertPhasesAddUp\("))
+                return result;      // (nothing to see; the patterns over every test file would take longer than a test may)
+            // strings and comments blanked, the line breaks kept: a message or a sample asserts nothing
+            string code = Regex.Replace(source.Replace("\r\n", "\n"), @"//[^\n]*|/\*[\s\S]*?\*/|\$?@?""(?:[^""\\\n]|\\.)*""|'(?:[^'\\\n]|\\.)+'",
+                m => m.Value.StartsWith("/", StringComparison.Ordinal) ? "" : "S" + new string('\n', m.Value.Count(c => c == '\n')));
+            string[] lines = source.Replace("\r\n", "\n").Split('\n');      // (with the names of the collections)
+            var tests = Regex.Matches(code, @"(?m)^\s*\[\w*(Fact|Theory)\b").Cast<Match>().Select(m => m.Index).ToList();
+            tests.Insert(0, 0);
+            tests.Add(code.Length);
+            for (int k = 0; k + 1 < tests.Count; ++k) {
+                string test = code.Substring(tests[k], tests[k + 1] - tests[k]);
+                var timed = new HashSet<string>();      // (names are per test: "t" or "ms" mean something else in the next one)
+                bool Reads(string s) => Regex.IsMatch(s, Clock) || timed.Any(n => Regex.IsMatch(s, @"(?<![\.\w])" + n + @"\b(?!\.Count\b)"));
+                string[] statements = test.Split(';', '{', '}');
+                for (int pass = 0; pass < 2; ++pass)    // (a second pass for a value that a loop carries back)
+                    foreach (string statement in statements) {
+                        Match m = Regex.Match(statement, @"(\w+)\s*(\[[^\]]*\])?\s*[-+*/]?=(?![=>])([\s\S]*)");
+                        if (!m.Success) m = Regex.Match(statement, @"(\w+)()\.Add\(([\s\S]*)");
+                        if (m.Success && Reads(m.Groups[3].Value))
+                            timed.Add(m.Groups[1].Value);
+                    }
+                foreach (Match assert in Regex.Matches(test, @"\bAssert\.(True|False|InRange|Equal|NotEqual)\(|\bif\s*\(|AssertPhasesAddUp\(")) {
+                    bool phases = assert.Value.StartsWith("AssertPhases", StringComparison.Ordinal);
+                    if (phases) {
+                        if (test.Substring(0, assert.Index).TrimEnd().EndsWith("void", StringComparison.Ordinal)) continue;
+                    } else {
+                        var arguments = Arguments(test, assert.Index + assert.Length);
+                        bool condition = assert.Value.EndsWith("True(", StringComparison.Ordinal) || assert.Value.EndsWith("False(", StringComparison.Ordinal);
+                        string judged = condition ? arguments.first : arguments.all;
+                        if (!Reads(judged) && !Regex.IsMatch(judged, Deadline)) continue;
+                        // (an `if` judges the time only where it fails the test)
+                        if (assert.Value.StartsWith("if", StringComparison.Ordinal)
+                            && !Regex.IsMatch(test.Substring(arguments.end), @"^\s*\)?\s*\{?\s*(Assert\.Fail|throw\b)")) continue;
+                    }
+                    int line = code.Take(tests[k] + assert.Index).Count(c => c == '\n');
+                    if (!InSerialClass(lines, line, serial))
+                        result.Add(line + 1);
                 }
-                if (!InSerialClass(lines, i, serial))
-                    result.Add(i + 1);
             }
             return result;
         }
 
-        static string FirstArgument(string rest)
+        /// <summary> the first argument and all arguments of a call whose "(" ends before <paramref name="start"/>, and where it closes </summary>
+        static (string first, string all, int end) Arguments(string code, int start)
         {
-            int depth = 0;
-            for (int i = 0; i < rest.Length; ++i) {
-                char c = rest[i];
-                if (c == '(' || c == '[') ++depth;
-                else if (c == ')' || c == ']') --depth;
-                if (depth < 0 || (depth == 0 && c == ',')) return rest.Substring(0, i);
+            int depth = 0, comma = -1, i = start;
+            for (; i < code.Length; ++i) {
+                char c = code[i];
+                if (c == '(' || c == '[' || c == '{') ++depth;
+                else if (c == ')' || c == ']' || c == '}') --depth;
+                if (depth < 0) break;
+                if (depth == 0 && c == ',' && comma < 0) comma = i;
             }
-            return rest;
+            return (code.Substring(start, (comma < 0 ? i : comma) - start), code.Substring(start, i - start), Math.Min(i + 1, code.Length));
         }
 
         static bool InSerialClass(string[] lines, int at, HashSet<string> serial)

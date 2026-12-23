@@ -241,51 +241,55 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
-        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+RemeshCurvatureSizingTests.`) still select them
         public class WallClock
         {
-            /// <summary>
-            /// no gain where the largest curvature is the same everywhere: on a torus (the tube's curvature) the lengths are one
-            /// length (within the curvature estimate), and the remesh has about the triangles of a uniform one at that length
-            /// </summary>
-            [Fact]
-            public void ConstantLargestCurvature_NoGain()
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class RemeshCurvatureSizingTests
             {
-                DMesh3 t = Torus(1, 0.3, 48, 16);
-                double eps = 1e-3 * t.CachedBounds.DiagonalLength;
-                double[] L = Lengths(t, eps);
-                double lo = t.VertexIndices().Min(v => L[v]), hi = t.VertexIndices().Max(v => L[v]);
-                Assert.True(hi / lo < 1.15, $"{hi / lo}");
-                DMesh3 ad = Remesh(t, 0.05 * t.CachedBounds.DiagonalLength, RemeshSizing.FromCurvature(t, eps), 6);
-                DMesh3 un = Remesh(t, lo, null, 6);
-                double ratio = (double)ad.TriangleCount / un.TriangleCount;
-                Assert.True(ratio > 0.8 && ratio < 1.1, $"{ratio}");
-                Assert.True(RemeshCertificate.Compute(t, ad, 5 * eps).Passed);
-            }
+                /// <summary>
+                /// no gain where the largest curvature is the same everywhere: on a torus (the tube's curvature) the lengths are one
+                /// length (within the curvature estimate), and the remesh has about the triangles of a uniform one at that length
+                /// </summary>
+                [Fact]
+                public void ConstantLargestCurvature_NoGain()
+                {
+                    DMesh3 t = Torus(1, 0.3, 48, 16);
+                    double eps = 1e-3 * t.CachedBounds.DiagonalLength;
+                    double[] L = Lengths(t, eps);
+                    double lo = t.VertexIndices().Min(v => L[v]), hi = t.VertexIndices().Max(v => L[v]);
+                    Assert.True(hi / lo < 1.15, $"{hi / lo}");
+                    DMesh3 ad = Remesh(t, 0.05 * t.CachedBounds.DiagonalLength, RemeshSizing.FromCurvature(t, eps), 6);
+                    DMesh3 un = Remesh(t, lo, null, 6);
+                    double ratio = (double)ad.TriangleCount / un.TriangleCount;
+                    Assert.True(ratio > 0.8 && ratio < 1.1, $"{ratio}");
+                    Assert.True(RemeshCertificate.Compute(t, ad, 5 * eps).Passed);
+                }
 
-            /// <summary>
-            /// a faceted input whose every edge is a crease (a zigzag of 20000 triangles) costs the size of the mesh, not patches
-            /// times vertices: no length anywhere, in well under a second
-            /// </summary>
-            [Fact]
-            public void FacetedInput_LinearCost()
-            {
-                int n = 100;
-                var m = new DMesh3();
-                for (int i = 0; i <= n; ++i)
-                    for (int j = 0; j <= n; ++j)
-                        m.AppendVertex(new Vector3d(i, j, ((i + j) % 2) * 2.0));
-                for (int i = 0; i < n; ++i)
-                    for (int j = 0; j < n; ++j) {
-                        int a = i * (n + 1) + j, b = a + n + 1;
-                        m.AppendTriangle(a, b, b + 1); m.AppendTriangle(a, b + 1, a + 1);
-                    }
-                var sw = System.Diagnostics.Stopwatch.StartNew();
-                double[] L = Lengths(m, 1e-3 * m.CachedBounds.DiagonalLength);
-                double t = sw.Elapsed.TotalSeconds;
-                Assert.All(m.VertexIndices(), v => Assert.True(double.IsNaN(L[v])));
-                Assert.True(t < 1.0, $"{t} s");
+                /// <summary>
+                /// a faceted input whose every edge is a crease (a zigzag of 20000 triangles) costs the size of the mesh, not patches
+                /// times vertices: no length anywhere, in well under a second
+                /// </summary>
+                [Fact]
+                public void FacetedInput_LinearCost()
+                {
+                    int n = 100;
+                    var m = new DMesh3();
+                    for (int i = 0; i <= n; ++i)
+                        for (int j = 0; j <= n; ++j)
+                            m.AppendVertex(new Vector3d(i, j, ((i + j) % 2) * 2.0));
+                    for (int i = 0; i < n; ++i)
+                        for (int j = 0; j < n; ++j) {
+                            int a = i * (n + 1) + j, b = a + n + 1;
+                            m.AppendTriangle(a, b, b + 1); m.AppendTriangle(a, b + 1, a + 1);
+                        }
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    double[] L = Lengths(m, 1e-3 * m.CachedBounds.DiagonalLength);
+                    double t = sw.Elapsed.TotalSeconds;
+                    Assert.All(m.VertexIndices(), v => Assert.True(double.IsNaN(L[v])));
+                    Assert.True(t < 1.0, $"{t} s");
+                }
             }
         }
 

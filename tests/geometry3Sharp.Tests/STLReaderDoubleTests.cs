@@ -383,36 +383,40 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
-        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+STLReaderDoubleTests.`) still select them
         public class WallClock
         {
-            // the switch of the tests reaches FormatFixed (else the writers' "exact" comparisons would compare the platform with itself),
-            // FormatFixed is FormatFixedExact on the forced path, and an absurd decimal count does not reach the exact path (10^count)
-            [Fact]
-            public void FormatFixed_ForcedPath_IsFormatFixedExact_AndLargeCountsUseThePlatform()
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class STLReaderDoubleTests
             {
-                Assert.Equal(MeshIOUtil.PlatformFixedFormatIsExact, MeshIOUtil.UsesPlatformFixedFormat);
-                try {
-                    MeshIOUtil.ForceExactFixedFormat = true;
-                    Assert.False(MeshIOUtil.UsesPlatformFixedFormat);
-                    foreach (var (v, d, text) in Ties)
-                        Assert.Equal(MeshIOUtil.FormatFixedExact(v, d), MeshIOUtil.FormatFixed(v, d));
-                    var ic = System.Globalization.CultureInfo.InvariantCulture;
-                    var sw = System.Diagnostics.Stopwatch.StartNew();
-                    int big = MeshIOUtil.MaxExactFixedDecimals + 1;
-                    // (more decimals than the exact path takes: the platform's text on every framework; .NET Framework's "F" takes a count of
-                    // this size too, it does not throw, so the text is the platform's own there as well)
-                    Assert.Equal(1.5.ToString("F" + big, ic), MeshIOUtil.FormatFixed(1.5, big));
-                    if (OnNetFramework == false) {
-                        // (on .NET Framework the platform's "F" keeps 15 significant digits, so there is nothing to compare the exact digits with)
-                        Assert.Equal(double.Epsilon.ToString("F" + MeshIOUtil.MaxExactFixedDecimals, ic),
-                            MeshIOUtil.FormatFixed(double.Epsilon, MeshIOUtil.MaxExactFixedDecimals));
+                // the switch of the tests reaches FormatFixed (else the writers' "exact" comparisons would compare the platform with itself),
+                // FormatFixed is FormatFixedExact on the forced path, and an absurd decimal count does not reach the exact path (10^count)
+                [Fact]
+                public void FormatFixed_ForcedPath_IsFormatFixedExact_AndLargeCountsUseThePlatform()
+                {
+                    Assert.Equal(MeshIOUtil.PlatformFixedFormatIsExact, MeshIOUtil.UsesPlatformFixedFormat);
+                    try {
+                        MeshIOUtil.ForceExactFixedFormat = true;
+                        Assert.False(MeshIOUtil.UsesPlatformFixedFormat);
+                        foreach (var (v, d, text) in Ties)
+                            Assert.Equal(MeshIOUtil.FormatFixedExact(v, d), MeshIOUtil.FormatFixed(v, d));
+                        var ic = System.Globalization.CultureInfo.InvariantCulture;
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        int big = MeshIOUtil.MaxExactFixedDecimals + 1;
+                        // (more decimals than the exact path takes: the platform's text on every framework; .NET Framework's "F" takes a count of
+                        // this size too, it does not throw, so the text is the platform's own there as well)
+                        Assert.Equal(1.5.ToString("F" + big, ic), MeshIOUtil.FormatFixed(1.5, big));
+                        if (OnNetFramework == false) {
+                            // (on .NET Framework the platform's "F" keeps 15 significant digits, so there is nothing to compare the exact digits with)
+                            Assert.Equal(double.Epsilon.ToString("F" + MeshIOUtil.MaxExactFixedDecimals, ic),
+                                MeshIOUtil.FormatFixed(double.Epsilon, MeshIOUtil.MaxExactFixedDecimals));
+                        }
+                        Assert.StartsWith("0.000", MeshIOUtil.FormatFixed(double.Epsilon, MeshIOUtil.MaxExactFixedDecimals));
+                        Assert.True(sw.ElapsedMilliseconds < 2000, sw.ElapsedMilliseconds + " ms");
+                    } finally {
+                        MeshIOUtil.ForceExactFixedFormat = false;
                     }
-                    Assert.StartsWith("0.000", MeshIOUtil.FormatFixed(double.Epsilon, MeshIOUtil.MaxExactFixedDecimals));
-                    Assert.True(sw.ElapsedMilliseconds < 2000, sw.ElapsedMilliseconds + " ms");
-                } finally {
-                    MeshIOUtil.ForceExactFixedFormat = false;
                 }
             }
         }

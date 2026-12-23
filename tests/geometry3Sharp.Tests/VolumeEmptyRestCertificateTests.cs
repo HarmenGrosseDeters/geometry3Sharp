@@ -187,55 +187,59 @@ namespace geometry3Sharp.Tests
             Assert.True(boxes.Any(b => b.Contains(probe)), $"long-strip certificate missed combined-winding probe {probe}");
         }
 
-        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
-        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+VolumeEmptyRestCertificateTests.`) still select them
         public class WallClock
         {
-            // Large triangle soup (20,000 disjoint 0.05-size triangles in a 10^3 box):
-            // must bail out cheaply before PruneContained and overlap indexing (no O(C^2) blowup).
-            [Fact]
-            public void LargeTriangleSoup_BailsOutFast_NoQuadraticBlowup()
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class VolumeEmptyRestCertificateTests
             {
-                var rnd = new Random(42);
-                var soup = new DMesh3();
-                for (int i = 0; i < 20000; ++i) {
-                    var p = new Vector3d(rnd.NextDouble() * 10.0, rnd.NextDouble() * 10.0, rnd.NextDouble() * 10.0);
-                    int a = soup.AppendVertex(p);
-                    int b = soup.AppendVertex(p + new Vector3d(0.05, 0, 0));
-                    int c = soup.AppendVertex(p + new Vector3d(0, 0.05, 0));
-                    soup.AppendTriangle(a, b, c);
-                }
-
-                var sw = System.Diagnostics.Stopwatch.StartNew();
-                MeshRepairMetrics.SampleRegion reg = MeshRepairMetrics.sample_region(soup, soup);
-                sw.Stop();
-                Assert.True(reg.WholeBox);
-                Assert.False(reg.CertifiedEmptyRest);
-                Assert.True(sw.ElapsedMilliseconds < 2000, $"20k-triangle soup sample_region took {sw.ElapsedMilliseconds} ms (quadratic regression)");
-
-                // Cap boundary MaxCertifiedOpenComponents = 1024 vs 1025
-                DMesh3 BuildOpenSoup(int count)
+                // Large triangle soup (20,000 disjoint 0.05-size triangles in a 10^3 box):
+                // must bail out cheaply before PruneContained and overlap indexing (no O(C^2) blowup).
+                [Fact]
+                public void LargeTriangleSoup_BailsOutFast_NoQuadraticBlowup()
                 {
-                    var m = new DMesh3();
-                    for (int i = 0; i < count; ++i) {
-                        double x = i * 2.0;
-                        int a = m.AppendVertex(new Vector3d(x, 0, 0));
-                        int b = m.AppendVertex(new Vector3d(x + 0.05, 0, 0));
-                        int c = m.AppendVertex(new Vector3d(x, 0.05, 0));
-                        m.AppendTriangle(a, b, c);
+                    var rnd = new Random(42);
+                    var soup = new DMesh3();
+                    for (int i = 0; i < 20000; ++i) {
+                        var p = new Vector3d(rnd.NextDouble() * 10.0, rnd.NextDouble() * 10.0, rnd.NextDouble() * 10.0);
+                        int a = soup.AppendVertex(p);
+                        int b = soup.AppendVertex(p + new Vector3d(0.05, 0, 0));
+                        int c = soup.AppendVertex(p + new Vector3d(0, 0.05, 0));
+                        soup.AppendTriangle(a, b, c);
                     }
-                    return m;
-                }
-                DMesh3 atCap = BuildOpenSoup(VolumeEmptyRestCertificate.MaxCertifiedOpenComponents);
-                AxisAlignedBox3d clipAt = MeshRepairMetrics.TriangleBounds(atCap);
-                clipAt.Expand(1.0);
-                Assert.True(VolumeEmptyRestCertificate.TryBuild(atCap, null, clipAt, out _, out int cAt));
-                Assert.Equal(VolumeEmptyRestCertificate.MaxCertifiedOpenComponents, cAt);
 
-                DMesh3 overCap = BuildOpenSoup(VolumeEmptyRestCertificate.MaxCertifiedOpenComponents + 1);
-                AxisAlignedBox3d clipOver = MeshRepairMetrics.TriangleBounds(overCap);
-                clipOver.Expand(1.0);
-                Assert.False(VolumeEmptyRestCertificate.TryBuild(overCap, null, clipOver, out _, out _));
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    MeshRepairMetrics.SampleRegion reg = MeshRepairMetrics.sample_region(soup, soup);
+                    sw.Stop();
+                    Assert.True(reg.WholeBox);
+                    Assert.False(reg.CertifiedEmptyRest);
+                    Assert.True(sw.ElapsedMilliseconds < 2000, $"20k-triangle soup sample_region took {sw.ElapsedMilliseconds} ms (quadratic regression)");
+
+                    // Cap boundary MaxCertifiedOpenComponents = 1024 vs 1025
+                    DMesh3 BuildOpenSoup(int count)
+                    {
+                        var m = new DMesh3();
+                        for (int i = 0; i < count; ++i) {
+                            double x = i * 2.0;
+                            int a = m.AppendVertex(new Vector3d(x, 0, 0));
+                            int b = m.AppendVertex(new Vector3d(x + 0.05, 0, 0));
+                            int c = m.AppendVertex(new Vector3d(x, 0.05, 0));
+                            m.AppendTriangle(a, b, c);
+                        }
+                        return m;
+                    }
+                    DMesh3 atCap = BuildOpenSoup(VolumeEmptyRestCertificate.MaxCertifiedOpenComponents);
+                    AxisAlignedBox3d clipAt = MeshRepairMetrics.TriangleBounds(atCap);
+                    clipAt.Expand(1.0);
+                    Assert.True(VolumeEmptyRestCertificate.TryBuild(atCap, null, clipAt, out _, out int cAt));
+                    Assert.Equal(VolumeEmptyRestCertificate.MaxCertifiedOpenComponents, cAt);
+
+                    DMesh3 overCap = BuildOpenSoup(VolumeEmptyRestCertificate.MaxCertifiedOpenComponents + 1);
+                    AxisAlignedBox3d clipOver = MeshRepairMetrics.TriangleBounds(overCap);
+                    clipOver.Expand(1.0);
+                    Assert.False(VolumeEmptyRestCertificate.TryBuild(overCap, null, clipOver, out _, out _));
+                }
             }
         }
 

@@ -72,52 +72,56 @@ namespace g3cli.Tests
 
         // ---- 1. cancellation seen by the pipeline (not the checks around the file reads) ----
 
-        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
-        [Collection(g3cli.Tests.WallClockCollection.Name)]
-        public class WallClock : IClassFixture<TestMeshes>
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+G3CliSolidBooleanPolicyCancelTests.`) still select them
+        public class WallClock
         {
-            readonly TestMeshes m;
-            public WallClock(TestMeshes meshes) { m = meshes; }
-            (string a, string b) Spheres() => new G3CliSolidBooleanPolicyCancelTests(m).Spheres();
-
-            [Fact]
-            public void SolidBoolean_TokenCancelledInsideCompute_ReportsPipelineCancelled_AndReturnsEarly()
+            [Collection(g3cli.Tests.WallClockCollection.Name)]
+            public class G3CliSolidBooleanPolicyCancelTests : IClassFixture<TestMeshes>
             {
-                var (a, b) = Spheres();
-                string cancelledOut = m.Path_("pc_cancelled.obj");
-                string fullOut = m.Path_("pc_full.obj");
-                Command cmd = Commands.Find("solid_boolean");
+                readonly TestMeshes m;
+                public G3CliSolidBooleanPolicyCancelTests(TestMeshes meshes) { m = meshes; }
+                (string a, string b) Spheres() => new global::g3cli.Tests.G3CliSolidBooleanPolicyCancelTests(m).Spheres();
 
-                // the uncancelled run, for the time it takes
-                var sw = Stopwatch.StartNew();
-                JsonObject full = Commands.Run(cmd, Parse("solid_boolean", new JsonObject() {
-                    ["a"] = a, ["b"] = b, ["output"] = fullOut, ["op"] = "union" }, mcp: true));
-                long fullMs = sw.ElapsedMilliseconds;
-                Assert.Equal(ResultCodes.Ok, S(full["code"]));
-                Assert.True(File.Exists(fullOut));
+                [Fact]
+                public void SolidBoolean_TokenCancelledInsideCompute_ReportsPipelineCancelled_AndReturnsEarly()
+                {
+                    var (a, b) = Spheres();
+                    string cancelledOut = m.Path_("pc_cancelled.obj");
+                    string fullOut = m.Path_("pc_full.obj");
+                    Command cmd = Commands.Find("solid_boolean");
 
-                // the token is cancelled from inside Compute() (ConfigureBoolean runs in the boolean stage, after the file reads)
-                using var cts = new CancellationTokenSource();
-                Args args = Parse("solid_boolean", new JsonObject() { ["a"] = a, ["b"] = b, ["output"] = cancelledOut, ["op"] = "union" }, mcp: true);
-                args.Cancellation = cts.Token;
-                bool configured = false;
-                Commands.SolidBooleanBeforeRunHook = pipe => pipe.ConfigureBoolean = op => { configured = true; cts.Cancel(); };
-                JsonObject res;
-                try {
-                    sw.Restart();
-                    res = Commands.Run(cmd, args);
-                } finally {
-                    Commands.SolidBooleanBeforeRunHook = null;
+                    // the uncancelled run, for the time it takes
+                    var sw = Stopwatch.StartNew();
+                    JsonObject full = Commands.Run(cmd, Parse("solid_boolean", new JsonObject() {
+                        ["a"] = a, ["b"] = b, ["output"] = fullOut, ["op"] = "union" }, mcp: true));
+                    long fullMs = sw.ElapsedMilliseconds;
+                    Assert.Equal(ResultCodes.Ok, S(full["code"]));
+                    Assert.True(File.Exists(fullOut));
+
+                    // the token is cancelled from inside Compute() (ConfigureBoolean runs in the boolean stage, after the file reads)
+                    using var cts = new CancellationTokenSource();
+                    Args args = Parse("solid_boolean", new JsonObject() { ["a"] = a, ["b"] = b, ["output"] = cancelledOut, ["op"] = "union" }, mcp: true);
+                    args.Cancellation = cts.Token;
+                    bool configured = false;
+                    Commands.SolidBooleanBeforeRunHook = pipe => pipe.ConfigureBoolean = op => { configured = true; cts.Cancel(); };
+                    JsonObject res;
+                    try {
+                        sw.Restart();
+                        res = Commands.Run(cmd, args);
+                    } finally {
+                        Commands.SolidBooleanBeforeRunHook = null;
+                    }
+                    long cancelledMs = sw.ElapsedMilliseconds;
+                    Assert.True(configured, "the boolean stage was not reached");
+                    Assert.Equal("error", S(res["status"]));
+                    Assert.Equal(ResultCodes.Cancelled, S(res["code"]));
+                    Assert.Equal("cancelled", S(res["pipeline_status"]));      // the pipeline's own status, not the generic catch
+                    Assert.Equal("strict_agent", S(res["policy"]));
+                    Assert.NotNull(res["report"]);
+                    Assert.False(File.Exists(cancelledOut));
+                    Assert.True(cancelledMs * 2 < fullMs + 50, $"cancelled run took {cancelledMs} ms, uncancelled {fullMs} ms");
                 }
-                long cancelledMs = sw.ElapsedMilliseconds;
-                Assert.True(configured, "the boolean stage was not reached");
-                Assert.Equal("error", S(res["status"]));
-                Assert.Equal(ResultCodes.Cancelled, S(res["code"]));
-                Assert.Equal("cancelled", S(res["pipeline_status"]));      // the pipeline's own status, not the generic catch
-                Assert.Equal("strict_agent", S(res["policy"]));
-                Assert.NotNull(res["report"]);
-                Assert.False(File.Exists(cancelledOut));
-                Assert.True(cancelledMs * 2 < fullMs + 50, $"cancelled run took {cancelledMs} ms, uncancelled {fullMs} ms");
             }
         }
 

@@ -424,33 +424,37 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
-        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+ExactMeshBooleanTestsBudget.`) still select them
         public class WallClock
         {
-            [Fact]
-            public void Cancellation_DuringTheArrangement_StopsSoon()
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class ExactMeshBooleanTestsBudget
             {
-                // a knot whose boolean takes seconds, cancelled after 100 ms: Compute returns Cancelled well before the end
-                // (the knots are open tubes: stated, or the boolean would refuse them at once instead of running)
-                (DMesh3 a, DMesh3 b) = KnotPair(400, 8, 24, 0.6, 1);
-                Assert.False(ExactMeshBoolean.IsWindingClosed(a));
-                using (var cts = new CancellationTokenSource()) {
-                    var s = new ExactMeshBoolean(a, b, Ops.Difference) { AllowOpenMeshes = true, Cancellation = cts.Token };
-                    cts.CancelAfter(100);
-                    var sw = Stopwatch.StartNew();
-                    Assert.False(s.Compute());
-                    Assert.Equal(Status.Cancelled, s.Status);
-                    Assert.Null(s.Result);
-                    Assert.True(sw.ElapsedMilliseconds < 3000, $"{sw.ElapsedMilliseconds} ms");
-                }
-                // the arrangement on its own: Stopped, and no output
-                using (var cts = new CancellationTokenSource()) {
-                    cts.Cancel();
-                    var arr = new ExactMeshArrangement(new List<DMesh3> { a, b }) { SelfIntersections = true, Cancellation = cts.Token };
-                    arr.Compute();
-                    Assert.Equal(ExactMeshArrangement.StopReason.Cancelled, arr.Stopped);
-                    Assert.Empty(arr.Output);
+                [Fact]
+                public void Cancellation_DuringTheArrangement_StopsSoon()
+                {
+                    // a knot whose boolean takes seconds, cancelled after 100 ms: Compute returns Cancelled well before the end
+                    // (the knots are open tubes: stated, or the boolean would refuse them at once instead of running)
+                    (DMesh3 a, DMesh3 b) = KnotPair(400, 8, 24, 0.6, 1);
+                    Assert.False(ExactMeshBoolean.IsWindingClosed(a));
+                    using (var cts = new CancellationTokenSource()) {
+                        var s = new ExactMeshBoolean(a, b, Ops.Difference) { AllowOpenMeshes = true, Cancellation = cts.Token };
+                        cts.CancelAfter(100);
+                        var sw = Stopwatch.StartNew();
+                        Assert.False(s.Compute());
+                        Assert.Equal(Status.Cancelled, s.Status);
+                        Assert.Null(s.Result);
+                        Assert.True(sw.ElapsedMilliseconds < 3000, $"{sw.ElapsedMilliseconds} ms");
+                    }
+                    // the arrangement on its own: Stopped, and no output
+                    using (var cts = new CancellationTokenSource()) {
+                        cts.Cancel();
+                        var arr = new ExactMeshArrangement(new List<DMesh3> { a, b }) { SelfIntersections = true, Cancellation = cts.Token };
+                        arr.Compute();
+                        Assert.Equal(ExactMeshArrangement.StopReason.Cancelled, arr.Stopped);
+                        Assert.Empty(arr.Output);
+                    }
                 }
             }
         }
