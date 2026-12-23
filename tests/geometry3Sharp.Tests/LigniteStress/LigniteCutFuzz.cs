@@ -216,7 +216,7 @@ namespace geometry3Sharp.Tests
                 if (rec.ExactRemovedM3 < -VolumeNoiseM3) v.Violations.Add($"negative removed volume {rec.ExactRemovedM3:R}");
                 if (!rec.Clean && !rec.FellBack) v.Violations.Add("record not clean: " + rec.Reason);
                 double booked = store.RemovedByClass.Sum() - sumBefore;
-                double bookedTol = Math.Max(0.10 * Math.Abs(rec.ExactRemovedM3), 2.0);   // documented: the booking samples one line per 1 m2 cell, up to a few % off on small cuts (LIGNITE_EXACT_DIG.md section 6)
+                double bookedTol = 1e-9 * Math.Abs(rec.ExactRemovedM3) + 10 * VolumeNoiseM3;   // every changed chunk books what it lost (#3415); up to 1e-5 m3 per chunk is noise and not booked
                 if (Math.Abs(booked - rec.ExactRemovedM3) > bookedTol) v.Violations.Add($"booked {booked:F3} m3 vs exact {rec.ExactRemovedM3:F3} m3");
                 if (Math.Abs((store.ExcavatedM3 - excBefore) - booked) > 1e-6 * Math.Max(1.0, Math.Abs(booked))) v.Violations.Add("ExcavatedM3 and the class sums differ");
             }

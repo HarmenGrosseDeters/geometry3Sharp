@@ -92,6 +92,85 @@ namespace geometry3Sharp.Tests
             Assert.Null(LigniteSurfaceClosure.Check(w.Store, LigniteCutOracle.RegionOf(w.Store, second), cutters));
         }
 
+        // #3415: the second cut takes a sheet of ground off a face, thinner than the distance of the booking's columns. It was booked as nothing (or too much), without a warning
+        [Theory]
+        [InlineData(0.3)]       // no column of the 1 m cells meets it, the 4 x 4 columns do
+        [InlineData(0.9)]       // the 1 m columns count it as a full metre or not at all
+        [InlineData(0.01)]      // thinner than the distance of the 4 x 4 columns: booked at the centroid
+        [InlineData(1e-3)]
+        public void AThinSheet_IsBookedWithItsExactVolume(double thickness)
+        {
+            var w = World();
+            foreach (double at in new[] { 0.0, -0.37 }) {      // (on the chunk seam, and beside it)
+                DgmTileStore s = w.Store.Clone(); s.DigMode = DigMode.ExactBoolean;
+                LigniteCut first = SeamFaceCut(w, at), second = SeamFaceCut(w, at - thickness).With(floorZ: first.FloorZ);
+                foreach (LigniteCut c in new[] { first, second }) {
+                    double classes = s.RemovedByClass.Sum(), excavated = s.ExcavatedM3;
+                    s.Carve(c.Px, c.Py, c.Axis, c.Lo, c.Hi, c.RIn, c.ROut, c.FloorZ, c.Window, c.TanB, out double removed);
+                    DigCutRecord r = s.DigLog[^1];
+                    Assert.True(r.UsedMode == DigMode.ExactBoolean && !r.Refused && !r.FellBack, r.Reason);
+                    Assert.True(r.ExactRemovedM3 > 20 * thickness, $"{r.ExactRemovedM3}");
+                    double tol = 1e-9 * r.ExactRemovedM3 + 1e-4;
+                    Assert.InRange(r.BookedM3, r.ExactRemovedM3 - tol, r.ExactRemovedM3 + tol);
+                    Assert.InRange(removed, r.ExactRemovedM3 - tol, r.ExactRemovedM3 + tol);
+                    Assert.InRange(s.ExcavatedM3 - excavated, r.ExactRemovedM3 - tol, r.ExactRemovedM3 + tol);
+                    Assert.InRange(s.RemovedByClass.Sum() - classes, r.ExactRemovedM3 - 1e-6 * r.ExactRemovedM3 - tol, r.ExactRemovedM3 + 1e-6 * r.ExactRemovedM3 + tol);
+                }
+            }
+        }
+
+        // the columns of a sheet taken off a 16 m chunk, far from the origin: they lie in the sheet and reach over its whole height, so that every layer gets its share
+        [Theory]
+        [InlineData(0.3, 0, 64)]        // missed by the 1 m columns
+        [InlineData(0.3, 1.0, 64)]      // the 1 m columns count it as a full metre
+        [InlineData(0.8, 0.8, 0)]       // the 1 m columns are near enough: they are kept, scaled
+        [InlineData(0.01, 0, 1)]        // missed by the 4 x 4 columns too: its centroid
+        [InlineData(1e-4, 0, 1)]
+        public void RemovedColumns_LieInTheSheet_AndStandForItsVolume(double thickness, double coarseWidth, int minColumns)
+        {
+            const double x0 = 7104.5, y0 = 5600.5, zBottom = -300, zTop = 100;
+            DMesh3 Box(double width) { var g = new TrivialBox3Generator { Box = new Box3d(new Vector3d(x0 + width / 2, y0 + 8, (zBottom + zTop) / 2), new Vector3d(width / 2, 8, (zTop - zBottom) / 2)) }; g.Generate(); return g.MakeDMesh(); }
+            DMesh3 before = Box(16), after = Box(16 - thickness);
+            double volume = ExactDigWorld.SignedVolume(before) - ExactDigWorld.SignedVolume(after);
+            if (volume < 0) { before.ReverseOrientation(); after.ReverseOrientation(); volume = -volume; }
+            var cells = Enumerable.Range(0, 256).Select(i => (7104 + i % 16, 5600 + i / 16)).ToList();
+            var coarse = coarseWidth == 0 ? new List<(double, double, double, double)>() : Enumerable.Range(0, 16).Select(i => (x0 + 16 - 0.1, y0 + i + 0.3, zTop, coarseWidth == 1.0 ? zBottom : zTop - 1)).ToList();
+            var (columns, area) = ExactDigWorld.RemovedColumns(before, new DMeshAABBTree3(before, true), after, new DMeshAABBTree3(after, true), cells, coarse,
+                coarseWidth == 0.8 ? 14.0 : volume, 7120, 5616, 200);
+            if (coarseWidth == 0.8) { Assert.Same(coarse, columns); Assert.Equal(14.0 / 16, area, 12); return; }
+            Assert.True(columns.Count >= minColumns, $"{columns.Count}");
+            Assert.Equal(volume, columns.Sum(c => c.zTop - c.zBot) * area, 8);
+            foreach (var (x, y, top, bottom) in columns) {
+                Assert.InRange(x, x0 + 16 - thickness - 1e-3, x0 + 16 + 1e-3);
+                Assert.InRange(y, y0, y0 + 16);
+                if (minColumns > 1) { Assert.Equal(zTop, top, 6); Assert.Equal(zBottom, bottom, 6); }
+                else { Assert.Equal(y0 + 8, y, 2); Assert.Equal(-100, 0.5 * (top + bottom), 1); }
+            }
+            Assert.Empty(ExactDigWorld.RemovedColumns(before, new DMeshAABBTree3(before, true), before, new DMeshAABBTree3(before, true), cells, coarse, 0, 7120, 5616, 200).columns);
+            Assert.Empty(ExactDigWorld.RemovedColumns(before, new DMeshAABBTree3(before, true), before, new DMeshAABBTree3(before, true), cells, coarse, -1e-3, 7120, 5616, 200).columns);
+        }
+
+        // a plate too thin for all columns, away from the middle of the chunk in every direction: booked where it was
+        [Fact]
+        public void RemovedColumns_APlateThatNoColumnMeets_IsBookedAtItsCentroid()
+        {
+            DMesh3 Box(Vector3d centre, Vector3d half) {
+                var g = new TrivialBox3Generator { Box = new Box3d(centre, half) }; g.Generate(); DMesh3 m = g.MakeDMesh();
+                if (ExactDigWorld.SignedVolume(m) < 0) m.ReverseOrientation();
+                return m;
+            }
+            var at = new Vector3d(7114.501, 5604.5, -10);
+            DMesh3 after = Box(new Vector3d(7107.5, 5608.5, -100), new Vector3d(3, 8, 200)), before = new DMesh3(after);
+            new MeshEditor(before).AppendMesh(Box(at, new Vector3d(5e-4, 2, 40)));
+            new MeshEditor(before).AppendMesh(Box(new Vector3d(7120, 5608.5, 0), new Vector3d(0.5, 1, 1))); new MeshEditor(after).AppendMesh(Box(new Vector3d(7120, 5608.5, 0), new Vector3d(0.5, 1, 1)));
+            double volume = 1e-3 * 4 * 80;
+            var (columns, area) = ExactDigWorld.RemovedColumns(before, new DMeshAABBTree3(before, true), after, new DMeshAABBTree3(after, true),
+                Enumerable.Range(0, 256).Select(i => (7104 + i % 16, 5600 + i / 16)).ToList(), new List<(double, double, double, double)>(), volume, 7120, 5616, 200);
+            var (x, y, top, bottom) = Assert.Single(columns);
+            Assert.Equal(volume, (top - bottom) * area, 9);
+            Assert.Equal(at.x, x, 2); Assert.Equal(at.y, y, 2); Assert.Equal(at.z, 0.5 * (top + bottom), 2);
+        }
+
         // CONSTRUCTED STATE, not reachable by real cuts: the speculative context's overlay holds lower ground along the cutter's in-plane face than the chunks that were built before it. The
         // one-sided rule's ground read (condition 3) must go through the overlay, like every other read of the preparation (a direct read of the store, or a read that ignores the overlay,
         // would still see the unlowered ground, find the face and accept the wall). Control: without the lowered row the same cut reaches the rule.
