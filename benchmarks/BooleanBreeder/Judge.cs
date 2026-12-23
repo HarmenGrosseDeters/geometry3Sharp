@@ -13,7 +13,7 @@ namespace BooleanBreeder
     public sealed class Outcome
     {
         public string Wrong;          // null: nothing wrong
-        public bool Ran, NotClean;
+        public bool Ran, NotClean, KnownSliver;
         public double InvertedUlps;     // thickness of the thickest inside-out part, in units in the last place
         public int Removed, Booleans, Triangles, Defects, Edits, Kinds, Contacts, PartJumpsRefused, ContactOrderMoves, CrossedLeft;
         public double Drift, Milliseconds, Slowest;
@@ -47,7 +47,8 @@ namespace BooleanBreeder
             } catch (OperationCanceledException) {
                 o.Wrong = "timeout";
             } catch (Exception e) {
-                o.Wrong = "exception " + e.GetType().Name + " " + e.StackTrace?.Split('\n')[0].Trim();
+                // (without the " in <path>" of the frame: logs carry no local paths)
+                o.Wrong = "exception " + e.GetType().Name + " " + e.StackTrace?.Split('\n')[0].Split(" in ")[0].Trim();
             }
             o.Milliseconds = clock.Elapsed.TotalMilliseconds;
             return o;
@@ -87,8 +88,15 @@ namespace BooleanBreeder
                 o.Removed += rr.RemovedComponents;
             }
             if (!b.RoundingClean) { o.NotClean = true; return null; }
-            if (b.Result.TriangleCount == 0) return b.Result;
-            o.Wrong = Check(b.Result, limit.Token);
+            // is it the right solid? the check below only asks whether it is a proper one
+            ExactMeshBoolean unrounded = Make(solids, op);
+            unrounded.SafeRounding = false;
+            unrounded.ComputeExactVertices = true;
+            unrounded.Cancellation = limit.Token;
+            if (unrounded.Compute() && unrounded.Result != null) o.Wrong = CheckVolume(b.Result, unrounded.Result, unrounded.ResultExactVertices, rr?.MaxLength ?? 0);
+            limit.Token.ThrowIfCancellationRequested();
+            if (b.Result.TriangleCount == 0) return o.Wrong == null ? b.Result : null;
+            o.Wrong ??= Check(b.Result, limit.Token);
             if (o.Wrong != null) {
                 var parts = new MeshConnectedComponents(b.Result); parts.FindConnectedT();
                 foreach (var c in parts.Components) {
@@ -101,8 +109,61 @@ namespace BooleanBreeder
                     }
                     if (six < 0 && area > 0) o.InvertedUlps = Math.Max(o.InvertedUlps, -six / 3 / area / (Math.BitIncrement(largest) - largest));
                 }
+                o.KnownSliver = o.Wrong.StartsWith("not its own union") && WrongWithoutSlivers(b.Result, limit.Token) == null;
             }
             return o.Wrong == null ? b.Result : null;
+        }
+
+        /// <summary> the check on the mesh without its inside-out parts thinner than one unit in the last place, which
+        /// RoundingClean documents as a limit </summary>
+        public static string WrongWithoutSlivers(DMesh3 mesh, CancellationToken cancel)
+        {
+            var rest = new DMesh3(mesh);
+            var parts = new MeshConnectedComponents(mesh); parts.FindConnectedT();
+            bool removed = false;
+            foreach (var c in parts.Components) {
+                Vector3d at = mesh.GetTriCentroid(c.Indices[0]); double six = 0, area = 0, largest = 0;
+                foreach (int t in c.Indices) {
+                    Index3i f = mesh.GetTriangle(t);
+                    Vector3d x = mesh.GetVertex(f.a), y = mesh.GetVertex(f.b), z = mesh.GetVertex(f.c);
+                    six += (x - at).Dot((y - at).Cross(z - at)); area += mesh.GetTriArea(t);
+                    largest = Math.Max(largest, Math.Max(x.MaxAbs, Math.Max(y.MaxAbs, z.MaxAbs)));
+                }
+                if (six < 0 && -six / 3 < area * (Math.BitIncrement(largest) - largest)) {
+                    removed = true;
+                    foreach (int t in c.Indices) rest.RemoveTriangle(t);
+                }
+            }
+            if (!removed) return Check(mesh, cancel);
+            return rest.TriangleCount == 0 ? null : Check(rest, cancel);
+        }
+
+        /// <summary> null if the volume of the rounded result is that of the exact one, within what the repair may move the
+        /// surface (length) times the area. A lost or added part of less volume than that goes unnoticed </summary>
+        public static string CheckVolume(DMesh3 rounded, DMesh3 exact, ExactPoint3[] vertices, double length)
+        {
+            double area = 0, kept = 0, largest = 0;
+            foreach (int t in exact.TriangleIndices()) area += exact.GetTriArea(t);
+            foreach (int t in rounded.TriangleIndices()) kept += rounded.GetTriArea(t);
+            foreach (int v in exact.VertexIndices()) largest = Math.Max(largest, exact.GetVertex(v).MaxAbs);
+            double got = Volume(rounded, null), want = Volume(exact, vertices);
+            // (the cube: slivers whose doubles have no area)
+            double h = Math.Max(length, 256 * (Math.BitIncrement(largest) - largest));
+            double limit = 2 * Math.Max(area, kept) * h + h * h * h;
+            return Math.Abs(got - want) <= limit ? null : FormattableString.Invariant($"volume {got:G6}, exact {want:G6}, allowed difference {limit:G3}");
+        }
+
+        static double Volume(DMesh3 m, ExactPoint3[] exact)
+        {
+            Rat six = Rat.Zero;
+            foreach (int t in m.TriangleIndices()) {
+                Index3i f = m.GetTriangle(t);
+                Rat[] a = exact == null ? SurfaceFingerprint.Exact(m.GetVertex(f.a)) : SurfaceFingerprint.Exact(exact[f.a]),
+                    b = exact == null ? SurfaceFingerprint.Exact(m.GetVertex(f.b)) : SurfaceFingerprint.Exact(exact[f.b]),
+                    c = exact == null ? SurfaceFingerprint.Exact(m.GetVertex(f.c)) : SurfaceFingerprint.Exact(exact[f.c]);
+                six += a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+            }
+            return six.ToDouble() / 6;
         }
 
         /// <summary> null if the mesh is closed and is its own union in exact arithmetic (no overlap, nothing inside out) </summary>
