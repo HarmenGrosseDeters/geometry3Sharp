@@ -94,6 +94,8 @@ namespace gs
             int lossyUnclear = 0;
             double lossyShare = double.MaxValue;
             for (int k = 0; k < WeldDistances.Length && !SkipAutoRepairForTests && !Cancellation.IsCancellationRequested; ++k) {
+                if (k > 0 && !HasNearBoundary(input, WeldDistances[k - 1], 4 * WeldDistances[k]))
+                    continue;
                 var auto = new MeshAutoRepair(new DMesh3(input));
                 if (k > 0)
                     auto.RelativeRepairTolerance = WeldDistances[k];
@@ -105,7 +107,7 @@ namespace gs
                 if (check == null)
                     return null;
                 if (check.ClearlyExceeds(RepairOnRefusalMaxResultError)) {
-                    double share = (double)check.ClearWrong / Math.Max(1, check.ClearSolid);
+                    double share = (double)check.ClearWrong / Math.Max(1, Math.Max(check.Solid, check.ClearSolid));
                     if (share < lossyShare) {
                         lossy = auto.Mesh;
                         lossyShare = share;
@@ -152,9 +154,32 @@ namespace gs
         {
             ResultCheck check = null;
             if (active.TrueForAll(i => !isSheet(i))) {
-                check = ResultCheck.Run(active.ConvertAll(i => given[i]), Operation, result, RepairOnRefusalMaxResultError, Cancellation, false, true);
+                check = ResultCheck.Run(active.ConvertAll(i => given[i]), Operation, result, RepairOnRefusalMaxResultError, Cancellation, false, true, true);
             }
             return check == null || check.ClearlyExceeds(RepairOnRefusalMaxResultError);
+        }
+
+        // whether two boundary vertices are farther apart than from and at most to (relative to the diagonal): only then can a wider weld close more. (The repair welds up to twice its distance)
+        internal static bool HasNearBoundary(DMesh3 mesh, double from, double to)
+        {
+            AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(mesh);
+            double size = box.DiagonalLength;
+            var ends = new List<int>();
+            foreach (int v in mesh.VertexIndices())
+                if (mesh.IsBoundaryVertex(v))
+                    ends.Add(v);
+            if (ends.Count == 0 || !(size > 0))
+                return false;
+            var grid = new PointHashGrid3d<int>(to * size, DMesh3.InvalidID);
+            foreach (int v in ends)
+                grid.InsertPointUnsafe(v, mesh.GetVertex(v) - box.Min);      // (relative to the box: the cells are tiny, and their numbers are ints)
+            foreach (int v in ends) {
+                Vector3d p = mesh.GetVertex(v);
+                Func<int, double> distance = u => mesh.GetVertex(u).Distance(p);
+                if (grid.FindNearestInRadius(p - box.Min, to * size, distance, u => distance(u) <= from * size).Key != DMesh3.InvalidID)
+                    return true;
+            }
+            return false;
         }
 
         // the copy of MeshRobustRepair, or null (robustRefusal says why)

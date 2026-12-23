@@ -29,8 +29,8 @@ namespace gs
             /// result differs, and those of them that are missing although an input runs the other way around them (its winding number is negative: a part that is inside out, not one that is lost)
             /// </summary>
             public int ClearSolid, ClearWrong, ClearInsideOut;
-            /// <summary> whether more than maxShare is certainly wrong at the clear points </summary>
-            public bool ClearlyExceeds(double maxShare) { return Bound(ClearSolid, ClearWrong, -1) > maxShare; }
+            /// <summary> whether what is wrong at the clear points alone is certainly more than maxShare of the whole solid, clear or not </summary>
+            public bool ClearlyExceeds(double maxShare) { return Bound(Math.Max(Solid, ClearSolid), ClearWrong, -1) > maxShare; }
             /// <summary> the operation gives nothing because the boxes of the inputs have no common volume: no point is needed to know that </summary>
             public bool NothingByBoxes;
             /// <summary>
@@ -81,8 +81,8 @@ namespace gs
             /// <summary> the parts of the inputs as given that the result lost: a solid that is missing, or a hollow space that is filled, however small it is (see LostPartsOf) </summary>
             public int LostParts;
 
-            /// <summary> null if it was cancelled. untilClear: goes on until the clear points decide too, and does not look for lost parts where they show an error (ClearlyExceeds) </summary>
-            public static ResultCheck Run(List<DMesh3> given, ExactMeshBoolean.Operations op, DMesh3 result, double maxShare, CancellationToken cancel, bool serial = false, bool untilClear = false)
+            /// <summary> null if it was cancelled. stopIfWrong: does not look for lost parts where the clear points show an error (ClearlyExceeds). untilClear: goes on until those decide, unless the most samples would not be enough </summary>
+            public static ResultCheck Run(List<DMesh3> given, ExactMeshBoolean.Operations op, DMesh3 result, double maxShare, CancellationToken cancel, bool serial = false, bool stopIfWrong = false, bool untilClear = false)
             {
                 var check = new ResultCheck();
                 var inputs = new List<Func<Vector3d, bool>>();
@@ -161,13 +161,14 @@ namespace gs
                             check.FileWrong += byFile != inResult ? 1 : 0;
                         }
                     }
-                    if (untilClear && !check.ClearlyExceeds(maxShare) && Bound(check.ClearSolid, check.ClearWrong, 1) > maxShare)
+                    if (untilClear && !check.ClearlyExceeds(maxShare) && Bound(check.ClearSolid, check.ClearWrong, 1) > maxShare
+                        && (check.ClearWrong > 0 || Bound(check.ClearSolid * (MaxSamples / (done + count)), 0, 1) <= maxShare))
                         continue;
                     // (no point in the solid yet says nothing, unless the result has points there: then all of it is wrong)
                     if (check.Solid + check.Wrong > 0 && (check.Lower() > maxShare || check.Upper() <= maxShare && (!contradicts || 3 * check.FileClear < check.FileAny || check.FileExceeds(maxShare) || Bound(check.FileSolid, check.FileWrong, 1) <= maxShare)))
                         break;
                 }
-                if (untilClear && check.ClearlyExceeds(maxShare))
+                if (stopIfWrong && check.ClearlyExceeds(maxShare))
                     return check;
                 check.LostParts = LostPartsOf(read, windings, inputs, op, resultInside, cancel, serial);
                 return check.LostParts < 0 ? null : check;

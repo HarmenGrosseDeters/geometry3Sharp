@@ -162,6 +162,22 @@ namespace geometry3Sharp.Tests
             Assert.Equal(64, Invariance.Volume(p.Result), 4);
         }
 
+        // a wider weld is tried only where it can join something
+        [Fact]
+        public void AWiderWeld_NeedsBoundaryVerticesThatAreNear()
+        {
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 open = Ball();
+                open.RemoveTriangle(3);
+                Assert.False(SolidBooleanPipeline.HasNearBoundary(Invariance.Transformed(Ball(), s), 1e-8, 4e-7));
+                Assert.False(SolidBooleanPipeline.HasNearBoundary(Invariance.Transformed(open, s), 1e-8, 4e-7));
+                DMesh3 cracked = Invariance.Transformed(Cracked(Ball(), 1e-6, 1), s);        // (3e-8 of the diagonal)
+                Assert.True(SolidBooleanPipeline.HasNearBoundary(cracked, 1e-8, 4e-7));
+                Assert.False(SolidBooleanPipeline.HasNearBoundary(cracked, 1e-6, 4e-6));
+                Assert.True(s.Name != "identity" || SolidBooleanPipeline.HasNearBoundary(cracked, 1e-10, 1e-9) == false);      // (in the others rounding moves some as little as that)
+            }
+        }
+
         // a bowl is unclear near its opening: the samples go on until the clear ones decide. And where they show an error, no lost part is looked for
         [Fact]
         public void TheCheck_GoesOnUntilTheClearPointsDecide()
@@ -170,7 +186,7 @@ namespace geometry3Sharp.Tests
             foreach (int t in bowl.TriangleIndices().ToList())
                 if (bowl.GetTriCentroid(t).z > 4)
                     bowl.RemoveTriangle(t);
-            Func<DMesh3, bool, SolidBooleanPipeline.ResultCheck> run = (copy, clear) => SolidBooleanPipeline.ResultCheck.Run(new List<DMesh3> { bowl }, Ops.Union, copy, 0.01, default, false, clear);
+            Func<DMesh3, bool, SolidBooleanPipeline.ResultCheck> run = (copy, clear) => SolidBooleanPipeline.ResultCheck.Run(new List<DMesh3> { bowl }, Ops.Union, copy, 0.01, default, false, clear, clear);
             SolidBooleanPipeline.ResultCheck early = run(Ball(), false), late = run(Ball(), true);
             Assert.True(late.ClearSolid > early.ClearSolid, late.ClearSolid + " " + early.ClearSolid);
             Assert.True(run(nothing, false).LostParts > 0);
