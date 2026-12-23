@@ -2200,27 +2200,36 @@ A run that reaches the window limit anyway takes longer than before (about 1.7 t
 
 **What went wrong.** S can lie within 1e-9 of vb. Then xc can lie 4e-17 before vb, and it rounds to L. The condition fails and there is no right child. But seen from S, the rays between c and vb open to an angle of about 1e-7 and cover the whole edge c-vb. A vertex behind it loses its straight path and gets a longer one, with an error stated for the longer path's own windows only: 8e-10 of the extent too long, stated 5e-12.
 
-**The rule.** The right child stays if xc = L, w.B1 = L and vb does not emit. Its interval runs from c (the split end is mapped to c, as always) to vb.
+The end of w has the same problem: `MakeChild` clamps it to a length computed in the parent's frame, which can be 2e-16 below L. Then w.B1 = xc < L and there is no child either (review of #3630).
 
-**Why this is enough**, for S and c as they are stored. Let r = |S vb| and t the distance on the edge that the rounding hides. The hidden rays pass vb within t, so they open to an angle of at most about t / r.
+**The rule.** The right child stays if all of this holds:
+
+- w.B1 >= L - `cEps` and xc <= L + `cEps`, with `cEps` = 16 Eps times the extent, the placement error of one hop;
+- vb does not emit;
+- the distance r = |S vb| is at most 1/64 of the extent.
+
+Its interval runs from c (the split end is mapped to c, as always) to vb.
+
+**Why.** Let t <= 2 `cEps` be the length on the edge that the rounding hides. The hidden rays pass vb within t, so they open to an angle of at most about t / r.
 
 - *vb emits:* the path over vb is at most 2 t longer than a hidden ray's, and every emission carries a slack of 1024 `cEps`. Nothing is lost.
-- *The end vb, silent:* xc = Sx + q, and q has a relative error of a few Eps, so the sum is above L only if the true crossing is above L - 4 Eps |q|. With S close to vb |q| is at most about r, so what is hidden by a sum above L is an angle of a few Eps. What is hidden by rounding to L itself can be a large angle; the rule keeps it.
-- *The end va:* positions are measured from va. With S close to va, xc is a sum of numbers of size r, with an error of a few Eps r. The angle is again a few Eps.
-- *S far from the end:* t / r is a few Eps.
-- *w ends before vb:* the end of w is a ray through an earlier vertex p, and this case is the general one of A.7, note 3.
+- *r above 1/64 of the extent:* the angle is at most 128 `cEps` / extent. The hidden rays then hug the ray to c and leave it by at most 128 `cEps`. This is the ordinary uncertainty of an open clip at a vertex that is not flat (A.7, note 3), and not larger than what the position error P makes there.
+- *S close to vb:* the angle can be large. The rule keeps the child.
+- *The end va:* positions are measured from va. With S close to va, xc is a sum of numbers of size r, with an error of a few Eps r, so the angle is a few Eps. The review compared 17,000 runs with such a crossing; none was wrong.
+- *w ends well before vb:* its end is a ray through an earlier vertex, again the general case of A.7, note 3.
 
-A ray turned by a few Eps misses its point by a few Eps of the extent, which `cEps` per hop covers.
+**What is not proven.** The position error P of S can exceed `cEps` after many hops. A ray to c that crosses more than `cEps` beyond vb, as stored, may in truth cross before it. No run that shows this was found. A tolerance of P in place of `cEps` loses 44 of 61,919 finished runs (without the limit on r).
 
-**Open.** S itself is known only within P. Where S is close to vb, the true ray to c can cross before vb although the stored one crosses beyond it. A rule with the tolerance P loses 88 of 41,136 finished runs. No run was found that needs it: with the rule above, no finished run of the samples below states a false error against a proven distance.
-
-**Measured** (2026-12-23, second attempt off, against proven distances):
+**Measured** (2026-12-24, second attempt off, against proven distances):
 
 | runs | before | now |
 |---|---|---|
-| 480,000 on meshes like the one found, turned and scaled at random: `Ok` with a false stated error | 344 | 0 |
-| the same: `Ok` | 477,389 | 477,604, none lost |
-| 160,299 on other shapes with needle points: `Ok` | 103,069 | 103,070 (10 lost, 11 new; the second attempt proves the lost ones) |
-| the same: window visits | 3,113 million | 3,127 million |
-| 200 generated marching cubes meshes, 400 runs | all `Ok`, 56 s in sum | all `Ok`, 58 s; 0.06 % more windows |
-| 10 real models and their marching cubes surfaces, 60 runs | 58 `Ok`, 33 s in sum | the same 58, 31 s; 6 of them change in the last digits |
+| 480,000 on meshes like the first one found, turned and scaled at random: `Ok` with a false stated error | 344 | 0 |
+| 204,000 on the closed body of the review, turned, scaled, and with its close points moved: the same | 1,358 | 0 |
+| both: `Ok` | 680,995 | 681,604, none lost |
+| 256,467 on other shapes with needle points: `Ok` | 164,988 | 164,997 (9 lost, 18 new; the second attempt proves the lost ones) |
+| the same: window visits | 4,855 million | 4,864 million |
+| 200 generated marching cubes meshes, 400 runs | all `Ok`, 53 s in sum | all `Ok`, 53 s; 0.01 % more windows |
+| 10 real models and their marching cubes surfaces, 60 runs | 58 `Ok`, 24 s in sum | the same 58, 24 s; 6 of them change in the last digits |
+
+Versions that were tried: only xc = L and w.B1 = L leaves 201 of 68,000 runs on the body wrong. With the child kept also where vb emits, 73 of the 164,988 are lost in place of 9. Without the limit on r, 1 of 61,919 runs loses its answer for good: a right angle at vb, r = 0.6, and a stated error that was just below the limit of 1e-4.

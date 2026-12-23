@@ -73,5 +73,43 @@ namespace geometry3Sharp.Tests
             }
             Assert.Equal(0, wrong); Assert.True(answered >= 3598, $"answered {answered} of 3600");
         }
+
+        // a closed body on which one window's end lies 2e-16 before the end of the edge, because its last length was computed in the parent's frame (found by the review of #3630)
+        static DMesh3 Body()
+        {
+            var m = new DMesh3();
+            foreach (var (x, y, z) in new[] { (41006.06255437645, 25306.165131725975, -47414.86958624039), (19361.358913648804, 103382.26248874141, 49718.82792136511), (3567.0498645869666, 31628.51522296563, -59640.44095931874), (14296.149781934539, -30897.69336306933, 58403.9524691783), (-42475.07000611997, 15597.153506021215, 67946.59397314664), (3567.049957393176, 31628.515644585415, -59640.44031673165), (-61832.24628745651, -13002.284036892966, 24037.11602166705), (67542.39141060776, 14329.38340518425, 7491.586211085039), (10628.554532367827, -53991.87160191386, -22234.876037648384), (41006.06255262691, 25306.165132021426, -47414.8695868117), (-61159.139317048815, 13287.78269364982, -25555.107647043013), (3567.0601512768812, 31628.561391235595, -59640.37052472558), (3567.070133742421, 31628.511800100343, -59640.434340500855), (-33681.76747839238, 38229.87839196184, -10017.049690706604), (3567.0500993976, 31628.516276832408, -59640.43935153318), (25866.048513352354, 79918.74980252443, 20528.104756664317), (41004.6402056101, 25302.452204890764, -47413.69059773566) }) m.AppendVertex(new Vector3d(x, y, z));
+            foreach (var (a, b, c) in new[] { (8, 7, 3), (8, 10, 2), (1, 6, 4), (8, 6, 10), (1, 2, 13), (1, 3, 7), (8, 4, 6), (12, 8, 2), (1, 15, 9), (8, 3, 4), (16, 9, 0), (1, 4, 3), (11, 14, 5), (1, 10, 6), (2, 1, 5), (16, 0, 7), (1, 9, 11), (1, 11, 5), (1, 7, 15), (12, 14, 11), (12, 9, 8), (12, 11, 9), (2, 10, 13), (10, 1, 13), (14, 2, 5), (14, 12, 2), (15, 0, 9), (15, 7, 0), (16, 8, 9), (16, 7, 8) }) Assert.True(m.AppendTriangle(a, b, c) >= 0);
+            return m;
+        }
+
+        [Fact]
+        public void WindowThatEndsARoundingStepBeforeTheEdge_KeepsItsChild()
+        {
+            double excess = Excess(Body(), 0, out var status); Assert.Equal(Ok, status); Assert.True(excess <= 0, $"beyond the stated error by {excess:E2}");
+        }
+
+        // the body turned and scaled: the crossing also falls just beyond the end of the edge. About 1 run in 4 of these was wrong without the rule, 1 in 20 with exact ends only
+        [Fact]
+        public void StatedErrorHoldsOnTurnedAndScaledBodies()
+        {
+            var r = new Random(3630); int wrong = 0, answered = 0; DMesh3 body = Body();
+            for (int i = 0; i < 1000; ++i) {
+                var turn = new Quaterniond(new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5).Normalized, 360 * r.NextDouble()); double scale = 0.3 + 3 * r.NextDouble();
+                var m = new DMesh3(body); foreach (int v in m.VertexIndices()) m.SetVertex(v, scale * (turn * m.GetVertex(v)));
+                if (Excess(m, 0, out var status) > 0) ++wrong; if (status == Ok) ++answered;
+            }
+            Assert.Equal(0, wrong); Assert.Equal(1000, answered);
+        }
+
+        // the end of the edge emits here, so nothing is hidden: with the child kept all the same, a window with a large error follows and the run is refused
+        [Fact]
+        public void EndThatEmits_NeedsNoChild()
+        {
+            var m = new DMesh3();
+            foreach (var (x, y, z) in new[] { (0.0, 0.0, 0.7196584192661841), (1.0, 0.0, 0.0), (0.6234898018587336, 0.7818314824680298, 0.646878121302872), (-0.22252093395631434, 0.9749279121818236, 0.0), (-0.900968867902419, 0.43388373911755823, 0.6742995658769736), (-0.9009688679024191, -0.433883739117558, 0.0), (-0.2225209339563146, -0.9749279121818236, 0.5171170653389381), (0.6234898018587334, -0.7818314824680299, 0.0), (0.1, 0.0, -0.5), (-0.22252093386297833, 0.9749279121605203, 7.136673840167333E-11), (-0.22252093386297833, 0.9749279121605203, 7.136673838387289E-11) }) m.AppendVertex(new Vector3d(x, y, z));
+            foreach (var (a, b, c) in new[] { (0, 1, 2), (8, 2, 1), (0, 2, 9), (8, 9, 2), (0, 3, 4), (8, 4, 3), (0, 4, 5), (8, 5, 4), (0, 8, 6), (8, 0, 5), (0, 6, 7), (8, 7, 6), (0, 7, 1), (8, 1, 7), (9, 10, 0), (9, 8, 10), (10, 3, 0), (10, 8, 3) }) Assert.True(m.AppendTriangle(a, b, c) >= 0);
+            double excess = Excess(m, 10, out var status); Assert.Equal(Ok, status); Assert.True(excess <= 0, $"beyond the stated error by {excess:E2}");
+        }
     }
 }

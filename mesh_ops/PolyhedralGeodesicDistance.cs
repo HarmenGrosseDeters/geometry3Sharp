@@ -1194,9 +1194,10 @@ namespace g3
             // edge's vertices are the face's edges)
             bool emission = sideOpp[side ^ 1] == w.Origin;
             int vb = edgeB[e];
-            // (the ray to c can cross the edge so close to vb that xc rounds to L. The rays between it and vb are then no longer seen on the edge, but on c's face they open to the whole
-            // edge from c to vb, if the origin is close to vb: that child stays. A vb that emits holds those paths itself. At va, where positions are 0, nothing rounds so: #3424, A.17)
-            bool hidden = xc == L && w.B1 == L && kind[vb] != 1;
+            // (the ray to c can cross the edge so close to its end vb that rounding puts xc onto it or beyond, or the window's end before it. The rays between c and vb are then no longer seen
+            // on the edge, but on c's face they open to the whole edge from c to vb, if the origin is close to vb: that child stays. A vb that emits holds those paths itself. Seen from
+            // farther away they hug the ray to c. At va, where positions are 0, nothing rounds so: #3424, A.17)
+            bool hidden = kind[vb] != 1 && w.B1 >= L - cEps && xc <= L + cEps && HiddenViewReach * Hyp(L - sx, sy) <= extent;
             bool hasLeft = flat[c] ? w.B0 <= xc + Es : w.B0 < xc, hasRight = flat[c] ? w.B1 >= xc - Es : w.B1 > xc || hidden;
             if (hasLeft) MakeChild(in w, L, sideLeftE[side], sideLeftS[side], va, 0, 0, cx, cy, xc, true, Es, emission && w.B0 == 0 ? va : -1, c);
             if (hasRight) MakeChild(in w, L, sideRightE[side], sideRightS[side], c, cx, cy, L, 0, xc, false, Es, c, emission && w.B1 == L ? vb : -1);
@@ -1538,6 +1539,8 @@ namespace g3
         // the slack (in cEps) in every emission's window Xi and edge steps: it covers the pins (PinSlack) and the fans dropped onto a pseudo-source
         // (CoveredByEnd). 1024 cEps is about 2e-12 of the extent; with 64 the position error of long unfoldings rarely allowed the drop (#3249)
         internal const double DropSlack = 1024;
+        // (the farthest origin whose view past the end of an edge rounding can hide: 1 / 64 of the extent, GEODESICS.md A.17)
+        internal const double HiddenViewReach = 64;
 
         // a triangle whose smallest height is at most this many cEps is below the propagation's resolution (#3306)
         internal const double DropHeight = 1024;
