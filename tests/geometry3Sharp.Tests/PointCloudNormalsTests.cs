@@ -144,6 +144,21 @@ namespace geometry3Sharp.Tests
                 Assert.InRange(moved.ConfidentCount, 0.95 * reference.ConfidentCount, 1.05 * reference.ConfidentCount);
         }
 
+        // a hollow sphere whose outer side has few points: the wrap ends far from most of the inner ones, and their outward ray meets no sample
+        [Fact]
+        public void HollowSphere_WithFewPointsOutside_IsNotConfidentWhereTheWrapIsFar()
+        {
+            var rnd = new Random(7);
+            var pts = new List<Vector3d>();
+            for (int i = 0; i < 8000; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 2 * Math.PI * rnd.NextDouble(), s = Math.Sqrt(1 - z * z);
+                pts.Add((rnd.NextDouble() < 0.15 ? 1 : 0.7) * new Vector3d(s * Math.Cos(a), s * Math.Sin(a), z));
+            }
+            var pn = new PointCloudNormals(pts);
+            Assert.False(pn.Compute());
+            Assert.InRange(pn.ConfidentFraction, 0, 0.5);
+        }
+
         // the wrap lies Offset away from the points: a large Offset is not a reason to doubt them
         [Theory]
         [InlineData(0.95)]

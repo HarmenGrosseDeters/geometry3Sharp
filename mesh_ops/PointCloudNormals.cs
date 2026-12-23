@@ -43,7 +43,8 @@ namespace gs
     /// it, eg beside a narrow gap. A point whose outward ray leaves the wrap next to other samples, farther out than the noise,
     /// would leave the solid through its own thin wall, eg the inner side of a hollow body.
     ///
-    /// How far a Success can be trusted: walls of at least 2.5 Spacing (measured on 840 generated clouds: no Success with more
+    /// How far a Success can be trusted, if both sides of a wall are sampled about equally densely (with ten times fewer points on
+    /// one side even a thick wall can come out inside-out): walls of at least 2.5 Spacing (measured on 840 generated clouds: no Success with more
     /// than 5 % wrong signs). A wall of 1 to 2.5 Spacing is about as thin as the points are apart, is not told apart from
     /// noise, and can end as Success with about half of its signs wrong. Spacing alone does not show this: the thickness of
     /// the thinnest wall has to be known from the object. Thin walls above the limit are mostly refused, not oriented.
