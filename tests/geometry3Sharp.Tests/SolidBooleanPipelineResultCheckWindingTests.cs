@@ -296,6 +296,23 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, new Number(new DMesh3(), 0).At(Vector3d.Zero));
         }
 
+        [Fact]
+        public void AFileWithMoreTrianglesThanOpenEdgesTakesTheFullSum()
+        {
+            // 16000 open edges: the ray and the edges are faster there, and right on a triangle, where a term of the fast sum can have the wrong sign (real web pairs 10, 60, 106, 154 and 180)
+            var m = new DMesh3();
+            for (int i = 0; i < 400; ++i) {
+                DMesh3 ball = Ball(new Vector3d(3 * (i % 20), 3 * (i / 20), 0), 1, 4);
+                foreach (int t in new List<int>(ball.TriangleIndices()))
+                    if (t % 3 == 0)
+                        ball.RemoveTriangle(t);
+                MeshEditor.Append(m, ball);
+            }
+            ExactWindingCache cache = new DMeshAABBTree3(m, true).GetExactWindingCache();
+            Assert.True(cache.BoundaryCount > 2 * Number.FastTerms && !cache.UseDirectSum, $"{cache.BoundaryCount} {cache.TriangleCount}");
+            Assert.False(new Number(m).Fast);
+        }
+
         static string Text(Check c)
         {
             return string.Join(" ", c.Solid, c.Wrong, c.FileSolid, c.FileWrong, c.FileAny, c.FileClear, c.ClearSolid, c.ClearWrong, c.ClearInsideOut, c.LostParts, c.NothingByBoxes);
