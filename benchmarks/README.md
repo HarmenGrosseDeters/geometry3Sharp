@@ -17,6 +17,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | Benchmark | Focus |
 |---|---|
 | [BooleanCellGraph](BooleanCellGraph/README.md) | `ExactMeshBoolean` Stage 3A (`4A-1` patch cell-graph DFS, chain dedup, filtered degree-4 `Orient3d`) vs. per-patch ray casting across `dense104` `12..192` balls with bit-exact hash checks |
+| [FragmentAssembly](FragmentAssembly/README.md) | Experiment: putting broken, remeshed and worn pieces back together from geometry alone (#3598) |
 | [PartitionPolicyR2Benchmark](PartitionPolicyR2Benchmark/README.md) | `ExactMeshPartition` Stage 2 Policy R2 (#2078): rounding phase breakdown (`stage1`, `audit`, `policy_r2`, `absorption`), candidate count, single-query + `TriangleTriangleFilter` + exact `shared=3` floor, and `MaxRoundingCandidatesPerVertex` cap |
 | [PartitionCoupledEscalationBenchmark](PartitionCoupledEscalationBenchmark/README.md) | `ExactMeshPartition` internal complex-aware coupled rounding escalation: in-process before (`B0`) vs after (`InProc Esc`) on 276 dev + 200 unseen blind multi-material scenes with strict `NotCleanReason == ""`, `PinchSafeNC`, `RoundingClean`, escalation phase ms, and bit-identity checks |
 | [ToleranceBandBooleanBenchmark](ToleranceBandBooleanBenchmark/README.md) | `ToleranceBandBoolean`: dual timing baseline comparing caller-supplied envelopes vs. end-to-end `MeshMiteredOffset` (`FromNominal`, pre-`#2080`) vs. 200x exact Monte Carlo |
