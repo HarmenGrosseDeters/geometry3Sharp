@@ -2163,12 +2163,12 @@ The skip of a block of windows asks whether a member can lie within twice that r
 
 | runs | before | now |
 |---|---|---|
-| 200 generated marching cubes meshes (850 to 12,000 vertices), 400 runs: not finished within 6 s | 10, nine of them not within 20 s | 0; these take 0.04 to 0.7 s |
+| 200 generated marching cubes meshes (374 to 12390 vertices), 400 runs: not finished within 6 s | 10, nine of them not within 20 s | 0; these take 0.04 to 0.7 s |
 | the same: time of the 390 others, in sum | 87 s | 65 s |
 | 10 real models and their marching cubes surfaces, 60 runs: not finished within 12 s | 13 | 1 stops at the window limit after 9 s, 1 is refused after 4 s, 11 finish in 0.7 to 2.6 s |
 | the same: time of the 47 others, in sum | 29 s | 14 s |
 | 72,000 runs on shapes with needle points: `Ok` | 41,651 | 42,161 |
-| the same: finished before, refused now | | 3 (the stated error; the second attempt proves all three) |
+| the same: finished before, refused now | | 3 (`DegenerateTriangles`; the second attempt proves all three) |
 | the same: windows | 23.4 million | 19.5 million |
 
 No distance lies outside its stated error and the proven one. Runs in which nothing was joined keep every bit, among them all 30 runs on the files of the real models. The largest stated error of a run grew in 2,222 of the 41,648 runs that were `Ok` before and after (more than ten times in 752) and fell in 1,349.
