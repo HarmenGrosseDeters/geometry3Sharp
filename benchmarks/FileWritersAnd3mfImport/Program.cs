@@ -23,11 +23,13 @@ static class Program
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
         if (args.Length < 1) {
-            Console.Error.WriteLine("usage: write <mesh> <outDir> [--regime none|far_utm|far_1e7|small_1e-6|small_1e-12] [--formats a,b] | write-raw <ref.bin> <outDir> [--formats a,b] | read-3mf <file.3mf> <outDir>");
+            Console.Error.WriteLine("usage: load-ref <mesh> <outDir> [--regime ...] | write <mesh> <outDir> [--regime ...] [--formats a,b] | write-raw <ref.bin> <outDir> [--formats a,b] [--skip-ref] | read-3mf <file.3mf> <outDir>");
             return 2;
         }
         try {
             switch (args[0]) {
+                case "load-ref":
+                    return RunLoadRef(args);
                 case "write":
                     return RunWrite(args, fromRaw: false);
                 case "write-raw":
@@ -46,6 +48,53 @@ static class Program
         }
     }
 
+    static int RunLoadRef(string[] args)
+    {
+        if (args.Length < 3) {
+            Console.Error.WriteLine("missing input or outDir");
+            return 2;
+        }
+        string inputPath = args[1];
+        string outDir = args[2];
+        string regime = "none";
+        for (int i = 3; i < args.Length; ++i) {
+            if (args[i] == "--regime" && i + 1 < args.Length)
+                regime = args[++i];
+        }
+        Directory.CreateDirectory(outDir);
+        DMesh3 mesh;
+        var swLoad = Stopwatch.StartNew();
+        try {
+            mesh = StandardMeshReader.ReadMergedMesh(inputPath);
+        } catch (Exception e) {
+            Console.WriteLine(JsonObj(new (string, string)[] {
+                ("load_ok", "false"),
+                ("load_error", JsonStr(e.GetType().Name + ": " + Sanitize(e.Message))),
+                ("load_ms", FmtDouble(swLoad.Elapsed.TotalMilliseconds))
+            }));
+            return 0;
+        }
+        swLoad.Stop();
+        if (mesh == null) {
+            Console.WriteLine(JsonObj(new (string, string)[] {
+                ("load_ok", "false"),
+                ("load_error", JsonStr("ReadMergedMesh returned null")),
+                ("load_ms", FmtDouble(swLoad.Elapsed.TotalMilliseconds))
+            }));
+            return 0;
+        }
+        ApplyRegime(mesh, regime);
+        WriteRawBin(Path.Combine(outDir, "ref.bin"), mesh);
+        Console.WriteLine(JsonObj(new (string, string)[] {
+            ("load_ok", "true"),
+            ("load_ms", FmtDouble(swLoad.Elapsed.TotalMilliseconds)),
+            ("regime", JsonStr(regime)),
+            ("verts", mesh.VertexCount.ToString(CultureInfo.InvariantCulture)),
+            ("tris", mesh.TriangleCount.ToString(CultureInfo.InvariantCulture))
+        }));
+        return 0;
+    }
+
     static int RunWrite(string[] args, bool fromRaw)
     {
         if (args.Length < 3) {
@@ -56,12 +105,15 @@ static class Program
         string outDir = args[2];
         string regime = "none";
         string[] formats = AllFormats;
+        bool skipRef = false;
 
         for (int i = 3; i < args.Length; ++i) {
             if (args[i] == "--regime" && i + 1 < args.Length)
                 regime = args[++i];
             else if (args[i] == "--formats" && i + 1 < args.Length)
                 formats = args[++i].Split(',', StringSplitOptions.RemoveEmptyEntries);
+            else if (args[i] == "--skip-ref")
+                skipRef = true;
         }
 
         Directory.CreateDirectory(outDir);
@@ -91,7 +143,8 @@ static class Program
         ApplyRegime(mesh, regime);
 
         // Dump bit-exact float64 vertices and int32 triangles before invoking any writer
-        WriteRawBin(Path.Combine(outDir, "ref.bin"), mesh);
+        if (!skipRef)
+            WriteRawBin(Path.Combine(outDir, "ref.bin"), mesh);
 
         var fmtResults = new List<string>();
         foreach (string fmt in formats) {

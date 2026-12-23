@@ -12,12 +12,14 @@ Independent permissive readers:
 No mesh files, geometry or local paths are written to JSON rows or summaries.
 """
 import argparse
+import contextlib
 import csv
 import hashlib
 import json
 import math
 import os
 import re
+import signal
 import struct
 import subprocess
 import sys
@@ -45,6 +47,9 @@ SEED_WRITERS = 2026122201
 SEED_3MF = 2026122202
 MAX_TRIS_WRITERS = 200000
 MAX_XML_BYTES = 128 * 1024 * 1024
+DEFAULT_TIMEOUT_FORMAT_S = 60
+DEFAULT_TIMEOUT_MODEL_S = 600
+DEFAULT_TIMEOUT_3MF_S = 120
 
 FORMATS = ("obj", "stl_ascii", "stl_bin", "off", "ply_ascii", "ply_bin", "3mf", "gltf", "glb")
 DOUBLE_FORMATS = ("obj", "off", "stl_ascii", "ply_ascii", "ply_bin", "3mf")
@@ -89,6 +94,40 @@ UNIT_TO_MM = {
 }
 
 
+class _CaseTimeout(Exception):
+    pass
+
+
+@contextlib.contextmanager
+def _time_limit(seconds):
+    """Enforce a wall-clock timeout on a Python judge step (POSIX SIGALRM + wall-clock check)."""
+    if seconds is None:
+        yield
+        return
+    if seconds <= 0.0:
+        raise _CaseTimeout("time budget already exhausted")
+    t0 = time.monotonic()
+    use_alarm = hasattr(signal, "setitimer") and hasattr(signal, "SIGALRM")
+    if use_alarm:
+        def _handler(_signum, _frame):
+            raise _CaseTimeout(f"exceeded {seconds:.2f}s limit")
+
+        prev_handler = signal.signal(signal.SIGALRM, _handler)
+        prev_timer = signal.setitimer(signal.ITIMER_REAL, float(seconds))
+        try:
+            yield
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0.0)
+            signal.signal(signal.SIGALRM, prev_handler)
+            if prev_timer[0] > 0.0:
+                rem = max(1e-6, prev_timer[0] - (time.monotonic() - t0))
+                signal.setitimer(signal.ITIMER_REAL, rem, prev_timer[1])
+    else:
+        yield
+        if (time.monotonic() - t0) > seconds:
+            raise _CaseTimeout(f"exceeded {seconds:.2f}s limit")
+
+
 def sanitize_text(s):
     if not s:
         return ""
@@ -97,11 +136,66 @@ def sanitize_text(s):
     return s[:240]
 
 
-def git_sha():
+def file_sha256(path):
+    if not path or not os.path.exists(path):
+        return ""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def is_git_dirty(pathspecs=None):
     try:
-        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
+        cmd = ["git", "status", "--porcelain"]
+        if pathspecs:
+            cmd.extend(["--", *pathspecs])
+        out = subprocess.check_output(cmd, cwd=REPO, text=True).strip()
+        return bool(out)
+    except Exception:
+        return False
+
+
+def git_sha(mark_dirty=True):
+    try:
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
+        if mark_dirty and is_git_dirty():
+            return sha + "-dirty"
+        return sha
     except Exception:
         return "unknown"
+
+
+def library_commit():
+    """Latest commit touching library/non-benchmark/non-doc code, plus -dirty if any such file is modified."""
+    try:
+        sha = subprocess.check_output(
+            ["git", "log", "-n", "1", "--format=%H", "--", ":^benchmarks/", ":^docs/"],
+            cwd=REPO,
+            text=True,
+        ).strip()
+        if not sha:
+            sha = git_sha(mark_dirty=False)
+        if is_git_dirty([":^benchmarks/", ":^docs/"]):
+            return sha + "-dirty"
+        return sha
+    except Exception:
+        return "unknown"
+
+
+def collect_provenance():
+    lib_dll = os.path.join(os.path.dirname(TOOL), "geometry3Sharp.dll")
+    return {
+        "commit": git_sha(mark_dirty=True),
+        "library_commit": library_commit(),
+        "harness_sha256": file_sha256(os.path.abspath(__file__)),
+        "driver_sha256": file_sha256(os.path.join(HERE, "Program.cs")),
+        "library_dll_sha256": file_sha256(lib_dll),
+    }
 
 
 def seeded_shuffle(items, seed):
@@ -304,7 +398,13 @@ def load_3mf_with_lib3mf(path):
     unit = lib3mf_unit_name(model.GetUnit())
     scale_mm = UNIT_TO_MM.get(unit, 1.0)
 
-    meta = {"has_mirror": False, "has_transform": False, "has_components": False, "skipped_invalid": 0}
+    meta = {
+        "has_mirror": False,
+        "has_transform": False,
+        "has_components": False,
+        "has_non_mesh_object": False,
+        "skipped_invalid": 0,
+    }
 
     def collect_object(obj, M_parent, tris_acc, depth=0):
         if depth > 64:
@@ -350,6 +450,8 @@ def load_3mf_with_lib3mf(path):
                     M_comp = np.eye(4, dtype=np.float64)
                 # Row-vector composition: child transform first, then parent
                 collect_object(cobj, M_comp @ M_parent, tris_acc, depth + 1)
+        else:
+            meta["has_non_mesh_object"] = True
 
     parts = []
     it = model.GetBuildItems()
@@ -800,8 +902,8 @@ def load_3mf_with_trimesh(path_3mf):
         tris_list.append(vt[gf])
     merged = np.concatenate(tris_list, axis=0) if tris_list else np.zeros((0, 3, 3), dtype=np.float64)
     ref_incomplete = ""
-    if has_external_paths and len(merged) == 0:
-        # trimesh does not follow 3MF Production Extension p:path sub-models; never treat 0==0 as a pass
+    if has_external_paths:
+        # trimesh does not follow 3MF Production Extension p:path sub-models; never compare partially loaded files
         ref_incomplete = "trimesh_no_production_path_support"
     return {
         "unit": unit,
@@ -811,6 +913,7 @@ def load_3mf_with_trimesh(path_3mf):
         "has_mirror": has_mirror,
         "has_transform": has_transform,
         "has_components": None,
+        "has_non_mesh_object": False,
         "skipped_invalid": 0,
         "ref_incomplete": ref_incomplete,
     }
@@ -895,6 +998,7 @@ def judge_3mf_import_case(path_3mf, our_info, our_parts):
             "has_mirror": ref_tm["has_mirror"],
             "has_transform": ref_tm["has_transform"],
             "has_components": ref_tm["has_components"],
+            "has_non_mesh_object": False,
             "ref_skipped_invalid": 0,
             "ref_ms": ref_ms,
         }
@@ -931,10 +1035,19 @@ def judge_3mf_import_case(path_3mf, our_info, our_parts):
             vol_err = _check_volume_match(our_total_vol, ref_total_vol, diag_mm, "total_vol")
             if vol_err:
                 mismatches.append(vol_err)
+        if mismatches:
+            verdict = "wrong"
+            reason = "; ".join(mismatches[:6])
+        elif ref_total_tris == 0 and our_total_tris == 0:
+            verdict = "no_mesh_geometry"
+            reason = "zero_triangles_both"
+        else:
+            verdict = "right"
+            reason = "ok"
         return {
             **base,
-            "verdict": "right" if not mismatches else "wrong",
-            "reason": "ok" if not mismatches else "; ".join(mismatches[:6]),
+            "verdict": verdict,
+            "reason": reason,
             "our_unit": our_unit,
             "our_parts": len(our_parts),
             "our_tris": our_total_tris,
@@ -956,6 +1069,7 @@ def judge_3mf_import_case(path_3mf, our_info, our_parts):
         "has_mirror": ref["has_mirror"],
         "has_transform": ref["has_transform"],
         "has_components": ref["has_components"],
+        "has_non_mesh_object": ref["has_non_mesh_object"],
         "ref_skipped_invalid": ref["skipped_invalid"],
         "ref_ms": ref_ms,
     }
@@ -1015,10 +1129,20 @@ def judge_3mf_import_case(path_3mf, our_info, our_parts):
         if vol_err_all:
             mismatches.append(vol_err_all)
 
+    if mismatches:
+        verdict = "wrong"
+        reason = "; ".join(mismatches[:6])
+    elif ref_total_tris == 0 and our_total_tris == 0:
+        verdict = "no_mesh_geometry"
+        reason = "zero_triangles_both_non_mesh_object" if ref["has_non_mesh_object"] else "zero_triangles_both"
+    else:
+        verdict = "right"
+        reason = "ok"
+
     return {
         **base,
-        "verdict": "right" if not mismatches else "wrong",
-        "reason": "ok" if not mismatches else "; ".join(mismatches[:6]),
+        "verdict": verdict,
+        "reason": reason,
         "our_unit": our_unit,
         "our_parts": len(our_parts),
         "our_tris": our_total_tris,
@@ -1178,11 +1302,14 @@ def run_selfcheck():
         if j["verdict"] != "wrong":
             failures.append(f"plant_3_shifted_vertex missed: {j}")
 
-        # 4. plant_writer_extra_tri
+        # 4. plant_writer_extra_tri (open mesh so only the triangle-count check catches the extra triangle, not non-manifold)
+        V_open = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [2.0, 0.0, 0.0], [3.0, 0.0, 0.0], [2.0, 1.0, 0.0]], dtype=np.float64)
+        F_open_in = np.array([[0, 1, 2]], dtype=np.int64)
+        F_open_extra = np.array([[0, 1, 2], [3, 4, 5]], dtype=np.int64)
         f4 = os.path.join(pdir, "p4.obj")
-        write_obj_py(f4, V0, np.vstack([F0, F0[:1]]))
-        j = judge_written_file("obj", V0, F0, f4)
-        if j["verdict"] != "wrong":
+        write_obj_py(f4, V_open, F_open_extra)
+        j = judge_written_file("obj", V_open, F_open_in, f4)
+        if j["verdict"] != "wrong" or not j["reason"].startswith("tri_count_mismatch"):
             failures.append(f"plant_4_extra_tri missed: {j}")
 
         # 5. plant_writer_trunc_precision (round coordinates to 1e-5 in OBJ)
@@ -1260,6 +1387,140 @@ def run_selfcheck():
         j12 = judge_written_file("off", V_nm, F_nm, f12)
         if j12["verdict"] != "wrong" or j12["reason"] != "writer_precision_nonmanifold":
             failures.append(f"plant_12_writer_nonmanifold_pinch missed: {j12}")
+
+        # 13. plant_writer_reader_error (unreadable/corrupt GLB file)
+        f13 = os.path.join(pdir, "p13_corrupt.glb")
+        with open(f13, "wb") as f:
+            f.write(b"NOT_A_VALID_GLB_FILE_BYTES")
+        j13 = judge_written_file("glb", V0, F0, f13)
+        if j13["verdict"] != "wrong" or not j13["reason"].startswith("reader_error:"):
+            failures.append(f"plant_13_writer_reader_error missed: {j13}")
+
+        # 14. plant_writer_3mf_lib3mf_conformance (missing _rels/.rels: trimesh loads matching geometry, lib3mf rejects)
+        f14 = os.path.join(pdir, "p14_norels.3mf")
+        v_xml0 = "".join(f'<vertex x="{float(v[0])!r}" y="{float(v[1])!r}" z="{float(v[2])!r}"/>' for v in V0)
+        t_xml0 = "".join(f'<triangle v1="{int(t[0])}" v2="{int(t[1])}" v3="{int(t[2])}"/>' for t in F0)
+        with zipfile.ZipFile(f14, "w") as z:
+            z.writestr(
+                "3D/3dmodel.model",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+                f'<resources><object id="1" type="model"><mesh><vertices>{v_xml0}</vertices>'
+                f'<triangles>{t_xml0}</triangles></mesh></object></resources>'
+                '<build><item objectid="1"/></build></model>',
+            )
+        j14 = judge_written_file("3mf", V0, F0, f14)
+        if j14["verdict"] != "wrong" or j14["reason"] != "lib3mf_conformance_failed":
+            failures.append(f"plant_14_writer_3mf_lib3mf_conformance missed: {j14}")
+
+        # 15. plant_writer_surface_opened (vertex split by 1e-13 < tol opens closed box with 0 collapses & 0 non-manifold)
+        V_open_box = np.vstack([Va, Va[:1] + np.array([[1e-13, 0.0, 0.0]])])
+        F_open_box = Fa.copy()
+        F_open_box[0, 0] = 8  # replace vertex 0 on one face only
+        f15 = os.path.join(pdir, "p15_opened.obj")
+        write_obj_py(f15, V_open_box, F_open_box)
+        j15 = judge_written_file("obj", Va, Fa, f15)
+        if j15["verdict"] != "wrong" or j15["reason"] != "writer_precision_opened":
+            failures.append(f"plant_15_writer_surface_opened missed: {j15}")
+
+        # 16. plant_writer_gltf_tight_tol (1e-5 shift in real glTF exceeds float32 ULP tol ~1e-7)
+        import trimesh as _tm
+        V_g_shift = Va.copy()
+        V_g_shift[0, 0] += 1e-5
+        f16 = os.path.join(pdir, "p16_shift.glb")
+        with open(f16, "wb") as f:
+            f.write(_tm.Trimesh(vertices=V_g_shift, faces=Fa, process=False).export(file_type="glb"))
+        j16 = judge_written_file("glb", Va, Fa, f16)
+        if j16["verdict"] != "wrong" or j16["reason"] != "position_precision_exceeded":
+            failures.append(f"plant_16_writer_gltf_tight_tol missed: {j16}")
+
+        # 17. plant_writer_non_finite_tol (coords > float32 max produce NaN glTF tol; must reject, never pass)
+        f17 = os.path.join(pdir, "p17_box.glb")
+        with open(f17, "wb") as f:
+            f.write(_tm.Trimesh(vertices=Va, faces=Fa, process=False).export(file_type="glb"))
+        j17 = judge_written_file("glb", Va * 1e39, Fa, f17)
+        if j17["verdict"] != "wrong" or j17["reason"] != "non_finite_tolerance":
+            failures.append(f"plant_17_writer_non_finite_tol missed: {j17}")
+
+        # 18-22. trimesh_fallback 3MF branch: unit, part count, tri count, geometry, refused-valid
+        f_fb2 = os.path.join(pdir, "p_fb2.3mf")
+        v_xml_a = "".join(f'<vertex x="{v[0]}" y="{v[1]}" z="{v[2]}"/>' for v in Va)
+        t_xml_a = "".join(f'<triangle v1="{t[0]}" v2="{t[1]}" v3="{t[2]}"/>' for t in Fa)
+        with zipfile.ZipFile(f_fb2, "w") as z:
+            z.writestr(
+                "3D/3dmodel.model",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+                f'<resources><object id="1" type="model"><mesh><vertices>{v_xml_a}</vertices>'
+                f'<triangles>{t_xml_a}</triangles></mesh></object></resources>'
+                '<build><item objectid="1"/><item objectid="1" transform="1 0 0 0 1 0 0 0 1 3 0 0"/></build></model>',
+            )
+        fb_p0 = Va[Fa]
+        fb_p1 = (Va + np.array([3.0, 0.0, 0.0]))[Fa]
+        fb_ok_info = {"ok": True, "code": "Ok", "unit": "millimeter", "warnings": []}
+        j_fb_ok = judge_3mf_import_case(f_fb2, fb_ok_info, [fb_p0, fb_p1])
+        if j_fb_ok["ref_reader"] != "trimesh_fallback" or j_fb_ok["verdict"] != "right":
+            failures.append(f"plant_fb_baseline failed: {j_fb_ok}")
+        # 18. trimesh_fallback wrong unit
+        j18 = judge_3mf_import_case(f_fb2, {**fb_ok_info, "unit": "meter"}, [fb_p0, fb_p1])
+        if j18["verdict"] != "wrong" or "unit_mismatch" not in j18["reason"]:
+            failures.append(f"plant_18_fb_wrong_unit missed: {j18}")
+        # 19. trimesh_fallback wrong part count (merged into 1 part)
+        j19 = judge_3mf_import_case(f_fb2, fb_ok_info, [np.concatenate([fb_p0, fb_p1], axis=0)])
+        if j19["verdict"] != "wrong" or "parts_mismatch" not in j19["reason"]:
+            failures.append(f"plant_19_fb_wrong_parts missed: {j19}")
+        # 20. trimesh_fallback wrong triangle count
+        j20 = judge_3mf_import_case(f_fb2, fb_ok_info, [fb_p0[:-1], fb_p1])
+        if j20["verdict"] != "wrong" or "total_tris_mismatch" not in j20["reason"]:
+            failures.append(f"plant_20_fb_wrong_tris missed: {j20}")
+        # 21. trimesh_fallback geometry shifted (same unit, parts, tris, volume)
+        j21 = judge_3mf_import_case(f_fb2, fb_ok_info, [fb_p0 + np.array([5.0, 0.0, 0.0]), fb_p1])
+        if j21["verdict"] != "wrong" or "merged_" not in j21["reason"]:
+            failures.append(f"plant_21_fb_wrong_geom missed: {j21}")
+        # 22. trimesh_fallback refused valid -> refused (never right)
+        j22 = judge_3mf_import_case(f_fb2, {"ok": False, "code": "FileParsingError", "message": "refused"}, [])
+        if j22["verdict"] != "refused":
+            failures.append(f"plant_22_fb_refused_valid missed: {j22}")
+
+        # 23. lib3mf branch refused valid -> refused (never right)
+        j23 = judge_3mf_import_case(c3_file, {"ok": False, "code": "FileParsingError", "message": "refused"}, [])
+        if j23["verdict"] != "refused":
+            failures.append(f"plant_23_lib3mf_refused_valid missed: {j23}")
+
+        # 24. lib3mf branch volume-only mismatch (thin box top face +0.001mm passes position tol 1.414e-3 but fails vol tol)
+        V_thin, F_thin = _box_mesh((0.0, 0.0, 0.0), (100.0, 100.0, 0.05))
+        f24 = os.path.join(pdir, "p24_thin.3mf")
+        vx_t = "".join(f'<vertex x="{v[0]}" y="{v[1]}" z="{v[2]}"/>' for v in V_thin)
+        tx_t = "".join(f'<triangle v1="{t[0]}" v2="{t[1]}" v3="{t[2]}"/>' for t in F_thin)
+        with zipfile.ZipFile(f24, "w") as z:
+            z.writestr(
+                "[Content_Types].xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>'
+                '</Types>',
+            )
+            z.writestr(
+                "_rels/.rels",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
+                '</Relationships>',
+            )
+            z.writestr(
+                "3D/3dmodel.model",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+                f'<resources><object id="1" type="model"><mesh><vertices>{vx_t}</vertices>'
+                f'<triangles>{tx_t}</triangles></mesh></object></resources>'
+                '<build><item objectid="1"/></build></model>',
+            )
+        V_thin_pert = V_thin.copy()
+        V_thin_pert[V_thin_pert[:, 2] > 0.0, 2] += 0.001  # < 1e-5 * 141.42 = 1.414e-3, yet dV = 10 > 2.83 mm^3
+        j24 = judge_3mf_import_case(f24, {"ok": True, "code": "Ok", "unit": "millimeter", "warnings": []}, [V_thin_pert[F_thin]])
+        if j24["verdict"] != "wrong" or "vol" not in j24["reason"]:
+            failures.append(f"plant_24_lib3mf_volume_only missed: {j24}")
 
     return failures
 
@@ -1412,12 +1673,27 @@ def fetch_3mf(data_dir, cases_jsonl, split="all"):
 
 # ---- Running measurements locally
 
-def run_writers(data_dir, cases_jsonl, rows_jsonl, split="pilot", timeout_model=600):
+def run_writers(
+    data_dir,
+    cases_jsonl,
+    rows_jsonl,
+    split="pilot",
+    timeout_format=DEFAULT_TIMEOUT_FORMAT_S,
+    timeout_model=DEFAULT_TIMEOUT_MODEL_S,
+    allow_dirty=False,
+):
+    prov = collect_provenance()
+    if prov["commit"].endswith("-dirty") and not allow_dirty:
+        sys.exit("Refusing to run measurement on a dirty git working tree (commit changes first or pass --allow-dirty).")
     failures = run_selfcheck()
     if failures:
         sys.exit("SELFCHECK FAILED:\n" + "\n".join(failures))
-    sha = git_sha()
-    print(f"SELFCHECK OK (commit {sha}); running writers split={split}", flush=True)
+    print(
+        f"SELFCHECK OK (commit={prov['commit']}, library_commit={prov['library_commit']}, "
+        f"harness_sha256={prov['harness_sha256'][:12]}); running writers split={split} "
+        f"(limits: {timeout_format}s/format, {timeout_model}s/model)",
+        flush=True,
+    )
 
     cases = _read_jsonl(cases_jsonl)
     if split != "all":
@@ -1435,9 +1711,9 @@ def run_writers(data_dir, cases_jsonl, rows_jsonl, split="pilot", timeout_model=
 
     for ci, c in enumerate(todo, 1):
         src = os.path.join(mesh_dir, os.path.basename(c["file"]))
-        t0 = time.time()
+        t0 = time.monotonic()
         row = {
-            "commit": sha,
+            **prov,
             "idx": c["idx"],
             "split": c["split"],
             "id": c["id"],
@@ -1447,21 +1723,21 @@ def run_writers(data_dir, cases_jsonl, rows_jsonl, split="pilot", timeout_model=
         }
         if not os.path.exists(src):
             row["status"] = "missing_input"
-            row["case_s"] = round(time.time() - t0, 2)
+            row["case_s"] = round(time.monotonic() - t0, 2)
         else:
             with tempfile.TemporaryDirectory(prefix="g3_w_") as work:
                 try:
-                    p = subprocess.run(
-                        ["dotnet", TOOL, "write", src, work, "--regime", c["regime"]],
+                    p_load = subprocess.run(
+                        ["dotnet", TOOL, "load-ref", src, work, "--regime", c["regime"]],
                         capture_output=True,
                         text=True,
                         errors="replace",
-                        timeout=timeout_model,
+                        timeout=min(timeout_format, timeout_model),
                     )
-                    lines = [l for l in p.stdout.splitlines() if l.startswith("{")]
-                    if p.returncode != 0 or not lines:
+                    lines = [l for l in p_load.stdout.splitlines() if l.startswith("{")]
+                    if p_load.returncode != 0 or not lines:
                         row["status"] = "crash"
-                        err_src = (p.stderr or "").strip() or (p.stdout or "").strip() or f"rc={p.returncode}"
+                        err_src = (p_load.stderr or "").strip() or (p_load.stdout or "").strip() or f"rc={p_load.returncode}"
                         row["error"] = sanitize_text(err_src[-240:])
                     else:
                         info = json.loads(lines[-1])
@@ -1474,10 +1750,13 @@ def run_writers(data_dir, cases_jsonl, rows_jsonl, split="pilot", timeout_model=
                             row["load_ms"] = info.get("load_ms", 0.0)
                             row["verts"] = info["verts"]
                             row["tris"] = info["tris"]
-                            V_in, F_in = read_raw_bin(os.path.join(work, "ref.bin"))
-                            T_in = V_in[F_in] if len(F_in) > 0 else np.zeros((0, 3, 3), dtype=np.float64)
-                            _, in_degen = tri_areas_and_degen(T_in)
-                            _, in_bnd, in_nm, in_closed = topology_closedness(T_in)
+                            ref_bin = os.path.join(work, "ref.bin")
+                            rem_model = timeout_model - (time.monotonic() - t0)
+                            with _time_limit(rem_model):
+                                V_in, F_in = read_raw_bin(ref_bin)
+                                T_in = V_in[F_in] if len(F_in) > 0 else np.zeros((0, 3, 3), dtype=np.float64)
+                                _, in_degen = tri_areas_and_degen(T_in)
+                                _, in_bnd, in_nm, in_closed = topology_closedness(T_in)
                             row["in_degen"] = int(np.sum(in_degen))
                             row["in_closed"] = bool(in_closed)
                             row["in_boundary_edges"] = int(in_bnd)
@@ -1486,7 +1765,40 @@ def run_writers(data_dir, cases_jsonl, rows_jsonl, split="pilot", timeout_model=
 
                             fmts_out = {}
                             for fmt in FORMATS:
-                                fi = info["formats"][fmt]
+                                rem_model = timeout_model - (time.monotonic() - t0)
+                                if rem_model <= 0.0:
+                                    fmts_out[fmt] = {
+                                        "verdict": "timeout",
+                                        "reason": f"model_timeout>{timeout_model}s",
+                                    }
+                                    continue
+                                fmt_budget = min(float(timeout_format), rem_model)
+                                t_fmt0 = time.monotonic()
+                                fmt_dir = os.path.join(work, "fmt_" + fmt)
+                                try:
+                                    pf = subprocess.run(
+                                        ["dotnet", TOOL, "write-raw", ref_bin, fmt_dir, "--formats", fmt, "--skip-ref"],
+                                        capture_output=True,
+                                        text=True,
+                                        errors="replace",
+                                        timeout=fmt_budget,
+                                    )
+                                except subprocess.TimeoutExpired:
+                                    fmts_out[fmt] = {
+                                        "verdict": "timeout",
+                                        "reason": f"write_timeout>{timeout_format}s",
+                                    }
+                                    continue
+                                flines = [l for l in pf.stdout.splitlines() if l.startswith("{")]
+                                if pf.returncode != 0 or not flines:
+                                    err_src = (pf.stderr or "").strip() or (pf.stdout or "").strip() or f"rc={pf.returncode}"
+                                    fmts_out[fmt] = {
+                                        "verdict": "crash",
+                                        "reason": "driver_crash:" + sanitize_text(err_src[-200:]),
+                                    }
+                                    continue
+                                finfo_wrap = json.loads(flines[-1])
+                                fi = finfo_wrap["formats"][fmt]
                                 if not fi["ok"]:
                                     if fi.get("exception"):
                                         fmts_out[fmt] = {
@@ -1506,14 +1818,27 @@ def run_writers(data_dir, cases_jsonl, rows_jsonl, split="pilot", timeout_model=
                                             "bytes": fi["bytes"],
                                         }
                                 else:
-                                    j = judge_written_file(fmt, V_in, F_in, os.path.join(work, fi["file"]), in_topo=in_topo)
+                                    rem_judge = fmt_budget - (time.monotonic() - t_fmt0)
+                                    try:
+                                        with _time_limit(rem_judge):
+                                            j = judge_written_file(
+                                                fmt, V_in, F_in, os.path.join(fmt_dir, fi["file"]), in_topo=in_topo
+                                            )
+                                    except _CaseTimeout:
+                                        fmts_out[fmt] = {
+                                            "verdict": "timeout",
+                                            "reason": f"judge_timeout>{timeout_format}s",
+                                            "write_ms": fi["write_ms"],
+                                            "bytes": fi["bytes"],
+                                        }
+                                        continue
                                     j["write_ms"] = fi["write_ms"]
                                     j["bytes"] = fi["bytes"]
                                     fmts_out[fmt] = j
                             row["formats"] = fmts_out
-                except subprocess.TimeoutExpired:
+                except (subprocess.TimeoutExpired, _CaseTimeout):
                     row["status"] = "timeout"
-            row["case_s"] = round(time.time() - t0, 2)
+            row["case_s"] = round(time.monotonic() - t0, 2)
 
         with open(rows_jsonl, "a") as out_f:
             out_f.write(json.dumps(row) + "\n")
@@ -1521,12 +1846,18 @@ def run_writers(data_dir, cases_jsonl, rows_jsonl, split="pilot", timeout_model=
         print(f"[{ci}/{len(todo)}] id={c['id']} regime={c['regime']} status={row['status']} tris={row.get('tris', '-')} bad={bad_fmts} {row['case_s']:.1f}s", flush=True)
 
 
-def run_3mf(data_dir, cases_jsonl, rows_jsonl, split="pilot", timeout_s=120):
+def run_3mf(data_dir, cases_jsonl, rows_jsonl, split="pilot", timeout_s=DEFAULT_TIMEOUT_3MF_S, allow_dirty=False):
+    prov = collect_provenance()
+    if prov["commit"].endswith("-dirty") and not allow_dirty:
+        sys.exit("Refusing to run measurement on a dirty git working tree (commit changes first or pass --allow-dirty).")
     failures = run_selfcheck()
     if failures:
         sys.exit("SELFCHECK FAILED:\n" + "\n".join(failures))
-    sha = git_sha()
-    print(f"SELFCHECK OK (commit {sha}); running 3MF import split={split}", flush=True)
+    print(
+        f"SELFCHECK OK (commit={prov['commit']}, library_commit={prov['library_commit']}, "
+        f"harness_sha256={prov['harness_sha256'][:12]}); running 3MF import split={split} (limit: {timeout_s}s/file)",
+        flush=True,
+    )
 
     cases = _read_jsonl(cases_jsonl)
     if split != "all":
@@ -1544,9 +1875,9 @@ def run_3mf(data_dir, cases_jsonl, rows_jsonl, split="pilot", timeout_s=120):
 
     for ci, c in enumerate(todo, 1):
         src = os.path.join(src_dir, _threemf_local_name(c))
-        t0 = time.time()
+        t0 = time.monotonic()
         row = {
-            "commit": sha,
+            **prov,
             "idx": c["idx"],
             "split": c["split"],
             "id": c["id"],
@@ -1574,17 +1905,19 @@ def run_3mf(data_dir, cases_jsonl, rows_jsonl, split="pilot", timeout_s=120):
                     else:
                         info = json.loads(lines[-1])
                         row["read_ms"] = info.get("read_ms", 0.0)
-                        our_parts = []
-                        if info.get("ok"):
-                            for pf in info.get("part_files", []):
-                                vp, fp = read_raw_bin(os.path.join(work, pf))
-                                our_parts.append(vp[fp] if len(fp) > 0 else np.zeros((0, 3, 3), dtype=np.float64))
-                        j = judge_3mf_import_case(src, info, our_parts)
+                        rem = float(timeout_s) - (time.monotonic() - t0)
+                        with _time_limit(rem):
+                            our_parts = []
+                            if info.get("ok"):
+                                for pf in info.get("part_files", []):
+                                    vp, fp = read_raw_bin(os.path.join(work, pf))
+                                    our_parts.append(vp[fp] if len(fp) > 0 else np.zeros((0, 3, 3), dtype=np.float64))
+                            j = judge_3mf_import_case(src, info, our_parts)
                         row.update(j)
-                except subprocess.TimeoutExpired:
+                except (subprocess.TimeoutExpired, _CaseTimeout):
                     row["verdict"] = "timeout"
                     row["reason"] = f"timeout>{timeout_s}s"
-        row["case_s"] = round(time.time() - t0, 2)
+        row["case_s"] = round(time.monotonic() - t0, 2)
         with open(rows_jsonl, "a") as out_f:
             out_f.write(json.dumps(row) + "\n")
         print(f"[{ci}/{len(todo)}] {c['id']} verdict={row['verdict']} tris={row.get('ref_tris', '-')} {row['case_s']:.1f}s {row.get('reason', '')[:80]}", flush=True)
@@ -1608,8 +1941,15 @@ def _dedup_rows(rows_files, split, key_fn, allow_mixed_commits=False):
                 by_key[key_fn(r)] = r
     rows = list(by_key.values())
     commits = sorted({r.get("commit", "?") for r in rows})
-    if len(commits) > 1 and not allow_mixed_commits:
-        raise ValueError(f"mixed commits in summary rows: {commits} (pass --allow-mixed-commits to override)")
+    lib_commits = sorted({r.get("library_commit", "") for r in rows if r.get("library_commit")})
+    harness_hashes = sorted({r.get("harness_sha256", "") for r in rows if r.get("harness_sha256")})
+    if not allow_mixed_commits:
+        if len(commits) > 1:
+            raise ValueError(f"mixed commits in summary rows: {commits} (pass --allow-mixed-commits to override)")
+        if len(lib_commits) > 1:
+            raise ValueError(f"mixed library_commit values in summary rows: {lib_commits}")
+        if len(harness_hashes) > 1:
+            raise ValueError(f"mixed harness_sha256 values in summary rows: {[h[:12] for h in harness_hashes]}")
     return rows, commits
 
 
@@ -1620,9 +1960,11 @@ def summarize_writers(rows_files, split="main", allow_mixed_commits=False):
         key_fn=lambda r: (r["id"], r["regime"], r["split"]),
         allow_mixed_commits=allow_mixed_commits,
     )
+    lib_commits = sorted({r.get("library_commit", "?") for r in rows})
+    h_hashes = sorted({r.get("harness_sha256", "?")[:12] for r in rows})
 
     regimes = sorted({r["regime"] for r in rows}, key=lambda x: (0 if x == "none" else 1, x))
-    print(f"## Writers summary (split={split}, rows={len(rows)}, commits={commits})")
+    print(f"## Writers summary (split={split}, rows={len(rows)}, commits={commits}, library_commits={lib_commits}, harness_sha256={h_hashes})")
     for reg in regimes:
         sub = [r for r in rows if r["regime"] == reg]
         n_total = len(sub)
@@ -1631,8 +1973,9 @@ def summarize_writers(rows_files, split="main", allow_mixed_commits=False):
         n_timeout_m = sum(1 for r in sub if r["status"] == "timeout")
         n_crash_m = sum(1 for r in sub if r["status"] == "crash")
         n_ok_m = sum(1 for r in sub if r["status"] == "ok")
+        n_closed_m = sum(1 for r in sub if r["status"] == "ok" and r.get("in_closed"))
         print(
-            f"\n### Regime `{reg}` (models={n_total}, loaded={n_ok_m}, input_unreadable={n_unreadable}, "
+            f"\n### Regime `{reg}` (models={n_total}, loaded={n_ok_m}, closed={n_closed_m}, input_unreadable={n_unreadable}, "
             f"timeout={n_timeout_m}, crash={n_crash_m}, missing_input={n_missing})"
         )
         print("| Format | Total | Right | Right % (95% Wilson) | Wrong | Refused | Timeout | Crash | Format-limit collapsed | Format-limit opened | Format-limit nonmanifold | Median write ms | Slowest write ms |")
@@ -1684,29 +2027,46 @@ def summarize_3mf(rows_files, split="main", allow_mixed_commits=False):
         key_fn=lambda r: (r["id"], r["split"]),
         allow_mixed_commits=allow_mixed_commits,
     )
+    lib_commits = sorted({r.get("library_commit", "?") for r in rows})
+    h_hashes = sorted({r.get("harness_sha256", "?")[:12] for r in rows})
 
     readers = Counter(r.get("ref_reader", "unknown") for r in rows)
     n_unsup = sum(1 for r in rows if r["verdict"] == "ref_unsupported")
+    n_nogeom = sum(1 for r in rows if r["verdict"] == "no_mesh_geometry")
     n_missing = sum(1 for r in rows if r["verdict"] == "missing_input")
     print(
         f"## 3MF import summary (split={split}, files={len(rows)}, commits={commits}, "
-        f"ref_readers={dict(readers)}, ref_unsupported={n_unsup}, missing_input={n_missing})"
+        f"library_commits={lib_commits}, harness_sha256={h_hashes}, "
+        f"ref_readers={dict(readers)}, no_mesh_geometry={n_nogeom}, ref_unsupported={n_unsup}, missing_input={n_missing})"
     )
-    groups = ["all"] + sorted({r.get("source_group", "unknown") for r in rows})
-    print("\n| Group | Files | Valid in ref | Right | Right % of valid (95% Wilson) | Wrong | Refused (valid) | Refused (invalid) | Ref unsupported | Missing | Timeout | Crash | Median read ms | Slowest read ms |")
-    print("|---|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
-    for grp in groups:
-        sub = rows if grp == "all" else [r for r in rows if r.get("source_group") == grp]
-        c = Counter(r["verdict"] for r in sub)
-        valid_n = len(sub) - c["refused_invalid"] - c["ref_unsupported"] - c["missing_input"]
-        lo, hi = wilson(c["right"], valid_n)
-        pct = f"{100.0 * c['right'] / valid_n:.1f}% ({lo:.1f}–{hi:.1f}%)" if valid_n > 0 else "n/a"
-        ms = [float(r["read_ms"]) for r in sub if "read_ms" in r]
-        print(
-            f"| `{grp}` | {len(sub)} | {valid_n} | {c['right']} | {pct} | {c['wrong']} | "
-            f"{c['refused']} | {c['refused_invalid']} | {c['ref_unsupported']} | {c['missing_input']} | "
-            f"{c['timeout']} | {c['crash']} | {_median(ms):.1f} | {(max(ms) if ms else 0.0):.1f} |"
-        )
+
+    def _print_table(title, key_label, buckets):
+        print(f"\n### {title}")
+        print(f"| {key_label} | Files | Compared mesh files | Right | Right % (95% Wilson) | Wrong | Refused (valid) | No mesh geom | Refused (invalid) | Ref unsupported | Missing | Timeout | Crash | Median read ms | Slowest read ms |")
+        print("|---|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for bname, sub in buckets:
+            c = Counter(r["verdict"] for r in sub)
+            valid_n = len(sub) - c["refused_invalid"] - c["ref_unsupported"] - c["no_mesh_geometry"] - c["missing_input"]
+            lo, hi = wilson(c["right"], valid_n)
+            pct = f"{100.0 * c['right'] / valid_n:.1f}% ({lo:.1f}–{hi:.1f}%)" if valid_n > 0 else "n/a"
+            ms = [float(r["read_ms"]) for r in sub if "read_ms" in r]
+            print(
+                f"| `{bname}` | {len(sub)} | {valid_n} | {c['right']} | {pct} | {c['wrong']} | "
+                f"{c['refused']} | {c['no_mesh_geometry']} | {c['refused_invalid']} | {c['ref_unsupported']} | "
+                f"{c['missing_input']} | {c['timeout']} | {c['crash']} | {_median(ms):.1f} | {(max(ms) if ms else 0.0):.1f} |"
+            )
+
+    groups = [("all", rows)] + [
+        (g, [r for r in rows if r.get("source_group") == g])
+        for g in sorted({r.get("source_group", "unknown") for r in rows})
+    ]
+    _print_table("By source group", "Group", groups)
+
+    reader_buckets = [
+        (rr, [r for r in rows if r.get("ref_reader", "unknown") == rr])
+        for rr in sorted(readers.keys())
+    ]
+    _print_table("By reference reader", "Reference reader", reader_buckets)
 
     print("\nNon-right cases:")
     for r in rows:
@@ -1737,7 +2097,9 @@ def main():
     rw.add_argument("cases_jsonl")
     rw.add_argument("rows_jsonl")
     rw.add_argument("--split", default="pilot")
-    rw.add_argument("--timeout", type=int, default=600)
+    rw.add_argument("--timeout-format", type=int, default=DEFAULT_TIMEOUT_FORMAT_S)
+    rw.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_MODEL_S)
+    rw.add_argument("--allow-dirty", action="store_true")
 
     p3 = sub.add_parser("plan-3mf")
     p3.add_argument("out_jsonl")
@@ -1754,7 +2116,8 @@ def main():
     r3.add_argument("cases_jsonl")
     r3.add_argument("rows_jsonl")
     r3.add_argument("--split", default="pilot")
-    r3.add_argument("--timeout", type=int, default=120)
+    r3.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_3MF_S)
+    r3.add_argument("--allow-dirty", action="store_true")
 
     sw = sub.add_parser("summary-writers")
     sw.add_argument("rows", nargs="+")
@@ -1774,19 +2137,19 @@ def main():
             for f in fails:
                 print(" -", f)
             sys.exit(1)
-        print("SELFCHECK OK: all canaries and 12 planted errors verified")
+        print("SELFCHECK OK: all canaries and 24 planted errors verified")
     elif a.cmd == "plan-writers":
         plan_writers(a.data_dir, a.out_jsonl, a.pilot, a.main, a.stress)
     elif a.cmd == "fetch-writers":
         fetch_writers(a.data_dir, a.cases_jsonl, a.split)
     elif a.cmd == "run-writers":
-        run_writers(a.data_dir, a.cases_jsonl, a.rows_jsonl, a.split, a.timeout)
+        run_writers(a.data_dir, a.cases_jsonl, a.rows_jsonl, a.split, a.timeout_format, a.timeout, a.allow_dirty)
     elif a.cmd == "plan-3mf":
         plan_3mf(a.out_jsonl, a.pilot, a.main)
     elif a.cmd == "fetch-3mf":
         fetch_3mf(a.data_dir, a.cases_jsonl, a.split)
     elif a.cmd == "run-3mf":
-        run_3mf(a.data_dir, a.cases_jsonl, a.rows_jsonl, a.split, a.timeout)
+        run_3mf(a.data_dir, a.cases_jsonl, a.rows_jsonl, a.split, a.timeout, a.allow_dirty)
     elif a.cmd == "summary-writers":
         summarize_writers(a.rows, a.split, a.allow_mixed_commits)
     elif a.cmd == "summary-3mf":
