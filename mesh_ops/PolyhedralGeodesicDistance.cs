@@ -33,7 +33,7 @@ namespace g3
         /// unreached, <see cref="PolyhedralGeodesicStatus.PartiallyReached"/> (owner decision 2026-11-19; since #1792 mostly WindowLimit: the windows nearly
         /// parallel to the strip neither merge nor prune); with PartiallyReached the reached values are kept and <see cref="UnreachedVertices"/> counts the
         /// others. (3) Next to slivers (vertices closer than about 1e-5 of the extent, eg the grid-corner slivers of MarchingCubes, #1599) the windows can
-        /// grow quickly where the pinned vertices are flat (a flat source ring of 1e-7: over 20 s at 32 x 32, #1825), and the run ends with WindowLimit at
+        /// still grow quickly (copies of one window are joined since #3346, GEODESICS.md A.16) where the pinned vertices are flat (a flat source ring of 1e-7: over 20 s at 32 x 32, #1825), and the run ends with WindowLimit at
         /// the default budget. At WindowLimit, Distance keeps a reached value where the keep test of GEODESICS.md A.11 holds (measured: 75 to 96 % of
         /// the reached vertices at 10 to 90 % of the budget a grid needs, each the complete run's value bit for bit), NaN elsewhere; its upper bound holds
         /// as far as coverage holds, as for an Ok run (known gap: a covering candidate rejected after a lower value, #2244). It also keeps a reached value at most 16 Eps of the extent above the straight distance to the nearest
@@ -137,6 +137,8 @@ namespace g3
         double[] dist, xiV, emitted; int[] root; byte[] kind; bool[] flat;
         // cov[v]: a bound of the overshoot dist[v] - d(v) once C's covering candidate was accepted (A.7, #2228)
         double[] cov;
+        // upper[v]: the smallest d + xi of all candidates, an upper bound of the true distance (#3346)
+        double[] upper;
         double[] vx, vy, vz;
         double[] elen;
         double extent, cEps, delta, xiCap;
@@ -181,7 +183,7 @@ namespace g3
             Status = PolyhedralGeodesicStatus.NotComputed;
             Distance = new double[n]; NearestSource = new int[n];
             for (int v = 0; v < n; ++v) { Distance[v] = double.NaN; NearestSource[v] = -1; }
-            Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0; MaxErrorBound = double.NaN;
+            Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0; Absorbed = 0; MaxErrorBound = double.NaN;
             StopKey = StopMaxXi = StopWindowsXi = StopXiSeen = StopChordSlack = double.NaN; ReachedAtStop = XiAtStop = CovAtStop = FanAtStop = ChordAtStop = null;
             try {
                 Proven = FirstRunReplaced = false; LastCheck = null; SecondWork = 0; kind = null; flat = null;
@@ -233,8 +235,8 @@ namespace g3
             foreach (int e in Mesh.EdgeIndices()) { Index2i ev = Mesh.GetEdgeV(e); elen[e] = Len(ev.a, ev.b); }
             foreach (int e in Mesh.EdgeIndices()) { Index2i ev = Mesh.GetEdgeV(e); bool vanished = elen[e] == 0 && (vx[ev.a] != vx[ev.b] || vy[ev.a] != vy[ev.b] || vz[ev.a] != vz[ev.b]); if (vanished || (elen[e] > 0 && elen[e] < DisparityLimit)) return PolyhedralGeodesicStatus.DegenerateTriangles; }     // edge lengths more than 2^200 apart
             vrec = new VRec[n];
-            dist = new double[n]; xiV = new double[n]; cov = new double[n]; fan = new double[n]; xiSeen = 0; emitted = new double[n]; root = new int[n]; kind = new byte[n]; vpos = new int[n];
-            for (int v = 0; v < n; ++v) { dist[v] = emitted[v] = double.PositiveInfinity; root[v] = -1; vpos[v] = -1; }
+            dist = new double[n]; xiV = new double[n]; cov = new double[n]; fan = new double[n]; upper = new double[n]; xiSeen = 0; emitted = new double[n]; root = new int[n]; kind = new byte[n]; vpos = new int[n];
+            for (int v = 0; v < n; ++v) { dist[v] = emitted[v] = upper[v] = double.PositiveInfinity; root[v] = -1; vpos[v] = -1; }
             var oracle = new ExactMeshGeodesicDistance(Mesh);
             flat = new bool[n];
             foreach (int v in Mesh.VertexIndices()) {
@@ -572,6 +574,8 @@ namespace g3
 
         void SetDist(int v, double d, int rootSource, double xi, double cover, byte how = 0, int e = -1, int side = -1, int origin = -1, double ox = 0, double oy = 0)
         {
+            // (by R d + xi is an upper bound of the true distance, whichever candidate stays: the smallest one bounds the error at the end, A.16)
+            upper[v] = Math.Min(upper[v], d + xi);
             // (A.11: X must bound the xi of whichever candidate covers v, accepted or not; a candidate can cover only if d - xi <= d(v) <= dist + xiV, by R;
             // the factor keeps a covering candidate within the rounding of the two sums)
             if (cover > xiSeen && MayCover(d, cover, dist[v], xiV[v])) xiSeen = cover;
@@ -750,6 +754,10 @@ namespace g3
                     return merged;
                 }
             }
+            if (b.Origin == win.Origin && AbsorbCopies) {
+                bool stored = Absorb(cur, ref b, in win, ref segs, e, side);
+                if (stored || segs.Count == 0) return stored;
+            }
             // w certainly worse than b over a piece: drop it (the margins make a near tie stay)
             {
                 var rem = remM; rem.Clear();
@@ -768,6 +776,92 @@ namespace g3
                 }
             }
             return false;
+        }
+
+        internal bool AbsorbCopies { get; set; } = true;      // (for the tests: false is the state before #3346, also in the skip of a block and in LimitByPaths)
+        internal long Absorbed { get; private set; }          // (diagnostics: windows, or pieces of them, taken in by Absorb in the last Compute)
+        internal const double CopyDistance = 0.5, CopyXiFactor = 4;
+
+        // Copies that the merge above leaves apart (GEODESICS.md A.16, #3346): one origin, and either an Xi above xiCap, or positions farther apart than delta but not farther than
+        // half their own error P, so that nothing tells them apart. Every column of needles splits a window into two of them, so left alone they double from column to column. b takes the piece of
+        // win in and carries win's Cover, E and P; its Xi only if its interval grows, since realisability speaks of b alone where it does not. Not where that would make either Xi more than
+        // CopyXiFactor times larger. A propagated b takes a piece inside its interval, and only if it already carries as much (its children are made).
+        // Returns whether b changed
+        bool Absorb(int cur, ref Window b, in Window win, ref List<(double l, double r)> segs, int e, int side)
+        {
+            var keep = segB; keep.Clear(); double L = elen[e];
+            int taken = TakeCopy(ref b, in win, segs, keep, L, delta, xiCap, cEps);
+            if (taken == 0) return false;
+            Absorbed += taken; segB = segs; segA = keep; segs = keep;
+            if (b.Side < 0) return false;
+            Push(cur, LowerKey(b));
+            RecordEnds(ref b, e, side);
+            if (b.B0 <= EP(b, 0, L)) RaiseCover(edgeA[e], FAt(b, 0), b.Cover);
+            if (b.B1 >= L - EP(b, L, L)) RaiseCover(edgeB[e], FAt(b, L), b.Cover);
+            return true;
+        }
+
+        // The rule of Absorb: how many of win's pieces b took in, the others are added to keep
+        static int TakeCopy(ref Window b, in Window win, List<(double l, double r)> segs, List<(double l, double r)> keep, double len, double delta, double cap, double cEps)
+        {
+            double dp = Hyp(b.Sx - win.Sx, b.Sy - win.Sy), ds = Math.Abs(b.Sigma - win.Sigma), near = CopyRange(b.P, win.P, delta);
+            if (!(dp <= near && ds <= near)) return 0;
+            double cover = Math.Max(b.Cover, win.Cover + dp + ds), end = MergedEndError(in b, in win, len, dp, cEps), pos = Math.Max(b.P, win.P + dp);
+            bool pending = b.Side >= 0;
+            if (cover > cap || (!pending && !CarriesAsMuch(b.Cover, b.E, b.P, cover, end, pos))) return 0;
+            double xiWin = win.Xi + dp + ds, most = CopyXiFactor * Math.Min(b.Xi, win.Xi); int taken = 0;
+            foreach (var sg in segs) {
+                double x = XiWithPiece(b.B0, b.B1, b.Xi, sg.l, sg.r, xiWin, pending);
+                if (!(x <= most)) { keep.Add(sg); continue; }
+                ++taken;
+                if (pending) { b.Xi = x; b.B0 = Math.Min(b.B0, sg.l); b.B1 = Math.Max(b.B1, sg.r); }
+            }
+            if (taken > 0) { b.Cover = cover; b.E = end; b.P = pos; }        // (a propagated b has these values already)
+            return taken;
+        }
+
+        static Window CopyOf(double[] w) => new Window { Side = (int)w[0], B0 = w[1], B1 = w[2], Sx = w[3], Sy = w[4], Sigma = w[5], Xi = w[6], Cover = w[7], E = w[8], P = w[9] };
+
+        /// <summary> for the tests: TakeCopy on windows given as (Side, B0, B1, Sx, Sy, Sigma, Xi, Cover, E, P); b is changed in place </summary>
+        internal static int TakeCopyForTests(double[] b, double[] win, List<(double l, double r)> segs, List<(double l, double r)> keep, double len, double delta, double cap, double cEps)
+        {
+            Window x = CopyOf(b), y = CopyOf(win); int taken = TakeCopy(ref x, in y, segs, keep, len, delta, cap, cEps);
+            new[] { x.Side, x.B0, x.B1, x.Sx, x.Sy, x.Sigma, x.Xi, x.Cover, x.E, x.P }.CopyTo(b, 0); return taken;
+        }
+
+        /// <summary> for the tests: whether the block of the members is searched for a copy of win </summary>
+        internal static bool MayHoldCopyForTests(double[] win, double[][] members, double delta)
+        {
+            var block = new WindowBlock(-1); foreach (double[] w in members) block.Include(CopyOf(w));
+            Window x = CopyOf(win); return MayHoldCopy(in x, in block, delta);
+        }
+
+        internal static bool CarriesAsMuch(double cover, double e, double p, double needCover, double needE, double needP) => needCover <= cover && needE <= e && needP <= p;
+
+        // The Xi of the window [b0, b1] once it holds [l, r] too, whose points have a path of length f_b + xiWin: a point that both hold needs only one of the two. NaN: apart, or (not pending) not inside
+        internal static double XiWithPiece(double b0, double b1, double xi, double l, double r, double xiWin, bool pending)
+        {
+            bool inside = l >= b0 && r <= b1, around = l <= b0 && r >= b1;
+            if (inside) return around ? Math.Min(xi, xiWin) : xi;
+            if (!pending || l > b1 || r < b0) return double.NaN;
+            return around ? xiWin : Math.Max(xi, xiWin);
+        }
+
+        // The overshoot bound of a vertex at `dist`, whose covering candidate is worth d with the bound cover (d >= dist)
+        internal static double RaisedCover(double cov, double dist, double d, double cover) => Math.Max(cov, ExactInterval.Up(cover - ExactInterval.Down(d - dist)));
+
+        static double CopyRange(double p0, double p1, double delta) => Math.Max(delta, CopyDistance * Math.Max(p0, p1));
+
+        // the window that covers v's shortest path was taken in by one that gave v the value d before: v's overshoot is at most cover less what d lies above dist[v]. A v that has emitted
+        // with less does so again where the difference is more than an emission's slack, as in CarryFan with four times the bound: its own windows can come back to it with a little more each time
+        void RaiseCover(int v, double d, double cover)
+        {
+            if (!(dist[v] < double.PositiveInfinity)) return;
+            double c = RaisedCover(cov[v], dist[v], d, cover);
+            if (!(c > cov[v])) return;
+            bool again = c - cov[v] > DropSlack * cEps && kind[v] == 1 && emitted[v] < double.PositiveInfinity;
+            cov[v] = again ? 4 * c : c;
+            if (again) { emitted[v] = double.PositiveInfinity; Push(~v, dist[v]); }
         }
 
         // The angular error of the rays of the window b after a merge with w (GEODESICS.md A.7 "Merging"): b keeps its origin and takes the
@@ -799,7 +893,7 @@ namespace g3
         struct WindowBlock
         {
             public int First, Newer, Older, Next, Size;
-            public double L, R, SxMin, SxMax, AbsSyMin, AbsSyMax, SigmaMin, SigmaMax, MinXi, MinCover;
+            public double L, R, SxMin, SxMax, AbsSyMin, AbsSyMax, SigmaMin, SigmaMax, MinXi, MinCover, MaxP;
 
             public WindowBlock(int first)
             {
@@ -811,7 +905,7 @@ namespace g3
             public void ResetBounds()
             {
                 L = SxMin = AbsSyMin = SigmaMin = MinXi = MinCover = double.PositiveInfinity;
-                R = SxMax = AbsSyMax = SigmaMax = double.NegativeInfinity;
+                R = SxMax = AbsSyMax = SigmaMax = double.NegativeInfinity; MaxP = 0;
             }
 
             public void Include(in Window window)
@@ -821,7 +915,7 @@ namespace g3
                 double y = Math.Abs(window.Sy);
                 AbsSyMin = Math.Min(AbsSyMin, y); AbsSyMax = Math.Max(AbsSyMax, y);
                 SigmaMin = Math.Min(SigmaMin, window.Sigma); SigmaMax = Math.Max(SigmaMax, window.Sigma);
-                MinXi = Math.Min(MinXi, window.Xi); MinCover = Math.Min(MinCover, window.Cover);
+                MinXi = Math.Min(MinXi, window.Xi); MinCover = Math.Min(MinCover, window.Cover); MaxP = Math.Max(MaxP, window.P);
             }
 
             public void Include(in WindowBlock block)
@@ -830,7 +924,7 @@ namespace g3
                 SxMin = Math.Min(SxMin, block.SxMin); SxMax = Math.Max(SxMax, block.SxMax);
                 AbsSyMin = Math.Min(AbsSyMin, block.AbsSyMin); AbsSyMax = Math.Max(AbsSyMax, block.AbsSyMax);
                 SigmaMin = Math.Min(SigmaMin, block.SigmaMin); SigmaMax = Math.Max(SigmaMax, block.SigmaMax);
-                MinXi = Math.Min(MinXi, block.MinXi); MinCover = Math.Min(MinCover, block.MinCover);
+                MinXi = Math.Min(MinXi, block.MinXi); MinCover = Math.Min(MinCover, block.MinCover); MaxP = Math.Max(MaxP, block.MaxP);
             }
         }
 
@@ -857,8 +951,9 @@ namespace g3
             WindowBlock block = blocks[id];
             double l = Math.Max(block.L, segs[0].l), r = Math.Min(block.R, segs[segs.Count - 1].r);
             if (r < l) return false;
-            // Merge requires both Xi values to be at most xiCap. Dominance has its own check below.
-            if (Math.Max(Math.Max(win.Xi, win.Cover), Math.Max(block.MinXi, block.MinCover)) > xiCap && NeitherDominates(in win, in block, l, r, margin))
+            // A merge or an absorption needs a member with nearly the position and sigma of win. Dominance has its own check below.
+            bool mayJoin = AbsorbCopies ? MayHoldCopy(in win, in block, delta) : Math.Max(Math.Max(win.Xi, win.Cover), Math.Max(block.MinXi, block.MinCover)) <= xiCap;
+            if (!mayJoin && NeitherDominates(in win, in block, l, r, margin))
                 return false;
             bool changed = false;
             if (block.First >= 0) {
@@ -898,7 +993,7 @@ namespace g3
                 ref Window w = ref W(cur);
                 if (w.B1 > w.B0 && !(block.L <= w.B0 && block.R >= w.B1 && block.SxMin <= w.Sx && block.SxMax >= w.Sx
                     && block.AbsSyMin <= Math.Abs(w.Sy) && block.AbsSyMax >= Math.Abs(w.Sy)
-                    && block.SigmaMin <= w.Sigma && block.SigmaMax >= w.Sigma && block.MinXi <= w.Xi && block.MinCover <= w.Cover))
+                    && block.SigmaMin <= w.Sigma && block.SigmaMax >= w.Sigma && block.MinXi <= w.Xi && block.MinCover <= w.Cover && block.MaxP >= w.P))
                     return false;
                 cur = Next(cur);
             }
@@ -908,7 +1003,7 @@ namespace g3
         static bool Encloses(in WindowBlock outer, in WindowBlock inner) =>
             !(inner.R >= inner.L) || (outer.L <= inner.L && outer.R >= inner.R && outer.SxMin <= inner.SxMin && outer.SxMax >= inner.SxMax
             && outer.AbsSyMin <= inner.AbsSyMin && outer.AbsSyMax >= inner.AbsSyMax && outer.SigmaMin <= inner.SigmaMin
-            && outer.SigmaMax >= inner.SigmaMax && outer.MinXi <= inner.MinXi && outer.MinCover <= inner.MinCover);
+            && outer.SigmaMax >= inner.SigmaMax && outer.MinXi <= inner.MinXi && outer.MinCover <= inner.MinCover && outer.MaxP >= inner.MaxP);
 
         void RebuildLeaf(ref WindowBlock block)
         {
@@ -933,6 +1028,14 @@ namespace g3
                     else SetNext(prev, Next(cur));
                 }
             }
+        }
+
+        // whether a member of the block can be a copy of win (twice the range: the rounding of the differences)
+        static bool MayHoldCopy(in Window win, in WindowBlock block, double delta)
+        {
+            double range = 2 * CopyRange(win.P, block.MaxP, delta), y = Math.Abs(win.Sy);
+            return win.Sx >= block.SxMin - range && win.Sx <= block.SxMax + range && y >= block.AbsSyMin - range && y <= block.AbsSyMax + range
+                && win.Sigma >= block.SigmaMin - range && win.Sigma <= block.SigmaMax + range;
         }
 
         static bool NeitherDominates(in Window win, in WindowBlock block, double l, double r, double margin)

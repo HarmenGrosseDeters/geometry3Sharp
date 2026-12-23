@@ -1457,6 +1457,8 @@ not, the lever is reopened with this table as its reference, the trigger being t
 
 **Two bounds instead of one (#3492).** Since A.15 a window carries R's bound (`Xi`) and C's bound (`Cover`) separately. Where this section says xi, R's uses mean `Xi`, C's uses mean `Cover`; the rules below that need the sum of two xi use the one's `Cover` and the other's `Xi`.
 
+(Since #3346 windows of one origin that this merge leaves apart, because of the cap or because of delta, are joined by a second rule: A.16.)
+
 **Merging.** A new window w and a pending window b on one edge side with the same origin, intervals overlapping or touching,
 |c_w - c_b| <= delta and |sigma_w - sigma_b| <= delta, merge: b's interval grows to the union, b keeps its own position and sigma (no
 averaging, so on one side b never moves: no chain on a side). The merge is **charged** with the computed differences:
@@ -1506,7 +1508,7 @@ d(u) <= U(u) + xi_u, so a real path of that length exists up to the errors. No l
    got an internal `IsFlatVertex` for this (the exact flatness test, whatever the run's settings).
 4. *The cap on xi at a merge is a safeguard, 1e-6 extent.* At 1e-9 extent the merging stopped after about 70 crossings on the plane (xi had grown
    to 2e-9 through the charges of the openings) and the windows per vertex grew from 7 to 20 and then without bound; the accuracy is what the tests
-   enforce, the cap does not bound it.
+   enforce, the cap does not bound it. Next to needles xi exceeds the cap in one step; since #3346 copies above it are joined by the rule of A.16.
 5. *delta = 1e-12 extent, measured.* On the plane, the ridges and the terrain, every touching pair of one origin was either within delta (merged) or
    at least 3.9e-5 extent apart (the largest distance below 1e-6 extent was 0 on the planes and the ridges, 3.9e-5 on the 41 x 41 terrain: the
    windows of one origin at a different image).
@@ -2116,3 +2118,59 @@ Every bound used is valid when it is used, whether it has been lowered or not, s
 On the 10 real models no distance of the 30 runs on the files changed a bit, two stopped runs now finish, and no distance lies outside the proven bounds.
 
 The price: in 246 of the 20,000 runs the stated error grew from about 1e-11 to about 1e-5. There the origin lies over a short edge and its position is not known better.
+
+### A.16 Copies of one window above the cap (#3346)
+
+Runs on marching cubes meshes did not finish: of 16 first runs on real models that did not finish, 15 were on the models' marching cubes surfaces, and 10 of 400 runs on generated ones took from 6 to over 20 s. Where a flat face lies next to a grid plane, marching cubes leaves rows of needle triangles along it.
+
+**The cause.** Every column of needles splits a window in two at a vertex and lets both pass on, so behind it the edge holds two windows of one origin with the same place to 1e-14 of the extent. On ordinary meshes they merge. Here they stay apart, for one of two reasons:
+
+1. *The cap.* The openings next to needles raise `Xi` to between 1.1e-6 and 1.7e-6 of the extent, just above `xiCap`. Above it no merge is allowed. The dominance test needs a difference of more than the two bounds, and the copies have none. Neither drops the other.
+2. *delta.* The position of a window is known only within P, which is 1e-9 to 1e-8 of the extent there. Copies that differ by less than P but more than delta = 1e-12 are kept as if they were two images.
+
+So their number doubles from column to column (24,291 windows on one side of one edge were seen), and each new window is compared with all of them.
+
+**The rule (`Absorb`).** It is asked where the merge of A.7 has not taken w. The stored window b takes a piece [l, r] of w in if
+
+- both have one origin, dp = |c_w - c_b| and ds = |sigma_w - sigma_b| are at most max(delta, P / 2), with P the larger of the two;
+- the joined `Cover`, max(Cover_b, Cover_w + dp + ds), is at most `xiCap`;
+- the intervals overlap or touch;
+- the joined `Xi` is at most 4 times the smaller of the two.
+
+b keeps its place; `Cover`, E (`MergedEndError`) and P (max(P_b, P_w + dp)) are those of a merge. Its `Xi` is
+
+| the piece | Xi of b afterwards |
+|---|---|
+| inside b's interval | Xi_b |
+| around b's interval | Xi_w + dp + ds |
+| equal to it | the smaller of these two |
+| partly outside | the larger |
+
+A window b that was propagated takes only a piece inside its interval, and only if its `Cover`, E and P are already as large as the joined ones: its children were made with them. Such a b does not change.
+
+**Why the bounds hold.** |f_b - f_w| <= dp + ds everywhere on the edge.
+
+- *R:* a point of the joined interval lies in b's old interval, where d <= f_b + Xi_b, or in the piece, where d <= f_w + Xi_w <= f_b + Xi_w + dp + ds. A point in both may use either, which gives the table. So `Xi` does not grow with the number of copies taken in from inside.
+- *C:* where w covered a shortest path, f_b <= f_w + dp + ds <= d + Cover_w + dp + ds. b is pending or has carried at least as much on, so what w would have passed on is passed on by b.
+- *The vertices of the edge.* A vertex v whose path w covered now gets f_b(v), and `SetDist` only keeps a bound of the overshoot for values it accepts. So cov[v] is raised to Cover_b - (f_b(v) - dist[v]) where b reaches v. If v has emitted with less, by more than the slack of an emission, it emits again with 4 times that bound, as for the fan of A.15: the factor bounds the repeats, since the windows of v can come back to v with a little more each time.
+- P / 2 and the factor 4 are not needed for the proof. They keep two images apart (at least an edge length, A.7 note 5) and keep a good bound from being joined with a bad one. Between P / 10 and P, and between 2 and 16, the results were the same.
+
+The skip of a block of windows asks whether a member can lie within twice that range of w, with the largest P of the block, instead of comparing with the cap.
+
+**The smallest upper bound.** By R every candidate that `SetDist` is offered says d(v) <= value + `Xi`, not only the one with the smallest value. The smallest of these sums is kept (`upper`) and bounds the error of v after the run (`LimitByPaths`, A.15), together with the traced path. Joining changes which window arrives with which bound; without this step 6 of 18,000 runs were newly refused for their stated error, with it none of these, and 70 refused runs are answered.
+
+**Measured** (2026-12-23, one machine, old and new rule in one program, second attempt off, against proven distances):
+
+| runs | before | now |
+|---|---|---|
+| 200 generated marching cubes meshes (850 to 12,000 vertices), 400 runs: not finished within 6 s | 10, nine of them not within 20 s | 0; these take 0.04 to 0.7 s |
+| the same: time of the 390 others, in sum | 87 s | 65 s |
+| 10 real models and their marching cubes surfaces, 60 runs: not finished within 12 s | 13 | 1 stops at the window limit after 9 s, 1 is refused after 4 s, 11 finish in 0.7 to 2.6 s |
+| the same: time of the 47 others, in sum | 29 s | 14 s |
+| 72,000 runs on shapes with needle points: `Ok` | 41,651 | 42,161 |
+| the same: finished before, refused now | | 3 (the stated error; the second attempt proves all three) |
+| the same: windows | 23.4 million | 19.5 million |
+
+No distance lies outside its stated error and the proven one. Runs in which nothing was joined keep every bit, among them all 30 runs on the files of the real models. The largest stated error of a run grew in 2,222 of the 41,648 runs that were `Ok` before and after (more than ten times in 752) and fell in 1,349.
+
+**Left.** Windows of one origin that really are about 25 different images along one needle row stay apart (1,008 vertices, `WindowLimit` after 9 s, the second attempt answers in 0.1 s). A run with `SecondAttempt` on waits for that first.
