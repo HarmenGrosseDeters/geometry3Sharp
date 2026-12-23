@@ -51,10 +51,36 @@ namespace g3 {
                 volumeRatio = after.Volume / volumeFirst;
         }
 
+        // the projection passes that a mode makes after its last guarded pass belong to the remesh as well (RemesherPro.SharpEdgeReprojectionRemesh):
+        // the volumes before them (null: not measured), those of the last guarded pass if the mesh is still as it left it
+        private protected object begin_unguarded_volume()
+        {
+            if (RejectInvertingPasses == false)
+                return null;
+            update_component_signs();
+            return (signsCached.Counts.a == 0 && signsCached.Counts.b == 0) ? null : signsCached;
+        }
+
+        private protected void end_unguarded_volume(object before)
+        {
+            if (before == null)
+                return;
+            update_component_signs();
+            count_volume((ComponentSigns)before, signsCached);
+        }
+
+        void update_component_signs()
+        {
+            if (signsCached != null && mesh.Timestamp == signsTimestamp)
+                return;
+            signsCached = compute_component_signs(mesh, null, null, out _);
+            signsTimestamp = mesh.Timestamp;
+        }
+
         /// <summary>
         /// status: the volume of the closed components after the passes so far, divided by that before the first one (cavities count negative; #3454). A by-product of
         /// RejectInvertingPasses, so it takes no extra time. Passes that were undone and changes of the mesh by the caller between two passes do not count, a
-        /// cancelled pass is not measured. NaN before the first pass, without a closed component that has a volume, if the volumes of the components cancel (opposite orientations), and with RejectInvertingPasses off.
+        /// cancelled pass is not measured. NaN before the first pass (or if CheckedPasses took every pass back), without a closed component that has a volume, if the volumes of the components cancel (opposite orientations), and with RejectInvertingPasses off.
         /// It is one number for the whole mesh: a small part that is lost beside a large one hardly changes it (RemeshLoss and GuardedRemesh compare each part).
         /// </summary>
         public double ClosedVolumeRatio { get { return volumeMeasured > 0 ? volumeRatio : double.NaN; } }
@@ -76,10 +102,7 @@ namespace g3 {
             guardRemovedVertices = null;
             if (RejectInvertingPasses == false)
                 return null;
-            if (signsCached == null || mesh.Timestamp != signsTimestamp) {
-                signsCached = compute_component_signs(mesh, null, null, out _);
-                signsTimestamp = mesh.Timestamp;
-            }
+            update_component_signs();
             if (signsCached.Counts.a == 0 && signsCached.Counts.b == 0)
                 return null;
             guardRemovedVertices = new bool[mesh.MaxVertexID];

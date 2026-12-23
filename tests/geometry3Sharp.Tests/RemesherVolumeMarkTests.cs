@@ -124,6 +124,59 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Volume(m) / before, r.ClosedVolumeRatio, 10);
         }
 
+        // SharpEdgeReprojectionRemesh ends with projection passes outside of the guarded ones: they move the volume too
+        [Fact]
+        public void TuningPassesOfSharpEdgeRemesh_Count()
+        {
+            DMesh3 m = Plate(0.4, 7), hollow = Sphere(0.15);
+            hollow.ReverseOrientation();
+            new MeshEditor(m).AppendMesh(hollow);
+            double before = Volume(m);
+            var r = new RemesherPro(m) { SmoothSpeedT = 0.5 };
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(new DMesh3(m)));
+            r.SetTargetEdgeLength(0.3);
+            r.SharpEdgeReprojectionRemesh(4, 4);
+            Assert.Equal(Volume(m) / before, r.ClosedVolumeRatio, 10);
+            r.SharpEdgeReprojectionRemesh(4, 4);        // (a second run goes on from there)
+            Assert.Equal(Volume(m) / before, r.ClosedVolumeRatio, 10);
+        }
+
+        // tuning passes alone: what the caller did to the mesh before them does not count
+        [Fact]
+        public void TuningPassesAlone_CountFromTheirOwnStart()
+        {
+            DMesh3 m = Plate(0.4, 7);
+            var r = new RemesherPro(m) { SmoothSpeedT = 0.5 };
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(new DMesh3(m)));
+            r.SetTargetEdgeLength(0.3);
+            double before = Volume(m);
+            r.SharpEdgeReprojectionRemesh(3, 2);
+            double left = Volume(m) / before;
+            MeshTransforms.Scale(m, 0.5);
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(new DMesh3(m)));
+            before = Volume(m);
+            r.SharpEdgeReprojectionRemesh(0, 3, false);
+            Assert.Equal(left * Volume(m) / before, r.ClosedVolumeRatio, 10);
+        }
+
+        // the caller adds a part with opposite orientation between two passes: from there on the sum says nothing
+        [Fact]
+        public void VolumesThatCancelAfterAChangeByTheCaller_AreNotJudged()
+        {
+            DMesh3 m = Plate(0.4);
+            Remesher r = Make(m, 0.1);
+            Passes(r, 1);
+            Assert.False(double.IsNaN(r.ClosedVolumeRatio));
+            DMesh3 other = new DMesh3(m);
+            other.ReverseOrientation();
+            MeshTransforms.Translate(other, 3 * Vector3d.AxisX);
+            new MeshEditor(m).AppendMesh(other);
+            r.SetProjectionTarget(null);
+            Passes(r, 1);
+            Assert.True(double.IsNaN(r.ClosedVolumeRatio));
+            Assert.False(r.LostVolume);
+        }
+
         [Fact]
         public void OpenMeshAndSwitchedOffGuard_AreNotMeasured()
         {
