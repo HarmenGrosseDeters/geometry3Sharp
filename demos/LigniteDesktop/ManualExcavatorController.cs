@@ -335,7 +335,8 @@ namespace LigniteDesktop
                             var tried = _held.FindAll(s => s.ReallyFunMode == runFun);   // the other mode's pieces stay held
                             double bite = EstimateBiteM3(store, unit.Spec, tried);
                             if (bite < MinBiteM3) {
-                                holding |= bite > 0.1;
+                                // contact is judged on the newest pieces only: an old graze stays held after the wheel has left
+                                holding = EstimateBiteM3(store, unit.Spec, tried.GetRange(Math.Max(0, tried.Count - 4), Math.Min(4, tried.Count))) > 0.1;
                                 if (_held.Count > MaxHeldSweeps) _held.RemoveRange(0, _held.Count - MaxHeldSweeps);
                                 _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, batch[batch.Count - 1].Seq);
                                 subStart += subCount;
@@ -370,6 +371,7 @@ namespace LigniteDesktop
                     if (refusedOverhang) {
                         simRefusal = EgoReasons.Overhang;
                         _stickyWheelHint = simRefusal;
+                        _holdingInGround = false;
                     } else if (cutAny || holding) {
                         _holdingInGround = holding;
                         _stickyWheelHint = "";   // held pieces are in the ground, not in the air
