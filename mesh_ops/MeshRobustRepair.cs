@@ -2791,6 +2791,8 @@ namespace gs
 
         // the welded, per component consistently oriented mesh of OrientedReference (before the nesting and the global orientation), null for a welded,
         // consistently oriented input
+        public static bool ProbeNeedsFull(DMesh3 m) { WeldedOriented(m, null, false, false, out bool t); return t || MeshRobustRepairRepeats.HasRepeats(m); }   // PROBE
+        public bool ProbePlain { set { plainReadingOnly = value; } }   // PROBE
         // touching: three or more triangles meet at an edge after the weld. repeats: triangles were stored twice; then open components that are inside out are turned too
         static DMesh3 WeldedOriented(DMesh3 input, Func<bool> cancelF, bool full, bool repeats, out bool touching)
         {
