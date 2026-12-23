@@ -16,6 +16,10 @@ namespace g3
 	/// of the plane count as on the plane, ie within the rounding of (p-o).n (use a unit-length normal). Crossing edges are split at the exact plane intersection.
 	/// Use MeshPlaneCut to trim a mesh or open it along a plane; to cut a mesh with another mesh see
 	/// <see cref="MeshMeshCut"/> and <see cref="ExactMeshBoolean"/>.
+	///
+	/// The result is not checked: true from Cut() and FillHoles() does not mean a clean mesh. A plane a tiny distance beside a vertex or a
+	/// face leaves wall triangles that are nearly degenerate, and a few cuts cross themselves or touch at one vertex. To cut a closed solid
+	/// into halves that are clean, or get a failure, use <see cref="gs.SolidPlaneCut"/>.
 	/// 
 	/// Algorithm is:
 	///    1) find all edge crossings
