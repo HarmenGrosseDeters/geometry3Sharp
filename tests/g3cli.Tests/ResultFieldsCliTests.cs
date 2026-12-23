@@ -338,6 +338,7 @@ namespace g3cli.Tests
             (exit, r) = Run("repair", input, output, "--exact-resolve", "false", "--solidify-resolution", "14", "--refuse-filled-hollows", "false", "--compact");
             Assert.Equal(0, exit);
             Assert.Equal(1, (int)r["hollow_spaces_filled"]);
+            Assert.Equal(0, (int)r["thin_hollow_spaces_filled"]);
             Assert.Equal(0, (int)r["unclear_shells_filled"]);
             Assert.False((bool)r["hollow_spaces_put_back"]);
         }

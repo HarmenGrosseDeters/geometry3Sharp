@@ -356,6 +356,7 @@ namespace g3cli
                     // (hollow spaces of the input that the repair had filled: their walls put back, still filled, and inner shells that run the same way as the solid)
                     o["hollow_spaces_put_back"] = repair.HollowSpacesPutBack;
                     o["hollow_spaces_filled"] = repair.HollowSpacesFilled;
+                    o["thin_hollow_spaces_filled"] = repair.ThinHollowSpacesFilled;
                     o["unclear_shells_filled"] = repair.UnclearShellsFilled;
                     o["wrap_reason"] = repair.WrapReason == "" ? null : repair.WrapReason;
                     o["result_reason"] = repair.ResultReason == "" ? null : repair.ResultReason;

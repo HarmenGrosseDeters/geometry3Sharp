@@ -944,7 +944,8 @@ namespace gs
             lostFarRejected = false;
             reset_outputs();
             ComponentsFlippedByNesting = 0;
-            HollowSpacesFilled = UnclearShellsFilled = 0;
+            HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = 0;
+            HollowsAskedTwice = false;
             HollowSpacesPutBack = false;
             ResultVolumeIoU = double.NaN;
             reset_lost_area();
@@ -1116,9 +1117,12 @@ namespace gs
             if (ok == false && parts != null)
                 skipped = "not reached";
             LostPartCheckSkipped = skipped;
+            MeshRobustRepairHollows.Counts? hollowCounts = null;
             // (#3248) the walls of the hollow spaces that the result fills are put back, before the check for lost parts, which asks for pieces of them too
             if (ok && hollowReading != null && NoHollowsPutBack == false) {
-                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF);
+                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF, out MeshRobustRepairHollows.Counts before);
+                if (withWalls == null)
+                    hollowCounts = before;      // (the same result: not asked again)
                 HollowSpacesPutBack = withWalls != null;
                 Mesh = withWalls ?? Mesh;
                 // (a cancel during the step is a cancel: false, as in every stage; the result stays in Mesh)
@@ -1140,10 +1144,12 @@ namespace gs
             }
             // (what could not be put back is refused, owner 2026-12-22)
             if (hollowReading != null && ResultPath != ResultPaths.None && Mesh.TriangleCount > 0) {
-                MeshRobustRepairHollows.Count(hollowReading, hollowGiven, Mesh, out int hollows, out int unclear);
-                HollowSpacesFilled = hollows;
-                UnclearShellsFilled = unclear;
-                if (hollows > 0 && RefuseFilledHollows) {
+                MeshRobustRepairHollows.Counts counts = hollowCounts ?? MeshRobustRepairHollows.Count(hollowReading, hollowGiven, Mesh);
+                HollowsAskedTwice = NoHollowsPutBack == false && hollowCounts == null;
+                HollowSpacesFilled = counts.Filled;
+                ThinHollowSpacesFilled = counts.Thin;
+                UnclearShellsFilled = counts.Unclear;
+                if (counts.Filled > counts.Thin && RefuseFilledHollows) {
                     ResultReason = ResultReason == "" ? HollowFilled : HollowFilled + "; " + ResultReason;
                     ok = false;
                 }
@@ -2688,11 +2694,14 @@ namespace gs
         /// <summary>
         /// Apply() is false (ResultReason HollowFilled) if its result fills a hollow space of the input: a shell inside the solid that runs against it, closed or with
         /// holes. The wall of such a space is put back first, as the input has it (HollowSpacesPutBack); refused is only what cannot be, eg a wall that crosses the
-        /// result of a coarse fallback. There is no lower limit for the size. false: reported only (HollowSpacesFilled), eg where only the outside counts
+        /// result of a coarse fallback, and is thicker than 1 / 100,000 of the body around it somewhere (a thinner gap is rounding: only counted, ThinHollowSpacesFilled).
+        /// false: reported only (HollowSpacesFilled), eg where only the outside counts
         /// </summary>
         public bool RefuseFilledHollows = true;
         /// <summary> (tests, benchmarks: an A/B in one build) the walls are not put back </summary>
         internal bool NoHollowsPutBack;
+        /// <summary> (tests) the check of the hollow spaces, up to half of the time of a repair with 1000 inner shells, did not take over what the put back had found </summary>
+        internal bool HollowsAskedTwice { get; private set; }
         /// <summary> ResultReason of an Apply() that is false because its result, left in Mesh, fills a hollow space of the input (RefuseFilledHollows) </summary>
         public const string HollowFilled = "a hollow space of the input is filled";
         /// <summary> walls of hollow spaces of the input that the last Apply()'s repair had filled were put back into its result </summary>
@@ -2701,6 +2710,8 @@ namespace gs
         /// the number of hollow spaces of the last Apply()'s input that the result in Mesh fills (#3248), also for a false Apply() that leaves one
         /// </summary>
         public int HollowSpacesFilled { get; private set; }
+        /// <summary> how many of HollowSpacesFilled are nowhere thicker than 1 / 100,000 of the body of the result around them (0.001 mm in a body of 100 mm): they do not refuse the result </summary>
+        public int ThinHollowSpacesFilled { get; private set; }
         /// <summary>
         /// the number of shells inside the solid of the last Apply()'s input that run the same way as it and that the result fills: the wall of a hollow space with the
         /// wrong orientation, or a body inside another; the input does not say which, and the repair takes it for solid (#2609). Unlike ComponentsFlippedByNesting it

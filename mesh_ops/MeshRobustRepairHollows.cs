@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using g3;
 
 namespace gs
@@ -41,12 +42,35 @@ namespace gs
         /// a hollow space in a body with large holes the wrong way); unclear: filled shells that run the same way as the solid around them </summary>
         public static void Count(DMesh3 reading, DMesh3 given, DMesh3 result, out int filled, out int unclear, bool parallel = true)
         {
-            filled = unclear = 0;
-            foreach (Shell shell in judge(reading, given, result, parallel)) {
-                if (shell.Kind == Kinds.HollowFilled) ++filled;
-                if (shell.Kind == Kinds.SameFilled) ++unclear;
-            }
+            Counts counts = Count(reading, given, result, parallel);
+            filled = counts.Filled;
+            unclear = counts.Unclear;
         }
+
+        /// <summary> Thin: those of Filled that are at most MaxThin thick against the body of the result around them </summary>
+        public struct Counts
+        {
+            public int Filled, Thin, Unclear;
+        }
+
+        public static Counts Count(DMesh3 reading, DMesh3 given, DMesh3 result, bool parallel = true)
+        {
+            return count(judge(reading, given, result, parallel));
+        }
+
+        static Counts count(Shell[] shells)
+        {
+            var counts = new Counts();
+            foreach (Shell shell in shells) {
+                if (shell.Kind == Kinds.HollowFilled) ++counts.Filled;
+                if (shell.Kind == Kinds.HollowFilled && shell.Thin) ++counts.Thin;
+                if (shell.Kind == Kinds.SameFilled) ++counts.Unclear;
+            }
+            return counts;
+        }
+
+        /// <summary> a gap at rounding level (owner 2026-12-23): 1 micrometre in a body of 100 mm </summary>
+        const double MaxThin = 1e-5;
 
         // HollowKept: a hollow space that the result has. Apart: most of the shell's inside is solid by the shell alone, eg a body in a hollow space
         enum Kinds { None, HollowKept, HollowFilled, SameFilled, Apart }
@@ -56,6 +80,7 @@ namespace gs
             public AxisAlignedBox3d Box;
             public Kinds Kind;
             public bool Outward;        // at the points of a hollow space: does the shell by itself run outward?
+            public bool Thin;           // a filled hollow space: nowhere thicker than MaxThin of the body of the result around it
         }
 
         static Shell[] judge(DMesh3 reading, DMesh3 given, DMesh3 result, bool parallel)
@@ -92,26 +117,28 @@ namespace gs
                     double w = own.FastWindingNumber(p);
                     if (Math.Abs(w) < 0.75)
                         return;
-                    double all = tree.FastWindingNumber(p), rest = all - w;
-                    bool emptyAsGiven = Math.Abs(givenTree.FastWindingNumber(p)) <= 0.25;
+                    // (each number once: on a large input they are nearly all of the time)
+                    double all = tree.FastWindingNumber(p), rest = all - w, asGiven = givenTree == tree ? all : givenTree.FastWindingNumber(p);
+                    bool emptyAsGiven = Math.Abs(asGiven) <= 0.25;
                     if (Math.Abs(rest) < (emptyAsGiven ? 0.5 : 0.75)) {
                         ++outside;
                         return;
                     }
                     // (what the file as given has solid is no hollow space: the weld can keep only one of two sides)
-                    if (emptyAsGiven || (Math.Abs(all) <= 0.25 && (givenTree.FastWindingNumber(p) < 0.5 || twoSides() == false))) {
+                    if (emptyAsGiven || (Math.Abs(all) <= 0.25 && (asGiven < 0.5 || twoSides() == false))) {
                         ++hollow;
-                        if (solid(p)) ++hollowFilled;
+                        if (4 * outside <= Points && solid(p)) ++hollowFilled;
                         if (w > 0) ++hollowOutward;
                     } else if (w * rest > 0) {
                         ++same;
-                        if (solid(p)) ++sameFilled;
-                    } else if (givenTree.FastWindingNumber(p) > 0.75 && twoSides()) {
+                        if (4 * outside <= Points && solid(p)) ++sameFilled;
+                    } else if (asGiven > 0.75 && twoSides()) {
                         // (the weld has turned a part, joined two sides that both run inward, or kept the inward one of two sides only)
                         ++solidAsGiven;
                     }
                 };
-                for (int i = 0; i < Tries && hollow < Points && same < Points && (i < 512 || hollow + same > 0); ++i)
+                // (more than a quarter of Points outside: it is neither a hollow space nor a shell in the solid, whatever the result has there; twice Points outside: hollow + same stays below)
+                for (int i = 0; i < Tries && hollow < Points && same < Points && outside < 2 * Points && (i < 512 || hollow + same > 0); ++i)
                     look(box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth));
                 // (a gap much thinner than its box: random points miss it. Not where they lie in a solid of the file as given)
                 if (hollow < MinPoints && same < MinPoints && outside < MinPoints && solidAsGiven < MinPoints) {
@@ -139,7 +166,62 @@ namespace gs
             for (int k = 0; k < shells.Length; ++k)
                 if ((shells[k].Kind == Kinds.HollowFilled || shells[k].Kind == Kinds.HollowKept) && (lies_on_others(tree, component, shells[k]) || (shells[k].Outward && in_an_inward_shell(reading, shells, k))))
                     shells[k].Kind = Kinds.None;
+            mark_thin(shells, reading, result);
             return shells;
+        }
+
+        // Thin of the filled shells, against the body of result that has filled them: its smallest component that encloses the space. Not against the whole mesh: a part far away would
+        // make every gap thin. Not against the component of the input: a body can be made of many small ones that overlap
+        static void mark_thin(Shell[] shells, DMesh3 reading, DMesh3 result)
+        {
+            double all = MaxThin * result.CachedBounds.MaxDim;
+            MeshConnectedComponents bodies = null;
+            List<int> bySize = null;
+            AxisAlignedBox3d[] boxes = null;
+            DMeshAABBTree3[] trees = null;
+            for (int k = 0; k < shells.Length; ++k) {
+                if (shells[k].Kind != Kinds.HollowFilled)
+                    continue;
+                var own = new DMeshAABBTree3(new DSubmesh3(reading, shells[k].Triangles).SubMesh, true);
+                if (is_thin(own, all, out Vector3d inside) == false)        // (nearly every hollow space)
+                    continue;
+                if (bodies == null) {
+                    bodies = new MeshConnectedComponents(result);
+                    bodies.FindConnectedT();
+                    boxes = bodies.Components.Select(c => { AxisAlignedBox3d b = AxisAlignedBox3d.Empty; foreach (int t in c.Indices) b.Contain(result.GetTriBounds(t)); return b; }).ToArray();
+                    bySize = Enumerable.Range(0, boxes.Length).OrderBy(j => boxes[j].MaxDim).ToList();
+                    trees = new DMeshAABBTree3[boxes.Length];
+                }
+                foreach (int j in bySize) {
+                    if (boxes[j].Contains(inside) == false)
+                        continue;
+                    trees[j] = trees[j] ?? new DMeshAABBTree3(new DSubmesh3(result, bodies[j].Indices).SubMesh, true);
+                    if (trees[j].FastWindingNumber(inside) <= 0.5)
+                        continue;
+                    shells[k].Thin = is_thin(own, MaxThin * boxes[j].MaxDim, out _);
+                    break;
+                }
+            }
+        }
+
+        // is the space in the shell nowhere thicker than limit? By the depth halfway to the surface opposite, at each triangle's centre and near its corners. (Not by volume over area: the
+        // lobes of a shell that crosses itself cancel). inside: a point in it
+        static bool is_thin(DMeshAABBTree3 shell, double limit, out Vector3d inside)
+        {
+            DMesh3 m = shell.Mesh;
+            bool any = false;
+            inside = Vector3d.Zero;
+            for (int corner = -1; corner < 3; ++corner) {
+                foreach (Vector3d p in halfway(shell, m.TriangleCount, corner)) {
+                    if (Math.Abs(shell.FastWindingNumber(p)) < 0.75)
+                        continue;
+                    if (4 * MeshQueries.TriDistanceSqr(m, shell.FindNearestTriangle(p), p) > limit * limit)
+                        return false;
+                    inside = any ? inside : p;
+                    any = true;
+                }
+            }
+            return any;
         }
 
         // does the file as given have, for more than half of the area of these triangles of the reading, a triangle at the same place that runs the other way? A body that the weld has turned
@@ -215,39 +297,44 @@ namespace gs
             return on > 0.7 * all;
         }
 
-        // points halfway between a triangle of the shell and the surface of the shell opposite it, to either side, from up to 2 * Points triangles
-        static List<Vector3d> halfway(DMeshAABBTree3 shell)
+        // points halfway between a triangle of the shell and the surface of the shell opposite it, to either side, from up to count triangles. corner: near this corner, -1: at the centre
+        static IEnumerable<Vector3d> halfway(DMeshAABBTree3 shell, int count = 2 * Points, int corner = -1)
         {
-            var points = new List<Vector3d>();
             DMesh3 m = shell.Mesh;
             double none = 1e-9 * MeshRobustRepairLostParts.diagonal(m.CachedBounds);
-            int n = Math.Min(2 * Points, m.TriangleCount);
+            int n = Math.Min(count, m.TriangleCount);
             for (int i = 0; i < n; ++i) {
                 int tid = (int)((long)i * m.TriangleCount / n);      // (a submesh: its ids have no gaps)
                 Vector3d c = m.GetTriCentroid(tid), normal = m.GetTriNormal(tid);
                 if (normal.LengthSquared < 0.5)
                     continue;
-                shell.TriangleFilterF = (t) => t != tid;
+                if (corner >= 0)
+                    c += 0.7 * (m.GetVertex(m.GetTriangle(tid)[corner]) - c);
                 for (int side = -1; side <= 1; side += 2) {
                     var ray = new Ray3d(c, side * normal);
+                    shell.TriangleFilterF = (t) => t != tid;
                     int hit = shell.FindNearestHitTriangle(ray);
+                    shell.TriangleFilterF = null;
                     double gap = hit == DMesh3.InvalidID ? 0 : MeshQueries.TriangleIntersection(m, hit, ray).RayParameter;
                     if (gap > none)         // (two sides that lie on each other have nothing between them)
-                        points.Add(c + 0.5 * gap * ray.Direction);
+                        yield return c + 0.5 * gap * ray.Direction;
                 }
             }
-            shell.TriangleFilterF = null;
-            return points;
         }
 
         /// <summary>
         /// result with the walls of the hollow spaces of reading that it fills put back, as the input has them (a wall that is open or not clean: repaired by itself), with
         /// the bodies in them; what result has in such a hollow space goes. null if there is none, or none can be put back: a wall must lie in the solid of result and
-        /// cross nothing, and the whole must be clean. Some may stay filled: see Count
+        /// cross nothing, and the whole must be clean. Some may stay filled: see Count. counts: those of result, before anything is put back
         /// </summary>
         public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF)
         {
+            return WithWalls(reading, given, result, checkSelfIntersections, cancelF, out _);
+        }
+        public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF, out Counts counts)
+        {
             Shell[] shells = judge(reading, given, result, true);
+            counts = count(shells);
             var filled = new List<Shell>();
             foreach (Shell s in shells)
                 if (s.Kind == Kinds.HollowFilled)
