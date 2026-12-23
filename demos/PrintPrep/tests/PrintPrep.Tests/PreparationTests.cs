@@ -141,7 +141,7 @@ public class PreparationTests
         IsGoodPart(r);
         IsPlaced(plate, r, 1e-9);
         Assert.Equal(12.0, r.SizeMm, 9);
-        Assert.Contains("Scaled up from 6 mm", r.Message);
+        Assert.Contains("Scaled up 2 times, from 6 to 12 mm", r.Message);
         Assert.False(kept.Printable);
         Assert.Null(kept.Part);
         Assert.Contains("printable at 12 mm", kept.Message);
@@ -158,6 +158,7 @@ public class PreparationTests
         IsGoodPart(r);
         IsPlaced(sizeMm == 300 ? Cards(1, 0.6, 0.3) : Cards(1), r, 0.25);
         Assert.Contains("closed skin", r.Message);
+        Assert.Contains("a wall 0.42 mm thick", r.Message);
         Assert.DoesNotContain("hidden inside", r.Message);
         Assert.InRange(Size(r.Part!).x, expected - 0.03, expected + 0.02);
         Assert.Equal(Size(r.Part!).x, r.SizeMm, 9);
@@ -344,12 +345,13 @@ public class PreparationTests
         IsGoodPart(cards);
         IsPlaced(Cards(0.25, 3, 1), cards, 0.25);
         Assert.InRange(cards.SizeMm, 100.39, 100.44);
-        Assert.Contains("Scaled up from 10 mm", cards.Message);
+        Assert.Contains("Scaled up 10 times, from 10 to 100 mm", cards.Message);
         // 0.17 mm thick at 200 mm: scaling alone is not enough
         PartPreparation.Result plate = PartPreparation.Prepare(Box(6, 0.6, 0.005));
         IsGoodPart(plate);
         IsPlaced(Box(6, 0.6, 0.005), plate, 0.25);
         Assert.InRange(plate.SizeMm, 199.99, 200.5);
+        Assert.Contains("Scaled up 33.33 times, from 6 to 200 mm. ", plate.Message);
         Assert.Contains("thicken", plate.Message);
     }
 

@@ -2074,5 +2074,23 @@ namespace geometry3Sharp.Tests
             Assert.True(r.AllHullsConvexAndClean);
             Assert.True(r.MaxConcavity <= 0.01 * r.ReferenceScale);
         }
+
+        [Fact]
+        public void StraightSkeletonExample_FullRoofAndBevelWithHole()
+        {
+            var r = StraightSkeletonExample.CourtyardRoofAndBevel();
+            Assert.Equal(StraightSkeleton2dStatus.Success, r.Skeleton.Status);
+            Assert.Equal(10, r.Skeleton.Faces.Count);
+            Assert.Equal(PolygonRoofStatus.Success, r.FullRoof.Status);
+            Assert.False(r.FullRoof.HasFlatTop);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.FullRoof.Mesh, true));
+            Assert.True(Volume(r.FullRoof.Mesh) > 0);
+
+            Assert.Equal(PolygonRoofStatus.Success, r.Bevel.Status);
+            Assert.True(r.Bevel.HasFlatTop);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Bevel.Mesh, true));
+            Assert.Equal(0.75, r.Bevel.MaxHeight, 12);
+            Assert.True(Volume(r.Bevel.Mesh) > 0 && Volume(r.Bevel.Mesh) < Volume(r.FullRoof.Mesh));
+        }
     }
 }

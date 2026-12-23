@@ -444,6 +444,10 @@ branching every 8 slices, 100 / 1000 vertices per contour, in `benchmarks/Contou
   the group (the distance-ratio height of shape-based interpolation, Raya & Udupa 1990, restricted to D). `t` is in (0, 1) because
   the vertex is inside D; a vertex with a zero distance or a height outside the slab makes the group fall back. The triangles face up
   for a branch (the roof of the lower solid) and down for a merge (the underside of the upper solid); holes (odd depth) flip them.
+- **No face in a slice plane (2026-12-23, #3555).** A triangle of the mesher whose corners are all contour vertices of one side is
+  flat in that slice plane: a web between two branches (material that no contour has), or a notch in the contour around them.
+  The inner edges of such a triangle are split at their midpoints, which get the height of their distances, and the triangles
+  that share those edges are split with them. A roof without such a triangle is unchanged bit for bit.
 - **Why this is safe.** Within one slab the roof triangles are a graph over disjoint planar cells, so they cannot meet each other; the
   whole mesh keeps the exact checks of section 10.4. Between slabs it is not so simple (found by the review): two roofs, or a roof and a
   bridge, share the contours of the slice between them, and a chord of the mesher across a gap (an edge between two contours of that
@@ -455,7 +459,7 @@ branching every 8 slices, 100 / 1000 vertices per contour, in `benchmarks/Contou
   contours are defensive: the mesher refuses or merges the same inputs (mutating the strict containment test or the edge-touch test
   keeps all tests green; the fallbacks they produce are pinned by `ContoursThatTouch_KeepTheBridgedComposite`).
 - **Measured** (`benchmarks/ContourLoftBenchmark -- saddle`, README): max dihedral at non-contour edges 41.9 -> 33.3 degrees (1 to 2),
-  55.2 -> 35.2 (1 to 3), 20.6 -> 13.2 (dissimilar r10 -> r2, r5), 41.9 -> 33.3 (the merge); 20-30 more vertices; the crotch of the
+  55.2 -> 36.6 (1 to 3), 20.6 -> 13.2 (dissimilar r10 -> r2, r5), 41.9 -> 33.3 (the merge); 16-30 more vertices; the crotch of the
   1 to 2 case at 0.85 of the slab (merge: 0.15), where the bridged composite has it at 1.0.
 - **Probe for 1c (not built): per-vertex heights for the cut groups.** The vertices of the pieces' loops at the intermediate plane,
   moved to the same distance-ratio height (clamped to [c, 1 - c]); `CapEnds` off, the vertices of the intermediate plane only:
