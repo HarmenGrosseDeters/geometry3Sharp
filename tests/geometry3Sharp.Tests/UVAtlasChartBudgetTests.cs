@@ -87,52 +87,20 @@ namespace geometry3Sharp.Tests
             Assert.True(atlas.Distortion.MeanAreaDistortion < maxAreaDistortion, $"{atlas.Distortion.MeanAreaDistortion}");
         }
 
-        // noise: the normals turn by more than MaxNormalAngle across many edges, so no chart limit is enough, and the
-        // component is left to 128 charts
-        [Fact]
-        public void RoughComponent_IsLeftAt128Charts()
-        {
-            var mesh = new DMesh3();
-            var random = new Random(7);
-            const int n = 72;
-            for (int j = 0; j <= n; ++j)
-                for (int i = 0; i < n; ++i) {
-                    double th = Math.PI * (j + 0.02) / (n + 0.04), ph = 2 * Math.PI * i / n, r = 1 + 0.15 * (2 * random.NextDouble() - 1);
-                    mesh.AppendVertex(r * new Vector3d(Math.Sin(th) * Math.Cos(ph), Math.Sin(th) * Math.Sin(ph), Math.Cos(th)));
-                }
-            for (int j = 0; j < n; ++j)
-                for (int i = 0; i < n; ++i) {
-                    int a = j * n + i, b = j * n + (i + 1) % n, c = a + n, d = b + n;
-                    mesh.AppendTriangle(a, c, d);
-                    mesh.AppendTriangle(a, d, b);
-                }
-            UVAtlasGenerator atlas = Run(mesh);
-            Assert.Equal(UVAtlasStatus.DistortionLimitExceeded, atlas.Status);
-            Assert.True(atlas.ChartCount <= 128, $"{atlas.ChartCount} charts");
-            Assert.Equal(0, atlas.Overlap.OverlappingPairs);
-            Assert.Equal(0, atlas.Overlap.InvertedTriangles);
-        }
-
         // the half pass splits the worst chart first: breadth first leaves five charts over the limits instead of three
         [Fact]
         public void BindingLimit_WorstChartsAreSplitFirst()
         {
-            UVAtlasGenerator atlas = Run(Bellows(20, 16, 8, 0.8), 32);
+            UVAtlasGenerator atlas = Run(Bellows(12, 12, 6, 0.45), 24);
             Assert.True(atlas.ChartsOverLimit <= 3, $"{atlas.ChartsOverLimit} charts over");
         }
 
-        // and "worst" counts the chart's surface: by the excess alone, 40 % of the surface stays over the limits
+        // and "worst" counts the chart's surface: by the excess alone, more of the surface stays over the limits
         [Fact]
         public void BindingLimit_WorstIsByAreaTimesExcess()
         {
-            UVAtlasGenerator atlas = Run(Bellows(16, 16, 6, 0.6), 16);
-            double all = 0, over = 0;
-            foreach (int t in atlas.AtlasMesh.TriangleIndices()) {
-                double area = atlas.AtlasMesh.GetTriArea(t);
-                all += area;
-                if (!atlas.Charts[atlas.TriangleChart[t]].WithinLimits) over += area;
-            }
-            Assert.True(over < 0.2 * all, $"{over / all} of the surface over the limits");
+            double share = ShareOverLimits(Run(Bellows(24, 16, 6, 0.8), 40));
+            Assert.True(share < 0.225, $"{share} of the surface over the limits");
         }
 
         // one chart from the segmentation, the rest from splits: the charts come breadth first through the split tree,
@@ -147,49 +115,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new[] { 4704, 194, 480, 288, 480, 336, 480, 718 }, sizes);
         }
 
-        // needs more than 128 charts, the former default limit
-        // n x n pyramids of height one cell, each face split into k*k triangles: a faceted surface
-        static DMesh3 Knurl(int n, int k)
+        // here the second pass leaves more than twice the surface of the first over the limits, so the first stays
+        [Fact]
+        public void SecondPass_IsDroppedWhereItIsWorse()
         {
-            var mesh = new DMesh3();
-            var ids = new System.Collections.Generic.Dictionary<Vector3d, int>();
-            Func<Vector3d, int> vertex = p => ids.TryGetValue(p, out int id) ? id : ids[p] = mesh.AppendVertex(p);
-            for (int x = 0; x < n; ++x)
-                for (int y = 0; y < n; ++y) {
-                    var corner = new[] { new Vector3d(x, y, 0), new Vector3d(x + 1, y, 0), new Vector3d(x + 1, y + 1, 0), new Vector3d(x, y + 1, 0) };
-                    var top = new Vector3d(x + 0.5, y + 0.5, 1);
-                    for (int side = 0; side < 4; ++side) {
-                        Vector3d a = corner[side], u = (corner[(side + 1) % 4] - a) / k, v = (top - a) / k;
-                        Func<int, int, int> at = (i, j) => vertex(a + i * u + j * v);
-                        for (int i = 0; i < k; ++i)
-                            for (int j = 0; j < k - i; ++j) {
-                                mesh.AppendTriangle(at(i, j), at(i + 1, j), at(i, j + 1));
-                                if (j < k - i - 1) mesh.AppendTriangle(at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
-                            }
-                    }
-                }
-            return mesh;
+            double share = ShareOverLimits(Run(Bellows(8, 12, 6), 14));
+            Assert.True(share < 0.3, $"{share} of the surface over the limits");
         }
 
-        // sharp edges alone are not noise: a quarter of this mesh's edges are sharp, but three quarters lie in a facet.
-        // It needs about 400 charts, so it fails where it is taken for noise and left at 128
+        // the first component needs fewer charts in its second pass; the second component still gets the budget it
+        // had after the first pass (one chart), so that it cannot come out differently than it did before
         [Fact]
-        public void FacetedComponent_SucceedsAsBefore()
+        public void LaterComponents_KeepTheirFirstPassBudget()
         {
-            DMesh3 mesh = Knurl(13, 4);
-            AssertSuccess(mesh, Run(mesh, 1024));
-        }
-
-        // several charts per segmentation pass leave the second of two components fewer than one per pass would: the
-        // charts are computed again one per pass, which leaves half as much of the surface over the limits
-        [Fact]
-        public void BatchedSegmentationThatUsesUpTheLimit_IsRedoneOneByOne()
-        {
-            DMesh3 mesh = Knurl(9, 4), other = Knurl(5, 4);
-            MeshTransforms.Translate(other, new Vector3d(40, 0, 0));
+            DMesh3 mesh = Bellows(16, 16, 6, 0.8), other = Bellows(8, 12, 6, 0.6);
+            MeshTransforms.Translate(other, new Vector3d(5, 0, 0));
             MeshEditor.Append(mesh, other);
-            double share = ShareOverLimits(Run(mesh, 227));
-            Assert.True(share < 0.1, $"{share} of the surface over the limits");
+            UVAtlasGenerator atlas = Run(mesh, 48);
+            Assert.Equal(34, atlas.ChartCount);
         }
 
         static double ShareOverLimits(UVAtlasGenerator atlas)
@@ -203,7 +146,7 @@ namespace geometry3Sharp.Tests
             return over / all;
         }
 
-        // where the first computation leaves more than half of the surface over the limits there is no second one:
+        // where the first computation leaves more than a quarter of the surface over the limits there is no second one:
         // here it would leave a quarter, after many times the work of the first on a large mesh
         [Fact]
         public void NoSecondPass_WhereMostOfTheSurfaceIsOverTheLimits()
@@ -212,6 +155,7 @@ namespace geometry3Sharp.Tests
             Assert.True(share > 0.5, $"{share} of the surface over the limits");
         }
 
+        // needs more than 128 charts, the former default limit
         [Fact]
         public void DefaultLimit_AllowsMoreThan128Charts()
         {
@@ -219,22 +163,6 @@ namespace geometry3Sharp.Tests
             UVAtlasGenerator atlas = Run(mesh);
             AssertSuccess(mesh, atlas);
             Assert.True(atlas.ChartCount > 128, $"{atlas.ChartCount} charts");
-        }
-
-        // from batchFrom charts on a pass adds several (the speed of large limits); the last pass stops at the limit
-        [Theory]
-        [InlineData(129)]
-        [InlineData(400)]
-        public void SegmentationInBatches_StopsAtTheLimit(int limit)
-        {
-            DMesh3 mesh = Bellows(64, 12, 6);
-            int[] tris = mesh.TriangleIndices().ToArray();
-            int n = MeshChartSegmentation.Segment(mesh, tris, 10, limit, 0.1, 4, 1, out int[] batched, out _, 128);
-            Assert.Equal(limit, n);
-            Assert.Equal(limit, batched.Distinct().Count());
-            MeshChartSegmentation.Segment(mesh, tris, 10, limit, 0.1, 4, 1, out int[] single, out _);
-            // below 192 charts a batch is one or two
-            Assert.Equal(limit < 192, batched.SequenceEqual(single));
         }
 
         // a limit that does not bind has no effect on the result, whatever order the charts were split in

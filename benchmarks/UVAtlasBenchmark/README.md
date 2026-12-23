@@ -189,7 +189,7 @@ on the same machine, so part of the 6% is load.
 
 The tables above are from before this change (`MaxCharts` 128, the segmentation allowed to take all of it). In the run
 of all 250 models on 2026-12-12, 77 of the 79 distortion misses sat at the limit of 128 charts. Now the default is 1024
-and the segmentation takes at most half of the budget. Measurements on a sample of missed models: issue #3402.
+and a second pass keeps half of the budget for splits where the limit stops them. Measurements on a sample of missed models: issue #3402.
 
 ## Spectral conformal map against LSCM, per chart (`chart-ab`)
 
