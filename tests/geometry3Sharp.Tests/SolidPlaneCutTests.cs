@@ -427,6 +427,42 @@ namespace geometry3Sharp.Tests
             SolidPlaneCut other = WithoutShortcut(above);
             Assert.True(above.Kept.IsSameMesh(other.Kept, true));
             Assert.True(below.Removed.IsSameMesh(WithoutShortcut(below).Removed, true));
+            // the same half where it is asked for alone
+            var alone = new SolidPlaneCut(body, origin, -Vector3d.AxisZ) { ComputeRemoved = false };
+            Assert.True(alone.Compute());
+            Assert.Equal(HalfKind.Empty, alone.KeptKind);
+            Assert.Null(alone.Removed);
+        }
+
+        [Fact]
+        public void LayerWithACleanRemainder_IsEmpty_WithBothHalvesAndAlone()
+        {
+            // turned by 45 degrees, the exact boolean keeps a flat solid of 40 triangles
+            var turn = new Quaterniond(Vector3d.One.Normalized, 45);
+            DMesh3 body = GridTop(3);
+            foreach (int vid in body.VertexIndices().ToArray())
+                body.SetVertex(vid, turn * body.GetVertex(vid));
+            Vector3d origin = turn * new Vector3d(1, 1, 2 - 8e-12 * Math.Sqrt(29)), normal = turn * -Vector3d.AxisZ;
+            foreach (bool both in new[] { true, false }) {
+                var cut = new SolidPlaneCut(body, origin, normal) { ComputeRemoved = both };
+                Assert.True(cut.Compute());
+                Assert.True(cut.UsedVanishing);
+                Assert.Equal(HalfKind.Empty, cut.KeptKind);
+                Assert.Equal(HalfKind.Solid, WithoutShortcut(cut).KeptKind);
+            }
+        }
+
+        [Fact]
+        public void LayerIsFound_BesideAnUnusedVertex_AndNotWhereNothingIsBeyondThePlane()
+        {
+            DMesh3 body = GridTop(2);
+            body.AppendVertex(new Vector3d(1, 1, 100));
+            var cut = new SolidPlaneCut(body, new Vector3d(1, 1, 2 - 1e-12), Vector3d.AxisZ) { SkipFastPath = true };
+            Assert.True(cut.Compute() && cut.UsedVanishing);
+            cut.PlaneOrigin = new Vector3d(1, 1, 2);
+            Assert.True(cut.Compute());
+            Assert.False(cut.UsedVanishing);
+            Assert.Equal(HalfKind.Empty, cut.RemovedKind);
         }
 
         [Fact]

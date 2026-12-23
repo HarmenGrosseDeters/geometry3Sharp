@@ -17,7 +17,7 @@ namespace gs
     /// Triangle groups are kept (see CutGroupID). Vertex normals, colors and UVs are kept only while IsExact is false.
     ///
     /// Parts thinner than about 1e-6 of the diagonal of the bounds beside larger ones may be dropped or deformed (the plane beside a face); a layer
-    /// of less than 1e-10 that only degenerate walls would join to the plane is left out at once. Refused are an
+    /// of less than 1e-10 whose walls, the parts of the input triangles there, are degenerate counts as empty. Refused are an
     /// input that is not closed, inconsistently oriented or has an inside-out component (also a hollow that breaks through the surface may count as one; repair it first, <see cref="MeshRobustRepair"/>,
     /// or use MeshPlaneCut, which cuts surfaces and checks only its caps), a solid with a mean thickness (twice the volume over the area) below 1e-8 of the diagonal or
     /// a thousand roundings of its coordinates, and a PlaneOrigin so far away that its rounding leaves the plane open. The exact way needs coordinates
@@ -166,8 +166,10 @@ namespace gs
                     RemovedKind = kind_of(removed);
             } else {
                 HalfKind keptKind = HalfKind.Empty, removedKind = HalfKind.None;
-                // (a single half is always computed: the exact way also refuses a mesh that is inside-out)
-                bool keptVanishes = ComputeRemoved && vanishes(n, bounds);
+                bool keptVanishes = vanishes(n, bounds);
+                // (the other half is computed, also where it is not asked for: the exact way refuses a mesh that is inside-out)
+                if (keptVanishes && !ComputeRemoved && exact_half(-n, bounds, out _) == null)
+                    return false;
                 kept = keptVanishes ? empty_half() : exact_half(n, bounds, out keptKind);
                 if (kept == null)
                     return false;
@@ -304,9 +306,9 @@ namespace gs
         }
 
         // True if the part of the solid on the side n points away from is a layer without a meaning at this size: it reaches at most MaxVanishingDepth over
-        // the plane, and all that joins it to the plane is walls that are degenerate triangles. The fast way refuses it for these walls. The exact boolean
-        // took it apart edge by edge, for most of the time of the cut, and left nothing, a flake of a few triangles, or a refusal (#3366). So it counts as
-        // empty at once. A flat roof that leaves the plane without such walls is not this case: it can be a solid, in both ways
+        // the plane, and all that joins it to the plane is parts of input triangles that are degenerate. The fast way refuses it for these walls. The exact
+        // boolean took it apart edge by edge, for most of the time of the cut, and left nothing, a flat remainder that is clean but has another shape than
+        // the layer, or a refusal (#3366). So it counts as empty at once. A flat roof that leaves the plane without such walls is not this case: it can be a solid, in both ways
         bool vanishes(Vector3d n, AxisAlignedBox3d bounds)
         {
             double d = bounds.DiagonalLength;
