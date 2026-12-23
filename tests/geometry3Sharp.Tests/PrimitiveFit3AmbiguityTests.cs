@@ -79,9 +79,9 @@ namespace geometry3Sharp.Tests
         // the first run keeps fewer than 90 % of the surface points on its shape; Result, InlierCount and
         // Iterations are those of that run alone, the right shape is the Alternative
         [Theory]
-        [InlineData(303, 66, 95)]
-        [InlineData(3559, 99, 133)]
-        public void WrongFirstShape_IsMarked_AndTheAlternativeIsRight(int seed, int inliers, int iterations)
+        [InlineData(303, 66, 95, 112)]
+        [InlineData(3559, 99, 133, 192)]
+        public void WrongFirstShape_IsMarked_AndTheAlternativeIsRight(int seed, int inliers, int iterations, int alternativeInliers)
         {
             Scene s = Make(seed);
             var fit = Fit(s, seed);
@@ -97,7 +97,10 @@ namespace geometry3Sharp.Tests
             Assert.False(other.Ambiguous);
             Assert.Equal(s.Points.Count, other.IsInlier.Length);
             Assert.Equal(other.InlierCount, other.IsInlier.Count(b => b));
-            Assert.True(other.InlierCount > inliers && other.RMSError <= other.MaxError);
+            Assert.True(other.InlierCount > inliers && other.RMSError > 0 && other.RMSError <= other.MaxError);
+            Assert.Equal(alternativeInliers, other.InlierCount);
+            Assert.Equal(fit.InlierDistance, other.InlierDistance);
+            Assert.Equal(fit.Seed + 7919, other.Seed);
         }
 
         [Fact]
@@ -137,6 +140,20 @@ namespace geometry3Sharp.Tests
             Scene s = Make(seed);
             var fit = Fit(s, seed, givenNormals: true);
             Assert.True(fit.Compute());
+            Assert.False(fit.Ambiguous);
+            Assert.Null(fit.Alternative);
+        }
+
+        // without RANSAC there is no second run
+        [Theory]
+        [InlineData(303)]
+        [InlineData(3559)]
+        public void WithoutRansac_IsNotMarked(int seed)
+        {
+            Scene s = Make(seed);
+            var fit = Fit(s, seed);
+            fit.UseRansac = false;
+            fit.Compute();
             Assert.False(fit.Ambiguous);
             Assert.Null(fit.Alternative);
         }
@@ -208,6 +225,9 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(basis.Ambiguous, moved.Ambiguous);
                 Assert.Equal(basis.IsInlier, moved.IsInlier);
                 Assert.Equal(basis.Alternative?.IsInlier, moved.Alternative?.IsInlier);
+                Assert.Equal(basis.RMSError * frame.Scale, moved.RMSError);
+                Assert.Equal(basis.MaxError * frame.Scale, moved.MaxError);
+                Assert.Equal(basis.Alternative?.RMSError * frame.Scale, moved.Alternative?.RMSError);
             }
         }
     }

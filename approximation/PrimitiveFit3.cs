@@ -244,7 +244,12 @@ namespace g3
             if (10L * both >= 9L * either)
                 return;
             Ambiguous = true;
-            Alternative = new PrimitiveFit3(Points) { Primitive = Primitive, Result = Results.Success };
+            // (with the settings of this fit, and no Normals: Compute() on it would estimate them again)
+            Alternative = new PrimitiveFit3(Points) {
+                Primitive = Primitive, Result = Results.Success, InlierDistance = InlierDistance, MaxNormalAngle = MaxNormalAngle,
+                MaxIterations = MaxIterations, Confidence = Confidence, Seed = unchecked(Seed + 7919), RefineIterations = RefineIterations,
+                MaxRadius = MaxRadius, MaxConeAngle = MaxConeAngle, LocalOptimization = LocalOptimization, NormalNeighbors = NormalNeighbors
+            };
             Alternative.set_outputs(other, otherInl);
         }
 
