@@ -521,20 +521,20 @@ namespace geometry3Sharp.Tests
             Assert.Contains("measured_rounds=1 measured_stopped=1", little.Diagnostics.Summary());
         }
 
-        // cluster k30 with a pair budget that the repair nearly uses up (88 %): the stage's own pair tests come after it
+        // cluster k30 with a pair budget that the repair nearly uses up (92 %; 90 000 until #3384): the stage's own pair tests come after it
         [Fact]
         public void Limits_ThePairTestsOfTheStageAreItsOwn()
         {
             MeshRoundingRepair without = Case.OfCluster(30).Repair(), with = Case.OfCluster(30).Repair();
-            without.MaxPairTests = with.MaxPairTests = 90000;
+            without.MaxPairTests = with.MaxPairTests = 25000;
             Exec(false, () => without.Apply());
-            Assert.InRange(without.PairTests, 60000, 90000);
+            Assert.InRange(without.PairTests, 17000, 25000);
             with.Apply();
             Assert.Equal(1, with.MeasuredDriftRounds);
             Assert.False(with.MeasuredDriftStopped);
             Assert.False(with.EvaluationLimitReached);
             Assert.Equal(without.PairBudget, with.PairBudget);
-            Assert.True(with.PairTests > 90000, $"{with.PairTests}");
+            Assert.True(with.PairTests > 25000, $"{with.PairTests}");
         }
 
         // Boxes 4 apart. A triangle at a box edge is split by a vertex at the middle of that edge: a cap that needs that vertex moved or the
