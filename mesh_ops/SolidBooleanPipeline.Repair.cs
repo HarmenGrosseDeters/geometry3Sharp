@@ -194,6 +194,7 @@ namespace gs
             if (parts.Count < 2)
                 return 0;
             Dictionary<(Vector3d, Vector3d, Vector3d), int> kept = trianglesByPosition(given), now = trianglesByPosition(repaired);
+            var before = new Dictionary<(Vector3d, Vector3d, Vector3d), int>();      // the triangles of the components looked at so far
             int count = parts.Count;
             var way = new double[count];
             var hollow = new bool[count];       // may be a hollow space: it is a component of the input and encloses something
@@ -231,8 +232,11 @@ namespace gs
                     // (more triangles in this place than the input has: the repair made one of them, eg the lid of an insert that lies in the wall of the hollow space around it. It says nothing about the direction)
                     now.TryGetValue(FromTheLeast(a, b, c), out int sameNow);
                     now.TryGetValue(FromTheLeast(a, c, b), out int turnedNow);
+                    // (as many of the copies in one place run against their way in the repaired mesh as in the input, the first ones: a solid that fills a hollow space exactly, a part stored more than once)
+                    before.TryGetValue(FromTheLeast(a, b, c), out int copy);
+                    before[FromTheLeast(a, b, c)] = copy + 1;
                     if (sameNow + turnedNow <= same + turned)
-                        way[k] += Math.Sign(same - turned) * size;
+                        way[k] += (copy < turned ? -1 : 1) * size;
                 }
                 way[k] += moved - against;
                 found += moved + against;
@@ -244,15 +248,18 @@ namespace gs
             if (Array.TrueForAll(way, w => w >= 0) || Array.TrueForAll(way, w => w <= 0))
                 return 0;
             var trees = new DMeshAABBTree3[count];
+            var places = new Dictionary<(Vector3d, Vector3d, Vector3d), int>[count];
             var turn = new List<int>();
             for (int k = 0; k < count; ++k) {
                 int around = 0;     // the winding number of the input in front of component k
                 for (int j = 0; j < count && (hollow[k] || unclear[k]); ++j) {
                     if (j == k || way[j] == 0 || !box[j].Intersects(box[k]))
                         continue;
-                    if (trees[j] == null)
+                    if (trees[j] == null) {
                         trees[j] = new DMeshAABBTree3(new DSubmesh3(repaired, parts[j].Indices).SubMesh, true);
-                    around += Math.Sign(way[j]) * timesAround(trees[j], repaired, parts[k].Indices, way[j] > 0 == way[k] > 0);
+                        places[j] = trianglesByPosition(trees[j].Mesh);
+                    }
+                    around += Math.Sign(way[j]) * timesAround(trees[j], places[j], repaired, parts[k].Indices, way[j] > 0 == way[k] > 0);
                 }
                 if (Math.Abs(around + Math.Sign(way[k])) >= Math.Abs(around))
                     continue;
@@ -287,13 +294,18 @@ namespace gs
 
         // how often a closed component goes around most of the area of some triangles, read at up to 64 of them. Those that lie on it do not count. Two that run the same way (alike) and cross are not
         // in each other: of two crossing hollow spaces each would be in the other one, and neither in the solid around them
-        static int timesAround(DMeshAABBTree3 closed, DMesh3 mesh, int[] triangles, bool alike)
+        static int timesAround(DMeshAABBTree3 closed, Dictionary<(Vector3d, Vector3d, Vector3d), int> places, DMesh3 mesh, int[] triangles, bool alike)
         {
             var areas = new Dictionary<int, double>();
             double all = 0;
             int step = Math.Max(1, triangles.Length / 64);
             for (int i = 0; i < triangles.Length; i += step) {
-                double w = closed.WindingNumber(mesh.GetTriCentroid(triangles[i]));
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                mesh.GetTriVertices(triangles[i], ref a, ref b, ref c);
+                // (the winding number at a point of the surface is any value from 0 to 1 by rounding)
+                if (places.ContainsKey(FromTheLeast(a, b, c)) || places.ContainsKey(FromTheLeast(a, c, b)))
+                    continue;
+                double w = closed.WindingNumber((a + b + c) / 3);
                 int here = (int)Math.Round(w);
                 if (Math.Abs(w - here) > 0.25)
                     continue;
