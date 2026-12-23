@@ -179,6 +179,16 @@ namespace geometry3Sharp.Tests
             Assert.False(on.Status == QuadRemeshStatus.Success && !(on.ResultDistance <= 1), "distance " + on.ResultDistance);
         }
 
+        /// <summary> refused for a fold without the option: a far result of the run on the new copy does not replace the refusal, although it is nearer and has no fold </summary>
+        [Fact]
+        public void AFoldedRefusalWithoutTheOption_DoesNotBecomeAFarResult()
+        {
+            DMesh3 m = Extruded(0.4798050608391897, new[] { 3, 0, 1, 3, 1, 2 }, 0, 0, 1, 0, 1, 0.26606781779139665, 0.22957572500667336, 0.050468762726741265);
+            QuadRemesher off = RunChecked(m, 0.054008713436364514, false), on = RunChecked(m, 0.054008713436364514, true);
+            Assert.Equal(QuadRemeshStatus.NotClean, off.Status);
+            AssertSameRun(off, on);
+        }
+
         /// <summary> both runs succeed and lie too far away: the nearer one is the result </summary>
         [Fact]
         public void OfTwoFarResults_TheNearerOneIsTaken()
