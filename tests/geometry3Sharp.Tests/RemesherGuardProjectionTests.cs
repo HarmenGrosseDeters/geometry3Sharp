@@ -88,6 +88,69 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(serial, Remesh(input, 0.25, true, pro, false, false)));
         }
 
+        // #3338: the same with the projection that turns the triangles to the target's faces. A sheet smoothed past the middle of the wall faces away from the
+        // nearest sheet, so nothing projected it back; it shrank until the other one was moved through it in one pass (inside out, without a crossing at the end)
+        static DMesh3 RemeshFaceAligned(DMesh3 input, double edge, bool sharpEdgeRemesh, bool parallelSmooth = true)
+        {
+            var mesh = new DMesh3(input);
+            var r = new RemesherPro(mesh) { SmoothSpeedT = 0.5, PreventSelfIntersections = true, EnableParallelSmooth = parallelSmooth, UseFaceAlignedProjection = true };
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+            r.SetTargetEdgeLength(edge);
+            if (sharpEdgeRemesh)
+                r.SharpEdgeReprojectionRemesh(12, 8);
+            else
+                for (int k = 0; k < 20; ++k)
+                    r.RemeshIteration();
+            return mesh;
+        }
+
+        [Theory]
+        [InlineData(0.05, 0.35, false)]
+        [InlineData(0.05, 0.35, true)]
+        [InlineData(0.03, 0.25, false)]
+        [InlineData(0.03, 0.25, true)]
+        [InlineData(0.02, 0.35, true)]
+        [InlineData(0.01, 0.25, false)]
+        public void FaceAlignedProjection_KeepsAThinShellInPlace(double wall, double edge, bool sharpEdgeRemesh)
+        {
+            DMesh3 result = RemeshFaceAligned(Shell(wall), edge, sharpEdgeRemesh);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(result, true));     // (before: inside out in the first five)
+            Assert.InRange(MeanRadius(result), 0.93, 1.0);                       // (before: 0.93 in the last one, just below, and 0.84 to 0.92 in the others)
+        }
+
+        [Fact]
+        public void FaceAlignedProjection_SameInParallelRepeatedAndOverSimilarities()
+        {
+            DMesh3 input = Shell(0.03);
+            DMesh3 expected = RemeshFaceAligned(input, 0.25, false, false);
+            Assert.Equal("", Invariance.Difference(expected, RemeshFaceAligned(input, 0.25, false)));
+            Assert.Equal("", Invariance.Difference(expected, RemeshFaceAligned(input, 0.25, false)));
+            foreach (Similarity s in Similarity.All().Where(x => x.IsExact)) {
+                DMesh3 got = RemeshFaceAligned(Invariance.Transformed(input, s), s.ApplyLength(0.25), false);
+                Assert.Equal(expected.TriangleCount, got.TriangleCount);
+                foreach (int vid in expected.VertexIndices())
+                    Assert.Equal(s.Apply(expected.GetVertex(vid)), got.GetVertex(vid));
+            }
+        }
+
+        // a fixed vertex and one that must not be projected stay where they are, also if no triangle around them faces the target
+        [Fact]
+        public void FaceAlignedProjection_LeavesFixedVerticesAlone()
+        {
+            DMesh3 input = Shell(0.03);
+            var mesh = new DMesh3(input);
+            var r = new RemesherPro(mesh) { SmoothSpeedT = 0.5, PreventSelfIntersections = true, UseFaceAlignedProjection = true, EnableSplits = false, EnableCollapses = false, EnableFlips = false };
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+            var constraints = new MeshConstraints();
+            foreach (int v in new[] { 0, 7, 50 })
+                constraints.SetOrUpdateVertexConstraint(v, VertexConstraint.Pinned);
+            r.SetExternalConstraints(constraints);
+            for (int k = 0; k < 10; ++k)
+                r.RemeshIteration();
+            foreach (int v in new[] { 0, 7, 50 })
+                Assert.Equal(input.GetVertex(v), mesh.GetVertex(v));
+        }
+
         // the way back is the guarded mode's only: without the guard a projection move that the flip check refuses keeps the smoothed
         // position, as before (pinned on Linux x64, where it was taken on the base of #3329: the feature detection uses Math.Acos)
         [Fact]
