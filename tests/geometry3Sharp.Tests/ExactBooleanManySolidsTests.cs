@@ -75,11 +75,11 @@ namespace geometry3Sharp.Tests
         {
             string closed = Closed(b.Result);
             if (closed != "") return closed;
-            if (!b.RoundingClean) { ++notClean; return ""; }
-            // (the rounding can turn two triangles past each other at an edge where solids touch; it repairs most of them, the rest is counted: #3379)
-            int crossed = ContactEdgeOrder.WrongEdges(b.Result);
+            // (the rounding can turn two triangles past each other at an edge where solids touch; it repairs most of them, the rest is not clean: #3379)
+            int crossed = b.RoundingClean || b.Rounding.RemainingCrossedContacts > 0 ? ContactEdgeOrder.WrongEdges(b.Result) : 0;
             if (crossed != b.Rounding.RemainingCrossedContacts) return $"{crossed} crossed contact edges, {b.Rounding.RemainingCrossedContacts} reported";
             if (crossed > 0) ++crossedContacts;
+            if (!b.RoundingClean) { ++notClean; return ""; }
             double diagonal = Diagonal(solids), bound = Bound(b, solids);
             double area = solids.Sum(m => m.TriangleIndices().Sum(t => m.GetTriArea(t)));
             double tolerance = 4 * bound * area + 1e-9 * diagonal * diagonal * diagonal, v = BooleanOracle.Volume(b.Result);

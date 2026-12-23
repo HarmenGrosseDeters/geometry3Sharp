@@ -1557,19 +1557,26 @@ directions do not cancel).
 
 - *When:* the exact points are known (`PointIdF`, a Boolean), and no crossing, degenerate triangle or false contact is left.
 - *Its moves:* one position near a crossed edge: the far corners of its triangles and its two ends, free vertices first. From one unit in the last place
-  of the position, times 4, up to the bound, along the 26 directions of the position search. Where two vertices are at the position, both move
+  of the position, times 4, up to the bound, along the 26 directions of the position search. What is left then is searched once more along the normals of the triangles at its
+  contact edges: two sheets that are not turned like the axes can leave room only straight across them. Where two vertices are at the position, both move
   together as one edit, so the contact stays; positions with three or more are left alone.
 - *What is accepted:* a move that lowers the number of crossed edges and that `improves` accepts like every edit (drift, no crossing, no degenerate
   triangle, no new contact). So the count falls with every move, and nothing else gets worse.
-- *Cost:* at most 1024 evaluations per crossed edge, and every test of an edge for a proposal counts as a pair test, up to 15/16 of the budget of
+- *Cost:* at most 1024 evaluations per crossed edge and set of directions, and every test of an edge for a proposal counts as a pair test, up to 15/16 of the budget of
   the repair. A move changes one position: only the edges with a corner there are tested again. A position that no move from it helps is searched
   again only after a move that reaches the triangles its search looked at; elsewhere the answer is the same. So the work grows with the number of
   crossed edges, not with its square. Without a crossed edge it is one pass over the edges at shared positions.
-- *What is left* is counted (`RemainingCrossedContacts`); `IsClean` does not look at it. In a result that is not clean the stage does not run and
-  both counts are 0: nothing was looked at.
+- *What is left* is counted (`RemainingCrossedContacts`), and `IsClean` is false: the sheets overlap, which `RoundingClean` promises not to be
+  there. So `StrictRounding` refuses with the place of the first such edge, and `SolidBooleanPipeline` goes on with its next step. Where degenerate
+  triangles are left the edges are only counted, because the pipeline can accept such triangles (`AcceptInputDegenerates`). With crossings or
+  contacts of the rounding left both counts are 0: nothing was looked at. An open part of the mesh, or an imprint's target that crosses itself as it
+  was given, can cross a sheet in the exact result too: `IsClean` ignores an edge with a triangle of an open part, and every edge of such an imprint.
 
-**Measured** (generated solids of `ExactBooleanManySolidsTests`, 56,148 results): 19 had crossed edges, 17 are solved, with one move each in most cases. The
-other two stay as they were: every move makes another crossing. The other results are the same bit for bit. **Not known:** the rate on real models.
+**Measured** (generated solids of `ExactBooleanManySolidsTests`, 56,148 results): 19 had crossed edges, 18 are solved, with one move each in most cases
+(one of them only by a move along a normal). The last one stays as it was: only a move of the whole contact edge, three vertices at once, would solve it,
+and an edit moves at most two. It is not clean; `SolidBooleanPipeline` answers it correctly with its Grid step.
+The other results are the same bit for bit. Ten Thingi10K models against copies of themselves that touch them (turned, mirrored, shifted): none of
+1,104 results with contact edges has a crossed one (#3379).
 
 ### 9.4 Edits that jump over a separate part (#3463, 2026-12-23)
 
