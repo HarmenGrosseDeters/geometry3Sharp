@@ -93,7 +93,7 @@ namespace g3
     /// of every edit with the displacement of each triangle's own moved corners) and for the drift (the bound of the triangles and ghosts at both, at their new positions; each vertex moves by at most its
     /// room, so the bound holds). A result that has no degenerate triangle without it is the same with it, bit for bit. The stage has its
     /// own evaluation budget (JointStageEvaluationsPerDefect) and never sets EvaluationLimitReached; it skips a closed component that is
-    /// inside out. Where the rounds of the free pairs make no move and a degenerate triangle is left, the extension of the stage (JointExtension,
+    /// inside out (a cavity is not). Where the rounds of the free pairs make no move and a degenerate triangle is left, the extension of the stage (JointExtension,
     /// JointMovesWithFixedCorner; docs/design/SAFE_ROUNDING.md section 9.1.1) goes on: the pairs that include a corner that FixedVertexF marks
     /// (a preference; never one that FixedHard keeps), then the free pairs with two levels j that differ (by at most 3), each round with
     /// a budget of its own; a corner that FixedVertexF marks can be moved by it, within the bound like every other. The work of its searches
@@ -466,14 +466,16 @@ namespace g3
         /// the two parts of the text of a strict rounding that is not clean (ExactMeshBoolean, RoundingNotClean) that depend on what blocked it
         /// (#1805). head: where nothing but removed components that their coordinates resolve (RemovedResolvable) blocks the rounding, it names
         /// the first of them (reason, triangles, thickness, the centre of its box), else empty. at: ", eg at x y z" where RemainingDefectAt is
-        /// located (RemainingDefectLocated), else empty (no location is claimed)
+        /// located (RemainingDefectLocated), else empty (no location is claimed), after the number of crossed contact edges where some are left
         /// </summary>
         internal void DescribeBlocker(out string head, out string at)
         {
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             head = "";
             at = RemainingDefectLocated ? string.Format(inv, ", eg at {0:R} {1:R} {2:R}", new object[] { RemainingDefectAt.x, RemainingDefectAt.y, RemainingDefectAt.z }) : "";
-            if (RemovedResolvable == 0 || RemainingIntersections != 0 || RemainingDegenerate != 0 || RemainingFalseContacts != 0
+            if (crossed_left() > 0)
+                at = string.Format(inv, ", {0} edges where the solid touches itself with the sheets crossed{1}", crossed_left(), at);
+            if (RemovedResolvable == 0 || RemainingIntersections != 0 || RemainingDegenerate != 0 || RemainingFalseContacts != 0 || crossed_left() != 0
                 || ScaleDisparity != 0 || ScaleNotFinite || OutsideRange)
                 return;
             foreach (RemovedComponentInfo info in RemovedComponentInfos) {
@@ -501,7 +503,7 @@ namespace g3
         internal bool OnlyResiduesBlock(double maxThickness, int acceptedDegenerate, out double volume)
         {
             volume = 0;
-            if ((RemovedResolvable == 0 && acceptedDegenerate == 0) || RemainingIntersections != 0 || RemainingDegenerate != acceptedDegenerate || RemainingFalseContacts != 0
+            if ((RemovedResolvable == 0 && acceptedDegenerate == 0) || RemainingIntersections != 0 || RemainingDegenerate != acceptedDegenerate || RemainingFalseContacts != 0 || crossed_left() != 0
                 || ScaleDisparity != 0 || ScaleNotFinite || OutsideRange)
                 return false;
             foreach (RemovedComponentInfo info in RemovedComponentInfos) {
@@ -778,11 +780,12 @@ namespace g3
         /// </summary>
         public bool OutsideRange;
         /// <summary>
-        /// no self-intersections, no degenerate triangles and no contacts made by the rounding remain, no component was
+        /// no self-intersections (also none in an edge where the solid touches itself, RemainingCrossedContacts), no degenerate triangles and no
+        /// contacts made by the rounding remain, no component was
         /// kept for ScaleDisparity, the scale is finite (ScaleNotFinite), the coordinates are in the supported range (OutsideRange)
         /// and no component was removed that its coordinates resolve (RemovedResolvable, #1216)
         /// </summary>
-        public bool IsClean { get { return RemainingIntersections == 0 && RemainingDegenerate == 0 && RemainingFalseContacts == 0 && ScaleDisparity == 0 && ScaleNotFinite == false && OutsideRange == false && RemovedResolvable == 0; } }
+        public bool IsClean { get { return RemainingIntersections == 0 && RemainingDegenerate == 0 && RemainingFalseContacts == 0 && crossed_left() == 0 && ScaleDisparity == 0 && ScaleNotFinite == false && OutsideRange == false && RemovedResolvable == 0; } }
 
         public MeshRoundingRepair(DMesh3 mesh)
         {
@@ -794,6 +797,9 @@ namespace g3
         // their bound coarse. Per vertex its component; per component the degenerate area, the drift bound and whether
         // the ulp term of the bound is active (see UlpFactor). maxLength is the largest bound, for MaxLength
         int[] componentOf;
+        DMesh3 nestingMesh;                 // (in_the_solid_of_the_others: a copy of the mesh when it is first asked, and its tree)
+        DMeshAABBTree3 nestingTree;
+        bool nestingClosed;
         double[] areaEpsC, sizeAreaC, maxLengthC;
         bool[] coarseC;
         double maxLength;
@@ -1218,7 +1224,8 @@ namespace g3
             JointSearchProposals = 0;
             ConflictMoves = 0;
             ConflictSearchProposals = 0;
-            InitialCrossedContacts = RemainingCrossedContacts = ContactOrderMoves = 0;
+            InitialCrossedContacts = RemainingCrossedContacts = CrossedAtOpenParts = ContactOrderMoves = 0;
+            SheetsMayCross = false;
             JointProbes = 0;
             PositionSearchProposals = 0;
             MaxDrift = 0;
@@ -1339,13 +1346,8 @@ namespace g3
                 OutsideRange = true;
                 return false;
             }
-            if (SharedPositionsTouch) {
-                // (sized for the vertices: no rehash while it fills; the capacity does not change the order of its entries)
-                atPosition = new Dictionary<Vector3d, List<int>>(Mesh.VertexCount);
-                canonId = new int[Mesh.MaxVertexID];
-                foreach (int vid in Mesh.VertexIndices())
-                    position_add(vid, Mesh.GetVertex(vid));
-            }
+            if (SharedPositionsTouch)
+                index_positions();
             SkippedExactQueries = 0;
             ClearlyKeptSkipped = ClearlyKeptTested = 0;
             List<int> localNonExactTids = null;
@@ -1523,9 +1525,10 @@ namespace g3
             // the bound if all its edges are longer, but the surface hardly moves
             if (NoCornerRemovalOnThisThread == false && MaxPasses > 0 && SearchWithoutPasses == false && bad.Count > 0)
                 corner_stage(ref pairs, ref bad);
-            // edges where the solid touches itself with the sheets crossed in the edge: only in a result that is clean otherwise
-            if (PointIdF != null && atPosition != null && pairs.Count == 0 && bad.Count == 0 && false_contacts().Count == 0)
-                contact_order_stage();
+            // edges where the solid touches itself with the sheets crossed in the edge: repaired in a result that is clean otherwise, only counted
+            // where degenerate triangles are left (a caller can accept those, OnlyResiduesBlock)
+            if (PointIdF != null && atPosition != null && pairs.Count == 0 && false_contacts().Count == 0)
+                contact_order_stage(bad.Count == 0);
             // (a measurement never asked for: dropped with its copy; with CheckOnThisThread taken now and compared)
             if (check)
                 measure_now();
@@ -1542,6 +1545,9 @@ namespace g3
                 RemainingDefectLocated = true;
             } else if (RemainingFalseContacts > 0) {
                 RemainingDefectAt = Mesh.GetVertex(contactsLeft[0][0]);
+                RemainingDefectLocated = true;
+            } else if (crossed_left() > 0) {
+                RemainingDefectAt = crossedContactAt;
                 RemainingDefectLocated = true;
             } else if (scaleDisparityLocated) {
                 RemainingDefectAt = scaleDisparityAt;
@@ -1671,6 +1677,8 @@ namespace g3
         void component_scales()
         {
             List<AxisAlignedBox3d> boxes = gs.MeshRepairMetrics.ComponentBoxes(Mesh, out componentOf);
+            nestingMesh = null;
+            nestingTree = null;
             int n = Math.Max(boxes.Count, 1);
             areaEpsC = new double[n]; sizeAreaC = new double[n]; maxLengthC = new double[n]; coarseC = new bool[n];
             maxLength = 0;
@@ -7005,6 +7013,16 @@ namespace g3
             return true;
         }
 
+        // the vertices by position
+        void index_positions()
+        {
+            // (sized for the vertices: no rehash while it fills; the capacity does not change the order of its entries)
+            atPosition = new Dictionary<Vector3d, List<int>>(Mesh.VertexCount);
+            canonId = new int[Mesh.MaxVertexID];
+            foreach (int vid in Mesh.VertexIndices())
+                position_add(vid, Mesh.GetVertex(vid));
+        }
+
         void set_vertex(int v, Vector3d p)
         {
             meshEdits++;
@@ -7344,8 +7362,8 @@ namespace g3
             }
         }
 
-        // is triangle t in a closed component of negative volume (the memo: one answer for every triangle of a component; a joint move
-        // does not change the connectivity, and the sign of an inside out component is not changed by the stage, which skips it)
+        // is triangle t in a closed component that is inside out: of negative volume, and no cavity (the memo: one answer for every triangle of a component;
+        // a joint move does not change the connectivity, and the sign of an inside out component is not changed by the stage, which skips it)
         bool in_inside_out_component(int t, Dictionary<int, bool> memo)
         {
             bool known;
@@ -7370,11 +7388,48 @@ namespace g3
                     Index3i tv = Mesh.GetTriangle(x);
                     volume += (Mesh.GetVertex(tv.a) - o).Dot((Mesh.GetVertex(tv.b) - o).Cross(Mesh.GetVertex(tv.c) - o)) / 6;
                 }
-                negative = volume < 0;
+                negative = volume < 0 && !in_the_solid_of_the_others(comp);
             }
             foreach (int x in comp)
                 memo[x] = negative;
             return negative;
+        }
+
+        // does the closed part comp lie in the solid that the other components bound (winding number above 0, exact): then its negative volume is right, it is a
+        // cavity, eg the inner side of a hollow solid or of a shell. A part that really is inside out is not inside a solid, also where the box of another part
+        // holds its own. The vertices are asked at up to NestingProbes places of the part and the majority decides: where a part crosses its neighbour by a
+        // rounding error, single vertices lie on the wrong side. False (not searched) if the mesh is open: the winding number is not defined then
+        const int NestingProbes = 9;
+
+        bool in_the_solid_of_the_others(List<int> comp)
+        {
+            int c = componentOf[Mesh.GetTriangle(comp[0]).a];
+            if (maxLengthC.Length < 2)
+                return false;                          // (the only component)
+            if (nestingMesh == null) {
+                nestingMesh = new DMesh3(Mesh);        // (the moves of the stages change no nesting, but the tree would not fit any more)
+                nestingClosed = nestingMesh.IsClosed();
+                if (nestingClosed)
+                    nestingTree = new DMeshAABBTree3(nestingMesh, true);
+            }
+            if (!nestingClosed)
+                return false;
+            var ids = new HashSet<int>();
+            foreach (int t in comp) {
+                Index3i tv = Mesh.GetTriangle(t);
+                ids.Add(tv.a); ids.Add(tv.b); ids.Add(tv.c);
+            }
+            var vertices = new List<int>(ids);
+            vertices.Sort();
+            AxisAlignedBox3d bounds = nestingMesh.CachedBounds;
+            int probes = Math.Min(NestingProbes, vertices.Count), inside = 0;
+            for (int i = 0; i < probes; ++i) {
+                Vector3d p = nestingMesh.GetVertex(vertices[(int)((long)i * vertices.Count / probes)]);
+                gs.VolumeSampleCells.ExactWinding(nestingMesh, nestingTree, p, bounds, out int winding, t => componentOf[nestingMesh.GetTriangle(t).a] == c);
+                if (winding > 0)
+                    inside++;
+            }
+            return 2 * inside > probes;
         }
 
         // the pairs of vertices whose joint search found no move (as searchFailed): kept for the whole stage, and dropped where a move

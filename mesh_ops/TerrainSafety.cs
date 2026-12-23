@@ -1780,8 +1780,8 @@ namespace gs
             }
         }
 
-        // (the old order of the operations: SeparateSweeps is not measured on terrain bands, #2229)
-        internal static Remesher BandRemesher(DMesh3 band) => new Remesher(band) { MinTriangleQuality = 0, SeparateSweeps = false };
+        // (the old order of the operations: SeparateSweeps and KeepNarrowGaps bring nothing on terrain bands, #2229)
+        internal static Remesher BandRemesher(DMesh3 band) => new Remesher(band) { MinTriangleQuality = 0, SeparateSweeps = false, KeepNarrowGaps = false };
 
         bool compute_along_surface()
         {
@@ -1969,7 +1969,7 @@ namespace gs
             if (sources.Count == 0) return;
             var list = new List<int>(sources);
             list.Sort();
-            var pg = new PolyhedralGeodesicDistance(mesh) { MaxDistance = band, SecondAttempt = false };      // (the paths are needed: a second attempt has none)
+            var pg = new PolyhedralGeodesicDistance(mesh) { MaxDistance = band, SecondOnlyChecks = true };      // (the paths are needed, a second attempt has none: a wrong run that it replaces fails the measurement)
             PolyhedralGeodesicStatus st = pg.Compute(list);
             if (st != PolyhedralGeodesicStatus.Ok && st != PolyhedralGeodesicStatus.PartiallyReached) return;
             var tree = new DMeshAABBTree3(mesh, true);

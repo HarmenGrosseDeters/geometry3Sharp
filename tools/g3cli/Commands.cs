@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using g3;
@@ -293,8 +294,10 @@ namespace g3cli
                     if (repair.Apply() == false)
                         throw new CommandException(ResultCodes.OperationFailed,
                             "MeshRobustRepair failed" + (repair.ResultReason != "" && repair.ResultReason != "not repaired" ? ": " + repair.ResultReason
-                                : repair.FallbackReason != "" ? " (repair result: " + repair.FallbackReason + ", solidify gave no surface)" : ""),
+                                : repair.FallbackReason != "" ? " (repair result: " + repair.FallbackReason + ", solidify gave no surface)" : "") + LostPartsText(repair),
                             new JsonObject() {
+                                // (additive, #3499: the parts of the input that the refused result lacks)
+                                ["lost_parts"] = LostPartsJson(repair), ["lost_part_count"] = repair.LostPartsSearched ? repair.LostParts.Count : null,
                                 ["result_reason"] = repair.ResultReason == "" ? null : repair.ResultReason, ["result_code"] = ReasonCode(repair.ResultReason),
                                 ["fallback_reason"] = repair.FallbackReason == "" ? null : repair.FallbackReason,
                                 ["exact_resolve_reason"] = repair.ExactResolveReason == "" ? null : repair.ExactResolveReason,
@@ -317,6 +320,10 @@ namespace g3cli
                     // (additive: the stage that produced the result, and its volume IoU against the input, null unless --measure-result-iou)
                     o["result_path"] = repair.ResultPath.ToString();
                     o["result_volume_iou"] = MeshReport.Num(repair.ResultVolumeIoU);
+                    // (additive, #3248: the surface of the input that the result is known to have lost; the repair stays a success)
+                    AddLosses(o, repair);
+                    string lost = LossWarning(repair);
+                    if (lost != "") warnings.Add(lost);
                     o["solidify_reason"] = repair.SolidifyReason == "" ? null : repair.SolidifyReason;
                     o["used_alpha_wrap"] = repair.UsedAlphaWrap;
                     o["alpha_wrap_triangles"] = repair.AlphaWrapTriangles;
@@ -427,7 +434,58 @@ namespace g3cli
             };
         }
 
-        /// <summary> the short machine code of MeshRobustRepair's ScaleNotFinite, ScaleDisparity, OutsideRange, LostFarPart, LostFarOpenPart, LostSeparatePart, WrapTooCoarse, NestingAmbiguous, ThinShellWrap, SolidifyTooCoarse and WrapPartNotKept reasons, else null (a test checks that every reason constant has one) </summary>
+        /// <summary> result_losses (the flags of MeshRobustRepair.ResultLosses as snake_case names, empty: none known) and the lost shares of the input's area (null: not measured) </summary>
+        internal static void AddLosses(JsonObject o, MeshRobustRepair repair)
+        {
+            var losses = new JsonArray();
+            foreach (MeshRobustRepair.Losses flag in Enum.GetValues<MeshRobustRepair.Losses>()) {
+                if (flag != MeshRobustRepair.Losses.None && repair.ResultLosses.HasFlag(flag))
+                    losses.Add(JsonNamingPolicy.SnakeCaseLower.ConvertName(flag.ToString()));
+            }
+            o["result_losses"] = losses;
+            o["lost_surface_share"] = MeshReport.Num(repair.LostSurfaceShare);
+            o["lost_open_surface_share"] = MeshReport.Num(repair.LostOpenSurfaceShare);
+        }
+
+        /// <summary> the warning for a result that lost surface of the input, "" if none is known </summary>
+        internal static string LossWarning(MeshRobustRepair repair)
+        {
+            bool wall = repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OuterSurface), open = repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OpenSurface);
+            if (!wall && !open)
+                return "";
+            return "the repair lost " + (wall && open ? "surface of a solid (eg a thin wall) and open surface" : wall ? "surface of a solid (eg a thin wall)" : "open surface (eg a sheet)") +
+                " of the input: " + (100 * repair.LostSurfaceShare).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of its area";
+        }
+
+        const int MaxLostPartsListed = 20;
+
+        /// <summary> what a refused repair lacks, for the message: "; 6 separate parts are lost (0.1 % of the surface), 5 open, 1 closed", "" if no part is </summary>
+        internal static string LostPartsText(MeshRobustRepair repair)
+        {
+            int n = repair.LostParts.Count, open = repair.LostParts.Count(p => p.Open), hollow = repair.LostParts.Count(p => p.Hollow);
+            if (n == 0)
+                return "";
+            string percent(double share) { return (100 * share).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " %"; }
+            return "; " + n + (n == 1 ? " separate part is" : " separate parts are") + " lost (" + percent(repair.LostParts.Sum(p => p.AreaShare)) + " of the surface), " +
+                (open == n ? "open" : hollow == n ? "hollow space" : open + hollow == 0 ? "closed"
+                    : string.Join(", ", new[] { open > 0 ? open + " open" : "", n > open + hollow ? n - open - hollow + " closed" : "", hollow > 0 ? hollow + " hollow space" : "" }.Where(s => s != ""))) +
+                " (pieces of fewer than 4 triangles or close to the result are not counted)" +
+                (double.IsNaN(repair.LostSurfaceShare) ? "" : "; " + percent(repair.LostSurfaceShare) + " of the whole surface is gone");
+        }
+
+        /// <summary> the largest lost parts (at most 20, by area): triangles, open, hollow, share of the area, box in the input's coordinates </summary>
+        internal static JsonArray LostPartsJson(MeshRobustRepair repair)
+        {
+            var list = new JsonArray();
+            foreach (MeshRobustRepair.LostPart p in repair.LostParts.OrderByDescending(p => p.AreaShare).Take(MaxLostPartsListed))
+                list.Add(new JsonObject() {
+                    ["triangles"] = p.TriangleIds.Count, ["open"] = p.Open, ["hollow"] = p.Hollow, ["area_share"] = MeshReport.Num(p.AreaShare),
+                    ["min"] = new JsonArray(p.Bounds.Min.x, p.Bounds.Min.y, p.Bounds.Min.z), ["max"] = new JsonArray(p.Bounds.Max.x, p.Bounds.Max.y, p.Bounds.Max.z),
+                });
+            return list;
+        }
+
+        /// <summary> the short machine code of MeshRobustRepair's ScaleNotFinite, ScaleDisparity, OutsideRange, LostFarPart, LostFarOpenPart, LostSeparatePart, LostHollowSpace, WrapTooCoarse, NestingAmbiguous, ThinShellWrap, SolidifyTooCoarse and WrapPartNotKept reasons, else null (a test checks that every reason constant has one) </summary>
         internal static JsonNode ReasonCode(string reason)
         {
             // (MeshRobustRepair appends text to a reason: the code is set where the constant's text is part of it)
@@ -438,6 +496,7 @@ namespace g3cli
             if (reason.Contains(MeshRobustRepair.LostFarPart)) return "lost_far_part";
             if (reason.Contains(MeshRobustRepair.LostFarOpenPart)) return "lost_far_open_part";
             if (reason.Contains(MeshRobustRepair.LostSeparatePart)) return "lost_separate_part";
+            if (reason.Contains(MeshRobustRepair.LostHollowSpace)) return "lost_hollow_space";
             if (reason.Contains(MeshRobustRepair.WrapTooCoarse)) return "wrap_too_coarse";
             if (reason.Contains(MeshRobustRepair.NestingAmbiguous)) return "nesting_ambiguous";
             if (reason.Contains(MeshRobustRepair.ThinShellWrap)) return "thin_shell_wrap";
@@ -476,11 +535,12 @@ namespace g3cli
                 ["evaluation_limit_reached"] = r.EvaluationLimitReached,
                 ["initial_false_contacts"] = r.InitialFalseContacts,
                 ["remaining_false_contacts"] = r.RemainingFalseContacts,
+                ["remaining_crossed_contacts"] = r.RemainingCrossedContacts,
                 ["vertex_removals"] = r.VertexRemovals,
                 // (infinity: no edit was rejected by the bound)
                 ["smallest_rejected_drift"] = double.IsPositiveInfinity(r.SmallestRejectedDrift) ? null : MeshReport.Num(r.SmallestRejectedDrift),
-                // (only where triangles or contacts are left; a component kept for scale disparity or removed has its place in RemainingDefectAt, but is not a defect of this report)
-                ["remaining_defect_at"] = r.RemainingIntersections + r.RemainingDegenerate + r.RemainingFalseContacts > 0 ? MeshReport.Vec(r.RemainingDefectAt) : null,
+                // (only where triangles or contacts are left, crossed ones where they are a defect; a component kept for scale disparity or removed has its place in RemainingDefectAt, but is not a defect of this report)
+                ["remaining_defect_at"] = r.RemainingIntersections + r.RemainingDegenerate + r.RemainingFalseContacts > 0 || (r.RemainingCrossedContacts > 0 && r.IsClean == false) ? MeshReport.Vec(r.RemainingDefectAt) : null,
             };
         }
 
@@ -786,7 +846,7 @@ namespace g3cli
                 "no self-intersecting pair that the input did not have (those of the input stay), about 19x the time of the default on Thingi10K " +
                 "(docs/perf/REMESHER_PHASE2_MEASURED.md); needs min_quality 0.2") { Default = false });
             c.Params.Add(new Param("keep_gaps", ParamType.Boolean, "stay closer to the surface, so that narrow gaps stay open and thin walls keep their thickness " +
-                "(Remesher.KeepNarrowGaps, #2229): about 12% more triangles and time, slightly less regular triangles") { Default = false });
+                "(Remesher.KeepNarrowGaps, #2229): about 12% more triangles and time, slightly less regular triangles; false: off") { Default = true });
             c.Params.Add(new Param("guard_fallback", ParamType.Boolean, "without safe: if the result has a self-intersection that the input did not have, remesh the input again " +
                 "with Remesher.PreventSelfIntersections, within a work budget (GuardedRemesh, #2664); false: no check and no rerun (the result may self-intersect)") { Default = true });
             c.Params.Add(new Param("guard_work_budget", ParamType.Integer, "work budget of the guarded rerun (guard_fallback): exact triangle pair tests of its edge operations " +
@@ -892,6 +952,13 @@ namespace g3cli
                 if (invertingRejected > 0)
                     warnings.Add($"{invertingRejected} of {iterations} passes were rolled back because they turned a closed part " +
                         "inside out (edge length far above the wall thickness?): the result is the state after the last pass that kept the orientation");
+                string percent(double ratio) => MathUtil.IsFinite(ratio) ? $"{100 * ratio:F0} %" : "(none)";
+                RemeshLoss loss = report?.Loss ?? RemeshLoss.Compute(input, mesh, len);
+                if (loss.SurfaceLost)
+                    warnings.Add($"the result has lost part of the input's shape: a point of the input is {loss.InputDistanceFound / len:F2} edge lengths away from it" +
+                        (double.IsNaN(loss.VolumeRatio) ? "" : $", and it has {100 * loss.VolumeRatio:F0} % of the volume") +
+                        (loss.PartsLost == 0 ? "" : $"; the volume (or the area, if open) of {loss.PartsLost} parts changed by more than {100 * RemeshLoss.MaxVolumeChange:F0} %; the worst closed part has {percent(loss.WorstPartVolumeRatio)} of its volume, the worst open one {percent(loss.WorstPartAreaRatio)} of its area") +
+                        "; use a smaller edge length, or --keep-gaps and --crease-angle if they are off");
                 MeshFiles.Write(args.String("output"), mesh, args.Bool("binary"), warnings: warnings);
 
                 var o = new JsonObject() { ["input"] = args.String("input"), ["output"] = args.String("output") };
@@ -905,6 +972,13 @@ namespace g3cli
                 o["sharp_vertices_pinned"] = pinnedSharp;
                 o["thickness_sizing"] = thicknessSizing;
                 o["rejected_passes"] = invertingRejected;
+                o["input_distance_found"] = MathUtil.IsFinite(loss.InputDistanceFound) ? loss.InputDistanceFound : null;
+                o["volume_ratio"] = double.IsNaN(loss.VolumeRatio) ? null : loss.VolumeRatio;
+                o["parts_lost"] = report != null ? loss.PartsLost : null;
+                o["parts_not_measured"] = report != null ? loss.PartsNotMeasured : null;
+                o["worst_part_volume_ratio"] = MathUtil.IsFinite(loss.WorstPartVolumeRatio) ? loss.WorstPartVolumeRatio : null;
+                o["worst_part_area_ratio"] = MathUtil.IsFinite(loss.WorstPartAreaRatio) ? loss.WorstPartAreaRatio : null;
+                o["surface_lost"] = loss.SurfaceLost;
                 o["input_mesh"] = MeshReport.Metrics(input, false);
                 o["mesh"] = MeshReport.Metrics(mesh, args.Bool("self_intersections"));
                 if (args.Bool("deviation"))
@@ -1045,7 +1119,7 @@ namespace g3cli
                 Default = "auto", Enum = new[] { "auto", "cones", "charts", "single" } });
             c.Params.Add(new Param("max_area_distortion", ParamType.Number, "per chart: mean |log(area ratio)| (0 = area preserving)") { Default = 0.25 });
             c.Params.Add(new Param("max_conformal_distortion", ParamType.Number, "per chart: mean conformal distortion s1/s2 (1 = conformal)") { Default = 1.2 });
-            c.Params.Add(new Param("max_charts", ParamType.Integer, "at most this many charts") { Default = 128 });
+            c.Params.Add(new Param("max_charts", ParamType.Integer, "at most this many charts") { Default = 1024 });
             c.Params.Add(new Param("max_normal_angle", ParamType.Number, "charts: largest angle between a triangle normal and its chart normal (degrees)") { Default = 50.0 });
             c.Params.Add(new Param("feature_weight", ParamType.Number, "seams prefer sharp edges (0 = shortest seams)") { Default = 1.0 });
             c.Params.Add(new Param("padding", ParamType.Number, "gap between charts in the unit square, in [0, 0.25); lowered (and reported) if the packer finds no layout with it") { Default = 0.005 });

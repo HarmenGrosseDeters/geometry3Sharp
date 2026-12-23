@@ -95,7 +95,7 @@ namespace g3 {
 			Vector3d vB = mesh.GetVertex(b);
             double edge_len_sqr = vA.DistanceSquared(vB);
             double minEdgeLen, maxEdgeLen;
-            local_edge_lengths(ref vA, ref vB, out minEdgeLen, out maxEdgeLen);
+            edge_lengths(edgeID, ref vA, ref vB, edge_len_sqr, constraint, out minEdgeLen, out maxEdgeLen);
             if (PartEdgeLength != null)
                 cap_by_part(a, b, ref minEdgeLen, ref maxEdgeLen);
 
@@ -126,15 +126,19 @@ namespace g3 {
                 } else if ( collapse_to == a ) {
                     iKeep = a; iCollapse = b;
                     vNewPos = vA;
-                } else if (KeepNarrowGaps)
+                } else if (KeepNarrowGaps) {
                     vNewPos = vB;
-                else
+                    // a vertex on a knife edge stays: the one beside it goes instead. (Most collapses fail in both directions, which costs less to see than the edge)
+                    if (collapse_stays_near(a, b, ref vB, maxEdgeLen) == false && collapse_stays_near(b, a, ref vA, maxEdgeLen) == false)
+                        goto abort_collapse;
+                    if (on_knife_edge(mesh, a) && on_knife_edge(mesh, b) == false) {
+                        iKeep = a; iCollapse = b;
+                        vNewPos = vA;
+                    }
+                } else
                     vNewPos = get_projected_collapse_position(iKeep, vNewPos);
 
-                if (KeepNarrowGaps && collapse_turns_triangle(iCollapse, iKeep, ref vNewPos))
-                    goto abort_collapse;
-
-                if (SeparateSweeps && collapse_creates_long_edge(a, b, ref vNewPos, maxEdgeLen))
+                if (collapse_stays_near(iCollapse, iKeep, ref vNewPos, maxEdgeLen) == false)
                     goto abort_collapse;
 
                 // a collapse must not create a flat triangle (eg two vertices of a straight feature curve joined
@@ -250,6 +254,9 @@ namespace g3 {
                 if (bTryFlip && MinTriangleQuality > 0 && flip_creates_feature_fold(a, b, c, d, t0, t1, maxEdgeLen))
                     bTryFlip = false;
 
+                if (bTryFlip && KeepNarrowGaps && flip_turns_triangle(a, b, c, d))
+                    bTryFlip = false;
+
                 if (bTryFlip && MinCollapseTriangleArea > 0 && flip_area_rejects(ref vA, ref vB, c, d))
                     bTryFlip = false;
 
@@ -345,10 +352,10 @@ namespace g3 {
         bool collapse_creates_long_edge(int a, int b, ref Vector3d vNewPos, double maxEdgeLen)
         {
             double max2 = maxEdgeLen * maxEdgeLen;
-            foreach (int v in mesh.VtxVerticesItr(a))
+            foreach (int v in mesh.VtxVerticesFast(a))
                 if (v != b && mesh.GetVertex(v).DistanceSquared(vNewPos) > max2)
                     return true;
-            foreach (int v in mesh.VtxVerticesItr(b))
+            foreach (int v in mesh.VtxVerticesFast(b))
                 if (v != a && mesh.GetVertex(v).DistanceSquared(vNewPos) > max2)
                     return true;
             return false;
