@@ -406,6 +406,36 @@ namespace geometry3Sharp.Tests
             Assert.Equal(o.OffsetPointsChecked, Run(m, -Ad, true, false, parallel: false, set: x => x.BandTolerance = 1e-4 * Ad).OffsetPointsChecked);
         }
 
+        // what the limit leaves open is known only by its centre: its radius is in the bound. The exact inner box with a hole much smaller than the patches after the limit
+        [Theory]
+        [InlineData(0.12888, 0.11825)]
+        [InlineData(0.1417, 0.1789)]
+        public void HoleBesideTheCentresOfOpenPatches_IsInTheBound(double x, double y)
+        {
+            const double hole = 2e-4;
+            var q = new Vector3d(x, y, 0.1);
+            DMesh3 m = Box(0, 0, 0, 0.3, 0.3, 0.3), result = Box(0.1, 0.1, 0.1, 0.2, 0.2, 0.2);
+            Func<int, double> toQ = (t) => { Index3i v = result.GetTriangle(t); return Math.Sqrt(new DistPoint3Triangle3(q, new Triangle3d(result.GetVertex(v.a), result.GetVertex(v.b), result.GetVertex(v.c))).GetSquared()); };
+            // the longest edge of a triangle near q is split until it is short
+            for (bool split = true; split; ) {
+                split = false;
+                foreach (int t in result.TriangleIndices().ToList()) {
+                    if (!result.IsTriangle(t) || toQ(t) > 2 * hole) continue;
+                    int e = Enumerable.Range(0, 3).Select(i => result.GetTriEdge(t, i)).OrderByDescending(i => { Index2i v = result.GetEdgeV(i); return result.GetVertex(v.a).Distance(result.GetVertex(v.b)); }).First();
+                    Index2i ev = result.GetEdgeV(e);
+                    if (result.GetVertex(ev.a).Distance(result.GetVertex(ev.b)) < 0.2 * hole) continue;
+                    Assert.Equal(MeshResult.Ok, result.SplitEdge(e, out DMesh3.EdgeSplitInfo _));
+                    split = true;
+                }
+            }
+            foreach (int t in result.TriangleIndices().ToList()) if (toQ(t) < hole) result.RemoveTriangle(t, true, false);
+            new DMeshAABBTree3(result, true).FindNearestTriangle(q, out double sq);
+            Assert.InRange(Math.Sqrt(sq), hole, 1.5 * hole);
+            MeshOffset.Cover cover = MeshOffset.cover_offset(m, new DMeshAABBTree3(m, true), result, -0.1, 0.0125, 1e-5, true, () => false);
+            Assert.True(cover.Bound >= Math.Sqrt(sq), $"{Math.Sqrt(sq)} > {cover.Bound}");
+            Assert.True(cover.Bound < 1e-3);
+        }
+
         [Fact]
         public void Cancel_InsideABlock_IsCancelled()
         {
