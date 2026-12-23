@@ -174,6 +174,8 @@ namespace g3cli
                         int unreachedPoly = pvals.Count(v => !double.IsFinite(v));
                         o["distance_statistics"] = DistanceStats(pvals.Where(double.IsFinite).ToList());
                         o["vertices_without_distance"] = unreachedPoly;
+                        o["max_error_bound"] = Val(pg.MaxErrorBound);
+                        o["proven"] = pg.Proven;
                         if (st == PolyhedralGeodesicStatus.PartiallyReached)
                             warnings.Add($"polyhedral geodesic status is {ToSnake(st.ToString())}: some vertices could not be reached within the window limit or lie in disconnected components");
                         if (unreachedPoly > 0)

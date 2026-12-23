@@ -16,7 +16,7 @@ class RunnerTests(unittest.TestCase):
             executable.write_text('#!/bin/sh\nprintf "%s\\n" ' + shlex.quote(payload) + '\nexit ' + str(status) + '\n')
             executable.chmod(0o755)
             return subprocess.run([str(HERE / 'run.sh'), str(base), str(HERE / 'smoke.txt')],
-                                  text=True, capture_output=True)
+                                  text=True, capture_output=True, timeout=600)
 
     def test_success_requires_one_finite_result(self):
         self.assertEqual(self.invoke('Absolute error (exact): 2.220447e-16').returncode, 0)
@@ -31,16 +31,16 @@ class RunnerTests(unittest.TestCase):
     def test_corrupt_download_fails_before_extraction(self):
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory) / 'ocaml-4.14.2.tar.gz').write_bytes(b'corrupt')
-            result = subprocess.run([str(HERE / 'install.sh'), directory], capture_output=True)
+            result = subprocess.run([str(HERE / 'install.sh'), directory], capture_output=True, timeout=600)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse((Path(directory) / 'ocaml-4.14.2').exists())
 
     def test_missing_args_and_tool(self):
-        self.assertEqual(subprocess.run([str(HERE / 'run.sh')], capture_output=True).returncode, 2)
-        self.assertEqual(subprocess.run([str(HERE / 'install.sh')], capture_output=True).returncode, 2)
+        self.assertEqual(subprocess.run([str(HERE / 'run.sh')], capture_output=True, timeout=600).returncode, 2)
+        self.assertEqual(subprocess.run([str(HERE / 'install.sh')], capture_output=True, timeout=600).returncode, 2)
         with tempfile.TemporaryDirectory() as directory:
             self.assertEqual(subprocess.run([str(HERE / 'run.sh'), directory, str(HERE / 'smoke.txt')],
-                                            capture_output=True).returncode, 2)
+                                            capture_output=True, timeout=600).returncode, 2)
 
 
 if __name__ == '__main__':
