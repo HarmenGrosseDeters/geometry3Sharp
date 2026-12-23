@@ -41,7 +41,7 @@ namespace gs
         /// <summary> remesh mesh m in place </summary>
         public RemesherPro(DMesh3 m) : base(m)
         {
-            SeparateSweeps = false;         // (as before #2229: not measured with it)
+            SeparateSweeps = KeepNarrowGaps = false;         // (as before #2229: not measured with it)
         }
 
 
@@ -129,7 +129,8 @@ namespace gs
             bool taken = false;
             modified_edges_lock.Enter(ref taken);
 
-            modified_edges.Add(eid);
+            if (modified_edges != null)         // (null after an undone pass: the next iteration takes all edges)
+                modified_edges.Add(eid);
 
             modified_edges_lock.Exit();
         }
@@ -272,12 +273,14 @@ namespace gs
             //SmoothSpeedT = 0;
             //MinEdgeLength = MinEdgeLength * 0.1;
             //EnableFlips = false;
+            object volumeBefore = begin_unguarded_volume();
             for (int k = 0; k < nTuneIterations; ++k) {
                 if (Cancelled())
                     break;
                 TrackedFaceProjectionPass();
                 //RemeshIteration();
             }
+            end_unguarded_volume(volumeBefore);
 
             SmoothSpeedT = smooth_speed;
             UseFaceAlignedProjection = save_use_face_aligned;
@@ -413,6 +416,12 @@ namespace gs
             if (has_non_finite_vertices())
                 return;
 
+            while (remesh_iteration()) { }      // (RejectInvertingPasses: again without the parts that it turned inside out)
+        }
+
+        // one attempt of RemeshIteration; true: it was undone and has to be repeated
+        bool remesh_iteration()
+        {
             begin_pass();
             object inversionGuard = begin_inversion_guard();
 
@@ -440,7 +449,7 @@ namespace gs
             int processedLastPass = 0;
             foreach (int cur_eid in edgesItr) {
                 if (Cancelled())
-                    return;
+                    return false;
 
                 if (mesh.IsEdge(cur_eid)) {
                     Index2i ev = mesh.GetEdgeV(cur_eid);
@@ -476,7 +485,7 @@ namespace gs
             //System.Console.WriteLine("   flips {0}  splits {1}  collapses {2}", flips, splits, collapes);
 
             if (Cancelled())
-                return;
+                return false;
 
             beforeSmoothing = null;
             begin_smooth();
@@ -487,7 +496,7 @@ namespace gs
             end_smooth();
 
             if (Cancelled())
-                return;
+                return false;
 
             begin_project();
             if (ProjectionTarget != null && ProjectionMode == TargetProjectionMode.AfterRefinement) {
@@ -505,6 +514,7 @@ namespace gs
 
             end_inversion_guard(inversionGuard);
             end_pass();
+            return repeatPass;
         }
 
 
@@ -728,12 +738,19 @@ namespace gs
             // under min/max edge length thresholds
             gParallel.ForEachSmall(mesh.VertexIndices(), (vID) => {
                 vModifiedV[vID] = false;
-                if (!(vBufferVWeights[vID] > 0))     // (weights are areas: no absolute threshold)
-                    return;
                 if (vertex_is_constrained(vID))
                     return;
                 if (VertexControlF != null && (VertexControlF(vID) & VertexControl.NoProject) != 0)
                     return;
+                if (!(vBufferVWeights[vID] > 0)) {   // (weights are areas: no absolute threshold)
+                    // the target faces the other way everywhere around the vertex, eg because it was smoothed past the middle of a thin wall: no projection
+                    // brings it back, so the smoothing step is taken back as for a refused projection (#3338)
+                    if (beforeSmoothing != null && beforeSmoothing.TryGetValue(vID, out Vector3d was)) {
+                        vModifiedV[vID] = true;
+                        vBufferV[vID] = was;
+                    }
+                    return;
+                }
 
                 Vector3d curpos = mesh.GetVertex(vID);
                 Vector3d projPos = vBufferV[vID] / vBufferVWeights[vID];
@@ -759,7 +776,7 @@ namespace gs
 
 
             // update vertices
-            ApplyVertexBuffer(true);
+            apply_projection_buffer(true);
         }
 
 

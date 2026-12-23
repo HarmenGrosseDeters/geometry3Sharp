@@ -30,6 +30,23 @@ The funnel (shortest path through a sequence of triangles, with an apex and two 
 
 ---
 
+## 2D straight skeleton and roof generation (`StraightSkeleton2d`, `PolygonRoofGenerator`, `StraightSkeleton2dKernel`)
+
+Implemented strictly from published academic papers and own exact-algebraic derivations; no third-party implementation was read or ported. In particular, CGAL's `Straight_skeleton_2` (GPL), GEOS (LGPL), Triangle / Triangle.NET, and Surfer / Surfer2 were never opened. Design and verification details: [design/STRAIGHT_SKELETON_2D.md](../design/STRAIGHT_SKELETON_2D.md).
+
+| Part | Source |
+|---|---|
+| Straight skeleton definition, roof model (height equals perpendicular distance to each input edge line), monotone faces, and shrinking wavefront for polygons with holes | O. Aichholzer, F. Aurenhammer, D. Alberts, B. Gärtner, *A Novel Type of Skeleton for Polygons*, J. Universal Computer Science 1(12), 1995; O. Aichholzer, F. Aurenhammer, *Straight Skeletons for General Polygonal Figures in the Plane*, COCOON 1996 (LNCS 1090), pp. 117–126 |
+| Event-driven SLAV (Sets of Lists of Active Vertices) wavefront formulation and analysis of its known bugs (reflex-reflex collisions, phantom splits, simultaneous multi-way events, wrong split-edge selection) | P. Felkel, Š. Obdržálek, *Straight Skeleton Implementation*, SCCG 1998, pp. 210–218; M. Tănase, R. C. Veltkamp, *Polygon Decomposition Based on the Straight Line Skeleton*, SoCG 2003, pp. 58–67 |
+| Exact multi-way simultaneous event clustering, cyclic wavefront reconnection around a simultaneous vertex, and roof-plane event formulation (no triangulation-maintained kinetic wavefront) | S. Huber, M. Held, *Theoretical and Practical Results on Straight Skeletons of Polygons with Holes*, SoCG 2011, pp. 171–178; S. Huber, M. Held, *A Fast Straight-Skeleton Algorithm Based on Generalized Motorcycle Graphs*, IJCGA 22(5), 2012, pp. 471–498; P. Palfrader, M. Held, S. Huber, *On Computing Straight Skeletons by Means of Kinetic Triangulations*, ESA 2012 (LNCS 7501), pp. 766–777 |
+| Ignoring 180-degree collinear vertices during wavefront propagation by unifying coplanar wavefront segments, paired with exact post-propagation perpendicular chord resolution (`#3451`) | M. Held, P. Palfrader, *Straight Skeletons with Additive and Multiplicative Weights and Their Application to the Algorithmic Generation of Roofs and Terrains*, arXiv:1604.03362, 2016 (paper read; no code read or ported); own exact zero-nested-radical ray-exit predicates, single-rounding `CutHitExact`, and Besicovitch rational cancellation |
+| Exact zero-test of sums of square roots via square-class reduction and linear independence over $\mathbb{Q}$ (used when certified `ExactInterval` and Stage-0 128-bit bounds straddle zero) | A. S. Besicovitch, *On the linear independence of fractional powers of integers*, J. London Math. Soc. s1-15(1), 1940, pp. 3–6; own formulation of the power-of-two / Sterbenz roof-plane representation, 128-bit cached square-root Stage-0 fast-exact filter, and adaptive `IntegerSqrt` interval refinement |
+| Simple-polygon ear-clipping with exact two-phase diagonal flipping (area-floor rescue + area-guarded Delaunay `InCircle`), optimal $O(n^3)$ max-min-area polygon triangulation DP fallback, and hole-to-outer bridging for bottom/flat-top caps | G. T. Klincsek, *Minimal triangulations of polygonal domains*, Annals of Discrete Mathematics 9, 1980, pp. 121–123; D. Eberly, *Triangulation by Ear Clipping* (visibility-vertex hole bridging, algorithm description only, no code read); own certified `<= 4*Slope*ulp + 2*ulp` internal micro-edge contraction |
+
+Patent check: the foundational straight skeleton and SLAV wavefront algorithms were published in 1995–1998 and Klincsek's DP in 1980, so any patents on them have expired by age; Huber & Held (2011/2012) is academic literature and no patent search hit is known (2026-12-22, not a formal patent database search).
+
+---
+
 ## Willmore fairing
 
 K. Crane, U. Pinkall and P. Schröder, *Robust Fairing via Conformal Curvature Flow*, ACM TOG 32(4), 2013. The authors describe a curvature-space formulation with fixed connectivity. The ring-torus study uses its own restricted radius descent and the library's mixed-area curvature estimator. [Authors’ publication summary](https://www.cs.cmu.edu/~kmcrane/Projects/ConformalWillmoreFlow/)
@@ -606,6 +623,13 @@ Own code, written after the reference below; papers only, no external code read 
 | Inside cells: winding number by walking over the cells and counting input triangles crossed | own; the definition as in A. Jacobson, L. Kavan, O. Sorkine-Hornung, *Robust inside-outside segmentation using generalized winding numbers*, ACM TOG 32(4), 2013 |
 | Point insertion on faces and edges in the improver | B. M. Klingner, J. R. Shewchuk, *Aggressive tetrahedral mesh improvement*, IMR 16, 2007 |
 
+## Tets within a tolerance of the input (`MeshTetrahedralization.SurfaceTolerance`, #2964)
+
+| Part | Source |
+|---|---|
+| The surface may move within a small envelope, so that slivers at it can be cured | idea from Y. Hu, T. Schneider, B. Wang, D. Zorin, D. Panozzo, *Fast tetrahedral meshing in the wild*, ACM TOG 39(4), 2020; paper only, its code was run as a black box for comparison and not read |
+| Everything else | own parts of the library: exact union, `Reducer` and `RemeshQualityPass` within a tolerance, `KeepInputSurface`, `TriangleDeviationBounds` |
+
 ## Exact CDT reference for tetrahedral meshing (`benchmarks/TetCdtReference`, #2736)
 
 | Part | Source |
@@ -638,6 +662,7 @@ Implemented from published papers only; **no external code read or ported**. Reu
 |---|---|
 | Collision-aware concavity `max(H_b, k * R_v)`, MCTS look-ahead cutting-plane search (Algorithm 2), ternary plane refinement, and greedy hull merging | X. Wei, M. Liu, Z. Ling, H. Su, *Approximate Convex Decomposition for 3D Meshes with Collision-Aware Concavity and Tree Search* (CoACD), ACM TOG 41(4), SIGGRAPH 2022, arXiv:2205.02961 |
 | Axis-aligned hierarchical plane decomposition baseline and vertex-capped bounding hull concept | K. Mamou, E. Lengyel, A. Peters, *Volumetric Hierarchical Approximate Convex Decomposition* (V-HACD), Game Engine Gems 3, 2016 |
+| Search score with the total excess volume of the hulls, a term for the section area and one for the balance of the volumes (#3130) | own choice after measurements ([CONVEX_DECOMPOSITION.md](../design/CONVEX_DECOMPOSITION.md) section 5); volume, balance and symmetry terms as such are known from V-HACD (row above) |
 | Concave-edge cutting-plane proposals for ACD | D. Thul, S. Ladický, M. Pollefeys, *Approximate Convex Decomposition and Transfer for Animated Meshes*, ACM TOG 37(6), 2018 |
 | Exact 3D Quickhull (reused via `g3.ConvexHull3`) | C. B. Barber, D. P. Dobkin, H. Huhdanpaa, *The Quickhull Algorithm for Convex Hulls*, ACM TOMS 22(4):469-483, 1996 |
 | Certified boundary Hausdorff distance (`MeshHausdorffDistance.CertifiedUpper`) | L. Sacht, A. Jacobson, *Cascading Upper Bounds for Triangle Soup Pompeiu-Hausdorff Distance*, SGP 2024 |

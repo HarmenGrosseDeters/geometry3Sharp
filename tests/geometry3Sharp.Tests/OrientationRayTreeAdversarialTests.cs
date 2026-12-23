@@ -586,34 +586,43 @@ namespace geometry3Sharp.Tests
             foreach (int t in m.TriangleIndices()) Assert.Equal(result[0].GetTriangle(t), result[1].GetTriangle(t));
         }
 
-        // coordinates near the limits of the doubles: sums of box faces and extents overflow
-        [Theory]
-        [InlineData(0)]
-        [InlineData(1)]
-        [InlineData(2)]
-        [InlineData(3)]
-        public void HugeCoordinates_TheBuildEnds_AndTheHitsAreThePlainTrees(int kind)
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+OrientationRayTreeAdversarialTests.`) still select them
+        public class WallClock
         {
-            var m = new DMesh3(true, false, false, false); var r = new Random(2);
-            void Add(Vector3d a, Vector3d b, Vector3d c) { m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(b), m.AppendVertex(c)); }
-            for (int i = 0; i < 300; ++i) { Vector3d a = RandUnit(r) * 10, u = RandUnit(r); Add(a, a + 20 * u, a + 10 * u + 1e-3 * u.Cross(RandUnit(r))); }
-            if (kind == 0) Add(new Vector3d(-1e308, 0, 0), new Vector3d(1e308, 0, 0), new Vector3d(0, 1, 0));
-            if (kind == 1) foreach (double x in new[] { -1.5e308, 1.5e308 }) Add(new Vector3d(x, 0, 0), new Vector3d(x, 1, 0), new Vector3d(x, 0, 1));
-            if (kind == 2) Add(new Vector3d(-1e300, 0, 0), new Vector3d(1e300, 0, 0), new Vector3d(0, 1, 0));
-            if (kind == 3) for (int i = 0; i < 9; ++i) Add(new Vector3d(1.7e308, i, 0), new Vector3d(1.79e308, i, 0), new Vector3d(1.7e308, i, 1));
-            int[] order = m.TriangleIndices().ToArray();
-            var build = System.Threading.Tasks.Task.Run(() => new OrientationRayTree(m, order));
-            Assert.True(build.Wait(20000), "the build does not end");
-            var plain = new DMeshAABBTree3(m, true);
-            int hits = 0;
-            for (int i = 0; i < 300; ++i) {
-                m.GetTriInfo(i, out Vector3d n, out _, out Vector3d c); n.Normalize();
-                var ray = new Ray3d(c - 100 * n, n);
-                int hit = build.Result.FindNearestHit(ray);
-                Assert.Equal(plain.FindNearestHitTriangle(ray), hit);
-                if (hit >= 0) hits++;
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class OrientationRayTreeAdversarialTests
+            {
+                // coordinates near the limits of the doubles: sums of box faces and extents overflow
+                [Theory]
+                [InlineData(0)]
+                [InlineData(1)]
+                [InlineData(2)]
+                [InlineData(3)]
+                public void HugeCoordinates_TheBuildEnds_AndTheHitsAreThePlainTrees(int kind)
+                {
+                    var m = new DMesh3(true, false, false, false); var r = new Random(2);
+                    void Add(Vector3d a, Vector3d b, Vector3d c) { m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(b), m.AppendVertex(c)); }
+                    for (int i = 0; i < 300; ++i) { Vector3d a = RandUnit(r) * 10, u = RandUnit(r); Add(a, a + 20 * u, a + 10 * u + 1e-3 * u.Cross(RandUnit(r))); }
+                    if (kind == 0) Add(new Vector3d(-1e308, 0, 0), new Vector3d(1e308, 0, 0), new Vector3d(0, 1, 0));
+                    if (kind == 1) foreach (double x in new[] { -1.5e308, 1.5e308 }) Add(new Vector3d(x, 0, 0), new Vector3d(x, 1, 0), new Vector3d(x, 0, 1));
+                    if (kind == 2) Add(new Vector3d(-1e300, 0, 0), new Vector3d(1e300, 0, 0), new Vector3d(0, 1, 0));
+                    if (kind == 3) for (int i = 0; i < 9; ++i) Add(new Vector3d(1.7e308, i, 0), new Vector3d(1.79e308, i, 0), new Vector3d(1.7e308, i, 1));
+                    int[] order = m.TriangleIndices().ToArray();
+                    var build = System.Threading.Tasks.Task.Run(() => new OrientationRayTree(m, order));
+                    Assert.True(build.Wait(20000), "the build does not end");
+                    var plain = new DMeshAABBTree3(m, true);
+                    int hits = 0;
+                    for (int i = 0; i < 300; ++i) {
+                        m.GetTriInfo(i, out Vector3d n, out _, out Vector3d c); n.Normalize();
+                        var ray = new Ray3d(c - 100 * n, n);
+                        int hit = build.Result.FindNearestHit(ray);
+                        Assert.Equal(plain.FindNearestHitTriangle(ray), hit);
+                        if (hit >= 0) hits++;
+                    }
+                    Assert.True(hits > 250);
+                }
             }
-            Assert.True(hits > 250);
         }
 
         // the smallest triangles that are split (below about 2^-268 their computed area is 0): the boxes of the slabs still cover them

@@ -766,6 +766,63 @@ class DocsOnly(unittest.TestCase):
         self.assertIn('else state=failure', text)
 
 
+class BenchmarkAnalysisStep(unittest.TestCase):
+    """the step "Test the benchmark analysis" of the job linux-tools hung once until the job's limit (2026-12-23, PR 3400) and left no
+    log: every program a test of that step starts has a time limit, so a repeat fails there and names the test"""
+
+    def test_every_program_started_by_the_step_has_a_time_limit(self):
+        import ast, glob
+        with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
+            step = f.read().split("- name: Test the benchmark analysis")[1].split("\n  # ")[0]
+        files = [s for s in re.findall(r"python3 (\S+\.py)", step)]
+        for folder, pattern in re.findall(r"discover -s (\S+) -p '(\S+)'", step):
+            files += [os.path.relpath(p, ROOT) for p in glob.glob(os.path.join(ROOT, folder, pattern))]
+        self.assertGreater(len(set(files)), 15)
+        untimed = []
+        for path in sorted(set(files)):
+            with open(os.path.join(ROOT, path), encoding="utf-8") as f:
+                tree = ast.parse(f.read())
+            for n in ast.walk(tree):
+                if (isinstance(n, ast.Call) and ast.unparse(n.func) in ("subprocess.run", "subprocess.call", "subprocess.check_call",
+                                                                       "subprocess.check_output")
+                        and not any(k.arg == "timeout" for k in n.keywords)):
+                    untimed.append(f"{path}:{n.lineno}")
+        self.assertEqual([], untimed)
+
+
+class Z3PilotPaths(unittest.TestCase):
+    """.github/workflows/z3-pilot.yml runs when a source that a proof reads changes (2026-12-23: four such files started no run)"""
+
+    def test_every_source_of_a_proof_contract_starts_the_z3_run(self):
+        import glob, subprocess
+        files = set(subprocess.run(["git", "-C", ROOT, "ls-files", "*.cs", "*.spec"], capture_output=True, text=True, check=True,
+                                   timeout=60).stdout.splitlines())
+        by_name = {}
+        for f in files:
+            by_name.setdefault(os.path.basename(f), []).append(f)
+        sources = {}
+        for path in glob.glob(os.path.join(ROOT, "tools", "Z3Pilot", "*.py")):
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            # every quoted name of a source, however the path around it is built: by its path, else every file of that name
+            for name in re.findall(r"""['"]([\w./-]+\.(?:cs|spec))['"]""", text):
+                for source in [name] if name in files else by_name.get(os.path.basename(name), []):
+                    sources.setdefault(source, os.path.basename(path))
+        self.assertGreater(len(sources), 40)
+        with open(os.path.join(ROOT, ".github", "workflows", "z3-pilot.yml"), encoding="utf-8") as f:
+            paths = f.read().split("    paths:\n")[1].split("workflow_dispatch")[0]
+        patterns = [re.escape(p).replace(r"\*\*", ".*").replace(r"\*", "[^/]*") for p in re.findall(r"^\s*- '([^']+)'", paths, re.M)]
+        missing = [f"{s} (read by {by})" for s, by in sorted(sources.items()) if not any(re.fullmatch(p, s) for p in patterns)]
+        self.assertEqual([], missing)
+
+        # check_pilot_obligations.read_source reads the sources it names together with their partial files: a split adds such a file
+        with open(os.path.join(ROOT, "tools", "Z3Pilot", "check_pilot_obligations.py"), encoding="utf-8") as f:
+            stems = [n[:-3] for n in re.findall(r"""['"]([\w./-]+\.cs)['"]""", f.read()) if n in files]
+        self.assertGreater(len(stems), 1)
+        parts = [s for s in sorted(files) if any(s.startswith(stem + ".") for stem in stems)]
+        self.assertEqual([], [s for s in parts if not any(re.fullmatch(p, s) for p in patterns)])
+
+
 class Quick(unittest.TestCase):
     def _net48_builds_bytes(self):
         import io
@@ -831,6 +888,58 @@ class Quick(unittest.TestCase):
         r = self.quick("demos/G3Demos/Demos/RepairDemo.cs")
         self.assertNotIn("ShapesTests", r["classes"])
         self.assertFalse(r["broad"])
+
+    def pair(self, use="Widget w;"):
+        """Widget, used by the library class Gadget, which has tests of its own that do not name Widget"""
+        self.write("mesh_ops/Widget.cs", "namespace g3 { public class Widget { } }\n")
+        self.write("mesh_ops/Gadget.cs", "namespace g3 { public class Gadget { void F() { %s } } }\n" % use)
+        self.write(c.TEST_DIR + "GadgetCacheTests.cs", self.case("GadgetCacheTests", "new Gadget();"))
+
+    def test_the_own_tests_of_a_library_user_run(self):
+        # (2026-12-23, #3467: a change to PointCloudNormals did not run PointCloudSurface's tests, and two of them failed)
+        self.pair()
+        self.write(c.TEST_DIR + "ScenarioTests.cs", self.case("ScenarioTests", "Gadget g;"))
+        r = self.quick("mesh_ops/Widget.cs")
+        self.assertIn("GadgetCacheTests", r["classes"])
+        self.assertEqual(["GadgetCacheTests"], r["indirect"])   # (the classes named after the user, not every test that names it)
+
+    def test_a_user_without_tests_named_after_it_runs_the_tests_that_name_it(self):
+        self.write("mesh_ops/Widget.cs", "namespace g3 { public class Widget { } }\n")
+        self.write("mesh_ops/Gadget.cs", "namespace g3 { public class Gadget { Widget w; } }\n")
+        self.write(c.TEST_DIR + "ScenarioTests.cs", self.case("ScenarioTests", "Gadget g;"))
+        self.assertIn("ScenarioTests", self.quick("mesh_ops/Widget.cs")["classes"])
+
+    def test_a_type_named_only_in_a_comment_is_not_a_use(self):
+        self.pair(use="/// <see cref=\"Widget\"/> // a Widget\n")
+        self.assertNotIn("GadgetCacheTests", self.quick("mesh_ops/Widget.cs")["classes"])
+
+    def test_indirect_users_are_followed_one_level(self):
+        self.pair()
+        self.write("mesh_ops/Third.cs", "namespace g3 { public class Third { Gadget g; } }\n")
+        self.write(c.TEST_DIR + "ThirdTests.cs", self.case("ThirdTests", "new Third();"))
+        self.assertNotIn("ThirdTests", self.quick("mesh_ops/Widget.cs")["classes"])
+
+    def test_a_type_with_many_library_users_leaves_them_to_the_full_run(self):
+        self.pair()
+        for i in range(c.MAX_LIBRARY_USERS - 1):
+            self.write("mesh_ops/User%d.cs" % i, "namespace g3 { public class User%d { Widget w; } }\n" % i)
+        self.assertIn("GadgetCacheTests", self.quick("mesh_ops/Widget.cs")["classes"])       # (exactly the limit)
+        self.write("mesh_ops/OneMore.cs", "namespace g3 { public class OneMore { Widget w; } }\n")
+        r = self.quick("mesh_ops/Widget.cs")
+        self.assertNotIn("GadgetCacheTests", r["classes"])
+        self.assertIn("left to the full run", c.quick_summary(r))
+
+    def test_the_point_cloud_pair_of_3467(self):
+        r = c.quick_tests(["mesh_ops/PointCloudNormals.cs"])
+        self.assertIn("PointCloudSurfaceNodeCacheTests", r["classes"])
+        self.assertIn("PointCloudSurfaceTests", r["classes"])
+
+    def test_indirect_classes_never_push_the_windows_filters_to_the_smoke_set(self):
+        many = [f"Class{i:04d}Tests" for i in range(800)]
+        for f in (c.net48_filter("pr", ["ATests"] + many, (), many), c.platform_filter(["ATests"] + many, (), many)):
+            self.assertLessEqual(len(f), c.MAX_WINDOWS_FILTER_CHARS)
+            self.assertIn(".ATests.", f)
+            self.assertNotIn("Class0000Tests", f)
 
     def test_a_partial_library_file_counts_for_its_class(self):
         self.write("mesh_ops/WidgetIncremental.cs", "namespace g3 { public partial class Widget { } }\n")

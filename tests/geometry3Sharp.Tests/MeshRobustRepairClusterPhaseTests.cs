@@ -42,55 +42,67 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        [Fact]
-        public void ClusterRepair_RecordsClustersPhase_AndPhasesAddUp()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+MeshRobustRepairClusterPhaseTests.`) still select them
+        public class WallClock
         {
-            DMesh3 scene = MeshRobustRepairFarPartSolidifyTests.PlateScene(2);
-            var rr = PlateRr(new DMesh3(scene));
-            var sw = Stopwatch.StartNew();
-            bool ok = rr.Apply();
-            long total = sw.ElapsedMilliseconds;
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class MeshRobustRepairClusterPhaseTests
+            {
+                readonly ITestOutputHelper o;
+                public MeshRobustRepairClusterPhaseTests(ITestOutputHelper o) { this.o = o; }
 
-            var ph = rr.PhaseMilliseconds;
-            string keys = string.Join(", ", ph.Keys);
-            o.WriteLine($"ok={ok} clusters={rr.ClusterCount} hash={HashMesh(rr.Mesh)} phases=[{keys}]");
-            Assert.True(ok, rr.ResultReason);
-            Assert.Equal("", rr.ResultReason);
-            ResultChecks.AssertClosed(rr.Mesh);
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(rr.Mesh));
-            Assert.Equal(2, rr.ClusterCount);
-            Assert.True(ph.TryGetValue("clusters", out long clustersMs), $"clusters missing: {keys}");
-            Assert.True(clustersMs >= 0, $"clusters={clustersMs}");
-            MeshRobustRepairFinalPhasesTests.AssertPhasesAddUp(rr, total, () => PlateRr(new DMesh3(scene)));
+                [Fact]
+                public void ClusterRepair_RecordsClustersPhase_AndPhasesAddUp()
+                {
+                    DMesh3 scene = MeshRobustRepairFarPartSolidifyTests.PlateScene(2);
+                    var rr = PlateRr(new DMesh3(scene));
+                    var sw = Stopwatch.StartNew();
+                    bool ok = rr.Apply();
+                    long total = sw.ElapsedMilliseconds;
 
-            var second = PlateRr(new DMesh3(scene));
-            Assert.True(second.Apply());
-            Assert.True(second.PhaseMilliseconds.ContainsKey("clusters"));
-            Assert.Equal("", Invariance.Difference(rr.Mesh, second.Mesh));
-            Assert.Equal("070778D57DD817BB5BF990C7480880425246CDF542B38C19598077A4F980FDF9", HashMesh(rr.Mesh));
-        }
+                    var ph = rr.PhaseMilliseconds;
+                    string keys = string.Join(", ", ph.Keys);
+                    o.WriteLine($"ok={ok} clusters={rr.ClusterCount} hash={HashMesh(rr.Mesh)} phases=[{keys}]");
+                    Assert.True(ok, rr.ResultReason);
+                    Assert.Equal("", rr.ResultReason);
+                    ResultChecks.AssertClosed(rr.Mesh);
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(rr.Mesh));
+                    Assert.Equal(2, rr.ClusterCount);
+                    Assert.True(ph.TryGetValue("clusters", out long clustersMs), $"clusters missing: {keys}");
+                    Assert.True(clustersMs >= 0, $"clusters={clustersMs}");
+                    MeshRobustRepairFinalPhasesTests.AssertPhasesAddUp(rr, total, () => PlateRr(new DMesh3(scene)));
 
-        [Fact]
-        public void ClusterRepair_StoppedEarly_StillRecordsClustersPhase()
-        {
-            var rr = PlateRr(MeshRobustRepairFarPartSolidifyTests.PlateScene(2));
-            rr.MaxClusterCountedWorkForTests = 1;
-            var sw = Stopwatch.StartNew();
-            bool ok = rr.Apply();
-            long total = sw.ElapsedMilliseconds;
+                    var second = PlateRr(new DMesh3(scene));
+                    Assert.True(second.Apply());
+                    Assert.True(second.PhaseMilliseconds.ContainsKey("clusters"));
+                    Assert.Equal("", Invariance.Difference(rr.Mesh, second.Mesh));
+                    Assert.Equal("070778D57DD817BB5BF990C7480880425246CDF542B38C19598077A4F980FDF9", HashMesh(rr.Mesh));
+                }
 
-            var ph = rr.PhaseMilliseconds;
-            string keys = string.Join(", ", ph.Keys);
-            Assert.False(ok);
-            Assert.Equal(MeshRobustRepair.ClusterStops.WorkCap, rr.ClusterStop);
-            Assert.Equal(0, rr.ClusterCount);
-            Assert.True(ph.TryGetValue("clusters", out long clustersMs), $"clusters missing: {keys}");
-            Assert.True(clustersMs >= 0, $"clusters={clustersMs}");
-            MeshRobustRepairFinalPhasesTests.AssertPhasesAddUp(rr, total, () => {
-                var again = PlateRr(MeshRobustRepairFarPartSolidifyTests.PlateScene(2));
-                again.MaxClusterCountedWorkForTests = 1;
-                return again;
-            });
+                [Fact]
+                public void ClusterRepair_StoppedEarly_StillRecordsClustersPhase()
+                {
+                    var rr = PlateRr(MeshRobustRepairFarPartSolidifyTests.PlateScene(2));
+                    rr.MaxClusterCountedWorkForTests = 1;
+                    var sw = Stopwatch.StartNew();
+                    bool ok = rr.Apply();
+                    long total = sw.ElapsedMilliseconds;
+
+                    var ph = rr.PhaseMilliseconds;
+                    string keys = string.Join(", ", ph.Keys);
+                    Assert.False(ok);
+                    Assert.Equal(MeshRobustRepair.ClusterStops.WorkCap, rr.ClusterStop);
+                    Assert.Equal(0, rr.ClusterCount);
+                    Assert.True(ph.TryGetValue("clusters", out long clustersMs), $"clusters missing: {keys}");
+                    Assert.True(clustersMs >= 0, $"clusters={clustersMs}");
+                    MeshRobustRepairFinalPhasesTests.AssertPhasesAddUp(rr, total, () => {
+                        var again = PlateRr(MeshRobustRepairFarPartSolidifyTests.PlateScene(2));
+                        again.MaxClusterCountedWorkForTests = 1;
+                        return again;
+                    });
+                }
+            }
         }
 
         [Fact]

@@ -679,7 +679,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ARoundingRefusal_IsAnswered_AndAnEmptyResultOfItIsRejected()
         {
-            List<DMesh3> inputs = SolidBooleanPipelineInputGridTests.Fragment();
+            List<DMesh3> inputs = SolidBooleanPipelineInputGridTests.RefusedFragment();
             var off = new SolidBooleanPipeline(inputs, Ops.Difference) { AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None };
             Assert.False(off.Compute());
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, off.BooleanStatus);
@@ -745,7 +745,7 @@ namespace geometry3Sharp.Tests
         public void ARunThatFailsAgain_LeavesTheAdviceOfTheFirstRoundingRefusal()
         {
             // (the place and the counts of the first rounding are in the advice; the run with the repaired inputs stops at its budget, before any rounding)
-            SolidBooleanPipeline Pipe() => new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.Fragment(), Ops.Difference) { AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None };
+            SolidBooleanPipeline Pipe() => new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.RefusedFragment(), Ops.Difference) { AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None };
             string Text(SolidBooleanPipeline p) => string.Join("\n", p.Report.Remediations.Select(r => r.ActionId + " " + r.TargetInput + " " + r.Risk + " " + r.HasWitnessPoint + r.WitnessPoint + string.Join(",", r.ParameterDelta) + string.Join(",", r.Metrics)));
             SolidBooleanPipeline off = Pipe(), on = Pipe();
             Assert.False(off.Compute());

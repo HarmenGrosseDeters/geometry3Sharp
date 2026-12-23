@@ -166,7 +166,12 @@ static class Program
         var st = op.ResultStatus;
         row[p + "status"] = st.ToString();
         row[p + "cell"] = op.UsedCellSize;
-        if (p == "") row["dense_nodes"] = DenseNodes(input, signedDistance);
+        if (p == "") {
+            row["dense_nodes"] = DenseNodes(input, signedDistance);
+            // MeshOffset computes a part around the origin where a coordinate of its centre is beyond 16 extents; the way back then adds a rounding to its bounds
+            AxisAlignedBox3d b = input.CachedBounds;
+            row["centre_over_extent"] = b.Center.Abs.Max / Math.Max(b.MaxDim, Math.Abs(signedDistance));
+        }
         foreach (var kv in op.PhaseMilliseconds) row[p + "ms_" + kv.Key.Replace('.', '_').Replace(' ', '_')] = kv.Value;
         string verdict;
         if (st == MeshOffset.Status.Empty) verdict = "empty";
@@ -199,6 +204,8 @@ static class Program
             if (!op.SelfIntersectionFree) defects.Add("intersecting");
             row[p + "surface_complete"] = op.SurfaceComplete;
             row[p + "missing_points"] = op.MissingPoints;
+            row[p + "missing_thin_points"] = op.MissingThinPoints;
+            row[p + "missing_thin_distance_over_d"] = op.MissingThinDistance / dd;
             row[p + "missing_distance_over_d"] = op.MissingDistance / dd;
             row[p + "missing_bound_over_d"] = op.MissingBound / dd;
             bool band = op.BandCertified || op.UncertifiedTriangles == 0;      // (the certificate needs both: the result near the offset surface, and all of that surface there)

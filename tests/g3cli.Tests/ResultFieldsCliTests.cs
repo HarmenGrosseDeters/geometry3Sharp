@@ -114,6 +114,48 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Repair_ARefusal_NamesTheLostParts()
+        {
+            // a box without one side and two loose open sheets apart: refused, as the sheets have no place in a solid
+            DMesh3 a = TestMeshes.CubeMesh(Vector3d.Zero);
+            foreach (int t in a.TriangleIndices().Take(2).ToList())
+                a.RemoveTriangle(t, true, false);
+            a = new DMesh3(a, true);
+            foreach (var (x, radius) in new[] { (-4.0, 0.01), (4.0, 0.02) }) {
+                int o = a.AppendVertex(new Vector3d(x, 3, 3));
+                var v = Enumerable.Range(0, 8).Select(i => a.AppendVertex(new Vector3d(x + radius * Math.Cos(Math.PI * i / 4), 3 + radius * Math.Sin(Math.PI * i / 4), 3))).ToArray();
+                for (int i = 0; i < 8; ++i)
+                    a.AppendTriangle(o, v[i], v[(i + 1) % 8]);
+            }
+            string input = m.Path_("loose.obj");
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, a, WriteOptions.Defaults).code);
+            var (exit, r) = Run("repair", input, m.Path_("loose_out.obj"), "--compact");
+            Assert.Equal(ResultCodes.ExitCode("operation_failed"), exit);
+            Assert.Equal("lost_far_open_part", S(r["result_code"]));
+            Assert.Equal(2, I(r["lost_part_count"]));
+            var parts = r["lost_parts"].AsArray();
+            Assert.Equal(2, parts.Count);
+            Assert.All(parts, p => Assert.True(B(p["open"])));
+            Assert.True(D(parts[0]["area_share"]) > D(parts[1]["area_share"]));      // the largest first
+            Assert.Equal(3.98, D(parts[0]["min"][0]), 6);
+            Assert.Equal(-3.99, D(parts[1]["max"][0]), 6);
+            Assert.Contains("; 2 separate parts are lost (", r.ToJsonString());
+            Assert.Contains("of the surface), open", r.ToJsonString());
+            // at most 20 are listed, all are counted
+            DMesh3 many = a;
+            for (int k = 0; k < 21; ++k) {
+                int o = many.AppendVertex(new Vector3d(-9 - k, 3, 3));
+                var v = Enumerable.Range(0, 6).Select(i => many.AppendVertex(new Vector3d(-9 - k + 0.02 * Math.Cos(Math.PI * i / 3), 3 + 0.02 * Math.Sin(Math.PI * i / 3), 3))).ToArray();
+                for (int i = 0; i < 6; ++i)
+                    many.AppendTriangle(o, v[i], v[(i + 1) % 6]);
+            }
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, many, WriteOptions.Defaults).code);
+            (_, r) = Run("repair", input, m.Path_("loose_out.obj"), "--compact");
+            Assert.Equal(23, I(r["lost_part_count"]));
+            Assert.Equal(20, r["lost_parts"].AsArray().Count);
+        }
+
+        [Fact]
         public void Repair_AndQa_SayThatAnOpenSheetIsLost()
         {
             // a cube [-1,1]^3 with an open sheet through its face x = 1: no solid keeps the sheet
@@ -327,6 +369,7 @@ namespace g3cli.Tests
             Assert.Equal("lost_far_part", S(Commands.ReasonCode(MeshRobustRepair.LostFarPart)));
             Assert.Equal("lost_far_open_part", S(Commands.ReasonCode(MeshRobustRepair.LostFarOpenPart)));
             Assert.Equal("lost_separate_part", S(Commands.ReasonCode(MeshRobustRepair.LostSeparatePart)));
+            Assert.Equal("lost_hollow_space", S(Commands.ReasonCode(MeshRobustRepair.LostHollowSpace)));
             // (a reason the stages set follows the lost-part reason)
             Assert.Equal("lost_separate_part", S(Commands.ReasonCode(MeshRobustRepair.LostSeparatePart + "; self-intersections")));
             Assert.Equal("wrap_too_coarse", S(Commands.ReasonCode(MeshRobustRepair.WrapTooCoarse)));
@@ -370,6 +413,33 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Repair_AFilledHollowSpace_IsRefused_OrCounted()
+        {
+            // a hollow ball 0.02 below the face of a box, a second box crosses it: with cells of 0.8 the solidify's face runs through the ball's wall
+            DMesh3 body = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, 5 * Vector3d.One), EdgeVertices = 6 }.Generate().MakeDMesh();
+            DMesh3 ball = new Sphere3Generator_NormalizedCube() { Radius = 0.5, EdgeVertices = 8 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(ball, 0, 0, 4.45);
+            DMesh3 crossing = new GridBox3Generator() { Box = new Box3d(new Vector3d(5, 0, 0), Vector3d.One), EdgeVertices = 3 }.Generate().MakeDMesh();
+            foreach (DMesh3 part in new[] { body, ball, crossing })
+                if (MeshMeasurements.VolumeArea(part, part.TriangleIndices(), part.GetVertex).x < 0 != (part == ball))
+                    part.ReverseOrientation();
+            MeshEditor.Append(body, ball);
+            MeshEditor.Append(body, crossing);
+            string input = Write("hollow.obj", body), output = m.Path_("hollow_result.obj");
+            var (exit, r) = Run("repair", input, output, "--exact-resolve", "false", "--solidify-resolution", "14", "--compact");
+            Assert.Equal(ResultCodes.ExitCode("operation_failed"), exit);
+            Assert.Equal("hollow_filled", S(r["result_code"]));
+            Assert.False(System.IO.File.Exists(output));
+
+            (exit, r) = Run("repair", input, output, "--exact-resolve", "false", "--solidify-resolution", "14", "--refuse-filled-hollows", "false", "--compact");
+            Assert.Equal(0, exit);
+            Assert.Equal(1, (int)r["hollow_spaces_filled"]);
+            Assert.Equal(0, (int)r["thin_hollow_spaces_filled"]);
+            Assert.Equal(0, (int)r["unclear_shells_filled"]);
+            Assert.False((bool)r["hollow_spaces_put_back"]);
+        }
+
+        [Fact]
         public void Repair_ThinShellWrap_HasTheThinShellWrapCode()
         {
             // Stretch the open bowl 6x along X and use --solidify-resolution 8 (the CLI's minimum valid value) so Stage 1
@@ -385,6 +455,26 @@ namespace g3cli.Tests
             Assert.Equal(MeshRobustRepair.ThinShellWrap, S(r["result_reason"]));
         }
 
+        /// <summary> a bowl and a solid box: at the given alpha the wrap is a skin around both, refused. With the option it is tried with a larger alpha, which keeps the solid </summary>
+        [Fact]
+        public void Repair_RefuseWrapMissingVolume_TriesALargerAlpha()
+        {
+            DMesh3 open = Bowl(), solid = TestMeshes.CubeMesh(Vector3d.Zero);
+            MeshTransforms.Scale(open, 6.0, 1.0, 1.0);
+            MeshTransforms.Scale(solid, 0.8);
+            MeshTransforms.Translate(solid, new Vector3d(0, 0, 4));
+            MeshEditor.Append(open, solid);
+            string input = Write("bowl_and_box.obj", open);
+            string[] options = { "--wrap-relative-alpha", "50", "--wrap-relative-offset", "500", "--solidify-resolution", "8", "--compact" };
+            var (exit, r) = Run(new[] { "repair", input, m.Path_("open_off.obj") }.Concat(options).ToArray());
+            Assert.Equal(ResultCodes.ExitCode("operation_failed"), exit);
+            Assert.Equal("thin_shell_wrap", S(r["result_code"]));
+            var (exit2, r2) = Run(new[] { "repair", input, m.Path_("open_on.obj"), "--refuse-wrap-missing-volume" }.Concat(options).ToArray());
+            Assert.Equal(0, exit2);
+            Assert.Equal("AlphaWrap", S(r2["result_path"]));
+            Assert.InRange((double)r2["wrap_missing_volume_share"], 0.001, 0.05);
+        }
+
         [Fact]
         public void Repair_EveryResultReasonOfMeshRobustRepair_HasACode()
         {
@@ -395,10 +485,14 @@ namespace g3cli.Tests
             foreach (var f in reasons)
                 Assert.True(Commands.ReasonCode((string)f.GetRawConstantValue()) != null, "MeshRobustRepair." + f.Name + " has no code in Commands.ReasonCode");
             Assert.Equal("nesting_ambiguous", S(Commands.ReasonCode(MeshRobustRepair.NestingAmbiguous)));
+            Assert.Equal("hollow_filled", S(Commands.ReasonCode(MeshRobustRepair.HollowFilled)));
+            Assert.Equal("inside_out_part_lost", S(Commands.ReasonCode(MeshRobustRepair.InsideOutPartLost)));
+            Assert.Equal("hollow_filled", S(Commands.ReasonCode(MeshRobustRepair.HollowFilled + "; " + MeshRobustRepair.LostHollowSpace)));
             Assert.Equal("thin_shell_wrap", S(Commands.ReasonCode(MeshRobustRepair.ThinShellWrap)));
             Assert.Equal("solidify_too_coarse", S(Commands.ReasonCode(MeshRobustRepair.SolidifyTooCoarse)));
             Assert.Equal("solidify_too_coarse", S(Commands.ReasonCode(MeshRobustRepair.SolidifyTooCoarse + "; self-intersections")));
             Assert.Equal("wrap_part_not_kept", S(Commands.ReasonCode(MeshRobustRepair.WrapPartNotKept)));
+            Assert.Equal("wrap_missing_volume", S(Commands.ReasonCode(MeshRobustRepair.WrapMissingVolume)));
         }
 
         [Fact]

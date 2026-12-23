@@ -34,7 +34,7 @@ namespace geometry3Sharp.Tests
         }
 
         static Func<DMesh3, Remesher> Make(DMesh3 input, double edge) => m => {
-            var r = new Remesher(m) { SmoothSpeedT = 0.5 };
+            var r = new Remesher(m) { SmoothSpeedT = 0.5, KeepNarrowGaps = false };
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
             r.SetTargetEdgeLength(edge);
@@ -214,7 +214,7 @@ namespace geometry3Sharp.Tests
             new MergeCoincidentEdges(input).Apply();
             var m = new DMesh3(input);
             Func<DMesh3, Remesher> make = x => {
-                var r = new Remesher(x) { SmoothSpeedT = 0.5 };
+                var r = new Remesher(x) { SmoothSpeedT = 0.5, KeepNarrowGaps = false };
                 r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
                 r.SetTargetEdgeLength(Edge);
                 return r;
@@ -271,7 +271,7 @@ namespace geometry3Sharp.Tests
                 int a = m.AppendVertex(new Vector3d(side, 0, 0)), b = m.AppendVertex(new Vector3d(side, 1, 0)), c = m.AppendVertex(new Vector3d(side, 0, 1));
                 m.AppendTriangle(shared, a, b); m.AppendTriangle(shared, b, c); m.AppendTriangle(shared, c, a); m.AppendTriangle(a, c, b);
             }
-            var r = new Remesher(m) { EnableCollapses = false, EnableFlips = false, EnableSmoothing = false, PartEdgeLength = new[] { 0.3, 0.3 } };
+            var r = new Remesher(m) { EnableCollapses = false, EnableFlips = false, EnableSmoothing = false, PartEdgeLength = new[] { 0.3, 0.3 }, KeepNarrowGaps = false };
             r.PartOfVertex = new[] { -1, 0, 0, 0, 1, 1, 1 };
             r.SetTargetEdgeLength(0.3);
             for (int k = 0; k < 3; ++k) r.BasicRemeshPass();
@@ -508,7 +508,7 @@ namespace geometry3Sharp.Tests
             new MergeCoincidentEdges(box).Apply();
             new MeshEditor(m).AppendMesh(box);
             int[] parts() => m.VertexIndices().Select(v => m.GetVertex(v).x < 4 ? 0 : 1).ToArray();
-            var r = new Remesher(m) { MinTriangleQuality = 0, PreventNormalFlips = false, SmoothSpeedT = 1, PreventSelfIntersections = crossing, CheckedPasses = crossing };
+            var r = new Remesher(m) { MinTriangleQuality = 0, PreventNormalFlips = false, SmoothSpeedT = 1, PreventSelfIntersections = crossing, CheckedPasses = crossing, KeepNarrowGaps = false };
             r.SetTargetEdgeLength(0.4);
             r.PartOfVertex = parts();
             var start = new DMesh3(m);
@@ -522,7 +522,12 @@ namespace geometry3Sharp.Tests
             r.BasicRemeshPass();
             Assert.True(undone > 0);
             if (crossing) Assert.True(r.PassesRepeated > 0);
-            else { Assert.Equal(1, r.InvertingPassesRejected); Assert.Equal("", Invariance.Difference(start, m)); }
+            else {      // (only the ball is given back, the box is remeshed)
+                Assert.Equal(0, r.InvertingPassesRejected);
+                Assert.Equal(1, r.InvertingPartsHeld);
+                Assert.All(start.VertexIndices(), v => { if (start.GetVertex(v).x < 4) Assert.Equal(start.GetVertex(v), m.GetVertex(v)); });
+                Assert.NotEqual("", Invariance.Difference(start, m));
+            }
             foreach (int v in m.VertexIndices())
                 Assert.Equal(m.GetVertex(v).x < 4 ? 0 : 1, r.PartOfVertex[v]);
         }
@@ -551,7 +556,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = BoxAndBall();
             var m = new DMesh3(input);
             GuardedRemesh.Run(m, x => {
-                var r = new RemesherPro(x) { SmoothSpeedT = 0.5 };
+                var r = new RemesherPro(x) { SmoothSpeedT = 0.5, KeepNarrowGaps = false };
                 r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
                 MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
                 r.SetTargetEdgeLength(Edge);

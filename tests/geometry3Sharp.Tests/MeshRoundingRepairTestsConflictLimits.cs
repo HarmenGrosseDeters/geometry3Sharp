@@ -141,7 +141,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TheEvaluationsPerCrossing_AreCapped()
         {
-            MeshRoundingRepair r = Repair(State(), x => x.ConflictEvaluationsPerDefect = 40);
+            MeshRoundingRepair r = Repair(State(), x => { x.ConflictEvaluationsPerDefect = 40; x.JointSampleTries = 0; });
             Assert.Equal(2, r.RemainingIntersections);
             Assert.InRange(r.ConflictSearchProposals, 1, 2 * 40);
             Assert.False(r.EvaluationLimitReached);
@@ -151,7 +151,7 @@ namespace geometry3Sharp.Tests
         public void TheSearchesWithoutAMove_AreCapped()
         {
             // two crossings that 40 evaluations each do not repair: the second one is not searched once the first has used up the cap
-            MeshRoundingRepair r = Repair(State(), x => { x.ConflictEvaluationsPerDefect = 40; x.ConflictWastedProposals = 1; });
+            MeshRoundingRepair r = Repair(State(), x => { x.ConflictEvaluationsPerDefect = 40; x.ConflictWastedProposals = 1; x.JointSampleTries = 0; });
             Assert.Equal(2, r.RemainingIntersections);
             Assert.InRange(r.ConflictSearchProposals, 1, 40);
         }
@@ -187,9 +187,25 @@ namespace geometry3Sharp.Tests
                 Assert.True(off.RemainingIntersections > 0);
                 Assert.Equal(off.RemainingIntersections, r.RemainingIntersections);
                 Assert.True(r.ExactPairTests > off.ExactPairTests, "the stage did not run");
-                Assert.InRange(r.ExactPairTests, 0, budget + off.ExactPairTests);
+                // (the joint sample stage has a budget of its own)
+                Assert.InRange(r.ExactPairTests, 0, budget + budget / MeshRoundingRepair.JointSamplePairTestsDivisor + off.ExactPairTests);
                 Assert.False(r.EvaluationLimitReached);
             }
+        }
+
+        [Fact]
+        public void OneProposalOfTheJointSample_AtAHub_StaysWithinThePairTests()
+        {
+            // (each two of the hub's 1,000 triangles are a pair, about 500,000 tests for one proposal: the limit holds within it too)
+            const int k = 1000, hub = 2 * k + 1, most = 5000;
+            MeshRoundingRepair r = Repair(Fan(k), x => { x.MaxDisplacement = 1e-6; x.RemoveTinyComponents = false; }, false);
+            var up = new[] { new KeyValuePair<int, Vector3d>(hub, r.Mesh.GetVertex(hub) + 0.5 * r.MaxLength * Vector3d.AxisZ) };
+            long before = r.ExactPairTests;
+            Assert.True(r.SampleForTests(up, 0, 100));
+            Assert.True(r.ExactPairTests - before > 20 * most, "tests: " + (r.ExactPairTests - before));
+            before = r.ExactPairTests;
+            Assert.False(r.SampleForTests(up, 0, 100, most));
+            Assert.InRange(r.ExactPairTests - before, 1, most);
         }
 
         // ---- the operations with an answer of their own ----
@@ -324,7 +340,9 @@ namespace geometry3Sharp.Tests
                 { "LazyExactMesh.cs", 5 },                  // direct calls
                 { "ExactMeshPartition.cs", 1 },             // no mesh output
                 { "ExactMeshSweptVolume.Builder.cs", 2 },   // an unclean union is the failure of the call
+                { "MeshRobustRepairHollows.cs", 1 },        // an unclean cut is dropped, and the repair goes on with the result before it
                 { "SolidBooleanPipeline.Batch.cs", 2 },     // set after ConfigureBoolean
+                { "TetMeshFidelity.cs", 1 },                // only its volume is used; an unclean intersection gives NaN, and the wrap runs
             };
             var found = new SortedDictionary<string, int>(StringComparer.Ordinal);
             var off = new List<string>();
@@ -411,6 +429,27 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, op.ConflictRuns);
             Assert.False(cleanBefore);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
+        }
+
+        // a contact was left, not only degenerate triangles: the last run keeps the retry orders of the caller
+        [Fact]
+        public void MiteredOffset_AContactLeft_TheLastRunKeepsTheRetryOrders()
+        {
+            MeshMiteredOffset op = Offset(true);
+            op.SkipConflictRun = false;
+            op.RepairRetryOrders = 3;
+            var last = new HashSet<int>();
+            op.BooleanCreatedHook = b => { if (op.ConflictRuns > 0) last.Add(b.RoundingRetryOrders); };
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(new[] { 3 }, last);
+            // the next offset of the same instance has only a degenerate triangle left: what the one before left does not count
+            last.Clear();
+            op.Mesh = MeshMiteredOffsetDegenerateLeftTests.Block(22300);
+            op.Mode = MeshMiteredOffset.OffsetModes.Inward;
+            op.Distance = 0.005 * op.Mesh.CachedBounds.DiagonalLength;
+            op.BooleanCreatedHook = b => { if (op.ConflictRuns > 0) last.Add(b.RoundingRetryOrders); else b.RoundingRetryOrders = 0; };
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(new[] { 0 }, last);
         }
 
         [Fact]

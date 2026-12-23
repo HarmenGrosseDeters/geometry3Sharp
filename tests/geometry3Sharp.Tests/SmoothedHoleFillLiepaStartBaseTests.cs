@@ -39,7 +39,7 @@ namespace geometry3Sharp.Tests
             AxisAlignedBox3d box = loop.GetBounds();
             var fan = new DMesh3(m);        // (the volume with a plain cap: no triangle outside the hole changes)
             Assert.True(new LiepaHoleFill(fan, new MeshBoundaryLoops(fan).Loops.Single()).Apply());
-            Assert.True(new SmoothedHoleFill(m, loop) { TargetEdgeLength = MeanEdge(loop) }.Apply());
+            Assert.True(new SmoothedHoleFill(m, loop) { KeepSurroundings = false, TargetEdgeLength = MeanEdge(loop) }.Apply());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
             Assert.InRange((Volume(m) - Volume(fan)) / Math.Pow(box.DiagonalLength, 3), -0.05, 0.05);
         }
@@ -50,7 +50,7 @@ namespace geometry3Sharp.Tests
         public void DefaultFill_OfAThinPart_IsClean(int seed)
         {
             DMesh3 m = SmoothedHoleFillUnevenHoleTests.UnevenBox(seed, out EdgeLoop loop);
-            var f = new SmoothedHoleFill(m, loop) { TargetEdgeLength = MeanEdge(loop) };
+            var f = new SmoothedHoleFill(m, loop) { KeepSurroundings = false, TargetEdgeLength = MeanEdge(loop) };
             Assert.True(f.Apply());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
             Assert.NotEmpty(f.FillTriangles);
@@ -63,7 +63,7 @@ namespace geometry3Sharp.Tests
         public void DefaultFill_WithoutTheSecondRemeshing_IsClean(int seed, bool neither)
         {
             DMesh3 m = SmoothedHoleFillUnevenHoleTests.UnevenBox(seed, out EdgeLoop loop);
-            Assert.True(new SmoothedHoleFill(m, loop) { TargetEdgeLength = MeanEdge(loop), RemeshAfterSmooth = false, RemeshBeforeSmooth = !neither }.Apply());
+            Assert.True(new SmoothedHoleFill(m, loop) { KeepSurroundings = false, TargetEdgeLength = MeanEdge(loop), RemeshAfterSmooth = false, RemeshBeforeSmooth = !neither }.Apply());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
         }
 
@@ -73,7 +73,7 @@ namespace geometry3Sharp.Tests
         public void DefaultFill_WithAnOffset_OfAThinPart_IsClean(int seed, double offset)
         {
             DMesh3 m = SmoothedHoleFillUnevenHoleTests.UnevenBox(seed, out EdgeLoop loop);
-            var f = new SmoothedHoleFill(m, loop) { TargetEdgeLength = MeanEdge(loop), OffsetDistance = offset, OffsetDirection = Vector3d.AxisZ };
+            var f = new SmoothedHoleFill(m, loop) { KeepSurroundings = false, TargetEdgeLength = MeanEdge(loop), OffsetDistance = offset, OffsetDirection = Vector3d.AxisZ };
             Assert.True(f.Apply());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
             Assert.NotEmpty(f.FillTriangles);
@@ -96,7 +96,7 @@ namespace geometry3Sharp.Tests
                 foreach (int nb in m.TriTrianglesItr(hole[i])) if (hole.Count < removed && !hole.Contains(nb)) hole.Add(nb);
             foreach (int t in hole) m.RemoveTriangle(t, true, false);
             EdgeLoop loop = new MeshBoundaryLoops(m).Loops.Single();
-            var f = new SmoothedHoleFill(m, loop) { TargetEdgeLength = MeanEdge(loop) };
+            var f = new SmoothedHoleFill(m, loop) { KeepSurroundings = false, TargetEdgeLength = MeanEdge(loop) };
             Assert.True(f.Apply());
             Assert.NotEmpty(f.FillTriangles);
             Assert.True(f.ConstrainedFallbackUsed);

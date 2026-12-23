@@ -1,5 +1,5 @@
 # python3 benchmarks/RealDataModulesThingi/test_scanned_sets.py: planning, licence filter, canary, zip extraction and summary of scanned_sets.py (no network, no dotnet)
-import contextlib, io, json, os, re, sys, tempfile, unittest, zipfile
+import contextlib, io, json, os, re, subprocess, sys, tempfile, unittest, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import scanned_sets as s
 s_mod = s
@@ -274,8 +274,11 @@ class Workflow(unittest.TestCase):
 
     def test_every_input_used_has_a_default_for_the_scheduled_run(self):
         # a scheduled run has no inputs: `inputs.x` alone would be empty (and `inputs.ref` would check out nothing)
+        # (a step that runs for a manual dispatch only, the dispatch guard, may read the inputs as they are)
         import re
-        for m in re.finditer(r"\$\{\{ ([^}]*inputs\.(\w+)[^}]*) \}\}", self.text()):
+        steps = re.split(r"(?m)^(?=      - )", self.text())
+        scheduled = "".join(b for b in steps if not re.search(r"(?m)^        if: github\.event_name == 'workflow_dispatch'", b))
+        for m in re.finditer(r"\$\{\{ ([^}]*inputs\.(\w+)[^}]*) \}\}", scheduled):
             expr, name = m.group(1), m.group(2)
             self.assertTrue("||" in expr or name == "compare_previous" or "== 'gso'" in expr, expr)
 
@@ -286,6 +289,25 @@ class Workflow(unittest.TestCase):
         self.assertIn("actions: read", t)
         self.assertNotIn("contents: write", t)
         self.assertNotIn("secrets.", t)
+
+class WeeklyDraw(unittest.TestCase):
+    def text(self):
+        return Workflow.text(self)
+
+    def test_the_scheduled_run_draws_from_all_shards(self):
+        t = self.text()
+        self.assertEqual(t.count("META_SHARD: ${{ inputs.meta_shard || 'all' }}"), 2)
+        self.assertNotIn("|| '000-000'", t)
+
+    def test_the_plan_step_accepts_all_and_one_shard(self):
+        t = self.text()
+        script = t[t.index("python3 - <<'PY'\n") + len("python3 - <<'PY'\n"):t.index("\n          PY\n")]
+        script = "\n".join(l[10:] for l in script.split("\n"))
+        env = {"DATASET": "objaverse", "MODULES": "repair", "COUNT": "400", "MAX_FACES": "50000", "SHARDS": "32", "TIMEOUT_S": "300", "BUDGET_S": "60"}
+        with tempfile.TemporaryDirectory() as d:
+            for shard, ok in (("all", True), ("000-000", True), ("alle", False), ("", False)):
+                r = subprocess.run([sys.executable, "-c", script], env=dict(os.environ, META_SHARD=shard, GITHUB_OUTPUT=os.path.join(d, "o"), **env), capture_output=True, timeout=600)
+                self.assertEqual(r.returncode == 0, ok, (shard, r.stderr))
 
 class Caps(unittest.TestCase):
     def test_zip_member_over_the_cap_is_refused(self):

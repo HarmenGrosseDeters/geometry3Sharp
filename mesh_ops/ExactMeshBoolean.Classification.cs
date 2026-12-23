@@ -200,6 +200,7 @@ namespace g3
                 }
             }
             Patches = firsts.Count;
+            PatchesReadyForTests?.Invoke();
             steps.LapMicroseconds("classification.firsts");
             // (the closed meshes per patch: their winding numbers are integers, the same in front of every piece of a
             // patch)
@@ -209,8 +210,13 @@ namespace g3
             // (#2409 lever 3: when no mesh uses exact closed winding, patch_winding filters out every candidate and
             // returns an empty array, while patchWinding[root] is already initialized to noWinding above.)
             if (hasClosedMesh) {
-                if (nm >= CellGraphMinMeshes && firsts.Count >= CellGraphMinPatches && firsts.Count > 0
-                    && arr.CulledCount == 0 && openMeshes.Count == 0 && sheetRole == null && CoverMesh == null) {     // (the cell graph needs every wall)
+                bool cellGraphFits = nm >= CellGraphMinMeshes && firsts.Count >= CellGraphMinPatches && firsts.Count > 0
+                    && openMeshes.Count == 0 && sheetRole == null && CoverMesh == null;
+                if (cellGraphFits && arr.CulledCount > 0 && MaxPieces <= 0 && rays_cost_more_than_the_cull_saves(n, stack, firsts, closedTree, noOpen)) {
+                    dropCull = true;
+                    return;
+                }
+                if (cellGraphFits && arr.CulledCount == 0) {     // (the cell graph needs every wall)
                     UsedCellGraph = true;
                     classify_cell_graph(output, stack, representative, edgeKeys, edgeTri, parent, firsts, patchWinding, closedTree, noOpen, nm);
                     PatchWindingEvaluated = CellGraphAnchorRays;
@@ -245,6 +251,7 @@ namespace g3
                 Traced tr = TracedOpenWinding && antipodalSegments.Count > 0 && Cancellation.IsCancellationRequested == false
                     ? trace_open_winding(openMeshes, stack, representative, po) : null;
                 safeSurfaceEdges = null;
+                OpenWindingStartForTests?.Invoke();
                 gParallel.ForRange(n, (i) => {
                     if (representative[i] && Cancellation.IsCancellationRequested == false)
                         openWinding[i] = (po == null && tr == null) ? open_winding(i, stack[i], openMeshes) : open_winding(i, stack[i], openMeshes, po, tr);
@@ -887,6 +894,27 @@ namespace g3
             while (parent[x] != x)
                 x = parent[x];
             return x;
+        }
+
+        // (#3507) the plane sides of the rays of 64 patches spread over firsts, scaled to all patches, against
+        // CullDropSidesPerPiece per piece of the culled arrangement plus per triangle and box pair that the cull left out
+        // (what the run without it has to pay on top); serial, so the same answer on every run
+        bool rays_cost_more_than_the_cull_saves(int pieces, List<int>[] stack, List<int> firsts, TriangleBoxTree closedTree, List<int> noOpen)
+        {
+            int samples = Math.Min(64, firsts.Count);
+            long before = windingSides, beforeExact = windingExactSides;
+            var candidates = new List<int>();
+            for (int j = 0; j < samples; ++j) {
+                int i = firsts[(int)((long)j * firsts.Count / samples)];
+                patch_winding(i, stack[i], closedTree, noOpen, candidates);
+            }
+            long sides = windingSides - before;
+            windingSides = before;
+            windingExactSides = beforeExact;
+            double scaled = (double)sides * firsts.Count / samples;
+            // (the boxes are queried only where the rays are too dear for the pieces alone, and only up to the budget)
+            double budget = CullDropSidesPerPiece == 0 ? double.MaxValue : (scaled - (double)CullDropSidesPerPiece * pieces) / CullLeftOutSides;
+            return budget > 0 && scaled > 0 && arr.LeftOutByCull(budget) < budget;
         }
 
         // the nonzero winding numbers (pairs mesh, winding number) in front of piece i (a patch's first

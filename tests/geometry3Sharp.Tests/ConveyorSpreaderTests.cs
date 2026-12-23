@@ -1306,98 +1306,152 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Vector2.Distance(pq, pa + (pb - pa) * tt), 0f, 5f);
         }
 
-        [Fact]
-        public void SimulationWorker_AcquireExclusive_WaitsForInFlightStep_AndBlocksNextStep()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+ConveyorSpreaderTests.`) still select them
+        public class WallClock
         {
-            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
-            var stepEntered = new System.Threading.ManualResetEventSlim(false);
-            var releaseStep = new System.Threading.ManualResetEventSlim(false);
-            var secondStepEntered = new System.Threading.ManualResetEventSlim(false);
-            int activeInStep = 0;
-            int stepCount = 0;
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class ConveyorSpreaderTests
+            {
+                [Fact]
+                public void SimulationWorker_AcquireExclusive_WaitsForInFlightStep_AndBlocksNextStep()
+                {
+                    var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+                    var stepEntered = new System.Threading.ManualResetEventSlim(false);
+                    var releaseStep = new System.Threading.ManualResetEventSlim(false);
+                    var secondStepEntered = new System.Threading.ManualResetEventSlim(false);
+                    int activeInStep = 0;
+                    int stepCount = 0;
 
-            using var worker = new SimulationWorker<string, string>(
-                isActive: () => true,
-                getStore: () => store,
-                stepSimulation: (simDt, realDt, touched) => {
-                    int n = System.Threading.Interlocked.Increment(ref stepCount);
-                    System.Threading.Interlocked.Increment(ref activeInStep);
-                    try {
-                        if (n == 1) {
-                            stepEntered.Set();
-                            releaseStep.Wait(5000);
-                        } else {
-                            secondStepEntered.Set();
-                        }
-                    } finally {
-                        System.Threading.Interlocked.Decrement(ref activeInStep);
-                    }
-                    return simDt;
-                },
-                buildSnapshot: (ver, stepMs, effScale) => $"snap-{ver}");
+                    using var worker = new SimulationWorker<string, string>(
+                        isActive: () => true,
+                        getStore: () => store,
+                        stepSimulation: (simDt, realDt, touched) => {
+                            int n = System.Threading.Interlocked.Increment(ref stepCount);
+                            System.Threading.Interlocked.Increment(ref activeInStep);
+                            try {
+                                if (n == 1) {
+                                    stepEntered.Set();
+                                    releaseStep.Wait(5000);
+                                } else {
+                                    secondStepEntered.Set();
+                                }
+                            } finally {
+                                System.Threading.Interlocked.Decrement(ref activeInStep);
+                            }
+                            return simDt;
+                        },
+                        buildSnapshot: (ver, stepMs, effScale) => $"snap-{ver}");
 
-            worker.NotifyRenderFrame(0.016f, 40f);
-            Assert.True(stepEntered.Wait(5000), "Worker should enter step 1.");
-
-            // AcquireExclusive on another thread must block until step 1 finishes (kills mutant removing _pausedEvent.Wait()).
-            var acquireStarted = new System.Threading.ManualResetEventSlim(false);
-            var releaseExclusive = new System.Threading.ManualResetEventSlim(false);
-            int activeObservedUnderExclusive = -1;
-            var acquireTask = System.Threading.Tasks.Task.Run(() => {
-                acquireStarted.Set();
-                using (worker.AcquireExclusive()) {
-                    activeObservedUnderExclusive = System.Threading.Volatile.Read(ref activeInStep);
-                    // Re-entrant nested acquire on the same thread must succeed without deadlock.
-                    using (worker.AcquireExclusive()) { }
                     worker.NotifyRenderFrame(0.016f, 40f);
-                    // While exclusive is held, the worker must NOT enter step 2 (kills mutant ignoring _pauseRequests).
-                    Assert.False(secondStepEntered.Wait(50), "Worker entered step 2 while AcquireExclusive was held.");
-                    releaseExclusive.Wait(5000);
+                    Assert.True(stepEntered.Wait(5000), "Worker should enter step 1.");
+
+                    // AcquireExclusive on another thread must block until step 1 finishes (kills mutant removing _pausedEvent.Wait()).
+                    var acquireStarted = new System.Threading.ManualResetEventSlim(false);
+                    var releaseExclusive = new System.Threading.ManualResetEventSlim(false);
+                    int activeObservedUnderExclusive = -1;
+                    var acquireTask = System.Threading.Tasks.Task.Run(() => {
+                        acquireStarted.Set();
+                        using (worker.AcquireExclusive()) {
+                            activeObservedUnderExclusive = System.Threading.Volatile.Read(ref activeInStep);
+                            // Re-entrant nested acquire on the same thread must succeed without deadlock.
+                            using (worker.AcquireExclusive()) { }
+                            worker.NotifyRenderFrame(0.016f, 40f);
+                            // While exclusive is held, the worker must NOT enter step 2 (kills mutant ignoring _pauseRequests).
+                            Assert.False(secondStepEntered.Wait(50), "Worker entered step 2 while AcquireExclusive was held.");
+                            releaseExclusive.Wait(5000);
+                        }
+                    });
+
+                    Assert.True(acquireStarted.Wait(5000));
+                    Assert.False(acquireTask.Wait(50), "AcquireExclusive returned before the in-flight worker step completed.");
+
+                    releaseStep.Set();
+                    // Give exclusive thread a moment to verify step 2 does not start, then release.
+                    System.Threading.Thread.Sleep(80);
+                    releaseExclusive.Set();
+                    Assert.True(acquireTask.Wait(5000), "AcquireExclusive did not complete after step 1 finished.");
+                    Assert.Equal(0, activeObservedUnderExclusive);
+
+                    // After disposing AcquireExclusive, worker resumes and runs step 2.
+                    worker.NotifyRenderFrame(0.016f, 40f);
+                    Assert.True(secondStepEntered.Wait(5000), "Worker did not resume after ReleaseExclusive.");
                 }
-            });
 
-            Assert.True(acquireStarted.Wait(5000));
-            Assert.False(acquireTask.Wait(50), "AcquireExclusive returned before the in-flight worker step completed.");
+                [Fact]
+                public void SimulationWorker_AcquireExclusive_FromWorkerThread_ThrowsInsteadOfDeadlocking()
+                {
+                    var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+                    Exception caught = null;
+                    var done = new System.Threading.ManualResetEventSlim(false);
+                    SimulationWorker<string, string> worker = null;
 
-            releaseStep.Set();
-            // Give exclusive thread a moment to verify step 2 does not start, then release.
-            System.Threading.Thread.Sleep(80);
-            releaseExclusive.Set();
-            Assert.True(acquireTask.Wait(5000), "AcquireExclusive did not complete after step 1 finished.");
-            Assert.Equal(0, activeObservedUnderExclusive);
+                    worker = new SimulationWorker<string, string>(
+                        isActive: () => true,
+                        getStore: () => store,
+                        stepSimulation: (simDt, realDt, touched) => {
+                            try {
+                                using (worker.AcquireExclusive()) { }
+                            } catch (Exception ex) {
+                                caught = ex;
+                            } finally {
+                                done.Set();
+                            }
+                            return simDt;
+                        },
+                        buildSnapshot: (ver, stepMs, effScale) => $"snap-{ver}");
 
-            // After disposing AcquireExclusive, worker resumes and runs step 2.
-            worker.NotifyRenderFrame(0.016f, 40f);
-            Assert.True(secondStepEntered.Wait(5000), "Worker did not resume after ReleaseExclusive.");
-        }
-
-        [Fact]
-        public void SimulationWorker_AcquireExclusive_FromWorkerThread_ThrowsInsteadOfDeadlocking()
-        {
-            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
-            Exception caught = null;
-            var done = new System.Threading.ManualResetEventSlim(false);
-            SimulationWorker<string, string> worker = null;
-
-            worker = new SimulationWorker<string, string>(
-                isActive: () => true,
-                getStore: () => store,
-                stepSimulation: (simDt, realDt, touched) => {
-                    try {
-                        using (worker.AcquireExclusive()) { }
-                    } catch (Exception ex) {
-                        caught = ex;
-                    } finally {
-                        done.Set();
+                    using (worker) {
+                        worker.NotifyRenderFrame(0.016f, 40f);
+                        Assert.True(done.Wait(5000));
+                        Assert.IsType<InvalidOperationException>(caught);
                     }
-                    return simDt;
-                },
-                buildSnapshot: (ver, stepMs, effScale) => $"snap-{ver}");
+                }
 
-            using (worker) {
-                worker.NotifyRenderFrame(0.016f, 40f);
-                Assert.True(done.Wait(5000));
-                Assert.IsType<InvalidOperationException>(caught);
+                [Fact]
+                public void SimulationWorker_DeterministicStepSequence_ThroughLiveRunLoop_ProducesIdenticalSnapshots()
+                {
+                    static (List<string> snapshots, double appliedSim) RunSynchronizedLiveLoop()
+                    {
+                        var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+                        double totalSim = 0.0;
+                        var tickDone = new System.Threading.AutoResetEvent(false);
+                        var outputs = new List<string>();
+
+                        using var worker = new SimulationWorker<string, string>(
+                            isActive: () => true,
+                            getStore: () => store,
+                            stepSimulation: (simDt, realDt, touched) => {
+                                float applied = MathF.Min(simDt, 6f);
+                                totalSim += applied;
+                                return applied;
+                            },
+                            buildSnapshot: (ver, stepMs, effScale) => {
+                                string snap = $"v{ver}:t={totalSim:F3}:eff={effScale:F1}";
+                                tickDone.Set();
+                                return snap;
+                            },
+                            startThread: true);
+
+                        float[] dts = { 0.016f, 0.020f, 0.050f, 0.100f };
+                        foreach (float dt in dts) {
+                            worker.NotifyRenderFrame(dt, 400f);
+                            Assert.True(tickDone.WaitOne(5000), "Worker thread did not finish tick in time.");
+                            // Wait until CompletedTicks advances so LatestSnapshot is published.
+                            var sw = System.Diagnostics.Stopwatch.StartNew();
+                            while (worker.CompletedTicks < outputs.Count + 1 && sw.ElapsedMilliseconds < 2000)
+                                System.Threading.Thread.SpinWait(50);
+                            outputs.Add(worker.LatestSnapshot);
+                        }
+                        return (outputs, worker.TotalAppliedSimSeconds);
+                    }
+
+                    var run1 = RunSynchronizedLiveLoop();
+                    var run2 = RunSynchronizedLiveLoop();
+                    Assert.Equal(run1.snapshots, run2.snapshots);
+                    Assert.Equal(run1.appliedSim, run2.appliedSim, 9);
+                    Assert.True(run1.appliedSim > 0.0);
+                }
             }
         }
 
@@ -1558,51 +1612,6 @@ namespace geometry3Sharp.Tests
             worker.ClearError();
             Assert.Null(worker.LastError);
             Assert.Equal(0, worker.ErrorCount);
-        }
-
-        [Fact]
-        public void SimulationWorker_DeterministicStepSequence_ThroughLiveRunLoop_ProducesIdenticalSnapshots()
-        {
-            static (List<string> snapshots, double appliedSim) RunSynchronizedLiveLoop()
-            {
-                var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
-                double totalSim = 0.0;
-                var tickDone = new System.Threading.AutoResetEvent(false);
-                var outputs = new List<string>();
-
-                using var worker = new SimulationWorker<string, string>(
-                    isActive: () => true,
-                    getStore: () => store,
-                    stepSimulation: (simDt, realDt, touched) => {
-                        float applied = MathF.Min(simDt, 6f);
-                        totalSim += applied;
-                        return applied;
-                    },
-                    buildSnapshot: (ver, stepMs, effScale) => {
-                        string snap = $"v{ver}:t={totalSim:F3}:eff={effScale:F1}";
-                        tickDone.Set();
-                        return snap;
-                    },
-                    startThread: true);
-
-                float[] dts = { 0.016f, 0.020f, 0.050f, 0.100f };
-                foreach (float dt in dts) {
-                    worker.NotifyRenderFrame(dt, 400f);
-                    Assert.True(tickDone.WaitOne(5000), "Worker thread did not finish tick in time.");
-                    // Wait until CompletedTicks advances so LatestSnapshot is published.
-                    var sw = System.Diagnostics.Stopwatch.StartNew();
-                    while (worker.CompletedTicks < outputs.Count + 1 && sw.ElapsedMilliseconds < 2000)
-                        System.Threading.Thread.SpinWait(50);
-                    outputs.Add(worker.LatestSnapshot);
-                }
-                return (outputs, worker.TotalAppliedSimSeconds);
-            }
-
-            var run1 = RunSynchronizedLiveLoop();
-            var run2 = RunSynchronizedLiveLoop();
-            Assert.Equal(run1.snapshots, run2.snapshots);
-            Assert.Equal(run1.appliedSim, run2.appliedSim, 9);
-            Assert.True(run1.appliedSim > 0.0);
         }
 
         [Fact]
