@@ -457,6 +457,131 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Invariance.Volume(around) + Invariance.Volume(island) + 0.4 * 0.4 * (8 + 2), Invariance.Volume(back), 6);
         }
 
+        // two bodies that cross, in the space of an island beside a pillar: both walls are in one cut, the space of the island is empty beside the bodies only
+        [Fact]
+        public void TwoBodiesThatCross_InTheSpaceOfTheIsland_BesideAPillar_AreKept()
+        {
+            DMesh3 around = Joined(Box(0, 5, 6), Reversed(Box(0, 4, 3))), island = Joined(Box(0, 2, 3), Reversed(Box(0, 1.5, 3)));
+            DMesh3 pillar = Bar(new Vector3d(3, 0, 0), new Vector3d(0.2, 0.2, 4.5));
+            DMesh3 one = Bar(new Vector3d(-0.3, 0, 0), new Vector3d(0.5, 0.5, 0.5)), two = Bar(new Vector3d(0.3, 0.1, 0.05), new Vector3d(0.5, 0.45, 0.4));
+            DMesh3 back = PutBack(Joined(around, island, pillar, one, two), Box(0, 5, 2));
+            AssertClean(back);
+            double bodies = 1 + 0.9 * 0.8 - 0.4 * 0.85 * 0.8;       // (without what they have in common)
+            Assert.Equal(Invariance.Volume(around) + Invariance.Volume(island) + 0.4 * 0.4 * 8 + bodies, Invariance.Volume(back), 6);
+        }
+
+        // a pillar that goes into the island: the island is a part of the cut then, and in it only once, else its own space is filled
+        [Fact]
+        public void AnIslandWithASpace_ThatAPillarGoesInto_KeepsItsSpace()
+        {
+            DMesh3 around = Joined(Box(0, 5, 6), Reversed(Box(0, 4, 3))), island = Joined(Box(0, 2, 3), Reversed(Box(0, 1, 3)));
+            DMesh3 pillar = Bar(new Vector3d(1.3, 0, 2.95), new Vector3d(0.6, 0.6, 1.75));        // (from 1.2 to 4.7: 0.8 of it is in the island)
+            DMesh3 back = PutBack(Joined(around, island, pillar), Box(0, 5, 2));
+            AssertClean(back);
+            Assert.Equal(Invariance.Volume(around) + Invariance.Volume(island) + 1.2 * 1.2 * 2, Invariance.Volume(back), 6);
+        }
+
+        // the body in the space is almost all space itself: random points in it miss its wall
+        [Theory]
+        [InlineData(0.5)]
+        [InlineData(0.8)]
+        [InlineData(0.9)]
+        [InlineData(0.95)]
+        [InlineData(0.98)]
+        public void ABodyWithAThinWall_InAHollowSpace_IsKept(double inner)
+        {
+            foreach (bool ball in new[] { false, true }) {
+                Func<double, bool, DMesh3> shape = (r, outward) => ball ? Ball(0.5, r, outward) : outward ? Box(0.1, r, 4) : Reversed(Box(0.1, r, 4));
+                foreach (bool pillar in new[] { false, true }) {        // (with a pillar: by the exact cut)
+                    DMesh3 input = Joined(Box(0, 5, 6), shape(3.5, false), shape(2, true), shape(2 * inner, false));
+                    double expected = Invariance.Volume(input);
+                    if (pillar) {
+                        if (ball) continue;
+                        MeshEditor.Append(input, Bar(new Vector3d(3, 0, 0), new Vector3d(0.2, 0.2, 4)));
+                        expected += 0.4 * 0.4 * 7;
+                    }
+                    DMesh3 back = PutBack(input, Box(0, 5, 2));
+                    AssertClean(back);
+                    Assert.Equal(expected, Invariance.Volume(back), 6);
+                }
+            }
+        }
+
+        // the two sides of a body in the space have a hole each at the same place, so the weld joins them there: one closed component that encloses nothing
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ABodyWhoseTwoSidesTheWeldJoined_InAHollowSpace_IsKept(bool pillar)
+        {
+            DMesh3 side = Box(0.1, 1.5, 3), other = Reversed(Box(0.1, 1.5, 3));
+            side.RemoveTriangle(5);
+            other.RemoveTriangle(5);
+            DMesh3 body = Joined(new DMesh3(side, true), new DMesh3(other, true));
+            Assert.True(MergeCoincidentEdges(body));
+            Assert.Equal(0, Invariance.Volume(body), 9);
+            body = new DMesh3(body, true);
+            for (int seed = 0; seed < 4; ++seed) {
+                // (in any order: the first copy of a triangle is once of the one side, once of the other)
+                var rnd = new Random(seed);
+                var mixed = new DMesh3();
+                foreach (int vid in body.VertexIndices())
+                    mixed.AppendVertex(body.GetVertex(vid));
+                foreach (int t in body.TriangleIndices().OrderBy(_ => rnd.Next()).ToArray())
+                    Assert.True(mixed.AppendTriangle(body.GetTriangle(t)) >= 0);
+                DMesh3 input = Joined(Box(0, 5, 6), Reversed(Box(0, 3.5, 4)), mixed);
+                if (pillar)
+                    MeshEditor.Append(input, Bar(new Vector3d(2.5, 0, 0), new Vector3d(0.2, 0.2, 4)));
+                DMesh3 back = PutBack(input, Box(0, 5, 2));
+                AssertClean(back);
+                // (the hole is at an edge of the box, and its fill cuts the edge off, or one triangle more)
+                double expected = 1000 - 343 + 27 + (pillar ? 0.4 * 0.4 * 7 : 0);
+                Assert.InRange(Invariance.Volume(back), expected - 0.6, expected + 1e-9);
+                // in the material it is no hollow space
+                input = Joined(Box(0, 5, 6), mixed);
+                MeshRobustRepairHollows.Count(input, input, Box(0, 5, 2), out int filled, out _);
+                Assert.Equal(0, filled);
+            }
+        }
+
+        // the reading lost one side of a small body in the material: the other side looks like the wall of a space, but the file as given is solid there
+        [Fact]
+        public void WhatTheFileAsGivenHasSolid_IsNoHollowSpace()
+        {
+            DMesh3 reading = Joined(Box(0, 5, 6), Ball(1, 2, false)), given = Joined(reading, Ball(1, 2, true));
+            MeshRobustRepairHollows.Count(reading, given, Box(0, 5, 2), out int filled, out _);
+            Assert.Equal(0, filled);
+            Assert.Null(MeshRobustRepairHollows.WithWalls(reading, given, Box(0, 5, 2), true, () => false));
+            MeshRobustRepairHollows.Count(reading, reading, Box(0, 5, 2), out filled, out _);
+            Assert.Equal(1, filled);
+        }
+
+        // the tops of the dents lie in the plane of the face up to the rounding only: a cut there would leave films without a thickness, which overlap each other
+        [Fact]
+        public void DentsInATurnedOrFineFace_AreCutOutTogether()
+        {
+            Func<DMesh3> dents = () => {
+                var m = new DMesh3();
+                for (int i = 0; i < 6; ++i)
+                    MeshEditor.Append(m, Reversed(Bar(new Vector3d(-4 + 1.25 * i, -4.35, 4.5), new Vector3d(0.25, 0.25, 0.5))));
+                return m;
+            };
+            // (every other vertex of the face is one step of its coordinate too high, as a rounded turn leaves them)
+            DMesh3 body = Box(0, 5, 41);
+            foreach (int vid in body.VertexIndices()) {
+                Vector3d v = body.GetVertex(vid);
+                if (v.z == 5 && vid % 2 == 0)
+                    body.SetVertex(vid, new Vector3d(v.x, v.y, 5 + Math.Pow(2, -50)));
+            }
+            DMesh3 input = Joined(body, dents(), Ball(0, 1.5, false));
+            foreach (Similarity sim in Similarity.All()) {
+                DMesh3 back = PutBack(Invariance.Transformed(input, sim), Invariance.Transformed(body, sim));
+                AssertClean(back);
+                DMesh3 m = Invariance.MappedBack(back, sim);
+                // (the frame itself rounds the coordinates)
+                Assert.Equal(Invariance.Volume(Invariance.MappedBack(Invariance.Transformed(input, sim), sim)), Invariance.Volume(m), 6);
+            }
+        }
+
         // a thin skin around a hollow space is no body with two sides
         [Fact]
         public void ABodyThatIsAThinSkin_KeepsItsHollowSpace()

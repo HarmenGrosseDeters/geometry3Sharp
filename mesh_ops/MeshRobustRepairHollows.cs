@@ -54,7 +54,6 @@ namespace gs
             public int[] Triangles;
             public AxisAlignedBox3d Box;
             public Kinds Kind;
-            public bool OnOthers;      // (the other side of a body stored with two sides)
         }
 
         static Shell[] judge(DMesh3 reading, DMesh3 given, DMesh3 result, bool parallel)
@@ -90,7 +89,8 @@ namespace gs
                         ++outside;
                         return;
                     }
-                    if (Math.Abs(all) <= 0.25 || emptyAsGiven) {
+                    // (what the file as given has solid is no hollow space: the weld can keep only one of two sides)
+                    if (emptyAsGiven || (Math.Abs(all) <= 0.25 && givenTree.FastWindingNumber(p) < 0.5)) {
                         ++hollow;
                         if (solid(p)) ++hollowFilled;
                     } else if (w * rest > 0) {
@@ -123,10 +123,8 @@ namespace gs
                 foreach (int t in comps[i].Indices)
                     component[t] = i;
             for (int k = 0; k < shells.Length; ++k)
-                if ((shells[k].Kind == Kinds.HollowFilled || shells[k].Kind == Kinds.HollowKept) && lies_on_others(tree, component, shells[k])) {
+                if ((shells[k].Kind == Kinds.HollowFilled || shells[k].Kind == Kinds.HollowKept) && lies_on_others(tree, component, shells[k]))
                     shells[k].Kind = Kinds.None;
-                    shells[k].OnOthers = true;
-                }
             return shells;
         }
 
@@ -134,14 +132,21 @@ namespace gs
         // and nothing is between the two. (component: the component of each triangle of mesh)
         static bool lies_on_others(DMeshAABBTree3 tree, int[] component, Shell shell)
         {
-            int own = component[shell.Triangles[0]], n = Math.Min(256, shell.Triangles.Length);
-            double near = 1e-6 * MeshRobustRepairLostParts.diagonal(shell.Box), all = 0, on = 0;
-            tree.TriangleFilterF = t => component[t] != own;
+            int own = component[shell.Triangles[0]];
+            return on_surface(tree, tree.Mesh, shell.Triangles, 1e-6 * MeshRobustRepairLostParts.diagonal(shell.Box), t => component[t] != own);
+        }
+
+        // do 7 of 10 of the triangles of m, by area, lie on the surface of tree (on the triangles that filter takes)? By the centres of up to 256
+        static bool on_surface(DMeshAABBTree3 tree, DMesh3 m, int[] triangles, double near, Func<int, bool> filter)
+        {
+            int n = Math.Min(256, triangles.Length);
+            double all = 0, on = 0;
+            tree.TriangleFilterF = filter;
             for (int i = 0; i < n; ++i) {
-                int t = shell.Triangles[(int)((long)i * shell.Triangles.Length / n)];
-                double area = tree.Mesh.GetTriArea(t);
+                int t = triangles[(int)((long)i * triangles.Length / n)];
+                double area = m.GetTriArea(t);
                 all += area;
-                if (tree.FindNearestTriangle(tree.Mesh.GetTriCentroid(t), near) != DMesh3.InvalidID)
+                if (tree.FindNearestTriangle(m.GetTriCentroid(t), near) != DMesh3.InvalidID)
                     on += area;
             }
             tree.TriangleFilterF = null;
@@ -153,6 +158,7 @@ namespace gs
         {
             var points = new List<Vector3d>();
             DMesh3 m = shell.Mesh;
+            double none = 1e-9 * MeshRobustRepairLostParts.diagonal(m.CachedBounds);
             int n = Math.Min(2 * Points, m.TriangleCount);
             for (int i = 0; i < n; ++i) {
                 int tid = (int)((long)i * m.TriangleCount / n);      // (a submesh: its ids have no gaps)
@@ -163,8 +169,9 @@ namespace gs
                 for (int side = -1; side <= 1; side += 2) {
                     var ray = new Ray3d(c, side * normal);
                     int hit = shell.FindNearestHitTriangle(ray);
-                    if (hit != DMesh3.InvalidID)
-                        points.Add(c + 0.5 * MeshQueries.TriangleIntersection(m, hit, ray).RayParameter * ray.Direction);
+                    double gap = hit == DMesh3.InvalidID ? 0 : MeshQueries.TriangleIntersection(m, hit, ray).RayParameter;
+                    if (gap > none)         // (two sides that lie on each other have nothing between them)
+                        points.Add(c + 0.5 * gap * ray.Direction);
                 }
             }
             shell.TriangleFilterF = null;
@@ -285,57 +292,177 @@ namespace gs
             return true;
         }
 
-        // the solids in the spaces of the walls, except a body around one. wallOf: the walls' own triangles
+        // What the file says at a point, asked of each component by itself, so that doubled bodies, the two sides of one, and bodies that cross do not cancel each
+        // other. Surely empty: a wall that runs inward encloses the point, and every outward component that encloses it also encloses that wall and does not lie on
+        // it. Everything else that an outward component encloses is solid: in doubt nothing is taken away
+        sealed class Material
+        {
+            public readonly DMesh3 Mesh;
+            public readonly MeshConnectedComponents Comps;
+            public readonly AxisAlignedBox3d[] Boxes;
+            readonly DMeshAABBTree3[] trees;
+            readonly int[][] sides;
+            readonly Dictionary<Index2i, bool> contains = new Dictionary<Index2i, bool>(), on = new Dictionary<Index2i, bool>();
+
+            public Material(DMesh3 mesh)
+            {
+                Mesh = mesh;
+                Comps = new MeshConnectedComponents(mesh);
+                Comps.FindConnectedT();
+                sides = new int[Comps.Count][];
+                trees = new DMeshAABBTree3[Comps.Count];       // (a body with many spaces is asked for each)
+                Boxes = new AxisAlignedBox3d[Comps.Count];
+                for (int i = 0; i < Boxes.Length; ++i) {
+                    Boxes[i] = AxisAlignedBox3d.Empty;
+                    foreach (int t in Comps[i].Indices)
+                        Boxes[i].Contain(mesh.GetTriBounds(t));
+                }
+            }
+
+            public DMeshAABBTree3 Tree(int i) { return trees[i] ??= new DMeshAABBTree3(side(i), true); }
+
+            // the triangles of component i; of a body stored with two sides that the weld has joined, those of one side
+            public int[] Triangles(int i)
+            {
+                Tree(i);
+                return sides[i] ?? Comps[i].Indices;
+            }
+
+            // component i as a mesh. Two sides that are joined enclose nothing by their winding number: then each triangle is taken once, all the same way round and outward
+            DMesh3 side(int i)
+            {
+                int[] triangles = Comps[i].Indices;
+                var once = new List<int>();
+                var one = new DMesh3();
+                var ids = new Dictionary<Vector3d, int>();
+                Func<int, int> at = (vid) => {
+                    Vector3d p = Mesh.GetVertex(vid);
+                    return ids.TryGetValue(p, out int id) ? id : ids[p] = one.AppendVertex(p);
+                };
+                var seen = new HashSet<(Vector3d, Vector3d, Vector3d)>();
+                foreach (int t in triangles) {
+                    Index3i tv = Mesh.GetTriangle(t);
+                    var v = new[] { Mesh.GetVertex(tv.a), Mesh.GetVertex(tv.b), Mesh.GetVertex(tv.c) };
+                    Array.Sort(v, compare);
+                    if (seen.Add((v[0], v[1], v[2]))) {
+                        once.Add(t);
+                        one.AppendTriangle(at(tv.a), at(tv.b), at(tv.c));
+                    }
+                }
+                if (once.Count < 4 || once.Count > 0.7 * triangles.Length)
+                    return new DSubmesh3(Mesh, triangles).SubMesh;
+                sides[i] = once.ToArray();
+                new MeshRepairOrientation(one).OrientComponents();
+                if (MeshMeasurements.VolumeArea(one, one.TriangleIndices(), one.GetVertex).x < 0)
+                    one.ReverseOrientation();
+                return one;
+            }
+
+            // does component i enclose component k (and not lie on it)?
+            public bool Contains(int i, int k)
+            {
+                var key = new Index2i(i, k);
+                if (contains.TryGetValue(key, out bool yes) == false)
+                    contains[key] = yes = Boxes[i].Contains(Boxes[k]) && lies_in(Tree(i), Mesh, Comps[k].Indices) && LiesOn(k, i) == false;
+                return yes;
+            }
+
+            // does component k lie on the surface of component i?
+            public bool LiesOn(int k, int i)
+            {
+                var key = new Index2i(k, i);
+                if (on.TryGetValue(key, out bool yes) == false)
+                    on[key] = yes = Boxes[i].Intersects(Boxes[k]) && on_surface(Tree(i), Mesh, Comps[k].Indices, 1e-6 * MeshRobustRepairLostParts.diagonal(Boxes[k]), null);
+                return yes;
+            }
+
+            // outward: the components that run outward and enclose p
+            public bool Solid(Vector3d p, List<int> outward)
+            {
+                outward.Clear();
+                var inward = new List<int>();
+                for (int i = 0; i < Boxes.Length; ++i) {
+                    if (Boxes[i].Contains(p) == false)
+                        continue;
+                    double w = Tree(i).FastWindingNumber(p);
+                    if (w >= 0.75) outward.Add(i);
+                    if (w <= -0.75) inward.Add(i);
+                }
+                return outward.Count > 0 && (inward.Exists(k => outward.TrueForAll(i => Contains(i, k))) == false);
+            }
+        }
+
+        // the solids in the spaces of the walls, except a body around one. wallOf: the walls' own triangles. Sets the kind of the bodies that lie apart in shells
         static List<Inside> solids_in(DMesh3 m, Shell[] shells, List<DMesh3> walls, Dictionary<DMesh3, int[]> wallOf)
         {
             var found = new List<Inside>();
-            var comps = new MeshConnectedComponents(m);
-            comps.FindConnectedT();
-            var boxes = new AxisAlignedBox3d[comps.Count];
-            var trees = new DMeshAABBTree3[comps.Count];       // (a body with many spaces is asked for each)
-            for (int i = 0; i < boxes.Length; ++i) {
-                boxes[i] = AxisAlignedBox3d.Empty;
-                foreach (int t in comps[i].Indices)
-                    boxes[i].Contain(m.GetTriBounds(t));
-            }
-            var shellOf = new Dictionary<int, Shell>();
-            foreach (Shell s in shells)
-                shellOf[s.Triangles[0]] = s;
+            var file = new Material(m);
+            var componentOf = new Dictionary<int, int>();
+            for (int i = 0; i < file.Boxes.Length; ++i)
+                componentOf[file.Comps[i].Indices[0]] = i;
+            var shellOf = new Dictionary<int, int>();
+            for (int k = 0; k < shells.Length; ++k)
+                shellOf[shells[k].Triangles[0]] = k;
             var whole = new DMeshAABBTree3(m, true);
+            var outward = new List<int>();
             foreach (DMesh3 wall in walls) {
                 AxisAlignedBox3d box = wall.CachedBounds;
-                int[] wallTriangles = System.Linq.Enumerable.ToArray(wall.TriangleIndices());
+                int own = componentOf[wallOf[wall][0]];
                 DMeshAABBTree3 space = null;
-                for (int i = 0; i < boxes.Length; ++i) {
-                    int[] triangles = comps[i].Indices;
-                    if (boxes[i].Intersects(box) == false || triangles[0] == wallOf[wall][0])
-                        continue;
-                    shellOf.TryGetValue(triangles[0], out Shell shell);
-                    if (shell.Kind == Kinds.HollowFilled || shell.Kind == Kinds.HollowKept)
+                int[] wallTriangles = null;
+                for (int i = 0; i < file.Boxes.Length; ++i) {
+                    if (i == own || file.Boxes[i].Intersects(box) == false)
                         continue;
                     space ??= new DMeshAABBTree3(wall, true);
-                    DMeshAABBTree3 part = trees[i] ??= new DMeshAABBTree3(new DSubmesh3(m, triangles).SubMesh, true);
+                    wallTriangles ??= System.Linq.Enumerable.ToArray(wall.TriangleIndices());
                     // (the body around the space, which would fill it: the space is empty of it only by the wall, and the wall of m can have holes)
-                    if (lies_in(part, wall, wallTriangles))
+                    if (lies_in(file.Tree(i), wall, wallTriangles))
                         continue;
-                    AxisAlignedBox3d common = boxes[i].Intersect(box);
+                    int[] triangles = file.Triangles(i);
+                    AxisAlignedBox3d common = file.Boxes[i].Intersect(box);
                     var rnd = new Random(1);
-                    List<Vector3d> points = halfway(part), filled = new List<Vector3d>();
+                    List<Vector3d> points = below_surface(whole, triangles), filled = new List<Vector3d>();
                     for (int k = 0; k < 512; ++k)
                         points.Add(common.Min + new Vector3d(rnd.NextDouble() * common.Width, rnd.NextDouble() * common.Height, rnd.NextDouble() * common.Depth));
-                    // (by the majority: at a common face of the two a winding number is decided by the rounding. The two sides of a body stored with two cancel each other)
-                    int empty = 0;
+                    bool apart = true;
                     foreach (Vector3d p in points)
-                        if (common.Contains(p) && part.FastWindingNumber(p) >= 0.75 && space.FastWindingNumber(p) >= 0.75) {
-                            double w = whole.FastWindingNumber(p);
-                            if (w >= 0.75 || shell.OnOthers) filled.Add(p);
-                            else if (w <= 0.25) ++empty;
+                        if (common.Contains(p) && file.Tree(i).FastWindingNumber(p) >= 0.75 && space.FastWindingNumber(p) >= 0.75 && file.Solid(p, outward)) {
+                            filled.Add(p);
+                            // (no other body there, except one around this one or in a space of it)
+                            apart &= outward.TrueForAll(o => o == i || file.Contains(o, i) || file.Contains(i, o));
                         }
-                    if (filled.Count > empty)
-                        found.Add(new Inside { Wall = wall, Triangles = triangles, Points = filled, Apart = shell.Kind == Kinds.Apart && lies_in(space, m, triangles) });
+                    if (filled.Count == 0)
+                        continue;
+                    bool inSpace = lies_in(space, m, triangles) && shellOf.ContainsKey(triangles[0]);
+                    apart &= inSpace && triangles.Length == file.Comps[i].Indices.Length;
+                    // (put_back takes the ones apart, the cut gets the others as parts)
+                    if (inSpace)
+                        shells[shellOf[triangles[0]]].Kind = apart ? Kinds.Apart : Kinds.None;
+                    found.Add(new Inside { Wall = wall, Triangles = triangles, Points = filled, Apart = apart });
                 }
             }
             return found;
+        }
+
+        // points in the material behind up to 2 * Points of these triangles of tree's mesh: halfway to the next surface of the whole, so that a thin wall gets points too
+        static List<Vector3d> below_surface(DMeshAABBTree3 tree, int[] triangles)
+        {
+            var points = new List<Vector3d>();
+            DMesh3 m = tree.Mesh;
+            double off = 1e-7 * MeshRobustRepairLostParts.diagonal(tree.Bounds);
+            int n = Math.Min(2 * Points, triangles.Length);
+            for (int i = 0; i < n; ++i) {
+                int tid = triangles[(int)((long)i * triangles.Length / n)];
+                Vector3d normal = m.GetTriNormal(tid);
+                if (normal.LengthSquared < 0.5)
+                    continue;
+                // (started a little behind the triangle: another one can lie on it)
+                var ray = new Ray3d(m.GetTriCentroid(tid) - off * normal, -normal);
+                int hit = tree.FindNearestHitTriangle(ray);
+                if (hit != DMesh3.InvalidID)
+                    points.Add(ray.Origin + 0.5 * MeshQueries.TriangleIntersection(m, hit, ray).RayParameter * ray.Direction);
+            }
+            return points;
         }
 
         // the component of m as a clean closed mesh that faces outward; null if it has none
@@ -460,9 +587,46 @@ namespace gs
                     return null;
                 bodies.Add(body);
             }
-            // (w[1] > 1: a hollow space in a body in another one)
-            var cut = new ExactMeshBoolean(new[] { result, inner, joined(bodies), joined(hollows) }, w => (w[0] > 0 && w[1] <= 0) || w[2] > w[3] + Math.Max(0, w[1] - 1)) { SafeRounding = true };
+            var opened = new DMesh3(inner);
+            open_faces(opened, result);
+            // (two walls of a group are never in each other: put_back finds that not clean. So the hollow space of a body in the space is in hollows, or is cut out after this one)
+            var cut = new ExactMeshBoolean(new[] { result, opened, joined(bodies), joined(hollows) }, w => (w[0] > 0 && w[1] <= 0) || w[2] > w[3]) { SafeRounding = true };
             return cut.Compute() && cut.Result.TriangleCount > 0 && MeshRobustRepair.NotCleanReason(cut.Result, checkSelfIntersections) == "" ? cut.Result : null;
+        }
+
+        // Moves the faces of the walls (outward) that lie in the surface of result out of it, by 2^-30 of its size. In one plane up to the rounding of their
+        // coordinates, they would leave films without a thickness over the opening, which overlap each other and make the cut not clean. A wall that touches the
+        // surface with a corner or an edge only stays as it is
+        static void open_faces(DMesh3 walls, DMesh3 result)
+        {
+            double size = MeshRobustRepairLostParts.diagonal(result.CachedBounds), near = size * Math.Pow(2, -36), step = size * Math.Pow(2, -30);
+            var tree = new DMeshAABBTree3(result, true);
+            var move = new Dictionary<int, Vector3d>();
+            foreach (int t in walls.TriangleIndices()) {
+                if (on_face(tree, walls, t, near) == false)
+                    continue;
+                Vector3d n = walls.GetTriNormal(t);
+                Index3i tri = walls.GetTriangle(t);
+                for (int k = 0; k < 3; ++k) {
+                    move.TryGetValue(tri[k], out Vector3d d);
+                    double missing = step - d.Dot(n);
+                    move[tri[k]] = missing > 0 ? d + missing * n : d;
+                }
+            }
+            foreach (KeyValuePair<int, Vector3d> v in move)
+                walls.SetVertex(v.Key, walls.GetVertex(v.Key) + v.Value);
+        }
+
+        // do the centre and the corners of triangle t lie on tree? (by the closest points: the squared distances cancel at 2^-26 of the size)
+        static bool on_face(DMeshAABBTree3 tree, DMesh3 m, int t, double near)
+        {
+            Index3i tri = m.GetTriangle(t);
+            for (int k = 0; k < 4; ++k) {
+                tree.FindNearestTriangleByClosestPoint(k == 0 ? m.GetTriCentroid(t) : m.GetVertex(tri[k - 1]), out double distance);
+                if (!(distance <= near))
+                    return false;
+            }
+            return true;
         }
 
         static DMesh3 joined(List<DMesh3> parts)
