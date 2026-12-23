@@ -1182,7 +1182,8 @@ namespace g3
                             undecidableReason = "Exact split time comparison to current time exceeded radical precision budget.";
                             return false;
                         }
-                        if (cmpNow == ExactSignResult.Negative) continue;
+                        // At the time of its birth a corner lies at its birth point, whose event is already resolved: taking a split there again would never end
+                        if (cmpNow == ExactSignResult.Negative || (v.HasBirthEvent && cmpNow == ExactSignResult.Zero)) continue;
                     }
 
                     // If cache is already full, reject immediately if strictly later than the worst cached entry
@@ -1835,9 +1836,26 @@ namespace g3
                     } else {
                         // Equal distance: u(t*) == w(t*) with u != w
                         // Both u and w meet at the exact same point at t*; both sIn and sOut collapse!
-                        StraightSkeleton2dStatus farSt = TryResolveFarEndpointNode(u, sIn, sOut, ap.BirthEvent, isInEnd: true, out int meetNode, out EventTriple meetEvent, out string err);
+                        // Take the end point that already has its node at t*, so that both share it
+                        bool viaW = w.IsAntiparallel;
+                        if (!viaW && w.HasBirthEvent) {
+                            ExactSignResult bornW = CompareEventTimes(w.BirthEvent, ap.BirthEvent, maxRadicalBits);
+                            if (bornW == ExactSignResult.Undecidable)
+                                return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, "Comparing equal-length antiparallel endpoint birth time exceeded precision budget.", workSteps);
+                            viaW = bornW == ExactSignResult.Zero;
+                        }
+                        StraightSkeleton2dStatus farSt = TryResolveFarEndpointNode(viaW ? w : u, sIn, sOut, ap.BirthEvent, isInEnd: !viaW, out int meetNode, out EventTriple meetEvent, out string err);
                         if (farSt != StraightSkeleton2dStatus.Success)
                             return StraightSkeleton2dResult.Failed(farSt, err, workSteps);
+                        if (viaW) {
+                            ExactSignResult bornU = u.HasBirthEvent ? CompareEventTimes(u.BirthEvent, ap.BirthEvent, maxRadicalBits) : ExactSignResult.Negative;
+                            if (bornU == ExactSignResult.Undecidable)
+                                return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.UndecidableEvent, "Comparing equal-length antiparallel endpoint birth time exceeded precision budget.", workSteps);
+                            if (bornU != ExactSignResult.Zero)
+                                AddArc(u.StartNodeId, meetNode, u.InSeg.InputEdgeId, u.OutSeg.InputEdgeId, isRidge: false, isTruncation: false);
+                            else if (u.StartNodeId != meetNode)
+                                return StraightSkeleton2dResult.Failed(StraightSkeleton2dStatus.TopologyInvariantFailed, "Antiparallel equal-length endpoints had mismatched simultaneous node IDs.", workSteps);
+                        }
 
                         // Also close w's traced arc into meetNode if w was born earlier
                         bool wBornAtSameTime = false;

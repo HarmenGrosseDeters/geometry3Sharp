@@ -841,7 +841,7 @@ namespace g3
             // For larger faces, try ConstrainedDelaunayMesh2 first (O(n log n)) and accept only if exact vertex-preserving
             if (n > 32) {
                 var single = new List<int[]>(1) { cycle };
-                if (TryTriangulateViaCdtExact(pts, single, out tris)) {
+                if (TryTriangulateViaCdtExact(pts, normPts3, single, out tris)) {
                     ImproveTriangulationLawsonExact(pts, normPts3, normAreaEps, tris);
                     return true;
                 }
@@ -1004,7 +1004,7 @@ namespace g3
             }
 
             // Try ConstrainedDelaunayMesh2 first (handles multiple islands + holes in O(n log n))
-            if (TryTriangulateViaCdtExact(pts, loops, out tris)) {
+            if (TryTriangulateViaCdtExact(pts, normPts3, loops, out tris)) {
                 ImproveTriangulationLawsonExact(pts, normPts3, normAreaEps, tris);
                 return true;
             }
@@ -1023,7 +1023,7 @@ namespace g3
         /// CCW in exact <see cref="ExactPredicates.Orient2d"/>, and the exact boundary edges match <paramref name="loops"/>.
         /// </summary>
         static bool TryTriangulateViaCdtExact(
-            Vector2d[] pts, IReadOnlyList<int[]> loops, out List<Index3i> tris)
+            Vector2d[] pts, Vector3d[] normPts3, IReadOnlyList<int[]> loops, out List<Index3i> tris)
         {
             tris = null;
             var input = new ConstrainedMesh2Input();
@@ -1047,7 +1047,7 @@ namespace g3
                         lId = localToGlobal.Count;
                         globalToLocal[gId] = lId;
                         localToGlobal.Add(gId);
-                        input.Points.Add(pts[gId]);
+                        input.Points.Add(normPts3[gId].xy);
                     }
                     localIds[k] = lId;
                 }
@@ -1072,7 +1072,7 @@ namespace g3
             for (int i = 0; i < localToGlobal.Count; ++i) {
                 if (cm.InputToVertex[i] != i) return false;
                 Vector2d mv = cm.Vertices[i];
-                Vector2d gv = pts[localToGlobal[i]];
+                Vector2d gv = normPts3[localToGlobal[i]].xy;
                 if (mv.x != gv.x || mv.y != gv.y) return false;
             }
             if (cm.Triangles.Count == 0) return false;
