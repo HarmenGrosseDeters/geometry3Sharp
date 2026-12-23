@@ -32,6 +32,7 @@ namespace g3
             var incTriBuf = new List<Triangle3d>(16);
             var incBoxBuf = new List<AxisAlignedBox3d>(16);
             var incExactDegBuf = new List<bool>(16);
+            var blockers = new PairOrder();
 
             for (int pass = 0; pass < 4; ++pass) {
                 if (Cancellation.IsCancellationRequested)
@@ -108,9 +109,10 @@ namespace g3
                     // Exact lower bound on local defects at v: shared=3 face groups and duplicate-index triangles
                     // depend only on vertex IDs and cannot be eliminated by any move of v in R^3.
                     int defectFloor = compute_incident_defect_floor(incident, tris);
+                    blockers.Reset(incident.Count, incident.Count + nearbyIdxBuf.Count);
 
                     int curDef = count_local_defects(incident, workPos, tris, nearbyIdxBuf, nearbyTriBuf, nearbyBoxBuf,
-                        incTriBuf, incBoxBuf, incExactDegBuf, floorDiag, int.MaxValue);
+                        incTriBuf, incBoxBuf, incExactDegBuf, floorDiag, int.MaxValue, blockers);
                     if (curDef <= defectFloor)
                         continue;
 
@@ -148,7 +150,7 @@ namespace g3
                             inc_count("partition_r2_candidates");
                             workPos[v] = cand;
                             int cDef = count_local_defects(incident, workPos, tris, nearbyIdxBuf, nearbyTriBuf, nearbyBoxBuf,
-                                incTriBuf, incBoxBuf, incExactDegBuf, floorDiag, bestDef);
+                                incTriBuf, incBoxBuf, incExactDegBuf, floorDiag, bestDef, blockers);
                             if (cDef < bestDef) {
                                 bestDef = cDef;
                                 bestPos = cand;
@@ -235,11 +237,11 @@ namespace g3
             return vt;
         }
 
-        static int count_local_defects(
+        internal static int count_local_defects(
             List<int> incident, Vector3d[] pos, Index3i[] tris,
             List<Index3i> nearbyIdx, List<Triangle3d> nearbyTri, List<AxisAlignedBox3d> nearbyBox,
             List<Triangle3d> incTriBuf, List<AxisAlignedBox3d> incBoxBuf, List<bool> incExactDegBuf,
-            double compDiag, int abortAt)
+            double compDiag, int abortAt, PairOrder blockers)
         {
             int incCount = incident.Count;
             incTriBuf.Clear();
@@ -265,44 +267,81 @@ namespace g3
                 incExactDegBuf.Add(exactDeg);
             }
 
-            // 1. Incident-vs-incident pairs (each unordered pair counted once; all shared=3 pairs live here).
-            for (int k = 0; k < incCount; ++k) {
-                if (incExactDegBuf[k]) continue;
-                Index3i tA = tris[incident[k]];
-                Triangle3d triA = incTriBuf[k];
-                for (int k2 = k + 1; k2 < incCount; ++k2) {
-                    Index3i tB = tris[incident[k2]];
-                    if (shares_all_three(tA, tB)) {
-                        defects++;
-                        if (defects >= abortAt) return defects;
-                        continue;
-                    }
-                    if (incExactDegBuf[k2]) continue;
-                    Triangle3d triB = incTriBuf[k2];
-                    if (TriangleTriangleFilter.IntersectsBeyondShared(tA, ref triA, tB, ref triB)) {
-                        defects++;
-                        if (defects >= abortAt) return defects;
-                    }
+            // the pairs that were defects at an earlier position first: a position that is no better is rejected
+            // after about abortAt tests. The count does not depend on the order.
+            for (int h = 0; h < blockers.Found.Count; ++h) {
+                Index2i pair = blockers.Found[h];
+                if (is_defect_pair(pair.a, pair.b, incident, tris, nearbyIdx, nearbyTri, nearbyBox, incTriBuf, incBoxBuf, incExactDegBuf)) {
+                    defects++;
+                    if (defects >= abortAt) return defects;
                 }
             }
 
-            // 2. Incident-vs-nearby non-incident pairs (precomputed boxes, exact-degenerate nearby triangles already skipped).
-            int nearbyCount = nearbyIdx.Count;
+            // then every other pair: incident-vs-incident (b < incCount, each unordered pair once; all shared=3 pairs
+            // live here), and incident-vs-nearby non-incident (b = incCount + q; exact-degenerate nearby triangles are
+            // already skipped)
+            int pairsB = incCount + nearbyIdx.Count;
             for (int k = 0; k < incCount; ++k) {
-                if (incExactDegBuf[k]) continue;
-                Index3i tA = tris[incident[k]];
-                Triangle3d triA = incTriBuf[k];
-                AxisAlignedBox3d boxA = incBoxBuf[k];
-                for (int q = 0; q < nearbyCount; ++q) {
-                    if (!boxes_intersect(boxA, nearbyBox[q])) continue;
-                    Triangle3d triB = nearbyTri[q];
-                    if (TriangleTriangleFilter.IntersectsBeyondShared(tA, ref triA, nearbyIdx[q], ref triB)) {
+                for (int b = k + 1; b < pairsB; ++b) {
+                    if (blockers.Contains(k, b)) continue;
+                    if (is_defect_pair(k, b, incident, tris, nearbyIdx, nearbyTri, nearbyBox, incTriBuf, incBoxBuf, incExactDegBuf)) {
+                        blockers.Add(k, b);
                         defects++;
                         if (defects >= abortAt) return defects;
                     }
                 }
             }
             return defects;
+        }
+
+        static bool is_defect_pair(int k, int b, List<int> incident, Index3i[] tris,
+            List<Index3i> nearbyIdx, List<Triangle3d> nearbyTri, List<AxisAlignedBox3d> nearbyBox,
+            List<Triangle3d> incTriBuf, List<AxisAlignedBox3d> incBoxBuf, List<bool> incExactDegBuf)
+        {
+            int incCount = incident.Count;
+            if (b >= incCount) {
+                int q = b - incCount;
+                if (incExactDegBuf[k] || !boxes_intersect(incBoxBuf[k], nearbyBox[q]))
+                    return false;
+                Triangle3d triA = incTriBuf[k], triB = nearbyTri[q];
+                return TriangleTriangleFilter.IntersectsBeyondShared(tris[incident[k]], ref triA, nearbyIdx[q], ref triB);
+            } else {
+                if (incExactDegBuf[k])
+                    return false;
+                Index3i tA = tris[incident[k]], tB = tris[incident[b]];
+                if (shares_all_three(tA, tB))
+                    return true;
+                if (incExactDegBuf[b])
+                    return false;
+                Triangle3d triA = incTriBuf[k], triB = incTriBuf[b];
+                return TriangleTriangleFilter.IntersectsBeyondShared(tA, ref triA, tB, ref triB);
+            }
+        }
+
+        // the defect pairs found at the earlier positions of one vertex, in the order found
+        internal sealed class PairOrder
+        {
+            public readonly List<Index2i> Found = new List<Index2i>(64);
+            bool[] seen = new bool[1024];
+            int stride;
+
+            public void Reset(int countA, int countB)
+            {
+                for (int i = 0; i < Found.Count; ++i)
+                    seen[Found[i].a * stride + Found[i].b] = false;
+                Found.Clear();
+                stride = countB;
+                if ((long)countA * countB > seen.Length)
+                    seen = new bool[countA * countB];
+            }
+
+            public bool Contains(int a, int b) { return seen[a * stride + b]; }
+
+            public void Add(int a, int b)
+            {
+                seen[a * stride + b] = true;
+                Found.Add(new Index2i(a, b));
+            }
         }
 
         static bool is_area_degenerate_tri(Vector3d a, Vector3d b, Vector3d c, double compDiag)
