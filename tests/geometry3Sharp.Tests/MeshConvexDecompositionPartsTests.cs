@@ -153,6 +153,41 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, d.Hulls.Count);
         }
 
+        // A T-shaped plate, too thick for one layer, with teeth and notches in its rim and six holes. No plan of three cuts solves it, and the cuts of
+        // the best plan began with a tooth: four hulls for the teeth and strips at the rim before the T was divided (7 in total).
+        [Theory]
+        [InlineData(0)]
+        [InlineData(90)]
+        public void ToothedPlate_NoStripsFirst(double degrees)
+        {
+            const double h = 0.36;
+            DMesh3[] Boxes(double z0, double z1, params double[] b)
+            {
+                return Enumerable.Range(0, b.Length / 4).Select(i => MeshConvexDecompositionTests.MakeBox(b[4 * i], b[4 * i + 1], z0, b[4 * i + 2], b[4 * i + 3], z1)).ToArray();
+            }
+            DMesh3 Exact(ExactMeshBoolean.Operations op, params DMesh3[] parts)
+            {
+                var b = new ExactMeshBoolean(parts, op) { SafeRounding = true, StrictRounding = true };
+                Assert.True(b.Compute(), b.Error);
+                return b.Result;
+            }
+            DMesh3 solid = Exact(ExactMeshBoolean.Operations.Union, Boxes(0, h,
+                0, 0, 2, 0.6, 0.7, 0, 1.3, 2,
+                0.327, 0.551, 0.376, 0.649, 1.291, -0.049, 1.34, 0.049, -0.049, 0.264, 0.049, 0.313,
+                0.712, 1.951, 0.762, 2.049, 1.951, 0.335, 2.049, 0.385, 0.829, -0.049, 0.878, 0.049));
+            DMesh3 holes = Exact(ExactMeshBoolean.Operations.Union, Boxes(-1, 2,
+                1.037, -0.049, 1.087, 0.049, 1.951, 0.467, 2.049, 0.517, -0.049, 0.378, 0.049, 0.428,
+                1.123, -0.049, 1.172, 0.049, 0.955, 1.951, 1.005, 2.049, -0.049, 0.056, 0.049, 0.105,
+                0.887, 1.073, 0.972, 1.172, 0.215, 0.128, 0.301, 0.227, 1.027, 1.787, 1.113, 1.886,
+                0.591, 0.287, 0.677, 0.386, 0.94, 1.462, 1.025, 1.561, 0.824, 0.668, 0.909, 0.767));
+            DMesh3 plate = MeshConvexDecompositionReliabilityTests.Rotated(Exact(ExactMeshBoolean.Operations.Difference, solid, holes), degrees);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(plate, true));
+            var d = new MeshConvexDecomposition(plate);
+            Assert.True(d.Compute(), d.Error);
+            MeshConvexDecompositionOracleTests.AssertValidDecomposition(plate, d, checkCertifiedConcavity: false);
+            Assert.True(d.Hulls.Count <= 5, $"{d.Hulls.Count} hulls");
+        }
+
         // A block with three cavities, a loose block in one of them, and a cavity in that block. The second cavity of a solid used to throw.
         [Theory]
         [InlineData(false)]

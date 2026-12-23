@@ -93,8 +93,10 @@ code. Each rule below removes one cause; `MeshConvexDecompositionReliabilityTest
    and cut across it instead (a tube of 8 x 1 x 1 with walls of 0.02: 24 to 53 hulls instead of 3).
 3. **Fewer cuts first, then fewer pieces.** Among solved states the number of cuts decides, then the number of pieces, then the margin.
    With the margin first, cutting off a sliver before the same useful cuts won again and again until `MaxDepth`. The pieces count less
-   than a cut because those on one side of a cut (the tips of a row of bumps) often merge again. The cuts of a solved plan have no
+   than a cut because those on one side of a cut (the tips of a row of bumps) often merge again. The cuts of a plan have no
    useful order: if the first one takes off less than 2 % of the volume, the cut of the plan that helps most on its own is made first.
+   This holds for plans that do not solve the piece, too: on a plate with a slab on it (one of 150 random models) the first five cuts
+   took strips off the rim, before the two were divided (11 hulls instead of 5).
 4. **Halves within their hulls.** The repair of thin triangles after a cut may move a vertex only within the convex hull of its half
    (tolerance `1e-11` of the diagonal). A vertex pushed over the cut plane made the hulls of the two halves overlap, and the overlap
    step then split until a budget ended. Where the half does not get clean under this limit, the repair runs without it, and up to
@@ -179,8 +181,6 @@ about half of the rotations with a size of 1 mm, at a third with 3 mm and at one
 these overlaps are at most half a unit in the last place of the coordinates. Move such parts to the origin first.
 A flat face whose corners lie at two heights a rounding step of the file apart (single precision, `1e-8` of the size) can leave a layer of that
 thickness, which later cuts split: 7 of the 23 hulls of one of 150 random models (44950). The result is valid, these hulls are not needed.
-The search can take thin strips off the edge first when none of its plans of three cuts solves the piece: the rule against slivers looks at
-solved plans only. One of the last 150 models (227616) gets 11 hulls that way, 4 before; the owner accepted this, a fix follows (#3130).
 A chain of 42 linked parts (one of 153 random Thingi10K models) needs about 190 hulls and is refused with the default `MaxHulls` of 64.
 
 ---
