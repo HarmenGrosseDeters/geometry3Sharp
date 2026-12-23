@@ -242,6 +242,11 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(lost, MeshRobustRepairLostParts.AllLost(parts, result).Count);
                 }
             }
+            // squared distances underflow to 0 here: nothing reads as lost, so a part that is there is not lost either
+            DMesh3 tiny = OpenBox(Vector3d.Zero, 0);
+            MeshEditor.Append(tiny, OpenBox(new Vector3d(5, 0, 0), 0));
+            MeshTransforms.Scale(tiny, Math.Pow(2, -541));
+            Assert.Empty(MeshRobustRepairLostParts.AllLost(MeshRobustRepairLostParts.Parts(tiny), tiny));
         }
 
         /// <summary> a solid stored inside another one is no hollow space </summary>
