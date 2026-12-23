@@ -55,6 +55,14 @@ namespace geometry3Sharp.Tests
                 Assert.True(strict.Rounding.MaxDrift <= strict.Rounding.MaxLength);
                 Assert.Equal("", BooleanFuzzCheck.SameBits(first ??= strict.Result, strict.Result, f));
             }
+            // (where the 26 directions use up their evaluations, the others still have their own)
+            MeshRoundingRepair.ContactOrderEvaluationsOnThisThread = 50;
+            try {
+                var limited = new ExactMeshBoolean(new DMesh3(a), new DMesh3(b), op) { StrictRounding = true };
+                Assert.True(limited.Compute(), limited.Error);
+            } finally {
+                MeshRoundingRepair.ContactOrderEvaluationsOnThisThread = 0;
+            }
         }
 
         /// <summary>
