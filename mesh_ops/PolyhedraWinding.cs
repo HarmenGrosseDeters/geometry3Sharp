@@ -74,7 +74,7 @@ namespace g3
         /// <summary> whether the winding number of all of them is above 0 </summary>
         internal bool Contains(Vector3d p)
         {
-            // (the open ones first: where all others are convex, from there on it only grows. In fractions: at a point in the common face of two polyhedra each may give a half)
+            // (the open ones first: where all others are convex, from there on it only grows. In fractions: on a face of a part that is not convex its angles may give a half)
             double sum = open == null ? 0 : DistanceCore.Winding(open, p);
             boxes.Query(new AxisAlignedBox3d(p), (i) => {
                 if (allConvex == false || sum < 0.75)
@@ -86,17 +86,15 @@ namespace g3
         static double winding(Part part, Vector3d p)
         {
             if (part.Normals != null) {
-                bool behind = true;
+                // A point on a face, within the rounding, counts as in the part. In the common face of two of them it must not be in none, and the solid angles there can turn by a full sphere
                 for (int i = 0; i < part.Normals.Length; ++i) {
                     if (part.Normals[i] == Vector3d.Zero)
                         continue;
                     double side = (p - part.Corners[3 * i]).Dot(part.Normals[i]);
                     if (side > 2 * part.Tolerance)
                         return 0;
-                    behind = behind && side < -2 * part.Tolerance;
                 }
-                if (behind)
-                    return 1;
+                return 1;
             }
             double sum = 0;
             for (int i = 0; i < part.Corners.Length; i += 3)

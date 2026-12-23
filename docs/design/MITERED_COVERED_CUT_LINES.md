@@ -187,11 +187,12 @@ But almost every point nearer to the input than `d` lies in the offset. `Distanc
 `DistanceCore.Agrees` asks 2 to 4 and builds the whole octree for it. The winding number of the result is the same in all cells that are joined by faces without a triangle in them, so it is asked once for such a group. The input lies in the core, so what the input decides alone is asked once per group too.
 What the polyhedra give is asked at every cell: `PolyhedraWinding` looks only at the polyhedra whose box holds the point, a convex one by its planes. The fast sum over all of them is no use here: its error bound adds up to more than 1 where hundreds overlap, and once it lay within 0.1 of a wrong integer.
 
-**Why that is enough.** By 2 and 3 all of the core is in the result (`Inward`: outside it). All of it is nearer than `d`, so that is right for the offset, also where the polyhedra have a gap. Outside the core the result is compared with the input and the polyhedra in every cell that no triangle meets. An error can only hide in cells that a triangle meets, so within about one cell of a face of the result: `d / 8` to `d / 4` next to the core, where such an error would begin.
+**Why that is enough.** By 2 and 3 all of the core is in the result (`Inward`: outside it). All of it is nearer than `d`, so that is right for the offset, also where the polyhedra have a gap. Outside the core the result is compared with the input and the polyhedra in every cell that no triangle meets. An error can only hide where it reaches no center of such a cell: within about one cell of a face of the result, `d / 8` to `d / 4` next to the core, where such an error would begin.
 The faces there are cut and classified as without the core, and the checks of the offset on the vertices follow.
 
 **What can still differ from the path without the core.** Only with a gap in the polyhedra. A gap in the core is filled where that path refuses the offset, because the vertices of the gap are too near to the input. The result is right there. A part of the gap that lies outside the core's cells stays, between about 0.78 `d` (cells of `d / 8`) and `d`, as without the core. The distance check of the offset judges it, with its limit of 0.95 `d`.
 Known case: with one of 26 polyhedra taken away by hand, `Inward`, a lump of 0.08 by 0.13 by 0.09 `d` stays, its nearest vertex at 0.963 `d`. Its faces are faces that the polyhedra give.
+The widest one found: an ellipsoid with four inside polyhedra taken away, `DoubleSided`, keeps dents of up to 1.2 by 0.5 by 0.25 `d`, nearest point at 0.965 `d`, volume 4e-4 `d`³, where the path without the core refuses (0.53 `d`).
 
 **What the exact review found.** Four rounds took polyhedra away by hand, and each found a wrong `Success` that the check of that time let through:
 
@@ -202,7 +203,7 @@ Known case: with one of 26 polyhedra taken away by hand, `Inward`, a lump of 0.0
 | these points at 0.992 `d` too | a hollow bar is filled: what bounds its void lies in the core, the void reaches beyond it (16 of 450 shapes) |
 | the finished result, one point per connected region without a face | a cavity 12 `d` wide with a small box in it is filled: the region has a face, the box's |
 
-With the check above none of these is left, nor one in about 900 further runs with polyhedra taken away. With every polyhedron present the core was never given up, and never changed a result.
+With the check above none of these is left, nor one in about 900 further runs with polyhedra taken away. With every polyhedron present the core never changed a result, and was given up once in 786 offsets: the center of a cell lay in the common face of two polyhedra. Points on a face count as in the polyhedron since then.
 
 **Where it is off.**
 

@@ -100,6 +100,16 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("", Invariance.Difference(without.Result, with.Result));
         }
 
+        // a shell has a boolean for each of its surfaces. The core reaches too far for the outer one; the inner one is empty and right, and does not hide that
+        [Fact]
+        public void Offset_ACoreThatIsTooLargeForTheOuterSurface_IsNoticed()
+        {
+            DMesh3 plate = TurnedBoxes((Vector3d.Zero, new Vector3d(0.5, 0.4, 0.06), false), (Vector3d.Zero, new Vector3d(0.3, 0.2, 0.02), true));
+            MeshMiteredOffset without = Offset(plate, Modes.DoubleSided, 0.1, 0), with = Offset(plate, Modes.DoubleSided, 0.1, 1.1);
+            Assert.True(with.Status == Status.Success && with.CoreFellBack, $"{with.Status} {with.Error}");
+            Assert.Equal("", Invariance.Difference(without.Result, with.Result));
+        }
+
         static Action<MeshMiteredOffset> Without(Func<DMesh3, int[][], IEnumerable<int[]>> choose)
         {
             return op => op.PolyhedraHook = (combined, side) => {
@@ -408,7 +418,7 @@ namespace geometry3Sharp.Tests
                         p.x = i % 8 == 0 ? 1e-12 : -1e-12;
                     // (at a face of the turned box)
                     if (i % 4 == 1)
-                        p = turn * new Vector3d(i % 8 == 1 ? 0.9 + 1e-10 : 0.9 - 1e-10, p.y / 2, p.z / 2);
+                        p = turn * new Vector3d(i % 8 == 1 ? 0.9 + 1e-7 : 0.9 - 1e-10, p.y / 2, p.z / 2);
                     bool expected = tree.WindingNumber(p) > 0.5;
                     Assert.True(expected == winding.Contains(p), $"{Array.IndexOf(kinds, kind)} {p}");
                     ++inside[expected ? 1 : 0];
@@ -422,6 +432,19 @@ namespace geometry3Sharp.Tests
             var small = new PolyhedraWinding(cone);
             Assert.True(small.Contains(tiny * new Vector3d(0.1, 0.1, 0.2)));
             Assert.False(small.Contains(tiny * new Vector3d(0.6, 0.1, 0.9)));
+        }
+
+        // the center of a cell lies in the common face of two polyhedra, up to the rounding. Both solid angles turned by a full sphere there, so it was in no polyhedron, and a complete offset
+        // was computed a second time (found by the exact review)
+        [Fact]
+        public void Offset_ACellCenterInACommonFace_NotRepeated()
+        {
+            const double d = 0.1;
+            DMesh3 m = CoveredCutLinesTests.Revolved(8, (0, 0), (4 * d, 0), (4 * d, 0.19650732139428487), (2.5 * d, 0.1906967068806741), (0, 0.06369358604014552));
+            MeshTransforms.Translate(m, 0.1 * new Vector3d(0.5192014833536006, 0.40609490797207454, 0.7549248159653157));
+            MeshMiteredOffset without = Offset(m, Modes.DoubleSided, d, 0), with = Offset(m, Modes.DoubleSided, d, Default);
+            Assert.True(with.Status == Status.Success && with.CoreCulled > 0 && with.CoreFellBack == false, $"{with.Status} {with.Error} {with.CoreCulled} {with.CoreFellBack}");
+            Assert.Equal("", Invariance.Difference(without.Result, with.Result));
         }
 
         // the fast sum alone is off by more than a half somewhere
