@@ -629,6 +629,27 @@ namespace geometry3Sharp.Tests
                 Assert.True(pn.Normals[i].Dot(pts[i]) > 0);
         }
 
+        // few points and stray points beside them: the neighbours of a stray point lie on a small patch of the body and look flat,
+        // the point is still far from them on their own spacing
+        [Theory]
+        [InlineData(0.04)]
+        [InlineData(0.08)]
+        public void StrayPoints_BesideFewPoints_DoNotCountAsArea(double strays)
+        {
+            var rnd = new Random(100);
+            var pts = new List<Vector3d>();
+            for (int i = 0; i < 500; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 6.283185307 * rnd.NextDouble(), h = Math.Sqrt(1 - z * z);
+                pts.Add(new Vector3d(h * Math.Cos(a), h * Math.Sin(a), z));
+            }
+            for (int i = 0; i < 500 * strays; ++i)
+                pts.Add(2 * new Vector3d(2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1));
+            var pn = new PointCloudNormals(pts);
+            Assert.True(pn.Compute(), pn.Status.ToString());
+            for (int i = 0; i < 500; ++i)
+                Assert.True(pn.Normals[i].Dot(pts[i]) > 0);
+        }
+
         [Fact]
         public void PointTree_NearestMatchesBruteForce()
         {
