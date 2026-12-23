@@ -168,6 +168,20 @@ namespace g3
         /// </summary>
         public double DegenerateArea = 1e-12;
         /// <summary>
+        /// above 0: DegenerateArea is relative to this diagonal instead of that of the mesh as it is when Apply starts (the mesh is a part of something larger, and is judged as that)
+        /// </summary>
+        internal double DegenerateAreaDiagonal = 0;
+        // DegenerateArea with that in it, for the diagonals of component_scales; set at the start of apply
+        double relativeDegenerateArea = 1e-12;
+        double relative_degenerate_area()
+        {
+            double diagonal = DegenerateAreaDiagonal > 0 ? triangle_bounds().DiagonalLength : 0;
+            if (!(diagonal > 0))
+                return DegenerateArea;
+            double sizes = DegenerateAreaDiagonal / diagonal;
+            return DegenerateArea * (sizes * sizes);
+        }
+        /// <summary>
         /// longest edge contracted and farthest vertex move, relative to the diagonal of the largest connected component
         /// (see DegenerateArea); also the bound on how far the surface moves in all edits together (see the class comment,
         /// MaxDrift)
@@ -1184,6 +1198,7 @@ namespace g3
             FastFlaggedInvertedCalls = 0;
             RemovedComponentInfos = new List<RemovedComponentInfo>();
             RemovedResolvable = 0;
+            relativeDegenerateArea = relative_degenerate_area();
             MeasuredBefore = -1;
             beforeOfVertex = null;
             befores = null;
@@ -1686,8 +1701,8 @@ namespace g3
             for (int c = 0; c < boxes.Count; ++c) {
                 AxisAlignedBox3d bounds = boxes[c];
                 double diag = size;
-                areaEpsC[c] = DegenerateArea * areaSize * areaSize;
-                sizeAreaC[c] = DegenerateArea * diag * diag;
+                areaEpsC[c] = relativeDegenerateArea * areaSize * areaSize;
+                sizeAreaC[c] = relativeDegenerateArea * diag * diag;
                 // (ulp of the largest absolute coordinate, a power of two: 2^k scales keep the same result, bit for bit;
                 // a bound that is not finite has no ulp term)
                 double largest = Math.Max(bounds.Min.MaxAbs, bounds.Max.MaxAbs);

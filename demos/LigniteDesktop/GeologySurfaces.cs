@@ -610,7 +610,10 @@ namespace LigniteDesktop
             sw.Stop();
             elapsedMs = sw.Elapsed.TotalMilliseconds;
 
-            if (!ok || tetGen.Result == null || tetGen.Result.Tets.Count == 0) {
+            // (a slab scaled in z at a fixed tet count: used as it is, the volume error is named)
+            bool follows = tetGen.Status != MeshTetrahedralization.TetStatus.InputNotFollowed;
+            if (!follows) diagnostics.Add($"{tag} {tetGen.Error}");
+            if ((!ok && follows) || tetGen.Result == null || tetGen.Result.Tets.Count == 0) {
                 diagnostics.Add($"{tag} MeshTetrahedralization failed ({tetGen.Status}: {tetGen.Error}) on {solid.VertexCount}v/{solid.TriangleCount}t in {elapsedMs:F0} ms.");
                 return null;
             }

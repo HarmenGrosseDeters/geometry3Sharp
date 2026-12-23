@@ -1047,7 +1047,10 @@ namespace LigniteDesktop
             swTet.Stop();
             res.TetMs = swTet.Elapsed.TotalMilliseconds;
 
-            if (!tetOk || tetGen.Result == null || tetGen.Result.Tets.Count == 0) {
+            // (a slab scaled in z at a fixed tet count: used as it is, the volume error is named)
+            bool follows = tetGen.Status != MeshTetrahedralization.TetStatus.InputNotFollowed;
+            if (!follows) res.Diagnostics.Add(tetGen.Error);
+            if ((!tetOk && follows) || tetGen.Result == null || tetGen.Result.Tets.Count == 0) {
                 res.Diagnostics.Add($"MeshTetrahedralization failed ({tetGen.Status}: {tetGen.Error}) on {solid.TriangleCount} tris.");
                 return res;
             }
@@ -1259,7 +1262,10 @@ namespace LigniteDesktop
             bool tetOk = tetGen.Compute();
             swTet.Stop();
             res.TetMs = swTet.Elapsed.TotalMilliseconds;
-            if (!tetOk || tetGen.Result == null || tetGen.Result.Tets.Count == 0) {
+            // (a slab scaled in z at a fixed tet count: used as it is, the volume error is named)
+            bool follows = tetGen.Status != MeshTetrahedralization.TetStatus.InputNotFollowed;
+            if (!follows) res.Diagnostics.Add(tetGen.Error);
+            if ((!tetOk && follows) || tetGen.Result == null || tetGen.Result.Tets.Count == 0) {
                 res.Diagnostics.Add($"MeshTetrahedralization failed ({tetGen.Status}: {tetGen.Error}).");
                 return res;
             }

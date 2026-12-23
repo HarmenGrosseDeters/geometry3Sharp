@@ -46,7 +46,7 @@ namespace geometry3Sharp.Tests
             DMesh3 lshape = ProceduralLShape();
             double diag = lshape.CachedBounds.DiagonalLength;
             // Build wrap and warm up JIT once, then measure Stage-1 Refiner.Run() allocations alone on one thread.
-            var setup = new MeshTetrahedralization(lshape) {
+            var setup = new MeshTetrahedralization(lshape) { MaxVolumeError = 0, RequireSameTopology = false,
                 RelativeAlpha = 40,
                 RelativeOffset = 600,
                 MaxSurfaceDeviation = diag / (3.75 * 40),
