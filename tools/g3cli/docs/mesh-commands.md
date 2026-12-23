@@ -67,7 +67,7 @@ An input that is not closed (in the winding number sense: every edge used equall
 ### Additive Result Fields (`boolean` / `resolve`)
 
 - `boolean.status` (`success`, `open_input`, `invalid_input`, `rounding_not_clean`, `inconsistent_orientation`), `boolean.safe_rounding`, `boolean.rounding_clean`, `boolean.contacts`, `boolean.reoriented_triangles`, `boolean.counts` (`null` on early failure).
-- `boolean.rounding`: `initial_intersections`, `remaining_intersections`, `initial_false_contacts`, `remaining_false_contacts`, `vertex_removals`, `max_drift`, `max_length`, `smallest_rejected_drift`, `remaining_defect_at` (`[x, y, z]` or `null`), `scale_disparity`, `scale_not_finite`, `evaluation_limit_reached`.
+- `boolean.rounding`: `initial_intersections`, `remaining_intersections`, `initial_false_contacts`, `remaining_false_contacts`, `remaining_crossed_contacts`, `vertex_removals`, `max_drift`, `max_length`, `smallest_rejected_drift`, `remaining_defect_at` (`[x, y, z]` or `null`), `scale_disparity`, `scale_not_finite`, `evaluation_limit_reached`.
 - On failure (`operation_failed`): `boolean_status`, `boolean_error`, and the `boolean` object.
 
 ### Volume Gradient (`--volume-gradient`)
@@ -129,7 +129,7 @@ g3cli remesh part.stl part_remeshed.obj --sharp-vertex-angle 0   # disable sharp
 - A rerun stopped by the budget is followed by reruns with the guard only near the crossings, kept only if clean and not much farther from the input. `--guard-work-budget N` changes the budget (0 = none); `--guard-fallback false` switches the check and rerun off.
 - `--keep-gaps` enables `Remesher.KeepNarrowGaps`: narrow gaps stay open and thin walls keep their thickness more often, with about 12 % more triangles (`keep_gaps` in the output).
 - `--safe` enables `Remesher.ApplySafePreset()` (`MinTriangleQuality = 0.2` + `PreventSelfIntersections`; reports `self_intersections_rejected`).
-- `input_distance_found` (the largest distance found from the input to the result), `volume_ratio` (closed meshes, else null), `worst_part_volume_ratio`, `parts_lost`, `parts_not_measured` (closed parts) and `surface_lost` say whether the result still has the input's shape (`RemeshLoss`). A warning follows unless every point of the input is shown to lie within one edge length of the result, or if the volume of the mesh or of a closed part changed by more than 25 %, eg with `--crease-angle 0` on a thin plate. The exit code stays 0.
+- `input_distance_found` (the largest distance found from the input to the result), `volume_ratio` (closed meshes, else null), `worst_part_volume_ratio` (closed parts), `worst_part_area_ratio` (open parts), `parts_lost`, `parts_not_measured` and `surface_lost` say whether the result still has the input's shape (`RemeshLoss`). A warning follows unless every point of the input is shown to lie within one edge length of the result, or if the volume of the mesh or of a closed part, or the area of an open part, changed by more than 25 %, eg with `--crease-angle 0` on a thin plate. The exit code stays 0.
 - Passes that would turn a closed component inside out are rolled back (`rejected_passes`); warns if target edge length exceeds `4×` estimated wall thickness.
 
 ---

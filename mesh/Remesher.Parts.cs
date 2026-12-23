@@ -19,6 +19,8 @@ namespace g3
         void set_part_of_split(int vNew, int a, int b, int c)
         {
             int part = part_of(a) >= 0 ? part_of(a) : part_of(b) >= 0 ? part_of(b) : part_of(c);
+            if (part < 0)       // (an open part, below -1)
+                part = Math.Min(part_of(a), Math.Min(part_of(b), part_of(c)));
             int n = PartOfVertex.Length;
             if (vNew >= n) {
                 Array.Resize(ref PartOfVertex, Math.Max(vNew + 1, 2 * n));
