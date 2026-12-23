@@ -116,9 +116,11 @@ public static class ThinWallCorrection
         if (Oracles.MeshCleanlinessOracle.Check(union.Result).Clean) return union.Result;
         var repair = new MeshRobustRepair(union.Result)
         {
-            AlphaWrapFallback = false, CancelF = cancel
+            AlphaWrapFallback = false, CancelF = cancel,
+            RefuseFilledHollows = false   // walls that grew into each other leave small pockets
         };
-        bool exact = repair.Apply() && repair.ResultPath is not (MeshRobustRepair.ResultPaths.Solidify or MeshRobustRepair.ResultPaths.AlphaWrap);
+        bool exact = repair.Apply() && repair.ResultPath is not (MeshRobustRepair.ResultPaths.Solidify or MeshRobustRepair.ResultPaths.AlphaWrap)
+            && (repair.HollowSpacesFilled <= repair.ThinHollowSpacesFilled || !LostVolume.WasHollow(union.Result, repair.Mesh));
         return exact && Oracles.MeshCleanlinessOracle.Check(repair.Mesh).Clean ? repair.Mesh : null;
     }
 

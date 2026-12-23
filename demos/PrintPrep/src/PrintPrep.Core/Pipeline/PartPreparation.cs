@@ -37,21 +37,22 @@ public static class PartPreparation
         PrintableCheck.Result? asIs = null;
         double inputExtent = input.GetBounds().MaxDim;
         Result At(DMesh3 model, DMesh3 made, string message) => Done(made, message) with { Scale = Extent(model) / inputExtent };
+        Result Repaired(DMesh3 model, DMesh3 made, string message) => At(model, made, message + Filled(repair.HollowSpacesFilled));
         if (repaired != null)
         {
             part = SizeCorrection.Clean(SizeCorrection.Scaled(repaired, size / extent));
             asIs = Judge(file, part);
-            if (asIs.Printable) return At(file, part, "Printable without a correction.");
-            if (FlatCap.IsAllThatIsWrong(file, part, asIs)) return At(file, part, "One flat side, the bottom, was missing in the file. It was closed, so the part is solid.");
+            if (asIs.Printable) return Repaired(file, part, "Printable without a correction.");
+            if (FlatCap.IsAllThatIsWrong(file, part, asIs)) return Repaired(file, part, "One flat side, the bottom, was missing in the file. It was closed, so the part is solid.");
             problem = Explain(asIs.Reason);
             if (Thicken(file, part, asIs) is { Part: { } thick } t)
             {
-                if (sizeMm == 0 || Extent(thick) <= sizeMm + SizeSlackMm) return At(file, thick, Thickened(t.By));
+                if (sizeMm == 0 || Extent(thick) <= sizeMm + SizeSlackMm) return Repaired(file, thick, Thickened(t.By));
                 // the part grew beyond the size: once more from a part that is smaller by as much
                 double less = (2 * sizeMm - Extent(thick)) / sizeMm;
                 DMesh3 smallerFile = SizeCorrection.Scaled(file, less), smaller = SizeCorrection.Clean(SizeCorrection.Scaled(part, less));
                 if (Thicken(smallerFile, smaller, Judge(smallerFile, smaller)) is { Part: { } fits } f && Extent(fits) <= sizeMm + SizeSlackMm)
-                    return At(smallerFile, fits, Thickened(f.By));
+                    return Repaired(smallerFile, fits, Thickened(f.By));
             }
         }
         if (asIs is not { Reason: "too_thin" })
@@ -78,13 +79,13 @@ public static class PartPreparation
         if (sizeMm != 0)
             return new Result(false, null, size, problem + (larger is { Printable: true } ? $" It is printable at {Text(larger.NeededSizeMm)} mm." : ""));
         if (larger is { Part: { } big })
-            return At(SizeCorrection.Scaled(file, Extent(big) / Extent(part!)), big, $"{ScaledUp(size, larger.NeededSizeMm)}, because the walls are too thin at that size.");
+            return Repaired(SizeCorrection.Scaled(file, Extent(big) / Extent(part!)), big, $"{ScaledUp(size, larger.NeededSizeMm)}, because the walls are too thin at that size.");
         if (part != null && size < SizeCorrection.MaxSizeMm)
         {
             double scale = SizeCorrection.MaxSizeMm / size;
             DMesh3 file200 = SizeCorrection.Scaled(file, scale), part200 = SizeCorrection.Clean(SizeCorrection.Scaled(part, scale));
             if (Thicken(file200, part200, Judge(file200, part200)) is { Part: { } both } b)
-                return At(file200, both, $"{ScaledUp(size, SizeCorrection.MaxSizeMm)}. {Thickened(b.By)}");
+                return Repaired(file200, both, $"{ScaledUp(size, SizeCorrection.MaxSizeMm)}. {Thickened(b.By)}");
         }
         if (size < WrapCorrection.SmallMm && !wentInside)
         {
@@ -101,6 +102,7 @@ public static class PartPreparation
     /// <summary>A corrected part may be larger than the size that was asked for by this much.</summary>
     public const double SizeSlackMm = 0.02;
 
+    internal static string Filled(int hollows) => hollows == 0 ? "" : hollows == 1 ? " A hollow space inside is filled." : $" {hollows} hollow spaces inside are filled.";
     private static string ScaledUp(double size, double to) => $"Scaled up {Text(to / size)} times, from {Text(size)} to {Text(to)} mm";
     private static double Extent(DMesh3 mesh) => mesh.GetBounds().MaxDim;
     private static PrintableCheck.Result Judge(DMesh3 file, DMesh3 part) => PrintableCheck.Judge(file, part, mmPerUnit: 1);

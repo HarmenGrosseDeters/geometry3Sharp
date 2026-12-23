@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.RegularExpressions;
 using g3;
 using gs;
+using PrintPrep.Core.Checks;
 
 namespace PrintPrep.Core.Pipeline;
 
@@ -26,7 +27,11 @@ public sealed record RepairResult(
     int OutputVertices,
     double ElapsedSeconds,
     bool Cancelled,
-    string? ExceptionMessage);
+    string? ExceptionMessage)
+{
+    /// <summary>Hollow spaces of the file that the repair filled: solid in the part. The check of the surface decides whether the part still is the model.</summary>
+    public int HollowSpacesFilled { get; init; }
+}
 
 public static class RepairPipeline
 {
@@ -71,7 +76,10 @@ public static class RepairPipeline
         return line.Success ? $"{read.code}: {line.Groups[1].Value}" : read.code.ToString();
     }
 
-    public static RepairResult Repair(DMesh3 input, Func<bool>? cancelF = null)
+    /// <summary>Applied is also false (HollowFilled) if the repair filled hollow spaces that are more than a small part of the solid. setUp: for the tests.</summary>
+    public static RepairResult Repair(DMesh3 input, Func<bool>? cancelF = null) => Repair(input, cancelF, null);
+
+    internal static RepairResult Repair(DMesh3 input, Func<bool>? cancelF, Action<MeshRobustRepair>? setUp)
     {
         var sw = Stopwatch.StartNew();
         bool cancelled = false;
@@ -81,6 +89,7 @@ public static class RepairPipeline
             var repair = new MeshRobustRepair(copy)
             {
                 CheckSelfIntersections = true,
+                RefuseFilledHollows = false,   // printing only (#3248): judged here and by PrintableCheck
                 CancelF = () =>
                 {
                     if (cancelF != null && cancelF())
@@ -91,7 +100,11 @@ public static class RepairPipeline
                     return false;
                 }
             };
+            setUp?.Invoke(repair);
             bool applied = repair.Apply();
+            string reason = repair.ResultReason ?? "";
+            if (applied && repair.HollowSpacesFilled > repair.ThinHollowSpacesFilled && LostVolume.WasHollow(input, repair.Mesh))
+                (applied, reason) = (false, MeshRobustRepair.HollowFilled);
             sw.Stop();
 
             DMesh3? result = repair.Mesh;
@@ -103,14 +116,17 @@ public static class RepairPipeline
                 applied,
                 result,
                 repair.ResultPath,
-                repair.ResultReason ?? "",
+                reason,
                 notClean,
                 repair.ComponentsFlippedByNesting,
                 result?.TriangleCount ?? 0,
                 result?.VertexCount ?? 0,
                 sw.Elapsed.TotalSeconds,
                 cancelled,
-                null);
+                null)
+            {
+                HollowSpacesFilled = repair.HollowSpacesFilled
+            };
         }
         catch (Exception ex)
         {

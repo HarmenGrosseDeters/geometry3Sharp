@@ -2,6 +2,7 @@ using g3;
 using gs;
 using PrintPrep.Core.Canaries;
 using PrintPrep.Core.Checks;
+using PrintPrep.Core.Pipeline;
 using Xunit;
 
 namespace PrintPrep.Tests;
@@ -176,5 +177,89 @@ public class LostVolumeTests
     {
         DMesh3 file = Box(20), skin = Together(Box(20), Reversed(Box(8)));
         Assert.Equal(LostVolume.Measure(file, skin), LostVolume.Measure(file, skin));
+    }
+
+    private static DMesh3 Outward(DMesh3 m)
+    {
+        if (MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x < 0) m.ReverseOrientation();
+        return m;
+    }
+
+    private static DMesh3 Block(double low, double high) => PrintPrep.Core.Canaries.CanaryGenerators.CreateBox(low, low, low, high, high, high);
+
+    // a block of 60 mm with a hollow ball in it and a bar across one side; the repair takes its coarse way and fills the ball
+    private static (DMesh3 File, RepairResult Repair) FilledBall(double radius, int resolution)
+    {
+        DMesh3 file = Outward(Block(-30, 30)), ball = Outward(new Sphere3Generator_NormalizedCube { Radius = radius, EdgeVertices = 5 }.Generate().MakeDMesh());
+        ball.ReverseOrientation();
+        MeshTransforms.Translate(ball, 0.06, 0.12, 0);
+        MeshEditor.Append(file, ball);
+        MeshEditor.Append(file, Outward(PrintPrep.Core.Canaries.CanaryGenerators.CreateBox(24, -6, -18, 36, 6, 18)));
+        var noWallsBack = typeof(MeshRobustRepair).GetField("NoHollowsPutBack", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        return (file, RepairPipeline.Repair(file, null, r =>
+        {
+            (r.ExactResolve, r.SolidifyResolution) = (false, resolution);
+            noWallsBack.SetValue(r, true);
+        }));
+    }
+
+    [Theory]
+    [InlineData(0.6, 48, true, "")]             // 1 mm3: nothing that a print shows
+    [InlineData(3.0, 14, true, "shape_lost")]   // the check of the surface sees it
+    [InlineData(14.4, 4, false, "")]            // 5 % of the solid: the repair itself is refused
+    public void AFilledHollowSpaceIsJudged_NotRefusedAtOnce(double radius, int resolution, bool applied, string reason)
+    {
+        (DMesh3 file, RepairResult r) = FilledBall(radius, resolution);
+        Assert.Equal((applied, 1), (r.Applied, r.HollowSpacesFilled));
+        Assert.Equal(applied ? "" : MeshRobustRepair.HollowFilled, r.ResultReason);
+        if (applied) Assert.Equal(reason, PrintableCheck.Judge(file, r.Mesh!, mmPerUnit: 1).Reason);
+    }
+
+    private static DMesh3 Minus(DMesh3 a, params DMesh3[] cuts)
+    {
+        foreach (DMesh3 cut in cuts)
+        {
+            var b = new ExactMeshBoolean(a, cut, ExactMeshBoolean.Operations.Difference);
+            Assert.True(b.Compute());
+            a = b.Result;
+        }
+        return a;
+    }
+
+    // A block takes the place of a hollow box. With walls under 0.4 mm its surface is near everywhere, so only the volume shows it
+    [Theory]
+    [InlineData(0.3, 0, "")]
+    [InlineData(0.3, 0.5, "")]
+    [InlineData(0.39, 0.5, "")]
+    [InlineData(0.45, 0.5, "detail_lost")]
+    [InlineData(2.0, 0.2, "shape_lost")]
+    public void AHollowBoxDoesNotBecomeABlock(double wall, double hole, string bySurface)
+    {
+        DMesh3 block = Block(0, 60), box = Minus(block, Block(wall, 60 - wall));
+        if (hole > 0) box = Minus(box, PrintPrep.Core.Canaries.CanaryGenerators.CreateBox(30, 30, 59 - wall, 30 + hole, 30 + hole, 61));
+        Assert.Equal(bySurface, PrintableCheck.Judge(box, block, mmPerUnit: 1).Reason);
+        Assert.True(LostVolume.WasHollow(box, block));
+        Assert.False(LostVolume.WasHollow(box, box));
+    }
+
+    // what a print shows: a small space with a channel to the outside is no hidden one, whatever its volume
+    [Theory]
+    [InlineData(0.3)]
+    [InlineData(1.0)]
+    [InlineData(5.0)]
+    public void ASpaceThatIsOpenToTheOutsideMayNotBeFilled(double size)
+    {
+        DMesh3 block = Block(0, 60), closed = Minus(block, Block(20, 20 + size)), open = Minus(closed, PrintPrep.Core.Canaries.CanaryGenerators.CreateBox(20, 20, 20 + size / 2, 20.2, 20.2, 61));
+        Assert.False(LostVolume.WasHollow(open, block));
+        Assert.Equal("shape_lost", PrintableCheck.Judge(open, block, mmPerUnit: 1).Reason);
+        Assert.Equal(size > 1 ? "shape_lost" : "", PrintableCheck.Judge(closed, block, mmPerUnit: 1).Reason);
+    }
+
+    [Fact]
+    public void TheMessageSaysWhatWasFilled()
+    {
+        Assert.Equal("", PartPreparation.Filled(0));
+        Assert.Equal(" A hollow space inside is filled.", PartPreparation.Filled(1));
+        Assert.Equal(" 3 hollow spaces inside are filled.", PartPreparation.Filled(3));
     }
 }

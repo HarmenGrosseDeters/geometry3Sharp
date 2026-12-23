@@ -252,6 +252,7 @@ public static class Stage2Runner
         RepairResult repair = RepairPipeline.Repair(inputMesh, TimedOut);
         rec.RepairSeconds = repair.ElapsedSeconds;
         rec.RepairPath = repair.ResultPath.ToString();
+        rec.HollowSpacesFilled = repair.HollowSpacesFilled;
         rec.RepairReason = Short(repair.ResultReason);
         rec.RepairNotClean = Short(repair.NotCleanReason);
         rec.ExceptionMessage = repair.ExceptionMessage == null ? null : Short(repair.ExceptionMessage);
