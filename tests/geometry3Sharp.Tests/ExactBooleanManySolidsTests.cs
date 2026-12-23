@@ -75,9 +75,11 @@ namespace geometry3Sharp.Tests
         {
             string closed = Closed(b.Result);
             if (closed != "") return closed;
+            // (the rounding can turn two triangles past each other at an edge where solids touch; it repairs most of them, the rest is not clean: #3379)
+            int crossed = b.RoundingClean || b.Rounding.RemainingCrossedContacts > 0 ? ContactEdgeOrder.WrongEdges(b.Result) : 0;
+            if (crossed != b.Rounding.RemainingCrossedContacts) return $"{crossed} crossed contact edges, {b.Rounding.RemainingCrossedContacts} reported";
+            if (crossed > 0) ++crossedContacts;
             if (!b.RoundingClean) { ++notClean; return ""; }
-            // (the rounding can turn two triangles past each other at an edge where solids touch: #3379, counted)
-            if (ContactEdgeOrder.WrongEdges(b.Result) > 0) ++crossedContacts;
             double diagonal = Diagonal(solids), bound = Bound(b, solids);
             double area = solids.Sum(m => m.TriangleIndices().Sum(t => m.GetTriArea(t)));
             double tolerance = 4 * bound * area + 1e-9 * diagonal * diagonal * diagonal, v = BooleanOracle.Volume(b.Result);
@@ -162,7 +164,7 @@ namespace geometry3Sharp.Tests
             output.WriteLine($"{family} {from}..{from + count - 1}: {judged} Booleans judged, {faults.Count} wrong; {notClean} reported not clean, {crossedContacts} with crossed contacts (#3379), {points} points, {rejected} cases rejected; cases with 2 to 5 solids: {string.Join(" ", withSolids.Skip(2))}");
             Assert.True(judged >= 4 * count, "too few cases judged: " + judged);
             Assert.True(notClean <= judged / 20, "too many results not clean: " + notClean);
-            Assert.True(crossedContacts <= judged / 200, "too many crossed contacts: " + crossedContacts);
+            Assert.True(crossedContacts <= judged / 500, "too many crossed contacts: " + crossedContacts);
             return string.Join("\n", faults.Take(5));
         }
 
@@ -254,7 +256,7 @@ namespace geometry3Sharp.Tests
             output.WriteLine($"chains {from}..{from + count - 1}: {judged} steps judged, {notClean} reported not clean, {crossedContacts} with crossed contacts (#3379), {points} points");
             Assert.True(judged >= 2 * count, "too few steps judged: " + judged);
             Assert.True(notClean <= judged / 20, "too many results not clean: " + notClean);
-            Assert.True(crossedContacts <= judged / 200, "too many crossed contacts: " + crossedContacts);
+            Assert.True(crossedContacts <= judged / 500, "too many crossed contacts: " + crossedContacts);
             return faults;
         }
 

@@ -491,6 +491,10 @@ namespace g3
 
                     } else if (tokens[0][0] == 'o') {
                         // TODO multi-object support
+                    } else if (tokens[0] == "surf" || tokens[0] == "curv") {
+                        emit_warning("[OBJReader] free-form geometry (curv, surf) is not read");
+                    } else if (tokens[0] == "F" || tokens[0] == "V") {
+                        emit_warning("[OBJReader] line starts with an upper-case F or V and is ignored: " + WarningText(line));
 
                     } else if (tokens[0] == "mtllib" && options.ReadMaterials) {
                         if (MTLFileSearchPaths.Count == 0)

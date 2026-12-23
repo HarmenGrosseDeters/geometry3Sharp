@@ -215,6 +215,13 @@ class LocalBenchTest(unittest.TestCase):
         self.assertIn("96453 on master", judge(good[:2] + good[3:]))
         self.assertIn("wrong library in the rows of fix", judge(good[:3] + [row("96453", "fix", [False] * 2, sha)]))
 
+    def test_lost_surface_canary(self):
+        run = lb.LostSurface()
+        judge = lambda out, err="": (setattr(run, "judged", lambda rows: type("P", (), {"stdout": out, "stderr": err, "returncode": 1})()), run.canary(None, [], ""))[1]
+        self.assertEqual(judge("Canaries: as expected\nFiles with a row: 1 of 2"), "ok")     # (rows that are still missing are no wrong canary)
+        self.assertIn("INVALID RUN", judge("Canaries: **WRONG OR MISSING, the run is invalid**"))
+        self.assertIn("INVALID RUN", judge("Canaries: as expected", "Traceback (most recent call last):\nKeyError: 'x'"))
+
 
 if __name__ == "__main__":
     unittest.main()

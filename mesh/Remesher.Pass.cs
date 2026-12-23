@@ -199,19 +199,22 @@ namespace g3 {
             //
             begin_ops();
 
-            int cur_eid = start_edges();
-            bool done = false;
             ModifiedEdgesLastPass = 0;
-            do {
-                if (mesh.IsEdge(cur_eid)) {
-                    ProcessResult result = ProcessEdge(cur_eid);
-                    if (result == ProcessResult.Ok_Collapsed || result == ProcessResult.Ok_Flipped || result == ProcessResult.Ok_Split)
-                        ModifiedEdgesLastPass++;
-                }
-                if (Cancelled())        // expensive to check every iter?
-                    return;
-                cur_eid = next_edge(cur_eid, out done);
-            } while (done == false);
+            bool completed = true;
+            if (SeparateSweeps) {
+                try {
+                    begin_sizing();
+                    foreach (Operations op in new[] { Operations.Split, Operations.Collapse, Operations.Flip }) {
+                        sweepOperations = op;
+                        if (completed)
+                            completed = process_edges();
+                    }
+                } finally { sweepOperations = Operations.All; end_sizing(); }
+            } else {
+                completed = process_edges();
+            }
+            if (completed == false)
+                return;
             end_ops();
 
             if (Cancelled())
@@ -244,5 +247,28 @@ namespace g3 {
             end_inversion_guard(inversionGuard);
             end_pass();
 		}
+
+        [Flags]
+        enum Operations { Split = 1, Collapse = 2, Flip = 4, All = 7 }
+        // the operations ProcessEdge may do (SeparateSweeps: one kind at a time)
+        Operations sweepOperations = Operations.All;
+
+        // ProcessEdge for every edge of the mesh; false: cancelled
+        bool process_edges()
+        {
+            int cur_eid = start_edges();
+            bool done = false;
+            do {
+                if (mesh.IsEdge(cur_eid)) {
+                    ProcessResult result = ProcessEdge(cur_eid);
+                    if (result == ProcessResult.Ok_Collapsed || result == ProcessResult.Ok_Flipped || result == ProcessResult.Ok_Split)
+                        ModifiedEdgesLastPass++;
+                }
+                if (Cancelled())        // expensive to check every iter?
+                    return false;
+                cur_eid = next_edge(cur_eid, out done);
+            } while (done == false);
+            return true;
+        }
     }
 }

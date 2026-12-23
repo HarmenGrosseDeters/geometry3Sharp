@@ -203,8 +203,10 @@ namespace g3
         int[] cg_canonical_delta(List<ExactMeshArrangement.OutputTriangle> output, List<int>[] stack, int i, List<int> scratchM, List<int> scratchD)
         {
             List<int> st = stack[i];
-            if (st == null)
-                return null;
+            if (st == null) {
+                int often = arr.WeightOf(output[i].Source);
+                return often == 1 ? null : new int[] { output[i].Mesh, often };
+            }
             scratchM.Clear();
             scratchD.Clear();
             var src = arr.Triangles[output[i].Source];
@@ -213,7 +215,7 @@ namespace g3
                 if (RegionClipping && region_listed_before(st, ti))
                     continue;
                 var U = arr.Triangles[ti];
-                int s = ExactLimbSigns.Dot(src.NX, src.NY, src.NZ, U.NX, U.NY, U.NZ) > 0 ? 1 : -1;
+                int s = ExactLimbSigns.Dot(src.NX, src.NY, src.NZ, U.NX, U.NY, U.NZ) > 0 ? arr.WeightOf(ti) : -arr.WeightOf(ti);
                 int m = U.Mesh;
                 // Representative stacks list ot.Source followed by Coplanar in ascending triangle-index (hence non-decreasing Mesh) order.
                 int last = scratchM.Count - 1;
@@ -529,7 +531,7 @@ namespace g3
             var scratchM = new List<int>();
             var scratchD = new List<int>();
             for (int i = 0; i < n; ++i)
-                if (representative[i] && stack[i] != null)
+                if (representative[i] && (stack[i] != null || TriangleWeights != null))
                     deltas[i] = cg_canonical_delta(output, stack, i, scratchM, scratchD);
 
             // 2. Build cell-graph patches (cgPatch) by merging across degree-2 representative-piece edges with

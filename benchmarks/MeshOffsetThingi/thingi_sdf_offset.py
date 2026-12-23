@@ -136,6 +136,7 @@ def summary(paths, mitered=()):
     print("|---|---|---|---|---|---|")
     for r in sorted(bad, key=lambda r: (int(r["id"]), r["mode"], float(r["fraction"]))):
         print(f"| {r['id']} | {r['tris']} | {r['mode']} | {r['fraction']} | {cls(r)} | {r.get('ms', '')} |")
+    missing_table(rs)
     print_lfs_summary(rs)
     return 0
 
@@ -150,6 +151,27 @@ LFS_METRICS = (
     ("lfs_acute_tip_over_d", True),
     ("lfs_min_comp_diag_over_diag", False),
 )
+
+def missing_table(rs):
+    """#2623: Successes whose result lacks a part of the offset surface, and what RefineMissingSurface (rm_*) makes of them."""
+    succ = [r for r in rs if r.get("status") == "Success" and "surface_complete" in r]
+    if not succ:
+        return
+    print("\n### Missing offset surface (#2623; not complete = a part is missing or not proven to be there)\n")
+    print("| mode | fraction | Success | certified | near the offset only (certified before the check) | not complete | part > 0.5 d away | complete with RefineMissingSurface | then part > 0.5 d away | certified then | median time factor | max | peak MB before / then (max) |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    for m, f in sorted({(r["mode"], r["fraction"]) for r in succ}):
+        x = [r for r in succ if (r["mode"], r["fraction"]) == (m, f)]
+        bad = [r for r in x if not r["surface_complete"]]
+        far = lambda k, rows: sum(1 for r in rows if (r.get(k) or 0) > 0.5)
+        t = [r["rm_ms"] / r["ms"] for r in bad if r.get("rm_ms") and r.get("ms")]
+        # (a case without a result with the option keeps what it had)
+        after = [r["rm_missing_distance_over_d"] if "rm_missing_distance_over_d" in r else r.get("missing_distance_over_d") or 0 for r in bad]
+        print(f"| {m} | {f} | {len(x)} | {sum(1 for r in x if r.get('band_certified'))} | {sum(1 for r in x if r.get('uncertified_tris') == 0)} | {len(bad)} | "
+              f"{far('missing_distance_over_d', bad)} | {sum(1 for r in bad if r.get('rm_surface_complete'))} | {sum(1 for v in after if v > 0.5)} | "
+              f"{sum(1 for r in x if r.get('band_certified') or r.get('rm_band_certified'))} | {pct(t, .5) if t else 0:.1f} | {max(t) if t else 0:.1f} | "
+              f"{max((r.get('peak_mb') or 0 for r in bad), default=0):.0f} / {max((r.get('rm_peak_mb') or 0 for r in bad), default=0):.0f} |")
+
 
 def _quantile(xs, q):
     if not xs:

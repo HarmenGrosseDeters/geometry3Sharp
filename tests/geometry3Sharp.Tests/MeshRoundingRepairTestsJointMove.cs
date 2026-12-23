@@ -433,9 +433,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Cluster_PairTestBudgetNearlyUsedUp_TheStageStopsBeforeTheLimit()
         {
-            // an effort of 90 000 (#2380 (b2); 175 000 before, when every box neighbour counted): the repair without the stage ends at 88 % of the budget
-            // (78 878), the stage stops at its end (15/16) after 177 proposals and does not reach the limit (2 115 proposals at 140 000)
-            ExactMeshBoolean off = RunCluster(30, false, 90000), on = RunCluster(30, true, 90000);
+            // an effort of 15 000 (90 000 until the last blockers came first, #3384; 175 000 until #2380 (b2), when every box neighbour counted):
+            // the repair without the stage needs between 13 000 and 14 000, the stage stops at its end (15/16 of the budget) after about 400
+            // proposals and does not reach the limit (10 240 proposals, its own budget, at 30 000)
+            ExactMeshBoolean off = RunCluster(30, false, 15000), on = RunCluster(30, true, 15000);
             Assert.False(off.Rounding.EvaluationLimitReached);
             Assert.False(on.Rounding.EvaluationLimitReached);
             Assert.False(on.Rounding.StoppedByPairTests);
