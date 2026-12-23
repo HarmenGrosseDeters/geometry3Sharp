@@ -169,11 +169,12 @@ static class Program
                         p.Orientation = ExactMeshBoolean.OrientationModes.ByNesting;
                     }
                     if (path == "pipeline_auto") p.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair;      // (run branch: orientation as given)
+                    if (path == "pipeline_robust") p.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust;      // (run branch)
                     p.RepairOnRefusal = path == "pipeline_refusal";
                     p.RepairOnRefusalCache = repaired;     // (the three operations repair each input once)
                     ok = p.Compute(); result = p.Result; status = p.Status + " " + p.Report.ResultKind;
                     o["clean"] = p.Report.Clean || p.Report.OnlyContacts || p.Report.ResultKind == SolidBooleanResultKind.EmptyExact;
-                    if (path == "pipeline_auto") { o["not_confirmed"] = p.Report.RepairVolumeNotConfirmed; o["repair_ms"] = p.Report.RepairMilliseconds; if (!ok) o["error"] = NoCoordinates(p.Error ?? "") is string er2 && er2.Length > 160 ? er2.Substring(0, 160) : NoCoordinates(p.Error ?? ""); }
+                    if (path == "pipeline_auto" || path == "pipeline_robust") { o["not_confirmed"] = p.Report.RepairVolumeNotConfirmed; o["methods"] = string.Join(",", p.Report.RepairedInputs.Select(r => r.Method)); o["repair_ms"] = p.Report.RepairMilliseconds; if (!ok) o["error"] = NoCoordinates(p.Error ?? "") is string er2 && er2.Length > 160 ? er2.Substring(0, 160) : NoCoordinates(p.Error ?? ""); }
                     if (path == "pipeline_refusal") {
                         o["not_confirmed"] = p.Report.RepairVolumeNotConfirmed;
                         o["repaired"] = p.Report.RepairedInputs.Select(r => "AB"[r.Index] + " " + r.RepairPath + " iou " + r.VolumeIoU.ToString("G4") + " " + r.TrianglesBefore + ">" + r.TrianglesAfter + " v " + r.VolumeBefore.ToString("G5") + ">" + r.VolumeAfter.ToString("G5") + " a " + r.AreaBefore.ToString("G5") + ">" + r.AreaAfter.ToString("G5")).ToArray();
