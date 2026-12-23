@@ -251,6 +251,7 @@ namespace g3
                 Traced tr = TracedOpenWinding && antipodalSegments.Count > 0 && Cancellation.IsCancellationRequested == false
                     ? trace_open_winding(openMeshes, stack, representative, po) : null;
                 safeSurfaceEdges = null;
+                OpenWindingStartForTests?.Invoke();
                 gParallel.ForRange(n, (i) => {
                     if (representative[i] && Cancellation.IsCancellationRequested == false)
                         openWinding[i] = (po == null && tr == null) ? open_winding(i, stack[i], openMeshes) : open_winding(i, stack[i], openMeshes, po, tr);
