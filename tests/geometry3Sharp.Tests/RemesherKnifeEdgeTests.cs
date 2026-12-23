@@ -141,6 +141,24 @@ namespace geometry3Sharp.Tests
             Assert.True(new Remesher.NormalFan(Sphere(), 5).IsFlat);
         }
 
+        // two sides that meet at 23 degrees, each 79 degrees from the end between them: with the end as the first triangle all of them face its way, but not each other's
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void SidesOverlap_WithTheEndBetweenThemFirst(int first)
+        {
+            var m = new DMesh3();
+            foreach (Vector3d p in new[] { Vector3d.Zero, new Vector3d(1, 0, 0.05), new Vector3d(1, 0, -0.05), new Vector3d(-4, 1, 0) }) m.AppendVertex(p);
+            var tris = new[] { new Index3i(0, 2, 1), new Index3i(0, 1, 3), new Index3i(0, 3, 2) };
+            for (int k = 0; k < 3; ++k) m.AppendTriangle(tris[(first + k) % 3]);
+            Vector3d end = m.GetTriNormal((3 - first) % 3), a = m.GetTriNormal((4 - first) % 3), b = m.GetTriNormal((5 - first) % 3);
+            Assert.InRange(end.AngleD(a), 73, 89);
+            Assert.InRange(end.AngleD(b), 73, 89);
+            Assert.True(a.AngleD(b) > 155);
+            Assert.True(Remesher.sides_overlap(m, 0));
+        }
+
         static DMesh3 GridBox(Vector3d center, Vector3d half, int n) => new GridBox3Generator() { Box = new Box3d(center, half), EdgeVertices = n, NoSharedVertices = false }.Generate().MakeDMesh();
 
         // without held edges: a vertex on a crease only moves along it, a corner stays, so smoothing leaves the box as it is

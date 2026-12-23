@@ -209,7 +209,7 @@ namespace g3
 
         // seen along the normal of the largest triangle of vid, one of the others is seen from behind, and the ring of vid does not go around it: the two sides
         // cover the same directions
-        static bool sides_overlap(DMesh3 mesh, int vid)
+        internal static bool sides_overlap(DMesh3 mesh, int vid)
         {
             if (all_face_one_way(mesh, vid))
                 return false;
