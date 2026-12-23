@@ -59,7 +59,8 @@ namespace gs
                         // (an iso far away: the first bound is taken as it is)
                         double w = tree.FastWindingNumberWithBound(p, 1e9, out _, out bound);
                         if (Decided(w, bound, clear)) {
-                            // (on a triangle its part of the sum jumps by 1, and the full sum has a rule for it)
+                            // (on a triangle its part of the sum jumps by 1, and the full sum has a rule for it. At about 1e-9 of its size from a triangle, an edge or a corner the full sum itself hangs on
+                            // the last digits, and the two may differ)
                             if (tree.FindNearestTriangle(p, onSurface) != DMesh3.InvalidID)
                                 w = NearByRule(p);
                             if (Decided(w, bound, clear))

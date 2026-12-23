@@ -262,6 +262,32 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void OnATriangleNextToALimitTheAnswerIsTheOneOfTheFullSum()
+        {
+            // a sheet through the opening of the cup: on it the plain sum is off by a half, and the limits lie on it where the cup alone has them
+            DMesh3 m = Cup(Vector3d.Zero), sheet = new DMesh3();
+            sheet.AppendTriangle(sheet.AppendVertex(new Vector3d(0.1, -9, -9)), sheet.AppendVertex(new Vector3d(0.1, 9, -9)), sheet.AppendVertex(new Vector3d(0.1, 0, 20)));
+            AddLoose(m, sheet, 0);
+            var w = new Number(m);
+            Assert.True(w.Fast);
+            int borders = 0;
+            for (int i = 0; i < 40; ++i) {
+                double y = -0.6 + 0.03 * i;
+                Vector3d a = new Vector3d(0.1, y, -0.5), b = new Vector3d(0.1, y, 4);
+                foreach (bool clear in new[] { false, true }) {
+                    Func<double, bool> answer = v => clear ? Clear(v) : Math.Abs(v) >= 0.5;
+                    if (Border(a, clear ? new Vector3d(0.1, y, 1) : b, x => answer(w.Exact(x)), out Vector3d p, out Vector3d q))
+                        foreach (double d in new[] { 0, 1e-6, 1e-4, 1e-3 })
+                            foreach (Vector3d x in new[] { p - d * Vector3d.AxisZ, q + d * Vector3d.AxisZ }) {
+                                Assert.Equal(answer(w.Exact(x)), answer(w.At(x, clear)));
+                                borders++;
+                            }
+                }
+            }
+            Assert.True(borders > 300, $"{borders}");
+        }
+
+        [Fact]
         public void FewTermsTakeTheFullSum()
         {
             Assert.False(new Number(Ball(Vector3d.Zero, 1, 30)).Fast);           // (closed: no open edge)
