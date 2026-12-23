@@ -77,8 +77,7 @@ namespace LigniteDesktop
         void FitToScreen()
         {
             Rect work = SystemParameters.WorkArea;
-            Width = Math.Min(Width, work.Width);
-            Height = Math.Min(Height, work.Height);
+            (Width, Height) = WindowFit.Size(Width, Height, work.Width, work.Height);
             WindowState = WindowState.Maximized;
         }
 
