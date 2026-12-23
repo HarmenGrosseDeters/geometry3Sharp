@@ -243,7 +243,7 @@ namespace gs
                         step("InputRepair", i, "input " + i + " is not closed and the boolean refuses it as open (InputRepair = " + InputRepair + ")",
                             "closed by " + r.Method + " on a copy, " + r.TrianglesBefore + " -> " + r.TrianglesAfter + " triangles"
                             + (r.UnclearHollowSpaces > 0 ? "; " + r.UnclearHollowSpaces + " component(s) filled that may be hollow spaces" : "")
-                            + (lastLossyInput == i ? "; " + lossyCopy + ", so the result is compared with the inputs as given" : ""));
+                            + (lastClosedInput == i && lossyCopy != null ? "; " + lossyCopy + ", so the result is compared with the inputs as given" : ""));
                         // (a MeshAutoRepair copy that self-intersects where the input did not: the repair crosses the input, eg the fill of the
                         // boundary of an open sheet; such a copy is not the solid the input was meant to bound, see InputRepairModes.AutoRepair)
                         if (r.Method == "MeshAutoRepair") {
@@ -323,16 +323,13 @@ namespace gs
                         InsideOutAdvice(op, active, Report.RepairedInputs), total);
                 mesh = thinOnly ? op.Rounding.Mesh : op.Result;
                 BooleanStatus = op.Status;
-                if (lastLossyInput >= 0) {
-                    if (lossyCopyRefused(given, active, mesh)) {
-                        if (Cancellation.IsCancellationRequested)
-                            return fail(PipelineStatus.Cancelled, "cancelled", total);
-                        lastOpenRepairFailedInput = lastLossyInput;
-                        string text = "input " + lastLossyInput + " is not closed and no allowed repair closed it: " + lossyCopy + ", and the result does not agree with the inputs as given";
-                        step("Refused", lastLossyInput, text, "no result (Status OpenInput)");
-                        return fail(PipelineStatus.OpenInput, text, total);
-                    }
-                    Report.RepairVolumeNotConfirmed = true;
+                if (closedCopy && lossyCopyRefused(given, active, mesh)) {
+                    if (Cancellation.IsCancellationRequested)
+                        return fail(PipelineStatus.Cancelled, "cancelled", total);
+                    lastOpenRepairFailedInput = lastClosedInput;
+                    string text = "input " + lastClosedInput + " is not closed and " + (lossyCopy != null ? "no allowed repair closed it: " + lossyCopy : "MeshAutoRepair closed it on a copy") + ", and the result does not agree with the inputs as given";
+                    step("Refused", lastClosedInput, text, "no result (Status OpenInput)");
+                    return fail(PipelineStatus.OpenInput, text, total);
                 }
                 // Verification RoundingVolume / ExactQuantities: the change of the parts that the rounding may move without a relative reading (RoundingVolumeThinChangeOf), of this
                 // run's boolean result (a later run, the retry or the fallback, replaces it; its time is counted only if it is the run that is the result)

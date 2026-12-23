@@ -364,7 +364,7 @@ namespace gs
         /// <summary>
         /// with RepairOnRefusal: the result was made from repaired copies and differs from the operation on the inputs as given (RepairResultError, SolidBooleanPipeline.RepairOnRefusalMaxResultError) or lost a part of them (RepairLostParts),
         /// or an input was open so wide that nobody can know the missing part (RepairOnRefusalMarkOpenShare), or the step
-        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces) or its copy may differ from the input: look at the result. Not a refusal
+        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces) or the result with its copy may differ from the operation on the inputs as given: look at the result. Not a refusal
         /// </summary>
         public bool RepairVolumeNotConfirmed;
         /// <summary>
@@ -643,7 +643,7 @@ namespace gs
             /// its opening) still gives a closed copy that encloses the wrong solid, with Status Success. Use it only for
             /// inputs known to be solids with small holes. MeshAutoRepair orients every component outward; the pipeline turns the walls of
             /// hollow spaces back as the input as given has them, and counts those of which too little is left to say what they were (SolidBooleanInputRepair.UnclearHollowSpaces). Each copy is compared with the input
-            /// by sample points: one that clearly lost or added more than RepairOnRefusalMaxResultError of the solid is used only if no wider weld gives a better one and the result agrees with the inputs as given (#3414)
+            /// by sample points: one that clearly lost or added more than RepairOnRefusalMaxResultError of the solid is used only if no wider weld gives a better one. The result is compared so with the inputs as given: OpenInput where it is clearly wrong (#3414)
             /// </summary>
             AutoRepair = 1,
             /// <summary>
@@ -1282,7 +1282,9 @@ namespace gs
             failedIntentEmptyAfterRounding = false;
             lastSheetHasWitnessPoint = false;
             lastSheetWitnessPoint = Vector3d.Zero;
-            lastOpenRepairFailedInput = lastLossyInput = -1;
+            lastOpenRepairFailedInput = lastClosedInput = -1;
+            closedCopy = false;
+            lossyCopy = null;
             lastAutoSheetDiagInputs = null;
         }
 
