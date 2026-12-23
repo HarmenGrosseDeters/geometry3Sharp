@@ -196,6 +196,13 @@ namespace geometry3Sharp.Tests
                 var hole = new List<Triangle3d>(fan);
                 hole.RemoveAt(i);
                 Assert.False(ReducerReverseCoverage.Within(p[0], p[1], p[2], hole, 0.05, 8, new List<int>()), $"without {i}");
+                // no more parts allowed after the first few: the subdivision decides, on both the fan and the hole
+                for (int parts = 1; parts < 8; ++parts) {
+                    Assert.False(ReducerReverseCoverage.Within(p[0], p[1], p[2], hole, 0.05, 8, new List<int>(), parts), $"without {i}, {parts} parts");
+                    var usedParts = new List<int>();
+                    Assert.True(ReducerReverseCoverage.Within(p[0], p[1], p[2], fan, 0.05, 8, usedParts, parts), $"{parts} parts");
+                    Assert.Equal(Enumerable.Range(0, 8), usedParts.Distinct().OrderBy(k => k));
+                }
             }
         }
 

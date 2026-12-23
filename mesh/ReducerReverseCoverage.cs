@@ -216,13 +216,14 @@ namespace g3
         /// <summary>
         /// is every point of the triangle (p0, p1, p2) within eps of the union of tris? Conservative (false if that cannot
         /// be shown with maxDepth levels of subdivision). used gets the indices into tris of the triangles the
-        /// certificate relied on (the triangle is within eps of their union), possibly with repeats.
+        /// certificate relied on (the triangle is within eps of their union), possibly with repeats. maxParts: the most parts the
+        /// cuts may make before the subdivision takes over (0: twice the candidates plus 8).
         /// </summary>
-        internal static bool Within(Vector3d p0, Vector3d p1, Vector3d p2, List<Triangle3d> tris, double eps, int maxDepth, List<int> used)
+        internal static bool Within(Vector3d p0, Vector3d p1, Vector3d p2, List<Triangle3d> tris, double eps, int maxDepth, List<int> used, int maxParts = 0)
         {
             int n = tris.Count;
             if (n == 0) return false;
-            var c = new Candidates { Tris = tris, Ids = new int[n] };
+            var c = new Candidates { Tris = tris, Ids = new int[n], MaxParts = maxParts };
             for (int k = 0; k < n; ++k) c.Ids[k] = k;
             return within(ref p0, ref p1, ref p2, distances(ref p0, ref c), distances(ref p1, ref c), distances(ref p2, ref c), ref c, eps, maxDepth, true, used);
         }
@@ -232,6 +233,7 @@ namespace g3
         {
             public List<Triangle3d> Tris;
             public int[] Ids;
+            public int MaxParts;
         }
 
         static double distance(ref Vector3d p, List<Triangle3d> tris, int id)
@@ -306,7 +308,7 @@ namespace g3
         // 1: covered, 0: a point of the triangle is farther than eps from every candidate, -1: not decided (the subdivision decides)
         static int cut_along_candidates(ref Vector3d p0, ref Vector3d p1, ref Vector3d p2, ref Candidates c, double eps, List<int> used)
         {
-            int n = c.Ids.Length, start = used.Count, budget = 2 * n + 8;
+            int n = c.Ids.Length, start = used.Count, budget = c.MaxParts > 0 ? c.MaxParts : 2 * n + 8;
             var parts = new Stack<Vector3d[]>();
             parts.Push(new Vector3d[] { p0, p1, p2 });
             while (parts.Count > 0) {
