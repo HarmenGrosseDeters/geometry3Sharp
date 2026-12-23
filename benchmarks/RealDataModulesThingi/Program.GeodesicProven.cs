@@ -35,6 +35,12 @@ static partial class Program
         double off = Disagreement(m, first, g), root = Math.Sqrt(5);
         first.Distance[b] += 1e-6; double planted = Disagreement(m, first, g);
         bool ok = g.Proven && g.Distance[b] >= root - 1e-14 && g.Distance[b] - g.MaxErrorBound <= root + 1e-14 && off == 0 && planted > 1e-7;
+        // the L shape of #3424: 2.5 before the correction, 1 + sqrt(1.25) with it (else the comparison of both runs below could not see a difference)
+        const double u = 1.0 / (1 << 26); var l = new DMesh3();
+        foreach (var (x, y) in new[] { (0.0, 0.0), (2, 0), (0, 1), (1, 1), (1, 2), (u, 1), (2, 16 * u), (2, 2), (1 + 6 * u, 1 + 6 * u), (1.5, 2) }) l.AppendVertex(new Vector3d(x, y, 0));
+        foreach (var (p, q, r) in new[] { (0, 5, 2), (5, 6, 3), (1, 5, 0), (5, 1, 6), (6, 8, 3), (9, 6, 7), (8, 6, 4), (8, 4, 3), (4, 6, 9) }) l.AppendTriangle(p, q, r);
+        var old = new PolyhedralGeodesicDistance(l) { SecondAttempt = false, BeforeDetour = true }; old.Compute(new[] { 2 }); var now = new PolyhedralGeodesicDistance(l) { SecondAttempt = false }; now.Compute(new[] { 2 });
+        ok &= Math.Abs(now.Distance[9] - (1 + Math.Sqrt(1.25))) < 1e-9 && !(old.Distance[9] < 2.4);
         row["canary"] = ok ? "ok" : "failed";
         if (!ok) Defect("canary", 1);
     }
