@@ -50,7 +50,7 @@ for (int i = 0; i < 50; ++i) {
 
 A fixed count of 7 passes is a good start for a target near the input's edge length (`g3cli remesh` default). On 200 Thingi10K models, 7 passes with `SeparateSweeps` gave cleaner results than 10 passes without it, closer to the input and in half the total time (#2229). With `SeparateSweeps = false` use 15 passes (`docs/perf/REMESHER_DEFAULT_QUALITY.md`).
 
-If a pass turns one of several parts inside out, only that part stays as it is and the pass is repeated for the others (`InvertingPartsHeld`, also in the report of `GuardedRemesh`). It is tried again after a change of the mesh or of the edge lengths. `GuardedRemeshReport.Unchanged` says that the result is the input.
+If a pass turns one of several parts inside out, only that part stays as it is and the pass is repeated for the others (`InvertingPartsHeld`, also in the report of `GuardedRemesh`). It is tried again after a change of the mesh or of the edge lengths. `GuardedRemeshReport.Unchanged` says that the result is the input. A plain `Remesher` does not look for crossings, so a held part can cross the remeshed rest where the whole mesh stayed untouched before; `GuardedRemesh` does look for them.
 
 ### Thin parts need kept features
 

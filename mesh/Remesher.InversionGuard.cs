@@ -183,23 +183,33 @@ namespace g3 {
             var parts = new MeshConnectedComponents(before);
             parts.FindConnectedT();
             bool[] held = new bool[before.MaxVertexID];
+            // the part of each vertex. One that belongs to two parts has the sign of only one of them, so it does not vote
+            const int NoPart = -1, SeveralParts = -2;
+            int[] partOf = new int[before.MaxVertexID];
+            for (int v = 0; v < partOf.Length; ++v)
+                partOf[v] = NoPart;
+            for (int i = 0; i < parts.Count; ++i) {
+                foreach (int t in parts[i].Indices) {
+                    Index3i tv = before.GetTriangle(t);
+                    for (int k = 0; k < 3; ++k)
+                        partOf[tv[k]] = partOf[tv[k]] == NoPart || partOf[tv[k]] == i ? i : SeveralParts;
+                }
+            }
             int found = 0, kept = 0;
             foreach (MeshConnectedComponents.Component part in parts) {
                 bool wasHeld = part.Indices.All(t => { Index3i tv = before.GetTriangle(t); return vertex_is_held(tv.a) && vertex_is_held(tv.b) && vertex_is_held(tv.c); });
                 bool inverted = false;
                 if (wasHeld == false) {
-                    // most of its vertices that are still there are in a part with another sign now
-                    long same = 0, other = 0;
+                    // a vertex of its own that is still there is in a part with another sign now. What comes of a part contains only its own vertices, so one is
+                    // enough, also if the part fell into pieces or has only two vertices left
                     foreach (int t in part.Indices) {
                         Index3i tv = before.GetTriangle(t);
                         for (int k = 0; k < 3; ++k) {
                             int v = tv[k];
-                            if (removed[v] || mesh.IsVertex(v) == false)
-                                continue;
-                            if (after.VertexSign[v] == snapshot.Signs.VertexSign[v]) same++; else other++;
+                            if (removed[v] == false && partOf[v] != SeveralParts && mesh.IsVertex(v))
+                                inverted |= after.VertexSign[v] != snapshot.Signs.VertexSign[v];
                         }
                     }
-                    inverted = other > same;
                 }
                 if (wasHeld == false && inverted == false) {
                     kept++;

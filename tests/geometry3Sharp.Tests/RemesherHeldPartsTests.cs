@@ -260,6 +260,61 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
         }
 
+        // thin boxes that hang at corners of a large one. The corner belongs to both parts, so it says nothing about which of them turned; and a thin part has often
+        // only two vertices left, or falls into pieces, so one vertex of its own is enough. Seeds from a sweep over 6,000: with the vote of all vertices the passes
+        // of 105 to 5790 are undone, with the shared corner in the vote those of 56 to 370, with a majority of its own vertices those of 4253 and 3549
+        [Theory]
+        [InlineData(1, new[] { 105, 1022, 1100, 2270, 2469, 3908, 4239, 5790 })]
+        [InlineData(1, new[] { 56, 171, 358, 370 })]
+        [InlineData(1, new[] { 4253 })]
+        [InlineData(2, new[] { 3549, 5396 })]
+        public void PartsThatShareAVertex_TheThinOneIsFound(int thinBoxes, int[] seeds)
+        {
+            foreach (int seed in seeds) {
+                var rng = new Random(seed);
+                DMesh3 m = Box(Vector3d.Zero, 2, 2);
+                for (int k = 0; k < thinBoxes; ++k) {
+                    var dir = new Vector3d(k == 0 ? 1 : -1, 1, 1);
+                    DMesh3 thin = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(0.2 + 0.4 * rng.NextDouble(), 0.1 + 0.4 * rng.NextDouble(), 0.005 + 0.07 * rng.NextDouble())), EdgeVertices = 2, NoSharedVertices = false }.Generate().MakeDMesh();
+                    MeshTransforms.Rotate(thin, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(rng.NextDouble() - 0.5, rng.NextDouble() - 0.5, rng.NextDouble() - 0.5).Normalized, 360 * rng.NextDouble()));
+                    int corner = m.VertexIndices().OrderByDescending(v => m.GetVertex(v).Dot(dir)).First(), low = thin.VertexIndices().OrderBy(v => thin.GetVertex(v).Dot(dir)).First();
+                    Vector3d shift = m.GetVertex(corner) - thin.GetVertex(low);
+                    int[] map = thin.VertexIndices().Select(v => v == low ? corner : m.AppendVertex(thin.GetVertex(v) + shift)).ToArray();
+                    foreach (Index3i t in thin.Triangles()) m.AppendTriangle(map[t.a], map[t.b], map[t.c]);
+                }
+                Remesher r = Warped(m, 0.6 + 0.6 * rng.NextDouble(), false);
+                Assert.True(r.InvertingPassesRejected == 0 && r.InvertingPartsHeld >= 1, $"{seed}: {r.InvertingPassesRejected} passes undone, {r.InvertingPartsHeld} parts held");
+                Assert.True(m.TriangleCount > 150, $"{seed}: {m.TriangleCount} triangles");
+                Assert.Equal(new Index2i(1 + thinBoxes, 0), Remesher.ClosedComponentSigns(m));
+                Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
+            }
+        }
+
+        // box k turns only once k parts are held, so one pass is repeated for each of them; after five repeats it is undone as a whole and the next pass goes on
+        [Theory]
+        [InlineData(3)]
+        [InlineData(7)]
+        public void PartsThatTurnOneAfterTheOther(int count)
+        {
+            DMesh3 m = Box(Vector3d.Zero, 2);
+            for (int k = 0; k < count; ++k) new MeshEditor(m).AppendMesh(Box(new Vector3d(10 * (k + 1), 0, 0), 1));
+            Remesher r = Make(m, false);
+            r.CustomSmoothF = (mesh, v, t) => {
+                Vector3d p = mesh.GetVertex(v);
+                return p.x > 5 && (int)Math.Round(p.x / 10) - 1 <= r.InvertingPartsHeld ? new Vector3d(p.x, p.y, -p.z) : MeshUtil.UniformSmooth(mesh, v, t);
+            };
+            int before = m.TriangleCount;
+            Pass(r);
+            if (count > 5) {
+                Assert.True(r.InvertingPassesRejected == 1 && r.InvertingPartsHeld == 5 && m.TriangleCount == before);
+                Pass(r);
+            }
+            Assert.Equal(count, r.InvertingPartsHeld);
+            Assert.Equal(count > 5 ? 1 : 0, r.InvertingPassesRejected);
+            Assert.True(m.TriangleCount > before);
+            Assert.Equal(new Index2i(count + 1, 0), Remesher.ClosedComponentSigns(m));
+        }
+
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
         public void SameUnderSimilarity(string name)
