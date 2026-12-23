@@ -55,6 +55,7 @@ namespace BooleanBreeder
             while (cpu < seconds) {
                 string recipe;
                 Outcome o;
+                bool invalid = false;
                 if (arm == "today") {
                     long n = (long)seed * 10_000_000 + cases;
                     o = Today(n);
@@ -70,6 +71,8 @@ namespace BooleanBreeder
                     recipe = x.ToString();
                     DMesh3[] solids = x.Build();
                     o = solids == null ? new Outcome() : Judge.Run(solids, x.Op, x.Chain == 1);
+                    // (an operand that is no solid makes any result meaningless)
+                    invalid = o.Wrong != null && solids.Any(m => Judge.Check(m, CancellationToken.None) != null);
                     if (arm == "breed" && o.Ran && o.Wrong == null) {
                         var cell = Cell(x, o);
                         double f = Fitness(o);
@@ -82,7 +85,8 @@ namespace BooleanBreeder
                 booleans += o.Booleans;
                 if (o.NotClean) ++notClean;
                 if ((cases & 31) == 0 || o.Wrong != null || o.Slowest > 20000) { me.Refresh(); cpu = me.TotalProcessorTime.TotalSeconds - start; }
-                if (o.Wrong != null) { ++finds; writer.WriteLine($"find\t{cpu:F1}\t{cases}\t{o.Wrong}\t{recipe}"); }
+                if (invalid) writer.WriteLine($"invalid\t{cpu:F1}\t{cases}\t{o.Wrong}\t{recipe}");
+                else if (o.Wrong != null) { ++finds; writer.WriteLine($"find\t{cpu:F1}\t{cases}\t{o.Wrong}\t{recipe}"); }
                 if (o.Slowest > 20000) { ++slow; writer.WriteLine($"slow\t{cpu:F1}\t{cases}\t{o.Slowest:F0} ms\t{recipe}"); }
                 if (cpu - told >= 60) { told = cpu; writer.WriteLine($"at\t{cpu:F0}\tcases {cases} ran {ran} booleans {booleans} notclean {notClean} finds {finds} slow {slow} cells {cells.Count}"); }
             }
@@ -164,6 +168,7 @@ namespace BooleanBreeder
                     var b = list.Count == 2 ? new ExactMeshBoolean(list[0], list[1], op) : new ExactMeshBoolean(list, op);
                     b.SafeRounding = safe;
                     b.Compute();
+                    if (b.Result == null) { Console.WriteLine($"  step {k} {op}: status {b.Status}"); return; }
                     Parts(b.Result, $"step {k} {op} SafeRounding {safe} status {b.Status} clean {b.RoundingClean} removed {b.Rounding?.RemovedComponents} moves {b.Rounding?.Moves + b.Rounding?.Collapses + b.Rounding?.Flips + b.Rounding?.Zips}");
                     if (safe && b.Rounding?.RemovedComponentInfos != null)
                         foreach (var r in b.Rounding.RemovedComponentInfos.Take(5))

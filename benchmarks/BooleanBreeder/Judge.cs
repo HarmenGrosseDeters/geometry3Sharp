@@ -84,10 +84,10 @@ namespace BooleanBreeder
                 o.PartJumpsRefused += Counter(rr, "PartJumpsRefused");
                 o.ContactOrderMoves += Counter(rr, "ContactOrderMoves");
                 o.CrossedLeft += Counter(rr, "RemainingCrossedContacts");
+                o.Removed += rr.RemovedComponents;
             }
             if (!b.RoundingClean) { o.NotClean = true; return null; }
             if (b.Result.TriangleCount == 0) return b.Result;
-            o.Removed = rr == null ? 0 : rr.RemovedComponents;
             o.Wrong = Check(b.Result, limit.Token);
             if (o.Wrong != null) {
                 var parts = new MeshConnectedComponents(b.Result); parts.FindConnectedT();

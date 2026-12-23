@@ -28,7 +28,7 @@ To run against an older library, copy this folder and the three linked harness f
 
 ## Result of 2026-12-23 (#3569)
 
-8 seeds per arm, 15 CPU minutes per run, library `a6872af3`. Median CPU seconds to the first find (finds per CPU hour):
+8 seeds per arm, 15 CPU minutes per run, library `a6872af3`, finds with an operand that is no solid left out. Median CPU seconds to the first find (finds per CPU hour):
 
 | defect | breed | random | today |
 |---|---|---|---|
