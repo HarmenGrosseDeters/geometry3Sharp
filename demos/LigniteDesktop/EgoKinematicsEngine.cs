@@ -98,6 +98,9 @@ namespace LigniteDesktop
         public const string WheelInAir = "wheel in air — drive closer (W) or dip boom ↓";
         public const string AtCapacityPrefix = "wheel is digging at full capacity";
         public const string KeysNotReaching = "keys not reaching the 3D view";
+        public const string WaitingForCut = "waiting for the ground to be cut";
+        public const string SimStopped = "simulation stopped";
+        public const string CutFailedPrefix = "the last cut failed";
 
         static readonly Dictionary<string, (string En, string De)> Texts = new Dictionary<string, (string En, string De)>(StringComparer.Ordinal) {
             [MachineDown] = ("The excavator has broken down and waits for repair.", "Der Bagger ist ausgefallen und wartet auf die Reparatur."),
@@ -115,6 +118,7 @@ namespace LigniteDesktop
             [WouldOverhang] = ("Cutting here would leave an overhang. Swing back or lift the boom (↑).", "Hier zu schneiden ließe einen Überhang. Zurückschwenken oder Ausleger heben (↑)."),
             [Digesting] = ("The machine is still carrying away the last cut.", "Die Maschine fördert noch den letzten Schnitt ab."),
             [WheelInAir] = ("The wheel is turning in the air. Drive closer (W) or lower the boom (↓).", "Das Rad dreht in der Luft. Näher heranfahren (W) oder Ausleger senken (↓)."),
+            [WaitingForCut] = ("Waiting until the ground has been cut.", "Warte, bis der Boden abgetragen ist."),
             [KeysNotReaching] = ("Keys are not reaching the machine. Click into the 3D view.", "Die Tasten kommen nicht an. Klick in die 3D-Ansicht."),
         };
 
@@ -123,11 +127,16 @@ namespace LigniteDesktop
         {
             if (string.IsNullOrEmpty(reason)) return "";
             if (Texts.TryGetValue(reason, out var t)) return de ? t.De : t.En;
+            if (reason.StartsWith(SimStopped, StringComparison.Ordinal))
+                return (de ? "Die Simulation steht, es wird nichts abgetragen. Esc und Ego-Modus neu starten." : "The simulation has stopped, nothing is being dug. Press Esc and start ego mode again.")
+                    + reason.Substring(SimStopped.Length);
+            if (reason.StartsWith(CutFailedPrefix, StringComparison.Ordinal))
+                return (de ? "Der letzte Schnitt ist fehlgeschlagen" : "The last cut failed") + reason.Substring(CutFailedPrefix.Length).TrimEnd('.') + ".";
             if (reason.StartsWith(AtCapacityPrefix, StringComparison.Ordinal)) {
                 string share = reason.Substring(reason.IndexOf("at ", AtCapacityPrefix.Length, StringComparison.Ordinal) + 3).Split('%')[0].Trim();
                 return de
-                    ? $"Das Rad gräbt so schnell, wie die Maschine fördern kann: {share} % der Tastengeschwindigkeit. Für mehr Tempo den Zeitraffer erhöhen."
-                    : $"The wheel digs as fast as the machine can carry material away: {share} % of key speed. Raise the time scale to go faster.";
+                    ? $"Das Rad gräbt so schnell, wie die Maschine fördern kann: {share} % der Tastengeschwindigkeit."
+                    : $"The wheel digs as fast as the machine can carry material away: {share} % of key speed.";
             }
             return reason;
         }
@@ -230,8 +239,11 @@ namespace LigniteDesktop
         double _digCreditM3;
         double _capBankPerSec;
         int _digMovesLeft;
-        /// <summary> The wheel moves only as fast as the machine can carry away what it cuts (not in REALLY Fun mode). </summary>
-        public bool LimitDigRate { get; set; } = true;
+        /// <summary>
+        /// The wheel moves only as fast as the machine can carry away what it cuts (not in REALLY Fun mode). Off by default: at the real
+        /// capacity the wheel crept at 1 % of key speed in a face and no digging was to be seen.
+        /// </summary>
+        public bool LimitDigRate { get; set; }
         /// <summary> Share of the commanded wheel motion carried out in the last tick (1 = free; less = the wheel digs at its capacity). </summary>
         public double DigRateFraction { get; private set; } = 1.0;
 
@@ -249,9 +261,33 @@ namespace LigniteDesktop
         public double LastFrameStepMs { get; private set; }
         public double MaxFrameStepMs { get; private set; }
 
+        /// <summary> The machine waits while a cut is older than this (real seconds) ... </summary>
+        public const double MaxCutLagRealSec = 0.5;
+        /// <summary> ... or covers more than this much machine time, so the ground never falls far behind the wheel. </summary>
+        public const double MaxUncutSimSec = 20.0;
+        double _realClock;
+        readonly List<(long seq, double real)> _sentAt = new List<(long, double)>();
+        volatile bool _cutterAnswers;
+
+        /// <summary> Off only for tests of the cut pipeline, which queue far more than the app ever may. </summary>
+        public bool WaitForCutter { get; set; } = true;
+
+        bool CutsAreBehind(ManualCutFeedback fb)
+        {
+            if (!WaitForCutter || !_cutterAnswers || fb.IsDown || fb.BeltDisconnected) return false;   // the cutter takes nothing then
+            lock (_overlayLock) {
+                TrimCommittedOverlaySweepsLocked(fb.LastProcessedCutSeq);
+                _sentAt.RemoveAll(s => s.seq <= fb.LastProcessedCutSeq);
+                if (_pendingOverlaySweeps.Count == 0 || _sentAt.Count == 0) return false;
+                return _realClock - _sentAt[0].real > MaxCutLagRealSec
+                    || _pendingOverlaySweeps[^1].SimTimeEnd - _pendingOverlaySweeps[0].SimTimeStart > MaxUncutSimSec;
+            }
+        }
+
         public void PublishFeedback(ManualCutFeedback feedback)
         {
             if (feedback == null) return;
+            _cutterAnswers = true;
             Volatile.Write(ref _latestFeedback, feedback);
             TrimCommittedOverlaySweeps(feedback.LastProcessedCutSeq);
         }
@@ -260,6 +296,7 @@ namespace LigniteDesktop
         {
             if (unit == null) return;
             ClearAllQueues();
+            _cutterAnswers = false;
             UnitId = unit.Id;
             UnitIndex = unitIndex;
             Spec = unit.Spec ?? ExcavatorSpec.Bagger288;
@@ -357,7 +394,7 @@ namespace LigniteDesktop
         {
             while (_sweepQueue.TryDequeue(out _)) { }
             DrainPlanumGradeQueue();
-            lock (_overlayLock) _pendingOverlaySweeps.Clear();
+            lock (_overlayLock) { _pendingOverlaySweeps.Clear(); _sentAt.Clear(); }
         }
 
         void TrimCommittedOverlaySweeps(long committedSeq)
@@ -412,7 +449,11 @@ namespace LigniteDesktop
             }
             if (reallyFun) _overhangBlockedSign = 0;
 
-            _simAccumSec = Math.Min(20.0, _simAccumSec + safeRealDt * scale);
+            _realClock += safeRealDt;
+            bool waiting = CutsAreBehind(fb);
+            // the machine waits instead of the ground: time that passes while waiting is not made up later
+            _simAccumSec = waiting ? 0.0 : Math.Min(20.0, _simAccumSec + safeRealDt * scale);
+            if (waiting) ActiveRefusalReason = EgoReasons.WaitingForCut;
 
             float travelStepM = 0f;
             int ticksRun = 0;
@@ -860,6 +901,7 @@ namespace LigniteDesktop
             };
             _sweepQueue.Enqueue(seg);
             lock (_overlayLock) {
+                _sentAt.Add((seq, _realClock));
                 _pendingOverlaySweeps.Add(seg);
                 if (_pendingOverlaySweeps.Count > 256)
                     _pendingOverlaySweeps.RemoveRange(0, _pendingOverlaySweeps.Count - 256);

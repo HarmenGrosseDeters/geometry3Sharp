@@ -1140,6 +1140,7 @@ namespace g3.Tests
             // WheelSweepSegments/s and blew up RAM/CPU in ExactMeshBoolean.Union(A, A)).
             var (store, net, unit, engine, ctrl) = CreateEgoCutFixture(benchHeightM: 16.0, standY: 405f);
             engine.LimitDigRate = false;   // pins the sweep pipeline at free wheel speed; the limit has its own tests (EgoDrivingTests)
+            engine.WaitForCutter = false;   // queues a burst the machine would not send; the wait has its own test (EgoDrivingTests)
             float dt = 1f / 60f;
 
             // 1. Sit completely still with Wheel ON at 60x for 3 real seconds (180 frames = 720 canonical 0.25 s ticks):

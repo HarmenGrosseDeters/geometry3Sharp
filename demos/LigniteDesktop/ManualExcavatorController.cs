@@ -298,12 +298,14 @@ namespace LigniteDesktop
             } else if (!bridgeConnected) {
                 if (pose?.WheelOn == true) simRefusal = EgoReasons.BeltDisconnected;
             } else {
-                // Coalescing cut pipeline: drain ALL pending WheelSweepSegments in strict FIFO sim-time order
-                // and union them into ONE cutter applied in ONE exact Boolean difference per worker tick.
-                // Backlog can never grow and zero swept cuts are ever dropped (even on boom lift or wheel-off).
+                // Coalescing cut pipeline: drain ALL pending WheelSweepSegments in strict FIFO sim-time order, join them
+                // and cut them in batches. The engine holds the machine while cuts are behind, so the queue stays short.
+                string cutError = "";
                 var drained = new List<WheelSweepSegment>();
                 egoEngine.DrainAllSweepSegments(unit.Id, drained);
                 if (drained.Count > 0) {
+                    // the wheel sends four pieces per simulated second; cut by cut that grew into a queue of thousands, so join them first
+                    if (drained.Count > 16) drained = ExcavatorWheelKinematics.CompressSweeps(drained);
                     // Split only on ReallyFunMode transitions so Realistic and Free-Play runs stay strictly separated in sim-time order
                     int runStart = 0;
                     while (runStart < drained.Count) {
@@ -319,11 +321,18 @@ namespace LigniteDesktop
                                 ? drained
                                 : drained.GetRange(subStart, subCount);
 
-                            ExecuteCoalescedSweepBatch(
-                                unit, store, net, touchedTiles, coalAssayFn,
-                                batch, runFun, capBankPerSec,
-                                ref totalRemoved, ref totalAttempted, ref totalRefused,
-                                ref refusedOverhang, ref overhangSign, ref overhangAnchor, ref cutAny);
+                            try {
+                                ExecuteCoalescedSweepBatch(
+                                    unit, store, net, touchedTiles, coalAssayFn,
+                                    batch, runFun, capBankPerSec,
+                                    ref totalRemoved, ref totalAttempted, ref totalRefused,
+                                    ref refusedOverhang, ref overhangSign, ref overhangAnchor, ref cutAny);
+                            } catch (Exception ex) {
+                                // one failed cut is dropped (nothing booked); it must not stop the simulation
+                                System.Diagnostics.Trace.WriteLine("LigniteDesktop ego cut failed: " + ex);
+                                totalRefused++;
+                                cutError = EgoReasons.CutFailedPrefix + ": " + ex.Message;
+                            }
 
                             long maxBatchSeq = batch[batch.Count - 1].Seq;
                             _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, maxBatchSeq);
@@ -332,7 +341,9 @@ namespace LigniteDesktop
                         runStart = runEnd;
                     }
 
-                    if (refusedOverhang) {
+                    if (cutError.Length > 0) {
+                        simRefusal = cutError;
+                    } else if (refusedOverhang) {
                         simRefusal = EgoReasons.Overhang;
                         _stickyWheelHint = simRefusal;
                     } else if (cutAny) {

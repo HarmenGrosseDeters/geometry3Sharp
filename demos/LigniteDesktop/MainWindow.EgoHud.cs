@@ -12,6 +12,12 @@ namespace LigniteDesktop
         void ShowEgoReason(EgoPoseHandoff pose)
         {
             string reason = Viewport.EgoKeysNotReaching ? EgoReasons.KeysNotReaching : pose?.LocalRefusalReason;
+            if (!_auto.IsActive) {
+                string error = _simWorker?.LastError;
+                reason = EgoReasons.SimStopped + (string.IsNullOrEmpty(error) ? "" : " (" + error + ")");
+            } else if (_auto.LastManualStep.RefusalReason?.StartsWith(EgoReasons.CutFailedPrefix, System.StringComparison.Ordinal) == true) {
+                reason = _auto.LastManualStep.RefusalReason;
+            }
             reason = _egoHold.Update(reason, pose?.RefusalSpot, _egoHoldClock.Elapsed.TotalSeconds);
             Viewport.SetRefusalMarker(_egoHold.Spot);
             if (EgoHudRefusalText == null) return;
