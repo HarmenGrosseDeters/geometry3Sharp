@@ -74,6 +74,12 @@ namespace geometry3Sharp.Tests
             r.CancelF = () => true;
             Assert.False(r.Apply());
             Assert.Empty(r.LostParts);
+            // (cancelled after the check has refused the result)
+            r.Mesh = BoxWithTwoDiscs();
+            r.CancelF = () => r.ResultPath != MeshRobustRepair.ResultPaths.None;
+            Assert.False(r.Apply());
+            Assert.Equal(MeshRobustRepair.LostFarOpenPart, r.ResultReason);
+            Assert.Empty(r.LostParts);
         }
 
         [Fact]
