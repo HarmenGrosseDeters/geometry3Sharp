@@ -689,6 +689,46 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < n; ++i) Assert.True(pn.Normals[i].Dot(truth[i]) >= 0);
         }
 
+        // two balls in a corner of sparsely sampled walls: more than half of their area can face the walls (refused with
+        // a facing limit of one half), and looking inward instead of outward from the points finds far more of it
+        [Fact]
+        public void ObjectInACornerOfSparseWalls_DoesNotRefuseIt()
+        {
+            var rnd = new Random(0);
+            var pts = new List<Vector3d>();
+            var truth = new List<Vector3d>();
+            for (int i = 0; i < 4000; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 2 * Math.PI * rnd.NextDouble(), r = Math.Sqrt(1 - z * z);
+                var d = new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z);
+                pts.Add(new Vector3d(i % 2 == 0 ? -0.75 : 0.75, 0, 0) + 0.6 * d);
+                truth.Add(d);
+            }
+            for (int i = 0; i < 60; ++i) {
+                double u = 4 * rnd.NextDouble() - 1.6, w = 4 * rnd.NextDouble() - 1.6;
+                int wall = rnd.Next(3);
+                pts.Add(wall == 0 ? new Vector3d(-1.6, u, w) : wall == 1 ? new Vector3d(u, -1.6, w) : new Vector3d(u, w, -1.6));
+            }
+            var pn = new PointCloudNormals(pts);
+            Assert.True(pn.Compute(), pn.Status.ToString());
+            for (int i = 0; i < truth.Count; ++i) Assert.True(pn.Normals[i].Dot(truth[i]) > 0);
+        }
+
+        // 36 points around a ball lie outward of all of it, but fewer than 40 loose points are no evidence of a wall
+        [Fact]
+        public void FewerThanFortyPointsAroundABall_DoNotRefuseIt()
+        {
+            var rnd = new Random(4);
+            var pts = new List<Vector3d>();
+            for (int i = 0; i < 1536; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 2 * Math.PI * rnd.NextDouble(), r = Math.Sqrt(1 - z * z);
+                var d = new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z);
+                pts.Add(i < 1500 ? d : 1.5 * d);
+            }
+            var pn = new PointCloudNormals(pts);
+            Assert.True(pn.Compute(), pn.Status.ToString());
+            for (int i = 0; i < 1500; ++i) Assert.True(pn.Normals[i].Dot(pts[i]) > 0);
+        }
+
         // a solid ball over a sparsely sampled floor: the floor points are a surface of their own, but it lies on one side only
         [Theory]
         [InlineData(4000)]
