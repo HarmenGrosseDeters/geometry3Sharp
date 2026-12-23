@@ -506,7 +506,9 @@ namespace geometry3Sharp.Tests
             tris.Add(tris[5]);
             foreach (int t in tris) {
                 Index3i tri = box.GetTriangle(t);
-                int a = soup.AppendVertex(box.GetVertex(tri.a)), b = soup.AppendVertex(box.GetVertex(tri.b)), c = soup.AppendVertex(box.GetVertex(tri.c));
+                // (the copies a rounding apart: MeshRobustRepair drops copies that are equal bit for bit before it reads the input)
+                double d = soup.TriangleCount < box.TriangleCount ? 1 : 1 + Math.Pow(2, -40);
+                int a = soup.AppendVertex(d * box.GetVertex(tri.a)), b = soup.AppendVertex(d * box.GetVertex(tri.b)), c = soup.AppendVertex(d * box.GetVertex(tri.c));
                 soup.AppendTriangle(a, b, c);
             }
             return soup;
@@ -532,7 +534,7 @@ namespace geometry3Sharp.Tests
             foreach (Similarity sim in Similarity.All()) {
                 var r = new MeshRobustRepair(Invariance.Transformed(input, sim)) { ExactResolve = true, RawInputReference = true };
                 Assert.True(r.Apply(), sim.Name);
-                Assert.Equal(on.ResultPath, r.ResultPath);
+                if (sim.IsExact) Assert.Equal(on.ResultPath, r.ResultPath);      // (the copies lie a rounding apart: rotated, the weld can take them or not)
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
                 if (sim.IsExact) {
                     DMesh3 back = Invariance.MappedBack(r.Mesh, sim);
