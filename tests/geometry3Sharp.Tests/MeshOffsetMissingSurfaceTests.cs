@@ -440,6 +440,52 @@ namespace geometry3Sharp.Tests
             Assert.True(m.IsClosed() && m.CheckValidity(eFailMode: FailMode.ReturnOnly));
         }
 
+        // Far from the origin the finer cells can cross after the way back on every grid, where a later grid is free without them (here the second; 1 of 1997 such shapes):
+        // the repair must not make the result worse than with the option off
+        [Fact]
+        public void FarFromTheOrigin_TheRepairLeavesTheResultFreeOfCrossings()
+        {
+            var r = new Random(1890);
+            double thick = 0.5 + 0.0625 * (0.05 + 0.8 * r.NextDouble());
+            var u = new ExactMeshBoolean(Box(0, 0, 0, 1.2, 1.2, 1.2), Box(1, 0.1, 0.3, 1.7, 1, 0.3 + thick), ExactMeshBoolean.Operations.Union);
+            Assert.True(u.Compute());
+            DMesh3 m = u.Result;
+            MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5).Normalized, 60 * r.NextDouble()));
+            MeshTransforms.Translate(m, new Vector3d(3e7 * (1 + r.NextDouble()), 5e7 * (1 + r.NextDouble()), 100 * r.NextDouble()));
+            MeshOffset off = Run(new DMesh3(m), -0.25, true, false, set: o => o.CellSize = 0.125), on = Run(m, -0.25, true, true, set: o => o.CellSize = 0.125);
+            Assert.True(off.SelfIntersectionFree && off.Attempts > 1 && !off.SurfaceComplete);
+            Assert.True(on.SelfIntersectionFree);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Result, true) ?? "");
+            Assert.Equal(2, on.Attempts);       // (with finer cells)
+        }
+
+        // a time limit that ends during the repair gives the result reached so far, not Cancelled: a caller that had enough time without the repair still gets a result
+        [Fact]
+        public void ACancelDuringTheRepair_GivesTheResultSoFar()
+        {
+            DMesh3 m = BlockWithPlate(0.4);
+            MeshOffset off = Run(new DMesh3(m), -Ad, true, false), on = Run(new DMesh3(m), -Ad, true, true);
+            Assert.True(on.SurfaceComplete && !off.SurfaceComplete);
+            int partial = 0;
+            foreach (int calls in new[] { 1, 2, 4, 8, 16, 32, 64, 128 }) {
+                int seen = 0;
+                MeshOffset o = Run(new DMesh3(m), -Ad, true, true, false, x => x.CancelF = () => x.PhaseMilliseconds.ContainsKey("missing") && ++seen >= calls);
+                if (o.RefineRejectReason == "cancelled") ++partial;
+                Assert.True(o.SelfIntersectionFree && o.Result.IsClosed());
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result, true) ?? "");
+                if (o.MissingRefineFactor == 1) {
+                    Assert.False(o.SurfaceComplete || o.BandCertified);
+                    Assert.True(o.Result.IsSameMesh(off.Result, true));
+                    Assert.Equal(off.MissingBound, o.MissingBound);
+                }
+            }
+            Assert.True(partial > 2, $"{partial}");
+            // before the repair starts it is still Cancelled
+            var early = new MeshOffset(new DMesh3(m), -Ad) { CancelF = () => true };
+            Assert.False(early.Compute());
+            Assert.Equal(MeshOffset.Status.Cancelled, early.ResultStatus);
+        }
+
         // a slab about 2 |d| thick with a wavy top: the inset is a wavy sheet around zero thickness
         static DMesh3 WavySlab(double h, int nx = 9, int ny = 5)
         {

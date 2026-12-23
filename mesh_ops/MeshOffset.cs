@@ -833,8 +833,8 @@ namespace gs
             if (CheckMissingSurface) {
                 double near = Math.Max(0.5 * tol, tol - wayBack);
                 Cover cover = cover_offset(mesh, tree, result, d, h, near, UseParallel, CancelF);
-                phase("missing");
                 if (CancelF()) return fail(Status.Cancelled);
+                phase("missing");
                 bool repairing = false;
                 if (RepairsMissing && !suppressRefine && !suppressMissing && dcLast != null && NonManifoldTriangles == 0) {
                     repairing = cover.Bound > near;
