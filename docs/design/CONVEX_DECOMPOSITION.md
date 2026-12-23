@@ -156,7 +156,18 @@ fixed before the draw: 10 of 10 before and after, 224 to 124 hulls (#3130).
 
 153 unseen random models on GitHub runners with rules 1 to 8: 150 succeed (before 111) with no wrong result, but 19 of the 110 that succeed in both had
 more hulls (one 54 instead of 11), and one was lost. Rules 9 and 10 and the additions to rules 2 and 3 come from these models. On the 19 the hulls
-fell from 364 to 212 in total (246 before all rules). These models were used here, so a rate for the present state needs new ones (#3130).
+fell from 364 to 212 in total (246 before all rules).
+
+Two more runs with 150 unseen models each, bars fixed before (#3130). Every result passes the judge, and no model solved before is lost:
+
+| | Rules 1 to 11 | All rules |
+|---|---|---|
+| Success (before) | 145 of 150 (102) | 150 of 150 (115) |
+| Time where both succeed, share of before | 0.66 | 0.69 |
+| Over 20 s (before) | 4 (29) | 1 (20) |
+| Hulls where both succeed (before) | 928 (1,616) | 1,035 (1,912) |
+| Models with more hulls | 5 of 102 | 3 of 115 |
+
 
 Rule 11 comes from generated chains of two to four frames. Of 390 such chains and 100 with other limits, rules 1 to 10 refused 8 that rules 1 to 8
 solved, and 15 of the results had a hull below `1e-7` of the volume. With rule 11 none of 662 generated inputs is lost and one result has such a hull;
@@ -168,6 +179,8 @@ about half of the rotations with a size of 1 mm, at a third with 3 mm and at one
 these overlaps are at most half a unit in the last place of the coordinates. Move such parts to the origin first.
 A flat face whose corners lie at two heights a rounding step of the file apart (single precision, `1e-8` of the size) can leave a layer of that
 thickness, which later cuts split: 7 of the 23 hulls of one of 150 random models (44950). The result is valid, these hulls are not needed.
+The search can take thin strips off the edge first when none of its plans of three cuts solves the piece: the rule against slivers looks at
+solved plans only. One of the last 150 models (227616) gets 11 hulls that way, 4 before; the owner accepted this, a fix follows (#3130).
 A chain of 42 linked parts (one of 153 random Thingi10K models) needs about 190 hulls and is refused with the default `MaxHulls` of 64.
 
 ---

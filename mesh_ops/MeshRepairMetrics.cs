@@ -2118,15 +2118,17 @@ namespace gs
         // the diagonal of the largest part of a scene: a part is a group of components whose boxes, padded by 1e-3 of their own diagonals, meet (the
         // grouping of MeshRobustRepairLostParts and of the per-cluster repair), so a cracked surface or loose triangles that share corners are one part.
         // The scale of lengths by which a repair may move or remove surface: unlike the diagonal of all triangles it does not grow with the empty
-        // space between parts. One part: exactly the diagonal of TriangleBounds
+        // space between parts. One part, or more than MaxPartPairs pairs to look at: exactly the diagonal of TriangleBounds
         internal static double LargestPartDiagonal(DMesh3 mesh)
         {
             int[] componentOf;
             List<AxisAlignedBox3d> boxes = ComponentBoxes(mesh, out componentOf);
             if (boxes.Count < 2)
                 return TriangleBounds(mesh).DiagonalLength;
-            int count;
-            int[] partOf = MeshRobustRepairSolidifyGuard.group(boxes, MeshRobustRepairLostParts.BoxPadding, out count);
+            int count = 0;
+            int[] partOf = boxes.Count > MinPiecesToJoin ? parts_of_joined_pieces(mesh, boxes, componentOf, out count) : null;
+            if (partOf == null)
+                partOf = MeshRobustRepairSolidifyGuard.group(boxes, MeshRobustRepairLostParts.BoxPadding, out count, MaxPartPairs);
             if (count < 2)
                 return TriangleBounds(mesh).DiagonalLength;
             var parts = new AxisAlignedBox3d[count];
@@ -2135,6 +2137,61 @@ namespace gs
             for (int i = 0; i < boxes.Count; ++i)
                 parts[partOf[i]].Contain(boxes[i]);
             return LargestDiagonal(new List<AxisAlignedBox3d>(parts));
+        }
+
+        internal const int MinPiecesToJoin = 64, MaxJoinedPieces = 256;
+        // pairs of boxes the sweep looks at (about 1.5 s); beyond it the parts are not told apart
+        internal const long MaxPartPairs = 100000000;
+
+        // The grouping of LargestPartDiagonal for many components, eg loose triangles, where the sweep over all their boxes is quadratic: components with a
+        // vertex at the same position meet, so they are joined by position first. If the boxes of what remains do not meet each other, no two of their
+        // components do and these are the parts. null: they do, or too many remain (the sweep decides)
+        internal static int[] parts_of_joined_pieces(DMesh3 mesh, List<AxisAlignedBox3d> boxes, int[] componentOf, out int count)
+        {
+            int n = boxes.Count;
+            count = 0;
+            var parent = new int[n];
+            for (int i = 0; i < n; ++i)
+                parent[i] = i;
+            Func<int, int> find = (i) => { while (parent[i] != i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+            var at = new Dictionary<Vector3d, int>(mesh.VertexCount);
+            foreach (int v in mesh.VertexIndices()) {
+                if (mesh.GetVtxEdgeCount(v) == 0)
+                    continue;
+                int c = componentOf[v], other;
+                Vector3d p = mesh.GetVertex(v);
+                if (at.TryGetValue(p, out other) == false) {
+                    at[p] = c;
+                    continue;
+                }
+                int a = find(c), b = find(other);
+                if (a != b)
+                    parent[Math.Max(a, b)] = Math.Min(a, b);
+            }
+            var number = new Dictionary<int, int>();
+            var padded = new List<AxisAlignedBox3d>();
+            var partOf = new int[n];
+            for (int i = 0; i < n; ++i) {
+                int r = find(i), k;
+                if (number.TryGetValue(r, out k) == false) {
+                    if (padded.Count == MaxJoinedPieces)
+                        return null;
+                    number[r] = k = padded.Count;
+                    padded.Add(AxisAlignedBox3d.Empty);
+                }
+                partOf[i] = k;
+                double d = MeshRobustRepairLostParts.BoxPadding * MeshRobustRepairLostParts.diagonal(boxes[i]);
+                AxisAlignedBox3d box = padded[k];
+                box.Contain(boxes[i].Min - new Vector3d(d, d, d));
+                box.Contain(boxes[i].Max + new Vector3d(d, d, d));
+                padded[k] = box;
+            }
+            for (int i = 0; i < padded.Count; ++i)
+                for (int j = 0; j < i; ++j)
+                    if (MeshRobustRepairSolidifyGuard.meets(padded[i], padded[j]))
+                        return null;
+            count = padded.Count;
+            return partOf;
         }
 
         // uniform random points in a union of boxes: a box picked by volume, a point in it, kept if no earlier box

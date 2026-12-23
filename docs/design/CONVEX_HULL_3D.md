@@ -95,9 +95,12 @@ over `where TKernel : struct, IHullKernel`:
   grid (shifted by `HullVertices[0]`), sums exact `ExactPoint3.Det3` signed volumes, scales by
   `2^(3 * eMin) / 6`, reduces by gcd, and rounds once to `double` via `ExactPoint3.ToDouble`.
 - **Exact-grid core (`ConvexHull3.ExactGrid.cs`):** `ComputeExactGrid` accepts `ExactInt3`
-  (`BigInteger X, Y, Z`) and uses an exact 53-bit fast path to `ExactPredicates.Orient3d` when all four
-  points have `BitLength <= 53` on every coordinate, falling back to `ExactPoint3.Det3` (counted in
-  `BigIntCalls`) otherwise. It returns `ExactGridHull` with `LocalVertices`, `Triangles`, `Facets`,
+  (`BigInteger X, Y, Z`), taken relative to the first point. `ExactPredicates.Orient3d` decides when all four
+  points have `BitLength <= 53` on every coordinate. Otherwise a double filter decides on the rounded coordinates,
+  with the static error bound `2^-42 M^3` (`M` = largest coordinate; derivation at `det3_error`), and
+  `ExactPoint3.Det3` (counted in `BigIntCalls`) the cases it leaves open. The farthest point and the start
+  tetrahedron are chosen the same way: only candidates within twice the bound of the rounded maximum are compared
+  exactly. The filter changes no result, only the number of `BigInteger` determinants. It returns `ExactGridHull` with `LocalVertices`, `Triangles`, `Facets`,
   `Volume6`, and `ExactPlaneKey` facet planes for downstream exact CSG and Minkowski code.
 - **Closed-mesh convexity (`IsClosedMeshConvex`):** Validates finiteness on all vertices, welds exact
   duplicate coordinates, forbids duplicate identical triangles, checks manifold edge count `2` with

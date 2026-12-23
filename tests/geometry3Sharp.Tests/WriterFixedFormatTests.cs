@@ -112,20 +112,16 @@ namespace geometry3Sharp.Tests
             Assert.Equal(IOCode.Ok, new OFFReader().Read(new StringReader(text), ReadOptions.Defaults, builder).code);
             DMesh3 back = builder.Meshes[0];
             Assert.Equal(m.VertexCount, back.VertexCount);
-            // 15 decimals are 17 significant digits from |x| >= 10 on: those read back exactly (the UTM points; the small ones of
-            // the list do not, on any framework)
             for (int v = 0; v < m.VertexCount; ++v)
                 for (int j = 0; j < 3; ++j)
-                    if (Math.Abs(m.GetVertex(v)[j]) >= 10)
-                        Assert.True(BitConverter.DoubleToInt64Bits(m.GetVertex(v)[j]) == BitConverter.DoubleToInt64Bits(back.GetVertex(v)[j]),
-                            $"vertex {v}[{j}]: {m.GetVertex(v)[j]:R} -> {back.GetVertex(v)[j]:R} ({Lines(text)[2 + v]})");
+                    Assert.True(BitConverter.DoubleToInt64Bits(m.GetVertex(v)[j]) == BitConverter.DoubleToInt64Bits(back.GetVertex(v)[j]),
+                        $"vertex {v}[{j}]: {m.GetVertex(v)[j]:R} -> {back.GetVertex(v)[j]:R} ({Lines(text)[2 + v]})");
         }
 
         [Theory]
-        [InlineData(15)]
         [InlineData(6)]
         [InlineData(0)]
-        [InlineData(20)]
+        [InlineData(14)]
         public void Off_Text_IsTheExactFixedFormat(int digits)
         {
             DMesh3 m = Mesh(false);
@@ -135,6 +131,18 @@ namespace geometry3Sharp.Tests
             List<Vector3d> pts = Points();
             for (int v = 0; v < pts.Count; ++v)
                 Assert.Equal(Fixed3(pts[v], digits), lines[2 + v]);
+        }
+
+        // from 15 digits on: the shortest text that reads back (#3429)
+        [Theory]
+        [InlineData(15)]
+        [InlineData(20)]
+        public void Off_Text_FromFifteenDigits_IsTheShortestExactText(int digits)
+        {
+            string[] lines = Lines(WriteOff(Mesh(false), digits));
+            List<Vector3d> pts = Points();
+            for (int v = 0; v < pts.Count; ++v)
+                Assert.Equal(MeshIOUtil.FormatDouble(pts[v].x) + " " + MeshIOUtil.FormatDouble(pts[v].y) + " " + MeshIOUtil.FormatDouble(pts[v].z), lines[2 + v]);
         }
 
         static string WriteObj(DMesh3 m)

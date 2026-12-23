@@ -626,7 +626,7 @@ namespace g3
         /// rounding (exact check; contacts at duplicated vertices of one exact point, where solids touch, are not
         /// intersections; vertices of different exact points that the rounding put at one position are, until the repair
         /// separates them). False with Status Success means that defects remain (Rounding.RemainingIntersections,
-        /// RemainingDegenerate, RemainingFalseContacts).
+        /// RemainingDegenerate, RemainingFalseContacts, RemainingCrossedContacts: sheets that cross in an edge where the solid touches itself, #3379).
         /// It says nothing about the orientation of the components: a closed sliver of the exact result whose thickness is below
         /// the resolution of its coordinates can come out of the rounding inside out (the volume of its doubles is negative). It
         /// meets nothing and has no degenerate triangle, so RoundingClean is true, and MeshRobustRepair.NotCleanReason(Result)
@@ -635,8 +635,6 @@ namespace g3
         /// the wrong orientation (MeshRoundingRepair.remove_tiny_components, #1067). Seen at coarse coordinates (eg millimetre
         /// parts at UTM coordinates) and with inputs a few units in the last place apart
         /// (docs/research/EXACT_BOOLEAN_FUZZ_2026-11.md, section 5.1). Where the orientation matters, check NotCleanReason too.
-        /// Nor does it say that no two sheets cross in an edge where the solid touches itself: the rounding repairs most of these and counts
-        /// the rest in Rounding.RemainingCrossedContacts (rare; the overlap is within the bound; #3379).
         /// </summary>
         public bool RoundingClean { get { return Rounding != null && (Rounding.IsClean || roundingAcceptedThin); } }
 

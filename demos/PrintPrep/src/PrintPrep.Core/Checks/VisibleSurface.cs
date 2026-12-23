@@ -50,7 +50,7 @@ public static class VisibleSurface
 
     // Joins triangles at equal positions whatever their direction (MergeCoincidentEdges needs opposite edges): a glTF file repeats vertices where
     // the texture jumps, and that hides which triangles belong together. A triangle that would make a third one at an edge stays loose.
-    private static DMesh3 Weld(DMesh3 input)
+    internal static DMesh3 Weld(DMesh3 input)
     {
         var welded = new DMesh3();
         var at = new Dictionary<Vector3d, int>();
@@ -123,7 +123,7 @@ public static class VisibleSurface
     }
 
     // directions spread evenly over the sphere (Fibonacci lattice)
-    private static Vector3d[] Sphere(int count)
+    internal static Vector3d[] Sphere(int count)
     {
         var dirs = new Vector3d[count];
         for (int k = 0; k < count; k++)

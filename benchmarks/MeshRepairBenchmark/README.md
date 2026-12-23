@@ -1459,14 +1459,15 @@ double-sided and interior faces, inconsistent normals. `fetch_objaverse.py` down
 as a second corpus (docs/QA.md 2.7a):
 
 ```
-python3 fetch_objaverse.py                      # ~620 MB: 300 objects with 500..100k faces, data/objaverse/
+python3 fetch_objaverse.py                      # ~1.2 GB with all metadata: 300 objects with 500..100k faces, data/objaverse/
 BENCH_DATA=objaverse ./run_all.sh robust        # writes results/objaverse/robust.jsonl
 python3 analyze_fidelity.py results/objaverse/robust.jsonl
 python3 analyze_paths.py results/objaverse/robust.jsonl
 ```
 
-- **Selection:** dataset revision pinned (`REVISION` in the script); 4 of the 160 metadata shards and 300 of
-  their objects drawn with seed 42 (`--count`, `--shards`, `--seed`).
+- **Selection:** dataset revision pinned (`REVISION` in the script); objects drawn with seed 42 from all 160
+  metadata shards (`--count`, `--shards`, `--seed`). **Limit of the numbers below:** they come from 4 of the 160
+  shards (`--shards 4` repeats that selection).
 - **Licenses:** the collection is ODC-By; every object has its own license. Only CC0 and CC-BY objects are
   selected (no NC, ND or SA). `data/objaverse/manifest.csv` lists uid, license, source URL and the
   attribution of every object. Nothing of it is committed (CLAUDE.md); results that name objects must keep

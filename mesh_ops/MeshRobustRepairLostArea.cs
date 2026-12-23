@@ -53,6 +53,8 @@ namespace gs
             public int Subdivisions;
             /// <summary> samples taken in all </summary>
             public long Samples;
+            /// <summary> the samples whose distance was asked for (all, or with classify those outside the solid of a closed result) </summary>
+            public long Distances;
             /// <summary> the most points one batch held (tests: the buffers follow the input, not a fixed size) </summary>
             public int PeakBatchSamples;
         }
@@ -80,7 +82,9 @@ namespace gs
         /// Measure the input against the result. tolerance is an absolute length (a sample at a distance of more than it is lost). Returns null if
         /// cancelled. parallel: the batch queries on all cores (the report is the same either way). classify: with LostOpenArea and MovedArea (moved: the length by which
         /// the stage that made the result may move surface), and triangles that are in the
-        /// result unchanged (the same three corners) are not sampled, as nothing of them is lost (they are missing in Samples and MaxDistance)
+        /// result unchanged (the same three corners) are not sampled, as nothing of them is lost (they are missing in Samples and MaxDistance). In a closed result the
+        /// distance is then asked for the samples outside its solid only: far inside, that is by far the slowest query, and nothing there counts as lost outside. So
+        /// LostArea, LostTriangles and MaxDistance are those of the outside there
         /// </summary>
         public static Report Measure(DMesh3 input, DMesh3 result, double tolerance, bool parallel = true, Func<bool> cancel = null, bool classify = false, double moved = 0)
         {
@@ -112,6 +116,7 @@ namespace gs
                 return report;
             DMeshAABBTree3 tree = result.TriangleCount > 0 ? new DMeshAABBTree3(result, true) : null;
             var options = new BatchOptions() { Parallel = parallel };
+            bool outsideFirst = classify && tree != null && result.IsClosed();
             double lost = 0, lostOutside = 0, maxDist = 0;
             var lostPoints = new List<Vector3d>();
             var gone = classify ? new List<GoneSample>() : null;
@@ -135,28 +140,41 @@ namespace gs
                     Samples(a, b, c, ks[i], points, p);
                     p += ks[i] * ks[i];
                 }
-                NearestPointResult[] found = null;
-                if (tree != null && samples > 0) {
-                    found = new NearestPointResult[samples];
-                    MeshBatchQueries.NearestPointBatch(tree, points, found, null, options);
+                // (outsideFirst: the index of the sample in found, -1 for one inside the solid)
+                int[] asked = null;
+                Vector3d[] ask = points;
+                if (outsideFirst) {
+                    bool[] isOutside = outside_of(tree, points, parallel);
+                    asked = new int[samples];
+                    int open = 0;
+                    for (int j = 0; j < samples; ++j)
+                        asked[j] = isOutside[j] ? open++ : -1;
+                    ask = new Vector3d[open];
+                    for (int j = 0; j < samples; ++j)
+                        if (asked[j] >= 0)
+                            ask[asked[j]] = points[j];
                 }
+                NearestPointResult[] found = null;
+                if (tree != null && ask.Length > 0) {
+                    found = new NearestPointResult[ask.Length];
+                    MeshBatchQueries.NearestPointBatch(tree, ask, found, null, options);
+                }
+                Func<int, double> distance = (j) => asked == null ? sample_distance(found, points, j) : asked[j] < 0 ? 0 : sample_distance(found, ask, asked[j]);
                 report.Samples += samples;
+                report.Distances += ask.Length;
                 report.PeakBatchSamples = Math.Max(report.PeakBatchSamples, samples);
                 // the lost samples outside the result's solid: one winding number query per lost sample, in parallel into flags by index (the
                 // same flags for any thread count), summed serially below. An empty result has no solid: every lost sample is outside
                 lostPoints.Clear();
                 for (int j = 0; j < samples; ++j)
-                    if (sample_distance(found, points, j) > tolerance)
+                    if (distance(j) > tolerance)
                         lostPoints.Add(points[j]);
-                var outside = new bool[lostPoints.Count];
-                if (tree == null) {
+                bool[] outside;
+                if (tree == null || outsideFirst) {
+                    outside = new bool[lostPoints.Count];
                     for (int j = 0; j < outside.Length; ++j) outside[j] = true;
-                } else if (outside.Length > 0) {
-                    Action<int> wn = (j) => { outside[j] = !(tree.WindingNumber(lostPoints[j]) > 0.5); };
-                    if (parallel)
-                        gParallel.ForEach(Interval1i.Range(outside.Length), wn);
-                    else
-                        for (int j = 0; j < outside.Length; ++j) wn(j);
+                } else {
+                    outside = outside_of(tree, lostPoints, parallel);
                 }
                 int nextLost = 0;
                 p = 0;
@@ -166,7 +184,7 @@ namespace gs
                         continue;
                     int lostSamples = 0, outsideSamples = 0;
                     for (int j = 0; j < perTri; ++j) {
-                        double d = sample_distance(found, points, p + j);
+                        double d = distance(p + j);
                         if (d > maxDist)
                             maxDist = d;
                         if (d > tolerance) {
@@ -194,6 +212,22 @@ namespace gs
                 return null;
             report.MaxDistance = maxDist;
             return report;
+        }
+
+        // for each point: outside the solid of the tree's mesh, by its winding number (the same flags for any thread count)
+        static bool[] outside_of(DMeshAABBTree3 tree, IList<Vector3d> points, bool parallel)
+        {
+            var outside = new bool[points.Count];
+            if (outside.Length == 0)
+                return outside;
+            Action<int> wn = (j) => { outside[j] = !(tree.WindingNumber(points[j]) > 0.5); };
+            if (parallel) {
+                tree.WindingNumber(points[0]);      // (its cache, before the parallel queries)
+                gParallel.ForEach(Interval1i.Range(outside.Length), wn);
+            } else {
+                for (int j = 0; j < outside.Length; ++j) wn(j);
+            }
+            return outside;
         }
 
         // ks = 0 for the triangles that are in the result with the same three corners; false if these are all
