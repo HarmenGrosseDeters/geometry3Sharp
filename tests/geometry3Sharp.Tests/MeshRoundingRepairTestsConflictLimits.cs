@@ -440,6 +440,14 @@ namespace geometry3Sharp.Tests
             op.BooleanCreatedHook = b => { if (op.ConflictRuns > 0) last.Add(b.RoundingRetryOrders); };
             Assert.True(op.Compute(), op.Error);
             Assert.Equal(new[] { 3 }, last);
+            // the next offset of the same instance has only a degenerate triangle left: what the one before left does not count
+            last.Clear();
+            op.Mesh = MeshMiteredOffsetDegenerateLeftTests.Block(22300);
+            op.Mode = MeshMiteredOffset.OffsetModes.Inward;
+            op.Distance = 0.005 * op.Mesh.CachedBounds.DiagonalLength;
+            op.BooleanCreatedHook = b => { if (op.ConflictRuns > 0) last.Add(b.RoundingRetryOrders); else b.RoundingRetryOrders = 0; };
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(new[] { 0 }, last);
         }
 
         [Fact]

@@ -68,7 +68,6 @@ namespace geometry3Sharp.Tests
         }
 
         // the runs before have tried the other edit orders already; the last run uses the joint sample instead of repeating them
-        // the runs before have tried the other edit orders already; the last run uses the joint sample instead of repeating them
         // Slow: 4 to 6 s for one offset; none of 1,406 offsets of smaller blocks is refused with every order
         [Fact]
         [Trait("Category", "Slow")]
