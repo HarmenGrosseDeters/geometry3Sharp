@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using g3;
@@ -317,6 +318,10 @@ namespace g3cli
                     // (additive: the stage that produced the result, and its volume IoU against the input, null unless --measure-result-iou)
                     o["result_path"] = repair.ResultPath.ToString();
                     o["result_volume_iou"] = MeshReport.Num(repair.ResultVolumeIoU);
+                    // (additive, #3248: the surface of the input that the result is known to have lost; the repair stays a success)
+                    AddLosses(o, repair);
+                    string lost = LossWarning(repair);
+                    if (lost != "") warnings.Add(lost);
                     o["solidify_reason"] = repair.SolidifyReason == "" ? null : repair.SolidifyReason;
                     o["used_alpha_wrap"] = repair.UsedAlphaWrap;
                     o["alpha_wrap_triangles"] = repair.AlphaWrapTriangles;
@@ -425,6 +430,29 @@ namespace g3cli
                 ["boolean_status"] = ToSnake(op.Status.ToString()), ["boolean_error"] = op.Error,
                 ["boolean"] = BooleanInfo(op),
             };
+        }
+
+        /// <summary> result_losses (the flags of MeshRobustRepair.ResultLosses as snake_case names, empty: none known) and the lost shares of the input's area (null: not measured) </summary>
+        internal static void AddLosses(JsonObject o, MeshRobustRepair repair)
+        {
+            var losses = new JsonArray();
+            foreach (MeshRobustRepair.Losses flag in Enum.GetValues<MeshRobustRepair.Losses>()) {
+                if (flag != MeshRobustRepair.Losses.None && repair.ResultLosses.HasFlag(flag))
+                    losses.Add(JsonNamingPolicy.SnakeCaseLower.ConvertName(flag.ToString()));
+            }
+            o["result_losses"] = losses;
+            o["lost_surface_share"] = MeshReport.Num(repair.LostSurfaceShare);
+            o["lost_open_surface_share"] = MeshReport.Num(repair.LostOpenSurfaceShare);
+        }
+
+        /// <summary> the warning for a result that lost surface of the input, "" if none is known </summary>
+        internal static string LossWarning(MeshRobustRepair repair)
+        {
+            bool wall = repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OuterSurface), open = repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OpenSurface);
+            if (!wall && !open)
+                return "";
+            return "the repair lost " + (wall && open ? "surface of a solid (eg a thin wall) and open surface" : wall ? "surface of a solid (eg a thin wall)" : "open surface (eg a sheet)") +
+                " of the input: " + (100 * repair.LostSurfaceShare).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of its area";
         }
 
         /// <summary> the short machine code of MeshRobustRepair's ScaleNotFinite, ScaleDisparity, OutsideRange, LostFarPart, LostFarOpenPart, LostSeparatePart, WrapTooCoarse, NestingAmbiguous, ThinShellWrap, SolidifyTooCoarse and WrapPartNotKept reasons, else null (a test checks that every reason constant has one) </summary>

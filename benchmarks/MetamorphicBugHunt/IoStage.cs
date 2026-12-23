@@ -275,9 +275,7 @@ namespace MetamorphicBugHunt
                             Program.Report(S, c + $" | scale {s} status", ps);
                             if (rs == null) continue;
                             string same = SameBits(r, rs, s);
-                            // documented: ascii STL and OFF write a fixed number of digits after the point, glTF and 3MF? floats
-                            if (f.Name == "off" || f.Name == "stl-ascii") { if (same != "") Program.Info(S, c + $" | scale {s}", "fixed decimals: " + same); else Program.Report(S, c + $" | scale {s} bit for bit", ""); }
-                            else Program.Report(S, c + $" | scale {s} bit for bit", same);
+                            Program.Report(S, c + $" | scale {s} bit for bit", same);
                         }
                         // flip
                         var flipped = new DMesh3(mesh); flipped.ReverseOrientation();
