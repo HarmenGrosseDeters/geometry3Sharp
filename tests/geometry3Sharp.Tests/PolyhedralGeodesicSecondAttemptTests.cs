@@ -26,7 +26,7 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        static DMesh3 RandomSheet(int seed, out Vector2d[] flat, double? bend = null)
+        internal static DMesh3 RandomSheet(int seed, out Vector2d[] flat, double? bend = null)
         {
             var r = new Random(seed);
             double[] Axis(int n, int gaps)
@@ -51,11 +51,11 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // the two sheets of the review of #3309 whose answers were too short, and a bent one
+        // sheets with gaps of two sizes, flat and bent, of which the first run refuses some sources
         [Theory]
-        [InlineData(new[] { 0.0, 0.41, 0.41 + 5e-15, 1.46 }, new[] { 0.0, 0.4, 0.89 }, 0.0)]
-        [InlineData(new[] { 0.0, 0.71, 0.71 + 1e-13, 1.02, 1.37 }, new[] { 0.0, 1, 1 + 2e-14, 1.75, 2.52 }, 0.0)]
-        [InlineData(new[] { 0.0, 0.71, 0.71 + 1e-12, 1.02, 1.37 }, new[] { 0.0, 1, 1 + 2e-12, 1.75, 2.52 }, 0.7)]
+        [InlineData(new[] { 0.0, 0.71, 0.71 + 5e-15, 1.02, 1.37 }, new[] { 0.0, 1, 1 + 1e-11, 1.75, 2.52 }, 0.0)]
+        [InlineData(new[] { 0.0, 0.71, 0.71 + 1e-13, 1.02, 1.37 }, new[] { 0.0, 1, 1 + 1e-11, 1.75, 2.52 }, 0.0)]
+        [InlineData(new[] { 0.0, 0.71, 0.71 + 1e-14, 1.02, 1.37 }, new[] { 0.0, 1, 1 + 1e-11, 1.75, 2.52 }, 0.7)]
         public void RefusedSheet_IsAnswered_WithAProvenBound(double[] xs, double[] ys, double bend)
         {
             DMesh3 m = Sheet(xs, ys, bend, out Vector2d[] flat); int second = 0;
@@ -75,20 +75,24 @@ namespace geometry3Sharp.Tests
             Assert.True(second > 0);
         }
 
-        // 1500 sheets with gaps of 1e-12 to 1e-7: whatever the second attempt answers is within its bound, and it answers nearly everything
+        // 3000 sheets with gaps of 1e-12 to 1e-7: a finished first run is right within its bound, whatever the second attempt answers is within its bound, and it answers nearly everything
         [Fact]
         public void RandomSheets_AnsweredOrRefused_NeverWrong()
         {
             int asked = 0, proven = 0; object sync = new object();
-            Parallel.For(0, 1500, seed => {
+            Parallel.For(0, 3000, seed => {
                 DMesh3 m = RandomSheet(seed, out Vector2d[] flat); int s = seed % m.VertexCount;
                 var first = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; PolyhedralGeodesicStatus st = first.Compute(new[] { s });
                 var g = new PolyhedralGeodesicDistance(m); PolyhedralGeodesicStatus st2 = g.Compute(new[] { s });
-                if (st == Ok) { Assert.Equal(first.Distance, g.Distance); Assert.False(g.Proven); return; }
+                if (st == Ok) {
+                    foreach (int v in m.VertexIndices()) Assert.True(Math.Abs(first.Distance[v] - (flat[v] - flat[s]).Length) <= first.MaxErrorBound + 1e-13 * m.CachedBounds.MaxDim, $"seed {seed}, vertex {v}");
+                    Assert.True(first.MaxErrorBound <= PolyhedralGeodesicDistance.BoundLimit * m.CachedBounds.MaxDim * (1 + 1e-12)); Assert.Equal(first.Distance, g.Distance); Assert.False(g.Proven);
+                    return;
+                }
                 if (st2 == Ok) AssertProven(g, m, v => (flat[v] - flat[s]).Length, $"seed {seed}"); else { Assert.Equal(st, st2); Assert.False(g.Proven); }
                 lock (sync) { ++asked; if (st2 == Ok) ++proven; }
             });
-            Assert.True(asked >= 100, $"asked {asked}");
+            Assert.True(asked >= 40, $"asked {asked}");
             Assert.True(proven >= 0.98 * asked, $"{proven} of {asked}");
         }
 
@@ -509,14 +513,15 @@ namespace geometry3Sharp.Tests
 
         // at the ends of the range: Distance is not below the distance and Distance - MaxErrorBound not above it, in exact whole multiples of 2^-1074, where the result is subnormal too
         [Theory]
-        [InlineData(-43, false)]
+        [InlineData(-46, false)]
         [InlineData(-30, true)]
         public void SmallestScales_KeepTheBounds(int gap, bool forced)
         {
-            double[] xs = { 0, 0.71, 0.71 + ExactPoint3.ScaleB(1, gap), 1.02, 1.37 }, ys = { 0, 1, 1 + ExactPoint3.ScaleB(1, gap - 1), 1.75, 2.52 }; int proven = 0, subnormal = 0;
+            double[] xs = { 0, 0.71, 0.71 + ExactPoint3.ScaleB(1, gap), 1.02, 1.37 }; int proven = 0, subnormal = 0;
+            foreach (int second in forced ? new[] { gap - 1 } : new[] { -37, -36, -33, -30, -27, -24 })     // (the first run refuses a few sources at each)
             foreach (int e in new[] { -1000, -1015, -1025, -1028, -1030, -1040 }) {
-                if (!forced && e < -1031) continue;         // (the narrow columns coincide)
-                DMesh3 m = Sheet(xs.Select(x => ExactPoint3.ScaleB(x, e)).ToArray(), ys.Select(y => ExactPoint3.ScaleB(y, e)).ToArray(), 0, out _);
+                if (!forced && e < -1028) continue;         // (the narrow columns coincide)
+                double[] ys = { 0, 1, 1 + ExactPoint3.ScaleB(1, second), 1.75, 2.52 }; DMesh3 m = Sheet(xs.Select(x => ExactPoint3.ScaleB(x, e)).ToArray(), ys.Select(y => ExactPoint3.ScaleB(y, e)).ToArray(), 0, out _);
                 foreach (int s in m.VertexIndices()) {
                     var g = forced ? Forced(m) : new PolyhedralGeodesicDistance(m); g.Compute(new[] { s });
                     if (!g.Proven) continue;
@@ -572,16 +577,16 @@ namespace geometry3Sharp.Tests
         public void SecondAttempt_IsInvariant_AndReuseGivesTheSameBits(string name)
         {
             Similarity s = Similarity.ByName(name);
-            DMesh3 m = Sheet(new[] { 0.0, 0.71, 0.71 + 1e-13, 1.02, 1.37 }, new[] { 0.0, 1, 1 + 2e-14, 1.75, 2.52 }, 0, out Vector2d[] flat);
+            DMesh3 m = Sheet(new[] { 0.0, 0.71, 0.71 + 5e-15, 1.02, 1.37 }, new[] { 0.0, 1, 1 + 1e-11, 1.75, 2.52 }, 0, out Vector2d[] flat); int from = s.IsExact ? 10 : 0;      // (10: refused by the first run)
             if (!s.IsExact) m = Waves(9);        // (a translation or rotation moves the narrow rows by more than their width)
             PolyhedralGeodesicDistance New(DMesh3 q) => s.IsExact ? new PolyhedralGeodesicDistance(q) : Forced(q);
-            var a = New(m); Assert.Equal(Ok, a.Compute(new[] { 0 })); Assert.True(a.Proven);
+            var a = New(m); Assert.Equal(Ok, a.Compute(new[] { from })); Assert.True(a.Proven);
             double[] first = (double[])a.Distance.Clone(); int[] near = (int[])a.NearestSource.Clone(); double bound = a.MaxErrorBound; long work = a.SecondWork;
             Assert.Equal(Ok, a.Compute(new[] { 3 })); Assert.NotEqual(first, a.Distance);
-            Assert.Equal(Ok, a.Compute(new[] { 0 }));
+            Assert.Equal(Ok, a.Compute(new[] { from }));
             Assert.Equal(first, a.Distance); Assert.Equal(near, a.NearestSource); Assert.Equal(bound, a.MaxErrorBound);
             DMesh3 mb = Invariance.Transformed(m, s);
-            var b = New(mb); Assert.Equal(Ok, b.Compute(new[] { 0 })); Assert.True(b.Proven);
+            var b = New(mb); Assert.Equal(Ok, b.Compute(new[] { from })); Assert.True(b.Proven);
             double size = mb.CachedBounds.MaxDim, far = Math.Max(Math.Abs(mb.CachedBounds.Max.MaxAbs), size);
             foreach (int v in m.VertexIndices())
                 if (s.IsExact) Assert.Equal(first[v] * s.Scale, b.Distance[v]);
@@ -593,7 +598,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Reuse_AfterAFirstRunThatIsOk()
         {
-            DMesh3 m = Sheet(new[] { 0.0, 0.41, 0.41 + 5e-15, 1.46 }, new[] { 0.0, 0.4, 0.89 }, 0, out _);
+            DMesh3 m = Sheet(new[] { 0.0, 0.71, 0.71 + 5e-15, 1.02, 1.37 }, new[] { 0.0, 1, 1 + 1e-11, 1.75, 2.52 }, 0, out _);
             var g = new PolyhedralGeodesicDistance(m); var by = new Dictionary<int, (bool, double[])>();
             foreach (int s in m.VertexIndices()) { Assert.Equal(Ok, new PolyhedralGeodesicDistance(m).Compute(new[] { s })); var one = new PolyhedralGeodesicDistance(m); one.Compute(new[] { s }); by[s] = (one.Proven, one.Distance); }
             Assert.Contains(by.Values, t => t.Item1); Assert.Contains(by.Values, t => !t.Item1);

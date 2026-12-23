@@ -20,14 +20,14 @@ def touch(root, rel):
     open(p, "w").close()
 
 def check(root):
-    return subprocess.run(["bash", BUILD, "--check", root], capture_output=True, text=True)
+    return subprocess.run(["bash", BUILD, "--check", root], capture_output=True, text=True, timeout=600)
 
 class PathGuardTests(unittest.TestCase):
     """the check that fails the build if a Triangle or TetGen path is in the geogram checkout or build"""
 
     def tree(self, *files):
         d = tempfile.mkdtemp(prefix="geoguard_")
-        self.addCleanup(lambda: subprocess.run(["rm", "-rf", d]))
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", d], timeout=600))
         for f in files:
             touch(d, f)
         return d
@@ -64,11 +64,11 @@ class SparseCheckoutTests(unittest.TestCase):
     """the checkout of build_geogram.sh from a local stand-in repository: the excluded files are neither checked out nor downloaded"""
 
     def git(self, *a, cwd=None, env=None):
-        return subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True, check=True, env=env).stdout
+        return subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True, check=True, env=env, timeout=600).stdout
 
     def test_excluded_blobs_are_never_fetched(self):
         d = tempfile.mkdtemp(prefix="geosparse_")
-        self.addCleanup(lambda: subprocess.run(["rm", "-rf", d]))
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", d], timeout=600))
         src = os.path.join(d, "src")
         keep = ["src/lib/geogram/mesh/mesh.cpp", "src/lib/geogram/mesh/triangle_intersection.cpp", "src/lib/geogram/delaunay/CDT_2d.cpp"]
         drop = ["src/lib/geogram/third_party/triangle/triangle.c", "src/lib/geogram/third_party/tetgen/tetgen.cxx",
@@ -87,7 +87,7 @@ class SparseCheckoutTests(unittest.TestCase):
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x", cwd=src)
         sha = self.git("rev-parse", "HEAD", cwd=src).strip()
         out = os.path.join(d, "out")
-        r = subprocess.run(["bash", BUILD, "--sparse", "file://" + src, sha, out], capture_output=True, text=True)
+        r = subprocess.run(["bash", BUILD, "--sparse", "file://" + src, sha, out], capture_output=True, text=True, timeout=600)
         self.assertEqual(r.returncode, 0, r.stderr)
         files = sorted(os.path.relpath(os.path.join(a, f), out) for a, ds, fs in os.walk(out) if ".git" not in a.split(os.sep) for f in fs)
         self.assertEqual(files, sorted(keep))
@@ -115,7 +115,7 @@ print(json.dumps({"ok": True, "ms": 7, "done": 2} if sys.argv[1] == "seq" else {
 class CompareTests(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp(prefix="geocmp_")
-        self.addCleanup(lambda: subprocess.run(["rm", "-rf", self.d]))
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", self.d], timeout=600))
         self.fake = os.path.join(self.d, "geogram_bool")
         open(self.fake, "w").write(FAKE)
         os.chmod(self.fake, 0o755)

@@ -167,9 +167,80 @@ Time against the achievable time (`docs/qa/benchmark-rules.md`): input plus outp
 
 The largest of all 21 counted cases has 1.50 million pieces. The limit set before the run was 4 million. The count says nothing yet about finishing or about refusals.
 
+## 7a. What is nearer than the distance (the core)
+
+Sections 2 to 6 leave out what one polyhedron covers. In a thin part most of the space is covered by many polyhedra together, and a triangle that crosses from one into the next is in no single one, so it stays.
+But almost every point nearer to the input than `d` lies in the offset. `DistanceCore` is that part of space, a little smaller: an octree whose cells count as inside if all of them is nearer than 0.992 `d`.
+
+**What it does.** After the pairs are found and the switch of section 6 has decided for the covers (from all pairs, as without the core):
+
+1. A triangle that lies in the core, in halves of halves down to the depth of the open cells, is taken out with its pairs.
+2. The open cells of the other triangles leave out what lies in the core, as they do for a kernel.
+
+**What it rests on.** The proof of section 4 needs one property of the set that is left out: no point of the result's boundary is in it. For a kernel that is proven. For the core it is only expected: it holds if the polyhedra leave no gap there. So the finished mesh is checked, before the rounding, which could zip a narrow gap shut. If one answer is no, `ExactMeshBoolean` starts again without the core, bit for bit the path of section 6:
+
+1. The mesh is closed. (An empty one is right if 3 and 4 say so.)
+2. No triangle of it meets a cell of the core.
+3. Every cell of the core is on the right side: winding number 1 (`Inward`: 0).
+4. Every other cell that no triangle meets has at its center the winding number that the input and the polyhedra give: 1 in the solid, 0 outside.
+
+`DistanceCore.Agrees` asks 2 to 4 and builds the whole octree for it. The winding number of the result is the same in all cells that are joined by faces without a triangle in them, so it is asked once for such a group. The input lies in the core, so what the input decides alone is asked once per group too.
+What the polyhedra give is asked at every cell: `PolyhedraWinding` looks only at the polyhedra whose box holds the point, a convex one by its planes. The fast sum over all of them is no use here: its error bound adds up to more than 1 where hundreds overlap, and once it lay within 0.1 of a wrong integer.
+
+**Why that is enough.** By 2 and 3 all of the core is in the result (`Inward`: outside it). All of it is nearer than `d`, so that is right for the offset, also where the polyhedra have a gap. Outside the core the result is compared with the input and the polyhedra in every cell that no triangle meets. An error can only hide where it reaches no center of such a cell: within about one cell of a face of the result, `d / 8` to `d / 4` next to the core, where such an error would begin.
+The faces there are cut and classified as without the core, and the checks of the offset on the vertices follow.
+
+**What can still differ from the path without the core.** Only with a gap in the polyhedra. A gap in the core is filled where that path refuses the offset, because the vertices of the gap are too near to the input. The result is right there. A part of the gap that lies outside the core's cells stays, between about 0.78 `d` (cells of `d / 8`) and `d`, as without the core. The distance check of the offset judges it, with its limit of 0.95 `d`.
+Known case: with one of 26 polyhedra taken away by hand, `Inward`, a lump of 0.08 by 0.13 by 0.09 `d` stays, its nearest vertex at 0.963 `d`. Its faces are faces that the polyhedra give.
+The widest dents found: an ellipsoid with four inside polyhedra taken away, `DoubleSided`, keeps dents of up to 1.2 by 0.5 by 0.25 `d`, nearest point at 0.965 `d`, volume 4e-4 `d`³, where the path without the core refuses (0.53 `d`).
+The largest by volume: tips of miters of up to 0.08 `d`³, at 1.0 to 1.73 `d`, `DoubleSided`, that the complete offset does not have.
+
+**What the exact review found.** Four rounds took polyhedra away by hand, and each found a wrong `Success` that the check of that time let through:
+
+| check | wrong result |
+|---|---|
+| none | a shell without polyhedra is gone |
+| points at `d / 2` over every face, edge and vertex are covered | a cavity 0.45 `d` inside its outer shell is filled |
+| these points at 0.992 `d` too | a hollow bar is filled: what bounds its void lies in the core, the void reaches beyond it (16 of 450 shapes) |
+| the finished result, one point per connected region without a face | a cavity 12 `d` wide with a small box in it is filled: the region has a face, the box's |
+
+With the check above none of these is left, nor one in about 900 further runs with polyhedra taken away. With every polyhedron present the core never changed a result, and was given up once in 786 offsets: the center of a cell lay in the common face of two polyhedra. Points on a face count as in the polyhedron since then.
+
+**Where it is off.**
+
+- The input has an open or odd edge: a sheet ends flat at its rim, so points beyond the rim are nearer than `d` and outside.
+- Few pairs, or too much memory. The nodes of the octree are counted where the surface at the distance is, down to cells of about `d`, and predicted from there: at most 25 per pair and 3 million, with cells of `d / 8` or `d / 4`, or no core. The area of the input does not bound them: around a wire far thinner than `d` the surface is a tube. A needle cone with a small distance took 1.9 times as long without the limit per pair.
+- `d` below 1e-5 of the input's size: the nearest triangle is found with an error of up to about 1.5e-8 of the size, and 0.8 % of `d` must stay far above it.
+
+`DoubleSided` of a closed solid takes its two surfaces from two booleans where covers are used (#3278): the outer one is `Outward`, the inner one `Inward`, each with its own core and its own check. An inner surface that vanishes, as in a plate thinner than `2 d`, is empty and right.
+
+A cancelled offset stops while the octree is built and in the check of the result too.
+
+**Doubles suffice** for the core, with that margin. The state of a cell depends on the cell alone and the cell size on the mesh and the limits, so the answers do not depend on the threads.
+
+**Measured** (cloud machine, 4 cores, after a warm-up, one run each, registered on #2363; preliminary until the runner set of 15 models):
+
+| model | mode, distance | without (s) | with (s) | factor | pieces without | pieces with |
+|---|---|---:|---:|---:|---:|---:|
+| 129920 | `Outward` 0.05 | 3.4 | 2.8 | 1.2 | 121,593 | 79,704 |
+| 560534 | `Outward` 0.05 | 20.7 | 16.1 | 1.3 | 490,956 | 288,904 |
+| 560534 | `Inward` 0.02 | 10.4 | 5.9 | 1.8 | 365,773 | 127,275 |
+| 472093 | `Outward` 0.05 | 72.1 | 42.2 | 1.7 | 1,454,033 | 555,292 |
+| 314587 | `Outward` 0.02 | 27.9 | 27.6 | 1.0 | 488,780 | 456,665 |
+| 1559370 | `Outward` 0.02 | 91.2 | 37.7 | 2.4 | 511,796 | 447,460 |
+
+In these six every vertex is the same, in the same order, and the core was never given up. The check of the result takes 0.1 to 0.6 s of it. 314587 gains nothing: only 4 % of its triangles lie in the core (23 to 32 % in the first four rows, 17 % for 1559370).
+
+**On runners** (run 51284998461, registered on #2363, the 15 models of section 7, three modes, distances 0.02 and 0.05, 90 pairs without and with the core on the same machine):
+
+- 68 succeed, 10 are refused and 12 are empty, the same with and without the core. No violation of the sampling oracle, and the check never sent a boolean back.
+- Of the 68 meshes 62 are the same bit for bit. The other 6 have the same vertices, numbered in another order; in one of them two triangles share the other diagonal of a flat quad.
+- 1.3 times faster in the median of the 58 successes that take 5 s or more, 5.3 times at best (55448 `Inward` 0.02), 2,820 instead of 3,762 s in the sum. `Inward` 1.5, `DoubleSided` 1.35, `Outward` 1.05 (medians).
+- `Outward` 0.02 can lose: at most 1.1 s, where few triangles lie in the core (196196: 10.7 instead of 9.6 s).
+
 ## 8. Prior art and patents
 
-- December's `Idea5Clip` (branch `tmp/clip-cellgraph-2363`) clipped the same lines against a certified octree at 0.992 `d`. The band between 0.992 `d` and the surface stayed, with 17 to 141 million pieces on 7 of 8 models. This design clips against the polyhedra themselves, so no band stays.
+- December's `Idea5Clip` (branch `tmp/clip-cellgraph-2363`) clipped the same lines against a certified octree at 0.992 `d`. The band between 0.992 `d` and the surface stayed, with 17 to 141 million pieces on 7 of 8 models. This design clips against the polyhedra themselves, so no band stays. The core of section 7a is the same set, but beside the polyhedra, which take the band.
 - Campen and Kobbelt, *Polygonal Boundary Evaluation of Minkowski Sums and Swept Volumes* (SGP 2010), and Bernstein and Fussell, *Fast, Exact, Linear Booleans* (SGP 2009) are named in the December notes for removing covered parts before the arrangement. The first could not be read yet (the publisher's host is not reachable from this container), so nothing here is taken from it and no claim about it is made.
 - Cao et al., *Robust and Feature-Preserving Offset Meshing* ([arXiv 2412.15564](https://arxiv.org/abs/2412.15564), read): sorts triangles by the number of polyhedra they meet, splits those that meet five or more, and resolves each only against four polyhedra picked by sampling points. Sampling can miss a polyhedron. Here a part is left out only with an exact proof that it is covered.
 - Patent search of 2026-12-21 (web, not a legal opinion): no patent or application found on mesh offsets or on unions of offset polyhedra by the authors of Cao et al. The lists of two co-inventors at Tencent America (Kui Wu, Xifeng Gao) hold low-poly meshes, iso-surfaces, occluders, mesh repair and texture baking.
