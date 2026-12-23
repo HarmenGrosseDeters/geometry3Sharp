@@ -382,6 +382,44 @@ namespace geometry3Sharp.Tests
                     }
         }
 
+        [Fact]
+        public void RejectedCells_FollowTheLastStep_AgainAtTheNextFactor_AndDropAWayThatDidNotHelp()
+        {
+            var end = new Vector3i(60, 60, 60);
+            var cells = new MeshOffset.RejectedCells(end);
+            Func<int, int, Vector3i, (bool, List<Vector3i>)> add = (F, unc, c) => { var bad = new List<Vector3i> { c }; bool again = cells.Add(bad, F, unc, 0.5); return (again, bad); };
+            // a turn: the way of the last step (y) counts, not that from the first cell
+            add(2, 6, new Vector3i(20, 20, 20));
+            add(2, 5, new Vector3i(22, 20, 20));
+            var (again, all) = add(2, 5, new Vector3i(22, 22, 20));
+            Assert.True(again);
+            Assert.Contains(new Vector3i(22, 60, 20), all);
+            Assert.DoesNotContain(new Vector3i(40, 38, 20), all);
+            // no help: the way's cells are dropped, those of the bad triangles stay
+            var (stopped, left) = add(2, 5, new Vector3i(22, 24, 20));
+            Assert.False(stopped);
+            Assert.DoesNotContain(new Vector3i(22, 60, 20), left);
+            foreach (var c in new[] { new Vector3i(20, 20, 20), new Vector3i(22, 22, 20), new Vector3i(22, 24, 20) }) Assert.Contains(c, left);
+            Assert.Equal(left.Count, left.Distinct().Count());
+            // the next factor starts anew, and a dropped cell can come back
+            add(4, 5, new Vector3i(22, 30, 20));
+            var (more, next) = add(4, 5, new Vector3i(22, 32, 20));
+            Assert.True(more);
+            Assert.Contains(new Vector3i(22, 60, 20), next);
+        }
+
+        [Fact]
+        public void RejectedCells_TheWayHasALimit()
+        {
+            var cells = new MeshOffset.RejectedCells(new Vector3i(1000, 1000, 1000));
+            var first = Enumerable.Range(0, 2000).Select(i => new Vector3i(500, 4 * (i % 50), 4 * (i / 50))).ToList();
+            var bad = first.ToList();
+            Assert.True(cells.Add(bad, 2, 9, 0.5));
+            bad = first.Select(c => new Vector3i(c.x + 3, c.y, c.z)).ToList();
+            Assert.True(cells.Add(bad, 2, 9, 0.5));
+            Assert.InRange(bad.Count, MeshOffset.RejectedCells.MaxWayCells, MeshOffset.RejectedCells.MaxWayCells + 2 * 27 * first.Count + 27);
+        }
+
         // the finer contour has one flat triangle (the second box, far off, makes the limit larger): before, it rejected the round, and the surface stayed incomplete
         [Theory]
         [InlineData(67, 0.3, 2.8, true)]

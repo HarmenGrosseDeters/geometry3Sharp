@@ -396,6 +396,8 @@ namespace gs
         internal sealed class RejectedCells
         {
             const int MaxRepeats = 3;
+            internal const int MaxWayCells = 1 << 20;       // (the way of about 1,000 cells through a grid of 300: beyond it the way ends early)
+            int wayFrom, wayCount;
             readonly HashSet<long> keys = new HashSet<long>(EdgeKeyComparer.Instance);
             readonly List<Vector3i> all = new List<Vector3i>(), last = new List<Vector3i>();
             readonly Vector3i end;
@@ -408,23 +410,31 @@ namespace gs
             // everywhere, and would do so at each repeat. Then once the cells along that way up to its end, and no more repeats if that is no better
             public bool Add(List<Vector3i> bad, int F, int unc, double dev)
             {
-                if (F != factor) { factor = F; repeats = 0; followed = false; }
+                if (F != factor) { factor = F; repeats = 0; followed = false; wayCount = 0; }
                 bool same = repeats > 0 && unc == uncertified && Math.Abs(dev - deviation) <= 1e-6 * dev && bad.Count == last.Count, stop = same && followed;
                 uncertified = unc; deviation = dev;
-                int before = all.Count;
-                for (int i = 0; i < bad.Count; ++i) {
-                    around(bad[i]);
-                    if (!same || stop) continue;
-                    Vector3i way = bad[i] - last[i];
-                    int m = Math.Max(Math.Abs(way.x), Math.Max(Math.Abs(way.y), Math.Abs(way.z)));
-                    if (m == 0) continue;
-                    var c = bad[i];
-                    for (int t = 1; c.x >= 0 && c.y >= 0 && c.z >= 0 && c.x <= end.x && c.y <= end.y && c.z <= end.z; ++t) {
-                        c = new Vector3i(bad[i].x + (int)Math.Round((double)t * way.x / m), bad[i].y + (int)Math.Round((double)t * way.y / m), bad[i].z + (int)Math.Round((double)t * way.z / m));
-                        around(c);
-                    }
+                if (stop) {     // (the way was no help: without its cells, the rounds at the finer factors have more of the limit on their number)
+                    for (int i = wayFrom; i < wayFrom + wayCount; ++i) keys.Remove(pack(all[i].x, all[i].y, all[i].z));
+                    all.RemoveRange(wayFrom, wayCount);
+                    wayCount = 0;
                 }
-                followed |= same;
+                int before = all.Count;
+                foreach (Vector3i c in bad) around(c);
+                if (same && !stop) {
+                    wayFrom = all.Count;
+                    for (int i = 0; i < bad.Count && all.Count - wayFrom < MaxWayCells; ++i) {
+                        Vector3i way = bad[i] - last[i];
+                        int m = Math.Max(Math.Abs(way.x), Math.Max(Math.Abs(way.y), Math.Abs(way.z)));
+                        if (m == 0) continue;
+                        var c = bad[i];
+                        for (int t = 1; c.x >= 0 && c.y >= 0 && c.z >= 0 && c.x <= end.x && c.y <= end.y && c.z <= end.z && all.Count - wayFrom < MaxWayCells; ++t) {
+                            c = new Vector3i(bad[i].x + (int)Math.Round((double)t * way.x / m), bad[i].y + (int)Math.Round((double)t * way.y / m), bad[i].z + (int)Math.Round((double)t * way.z / m));
+                            around(c);
+                        }
+                    }
+                    wayCount = all.Count - wayFrom;
+                    followed = true;
+                }
                 last.Clear(); last.AddRange(bad);
                 bad.Clear(); bad.AddRange(all);
                 return all.Count > before && ++repeats <= MaxRepeats && !stop;
