@@ -9,8 +9,8 @@ namespace gs
 {
     public partial class SolidBooleanPipeline
     {
-        // one run; sheetRoute: open tools of a Difference without a stated role are sheets (autoSheet)
-        bool compute(Stopwatch total, bool sheetRoute)
+        // sheetRoute: open tools of a Difference without a stated role are sheets (autoSheet)
+        bool computeOnce(Stopwatch total, bool sheetRoute)
         {
             Result = null;
             ResultProvenance = null;
@@ -323,11 +323,11 @@ namespace gs
                         InsideOutAdvice(op, active, Report.RepairedInputs), total);
                 mesh = thinOnly ? op.Rounding.Mesh : op.Result;
                 BooleanStatus = op.Status;
-                if (closedCopy && lossyCopyRefused(given, active, mesh)) {
+                if (lastClosedInput >= 0 && lossyCopyRefused(given, active, mesh)) {
                     if (Cancellation.IsCancellationRequested)
                         return fail(PipelineStatus.Cancelled, "cancelled", total);
                     lastOpenRepairFailedInput = lastClosedInput;
-                    string text = "input " + lastClosedInput + " is not closed and " + (lossyCopy != null ? "no allowed repair closed it: " + lossyCopy : "MeshAutoRepair closed it on a copy") + ", and the result does not agree with the inputs as given";
+                    string text = "input " + lastClosedInput + " is not closed and " + (lossyCopy != null ? "no allowed repair closed it: " + lossyCopy : "InputRepair closed it on a copy") + ", and the result does not agree with the inputs as given";
                     step("Refused", lastClosedInput, text, "no result (Status OpenInput)");
                     return fail(PipelineStatus.OpenInput, text, total);
                 }

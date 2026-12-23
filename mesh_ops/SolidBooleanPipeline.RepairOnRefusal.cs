@@ -43,7 +43,8 @@ namespace gs
 
         /// <summary>
         /// RepairOnRefusal: Report.RepairVolumeNotConfirmed is set where the result differs from the operation on the inputs as given by more than this share of the solid that the
-        /// operation should give (Report.RepairResultError, estimated by sample points), or where it differs and this cannot be excluded. It marks a result and refuses none.
+        /// operation should give (Report.RepairResultError, estimated by sample points), or where it differs and this cannot be excluded. It marks a result and refuses none. With InputRepair
+        /// a result that is clearly wrong by more than this is refused with OpenInput (where MeshRobustRepair, which makes a new surface, gave the only closed copy, only if a part is missing too).
         /// The other mark is RepairOnRefusalMarkOpenShare
         /// </summary>
         public double RepairOnRefusalMaxResultError = 0.01;
