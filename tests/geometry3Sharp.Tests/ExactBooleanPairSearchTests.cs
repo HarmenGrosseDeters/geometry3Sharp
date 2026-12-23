@@ -765,18 +765,23 @@ namespace geometry3Sharp.Tests
             tree.QueryAgainstAxes(qBox, axes, 0, hits);
             Assert.Empty(hits);
 
+            // the pruned query takes microseconds, so one preemption would decide a single measurement: the smallest of 5 counts
             const int Reps = 200;
-            var swPlain = System.Diagnostics.Stopwatch.StartNew();
-            for (int rep = 0; rep < Reps; ++rep) { hits.Clear(); tree.Query(qBox, hits); }
-            swPlain.Stop();
+            double share = double.MaxValue;
+            for (int round = 0; round < 5; ++round) {
+                var swPlain = System.Diagnostics.Stopwatch.StartNew();
+                for (int rep = 0; rep < Reps; ++rep) { hits.Clear(); tree.Query(qBox, hits); }
+                swPlain.Stop();
 
-            var swAxes = System.Diagnostics.Stopwatch.StartNew();
-            for (int rep = 0; rep < Reps; ++rep) { hits.Clear(); tree.QueryAgainstAxes(qBox, axes, 0, hits); }
-            swAxes.Stop();
+                var swAxes = System.Diagnostics.Stopwatch.StartNew();
+                for (int rep = 0; rep < Reps; ++rep) { hits.Clear(); tree.QueryAgainstAxes(qBox, axes, 0, hits); }
+                swAxes.Stop();
 
-            Assert.Empty(hits);
-            Assert.True(swAxes.ElapsedTicks * 10 < swPlain.ElapsedTicks,
-                $"expected node-level BoxApart pruning to be >10x faster than full AABB Query (axes={swAxes.ElapsedTicks} ticks, plain={swPlain.ElapsedTicks} ticks)");
+                Assert.Empty(hits);
+                share = Math.Min(share, (double)swAxes.ElapsedTicks / swPlain.ElapsedTicks);
+            }
+            Assert.True(share * 10 < 1,
+                $"expected node-level BoxApart pruning to be >10x faster than full AABB Query (it took {share:G3} of the time)");
         }
 
         [Fact]
