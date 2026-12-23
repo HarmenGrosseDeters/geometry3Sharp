@@ -295,8 +295,8 @@ class ToolTests(unittest.TestCase):
     def test_the_operation_line_comes_first(self):
         d = os.path.join(self.tmp, "case_op")
         subprocess.run(compare.tool + ["thingi-pair", os.path.join(self.tmp, "cube.off"), os.path.join(self.tmp, "cube.off"), d,
-                                       "0", "0", "0", "1", "0.5", "0.5", "0.5"], capture_output=True, check=True)
-        p = subprocess.run(compare.tool + ["imprint", os.path.join(d, "A.off"), os.path.join(d, "B.off"), "float_cut", "a_by_b"], capture_output=True, text=True)
+                                       "0", "0", "0", "1", "0.5", "0.5", "0.5"], capture_output=True, check=True, timeout=600)
+        p = subprocess.run(compare.tool + ["imprint", os.path.join(d, "A.off"), os.path.join(d, "B.off"), "float_cut", "a_by_b"], capture_output=True, text=True, timeout=600)
         lines = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
         self.assertEqual(lines[0]["stage"], "op")
         self.assertEqual(lines[0]["ms"], lines[-1]["ms"])
@@ -306,8 +306,8 @@ class ToolTests(unittest.TestCase):
     def test_exception_and_timeout_statuses(self):
         d = os.path.join(self.tmp, "case")
         subprocess.run(compare.tool + ["thingi-pair", os.path.join(self.tmp, "cube.off"), os.path.join(self.tmp, "cube.off"), d,
-                                       "0", "0", "0", "1", "0.5", "0.5", "0.5"], capture_output=True, check=True)
-        p = subprocess.run(compare.tool + ["imprint", os.path.join(d, "A.off"), os.path.join(d, "B.off"), "bogus", "a_by_b"], capture_output=True, text=True)
+                                       "0", "0", "0", "1", "0.5", "0.5", "0.5"], capture_output=True, check=True, timeout=600)
+        p = subprocess.run(compare.tool + ["imprint", os.path.join(d, "A.off"), os.path.join(d, "B.off"), "bogus", "a_by_b"], capture_output=True, text=True, timeout=600)
         res = compare.parse_json_line(p.stdout)
         self.assertEqual(compare.status_of(res, p.returncode), "exception")
         self.assertEqual(compare.run_one("exact_imprint", "a_by_b", d, 0.01)["status"], "timeout")
