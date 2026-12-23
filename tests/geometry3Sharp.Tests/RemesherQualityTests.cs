@@ -38,11 +38,12 @@ namespace geometry3Sharp.Tests
             new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 0.6, 0.3)), EdgeVertices = edgeVertices, NoSharedVertices = false }.Generate().MakeDMesh();
 
         // as g3cli remesh with its defaults (20 passes, smoothing 0.5, projection onto the input, 30 degree creases)
-        static DMesh3 Remesh(DMesh3 input, double edge, double minQuality, bool parallel = true, bool pro = false)
+        static DMesh3 Remesh(DMesh3 input, double edge, double minQuality, bool parallel = true, bool pro = false, bool separateSweeps = true)
         {
             DMesh3 mesh = new DMesh3(input);
             Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
             r.SmoothSpeedT = 0.5;
+            if (!pro) r.SeparateSweeps = separateSweeps;
             r.MinTriangleQuality = minQuality;
             r.EnableParallelSmooth = r.EnableParallelProjection = parallel;
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
@@ -96,7 +97,7 @@ namespace geometry3Sharp.Tests
             Func<double?, DMesh3> run = q => {
                 DMesh3 m = new DMesh3(input);
                 var r = new Remesher(m) { SmoothSpeedT = 0.5, EnableParallelSmooth = false, EnableParallelProjection = false };
-                if (q.HasValue) r.MinTriangleQuality = q.Value;
+                if (q.HasValue) { r.MinTriangleQuality = q.Value; r.SeparateSweeps = false; }
                 r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
                 MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
                 r.SetTargetEdgeLength(target);
@@ -104,7 +105,7 @@ namespace geometry3Sharp.Tests
                 return m;
             };
             Assert.Equal("", MeshRobustRepair.NotCleanReason(run(null), true));              // the default
-            Assert.Equal("degenerate triangles", MeshRobustRepair.NotCleanReason(run(0), true));  // the old default
+            Assert.Equal("degenerate triangles", MeshRobustRepair.NotCleanReason(run(0), true));  // the old default, with the single walk (separate sweeps leave none here)
         }
 
         /// <summary> the plain default recipe (no option set: MinTriangleQuality 0.2) over Similarity.All(): the 2^k scales give the same bits, every frame a clean mesh </summary>
@@ -157,8 +158,9 @@ namespace geometry3Sharp.Tests
             foreach (var (name, input) in Inputs())
                 foreach (double f in new[] { 0.15, 0.3 }) {
                     double edge = f * MeanEdge(input);
-                    DMesh3 before = Remesh(input, edge, 0);
-                    DMesh3 after = Remesh(input, edge, 0.2);
+                    // (the single walk: with separate sweeps no result has flat triangles without the option either)
+                    DMesh3 before = Remesh(input, edge, 0, separateSweeps: false);
+                    DMesh3 after = Remesh(input, edge, 0.2, separateSweeps: false);
                     n++;
                     if (before.TriangleIndices().Any(t => Q(before, t) < 1e-3)) flatBefore++;
                     int pairsBefore = MeshRepairMetrics.SelfIntersections(before), pairsAfter = MeshRepairMetrics.SelfIntersections(after);
@@ -188,6 +190,31 @@ namespace geometry3Sharp.Tests
             // without the option, these inputs gave flat triangles and more self-intersections
             Assert.True(flatBefore > 0, $"{flatBefore} of {n} without the option had flat triangles");
             Assert.True(selfAfter < selfBefore, $"self-intersecting pairs: {selfAfter} with, {selfBefore} without the option");
+        }
+
+        // the default (separate sweeps) on the same inputs: every result clean but for crossings, on the input
+        [Theory]
+        [InlineData(0.15)]
+        [InlineData(0.3)]
+        public void Primitives_Default_NoFlatTriangles(double f)
+        {
+            bool wasSerial = gParallel.SerialOnThisThread;
+            gParallel.SerialOnThisThread = true;        // (as in Primitives_NoFlatTriangles_FewerSelfIntersections)
+            try {
+                foreach (var (name, input) in Inputs()) {
+                    double edge = f * MeanEdge(input);
+                    DMesh3 after = Remesh(input, edge, 0.2);
+                    Assert.True(after.IsClosed(), name);
+                    Assert.Empty(MeshIterators.BowtieVertices(after));
+                    Assert.Equal(0, MeshRepairMetrics.InconsistentlyOrientedEdges(after));
+                    double qmin = after.TriangleIndices().Min(t => Q(after, t));
+                    Assert.True(qmin >= 1e-3, $"{name}, edge {f} x mean: a triangle of quality {qmin}");
+                    if (name.StartsWith("cone")) continue;      // (the apex is no feature and is rounded off)
+                    var hd = new MeshHausdorffDistance(input, after) { Tolerance = 0.01 * edge };
+                    Assert.True(hd.Compute());
+                    Assert.True(hd.UpperBound < 0.5 * edge, $"{name}: {hd.UpperBound} from the input");
+                }
+            } finally { gParallel.SerialOnThisThread = wasSerial; }
         }
 
         [Fact]
@@ -223,20 +250,37 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
-        public void SameResultUnderSimilarity(string name)
+        public void SameResultUnderSimilarity(string name) => SameUnderSimilarity(name, false, 0.03);
+
+        // rounding tips ties of these symmetric inputs in frames that are not exact: with either order the count of a single one scatters by up to 3 to 4 %
+        // (12 cylinders and edge lengths, five frames: old order up to 4.3 %, new 3.2 %), in both directions. So the counts are compared in sum
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void SameResultUnderSimilarity_SeparateSweeps(string name)
+        {
+            int count = 0, countBack = 0;
+            foreach (int slices in new[] { 12, 13, 17 }) {
+                var (n, back) = SameUnderSimilarity(name, true, double.PositiveInfinity, slices);
+                count += n; countBack += back;
+            }
+            Assert.True(Math.Abs(countBack - count) <= 0.02 * count, $"{name}: {countBack} vs {count} triangles");
+        }
+
+        static (int count, int countBack) SameUnderSimilarity(string name, bool separateSweeps, double tolerance, int slices = 12)
         {
             Similarity s = Similarity.ByName(name);
-            DMesh3 input = Cylinder(12);
+            DMesh3 input = Cylinder(slices);
             double edge = 0.15 * MeanEdge(input);
-            DMesh3 m0 = Remesh(input, edge, 0.2, false);
-            DMesh3 back = Invariance.MappedBack(Remesh(Invariance.Transformed(input, s), s.ApplyLength(edge), 0.2, false), s);
+            DMesh3 m0 = Remesh(input, edge, 0.2, false, separateSweeps: separateSweeps);
+            DMesh3 back = Invariance.MappedBack(Remesh(Invariance.Transformed(input, s), s.ApplyLength(edge), 0.2, false, separateSweeps: separateSweeps), s);
             if (s.IsExact)
                 Assert.Equal("", Invariance.Difference(m0, back));
-            Assert.True(Math.Abs(back.TriangleCount - m0.TriangleCount) <= 0.03 * m0.TriangleCount, $"{s.Name}: {back.TriangleCount} vs {m0.TriangleCount} triangles");
+            Assert.True(Math.Abs(back.TriangleCount - m0.TriangleCount) <= tolerance * m0.TriangleCount, $"{s.Name}: {back.TriangleCount} vs {m0.TriangleCount} triangles");
             double dist = Invariance.VertexDistance(m0, back);
             // (other rounding can tip decisions at ties: about 0.1 edge without the option too)
             Assert.True(dist < 0.25 * edge, $"{s.Name}: remeshed surfaces {dist} apart");
             Assert.True(back.TriangleIndices().Min(t => Q(back, t)) >= 1e-3, s.Name);
+            return (m0.TriangleCount, back.TriangleCount);
         }
 
         [Theory]

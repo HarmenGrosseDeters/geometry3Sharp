@@ -34,6 +34,7 @@ namespace g3
             UpdateLoop(loop);
 
             EnableFlips = false;
+            SeparateSweeps = false;         // (as before #2229: not measured with it)
             // the pass only changes the loop; a rollback would cost a copy of the whole mesh per pass and leave
             // CurrentLoopV / CurrentLoopE describing the discarded pass
             RejectInvertingPasses = false;

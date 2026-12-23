@@ -44,11 +44,11 @@ namespace geometry3Sharp.Tests
         public void WindowLimit_KeepsTheCompleteRunsValues(string family)
         {
             DMesh3 m = Family(family);
-            var full = new PolyhedralGeodesicDistance(m);
+            var full = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(new[] { Centre }));
             int previous = 0;
             for (int pct = 10; pct <= 90; pct += 10) {
-                var g = new PolyhedralGeodesicDistance(m) { MaxWindows = full.Windows * pct / 100 };
+                var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = full.Windows * pct / 100 };
                 Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { Centre }));
                 int kept = 0;
                 foreach (int v in m.VertexIndices()) {
@@ -69,9 +69,9 @@ namespace geometry3Sharp.Tests
         public void WindowLimit_TwoSources_KeepsTheCompleteRunsValuesAndSources()
         {
             DMesh3 m = Family("terrain"); int[] src = { 5 * 41 + 5, 33 * 41 + 30 };
-            var full = new PolyhedralGeodesicDistance(m);
+            var full = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(src));
-            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = full.Windows / 2 };
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = full.Windows / 2 };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(src));
             int kept = 0, fromEach0 = 0, fromEach1 = 0;
             foreach (int v in m.VertexIndices()) {
@@ -88,9 +88,9 @@ namespace geometry3Sharp.Tests
         public void WindowLimit_WithMaxDistance_KeepsTheCompleteRunsValues()
         {
             DMesh3 m = Family("saddle");
-            var full = new PolyhedralGeodesicDistance(m) { MaxDistance = 0.4 };
+            var full = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxDistance = 0.4 };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(new[] { Centre }));
-            var g = new PolyhedralGeodesicDistance(m) { MaxDistance = 0.4, MaxWindows = full.Windows / 2 };
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxDistance = 0.4, MaxWindows = full.Windows / 2 };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { Centre }));
             int kept = 0;
             foreach (int v in m.VertexIndices())
@@ -108,11 +108,11 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(name);
             DMesh3 a = Family("terrain"), b = Invariance.Transformed(a, s);
-            var fullA = new PolyhedralGeodesicDistance(a); Assert.Equal(PolyhedralGeodesicStatus.Ok, fullA.Compute(new[] { Centre }));
-            var fullB = new PolyhedralGeodesicDistance(b); Assert.Equal(PolyhedralGeodesicStatus.Ok, fullB.Compute(new[] { Centre }));
+            var fullA = new PolyhedralGeodesicDistance(a) { SecondAttempt = false }; Assert.Equal(PolyhedralGeodesicStatus.Ok, fullA.Compute(new[] { Centre }));
+            var fullB = new PolyhedralGeodesicDistance(b) { SecondAttempt = false }; Assert.Equal(PolyhedralGeodesicStatus.Ok, fullB.Compute(new[] { Centre }));
             long budget = fullA.Windows * 4 / 10;
-            var ga = new PolyhedralGeodesicDistance(a) { MaxWindows = budget }; Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, ga.Compute(new[] { Centre }));
-            var gb = new PolyhedralGeodesicDistance(b) { MaxWindows = budget }; Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, gb.Compute(new[] { Centre }));
+            var ga = new PolyhedralGeodesicDistance(a) { SecondAttempt = false, MaxWindows = budget }; Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, ga.Compute(new[] { Centre }));
+            var gb = new PolyhedralGeodesicDistance(b) { SecondAttempt = false, MaxWindows = budget }; Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, gb.Compute(new[] { Centre }));
             int kept = 0;
             foreach (int v in b.VertexIndices()) {
                 if (double.IsNaN(gb.Distance[v])) continue;
@@ -132,9 +132,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(256, PolyhedralGeodesicDistance.DefaultWindowsPerVertex);
             DMesh3 m = Grid(101, (x, y) => 0.3 * (x * x - y * y));
             int src = m.VertexCount / 2;
-            var old = new PolyhedralGeodesicDistance(m) { MaxWindows = 64L * m.VertexCount };
+            var old = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = 64L * m.VertexCount };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, old.Compute(new[] { src }));
-            var g = new PolyhedralGeodesicDistance(m);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
             Assert.True(g.Windows > 64L * m.VertexCount && g.Windows <= 256L * m.VertexCount, $"{g.Windows} windows");
             // reuse: the same instance again, same bits
@@ -148,8 +148,8 @@ namespace geometry3Sharp.Tests
         public void WindowLimit_Reuse_SameBits()
         {
             DMesh3 m = Family("saddle");
-            var full = new PolyhedralGeodesicDistance(m); Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(new[] { Centre }));
-            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = full.Windows / 3 };
+            var full = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(new[] { Centre }));
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = full.Windows / 3 };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { Centre }));
             double[] d1 = (double[])g.Distance.Clone(); int[] s1 = (int[])g.NearestSource.Clone();
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { Centre }));
@@ -176,7 +176,7 @@ namespace geometry3Sharp.Tests
             double h = 0.5000000000002474;
             DMesh3 m = Mesh(new[] { new[] { 0.0, 0 }, new[] { 0, 0.5 }, new[] { 0.2, 0.6 }, new[] { -0.2, 0.9 }, new[] { 0.0, 1 }, new[] { h, -0.1 }, new[] { h, 0.1 }, new[] { 1.0, 0 } },
                 new[] { new[] { 0, 2, 1 }, new[] { 1, 2, 3 }, new[] { 2, 4, 3 }, new[] { 0, 6, 2 }, new[] { 0, 5, 6 }, new[] { 5, 7, 6 } });
-            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 3, ChordRule = false };
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = 3, ChordRule = false };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0 }));
             Assert.Equal(0.0, g.Distance[0]);
             Assert.True(double.IsNaN(g.Distance[1]), $"vertex 1 kept: {g.Distance[1]:R}");
@@ -190,8 +190,8 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Mesh(new[] { new[] { 0.0, 0 }, new[] { 0.1, -0.1 }, new[] { 0.2, -0.1 }, new[] { 0.1 + 1e-6, -0.1 - 1e-7 }, new[] { 0.5, 0.2 }, new[] { 0.5, -0.05 }, new[] { 1.0, 0 },
                 new[] { -0.08955334711713808, 0 }, new[] { -0.5, -0.5 } },
                 new[] { new[] { 0, 1, 2 }, new[] { 1, 3, 2 }, new[] { 0, 2, 5 }, new[] { 0, 5, 4 }, new[] { 5, 6, 4 }, new[] { 0, 4, 7 }, new[] { 0, 7, 8 } });
-            var full = new PolyhedralGeodesicDistance(m); Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(new[] { 0, 3 }));
-            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 4, ChordRule = false };
+            var full = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(new[] { 0, 3 }));
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = 4, ChordRule = false };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0, 3 }));
             Assert.Equal(full.Distance[1], g.Distance[1]);
             Assert.True(double.IsNaN(g.Distance[7]), $"vertex 7 kept: {g.Distance[7]:R}");
@@ -205,7 +205,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Mesh(new[] { new[] { 0.0, 0 }, new[] { 0.1, -0.1 }, new[] { 0.2, -0.1 }, new[] { 0.1 + 1e-6, -0.1 - 1e-7 }, new[] { 0.5, 0.2 }, new[] { 0.5, -0.05 }, new[] { 1.0, 0 },
                 new[] { -1.0049872621133704E-06, 0 }, new[] { -0.5, -0.5 } },
                 new[] { new[] { 0, 1, 2 }, new[] { 1, 3, 2 }, new[] { 0, 2, 5 }, new[] { 0, 5, 4 }, new[] { 5, 6, 4 }, new[] { 0, 4, 7 }, new[] { 0, 7, 8 } });
-            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 3, ChordRule = false };
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = 3, ChordRule = false };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0, 3 }));
             Assert.Equal(0.0, g.Distance[0]);
             Assert.True(double.IsNaN(g.Distance[7]), $"vertex 7 kept: {g.Distance[7]:R}");
@@ -219,7 +219,7 @@ namespace geometry3Sharp.Tests
             var m = new DMesh3(Family("saddle"));
             int s2 = m.AppendVertex(new Vector3d(0.3, 0.3, 0.01)), p = m.AppendVertex(new Vector3d(0.3 + 0.09014599514738583, 0.3, 0.01)), q = m.AppendVertex(new Vector3d(0.3, 0.95, 0.01));
             Assert.True(m.AppendTriangle(s2, p, q) >= 0);
-            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 351, ChordRule = false };
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = 351, ChordRule = false };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { Centre, s2 }));
             Assert.Equal(0.0, g.Distance[s2]);
             Assert.True(double.IsNaN(g.Distance[p]), $"vertex {p} kept: {g.Distance[p]:R}");
@@ -233,8 +233,8 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Mesh(new[] { new[] { 0.0, 0 }, new[] { 0, 0.94 }, new[] { 0, -0.94 }, new[] { 1.5, 0.94 }, new[] { 1.5, -0.94 }, new[] { -0.98, 0 }, new[] { 0.75, 2 }, new[] { 0.75, -2 } },
                 new[] { new[] { 0, 3, 1 }, new[] { 1, 3, 6 }, new[] { 0, 1, 5 }, new[] { 0, 5, 2 }, new[] { 0, 2, 4 }, new[] { 2, 7, 4 } });
             int[] src = { 0, 1, 2 };
-            var full = new PolyhedralGeodesicDistance(m) { MaxDistance = 0.95 }; Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(src));
-            var g = new PolyhedralGeodesicDistance(m) { MaxDistance = 0.95, MaxWindows = 2 };
+            var full = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxDistance = 0.95 }; Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(src));
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxDistance = 0.95, MaxWindows = 2 };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(src));
             foreach (int v in m.VertexIndices()) {
                 Assert.True(double.IsNaN(g.Distance[v]) || g.Distance[v] <= 0.95, $"vertex {v}: {g.Distance[v]:R}");
@@ -259,7 +259,7 @@ namespace geometry3Sharp.Tests
                                 int a = j * nx + i, b = a + 1, c = a + nx, d = c + 1;
                                 if (!alt || ((i + j) & 1) == 0) { m.AppendTriangle(a, b, d); m.AppendTriangle(a, d, c); } else { m.AppendTriangle(a, b, c); m.AppendTriangle(b, d, c); }
                             }
-                        var g = new PolyhedralGeodesicDistance(m);
+                        var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
                         if (g.Compute(new[] { 0 }) != PolyhedralGeodesicStatus.WindowLimit) continue;
                         ++limited;
                         foreach (int v in m.VertexIndices())

@@ -1,0 +1,364 @@
+using System;
+using System.Collections.Generic;
+
+namespace g3
+{
+    // Crossed contacts (#3379, docs/design/SAFE_ROUNDING.md section 9.3). Where the exact solid touches itself along an edge, the edge is in the mesh
+    // twice or more, at equal positions, and around it inside and outside alternate. The rounding, or an edit of the repair, can turn two nearly
+    // coplanar triangles there past each other: the two sheets then cross in the edge itself. No two triangles meet beyond what they share, so the
+    // pair test cannot see it; the order around the edge can.
+    public partial class MeshRoundingRepair
+    {
+        /// <summary>
+        /// with SharedPositionsTouch and the exact points of the vertices known (ExactMeshBoolean), in a result that is clean otherwise: the edges
+        /// where the solid touches itself around which inside and outside do not alternate, before and after the stage that repairs them. Two
+        /// sheets cross in such an edge, so there is a thin zone near it where the winding number is neither 0 nor 1. IsClean does not look at
+        /// it: a result with some left is within the bound of the displacement, and it is what every version before this count returned. In a result that is not clean both are 0: nothing was looked at
+        /// </summary>
+        public int InitialCrossedContacts, RemainingCrossedContacts;
+
+        /// <summary> of the Moves: those that put the order around a contact edge right (a position with two vertices, moved together, counts once) </summary>
+        public int ContactOrderMoves;
+
+        // for tests: Apply without the stage on this thread (the edges are counted)
+        [ThreadStatic] internal static bool NoContactOrderOnThisThread;
+
+        // the evaluations of the stage per crossed edge it starts with; for tests: another number on this thread (0: this one)
+        const int ContactOrderEvaluationsPerEdge = 1024;
+        [ThreadStatic] internal static int ContactOrderEvaluationsOnThisThread;
+        // for tests: search every position again after every move on this thread (the same result with more work)
+        [ThreadStatic] internal static bool ContactOrderSearchAllOnThisThread;
+
+        // the edges tested by the stage (is_crossed), those of the count before it not included. Each one counts as a pair test of the budget
+        internal long ContactOrderTests;
+
+        // an edge of two or more sheets: its ends (the smaller position first) and its triangles
+        sealed class ContactEdge
+        {
+            public Vector3d A, B;
+            public List<int> Tris = new List<int>(4);
+        }
+
+        // the edges, by position, that more than two triangles share; not those of an open sheet's rim (the
+        // triangles do not run through it equally often in both directions)
+        List<ContactEdge> contact_edges()
+        {
+            var at = new Dictionary<KeyValuePair<Vector3d, Vector3d>, ContactEdge>();
+            foreach (KeyValuePair<Vector3d, List<int>> e in atPosition) {
+                if (e.Value.Count < 2)
+                    continue;
+                foreach (int v in e.Value)
+                    foreach (int eid in Mesh.VtxEdgesItr(v)) {
+                        Index2i ev = Mesh.GetEdgeV(eid);
+                        Vector3d q = key(Mesh.GetVertex(ev.a == v ? ev.b : ev.a));
+                        // (one end alone may have several vertices: the two edges meet at the other end. Where both have, each edge once, from the smaller end)
+                        bool smaller = compare_positions(e.Key, q) < 0;
+                        if (q == e.Key || (smaller == false && atPosition[q].Count > 1))
+                            continue;
+                        var k = smaller ? new KeyValuePair<Vector3d, Vector3d>(e.Key, q) : new KeyValuePair<Vector3d, Vector3d>(q, e.Key);
+                        ContactEdge c;
+                        if (at.TryGetValue(k, out c) == false)
+                            at[k] = c = new ContactEdge() { A = k.Key, B = k.Value };
+                        Index2i et = Mesh.GetEdgeT(eid);
+                        c.Tris.Add(et.a);
+                        if (et.b != DMesh3.InvalidID)
+                            c.Tris.Add(et.b);
+                    }
+            }
+            var result = new List<ContactEdge>();
+            foreach (ContactEdge c in at.Values) {
+                if (c.Tris.Count <= 2)
+                    continue;
+                int sum = 0;
+                foreach (int t in c.Tris) {
+                    int far, direction;
+                    around(c, t, out far, out direction);
+                    sum += direction;
+                }
+                if (sum == 0)
+                    result.Add(c);
+            }
+            return result;
+        }
+
+        static int compare_positions(Vector3d a, Vector3d b)
+        {
+            int c = a.x.CompareTo(b.x);
+            if (c == 0) c = a.y.CompareTo(b.y);
+            return c != 0 ? c : a.z.CompareTo(b.z);
+        }
+
+        // the corner of t that is not on the edge, and whether t runs through the edge from A to B (1) or back (-1)
+        void around(ContactEdge e, int t, out int far, out int direction)
+        {
+            Index3i tv = Mesh.GetTriangle(t);
+            for (int k = 0; k < 3; ++k) {
+                Vector3d p = key(Mesh.GetVertex(tv[k])), q = key(Mesh.GetVertex(tv[(k + 1) % 3]));
+                bool forward = p == e.A && q == e.B;
+                if (forward || (p == e.B && q == e.A)) {
+                    far = tv[(k + 2) % 3];
+                    direction = forward ? 1 : -1;
+                    return;
+                }
+            }
+            throw new InvalidOperationException("MeshRoundingRepair: a triangle is not at its contact edge");
+        }
+
+        // do inside and outside not alternate around e, with the vertices at the position from at the position to (exact)? Triangles in one
+        // half-plane count together: sheets that lie on each other cross nowhere
+        bool is_crossed(ContactEdge e, Vector3d from, Vector3d to)
+        {
+            Vector3d a = e.A == from ? to : e.A, b = e.B == from ? to : e.B;
+            int n = e.Tris.Count;
+            var far = new Vector3d[n];
+            var direction = new int[n];
+            var order = new List<int>(n);
+            for (int i = 0; i < n; ++i) {
+                int v;
+                around(e, e.Tris[i], out v, out direction[i]);
+                far[i] = Mesh.GetVertex(v);
+                if (key(far[i]) == from)
+                    far[i] = to;
+                order.Add(i);
+            }
+            // (part 0: the half-plane of the first triangle, 1: the half turn after it, 2: opposite, 3: the half turn back)
+            var part = new int[n];
+            for (int i = 1; i < n; ++i) {
+                double side = ExactPredicates.Orient3d(a, b, far[0], far[i]);
+                part[i] = side > 0 ? 1 : side < 0 ? 3 : same_side(a, b, far[0], far[i]) ? 0 : 2;
+            }
+            Comparison<int> compare = (i, j) => {
+                if (part[i] != part[j])
+                    return part[i].CompareTo(part[j]);
+                if ((part[i] & 1) == 0)
+                    return 0;
+                double side = ExactPredicates.Orient3d(a, b, far[i], far[j]);
+                return side > 0 ? -1 : side < 0 ? 1 : 0;
+            };
+            order.Sort(compare);
+            int winding = 0, low = int.MaxValue, high = int.MinValue;
+            for (int i = 0; i < n; ) {
+                int first = order[i];
+                for (; i < n && compare(first, order[i]) == 0; ++i)
+                    winding += direction[order[i]];
+                low = Math.Min(low, winding);
+                high = Math.Max(high, winding);
+            }
+            return high - low > 1;
+        }
+
+        // p and q in one plane with the line a b, neither on it: are they on the same side of it (in a projection that keeps them off the line)
+        static bool same_side(Vector3d a, Vector3d b, Vector3d p, Vector3d q)
+        {
+            for (int k = 0; k < 3; ++k) {
+                double s = ExactPredicates.Orient2d(drop(a, k), drop(b, k), drop(p, k)), t = ExactPredicates.Orient2d(drop(a, k), drop(b, k), drop(q, k));
+                if (s != 0 && t != 0)
+                    return s > 0 == t > 0;
+            }
+            return true;
+        }
+
+        static int compare_edges(ContactEdge x, ContactEdge y)
+        {
+            int c = compare_positions(x.A, y.A);
+            return c != 0 ? c : compare_positions(x.B, y.B);
+        }
+
+        // count the crossed edges, and for each move one position near it: a corner of its triangles, or an end of it (where two vertices are, both
+        // together, so that the contact stays), from a few units in the last place up to the bound, along the 26 directions of the position search.
+        // A move is proposed only if it lowers the number of crossed edges, and made only if improves accepts it like every edit: within the
+        // drift, no intersection, no degenerate triangle, no other contact. So the count falls with every move, and nothing else gets worse.
+        // A move changes no triangle and no contact, only one position: the edges with a corner there are looked at again, no others. A position that
+        // no move from it could help is searched again only after a move that reaches the space its search looked at; elsewhere the answer is the same
+        void contact_order_stage()
+        {
+            ContactOrderTests = 0;
+            List<ContactEdge> edges = contact_edges();
+            var none = new Vector3d(double.NaN, double.NaN, double.NaN);
+            // (in the order of their positions, which is that of the edges)
+            var crossed = new SortedSet<ContactEdge>(Comparer<ContactEdge>.Create(compare_edges));
+            foreach (ContactEdge e in edges)
+                if (is_crossed(e, none, none))
+                    crossed.Add(e);
+            InitialCrossedContacts = RemainingCrossedContacts = crossed.Count;
+            if (crossed.Count == 0 || MaxPasses <= 0 || NoContactOrderOnThisThread)
+                return;
+            if (tree == null)
+                rebuild_tree();
+            var at = new Dictionary<Vector3d, List<ContactEdge>>();
+            foreach (ContactEdge e in edges)
+                foreach (Vector3d p in corners_of(e)) {
+                    List<ContactEdge> list;
+                    if (at.TryGetValue(p, out list) == false)
+                        at[p] = list = new List<ContactEdge>();
+                    list.Add(e);
+                }
+            int perEdge = ContactOrderEvaluationsOnThisThread > 0 ? ContactOrderEvaluationsOnThisThread : ContactOrderEvaluationsPerEdge;
+            long evaluationsEnd = Math.Min(maxEvaluations, evaluations + (long)perEdge * crossed.Count);
+            long pairTestsEnd = pairBudget - (pairBudget >> 4);
+            // the crossed edges with every position at them searched, and the positions searched, with the space the answer depends on
+            var left = new HashSet<ContactEdge>();
+            var searched = new Dictionary<Vector3d, AxisAlignedBox3d>();
+            var again = new List<Vector3d>();
+            while (crossed.Count > 0) {
+                ContactEdge e = crossed.Min;
+                Vector3d from, to;
+                if (uncross(e, at, searched, evaluationsEnd, pairTestsEnd, out from, out to) == false) {
+                    if (stopped || evaluations >= evaluationsEnd || pairTests >= pairTestsEnd)
+                        break;
+                    crossed.Remove(e);
+                    left.Add(e);
+                    continue;
+                }
+                ContactOrderMoves++;
+                // the edges at the position: out of the set while their ends change
+                List<ContactEdge> moved = at[from];
+                at.Remove(from);
+                at[to] = moved;
+                foreach (ContactEdge c in moved)
+                    if (crossed.Remove(c) == false)
+                        left.Remove(c);
+                foreach (ContactEdge c in moved) {
+                    if (c.A == from) c.A = to;
+                    if (c.B == from) c.B = to;
+                    if (compare_positions(c.A, c.B) > 0) {
+                        Vector3d swap = c.A; c.A = c.B; c.B = swap;
+                    }
+                    ContactOrderTests++;
+                    if (is_crossed(c, none, none))
+                        crossed.Add(c);
+                }
+                var changed = new AxisAlignedBox3d(from);
+                contain_stars(ref changed, to);
+                again.Clear();
+                foreach (KeyValuePair<Vector3d, AxisAlignedBox3d> p in searched)
+                    if (p.Value.Intersects(changed) || ContactOrderSearchAllOnThisThread)
+                        again.Add(p.Key);
+                foreach (Vector3d p in again) {
+                    searched.Remove(p);
+                    List<ContactEdge> there;
+                    if (at.TryGetValue(p, out there))
+                        foreach (ContactEdge c in there)
+                            if (left.Remove(c))
+                                crossed.Add(c);
+                }
+            }
+            RemainingCrossedContacts = crossed.Count + left.Count;
+        }
+
+        // the positions of the corners of the triangles at e, each once
+        List<Vector3d> corners_of(ContactEdge e)
+        {
+            var result = new List<Vector3d>();
+            foreach (int t in e.Tris) {
+                Index3i tv = Mesh.GetTriangle(t);
+                for (int k = 0; k < 3; ++k) {
+                    Vector3d p = key(Mesh.GetVertex(tv[k]));
+                    if (result.Contains(p) == false)
+                        result.Add(p);
+                }
+            }
+            return result;
+        }
+
+        // the triangles at the vertices at position p
+        void contain_stars(ref AxisAlignedBox3d b, Vector3d p)
+        {
+            foreach (int v in atPosition[p])
+                foreach (int t in Mesh.VtxTrianglesItr(v))
+                    b.Contain(box(Mesh.GetTriangle(t)));
+        }
+
+        // what the search for a move of position p depends on: the triangles there and at the contact edges there, as far as a move takes them. (A
+        // move elsewhere changes no triangle that meets one of these: none of the edges is crossed differently, and improves finds the same
+        // neighbours)
+        AxisAlignedBox3d space_of(Vector3d p, List<ContactEdge> near, double bound)
+        {
+            var b = new AxisAlignedBox3d(p);
+            contain_stars(ref b, p);
+            foreach (ContactEdge c in near)
+                foreach (int t in c.Tris)
+                    b.Contain(box(Mesh.GetTriangle(t)));
+            b.Expand(2 * bound);
+            return b;
+        }
+
+        // one move that lowers the number of crossed edges at a corner of e: the position moved, and where to
+        bool uncross(ContactEdge e, Dictionary<Vector3d, List<ContactEdge>> at, Dictionary<Vector3d, AxisAlignedBox3d> searched,
+            long evaluationsEnd, long pairTestsEnd, out Vector3d from, out Vector3d to)
+        {
+            from = to = Vector3d.Zero;
+            var corners = new List<int>();
+            foreach (int t in e.Tris) {
+                Index3i tv = Mesh.GetTriangle(t);
+                for (int k = 0; k < 3; ++k)
+                    if (corners.Exists(v => key(Mesh.GetVertex(v)) == key(Mesh.GetVertex(tv[k]))) == false)
+                        corners.Add(tv[k]);
+            }
+            corners.Sort(conflict_order);
+            foreach (int v in corners) {
+                Vector3d p = Mesh.GetVertex(v);
+                from = key(p);
+                if (searched.ContainsKey(from))
+                    continue;
+                List<int> here = atPosition[from];
+                if (here.Count > 2 || here.TrueForAll(conflict_movable) == false)
+                    continue;
+                int u = here[0], w = here.Count == 2 ? here[1] : -1;
+                // (the bound of an edit is that of its first vertex: the smaller one, where the two are in different components)
+                if (w >= 0 && maxLength_of(w) < maxLength_of(u)) {
+                    int swap = u; u = w; w = swap;
+                }
+                // the contact edges that a move of this position changes, and how many of them are crossed now
+                List<ContactEdge> near = at[from];
+                int before = crossed_at(near, from, from, near.Count + 1);
+                double largest = Math.Max(Math.Abs(p.x), Math.Max(Math.Abs(p.y), Math.Abs(p.z))), bound = maxLength_of(u);
+                double s0 = largest > 0 ? ulp(largest) : ulp(bound);
+                if (!(s0 > 0))
+                    continue;
+                double rejected = SmallestRejectedDrift;
+                for (double s = s0; s <= bound; s *= 4)
+                    foreach (Vector3d d in SearchDirections) {
+                        if (stopped || evaluations >= evaluationsEnd || pairTests >= pairTestsEnd)
+                            return false;
+                        Vector3d q = p + s * d;
+                        to = key(q);
+                        if (to == from || atPosition.ContainsKey(to) || crossed_at(near, from, q, before) >= before)
+                            continue;
+                        if (w < 0 ? try_move(u, q, true) : try_move_together(u, w, q))
+                            return true;
+                        SmallestRejectedDrift = rejected;
+                    }
+                searched[from] = space_of(from, near, bound);
+            }
+            return false;
+        }
+
+        // how many of the edges are crossed with the position from moved to to (up to enough of them)
+        int crossed_at(List<ContactEdge> edges, Vector3d from, Vector3d to, int enough)
+        {
+            int count = 0;
+            foreach (ContactEdge c in edges) {
+                ContactOrderTests++;
+                scanUnits += scan_weight();
+                if (is_crossed(c, from, to) && ++count >= enough)
+                    break;
+            }
+            return count;
+        }
+
+        // the two vertices at one position, moved to another as one edit (the contact stays)
+        bool try_move_together(int u, int w, Vector3d p)
+        {
+            movedTogether = true;
+            try {
+                return try_move_pair(u, p, w, p, true);
+            } finally {
+                movedTogether = false;
+            }
+        }
+
+        // the two vertices of the proposed joint move are at one position and stay together (try_move_together)
+        bool movedTogether;
+    }
+}
