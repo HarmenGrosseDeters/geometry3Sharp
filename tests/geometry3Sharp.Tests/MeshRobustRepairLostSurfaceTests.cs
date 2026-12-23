@@ -397,6 +397,7 @@ namespace geometry3Sharp.Tests
             Assert.True(Inside(on.Mesh, new Vector3d(2.5, 0.5, 0.5)));
             Assert.Equal(MeshRobustRepair.LostSurfaceAttempts.WrapOfInput, on.LostSurfaceAttempt);
             Assert.Equal(2, on.WrapAlphaEscalation);
+            Assert.Equal(2 * on.WrapRelativeOffset / on.WrapRelativeAlpha, on.AlphaWrap.UsedOffset > 0 ? on.AlphaWrap.UsedAlpha / on.AlphaWrap.UsedOffset : 0, 6);
         }
 
         [Fact]
@@ -507,6 +508,27 @@ namespace geometry3Sharp.Tests
             var roomSpace = Space(room);
             Assert.True(roomSpace.FilledShare(Box(Vector3d.Zero, new Vector3d(1, 1, 0.61))) > 0.25);      // (just below the sheet its own winding number is up to 1/2)
             Assert.Equal(0.0, roomSpace.FilledShare(Box(new Vector3d(0, 0, 0.606), new Vector3d(1, 1, 0.614))));
+        }
+
+        // the report describes the result that was taken, not the first one
+        [Fact]
+        public void TheReport_IsThatOfTheReplacement()
+        {
+            DMesh3 input = BlockWithSheet();
+            MeshEditor.Append(input, Box(new Vector3d(2, 0, 0), new Vector3d(3, 1, 1)));       // clean, passes through in the first result
+            var off = new MeshRobustRepair(new DMesh3(input)) { MeasureLostArea = true, MeasureResultVolumeIoU = true, MarkLostSurface = true };
+            var on = new MeshRobustRepair(new DMesh3(input)) { MeasureLostArea = true, MeasureResultVolumeIoU = true, RepairLostSurface = true };
+            Assert.True(off.Apply());
+            Assert.True(on.Apply());
+            Assert.Equal(MeshRobustRepair.LostSurfaceAttempts.WrapOfInput, on.LostSurfaceAttempt);
+            Assert.Equal(12, off.PassedThroughTriangles);
+            Assert.Equal(0, on.PassedThroughTriangles);         // the clean box was wrapped as well
+            Assert.NotNull(on.AlphaWrap);
+            Assert.NotEmpty(off.LostTriangleIds);
+            Assert.Empty(on.LostTriangleIds);
+            Assert.True(on.LostArea < off.LostArea, on.LostArea + " " + off.LostArea);
+            Assert.True(off.LostOpenSurfaceShare > 0 && on.LostOpenSurfaceShare == 0, off.LostOpenSurfaceShare + " " + on.LostOpenSurfaceShare);
+            Assert.True(off.ResultVolumeIoU > 0.9999 && on.ResultVolumeIoU < 0.9999, off.ResultVolumeIoU + " " + on.ResultVolumeIoU);
         }
     }
 }

@@ -184,6 +184,7 @@ namespace gs
             AlphaWrapMaxAngleDegrees = c.AlphaWrapMaxAngleDegrees;
             AlphaWrapShareAbove170 = c.AlphaWrapShareAbove170;
             ClusterCount = c.ClusterCount;
+            PassedThroughTriangles = c.PassedThroughTriangles;
             clusterStageTerm = c.clusterStageTerm;
             LostSurfaceShare = c.LostSurfaceShare;
             LostOpenSurfaceShare = c.LostOpenSurfaceShare;
