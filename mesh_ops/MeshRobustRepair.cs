@@ -114,7 +114,7 @@ namespace gs
     /// compared to their size are handled up to the limits of ScaleDisparity (Apply() false beyond, the mesh is kept);
     /// the extent of the whole input is below about 1e154 (ScaleNotFinite). Outside the coordinate range the result is not guaranteed.
     /// </summary>
-    public class MeshRobustRepair
+    public partial class MeshRobustRepair
     {
         /// <summary> input mesh; after a successful Apply() the repaired (or solidified) result </summary>
         public DMesh3 Mesh;
@@ -1074,6 +1074,13 @@ namespace gs
         // part could be lost with true. The parts are taken before the repair, which changes the mesh in place
         bool apply_reported()
         {
+            DMesh3 lossInput = RepairLostSurface ? new DMesh3(Mesh) : null;
+            bool ok = apply_reported_cached();
+            return ok && lossInput != null ? repair_lost_surface(lossInput) : ok;
+        }
+
+        bool apply_reported_cached()
+        {
             applyCache = DisableApplyCacheOnThisThread ? null : new RepairApplyCache();
             try {
                 return apply_reported_inner();
@@ -1092,7 +1099,7 @@ namespace gs
         {
             end_phase("pre_input");
             // (#2011) the qualifying curved open sheets capped first; the lost-area report compares with the input as given
-            DMesh3 lostAreaInput = MeasureLostArea || MarkLostSurface ? new DMesh3(Mesh) : null;
+            DMesh3 lostAreaInput = MeasureLostArea || marks_lost_surface ? new DMesh3(Mesh) : null;
             // (not with RepairF or ConfigureRepair: the caller's repair stage, or its settings, own the hole filling)
             int refusedCaps = 0;
             CurvedSheetsCapped = RepairF == null && ConfigureRepair == null ? CapCurvedSheets(Mesh, out refusedCaps) : 0;
@@ -1171,7 +1178,7 @@ namespace gs
                     ok = false;
                 end_phase("lost_area");
             }
-            if (MarkLostSurface && lostAreaInput != null && (ok || ResultPath != ResultPaths.None)) {
+            if (marks_lost_surface && lostAreaInput != null && (ok || ResultPath != ResultPaths.None)) {
                 if (mark_lost_surface(lostAreaInput, Mesh) == false)
                     ok = false;
                 end_phase("lost_surface");
@@ -1185,6 +1192,7 @@ namespace gs
             if (LostTriangleIds == null || LostTriangleIds.Count > 0)
                 LostTriangleIds = new List<int>();
             LostSurfaceShare = LostOpenSurfaceShare = double.NaN;
+            LostSurfaceAttempt = LostSurfaceAttempts.None;
             ResultLosses = Losses.None;
         }
 
@@ -1568,6 +1576,7 @@ namespace gs
             c.MeasureResultVolumeIoU = false;       // (measured on the union by this instance)
             c.MeasureLostArea = false;
             c.MarkLostSurface = false;
+            c.RepairLostSurface = false;
             c.LostTriangleIds = new List<int>();
             c.ExactResolveSelfIntersections = new List<int>();
             c.ExactRoundingEdits = new List<Index2i>();
@@ -2192,6 +2201,8 @@ namespace gs
             if (ResolveOpenInputs && ExactResolve && MinVolumeIoU > 0 && resolve_open_input(input, result, reference))
                 return true;
             if (CancelF())
+                return false;
+            if (stopBeforeSolidify)
                 return false;
             bool solidified = false;
             if (SkipSolidifyForTests) {

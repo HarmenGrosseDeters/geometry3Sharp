@@ -1,0 +1,254 @@
+using System;
+using g3;
+
+namespace gs
+{
+    // RepairLostSurface (#3248): further attempts for a result that is clean but lost surface of the input, and the comparison that picks one
+    public partial class MeshRobustRepair
+    {
+        /// <summary>
+        /// opt-in (default false): where a successful Apply() lost surface of the input (ResultLosses, measured as with MarkLostSurface, which this option includes), two more attempts are made and
+        /// the best result is taken: the exact result without the volume checks, and the alpha wrap of the input as given instead of its repaired copy (which can lack triangles already), with alpha x2 and x4
+        /// where the wrap leaves out more than 5 % of the solid. An attempt replaces the result only if it is clean, loses at most half as much surface, and is not worse by more than
+        /// 1 point in the solid that is missing, the empty space that is filled, and the surface that is added. Otherwise the result stays as it is, bit for bit, as does every result
+        /// that lost nothing and every failed one. LostSurfaceAttempt says what was taken; ResultPath, ResultLosses and the shares describe the result in Mesh. Costs about the time of the
+        /// repair again, for the marked results only. A wrap has many more triangles than an exact result and closes gaps narrower than alpha
+        /// </summary>
+        public bool RepairLostSurface = false;
+        /// <summary> the attempt of RepairLostSurface that gave the result </summary>
+        public enum LostSurfaceAttempts
+        {
+            /// <summary> none: the option is off, nothing was lost, or no attempt was better </summary>
+            None,
+            /// <summary> the repaired or exactly resolved mesh, without the volume checks </summary>
+            WithoutVolumeCheck,
+            /// <summary> the alpha wrap of the input as given </summary>
+            WrapOfInput
+        }
+        /// <summary> RepairLostSurface: the attempt that gave the result in Mesh </summary>
+        public LostSurfaceAttempts LostSurfaceAttempt { get; private set; }
+
+        bool marks_lost_surface { get { return MarkLostSurface || RepairLostSurface; } }
+        // an attempt of RepairLostSurface: the stages up to the exact resolve only
+        bool stopBeforeSolidify;
+
+        // how far a result is from the input, each a share (0 to 1)
+        internal struct ShapeLoss
+        {
+            public double LostSurface, MissingSolid, FilledSpace, AddedSurface;
+            public double Sum { get { return LostSurface + MissingSolid + FilledSpace + AddedSurface; } }
+            // at most half the lost surface, nothing else worse by more than the noise of the samples
+            public bool Improves(ShapeLoss than)
+            {
+                return LostSurface <= 0.5 * than.LostSurface && MissingSolid <= than.MissingSolid + MaxWorse
+                    && FilledSpace <= than.FilledSpace + MaxWorse && AddedSurface <= than.AddedSurface + MaxWorse;
+            }
+            const double MaxWorse = 0.01;
+        }
+
+        // after a successful apply_reported, in the working frame. false if cancelled
+        bool repair_lost_surface(DMesh3 given)
+        {
+            if (ResultLosses == Losses.None)
+                return true;
+            DMesh3 reference = OrientedReference(given) ?? given;
+            var space = new MeshRobustRepairFilledSpace(given);
+            ShapeLoss best;
+            if (shape_loss(given, reference, space, Mesh, LostSurfaceShare, out best) == false)
+                return false;
+            ShapeLoss today = best;
+            MeshRobustRepair taken = null;
+            LostSurfaceAttempts attempt = LostSurfaceAttempts.None;
+            for (int i = 0; i < 2; ++i) {
+                MeshRobustRepair c = i == 0 ? without_volume_check(given) : wrap_of_input(given, reference);
+                if (CancelF())
+                    return false;
+                if (c == null || not_clean_reason(c.Mesh, CheckSelfIntersections) != "")
+                    continue;
+                if (c.mark_lost_surface(given, c.Mesh) == false)
+                    return false;
+                ShapeLoss loss;
+                // (the surface first: the other measures only where it can be taken)
+                if (!(c.LostSurfaceShare <= 0.5 * today.LostSurface))
+                    continue;
+                if (shape_loss(given, reference, space, c.Mesh, c.LostSurfaceShare, out loss) == false)
+                    return false;
+                if (loss.Improves(today) && (taken == null || loss.Sum < best.Sum)) {
+                    best = loss;
+                    taken = c;
+                    attempt = i == 0 ? LostSurfaceAttempts.WithoutVolumeCheck : LostSurfaceAttempts.WrapOfInput;
+                }
+            }
+            end_phase("lost_surface.attempts");
+            if (taken == null)
+                return true;
+            take_attempt(taken);
+            LostSurfaceAttempt = attempt;
+            if (MeasureResultVolumeIoU)
+                ResultVolumeIoU = final_volume_iou(reference, Mesh);
+            if (MeasureLostArea) {
+                LostTriangleIds.Clear();
+                if (measure_lost_area(given, Mesh) == false)
+                    return false;
+            }
+            end_phase("lost_surface.taken");
+            return true;
+        }
+
+        MeshRobustRepair without_volume_check(DMesh3 given)
+        {
+            if (ExactResolve == false || MinVolumeIoU <= 0)
+                return null;
+            MeshRobustRepair c = cluster_instance(new DMesh3(given));
+            c.MinVolumeIoU = 0;
+            c.AlphaWrapFallback = false;
+            c.stopBeforeSolidify = true;
+            c.phase_timer.Start();
+            return c.apply_reported() ? c : null;
+        }
+
+        MeshRobustRepair wrap_of_input(DMesh3 given, DMesh3 reference)
+        {
+            if (AlphaWrapFallback == false)
+                return null;
+            for (int factor = 1; factor <= 4; factor *= 2) {
+                MeshRobustRepair c = cluster_instance(new DMesh3(given));
+                c.RefuseWrapMissingVolume = true;
+                // (the triangles of the file need not be connected: each would be a hole to fill)
+                c.WrapFillLoopAlphas = 0;
+                c.wrapAlphaScale = factor;
+                c.WrapAlphaEscalation = factor;
+                c.phase_timer.Start();
+                if (c.wrap_stage(given, given, reference, null) == true) {
+                    c.ResultPath = ResultPaths.AlphaWrap;
+                    return c;
+                }
+                if (CancelF() || c.ResultReason != WrapMissingVolume)
+                    return null;
+            }
+            return null;
+        }
+
+        void take_attempt(MeshRobustRepair c)
+        {
+            Mesh = c.Mesh;
+            ResultReason = c.ResultReason;
+            ResultPath = c.ResultPath;
+            UsedInput = c.UsedInput;
+            UsedSolidify = c.UsedSolidify;
+            UsedExactResolve = c.UsedExactResolve;
+            UsedAlphaWrap = c.UsedAlphaWrap;
+            AlphaWrap = c.AlphaWrap;
+            WrapReason = c.WrapReason;
+            WrapAlphaEscalation = c.WrapAlphaEscalation;
+            WrapMissingVolumeShare = c.WrapMissingVolumeShare;
+            WrapFilledLoops = c.WrapFilledLoops;
+            WrapFillCandidateLoops = c.WrapFillCandidateLoops;
+            AlphaWrapTriangles = c.AlphaWrapTriangles;
+            AlphaWrapCoarsening = c.AlphaWrapCoarsening;
+            AlphaWrapSimplified = c.AlphaWrapSimplified;
+            AlphaWrapTarget = c.AlphaWrapTarget;
+            AlphaWrapTargetReached = c.AlphaWrapTargetReached;
+            AlphaWrapTargetLimit = c.AlphaWrapTargetLimit;
+            AlphaWrapQualityImproved = c.AlphaWrapQualityImproved;
+            AlphaWrapSharpFeaturesApplied = c.AlphaWrapSharpFeaturesApplied;
+            AlphaWrapMinAngleDegrees = c.AlphaWrapMinAngleDegrees;
+            AlphaWrapMaxAngleDegrees = c.AlphaWrapMaxAngleDegrees;
+            AlphaWrapShareAbove170 = c.AlphaWrapShareAbove170;
+            ClusterCount = c.ClusterCount;
+            clusterStageTerm = c.clusterStageTerm;
+            LostSurfaceShare = c.LostSurfaceShare;
+            LostOpenSurfaceShare = c.LostOpenSurfaceShare;
+            ResultLosses = c.ResultLosses;
+        }
+
+        // false if cancelled
+        bool shape_loss(DMesh3 given, DMesh3 reference, MeshRobustRepairFilledSpace space, DMesh3 result, double lostSurface, out ShapeLoss loss)
+        {
+            loss = new ShapeLoss() { LostSurface = lostSurface };
+            double missing = MeshRobustRepairWrapVolume.MissingShare(given, reference, result);
+            loss.MissingSolid = missing > 0 ? missing : 0;      // (NaN: the input has no solid)
+            if (CancelF())
+                return false;
+            loss.FilledSpace = space.FilledShare(result);
+            if (CancelF())
+                return false;
+            // (the lost-area report the other way round: surface of the result far from the input)
+            var added = MeshRobustRepairLostArea.Measure(result, given, space.Tolerance, false, CancelF);
+            if (added == null)
+                return false;
+            loss.AddedSurface = added.InputArea > 0 ? added.LostArea / added.InputArea : 0;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// The empty space of an input that a repair result fills, as a share of the result's solid (MeshRobustRepair.RepairLostSurface). The counterpart of MeshRobustRepairWrapVolume. A point is
+    /// empty in the input if its |generalized winding number| is at most Winding, at least a quarter of the rays from it leave without a hit, and it is farther than Tolerance from the
+    /// surface (a wrap has a wall thickness, and gives a single sheet one). A hollow wound along with its body has the winding number 2: the file does not say that it is empty
+    /// </summary>
+    internal sealed class MeshRobustRepairFilledSpace
+    {
+        internal const double Winding = 0.25;
+        internal const double RelativeTolerance = 0.005;
+        const int Grid = 24, Directions = 32;
+
+        internal readonly double Tolerance;
+        readonly AxisAlignedBox3d box;
+        readonly DMeshAABBTree3 tree;
+        readonly sbyte[] empty = new sbyte[Grid * Grid * Grid];     // (0 not asked yet, 1 empty, -1 not)
+        readonly Vector3d[] rays = MeshRobustRepairWrapVolume.directions();
+
+        internal MeshRobustRepairFilledSpace(DMesh3 given)
+        {
+            box = MeshRepairMetrics.TriangleBounds(given);
+            Tolerance = RelativeTolerance * box.DiagonalLength;
+            tree = MeshRobustRepairWrapVolume.tree(given, box.Center);
+        }
+
+        internal double FilledShare(DMesh3 result)
+        {
+            if (result.TriangleCount == 0 || !(box.Volume > 0))
+                return 0;
+            var inside = MeshRobustRepairWrapVolume.tree(result, box.Center);
+            const int n = Grid;
+            var solid = new int[n];
+            var filled = new int[n];
+            // (counted per slab in parallel, summed in order: deterministic; each slab writes only its own cells)
+            gParallel.ForEach(Interval1i.Range(n), (i) => {
+                for (int j = 0; j < n; ++j)
+                    for (int k = 0; k < n; ++k) {
+                        Vector3d q = new Vector3d(box.Min.x + (i + 0.5) * box.Width / n, box.Min.y + (j + 0.5) * box.Height / n, box.Min.z + (k + 0.5) * box.Depth / n);
+                        if (!(inside.FastWindingNumber(q) > 0.5))
+                            continue;
+                        solid[i]++;
+                        int c = (i * n + j) * n + k;
+                        if (empty[c] == 0)
+                            empty[c] = is_empty(q) ? (sbyte)1 : (sbyte)-1;
+                        if (empty[c] > 0)
+                            filled[i]++;
+                    }
+            });
+            long s = 0, f = 0;
+            for (int i = 0; i < n; ++i) {
+                s += solid[i];
+                f += filled[i];
+            }
+            return s == 0 ? 0 : f / (double)s;
+        }
+
+        bool is_empty(Vector3d q)
+        {
+            if (!(Math.Abs(tree.FastWindingNumber(q)) <= Winding))
+                return false;
+            double d2;
+            if (tree.FindNearestTriangle(q, out d2, Tolerance) != DMesh3.InvalidID)
+                return false;
+            int free = 0;
+            foreach (Vector3d r in rays)
+                if (tree.FindNearestHitTriangle(new Ray3d(q, r)) == DMesh3.InvalidID)
+                    free++;
+            return 4 * free >= rays.Length;
+        }
+    }
+}
