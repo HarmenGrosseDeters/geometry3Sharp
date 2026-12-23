@@ -580,6 +580,51 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void StoppedOnEnergy_TellsWhichRuleEndedTheSolve()
+        {
+            DMesh3 mesh = Cylinder(16, 7);
+            var handles = RingHandles(mesh, 16, 7, BendMotion(60, new Vector3d(0, 0, 0.9)), p => p);
+            var deformer = new ArapMeshDeformer(mesh);
+            var energy = deformer.Compute(handles);
+            Assert.Equal(ArapMeshDeformer.Status.Success, energy.Status);
+            Assert.True(energy.StoppedOnEnergy, energy.Iterations + " " + energy.Residual.ToString("R"));
+            Assert.True(energy.Residual > deformer.Options.RelativeTolerance);
+            Assert.True(deformer.Compute(handles).StoppedOnEnergy);   // reuse
+
+            // the motion rule: not flagged, and it runs longer
+            deformer.Options.EnergyTolerance = 0;
+            var motion = deformer.Compute(handles);
+            Assert.Equal(ArapMeshDeformer.Status.Success, motion.Status);
+            Assert.False(motion.StoppedOnEnergy);
+            Assert.True(motion.Residual <= deformer.Options.RelativeTolerance);
+            Assert.True(motion.Iterations > energy.Iterations);
+
+            deformer.Options.EnergyTolerance = 1e-6; deformer.Options.MaxIterations = 2;
+            var limit = deformer.Compute(handles);
+            Assert.Equal(ArapMeshDeformer.Status.MaxIterations, limit.Status);
+            Assert.False(limit.StoppedOnEnergy);
+
+            foreach (Similarity s in Similarity.All()) {
+                if (!s.IsExact) continue;
+                var mapped = new Dictionary<int, Vector3d>();
+                foreach (var h in handles) mapped.Add(h.Key, s.Apply(h.Value));
+                Assert.True(new ArapMeshDeformer(Moved(mesh, s.Apply)).Compute(mapped).StoppedOnEnergy, s.Name);
+            }
+        }
+
+        [Fact]
+        public void StoppedOnEnergy_IsKeptByBacktrackingAndByThePath()
+        {
+            DMesh3 mesh = Cylinder(16, 7);
+            var handles = RingHandles(mesh, 16, 7, BendMotion(60, new Vector3d(0, 0, 0.9)), p => p);
+            var path = new ArapMeshDeformer(mesh).ComputePath(handles, 1);
+            Assert.Equal(ArapMeshDeformer.Status.Success, path.Status);
+            Assert.True(path.StoppedOnEnergy);
+            var checkedOnly = new ArapMeshDeformer(mesh) { Options = { BacktrackToClean = true } }.Compute(handles);
+            Assert.True(checkedOnly.StoppedOnEnergy);
+        }
+
+        [Fact]
         public void OutOfPlaneSquare_ConvergesWithinTheDefaultBudget()
         {
             var mesh = Patch();

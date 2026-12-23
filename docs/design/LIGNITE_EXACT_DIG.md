@@ -31,7 +31,7 @@ Every cut checks the seams of every changed chunk against all four neighbours, i
 
 ## 3. Booking
 
-The removed material is booked per 1 m2 column at a generic point of each footprint cell: the inside intervals of the vertical line through the solid before minus those after, each interval to the geology classes (`DgmTileStore.BookRemoved`). An undercut below an unchanged top is booked too; the grid view sees only the top. On the Hambach replay the booked volume is 0.03 % below the exact volume difference of the solids.
+Every changed chunk books exactly the volume it lost, the difference of its two solids (#3415). Sample columns split that volume over the geology classes (`ExactDigWorld.RemovedColumns`, `DgmTileStore.BookRemoved`): one column at a generic point of each footprint cell, the inside intervals of its vertical line before the cut minus those after. The plan area of the columns is scaled so that columns times area is the exact volume. An undercut below an unchanged top is booked too; the grid view sees only the top. Where the columns alone are off by more than a factor of 1.5, the cells are sampled again 4 x 4; if that misses the removed sheet too, the volume is booked at its centroid. Before #3415 a column stood for 1 m2: 0.03 % below the exact volume on the Hambach replay, but a sheet thinner than 0.6 m beside a chunk seam could be booked as nothing.
 
 ## 4. Cost (4-core container, net10.0 Release)
 
@@ -53,4 +53,4 @@ The planner (`AutoMineCoordinator`) cuts every terrace from its floor up to the 
 
 - Ground above a station's reach is not dug from that station, in either dig mode: the planner (`AutoExcavatorUnit`) sets each cut's top to the station's reach top (stand + high window) and pulls a strip back radially when its grid samples show ground above it (`ExactDigWorld.CertainlyOverhangs`, counted as pulled back strips), skipping it only when even `rIn` + 2 m overhangs (skipped strips). This follows the owner's decision of 2026-12-15 07:40 Berlin: benches are cut no higher than the reach, top-down, and the demo never allows a physically impossible state. With the demo's default stations on the Hambach block strips are pulled back or skipped (section 4 of the benchmark README): the pit design must plan higher benches. The refusal of a cut that would leave an overhang (section 5) exists in the exact mode only; the height grid cannot hold an overhang.
 - A rebuild from the grid drops the 3D detail of the rebuilt chunks (counted).
-- The booking samples one line per 1 m2 cell; per cut it differs from the exact volume by up to a few % on small cuts.
+- The split of a cut's volume over the classes is sampled (one column per 1 m cell); its sum is exact.

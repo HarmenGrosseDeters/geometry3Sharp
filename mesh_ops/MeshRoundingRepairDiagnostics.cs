@@ -209,6 +209,9 @@ namespace g3
             diag.Diagonal = largestDiagonal;
             diag.EvaluationLimitReached = EvaluationLimitReached;
             diag.StoppedByPairTests = StoppedByPairTests;
+            diag.MeasuredDriftRounds = MeasuredDriftRounds;
+            diag.MeasuredDriftStopped = MeasuredDriftStopped;
+            diag.CornerStageStopped = CornerStageStopped;
             foreach (int t in bad) {
                 var e = new RepairDiagnostics.Entry { Kind = RepairDiagnostics.DefectKind.Degenerate, T0 = t };
                 RepairDiagnostics.DefectRecord rec = null;
@@ -306,6 +309,12 @@ namespace g3
         public double Diagonal = double.NaN;
         /// <summary> the repair's EvaluationLimitReached and StoppedByPairTests </summary>
         public bool EvaluationLimitReached, StoppedByPairTests;
+        /// <summary> the rounds of the stage that measures the drift around the defects left, and whether it ended for its own limits (its
+        /// evaluations, its pair tests, the parts of a measurement, the defects of a component); these do not set EvaluationLimitReached </summary>
+        public int MeasuredDriftRounds;
+        public bool MeasuredDriftStopped;
+        /// <summary> the removal of corners of valence 3 used up its own budget </summary>
+        public bool CornerStageStopped;
         /// <summary> the times the joint stage left degenerate triangles of a round unsearched because its own budget was spent (a summary: the
         /// triangles it left are those with DefectRecord.UnsearchedRounds) </summary>
         public long JointBudgetStops;
@@ -376,6 +385,7 @@ namespace g3
                 sb.Append(')');
             }
             sb.Append(" limit_reached=").Append(EvaluationLimitReached ? 1 : 0).Append(" by_pair_tests=").Append(StoppedByPairTests ? 1 : 0)
+                .Append(" measured_rounds=").Append(MeasuredDriftRounds).Append(" measured_stopped=").Append(MeasuredDriftStopped ? 1 : 0)
                 .Append(" joint_budget_stops=").Append(JointBudgetStops).Append(" diagonal=").Append(Diagonal.ToString("R", inv));
             var edges = new List<double>();
             var rooms = new List<double>();
@@ -384,7 +394,8 @@ namespace g3
                     if (double.IsNaN(e.ShortestEdge) == false) edges.Add(e.ShortestEdge);
                     if (double.IsNaN(e.Room) == false) rooms.Add(e.Room);
                 }
-            sb.Append(" deg_short_edge_over_diag=").Append(quantiles(edges)).Append(" deg_room_share=").Append(quantiles(rooms));
+            sb.Append(" deg_short_edge_over_diag=").Append(quantiles(edges)).Append(" deg_room_share=").Append(quantiles(rooms))
+                .Append(" corner_stopped=").Append(CornerStageStopped ? 1 : 0);
             return sb.ToString();
         }
 

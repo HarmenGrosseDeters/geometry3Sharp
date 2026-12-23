@@ -200,5 +200,75 @@ namespace geometry3Sharp.Tests
             // (a move of the free one opens the fold instead)
             Assert.Equal(0, r.RemainingIntersections);
         }
+
+        // the same solid as a thin sheet: 2, 4, top and bottom in one plane, 1 and 3 close to it on either side, so the triangles at each twin face
+        // both ways and those of the larger side win the sum of their normals (a sliver beside a seam, the second site of #2904). edge: the twins are joined
+        // by an edge of length zero and its two triangles, instead of the folded pair
+        static DMesh3 Sheet(Similarity s, bool edge, int turn = 0, int corner = 0)
+        {
+            Vector3d top = new Vector3d(0, 0, 1.5);
+            Vector3d[] p = { top, new Vector3d(0.0625, 0.25, 0.25), new Vector3d(0, 1.75, 0), new Vector3d(-0.0625, 0.25, 0.5), new Vector3d(0, -2, 0.5),
+                new Vector3d(0, 0, -1.25), top };
+            var m = new DMesh3();
+            foreach (Vector3d q in p) m.AppendVertex(s.Apply(q));
+            int[][] t = { new[]{V1,1,2}, new[]{V1,2,3}, new[]{V2,3,4}, new[]{V2,4,1}, edge ? new[]{V2,1,V1} : new[]{V1,3,1}, edge ? new[]{V1,3,V2} : new[]{V2,1,3},
+                new[]{5,2,1}, new[]{5,3,2}, new[]{5,4,3}, new[]{5,1,4} };
+            for (int i = 0; i < t.Length; ++i) { int[] f = t[(i + turn) % t.Length]; Assert.True(m.AppendTriangle(f[corner], f[(corner + 1) % 3], f[(corner + 2) % 3]) >= 0); }
+            Assert.True(m.IsClosed());
+            return m;
+        }
+
+        public static IEnumerable<object[]> FramesAndEdge() { return Similarity.All().SelectMany(s => new[] { new object[] { s.Name, false }, new object[] { s.Name, true } }); }
+
+        // the merge moves no point, so no triangle turns over, however the others at the twin face
+        [Theory]
+        [MemberData(nameof(FramesAndEdge))]
+        public void OnAThinSheet_TheTwinsAreMerged_NothingMoves(string frame, bool edge)
+        {
+            DMesh3 m = Sheet(Frame(frame), edge);
+            var before = new DMesh3(m, false);
+            MeshRoundingRepair r = Repair(m);
+            Assert.Equal(edge ? 0 : 1, r.InitialIntersections);
+            Assert.Equal(edge ? 2 : 0, r.InitialDegenerate);
+            Assert.Equal(0, r.RemainingIntersections);
+            Assert.Equal(0, r.RemainingDegenerate);
+            Assert.Equal(1, r.ZeroLengthEdgesMerged);
+            Assert.Equal(8, m.TriangleCount);
+            Assert.Equal(6, m.VertexCount);
+            foreach (int v in m.VertexIndices()) Assert.Equal(before.GetVertex(v), m.GetVertex(v));
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
+            // the same triangles in every frame
+            DMesh3 identity = Sheet(Similarity.Identity, edge);
+            Repair(identity);
+            Assert.Equal(Key(identity), Key(m));
+        }
+
+        // the order in which the triangles were added, and their first corners, decide the order of those at a twin: the dropped ones come first, in between or last, and each renamed
+        // triangle still has to be compared with its own source
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void OnAThinSheet_TheMergeDoesNotDependOnTheTriangleOrder(bool edge)
+        {
+            foreach (int gone in new[] { V1, V2 })     // (only the free twin can go: no second try the other way round)
+                for (int order = 0; order < 30; ++order) {
+                    DMesh3 m = Sheet(Similarity.Identity, edge, order % 10, order / 10);
+                    MeshRoundingRepair r = Repair(m, true, v => v != gone);
+                    Assert.Equal((gone, order, 1, 0, 0, 8), (gone, order, r.ZeroLengthEdgesMerged, r.RemainingIntersections, r.RemainingDegenerate, m.TriangleCount));
+                    Assert.False(m.IsVertex(gone));
+                }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void OnAThinSheet_Off_NothingChanges(bool edge)
+        {
+            DMesh3 m = Sheet(Similarity.Identity, edge);
+            string before = Key(m);
+            Assert.Equal(0, Repair(m, false).ZeroLengthEdgesMerged);
+            Assert.Equal(before, Key(m));
+        }
     }
 }
