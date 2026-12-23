@@ -13,6 +13,7 @@ namespace g3
         {
             public List<int> LoopUniqueIds; // CCW loop of unique local vertex ids in G
             public ExactInt3[] LoopPoints;
+            public List<Index3i> Triangles; // of the patch, unique local vertex ids in G
         }
 
         sealed class PatchHullEntry
@@ -69,14 +70,22 @@ namespace g3
         {
             List<CoplanarPatch> patches = PartitionCoplanarConvexPatches(genOp);
             Counts["raw_triangles_g"] = genOp.Triangles.Length;
-            Counts["patch_count"] = patches.Count;
+            Counts["coplanar_patch_count"] = patches.Count;
             Counts["convex_hull_vertices_tool"] = convexHull.LocalVertices.Length;
 
             if (patches.Count == 0)
                 return fail(MinkowskiStatus.InvalidInput, "general operand produced no non-degenerate boundary patches");
+            if (JoinConvexPatches) {
+                try {
+                    patches = new ConvexPatchJoiner(patches, genOp.LocalVertices, genGrid, convexHull.LocalVertices.Length, Cancellation).Join(MaxPatchHulls);
+                } catch (OperationCanceledException) {
+                    return fail(MinkowskiStatus.Cancelled, "cancelled while joining convex patches");
+                }
+            }
+            Counts["patch_count"] = patches.Count;
             if (patches.Count > MaxPatchHulls)
                 return fail(MinkowskiStatus.BudgetExceeded,
-                    "coplanar patch count " + patches.Count + " exceeds MaxPatchHulls " + MaxPatchHulls);
+                    "convex patch count " + patches.Count + (JoinConvexPatches ? " or more" : "") + " exceeds MaxPatchHulls " + MaxPatchHulls);
 
             // Check total vertex-sum pairs across all patches before building hulls.
             long totalPairs = 0;
@@ -155,7 +164,7 @@ namespace g3
                         };
                         return;
                     }
-                    if (h.Status != ConvexHull3.HullStatus.Success || h.Volume6.Sign <= 0) {
+                    if (h.Status != ConvexHull3.HullStatus.Success) {
                         patchResults[k] = new PatchHullWorkResult {
                             OrientCalls = h.Orient3dCalls,
                             BigIntCalls = h.BigIntCalls,
@@ -915,6 +924,7 @@ namespace g3
                     Index3i st = gtris[seedTi];
                     var loop = new List<int> { st.a, st.b, st.c };
                     var loopVerts = new HashSet<int> { st.a, st.b, st.c };
+                    var patchTriangles = new List<Index3i> { st };
 
                     bool merged;
                     do {
@@ -944,6 +954,7 @@ namespace g3
                                     ExactOrient2dProj(pw, pv, pNext, uAxis, vAxis, orientSign) >= 0 &&
                                     ExactOrient2dProj(pu, pw, pv, uAxis, vAxis, orientSign) >= 0) {
                                     used[nti] = true;
+                                    patchTriangles.Add(nt);
                                     loop.Insert(e + 1, w);
                                     loopVerts.Add(w);
                                     merged = true;
@@ -981,7 +992,8 @@ namespace g3
                         pts[i] = verts[loop[i]];
                     result.Add(new CoplanarPatch {
                         LoopUniqueIds = loop,
-                        LoopPoints = pts
+                        LoopPoints = pts,
+                        Triangles = patchTriangles
                     });
                 }
             }
