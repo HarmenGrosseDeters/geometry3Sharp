@@ -182,10 +182,12 @@ An attempt replaces the result only if all of these hold; if both attempts pass,
 
 - **It is clean and loses at most half as much surface.** Inner walls that end up inside the solid, eg of a room or a bore that was filled, count as lost.
 - **It is at most 1 point worse** in each of four shares of the whole input: missing solid, filled empty space, buried inner walls, added surface.
-- **What the first result has right stays.** Its surface that lies on the input with empty space in front must be within 3 alphas (1 % of the diagonal by default) of the new surface, at every sample. No part of it may be emptied. This protects small parts beside large ones.
+- **What the first result has right stays.** Its surface that lies on the input with empty space in front must be within 3 alphas (1 % of the diagonal by default) of the new surface, at every sample. No part of it may be emptied, and no gap, hole or hollow beside it filled. This protects small parts beside large ones.
 
 A result that was taken can carry a third flag, `NarrowSpace`: gaps of the input narrower than alpha, eg between two walls or ribs, are filled. It is set where more than 1 % of the input's surface (`LostSurfaceMarkShare`) is buried deeper than 0.2 % of the diagonal.
 
+- **How often it helps (12-2026, few models):** of 10 new web models that ended in the grid fallback, 8 had lost surface. The option replaced 4: 3 became right and 1 better but in doubt, none worse (blind judge, with cross-sections). The other 4 kept their marked result, so check `ResultLosses` also with the option on.
+- **Not protected:** holes narrower than alpha in a plate thinner than about 1 % of the diagonal can be filled without a flag.
 - **Limits:** a wrap has many more triangles (about 10,000 to 200,000) and rounds edges by its offset. A closed room behind single sheets, eg windows, is filled by a wrap, so there the first result stays. A part that is inside out and overlaps another part reads as a hollow; that also keeps the first result.
 - **Cost:** about the time of the repair again, only for the marked results.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairKeepingWalls`).

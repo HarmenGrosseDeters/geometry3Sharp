@@ -11,7 +11,8 @@ namespace gs
         /// the best result is taken: the exact result without the volume checks, and the alpha wrap of the input as given instead of its repaired copy (which can lack triangles already), with alpha x2 and x4
         /// where the wrap leaves out more than 5 % of the solid. An attempt replaces the result only if it is clean, loses at most half as much surface, and is not worse by more than
         /// 1 point in the solid that is missing, the empty space that is filled, the inner walls that are buried in the solid (a room, a bore), and the surface that is added,
-        /// and if everything that the result has right stays where it is (within 3 alphas) and solid. Otherwise the result stays as it is, bit for bit, as does every result
+        /// and if everything that the result has right stays where it is (within 3 alphas), solid behind and empty in front. Not seen: holes narrower than alpha in a plate
+        /// thinner than about 1 % of the diagonal. Otherwise the result stays as it is, bit for bit, as does every result
         /// that lost nothing and every failed one. LostSurfaceAttempt says what was taken; ResultPath, ResultLosses and the shares describe the result in Mesh. Costs about the time of the
         /// repair again, for the marked results only. A wrap has many more triangles than an exact result and closes gaps narrower than alpha (Losses.NarrowSpace)
         /// </summary>
@@ -49,6 +50,11 @@ namespace gs
                     && BuriedSurface <= than.BuriedSurface + MaxWorse && MissingSolid <= than.MissingSolid + MaxWorse
                     && FilledSpace <= than.FilledSpace + MaxWorse && AddedSurface <= than.AddedSurface + MaxWorse;
             }
+            // improves today's result, and more than the best attempt so far
+            public bool Wins(ShapeLoss today, ShapeLoss? best)
+            {
+                return Improves(today) && (best == null || Sum < best.Value.Sum);
+            }
             const double MaxWorse = 0.01;
         }
 
@@ -58,8 +64,7 @@ namespace gs
             if (ResultLosses == Losses.None)
                 return true;
             DMesh3 reference = OrientedReference(given) ?? given;
-            // (a welded input is its own reference: there parts that are inside out, but no cavities, are still to be turned)
-            var space = new MeshRobustRepairFilledSpace(given, ReferenceEquals(reference, given) ? WindingContouring.OrientedCopy(given) : reference);
+            var space = MeshRobustRepairFilledSpace.Of(given, reference);
             ShapeLoss best;
             if (shape_loss(given, reference, space, Mesh, LostSurfaceShare, out best) == false)
                 return false;
@@ -81,7 +86,7 @@ namespace gs
                     continue;
                 if (shape_loss(given, reference, space, c.Mesh, c.LostSurfaceShare, out loss) == false)
                     return false;
-                if (loss.Improves(today) && (taken == null || loss.Sum < best.Sum) && kept.Keeps(c.Mesh)) {
+                if (loss.Wins(today, taken == null ? (ShapeLoss?)null : best) && kept.Keeps(c.Mesh)) {
                     best = loss;
                     taken = c;
                     attempt = i == 0 ? LostSurfaceAttempts.WithoutVolumeCheck : LostSurfaceAttempts.WrapOfInput;
@@ -138,6 +143,8 @@ namespace gs
                 c.SmallInputWrapTriangles = 0;
                 c.wrapAlphaScale = factor;
                 c.WrapAlphaEscalation = factor;
+                // (the offset stays: scaled along, it would move all surface by more than the tolerance of the mark)
+                c.WrapRelativeOffset = WrapRelativeOffset * factor;
                 c.phase_timer.Start();
                 if (c.wrap_stage(given, given, reference, null) == true) {
                     c.ResultPath = ResultPaths.AlphaWrap;
@@ -219,6 +226,12 @@ namespace gs
         internal readonly DMeshAABBTree3 tree, referenceTree;
         readonly sbyte[] empty = new sbyte[Grid * Grid * Grid];     // (0 not asked yet, 1 empty, -1 not)
         readonly Vector3d[] rays = MeshRobustRepairWrapVolume.directions();
+
+        // (a welded input is its own reference: there parts that are inside out, but no cavities, are still to be turned)
+        internal static MeshRobustRepairFilledSpace Of(DMesh3 given, DMesh3 reference)
+        {
+            return new MeshRobustRepairFilledSpace(given, ReferenceEquals(reference, given) ? WindingContouring.OrientedCopy(given) : reference);
+        }
 
         internal MeshRobustRepairFilledSpace(DMesh3 given, DMesh3 reference)
         {
@@ -377,15 +390,16 @@ namespace gs
     /// What a repair result has right, and whether another result keeps it (MeshRobustRepair.RepairLostSurface). Shares over the whole input do not see that a small part beside large ones was filled or
     /// emptied, so this is asked sample by sample. Surface is right if it lies on the input and has empty space of the input in front of it: it must be near the other result's surface, or that
     /// result has filled the space (or lost the part). Behind it, where both the first result and the input are solid, the other result must be solid too: a part of the first result is emptied
-    /// if that fails for more than MaxEmptied of its whole surface (not of the surface that is right: of a blob that is wrong nearly everywhere that is a few samples)
+    /// if that fails for more than MaxChanged of its whole surface (not of the surface that is right: of a blob that is wrong nearly everywhere that is a few samples).
+    /// In front of it, where the first result and the input are empty, the other result must be empty in the same sense: the wall of a small hollow is a part of its own
     /// </summary>
     internal sealed class MeshRobustRepairKeptSurface
     {
-        const double OnInput = 0.001, Depth = 0.005, MaxEmptied = 0.2;
+        const double OnInput = 0.001, Depth = 0.005, MaxChanged = 0.2;
         readonly Vector3d[] points, normals;
         readonly double[] weights;
         readonly int[] part;
-        readonly bool[] right, solid;
+        readonly bool[] right, solid, open;
         readonly int parts;
         readonly double maxDistance, depth;
         readonly Vector3d center;
@@ -411,6 +425,7 @@ namespace gs
                 part[i] = of[triangles[i]];
             right = new bool[points.Length];
             solid = new bool[points.Length];
+            open = new bool[points.Length];
             DMeshAABBTree3 tree = MeshRobustRepairWrapVolume.tree(first, center);
             // (each writes only its own flags)
             gParallel.ForEach(Interval1i.Range(points.Length), (i) => {
@@ -420,6 +435,8 @@ namespace gs
                 right[i] = input.IsLow(points[i] + 1e-4 * diagonal * normals[i], MeshRobustRepairFilledSpace.Winding);
                 Vector3d behind = points[i] - depth * normals[i];
                 solid[i] = right[i] && tree.FastWindingNumber(behind) > 0.5 && !input.IsLow(behind, 0.5);
+                Vector3d before = points[i] + depth * normals[i];
+                open[i] = right[i] && !(tree.FastWindingNumber(before) > 0.5) && input.IsLow(before, MeshRobustRepairFilledSpace.Winding);
             });
         }
 
@@ -430,22 +447,27 @@ namespace gs
             DMeshAABBTree3 tree = MeshRobustRepairWrapVolume.tree(result, center);
             var gone = new bool[points.Length];
             var emptied = new bool[points.Length];
+            var filled = new bool[points.Length];
             gParallel.ForEach(Interval1i.Range(points.Length), (i) => {
                 double d2;
                 gone[i] = right[i] && tree.FindNearestTriangle(points[i], out d2, maxDistance) == DMesh3.InvalidID;
                 emptied[i] = solid[i] && !(tree.FastWindingNumber(points[i] - depth * normals[i]) > 0.5);
+                filled[i] = open[i] && tree.FastWindingNumber(points[i] + depth * normals[i]) > 0.5;
             });
             var all = new double[parts];
             var lost = new double[parts];
+            var full = new double[parts];
             for (int i = 0; i < points.Length; ++i) {
                 if (gone[i])
                     return false;
                 all[part[i]] += weights[i];
                 if (emptied[i])
                     lost[part[i]] += weights[i];
+                if (filled[i])
+                    full[part[i]] += weights[i];
             }
             for (int c = 0; c < parts; ++c)
-                if (lost[c] > MaxEmptied * all[c])
+                if (lost[c] > MaxChanged * all[c] || full[c] > MaxChanged * all[c])
                     return false;
             return true;
         }

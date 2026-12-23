@@ -196,7 +196,7 @@ namespace geometry3Sharp.Tests
             Assert.False(Loss(0, 0, 0, 0.031).Improves(today));
         }
 
-        static MeshRobustRepairFilledSpace Space(DMesh3 given) { return new MeshRobustRepairFilledSpace(given, MeshRobustRepair.OrientedReference(given) ?? WindingContouring.OrientedCopy(given)); }
+        static MeshRobustRepairFilledSpace Space(DMesh3 given) { return MeshRobustRepairFilledSpace.Of(given, MeshRobustRepair.OrientedReference(given) ?? given); }
 
         [Fact]
         public void FilledSpace_IsNotTheOverlapWithAPartThatIsInsideOut()
@@ -308,9 +308,120 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void AHollowSmallerThanTheDistance_IsKept()
+        {
+            // (its wall is nearer than 1 % of the diagonal to the outside: only the space in front of the wall tells)
+            DMesh3 large = Box(6, 10), hollow = Box(0.2, 0), body = Box(0.4, 0);
+            hollow.ReverseOrientation();
+            DMesh3 given = Together(large, body, hollow), filled = Together(large, body);
+            Assert.False(Keeps(given, given, filled));
+            Assert.True(Keeps(given, given, given));
+            Assert.True(Keeps(given, filled, given));
+        }
+
+        [Fact]
+        public void AWallInsideAnotherBody_IsNotToKeep()
+        {
+            // the first result lacks the second body, so its own wall inside that body is on the input but has no empty space in front
+            DMesh3 a = Box(2, 0), b = Box(1.6, 1);
+            Assert.True(Keeps(Together(a, b), a, ExactMeshBoolean.Union(new[] { a, b })));
+        }
+
+        [Fact]
+        public void TheBetterAttempt_Wins()
+        {
+            var today = new MeshRobustRepair.ShapeLoss() { LostSurface = 0.4 };
+            var good = new MeshRobustRepair.ShapeLoss() { LostSurface = 0.01 };
+            var fair = new MeshRobustRepair.ShapeLoss() { LostSurface = 0.1 };
+            var bad = new MeshRobustRepair.ShapeLoss() { LostSurface = 0.3 };
+            Assert.True(fair.Wins(today, null));
+            Assert.True(good.Wins(today, fair));
+            Assert.False(fair.Wins(today, good));
+            Assert.False(bad.Wins(today, null));
+            // the lost surface itself must be halved, not only its sum with the buried
+            today.LostSurface = today.BuriedSurface = 0.1;
+            Assert.False(new MeshRobustRepair.ShapeLoss() { LostSurface = 0.09 }.Improves(today));
+        }
+
+        static DMesh3 WithoutFaces(DMesh3 box, params Vector3d[] normals)
+        {
+            foreach (int t in new List<int>(box.TriangleIndices()))
+                if (normals.Any(n => box.GetTriNormal(t).Dot(n) > 0.9))
+                    box.RemoveTriangle(t);
+            return new DMesh3(box, true);
+        }
+
+        [Fact]
+        public void AThinPlate_IsKept_FromTheExactResult()
+        {
+            // the open boxes make the volume check refuse the exact result, and the grid of the solidify loses the plate
+            DMesh3 m = Together(WithoutFaces(Box(new Vector3d(0.05, 0.51, 0), new Vector3d(0.72, 1.18, 1.15)), -Vector3d.AxisZ),
+                WithoutFaces(Box(new Vector3d(1.32, 0.05, 0), new Vector3d(2.03, 0.76, 0.82)), Vector3d.AxisX, Vector3d.AxisY),
+                Box(new Vector3d(-1, 0, 0.41), new Vector3d(1.04, 0.74, 0.415)));
+            var off = Run(m, false);
+            Assert.True(off.UsedSolidify);
+            Assert.NotEqual(MeshRobustRepair.Losses.None, off.ResultLosses);
+            var on = Run(m, true);
+            Assert.Equal(MeshRobustRepair.LostSurfaceAttempts.WithoutVolumeCheck, on.LostSurfaceAttempt);
+            Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, on.ResultPath);
+            Assert.Equal(MeshRobustRepair.Losses.None, on.ResultLosses);
+            Assert.False(on.UsedSolidify);
+            Assert.True(on.UsedExactResolve);
+            Assert.True(Inside(on.Mesh, new Vector3d(-0.7, 0.3, 0.4125)));
+            Assert.True(on.Mesh.TriangleCount < 1000);
+        }
+
+        [Fact]
+        public void ABoxWithASlit_IsNotEmptied()
+        {
+            // the first alpha passes the slit and leaves the box empty, twice the alpha does not
+            DMesh3 box = WithoutFaces(Box(new Vector3d(2, 0, 0), new Vector3d(3, 1, 1)), Vector3d.AxisZ);
+            Quad(box, new Vector3d(2, 0, 1), new Vector3d(2.93, 0, 1), new Vector3d(2.93, 1, 1), new Vector3d(2, 1, 1));
+            Quad(box, new Vector3d(2.93, 0, 1), new Vector3d(3, 0, 1), new Vector3d(3, 0.35, 1), new Vector3d(2.93, 0.35, 1));
+            Quad(box, new Vector3d(2.93, 0.65, 1), new Vector3d(3, 0.65, 1), new Vector3d(3, 1, 1), new Vector3d(2.93, 1, 1));
+            DMesh3 block = Box(Vector3d.Zero, Vector3d.One);
+            Quad(block, new Vector3d(1, 0.5, 0), new Vector3d(1.5, 0.5, 0), new Vector3d(1.5, 0.5, 1), new Vector3d(1, 0.5, 1));
+            var on = Run(Together(block, box), true, r => { r.WrapRelativeAlpha = 130; r.WrapRelativeOffset = 1950; });
+            o.WriteLine($"{on.LostSurfaceAttempt} alpha x{on.WrapAlphaEscalation} {on.ResultLosses}");
+            Assert.True(Inside(on.Mesh, new Vector3d(2.5, 0.5, 0.5)));
+            Assert.Equal(MeshRobustRepair.LostSurfaceAttempts.WrapOfInput, on.LostSurfaceAttempt);
+            Assert.Equal(2, on.WrapAlphaEscalation);
+        }
+
+        [Fact]
+        public void TheGapsBetweenSheets_AreMarkedWhereTheyAreFilled()
+        {
+            DMesh3 m = BlockWithSheet();
+            foreach (double y in new[] { 0.508, 0.516 })
+                Quad(m, new Vector3d(0.9, y, 1), new Vector3d(1.5, y, 1), new Vector3d(1.5, y, 0), new Vector3d(0.9, y, 0));
+            var on = Run(m, true);
+            Assert.Equal(MeshRobustRepair.LostSurfaceAttempts.WrapOfInput, on.LostSurfaceAttempt);
+            Assert.True(Inside(on.Mesh, new Vector3d(1.3, 0.504, 0.5)));
+            Assert.Equal(MeshRobustRepair.Losses.NarrowSpace, on.ResultLosses);
+        }
+
+        [Fact]
+        public void ADrillHole_BesideTheSheet_IsNotFilled()
+        {
+            // the wrap closes the hole (narrower than its alpha), whose wall is under 1 % of the surface: the first result stays
+            DMesh3 block = Box(new Vector3d(2, 0, 0), new Vector3d(3, 1, 1));
+            DMesh3 drill = new CappedCylinderGenerator() { BaseRadius = 0.012f, TopRadius = 0.012f, Height = 0.8f, Slices = 8 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(drill, 2.5, 0.5, 0.5);
+            var cut = new ExactMeshBoolean(block, drill, ExactMeshBoolean.Operations.Difference);
+            Assert.True(cut.Compute());
+            DMesh3 m = Together(BlockWithSheet(), cut.Result);
+            var off = Run(m, false);
+            var on = Run(m, true);
+            Assert.NotEqual(MeshRobustRepair.Losses.None, off.ResultLosses);
+            Assert.False(Inside(on.Mesh, new Vector3d(2.5, 0.7, 0.5)));
+            Assert.Equal(MeshRobustRepair.LostSurfaceAttempts.None, on.LostSurfaceAttempt);
+            Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
+        }
+
+        [Fact]
         public void SurfaceThatOnlyMoved_IsKept()
         {
-            DMesh3 a = Box(2, 0), grown = Box(2.05, 0), far = Box(2.5, 0);      // (0.7 % and 7 % of the diagonal at the sides)
+            DMesh3 a = Box(2, 0), grown = Box(2.03, 0), far = Box(2.5, 0);      // (0.4 % and 7 % of the diagonal at the sides)
             Assert.True(Keeps(a, a, grown));
             Assert.False(Keeps(a, a, far));
             Assert.False(Keeps(a, a, new DMesh3()));
