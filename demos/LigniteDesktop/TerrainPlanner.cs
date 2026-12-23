@@ -127,29 +127,43 @@ namespace LigniteDesktop
                 foreach (double factor in new[] { 0.9, 0.8, 0.7 }) {
                     double tanMax = Math.Tan(maxSlopeDeg * factor * Math.PI / 180.0);
                     var nodes = Search(s, from, to, tanMax, margin);
-                    if (nodes == null) continue;
-                    var raw = new List<Vector2> { from };
-                    foreach (var n in nodes) raw.Add(n);
-                    raw.Add(to);
-                    var candidates = new List<List<Vector2>>();
-                    var shortened = Shorten(s, raw, tanMax);
-                    candidates.Add(Resample(Chaikin(shortened, 2), 6f));
-                    candidates.Add(Resample(Chaikin(shortened, 1), 6f));
-                    candidates.Add(Resample(shortened, 6f));
-                    candidates.Add(Resample(Chaikin(raw, 1), 6f));
-                    candidates.Add(Resample(raw, 6f));
-                    foreach (var path in candidates) {
-                        double g = MaxGradeDeg(s, path);
-                        if (g <= limit) {
-                            status = $"Route {PathLength(path):F0} m, max. grade {g:F1}° (limit {maxSlopeDeg:F0}°)";
-                            return path;
-                        }
+                    if (nodes == null) break;   // every test of a move only gets stricter with a smaller factor: no route here either
+                    var path = FinishRoute(s, from, to, nodes, tanMax, limit, out double g);
+                    if (path != null) {
+                        status = $"Route {PathLength(path):F0} m, max. grade {g:F1}° (limit {maxSlopeDeg:F0}°)";
+                        return path;
                     }
                 }
                 if (!wide) break;
                 margin = 100000f;
             }
             status = $"No route within {maxSlopeDeg:F0}° (target behind a slope without a ramp).";
+            return null;
+        }
+
+        /// <summary>
+        /// Turns the grid nodes of a search into a route: shortening and corner rounding, the smoothest variant first; the first one that keeps
+        /// <paramref name="limitDeg"/> (<see cref="MaxGradeDeg"/>) is returned, null if none does.
+        /// </summary>
+        internal static List<Vector2> FinishRoute(DgmTileStore s, Vector2 from, Vector2 to, List<Vector2> nodes, double tanMax, double limitDeg, out double gradeDeg)
+        {
+            var raw = new List<Vector2> { from };
+            foreach (var n in nodes) raw.Add(n);
+            raw.Add(to);
+            var shortened = Shorten(s, raw, tanMax);
+            var candidates = new Func<List<Vector2>>[] {
+                () => Resample(Chaikin(shortened, 2), 6f),
+                () => Resample(Chaikin(shortened, 1), 6f),
+                () => Resample(shortened, 6f),
+                () => Resample(Chaikin(raw, 1), 6f),
+                () => Resample(raw, 6f),
+            };
+            foreach (var make in candidates) {
+                var path = make();
+                gradeDeg = MaxGradeDeg(s, path);
+                if (gradeDeg <= limitDeg) return path;
+            }
+            gradeDeg = 0.0;
             return null;
         }
 

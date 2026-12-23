@@ -4,6 +4,7 @@ using System.Linq;
 using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -296,6 +297,7 @@ namespace LigniteDesktop
             // Allow clicking any NRW piezometer pin in the 3D scene to inspect observed vs simulated head
             if ((_mode == Mode.Drive || _mode == Mode.Well) && TryInspectNrwGaugeAtClick(hit)) return;
             var p = new Vector2(hit.X, hit.Y);
+            if (_mode != Mode.Drive) CancelDriveSearch();
             switch (_mode) {
                 case Mode.Drive: await DriveToAsync(p); break;
                 case Mode.Single: await SingleCutAsync(p); break;
@@ -375,26 +377,92 @@ namespace LigniteDesktop
             }
         }
 
+        readonly TerrainRouteGrid _routeGrid = new TerrainRouteGrid();   // kept between clicks: only changed tiles are computed again
+        CancellationTokenSource _driveSearch;                            // the route search that is running, if any
+        (DgmTileStore Store, Vector2 Target)? _driveOffer;               // the last unreachable target for which the closest reachable point was offered
+
+        bool CancelDriveSearch()
+        {
+            if (_driveSearch == null) return false;
+            _driveSearch.Cancel();
+            _driveSearch = null;
+            Viewport.Cursor = null;
+            return true;
+        }
+
         async Task DriveToAsync(Vector2 target)
         {
-            List<Vector2> route;
-            bool usedRamp;
-            List<Vector2> rampSeg;
-            string msg;
-            using (AcquireSimExclusive()) {
-                if (_auto.HasMachines && !_auto.IsActive) {
+            CancelDriveSearch();
+            bool de = UiStrings.Current == UiLanguage.De;
+            // a second click on a target that could not be reached accepts the offer; it is planned again, so a ramp built meanwhile is used
+            bool acceptsOffer = _driveOffer is { } offer && offer.Store == _store && Vector2.Distance(offer.Target, target) < 30f;
+            _driveOffer = null;
+            if (_auto.HasMachines && !_auto.IsActive) {
+                using (AcquireSimExclusive()) {
                     _auto.Clear();
                     RebuildDumpConveyor();
                 }
-                var cur = new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY);
-                route = TerrainPlanner.PlanWithRamp(_store, cur, target, (float)SlopeSlider.Value,
-                    out usedRamp, out rampSeg, out msg);
-                if (route == null) { Say(msg); PublishImmediateSnapshot(includeOverlay: true); return; }
-                _driveRoute = route;
-                _rampSegment = usedRamp ? rampSeg : null;
-                PublishImmediateSnapshot(includeOverlay: true);
             }
-            Say((UiStrings.Current == UiLanguage.De ? "Fahre: " : "Driving: ") + msg);
+            var store = _store;
+            var from = new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY);
+            float limit = (float)SlopeSlider.Value;
+            bool fleet = _auto.HasMachines, fleetActive = _auto.IsActive;
+            var search = _driveSearch = new CancellationTokenSource();
+            var ct = search.Token;
+            _driveRoute = null; _rampSegment = null;
+            RefreshOverlay();
+            Say(de ? $"Suche Route ({Vector2.Distance(from, target):F0} m Luftlinie) … neuer Klick oder Esc bricht ab."
+                   : $"Searching a route ({Vector2.Distance(from, target):F0} m straight line) … click again or press Esc to cancel.");
+            Viewport.Cursor = System.Windows.Input.Cursors.AppStarting;
+            DriveRoute found;
+            try {
+                found = await Task.Run(() => {
+                    // planned on a copy, off the UI thread, while the simulation goes on; if its digging made the route too steep meanwhile, plan once more
+                    var r = _routeGrid.Plan(CloneLiveStore(), from, target, limit, ct);
+                    var path = r.Route ?? r.NearestRoute;
+                    if (path != null) {
+                        var now = CloneLiveStore();
+                        if (TerrainPlanner.MaxGradeDeg(now, path) > limit + TerrainPlanner.GradeToleranceDeg)
+                            r = _routeGrid.Plan(now, from, target, limit, ct);
+                    }
+                    return r;
+                }, ct);
+            } catch (OperationCanceledException) {
+                return;
+            }
+            if (_driveSearch != search) return;   // a later click or Esc took over
+            _driveSearch = null;
+            Viewport.Cursor = null;
+            // the window stayed usable meanwhile: drop the route if the terrain, the fleet or the machine is no longer what it was planned for
+            if (_store != store || _running || _loading || _auto.HasMachines != fleet || _auto.IsActive != fleetActive || Viewport.EgoControlActive
+                || Vector2.Distance(from, new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY)) > 1f) {
+                Say(de ? "Routensuche verworfen." : "Route search discarded.");
+                return;
+            }
+
+            var route = found.Route ?? (acceptsOffer ? found.NearestRoute : null);
+            if (route == null) {
+                string rise = found.MissingRiseM >= 0 ? (de ? "höher" : "higher") : (de ? "tiefer" : "lower");
+                string msg = de
+                    ? $"Kein Weg mit höchstens {limit:F0}° Steigung: {found.MissingM:F0} m vor dem Ziel ist Schluss. Das Ziel liegt {Math.Abs(found.MissingRiseM):F0} m {rise}, dazwischen sind bis zu {found.BlockingGradeDeg:F0}°."
+                    : $"No route within {limit:F0}°: the excavator gets to {found.MissingM:F0} m from the target. The target is {Math.Abs(found.MissingRiseM):F0} m {rise}, with slopes up to {found.BlockingGradeDeg:F0}° in between.";
+                if (found.NearestRoute == null)
+                    msg = de
+                        ? $"Kein Weg mit höchstens {limit:F0}° Steigung, und näher als jetzt kommt der Bagger nicht an das Ziel ({found.MissingM:F0} m entfernt, {Math.Abs(found.MissingRiseM):F0} m {rise}, dazwischen bis zu {found.BlockingGradeDeg:F0}°)."
+                        : $"No route within {limit:F0}°, and the excavator cannot get closer to the target than it is now ({found.MissingM:F0} m away, {Math.Abs(found.MissingRiseM):F0} m {rise}, slopes up to {found.BlockingGradeDeg:F0}° in between).";
+                else {
+                    _driveOffer = (store, target);
+                    _driveRoute = found.NearestRoute;   // shown, not driven
+                    msg += de ? " Nochmal auf das Ziel klicken, um bis dorthin zu fahren." : " Click the target again to drive that far.";
+                }
+                RefreshOverlay();
+                Say(msg);
+                return;
+            }
+            _driveRoute = route;
+            RefreshOverlay();
+            Say(de ? $"Fahre: Route {found.LengthM:F0} m, max. Steigung {found.GradeDeg:F1}° (Grenze {limit:F0}°)"
+                   : $"Driving: Route {found.LengthM:F0} m, max. grade {found.GradeDeg:F1}° (limit {limit:F0}°)");
             _running = true; _cancel = false;
             try { await Viewport.DriveAlongAsync(route, null, false, Lapse()); }
             finally {
@@ -770,6 +838,7 @@ namespace LigniteDesktop
 
         void Stop_Click(object sender, RoutedEventArgs e)
         {
+            CancelDriveSearch();
             _cancel = true;
             Viewport.AbortMotion();
         }
@@ -2370,6 +2439,11 @@ namespace LigniteDesktop
         {
             if (Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase) return;
             Key k = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (k == Key.Escape && CancelDriveSearch()) {
+                Say(UiStrings.Current == UiLanguage.De ? "Routensuche abgebrochen." : "Route search cancelled.");
+                e.Handled = true;
+                return;
+            }
             if (!e.IsRepeat) Viewport.SetKey(k, true);
             if (Viewport.EgoControlActive && IsEgoControlKey(k)) e.Handled = true;
             else if (IsCameraKey(k)) e.Handled = true;
