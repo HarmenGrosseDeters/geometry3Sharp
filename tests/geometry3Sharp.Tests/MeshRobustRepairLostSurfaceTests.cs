@@ -356,7 +356,7 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // every ray leaves a box that is stored twice by an even number of triangles: there the winding number says that it is solid.
+        // every ray leaves a box that is stored twice by an even number of triangles: there the winding number says that it is solid
         [Fact]
         public void ASmallSolid_StoredTwice_IsNotEmptied()
         {
@@ -646,6 +646,11 @@ namespace geometry3Sharp.Tests
             Assert.NotEqual(MeshRobustRepair.LostSurfaceAttempts.None, r.LostSurfaceAttempt);
             Assert.Equal(Bits(without.Mesh), Bits(r.Mesh));
             Assert.True(double.IsNaN(without.AddedSurfaceShare));
+            // (the number alone repairs nothing, also where surface is marked as lost)
+            MeshRobustRepair marked = Run(BlockWithSheet(), false), measured = Run(BlockWithSheet(), false, x => x.MeasureAddedSurface = true);
+            Assert.True(measured.LostSurfaceShare > 0.05 && measured.AddedSurfaceShare >= 0);
+            Assert.Equal(MeshRobustRepair.LostSurfaceAttempts.None, measured.LostSurfaceAttempt);
+            Assert.Equal(Bits(marked.Mesh), Bits(measured.Mesh));
             DMesh3 given = BlockWithSheet();
             double tolerance = MeshRobustRepair.AddedSurfaceTolerance * given.GetBounds().DiagonalLength;
             foreach (bool parallel in new[] { false, true }) {
