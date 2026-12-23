@@ -544,9 +544,8 @@ namespace geometry3Sharp.Tests
         public void DistantPlane_StraightRefused_StillRemeshed()
         {
             DMesh3 m = Tube(Circle(16), 2, Similarity.Identity);
-            var close = Closure(m, false, -30, Similarity.Identity);
-            close.TargetEdgeLen = 0.05;     // the wall is 620 of these
-            m.AppendTriangle(m.AppendVertex(new Vector3d(10, -40, 0)), m.AppendVertex(new Vector3d(11, -40, 0)), m.AppendVertex(new Vector3d(10, -40, 1)));
+            var close = Closure(m, false, -200, Similarity.Identity);     // over 512 mean edge lengths
+            m.AppendTriangle(m.AppendVertex(new Vector3d(10, -210, 0)), m.AppendVertex(new Vector3d(11, -210, 0)), m.AppendVertex(new Vector3d(10, -210, 1)));
             int before = m.TriangleCount;
             close.Close_Flat();     // keeps the result also where Close refuses it
             Assert.True(m.TriangleCount > before);
@@ -600,17 +599,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, new MeshBoundaryLoops(m).Count);
         }
 
-        // the threshold is in target edge lengths, not in edge lengths of the mesh
+        // an edge length set by the caller is applied: the wall is remeshed, not built straight
         [Fact]
-        public void SmallTargetEdgeLen_ClosedStraight()
+        public void CallerTargetEdgeLen_DistantPlane_Remeshed()
         {
-            DMesh3 m = Tube(Circle(16), 2, Similarity.Identity);
-            DMesh3 straight = new DMesh3(m);
-            Assert.True(Closure(straight, false, -30, Similarity.Identity).CloseStraight());
-            var close = Closure(m, false, -30, Similarity.Identity);
-            close.TargetEdgeLen = 0.05;
+            DMesh3 m = Tube(Circle(64), 16, Similarity.Identity, 0.1875);
+            var close = Closure(m, false, -95, Similarity.Identity);
+            MeshQueries.EdgeLengthStats(m, out _, out _, out double mean, 1000);
+            DMesh3 direct = new DMesh3(m);
+            Assert.True(Closure(direct, false, -95, Similarity.Identity).CloseStraight((int)Math.Ceiling(96 / (2 * mean)), 2 * mean));
+            close.TargetEdgeLen = mean;
             Assert.True(close.Close());
-            Assert.Equal("", Invariance.Difference(straight, m));
+            Assert.NotEqual(direct.TriangleCount, m.TriangleCount);
+            // the remeshed wall is pulled to the isotropic shape: no long thin triangles
+            var lengths = m.EdgeIndices().Select(e => m.GetEdgeV(e))
+                .Where(e => m.GetVertex(e.a).y < 0.5 && m.GetVertex(e.b).y < 0.5)
+                .Select(e => m.GetVertex(e.a).Distance(m.GetVertex(e.b))).OrderBy(x => x).ToList();
+            Assert.True(lengths[lengths.Count / 2] > 0.6 * mean && lengths[lengths.Count * 9 / 10] < 3 * mean,
+                $"edges {lengths[lengths.Count / 2]} {lengths[lengths.Count * 9 / 10]} of {mean}");
         }
 
         // the cap of a large wall gets inner points, clear of the outline; their number is bounded however small the
@@ -623,8 +629,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Tube(Circle(around).Select(p => p * 100).ToArray(), 2, Similarity.Identity);
             double planeY = -distance;
             var close = Closure(m, false, planeY, Similarity.Identity);
-            close.TargetEdgeLen = targetEdgeLen;
-            Assert.True(close.Close());
+            Assert.True(close.CloseStraight((int)Math.Ceiling((distance + 1) / (2 * targetEdgeLen)), 2 * targetEdgeLen));
             Assert.Equal(1, new MeshBoundaryLoops(m).Count);
             Assert.InRange(m.TriangleCount, minTriangles, maxTriangles);
             var inner = m.VertexIndices().Select(v => m.GetVertex(v))
@@ -655,8 +660,7 @@ namespace geometry3Sharp.Tests
                 }
             var loop = new MeshBoundaryLoops(m).Loops.Single(l => l.Vertices.Contains(0));
             var close = new MeshLoopClosure(m, loop) { FlatClosePlane = new Frame3f(new Vector3f(0, (float)Y, 0), Vector3f.AxisY, 1) };
-            close.TargetEdgeLen = 1.0 / 1200;
-            Assert.True(close.Close());
+            Assert.True(close.CloseStraight(600, 2.0 / 1200));
             Assert.True(m.TriangleCount < 1000, $"triangles {m.TriangleCount}");
         }
     }

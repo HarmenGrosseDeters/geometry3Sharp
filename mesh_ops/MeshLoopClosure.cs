@@ -12,7 +12,7 @@ namespace g3
         // [TODO] auto-mode for this option
         public Frame3f FlatClosePlane;
 
-        // not applied to a large wall or one longer than 512 of these, which is built straight (see LargeWallRows)
+        // 0: the mean edge length of the mesh; a large or very long wall is then built straight (see LargeWallRows)
         public double TargetEdgeLen = 0;
 
         public int ExtrudeGroup = -1;
@@ -55,9 +55,10 @@ namespace g3
         }
 
 
-        // A large wall is built straight, in rows of up to two target edge lengths, instead of being remeshed: a wall
-        // that is more than LargeWallRows rows high and would get more than LargeWallTriangles triangles, or one longer
-        // than LongWall target edge lengths. Above MaxWallTriangles it is left in one row
+        // With the automatic edge length, a large wall is built straight, in rows of up to two edge lengths, instead of
+        // being remeshed: a wall that is more than LargeWallRows rows high and would get more than LargeWallTriangles
+        // triangles, or one longer than LongWall edge lengths. Above MaxWallTriangles it is left in one row. A
+        // TargetEdgeLen set by the caller always remeshes
         const double LongWall = 512;
         const int LargeWallRows = 32, LargeWallTriangles = 20000, MaxWallTriangles = 500000;
         const double MaxCapPoints = 100000, MaxCapTests = 2e7;     // inner cap points; and times outline points
@@ -82,8 +83,8 @@ namespace g3
             double rows = Math.Ceiling(length / (2 * target_edge_len));
             double triangles = 2 * rows * InitialBorderLoop.Vertices.Length;
             bool large = rows > LargeWallRows && triangles > LargeWallTriangles;
-            bool graded = large && triangles <= MaxWallTriangles;
-            if ((large || length > LongWall * target_edge_len)
+            bool graded = triangles <= MaxWallTriangles;
+            if (TargetEdgeLen <= 0 && (large || length > LongWall * target_edge_len)
                 && CloseStraight(graded ? (int)rows : 1, graded ? 2 * target_edge_len : 0))
                 return;
 
