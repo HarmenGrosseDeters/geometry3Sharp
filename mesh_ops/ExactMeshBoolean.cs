@@ -744,6 +744,9 @@ namespace g3
         // (CullDropped). The result is the same, bit for bit, either way; the choice reads counts only. Not with MaxPieces:
         // the arrangement without the cull has more pieces and could exceed it. For tests
         internal long CullDropSidesPerPiece = 100;
+        // (#3507) what one triangle or box pair left out by the cull costs the run without it, in plane sides (measured about
+        // 0.6 us against 30 ns)
+        internal const long CullLeftOutSides = 20;
         internal bool CullDropped;
         bool dropCull;
         // for tests and benchmarks: per input mesh after Compute, the number of its boundary segments (BoundarySegments),
@@ -1227,6 +1230,9 @@ namespace g3
             PhaseAllocatedBytes = new Dictionary<string, long>();
             Counts = new Dictionary<string, long>();
             var inputClock = new PhaseClock(PhaseMilliseconds, PhaseAllocatedBytes);
+            // (the whole run, for the phase "cull_dropped" where it is thrown away)
+            Dictionary<string, long> runMilliseconds = new Dictionary<string, long>(), runBytes = new Dictionary<string, long>();
+            var runClock = new PhaseClock(runMilliseconds, runBytes);
             arr = null;
             bounds.Clear();
             windingTrees.Clear();
@@ -1461,8 +1467,13 @@ namespace g3
             bool[] keep, flip;
             windingSides = windingExactSides = 0;
             classify(out keep, out flip);
-            if (dropCull)
-                return compute_without_cull();
+            if (dropCull) {
+                runClock.Lap("cull_dropped");
+                bool ran = compute_without_cull();
+                PhaseMilliseconds["cull_dropped"] = runMilliseconds["cull_dropped"];
+                PhaseAllocatedBytes["cull_dropped"] = runBytes["cull_dropped"];
+                return ran;
+            }
             if (SheetReason != SheetRefusal.None) {
                 Result = null;
                 return fail(BooleanStatus.SheetRefused, SheetError);

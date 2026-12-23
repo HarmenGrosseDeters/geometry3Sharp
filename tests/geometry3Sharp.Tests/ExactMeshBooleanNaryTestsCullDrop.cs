@@ -51,10 +51,11 @@ namespace geometry3Sharp.Tests
         [InlineData(Ops.Difference)]
         public void ManyPatchesOfLongTriangles_DropTheCull_SameResult(Ops op)
         {
-            List<DMesh3> meshes = Operands(op, 16, 24);
+            List<DMesh3> meshes = Operands(op, 20, 16);
             ExactMeshBoolean auto = Run(meshes, op);
             Assert.True(auto.UsedCellGraph);
             Assert.True(auto.CullDropped);
+            Assert.True(auto.PhaseMilliseconds.ContainsKey("cull_dropped"));
             Assert.Equal(0, auto.Counts["t3a_culled"]);
             ExactMeshBoolean kept = Run(meshes, op, b => b.CullDropSidesPerPiece = long.MaxValue);
             Assert.False(kept.UsedCellGraph);
@@ -68,7 +69,7 @@ namespace geometry3Sharp.Tests
         public void MaxPieces_KeepsTheCull()
         {
             // (the arrangement without the cull has more pieces: it must not be able to exceed a budget the culled one meets)
-            List<DMesh3> meshes = Operands(Ops.Intersection, 16, 24);
+            List<DMesh3> meshes = Operands(Ops.Intersection, 20, 16);
             ExactMeshBoolean b = Run(meshes, Ops.Intersection, x => x.MaxPieces = 100_000_000);
             Assert.False(b.CullDropped);
             Assert.True(b.Counts["t3a_culled"] > 0);
@@ -79,7 +80,7 @@ namespace geometry3Sharp.Tests
         {
             // (with an open mesh the cell graph does not run, and the cull decides what the result is made of: dropping it could
             // change the mesh and gains nothing). The open square lies far from all others
-            List<DMesh3> meshes = Operands(Ops.Difference, 16, 24);
+            List<DMesh3> meshes = Operands(Ops.Difference, 20, 16);
             var square = new DMesh3();
             foreach (Vector3d v in new[] { new Vector3d(20, 0, 0), new Vector3d(21, 0, 0), new Vector3d(21, 1, 0), new Vector3d(20, 1, 0) })
                 square.AppendVertex(v);
@@ -87,6 +88,43 @@ namespace geometry3Sharp.Tests
             square.AppendTriangle(0, 2, 3);
             meshes.Add(square);
             ExactMeshBoolean b = Run(meshes, Ops.Difference, x => x.AllowOpenMeshes = true);
+            Assert.False(b.CullDropped);
+            Assert.True(b.Counts["t3a_culled"] > 0);
+        }
+
+        [Fact]
+        public void LargeAssemblyBesideTheBody_KeepsTheCull()
+        {
+            // a box minus 20 cylinders, and 16 more crossing cylinders far beside it: the rays of the culled arrangement are dear,
+            // but the run without the cull would have to intersect the far bodies too, which costs far more
+            List<DMesh3> meshes = Operands(Ops.Difference, 20, 16);
+            foreach (DMesh3 far in Cylinders(16, 32)) {
+                MeshTransforms.Translate(far, new Vector3d(20, 0, 0));
+                meshes.Add(far);
+            }
+            ExactMeshBoolean b = Run(meshes, Ops.Difference);
+            Assert.False(b.CullDropped);
+            Assert.True(b.Counts["t3a_culled"] > 0);
+            // (the sampled rays are not counted, the exact ones neither: the same counts as in a run that does not sample)
+            ExactMeshBoolean unsampled = Run(meshes, Ops.Difference, x => x.MaxPieces = 100_000_000);
+            Assert.Equal(unsampled.Counts["winding_plane_sides"], b.Counts["winding_plane_sides"]);
+            Assert.Equal(unsampled.Counts["winding_plane_sides_exact"], b.Counts["winding_plane_sides_exact"]);
+        }
+
+        [Fact]
+        public void SheetAmongTheInputs_KeepsTheCull()
+        {
+            // (the cell graph does not run with a sheet) a square through all of them, subtracted as a sheet
+            List<DMesh3> meshes = Operands(Ops.Difference, 20, 16);
+            var square = new DMesh3();
+            foreach (Vector3d v in new[] { new Vector3d(-10, 0.1, -10), new Vector3d(10, 0.1, -10), new Vector3d(10, 0.1, 10), new Vector3d(-10, 0.1, 10) })
+                square.AppendVertex(v);
+            square.AppendTriangle(0, 1, 2);
+            square.AppendTriangle(0, 2, 3);
+            meshes.Add(square);
+            var roles = Enumerable.Repeat(ExactMeshBoolean.InputRole.Solid, meshes.Count).ToList();
+            roles[roles.Count - 1] = ExactMeshBoolean.InputRole.Sheet;
+            ExactMeshBoolean b = Run(meshes, Ops.Difference, x => x.Roles = roles);
             Assert.False(b.CullDropped);
             Assert.True(b.Counts["t3a_culled"] > 0);
         }

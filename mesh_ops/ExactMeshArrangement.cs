@@ -3133,6 +3133,35 @@ namespace g3
             CulledCount = culled;
             CullTests = tests;
         }
+        // (#3507) what the cull left out: its triangles, plus the triangles of other meshes whose boxes meet theirs (a pair of
+        // two culled triangles once). Counting stops once it reaches limit. Serial; needs Trees
+        internal long LeftOutByCull(double limit)
+        {
+            long n = 0;
+            var hits = new List<int>();
+            for (int m = 0; m < Meshes.Count && n < limit; ++m) {
+                foreach (int ti in MeshTriangles[m]) {
+                    if (n >= limit)
+                        break;
+                    if (Culled[ti] == false || Triangles[ti].Degenerate)
+                        continue;
+                    n++;
+                    AxisAlignedBox3d box = triangle_box(Triangles[ti]);
+                    for (int other = 0; other < Meshes.Count; ++other) {
+                        if (other == m)
+                            continue;
+                        hits.Clear();
+                        Trees[other].Query(box, hits);
+                        foreach (int k in hits) {
+                            int ui = MeshTriangles[other][k];
+                            if (Culled[ui] == false || ti < ui)
+                                n++;
+                        }
+                    }
+                }
+            }
+            return n;
+        }
         // the number of CullTest calls of the last Compute (one per connected set)
         internal int CullTests;
         // the input triangles that were triangulated (split into pieces) in the last Compute

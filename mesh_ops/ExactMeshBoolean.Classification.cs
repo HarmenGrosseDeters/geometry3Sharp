@@ -894,15 +894,13 @@ namespace g3
             return x;
         }
 
-        // the nonzero winding numbers (pairs mesh, winding number) in front of piece i (a patch's first
-        // representative piece) with its stack; candidates: a buffer
-        [MethodImpl(JitHints.Optimize)]
         // (#3507) the plane sides of the rays of 64 patches spread over firsts, scaled to all patches, against
-        // CullDropSidesPerPiece per piece; serial, so the same answer on every run
+        // CullDropSidesPerPiece per piece of the culled arrangement plus per triangle and box pair that the cull left out
+        // (what the run without it has to pay on top); serial, so the same answer on every run
         bool rays_cost_more_than_the_cull_saves(int pieces, List<int>[] stack, List<int> firsts, TriangleBoxTree closedTree, List<int> noOpen)
         {
             int samples = Math.Min(64, firsts.Count);
-            long before = windingSides;
+            long before = windingSides, beforeExact = windingExactSides;
             var candidates = new List<int>();
             for (int j = 0; j < samples; ++j) {
                 int i = firsts[(int)((long)j * firsts.Count / samples)];
@@ -910,9 +908,16 @@ namespace g3
             }
             long sides = windingSides - before;
             windingSides = before;
-            return (double)sides * firsts.Count / samples > (double)CullDropSidesPerPiece * pieces;
+            windingExactSides = beforeExact;
+            double scaled = (double)sides * firsts.Count / samples;
+            // (the boxes are queried only where the rays are too dear for the pieces alone, and only up to the budget)
+            double budget = CullDropSidesPerPiece == 0 ? double.MaxValue : (scaled - (double)CullDropSidesPerPiece * pieces) / CullLeftOutSides;
+            return budget > 0 && scaled > 0 && arr.LeftOutByCull(budget) < budget;
         }
 
+        // the nonzero winding numbers (pairs mesh, winding number) in front of piece i (a patch's first
+        // representative piece) with its stack; candidates: a buffer
+        [MethodImpl(JitHints.Optimize)]
         int[] patch_winding(int i, List<int> stack, TriangleBoxTree closedTree, List<int> openMeshes, List<int> candidates)
         {
             var ot = arr.Output[i];
