@@ -528,7 +528,9 @@ namespace gs
             /// surface is gone that bounded no solid of the input, eg an open sheet or a fin: no closed result can keep it as it is (only with MarkLostSurface; its
             /// share is LostOpenSurfaceShare). The input's winding number decides, so in a file with contradictory orientations a solid's surface can count here
             /// </summary>
-            OpenSurface = 16
+            OpenSurface = 16,
+            /// <summary> flat open sheets lying apart are left out, on request (LeaveOutLooseSheets, LeftOutSheets) </summary>
+            LooseSheet = 32
         }
         /// <summary> the known losses of the result of the last Apply() </summary>
         public Losses ResultLosses { get; private set; }
@@ -683,6 +685,9 @@ namespace gs
         {
             // (CheckInsideOut) an input that is inside out as a whole is reversed first, so that every stage, and the nonzero rule, see its mirror
             DMesh3 given = Mesh;
+            LeftOutSheets = null;
+            LeftOutSheetCount = 0;
+            DMesh3 whole = LeaveOutLooseSheets && given != null ? new DMesh3(given) : null;
             bool reversed = CheckInsideOut && given != null && given.TriangleCount > 0 && WindingContouring.InsideOutAsAWhole(given);
             if (reversed)
                 given.ReverseOrientation(false);
@@ -700,7 +705,53 @@ namespace gs
                 reversed = false;
             }
             InputReversedAsAWhole = reversed;
+            if (ok == false && whole != null && ResultReason.StartsWith(LostFarOpenPart, StringComparison.Ordinal))
+                ok = apply_without_sheets(whole);
             return ok;
+        }
+
+        /// <summary>
+        /// opt-in (default false, #3499): an input that is refused with LostFarOpenPart, and that lost nothing but flat open sheets lying apart, is repaired once
+        /// more without exactly these sheets. If that succeeds it is the result: Apply() is true, LeftOutSheets holds the sheets, ResultLosses has LooseSheet. Else, and where
+        /// any other part is lost, everything is as without the option. A sheet has no thickness: a thin wall, also a cracked one or one whose two faces are parts of their own, a panel of
+        /// a body with gaps around it and a curved surface are none (MeshRobustRepairLooseSheets), and the refusal stays. Costs a copy of the input, and a second repair where it applies.
+        /// The outputs are those of the second repair, LostAreaShare and the like included, which know nothing of the sheets; LostSurfaceShare and LostOpenSurfaceShare count them
+        /// </summary>
+        public bool LeaveOutLooseSheets = false;
+        /// <summary> LeaveOutLooseSheets: the sheets that the result leaves out, in the input's coordinates and with its triangle ids; null if none. Appended to Mesh they give the open surface back (which is no solid then) </summary>
+        public DMesh3 LeftOutSheets { get; private set; }
+        /// <summary> LeaveOutLooseSheets: the number of separate sheets in LeftOutSheets </summary>
+        public int LeftOutSheetCount { get; private set; }
+
+        // the repair of the input without the sheets that the refused result in Mesh lacks, on a copy of this instance: taken over if it succeeds
+        bool apply_without_sheets(DMesh3 whole)
+        {
+            List<int> triangles = MeshRobustRepairLooseSheets.LostSheets(whole, Mesh, out int count, CancelF);
+            if (triangles == null || CancelF())
+                return false;
+            DMesh3 rest = new DMesh3(whole), sheets = new DMesh3(whole);
+            var isSheet = new HashSet<int>(triangles);
+            foreach (int t in whole.TriangleIndices())
+                (isSheet.Contains(t) ? rest : sheets).RemoveTriangle(t, true, false);
+            double left = MeshMeasurements.AreaT(sheets, sheets.TriangleIndices()), kept = MeshMeasurements.AreaT(rest, rest.TriangleIndices());
+            MeshRobustRepair c = cluster_instance(rest);
+            c.MeasureResultVolumeIoU = MeasureResultVolumeIoU;
+            c.MeasureLostArea = MeasureLostArea;
+            c.MarkLostSurface = MarkLostSurface;
+            c.LeaveOutLooseSheets = false;
+            if (c.Apply() == false)
+                return false;
+            foreach (var kv in PhaseMilliseconds)
+                c.add_phase("withsheets_" + kv.Key, kv.Value);
+            foreach (System.Reflection.FieldInfo f in typeof(MeshRobustRepair).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public))
+                f.SetValue(this, f.GetValue(c));
+            LeaveOutLooseSheets = true;
+            LeftOutSheets = sheets;
+            LeftOutSheetCount = count;
+            if (double.IsNaN(LostSurfaceShare) == false)
+                set_lost_surface((LostSurfaceShare * kept + left) / (kept + left), (LostOpenSurfaceShare * kept + left) / (kept + left));
+            ResultLosses |= Losses.LooseSheet;
+            return true;
         }
 
         /// <summary>
@@ -1188,8 +1239,13 @@ namespace gs
             MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF, true, Math.Max(tol, stage_term()));
             if (rep == null || !(rep.InputArea > 0 && rep.InputArea < double.PositiveInfinity))
                 return;
-            LostSurfaceShare = (rep.LostOutsideArea - rep.MovedArea) / rep.InputArea;
-            LostOpenSurfaceShare = rep.LostOpenArea / rep.InputArea;
+            set_lost_surface((rep.LostOutsideArea - rep.MovedArea) / rep.InputArea, rep.LostOpenArea / rep.InputArea);
+        }
+
+        void set_lost_surface(double share, double openShare)
+        {
+            LostSurfaceShare = share;
+            LostOpenSurfaceShare = openShare;
             double solid = LostSurfaceShare - LostOpenSurfaceShare;
             if (solid > LostSurfaceMarkShare)
                 ResultLosses |= Losses.OuterSurface;
