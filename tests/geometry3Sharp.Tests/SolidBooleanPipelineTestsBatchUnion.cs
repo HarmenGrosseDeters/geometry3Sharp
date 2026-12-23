@@ -1035,67 +1035,76 @@ namespace geometry3Sharp.Tests
             Assert.Equal(batched.Report.ExactComponents, batched.Report.RoundedComponents);
         }
 
-        [Fact]
-        public void BatchUnion_Predictor_SweepAndPrune_MatchesUtmCenteringBruteForceAndScalesFast()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+SolidBooleanPipelineTests.`) still select them
+        public class WallClock
         {
-            // 1. UTM-offset local centering: overlapping rotated elongated boxes translated by UTM offset produce identical non-zero degree
-            var originBoxes = new List<DMesh3>(16);
-            var utmBoxes = new List<DMesh3>(16);
-            Vector3d utm = new Vector3d(632117.25, 5712043.5, 113.75);
-            Quaterniond q = Quaterniond.AxisAngleD(new Vector3d(0.4, 0.6, 0.69).Normalized, 37);
-            for (int i = 0; i < 16; ++i) {
-                DMesh3 b = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(2.0, 0.40, 0.15)), EdgeVertices = 2 }.Generate().MakeDMesh();
-                MeshTransforms.Rotate(b, Vector3d.Zero, q);
-                MeshTransforms.Translate(b, new Vector3d(0, i * 0.23, 0));
-                originBoxes.Add(b);
-                DMesh3 bu = new DMesh3(b);
-                MeshTransforms.Translate(bu, utm);
-                utmBoxes.Add(bu);
-            }
-            double degOrigin = SolidBooleanPipeline.ComputeBatchUnionMeanDegree(originBoxes);
-            double degUtm = SolidBooleanPipeline.ComputeBatchUnionMeanDegree(utmBoxes);
-            Assert.True(degOrigin > 1.0 && degOrigin < 15.0, $"UTM fixture should have partial non-zero overlap, got {degOrigin}");
-            Assert.Equal(degOrigin, degUtm);
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class SolidBooleanPipelineTests
+            {
+                [Fact]
+                public void BatchUnion_Predictor_SweepAndPrune_MatchesUtmCenteringBruteForceAndScalesFast()
+                {
+                    // 1. UTM-offset local centering: overlapping rotated elongated boxes translated by UTM offset produce identical non-zero degree
+                    var originBoxes = new List<DMesh3>(16);
+                    var utmBoxes = new List<DMesh3>(16);
+                    Vector3d utm = new Vector3d(632117.25, 5712043.5, 113.75);
+                    Quaterniond q = Quaterniond.AxisAngleD(new Vector3d(0.4, 0.6, 0.69).Normalized, 37);
+                    for (int i = 0; i < 16; ++i) {
+                        DMesh3 b = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(2.0, 0.40, 0.15)), EdgeVertices = 2 }.Generate().MakeDMesh();
+                        MeshTransforms.Rotate(b, Vector3d.Zero, q);
+                        MeshTransforms.Translate(b, new Vector3d(0, i * 0.23, 0));
+                        originBoxes.Add(b);
+                        DMesh3 bu = new DMesh3(b);
+                        MeshTransforms.Translate(bu, utm);
+                        utmBoxes.Add(bu);
+                    }
+                    double degOrigin = SolidBooleanPipeline.ComputeBatchUnionMeanDegree(originBoxes);
+                    double degUtm = SolidBooleanPipeline.ComputeBatchUnionMeanDegree(utmBoxes);
+                    Assert.True(degOrigin > 1.0 && degOrigin < 15.0, $"UTM fixture should have partial non-zero overlap, got {degOrigin}");
+                    Assert.Equal(degOrigin, degUtm);
 
-            // 2. Sweep-and-Prune parity vs exhaustive O(N^2) pairwise checks on mixed clusters, touching/identical-Min boxes, and zero-span coplanar centers
-            var mixed = new List<DMesh3> {
-                Box(new Vector3d(0, 0, 0), 1.0, 1),
-                Box(new Vector3d(0, 0, 0), 1.0, 1),   // identical Min & Max
-                Box(new Vector3d(1, 0, 0), 1.0, 1),   // boundary-touching on X
-                Box(new Vector3d(0.5, 0.2, 0), 1.0, 1),
-                Box(new Vector3d(5, 0, 0), 1.0, 1),
-                Box(new Vector3d(5.2, 0, 0), 1.0, 1),
-                Box(new Vector3d(5.4, 0, 0), 1.0, 1),
-                Box(new Vector3d(20, 0, 0), 1.0, 1)
-            };
-            // Rotate a few to exercise non-symmetric OBB pair normalization (u < v)
-            MeshTransforms.Rotate(mixed[3], mixed[3].CachedBounds.Center, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 29));
-            MeshTransforms.Rotate(mixed[5], mixed[5].CachedBounds.Center, Quaterniond.AxisAngleD(new Vector3d(-2, 1, 1).Normalized, 41));
-            int bruteHits = 0;
-            for (int i = 0; i < mixed.Count; ++i) {
-                for (int j = i + 1; j < mixed.Count; ++j) {
-                    if (SolidBooleanPipeline.ComputeBatchUnionMeanDegree(new List<DMesh3> { mixed[i], mixed[j] }) > 0.0)
-                        bruteHits += 2;
+                    // 2. Sweep-and-Prune parity vs exhaustive O(N^2) pairwise checks on mixed clusters, touching/identical-Min boxes, and zero-span coplanar centers
+                    var mixed = new List<DMesh3> {
+                        Box(new Vector3d(0, 0, 0), 1.0, 1),
+                        Box(new Vector3d(0, 0, 0), 1.0, 1),   // identical Min & Max
+                        Box(new Vector3d(1, 0, 0), 1.0, 1),   // boundary-touching on X
+                        Box(new Vector3d(0.5, 0.2, 0), 1.0, 1),
+                        Box(new Vector3d(5, 0, 0), 1.0, 1),
+                        Box(new Vector3d(5.2, 0, 0), 1.0, 1),
+                        Box(new Vector3d(5.4, 0, 0), 1.0, 1),
+                        Box(new Vector3d(20, 0, 0), 1.0, 1)
+                    };
+                    // Rotate a few to exercise non-symmetric OBB pair normalization (u < v)
+                    MeshTransforms.Rotate(mixed[3], mixed[3].CachedBounds.Center, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 29));
+                    MeshTransforms.Rotate(mixed[5], mixed[5].CachedBounds.Center, Quaterniond.AxisAngleD(new Vector3d(-2, 1, 1).Normalized, 41));
+                    int bruteHits = 0;
+                    for (int i = 0; i < mixed.Count; ++i) {
+                        for (int j = i + 1; j < mixed.Count; ++j) {
+                            if (SolidBooleanPipeline.ComputeBatchUnionMeanDegree(new List<DMesh3> { mixed[i], mixed[j] }) > 0.0)
+                                bruteHits += 2;
+                        }
+                    }
+                    double expectedDeg = (double)bruteHits / mixed.Count;
+                    Assert.True(expectedDeg > 0.0);
+                    Assert.Equal(expectedDeg, SolidBooleanPipeline.ComputeBatchUnionMeanDegree(mixed));
+                    // 2^k scaling bit-identity on Sweep-and-Prune
+                    var scaledLarge = mixed.Select(m => Invariance.Transformed(m, Similarity.Pow2Large)).ToList();
+                    var scaledSmall = mixed.Select(m => Invariance.Transformed(m, Similarity.Pow2Small)).ToList();
+                    Assert.Equal(expectedDeg, SolidBooleanPipeline.ComputeBatchUnionMeanDegree(scaledLarge));
+                    Assert.Equal(expectedDeg, SolidBooleanPipeline.ComputeBatchUnionMeanDegree(scaledSmall));
+
+                    // 3. Sweep-and-Prune performance on 2,000 sparse boxes with local pairs (must stay fast)
+                    var sparse = new List<DMesh3>(2000);
+                    for (int i = 0; i < 2000; ++i)
+                        sparse.Add(Box(new Vector3d(i * 3.0, (i % 7) * 2.5, (i % 5) * 2.5), 1.0, 1));
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    double degSparse = SolidBooleanPipeline.ComputeBatchUnionMeanDegree(sparse);
+                    sw.Stop();
+                    Assert.Equal(0.0, degSparse);
+                    Assert.True(sw.ElapsedMilliseconds < 2000, $"Sweep-and-Prune took {sw.ElapsedMilliseconds} ms on 2000 boxes");
                 }
             }
-            double expectedDeg = (double)bruteHits / mixed.Count;
-            Assert.True(expectedDeg > 0.0);
-            Assert.Equal(expectedDeg, SolidBooleanPipeline.ComputeBatchUnionMeanDegree(mixed));
-            // 2^k scaling bit-identity on Sweep-and-Prune
-            var scaledLarge = mixed.Select(m => Invariance.Transformed(m, Similarity.Pow2Large)).ToList();
-            var scaledSmall = mixed.Select(m => Invariance.Transformed(m, Similarity.Pow2Small)).ToList();
-            Assert.Equal(expectedDeg, SolidBooleanPipeline.ComputeBatchUnionMeanDegree(scaledLarge));
-            Assert.Equal(expectedDeg, SolidBooleanPipeline.ComputeBatchUnionMeanDegree(scaledSmall));
-
-            // 3. Sweep-and-Prune performance on 2,000 sparse boxes with local pairs (must stay fast)
-            var sparse = new List<DMesh3>(2000);
-            for (int i = 0; i < 2000; ++i)
-                sparse.Add(Box(new Vector3d(i * 3.0, (i % 7) * 2.5, (i % 5) * 2.5), 1.0, 1));
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            double degSparse = SolidBooleanPipeline.ComputeBatchUnionMeanDegree(sparse);
-            sw.Stop();
-            Assert.Equal(0.0, degSparse);
-            Assert.True(sw.ElapsedMilliseconds < 2000, $"Sweep-and-Prune took {sw.ElapsedMilliseconds} ms on 2000 boxes");
         }
 
         [Fact]

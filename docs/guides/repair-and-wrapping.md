@@ -83,6 +83,12 @@ if (robust.Apply()) {
 - **Pre-wrap hole fill:** Short boundary loops on the welded surface are filled (`SimpleHoleFiller` for triangles, `MinimalHoleFill` for larger loops) before wrapping so the alpha ball does not leak inside and wrap both sides of a sheet.
 - **Loop filter:** Fills loops with length `<= max(64 * Alpha, 8 * medianEdge)` and `<= 0.25 * diagonal`, and fill area `<= 0.5 * componentArea` (open sheet/bowl rims are left untouched). Inputs without qualifying loops are unchanged bit for bit. Cracks and long rims are still wrapped on both sides.
 - **Thin-shell refusal (`ResultReason = ThinShellWrap`):** Refuses a wrap (`Apply()` returns `false`, keeping the clean shell in `Mesh`) if the wrapped input has a boundary, the wrap volume is `<= 2 * area * offset`, and the input's solid (points with `|winding number| > 0.6` on a `32^3` grid) has more than twice the wrap volume.
+- **Missing volume (`RefuseWrapMissingVolume`, off by default):** openings wider than alpha let the wrap into the body: it then covers both sides of the surface, and the solid is gone. The thin-shell check misses that if a solid part lies beside the skin. With the option a wrap that leaves out more than 5 % of the input's solid is refused (`ResultReason = WrapMissingVolume`).
+  - Before that it is tried with alpha and offset x2, then x4 (`WrapAlphaEscalation`). A wrap that passes at the default alpha is the same bit for bit. The larger alpha can also save an input that is refused as `ThinShellWrap` without the option.
+  - `WrapMissingVolumeShare` is the measured share. It is measured along 2,304 lines per axis through the bounding box, so thin walls count with their volume. A body smaller than 5 % of all solid can still be lost, and NaN means that the input has no solid.
+  - Where parts are repaired one by one (`ClusterCount`) it is the largest share of theirs. Sheets inside a solid make the share a little too small.
+  - An open cup of one sheet counts as solid inside. A wrap that covers the sheet on both sides is then refused.
+  - Between walls that run in mixed directions the input does not say what is solid. Such points do not count.
 - **Scope & limits:** Flat/slightly curved sheets and small solids pass; holed shells and deep bowls are refused. Long open tubes and half-cylinder panels enclose enough winding to trigger this guard if they reach the wrap stage (at defaults, panels are solidified first).
 
 ### Sharp Features on the Wrap (`AlphaWrapSharpFeatures`, `AlphaWrapSharpFeaturesOnSoups`)
@@ -97,7 +103,7 @@ When repair ends in the alpha wrap, `AlphaWrapSharpFeatures = true` (off by defa
 ### Input Orientation, Nesting & Open-Sheet Handling
 
 - **Unwelded or flipped inputs:** When an input has boundary cracks or inconsistent orientation, `Apply()` builds an oriented welded copy once (`MeshRepairOrientation.OrientComponents` + `WindingContouring.OrientedCopy`) as the reference for volume checks (`RepairVolumeIoU`, `ResultVolumeIoU`) and fallback stages (`UsedInput`). Welded, consistently oriented inputs pay only a scan.
-  - Inputs whose triangles do not fit together (stored more than once, or three or more at an edge) can be read a second time. This happens only if the first result is refused or lacks more than 1 % of the input, and the second result is taken only if it is clearly better (`UsedFullReading`). The two points below are about this second reading.
+  - Inputs whose triangles do not fit together (stored more than once, or three or more at an edge) can be read a second time. This happens only if the first result is refused or lacks more than 1 % of the input, and the second result is taken only if it is clearly better (`UsedFullReading`). A loose sheet closer than 1/10,000 of the size to a surface that is still there does not count as lacking; a thin wall that is gone does. The two points below are about this second reading.
   - Triangles that the file stores more than once are dropped first, to one copy (`RepeatedTrianglesDropped` counts them). Copies that face opposite ways stay where they are a sheet without thickness or the face at which two solids touch.
   - Where three or more triangles meet at an edge, eg solids that touch, no triangle is left out, and patches are turned only where that closes the surface better than the directions in the file do. If both sides of a seam fit equally well, the smaller one is turned, which can be the wrong one. If a part stays inside out and the result does not have it, `Apply()` returns `false` with `ResultReason = InsideOutPartLost`.
 - **Whole-mesh orientation (`WindingContouring.OrientedCopy`):** Reverses the whole mesh when its boundary-capped signed volume (each boundary loop capped from its centroid, power-of-two frame) is negative, making orientation frame- and offset-independent even with far-apart open parts. Flat sheets (volume zero within rounding) keep their given orientation. `MeshFidelityMetrics` uses the same rule.
@@ -113,7 +119,7 @@ When repair ends in the alpha wrap, `AlphaWrapSharpFeatures = true` (off by defa
   - A space that stays filled (its wall crosses the result of a coarse fallback, or cannot be closed) makes `Apply()` return `false` with `ResultReason = HollowFilled`; the result stays in `Mesh`. `HollowSpacesFilled` counts them.
   - A gap that is nowhere thicker than 1/100,000 of the body around it (0.001 mm in a body of 100 mm) is at rounding level: it is counted (also in `ThinHollowSpacesFilled`), but does not refuse the result. The thickness is measured at sample points, so a gap that comes to a point can be up to about twice as thick at its thickest place. The body is the connected part of the result that fills the gap, so a separate part far away changes nothing.
   - `RefuseFilledHollows = false` only reports the count. Use it where the outside alone matters, eg for a print.
-  - An inner shell that runs the same way as the solid around it is no hollow space (the nonzero rule above). If the result fills one, `UnclearShellsFilled` counts it, without a refusal.
+  - An inner shell that runs the same way as the solid around it is no hollow space (the nonzero rule above). If the result fills one, `UnclearShellsFilled` counts it, without a refusal. The same holds where the file as given is solid twice (winding number 1.5 or more) and only its welded, oriented copy is empty.
   - *Limits:* a wall whose triangles fall into many loose pieces has no shell to judge, so its space can be filled without a count. A space that is open through two walls of a body (a drilled hole) is part of the outside, not a hollow space.
   - *Limits of the reading:* a body stored with two sides (a second shell on its surface that runs against it) is no hollow space. The winding numbers of two hollow spaces that cross each other, or of one stored twice, are not 0 inside, so they can stay filled without a count.
   - A cancel during this step returns `false`, as in every stage.
@@ -176,7 +182,7 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
 
 `ResultLosses` is a set of flags that says what the result in `Mesh` is known to have lost of the input. It is set after a successful `Apply()` and after a false one that leaves a result; the reason of a false `Apply()` stays in `ResultReason`.
 
-Both flags come from `MarkLostSurface` (on by default; `false` saves its time) and are set where more than 1 % of the input's area (`LostSurfaceMarkShare`) is gone: outside the result's solid and farther from it than 0.1 % of the diagonal of the input's largest part (`LostSurfaceMarkTolerance`). `LostSurfaceShare` is the share of both together, `NaN` if not measured.
+`OuterSurface` and `OpenSurface` come from `MarkLostSurface` (on by default; `false` saves its time) and are set where more than 1 % of the input's area (`LostSurfaceMarkShare`) is gone: outside the result's solid and farther from it than 0.1 % of the diagonal of the input's largest part (`LostSurfaceMarkTolerance`). `LostSurfaceShare` is the share of both together, `NaN` if not measured.
 
 - **`OuterSurface`:** the surface bounded a solid, and that solid is gone too. The typical case is a thin wall that the grid of the solidify fallback does not resolve. Surface that the grid only moved is not counted.
 - **`OpenSurface`:** the surface bounded no solid, eg an open sheet or a fin (`LostOpenSurfaceShare`). No closed result can keep it as it is; give it a thickness first if it is needed.
@@ -186,6 +192,31 @@ Both flags come from `MarkLostSurface` (on by default; `false` saves its time) a
 - **It does not say which result would be right.** In a file whose triangles disagree in orientation, a wall can count as an open sheet; so can a wall thinner than about 2e-9 of the scene's diagonal, beside a very far part.
 - **Cost:** about 5 % of the repair's time (median of 120 real files; one in ten above 15 %, and a clean input that is passed through takes about a quarter longer, a few ms), a copy of the input and one lost-area report for the triangles that are not in the result unchanged. `Mesh`, `ResultReason` and the other outputs are bit for bit the same with and without it. A cancel during this report ends only the report: `Apply()` keeps its value and `LostSurfaceShare` is `NaN`.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairAndCheckWalls`).
+
+### How much surface is new (`MeasureAddedSurface`)
+
+`MeasureAddedSurface = true` (off by default) sets `AddedSurfaceShare`: the share of the result's area that lies farther than 0.5 % of the diagonal (`AddedSurfaceTolerance`) from the input, eg the lid over an opening. It changes no result. The number describes and does not judge: a closed solid needs new surface wherever the input is open, and whether a lid belongs there depends on the object.
+
+### Try again where surface was lost (`RepairLostSurface`)
+
+`RepairLostSurface = true` (off by default) acts on a successful result that `ResultLosses` marks; it measures the mark itself. Every other result stays bit for bit as it is. Two more attempts are made, and `LostSurfaceAttempt` says which one gave the result:
+
+- **`WithoutVolumeCheck`:** the repaired or exactly resolved mesh that the volume check had refused. It keeps the triangles of the file.
+- **`WrapOfInput`:** the alpha wrap of the input as given, not of its repaired copy, which can lack triangles already. Needs `AlphaWrapFallback`. A wrap that leaves out more than 5 % of the solid is made again with alpha x2 and x4.
+
+An attempt replaces the result only if all of these hold; if both attempts pass, the one with the smaller sum of the shares wins:
+
+- **It is clean and loses at most half as much surface.** Inner walls that end up inside the solid, eg of a room or a bore that was filled, count as lost.
+- **It is at most 1 point worse** in each of four shares of the whole input: missing solid, filled empty space, buried inner walls, added surface.
+- **What the first result has right stays.** Its surface that lies on the input with empty space in front must be within 3 alphas (1 % of the diagonal by default) of the new surface, at every sample. No part of it may be emptied, and no gap, hole or hollow beside it filled. This protects small parts beside large ones.
+
+A result that was taken can carry a third flag, `NarrowSpace`: gaps of the input narrower than alpha, eg between two walls or ribs, are filled. It is set where more than 1 % of the input's surface (`LostSurfaceMarkShare`) is buried deeper than 0.2 % of the diagonal.
+
+- **How often it helps (12-2026, few models):** of 10 new web models that ended in the grid fallback, 8 had lost surface. The option replaced 4: 3 became right and 1 better but in doubt, none worse (blind judge, with cross-sections). The other 4 kept their marked result, so check `ResultLosses` also with the option on.
+- **Not protected:** holes narrower than alpha in a plate thinner than about 1 % of the diagonal can be filled without a flag.
+- **Limits:** a wrap has many more triangles (about 10,000 to 200,000) and rounds edges by its offset. A closed room behind single sheets, eg windows, is filled by a wrap, so there the first result stays. A part that is inside out and overlaps another part reads as a hollow; that also keeps the first result.
+- **Cost:** one to three times the time of the repair again, only for the marked results.
+- **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairKeepingWalls`).
 
 ---
 

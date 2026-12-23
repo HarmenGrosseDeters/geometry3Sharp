@@ -139,53 +139,39 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        static bool CancelledOnce(Func<ExactMeshBoolean> make, Func<ExactMeshBoolean, CancellationTokenSource, Func<bool>> signal, TimeSpan delay, int attempts)
-        {
-            ExactMeshBoolean free = make();
-            Assert.True(free.Compute(), free.Error);
-            for (int k = 0; k < attempts; ++k)
-                if (Attempt(make, free.Result, signal, delay))
-                    return true;
-            return false;
-        }
-
-        static Func<ExactMeshBoolean, CancellationTokenSource, Func<bool>> ArrangementDone =
-            (s, cts) => () => { var a = s.Arrangement; return a != null && a.Output.Count > 0; };
-
         static ExactMeshBoolean SpheresUnion() =>
             new ExactMeshBoolean(Sphere(Vector3d.Zero, 1, 14), Sphere(new Vector3d(0.6, 0.3, 0.2), 0.8, 14), Ops.Union);
 
-        [Fact]
-        public void Cancellation_RightAfterTheArrangement_StopsInTheClassification()
+        // cancelled when a phase has ended: Cancelled with no result, the later phase does not start, and the same instance then computes the free result
+        [Theory]
+        // the arrangement's pieces are all there: the winding numbers of the patches are not computed (the loops skip their work, classify returns)
+        [InlineData("triangulation", "classification.decisions_us")]
+        // the pieces to keep are known: the assembly does not start
+        [InlineData("classification", "assembly")]
+        // in the assembly, and after the rounding repair, which runs to its end
+        [InlineData("assembly.gather_us", "rounding")]
+        [InlineData("rounding", null)]
+        public void Cancellation_InALaterPhase_StopsWithoutResult(string phase, string laterPhase)
         {
-            // the arrangement's pieces are all there, the box trees are built: the winding numbers of the patches are
-            // not computed (the loops skip their work, classify returns), Compute stops with Cancelled and no result
-            // (whether a run is cancelled depends on the scheduler: the outcome of each run is checked, the hit is not asserted)
-            CancelledOnce(SpheresUnion, ArrangementDone, TimeSpan.Zero, 25);
-        }
-
-        [Fact]
-        public void Cancellation_DuringTheAssembly_StopsWithoutResult()
-        {
-            // the box trees are released when the classification is done: the assembly runs from then on
-            Func<ExactMeshBoolean, CancellationTokenSource, Func<bool>> signal = (s, cts) => {
-                bool seen = false;
-                return () => {
-                    var a = s.Arrangement;
-                    if (a == null) return false;
-                    if (a.Trees != null) seen = true;
-                    return seen && a.Trees == null;
-                };
-            };
-            CancelledOnce(SpheresUnion, signal, TimeSpan.Zero, 25); // (see above: the hit is scheduler-dependent, not asserted)
-        }
-
-        [Fact]
-        public void Cancellation_DuringTheRounding_StopsWithoutResult()
-        {
-            // the rounding repair is created before it runs; cancelling while it runs stops Compute after it
-            Func<ExactMeshBoolean, CancellationTokenSource, Func<bool>> signal = (s, cts) => () => s.Rounding != null;
-            CancelledOnce(SpheresUnion, signal, TimeSpan.Zero, 25); // (see above: the hit is scheduler-dependent, not asserted)
+            ExactMeshBoolean free = SpheresUnion();
+            Assert.True(free.Compute(), free.Error);
+            Assert.True(free.PhaseMilliseconds.ContainsKey(phase));
+            Assert.True(laterPhase == null || free.PhaseMilliseconds.ContainsKey(laterPhase));
+            using (var cts = new CancellationTokenSource()) {
+                ExactMeshBoolean s = SpheresUnion();
+                s.Cancellation = cts.Token;
+                s.PhaseNamesForTests = new CancelAtLap(phase, cts);
+                Assert.False(s.Compute());
+                Assert.Equal(Status.Cancelled, s.Status);
+                Assert.Equal("cancelled", s.Error);
+                Assert.Null(s.Result);
+                Assert.True(s.PhaseMilliseconds.ContainsKey(phase));
+                Assert.True(laterPhase == null || s.PhaseMilliseconds.ContainsKey(laterPhase) == false);
+                s.PhaseNamesForTests = null;
+                s.Cancellation = CancellationToken.None;
+                Assert.True(s.Compute(), s.Error);
+                Assert.Equal("", Invariance.Difference(free.Result, s.Result));
+            }
         }
 
         static (DMesh3, DMesh3) OpenPair() =>
@@ -227,6 +213,37 @@ namespace geometry3Sharp.Tests
         {
             // L1 (per-patch decisions, without L2): its search over the patches skips its work once cancelled
             CancelAcrossTheClassification((a, b) => new ExactMeshBoolean(a, b, Ops.Union) { AllowOpenMeshes = true, TracedOpenWinding = false, PerPatchOpenWinding = true });
+        }
+
+        // cancelled right before the loop of the open winding numbers: it skips every piece, and classify returns before the
+        // numbers are read (they are all missing); per piece, per patch (L1) and with carried rays (L2)
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        public void Cancellation_AtTheOpenWindingLoop_StopsBeforeTheNumbersAreRead(bool traced, bool perPatch)
+        {
+            (DMesh3 a, DMesh3 b) = OpenPair();
+            Func<ExactMeshBoolean> make = () => new ExactMeshBoolean(a, b, Ops.Union) { AllowOpenMeshes = true, TracedOpenWinding = traced, PerPatchOpenWinding = perPatch };
+            ExactMeshBoolean free = make();
+            Assert.True(free.Compute(), free.Error);
+            Assert.True(free.Result.TriangleCount > 0);
+            using (var cts = new CancellationTokenSource()) {
+                ExactMeshBoolean s = make();
+                s.Cancellation = cts.Token;
+                int calls = 0;
+                s.OpenWindingStartForTests = () => { calls++; cts.Cancel(); };
+                Assert.False(s.Compute());
+                Assert.Equal(1, calls);
+                Assert.Equal(Status.Cancelled, s.Status);
+                Assert.Equal("cancelled", s.Error);
+                Assert.Null(s.Result);
+                Assert.False(s.PhaseMilliseconds.ContainsKey("classification.open_us"));
+                s.OpenWindingStartForTests = null;
+                s.Cancellation = CancellationToken.None;
+                Assert.True(s.Compute(), s.Error);
+                Assert.Equal("", Invariance.Difference(free.Result, s.Result));
+            }
         }
 
         // ---------------------------------------------------------------- the filters

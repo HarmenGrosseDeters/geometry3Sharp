@@ -53,10 +53,10 @@ namespace geometry3Sharp.Tests
         }
 
         // as g3cli remesh (20 passes, smoothing 0.5, projection, 30 degree creases, min_quality 0.2)
-        static DMesh3 Remesh(DMesh3 input, double target, Func<Vector3d, double> field, bool parallel = true, bool prevent = false, bool pro = false)
+        static DMesh3 Remesh(DMesh3 input, double target, Func<Vector3d, double> field, bool parallel = true, bool prevent = false, bool pro = false, bool gaps = true)
         {
             DMesh3 mesh = new DMesh3(input);
-            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0, KeepNarrowGaps = gaps };
             r.SmoothSpeedT = 0.5; r.MinTriangleQuality = 0.2; r.PreventSelfIntersections = prevent;
             r.EnableParallelSmooth = r.EnableParallelProjection = parallel;
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
@@ -127,11 +127,11 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ThinTube_KeepsTheVolume()
         {
-            // wall 0.1, target 0.8: without the field the walls fold through each other (volume 0.23 x, hundreds of pairs
+            // wall 0.1, target 0.8: without the field (and without KeepNarrowGaps, which keeps this tube too) the walls fold through each other (volume 0.23 x, hundreds of pairs
             // in the benchmark); with edges at the wall thickness the volume and the surface stay
             DMesh3 input = Tube(32, 4, 1, 0.1, 3);
             double v0 = Volume(input);
-            DMesh3 without = Remesh(input, 0.8, null);
+            DMesh3 without = Remesh(input, 0.8, null, gaps: false);
             Assert.True(Math.Abs(Volume(without) / v0 - 1) > 0.2, $"without the field: volume {Volume(without) / v0} x");
             var field = RemeshSizing.FromWallThickness(input, 1.0);
             Assert.NotNull(field);

@@ -100,7 +100,8 @@ namespace g3
     /// that make no move is capped for the stage (JointExtensionWastedProposals, JointExtensionWastedProbes: about 32 triangles it cannot repair).
     /// The same for a crossing, or a contact the rounding made, that is still left (ConflictSearch, ConflictMoves; docs/design/SAFE_ROUNDING.md
     /// section 9.2): on a thin sheet every single move that removes it makes a crossing with the next triangle, so the vertex moves together
-    /// with a corner of that crossing, as one edit of the same rule.
+    /// with a corner of that crossing, as one edit of the same rule. What even that leaves, degenerate triangles included, is tried with up to
+    /// eight vertices around the defect moved at once (MeshRoundingRepairJointSample.cs, JointSampleRepairs; section 9.5).
     ///
     /// Where defects are left even then, the drift around them is measured (MeshRoundingRepairMeasuredDrift.cs, measured_stage): the carried bounds
     /// add up displacements, and a vertex that slid along a flat crease has used up its bound although the surface has not moved. The distance
@@ -619,7 +620,11 @@ namespace g3
             /// <summary> edited, tiny or thin by the bound, and the edits changed its volume by more than a factor 2 (or its sign) </summary>
             VolumeChanged,
             /// <summary> edited, tiny or thin by the bound, and not measured before the edits (it was neither then): removed as before #1216 </summary>
-            NotMeasured
+            NotMeasured,
+            /// <summary> thinner than ResolutionUlps units in the last place, and put on the wrong side of the surface, or turned over, by the rounding (#3463) </summary>
+            WrongSide,
+            /// <summary> not wrong itself, but it lay inside of a part that was removed, and is on the wrong side of the surface without it: the wall of the hollow space of a thin solid (#3609) </summary>
+            EnclosingPartRemoved
         }
         /// <summary> one closed component that the repair removed (RemovedComponentInfos) </summary>
         public sealed class RemovedComponentInfo
@@ -789,9 +794,17 @@ namespace g3
         /// no self-intersections (also none in an edge where the solid touches itself, RemainingCrossedContacts), no degenerate triangles and no
         /// contacts made by the rounding remain, no component was
         /// kept for ScaleDisparity, the scale is finite (ScaleNotFinite), the coordinates are in the supported range (OutsideRange)
-        /// and no component was removed that its coordinates resolve (RemovedResolvable, #1216)
+        /// and no component was removed that its coordinates resolve (RemovedResolvable, #1216). NotCleanReason names what blocks it
         /// </summary>
         public bool IsClean { get { return RemainingIntersections == 0 && RemainingDegenerate == 0 && RemainingFalseContacts == 0 && crossed_left() == 0 && ScaleDisparity == 0 && ScaleNotFinite == false && OutsideRange == false && RemovedResolvable == 0; } }
+
+        /// <summary> the same settings and counts, for a copy of the mesh </summary>
+        internal MeshRoundingRepair WithMesh(DMesh3 mesh)
+        {
+            var r = (MeshRoundingRepair)MemberwiseClone();
+            r.Mesh = mesh;
+            return r;
+        }
 
         public MeshRoundingRepair(DMesh3 mesh)
         {
@@ -1230,6 +1243,9 @@ namespace g3
             JointSearchProposals = 0;
             ConflictMoves = 0;
             ConflictSearchProposals = 0;
+            JointSampleRepairs = JointSampleMoves = 0;
+            JointSampleProposals = 0;
+            JointSampleLastTry = -1;
             InitialCrossedContacts = RemainingCrossedContacts = CrossedAtOpenParts = ContactOrderMoves = 0;
             SheetsMayCross = false;
             JointProbes = 0;
@@ -1531,10 +1547,17 @@ namespace g3
             // the bound if all its edges are longer, but the surface hardly moves
             if (NoCornerRemovalOnThisThread == false && MaxPasses > 0 && SearchWithoutPasses == false && bad.Count > 0)
                 corner_stage(ref pairs, ref bad);
+            // and what none of the stages above removes: several vertices around a defect moved at once (MeshRoundingRepairJointSample.cs)
+            if (ConflictSearch && NoConflictSearchOnThisThread == false && NoJointSampleOnThisThread == false && MaxPasses > 0 && stopped == false
+                && (pairs.Count > 0 || (bad.Count > 0 && (JointSampleDegenerateOnly || (InitialFalseContacts > 0 && false_contacts().Count > 0)))))
+                joint_sample_stage(ref pairs, ref bad);
             // edges where the solid touches itself with the sheets crossed in the edge: repaired in a result that is clean otherwise, only counted
             // where degenerate triangles are left (a caller can accept those, OnlyResiduesBlock)
             if (PointIdF != null && atPosition != null && pairs.Count == 0 && false_contacts().Count == 0)
                 contact_order_stage(bad.Count == 0);
+            // thin parts on the wrong side of the surface: also where nothing was found to repair, but not where parts still cross
+            if (RemoveMisplacedParts && KeepMisplacedPartsOnThisThread == false && pairs.Count == 0 && crossed_left() == 0 && remove_misplaced_parts() > 0)
+                bad = degenerate_triangles();
             // (a measurement never asked for: dropped with its copy; with CheckOnThisThread taken now and compared)
             if (check)
                 measure_now();
@@ -7631,8 +7654,8 @@ namespace g3
 
         /// <summary>
         /// the last resort for a crossing that is left after everything else (#2978: thin sheets of nearly coplanar inputs): a corner u of
-        /// the crossing moves together with a corner w of a crossing that the move of u alone would make instead. A result that has no crossing
-        /// and no contact left without it is the same with it, bit for bit. False by default (output as before); ExactMeshBoolean sets it from
+        /// the crossing moves together with a corner w of a crossing that the move of u alone would make instead; then, for a crossing or a
+        /// degenerate triangle still left, several vertices around it at once (JointSampleRepairs). A clean result is the same with it, bit for bit. False by default (output as before); ExactMeshBoolean sets it from
         /// its RoundingConflictSearch
         /// </summary>
         public bool ConflictSearch = false;
@@ -8578,7 +8601,8 @@ namespace g3
         // they lie near a coordinate plane; the residues of an earlier rounding in a chain are as thick as its drift). Untouched components go as before (#1067):
         // those of numerically zero volume (thickness 2 |V| / area below the ulp of the largest coordinate, any orientation,
         // whatever encloses them) and tiny ones that are inside out and enclosed by nothing (a residue). Called only when the
-        // repair edited or found something: a mesh with nothing to repair keeps such components (reported by NotCleanReason).
+        // repair edited or found something: a mesh with nothing to repair keeps such components (reported by NotCleanReason),
+        // but for those of a Boolean result that lie on the wrong side of the surface (remove_misplaced_parts).
         // Every removed component is listed in RemovedComponentInfos
         [MethodImpl(JitHints.Optimize)]
         int remove_tiny_components(List<int> bad, List<Index2i> pairs)
@@ -8608,7 +8632,6 @@ namespace g3
                         inContact[v] = true;
                 }
             }
-            int count = 0;
             // the components to remove, decided first and removed after the loop: removing a closed component changes no
             // other component, so the decisions are the same as when removing on the way (and in the same order).
             // before1216: what the rule before #1216 would remove (every edited tiny or thin component), for KeepWhenEmptied
@@ -8781,21 +8804,8 @@ namespace g3
                 int triangles = 0;
                 foreach (int[] comp in all)
                     triangles += comp.Length;
-                if (triangles == Mesh.TriangleCount) {
-                    // (the first guard is equivalent: a component kept in the loop for its volume has triangles that are not in all, so it never gets here)
-                    if (scaleDisparityLocated == false && all.Count > 0 && all[0].Length > 0) {
-                        AxisAlignedBox3d first = AxisAlignedBox3d.Empty;
-                        foreach (int t in all[0]) {
-                            Index3i tv = Mesh.GetTriangle(t);
-                            first.Contain(pos(tv.a)); first.Contain(pos(tv.b)); first.Contain(pos(tv.c));
-                        }
-                        scaleDisparityAt = first.Center;
-                        scaleDisparityLocated = true;
-                    }
-                    ScaleDisparity += all.Count;
-                    KeptWhenEmptied += all.Count;
-                    return 0;
-                }
+                if (triangles == Mesh.TriangleCount)
+                    return keep_all(all);
             }
             if (inverted != null) {
                 // (the nesting is judged on the mesh without the edited components that go, as they are removed before: a
@@ -8831,6 +8841,41 @@ namespace g3
                     }
                 }
             }
+            // (after the inverted residues: they are judged against the parts removed so far, as before #3609)
+            add_enclosed_parts(remove, infos);
+            // (the rule of KeepWhenEmptied also where only what lay inside of the removed parts was left)
+            if (KeepWhenEmptied && remove.Count > 0) {
+                int triangles = 0;
+                foreach (int[] comp in remove)
+                    triangles += comp.Length;
+                if (triangles == Mesh.TriangleCount)
+                    return keep_all(remove);
+            }
+            return remove_components(remove, infos);
+        }
+
+        // KeepWhenEmptied: all, every component of the mesh, would go; nothing goes, and each is counted as ScaleDisparity
+        int keep_all(List<int[]> all)
+        {
+            // (the first guard is equivalent: a component kept in the loop for its volume has triangles that are not in all, so it never gets here)
+            if (scaleDisparityLocated == false && all.Count > 0 && all[0].Length > 0) {
+                AxisAlignedBox3d first = AxisAlignedBox3d.Empty;
+                foreach (int t in all[0]) {
+                    Index3i tv = Mesh.GetTriangle(t);
+                    first.Contain(pos(tv.a)); first.Contain(pos(tv.b)); first.Contain(pos(tv.c));
+                }
+                scaleDisparityAt = first.Center;
+                scaleDisparityLocated = true;
+            }
+            ScaleDisparity += all.Count;
+            KeptWhenEmptied += all.Count;
+            return 0;
+        }
+
+        // removes the components and lists them; the number of triangles removed
+        int remove_components(List<int[]> remove, List<RemovedComponentInfo> infos)
+        {
+            int count = 0;
             for (int i = 0; i < remove.Count; ++i) {
                 removedFrom.Add(componentOf[Mesh.GetTriangle(remove[i][0]).a]);
                 foreach (int t in remove[i])

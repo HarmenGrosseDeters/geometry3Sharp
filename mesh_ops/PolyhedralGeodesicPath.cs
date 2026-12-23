@@ -292,22 +292,23 @@ namespace g3
         // the detour of its whole opened interval, although the vertex it reaches is hit by a real ray. So where xiV is large, the path to the vertex is traced back to the next
         // vertex, whose own bound is known (ascending distances), and its length bounds the true distance. A trace that fails changes nothing. An edge bounds both errors: the true
         // distances of its ends differ by at most its length
-        void LimitByPaths()
+        void LimitByPaths(bool finished = true)     // (finished false, at a stop: only the bound for too short, which holds at any time; cov holds only for vertices that no later window lowers)
         {
             List<int> large = null;
             for (int v = 0; v < dist.Length; ++v)
-                if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity && Math.Max(xiV[v], cov[v]) > PathLimit * extent) (large ?? (large = new List<int>())).Add(v);
+                if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity && (finished ? Math.Max(xiV[v], cov[v]) : xiV[v]) > PathLimit * extent) (large ?? (large = new List<int>())).Add(v);
             if (large == null) return;
             large.Sort((a, b) => dist[a] != dist[b] ? dist[a].CompareTo(dist[b]) : a.CompareTo(b));
             var pts = new List<SurfacePathPoint>(); var fcs = new List<int>();
             foreach (int v in large) {
                 double most = xiV[v] > PathLimit * extent ? PathToNextVertex(v, pts, fcs) : double.PositiveInfinity, least = 0;
+                if (AbsorbCopies) most = Math.Min(most, upper[v] * (1 + 4 * Eps));        // (another window's bound can be smaller than that of the one whose value stayed)
                 foreach (int e in Mesh.VtxEdgesItr(v)) {        // (an edge is a path too: next to a needle the neighbour is close)
                     Index2i ev = Mesh.GetEdgeV(e); int u = ev.a == v ? ev.b : ev.a;
                     if (!(dist[u] <= maxDistU && dist[u] < double.PositiveInfinity)) continue;
                     most = Math.Min(most, AddLength(dist[u] + xiV[u], elen[e])); least = Math.Max(least, dist[u] - AddLength(cov[u], elen[e]));
                 }
-                xiV[v] = Math.Min(xiV[v], Math.Max(0, most - dist[v]) + cEps); cov[v] = Math.Min(cov[v], Math.Max(0, dist[v] - least) + cEps);
+                xiV[v] = Math.Min(xiV[v], Math.Max(0, most - dist[v]) + cEps); if (finished) cov[v] = Math.Min(cov[v], Math.Max(0, dist[v] - least) + cEps);
             }
         }
         internal const double PathLimit = 1e-8;

@@ -769,21 +769,14 @@ namespace geometry3Sharp.Tests
             var small = MakeTerrain(12, withHeights: false);
             var freshSmall = MemoryCompactionHash.Of(new ConstrainedDelaunayMesh2 { MaxThreads = 0 }.Compute(small));
             var midInst = new ConstrainedDelaunayMesh2 { MaxThreads = 0 };
-            bool sawAggregate = false;
-            bool canceled = false;
-            for (int attempt = 0; attempt < 5 && !canceled; ++attempt) {
-                using var midCts = new CancellationTokenSource();
-                midCts.CancelAfter(1 + attempt);
-                try {
-                    _ = midInst.Compute(largeCoast, midCts.Token);
-                } catch (AggregateException) {
-                    sawAggregate = true;
-                } catch (OperationCanceledException) {
-                    canceled = true;
-                }
+            // (cancelled after the partition of the points: the parallel leaves see it)
+            using (var midCts = new CancellationTokenSource()) {
+                int calls = 0;
+                midInst.LeavesStartForTests = () => { ++calls; midCts.Cancel(); };
+                Assert.ThrowsAny<OperationCanceledException>(() => midInst.Compute(largeCoast, midCts.Token));
+                Assert.Equal(1, calls);
+                midInst.LeavesStartForTests = null;
             }
-            Assert.False(sawAggregate);
-            Assert.True(canceled, "Expected mid-run cancellation to fire on 65,536-point coastline.");
 
             var smallAfter = midInst.Compute(small);
             Assert.False(ConstrainedDelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);

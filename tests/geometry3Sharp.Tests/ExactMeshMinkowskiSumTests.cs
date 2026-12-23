@@ -1091,7 +1091,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(BitConverter.DoubleToInt64Bits(a.z), BitConverter.DoubleToInt64Bits(b.z));
             }
 
-            // Class 7: mid-run cancellation during Sphere3Generator_NormalizedCube (far more than 10 ms of work) and recovery on reuse.
+            // Class 7: mid-run cancellation, right after the convexity check, and recovery on reuse.
             DMesh3 sph = new Sphere3Generator_NormalizedCube { Radius = 5, EdgeVertices = 40 }.Generate().MakeDMesh();
             if (MeshMeasurements.VolumeArea(sph, sph.TriangleIndices(), sph.GetVertex).x < 0) sph.ReverseOrientation();
             DMesh3 unitCube = MakeBox(Vector3d.Zero, new Vector3d(1, 1, 1));
@@ -1099,9 +1099,12 @@ namespace geometry3Sharp.Tests
                 reused.MeshA = sph;
                 reused.MeshB = unitCube;
                 reused.Cancellation = cts.Token;
-                cts.CancelAfter(10);
+                reused.PhaseNamesForTests = new CancelAtLap("convexity", cts);
                 Assert.False(reused.Compute());
                 Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Cancelled, reused.Status);
+                Assert.Null(reused.Result);
+                Assert.True(reused.PhaseMilliseconds.ContainsKey("convexity"));
+                reused.PhaseNamesForTests = null;
             }
             reused.Cancellation = CancellationToken.None;
             reused.MeshA = unitCube;
@@ -1212,11 +1215,14 @@ namespace geometry3Sharp.Tests
             // F1: cancellation while checking a convex operand must return Cancelled, never throw OperationCanceledException.
             DMesh3 denseConvex = MakeConvexIcosphere(1.0, 3);
             using (var cts = new CancellationTokenSource()) {
-                var opCancel = new ExactMeshMinkowskiSum(denseConvex, cube) { Cancellation = cts.Token };
-                cts.CancelAfter(1);
-                bool ok = opCancel.Compute();
-                if (!ok)
-                    Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Cancelled, opCancel.Status);
+                // cancelled after the convexity check: the hull of the vertex sums sees it
+                var opCancel = new ExactMeshMinkowskiSum(denseConvex, cube) {
+                    Cancellation = cts.Token,
+                    PhaseNamesForTests = new CancelAtLap("convexity", cts)
+                };
+                Assert.False(opCancel.Compute());
+                Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Cancelled, opCancel.Status);
+                Assert.Null(opCancel.Result);
             }
 
             // M_drop_hull_cancel killer: ComputeGridHull must propagate HullStatus.Cancelled as OperationCanceledException,
