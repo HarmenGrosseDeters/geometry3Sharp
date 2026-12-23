@@ -111,6 +111,12 @@ static class Program
                 foreach (int v in op.Result.VertexIndices()) { Vector3d p = op.Result.GetVertex(v); mix(p.x); mix(p.y); mix(p.z); }
                 foreach (Index3i t in op.Result.Triangles()) { mix(t.a); mix(t.b); mix(t.c); }
                 row["hash"] = h.ToString("X");
+                // (without the numbering: the sets of vertices and of triangles)
+                Func<IEnumerable<string>, string> set = s => { var l = new List<string>(s); l.Sort(string.CompareOrdinal); ulong q = 14695981039346656037; foreach (string x in l) foreach (char c in x + ";") q = (q ^ c) * 1099511628211; return q.ToString("X"); };
+                Func<int, string> key = v => { Vector3d p = op.Result.GetVertex(v); return BitConverter.DoubleToInt64Bits(p.x).ToString("X") + "," + BitConverter.DoubleToInt64Bits(p.y).ToString("X") + "," + BitConverter.DoubleToInt64Bits(p.z).ToString("X"); };
+                row["vertex_set"] = set(System.Linq.Enumerable.Select(op.Result.VertexIndices(), key));
+                row["triangle_set"] = set(System.Linq.Enumerable.Select(op.Result.Triangles(), t => { var k = new[] { key(t.a), key(t.b), key(t.c) }; int m = 0; for (int i = 1; i < 3; ++i) if (string.CompareOrdinal(k[i], k[m]) < 0) m = i; return k[m] + " " + k[(m + 1) % 3] + " " + k[(m + 2) % 3]; }));
+                row["volume"] = MeshMeasurements.VolumeArea(op.Result, op.Result.TriangleIndices(), op.Result.GetVertex).x;
             }
             row["status"] = op.Status.ToString();
             row["cut_back_corners"] = MiteredOffsetHooks.CutBackCornerCount(op);
