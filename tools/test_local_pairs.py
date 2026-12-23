@@ -51,6 +51,11 @@ class LocalPairsTests(unittest.TestCase):
         answers = [["right", "silent: wrong solid", "refused"], ["not judged"] * 3, ["silent: invalid", "flagged: invalid", "right"]]
         self.assertEqual((2, 6), lp.silent_count([0, 1, 2], lambda r, p: answers[r], "repair"))
 
+    def test_a_mark_of_lost_surface_is_read_from_the_repair(self):
+        self.assertTrue(lp.marked({"paths": {"repair": {"losses_B": "OuterSurface, OpenSurface"}}}))
+        self.assertFalse(lp.marked({"paths": {"repair": {"losses_A": "OpenSurface"}}}))
+        self.assertFalse(lp.marked({"error": "x"}))
+
     def test_the_result_is_pushed_under_the_neutral_identity(self):
         with tempfile.TemporaryDirectory() as d:
             remote, result, work = (os.path.join(d, x) for x in ("remote.git", "result", "work"))

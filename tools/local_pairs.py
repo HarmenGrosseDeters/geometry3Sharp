@@ -141,6 +141,12 @@ def silent_count(rows, verdicts, path):
     return sum(x.startswith("silent") for x in v), len(v)
 
 
+def marked(row):
+    """the repair of one of the two files says that surface of a solid is gone (MeshRobustRepair.Losses.OuterSurface): not silent for a caller who reads it"""
+    r = row.get("paths", {}).get("repair", {})
+    return any("OuterSurface" in str(r.get(k, "")) for k in ("losses_A", "losses_B"))
+
+
 def push(work, result, sha):
     """result/ as the only content of a new branch, committed under a neutral identity"""
     d = os.path.join(work, "upload")
@@ -246,6 +252,8 @@ def main(argv=None):
     for path in ("repair", e.BOTH):
         s, n = silent_count(rows, e.verdicts, path)
         head.append(f"{path}: {s} of {n} judged operations are silently wrong")
+    m, _ = silent_count([r for r in rows if marked(r)], e.verdicts, "repair")
+    head.append(f"repair: of the silently wrong ones, {m} are on a pair where the repair marked lost surface")
     write_lines(os.path.join(result, "summary.txt"), [scrub(l) for l in head + [""] + summary.splitlines()])
     missing = [i for i in sorted(cases) if not done(i)]
     write_lines(os.path.join(result, "commit.txt"), [f"library and scripts {sha}", f"web pairs (objaverse-all) 0 to {a.pairs - 1}, pose random",
