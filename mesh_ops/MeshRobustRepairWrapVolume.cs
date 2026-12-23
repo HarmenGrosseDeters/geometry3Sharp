@@ -27,7 +27,7 @@ namespace gs
         internal const double MaxMissingShare = 0.05;
         internal const double Winding = 0.6;
         internal const double NestedWinding = 1.5;
-        internal const int Grid = 24;
+        internal const int Grid = 48;
         internal const int Pieces = 8;
         // (where in its cell a line runs: not the center, where it would meet the edges of a regular mesh)
         const double LineU = 0.4142, LineV = 0.5772;

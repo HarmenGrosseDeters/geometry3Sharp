@@ -1854,7 +1854,7 @@ namespace gs
             ClusterCount = clusters.Count;
             clusterStageTerm = stageTerm;
             UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = AcceptedAsGiven = ResolvedOpenInput = false;
-            WrapMissingVolumeShare = double.NaN;       // (of the attempt as a whole)
+            double worstShare = double.NaN;       // (of the clusters alone: the attempt as a whole is replaced)
             foreach (MeshRobustRepair c in results) {
                 UsedExactResolve |= c.UsedExactResolve;
                 UsedSolidify |= c.UsedSolidify;
@@ -1862,9 +1862,10 @@ namespace gs
                 UsedInput |= c.UsedInput;
                 AcceptedAsGiven |= c.AcceptedAsGiven;
                 ResolvedOpenInput |= c.ResolvedOpenInput;
-                if (c.WrapMissingVolumeShare > WrapMissingVolumeShare || double.IsNaN(WrapMissingVolumeShare))
-                    WrapMissingVolumeShare = c.WrapMissingVolumeShare;      // (the worst cluster)
+                if (c.WrapMissingVolumeShare > worstShare || double.IsNaN(worstShare))
+                    worstShare = c.WrapMissingVolumeShare;
             }
+            WrapMissingVolumeShare = worstShare;
             ResultReason = "";
             return true;
         }
