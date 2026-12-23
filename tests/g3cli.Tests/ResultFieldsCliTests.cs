@@ -31,6 +31,7 @@ namespace g3cli.Tests
             Assert.Equal(I(b["contacts"]), I(b["counts"]["contacts"]));
             Assert.Equal(0, I(b["rounding"]["initial_false_contacts"]));
             Assert.Equal(0, I(b["rounding"]["remaining_false_contacts"]));
+            Assert.Equal(0, I(b["rounding"]["remaining_crossed_contacts"]));
             Assert.Equal(0, I(b["rounding"]["vertex_removals"]));
             Assert.Null(b["rounding"]["smallest_rejected_drift"]);              // no edit was rejected
             Assert.Null(b["rounding"]["remaining_defect_at"]);
@@ -110,6 +111,58 @@ namespace g3cli.Tests
             Assert.Equal("scale_disparity", S(r["exact_resolve_code"]));
             Assert.StartsWith("scale disparity", S(r["result_reason"]));
             Assert.False(File.Exists(output));
+        }
+
+        [Fact]
+        public void Repair_AndQa_SayThatAnOpenSheetIsLost()
+        {
+            // a cube [-1,1]^3 with an open sheet through its face x = 1: no solid keeps the sheet
+            DMesh3 a = TestMeshes.CubeMesh(Vector3d.Zero);
+            int p = a.AppendVertex(new Vector3d(0.8, 0, -1)), q = a.AppendVertex(new Vector3d(3, 0, -1));
+            int s = a.AppendVertex(new Vector3d(3, 0, 1)), t = a.AppendVertex(new Vector3d(0.8, 0, 1));
+            a.AppendTriangle(p, q, s);
+            a.AppendTriangle(p, s, t);
+            string input = m.Path_("fin.obj");
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, a, WriteOptions.Defaults).code);
+
+            var (exit, r) = Run("repair", input, m.Path_("fin_out.obj"), "--compact");
+            Assert.Equal(0, exit);
+            Assert.Equal(new[] { "open_surface" }, r["result_losses"].AsArray().Select(S));
+            Assert.InRange(D(r["lost_surface_share"]), 0.13, 0.15);                  // 4 of 28.4
+            Assert.Equal(D(r["lost_surface_share"]), D(r["lost_open_surface_share"]));
+            Assert.Contains(r["warnings"].AsArray().Select(S), w => w == "the repair lost open surface (eg a sheet) of the input: " +
+                (100 * D(r["lost_surface_share"])).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of its area");
+
+            (_, r) = Run("qa", input, "--repair-mode", "robust", "--output", m.Path_("fin_qa.obj"), "--compact");
+            Assert.True(B(r["repair_actions"]["succeeded"]));
+            Assert.Equal(new[] { "open_surface" }, r["repair_actions"]["result_losses"].AsArray().Select(S));
+            Assert.Contains(r["warnings"].AsArray().Select(S), w => w.StartsWith("the repair lost open surface"));
+
+            (exit, r) = Run("repair", m.Overlapping, m.Path_("fin_none.stl"), "--compact");
+            Assert.Equal(0, exit);
+            Assert.Empty(r["result_losses"].AsArray());
+            Assert.Equal(0.0, D(r["lost_surface_share"]));
+            Assert.DoesNotContain(r["warnings"].AsArray().Select(S), w => w.StartsWith("the repair lost"));
+        }
+
+        [Fact]
+        public void LossWarning_NamesWhatIsLost()
+        {
+            // a box and a thin closed plate above it that the repair stage drops: surface of a solid
+            DMesh3 a = TestMeshes.CubeMesh(Vector3d.Zero);
+            var plate = TestMeshes.CubeMesh(Vector3d.Zero);
+            MeshTransforms.Scale(plate, 1, 1, 0.002);
+            MeshTransforms.Translate(plate, 0, 0, 1.08);
+            new MeshEditor(a).AppendMesh(plate);
+            var repair = new MeshRobustRepair(a) {
+                RepairF = x => TestMeshes.CubeMesh(Vector3d.Zero), PassThroughCleanParts = false, ExactResolve = false, CheckLostComponents = false, MinVolumeIoU = 0
+            };
+            Assert.True(repair.Apply(), repair.ResultReason);
+            var o = new JsonObject();
+            Commands.AddLosses(o, repair);
+            Assert.Equal(new[] { "outer_surface" }, o["result_losses"].AsArray().Select(S));
+            Assert.Equal(0.0, D(o["lost_open_surface_share"]));
+            Assert.StartsWith("the repair lost surface of a solid (eg a thin wall) of the input: 25", Commands.LossWarning(repair));
         }
 
         [Fact]

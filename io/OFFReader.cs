@@ -23,6 +23,9 @@ namespace g3
         Dictionary<string, int> warningCount = new Dictionary<string, int>();
 
 
+        // white space, NUL and the end-of-file mark of old tools (Ctrl-Z) after the data are not data
+        static readonly char[] padding = new char[] { ' ', '\t', '\r', '\n', '\f', '\v', '\0', '\x1a' };
+
         public IOReadResult Read(BinaryReader reader, ReadOptions options, IMeshBuilder builder)
         {
             return new IOReadResult(IOCode.FormatNotSupportedError, "binary read not supported for OFF format");
@@ -82,6 +85,8 @@ namespace g3
                 return new IOReadResult(IOCode.FileParsingError, "OFF file has no vertex/tri/edge counts");
             nVertexCount = int.Parse(counts[0], CultureInfo.InvariantCulture);
             nTriangleCount = int.Parse(counts[1], CultureInfo.InvariantCulture);
+            if (nVertexCount < 0 || nTriangleCount < 0)
+                return new IOReadResult(IOCode.FileParsingError, "OFF file has a negative vertex or face count");
             //int nEdgeCount = int.Parse(counts[2], CultureInfo.InvariantCulture);
 
 
@@ -153,6 +158,16 @@ namespace g3
             if (ti < nTriangleCount)
                 return new IOReadResult(IOCode.FileParsingError,
                     string.Format("File specified {0} faces but only found {1}", nTriangleCount, ti));
+
+            // data after the declared faces: the counts are too small, or the file is not what its header says
+            string rest;
+            while ((rest = reader.ReadLine()) != null) {
+                string trimmed = rest.Trim(padding);
+                if (trimmed.Length > 0 && trimmed[0] != '#') {
+                    emit_warning("OFF file has data after the declared vertices and faces, which is ignored");
+                    break;
+                }
+            }
 
             builder.AppendNewMesh(false, false, false, false);
             for (int k = 0; k < vertices.Count; k += 3)

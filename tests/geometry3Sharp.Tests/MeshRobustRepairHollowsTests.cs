@@ -935,8 +935,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ACancelDuringThePutBack_IsACancel()
         {
-            // (without the refusal, which would give false too)
-            Func<MeshRobustRepair> repair = () => new MeshRobustRepair(TwoHollows()) { ExactResolve = false, SolidifyResolution = 32, RefuseFilledHollows = false };
+            // (without the refusal, which would give false too, and without the mark of lost surface, where a cancel ends only the mark)
+            Func<MeshRobustRepair> repair = () => new MeshRobustRepair(TwoHollows()) { ExactResolve = false, SolidifyResolution = 32, RefuseFilledHollows = false, MarkLostSurface = false };
             int polls = 0;
             MeshRobustRepair whole = repair();
             whole.CancelF = () => { System.Threading.Interlocked.Increment(ref polls); return false; };
@@ -1067,10 +1067,10 @@ namespace geometry3Sharp.Tests
         public void AGapWithOneThickPlace_IsNotThin(int first)
         {
             // thin at every centre, thick towards one corner of a face: the order of the corners says nothing
-            const double t = 2e-5;
+            const double t = 2e-5;       // (the thick place: 1.3e-4 at the corner, 1.08e-4 where it is asked, 0.93e-4 at most at the centres)
             var gap = new DMesh3();
             foreach (var p in new[] { new Vector2d(-2, -2), new Vector2d(2, -2), new Vector2d(0, 2) })
-                foreach (double z in new[] { -t / 2, t / 2 }) gap.AppendVertex(new Vector3d(p.x, p.y, z + (p.y > 0 && z > 0 ? 1.7e-4 : 0)));
+                foreach (double z in new[] { -t / 2, t / 2 }) gap.AppendVertex(new Vector3d(p.x, p.y, z + (p.y > 0 && z > 0 ? 1.1e-4 : 0)));
             void Tri(int a, int b, int c) { int[] v = { a, b, c }; gap.AppendTriangle(v[first], v[(first + 1) % 3], v[(first + 2) % 3]); }
             Tri(0, 2, 4); Tri(1, 5, 3);
             foreach (var e in new[] { new Index2i(0, 2), new Index2i(2, 4), new Index2i(4, 0) }) { Tri(e.a, e.a + 1, e.b); Tri(e.b, e.a + 1, e.b + 1); }
@@ -1081,6 +1081,29 @@ namespace geometry3Sharp.Tests
                 Vector3d p = gap.GetVertex(v);
                 gap.SetVertex(v, new Vector3d(p.x, p.y, v % 2 == 0 ? -t / 2 : t / 2));
             }
+            Assert.Equal("1 1", Thin(Joined(body, gap), body));
+        }
+
+        [Fact]
+        public void ABentGap_IsAsThinAsItsArms()
+        {
+            // a U in the plane, 2 long and 5e-5 thick: between the arms, outside of the gap, there is much room
+            const double t = 5e-5;
+            var at = new[] { new Vector2d(0, 0), new Vector2d(2, 0), new Vector2d(2, 2), new Vector2d(2 - t, 2), new Vector2d(2 - t, t), new Vector2d(t, t), new Vector2d(t, 2), new Vector2d(0, 2) };
+            var gap = new DMesh3();
+            foreach (double z in new[] { -1.0, 1.0 })
+                foreach (Vector2d p in at) gap.AppendVertex(new Vector3d(p.x, p.y, z));
+            for (int i = 0; i < 8; ++i) {
+                int j = (i + 1) % 8;
+                gap.AppendTriangle(i, 8 + j, j);
+                gap.AppendTriangle(i, 8 + i, 8 + j);
+            }
+            foreach (Index3i c in new[] { new Index3i(4, 1, 2), new Index3i(4, 2, 3), new Index3i(5, 0, 1), new Index3i(5, 1, 4), new Index3i(5, 6, 7), new Index3i(5, 7, 0) }) {
+                gap.AppendTriangle(c.a, c.b, c.c);
+                gap.AppendTriangle(8 + c.a, 8 + c.c, 8 + c.b);
+            }
+            Assert.True(gap.IsClosed());
+            DMesh3 body = Box(0, 5, 4);
             Assert.Equal("1 1", Thin(Joined(body, gap), body));
         }
 
@@ -1102,6 +1125,24 @@ namespace geometry3Sharp.Tests
             r.Mesh = Joined(Box(0, 5, 6), Ball(2.5, 2, false), Ball(-2.5, 1, true), Box(5, 1, 3));
             Check(0, 1, r);
             Assert.False(r.HollowsAskedTwice || r.HollowSpacesPutBack);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AShellThatSticksOutALittle_IsStillLookedAt(bool sameWay)
+        {
+            // at each side of the body, a sixteenth of each shell is outside
+            var input = Joined(Box(0, 5, 6), Diagonal());
+            foreach (Vector3d side in new[] { Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ, -Vector3d.AxisX, -Vector3d.AxisY, -Vector3d.AxisZ }) {
+                for (int k = 0; k < 4; ++k) {
+                    Vector3d along = side.Cross(new Vector3d(side.y, side.z, side.x));
+                    DMesh3 shell = Bar(4.125 * side + (k < 2 ? 2 : -2) * along + (k % 2 == 0 ? 2 : -2) * side.Cross(along), new Vector3d(1, 1, 1));
+                    if (sameWay == false) shell.ReverseOrientation();
+                    MeshEditor.Append(input, shell);
+                }
+            }
+            Assert.Equal(sameWay ? "0 24" : "24 0", Count(input, Box(0, 9, 2)));
         }
 
         [Fact]
