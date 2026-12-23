@@ -25,7 +25,7 @@ namespace gs
         /// missing then (the thin edge of a wedge) at down to a sixty-fourth of it. A
         /// result is kept only if it is closed and manifold, no worse in SelfIntersectionFree and degenerate triangles, its BandDeviation is within the tolerance or
         /// no larger than before, and MissingBound is lower (or as high with less missing). Changes the output only where SurfaceComplete is
-        /// false without it, and takes about twice the time there. Needs CheckMissingSurface: without it nothing is repaired. A part can still stay missing (thinner than the finest cells, or too large for the limit on their number): see SurfaceComplete.
+        /// false without it, and takes 2 to 3 times the time there in total. Needs CheckMissingSurface: without it nothing is repaired. A part can still stay missing (thinner than the finest cells, or too large for the limit on their number): see SurfaceComplete.
         /// </summary>
         public bool RefineMissingSurface = true;
         bool RepairsMissing { get { return CheckMissingSurface && RefineMissingSurface; } }
@@ -58,7 +58,8 @@ namespace gs
         // normal to the input there. So the shifted faces, the arcs swept along the edges and the parts of the spheres at the vertices hold all of it. Each is cut
         // into patches; a patch lies in the ball of radius r at its centre. With the distance to the input and to the result 1-Lipschitz, a patch
         //   - is covered, if the result is within tol - r of the centre,
-        //   - holds no point of the offset surface (with a part of depth behind it), if the input is too near at the centre, by more than r,
+        //   - holds no point of the offset surface (with a part of depth behind it), if the input is too near at the centre, by more than r, or one triangle is too near
+        //     at all of its corners (all_near),
         //   - is missing, if its centre is a point of the offset surface farther than tol from the result,
         // and is split otherwise, down to a radius of MissingMinRadius cells, or NearMinRadius (open: neither proven near nor known to be missing). The number of patches
         // grows with 1 / tol^2: a block that has used its share splits only down to CappedMinRadius from there on, and what is not proven then stays open, within the bound.
@@ -118,7 +119,12 @@ namespace gs
                     sided = true;
                 }
                 bool last = size <= (capped ? CappedMinRadius * h : Math.Min(MissingMinRadius * h, tol / 16));
-                bool known = onPatch && sided && input.FindNearestTriangle(y, ad * (1 - 1e-9)) == DMesh3.InvalidID && input.FindNearestTriangle(y2, deep) == DMesh3.InvalidID;
+                // the whole patch is too near to one triangle: y2 (no depth behind the offset surface), or y (nothing of it is on that surface)
+                int at2 = input.FindNearestTriangle(y2, deep);
+                if (at2 != DMesh3.InvalidID && all_near(at2, step, deep, error)) return false;
+                int at = input.FindNearestTriangle(y, ad * (1 - 1e-9));
+                if (at != DMesh3.InvalidID && all_near(at, 0, ad, error)) return false;
+                bool known = onPatch && sided && at == DMesh3.InvalidID && at2 == DMesh3.InvalidID;
                 // (small and beside a larger gap: what it is changes neither the bound nor the answer)
                 bool settled = !known && !last && size <= h / 16 && Largest > 0;
                 if (!known && !last && !settled) return true;
@@ -140,6 +146,22 @@ namespace gs
                 return false;
             }
 
+            // The patch in work: the points of the input under its corners, the directions there, and how far it bulges out of the hull of the corners at |d|.
+            // The distance to a triangle is a convex function, so over the hull it is largest at a corner. Where a face runs nearly parallel to the patch, that decides
+            // it at once; the 1-Lipschitz bound of its radius would split all of it down to the smallest patches (a wavy sheet: 100 million of them)
+            readonly Vector3d[] under = new Vector3d[4], dir = new Vector3d[4];
+            double bulge;
+            void corners(Vector3d f0, Vector3d f1, Vector3d f2, Vector3d f3, Vector3d d0, Vector3d d1, Vector3d d2, Vector3d d3, double bulges)
+            {
+                under[0] = f0; under[1] = f1; under[2] = f2; under[3] = f3; dir[0] = d0; dir[1] = d1; dir[2] = d2; dir[3] = d3; bulge = bulges;
+            }
+
+            // every point of the patch, moved out by up, is nearer to the triangle than dist
+            bool all_near(int tid, double up, double dist, double error)
+            {
+                return hull_near(input.Mesh, tid, under, dir, ad + up, (1 + up / ad) * bulge, dist - (1 + up / ad) * error - slack);
+            }
+
             // the triangle a b c with ab its longest side; u, v: the axes along ab and to c; the rectangle x0 .. x1, y0 .. y1 in them
             public void Face(Vector3d a, Vector3d u, Vector3d v, Vector3d n, double lab, double foot, double height, double x0, double x1, double y0, double y1, double error, bool sided = false)
             {
@@ -151,6 +173,7 @@ namespace gs
                 double x = 0.5 * (x0 + x1), y = 0.5 * (y0 + y1), wx = y / height;
                 bool on = x >= wx * foot && x <= lab - wx * (lab - foot);
                 double dx = x1 - x0, dy = y1 - y0;
+                corners(a + x0 * u + y0 * v, a + x1 * u + y0 * v, a + x0 * u + y1 * v, a + x1 * u + y1 * v, n, n, n, n, 0);
                 if (!open(a + x * u + y * v, n, 0.5 * Math.Sqrt(dx * dx + dy * dy), error, on, ref sided)) return;
                 if (dx >= 2 * dy) { Face(a, u, v, n, lab, foot, height, x0, x, y0, y1, error, sided); Face(a, u, v, n, lab, foot, height, x, x1, y0, y1, error, sided); return; }
                 if (dy >= 2 * dx) { Face(a, u, v, n, lab, foot, height, x0, x1, y0, y, error, sided); Face(a, u, v, n, lab, foot, height, x0, x1, y, y1, error, sided); return; }
@@ -162,6 +185,8 @@ namespace gs
             public void Edge(Vector3d a, Vector3d e, Vector3d n, Vector3d b, double s0, double s1, double t0, double t1, double error, bool sided = false)
             {
                 double s = 0.5 * (s0 + s1), t = 0.5 * (t0 + t1), ds = s1 - s0, dt = ad * (t1 - t0);
+                Vector3d p0 = a + s0 * e, p1 = a + s1 * e, d0 = Math.Cos(t0) * n + Math.Sin(t0) * b, d1 = Math.Cos(t1) * n + Math.Sin(t1) * b;
+                corners(p0, p1, p0, p1, d0, d0, d1, d1, arc_bulge(ad, t1 - t0));
                 if (!open(a + s * e, Math.Cos(t) * n + Math.Sin(t) * b, 0.5 * Math.Sqrt(ds * ds + dt * dt), error, true, ref sided)) return;
                 if (ds >= dt) { Edge(a, e, n, b, s0, s, t0, t1, error, sided); Edge(a, e, n, b, s, s1, t0, t1, error, sided); }
                 else { Edge(a, e, n, b, s0, s1, t0, t, error, sided); Edge(a, e, n, b, s0, s1, t, t1, error, sided); }
@@ -179,11 +204,26 @@ namespace gs
                     if (along > 0) on = false;
                 }
                 if (ad * radius <= 1.5 * tol || ad * radius <= h) {
+                    corners(c, c, c, c, p, q, r, r, cap_bulge(ad, radius));
                     if (!open(c, m, ad * radius, 0, on, ref sided)) return;
                 }
                 Vector3d pq = (p + q).Normalized, qr = (q + r).Normalized, rp = (r + p).Normalized;
                 Vertex(c, spokes, p, pq, rp, sided); Vertex(c, spokes, pq, q, qr, sided); Vertex(c, spokes, rp, qr, r, sided); Vertex(c, spokes, pq, qr, rp, sided);
             }
+        }
+
+        // how far an arc of this angle, and a cap whose points have directions within the chord radius of its middle, lie at most outside of the hull of their corners at |d|
+        internal static double arc_bulge(double ad, double angle) { return ad * angle * angle / 8; }
+        internal static double cap_bulge(double ad, double radius) { return 0.5 * ad * radius * radius; }
+
+        // every point within bulge of the hull of the four points under[i] + reach dir[i] is nearer to the triangle than dist
+        internal static bool hull_near(DMesh3 mesh, int tid, Vector3d[] under, Vector3d[] dir, double reach, double bulge, double dist)
+        {
+            dist -= bulge;
+            if (!(dist > 0)) return false;
+            for (int i = 0; i < 4; ++i)
+                if (!(MeshQueries.TriDistanceSqr(mesh, tid, under[i] + reach * dir[i]) < dist * dist)) return false;
+            return true;
         }
 
         // the unit normal of a triangle with the bound of its rounding error; false: too thin for a normal that is good enough at the distance ad with cells of size h

@@ -450,6 +450,7 @@ Q6 guard & retry ladder (ComputeCore, after first ComputeStages): # mesh_ops/Qua
        copy = RemeshedCopy(caller, 0.5 * s, RemeshedCopyFeatureAngle)  # 20 serial Remesher passes
        run clone with RemeshRetry/RetryAdaptedEdge/RetryAlignCreases = false (RetryFinerScales inherited)
        accept iff Status == Success && RemeshedRefusal == null
+       (opt-in RemeshedCopyKeepsWalls: the same first with a copy made with SeparateSweeps and KeepNarrowGaps; if a run on it is taken and the end is not clean, the run without the option decides)
   4. TryFinerRun (opt-in RetryFinerScales, closed & open/NoFaces):
        for scale in {0.85, 0.7}: run clone at scale * s (with retries 1-3); accept first RemeshedRefusal == null
   5. TryAdaptedRun (opt-in RetryAdaptedEdge, closed & open/NoFaces):

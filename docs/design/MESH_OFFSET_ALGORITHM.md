@@ -434,8 +434,11 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
          faces shifted by |d|, the arcs along the edges between the normals of their two faces, and the spheres at the vertices (directions with no positive part along an edge)
          hold all of it. They are cut into patches of about half a cell, each inside a ball of radius r around its centre y = p + |d| n
   patch: covered  if the result is within tol - r of y
-         empty    if the input is nearer than |d| + step/2 - r' to p + (|d| + step) n, step = 0.02 h, r' = r (1 + step/|d|) (no part of depth step lies behind any of its points), or if y is
-                  on the wrong side of the input (tested once the ball is free of it: an offset inside a second part that touches the first)
+         empty    if the input is nearer than |d| + step/2 - r' to p + (|d| + step) n, step = 0.02 h, r' = r (1 + step/|d|) (no part of depth step lies behind any of its points; along a tip that is as flat as 0.02 : 1 this leaves out up to a cell of its length), or if y is
+                  on the wrong side of the input (tested once the ball is free of it: an offset inside a second part that touches the first), or if the corners of the patch are all
+                  nearer than |d| + step/2 (moved out by step) or |d| to the one triangle nearest to its centre: that distance is convex, so it is largest at a corner; an arc of
+                  angle t bulges out of the hull of its corners by |d| t^2 / 8, a cap of chord radius q by |d| q^2 / 2 (`hull_near`). Without this rule the strip along the rim
+                  of a sheet with nearly parallel sides is split down to h/128: 178 million patches for 116 triangles, now 5 million
          missing  if y itself is a point of the offset surface and farther than tol from the result
          else split; at r <= h/128 (h/1024 where y is within tol) it stays open. A patch of r <= h/16 not farther than one known to be missing is left open too
   work limit: a block that has used 1024 patches for each of its first ones (about one is usual) splits only down to r <= h/16 from there on; cancelling is read every 1024 patches
