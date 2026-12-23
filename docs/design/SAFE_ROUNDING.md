@@ -1535,11 +1535,12 @@ directions and sizes room times powers of two, so a 2^k scale gives the same res
   (the tunnel demo does, and its pinned result moved with the stage on). Set to true it runs without `StrictRounding` too: an unclean result can become clean, or stay unclean and be another mesh; a clean one is the same bit for bit.
 - `SolidBooleanPipeline`: off in every run of the route. After the last step that `AutomaticSteps` allows has failed with `RoundingNotClean` and a crossing or contact was left, the route is run once more with it on (step `ConflictSearch`). If that fails too, the
   first failure is the result.
-- `MeshMiteredOffset`: the same, one last run after its own repeats (`ConflictRuns`).
+- `MeshMiteredOffset`: the same, one last run after its own repeats (`ConflictRuns`), also where only degenerate triangles were left (#2641): the joint sample of 9.5 repairs them. Of 1,033 offsets of
+  generated blocks with a gently waved top 16 needed it, and all 16 succeed and pass the final check (`MeshMiteredOffsetDegenerateLeftTests`).
 - `MeshRobustRepair`, `MeshConvexDecomposition`, `MeshSheetExtension`, `ExactMeshMinkowskiSum`: off, because they go on from an unclean union in another way. `ExactMeshSweptVolume` has no such way (an unclean union is its failure), so it is on.
 
 **Result.** The terrain replay (`benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv --survey`): 6 failed chunks before, 2 after. The two are other causes:
-- A zero-length edge in the neck of a handle (9.1.2): two vertices are not enough, a search with three or four found clean positions.
+- A zero-length edge in the neck of a handle (9.1.2): two vertices are not enough, a search with three or four found clean positions (repaired by 9.5).
 - A chunk whose three booleans are exact to 1e-10 m3 before the repair; the repair contracts an edge of 4.5e-5 m within the bound of 2.0e-4 m, which moves the volume by 6.0e-4 m3, more than the 1e-6 relative the survey check allows.
 
 ### 9.3 Crossed contacts: two sheets that cross in the edge where the solid touches itself (#3379, 2026-12-22)
@@ -1618,6 +1619,37 @@ have results with a small part within the displacement bound of another one.
   grid (1e-9 to 1e-6), none of the Booleans.
 - A part of more than 1000 corners is not judged by its last corner.
 - Two pieces of one component that an edit has separated from each other are not tested against each other.
+
+### 9.5 The joint sample: several vertices at once (#2978, 2026-12-23)
+
+**Why pairs are not enough.** In the neck of a handle (9.1.2) and where three sheets lie close together, two vertices moved together never remove the defect. Measured on known repairs: on the way to one the number of crossings first rises (2 defects, 7 crossings after the
+first vertex, 0 after the last). So neither a search that adds the vertex with the fewest conflicts (tried: 1 of 19 failures repaired) nor a fixed list of triples (stopped at 50 000 evaluations) finds it.
+
+**The rule** (`MeshRoundingRepairJointSample.cs`, `joint_sample_stage`; with `ConflictSearch`):
+- *When:* after the measured drift and the removal of corners (what they repair keeps its bits), before the crossed contacts of 9.3, where a crossing or a degenerate triangle is left. With `RoundingRetryOrders` of the boolean not for degenerate triangles alone: the other edit orders answer those, and a call that they answer keeps its result. Not in a closed component that is inside out.
+- *Proposal:* one corner of the defect and up to 7 more vertices of its triangles and their neighbours. Each moves by its room / 2^j (j from 0 to 7) times a point of the cube [-0.5, 0.5]^3. No boundary vertex, bowtie or hard-fixed vertex.
+- *Choice:* a fixed number sequence (a linear congruential generator that starts at the same state for each defect), no seed from outside.
+- *Accepted:* the first proposal that leaves fewer defects at the moved triangles, and neither more crossings nor more degenerate triangles; no moved vertex on another vertex; every triangle and ghost within the drift bound; no separate part jumped over or taken to the wrong side of the surface (9.4). The mesh is changed only then.
+- *Order:* 512 proposals at every defect first, then the rest of 8 192 at each. At most 50 000 per call, and a quarter of the repair's pair tests as a budget of its own.
+
+**Guarantees.** The drift bound is checked per corner for the state after all moves; the bound of a triangle is the largest of its corners' distances, so it holds after each single move too. Every repair lowers the number of defects, so the stage ends. A 2^k scale gives the same
+result bit for bit (the proposals are the room times numbers of the sequence); serial. A clean result is not touched. A triangle can turn over only if it is not higher than twice the largest move of its corners, which every edit allows.
+
+**Result.** Six pairs of recorded terrain chunks, both differences, turned and shifted, bound 1e-6 (the survey's); every accepted result checked with exact tests of all triangle pairs:
+
+| | runs | not clean before | after |
+|---|---|---|---|
+| recorded position | 12 | 1 | 0 |
+| frames kept aside from the design | 720 | 56 | 31 |
+| generated terrain blocks with 1 to 8 cuts | 32 500 | 26 | 14 |
+
+Where a repair exists, 0.5 to 4 % of the proposals find one. A failing call takes 0.05 s longer (median; at most 1.5 s).
+
+**What is left:**
+- A very small triangle in a neck. With a bound of 1e-6 its corners cannot reach the smallest allowed area (1e-12 of the squared diagonal): the largest triangle with corners that each move r has an area of about 1.3 r^2. With an area limit of 1e-13, 11 of the 14 such cases become clean.
+- A wall of almost no thickness that is not parallel to an axis: its front and back lie about 1e-11 m apart, with different triangles, and cross. A proposal that moves front and back apart along their normal repaired none.
+- A removed small part that counts as real (`RemovedResolvable`): no defect that a move could remove.
+- A small part that is not larger than the displacement bound: a proposal can turn it inside out, as every other edit can. The check of 9.4 does not see that.
 
 ### 9.6 Thin parts that the rounding alone puts on the wrong side (#3463, 2026-12-23)
 

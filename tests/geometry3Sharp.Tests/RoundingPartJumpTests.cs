@@ -432,6 +432,48 @@ namespace geometry3Sharp.Tests
         }
 
         // the winding number by the ray against the one by solid angles; points above and beside corners and edges of the mesh as well
+        // the joint sample (MeshRoundingRepairJointSample.cs) moves several vertices at once: a small part that crosses the top does not go to the wrong side
+        [Fact]
+        public void TheJointSample_TakesNoPartToTheWrongSide()
+        {
+            foreach (bool hollow in new[] { false, true }) {
+                int wrong = 0, refused = 0, repaired = 0;
+                for (int i = 0; i < 12; ++i) {
+                    DMesh3 start = With(Fan(0), new Vector3d(0.05 + 0.02 * i, 0.03, (hollow ? 1 : -1) * (0.008 + 0.001 * i)), hollow);
+                    DMesh3 Run(bool allow, Similarity s, out int left)
+                    {
+                        DMesh3 m = Invariance.Transformed(start, s);
+                        // (no pass: only the state of the repair is set up)
+                        var r = new MeshRoundingRepair(m) { MaxDisplacement = 0.02, RemoveTinyComponents = false, MaxPasses = 0 };
+                        MeshRoundingRepair.AllowPartJumpsOnThisThread = allow;
+                        try {
+                            r.Apply();
+                            left = r.JointSampleForTests();
+                        } finally {
+                            MeshRoundingRepair.AllowPartJumpsOnThisThread = false;
+                        }
+                        refused += r.PartJumpsRefused;
+                        return m;
+                    }
+                    DMesh3 without = Run(true, Similarity.Identity, out int crossings);
+                    if (crossings == 0 && ExactPlaces.Wrong(without) != "")
+                        ++wrong;
+                    DMesh3 with = Run(false, Similarity.Identity, out crossings);
+                    if (crossings > 0)
+                        continue;
+                    ++repaired;
+                    Assert.Equal("", ExactPlaces.Wrong(with));
+                    foreach (Similarity s in Similarity.All().Where(x => x.IsExact)) {
+                        DMesh3 scaled = Run(false, s, out crossings);
+                        Assert.Equal(0, crossings);
+                        Assert.Equal("", Invariance.Difference(with, Invariance.MappedBack(scaled, s)));
+                    }
+                }
+                // (the scenes reach the check, and the stage still repairs with it)
+                Assert.True(wrong > 0 && refused > 0 && repaired > 0, hollow + ": " + wrong + " wrong, " + refused + " refused, " + repaired + " repaired");
+            }
+        }
+
         [Fact]
         public void UpwardCrossings_IsTheWindingNumber()
         {

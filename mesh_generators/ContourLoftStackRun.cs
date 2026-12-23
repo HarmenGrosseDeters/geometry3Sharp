@@ -764,24 +764,75 @@ namespace g3
             var upperRings = outerIsLower ? rings.Skip(1).ToList() : new List<Contour> { K };
             double hLo = sliceHeight[s], hHi = sliceHeight[s + 1];
             var extra = new List<Vector3d>();
+            bool liftedHeight(Vector2d p, out double h)
+            {
+                double dl = DistanceTo(p, lowerRings), du = DistanceTo(p, upperRings);
+                h = hLo + dl / (dl + du) * (hHi - hLo);
+                return dl > 0 && du > 0 && !double.IsInfinity(dl + du) && h > hLo && h < hHi;
+            }
             for (int q = 0; q < map.Length; ++q) {
                 if (map[q] >= 0) continue;
-                double dl = DistanceTo(cm.Vertices[q], lowerRings), du = DistanceTo(cm.Vertices[q], upperRings);
-                if (!(dl > 0 && du > 0) || double.IsInfinity(dl + du)) return false;
-                double h = hLo + dl / (dl + du) * (hHi - hLo);
-                if (!(h > hLo && h < hHi)) return false;
+                if (!liftedHeight(cm.Vertices[q], out double h)) return false;
                 map[q] = vertexPos.Count + extra.Count;
                 extra.Add(Lift(cm.Vertices[q], h));
+            }
+            // A triangle of the mesher whose corners are all contour vertices of one side is flat in that slice plane: it would be
+            // material (or a notch) that no contour of the slice has. Its edges across the region are split at their midpoints, which
+            // get the height of their distances; the triangles on the other side of such an edge are split with it.
+            var side = new int[cm.Vertices.Count];     // 0: mesher vertex, 1: on the outer contour, 2: on an inner one
+            for (int v = 0; v < inp.Points.Count; ++v) side[cm.InputToVertex[v]] = v < K.P2.Length ? 1 : 2;
+            var contourEdges = new HashSet<(int, int)>();
+            foreach (var seg in inp.Segments) contourEdges.Add(edgeKey(cm.InputToVertex[seg.A], cm.InputToVertex[seg.B]));
+            var midpoint = new Dictionary<(int, int), int>();   // split edge -> mesh vertex
+            foreach (var t in cm.Triangles) {
+                if (side[t.a] == 0 || side[t.a] != side[t.b] || side[t.a] != side[t.c]) continue;
+                foreach (var (u, v) in new[] { (t.a, t.b), (t.b, t.c), (t.c, t.a) }) {
+                    var key = edgeKey(u, v);
+                    if (contourEdges.Contains(key) || midpoint.ContainsKey(key)) continue;
+                    Vector2d g = (cm.Vertices[key.Item1] + cm.Vertices[key.Item2]) / 2.0;
+                    if (!liftedHeight(g, out double h)) return false;
+                    midpoint[key] = vertexPos.Count + extra.Count;
+                    extra.Add(Lift(g, h));
+                }
+            }
+            var faces = new List<(int, int, int)>();
+            foreach (var t in cm.Triangles) {
+                int[] p = { map[t.a], map[t.b], map[t.c] };
+                int[] q = { t.a, t.b, t.c };
+                var m = new int[3];     // midpoint of the edge from corner i to corner i + 1, or -1
+                for (int i = 0; i < 3; ++i) if (!midpoint.TryGetValue(edgeKey(q[i], q[(i + 1) % 3]), out m[i])) m[i] = -1;
+                int split = (m[0] < 0 ? 0 : 1) + (m[1] < 0 ? 0 : 1) + (m[2] < 0 ? 0 : 1);
+                if (split == 0) {
+                    faces.Add((p[0], p[1], p[2]));
+                } else if (split == 3) {
+                    faces.Add((p[0], m[0], m[2]));
+                    faces.Add((m[0], p[1], m[1]));
+                    faces.Add((m[2], m[1], p[2]));
+                    faces.Add((m[0], m[1], m[2]));
+                } else {
+                    // turn the triangle so that edge 0 is split and, with two, edge 2 is the whole one
+                    int r = 0;
+                    while (m[r] < 0 || (split == 2 && m[(r + 2) % 3] >= 0)) ++r;
+                    int a = p[r], b = p[(r + 1) % 3], c = p[(r + 2) % 3], ab = m[r], bc = m[(r + 1) % 3];
+                    if (split == 1) {
+                        faces.Add((a, ab, c));
+                        faces.Add((ab, b, c));
+                    } else {
+                        faces.Add((ab, b, bc));
+                        faces.Add((a, ab, bc));
+                        faces.Add((a, bc, c));
+                    }
+                }
             }
             vertexPos.AddRange(extra);
             // the roof of the lower contour's solid faces up (a branch); the underside of the upper contour's solid faces down (a merge); holes flip
             bool faceUp = outerIsLower == ((depth & 1) == 0);
-            foreach (var t in cm.Triangles) {
-                int a = map[t.a], b = map[t.b], c = map[t.c];
+            foreach (var (a, b, c) in faces)
                 tris.Add(faceUp ? new Index3i(a, b, c) : new Index3i(a, c, b));
-            }
             return true;
         }
+
+        static (int, int) edgeKey(int u, int v) => u < v ? (u, v) : (v, u);
 
         static double DistanceTo(Vector2d p, List<Contour> rings)
         {
