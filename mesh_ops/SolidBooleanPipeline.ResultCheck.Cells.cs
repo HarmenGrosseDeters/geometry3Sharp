@@ -16,7 +16,7 @@ namespace gs
             internal sealed class Cells
             {
                 /// <summary> no more halving where it would give more cubes, or more pairs of a cube and a triangle that may meet </summary>
-                internal const int MaxCells = 1 << 13, MaxPairs = 1 << 21;
+                internal const int MaxCells = 1 << 16, MaxPairs = 1 << 21;
                 const int MaxLevels = 24;
 
                 public double Size;
