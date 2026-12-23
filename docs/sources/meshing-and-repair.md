@@ -30,6 +30,22 @@ The funnel (shortest path through a sequence of triangles, with an apex and two 
 
 ---
 
+## 2D straight skeleton and roof generation (`StraightSkeleton2d`, `PolygonRoofGenerator`, `StraightSkeleton2dKernel`)
+
+Implemented strictly from published academic papers and own exact-algebraic derivations; no third-party implementation was read or ported. In particular, CGAL's `Straight_skeleton_2` (GPL), GEOS (LGPL), Triangle / Triangle.NET, and Surfer / Surfer2 were never opened. Design and verification details: [design/STRAIGHT_SKELETON_2D.md](../design/STRAIGHT_SKELETON_2D.md).
+
+| Part | Source |
+|---|---|
+| Straight skeleton definition, roof model (height equals perpendicular distance to each input edge line), monotone faces, and shrinking wavefront for polygons with holes | O. Aichholzer, F. Aurenhammer, D. Alberts, B. Gärtner, *A Novel Type of Skeleton for Polygons*, J. Universal Computer Science 1(12), 1995; O. Aichholzer, F. Aurenhammer, *Straight Skeletons for General Polygonal Figures in the Plane*, COCOON 1996 (LNCS 1090), pp. 117–126 |
+| Event-driven SLAV (Sets of Lists of Active Vertices) wavefront formulation and analysis of its known bugs (reflex-reflex collisions, phantom splits, simultaneous multi-way events, wrong split-edge selection) | P. Felkel, Š. Obdržálek, *Straight Skeleton Implementation*, SCCG 1998, pp. 210–218; M. Tănase, R. C. Veltkamp, *Polygon Decomposition Based on the Straight Line Skeleton*, SoCG 2003, pp. 58–67 |
+| Exact multi-way simultaneous event clustering, cyclic wavefront reconnection around a simultaneous vertex, and roof-plane event formulation (no triangulation-maintained kinetic wavefront) | S. Huber, M. Held, *Theoretical and Practical Results on Straight Skeletons of Polygons with Holes*, SoCG 2011, pp. 171–178; S. Huber, M. Held, *A Fast Straight-Skeleton Algorithm Based on Generalized Motorcycle Graphs*, IJCGA 22(5), 2012, pp. 471–498; P. Palfrader, M. Held, S. Huber, *On Computing Straight Skeletons by Means of Kinetic Triangulations*, ESA 2012 (LNCS 7501), pp. 766–777 |
+| Exact zero-test of sums of square roots via square-class reduction and linear independence over $\mathbb{Q}$ (used when certified `ExactInterval` and Stage-0 128-bit bounds straddle zero) | A. S. Besicovitch, *On the linear independence of fractional powers of integers*, J. London Math. Soc. s1-15(1), 1940, pp. 3–6; own formulation of the power-of-two / Sterbenz roof-plane representation, 128-bit cached square-root Stage-0 fast-exact filter, and adaptive `IntegerSqrt` interval refinement |
+| Simple-polygon ear-clipping with exact two-phase diagonal flipping (area-floor rescue + area-guarded Delaunay `InCircle`), optimal $O(n^3)$ max-min-area polygon triangulation DP fallback, and hole-to-outer bridging for bottom/flat-top caps | G. T. Klincsek, *Minimal triangulations of polygonal domains*, Annals of Discrete Mathematics 9, 1980, pp. 121–123; D. Eberly, *Triangulation by Ear Clipping* (visibility-vertex hole bridging, algorithm description only, no code read); own certified `<= 4*Slope*ulp + 2*ulp` internal micro-edge contraction |
+
+Patent check: the foundational straight skeleton and SLAV wavefront algorithms were published in 1995–1998 and Klincsek's DP in 1980, so any patents on them have expired by age; Huber & Held (2011/2012) is academic literature and no patent search hit is known (2026-12-22, not a formal patent database search).
+
+---
+
 ## Willmore fairing
 
 K. Crane, U. Pinkall and P. Schröder, *Robust Fairing via Conformal Curvature Flow*, ACM TOG 32(4), 2013. The authors describe a curvature-space formulation with fixed connectivity. The ring-torus study uses its own restricted radius descent and the library's mixed-area curvature estimator. [Authors’ publication summary](https://www.cs.cmu.edu/~kmcrane/Projects/ConformalWillmoreFlow/)

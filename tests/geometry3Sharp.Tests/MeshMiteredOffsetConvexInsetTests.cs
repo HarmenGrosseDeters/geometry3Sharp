@@ -129,27 +129,39 @@ namespace geometry3Sharp.Tests
             Assert.False(fileOrder.ConvexInsetFellBack);
         }
 
-        // MaxPieces = 100000 refuses the general path at 8 slices already (25 thousand pieces at 8, 1.5 million at 32): on master every size here is BudgetExceeded
-        [Theory]
-        [InlineData(32)]
-        [InlineData(64)]
-        [InlineData(128)]
-        public void NeedleCone_TakesTheFastPath_InMilliseconds_AndIsAnInsetOfTheCone(int slices)
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+MeshMiteredOffsetConvexInsetTests.`) still select them
+        public class WallClock
         {
-            DMesh3 cone = NeedleCone(slices);
-            var sw = Stopwatch.StartNew();
-            // (#2842: with 128 slices the fast path falls back in the canonical input order, in the file order it does not: this case keeps the file order until the weld is fixed)
-            var op = new MeshMiteredOffset { Mesh = cone, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05, MaxPieces = 100000, CanonicalInputOrderEnabled = slices < 128 };
-            Assert.True(op.Compute(), op.Error);
-            double seconds = sw.Elapsed.TotalSeconds;
-            output.WriteLine($"{slices} slices: {seconds:F3} s, {op.Result.TriangleCount} triangles");
-            Assert.True(seconds < 5, "seconds " + seconds);
-            Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, op.Status);
-            AssertClosedManifoldFinite(op.Result, "cone " + slices);
-            Assert.Equal(cone.TriangleCount, op.PolyhedraCount);
-            AssertInsetOfConvex(cone, op.Result, 0.05, 1e-5, "cone " + slices);
-            // the inset is inside the cone, smaller than it by about the shell: the volume of the cone minus the volume of the shell it lost
-            Assert.InRange(Invariance.Volume(op.Result) / Invariance.Volume(cone), 0.5, 0.95);
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class MeshMiteredOffsetConvexInsetTests
+            {
+                readonly ITestOutputHelper output;
+                public MeshMiteredOffsetConvexInsetTests(ITestOutputHelper output) { this.output = output; }
+
+                // MaxPieces = 100000 refuses the general path at 8 slices already (25 thousand pieces at 8, 1.5 million at 32): on master every size here is BudgetExceeded
+                [Theory]
+                [InlineData(32)]
+                [InlineData(64)]
+                [InlineData(128)]
+                public void NeedleCone_TakesTheFastPath_InMilliseconds_AndIsAnInsetOfTheCone(int slices)
+                {
+                    DMesh3 cone = NeedleCone(slices);
+                    var sw = Stopwatch.StartNew();
+                    // (#2842: with 128 slices the fast path falls back in the canonical input order, in the file order it does not: this case keeps the file order until the weld is fixed)
+                    var op = new MeshMiteredOffset { Mesh = cone, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05, MaxPieces = 100000, CanonicalInputOrderEnabled = slices < 128 };
+                    Assert.True(op.Compute(), op.Error);
+                    double seconds = sw.Elapsed.TotalSeconds;
+                    output.WriteLine($"{slices} slices: {seconds:F3} s, {op.Result.TriangleCount} triangles");
+                    Assert.True(seconds < 5, "seconds " + seconds);
+                    Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, op.Status);
+                    AssertClosedManifoldFinite(op.Result, "cone " + slices);
+                    Assert.Equal(cone.TriangleCount, op.PolyhedraCount);
+                    AssertInsetOfConvex(cone, op.Result, 0.05, 1e-5, "cone " + slices);
+                    // the inset is inside the cone, smaller than it by about the shell: the volume of the cone minus the volume of the shell it lost
+                    Assert.InRange(Invariance.Volume(op.Result) / Invariance.Volume(cone), 0.5, 0.95);
+                }
+            }
         }
 
         // the sizes between: the volumes of the general path (its numbers at 8 / 12 slices, measured: 2.2752963679, 2.4309257145) with the fast path's

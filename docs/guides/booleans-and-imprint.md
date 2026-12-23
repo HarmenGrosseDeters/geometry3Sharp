@@ -685,6 +685,7 @@ if (pipeline.Compute() && pipeline.Report.RepairedInputs.Count > 0)
 - **What it answers:** `OpenInput`, `InconsistentOrientation`, `InsideOutInput`, `RoundingNotClean`, and an open first input under a sheet. Not a cancelled run, a spent budget, invalid or thin inputs, or a failed `Verification`.
 - **A result with a defect:** where a call succeeds but `Report.ResultKind` is `SolidNotClean` (eg a sliver that the rounding turned inside out), it is done once more with repaired inputs. The new result is taken only if it is clean and not marked; otherwise the first one stays.
 - **What it reports:** the step `RepairOnRefusal` in `Report.Route` holds the first refusal and what was done; `Report.RepairedInputs` holds the stage that gave each copy (`RepairPath`) and its volume, area and triangle count before and after. `Solidify` and `AlphaWrap` remesh the whole surface.
+- **Inner shells:** `RepairedInputs[i].UnclearShellsFilled` counts shells inside the solid that run the same way as it, eg the wall of a hollow space with the wrong orientation. They are taken for solid and set no mark. `HollowSpacesPutBack` says that the repair had filled a hollow space and its wall was put back.
 - **Several operations on the same inputs:** set the same `SolidBooleanRepairCache` as `RepairOnRefusalCache` on each pipeline, so every input is repaired once. The results are the same. The cache compares the mesh object and its `Timestamp`; call `Clear()` after a change through the raw buffers.
 - **Check `Report.RepairVolumeNotConfirmed`:** it means "look at this result", not a refusal, and it can also mark a right result. A repair may have lost a wall or filled a gap. The mark is set in these cases.
   - The result differs from the operation on the inputs **as given** by more than `RepairOnRefusalMaxResultError` (1 %) of the solid that the operation should give, or differs and 1 % cannot be excluded. `Report.RepairResultError` is that share. It is estimated from up to 65,536 sample points, the same ones in every run; the inputs are read by their winding number.
@@ -892,6 +893,18 @@ Both `ExactMeshBoolean` and `SolidBooleanPipeline` keep triangle groups and face
   - Two cells of one material that touch at a vertex or an edge (a pinch), and a cavity that touches its encloser at a vertex or along an edge, stay touching: the extracted mesh has vertices of equal position there, which `NotCleanReason` reports as "self-intersections" although every component alone is clean. Both are valid output when the exact partition has them (#2205); a caller that needs a manifold mesh separates the contact, for example with the self-contact separation of `SolidBooleanPipeline`. A pinch that the rounding made is never returned with `RoundingClean` (above).
 
 ---
+
+## Breaking a solid into pieces (`SolidFracture`)
+
+- **What it does:** breaks a closed solid into one piece per seed: the part of the solid nearer to that seed than to any other (its Voronoi cell). A cell that cuts the solid in several parts gives several pieces.
+- **Fit:** pieces do not overlap and leave no gap. Two neighbouring pieces have the same triangles, reversed, on their common surface, bit for bit. Coordinates are rounded to `double` by `ExactMeshPartition`, which moves a vertex by at most its `RoundingMaxDisplacement` (`1e-5` of the diagonal).
+- **Seeds:** any points you give, up to `1e6` diagonals from the centre of the solid. `SolidFracture.RandomSeeds` spreads them evenly, `SolidFracture.ImpactSeeds` puts many near a point, so the pieces are small where the solid was hit. Both give the same seeds on every platform.
+- **Small pieces:** a piece below `MinPieceFraction` (default `0.01`) of the mean piece volume is joined with its largest neighbour. `0` keeps every piece.
+- **Materials:** the new surfaces get the triangle group `InteriorGroupID`; the solid's surface keeps its groups. `Contacts` lists the pieces that share a surface, with its area.
+- **Refusals:** an open solid gives `OpenInput`; a repeated or non-finite seed gives `InvalidInput`; a solid with an inside-out part gives `InvalidInput`.
+- **Retry:** if the pieces would not be clean, eg where a cut only touches a cavity, `Compute()` tries again with every seed moved by up to `1e-7` of the diagonal per axis and sets `SeedsMoved`. Seeds close to each other for their distance from the solid move less, and all cells are shifted together instead, so no cut lands in another place. If that does not help either, the status is `PartitionFailed` and there are no pieces.
+- **Slow case:** many seeds close to one circle make all cells meet on one line; a tilted circle can take from seconds up to two minutes (issue #3586).
+- **Example:** [SolidFractureExample.cs](../examples/SolidFractureExample.cs); design: [SOLID_FRACTURE.md](../design/SOLID_FRACTURE.md).
 
 ## Tolerance-Band / Interval-Solid Booleans (`ToleranceBandBoolean`)
 

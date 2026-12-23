@@ -1557,90 +1557,99 @@ namespace geometry3Sharp.Tests
             Assert.True(seen.Count >= 20000, $"only {seen.Count} distinct buckets for {count} consecutive edge keys");
         }
 
-        [Fact]
-        public void CertifyEmbedding_ConsecutiveVertexIdRow_FastWithMixingComparer()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+ExactMeshCoplanarPlaneTests.`) still select them
+        public class WallClock
         {
-            // Blocking #1 regression: row of 12,000 consecutive-ID triangles where default long.GetHashCode()
-            // collapses edge keys (a ^ b) into tiny buckets (12,000 triangles: ~4 s with the default comparer, ~0.5 s with
-            // EdgeKeyComparer; the limit is >= 4x the normal time to survive slow parallel CI runs).
-            int n = 12000;
-            var m = new DMesh3();
-            for (int i = 0; i < n; ++i) {
-                double x = i * 2.0;
-                int v0 = m.AppendVertex(new Vector3d(x, 0, 0));
-                int v1 = m.AppendVertex(new Vector3d(x + 1.0, 0, 0));
-                int v2 = m.AppendVertex(new Vector3d(x + 0.5, 1.0, 0));
-                m.AppendTriangle(v0, v1, v2);
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class ExactMeshCoplanarPlaneTests
+            {
+                [Fact]
+                public void CertifyEmbedding_ConsecutiveVertexIdRow_FastWithMixingComparer()
+                {
+                    // Blocking #1 regression: row of 12,000 consecutive-ID triangles where default long.GetHashCode()
+                    // collapses edge keys (a ^ b) into tiny buckets (12,000 triangles: ~4 s with the default comparer, ~0.5 s with
+                    // EdgeKeyComparer; the limit is >= 4x the normal time to survive slow parallel CI runs).
+                    int n = 12000;
+                    var m = new DMesh3();
+                    for (int i = 0; i < n; ++i) {
+                        double x = i * 2.0;
+                        int v0 = m.AppendVertex(new Vector3d(x, 0, 0));
+                        int v1 = m.AppendVertex(new Vector3d(x + 1.0, 0, 0));
+                        int v2 = m.AppendVertex(new Vector3d(x + 0.5, 1.0, 0));
+                        m.AppendTriangle(v0, v1, v2);
+                    }
+                    ExactMeshArrangement arr = BuildArrangement(m);
+                    CoplanarPlaneRef planeRef = CoplanarPlaneRef.FromTriangle(arr, 0);
+                    List<int> tris = AllTrianglesOfMesh(arr, 0);
+
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    CoplanarEmbeddingResult emb = ExactMeshCoplanarPlane.CertifyEmbedding(arr, planeRef, tris);
+                    sw.Stop();
+
+                    Assert.True(emb.IsEmbedded, "Consecutive row failed: " + emb.Failure);
+                    Assert.Equal(n, emb.BoundaryLoopCount);
+                    Assert.True(sw.Elapsed.TotalSeconds < 2.0, $"Row of {n} triangles took {sw.Elapsed.TotalSeconds:F2} s");
+                }
+
+                [Fact]
+                public void CertifyEmbedding_SlantedParallelSliversAndLongNeedles_FastSweepCondition3()
+                {
+                    // Blocking #2 regression: 2,000 thin slanted parallel slivers whose 2D bounding boxes ALL
+                    // pairwise overlap (quadratic under BoxTree2; O(b log b) under Shamos-Hoey sweep).
+                    int nSlivers = 2000;
+                    var mSlivers = new DMesh3();
+                    for (int i = 0; i < nSlivers; ++i) {
+                        double yOff = i * 2.0;
+                        int v0 = mSlivers.AppendVertex(new Vector3d(0, yOff, 0));
+                        int v1 = mSlivers.AppendVertex(new Vector3d(100000.0, yOff + 100000.0, 0));
+                        int v2 = mSlivers.AppendVertex(new Vector3d(100000.0, yOff + 100000.5, 0));
+                        mSlivers.AppendTriangle(v0, v1, v2);
+                    }
+                    ExactMeshArrangement arrS = BuildArrangement(mSlivers);
+                    CoplanarPlaneRef refS = CoplanarPlaneRef.FromTriangle(arrS, 0);
+
+                    var swS = System.Diagnostics.Stopwatch.StartNew();
+                    CoplanarEmbeddingResult embS = ExactMeshCoplanarPlane.CertifyEmbedding(arrS, refS, AllTrianglesOfMesh(arrS, 0));
+                    swS.Stop();
+
+                    Assert.True(embS.IsEmbedded, "Slanted slivers failed: " + embS.Failure);
+                    Assert.Equal(nSlivers, embS.BoundaryLoopCount);
+                    Assert.True(swS.Elapsed.TotalSeconds < 3.0, $"{nSlivers} slanted slivers took {swS.Elapsed.TotalSeconds:F2} s");
+
+                    // Adding one diagonal triangle crossing the middle slivers must be rejected by Condition 3.
+                    int c0 = mSlivers.AppendVertex(new Vector3d(50000.0, 50000.0, 0));
+                    int c1 = mSlivers.AppendVertex(new Vector3d(51000.0, 50000.0, 0));
+                    int c2 = mSlivers.AppendVertex(new Vector3d(50000.0, 52000.0, 0));
+                    mSlivers.AppendTriangle(c0, c1, c2);
+                    ExactMeshArrangement arrCross = BuildArrangement(mSlivers);
+                    CoplanarEmbeddingResult embCross = ExactMeshCoplanarPlane.CertifyEmbedding(
+                        arrCross, CoplanarPlaneRef.FromTriangle(arrCross, 0), AllTrianglesOfMesh(arrCross, 0));
+                    Assert.False(embCross.IsEmbedded);
+                    Assert.Equal(CoplanarEmbeddingFailure.BoundaryEdgeIntersection, embCross.Failure);
+
+                    // Also 2,000 long needles meeting in a single fan (all boxes overlap near the apex).
+                    int nNeedles = 2000;
+                    var mNeedles = new DMesh3();
+                    int apex = mNeedles.AppendVertex(new Vector3d(0, 0, 0));
+                    for (int i = 0; i < nNeedles; ++i) {
+                        int v1 = mNeedles.AppendVertex(new Vector3d(100000.0, 2 * i, 0));
+                        int v2 = mNeedles.AppendVertex(new Vector3d(100000.0, 2 * i + 1, 0));
+                        mNeedles.AppendTriangle(apex, v1, v2);
+                    }
+                    ExactMeshArrangement arrN = BuildArrangement(mNeedles);
+                    CoplanarPlaneRef refN = CoplanarPlaneRef.FromTriangle(arrN, 0);
+
+                    var swN = System.Diagnostics.Stopwatch.StartNew();
+                    CoplanarEmbeddingResult embN = ExactMeshCoplanarPlane.CertifyEmbedding(arrN, refN, AllTrianglesOfMesh(arrN, 0));
+                    swN.Stop();
+
+                    Assert.True(embN.IsEmbedded, "Long needles failed: " + embN.Failure);
+                    Assert.Equal(1, embN.BoundaryLoopCount);
+                    Assert.Equal(nNeedles, embN.VertexDegree(arrN.VertexPoints[0][0]));
+                    Assert.True(swN.Elapsed.TotalSeconds < 3.0, $"{nNeedles} long needles took {swN.Elapsed.TotalSeconds:F2} s");
+                }
             }
-            ExactMeshArrangement arr = BuildArrangement(m);
-            CoplanarPlaneRef planeRef = CoplanarPlaneRef.FromTriangle(arr, 0);
-            List<int> tris = AllTrianglesOfMesh(arr, 0);
-
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            CoplanarEmbeddingResult emb = ExactMeshCoplanarPlane.CertifyEmbedding(arr, planeRef, tris);
-            sw.Stop();
-
-            Assert.True(emb.IsEmbedded, "Consecutive row failed: " + emb.Failure);
-            Assert.Equal(n, emb.BoundaryLoopCount);
-            Assert.True(sw.Elapsed.TotalSeconds < 2.0, $"Row of {n} triangles took {sw.Elapsed.TotalSeconds:F2} s");
-        }
-
-        [Fact]
-        public void CertifyEmbedding_SlantedParallelSliversAndLongNeedles_FastSweepCondition3()
-        {
-            // Blocking #2 regression: 2,000 thin slanted parallel slivers whose 2D bounding boxes ALL
-            // pairwise overlap (quadratic under BoxTree2; O(b log b) under Shamos-Hoey sweep).
-            int nSlivers = 2000;
-            var mSlivers = new DMesh3();
-            for (int i = 0; i < nSlivers; ++i) {
-                double yOff = i * 2.0;
-                int v0 = mSlivers.AppendVertex(new Vector3d(0, yOff, 0));
-                int v1 = mSlivers.AppendVertex(new Vector3d(100000.0, yOff + 100000.0, 0));
-                int v2 = mSlivers.AppendVertex(new Vector3d(100000.0, yOff + 100000.5, 0));
-                mSlivers.AppendTriangle(v0, v1, v2);
-            }
-            ExactMeshArrangement arrS = BuildArrangement(mSlivers);
-            CoplanarPlaneRef refS = CoplanarPlaneRef.FromTriangle(arrS, 0);
-
-            var swS = System.Diagnostics.Stopwatch.StartNew();
-            CoplanarEmbeddingResult embS = ExactMeshCoplanarPlane.CertifyEmbedding(arrS, refS, AllTrianglesOfMesh(arrS, 0));
-            swS.Stop();
-
-            Assert.True(embS.IsEmbedded, "Slanted slivers failed: " + embS.Failure);
-            Assert.Equal(nSlivers, embS.BoundaryLoopCount);
-            Assert.True(swS.Elapsed.TotalSeconds < 3.0, $"{nSlivers} slanted slivers took {swS.Elapsed.TotalSeconds:F2} s");
-
-            // Adding one diagonal triangle crossing the middle slivers must be rejected by Condition 3.
-            int c0 = mSlivers.AppendVertex(new Vector3d(50000.0, 50000.0, 0));
-            int c1 = mSlivers.AppendVertex(new Vector3d(51000.0, 50000.0, 0));
-            int c2 = mSlivers.AppendVertex(new Vector3d(50000.0, 52000.0, 0));
-            mSlivers.AppendTriangle(c0, c1, c2);
-            ExactMeshArrangement arrCross = BuildArrangement(mSlivers);
-            CoplanarEmbeddingResult embCross = ExactMeshCoplanarPlane.CertifyEmbedding(
-                arrCross, CoplanarPlaneRef.FromTriangle(arrCross, 0), AllTrianglesOfMesh(arrCross, 0));
-            Assert.False(embCross.IsEmbedded);
-            Assert.Equal(CoplanarEmbeddingFailure.BoundaryEdgeIntersection, embCross.Failure);
-
-            // Also 2,000 long needles meeting in a single fan (all boxes overlap near the apex).
-            int nNeedles = 2000;
-            var mNeedles = new DMesh3();
-            int apex = mNeedles.AppendVertex(new Vector3d(0, 0, 0));
-            for (int i = 0; i < nNeedles; ++i) {
-                int v1 = mNeedles.AppendVertex(new Vector3d(100000.0, 2 * i, 0));
-                int v2 = mNeedles.AppendVertex(new Vector3d(100000.0, 2 * i + 1, 0));
-                mNeedles.AppendTriangle(apex, v1, v2);
-            }
-            ExactMeshArrangement arrN = BuildArrangement(mNeedles);
-            CoplanarPlaneRef refN = CoplanarPlaneRef.FromTriangle(arrN, 0);
-
-            var swN = System.Diagnostics.Stopwatch.StartNew();
-            CoplanarEmbeddingResult embN = ExactMeshCoplanarPlane.CertifyEmbedding(arrN, refN, AllTrianglesOfMesh(arrN, 0));
-            swN.Stop();
-
-            Assert.True(embN.IsEmbedded, "Long needles failed: " + embN.Failure);
-            Assert.Equal(1, embN.BoundaryLoopCount);
-            Assert.Equal(nNeedles, embN.VertexDegree(arrN.VertexPoints[0][0]));
-            Assert.True(swN.Elapsed.TotalSeconds < 3.0, $"{nNeedles} long needles took {swN.Elapsed.TotalSeconds:F2} s");
         }
 
         [Fact]

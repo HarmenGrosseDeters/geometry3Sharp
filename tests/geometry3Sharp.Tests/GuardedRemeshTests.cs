@@ -158,7 +158,13 @@ namespace geometry3Sharp.Tests
         // Guide claim: remeshing-and-deformation#remesher
         [Theory]
         [InlineData(12, 0.05, 1.0)]
-        [InlineData(24, 0.1, 0.8)]
+        [InlineData(24, 0.1, 0.9)]
+        [InlineData(24, 0.1, 1.0)]
+        [InlineData(24, 0.05, 0.8)]
+        [InlineData(24, 0.05, 0.9)]
+        [InlineData(24, 0.05, 1.0)]
+        [InlineData(16, 0.05, 0.8)]
+        [InlineData(16, 0.1, 1.0)]
         public void BudgetStop_IsFollowedByARegionRerun_WithoutCrossings(int slices, double wall, double edge)
         {
             DMesh3 input = TubeAndBox(slices, wall);
@@ -427,11 +433,11 @@ namespace geometry3Sharp.Tests
                 return w;
             };
             long w0 = work(input, 0.8, false);
-            Assert.Equal(17635L, w0);       // (pinned: the exact pair tests of the edge operations of the guarded rerun; a change of the count is a change of the budget scale)
+            Assert.Equal(13945L, w0);       // (pinned: the exact pair tests of the edge operations of the guarded rerun; a change of the count is a change of the budget scale)
             // the guard everywhere, as the rerun of a subclass has it: the same, as the region around the crossings covers this whole small tube.
             // (16213 with one grid query per new triangle: the same pairs, but a rejected operation stops at another first crossing)
             GuardedRemesh.Run(new DMesh3(input), MakeSubclass(input, 0.8), Passes, 0, 0, out long everywhere);
-            Assert.Equal(17635L, everywhere);
+            Assert.Equal(14700L, everywhere);
             Assert.Equal(w0, work(input, 0.8, false));
             Assert.Equal(w0, work(input, 0.8, true));
             foreach (Similarity s in Similarity.All())

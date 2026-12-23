@@ -27,23 +27,6 @@ namespace geometry3Sharp.Tests
 
         // cancels its token when the phase clock records the phase of the given name (PhaseClock.Lap writes the dictionary
         // by that name, which hashes it here)
-        sealed class CancelAtLap : IEqualityComparer<string>
-        {
-            readonly string name;
-            readonly CancellationTokenSource cts;
-            public int Hits;
-            public CancelAtLap(string name, CancellationTokenSource cts) { this.name = name; this.cts = cts; }
-            public bool Equals(string x, string y) => x == y;
-            public int GetHashCode(string s)
-            {
-                if (s == name) {
-                    Hits++;
-                    cts.Cancel();
-                }
-                return s.GetHashCode();
-            }
-        }
-
         static ExactMeshArrangement Free()
         {
             var arr = new ExactMeshArrangement(Spheres()) { SelfIntersections = true };

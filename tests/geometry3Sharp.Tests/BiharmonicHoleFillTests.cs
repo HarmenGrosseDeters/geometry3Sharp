@@ -833,21 +833,30 @@ namespace geometry3Sharp.Tests
             Assert.Equal(vBefore, m.VertexCount);
         }
 
-        [Fact]
-        public void LargeCurvedHole_FillsWithinTimeBound()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+BiharmonicHoleFillTests.`) still select them
+        public class WallClock
         {
-            DMesh3 m = SphereHole(0.6, 20);
-            EdgeLoop loop = SmallestLoop(m);
-            Assert.True(loop.VertexCount >= 60, $"expected >= 60 loop vertices, got {loop.VertexCount}");
-            var sw = Stopwatch.StartNew();
-            var fill = new BiharmonicHoleFill(m, loop);
-            Assert.True(fill.Apply(), fill.FailureReason);
-            sw.Stop();
-            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
-            Assert.True(m.IsClosed());
-            Assert.True(Invariance.AllFinite(m));
-            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(m));
-            Assert.True(sw.ElapsedMilliseconds < 5000, $"large curved hole ({loop.VertexCount} verts) took {sw.ElapsedMilliseconds} ms");
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class BiharmonicHoleFillTests
+            {
+                [Fact]
+                public void LargeCurvedHole_FillsWithinTimeBound()
+                {
+                    DMesh3 m = SphereHole(0.6, 20);
+                    EdgeLoop loop = SmallestLoop(m);
+                    Assert.True(loop.VertexCount >= 60, $"expected >= 60 loop vertices, got {loop.VertexCount}");
+                    var sw = Stopwatch.StartNew();
+                    var fill = new BiharmonicHoleFill(m, loop);
+                    Assert.True(fill.Apply(), fill.FailureReason);
+                    sw.Stop();
+                    Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+                    Assert.True(m.IsClosed());
+                    Assert.True(Invariance.AllFinite(m));
+                    Assert.Equal(0, MeshRepairMetrics.SelfIntersections(m));
+                    Assert.True(sw.ElapsedMilliseconds < 5000, $"large curved hole ({loop.VertexCount} verts) took {sw.ElapsedMilliseconds} ms");
+                }
+            }
         }
 
         [Fact]
