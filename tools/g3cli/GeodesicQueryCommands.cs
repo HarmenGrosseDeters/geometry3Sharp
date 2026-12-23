@@ -19,6 +19,10 @@ namespace g3cli
 
         const int MaxTextChars = 32 * 1024 * 1024;
 
+        // a stated error above 1e-4 of the extent: the distances say little (the library then has tried its second attempt without success); null: none
+        internal static string ErrorWarning(double bound, double extent) => bound > 1e-4 * extent
+            ? $"a distance can be wrong by up to {bound.ToString("G3", System.Globalization.CultureInfo.InvariantCulture)} (max_error_bound): the mesh has needle triangles" : null;
+
         static List<int> ParseIds(string text, string name)
         {
             if (text.Length > 20 * MaxIds)
@@ -174,6 +178,9 @@ namespace g3cli
                         int unreachedPoly = pvals.Count(v => !double.IsFinite(v));
                         o["distance_statistics"] = DistanceStats(pvals.Where(double.IsFinite).ToList());
                         o["vertices_without_distance"] = unreachedPoly;
+                        o["max_error_bound"] = Val(pg.MaxErrorBound);
+                        o["proven"] = pg.Proven;
+                        if (ErrorWarning(pg.MaxErrorBound, mesh.CachedBounds.MaxDim) is string large) warnings.Add(large);
                         if (st == PolyhedralGeodesicStatus.PartiallyReached)
                             warnings.Add($"polyhedral geodesic status is {ToSnake(st.ToString())}: some vertices could not be reached within the window limit or lie in disconnected components");
                         if (unreachedPoly > 0)
