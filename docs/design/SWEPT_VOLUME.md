@@ -110,8 +110,8 @@ input at an edge without a third one have the same weight, because the edge is b
 (`COPLANAR_REGION_CLIPPING.md`) joins triangles of the same weight only. The weights belong to the triangles as given, so such an input is refused if it is not closed with them, never reoriented.
 
 **The limit for oblique edges.** The walls keep their straight edges, and a rounded crossing is off them by a rounding error. So they cut the triangles and slivers around it
-into tiny pieces. A plane therefore keeps its triangles if more than one in ten triangles of its net is a sliver with an area (`MinTrianglesPerSliver`). On random
-combs and gears the net was faster up to 9 % slivers and slower from 14 % on. Slivers without an area cost nothing; edges along the axes make only those.
+into tiny pieces. A plane therefore keeps its triangles if more than one in eight triangles of its net is a sliver with an area (`MinTrianglesPerSliver`). On 419 random
+sweeps of prisms (combs, gears, stars, flowers) the net was 1.6 to 2.8 times faster in the median up to 12.5 % slivers, and slower from about 14 % on. Slivers without an area cost nothing; edges along the axes make only those.
 
 **Slanted walls along an axis.** In a plane that is normal to an axis every rounded point stays in the plane. In a plane along $z$ that is normal to no axis (the wall of
 a prism that moves along $z$) a rounded crossing would leave it, so there the net uses only given vertices. Triangles are grouped by the segment that they are seen as
