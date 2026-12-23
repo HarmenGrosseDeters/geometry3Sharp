@@ -183,7 +183,7 @@ Both flags come from `MarkLostSurface` (on by default; `false` saves its time) a
 | Class | Best for |
 |---|---|
 | `gs.MinimalHoleFill` | Sharp/creased or developable holes; flips diagonals that would collide with existing outer edges. Checked exactly (`CheckFill`): a fill that cuts the mesh is removed and `Apply()` returns false |
-| `gs.SmoothedHoleFill` | Smooth organic surfaces requiring approximate boundary tangent continuity (solved relative to bounds center). With `ConstrainToHoleInterior` the fill is checked for folds over the seam and intersections and retried with other edge lengths, then from the `LiepaHoleFill` triangulation (kept as it is if nothing smoother is sound; `FillVertices` is empty then), else `Apply()` returns false and the mesh is unchanged |
+| `gs.SmoothedHoleFill` | Smooth organic surfaces with approximate boundary tangent continuity (solved relative to bounds center). The fill inside the hole (default, below) is checked for folds over the seam and intersections and retried with other edge lengths, then from the `LiepaHoleFill` triangulation (kept if nothing smoother is sound; `FillVertices` is empty then); with `ConstrainToHoleInterior`, `Apply()` else returns false and the mesh is unchanged |
 | `gs.LiepaHoleFill` | No new vertices: Liepa 2003 O(n^3) dihedral-and-area dynamic programme (exact for planar/area, per-chord heuristic for 3D minimax dihedral). Loops up to `MaxLoopVertices` (500). Checked exactly (`CheckFill`, O(M) mesh scan per hole): intersecting or folded fills are removed and `Apply()` returns false |
 | `gs.BiharmonicHoleFill` | Curved holes needing C^1 tangent continuity (sphere caps, fillets, paraboloids, saddles): `2^k`-normalized isotropic interior remeshing plus re-weighted cotangent bilaplacian fairing (`SparseCholesky`, boundary loop and 1-ring fixed), capped by `MaxFillTriangles` (4096) and exact `CheckFill` rollback |
 | `gs.AutoHoleFill` | General-purpose: `MinimalHoleFill`, then `LiepaHoleFill`, then `SmoothedHoleFill` where one declines; `UsedFill` names the filler. A true result does not intersect the mesh |
@@ -200,7 +200,14 @@ Bulk use: the check of `MinimalHoleFill` scans the mesh once per hole, `O(M)` pe
 
 `SmoothedHoleFill` (it adds vertices) stays the closest to a removed curved surface: median deviation 0.39 % of the diagonal against 0.68 % for `LiepaHoleFill` and 0.66 % for `MinimalHoleFill`. Choose `LiepaHoleFill` when the loop vertices must stay the only vertices.
 
-`SmoothedHoleFill.RefineAndFair` (opt-in, with `ConstrainToHoleInterior`) replaces a remeshed inner fill by the `LiepaHoleFill` triangulation, refined to the edge length of the loop and faired to continue the mesh tangentially. If that is not possible, or the inner fill has no new vertices, the fill is the same as without it, bit for bit (the next hole filled in the same mesh can then differ, because free ids are reused in another order); `RefinedAndFaired` tells which one was made. `TargetEdgeLength` does not act on it.
+`SmoothedHoleFill.KeepSurroundings` (on by default) keeps every triangle and vertex around the hole.
+
+- Where no sound fill inside the hole is possible (without folds, intersections and triangles of area 0), two rings of triangles around the hole are remeshed. `SurroundingsRemeshed` is then true, and corners and edges next to the hole can be cut off.
+- With `ConstrainToHoleInterior` such a hole is refused.
+- `KeepSurroundings = false` always remeshes the surroundings, limited by `VolumeGuard`. On 17 holes of 10 real models this moved the old surface by up to 13 % of the hole's diameter, and the fill was farther from the removed surface on all 17. Neither way was smoother in general (the old one on 8 of 17).
+- With `OffsetDistance` the surroundings are always remeshed.
+
+`SmoothedHoleFill.RefineAndFair` (opt-in, for a fill inside the hole) replaces a remeshed inner fill by the `LiepaHoleFill` triangulation, refined to the edge length of the loop and faired to continue the mesh tangentially. If that is not possible, or the inner fill has no new vertices, the fill is the same as without it, bit for bit (the next hole filled in the same mesh can then differ, because free ids are reused in another order); `RefinedAndFaired` tells which one was made. `TargetEdgeLength` does not act on it.
 
 - What it gains: on 57 holes of 160 random 3D-print models (52 of 200 triangles, 5 of 2,000) it was closer to the removed surface than the remeshed fill on 39 and farther on 9; the median distance fell from 1.4 % to 0.6 % of the hole's diameter.
 - What it does not: about one hole in six gets worse, and nothing measured on the real models tells beforehand which. On generated shapes the gain is on curved surfaces, while across sharp edges it is about even; on plain ellipsoids the remeshed fill can be closer. For holes of about 2,000 triangles 5 cases are too few for a claim.
