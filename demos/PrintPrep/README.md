@@ -89,20 +89,31 @@ gh workflow run printprep-thingi.yml -f ref=<full SHA> -f mode=solid -f sample=r
 
 ### Compared with other tools
 
-`mode=compare` runs the files named in `sets` through PrintPrep and through MeshFix, MeshLab, CGAL's alpha wrap, fTetWild, trimesh and PrusaSlicer, one at a time, and judges every result
-with `PrintPrep.Cli compare judge`. `tools/compare_tools.py report` prints the table. The results of 2026-12-22 (10 random and 10 difficult files, a picture and not a rate; how it was judged is on #3248):
+`mode=compare` runs the files named in `sets` through PrintPrep and through MeshFix, MeshLab, CGAL's alpha wrap, fTetWild, trimesh and PrusaSlicer, one at a time. Every tool reads the original file.
+`PrintPrep.Cli compare judge` judges every result with the limits above, and `tools/second_judge.py` judges it again without our library. `tools/compare_tools.py report` prints the table.
 
-| tool | random: printable | median s | slowest s | difficult: printable | median s | slowest s |
-|---|---:|---:|---:|---:|---:|---:|
-| PrintPrep `prepare` | 10 | 0.80 | 56.5 | 10 | 2.99 | 46.2 |
-| CGAL alpha wrap (via MeshLab) | 8 | 7.01 | 97.6 | 6 | 58.03 | over 300 |
-| fTetWild | 6 | 8.42 | over 300 | 5 | 35.74 | over 300 |
-| MeshFix, best of three ways | 5 | 0.04 | over 300 | 2 | 0.47 | 10.1 |
-| MeshLab filters | 3 | 0.00 | 5.4 | 1 | 0.01 | 0.2 |
-| trimesh | 3 | 0.01 | 89.3 | 1 | 0.05 | 8.8 |
+Results of 2026-12-23: 10 random and 10 difficult Thingi10K files and 20 random web models that development never used. That is a picture and not a rate. Each cell is "printable (by the second judge)":
 
-The slicer repairs nothing and says nothing about thin walls, so it is judged by its resin layers: 19 of 20 files right, and it fills a hollow inside a part.
-`prepare` is judged inside, because it may move or scale a part. By the common judge alone, its repair or its closed skin solves 10 and 8 files.
+| tool | Thingi10K random, of 10 | difficult, of 10 | web, of 20 | median s: random / difficult / web | slowest s |
+|---|---:|---:|---:|---:|---:|
+| PrintPrep `prepare` (repair, closed skin, thicker walls, scale) | 10 (10) | 10 (10) | 14 (13) | 2.5 / 5.2 / 37.7 | over 300 |
+| PrintPrep, repair or else closed skin | 10 (10) | 8 (9) | 9 (16) | 1.4 / 2.3 / 5.8 | 92 |
+| CGAL alpha wrap (via MeshLab) | 8 (8) | 6 (8) | 4 (10) | 10.6 / 45.9 / 31.8 | over 300 |
+| fTetWild, better of two runs | 6 (6) | 6 (7) | 3 (5) | 9.3 / 31.7 / 50.4 | over 300 |
+| MeshFix, best of three ways | 5 (6) | 1 (2) | 2 (2) | 0.1 / 0.7 / 0.3 | over 300 |
+| MeshLab filters | 3 (6) | 0 (4) | 1 (1) | 0.0 / 0.0 / 0.1 | 13 |
+| trimesh | 3 (7) | 1 (5) | 1 (1) | 0.0 / 0.1 / 0.5 | 208 |
+| the best other tool for each file | 9 (10) | 8 (9) | 6 (12) | | |
+
+How to read it:
+
+- The second row is the like-for-like one: no other tool thickens walls or scales a part, and `prepare` does both.
+- Times are the first call in a process on 4 processors, with reading and writing; failed runs count. Two runners were used, so compare times only inside a column.
+- The second judge looks at the part from 64 directions and does not test for self-crossing. It is milder where a skin closes narrow grooves, and to files that cross themselves.
+- It rejects one web result of `prepare` through the rounding of its single-precision rays. The same 2,089 rays in double precision find no fault.
+- Two of the difficult files were picked as too thin by our own measure.
+- 17 of the 20 web files are open. `prepare` refuses 4 of them and runs over 300 s on 2 of the 20.
+- The slicer repairs nothing and says nothing about thin walls, so its resin layers are judged: right on 19 of the 20 Thingi10K files (it fills a closed hollow in the other) and 9 of the 20 web files.
 
 ```bash
 gh workflow run printprep-thingi.yml -f ref=<full SHA> -f mode=compare -f ids=95002 -f sets="random=95002" -f sample=random_order.csv -f shards=1 -f question="#3248 ..."
