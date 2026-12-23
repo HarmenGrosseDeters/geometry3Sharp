@@ -13,6 +13,10 @@ namespace geometry3Sharp.Tests
         /// <summary> sets <c>CanonicalInputOrderEnabled</c> (#2764): the work mesh is renumbered by coordinates before anything is built </summary>
         public static void SetCanonicalInputOrder(MeshMiteredOffset op, bool enabled) { op.CanonicalInputOrderEnabled = enabled; }
 
+        /// <summary> (probe of #2363) 0: no inner core </summary>
+        public static void SetCoreFraction(MeshMiteredOffset op, double fraction) { op.CoreFraction = fraction; }
+        public static string CoreState(MeshMiteredOffset op) { return $"culled={op.CoreCulled} fell={op.CoreFellBack} covers={op.UsedCoveredLines} pieces={op.BooleanPieces}"; }
+
         /// <summary> the number of corners the last Compute() cut back by tighter edge planes (#2363) </summary>
         public static int CutBackCornerCount(MeshMiteredOffset op) { return op.CutBackCornerCount; }
 

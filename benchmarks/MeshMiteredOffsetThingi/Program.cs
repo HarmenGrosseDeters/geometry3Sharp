@@ -44,7 +44,7 @@ static class Program
         double frac = double.Parse(args[2], ci);
         double miter = args.Length > 3 && !args[3].StartsWith("--") ? double.Parse(args[3], ci) : 4.0;
         string variant = Opt(args, "--variant") ?? "master";
-        if (variant != "master" && variant != "B" && variant != "abs" && variant != "Babs") { Console.Error.WriteLine("variant must be master, B, abs or Babs"); return 1; }
+        if (variant != "master" && variant != "B" && variant != "abs" && variant != "Babs" && variant != "cover" && variant != "core") { Console.Error.WriteLine("variant must be master, B, abs or Babs"); return 1; }
         string permOpt = Opt(args, "--perm");
         int perm = int.Parse(permOpt ?? "0", ci);
         int canonIdx = Array.IndexOf(args, "--canonical");
@@ -100,8 +100,18 @@ static class Program
             // the hook only keeps references (no cost on passing runs); the lines are built after a refusal and are not part of "ms"
             (DMesh3 r, DMesh3 inp, double dw)? lastVerify = null;
             MiteredOffsetHooks.SetVerifyHook(op, (r, inp, dw) => { lastVerify = (r, inp, dw); });
+            // (probe of #2363: cover = without the inner core, core = with it, as shipped)
+            if (variant == "cover") MiteredOffsetHooks.SetCoreFraction(op, 0);
             bool ok = op.Compute();
             row["ms"] = sw.ElapsedMilliseconds;
+            row["core"] = MiteredOffsetHooks.CoreState(op);
+            if (op.Result != null) {
+                ulong h = 14695981039346656037;
+                void mix(double x) { h = (h ^ (ulong)BitConverter.DoubleToInt64Bits(x)) * 1099511628211; }
+                foreach (int v in op.Result.VertexIndices()) { Vector3d p = op.Result.GetVertex(v); mix(p.x); mix(p.y); mix(p.z); }
+                foreach (Index3i t in op.Result.Triangles()) { mix(t.a); mix(t.b); mix(t.c); }
+                row["hash"] = h.ToString("X");
+            }
             row["status"] = op.Status.ToString();
             row["cut_back_corners"] = MiteredOffsetHooks.CutBackCornerCount(op);
             if (op.Status == MeshMiteredOffset.OffsetStatus.Empty) { Emit(row, "empty"); return 0; }
