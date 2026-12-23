@@ -1,3 +1,4 @@
+using System.Linq;
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
@@ -66,15 +67,21 @@ namespace QuadJudging
                 success = read.code == IOCode.Ok && result != null;
                 row["q_status"] = success ? "Success" : "ReadFailed";
             } else {
-                var qr = new QuadRemesher(mesh) { TargetEdgeLength = edge, ResultCheck = QuadResultCheckMode.Off };   // (the check is this tool's; the arms stay those of run 50935841871)
-                if (mode == "retries") qr.RetryFinerScales = qr.RetryAdaptedEdge = qr.RetryAlignCreases = qr.FeaturePreservingRemeshedCopy = true;   // the ladder of run 49402455027
+                var qr = new QuadRemesher(mesh) { TargetEdgeLength = edge };   // (the check is this tool's; the arms stay those of run 50935841871)
+                if (mode == "retries") qr.RemeshedCopyKeepsWalls = true;   // the ladder of run 49402455027
                 var sw = Stopwatch.StartNew();
                 success = qr.Compute() == QuadRemeshStatus.Success;
                 row["t_total_ms"] = sw.ElapsedMilliseconds;
                 row["q_status"] = qr.Status.ToString();
                 row["q_error"] = qr.Error == null ? "" : qr.Error.Substring(0, Math.Min(160, qr.Error.Length));
-                row["q_finer"] = qr.FinerScale; row["q_adapted"] = qr.AdaptedEdgeLength / edge; row["q_rung"] = qr.AlignCreasesRung;
+                row["q_remeshed"] = typeof(QuadRemesher).GetField("RemeshedRun", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(qr); row["q_finer"] = qr.FinerScale; row["q_adapted"] = qr.AdaptedEdgeLength / edge; row["q_rung"] = qr.AlignCreasesRung;
                 result = qr.Result;
+                if (result != null) {
+                    ulong h = 14695981039346656037;
+                    foreach (int v in Enumerable.Range(0, result.VertexCount)) { Vector3d p = result.GetVertex(v); foreach (double x in new[] { p.x, p.y, p.z }) h = (h ^ (ulong)BitConverter.DoubleToInt64Bits(x)) * 1099511628211; }
+                    foreach (int f in Enumerable.Range(0, result.FaceCount)) foreach (int v in result.GetFace(f)) h = (h ^ (ulong)v) * 1099511628211;
+                    row["hash"] = h.ToString("x");
+                }
             }
             if (!success) return;   // a refusal is not judged
 
