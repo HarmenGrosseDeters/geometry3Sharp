@@ -98,7 +98,7 @@ namespace gs
             tree.FastWindingNumber(box.Center);       // (builds its cache before the parallel queries)
             Func<Vector3d, bool> solid = MeshRepairMetrics.SolidInside(result);
             solid(box.Center);
-            Vector3d[] rays = directions();
+            Vector3d[] rays = Directions();
             var wrong = new int[Points / Block];
             var all = new int[Points / Block];
             var emptied = new int[Points / Block];
@@ -148,7 +148,7 @@ namespace gs
         }
 
         // evenly spread directions (Fibonacci sphere), none along an axis
-        static Vector3d[] directions()
+        internal static Vector3d[] Directions()
         {
             var d = new Vector3d[Rays];
             for (int i = 0; i < d.Length; ++i) {

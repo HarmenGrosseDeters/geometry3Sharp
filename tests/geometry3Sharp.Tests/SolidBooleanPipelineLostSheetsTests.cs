@@ -98,18 +98,18 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, none.Report.RepairedInputs[0].OpenPartsLostAreaShare);
         }
 
-        // open by 0.25 to 0.45 of its area: it can be a solid with a large hole, and nobody knows which. Refused, also beside a sheet (the repair would close this one: a stand-in loses it)
+        // a tube without its ends, 1.5 times as long as wide, or half as long: the long one can be a solid with two holes, and nobody knows. Refused, also beside a sheet; the short one is a band
+        // (the repair would close it: a stand-in loses it)
         [Fact]
         public void ALostPartThatMayBeASolid_IsRefused()
         {
-            DMesh3 tube = Tube(5, 0.1, 0.3);
-            Assert.InRange(SolidBooleanPipeline.OpenShare(tube), 0.25, 0.45);
-            foreach (double limit in new[] { 0.45, 0.2 })
+            foreach (double height in new[] { 0.3, 0.05 })
                 foreach (bool sheet in new[] { false, true }) {
-                    var p = new SolidBooleanPipeline(sheet ? Open(Sheet(7), tube) : Open(tube), Tool(), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalMaxOpenShare = limit };
+                    DMesh3 tube = Tube(5, 0.1, height);
+                    var p = new SolidBooleanPipeline(sheet ? Open(Sheet(7), tube) : Open(tube), Tool(), Ops.Union) { RepairOnRefusal = true };
                     p.RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount == 12) return; r.RepairF = m => Box(0, 2); r.PassThroughCleanParts = false; };
-                    Assert.Equal(limit < 0.3, p.Compute());
-                    if (limit < 0.3) {
+                    Assert.Equal(height < 0.1, p.Compute());
+                    if (height < 0.1) {
                         Marked(p, 8.5, sheet ? 2 : 1);
                         continue;
                     }
@@ -158,6 +158,76 @@ namespace geometry3Sharp.Tests
             Assert.True(first.Compute());
             Marked(first, 7.5, 1);
             Assert.Equal("", Invariance.Difference(result, first.Result));
+        }
+
+        // a box stored as six walls that do not meet: each alone is a sheet, together they are a solid. Left out it would be missing in the answer
+        static DMesh3 Walls(double x, double size, double gap, bool mixed)
+        {
+            DMesh3 box = Box(x, size);
+            var walls = new DMesh3();
+            foreach (int[] t in box.TriangleIndices().GroupBy(k => box.GetTriNormal(k)).Select(g => g.ToArray())) {
+                DMesh3 wall = new DSubmesh3(box, t).SubMesh;
+                Vector3d c = wall.CachedBounds.Center;
+                foreach (int v in wall.VertexIndices())
+                    wall.SetVertex(v, c + (1 - gap) * (wall.GetVertex(v) - c));
+                if (mixed && walls.TriangleCount % 4 == 0)
+                    wall.ReverseOrientation();
+                MeshEditor.Append(walls, wall);
+            }
+            Assert.Equal(12, walls.TriangleCount);
+            return walls;
+        }
+
+        [Theory]
+        [InlineData(1e-4, false)] [InlineData(1e-2, false)] [InlineData(0.1, false)] [InlineData(1e-2, true)] [InlineData(0.1, true)]
+        public void WallsThatTogetherBoundASolid_AreNoLooseSheets(double gap, bool mixed)
+        {
+            foreach (double size in new[] { 0.04, 0.4 }) {
+                var p = new SolidBooleanPipeline(Open(Sheet(7), Walls(5, size, gap, mixed)), Tool(), Ops.Union) { RepairOnRefusal = true };
+                p.RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount == 12) return; r.RepairF = m => Box(0, 2); r.PassThroughCleanParts = false; };
+                Assert.False(p.Compute(), size + " " + p.Report.RepairVolumeNotConfirmed);
+                Assert.Contains(p.Report.Route, s => s.Change.Contains("MeshRobustRepair refused input 0"));
+            }
+        }
+
+        static bool Bounds(DMesh3 input, params DMesh3[] lost)
+        {
+            var parts = new List<MeshRobustRepair.LostPart>();
+            DMesh3 all = Join(new[] { input }.Concat(lost).ToArray());
+            int first = input.TriangleCount;
+            foreach (DMesh3 m in lost) {
+                parts.Add(new MeshRobustRepair.LostPart { Open = true, Bounds = m.CachedBounds, TriangleIds = Enumerable.Range(first, m.TriangleCount).ToList() });
+                first += m.TriangleCount;
+            }
+            Assert.Equal(first, all.MaxTriangleID);
+            return MeshRobustRepairLostSheets.BoundASolid(all, input, parts, () => false);
+        }
+
+        // what the winding number alone, or the rays alone, would get wrong
+        [Fact]
+        public void LayersOfASheet_BoundNothing_AndShellsInEachOther_Do()
+        {
+            DMesh3 body = Box(0, 2);
+            DMesh3 high(DMesh3 m, double z) { MeshTransforms.Translate(m, 0, 0, z); return m; }
+            Assert.False(Bounds(body, Sheet(5)));
+            // four layers of one sheet that run the same way: the winding number is 2 in size beside them
+            Assert.False(Bounds(body, Enumerable.Range(0, 4).Select(k => high(Sheet(5), 1e-6 * k)).ToArray()));
+            // two sheets with space between them are a flat box without its sides
+            Assert.True(Bounds(body, Sheet(5), high(Sheet(5), 0.04)));
+            Assert.True(Bounds(body, Walls(5, 0.4, 0.01, false)));
+            Assert.True(Bounds(body, Walls(5, 0.4, 0.01, true)));
+            // twice the same, a little smaller: the rays from inside both are even
+            Assert.True(Bounds(body, Walls(5, 0.4, 0.01, false), Walls(5, 0.3999, 0.01, false)));
+            // in the solid that is kept nothing is missing
+            DMesh3 inside = Walls(0, 0.4, 0.01, false);
+            Assert.False(Bounds(body, inside));
+            // walls that nobody names as lost: missing in the result, or there and only a little smaller
+            DMesh3 walls = Walls(5, 0.4, 0.01, false), sheet = Sheet(7), all = Join(sheet, walls, body);
+            var named = new[] { new MeshRobustRepair.LostPart { Bounds = sheet.CachedBounds, TriangleIds = Enumerable.Range(0, 32).ToList() } };
+            Assert.True(MeshRobustRepairLostSheets.BoundASolid(all, body, named, () => false));
+            Assert.False(MeshRobustRepairLostSheets.BoundASolid(all, Join(body, Box(5, 0.39)), named, () => false));
+            // a cancel is no permission
+            Assert.True(MeshRobustRepairLostSheets.BoundASolid(Join(body, Sheet(5)), body, new[] { new MeshRobustRepair.LostPart { Bounds = Sheet(5).CachedBounds, TriangleIds = Enumerable.Range(12, 32).ToList() } }, () => true));
         }
     }
 }

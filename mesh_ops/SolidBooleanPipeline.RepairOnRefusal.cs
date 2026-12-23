@@ -527,21 +527,16 @@ namespace gs
             return true;
         }
 
-        // The repair is refused only because loose sheets of the input are missing in its clean result: every lost part it names is open and encloses nothing. A sheet adds nothing to a
-        // solid, so the copy can be used (always marked, markRepaired). Not where a lost part may be a solid with a hole: OpenShare up to RepairOnRefusalMaxOpenShare, as for a tool
-        bool lostOnlySheets(MeshRobustRepair robust, DMesh3 input)
+        // The repair is refused only because loose sheets of the input are missing in its clean result: every lost part it names is open, and neither alone nor with what is around them do they
+        // bound a solid that the result lacks (a solid with a hole, a box stored as separate walls). A sheet adds nothing to a solid, so the copy can be used (always marked, markRepaired)
+        static bool lostOnlySheets(MeshRobustRepair robust, DMesh3 input)
         {
             if (robust.ResultReason != MeshRobustRepair.LostFarOpenPart || !robust.LostPartsSearched || robust.LostParts.Count == 0)
                 return false;
-            foreach (MeshRobustRepair.LostPart part in robust.LostParts) {
+            foreach (MeshRobustRepair.LostPart part in robust.LostParts)
                 if (!part.Open)
                     return false;
-                double share = OpenShare(new DSubmesh3(input, part.TriangleIds).SubMesh);
-                // (no boundary and Open: two layers of one sheet)
-                if (share > 0 && share <= RepairOnRefusalMaxOpenShare)
-                    return false;
-            }
-            return true;
+            return !MeshRobustRepairLostSheets.BoundASolid(input, robust.Mesh, robust.LostParts, robust.CancelF);
         }
 
         static string repairsText(List<SolidBooleanInputRepair> repairs)
