@@ -93,7 +93,7 @@ namespace g3
     /// of every edit with the displacement of each triangle's own moved corners) and for the drift (the bound of the triangles and ghosts at both, at their new positions; each vertex moves by at most its
     /// room, so the bound holds). A result that has no degenerate triangle without it is the same with it, bit for bit. The stage has its
     /// own evaluation budget (JointStageEvaluationsPerDefect) and never sets EvaluationLimitReached; it skips a closed component that is
-    /// inside out. Where the rounds of the free pairs make no move and a degenerate triangle is left, the extension of the stage (JointExtension,
+    /// inside out (a cavity is not). Where the rounds of the free pairs make no move and a degenerate triangle is left, the extension of the stage (JointExtension,
     /// JointMovesWithFixedCorner; docs/design/SAFE_ROUNDING.md section 9.1.1) goes on: the pairs that include a corner that FixedVertexF marks
     /// (a preference; never one that FixedHard keeps), then the free pairs with two levels j that differ (by at most 3), each round with
     /// a budget of its own; a corner that FixedVertexF marks can be moved by it, within the bound like every other. The work of its searches
@@ -794,6 +794,9 @@ namespace g3
         // their bound coarse. Per vertex its component; per component the degenerate area, the drift bound and whether
         // the ulp term of the bound is active (see UlpFactor). maxLength is the largest bound, for MaxLength
         int[] componentOf;
+        DMesh3 nestingMesh;                 // (in_the_solid_of_the_others: a copy of the mesh when it is first asked, and its tree)
+        DMeshAABBTree3 nestingTree;
+        bool nestingClosed;
         double[] areaEpsC, sizeAreaC, maxLengthC;
         bool[] coarseC;
         double maxLength;
@@ -1671,6 +1674,8 @@ namespace g3
         void component_scales()
         {
             List<AxisAlignedBox3d> boxes = gs.MeshRepairMetrics.ComponentBoxes(Mesh, out componentOf);
+            nestingMesh = null;
+            nestingTree = null;
             int n = Math.Max(boxes.Count, 1);
             measure_parts(boxes);
             areaEpsC = new double[n]; sizeAreaC = new double[n]; maxLengthC = new double[n]; coarseC = new bool[n];
@@ -7350,8 +7355,8 @@ namespace g3
             }
         }
 
-        // is triangle t in a closed component of negative volume (the memo: one answer for every triangle of a component; a joint move
-        // does not change the connectivity, and the sign of an inside out component is not changed by the stage, which skips it)
+        // is triangle t in a closed component that is inside out: of negative volume, and no cavity (the memo: one answer for every triangle of a component;
+        // a joint move does not change the connectivity, and the sign of an inside out component is not changed by the stage, which skips it)
         bool in_inside_out_component(int t, Dictionary<int, bool> memo)
         {
             bool known;
@@ -7376,11 +7381,48 @@ namespace g3
                     Index3i tv = Mesh.GetTriangle(x);
                     volume += (Mesh.GetVertex(tv.a) - o).Dot((Mesh.GetVertex(tv.b) - o).Cross(Mesh.GetVertex(tv.c) - o)) / 6;
                 }
-                negative = volume < 0;
+                negative = volume < 0 && !in_the_solid_of_the_others(comp);
             }
             foreach (int x in comp)
                 memo[x] = negative;
             return negative;
+        }
+
+        // does the closed part comp lie in the solid that the other components bound (winding number above 0, exact): then its negative volume is right, it is a
+        // cavity, eg the inner side of a hollow solid or of a shell. A part that really is inside out is not inside a solid, also where the box of another part
+        // holds its own. The vertices are asked at up to NestingProbes places of the part and the majority decides: where a part crosses its neighbour by a
+        // rounding error, single vertices lie on the wrong side. False (not searched) if the mesh is open: the winding number is not defined then
+        const int NestingProbes = 9;
+
+        bool in_the_solid_of_the_others(List<int> comp)
+        {
+            int c = componentOf[Mesh.GetTriangle(comp[0]).a];
+            if (maxLengthC.Length < 2)
+                return false;                          // (the only component)
+            if (nestingMesh == null) {
+                nestingMesh = new DMesh3(Mesh);        // (the moves of the stages change no nesting, but the tree would not fit any more)
+                nestingClosed = nestingMesh.IsClosed();
+                if (nestingClosed)
+                    nestingTree = new DMeshAABBTree3(nestingMesh, true);
+            }
+            if (!nestingClosed)
+                return false;
+            var ids = new HashSet<int>();
+            foreach (int t in comp) {
+                Index3i tv = Mesh.GetTriangle(t);
+                ids.Add(tv.a); ids.Add(tv.b); ids.Add(tv.c);
+            }
+            var vertices = new List<int>(ids);
+            vertices.Sort();
+            AxisAlignedBox3d bounds = nestingMesh.CachedBounds;
+            int probes = Math.Min(NestingProbes, vertices.Count), inside = 0;
+            for (int i = 0; i < probes; ++i) {
+                Vector3d p = nestingMesh.GetVertex(vertices[(int)((long)i * vertices.Count / probes)]);
+                gs.VolumeSampleCells.ExactWinding(nestingMesh, nestingTree, p, bounds, out int winding, t => componentOf[nestingMesh.GetTriangle(t).a] == c);
+                if (winding > 0)
+                    inside++;
+            }
+            return 2 * inside > probes;
         }
 
         // the pairs of vertices whose joint search found no move (as searchFailed): kept for the whole stage, and dropped where a move

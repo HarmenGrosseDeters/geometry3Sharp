@@ -739,6 +739,13 @@ Measured 2026-12-20 on master 6d9f0f22019d06d24a5f13939dfb16974a7448c0 (issue #2
 - *Rounding.* Its pair tests themselves (fetching triangles, canonical ids, the filter and exact test) are 1-3 % of T; the
   rounding cost is in the search and scans around them (23-32 % of T).
 
+**Check of 2026-12-23** (#2751; `boolean-trace` 51235732178 on master `b39608bd5` against 50754767608 on `f0ec2ab8c`, same
+24 normal and 12 size pairs, union and difference):
+- All 72 output hashes and triangle counts are equal.
+- The sum of the phase times changed by +6 % (normal) and -12 % (size). The two jobs log no CPU model, so this does not
+  separate the code from the runner; no speed change is shown either way.
+- The ratios against Manifold below were not re-measured (that needs `thingi-pairs`).
+
 **In short** (as measured 2026-12-20, see the corrections above).
 - On Thingi10K pairs our boolean takes a median of **3.6x Manifold** in the normal class (1k-100k triangles) and **2.7x** in the size class (100k-1M).
 - The floor below is about **12-13 % of our time**: the unavoidable work of an exact boolean on certified clean inputs, with triangulation and classification counted at their actual time. That is about **0.5x Manifold** (normal) and **0.3x** (size).

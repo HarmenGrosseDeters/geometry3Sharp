@@ -426,6 +426,8 @@ namespace geometry3Sharp.Tests
             Assert.False(Wrong(crossing, (9, 0.1 * down)));
             Assert.False(Wrong(crossing, (5, 0.15 * up)));
             Assert.True(Wrong(crossing, (9, 0.1 * down), (5, 0.15 * up)));
+            // (a corner that does not move, 9, is passed by the top, while another one of the part moves a little)
+            Assert.True(Wrong(crossing, (6, 0.01 * down), (5, 0.3 * up)));
             Assert.False(Wrong(crossing));
         }
 
