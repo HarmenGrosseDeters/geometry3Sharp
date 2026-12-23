@@ -379,7 +379,8 @@ namespace gs
         }
 
         internal Action BeforeResultCheckForTests;
-        public double CheckMs;      // (run branch only)
+        public double CheckMs, CheckFullMs;      // (run branch only)
+        public string CheckSame;
 
         // sets Report.RepairVolumeNotConfirmed (returned) and RepairResultError of a result with repaired copies
         bool markRepaired(List<DMesh3> given, List<SolidBooleanInputRepair> repairs, bool sheets)
@@ -392,6 +393,18 @@ namespace gs
             var watch = System.Diagnostics.Stopwatch.StartNew();
             ResultCheck check = sheets ? null : ResultCheck.Run(given, Operation, Result, RepairOnRefusalMaxResultError, Cancellation);
             CheckMs = watch.Elapsed.TotalMilliseconds;
+            // (run branch only: the check with the full sums, up to 12 s, must count the same)
+            CheckSame = null;
+            if (check != null && given.Exists(m => new ResultCheck.WindingNumber(ResultCheck.Reading(m)).Fast)) {
+                using (var limit = System.Threading.CancellationTokenSource.CreateLinkedTokenSource(Cancellation)) {
+                    limit.CancelAfter(12000);
+                    watch.Restart();
+                    ResultCheck full = ResultCheck.Run(given, Operation, Result, RepairOnRefusalMaxResultError, limit.Token, fastTerms: int.MaxValue);
+                    Func<ResultCheck, string> text = c => string.Join(",", c.Solid, c.Wrong, c.FileSolid, c.FileWrong, c.FileAny, c.FileClear, c.ClearSolid, c.ClearWrong, c.ClearInsideOut, c.LostParts, c.NothingByBoxes);
+                    CheckSame = full == null ? "slow" : text(full) == text(check) ? "same" : "DIFFERS " + text(check) + " full " + text(full);
+                    CheckFullMs = watch.Elapsed.TotalMilliseconds;
+                }
+            }
             Report.RepairResultError = check != null ? check.Error(RepairOnRefusalMaxResultError) : double.NaN;
             Report.RepairLostParts = check != null ? check.LostParts : 0;
             // (no error seen, but too few points in the solid to exclude one: the volumes of the repaired copies decide, as for a surface)

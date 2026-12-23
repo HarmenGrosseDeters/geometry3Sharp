@@ -174,6 +174,7 @@ static class Program
                     o["clean"] = p.Report.Clean || p.Report.OnlyContacts || p.Report.ResultKind == SolidBooleanResultKind.EmptyExact;
                     if (path == "pipeline_refusal") {
                         o["check_ms"] = Math.Round(p.CheckMs);
+                        if (p.CheckSame != null) { o["check_same"] = p.CheckSame; o["check_full_ms"] = Math.Round(p.CheckFullMs); }
                         o["not_confirmed"] = p.Report.RepairVolumeNotConfirmed;
                         o["repaired"] = p.Report.RepairedInputs.Select(r => "AB"[r.Index] + " " + r.RepairPath + " iou " + r.VolumeIoU.ToString("G4") + " " + r.TrianglesBefore + ">" + r.TrianglesAfter + " v " + r.VolumeBefore.ToString("G5") + ">" + r.VolumeAfter.ToString("G5") + " a " + r.AreaBefore.ToString("G5") + ">" + r.AreaAfter.ToString("G5")).ToArray();
                         var step = p.Report.Route.LastOrDefault(r => r.Name == "RepairOnRefusal");
