@@ -1526,6 +1526,7 @@ namespace gs
             //    all other non-#2424 corners stay on emit_vertex_corner_clipped.
             // the offset of an open sheet ends flat at the rim, so near a rim it does not contain the ball around a vertex that the cells of append_flat_vertex_cells fill
             SegmentBvh rimBvh = boundaryEdgeSegs != null && boundaryEdgeSegs.Count > 0 ? new SegmentBvh(boundaryEdgeSegs) : null;
+            OpenRims openRims = rimEdges != null ? new OpenRims(rimEdges, tris, nv) : null;
             bool flatVertexCellsAllowed(int v) => FlatVertexCellsEnabled && (rimBvh == null || rimBvh.MinDistanceSquared(workVerts[v]) > FlatVertexRimClearance * FlatVertexRimClearance * dWork * dWork);
             for (int v = 0; v < nv; ++v) {
                 if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
@@ -1570,7 +1571,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, +1.0,
                             posExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided, blades: blades, bladeEdges: vertPosConvexEdges[v], rims: rimEdges)) {
+                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided, blades: blades, bladeEdges: vertPosConvexEdges[v], rims: openRims)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -1606,7 +1607,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, -1.0,
                             negExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided, blades: blades, bladeEdges: vertNegConvexEdges[v], rims: rimEdges)) {
+                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided, blades: blades, bladeEdges: vertNegConvexEdges[v], rims: openRims)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -4633,7 +4634,7 @@ namespace gs
             Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, int[] patchId, double side,
             List<(Vector3d n, double rhs)> extraPlanes, List<(int tri, int otherVert, int oppVert)> bndAtV,
             double d, double miterLimit, ref bool nonPositivePolyhedron, List<byte> outTriKinds, PatchPlanes pp,
-            CertifiedOctree dropOctree, out bool droppedByOctree, Dictionary<long, List<HalfEdgeInc>> edgeInc, ref int cutBackCorners, bool shell = false, BladeJoins blades = null, List<ConvexEdgeInfo> bladeEdges = null, List<HalfEdgeInc> rims = null)
+            CertifiedOctree dropOctree, out bool droppedByOctree, Dictionary<long, List<HalfEdgeInc>> edgeInc, ref int cutBackCorners, bool shell = false, BladeJoins blades = null, List<ConvexEdgeInfo> bladeEdges = null, OpenRims rims = null)
         {
             droppedByOctree = false;
             // 1. Collect deduplicated face normals and extra bevel/partner planes for this umbrella.
@@ -4926,7 +4927,7 @@ namespace gs
                     // (DoubleSided: the corner ends flush with the rim across, a tip would stand out past the edge of an open sheet. The planes see only the faces next to the umbrella: a tip along
                     // a nearly flat strip runs on past them. What is longer than the natural miter of the corner is such a tip and is cut there. A corner that is
                     // unbounded without that cut stays rejected, except at a reflex rim, where no plane holds it, and where the face normals have a strict cone: a ridge that splits into a
-                    // narrow fan, whose tip runs along the ridge up to the box. It ends flush at the rims within its reach and at the natural miter, as in the other two modes below. A corner
+                    // narrow fan, whose tip runs along the ridge up to the box. It ends flush at the rims of its sheet within its reach and at the natural miter, as in the other two modes below. A corner
                     // at a blade is already cut above)
                     bool atReflexRim = false;
                     for (int i = 0; i < umbrella.Count; ++i) {
@@ -5065,25 +5066,46 @@ namespace gs
             return true;
         }
 
+        /// <summary> the boundary edges, and which connected part of the mesh each vertex belongs to </summary>
+        sealed class OpenRims
+        {
+            public readonly List<HalfEdgeInc> Edges;
+            readonly int[] parent;
+
+            public OpenRims(List<HalfEdgeInc> edges, List<Index3i> tris, int vertexCount)
+            {
+                Edges = edges;
+                parent = new int[vertexCount];
+                for (int i = 0; i < vertexCount; ++i)
+                    parent[i] = i;
+                for (int i = 0; i < tris.Count; ++i) {
+                    dsu_union(parent, tris[i].a, tris[i].b);
+                    dsu_union(parent, tris[i].b, tris[i].c);
+                }
+            }
+
+            public bool SamePart(int v, int w) => dsu_find(parent, v) == dsu_find(parent, w);
+        }
+
         /// <summary>
-        /// (#2363) DoubleSided: cuts the corner of v flush with every rim edge that lies within its reach (in units of d), also beyond the triangles of its umbrella: past the rim it would stand
-        /// out of the shell of an open sheet, and without the corner a slit stays open down to the sheet. False if v does not lie inside the plane of such an edge (on the rim itself, or
-        /// beyond the line of a rim that turns back): then no flush plane keeps anything of the corner.
+        /// (#2363) DoubleSided: cuts the corner of v flush with every rim edge of its sheet that lies within its reach (in units of d), also beyond the triangles of its umbrella: past the rim it
+        /// would stand out of the shell, and without the corner a slit stays open down to the sheet. The rim of another sheet is not the end of this one. An edge whose sheet does not lie on the
+        /// side of v (a rim that turns back, or the far side of a hole) cuts nothing, its plane would leave a slit too.
         /// </summary>
-        static bool clip_at_near_rims(int v, List<HalfEdgeInc> rims, Vector3d[] workVerts, Vector3d[] faceNormals, double d, double reach, ClipCorner clip, double eps, byte kind)
+        static bool clip_at_near_rims(int v, OpenRims rims, Vector3d[] workVerts, Vector3d[] faceNormals, double d, double reach, ClipCorner clip, double eps, byte kind)
         {
             double r = CutTipsTolerance * reach * d;
-            for (int i = 0; i < rims.Count; ++i) {
-                HalfEdgeInc e = rims[i];
+            for (int i = 0; i < rims.Edges.Count; ++i) {
+                HalfEdgeInc e = rims.Edges[i];
                 Vector3d a = workVerts[e.u] - workVerts[v], b = workVerts[e.v] - workVerts[v];
-                if (new Segment3d(a, b).DistanceSquared(Vector3d.Zero) > r * r)
+                if (new Segment3d(a, b).DistanceSquared(Vector3d.Zero) > r * r || !rims.SamePart(e.u, v))
                     continue;
                 if (!safe_normalize(b - a, out Vector3d along, out _) || !safe_normalize(faceNormals[e.tri].Cross(along), out Vector3d n, out _))
                     continue;
                 if (n.Dot(workVerts[e.opp] - workVerts[e.u]) > 0)
                     n = -n;
                 double rhs = Math.Max(n.Dot(a), n.Dot(b)) / d;
-                if (!(rhs > 0) || !clip(n, rhs, eps, kind))
+                if (rhs > 0 && !clip(n, rhs, eps, kind))
                     return false;
             }
             return true;

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using g3;
 using gs;
 using Xunit;
@@ -124,11 +125,69 @@ namespace geometry3Sharp.Tests
             var points = new[] {
                 new[] { (0, 0, 0), (22.713, 0.4362, -0.0051), (5.0762, 0.1102, -0.0026), (5.07, 0.2737, 0), (0.0124, 0.3549, -0.0009), (-1.2539, -0.0271, 0), (24.1449, 2.1505, 0), (0, 1.1812, -0.0011), (0, -5.0774, -0.4683) },
                 new[] { (0, 0, 0), (34.7613, 0.3962, -0.0067), (10.8917, 0.1514, -0.0018), (10.879, 0.5468, 0), (0.0132, 0.3779, 0), (-10.8917, -0.1476, 0), (37.8937, 3.2337, 0), (0, 0.8764, -0.0034), (0, -3.1737, -0.2828) } };
+            DMesh3 m = FromPoints(points[which]);
+            NoSlitOverTheOrigin(m, Shell(m, 1, "sheet " + which));
+        }
+
+        // a small separate triangle lies next to the corner: its rim is not the end of the sheet. Where it cut the corner or kept it out, a slit was reported as a success
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        public void SplitRidgeNextToASecondSheet_LeavesNoSlit(int which)
+        {
+            var points = new[] {
+                new[] { (0, 0, 0), (38.5508, 0.3652, -0.0053), (9.5499, 0.1166, -0.0027), (9.5274, 0.6656, 0), (0.0159, 0.454, -0.0005), (-9.5499, -0.1162, 0), (41.1912, 4.3264, 0), (0, 9.5506, -0.0194), (0, -9.5506, -0.4887), (-2.7301, 1.5185, -0.4312), (-1.9231, 2.0307, -1.2009), (-0.3298, 0.1694, -0.4587) },
+                new[] { (0, 0, 0), (67.1517, 1.9965, -0.0053), (19.9116, 0.6557, -0.0092), (19.8558, 1.6283, 0), (0.0133, 0.3803, -0.0004), (-19.9117, -0.6524, 0), (72.6603, 8.5203, 0), (0, 19.9224, -0.167), (0, -19.9224, -0.5221), (-0.9638, -0.8663, -0.0222), (-0.7365, -0.8799, -0.1338), (-0.7527, -0.5906, -0.0889) } };
+            DMesh3 m = FromPoints(points[which]);
+            m.AppendTriangle(9, 10, 11);
+            NoSlitOverTheOrigin(m, Shell(m, 1, "two sheets " + which));
+        }
+
+        // a small hole beside the corner, less than d away: its far side faces the vertex and is not the end of the sheet
+        [Theory]
+        [InlineData(0.3)]
+        [InlineData(0.6)]
+        public void SplitRidgeNextToAHole_LeavesNoSlit(double away)
+        {
+            DMesh3 m = FromPoints(new[] { (0, 0, 0), (38.5508, 0.3652, -0.0053), (9.5499, 0.1166, -0.0027), (9.5274, 0.6656, 0), (0.0159, 0.454, -0.0005), (-9.5499, -0.1162, 0), (41.1912, 4.3264, 0), (0, 9.5506, -0.0194), (0, -9.5506, -0.4887) });
+            int t = m.FindTriangle(5, 8, 1);
+            Vector3d n = m.GetTriNormal(t), o = m.GetVertex(8);
+            m.RemoveTriangle(t, bRemoveIsolatedVertices: false);
+            int[] outer = { 5, 8, 1 }, hole = new int[3];
+            var at = new[] { new Vector2d(-0.1, -away), new Vector2d(0, -away - 0.1), new Vector2d(0.1, -away) };
+            for (int i = 0; i < 3; ++i)
+                hole[i] = m.AppendVertex(new Vector3d(at[i].x, at[i].y, o.z - (n.x * (at[i].x - o.x) + n.y * (at[i].y - o.y)) / n.z));
+            for (int i = 0; i < 3; ++i) {
+                int k = (i + 1) % 3;
+                m.AppendTriangle(outer[i], outer[k], hole[k]);
+                m.AppendTriangle(outer[i], hole[k], hole[i]);
+            }
+            NoSlitOverTheOrigin(m, Shell(m, 1, "hole " + away));
+        }
+
+        // d = 1. The oracle leaves out what is near a rim, and a slit is thin: the points nearer than d over vertex 0 (the origin), between the normals of its faces, belong to the shell
+        static void NoSlitOverTheOrigin(DMesh3 m, DMesh3 result)
+        {
+            var shell = new DMeshAABBTree3(result, true);
+            Vector3d[] normals = m.VtxTrianglesItr(0).Select(t => m.GetTriNormal(t)).ToArray();
+            var random = new Random(1);
+            for (int i = 0; i < 1000; ++i) {
+                Vector3d p = Vector3d.Zero;
+                foreach (Vector3d f in normals)
+                    p += random.NextDouble() * random.NextDouble() * f;
+                p = (i % 2 == 0 ? 0.9 : -0.9) * random.NextDouble() * p.Normalized;
+                Assert.True(shell.WindingNumber(p) > 0.5, "a slit at " + p);
+            }
+        }
+
+        // the vertices of SplitRidge as numbers (and more vertices without triangles)
+        static DMesh3 FromPoints((double x, double y, double z)[] points)
+        {
             var m = new DMesh3();
-            foreach (var (x, y, z) in points[which]) m.AppendVertex(new Vector3d(x, y, z));
+            foreach (var (x, y, z) in points) m.AppendVertex(new Vector3d(x, y, z));
             foreach (var (a, b, c) in new[] { (0, 1, 2), (0, 2, 3), (0, 3, 4), (0, 4, 5), (0, 5, 1), (1, 6, 2), (2, 6, 3), (3, 6, 7), (3, 7, 4), (4, 7, 5), (5, 8, 1) })
                 m.AppendTriangle(a, b, c);
-            Shell(m, 1, "sheet " + which);
+            return m;
         }
 
         [Fact]
