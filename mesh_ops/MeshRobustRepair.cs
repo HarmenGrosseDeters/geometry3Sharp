@@ -1058,7 +1058,8 @@ namespace gs
             applyCache = DisableApplyCacheOnThisThread ? null : new RepairApplyCache();
             // (a triangle stored twice takes the edges of its real neighbours when the input is welded. Dropped from a copy: where the input stays in Mesh, it stays as given)
             DMesh3 given = Mesh, reduced = given;
-            if (OldWeld == false && MeshRobustRepairRepeats.HasRepeats(given)) {
+            bool repeats = MeshRobustRepairRepeats.HasRepeats(given); Reached |= repeats;
+            if (OldWeld == false && repeats) {
                 reduced = new DMesh3(given);
                 RepeatedTrianglesDropped = MeshRobustRepairRepeats.Drop(reduced);
                 if (RepeatedTrianglesDropped > 0)
@@ -2576,7 +2577,7 @@ namespace gs
 
         // the welded, per component consistently oriented mesh of OrientedReference (before the nesting and the global orientation), null for a welded,
         // consistently oriented input
-        public static bool OldWeld;   // PROBE
+        public static bool OldWeld, Reached;   // PROBE (Reached: the changed code was reached, else both readings are the same by construction)
         static DMesh3 WeldedOriented(DMesh3 input)
         {
             return WeldedOriented(input, null, false, out _);
@@ -2676,7 +2677,7 @@ namespace gs
                     tris.Add(t);
             }
             DMesh3 m = welded_copy(input, rep, tris, null);
-            touching = m == null;
+            touching = m == null; Reached |= touching;
             if (touching && OldWeld) {
                 touching = false;
                 m = new DMesh3(false, false, false);

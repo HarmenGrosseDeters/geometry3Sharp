@@ -95,7 +95,8 @@ static class Program
             var arms = new Dictionary<string, DMesh3>();
             var hashes = new Dictionary<string, string>();
             bool onFirst = Hash(mesh)[^1] % 2 == 0; row["on_first"] = onFirst;     // (the second run is faster: half of the files each way)
-            foreach (string arm in onFirst ? new[] { "on", "off" } : new[] { "off", "on" }) {
+            onFirst = true; row["on_first"] = true; MeshRobustRepair.Reached = false; bool control = Hash(mesh)[^1] % 8 == 1;     // (one of eight files that do not reach the change runs both arms all the same)
+            foreach (string arm in new[] { "on", "off" }) {
                 var r = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, MeasureLostArea = true };
                 MeshRobustRepair.OldWeld = arm == "off";
                 var t = Stopwatch.StartNew();
@@ -107,6 +108,10 @@ static class Program
                 row[arm + "_lost"] = r.LostAreaShare; row[arm + "_lost_outside"] = r.LostOutsideShare; row[arm + "_open_ms"] = r.PhaseMilliseconds.TryGetValue("open", out var oms) ? oms : 0;
                 row[arm + "_reason"] = Head(r.ResultReason);
                 row[arm + "_exact_reason"] = Head(r.ExactResolveReason);
+                if (arm == "on") {
+                    row["reached"] = MeshRobustRepair.Reached; row["control"] = control;
+                    if (!MeshRobustRepair.Reached && !control) { row["same"] = true; row["weld_probe"] = true; Emit(row, "ab"); return 0; }
+                }
                 var res = r.Mesh;
                 row[arm + "_tris"] = res?.TriangleCount ?? 0;
                 row[arm + "_not_clean"] = res == null || res.TriangleCount == 0 ? "empty" : Head(MeshRobustRepair.NotCleanReason(res, true));
