@@ -98,8 +98,9 @@ namespace LigniteDesktop
                                 }
                                 if (ladder.Path != null)
                                     for (int later = k + 1; later < factors.Length; ++later) stop[later].Cancel();
-                            } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+                            } catch (OperationCanceledException) { }   // this ladder is not wanted any more, or the whole call was cancelled
                         });
+                        ct.ThrowIfCancellationRequested();   // one plain cancellation for the caller, not one per ladder
                     } finally {
                         foreach (var c in stop) c.Dispose();
                     }

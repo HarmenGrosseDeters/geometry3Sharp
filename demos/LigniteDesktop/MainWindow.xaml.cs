@@ -367,7 +367,7 @@ namespace LigniteDesktop
 
         readonly TerrainRouteGrid _routeGrid = new TerrainRouteGrid();   // kept between clicks: only changed tiles are computed again
         CancellationTokenSource _driveSearch;                            // the route search that is running, if any
-        (DgmTileStore Store, Vector2 Target)? _driveOffer;               // the last unreachable target for which the closest reachable point was offered
+        (DgmTileStore Store, Vector2 Target, Vector2 From, float Limit)? _driveOffer;   // the last unreachable target for which the closest reachable point was offered
 
         bool CancelDriveSearch()
         {
@@ -375,6 +375,7 @@ namespace LigniteDesktop
             _driveSearch.Cancel();
             _driveSearch = null;
             Viewport.Cursor = null;
+            Say(UiStrings.Current == UiLanguage.De ? "Routensuche abgebrochen." : "Route search cancelled.");
             return true;
         }
 
@@ -383,7 +384,8 @@ namespace LigniteDesktop
             CancelDriveSearch();
             bool de = UiStrings.Current == UiLanguage.De;
             // a second click on a target that could not be reached accepts the offer; it is planned again, so a ramp built meanwhile is used
-            bool acceptsOffer = _driveOffer is { } offer && offer.Store == _store && Vector2.Distance(offer.Target, target) < 30f;
+            bool acceptsOffer = _driveOffer is { } offer && offer.Store == _store && Vector2.Distance(offer.Target, target) < 30f
+                && offer.Limit == (float)SlopeSlider.Value && Vector2.Distance(offer.From, new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY)) <= 1f;
             _driveOffer = null;
             if (_auto.HasMachines && !_auto.IsActive) {
                 using (AcquireSimExclusive()) {
@@ -439,12 +441,20 @@ namespace LigniteDesktop
                         ? $"Kein Weg mit höchstens {limit:F0}° Steigung, und näher als jetzt kommt der Bagger nicht an das Ziel ({found.MissingM:F0} m entfernt, {Math.Abs(found.MissingRiseM):F0} m {rise}, dazwischen bis zu {found.BlockingGradeDeg:F0}°)."
                         : $"No route within {limit:F0}°, and the excavator cannot get closer to the target than it is now ({found.MissingM:F0} m away, {Math.Abs(found.MissingRiseM):F0} m {rise}, slopes up to {found.BlockingGradeDeg:F0}° in between).";
                 else {
-                    _driveOffer = (store, target);
+                    _driveOffer = (store, target, from, limit);
                     _driveRoute = found.NearestRoute;   // shown, not driven
                     msg += de ? " Nochmal auf das Ziel klicken, um bis dorthin zu fahren." : " Click the target again to drive that far.";
                 }
                 RefreshOverlay();
                 Say(msg);
+                return;
+            }
+            // the last word is on the live terrain: the simulation may have dug since the search measured the route
+            bool stillDrivable;
+            using (AcquireSimExclusive())
+                stillDrivable = TerrainPlanner.MaxGradeDeg(_store, route) <= limit + TerrainPlanner.GradeToleranceDeg;
+            if (!stillDrivable) {
+                Say(de ? "Das Gelände hat sich während der Suche geändert. Bitte noch einmal klicken." : "The terrain changed while searching. Please click again.");
                 return;
             }
             _driveRoute = route;
@@ -2428,7 +2438,6 @@ namespace LigniteDesktop
             if (Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase) return;
             Key k = e.Key == Key.System ? e.SystemKey : e.Key;
             if (k == Key.Escape && CancelDriveSearch()) {
-                Say(UiStrings.Current == UiLanguage.De ? "Routensuche abgebrochen." : "Route search cancelled.");
                 e.Handled = true;
                 return;
             }

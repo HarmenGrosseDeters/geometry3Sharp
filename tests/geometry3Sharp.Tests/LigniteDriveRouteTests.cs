@@ -149,6 +149,24 @@ namespace g3.Tests
         }
 
         [Fact]
+        public void CancelledMidSearch_ThrowsAPlainCancellation()
+        {
+            // no ramp: the call runs the ladders of all factors side by side, and the cancellation lands at many places in them
+            var store = PlateauStore(ramp: false);
+            var grid = new TerrainRouteGrid();
+            grid.Plan(store, Start, Above, Limit);             // builds the grid, so the timed call is only the searches
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            grid.Plan(store, Start, Above, Limit);
+            double full = watch.Elapsed.TotalMilliseconds;
+            for (int k = 0; k < 200; ++k) {
+                using var cts = new CancellationTokenSource();
+                cts.CancelAfter(TimeSpan.FromTicks((long)(full * TimeSpan.TicksPerMillisecond * (k % 50) / 50.0)));
+                try { grid.Plan(store, Start, Above, Limit, cts.Token); }
+                catch (OperationCanceledException) { }          // anything else, an AggregateException above all, fails the test
+            }
+        }
+
+        [Fact]
         public void CancelledSearch_Throws_AndLeavesTheGridUsable()
         {
             var store = PlateauStore();
