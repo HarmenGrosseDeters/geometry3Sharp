@@ -428,5 +428,42 @@ namespace geometry3Sharp.Tests
             MeshTransforms.Translate(m, new Vector3d(x, 0, 0));
             return m;
         }
+
+        // a cutting surface: no point is in the solid that it gives, so nothing speaks for the copy. A copy that lost a part is refused, any other is marked
+        [Fact]
+        public void WithACuttingSurface_AClosedCopyIsMarked_AndALossyOneRefused()
+        {
+            foreach (Similarity s in Similarity.All()) {
+                Func<DMesh3, SolidBooleanPipeline> cut = file => {
+                    var p = new SolidBooleanPipeline(Invariance.Transformed(Box(0, 15), s), Invariance.Transformed(file, s), Ops.Difference) { InputRepair = Modes.AutoRepair, InputRoles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet } };
+                    p.Inputs.Add(Invariance.Transformed(Sheet(1.3), s));
+                    p.Compute();
+                    return p;
+                };
+                SolidBooleanPipeline bowl = cut(Bowl());
+                Assert.True(bowl.Result != null, s.Name + " " + bowl.Error);
+                Assert.True(bowl.Report.RepairVolumeNotConfirmed, s.Name);
+                DMesh3 lossy = Cracked(Ball(), 1e-3, 1);
+                DMesh3 box = Box(0, 1);
+                MeshTransforms.Translate(box, new Vector3d(13, 13, 1.3));
+                MeshEditor.Append(lossy, box);
+                SolidBooleanPipeline lost = cut(lossy);
+                Assert.True(lost.Result == null && lost.Error.Contains("another solid than the input"), s.Name + " " + lost.Error);
+            }
+        }
+
+        // what one run found does not stay for the next: a closed copy after a lossy one is not marked for it
+        [Fact]
+        public void ALossyCopy_DoesNotMarkTheNextRun()
+        {
+            DMesh3 lossy = Cracked(Ball(), 1e-3, 1);
+            MeshEditor.Append(lossy, Box(30, 3));
+            var p = new SolidBooleanPipeline(Far(), lossy, Ops.Difference) { InputRepair = Modes.AutoRepair };
+            Assert.True(p.Compute() && p.Report.RepairVolumeNotConfirmed, p.Error);
+            p.Inputs[1] = Cracked(Ball(), 1e-7, 1);
+            Assert.True(p.Compute(), p.Error);
+            Assert.Equal("MeshAutoRepair", p.Report.RepairedInputs.Single().Method);
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+        }
     }
 }
