@@ -66,6 +66,10 @@ These are proposals, not tested.
 - Draw dug ground from the exact cut mesh, or at 1 m or finer all around the cut. A vertical wall drawn from a
   height grid with 2 or 4 m vertex spacing gets 2 to 4 m teeth.
 - Slope the two end walls of each sweep as well as the outer arc. Today only the arc gets the batter.
+- Plan routes with the sideways tilt limit from the start. In the WPF demo 81 of 129 test routes exceed it (#3603).
+- Route search got fast in #3588: cache the move tests of the whole terrain and redo only changed tiles, reject bad
+  joints in the search and before the costly smoothing, run the slope-reserve variants in parallel, and plan off the
+  UI thread with cancel.
 - Define collision shapes with the model, and use the same shapes for driving, digging and route planning.
 - Keep time compression apart from the physics, and tune the feel at 1x first.
 - Decide early how much realism the game wants: at real capacity the wheel crawls through a deep face.
