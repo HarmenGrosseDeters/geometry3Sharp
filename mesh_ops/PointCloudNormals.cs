@@ -39,11 +39,15 @@ namespace gs
     /// points have a zero normal also when the run is a Success.
     ///
     /// Scanner positions (ScannerPositions, optional): a scanner sees each point it measures, so each axis is turned toward the
-    /// position that measured its point, and no probes are used. This also orients walls thinner than the probes can tell apart.
+    /// position that measured its point; the probes do not decide. This also orients walls thinner than the probes can tell apart.
     /// A point is blocked if other points lie along its line of sight (within Spacing / 3, from 1.5 Spacing and at least
     /// 4 NoiseSigma off the point up to the scanner); it is not confident, as is a point seen at a grazing angle. With more than
     /// MaxBlockedFraction of the points blocked the positions contradict the points (ScannerContradicts). The check cannot see
     /// positions that look at an open sheet from the wrong side. No alpha escalation; the wrap is still built.
+    /// Positions inside the solid (never set, so zero; another unit) block nothing and would turn normals inward. They are
+    /// refused where the probes are sure of the opposite (CheckScannerAgainstProbes, on by default; turn it off for a cavity
+    /// scanned from inside). Zero positions are otherwise taken as given. Views at a small angle to a face also block lines of
+    /// sight and can be refused. As without positions, a wall of less than about 2 Spacing can come out with wrong signs.
     ///
     /// Limits: a surface that is not the boundary of a solid has no outside (an open sheet, a wall thinner than about
     /// 2 * (Alpha + Offset) * ProbeFactor); its points are reported as not confident. Holes larger than Alpha that the wrap enters
@@ -88,6 +92,13 @@ namespace gs
         public double MaxBlockedFraction = 0.04;
         /// <summary> with ScannerPositions: number of points (duplicates counted) whose line of sight is blocked </summary>
         public int BlockedCount;
+        /// <summary>
+        /// with ScannerPositions: also refuse (ScannerContradicts) positions that turn more than 3 % of the points against what the
+        /// probes against the wrap say where they are sure, eg positions inside the solid (never set, another unit), from where no
+        /// line of sight is blocked. Set false for a cloud scanned from inside a cavity, eg a room, where the scanner is right and
+        /// the probes are not
+        /// </summary>
+        public bool CheckScannerAgainstProbes = true;
 
         /// <summary> number of neighbours of the PCA, including the point itself; clamped to [8, 256] (default 16) </summary>
         public int Neighbors = 16;
@@ -155,7 +166,7 @@ namespace gs
         public bool Compute()
         {
             Normals = null; Confident = null; Wrap = null; ConfidentCount = 0; AxisCount = 0; PointArea = null; Error = "";
-            BlockedCount = 0;
+            BlockedCount = 0; int againstProbes = 0;
             Spacing = NoiseSigma = UsedAlpha = UsedOffset = 0; AlphaConditionMet = false; Escalations = 0;
             WrapStatus = MeshAlphaWrap.WrapStatus.Success;
             if (Points == null) { Status = NormalsStatus.InvalidInput; Error = "Points is null"; return false; }
@@ -312,6 +323,13 @@ namespace gs
                         SightRadiusInSpacings * Spacing / fromUnit,
                         Math.Max(SightStartInSpacings * Spacing, SightStartInNoiseSigma * NoiseSigma) / fromUnit, oriented, confident);
                     for (int i = 0; i < n; ++i) if (blocked[map[i]]) ++BlockedCount;
+                    if (CheckScannerAgainstProbes) {
+                        Vector3d[] probed = (Vector3d[])axes.Clone();
+                        bool[] sure = new bool[m];
+                        OrientWithWrap(pts, degenerate, probed, sure);
+                        for (int i = 0; i < n; ++i)
+                            if (sure[map[i]] && confident[map[i]] && probed[map[i]].Dot(oriented[map[i]]) < 0) ++againstProbes;
+                    }
                 }
                 int count = 0;
                 for (int i = 0; i < n; ++i) if (confident[map[i]]) ++count;
@@ -327,6 +345,10 @@ namespace gs
             if ((double)BlockedCount / n > MaxBlockedFraction) {
                 Status = NormalsStatus.ScannerContradicts;
                 Error = BlockedCount + " of " + n + " points have other points between them and their scanner position";
+            }
+            else if (againstProbes > MaxAgainstProbesFraction * n) {
+                Status = NormalsStatus.ScannerContradicts;
+                Error = againstProbes + " of " + n + " normals toward the scanner point into the solid that the points enclose";
             }
             else if (!AlphaConditionMet) Status = NormalsStatus.AlphaBelowCondition;
             else if (ConfidentFraction < MinConfidentFraction) Status = NormalsStatus.AmbiguousOrientation;
@@ -393,6 +415,7 @@ namespace gs
             }
         }
 
+        const double MaxAgainstProbesFraction = 0.03;
         const double SightRadiusInSpacings = 1.0 / 3, SightStartInSpacings = 1.5, SightStartInNoiseSigma = 4, GrazingCosine = 0.2;
 
         // each axis toward its scanner; confident unless seen at a grazing angle or blocked. Returns the blocked points.
