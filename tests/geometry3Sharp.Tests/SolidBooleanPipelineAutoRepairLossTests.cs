@@ -152,7 +152,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void OfTheCopiesThatLostAPart_TheBestIsUsed()
         {
-            DMesh3 near = Cracked(Ball(), 1e-6, 1), lost = Cracked(Ball(), 1e-3, 2);
+            DMesh3 near = Cracked(Ball(), 1e-5, 1), lost = Cracked(Ball(), 1e-3, 2);
             MeshTransforms.Translate(lost, new Vector3d(-40, 0, 0));
             MeshEditor.Append(near, lost);
             MeshEditor.Append(near, Box(30, 3));
