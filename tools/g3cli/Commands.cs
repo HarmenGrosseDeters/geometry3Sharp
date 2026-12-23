@@ -856,7 +856,7 @@ namespace g3cli
                 "no self-intersecting pair that the input did not have (those of the input stay), about 19x the time of the default on Thingi10K " +
                 "(docs/perf/REMESHER_PHASE2_MEASURED.md); needs min_quality 0.2") { Default = false });
             c.Params.Add(new Param("keep_gaps", ParamType.Boolean, "stay closer to the surface, so that narrow gaps stay open and thin walls keep their thickness " +
-                "(Remesher.KeepNarrowGaps, #2229): about 12% more triangles and time, slightly less regular triangles") { Default = false });
+                "(Remesher.KeepNarrowGaps, #2229): about 12% more triangles and time, slightly less regular triangles; false: off") { Default = true });
             c.Params.Add(new Param("guard_fallback", ParamType.Boolean, "without safe: if the result has a self-intersection that the input did not have, remesh the input again " +
                 "with Remesher.PreventSelfIntersections, within a work budget (GuardedRemesh, #2664); false: no check and no rerun (the result may self-intersect)") { Default = true });
             c.Params.Add(new Param("guard_work_budget", ParamType.Integer, "work budget of the guarded rerun (guard_fallback): exact triangle pair tests of its edge operations " +
@@ -968,7 +968,7 @@ namespace g3cli
                     warnings.Add($"the result has lost part of the input's shape: a point of the input is {loss.InputDistanceFound / len:F2} edge lengths away from it" +
                         (double.IsNaN(loss.VolumeRatio) ? "" : $", and it has {100 * loss.VolumeRatio:F0} % of the volume") +
                         (loss.PartsLost == 0 ? "" : $"; the volume (or the area, if open) of {loss.PartsLost} parts changed by more than {100 * RemeshLoss.MaxVolumeChange:F0} %; the worst closed part has {percent(loss.WorstPartVolumeRatio)} of its volume, the worst open one {percent(loss.WorstPartAreaRatio)} of its area") +
-                        "; use a smaller edge length, --keep-gaps, or --crease-angle if it is off");
+                        "; use a smaller edge length, or --keep-gaps and --crease-angle if they are off");
                 MeshFiles.Write(args.String("output"), mesh, args.Bool("binary"), warnings: warnings);
 
                 var o = new JsonObject() { ["input"] = args.String("input"), ["output"] = args.String("output") };

@@ -22,38 +22,47 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        [Fact]
-        public void TheStepsBeforeTheStagesArePhasesAndTheyAddUpWithTheRest()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+MeshRobustRepairPrePhasesTests.`) still select them
+        public class WallClock
         {
-            var repair = new MeshRobustRepair(TwoCrossingBoxes());
-            var sw = Stopwatch.StartNew();
-            Assert.True(repair.Apply());
-            long total = sw.ElapsedMilliseconds;
-            var ph = repair.PhaseMilliseconds;
-            string keys = string.Join(", ", ph.Keys);
-            foreach (string k in Pre)
-                Assert.True(ph.ContainsKey(k), k + " missing: " + keys);
-            Assert.False(ph.Keys.Any(k => k.StartsWith("attempt1_")), keys);
-            MeshRobustRepairFinalPhasesTests.AssertPhasesAddUp(repair, total, () => new MeshRobustRepair(TwoCrossingBoxes()));
-        }
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class MeshRobustRepairPrePhasesTests
+            {
+                [Fact]
+                public void TheStepsBeforeTheStagesArePhasesAndTheyAddUpWithTheRest()
+                {
+                    var repair = new MeshRobustRepair(TwoCrossingBoxes());
+                    var sw = Stopwatch.StartNew();
+                    Assert.True(repair.Apply());
+                    long total = sw.ElapsedMilliseconds;
+                    var ph = repair.PhaseMilliseconds;
+                    string keys = string.Join(", ", ph.Keys);
+                    foreach (string k in Pre)
+                        Assert.True(ph.ContainsKey(k), k + " missing: " + keys);
+                    Assert.False(ph.Keys.Any(k => k.StartsWith("attempt1_")), keys);
+                    MeshRobustRepairFinalPhasesTests.AssertPhasesAddUp(repair, total, () => new MeshRobustRepair(TwoCrossingBoxes()));
+                }
 
-        [Fact]
-        public void AFallbackKeepsTheTimeOfTheFirstAttempt()
-        {
-            // a clean part far from two spheres: the repaired union is not clean by the global degenerate area, so the input is repaired as a whole
-            var repair = new MeshRobustRepair(RobustRepairFarPartTests.Scene(1e3));
-            var sw = Stopwatch.StartNew();
-            Assert.True(repair.Apply());
-            long total = sw.ElapsedMilliseconds;
-            Assert.True(repair.PassThroughFellBack);
-            var ph = repair.PhaseMilliseconds;
-            string keys = string.Join(", ", ph.Keys);
-            Assert.True(ph.ContainsKey("attempt1_repair"), keys);
-            Assert.True(ph.ContainsKey("attempt1_fallback_check"), keys);
-            Assert.True(ph.ContainsKey("repair"), keys);       // (the second attempt)
-            foreach (string k in new[] { "pre_input", "pre_pass_through" })
-                Assert.True(ph.ContainsKey(k), k + " missing: " + keys);
-            MeshRobustRepairFinalPhasesTests.AssertPhasesAddUp(repair, total, () => new MeshRobustRepair(RobustRepairFarPartTests.Scene(1e3)));
+                [Fact]
+                public void AFallbackKeepsTheTimeOfTheFirstAttempt()
+                {
+                    // a clean part far from two spheres: the repaired union is not clean by the global degenerate area, so the input is repaired as a whole
+                    var repair = new MeshRobustRepair(RobustRepairFarPartTests.Scene(1e3));
+                    var sw = Stopwatch.StartNew();
+                    Assert.True(repair.Apply());
+                    long total = sw.ElapsedMilliseconds;
+                    Assert.True(repair.PassThroughFellBack);
+                    var ph = repair.PhaseMilliseconds;
+                    string keys = string.Join(", ", ph.Keys);
+                    Assert.True(ph.ContainsKey("attempt1_repair"), keys);
+                    Assert.True(ph.ContainsKey("attempt1_fallback_check"), keys);
+                    Assert.True(ph.ContainsKey("repair"), keys);       // (the second attempt)
+                    foreach (string k in new[] { "pre_input", "pre_pass_through" })
+                        Assert.True(ph.ContainsKey(k), k + " missing: " + keys);
+                    MeshRobustRepairFinalPhasesTests.AssertPhasesAddUp(repair, total, () => new MeshRobustRepair(RobustRepairFarPartTests.Scene(1e3)));
+                }
+            }
         }
 
         [Fact]

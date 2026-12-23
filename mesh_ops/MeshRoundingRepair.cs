@@ -620,7 +620,9 @@ namespace g3
             /// <summary> edited, tiny or thin by the bound, and the edits changed its volume by more than a factor 2 (or its sign) </summary>
             VolumeChanged,
             /// <summary> edited, tiny or thin by the bound, and not measured before the edits (it was neither then): removed as before #1216 </summary>
-            NotMeasured
+            NotMeasured,
+            /// <summary> thinner than ResolutionUlps units in the last place, and put on the wrong side of the surface, or turned over, by the rounding (#3463) </summary>
+            WrongSide
         }
         /// <summary> one closed component that the repair removed (RemovedComponentInfos) </summary>
         public sealed class RemovedComponentInfo
@@ -1551,6 +1553,9 @@ namespace g3
             // where degenerate triangles are left (a caller can accept those, OnlyResiduesBlock)
             if (PointIdF != null && atPosition != null && pairs.Count == 0 && false_contacts().Count == 0)
                 contact_order_stage(bad.Count == 0);
+            // thin parts on the wrong side of the surface: also where nothing was found to repair, but not where parts still cross
+            if (RemoveMisplacedParts && KeepMisplacedPartsOnThisThread == false && pairs.Count == 0 && crossed_left() == 0 && remove_misplaced_parts() > 0)
+                bad = degenerate_triangles();
             // (a measurement never asked for: dropped with its copy; with CheckOnThisThread taken now and compared)
             if (check)
                 measure_now();
@@ -8594,7 +8599,8 @@ namespace g3
         // they lie near a coordinate plane; the residues of an earlier rounding in a chain are as thick as its drift). Untouched components go as before (#1067):
         // those of numerically zero volume (thickness 2 |V| / area below the ulp of the largest coordinate, any orientation,
         // whatever encloses them) and tiny ones that are inside out and enclosed by nothing (a residue). Called only when the
-        // repair edited or found something: a mesh with nothing to repair keeps such components (reported by NotCleanReason).
+        // repair edited or found something: a mesh with nothing to repair keeps such components (reported by NotCleanReason),
+        // but for those of a Boolean result that lie on the wrong side of the surface (remove_misplaced_parts).
         // Every removed component is listed in RemovedComponentInfos
         [MethodImpl(JitHints.Optimize)]
         int remove_tiny_components(List<int> bad, List<Index2i> pairs)
@@ -8624,7 +8630,6 @@ namespace g3
                         inContact[v] = true;
                 }
             }
-            int count = 0;
             // the components to remove, decided first and removed after the loop: removing a closed component changes no
             // other component, so the decisions are the same as when removing on the way (and in the same order).
             // before1216: what the rule before #1216 would remove (every edited tiny or thin component), for KeepWhenEmptied
@@ -8847,6 +8852,13 @@ namespace g3
                     }
                 }
             }
+            return remove_components(remove, infos);
+        }
+
+        // removes the components and lists them; the number of triangles removed
+        int remove_components(List<int[]> remove, List<RemovedComponentInfo> infos)
+        {
+            int count = 0;
             for (int i = 0; i < remove.Count; ++i) {
                 removedFrom.Add(componentOf[Mesh.GetTriangle(remove[i][0]).a]);
                 foreach (int t in remove[i])
