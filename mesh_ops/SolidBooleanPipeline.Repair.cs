@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Globalization;
 using System.Numerics;
 using System.Threading;
 using g3;
@@ -86,106 +85,17 @@ namespace gs
                     : miter.Result;
                 return new SolidBooleanInputRepair { Index = i, Method = "MeshMiteredOffset", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
             }
-            // (cracks wider than the weld distance are closed only in part, and the repair then throws away what it left loose (#3414): a wider weld is tried where the copy is open or lost the solid)
-            DMesh3 passed = null;       // the first copy that passes; one of a wider weld that intersects itself (cracks welded in part) only if no later one is better
-            int unclear = 0;
-            bool marked = false;
-            DMesh3 lossy = null;        // the closed copy that differs least from the input, where none passes
-            int lossyUnclear = 0;
-            double lossyShare = double.MaxValue;
-            for (int k = 0; k < WeldDistances.Length && !SkipAutoRepairForTests && !Cancellation.IsCancellationRequested; ++k) {
-                if (k > 0 && !HasNearBoundary(input, WeldDistances[k - 1], 4 * WeldDistances[k]))
-                    continue;
-                var auto = new MeshAutoRepair(new DMesh3(input));
-                if (k > 0)
-                    auto.RelativeRepairTolerance = WeldDistances[k];
+            var auto = new MeshAutoRepair(new DMesh3(input));
+            if (SkipAutoRepairForTests == false)
                 auto.Apply();
-                if (auto.Mesh.TriangleCount == 0 || !ExactMeshBoolean.IsWindingClosed(auto.Mesh))
-                    continue;
-                TurnCavitiesBack(input, auto.Mesh, out int filled);
-                ResultCheck check = ResultCheck.Run(new List<DMesh3> { input }, ExactMeshBoolean.Operations.Union, auto.Mesh, RepairOnRefusalMaxResultError, Cancellation, false, true);
-                if (check == null)
-                    return null;
-                if (check.ClearlyExceeds(RepairOnRefusalMaxResultError)) {
-                    double share = (double)check.ClearWrong / Math.Max(1, Math.Max(check.Solid, check.ClearSolid));
-                    if (share < lossyShare) {
-                        lossy = auto.Mesh;
-                        lossyShare = share;
-                        lossyUnclear = filled;
-                    }
-                    continue;
-                }
-                int pairs = k == 0 ? 0 : selfIntersectingPairs(auto.Mesh);
-                if (pairs < 0)
-                    return null;
-                if (passed == null || pairs == 0) {
-                    passed = auto.Mesh;
-                    unclear = filled;
-                    marked = filled > 0 || check.Exceeds(RepairOnRefusalMaxResultError) || check.LostParts > 0;
-                }
-                if (pairs == 0)
-                    break;
-            }
-            if (Cancellation.IsCancellationRequested)
-                return null;
-            if (passed != null) {
-                Report.RepairVolumeNotConfirmed |= marked;
-                repaired = passed;
+            if (SkipAutoRepairForTests == false && ExactMeshBoolean.IsWindingClosed(auto.Mesh) && auto.Mesh.TriangleCount > 0) {
+                repaired = auto.Mesh;
+                TurnCavitiesBack(input, repaired, out int unclear);
+                Report.RepairVolumeNotConfirmed |= unclear > 0;
                 return new SolidBooleanInputRepair { Index = i, Method = "MeshAutoRepair", UnclearHollowSpaces = unclear, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
             }
-            if (InputRepair == InputRepairModes.AutoRepairThenRobust && robustCopy(i, input, clock, out repaired) is SolidBooleanInputRepair r)
-                return r;
-            if (lossy == null || Cancellation.IsCancellationRequested)
+            if (InputRepair != InputRepairModes.AutoRepairThenRobust)
                 return null;
-            // (what it lost may lie where the operation does not look: the result decides, see lossyCopyRefused)
-            lastLossyInput = i;
-            lossyCopy = "every closed copy of MeshAutoRepair is another solid than the input: " + (100 * lossyShare).ToString("G3", CultureInfo.InvariantCulture) + " % of it is missing or added";
-            repaired = lossy;
-            return new SolidBooleanInputRepair { Index = i, Method = "MeshAutoRepair", UnclearHollowSpaces = lossyUnclear, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
-        }
-
-        // an input was closed by a copy that lost or added a part of the solid
-        int lastLossyInput;
-        string lossyCopy;
-
-        // Whether the result of an operation with such a copy is refused: more than RepairOnRefusalMaxResultError of the solid that the inputs as given should give is clearly wrong in it. A sheet
-        // has no solid that a point can be in, so nothing speaks for the copy. (Where too few points are clear, eg a solid as thin as a sheet, the mark says that nothing confirms it)
-        bool lossyCopyRefused(List<DMesh3> given, List<int> active, DMesh3 result)
-        {
-            ResultCheck check = null;
-            if (active.TrueForAll(i => !isSheet(i))) {
-                check = ResultCheck.Run(active.ConvertAll(i => given[i]), Operation, result, RepairOnRefusalMaxResultError, Cancellation, false, true, true);
-            }
-            return check == null || check.ClearlyExceeds(RepairOnRefusalMaxResultError);
-        }
-
-        // whether two boundary vertices are farther apart than from and at most to (relative to the diagonal): only then can a wider weld close more. (The repair welds up to twice its distance)
-        internal static bool HasNearBoundary(DMesh3 mesh, double from, double to)
-        {
-            AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(mesh);
-            double size = box.DiagonalLength;
-            var ends = new List<int>();
-            foreach (int v in mesh.VertexIndices())
-                if (mesh.IsBoundaryVertex(v))
-                    ends.Add(v);
-            if (ends.Count == 0 || !(size > 0))
-                return false;
-            var grid = new PointHashGrid3d<int>(to * size, DMesh3.InvalidID);
-            foreach (int v in ends)
-                grid.InsertPointUnsafe(v, mesh.GetVertex(v) - box.Min);      // (relative to the box: the cells are tiny, and their numbers are ints)
-            foreach (int v in ends) {
-                Vector3d p = mesh.GetVertex(v);
-                Func<int, double> distance = u => mesh.GetVertex(u).Distance(p);
-                if (grid.FindNearestInRadius(p - box.Min, to * size, distance, u => distance(u) <= from * size).Key != DMesh3.InvalidID)
-                    return true;
-            }
-            return false;
-        }
-
-        // the copy of MeshRobustRepair, or null (robustRefusal says why)
-        SolidBooleanInputRepair robustCopy(int i, DMesh3 input, Stopwatch clock, out DMesh3 repaired)
-        {
-            repaired = null;
             var robust = new MeshRobustRepair(new DMesh3(input));
             robust.CancelF = () => Cancellation.IsCancellationRequested;
             RobustRepairSetupForTests?.Invoke(robust);
@@ -224,6 +134,9 @@ namespace gs
             double[] area = new double[count], found = new double[count], round = new double[count];
             // the triangles in places where some of the components run as in the input and some do not: they do not say by themselves which
             var some = new List<((Vector3d, Vector3d, Vector3d) place, int flips, double size)>[count];
+            // the walls that the input and the repaired mesh have both ways, and the components that have them: two solids or two hollow spaces that meet there
+            var walls = new List<((Vector3d, Vector3d, Vector3d) other, double size)>[count];
+            var owners = new Dictionary<(Vector3d, Vector3d, Vector3d), List<int>>();
             var hollow = new bool[count];       // may be a hollow space: it is a component of the input and encloses something
             var unclear = new bool[count];      // too little of it is kept to say so
             var box = new AxisAlignedBox3d[count];
@@ -261,8 +174,17 @@ namespace gs
                     now.TryGetValue(FromTheLeast(a, c, b), out int turnedNow);
                     if (sameNow + turnedNow > same + turned)
                         continue;
-                    // (so many of those that run this way must run the other way, as the input has fewer. Not where two solids meet in a wall: there each has its own way)
+                    // (so many of those that run this way must run the other way, as the input has fewer)
                     int flips = sameNow - same;
+                    if (flips == 0 && turnedNow > 0) {
+                        if (walls[k] == null)
+                            walls[k] = new List<((Vector3d, Vector3d, Vector3d), double)>();
+                        walls[k].Add((FromTheLeast(a, c, b), size));
+                        if (owners.TryGetValue(FromTheLeast(a, b, c), out List<int> own) == false)
+                            owners[FromTheLeast(a, b, c)] = own = new List<int>();
+                        own.Add(k);
+                        continue;
+                    }
                     if (flips > 0 && flips < sameNow) {
                         if (some[k] == null)
                             some[k] = new List<((Vector3d, Vector3d, Vector3d), int, double)>();
@@ -292,6 +214,31 @@ namespace gs
                     way[k] += sum;
                     some[k] = null;
                 }
+            // The components on the two sides of a wall that is there both ways are alike, both as in the input or both not. One without another vote takes the way of its neighbour
+            var todo = new Queue<int>();
+            var known = new bool[count];
+            for (int k = 0; k < count; ++k) {
+                known[k] = Math.Abs(way[k]) > 0.01 * area[k];
+                if (known[k])
+                    todo.Enqueue(k);
+            }
+            while (todo.Count > 0) {
+                int k = todo.Dequeue();
+                if (walls[k] == null)
+                    continue;
+                foreach (var x in walls[k]) {
+                    way[k] += Math.Sign(way[k]) * x.size;
+                    if (owners.TryGetValue(x.other, out List<int> next) == false)
+                        continue;
+                    foreach (int j in next)
+                        if (!known[j]) {
+                            known[j] = true;
+                            way[j] = Math.Sign(way[k]) * 0.02 * area[j];
+                            todo.Enqueue(j);
+                        }
+                    owners.Remove(x.other);
+                }
+            }
             for (int k = 0; k < count; ++k) {
                 bool encloses = round[k] > 1e-10 && Math.Abs(way[k]) > 0.01 * area[k];       // (what the repair fills across a thin sliver lies near its other side: both ways)
                 hollow[k] = encloses && (found[k] > 0.75 * area[k] || found[k] > 0.5 * area[k] && round[k] > 0.01);
@@ -326,10 +273,7 @@ namespace gs
             return turn.Count;
         }
 
-        // the weld distances of MeshAutoRepair that are tried, relative to the diagonal of the input; the first is its default
-        static readonly double[] WeldDistances = { 1e-8, 1e-7, 1e-6 };
-
-        // how far the repair may move a triangle that counts as kept, relative to the diagonal of the input: not less than the widest of WeldDistances (a weld moves a corner by at most half of the 2 x that it joins)
+        // how far the repair may move a triangle that counts as kept, relative to the diagonal of the input: above its weld distance
         internal const double KeptDistance = 1e-6;
 
         static Dictionary<(Vector3d, Vector3d, Vector3d), int> trianglesByPosition(DMesh3 mesh)
