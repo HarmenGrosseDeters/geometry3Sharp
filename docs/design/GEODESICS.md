@@ -2152,10 +2152,10 @@ A window b that was propagated takes only a piece inside its interval, and only 
 
 - *R:* a point of the joined interval lies in b's old interval, where d <= f_b + Xi_b, or in the piece, where d <= f_w + Xi_w <= f_b + Xi_w + dp + ds. A point in both may use either, which gives the table. So `Xi` does not grow with the number of copies taken in from inside.
 - *C:* where w covered a shortest path, f_b <= f_w + dp + ds <= d + Cover_w + dp + ds. b is pending or has carried at least as much on, so what w would have passed on is passed on by b.
-- *The vertices of the edge.* A vertex v whose path w covered now gets f_b(v), and `SetDist` only keeps a bound of the overshoot for values it accepts. So cov[v] is raised to Cover_b - (f_b(v) - dist[v]) where b reaches v. If v has emitted with less, by more than the slack of an emission, it emits again with 4 times that bound, as for the fan of A.15: the factor bounds the repeats, since the windows of v can come back to v with a little more each time.
+- *The vertices of the edge.* A vertex v whose path w covered now gets f_b(v), and `SetDist` only keeps a bound of the overshoot for values it accepts. So cov[v] is raised to Cover_b - (f_b(v) - dist[v]) where b reaches v. If v's last emission carried less (`sent`), it emits again with 4 times that bound, as for the fan of A.15: the factor bounds the repeats, since the windows of v can come back to v with a little more each time. The slack of an emission does not count here, it is spent on the dropped fan; so small raises cannot add up unsent (review of #3597).
 - P / 2 and the factor 4 are not needed for the proof. They keep two images apart (at least an edge length, A.7 note 5) and keep a good bound from being joined with a bad one. Between P / 10 and P, and between 2 and 16, the results were the same.
 
-The skip of a block of windows asks whether a member can lie within twice that range of w, with the largest P of the block, instead of comparing with the cap.
+The skip of a block of windows asks whether a member can lie within twice that range of w, with the largest P of the block, and whether both `Cover` are within the cap; `Xi` no longer decides.
 
 **The smallest upper bound.** By R every candidate that `SetDist` is offered says d(v) <= value + `Xi`, not only the one with the smallest value. The smallest of these sums is kept (`upper`) and bounds the error of v after the run (`LimitByPaths`, A.15), together with the traced path. Joining changes which window arrives with which bound; without this step 6 of 18,000 runs were newly refused for their stated error, with it none of these, and 70 refused runs are answered.
 
@@ -2163,14 +2163,16 @@ The skip of a block of windows asks whether a member can lie within twice that r
 
 | runs | before | now |
 |---|---|---|
-| 200 generated marching cubes meshes (374 to 12390 vertices), 400 runs: not finished within 6 s | 10, nine of them not within 20 s | 0; these take 0.04 to 0.7 s |
-| the same: time of the 390 others, in sum | 87 s | 65 s |
-| 10 real models and their marching cubes surfaces, 60 runs: not finished within 12 s | 13 | 1 stops at the window limit after 9 s, 1 is refused after 4 s, 11 finish in 0.7 to 2.6 s |
-| the same: time of the 47 others, in sum | 29 s | 14 s |
+| 200 generated marching cubes meshes (374 to 12390 vertices), 400 runs: not finished within 6 s | 10, nine of them not within 20 s | 0; these take 0.03 to 0.6 s |
+| the same: time of the 390 others, in sum | 80 s | 62 s |
+| 10 real models and their marching cubes surfaces, 60 runs: not finished within 12 s | 14 | 1 stops at the window limit after 10 s, 1 is refused after 1 s, 12 finish in 0.5 to 3 s |
+| the same: time of the 46 others, in sum | 20 s | 12 s |
 | 72,000 runs on shapes with needle points: `Ok` | 41,651 | 42,161 |
 | the same: finished before, refused now | | 3 (`DegenerateTriangles`; the second attempt proves all three) |
 | the same: windows | 23.4 million | 19.5 million |
 
-No distance lies outside its stated error and the proven one. Runs in which nothing was joined keep every bit, among them all 30 runs on the files of the real models. The largest stated error of a run grew in 2,222 of the 41,648 runs that were `Ok` before and after (more than ten times in 752) and fell in 1,349.
+No distance lies outside its stated error and the proven one. Runs in which nothing was joined keep every bit, among them all 30 runs on the files of the real models. The largest stated error of a run grew in 2,291 of the 41,648 runs that were `Ok` before and after (more than ten times in 763) and fell in 1,345.
 
-**Left.** Windows of one origin that really are about 25 different images along one needle row stay apart (1,008 vertices, `WindowLimit` after 9 s, the second attempt answers in 0.1 s). A run with `SecondAttempt` on waits for that first.
+A run that reaches the window limit anyway takes longer than before (about 1.7 times in the review of #3597), because fewer blocks are skipped. With several sources, `SetDist` can raise cov[v] at an equal distance (a smaller source index) without a new emission; that is older than this rule and belongs to #2244.
+
+**Left.** Windows of one origin that really are about 25 different images along one needle row stay apart (1,008 vertices, `WindowLimit` after 10 s, the second attempt answers in 0.1 s). A run with `SecondAttempt` on waits for that first.

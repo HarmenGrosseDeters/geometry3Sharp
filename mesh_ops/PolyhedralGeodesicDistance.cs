@@ -139,6 +139,8 @@ namespace g3
         double[] cov;
         // upper[v]: the smallest d + xi of all candidates, an upper bound of the true distance (#3346)
         double[] upper;
+        // sent[v]: the cov[v] that v's last emission carried (#3346)
+        double[] sent;
         double[] vx, vy, vz;
         double[] elen;
         double extent, cEps, delta, xiCap;
@@ -235,7 +237,7 @@ namespace g3
             foreach (int e in Mesh.EdgeIndices()) { Index2i ev = Mesh.GetEdgeV(e); elen[e] = Len(ev.a, ev.b); }
             foreach (int e in Mesh.EdgeIndices()) { Index2i ev = Mesh.GetEdgeV(e); bool vanished = elen[e] == 0 && (vx[ev.a] != vx[ev.b] || vy[ev.a] != vy[ev.b] || vz[ev.a] != vz[ev.b]); if (vanished || (elen[e] > 0 && elen[e] < DisparityLimit)) return PolyhedralGeodesicStatus.DegenerateTriangles; }     // edge lengths more than 2^200 apart
             vrec = new VRec[n];
-            dist = new double[n]; xiV = new double[n]; cov = new double[n]; fan = new double[n]; upper = new double[n]; xiSeen = 0; emitted = new double[n]; root = new int[n]; kind = new byte[n]; vpos = new int[n];
+            dist = new double[n]; xiV = new double[n]; cov = new double[n]; fan = new double[n]; upper = new double[n]; sent = new double[n]; xiSeen = 0; emitted = new double[n]; root = new int[n]; kind = new byte[n]; vpos = new int[n];
             for (int v = 0; v < n; ++v) { dist[v] = emitted[v] = upper[v] = double.PositiveInfinity; root[v] = -1; vpos[v] = -1; }
             var oracle = new ExactMeshGeodesicDistance(Mesh);
             flat = new bool[n];
@@ -601,7 +603,7 @@ namespace g3
 
         void Emit(int v)
         {
-            double sl = dist[v]; emitted[v] = sl;
+            double sl = dist[v]; emitted[v] = sl; sent[v] = cov[v];
             // the bound the emission carries: R's undercut xiV and C's overshoot cov (#2228)
             double xe = cov[v] + fan[v], xEdge = xe + EdgeSlack * cEps, winCarried = double.PositiveInfinity;
             foreach (int nb in Mesh.VtxVerticesItr(v)) SetDist(nb, sl + Len(v, nb), root[v], xiV[v] + EdgeSlack * cEps, xEdge, 2, -1, -1, v);
@@ -853,13 +855,13 @@ namespace g3
         static double CopyRange(double p0, double p1, double delta) => Math.Max(delta, CopyDistance * Math.Max(p0, p1));
 
         // the window that covers v's shortest path was taken in by one that gave v the value d before: v's overshoot is at most cover less what d lies above dist[v]. A v that has emitted
-        // with less does so again where the difference is more than an emission's slack, as in CarryFan with four times the bound: its own windows can come back to it with a little more each time
+        // with less does so again, with four times the bound (as in CarryFan): its own windows can come back to it with a little more each time. No slack: an emission's is spent on the dropped fan
         void RaiseCover(int v, double d, double cover)
         {
             if (!(dist[v] < double.PositiveInfinity)) return;
             double c = RaisedCover(cov[v], dist[v], d, cover);
             if (!(c > cov[v])) return;
-            bool again = c - cov[v] > DropSlack * cEps && kind[v] == 1 && emitted[v] < double.PositiveInfinity;
+            bool again = c > sent[v] && kind[v] == 1 && emitted[v] < double.PositiveInfinity;
             cov[v] = again ? 4 * c : c;
             if (again) { emitted[v] = double.PositiveInfinity; Push(~v, dist[v]); }
         }
@@ -952,7 +954,7 @@ namespace g3
             double l = Math.Max(block.L, segs[0].l), r = Math.Min(block.R, segs[segs.Count - 1].r);
             if (r < l) return false;
             // A merge or an absorption needs a member with nearly the position and sigma of win. Dominance has its own check below.
-            bool mayJoin = AbsorbCopies ? MayHoldCopy(in win, in block, delta) : Math.Max(Math.Max(win.Xi, win.Cover), Math.Max(block.MinXi, block.MinCover)) <= xiCap;
+            bool mayJoin = AbsorbCopies ? Math.Max(win.Cover, block.MinCover) <= xiCap && MayHoldCopy(in win, in block, delta) : Math.Max(Math.Max(win.Xi, win.Cover), Math.Max(block.MinXi, block.MinCover)) <= xiCap;
             if (!mayJoin && NeitherDominates(in win, in block, l, r, margin))
                 return false;
             bool changed = false;

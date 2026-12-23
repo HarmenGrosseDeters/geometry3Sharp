@@ -178,6 +178,38 @@ namespace geometry3Sharp.Tests
             Assert.True(PolyhedralGeodesicDistance.RaisedCover(0, 1, 1 + 2.220446049250313E-16, 1) > 1 - 2.220446049250313E-16);       // rounded up
         }
 
+        // two bent strips with narrow columns and rows
+        static DMesh3 Strip(bool second) => second
+            ? PolyhedralGeodesicStatedErrorTests.Mesh(new[] { (0.0, 0.0, 0.0), (0.0, 4.445678986742681E-09, 0.0), (0.0, 8.891357973485362E-09, 0.0), (9.777999652409553E-09, 0.0, 3.190479257231114E-09), (9.777999652409553E-09, 4.445678986742681E-09, 3.1904792614862677E-09), (9.777999652409553E-09, 8.891357973485362E-09, 3.190479265741422E-09), (0.54691721636104, 0.0, 0.16969010598007023), (0.54691721636104, 4.445678986742681E-09, 0.16969010620638653), (0.54691721636104, 8.891357973485362E-09, 0.16969010643270288), (0.5469172261390396, 0.0, 0.16969010870516), (0.5469172261390396, 4.445678986742681E-09, 0.1696901089314763), (0.5469172261390396, 8.891357973485362E-09, 0.16969010915779265), (0.8468713553822877, 0.0, 0.24446155080629475), (0.8468713553822877, 4.445678986742681E-09, 0.244461551132334), (0.8468713553822877, 8.891357973485362E-09, 0.2444615514583733), (1.9666059469630914, 0.0, 0.3010642814259175), (1.9666059469630914, 4.445678986742681E-09, 0.30106428182744804), (1.9666059469630914, 8.891357973485362E-09, 0.30106428222897863), (2.2798631139453738, 0.0, 0.2476454934002226), (2.2798631139453738, 4.445678986742681E-09, 0.2476454937305083), (2.2798631139453738, 8.891357973485362E-09, 0.24764549406079403), (2.945989402449772, 0.0, 0.06341748859044644), (2.945989402449772, 4.445678986742681E-09, 0.06341748867502657), (2.945989402449772, 8.891357973485362E-09, 0.06341748875960672) },
+                new[] { (0, 3, 1), (3, 4, 1), (1, 4, 5), (1, 5, 2), (3, 6, 4), (6, 7, 4), (4, 7, 8), (4, 8, 5), (6, 9, 10), (6, 10, 7), (7, 10, 11), (7, 11, 8), (9, 12, 13), (9, 13, 10), (10, 13, 11), (13, 14, 11), (12, 15, 13), (15, 16, 13), (13, 16, 14), (16, 17, 14), (15, 18, 19), (15, 19, 16), (16, 19, 17), (19, 20, 17), (18, 21, 22), (18, 22, 19), (19, 22, 23), (19, 23, 20) })
+            : PolyhedralGeodesicStatedErrorTests.Mesh(new[] { (0.0, 0.0, 0.0), (0.0, 3.7525746075298134E-06, 0.0), (0.0, 0.6402531790700074, 0.0), (1.1389999950951897, 0.0, 0.3289152993468037), (1.1389999950951897, 3.7525746075298134E-06, 0.3289156696305638), (1.1389999950951897, 0.6402531790700074, 0.39209201916226993), (1.4224842783168352, 0.0, 0.3581798134282884), (1.4224842783168352, 3.7525746075298134E-06, 0.35818021665723027), (1.4224842783168352, 0.6402531790700074, 0.4269775426961375), (2.3209590155263244, 0.0, 0.26494504838864297), (2.3209590155263244, 3.7525746075298134E-06, 0.26494534665646124), (2.3209590155263244, 0.6402531790700074, 0.31583462124154865), (2.3209590155312427, 0.0, 0.26494504838742866), (2.3209590155312427, 3.7525746075298134E-06, 0.26494534665524694), (2.3209590155312427, 0.6402531790700074, 0.3158346212401011), (3.0473072545872397, 0.0, 0.034095415205920174), (3.0473072545872397, 3.7525746075298134E-06, 0.03409545358959697), (3.0473072545872397, 0.6402531790700074, 0.040644324599110854), (3.047307254592158, 0.0, 0.0340954152041469), (3.047307254592158, 3.7525746075298134E-06, 0.0340954535878237), (3.047307254592158, 0.6402531790700074, 0.04064432459699697), (4.09025455364556, 0.0, -0.2943008235842044), (4.09025455364556, 3.7525746075298134E-06, -0.29430115489994363), (4.09025455364556, 0.6402531790700074, -0.3508289349550169), (4.374167884139015, 0.0, -0.3416381763528497), (4.374167884139015, 3.7525746075298134E-06, -0.3416385609596734), (4.374167884139015, 0.6402531790700074, -0.40725865490332724), (4.582268470154793, 0.0, -0.35909402115258726), (4.582268470154793, 3.7525746075298134E-06, -0.3590944254107189), (4.582268470154793, 0.6402531790700074, -0.4280673477409802) },
+                new[] { (0, 3, 4), (0, 4, 1), (1, 4, 2), (4, 5, 2), (3, 6, 7), (3, 7, 4), (4, 7, 8), (4, 8, 5), (6, 9, 10), (6, 10, 7), (7, 10, 8), (10, 11, 8), (9, 12, 10), (12, 13, 10), (10, 13, 11), (13, 14, 11), (12, 15, 16), (12, 16, 13), (13, 16, 14), (16, 17, 14), (15, 18, 16), (18, 19, 16), (16, 19, 17), (19, 20, 17), (18, 21, 19), (21, 22, 19), (19, 22, 20), (22, 23, 20), (21, 24, 22), (24, 25, 22), (22, 25, 23), (25, 26, 23), (24, 27, 28), (24, 28, 25), (25, 28, 29), (25, 29, 26) });
+
+        // after a finished run every vertex has emitted with the bound for "too long" that it has at the end, or more, also after small raises (review of #3597)
+        [Fact]
+        public void EveryEmission_CarriesTheRaisedCover()
+        {
+            foreach (var (m, source) in new[] { (Plates(16, 0.081, 0), 546), (Strip(true), 1) }) {
+                double[] value = null, cov = null; var g = Limited(m); g.MaxWindows = 0; g.AroundLimit = (after, d, x, c) => { if (!after) { value = (double[])d.Clone(); cov = (double[])c.Clone(); } };
+                g.EmissionLog = new List<(int Vertex, double Sigma, double Xi, double XiV, double EdgeXi, double WindowXi)>();
+                Assert.Equal(Ok, g.Compute(new[] { source })); Assert.True(g.Absorbed > 0); int far = m.VertexIndices().OrderByDescending(v => g.Distance[v]).First(); double unit = g.Distance[far] / value[far];
+                var last = new Dictionary<int, double>(); foreach (var e in g.EmissionLog) last[e.Vertex] = e.Xi;
+                foreach (var e in last) Assert.True(e.Value >= cov[e.Key] * unit, $"vertex {e.Key}: emitted with {e.Value}, its bound is {cov[e.Key] * unit}");
+            }
+        }
+
+        // the bound of each vertex, lowered by the smallest upper bound of all candidates, against the proven distances: half of a candidate's bound, or one cut at the cap of a merge, is too small here
+        [Fact]
+        public void LoweredBoundOfEachVertex_HoldsTheProvenDistance()
+        {
+            foreach (var (m, source) in new[] { (Plates(16, 0.081, 0), 546), (Strip(false), 6) }) {
+                double[] value = null, xi = null; var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; g.AroundLimit = (after, d, x, c) => { if (after) { value = (double[])d.Clone(); xi = (double[])x.Clone(); } };
+                var second = new PolyhedralGeodesicDistance(m) { MaxWindows = 1, WorkFollowsMaxWindows = false }; Assert.Equal(Ok, second.Compute(new[] { source })); Assert.True(second.Proven);
+                Assert.Equal(Ok, g.Compute(new[] { source })); int far = m.VertexIndices().OrderByDescending(v => g.Distance[v]).First(); double unit = g.Distance[far] / value[far];      // (value and xi are in the units of the run)
+                foreach (int v in m.VertexIndices()) Assert.True(second.Distance[v] - second.MaxErrorBound <= (value[v] + xi[v]) * unit + 1e-12 * m.CachedBounds.MaxDim, $"vertex {v}: {value[v] * unit:R} + {xi[v] * unit:R}, proven {second.Distance[v]:R}");
+            }
+        }
+
         // the smallest d + xi over all candidates bounds the true distance: without it this run is refused, its stated error is above 1e-4 of the extent
         // (the second mesh of TraceThatLeavesItsFace_ProvesNothing)
         [Fact]
