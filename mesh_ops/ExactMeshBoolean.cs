@@ -379,7 +379,8 @@ namespace g3
         public BooleanStatus Status = BooleanStatus.NotComputed;
         /// <summary>
         /// pairs of triangles of different meshes that intersect (in the arrangement: for Difference and Intersection with a
-        /// closed first mesh, without the triangles of the other meshes that lie wholly outside it, which are left out)
+        /// closed first mesh, without the triangles of the other meshes that lie wholly outside it, which are left out; where the run
+        /// drops that cull, #3507, they are counted too, here, in SelfIntersectingPairs and in Patches)
         /// </summary>
         public int IntersectingPairs;
         /// <summary>

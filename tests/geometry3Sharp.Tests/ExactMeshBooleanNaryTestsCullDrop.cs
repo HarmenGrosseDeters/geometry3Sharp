@@ -75,6 +75,23 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void OpenMeshAmongTheInputs_KeepsTheCull()
+        {
+            // (with an open mesh the cell graph does not run, and the cull decides what the result is made of: dropping it could
+            // change the mesh and gains nothing). The open square lies far from all others
+            List<DMesh3> meshes = Operands(Ops.Difference, 16, 24);
+            var square = new DMesh3();
+            foreach (Vector3d v in new[] { new Vector3d(20, 0, 0), new Vector3d(21, 0, 0), new Vector3d(21, 1, 0), new Vector3d(20, 1, 0) })
+                square.AppendVertex(v);
+            square.AppendTriangle(0, 1, 2);
+            square.AppendTriangle(0, 2, 3);
+            meshes.Add(square);
+            ExactMeshBoolean b = Run(meshes, Ops.Difference, x => x.AllowOpenMeshes = true);
+            Assert.False(b.CullDropped);
+            Assert.True(b.Counts["t3a_culled"] > 0);
+        }
+
+        [Fact]
         public void CheapRays_KeepTheCull()
         {
             // a plate minus small balls, most of them beside it: many patches, each ray meets few triangles
