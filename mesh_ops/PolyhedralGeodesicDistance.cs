@@ -184,7 +184,7 @@ namespace g3
             try {
                 Proven = FirstRunReplaced = false; LastCheck = null; SecondWork = 0; kind = null; flat = null;
                 Status = Run(sourceVertices);
-                if (SecondAttempt && (Status == PolyhedralGeodesicStatus.DegenerateTriangles || Status == PolyhedralGeodesicStatus.WindowLimit || Status == PolyhedralGeodesicStatus.PartiallyReached))
+                if (SecondAttempt && !SecondOnlyChecks && (Status == PolyhedralGeodesicStatus.DegenerateTriangles || Status == PolyhedralGeodesicStatus.WindowLimit || Status == PolyhedralGeodesicStatus.PartiallyReached))
                     Status = TrySecond(Status);
                 else if (SecondAttempt && Status == PolyhedralGeodesicStatus.Ok && hasNarrow)
                     Status = CheckFirst();
@@ -313,6 +313,7 @@ namespace g3
             // next to triangles below the resolution a distance can be far too short (within its own bound): such a mesh is answered only where the
             // bound shows every distance within BoundLimit of the extent (#3306)
             if (hasThin && worst > BoundLimit * extent) return PolyhedralGeodesicStatus.DegenerateTriangles;
+            BeforeEdges?.Invoke(dist);
             if (AnEdgeContradicts(worst)) return PolyhedralGeodesicStatus.DegenerateTriangles;
             MaxErrorBound = Up(worst);
             for (int v = 0; v < n; ++v)
@@ -334,6 +335,7 @@ namespace g3
 
         // the edge between two vertices is a path, so their distances differ by at most its length and the error of each. A larger difference proves that a
         // distance is wrong by more than its bound: the way behind a flat vertex was lost, whose own value was too short by more than its bound (#3424)
+        internal Action<double[]> BeforeEdges;              // (for the tests: a planted error, in the units of the run)
         bool AnEdgeContradicts(double worst)
         {
             for (int e = 0; e < elen.Length; ++e)
@@ -1184,11 +1186,20 @@ namespace g3
                 double sgn = (ux * ry - uy * rx) > 0 ? -1 : 1;          // the orientation that puts S at y = csy <= 0
                 open = OpeningCharge(open, u0, u1, t0, t1, Ax, Ay, ux, uy, sgn, csx, csy, len, aIsP, dHop, snap0, snap1, ok0, ok1, w.B0, w.B1, xc);
             }
+            double gap = SnapExcess(left, snap0, snap1, sx, w.Sy, sy, xc, w.B0, w.B1, Px, Py, Qx, Qy);
             double o0, o1;
             if (aIsP) { o0 = u0; o1 = u1; } else { o0 = len - u1; o1 = len - u0; }
-            var cw2 = new Window { Side = s2 < 0 ? 0 : s2, Origin = w.Origin, B0 = o0, B1 = o1, Sx = csx, Sy = csy, Sigma = w.Sigma, Xi = w.Xi + open + dHop + cEps + Math.Max(w.Sy, 0) + pinXi, E = Ec, P = Pc };
+            var cw2 = new Window { Side = s2 < 0 ? 0 : s2, Origin = w.Origin, B0 = o0, B1 = o1, Sx = csx, Sy = csy, Sigma = w.Sigma, Xi = w.Xi + open + gap + dHop + cEps + Math.Max(w.Sy, 0) + pinXi, E = Ec, P = Pc };
             Finish(ref cw2, e2, s2);
         }
+
+        // The excess of a child whose end is snapped to the vertex c though xc, where the ray to c crosses the parent's edge, lies outside the parent's interval
+        // [B0, B1] (the closed clips at a flat c). The rays between the interval's end and c are not the window's, and OpeningCharge takes xc as the pivot of a
+        // real path. The real path turns at the interval's end; the farther beyond, the more it costs, so c, which carries this as a record too, bounds it for
+        // the whole child (#3424: without it a child on a short edge ruled out the right windows)
+        // (c is the end Q of a left child, snapped as end 1, and the end P of a right one, snapped as end 0)
+        internal static double SnapExcess(bool left, bool snap0, bool snap1, double sx, double syP, double syV, double xc, double B0, double B1, double Px, double Py, double Qx, double Qy) =>
+            left ? (snap1 ? BeyondExcess(sx, syP, syV, xc, B0, B1, Qx, Qy) : 0) : (snap0 ? BeyondExcess(sx, syP, syV, xc, B0, B1, Px, Py) : 0);
 
         // the charge of an opening (GEODESICS.md A.7 rule 2 (e)): the smaller of rule 2's Lipschitz bound open = 2 errU and the larger of the low
         // and the high range's bound, each the smaller over the two pivots Xp_k = (t_k, 0) of the parent's frame (the clip ends, in the child's

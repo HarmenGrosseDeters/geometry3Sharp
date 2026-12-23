@@ -41,6 +41,7 @@ namespace g3
         // A finished run on a mesh with a triangle height of at most NarrowHeight of the extent can be far too long with a small bound (#3424): it is compared with the proven
         // distances. Where every one of its values agrees with them within the bounds of both it stays as it is; also where nothing contradicts it but not every distance could be
         // proven. Where a bound contradicts it and there is no proven answer in its place, the mesh is refused
+        internal bool SecondOnlyChecks;                                         // (for callers that need the paths: a refused run stays refused, a finished one is still checked)
         PolyhedralGeodesicStatus CheckFirst()
         {
             checking = true;

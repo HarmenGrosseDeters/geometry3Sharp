@@ -118,22 +118,87 @@ namespace geometry3Sharp.Tests
             radius = rad.ToArray(); return m;
         }
 
-        // The way over the middle is never shorter than the distance, but without the test over the edges the run reports far more: the flat vertex next to the middle got a value 4e-8 too short
-        // and ruled out the way behind it. The first case has no triangle of a height below 1e-9 of the extent, so the height does not tell
+        // The way over the middle is never shorter than the distance, but the run reported far more (#3424): a ray that just misses the middle was charged for the flat vertex next to it,
+        // not for the windows behind it, which then ruled out the right ones. The first case has no triangle of a height below 1e-9 of the extent. Now the first run itself is right
         [Theory]
         [InlineData(60016089, 26, 10, 28, 2, 12, true)]
         [InlineData(50009831, 29, 1, 20, 0, 0, false)]
-        public void DistanceLongerThanOverAnEdge_IsRefusedAndThenProven(int seed, int source, int gapFrom, int gapTo, int angleFrom, int angleTo, bool aboveTheHeightLimit)
+        public void FlatVertexNextToTheMiddle_DoesNotHideTheWayBehindIt(int seed, int source, int gapFrom, int gapTo, int angleFrom, int angleTo, bool aboveTheHeightLimit)
         {
             DMesh3 m = Rays(seed, gapFrom, gapTo, angleFrom, angleTo, out double[] radius); double extent = m.CachedBounds.MaxDim;
             Assert.Equal(aboveTheHeightLimit, LeastHeight(m) > PolyhedralGeodesicDistance.NarrowHeight * extent);
-            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, g.Compute(new[] { source }));
-            Assert.All(g.Distance, d => Assert.True(double.IsNaN(d))); Assert.True(double.IsNaN(g.MaxErrorBound));
-            g.SecondAttempt = true;
-            for (int again = 0; again < 2; ++again) {
-                Assert.Equal(Ok, g.Compute(new[] { source })); Assert.True(g.Proven);
-                foreach (int v in m.VertexIndices()) if (v != source) Assert.True(g.Distance[v] - g.MaxErrorBound <= (radius[v] + radius[source]) * (1 + 1e-15), $"{v}");
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(Ok, g.Compute(new[] { source }));
+            foreach (int v in m.VertexIndices()) if (v != source) Assert.True(g.Distance[v] - g.MaxErrorBound <= (radius[v] + radius[source]) * (1 + 1e-15), $"{v}");
+        }
+
+        // the smallest case (found by the review of #3453): an L shape, 3 its inner corner, 8 a flat vertex 1.3e-7 behind it. From 2 the way to 9 turns at 3: 1 + sqrt(1.25); it was 2.5, and no edge showed it
+        static DMesh3 SmallL(bool renumbered = false)
+        {
+            const double u = 1.0 / (1 << 26); var m = new DMesh3(); int Id(int v) => renumbered ? 9 - v : v;
+            var at = new[] { (0.0, 0.0), (2, 0), (0, 1), (1, 1), (1, 2), (u, 1), (2, 16 * u), (2, 2), (1 + 6 * u, 1 + 6 * u), (1.5, 2) }; for (int v = 0; v < 10; ++v) m.AppendVertex(new Vector3d(at[Id(v)].Item1, at[Id(v)].Item2, 0));
+            foreach (var (a, b, c) in new[] { (0, 5, 2), (5, 6, 3), (1, 5, 0), (5, 1, 6), (6, 8, 3), (9, 6, 7), (8, 6, 4), (8, 4, 3), (4, 6, 9) }) Assert.True(m.AppendTriangle(Id(a), Id(b), Id(c)) >= 0);
+            return m;
+        }
+        // (each edge runs the other way: the other child of the window is the wrong one)
+        [Fact]
+        public void SmallL_Renumbered_TurnsAtTheInnerCorner()
+        {
+            var g = new PolyhedralGeodesicDistance(SmallL(true)) { SecondAttempt = false }; Assert.Equal(Ok, g.Compute(new[] { 9 - 2 })); Assert.InRange(g.Distance[9 - 9], 2.1180339, 2.1180341);
+        }
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void SmallL_TurnsAtTheInnerCorner(string name)
+        {
+            Similarity f = Similarity.ByName(name); DMesh3 one = SmallL(), m = Invariance.Transformed(one, f); double s = f.Scale, right = (1 + Math.Sqrt(1.25)) * s;
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; PolyhedralGeodesicStatus st = g.Compute(new[] { 2 });
+            if (!f.IsExact && st != Ok) { Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, st); return; }         // (far away the points 1e-8 apart fall together)
+            Assert.Equal(Ok, st); Assert.InRange(g.Distance[9], right - 1e-6 * s, right + 1e-6 * s);
+            PolyhedralGeodesicPath path = g.TracePath(9); if (f.IsExact) { Assert.Equal(PolyhedralGeodesicPathStatus.Ok, path.Status); Assert.InRange(path.Distance, right * (1 - 1e-9), right * (1 + 1e-9)); }
+            if (!f.IsExact) return;
+            var h = new PolyhedralGeodesicDistance(one) { SecondAttempt = false }; Assert.Equal(Ok, h.Compute(new[] { 2 })); foreach (int v in m.VertexIndices()) Assert.Equal(h.Distance[v] * s, g.Distance[v]);
+        }
+
+        // a child snapped to a vertex c that the parent's rays do not reach carries the detour over the end of the parent's interval, on either side
+        [Theory]
+        [InlineData(1.0, 0.0, 0.0, 0.0)]            // the ray to c crosses inside [0, 2]
+        [InlineData(3.0, 1.0, 2.0, 0.5)]            // right of it: over (2, 0)
+        [InlineData(-1.0, 1.0, 0.0, 0.5)]           // left of it: over (0, 0)
+        public void ChildSnappedBeyondTheInterval_CarriesTheDetour(double xc, double beyond, double turn, double height)
+        {
+            double sx = 1, sy = -1, cx = sx + (xc - sx) * (1 + height), cy = height;     // (c on the ray from S over xc)
+            double detour = beyond == 0 ? 0 : Math.Sqrt((turn - sx) * (turn - sx) + sy * sy) + Math.Sqrt((cx - turn) * (cx - turn) + cy * cy) - Math.Sqrt((cx - sx) * (cx - sx) + (cy - sy) * (cy - sy));
+            Assert.True(beyond == 0 || detour > 0.01);
+            Assert.Equal(detour, PolyhedralGeodesicDistance.SnapExcess(true, false, true, sx, sy, sy, xc, 0, 2, 0, 0, cx, cy), 13);        // (the left child, from (0, 0) to c)
+            Assert.Equal(detour, PolyhedralGeodesicDistance.SnapExcess(false, true, false, sx, sy, sy, xc, 0, 2, cx, cy, 2, 0), 13);       // (the right one, from c to (2, 0))
+            foreach (bool left in new[] { false, true }) Assert.Equal(0, PolyhedralGeodesicDistance.SnapExcess(left, false, false, sx, sy, sy, xc, 0, 2, cx, cy, cx, cy));
+        }
+
+        // an edge contradicts the run where a distance is longer than over it by more than the errors of both ends, not before: planted errors. 4 is at 2 and 9 at 0.5 from it, 3 at 1 (the unit of the run)
+        [Fact]
+        public void DistanceLongerThanOverAnEdge_RefusesTheRun_BeyondBothErrors()
+        {
+            DMesh3 m = SmallL(); var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(Ok, g.Compute(new[] { 2 })); double bound = g.MaxErrorBound; Assert.InRange(bound, 1e-9, 1e-7);
+            foreach (double bounds in new[] { -1, 0, 1.5, 2.5, 1e6 }) {
+                g.SecondAttempt = g.SecondOnlyChecks = false; g.BeforeEdges = d => d[9] = (2.5 + bounds * bound) * d[3];
+                PolyhedralGeodesicStatus st = g.Compute(new[] { 2 });
+                if (bounds < 2) { Assert.Equal(Ok, st); continue; }
+                Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, st); Assert.All(g.Distance, x => Assert.True(double.IsNaN(x))); Assert.True(double.IsNaN(g.MaxErrorBound));
+                g.SecondAttempt = true; Assert.Equal(Ok, g.Compute(new[] { 2 })); Assert.True(g.Proven); Assert.InRange(g.Distance[9], 2.1180339, 2.1180341);
+                g.SecondOnlyChecks = true; Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, g.Compute(new[] { 2 }));
             }
+        }
+
+        // flat vertices in rows, distances that grow by exactly the length of the edges: no false alarm, and no second computation
+        [Theory]
+        [InlineData(double.PositiveInfinity)]
+        [InlineData(7.5)]
+        public void RegularGrid_IsNeitherRefusedNorChecked(double maxDistance)
+        {
+            var m = new DMesh3(); const int n = 25;
+            for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) m.AppendVertex(new Vector3d(0.1 * i, 0.1 * j, 0));
+            for (int j = 0; j + 1 < n; ++j) for (int i = 0; i + 1 < n; ++i) { int a = j * n + i; m.AppendTriangle(a, a + 1, a + n + 1); m.AppendTriangle(a, a + n + 1, a + n); }
+            var g = new PolyhedralGeodesicDistance(m) { MaxDistance = 0.1 * maxDistance }; Assert.Equal(Ok, g.Compute(new[] { 60 })); Assert.Null(g.LastCheck);
+            foreach (int v in m.VertexIndices()) { double d = m.GetVertex(v).Distance(m.GetVertex(60)); if (d < 0.1 * maxDistance - 1e-9) Assert.Equal(d, g.Distance[v], 12); }
         }
 
         [Theory]
@@ -149,30 +214,6 @@ namespace geometry3Sharp.Tests
         public void EdgeContradicts_OnlyBeyondTheLengthAndBothErrors(double a, double b, double length, double error, double max, bool contradicts)
         {
             Assert.Equal(contradicts, PolyhedralGeodesicDistance.EdgeContradicts(a, b, length, error, max, 1e-18)); Assert.Equal(contradicts, PolyhedralGeodesicDistance.EdgeContradicts(b, a, length, error, max, 1e-18));
-        }
-
-        // the lost vertices lie within MaxDistance but the run leaves them out; with a smaller MaxDistance they are rightly out
-        [Fact]
-        public void VertexLeftOutThoughNearOverAnEdge_IsRefused()
-        {
-            DMesh3 m = Rays(60016089, 10, 28, 2, 12, out double[] radius);        // (vertex 2: 0.648 over the middle, 2.7 without that way)
-            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxDistance = 1.0 }; Assert.True(radius[2] + radius[26] < 0.65);
-            Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, g.Compute(new[] { 26 }));
-            g.SecondAttempt = true; Assert.Equal(Ok, g.Compute(new[] { 26 })); Assert.InRange(g.Distance[2], 0.6, radius[2] + radius[26] + 1e-9);
-            g.SecondAttempt = false; g.MaxDistance = 0.6; Assert.Equal(Ok, g.Compute(new[] { 26 })); Assert.True(double.IsNaN(g.Distance[2])); Assert.InRange(g.Distance[1], 0.478, 0.479);
-        }
-
-        // flat vertices in rows, distances that grow by exactly the length of the edges: no false alarm, and no second computation
-        [Theory]
-        [InlineData(double.PositiveInfinity)]
-        [InlineData(7.5)]
-        public void RegularGrid_IsNeitherRefusedNorChecked(double maxDistance)
-        {
-            var m = new DMesh3(); const int n = 25;
-            for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) m.AppendVertex(new Vector3d(0.1 * i, 0.1 * j, 0));
-            for (int j = 0; j + 1 < n; ++j) for (int i = 0; i + 1 < n; ++i) { int a = j * n + i; m.AppendTriangle(a, a + 1, a + n + 1); m.AppendTriangle(a, a + n + 1, a + n); }
-            var g = new PolyhedralGeodesicDistance(m) { MaxDistance = 0.1 * maxDistance }; Assert.Equal(Ok, g.Compute(new[] { 60 })); Assert.Null(g.LastCheck);
-            foreach (int v in m.VertexIndices()) { double d = m.GetVertex(v).Distance(m.GetVertex(60)); if (d < 0.1 * maxDistance - 1e-9) Assert.Equal(d, g.Distance[v], 12); }
         }
 
         static double LeastHeight(DMesh3 m) => m.TriangleIndices().Min(t => { Index3i v = m.GetTriangle(t); Vector3d p = m.GetVertex(v.a), q = m.GetVertex(v.b), u = m.GetVertex(v.c);
