@@ -94,7 +94,8 @@ namespace g3
                 InvertingPassesRejected = kept.InvertingPassesRejected,
                 AreaFloorUsed = floor,
                 CollapsedParts = collapsed.Count,
-                PartRedoRounds = rounds
+                PartRedoRounds = rounds,
+                Loss = RemeshLoss.Compute(original, mesh, kept.MaxEdgeLength / 1.33)
             };
             return status;
         }

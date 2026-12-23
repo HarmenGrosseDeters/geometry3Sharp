@@ -34,6 +34,11 @@ namespace g3
         public int CollapsedParts;
         /// <summary> with redoCollapsedParts: the finer runs whose result replaced the one before (else 0) </summary>
         public int PartRedoRounds;
+        /// <summary>
+        /// what the kept result has lost of the input (RemeshLoss, with the target edge length MaxEdgeLength / 1.33). Loss.SurfaceLost marks results that are
+        /// clean but no longer the input's shape, eg a thin wall eaten away from its edges because the remesher of make keeps no features
+        /// </summary>
+        public RemeshLoss Loss;
     }
 
     /// <summary>
@@ -105,11 +110,14 @@ namespace g3
         /// <summary> As above; <paramref name="report"/> holds the counters of the run whose result mesh holds </summary>
         public static GuardedRemeshStatus Run(DMesh3 mesh, Func<DMesh3, Remesher> make, Action<Remesher> run, int maxRerunTriangles, long maxRerunWork, out long rerunWork, out GuardedRemeshReport report)
         {
+            if (mesh == null) throw new ArgumentNullException(nameof(mesh));
+            DMesh3 original = new DMesh3(mesh);
             GuardedRemeshStatus status = run_kept(mesh, make, run, maxRerunTriangles, maxRerunWork, out rerunWork, out Remesher kept, out bool floorRepeatKept);
             report = new GuardedRemeshReport {
                 SelfIntersectionsRejected = kept.SelfIntersectionsRejected,
                 InvertingPassesRejected = kept.InvertingPassesRejected,
-                AreaFloorUsed = floorRepeatKept
+                AreaFloorUsed = floorRepeatKept,
+                Loss = RemeshLoss.Compute(original, mesh, kept.MaxEdgeLength / 1.33)
             };
             return status;
         }
