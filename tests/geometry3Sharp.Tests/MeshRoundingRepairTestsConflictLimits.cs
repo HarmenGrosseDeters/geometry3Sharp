@@ -429,6 +429,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
         }
 
+        // a contact was left, not only degenerate triangles: the last run keeps the retry orders of the caller
+        [Fact]
+        public void MiteredOffset_AContactLeft_TheLastRunKeepsTheRetryOrders()
+        {
+            MeshMiteredOffset op = Offset(true);
+            op.SkipConflictRun = false;
+            op.RepairRetryOrders = 3;
+            var last = new HashSet<int>();
+            op.BooleanCreatedHook = b => { if (op.ConflictRuns > 0) last.Add(b.RoundingRetryOrders); };
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(new[] { 3 }, last);
+        }
+
         [Fact]
         public void MiteredOffset_TheStageIsALastRunOfItsOwn()
         {

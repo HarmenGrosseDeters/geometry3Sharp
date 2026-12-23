@@ -13,7 +13,7 @@ namespace geometry3Sharp.Tests
     public class MeshMiteredOffsetDegenerateLeftTests
     {
         // the block of seed: n by n cells on the unit square
-        static DMesh3 Block(int seed)
+        internal static DMesh3 Block(int seed)
         {
             var r = new Random(seed * 7919 + 1);
             double U(double a, double b) => a + (b - a) * r.NextDouble();
@@ -65,6 +65,17 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Block(seed);
             Offset(new MeshMiteredOffset { Mesh = m, Mode = mode, Distance = share * m.CachedBounds.DiagonalLength }, seed + " " + mode);
+        }
+
+        // the runs before have tried the other edit orders already; the last run uses the joint sample instead of repeating them
+        // the runs before have tried the other edit orders already; the last run uses the joint sample instead of repeating them
+        // Slow: 4 to 6 s for one offset; none of 1,406 offsets of smaller blocks is refused with every order
+        [Fact]
+        [Trait("Category", "Slow")]
+        public void WithRetryOrders_TheLastRunRepairsItToo()
+        {
+            DMesh3 m = Block(11132);
+            Offset(new MeshMiteredOffset { Mesh = m, Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = 0.005 * m.CachedBounds.DiagonalLength, RepairRetryOrders = 3 }, "retry orders");
         }
 
         [Fact]
