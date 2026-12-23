@@ -152,6 +152,23 @@ namespace geometry3Sharp.Tests
             AssertRefused(m, close);
         }
 
+        // a set edge length that the wall does not have is reported; the same instance reports none afterwards
+        [Theory]
+        [InlineData(16, 0.3, 6, 0.1, MeshLoopClosure.UnusedLength.RemeshRejected)]
+        [InlineData(3, 1.0, 6, 0.1, MeshLoopClosure.UnusedLength.LoopNotKept)]
+        [InlineData(16, 0.3, 6, 0.0, MeshLoopClosure.UnusedLength.None)]
+        public void TargetEdgeLenUnused_Reported(int around, double step, int rows, double targetEdgeLen,
+            MeshLoopClosure.UnusedLength expected)
+        {
+            DMesh3 m = Tube(Circle(around), rows, Similarity.Identity, step);
+            MeshLoopClosure close = Closure(m, false, -1, Similarity.Identity);
+            close.TargetEdgeLen = targetEdgeLen;
+            Assert.True(close.Close());
+            Assert.Equal(expected, close.TargetEdgeLenUnused);
+            Assert.False(close.Close());       // the loop is closed now
+            Assert.Equal(MeshLoopClosure.UnusedLength.None, close.TargetEdgeLenUnused);
+        }
+
         // a section without area has no cap
         [Theory]
         [InlineData(1, 0)]
