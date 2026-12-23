@@ -115,16 +115,14 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // a surface turned around beside a tetrahedron whose box holds its own, or holds it except on one side (axis 0 to 2, at its maximum or minimum)
-        static DMesh3 BesideATetrahedron(DMesh3 surface, int axis, bool atMaximum)
+        // the surface turned around beside a tetrahedron whose box holds its own: it is inside out, no cavity
+        static DMesh3 BesideATetrahedron(DMesh3 surface)
         {
             DMesh3 m = new DMesh3(surface);
             m.ReverseOrientation();
             AxisAlignedBox3d b = m.CachedBounds;
             // (the corner is far away, so that the slanted face is not near the surface)
-            Vector3d corner = atMaximum ? b.Min - 10 * Vector3d.One : b.Max + 10 * Vector3d.One, end = atMaximum ? b.Max : b.Min;
-            for (int k = 0; k < 3; ++k)
-                end[k] += (atMaximum ? 1 : -1) * (k == axis ? -0.01 : 0.01);
+            Vector3d corner = b.Min - 10 * Vector3d.One, end = b.Max + 0.01 * Vector3d.One;
             int v = m.AppendVertex(corner);
             for (int k = 0; k < 3; ++k) {
                 Vector3d p = corner;
@@ -132,27 +130,78 @@ namespace geometry3Sharp.Tests
                 m.AppendVertex(p);
             }
             foreach (Index3i t in new[] { new Index3i(0, 2, 1), new Index3i(0, 3, 2), new Index3i(0, 1, 3), new Index3i(1, 2, 3) })
-                m.AppendTriangle(v + t.a, v + (atMaximum ? t.b : t.c), v + (atMaximum ? t.c : t.b));
+                m.AppendTriangle(v + t.a, v + t.b, v + t.c);
             return m;
         }
 
-        [Theory]
-        [InlineData(0, true)]
-        [InlineData(1, true)]
-        [InlineData(2, true)]
-        [InlineData(0, false)]
-        [InlineData(1, false)]
-        [InlineData(2, false)]
-        public void InsideOutBesideAnotherSolid_IsNotSearched(int axis, bool atMaximum)
+        static void IsNotSearched(DMesh3 m)
         {
-            DMesh3 slivers = Slivers(2, 2, 0.02, 1.0538721459946722E-08);
-            MeshRoundingRepair r = Repair(BesideATetrahedron(slivers, axis, atMaximum));
+            MeshRoundingRepair r = Repair(m);
             Assert.True(r.RemainingDegenerate > 0);
             Assert.Equal(0, r.JointMoves);
-            // (the box decides, not the solid: where it holds the surface on all sides, the surface is searched)
-            r = Repair(BesideATetrahedron(slivers, -1, atMaximum));
-            Assert.Equal(0, r.RemainingDegenerate);
-            Assert.True(r.JointMoves > 0);
+        }
+
+        [Fact]
+        public void InsideOut_IsNotSearched()
+        {
+            DMesh3 slivers = Slivers(2, 2, 0.02, 1.0538721459946722E-08), alone = new DMesh3(slivers);
+            alone.ReverseOrientation();
+            IsNotSearched(alone);
+            IsNotSearched(BesideATetrahedron(slivers));
+        }
+
+        // a box in the cavity of a box, and the surface in the empty room between them (winding number 0) or in a solid there (1)
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void InsideOutInACavity_IsSearchedOnlyInASolid(bool inASolid)
+        {
+            DMesh3 m = inASolid ? InABox(Slivers(2, 2, 0.02, 1.0538721459946722E-08)) : new DMesh3(Slivers(2, 2, 0.02, 1.0538721459946722E-08));
+            if (!inASolid) m.ReverseOrientation();
+            foreach (double size in new[] { 0.1, 0.2 }) {
+                AxisAlignedBox3d b = m.CachedBounds;
+                b.Expand(size);
+                DMesh3 wall = new TrivialBox3Generator { Box = new Box3d(b) }.Generate().MakeDMesh();
+                if (size == 0.1) wall.ReverseOrientation();
+                new MeshEditor(m).AppendMesh(wall);
+            }
+            if (inASolid)
+                Assert.True(Repair(m).IsClean);
+            else
+                IsNotSearched(m);
+        }
+
+        // everything is inside out: the surface lies in the box, but not in a solid (winding number -1)
+        [Fact]
+        public void InsideOutInABoxInsideOut_IsNotSearched()
+        {
+            DMesh3 m = InABox(Slivers(2, 2, 0.02, 1.0538721459946722E-08));
+            for (int k = 0; k < 12; ++k)            // (the box comes last)
+                m.ReverseTriOrientation(m.MaxTriangleID - 1 - k);
+            IsNotSearched(m);
+        }
+
+        // a surface that crosses the wall of a solid at one vertex (the first one that is asked): the others decide
+        [Fact]
+        public void OneVertexThroughTheWall_DoesNotDecide()
+        {
+            DMesh3 slivers = Slivers(2, 2, 0.02, 1.0538721459946722E-08), m = InABox(slivers);
+            m.SetVertex(0, m.GetVertex(0) - 0.2 * Vector3d.AxisZ);
+            Assert.True(Repair(m).JointMoves > 0);
+
+            m = new DMesh3(slivers);
+            m.ReverseOrientation();
+            new MeshEditor(m).AppendMesh(new TrivialBox3Generator { Box = new Box3d(m.GetVertex(0), 0.02 * Vector3d.One) }.Generate().MakeDMesh());
+            IsNotSearched(m);
+        }
+
+        // the winding number of an open mesh is not defined: as before, a part of negative volume is not searched
+        [Fact]
+        public void OpenMesh_IsNotSearched()
+        {
+            DMesh3 m = InABox(Slivers(2, 2, 0.02, 1.0538721459946722E-08));
+            m.RemoveTriangle(m.MaxTriangleID - 1);
+            IsNotSearched(m);
         }
     }
 }

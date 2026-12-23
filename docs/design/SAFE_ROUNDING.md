@@ -1397,10 +1397,10 @@ A triangle with an edge of 1e-10 and two of 1e-7 cannot be lifted above the dege
 **The rule.**
 - *When:* in `Apply`, at the very end, after the position search, the passes and the removal of tiny components, for each degenerate triangle that is left; rounds until one makes no move. Not with
   `MaxPasses` 0. A result without a degenerate triangle is not touched (bit for bit the same). Not in a component that is closed and inside out: a move there makes no
-  result better (it is reported not clean, "inside-out components"), and the stage would only spend its budget on it. Inside out means a negative volume and a box at the start that lies in no other
-  component's box. The inner surface of a hollow solid or of a shell has a negative volume too, but its box lies in that of the outer surface, and it is searched (#2641: until 2026-12-23 it was
-  skipped, and refused a real `DoubleSided` offset with one degenerate triangle on its inner side). A box can hold a component that
-  really is inside out: it is searched too, and can become clean while it stays inside out. The orientation is not part of `IsClean`; `NotCleanReason` reports it.
+  result better (it is reported not clean, "inside-out components"), and the stage would only spend its budget on it. Inside out means a negative volume, and not
+  in the solid that the other components bound. The inner surface of a hollow solid or of a shell has a negative volume too, but there the winding number of the others is above 0, and it is searched
+  (#2641: until 2026-12-23 it was skipped, and refused a real `DoubleSided` offset with one degenerate triangle on its inner side). The winding number is exact, at up to 9 vertices of the component
+  of which the majority decides (`in_the_solid_of_the_others`). Of an open mesh it is not defined: there every component of negative volume is skipped.
 - *Which pairs:* the free corners of the triangle (not kept by `FixedVertexF`, no boundary vertex, no bowtie): none or one: no joint move; two or three: the pairs in the order of the corners' coordinates (x, then y, then z), not of their ids.
 - *Candidates:* p = pos(v) + s d for both vertices; the 26 directions of the position search, the sizes s = room / 2^j with the same j for both, j = 7 up to 0 (the smaller step first); the room is each vertex's own `room_at`. Of the
   26 * 26 * 8 proposals of a pair only those that leave fewer degenerate triangles at the two stars go to `improves` (its own first test, a probe: it is not an evaluation, at most 5 408 probes per pair, and a pair that failed is
