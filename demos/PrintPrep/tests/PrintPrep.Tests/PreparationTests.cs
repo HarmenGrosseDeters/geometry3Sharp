@@ -249,6 +249,21 @@ public class PreparationTests
         Assert.Contains("thicken", plate.Message);
     }
 
+    // two sheets 0.048 mm apart: at 50 mm the gap is 0.2 mm and closes when both are thickened
+    [Fact]
+    public void APartIsNotThickenedAtASizeThatClosesItsGaps()
+    {
+        DMesh3 sheets = Box(12, 4.8, 0.012), second = Box(12, 4.8, 0.012);
+        MeshTransforms.Translate(second, new Vector3d(0, 0, 0.012 + 0.048));
+        new MeshEditor(sheets).AppendMesh(second);
+        PartPreparation.Result r = PartPreparation.Prepare(sheets);
+        IsGoodPart(r);
+        var parts = new MeshConnectedComponents(r.Part!);
+        parts.FindConnectedT();
+        Assert.Equal(2, parts.Count);
+        Assert.InRange(r.SizeMm, 99.99, 100.5);
+    }
+
     [Fact]
     public void ThickeningIsTriedAtSmallerSizesFirst()
     {

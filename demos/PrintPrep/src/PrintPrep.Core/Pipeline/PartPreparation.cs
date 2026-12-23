@@ -78,7 +78,8 @@ public static class PartPreparation
         {
             double scale = tried / size;
             DMesh3 largerFile = SizeCorrection.Scaled(file, scale), largerPart = SizeCorrection.Clean(SizeCorrection.Scaled(part, scale));
-            if (Thicken(largerFile, largerPart, Judge(largerFile, largerPart)) is { Part: { } both } b)
+            // (the last size is taken as it is: nothing larger is left)
+            if (Thicken(largerFile, largerPart, Judge(largerFile, largerPart)) is { Part: { } both } b && (tried >= SizeCorrection.MaxSizeMm || SameTopology(largerPart, both)))
                 return At(largerFile, both, $"{ScaledUp(tried)}. {Thickened(b.By)}");
         }
         if (size < WrapCorrection.SmallMm && Wrap(SizeCorrection.Scaled(file, WrapCorrection.SmallMm / size)) is { Part: { } large } l)
@@ -91,6 +92,18 @@ public static class PartPreparation
 
     /// <summary>The larger sizes at which a part is thickened, one after the other, if that fails at its own size.</summary>
     internal static IEnumerable<double> ThickenedSizesMm(double size) => new[] { 50, 100, SizeCorrection.MaxSizeMm }.Where(mm => mm > size);
+
+    // The same number of parts and of openings. Thickening closes gaps below about 0.4 mm, and the check does not see that; at a larger size they stay open.
+    private static bool SameTopology(DMesh3 a, DMesh3 b)
+    {
+        static (int, int) Of(DMesh3 m)
+        {
+            var parts = new MeshConnectedComponents(m);
+            parts.FindConnectedT();
+            return (parts.Count, m.VertexCount - m.EdgeCount + m.TriangleCount);
+        }
+        return Of(a) == Of(b);
+    }
 
     private static double Extent(DMesh3 mesh) => mesh.GetBounds().MaxDim;
     private static PrintableCheck.Result Judge(DMesh3 file, DMesh3 part) => PrintableCheck.Judge(file, part, mmPerUnit: 1);
