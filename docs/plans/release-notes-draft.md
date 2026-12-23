@@ -29,14 +29,52 @@ before you upgrade. Remove a reference to upstream's
 
 See [What is supported](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/master/README.md#what-is-supported).
 
+### Defaults that may surprise you
+
+These checks and retries are on unless you turn them off. A result that older builds of this fork returned as success can
+now be refused or differ.
+
+- `Remesher.SeparateSweeps` is on: splits, collapses and flips run one after the other.
+- The default tet mesher reports `Success` only if the volume is within 5 % of the input (`MaxVolumeError`) and the parts
+  and holes match (`RequireSameTopology`). It tries finer settings first.
+- `QuadRemesher` checks its result, tries a second time and refuses a result with folded faces (`ResultCheck`).
+- `MeshRobustRepair` also accepts a result that agrees with the input as given (`AcceptInputAsGiven`).
+- `PolyhedralGeodesicDistance` computes a refused or stopped run a second time and returns it only if proven
+  (`SecondAttempt`).
+- `MeshAlphaWrap` does not enter a space through a gap narrower than the ball.
+
 ### Known limits
 
+Cases where the library reports success and the result can be wrong:
+
+- Exact booleans: where parts of the result touch along an edge and are nearly coplanar there, rounding can push one
+  slightly into the other, with `RoundingClean` true ([#3379](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3379)).
+- Exact booleans: a tiny separate part within about 1e-6 of another surface can end up inside it, also with
+  `StrictRounding` ([#3463](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3463)).
+- `MeshRobustRepair` can remove an inside-out part that is joined to the rest and report a clean success. Set
+  `MarkLostSurface` to have it reported ([#3413](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3413)).
+- `MeshRobustRepair` can end in the alpha wrap with only a thin skin around the surface and most of the solid missing
+  ([#3494](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3494)).
+- `SolidBooleanPipeline` with `InputRepair = AutoRepair`: a cracked file whose cracks are just wider than the welding
+  distance can lose almost its whole surface ([#3414](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3414)), and a solid that exactly fills a hollow space and has one of
+  its own comes out filled ([#3446](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3446)).
+- `MeshOffset` can leave out surface thinner than a grid cell and still report it as certified
+  ([#2623](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2623)).
+- `PolyhedralGeodesicDistance`: on meshes with needle triangles a finished run can report distances that are far too long
+  ([#3424](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3424)).
+- `PointCloudNormals`: two thin slabs with a narrow gap, or a wall sampled much more sparsely on one side, can give
+  confident normals that point the wrong way ([#3428](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3428), [#3465](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3465)).
+- `ThreeMFReader` returns `Ok` with no mesh for 3MF 0.93 files ([#3430](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3430)).
+- The ASCII STL and OFF writers use 15 fixed decimals: very small triangles can collapse in the file ([#3429](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3429)).
+- A plain `Remesher` shrinks thin walls from their edges and nothing reports it. Keep borders and sharp edges as
+  constraints ([#3454](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3454)).
 - `ExactMeshBoolean` expects closed, outward-oriented solids. An inside-out input returns `Success` with a wrong solid. Use
   `SolidBooleanPipeline`, which refuses it.
+
+Other limits:
+
 - Nearly coplanar terrain sheets can give results that are reported as not clean ([#2978](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2978)).
 - On web and game models with thin walls, repair can remove the walls without saying so.
-- `MeshAlphaWrap` can leak through gaps narrower than the ball, and its size and time change with tiny changes of the input
-  ([#2965](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2965), [#3027](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3027)).
 - `MeshOffset` is slow at small distances ([#3201](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3201)).
 - `MeshConvexDecomposition` takes more than 20 s on many print files ([#3130](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3130)).
 - `MeshMiteredOffset` and `QuadRemesher` are experimental.
@@ -56,4 +94,5 @@ not on NuGet. The assembly is still `geometry3Sharp.dll` with the namespaces `g3
 
 ## Before publishing (not part of the notes)
 
-- Update the limits and rates against the released commit; several changes are in review.
+- Update the limits and rates against the released commit (limits and defaults checked against `df09b5ad4` on 2026-12-23);
+  several fixes are in review.
