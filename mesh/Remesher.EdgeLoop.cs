@@ -95,14 +95,16 @@ namespace g3 {
 			Vector3d vB = mesh.GetVertex(b);
             double edge_len_sqr = vA.DistanceSquared(vB);
             double minEdgeLen, maxEdgeLen;
-            local_edge_lengths(ref vA, ref vB, out minEdgeLen, out maxEdgeLen);
+            edge_lengths(edgeID, ref vA, ref vB, edge_len_sqr, constraint, out minEdgeLen, out maxEdgeLen);
+            if (PartEdgeLength != null)
+                cap_by_part(a, b, ref minEdgeLen, ref maxEdgeLen);
 
             begin_collapse();
 
             // check if we should collapse, and also find which vertex we should collapse to,
             // in cases where we have constraints/etc
             int collapse_to = -1;
-            bool bCanCollapse = EnableCollapses
+            bool bCanCollapse = EnableCollapses && (sweepOperations & Operations.Collapse) != 0
                                 && constraint.CanCollapse
                                 && edge_len_sqr < minEdgeLen*minEdgeLen
                                 && can_collapse_constraints(edgeID, a, b, c, d, t0, t1, out collapse_to);
@@ -124,8 +126,16 @@ namespace g3 {
                 } else if ( collapse_to == a ) {
                     iKeep = a; iCollapse = b;
                     vNewPos = vA;
-                } else
+                } else if (KeepNarrowGaps)
+                    vNewPos = vB;
+                else
                     vNewPos = get_projected_collapse_position(iKeep, vNewPos);
+
+                if (KeepNarrowGaps && collapse_turns_triangle(iCollapse, iKeep, ref vNewPos))
+                    goto abort_collapse;
+
+                if (SeparateSweeps && collapse_creates_long_edge(a, b, ref vNewPos, maxEdgeLen))
+                    goto abort_collapse;
 
                 // a collapse must not create a flat triangle (eg two vertices of a straight feature curve joined
                 // over a third one on it)
@@ -171,6 +181,8 @@ namespace g3 {
                         guardRemovedVertices[iCollapse] = true;
                     if (checkedRemovedVertices != null && iCollapse < checkedRemovedVertices.Length)
                         checkedRemovedVertices[iCollapse] = true;
+                    if (PartOfVertex != null && iCollapse < PartOfVertex.Length)
+                        PartOfVertex[iCollapse] = -1;      // (the id can come back as any other vertex)
                     if (PreventSelfIntersections)
                         update_triangle_grid_after_collapse(iKeep);
                     if (constraints != null) {
@@ -194,7 +206,7 @@ namespace g3 {
 
 			// if this is not a boundary edge, maybe we want to flip
 			bool bTriedFlip = false;
-			if ( EnableFlips && constraint.CanFlip && bIsBoundaryEdge == false ) {
+			if ( EnableFlips && (sweepOperations & Operations.Flip) != 0 && constraint.CanFlip && bIsBoundaryEdge == false ) {
 
                 // can we do this more efficiently somehow?
                 bool a_is_boundary_vtx = (MeshIsClosed) ? false : (bIsBoundaryEdge || mesh.IsBoundaryVertex(a));
@@ -271,8 +283,9 @@ namespace g3 {
 
 			// if edge length is too long, we want to split it
 			bool bTriedSplit = false;
-			if ( EnableSplits && constraint.CanSplit && edge_len_sqr > maxEdgeLen*maxEdgeLen
+			if ( EnableSplits && (sweepOperations & Operations.Split) != 0 && constraint.CanSplit && edge_len_sqr > maxEdgeLen*maxEdgeLen
                     && (PreventCoincidentSplits == false || split_midpoint_is_new(ref vA, ref vB, c, d))
+                    && (!(SeparateSweeps && MinTriangleQuality > 0) || (split_flattens_at_fixed_edge(a, b, t0) || split_flattens_at_fixed_edge(a, b, t1)) == false)
                     && (!(MinTriangleQuality > 0) || has_flat_neighbour(ref vA, ref vB, c, d) == false)
                     && (PreventSelfIntersections == false || split_creates_intersection_counted(a, b, c, d, t0, t1) == false) ) {
                 // (MaxDeviation: the split itself needs no check: its halves lie in the old triangles, up to the rounding of
@@ -282,6 +295,8 @@ namespace g3 {
                 COUNT_SPLITS++;
 				MeshResult result = mesh.SplitEdge(edgeID, out splitInfo);
 				if ( result == MeshResult.Ok ) {
+                    if (PartOfVertex != null)
+                        set_part_of_split(splitInfo.vNew, a, b, c);
                     Vector3d vMid = mesh.GetVertex(splitInfo.vNew);
                     update_after_split(edgeID, a, b, ref splitInfo);
                     if (PreventSelfIntersections)
@@ -305,6 +320,39 @@ namespace g3 {
 		}
 
 
+
+        // (SeparateSweeps) triangle t of edge ab has an edge that is longer than ab and may not be split (eg a coarse fixed border), and the midpoint of ab
+        // is so close to it that the triangle over it is poor (MinTriangleQuality). The edges beside such an edge stay too long however often they are split,
+        // and each split halves the distance to it, until the triangles over it are flat
+        internal bool split_flattens_at_fixed_edge(int a, int b, int t)
+        {
+            if (constraints == null || t == DMesh3.InvalidID)
+                return false;
+            Vector3d vA = mesh.GetVertex(a), vB = mesh.GetVertex(b), mid = 0.5 * (vA + vB);
+            Index3i edges = mesh.GetTriEdges(t);
+            for (int k = 0; k < 3; ++k) {
+                if (constraints.GetEdgeConstraint(edges[k]).CanSplit)
+                    continue;       // (ab itself, too)
+                Index2i ev = mesh.GetEdgeV(edges[k]);
+                Vector3d p = mesh.GetVertex(ev.a), q = mesh.GetVertex(ev.b);
+                if (p.DistanceSquared(q) > vA.DistanceSquared(vB) && TriangleQuality(ref p, ref q, ref mid) < MinTriangleQuality)
+                    return true;
+            }
+            return false;
+        }
+
+        // (SeparateSweeps) an edge of the vertex that a collapse of ab leaves at vNewPos would be longer than maxEdgeLen
+        bool collapse_creates_long_edge(int a, int b, ref Vector3d vNewPos, double maxEdgeLen)
+        {
+            double max2 = maxEdgeLen * maxEdgeLen;
+            foreach (int v in mesh.VtxVerticesItr(a))
+                if (v != b && mesh.GetVertex(v).DistanceSquared(vNewPos) > max2)
+                    return true;
+            foreach (int v in mesh.VtxVerticesItr(b))
+                if (v != a && mesh.GetVertex(v).DistanceSquared(vNewPos) > max2)
+                    return true;
+            return false;
+        }
 
         // After we split an edge, we have created a new edge and a new vertex.
         // The edge needs to inherit the constraint on the other pre-existing edge that we kept.

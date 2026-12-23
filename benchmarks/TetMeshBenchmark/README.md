@@ -559,4 +559,23 @@ Full 540-row Thingi10K re-measurement (`compare/thingi-sample-ids.txt` [500] + `
 | `46528.stl` | sample500 | `23 → 23` | 5.4009° → 5.4009° | 9,063 → 9,063 | 608.8 | 612.3 | +0.6% | yes | `0/0/0` |
 | `75915.stl` | subset40 | `45 → 45` | 5.7692° → 5.7692° | 6,022 → 6,022 | 1991.4 | 2031.3 | +2.0% | yes | `0/0/0` |
 
+## Mode `keep`: tets on the input surface (`KeepInputSurface`, #3297)
 
+```
+dotnet run -c Release --project benchmarks/TetMeshBenchmark -- keep <mesh> <id>              # one row, G3_LIMIT_S = seconds until it is cancelled
+dotnet run -c Release --project benchmarks/TetMeshBenchmark -- keep <mesh> <id> cdt <out>    # the tets before the improvement
+```
+
+The row has the columns of `tetfile`: id, `KEEP`, 0, `Done` or the refusal, input triangles, boundary triangles, 0, 0, tets, seconds, volume drift, distance boundary to
+input, distance input to boundary (both over the diagonal, upper bounds), worst and 1st percentile of the smallest dihedral angle, then the count of tets below 5°, the counts
+of the mesher and the validity check. `cdt` compares the exact mesher with the reference (`TetCdtReference`, `G3_FLIP=1e-6 G3_EXPORT=<file>`): the same tets on
+7 of 7 closed Thingi10K models (51807, 37179, 37622, 635747, 70379, 1018274, 68659), 4 to 9 times faster (2026-12-22).
+
+## Mode `honest`: does the default mesher follow its input (#2964)
+
+```
+dotnet run -c Release --project benchmarks/TetMeshBenchmark -- honest <mesh|slab|cube|sphere> [id] [relativeAlpha relativeOffset]
+```
+
+One row: id, status, input triangles, closed, thickness (2 V / A over the diagonal), tets, seconds, seconds of `TetMeshFidelity.Measure`, volume drift, estimate by area times distance
+(dropped: up to 2.3 times too small), excess volume by winding number samples, its seconds, the vertex distances over the diagonal, input components, then `Judge`: volume error, surface distance over the diagonal, topology, seconds, finer tries (`default` as fourth argument: the library as shipped, else without its limit). Numbers: issue 2964.

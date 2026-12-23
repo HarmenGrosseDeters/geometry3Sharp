@@ -39,6 +39,8 @@ namespace gs
     /// (the input has a triangle below that area) the repair stage's cleanup and tolerances (MeshAutoRepair.CleanupReferenceDiagonal,
     /// the relative tolerances) and the cleanups of the exact resolve are relative to the largest component from the first attempt on,
     /// so a part is not collapsed or eroded by the diagonal of all triangles (before: a part kept 70 to 85 % of its volume with true).
+    /// In every other scene of several parts (components whose boxes meet are one part) the lengths by which the cleanups may move or remove surface are
+    /// fractions of the largest part, not of all triangles (#3248: a thin plate next to a part 600 away kept half its volume with true).
     /// A resolve the first attempts accept is otherwise unchanged, except where a closed part of the input is missing from it (judged relative to
     /// the largest connected component, MeshRepairMetrics.LostComponents): that resolve is rejected and the retry starts from the input.
     /// An Apply() that ends with such a part lost, by any stage, is false with ResultReason LostFarPart (never a silent loss
@@ -138,13 +140,30 @@ namespace gs
         /// On by default (#2429): where every exact result was refused only for its volume against the library's reading of the input (welded and
         /// re-oriented, see RawInputReference), the first of them that agrees with the input as given is accepted before the solidify and the wrap: it passes the
         /// same checks (MinVolumeIoU and CheckLostComponents) against the reference of RawInputReference, lacks no part that is inside out there, and
-        /// keeps every connected part and every cavity of the reading. A result the reading accepts is found first and stays the same. RepairVolumeIoU is then the
+        /// keeps every connected part and every cavity of the reading (a wide open part whose winding number decides nothing, below 3/4 everywhere, is not judged). A result the reading accepts is found first and stays the same. RepairVolumeIoU is then the
         /// IoU with the input as given; ResultVolumeIoU stays the one with the reading, so a low value there marks such a result. false: only the
         /// reading counts. Without effect with RawInputReference or MinVolumeIoU &lt;= 0.
         /// </summary>
         public bool AcceptInputAsGiven = true;
         /// <summary> the result agrees with the input as given only, not with the library's reading of it (AcceptInputAsGiven); for a union of clusters: that of one of them does </summary>
         public bool AcceptedAsGiven { get; private set; }
+        /// <summary>
+        /// Opt-in (false, the default; #3248), for open inputs and parts that cross themselves: where every exact attempt was refused, the exact resolve is tried
+        /// once more before the solidify and the wrap, with two other rules.
+        /// The nonzero winding rule: a part that crosses itself, eg an open strip twisted like a figure eight and closed by its hole fill, encloses one
+        /// region the right way round (winding number 1) and another inside out (-1). The attempts before keep the first only; here both are solid. Each connected
+        /// part is read on its own: the wall of a cavity counts against the solid, so a cavity stays empty, also where it overlaps another or leaves the body.
+        /// The volume check counts only where the input decides: a point is solid with a generalized winding number (by the same rule) of at least 3/4 and empty with
+        /// at most 1/4. In between, near the holes of an open input, the input does not say where its solid ends, and the hole fill does. MinVolumeIoU bounds
+        /// the rest, no connected part may be lost and no cavity filled, and at most 3 % of the solid at the threshold 1/2 is missing: a hole fill may bulge out of a hole, but one that caves in cuts real space away.
+        /// It is also tried where an attempt before was accepted but lacks more than 0.1 % of the input's surface on the outside (the volume check judges by the
+        /// same reading of the input that dropped it, so it does not see that), and replaces that result only if it lacks at most half as much. Any other result of
+        /// the attempts before is unchanged. RepairVolumeIoU is then the IoU of this check; ResultVolumeIoU counts all points and positive winding numbers only,
+        /// so it can be low. With RawInputReference the check reads the input as given, as the others do. Without effect without ExactResolve or with MinVolumeIoU &lt;= 0.
+        /// </summary>
+        public bool ResolveOpenInputs = false;
+        /// <summary> the result is the exact resolve of ResolveOpenInputs; for a union of clusters: that of one of them is </summary>
+        public bool ResolvedOpenInput { get; private set; }
         /// <summary>
         /// also a result that lost a connected component of the input (MeshRepairMetrics.LostComponents: a part too small
         /// for the volume IoU, eg a screw of an assembly) is treated like one whose volume differs ("parts of the input lost").
@@ -485,8 +504,9 @@ namespace gs
         /// LostSurfaceMarkShare of the input's area lies outside the result's solid and farther from the result than LostSurfaceMarkTolerance times the diagonal of
         /// the input's largest part (components whose boxes meet, so that empty space between parts does not hide a lost wall). The measure of LostOutsideShare, but with one tolerance for every path: the derived tolerance of MeasureLostArea is 2 grid cells after a
         /// Solidify (1.6 % of the diagonal), so a wall thinner than that which the grid lost reads as present there. Independent of MeasureLostArea and its outputs.
-        /// It says that surface is gone, not what is right: an open sheet or a fin that a solid cannot keep is marked too, as is a result that a coarse grid
-        /// moved by more than the tolerance. It does not see a filled hollow, nor added volume. Costs a copy of the input and a report of its own.
+        /// It says that surface is gone, not what is right: a result that a coarse grid moved by more than the tolerance is marked too. An open sheet or a fin that a
+        /// solid cannot keep has a flag of its own, Losses.OpenSurface. It does not see a loss below LostSurfaceMarkShare, a filled hollow, nor added volume. Costs a
+        /// copy of the input and a report of its own, for the input's triangles that are not in the result unchanged.
         /// Cancelling (CancelF) during it makes Apply() false, as in any stage
         /// </summary>
         public bool MarkLostSurface = false;
@@ -501,13 +521,23 @@ namespace gs
             /// <summary> nothing known: also where nothing was measured (LostSurfaceShare is NaN then) </summary>
             None = 0,
             // (1 and 2 are reserved for filled hollow spaces, #3248)
-            /// <summary> surface on the outside is gone, eg a thin wall (only with MarkLostSurface; the share is LostSurfaceShare) </summary>
-            OuterSurface = 4
+            /// <summary>
+            /// surface of a solid is gone on the outside of the result, eg a thin wall (only with MarkLostSurface; its share is LostSurfaceShare - LostOpenSurfaceShare)
+            /// </summary>
+            OuterSurface = 4,
+            // (8 is reserved for an orientation that is not settled, #3248)
+            /// <summary>
+            /// surface is gone that bounded no solid of the input, eg an open sheet or a fin: no closed result can keep it as it is (only with MarkLostSurface; its
+            /// share is LostOpenSurfaceShare). The input's winding number decides, so in a file with contradictory orientations a solid's surface can count here
+            /// </summary>
+            OpenSurface = 16
         }
         /// <summary> the known losses of the result of the last Apply() </summary>
         public Losses ResultLosses { get; private set; }
         /// <summary> MarkLostSurface: the share of the input's area that is lost outside the result's solid, at the tolerance LostSurfaceMarkTolerance (NaN if not measured) </summary>
         public double LostSurfaceShare { get; private set; } = double.NaN;
+        /// <summary> MarkLostSurface: the part of LostSurfaceShare that bounded no solid of the input, see Losses.OpenSurface (NaN if not measured) </summary>
+        public double LostOpenSurfaceShare { get; private set; } = double.NaN;
         /// <summary> the stage that produced the result in Mesh (ResultPath) </summary>
         public enum ResultPaths
         {
@@ -614,6 +644,8 @@ namespace gs
         /// a fallback that starts the stages again, eg after the pass-through of clean parts, keeps the phases of the first attempt under the same
         /// names with the prefix "attempt1_", eg "attempt1_repair", "attempt1_exact.resolve", plus "attempt1_fallback_check" for the check that
         /// decided the fallback; the rule above holds for them without the prefix, and the unprefixed names are those of the second attempt).
+        /// Where the stages ran with the limits of the part and of the scene (#3248), those of the pass whose outcome was not taken have the prefix "partlimits_" or "scenelimits_";
+        /// "part_solid" is the comparison with the input's parts.
         /// Before the stages (#2427): "pre_input" (unused vertices, the diagonal, the working frame), "pre_cap_sheets" (CapCurvedSheets, #2011),
         /// "pre_parts" (the parts for the lost-part check), "pre_reference" (the welded, oriented copies of the input), "pre_nesting_refs" (the
         /// readings of nested shells, #1566), "pre_pass_through" (the clean check and the split of clean parts, PassThroughCleanParts) and
@@ -1147,7 +1179,7 @@ namespace gs
             UsedLostAreaTolerance = LostArea = LostAreaShare = LostAreaMaxDistance = LostOutsideArea = LostOutsideShare = double.NaN;
             if (LostTriangleIds == null || LostTriangleIds.Count > 0)
                 LostTriangleIds = new List<int>();
-            LostSurfaceShare = double.NaN;
+            LostSurfaceShare = LostOpenSurfaceShare = double.NaN;
             ResultLosses = Losses.None;
         }
 
@@ -1158,14 +1190,21 @@ namespace gs
             // (nothing to measure, or coordinates that are not finite: not marked, and LostSurfaceShare says that it was not measured)
             if (input.TriangleCount == 0 || !(tol > 0 && tol < double.PositiveInfinity))
                 return true;
-            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF);
+            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF, true, Math.Max(tol, stage_term()));
             if (rep == null)
                 return false;
             if (!(rep.InputArea > 0 && rep.InputArea < double.PositiveInfinity))
                 return true;
-            LostSurfaceShare = rep.LostOutsideArea / rep.InputArea;
-            if (LostSurfaceShare > LostSurfaceMarkShare)
+            LostSurfaceShare = (rep.LostOutsideArea - rep.MovedArea) / rep.InputArea;
+            LostOpenSurfaceShare = rep.LostOpenArea / rep.InputArea;
+            double solid = LostSurfaceShare - LostOpenSurfaceShare;
+            if (solid > LostSurfaceMarkShare)
                 ResultLosses |= Losses.OuterSurface;
+            if (LostOpenSurfaceShare > LostSurfaceMarkShare)
+                ResultLosses |= Losses.OpenSurface;
+            // (both small, together above the limit: the larger one)
+            if (LostSurfaceShare > LostSurfaceMarkShare && ResultLosses == Losses.None)
+                ResultLosses |= solid >= LostOpenSurfaceShare ? Losses.OuterSurface : Losses.OpenSurface;
             return true;
         }
 
@@ -1177,19 +1216,10 @@ namespace gs
                 return true;
             double tol = LostAreaTolerance > 0 && LostAreaTolerance < double.PositiveInfinity ? LostAreaTolerance * frameScale : 0;
             if (!(tol > 0)) {
-                // the stage's term: what the stage that made the result may move the surface by. A term that is not a finite number of at least 0
-                // (NaN, infinity, negative: an invalid setting, or a diagnostic that is not set) counts as 0 and the others stand: the repair itself
-                // passes such a setting on (MeshRoundingRepair rejects every edit for a bound that is not finite), and a NaN here would make every
-                // comparison "not farther" and read 0 lost where walls were removed
-                double stage = stage_term();
-                // the rounding bound (MeshRoundingRepair: the largest of the three terms), and the query's own error
-                AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(input);
-                double ulp = MeshRobustRepairLostArea.Ulp(Math.Max(box.Min.MaxAbs, box.Max.MaxAbs));
-                double rounding = Math.Max(LostAreaTerm(RoundingMaxDisplacement * MeshRepairMetrics.LargestComponentDiagonal(input)),
-                    Math.Max(LostAreaTerm(RoundingUlpFactor * ulp), LostAreaTerm(RoundingAbsoluteTolerance)));
-                tol = Math.Max(stage, rounding) + LostAreaQueryUlps * LostAreaTerm(ulp);
+                // the stage's term: what the stage that made the result may move the surface by
+                tol = lost_area_tolerance(input, stage_term());
                 // (nothing valid to derive it from, eg coordinates that are not finite: not measured, never "0 lost")
-                if (!(tol > 0 && tol < double.PositiveInfinity))
+                if (!(tol > 0))
                     return true;
             }
             MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF);
@@ -1203,6 +1233,21 @@ namespace gs
             LostTriangleIds = rep.LostTriangles;
             LostAreaMaxDistance = rep.MaxDistance;
             return true;
+        }
+
+        // the derived tolerance of measure_lost_area for a stage that may move the surface by stage; 0: nothing valid to derive it from. A term that is not a finite
+        // number of at least 0 (NaN, infinity, negative: an invalid setting, or a diagnostic that is not set) counts as 0 and the others stand: the repair itself
+        // passes such a setting on (MeshRoundingRepair rejects every edit for a bound that is not finite), and a NaN here would make every comparison "not
+        // farther" and read 0 lost where walls were removed
+        double lost_area_tolerance(DMesh3 input, double stage)
+        {
+            // the rounding bound (MeshRoundingRepair: the largest of the three terms), and the query's own error
+            AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(input);
+            double ulp = MeshRobustRepairLostArea.Ulp(Math.Max(box.Min.MaxAbs, box.Max.MaxAbs));
+            double rounding = Math.Max(LostAreaTerm(RoundingMaxDisplacement * MeshRepairMetrics.LargestComponentDiagonal(input)),
+                Math.Max(LostAreaTerm(RoundingUlpFactor * ulp), LostAreaTerm(RoundingAbsoluteTolerance)));
+            double tol = Math.Max(stage, rounding) + LostAreaQueryUlps * LostAreaTerm(ulp);
+            return tol > 0 && tol < double.PositiveInfinity ? tol : 0;
         }
 
         // what the stage that made the result may move the surface by (measure_lost_area): the solidify's coarse cells, or the wrap's offset
@@ -1597,13 +1642,14 @@ namespace gs
             Mesh = union;
             ClusterCount = clusters.Count;
             clusterStageTerm = stageTerm;
-            UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = AcceptedAsGiven = false;
+            UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = AcceptedAsGiven = ResolvedOpenInput = false;
             foreach (MeshRobustRepair c in results) {
                 UsedExactResolve |= c.UsedExactResolve;
                 UsedSolidify |= c.UsedSolidify;
                 UsedAlphaWrap |= c.UsedAlphaWrap;
                 UsedInput |= c.UsedInput;
                 AcceptedAsGiven |= c.AcceptedAsGiven;
+                ResolvedOpenInput |= c.ResolvedOpenInput;
             }
             ResultReason = "";
             return true;
@@ -1612,6 +1658,8 @@ namespace gs
         bool apply_checked_whole_once()
         {
             bool ok;
+            sceneLimits = false;
+            raisedResult = null;
             lostPartCheckedInput = null;
             lostPartCheckedMesh = null;
             lostPartCheckedStamp = 0;
@@ -1636,6 +1684,7 @@ namespace gs
             } finally {
                 asGivenCandidates.Clear();
                 lostPartInput = null;
+                raisedResult = null;
                 lostPartCheckedInput = null;
                 lostPartCheckedMesh = null;
                 lostPartCheckedStamp = 0;
@@ -1682,6 +1731,7 @@ namespace gs
             c.inputSolidOf = null;
             c.lostFarRejected = false;
             c.lostPartInput = null;
+            c.raisedResult = null;
             c.lostPartCheckedInput = null;
             c.lostPartCheckedMesh = null;
             c.lostPartCheckedStamp = 0;
@@ -1745,7 +1795,8 @@ namespace gs
         }
 
         // this instance takes the outputs and state of a retry that passed (every field of the copy but the ones that belong to the run as a whole)
-        void adopt_retry(MeshRobustRepair c)
+        // phasePrefix: before the names of the retry's phases
+        void adopt_retry(MeshRobustRepair c, string phasePrefix)
         {
             var phases = PhaseMilliseconds;
             var timer = phase_timer;
@@ -1757,7 +1808,7 @@ namespace gs
             long work = RetryCountedWork;
             long prior = retryPriorWork;
             foreach (var kv in c.PhaseMilliseconds)
-                add_phase("retry" + c.wrapAlphaScale + "_" + kv.Key, kv.Value);
+                add_phase(phasePrefix + kv.Key, kv.Value);
             c.PhaseMilliseconds = phases;
             c.phase_timer = timer;
             c.applyCache = cache;
@@ -1796,7 +1847,7 @@ namespace gs
                 if (passed) {
                     c.WrapAlphaEscalation = factor;
                     c.ResultReason = "";
-                    adopt_retry(c);
+                    adopt_retry(c, "retry" + factor + "_");
                     return true;
                 }
                 // (a retry that is kept counts as the result; a carried one did not run the solidify again: its nodes are counted once, with the first attempt)
@@ -1827,6 +1878,7 @@ namespace gs
             ResultReason = "not repaired";
             UsedInput = false;
             AcceptedAsGiven = false;
+            ResolvedOpenInput = false;
             UsedAlphaWrap = false;
             WrapFilledLoops = WrapFillCandidateLoops = 0;
             AlphaWrapTriangles = 0;
@@ -1876,6 +1928,11 @@ namespace gs
         DMesh3 wrapGuardInput;
         // the input of the last Apply() has far parts (see lostPartInput; independent of MinVolumeIoU): the cleanups are relative to the largest component
         bool farParts;
+        // the diagonal of the largest part (MeshRepairMetrics.LargestPartDiagonal) relative to that of all triangles, of the last attempt's input
+        double partShare = 1;
+        internal const double MinPartShare = 1e-4;
+        /// <summary> (tests) partShare of the last Apply(); NaN while the exact step runs with the limits of the scene </summary>
+        internal double PartShare { get { return partShareRaised ? double.NaN : partShare; } }
         /// <summary> (tests) the last Apply() treated the input as having far parts (relative cleanups and tolerances) </summary>
         internal bool FarPartsHandled { get { return farParts; } }
         const int MaxFarParts = 64;
@@ -1933,6 +1990,82 @@ namespace gs
             return false;
         }
 
+        // the limits of apply_core relative to the diagonal of the scene, as for one part (partShare stays 1)
+        bool sceneLimits;
+        // No exact result with the limits relative to the largest part: all stages again from the same input with the limits relative to the scene, before the
+        // approximate stages (a crack that only the longer lengths close would otherwise go to them, or be refused). So a result that is not exact is
+        // the one of the scene's limits. On a copy, as the retries of the wrap; true if it succeeded, its outputs are taken over either way
+        bool apply_core_with_scene_limits(DMesh3 input)
+        {
+            MeshRobustRepair c = retry_instance(input, coreInputWasGiven, 1);
+            c.sceneLimits = true;
+            bool ok = c.apply_core();
+            take_over_scene_limits(c);
+            return ok;
+        }
+
+        void take_over_scene_limits(MeshRobustRepair c)
+        {
+            // (the phases of the attempt before become "partlimits_" + name; the pre_ steps before the stages stay)
+            foreach (string name in new List<string>(PhaseMilliseconds.Keys)) {
+                if (name.StartsWith("pre_", StringComparison.Ordinal) || name.StartsWith("attempt1_", StringComparison.Ordinal))
+                    continue;
+                add_phase("partlimits_" + name, PhaseMilliseconds[name]);
+                PhaseMilliseconds.Remove(name);
+            }
+            adopt_retry(c, "");
+            phase_timer.Restart();     // (the time of the copy is in its phases)
+        }
+
+        // a separate part of the input is not in res: what the checks at the end of Apply() refuse
+        bool misses_a_part(DMesh3 input, DMesh3 res)
+        {
+            return (lostPartInput != null && lost_part(lostPartInput, res))
+                || (NoLostPartCheck == false && MeshRobustRepairLostParts.FirstLost(MeshRobustRepairLostParts.Parts(input), res) != null);
+        }
+
+        // A clean result res of the limits of the part. They remove less than those of the scene, but what follows (the resolve, hole fills) can still lose a thin
+        // part that the longer collapses would have kept. So where a part of the input lost some of its solid (MeshRobustRepairPartSamples) or is missing, the same
+        // stages also run with every length relative to the scene. res stands only where they succeed too and keep no part better; otherwise their outcome is taken
+        // (true; ok: what apply_core returns), so what they refuse is not accepted damaged. always: also where nothing was seen to be lost (the second exact run,
+        // partShareRaised, which removes small triangles by the limit of the scene). True with ok false if cancelled
+        bool scene_limits_decide(DMesh3 input, DMesh3 res, bool always, out bool ok)
+        {
+            ok = false;
+            MeshRobustRepairPartSamples samples = MeshRobustRepairPartSamples.Take(input, CancelF);
+            int[] kept = samples?.Kept(res, CancelF);
+            if (kept == null)
+                return true;
+            // (or a part that the checks at the end of Apply() would refuse)
+            bool missing = misses_a_part(input, res);
+            end_phase("part_solid");
+            if (always == false && missing == false && samples.FirstWorse(kept, samples.Count) < 0)
+                return false;
+            MeshRobustRepair c = retry_instance(input, coreInputWasGiven, 1);
+            c.sceneLimits = true;
+            bool sceneOk = c.apply_core();
+            if (CancelF())
+                return true;
+            bool stands = missing == false && sceneOk && c.misses_a_part(input, c.Mesh) == false;
+            if (stands) {
+                int[] keptThere = samples.Kept(c.Mesh, CancelF);
+                if (keptThere == null)
+                    return true;
+                stands = samples.FirstWorse(kept, keptThere) < 0;
+            }
+            if (stands == false) {
+                take_over_scene_limits(c);
+                ok = sceneOk;
+                return true;
+            }
+            foreach (var kv in c.PhaseMilliseconds)
+                add_phase("scenelimits_" + kv.Key, kv.Value);
+            LostPartCallsRun += c.LostPartCallsRun;
+            RetryCountedWork += c.counted_work() - ClusterCountedWork;
+            phase_timer.Restart();
+            return false;
+        }
+
         bool apply_core()
         {
             DMesh3 input = new DMesh3(Mesh);
@@ -1956,6 +2089,13 @@ namespace gs
             farParts = disparity && BypassEarlyLostPartChecks == false && input.IsClosed() && few_parts(input);
             if (MinVolumeIoU > 0 && disparity)
                 lostPartInput = input;
+            // the share of the scene's diagonal that its largest part has (1: one part): the lengths by which the cleanups may move or remove surface
+            // are fractions of the part, not of the empty space between parts
+            double wholeDiagonal = MeshRepairMetrics.TriangleBounds(input).DiagonalLength, partDiagonal = MeshRepairMetrics.LargestPartDiagonal(input);
+            // (beyond MinPartShare the degenerate area of NotCleanReason, relative to all triangles, covers the triangles of the parts themselves: no repair of
+            // them can be clean, and the retry relative to the largest component, ScaleDisparity and the lost part checks decide as before)
+            // (sceneLimits: every length relative to the scene, the last attempt)
+            partShare = sceneLimits == false && partDiagonal < wholeDiagonal && partDiagonal >= MinPartShare * wholeDiagonal ? partDiagonal / wholeDiagonal : 1;
             if (MinVolumeIoU > 0)
                 wrapGuardInput = reference;
             end_phase("pre_core");
@@ -1985,6 +2125,10 @@ namespace gs
                         repair.RelativeRepairTolerance *= largest / all;
                         repair.RelativeMinEdgeLength *= largest / all;
                     }
+                } else if (partShare < 1) {
+                    // (not the merge distance: it closes the cracks of a part, and 1e-8 of the scene moves no wall by more than that)
+                    repair.RelativeMinEdgeLength *= partShare;
+                    repair.CleanupDisplacementDiagonal = partDiagonal;
                 }
                 repair.Apply();
                 result = repair.Mesh;
@@ -2040,6 +2184,8 @@ namespace gs
             }
             UsedInput = solidifyFrom == reference;
             if (FallbackReason == "") {
+                if (partShare < 1 && scene_limits_decide(input, result, false, out bool sceneOk))
+                    return sceneOk;
                 Mesh = result;
                 ResultReason = "";
                 return true;
@@ -2097,12 +2243,24 @@ namespace gs
                 if (CancelF())
                     return false;
                 if (exact != null) {
+                    if (partShare < 1 && scene_limits_decide(input, exact, ReferenceEquals(exact, raisedResult), out bool sceneOk))
+                        return sceneOk;
+                    if (ResolveOpenInputs && MinVolumeIoU > 0) {
+                        DMesh3 fuller = resolve_with_more_surface(input, fromResult ? result : solidifyFrom, reference, exact);
+                        end_phase("open");
+                        if (CancelF())
+                            return false;
+                        ResolvedOpenInput = fuller != null;
+                        exact = fuller ?? exact;
+                    }
                     Mesh = exact;
                     UsedExactResolve = true;
                     UsedInput = !fromResult;
                     ResultReason = "";
                     return true;
                 }
+                if (partShare < 1)
+                    return apply_core_with_scene_limits(input);
                 // resolved, and clean but for the degenerate area of NotCleanReason, which components far apart make
                 // too large: not repaired (NotCleanReason rejects it), but the resolved mesh is returned, not the
                 // solidify's or the wrap's, which cannot keep the parts at that scale
@@ -2121,7 +2279,13 @@ namespace gs
                 TopologyChanged = false;
                 GenusBefore = GenusAfter = double.NaN;
             }
+            if (partShare < 1 && CancelF() == false)
+                return apply_core_with_scene_limits(input);
             if (accept_as_given(input, reference))
+                return true;
+            if (CancelF())
+                return false;
+            if (ResolveOpenInputs && ExactResolve && MinVolumeIoU > 0 && resolve_open_input(input, result, reference))
                 return true;
             if (CancelF())
                 return false;
@@ -2698,6 +2862,11 @@ namespace gs
             if (MinVolumeIoU <= 0)
                 return "";      // (no volume checks at all)
             // (the input's solid once per Apply(), the result's once for both checks)
+            return volume_check_against(checked_solid(input), unoriented_solid(res), out iou);
+        }
+        // the solid the volume checks compare a result with: the library's reading of the input, with RawInputReference the input as given
+        MeshRepairMetrics.SolidReference checked_solid(DMesh3 input)
+        {
             input_solid(input);
             if (rawReferenceMesh != null && ReferenceEquals(input, rawReferenceFor)) {
                 if (rawReferenceSolid == null) {
@@ -2707,7 +2876,19 @@ namespace gs
                 inputSolid = rawReferenceSolid;
                 inputSolidOf = input;
             }
-            return volume_check_against(inputSolid, unoriented_solid(res), out iou);
+            return inputSolid;
+        }
+        // the volume check of ResolveOpenInputs: the nonzero rule for the input's solid, judged only where its winding number decides, and no connected part of it
+        // lost or cavity filled
+        internal string open_volume_check(DMesh3 input, DMesh3 res, out double iou)
+        {
+            VolumeChecksRun++;
+            MeshRepairMetrics.SolidReference reference = checked_solid(input).Nonzero(), solid = unoriented_solid(res);
+            if (MeshRepairMetrics.DecidedVolumeIoUAtLeast(reference, solid, MinVolumeIoU, out iou) == false)
+                return VolumeDiffers;
+            if (MeshRepairMetrics.CutsIntoTheSolid(reference, solid))
+                return VolumeDiffers;
+            return (CheckLostComponents && MeshRepairMetrics.LostComponents(reference, solid.Inside) > 0) || MeshRepairMetrics.LosesAPartOrCavity(reference, solid) ? PartsLost : "";
         }
         // the checks of volume_check against one reference
         string volume_check_against(MeshRepairMetrics.SolidReference reference, MeshRepairMetrics.SolidReference resultSolid, out double iou)
@@ -2815,6 +2996,67 @@ namespace gs
             }
             end_phase("as_given");
             return accepted;
+        }
+        // ResolveOpenInputs: the exact resolve with the nonzero rule, of the repair stage's result and then of the mesh the fallbacks start from, is the result (true)
+        bool resolve_open_input(DMesh3 input, DMesh3 repaired, DMesh3 reference)
+        {
+            // (only the repair stage's result: the input itself can be resolved only if it is closed, and then the attempts before accepted its resolve by the
+            // winding number, unless a check failed that the nonzero rule does not change; resolve_with_more_surface sees to the rest)
+            DMesh3 exact = repaired.TriangleCount > 0 ? resolve_nonzero(input, repaired, reference, null) : null;
+            end_phase("open");
+            if (exact == null)
+                return false;
+            Mesh = exact;
+            UsedExactResolve = ResolvedOpenInput = true;
+            UsedInput = false;
+            ResultReason = "";
+            return true;
+        }
+        /// <summary>
+        /// ResolveOpenInputs: an accepted exact result that lacks more than this share of the input's surface (on the outside, MeshRobustRepairLostArea) is
+        /// compared with the resolve by the nonzero rule, which replaces it where it lacks at most half of that
+        /// </summary>
+        internal const double OpenLostShare = 1e-3;
+        // the resolve by the nonzero rule where the accepted result exact (of from) silently lost surface: the volume check judges by the same reading of the
+        // input that dropped it, so it cannot see that. null: exact stays, with its outputs
+        DMesh3 resolve_with_more_surface(DMesh3 input, DMesh3 from, DMesh3 reference, DMesh3 exact)
+        {
+            double tol = lost_area_tolerance(input, 0);
+            if (!(tol > 0))
+                return null;
+            MeshRobustRepairLostArea.Report lost = MeshRobustRepairLostArea.Measure(input, exact, tol, true, CancelF);
+            if (lost == null || !(lost.LostOutsideArea > OpenLostShare * lost.InputArea))
+                return null;
+            return resolve_nonzero(input, from, reference, (res) => {
+                MeshRobustRepairLostArea.Report now = MeshRobustRepairLostArea.Measure(input, res, tol, true, CancelF);
+                return now != null && now.LostOutsideArea <= 0.5 * lost.LostOutsideArea;
+            });
+        }
+        // the exact resolve of from by the nonzero rule, if it passes its checks, those Apply() makes of its result at the end (as in accept_as_given: where they
+        // refuse this one, another may pass) and accept; otherwise null, and the outputs of the attempts before stay
+        DMesh3 resolve_nonzero(DMesh3 input, DMesh3 from, DMesh3 reference, Func<DMesh3, bool> accept)
+        {
+            string reason = ExactResolveReason;
+            double iou = RepairVolumeIoU, thinArea = ThinComponentsArea, genusBefore = GenusBefore, genusAfter = GenusAfter;
+            int thin = ThinComponentsRemoved;
+            bool topology = TopologyChanged;
+            MeshRoundingRepair rounding = ExactResolveRounding, separated = SeparatedRounding;
+            // (resolve_exactly refuses a result without a far part itself)
+            DMesh3 exact = resolve_exactly(from, reference, false, false, true);
+            if (exact != null
+                && (NoLostPartCheck || MeshRobustRepairLostParts.FirstLost(MeshRobustRepairLostParts.Parts(input), exact) == null)
+                && (accept == null || accept(exact)))
+                return exact;
+            ExactResolveReason = reason;
+            RepairVolumeIoU = iou;
+            ThinComponentsRemoved = thin;
+            ThinComponentsArea = thinArea;
+            TopologyChanged = topology;
+            GenusBefore = genusBefore;
+            GenusAfter = genusAfter;
+            ExactResolveRounding = rounding;
+            SeparatedRounding = separated;
+            return null;
         }
         MeshRepairMetrics.SolidReference inputSolid;
         DMesh3 inputSolidOf;
@@ -3628,10 +3870,61 @@ namespace gs
             return false;
         }
 
+        // the parts of m that do not cross themselves as one mesh, then each of the others, with its sign (MeshRobustRepairPartSigns); null if a sign is not certain
+        static List<DMesh3> split_crossing_parts(DMesh3 m, List<Index2i> pairs, out List<int> sign)
+        {
+            var tree = new DMeshAABBTree3(m, true);
+            List<MeshRobustRepairPartSigns.Part> parts = MeshRobustRepairPartSigns.Judge(m, tree);
+            sign = new List<int>();
+            if (parts.Any(p => p.Uncertain))
+                return null;
+            var partOf = new Dictionary<int, int>();
+            for (int k = 0; k < parts.Count; ++k)
+                foreach (int t in parts[k].Triangles)
+                    partOf[t] = k;
+            var crossing = new SortedSet<int>();
+            foreach (Index2i pair in pairs ?? MeshRepairMetrics.SelfIntersectionPairs(m))
+                if (partOf.TryGetValue(pair.a, out int a) && partOf.TryGetValue(pair.b, out int b) && a == b && parts[a].Sign != 0)
+                    crossing.Add(a);
+            var rest = new DMesh3(m);
+            var meshes = new List<DMesh3> { rest };
+            foreach (int k in crossing) {
+                meshes.Add(new DSubmesh3(m, parts[k].Triangles).SubMesh);
+                sign.Add(parts[k].Sign);
+                foreach (int t in parts[k].Triangles)
+                    rest.RemoveTriangle(t);
+            }
+            meshes[0] = new DMesh3(rest, true);
+            return meshes;
+        }
+
         // the solid of the mesh with its self-intersections resolved exactly, or null (ExactResolveReason says why)
         // (largestScale: the cleanups relative to the diagonal of the largest component, and a resolve clean but for the
         // degenerate area of NotCleanReason kept as scaleOnly)
-        DMesh3 resolve_exactly(DMesh3 from, DMesh3 input, bool orientByInput, bool largestScale = false)
+        // (nonzero: the space that a part encloses the other way round is solid too (ResolveOpenInputs), in the resolve and in the checks)
+        // Parts far from each other (partShare below 1): the cleanups may move surface by a fraction of the largest part only. Real triangles of a small part
+        // can lie below the degenerate area of NotCleanReason, which is relative to all triangles, and then need more: where the result is not clean
+        // that way, once more with the limit relative to all triangles, but only for triangles below that area (partShareRaised).
+        // That limit can take a thin part along, so apply_core accepts such a result only where the limits of the scene succeed too and keep no part better (scene_limits_decide)
+        DMesh3 resolve_exactly(DMesh3 from, DMesh3 input, bool orientByInput, bool largestScale = false, bool nonzero = false)
+        {
+            DMesh3 res = resolve_exactly_once(from, input, orientByInput, largestScale, nonzero);
+            if (res != null || largestScale || nonzero || farParts || !(partShare < 1) || CancelF() || ExactResolveReason != "degenerate triangles")
+                return res;
+            double share = partShare;
+            partShare = 1;
+            partShareRaised = true;
+            try {
+                return raisedResult = resolve_exactly_once(from, input, orientByInput, largestScale, false);
+            } finally {
+                partShare = share;
+                partShareRaised = false;
+            }
+        }
+        bool partShareRaised;       // above the part's own limit
+        DMesh3 raisedResult;        // the result of that run
+
+        DMesh3 resolve_exactly_once(DMesh3 from, DMesh3 input, bool orientByInput, bool largestScale, bool nonzero)
         {
             var timer = Stopwatch.StartNew();
             // components far apart (farParts): the cleanups are relative to the largest component from the first attempt on (they
@@ -3646,7 +3939,12 @@ namespace gs
                 return null;        // the same orientation as before: the same result (ExactResolveReason kept)
             // closed components of numerically zero volume (#1983, the rule of #1067), eg an open sheet that the repair stage capped with a
             // flat fill: exactly flat in one frame, a sub-ulp sliver in a rotated one, so its fate depended on the frame
-            m = DropThinComponents(m, out int thin, out double thinArea, ZeroVolumeUlpsLog, ZeroVolumeProvenance ? () => provenance_positions(input) : (Func<HashSet<Vector3d>>)null);
+            // (not with the nonzero rule: a part that crosses itself, eg a figure eight of two equal lobes, has no volume only because the region inside out counts against
+            // the other, and that rule fills both; a flat part encloses nothing by it either)
+            int thin = 0;
+            double thinArea = 0;
+            if (nonzero == false)
+                m = DropThinComponents(m, out thin, out thinArea, ZeroVolumeUlpsLog, ZeroVolumeProvenance ? () => provenance_positions(input) : (Func<HashSet<Vector3d>>)null);
             bool closed = ExactMeshBoolean.IsWindingClosed(m);
             add_phase("exact.closed", timer.ElapsedMilliseconds); timer.Restart();
             if (closed == false) {
@@ -3682,7 +3980,30 @@ namespace gs
                     // gatePairs.Count <= ExactResolveMaxPairs; later rounds resolve modified res whose triangle IDs and pairs differ.
                     PrecomputedSelfPairs = (round == 0 && gatePairs != null) ? new IReadOnlyList<Index2i>[] { gatePairs, null } : null
                 };
+                // (the first round only: its result is the boundary of that solid, outward, and a later round resolves what the rounding left)
+                bool insideOut = false;
+                if (nonzero && round == 0) {
+                    // (each part that crosses itself is a mesh of its own, so that the rule sees its winding number)
+                    List<DMesh3> meshes = split_crossing_parts(m, gatePairs, out List<int> sign);
+                    if (meshes == null) {
+                        ExactResolveReason = "a part that crosses itself may be a cavity or a body";
+                        return null;
+                    }
+                    resolve.Meshes = meshes;
+                    resolve.PrecomputedSelfPairs = null;
+                    resolve.WindingPredicate = (w) => {
+                        int sum = w[0];
+                        for (int k = 0; k < sign.Count; ++k) {
+                            insideOut |= sign[k] * w[k + 1] < 0;
+                            sum += sign[k] * Math.Abs(w[k + 1]);
+                        }
+                        return sum > 0;
+                    };
+                }
                 DMesh3 res = resolve.Compute() ? resolve.Result : null;
+                // (the solid of the attempts before, and a closed input decides every point: refused again)
+                if (nonzero && round == 0 && insideOut == false && input_solid(input).WindingClosed)
+                    return null;
                 ExactResolveRounding = resolve.Rounding;
                 SeparatedRounding = null;
                 add_phase("exact.resolve", timer.ElapsedMilliseconds); timer.Restart();
@@ -3707,7 +4028,12 @@ namespace gs
                     // collapse real surface: a small part far from the rest must not make every other triangle
                     // degenerate; elsewhere relative to all triangles, as NotCleanReason, as before)
                     double scale = relativeScale ? MeshRepairMetrics.LargestComponentDiagonal(res) : MeshRepairMetrics.TriangleBounds(res).DiagonalLength;
-                    var cleanup = new MeshPostRepairCleanup(res) { ReferenceDiagonal = relativeScale ? scale : double.NaN, InvertedCache = applyCache?.Inverted };
+                    // (how far the cleanups may move the surface: a fraction of the largest part)
+                    double moveScale = partShare < 1 ? partShare * MeshRepairMetrics.TriangleBounds(res).DiagonalLength : double.NaN;
+                    var cleanup = new MeshPostRepairCleanup(res) { ReferenceDiagonal = relativeScale ? scale : double.NaN, DisplacementDiagonal = moveScale, InvertedCache = applyCache?.Inverted };
+                    // (above the part's own limit only what NotCleanReason calls degenerate is edited: a needle of a thin plate has a real area)
+                    if (partShareRaised)
+                        cleanup.MaxAspectRatio = double.PositiveInfinity;
                     cleanup.Apply();
                     bool seedClean = applyCache != null && cleanup.LastUnitScale == 1 && cleanup.FlippedComponents == 0 && res.IsCompact;
                     res = new DMesh3(res, true);
@@ -3717,7 +4043,7 @@ namespace gs
                     // the self-intersections that can create are found below and resolved by the next round (so
                     // only when they are checked)
                     if (CheckSelfIntersections && not_clean_before_orientation(res) == "degenerate triangles"
-                        && collapse_slivers(res, 1e-4, 5, scale > 0 && scale < double.PositiveInfinity ? scale : MeshRepairMetrics.TriangleBounds(res).DiagonalLength) > 0)
+                        && collapse_slivers(res, 1e-4, 5, scale > 0 && scale < double.PositiveInfinity ? scale : MeshRepairMetrics.TriangleBounds(res).DiagonalLength, moveScale) > 0)
                         res = new DMesh3(res, true);
                 }
                 // where solids touch (at a vertex or along an edge) Resolve gives manifold sheets with duplicated
@@ -3769,7 +4095,7 @@ namespace gs
                 }
                 reason = not_clean_reason(res, false);
                 // (clean but for the degenerate area of NotCleanReason: the rest of the checks as for a clean one)
-                bool onlyScale = relativeScale && reason == "degenerate triangles" && not_clean_reason_at_scale(res, applyCache?.Inverted) == "";
+                bool onlyScale = relativeScale && nonzero == false && reason == "degenerate triangles" && not_clean_reason_at_scale(res, applyCache?.Inverted) == "";
                 if (onlyScale)
                     reason = "";
                 if (reason == "" && CheckSelfIntersections) {
@@ -3792,11 +4118,11 @@ namespace gs
                 }
                 {
                     double iou;
-                    string differs = volume_check(input, res, out iou);
+                    string differs = nonzero ? open_volume_check(input, res, out iou) : volume_check(input, res, out iou);
                     add_phase("exact.volume", timer.ElapsedMilliseconds);
                     if (differs != "") {
                         ExactResolveReason = differs;
-                        if (onlyScale == false)
+                        if (onlyScale == false && nonzero == false)
                             refused_by_reading(from, res, thin, thinArea);
                         return null;
                     }
@@ -4681,29 +5007,32 @@ namespace gs
         /// </summary>
         public static int CollapseSlivers(DMesh3 mesh, double maxCollapse = 1e-4, int maxPasses = 5)
         {
-            return collapse_slivers(mesh, maxCollapse, maxPasses, double.NaN);
+            return collapse_slivers(mesh, maxCollapse, maxPasses, double.NaN, double.NaN);
         }
 
         // CollapseSlivers relative to the diagonal diag (MeshRobustRepair: that of the largest connected component; NaN: that of
         // the bounds of the triangles, taken after the scaling below, as the diagonal itself overflows above about 1e154)
-        static int collapse_slivers(DMesh3 mesh, double maxCollapse, int maxPasses, double diag)
+        // moveDiag: the diagonal of maxCollapse and of the tiny components removed, if below diag (NaN: diag)
+        internal static int collapse_slivers(DMesh3 mesh, double maxCollapse, int maxPasses, double diag, double moveDiag)
         {
             // outside an extent of [2^-100, 2^100] the squares of the lengths and areas overflow or underflow: work on
             // the mesh scaled by a power of two to an extent of about 1 (exact) and scale it back
             double s = MeshRepairMetrics.unit_scale_for_mesh(mesh);
             if (s == 1)
-                return collapse_slivers_unit(mesh, maxCollapse, maxPasses, double.IsNaN(diag) ? MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength : diag);
+                return collapse_slivers_unit(mesh, maxCollapse, maxPasses, double.IsNaN(diag) ? MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength : diag, moveDiag);
             MeshRepairMetrics.ScaleVertices(mesh, s);
             try {
-                return collapse_slivers_unit(mesh, maxCollapse, maxPasses, double.IsNaN(diag) ? MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength : s * diag);
+                return collapse_slivers_unit(mesh, maxCollapse, maxPasses, double.IsNaN(diag) ? MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength : s * diag, s * moveDiag);
             } finally {
                 MeshRepairMetrics.ScaleVertices(mesh, 1 / s);
             }
         }
 
-        static int collapse_slivers_unit(DMesh3 mesh, double maxCollapse, int maxPasses, double diag)
+        static int collapse_slivers_unit(DMesh3 mesh, double maxCollapse, int maxPasses, double diag, double moveDiag)
         {
-            double areaEps = 1e-12 * diag * diag, maxLength = maxCollapse * diag;
+            if (!(moveDiag > 0 && moveDiag < diag))
+                moveDiag = diag;
+            double areaEps = 1e-12 * diag * diag, maxLength = maxCollapse * moveDiag, tinyArea = 1e4 * (1e-12 * moveDiag * moveDiag);
             int fixedCount = 0;
             for (int pass = 0; pass < maxPasses; ++pass) {
                 int n = 0;
@@ -4741,7 +5070,7 @@ namespace gs
                 }
                 // tiny closed components with slivers (eg a flat tetrahedron where intersection points nearly
                 // coincide): removed, they enclose no volume to speak of
-                n += remove_tiny_components(mesh, areaEps);
+                n += remove_tiny_components(mesh, areaEps, tinyArea);
                 fixedCount += n;
                 if (n == 0)
                     break;
@@ -4749,15 +5078,15 @@ namespace gs
             return fixedCount;
         }
 
-        static int remove_tiny_components(DMesh3 mesh, double areaEps)
+        static int remove_tiny_components(DMesh3 mesh, double areaEps, double tinyArea)
         {
             var comps = new MeshConnectedComponents(mesh);
             comps.FindConnectedT();
             int removed = 0;
             foreach (var comp in comps.Components) {
-                // closed, a sliver, and in all below 10^4 times the degenerate area (1e-8 * diagonal^2); an open
+                // closed, a sliver, and in all below tinyArea (1e-8 * diagonal^2 of the largest part); an open
                 // component is kept: it may close the rest by position (sheets that touch with their own vertices)
-                if (comp.Indices.Any(tid => mesh.GetTriArea(tid) < areaEps) == false || comp.Indices.Sum(tid => mesh.GetTriArea(tid)) >= 1e4 * areaEps)
+                if (comp.Indices.Any(tid => mesh.GetTriArea(tid) < areaEps) == false || comp.Indices.Sum(tid => mesh.GetTriArea(tid)) >= tinyArea)
                     continue;
                 if (comp.Indices.Any(tid => { Index3i te = mesh.GetTriEdges(tid); return mesh.IsBoundaryEdge(te.a) || mesh.IsBoundaryEdge(te.b) || mesh.IsBoundaryEdge(te.c); }))
                     continue;

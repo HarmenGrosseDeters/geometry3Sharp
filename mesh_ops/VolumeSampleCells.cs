@@ -170,7 +170,7 @@ namespace gs
         /// works (before, such a segment was degenerate and another direction was tried). Always true (kept for the
         /// callers' check).
         /// </summary>
-        internal static bool ExactWinding(DMesh3 mesh, DMeshAABBTree3 tree, Vector3d p, AxisAlignedBox3d root, out int winding)
+        internal static bool ExactWinding(DMesh3 mesh, DMeshAABBTree3 tree, Vector3d p, AxisAlignedBox3d root, out int winding, Func<int, bool> leaveOut = null)
         {
             Vector3d c = root.Center;
             double ext = 4 * Math.Max(root.MaxDim, Math.Max(Math.Max(Math.Abs(p.x - c.x), Math.Abs(p.y - c.y)), Math.Abs(p.z - c.z)));
@@ -181,15 +181,16 @@ namespace gs
             var dir = new Vector3d(rnd.Next(-1000, 1001), rnd.Next(-1000, 1001), rnd.Next(-1000, 1001)) / 1024.0;
             dir[axis] = rnd.Next(2) == 0 ? -1 : 1;
             Vector3d q = c + ext * dir;
-            winding = WindingAlong(mesh, tree, p, q);
+            winding = WindingAlong(mesh, tree, p, q, leaveOut);
             return true;
         }
 
         /// <summary>
         /// The winding number at p of a winding-closed mesh, from the exact signed crossings of the segment from p to q,
         /// where q is outside the mesh's bounds (w(q) = 0) and neither end is on the surface (ExactWinding's q).
+        /// leaveOut (optional): triangles that do not count, closed parts of the mesh as a whole.
         /// </summary>
-        internal static int WindingAlong(DMesh3 mesh, DMeshAABBTree3 tree, Vector3d p, Vector3d q)
+        internal static int WindingAlong(DMesh3 mesh, DMeshAABBTree3 tree, Vector3d p, Vector3d q, Func<int, bool> leaveOut = null)
         {
             // pruning of the tree's boxes against the segment, widened (only the pruning; the crossings are exact)
             double pad = 1e-9 * (Math.Abs(p.x) + Math.Abs(p.y) + Math.Abs(p.z) + Math.Abs(q.x) + Math.Abs(q.y) + Math.Abs(q.z));
@@ -198,6 +199,8 @@ namespace gs
             tree.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
                 NextBoxDF = (tb, depth) => segment_meets_box(p, q, tb, pad),
                 NextTriangleF = (tid) => {
+                    if (leaveOut != null && leaveOut(tid))
+                        return;
                     mesh.GetTriVertices(tid, ref v0, ref v1, ref v2);
                     int sp = ExactPredicates.Orient3d(v0, v1, v2, p), sq = ExactPredicates.Orient3d(v0, v1, v2, q);
                     // both ends on one side; an end on the plane (the line meets the plane there: crossing the closed
