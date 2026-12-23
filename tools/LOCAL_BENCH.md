@@ -46,3 +46,9 @@ names. A run whose canary says `INVALID RUN` does not count.
 Verdicts (right or wrong, clean or not) count like a runner's. Times do not: the CPU mixes fast and slow cores, WSL cannot
 pin a process to the fast ones, and a laptop throttles. `--jobs 1` with two arms (run alternately, model by model) gives a
 rough comparison of two versions; speed numbers come from GitHub runners.
+
+## Web pairs, also in Windows PowerShell
+
+`tools/local_pairs.py` runs the repair and boolean measurement of [EndToEndBoolean](../benchmarks/EndToEndBoolean/README.md)
+on random web pairs without WSL. It needs git, Python 3.12 or newer and the .NET 10 SDK, and runs from a checkout of the commit to
+measure. Its docstring holds the command; the same command continues after an interruption.
