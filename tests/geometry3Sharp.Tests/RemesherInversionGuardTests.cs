@@ -55,9 +55,9 @@ namespace geometry3Sharp.Tests
         // as g3cli remesh (20 passes, smoothing 0.5, projection onto the input, 30 degree creases), by default with the single walk over the
         // edges: these inputs were found with it, and with SeparateSweeps most of them do not turn inside out any more
         static Remesher Remesh(DMesh3 mesh, DMesh3 input, double edge, double minQuality, bool guard, bool pro,
-            int passes = 20, bool parallel = true, bool separateSweeps = false)
+            int passes = 20, bool parallel = true, bool separateSweeps = false, bool keepNarrowGaps = false)
         {
-            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0, SeparateSweeps = separateSweeps };
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0, SeparateSweeps = separateSweeps, KeepNarrowGaps = keepNarrowGaps };
             r.SmoothSpeedT = 0.5;
             r.MinTriangleQuality = minQuality;
             r.RejectInvertingPasses = guard;
@@ -169,17 +169,22 @@ namespace geometry3Sharp.Tests
                 foreach (double w in new[] { 0.05, 0.1 }) {
                     DMesh3 input = Tube(slices, 4, 1, w, 3);
                     foreach (double target in new[] { 0.5, 0.8, 1.2, 1.6 })
-                        foreach (double q in new[] { 0, 0.2 }) rejected += Check(input, target, q);
+                        foreach (double q in new[] { 0, 0.2 }) {
+                            rejected += Check(input, target, q, false);
+                            Check(input, target, q, true);
+                        }
                 }
-            Check(Tube135363(), Target135363, 0);
-            Check(QualityTube(), QualityTarget, 0.2);
-            Assert.True(rejected > 0);       // (the guard is still needed: some of them would)
+            foreach (bool gaps in new[] { false, true }) {
+                Check(Tube135363(), Target135363, 0, gaps);
+                Check(QualityTube(), QualityTarget, 0.2, gaps);
+            }
+            Assert.True(rejected > 0);       // (the guard is still needed without KeepNarrowGaps: some of them would)
 
-            static int Check(DMesh3 input, double target, double q)
+            static int Check(DMesh3 input, double target, double q, bool gaps)
             {
                 var m = new DMesh3(input);
-                Remesher r = Remesh(m, input, target, q, true, false, parallel: false, separateSweeps: true);
-                Assert.True(m.IsClosed() && !InsideOut(m), $"{input.TriangleCount} triangles, {target}, {q}");
+                Remesher r = Remesh(m, input, target, q, true, false, parallel: false, separateSweeps: true, keepNarrowGaps: gaps);
+                Assert.True(m.IsClosed() && !InsideOut(m), $"{input.TriangleCount} triangles, {target}, {q}, {gaps}");
                 return r.InvertingPassesRejected;
             }
         }
@@ -417,7 +422,7 @@ namespace geometry3Sharp.Tests
 
         static Remesher RemeshPlain(DMesh3 mesh, DMesh3 input, double edge, bool pro, bool guard = true, int passes = 3, bool parallel = true)
         {
-            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0, KeepNarrowGaps = false };
             r.RejectInvertingPasses = guard;
             r.MinTriangleQuality = 0.2;
             r.PreventSelfIntersections = true;     // so that the result can be checked with NotCleanReason

@@ -244,41 +244,69 @@ namespace geometry3Sharp.Tests
             Assert.NotEqual(r1[0], r2[0]);
         }
 
-        [Fact]
-        public void SignAtRoot_ExactZeroViaGcd_KillsMissingGcdMutant()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+ExactContinuousCollisionTests.`) still select them
+        public class WallClock
         {
-            // At the irreducible root t* of t^3 - 3t + 1 = 0, test that SignAtRoot(s, ..., g) returns 0
-            // when s divides g (e.g., g = (t + 2) * (t^3 - 3t + 1) or g = s), and completes fast (kills M5).
-            var s = new IntPoly(new BigInteger[] { 1, -3, 0, 1 });
-            List<ExactCcdTime> roots = IntPoly.IsolateRootsInOpenUnitInterval(s);
-            Assert.Single(roots);
-            ExactCcdTime t = roots[0];
-            var gZero = IntPoly.Mul(s, IntPoly.Linear(2, 1));
-            var task = Task.Run(() => IntPoly.SignAtRoot(t.Poly, t.LoNum, t.HiNum, t.Shift, gZero));
-            Assert.True(task.Wait(TimeSpan.FromSeconds(2)), "SignAtRoot hung without exact GCD zero check");
-            Assert.Equal(0, task.Result);
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class ExactContinuousCollisionTests
+            {
+                [Fact]
+                public void SignAtRoot_ExactZeroViaGcd_KillsMissingGcdMutant()
+                {
+                    // At the irreducible root t* of t^3 - 3t + 1 = 0, test that SignAtRoot(s, ..., g) returns 0
+                    // when s divides g (e.g., g = (t + 2) * (t^3 - 3t + 1) or g = s), and completes fast (kills M5).
+                    var s = new IntPoly(new BigInteger[] { 1, -3, 0, 1 });
+                    List<ExactCcdTime> roots = IntPoly.IsolateRootsInOpenUnitInterval(s);
+                    Assert.Single(roots);
+                    ExactCcdTime t = roots[0];
+                    var gZero = IntPoly.Mul(s, IntPoly.Linear(2, 1));
+                    var task = Task.Run(() => IntPoly.SignAtRoot(t.Poly, t.LoNum, t.HiNum, t.Shift, gZero));
+                    Assert.True(task.Wait(TimeSpan.FromSeconds(2)), "SignAtRoot hung without exact GCD zero check");
+                    Assert.Equal(0, task.Result);
 
-            // Also test a real geometric query where u(t*) == 0 EXACTLY at an irrational cubic root t* of t^3 - 3t + 1 = 0!
-            // With w1 = (1, t, 0), w2 = (0, 1, t), r = 0.25*w2(t) + (1/16)*(t, 3, 1) => u(t*) = 0 identically at t*!
-            // Wait: u = (r x w2)_z / n_z = r_x = t/16 != 0. Instead compute u = 0 via r = 0.5*w2 + (1/16)*(0, 0, ...):
-            // Choose r(t) = (0, 0.5, 0.5*t) + alpha*(t, 3, 1)? Still shifts x.
-            // To make u(t*) = 0 while n(t*) != 0 AND r(t*) is linear: set w1 = (1, t, 0), w2 = (0, 1, t), r = 0.25 * w2 + lambda * w1? No, we want r = v* w2 at t* with P(t) = r . (w1 x w2) = irreducible cubic!
-            // If r = v* w2 at t* then P(t*) = 0 automatically, and we want P(t) = (t^3 - 3t + 1) while r(t*) x w2(t*) = 0!
-            // Even simpler: w1 = (1, t, 0), w2 = (0, 1, 0), r(t) = (0, 0.5, 0) + (0, 0, t^2)? No, r is linear.
-            // With quadratic n: w1 = (1, t, 0), w2 = (0, 1, t), pick a root t* of t^2 + t - 1 = 0 (~0.6180339887, golden ratio!):
-            // If r(t) = (0, t, 1 - t), then at t* = (-1+sqrt(5))/2: t*^2 = 1 - t*, so r(t*) = (0, t*, t*^2) = t* * (0, 1, t*) = t* * w2(t*)!
-            // EXACT! u(t*) = 0, v(t*) = t* in (0, 1), n(t*) = (t*^2, -t*, 1) != 0, and P(t) = r . n = -t^2 + (1 - t) = -(t^2 + t - 1)!
-            Vector3d a0 = V(0, 0, 0), a1 = V(0, 0, 0);
-            Vector3d b0 = V(1, 0, 0), b1 = V(1, 1, 0);
-            Vector3d c0 = V(0, 1, 0), c1 = V(0, 1, 1);
-            Vector3d p0 = V(0, 0, 1), p1 = V(0, 1, 0);
-            var geomTask = Task.Run(() => ExactContinuousCollision.SolveExactStage(true, p0, a0, b0, c0, p1, a1, b1, c1, 1.0));
-            Assert.True(geomTask.Wait(TimeSpan.FromSeconds(2)), "ExactContinuousCollision hung on exact irrational edge contact (u(t*)=0)");
-            ExactCcdResult res = geomTask.Result;
-            Assert.Equal(ExactCcdStatus.Collision, res.Status);
-            Assert.False(res.Time.IsExactRational);
-            var golden = new IntPoly(new BigInteger[] { -1, 1, 1 }); // t^2 + t - 1
-            AssertExactContainsRoot(res.Time, golden, 0.6180339887498949);
+                    // Also test a real geometric query where u(t*) == 0 EXACTLY at an irrational cubic root t* of t^3 - 3t + 1 = 0!
+                    // With w1 = (1, t, 0), w2 = (0, 1, t), r = 0.25*w2(t) + (1/16)*(t, 3, 1) => u(t*) = 0 identically at t*!
+                    // Wait: u = (r x w2)_z / n_z = r_x = t/16 != 0. Instead compute u = 0 via r = 0.5*w2 + (1/16)*(0, 0, ...):
+                    // Choose r(t) = (0, 0.5, 0.5*t) + alpha*(t, 3, 1)? Still shifts x.
+                    // To make u(t*) = 0 while n(t*) != 0 AND r(t*) is linear: set w1 = (1, t, 0), w2 = (0, 1, t), r = 0.25 * w2 + lambda * w1? No, we want r = v* w2 at t* with P(t) = r . (w1 x w2) = irreducible cubic!
+                    // If r = v* w2 at t* then P(t*) = 0 automatically, and we want P(t) = (t^3 - 3t + 1) while r(t*) x w2(t*) = 0!
+                    // Even simpler: w1 = (1, t, 0), w2 = (0, 1, 0), r(t) = (0, 0.5, 0) + (0, 0, t^2)? No, r is linear.
+                    // With quadratic n: w1 = (1, t, 0), w2 = (0, 1, t), pick a root t* of t^2 + t - 1 = 0 (~0.6180339887, golden ratio!):
+                    // If r(t) = (0, t, 1 - t), then at t* = (-1+sqrt(5))/2: t*^2 = 1 - t*, so r(t*) = (0, t*, t*^2) = t* * (0, 1, t*) = t* * w2(t*)!
+                    // EXACT! u(t*) = 0, v(t*) = t* in (0, 1), n(t*) = (t*^2, -t*, 1) != 0, and P(t) = r . n = -t^2 + (1 - t) = -(t^2 + t - 1)!
+                    Vector3d a0 = V(0, 0, 0), a1 = V(0, 0, 0);
+                    Vector3d b0 = V(1, 0, 0), b1 = V(1, 1, 0);
+                    Vector3d c0 = V(0, 1, 0), c1 = V(0, 1, 1);
+                    Vector3d p0 = V(0, 0, 1), p1 = V(0, 1, 0);
+                    var geomTask = Task.Run(() => ExactContinuousCollision.SolveExactStage(true, p0, a0, b0, c0, p1, a1, b1, c1, 1.0));
+                    Assert.True(geomTask.Wait(TimeSpan.FromSeconds(2)), "ExactContinuousCollision hung on exact irrational edge contact (u(t*)=0)");
+                    ExactCcdResult res = geomTask.Result;
+                    Assert.Equal(ExactCcdStatus.Collision, res.Status);
+                    Assert.False(res.Time.IsExactRational);
+                    var golden = new IntPoly(new BigInteger[] { -1, 1, 1 }); // t^2 + t - 1
+                    AssertExactContainsRoot(res.Time, golden, 0.6180339887498949);
+                }
+
+                [Fact]
+                public void DeeplySeparatedCloseRoots_IterativeSturm_NoStackOverflow()
+                {
+                    // F1: valid finite IEEE-754 inputs within CcdSolver.InputRange (2^1000) whose root separation is ~2^-1747.5.
+                    // Previously forced ~1,748 recursive frames in IsolateRecursive; iterative stack completes cleanly.
+                    double p2m999 = ExactPoint3.ScaleB(1.0, -999);
+                    double p2m1000 = ExactPoint3.ScaleB(1.0, -1000);
+                    double p2p999 = ExactPoint3.ScaleB(1.0, 999);
+                    double p2p500 = ExactPoint3.ScaleB(1.0, 500);
+                    var task = Task.Run(() => ExactContinuousCollision.VertexTriangle(
+                        V(0, 0.25, p2m1000), V(0, 0, 0), V(1, 0, -p2m999), V(0, 1, 0),
+                        V(p2p999, 0.25, p2p500), V(0, 0, 0), V(1, 0, p2p999), V(0, 1, 0)));
+                    Assert.True(task.Wait(TimeSpan.FromSeconds(5)), "Deep close-root query timed out");
+                    ExactCcdResult res = task.Result;
+                    Assert.NotEqual(ExactCcdStatus.InvalidInput, res.Status);
+                    if (res.Status == ExactCcdStatus.Collision)
+                        Assert.True(res.TimeLo <= res.TimeHi && res.TimeHi <= ExactInterval.Up(res.TimeLo));
+                }
+            }
         }
 
         [Fact]
@@ -884,25 +912,6 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(0, sw.ExactEarliestTimeOfImpact.CompareTo(sPar.ExactEarliestTimeOfImpact));
                 Assert.Equal(BitConverter.DoubleToInt64Bits(sPar.EarliestTimeOfImpact), BitConverter.DoubleToInt64Bits(sw.EarliestTimeOfImpact));
             }
-        }
-
-        [Fact]
-        public void DeeplySeparatedCloseRoots_IterativeSturm_NoStackOverflow()
-        {
-            // F1: valid finite IEEE-754 inputs within CcdSolver.InputRange (2^1000) whose root separation is ~2^-1747.5.
-            // Previously forced ~1,748 recursive frames in IsolateRecursive; iterative stack completes cleanly.
-            double p2m999 = ExactPoint3.ScaleB(1.0, -999);
-            double p2m1000 = ExactPoint3.ScaleB(1.0, -1000);
-            double p2p999 = ExactPoint3.ScaleB(1.0, 999);
-            double p2p500 = ExactPoint3.ScaleB(1.0, 500);
-            var task = Task.Run(() => ExactContinuousCollision.VertexTriangle(
-                V(0, 0.25, p2m1000), V(0, 0, 0), V(1, 0, -p2m999), V(0, 1, 0),
-                V(p2p999, 0.25, p2p500), V(0, 0, 0), V(1, 0, p2p999), V(0, 1, 0)));
-            Assert.True(task.Wait(TimeSpan.FromSeconds(5)), "Deep close-root query timed out");
-            ExactCcdResult res = task.Result;
-            Assert.NotEqual(ExactCcdStatus.InvalidInput, res.Status);
-            if (res.Status == ExactCcdStatus.Collision)
-                Assert.True(res.TimeLo <= res.TimeHi && res.TimeHi <= ExactInterval.Up(res.TimeLo));
         }
 
         [Fact]

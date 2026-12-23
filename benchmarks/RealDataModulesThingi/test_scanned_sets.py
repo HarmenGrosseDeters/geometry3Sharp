@@ -306,7 +306,7 @@ class WeeklyDraw(unittest.TestCase):
         env = {"DATASET": "objaverse", "MODULES": "repair", "COUNT": "400", "MAX_FACES": "50000", "SHARDS": "32", "TIMEOUT_S": "300", "BUDGET_S": "60"}
         with tempfile.TemporaryDirectory() as d:
             for shard, ok in (("all", True), ("000-000", True), ("alle", False), ("", False)):
-                r = subprocess.run([sys.executable, "-c", script], env=dict(os.environ, META_SHARD=shard, GITHUB_OUTPUT=os.path.join(d, "o"), **env), capture_output=True)
+                r = subprocess.run([sys.executable, "-c", script], env=dict(os.environ, META_SHARD=shard, GITHUB_OUTPUT=os.path.join(d, "o"), **env), capture_output=True, timeout=600)
                 self.assertEqual(r.returncode == 0, ok, (shard, r.stderr))
 
 class Caps(unittest.TestCase):

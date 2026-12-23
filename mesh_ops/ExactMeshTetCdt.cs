@@ -139,6 +139,9 @@ namespace gs
 
         // ---- segments ----
 
+        // a piece of an edge: its diametral ball in doubles, a little too large, and the points tested so far, none in the ball; -1: one is
+        struct Piece { public Vector3d Middle; public double Radius2; public int Tested; }
+
         /// <summary>
         /// Splits the edges until every piece is an edge of the Delaunay tetrahedralization whatever the tie rule: no other point in its closed
         /// diametral ball, or (cospherical points) an edge for two insertion orders, which is necessary, not sufficient; Verify checks the result.
@@ -152,18 +155,23 @@ namespace gs
             delaunay = new TetCdtDelaunay(input, false);
             for (int i = 0; i < Far; ++i) pts[i] = delaunay.Points[i];
             TetCdtDelaunay second = null;                                // the input in reverse, then the split points: built when first asked
-            var free = new Dictionary<(int, int), int>();                // piece -> points tested so far, none in its ball; -1: one is
+            // Most points are far from a piece's ball: then doubles are enough. F is off by at most 4 * 2^-52 M per coordinate, M the largest coordinate, so the distance to
+            // the middle and the radius, each computed from F, are off by less than 1e-14 M together, rounding included; the radius is taken 1e-13 M larger.
+            List<Vector3d> at = pts.Select(q => q.F).ToList(); double largest = 0;
+            for (int i = Far; i < at.Count; ++i) largest = Math.Max(largest, at[i].MaxAbs);
+            Piece piece(int u, int v) { double radius = (at[v] - at[u]).Length / 2 + 1e-13 * largest; return new Piece { Middle = (at[u] + at[v]) / 2, Radius2 = radius * radius }; }
+            var pieces = segs.Select(q => new List<Piece> { piece(q.u, q.v) }).ToList();       // of the chains
             for (bool split = true; split;) {
                 check_cancel();
                 split = false;
                 for (int s = 0; s < chains.Count && !split; ++s)
                     for (int k = 0; k + 1 < chains[s].Count && !split; ++k) {
                         int u = chains[s][k], v = chains[s][k + 1];
-                        free.TryGetValue((u, v), out int tested);
+                        Piece ball = pieces[s][k]; int tested = ball.Tested;
                         if (tested >= 0) {
                             int p = Math.Max(tested, Far);
-                            while (p < pts.Count && (p == u || p == v || !TetCdtPoint.InDiametralBall(pts[u], pts[v], pts[p]))) ++p;
-                            free[(u, v)] = tested = p == pts.Count ? p : -1;
+                            while (p < pts.Count && (p == u || p == v || (at[p] - ball.Middle).LengthSquared > ball.Radius2 || !TetCdtPoint.InDiametralBall(pts[u], pts[v], pts[p]))) ++p;
+                            ball.Tested = tested = p == pts.Count ? p : -1; pieces[s][k] = ball;
                             if (tested >= 0) continue;
                         }
                         if (delaunay.IsEdge(u, v)) {
@@ -174,7 +182,7 @@ namespace gs
                         if (Splits >= maxSplits) throw new TetCdtException(TetCdtFailure.WorkLimit, "the edges need more than " + maxSplits + " split points");
                         var (num, den) = split_position(u, v, u < inputCount && uses[u] >= 2, v < inputCount && uses[v] >= 2);
                         TetCdtPoint m = TetCdtPoint.Lerp(pts[u], pts[v], num, den);
-                        pts.Add(m); chains[s].Insert(k + 1, pts.Count - 1); delaunay.Add(m);
+                        pts.Add(m); at.Add(m.F); chains[s].Insert(k + 1, pts.Count - 1); pieces[s][k] = piece(u, pts.Count - 1); pieces[s].Insert(k + 1, piece(pts.Count - 1, v)); delaunay.Add(m);
                         Splits++; split = true;
                     }
             }
@@ -347,20 +355,30 @@ namespace gs
             var centre = new TetCdtPoint(ExactPoint3.Create(pa.P.X * wa + pb.P.X * wb + pc.P.X * wc, pa.P.Y * wa + pb.P.Y * wb + pc.P.Y * wc, pa.P.Z * wa + pb.P.Z * wb + pc.P.Z * wc, 3 * w));
             var far = new[] { TetCdtPoint.Lerp(centre, pa, 1000000000000L, 1), TetCdtPoint.Lerp(centre, pb, 1000000000000L, 1), TetCdtPoint.Lerp(centre, pc, 1000000000000L, 1) };
             TetCdtPoint P(int i) { return i < 0 ? far[-1 - i] : pts[i]; }
-            var list = new List<(int a, int b, int c, TetCdtPoint centre)>();
-            void add(int x, int y, int z) { list.Add((x, y, z, TetCdtPoint.Circumcentre(P(x), P(y), P(z)))); }
-            add(-1, -2, -3);
+            TetCdtPoint up = offPlane[t];
+            var list = new List<(int a, int b, int c)> { (-1, -2, -3) };           // all with the turn of t, up on their positive side
+            // nearly all points lie on the three sides of t: which ones (bits). Of a point on the line of two others every circle through those tells the same, and the
+            // determinant of a circle that is nearly this line would have to be exact
+            var sides = new Dictionary<int, int>();
+            int line(int i) { return i < 0 ? 0 : sides[i]; }
+            bool in_circle((int a, int b, int c) f, int p)
+            {
+                int l = sides[p];
+                if (l != 0) foreach (var (u, v) in new[] { (f.a, f.b), (f.b, f.c), (f.c, f.a) }) if ((l & line(u) & line(v)) != 0) return TetCdtPoint.InDiametralBall(P(u), P(v), pts[p]);      // between them
+                return TetCdtPoint.InSphere(P(f.a), P(f.b), P(f.c), up, pts[p]) > 0;
+            }
             foreach (int p in points) {
-                var keep = new List<(int, int, int, TetCdtPoint)>(); var order = new List<(int, int)>(); var count = new Dictionary<(int, int), int>();
+                sides[p] = (TetCdtPoint.Orient(pa, pb, up, pts[p]) == 0 ? 1 : 0) | (TetCdtPoint.Orient(pb, pc, up, pts[p]) == 0 ? 2 : 0) | (TetCdtPoint.Orient(pc, pa, up, pts[p]) == 0 ? 4 : 0);
+                var keep = new List<(int, int, int)>(); var order = new List<(int, int)>(); var count = new Dictionary<(int, int), int>();
                 foreach (var f in list) {
-                    if (TetCdtPoint.CompareDistance(f.centre, P(f.a), pts[p]) >= 0) { keep.Add(f); continue; }
+                    if (!in_circle(f, p)) { keep.Add(f); continue; }
                     foreach (var (u, v) in new[] { (f.a, f.b), (f.b, f.c), (f.c, f.a) }) { var k = TetCdtDelaunay.EdgeKey(u, v); if (count.TryGetValue(k, out int n)) count[k] = n + 1; else { count[k] = 1; order.Add((u, v)); } }
                 }
                 if (order.Count == 0) return null;
                 list = keep;
-                foreach (var (u, v) in order) if (count[TetCdtDelaunay.EdgeKey(u, v)] == 1) add(u, v, p);
+                foreach (var (u, v) in order) if (count[TetCdtDelaunay.EdgeKey(u, v)] == 1) list.Add((u, v, p));
             }
-            List<(int, int, int)> result = list.Where(f => f.a >= 0 && f.b >= 0 && f.c >= 0).Select(f => (f.a, f.b, f.c)).ToList();
+            List<(int, int, int)> result = list.Where(f => f.a >= 0 && f.b >= 0 && f.c >= 0).ToList();
             return covered(t, result) ? result : null;
         }
 

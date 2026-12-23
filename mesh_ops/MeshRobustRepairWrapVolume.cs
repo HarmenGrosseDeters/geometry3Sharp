@@ -27,14 +27,15 @@ namespace gs
         internal const double MaxMissingShare = 0.05;
         internal const double Winding = 0.6;
         internal const double NestedWinding = 1.5;
-        internal const int Grid = 24;
+        internal const int Grid = 48;
         internal const int Pieces = 8;
         // (where in its cell a line runs: not the center, where it would meet the edges of a regular mesh)
         const double LineU = 0.4142, LineV = 0.5772;
+        const double Golden = 0.6180339887498949;
         internal const int Directions = 32;
 
         /// <summary> the share (0 to 1); NaN if the input has no solid on any of the lines </summary>
-        internal static double MissingShare(DMesh3 given, DMesh3 reference, DMesh3 wrap, bool parallel = true)
+        internal static double MissingShare(DMesh3 given, DMesh3 reference, DMesh3 wrap, bool parallel = true, int grid = Grid)
         {
             AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(given);
             if (given.TriangleCount == 0 || wrap.TriangleCount == 0 || !(box.Volume > 0))
@@ -43,7 +44,7 @@ namespace gs
             var referenceTree = ReferenceEquals(given, reference) ? givenTree : tree(reference, box.Center);
             var wrapTree = tree(wrap, box.Center);
             var rays = directions();
-            const int n = Grid;
+            int n = grid;
             var kept = new double[3 * n];
             var missing = new double[3 * n];
             // (summed per slab of lines in parallel, the slabs in order: deterministic)
@@ -52,13 +53,15 @@ namespace gs
                 Vector3d size = box.Max - box.Min, direction = Vector3d.Zero, start = box.Min;
                 direction[axis] = 1;
                 double piece = size[axis] / Pieces;
-                start[u] += (i % n + LineU) * (size[u] / n);
                 start[axis] -= piece;       // (outside, so that a side of the box is hit too)
                 var hits = new List<int>();
                 var cuts = new List<double>();
                 for (int k = 0; k < n; ++k) {
                     Vector3d origin = start;
-                    origin[v] += (k + LineV) * (size[v] / n);
+                    // (each line elsewhere in its cell: in step, all of them can pass bars that run along the axes)
+                    double inU = LineU + k * Golden, inV = LineV + (i % n) * Golden;
+                    origin[u] += (i % n + inU - Math.Floor(inU)) * (size[u] / n);
+                    origin[v] += (k + inV - Math.Floor(inV)) * (size[v] / n);
                     var ray = new Ray3d(origin, direction);
                     hits.Clear();
                     givenTree.FindAllHitTriangles(ray, hits);

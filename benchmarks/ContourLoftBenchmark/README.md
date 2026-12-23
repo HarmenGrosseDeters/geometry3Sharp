@@ -84,15 +84,17 @@ edges are among them, as in the numbers of the PR). Cloud container, one run aft
 | case | roof | vertices | triangles | max dihedral at non-contour edges | ms |
 |---|---|---:|---:|---:|---:|
 | 1 to 2, r4 -> 2 x r1.6 | bridged composite | 96 | 188 | 41.9 deg | 11.9 |
-| 1 to 2, r4 -> 2 x r1.6 | LoweredSaddle | 116 | 228 | 33.3 deg | 14.1 |
+| 1 to 2, r4 -> 2 x r1.6 | LoweredSaddle | 112 | 220 | 33.3 deg | 10.0 |
 | 1 to 3, ellipse 7 x 3 -> 3 x r1.5 | bridged composite | 120 | 236 | 55.2 deg | 23.4 |
-| 1 to 3, ellipse 7 x 3 -> 3 x r1.5 | LoweredSaddle | 150 | 296 | 35.2 deg | 75.5 |
+| 1 to 3, ellipse 7 x 3 -> 3 x r1.5 | LoweredSaddle | 150 | 296 | 36.6 deg | 35.1 |
 | 1 to 2, dissimilar r10 -> r2, r5 | bridged composite | 96 | 188 | 20.6 deg | 13.8 |
 | 1 to 2, dissimilar r10 -> r2, r5 | LoweredSaddle | 123 | 242 | 13.2 deg | 10.3 |
 | 2 to 1, 2 x r1.6 -> r4 | bridged composite | 96 | 188 | 41.9 deg | 8.0 |
-| 2 to 1, 2 x r1.6 -> r4 | LoweredSaddle | 116 | 228 | 33.3 deg | 14.2 |
+| 2 to 1, 2 x r1.6 -> r4 | LoweredSaddle | 112 | 220 | 33.3 deg | 18.8 |
 
-Reading: the roof adds 20-30 vertices (the Steiner points of the 20 degree mesher, inside the region between the contours) and
+Reading: the roof adds 16-30 vertices (the Steiner points of the 20 degree mesher and the midpoints that lift flat triangles off the
+slice plane, inside the region between the contours) and
 lowers the largest dihedral angle by 8-20 degrees; the crotch between the two branches of the first case is at 0.85 of the slab
-(0.15 for the merge) instead of at the plane of the bridge. Times are single runs (JIT and one-off costs show in the 75 ms).
+(0.15 for the merge) instead of at the plane of the bridge. Times are single runs (JIT and one-off costs show). Before the midpoints (#3555) 1 to 3 had
+29.7 degrees at 140 vertices, with flat faces in the slice plane.
 

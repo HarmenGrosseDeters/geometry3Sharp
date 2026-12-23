@@ -63,7 +63,7 @@ def run(script, *args):
         with open(f, 'w') as o:
             for r in ROWS:
                 o.write(json.dumps({k: v for k, v in r.items() if v is not None}) + '\n')
-        p = subprocess.run([sys.executable, os.path.join(HERE, script), f] + list(args), cwd=d, capture_output=True, text=True)
+        p = subprocess.run([sys.executable, os.path.join(HERE, script), f] + list(args), cwd=d, capture_output=True, text=True, timeout=600)
         if p.returncode != 0:
             raise AssertionError(f"{script} failed:\n{p.stderr}")
         return p.stdout

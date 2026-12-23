@@ -33,6 +33,27 @@ namespace geometry3Sharp.Tests
                         thin = u.Result;
                 }
             }
+            return Turned(r, block, thin);
+        }
+
+        /// <summary>
+        /// the block and one thin small solid 1e-9 to 1e-4 below its top (the difference has a hollow space there) or above it (the union has a part there)
+        /// </summary>
+        public static DMesh3[] Beside(int seed, bool above)
+        {
+            var r = new Random(seed);
+            DMesh3 block = Block(r);
+            var at = new Vector3d(0.4 + 1.2 * r.NextDouble(), 0.4 + 1.2 * r.NextDouble(), 0);
+            DMesh3 thin = Thin(r, 4e-6 * Math.Pow(10, -2.5 + 3.5 * r.NextDouble()), at, r.Next(9));
+            double gap = 1e-6 * Math.Pow(10, -3 + 5 * r.NextDouble()), by = above ? gap - thin.CachedBounds.Min.z : -gap - thin.CachedBounds.Max.z;
+            foreach (int v in thin.VertexIndices().ToArray())
+                thin.SetVertex(v, thin.GetVertex(v) + by * Vector3d.AxisZ);
+            return Turned(r, block, thin);
+        }
+
+        // both turned by the same angle about a random axis, and moved away from the origin by 1e3 to 3e8
+        static DMesh3[] Turned(Random r, DMesh3 block, DMesh3 thin)
+        {
             var turn = new Quaterniond(new Vector3d(Sym(r), Sym(r), Sym(r)).Normalized, r.NextDouble() * 360);
             Vector3d shift = Math.Pow(10, 3 + 5.5 * r.NextDouble()) * new Vector3d(Sym(r), Sym(r), Sym(r));
             foreach (DMesh3 m in new[] { block, thin })
@@ -93,34 +114,6 @@ namespace geometry3Sharp.Tests
             foreach (int v in m.VertexIndices().ToArray())
                 m.SetVertex(v, m.GetVertex(v) + at);
             return m;
-        }
-
-        /// <summary> the parts that are not where they belong: a solid part inside the rest, or a hollow space outside of it ("" if none) </summary>
-        public static string WrongPlaces(DMesh3 mesh)
-        {
-            var parts = new MeshConnectedComponents(mesh);
-            parts.FindConnectedT();
-            string wrong = "";
-            if (parts.Count < 2)
-                return wrong;
-            foreach (MeshConnectedComponents.Component c in parts.Components) {
-                double volume = 0, winding = 0;
-                Vector3d o = mesh.GetTriCentroid(c.Indices[0]);
-                foreach (int t in c.Indices) {
-                    Index3i f = mesh.GetTriangle(t);
-                    volume += (mesh.GetVertex(f.a) - o).Dot((mesh.GetVertex(f.b) - o).Cross(mesh.GetVertex(f.c) - o)) / 6;
-                }
-                var rest = new DMesh3(mesh);
-                foreach (int t in c.Indices)
-                    rest.RemoveTriangle(t);
-                var tree = new DMeshAABBTree3(rest, true);
-                int[] at = c.Indices.Take(12).ToArray();
-                foreach (int t in at)
-                    winding += tree.WindingNumber(mesh.GetTriCentroid(t)) / at.Length;
-                if (volume > 0 ? Math.Abs(winding) > 0.3 : Math.Abs(winding) < 0.7)
-                    wrong += $" part of {c.Indices.Length} triangles, volume {volume:G3}, in winding number {winding:F2}";
-            }
-            return wrong;
         }
     }
 }

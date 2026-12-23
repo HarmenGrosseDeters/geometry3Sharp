@@ -32,7 +32,7 @@ class FamilyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.root = tempfile.mkdtemp(prefix="strata_families_test_")
-        subprocess.run(["dotnet", DLL, "synth-strata", cls.root, "--smallest"], check=True, capture_output=True)
+        subprocess.run(["dotnet", DLL, "synth-strata", cls.root, "--smallest"], check=True, capture_output=True, timeout=600)
         with open(os.path.join(cls.root, "cases.jsonl")) as f:
             cls.cases = {c["name"]: c for c in (json.loads(l) for l in f if l.strip())}
 
@@ -115,7 +115,7 @@ class FamilyTests(unittest.TestCase):
         def obb(req, *flags):
             rq, rs = os.path.join(self.root, "rq.json"), os.path.join(self.root, "rs.json")
             json.dump(req, open(rq, "w"))
-            subprocess.run(["dotnet", DLL, "obb", "--request", rq, "--result", rs, *flags], capture_output=True)
+            subprocess.run(["dotnet", DLL, "obb", "--request", rq, "--result", rs, *flags], capture_output=True, timeout=600)
             return json.load(open(rs))["runs"][0]
         chain = obb(request)
         one = obb(request, "--nary")

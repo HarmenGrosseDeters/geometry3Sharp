@@ -799,6 +799,10 @@ namespace gs
                         foreach (int j in nestedIn)
                             around += signs[j];
                     bool flag = inverted[i] ? around != 1 : (signs[i] > 0 && around == -1);
+                    // (#3513) the inward shell around an outward one can be the wall of a hollow in a nearly closed open body, which no closed component shows: then it is
+                    // no inverted body, and what lies in the hollow is solid (as below, this only takes a flag back)
+                    if (flag && inverted[i] == false && nestedIn.Any(j => inverted[j] && openBodies.Encloses(closed[j], vols[j], volAreas[j].y)))
+                        continue;
                     if (flag == false)
                         continue;
                 } else {
