@@ -198,5 +198,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", hold.Update("", null, 13.5));
             Assert.Null(hold.Spot);
         }
+
+        [Fact]
+        public void AReasonWithoutAPlace_DropsTheMarkerOfAnEarlierOne()
+        {
+            var m = Machine(-MathF.PI * 0.5f);
+            var snap = m.store.LatestHeightSnapshot;
+            EgoPoseHandoff pose = null;
+            for (int f = 0; f < 120; ++f) pose = m.engine.StepFrame(1f / 60f, 15f, new ManualControlInput { PitchInput = -1f }, snap);
+            // the wheel cannot be driven south off the map for ever: drive until the edge is reached, with the boom still held up
+            for (int f = 0; f < 20000 && pose.LocalRefusalReason != EgoReasons.PitBoundary; ++f)
+                pose = m.engine.StepFrame(1f / 60f, 360f, new ManualControlInput { DriveThrottle = -1f, Steer = 0f }, snap);
+            pose = m.engine.StepFrame(1f / 60f, 360f, new ManualControlInput { DriveThrottle = -1f, PitchInput = -1f }, snap);
+            Assert.Equal(EgoReasons.BoomAtTop, pose.LocalRefusalReason);
+            Assert.Null(pose.RefusalSpot);
+        }
     }
 }

@@ -1312,6 +1312,8 @@ float4 PSMain(PSIn i) : SV_TARGET
             _hasLastTime = false;
         }
         public string ActiveEgoKeysText { get; private set; } = "none";
+        /// <summary> The window or view does not have the keyboard and no driving key arrives. </summary>
+        public bool EgoKeysNotReaching { get; private set; }
 
         const int PerfRingCap = 120;
         readonly double[] _ringGapMs = new double[PerfRingCap];
@@ -1568,6 +1570,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (pitch < 0f) held.Add("Up"); else if (pitch > 0f) held.Add("Down");
             if (precise) held.Add("Shift");
             if (wheelOn) held.Add("Wheel");
+            EgoKeysNotReaching = !poll && drive == 0f && steer == 0f && slew == 0f && pitch == 0f;
             ActiveEgoKeysText = held.Count > 0 ? string.Join("+", held) : (poll ? "none" : "unfocused");
             return new ManualControlInput {
                 DriveThrottle = drive,

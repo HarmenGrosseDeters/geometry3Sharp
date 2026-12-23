@@ -639,8 +639,8 @@ namespace LigniteDesktop
                     if (share < 1f) BoomPitch = prePitchPose.BoomPitch + (BoomPitch - prePitchPose.BoomPitch) * share;
                 }
                 _overhangBlockedSign = 0;
-                if (dPitch < 0f && prePitchPose.BoomPitch <= ManualExcavatorController.MinBoomPitchRad) localRefusal = EgoReasons.BoomAtTop;
-                if (dPitch > 0f && prePitchPose.BoomPitch >= ManualExcavatorController.MaxBoomPitchRad) localRefusal = EgoReasons.BoomAtBottom;
+                if (dPitch < 0f && prePitchPose.BoomPitch <= ManualExcavatorController.MinBoomPitchRad) { localRefusal = EgoReasons.BoomAtTop; RefusalSpot = null; }
+                if (dPitch > 0f && prePitchPose.BoomPitch >= ManualExcavatorController.MaxBoomPitchRad) { localRefusal = EgoReasons.BoomAtBottom; RefusalSpot = null; }
             }
 
             // 3. Superstructure slew & wheel-sweep segment emission (NEVER drops queued sweeps on Wheel OFF!)
@@ -680,10 +680,12 @@ namespace LigniteDesktop
                 if ((fb.BeltDisconnected || fb.BeltFull) && _segOpen) CloseSegment(tickStartSec, startPose, input.IgnoreBreakdowns, reallyFun);
                 if (fb.BeltDisconnected) {
                     ActiveRefusalReason = EgoReasons.BeltDisconnected;
+                    RefusalSpot = null;
                     return;
                 }
                 if (fb.BeltFull) {
                     ActiveRefusalReason = EgoReasons.BeltFull;
+                    RefusalSpot = null;
                     return;
                 }
             }

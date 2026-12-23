@@ -11,7 +11,7 @@ namespace LigniteDesktop
         /// <summary> Puts the reason why the machine is not doing what the keys say on screen, in the frame in which it applies, and marks its place. </summary>
         void ShowEgoReason(EgoPoseHandoff pose)
         {
-            string reason = Viewport.ActiveEgoKeysText == "unfocused" ? EgoReasons.KeysNotReaching : pose?.LocalRefusalReason;
+            string reason = Viewport.EgoKeysNotReaching ? EgoReasons.KeysNotReaching : pose?.LocalRefusalReason;
             reason = _egoHold.Update(reason, pose?.RefusalSpot, _egoHoldClock.Elapsed.TotalSeconds);
             Viewport.SetRefusalMarker(_egoHold.Spot);
             if (EgoHudRefusalText == null) return;
