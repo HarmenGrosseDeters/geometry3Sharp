@@ -65,6 +65,7 @@ A fixed count of 7 passes is a good start for a target near the input's edge len
   - Smoothing moves a vertex only within its tangent plane (not with a `CustomSmoothF`). A collapse keeps one of the two vertices and is refused if it would turn a triangle by more than 20 degrees.
   - Gain: on two sets of 200 Thingi10K models, 88 % and 85 % fewer sample points in narrow gaps end up filled, and 77 % and 69 % fewer in thin walls end up outside.
   - Price: about 12 % more triangles and 12 to 15 % more time per model; 1.3 to 2.4 percentage points fewer edges near the target length.
+  - Open borders and the rims of thin plates are not protected: use `MeshConstraintUtil.PreserveBoundaryAndFeatures` or `FixAllBoundaryEdges` for them.
   - No guarantee: a gap far narrower than the target edge length can still close where creases meet. `g3cli remesh --keep-gaps`.
 - **`ApplySafePreset()` (opt-in):** Sets `MinTriangleQuality = 0.2` and `PreventSelfIntersections = true`.
 - **`GuardedRemesh.Run(mesh, make, run)`:** Runs the remesher without `PreventSelfIntersections`, tests the result exactly and remeshes the input again with the guard only if the result has a crossing that the input did not have (`GuardedRemeshStatus` says which).
