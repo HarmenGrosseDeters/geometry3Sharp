@@ -135,6 +135,16 @@ code. Each rule below removes one cause; `MeshConvexDecompositionReliabilityTest
     score adds up the parts, so a cut that divided 14 bars on a plate (520644) lost to one moved into the plate, which left them joined by a film.
     A moved cut now needs at least as many parts above `1e-5` of the volume on each side as the cut at the plane. One of 150 random models
     (44950) gets 10 hulls instead of 23, 7 of which were films; one that ran out of budget (500101) is solved.
+14. **A film stays on its part.** The corners of a slightly bent or tilted face lie further from its plane than the moved cuts of rule 13 reach. The
+    cut along the plane then took off a film or a flat wedge below `1e-5` of the volume, and the rounded hulls of two such films overlapped at
+    the end (238618, refused as `CutFailed`). Such a cut is tried once more just past the film, up to `0.01` of the diagonal, and taken only if
+    no film is left on either side and no parts are joined.
+15. **A second attempt at overlaps.** The overlap step cuts a piece along the facets of the other hull. Around a round pin each facet shaves the link
+    once more, and a snake with pin hinges (85152) needed 89 pieces. When the splits need more than `MaxHulls` pieces and the fallback of rule 5
+    fails too, the overlap step runs again from the state at the limit. It then also tries planes at the piece's own concave edges and takes
+    the cut that separates the hulls and leaves the least hull volume outside the pieces: 43 hulls. Used for every model such cuts gave
+    linked chains 46 % more hulls, so they stay a last attempt, and a solved model does not change. The attempt is left out when
+    `FewestHulls`, a proven lower bound, is above `MaxHulls`.
 
 Cost: the parts and concavities of a probe piece are kept while its search runs, since the tree and the rollouts evaluate the same
 planes many times; the exact hull uses a plane filter ([CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) section 4) and its exact volume is
@@ -185,6 +195,9 @@ The search can take thin strips off the edge first when none of its plans of thr
 solved plans only. One of the last 150 models (227616) gets 11 hulls that way, 4 before. Applying the rule to every plan gave that model 5 hulls,
 but of 300 random models 5 others got more hulls, 7 fewer, and one was no longer solved (#3130), so the rule stays as it is.
 A chain of 42 linked parts (one of 153 random Thingi10K models) needs about 190 hulls and is refused with the default `MaxHulls` of 64.
+So are chain mail of 32 frames (90980) and a tank track of 48 links (91013): no decomposition has fewer than 96 and 72 hulls (`FewestHulls`).
+Two wheels with spokes (178226, 702414) are refused for another reason: the search finds 67 and 104 hulls with a larger limit, where cuts by hand
+suggest about 25 to 40 for the first. Cuts through the axis at fixed angles helped or hurt depending on the number of angles (#3130).
 
 ---
 
