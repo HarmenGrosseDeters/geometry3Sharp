@@ -1344,8 +1344,10 @@ refused (`DegenerateTriangles`): every wrong value measured had a bound above 1e
 1e-5. The bound is published as `MaxErrorBound`.
 *Bound at `WindowLimit` (#3336, #3306).* The keep test says that no later window lowers a value, not that the value is accurate: past narrow triangles it
 can carry a large `xi` or `cov` and be far too short (0.06 of the extent on bent sheets; the straight-line floor hides it only on flat ones). On every mesh a
-value is therefore kept only if `max(xi, cov)` is at most 1e-4 of the extent, or if it equals the straight line's lower bound (within 64 and 16 `cEps`),
-where it is not too long whatever the bound. It is right there on a flat sheet; elsewhere a value raised to the line can be far too short (#3540). A value below the line by more than its own bound (plus 64 `cEps`) proves that
+value is therefore kept only if `max(xi, cov)` is at most 1e-4 of the extent, or if it equals the straight line's lower bound (within 64 and 16 `cEps`)
+and `xi` alone is at most that: it is then not too long whatever `cov` says. A value raised to the line could be far too short where the way is not straight (0.511 instead of 0.612, #3540).
+Before the test `xi` is lowered by the traced path and the edges as after a complete run (A.15); this holds at any time, since d <= dist + `xi` always does. `cov` is left alone, it holds only for
+vertices that no later window lowers. A value below the line by more than its own bound (plus 64 `cEps`) proves that
 bound false and is not kept either. Complete runs are not filtered (except on thin meshes, #3306). The extra emissions on thin meshes need windows, so some
 runs that were `Ok` end `WindowLimit` at the same budget.
 

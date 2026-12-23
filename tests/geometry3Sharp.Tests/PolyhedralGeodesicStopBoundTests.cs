@@ -80,11 +80,32 @@ namespace geometry3Sharp.Tests
             Assert.True(kept >= 40, $"kept {kept}");
         }
 
+        // A value raised to the straight line to a source was kept whatever its bound. The four triangles lie in a plane, but the way goes around a corner: 0.511 was kept, it is 0.612 long (#3540). Now only a traced path (or a small bound) keeps it. Reduced from boxes with needle points, the second one with four sources
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        public void ValueOnTheStraightLine_IsKeptOnlyWithAProof(int which)
+        {
+            DMesh3 m = which == 0
+                ? PolyhedralGeodesicStatedErrorTests.Mesh(new[] { (-1.0, 0.5026162596332644, -0.04868954268939948), (-1, 2.8233115838070308E-14, -0.29998565985642667), (-1, 6.079196708661353E-09, -0.29998565681698774), (-1, 0.04519344570522615, -0.2773900171380586), (-1, 5.347448308803873E-07, -0.29998539249680584) },
+                    new[] { (1, 2, 3), (2, 0, 4), (4, 1, 3), (3, 2, 4) })
+                : PolyhedralGeodesicStatedErrorTests.Mesh(new[] { (0.0, -0.6, -0.3), (1, -0.6, 0), (1, 0, 0), (0.2463680428016312, -0.5999999999999999, -0.2260895871595106), (2.8153703484257277E-09, -0.6, -0.2999999991553889), (0.10958547605403864, -0.5999999999999999, -0.26712435718378835) },
+                    new[] { (1, 5, 4), (3, 1, 4), (3, 4, 5), (5, 1, 0) });
+            int[] sources = which == 0 ? new[] { 0 } : new[] { 1, 3, 4, 2 };
+            var proven = new PolyhedralGeodesicDistance(m); Assert.Equal(PolyhedralGeodesicStatus.Ok, proven.Compute(sources)); Assert.True(proven.Proven);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(sources)); int kept = 0;
+            foreach (int v in m.VertexIndices()) {
+                if (double.IsNaN(g.Distance[v])) continue;
+                ++kept; Assert.True(Math.Abs(g.Distance[v] - proven.Distance[v]) <= 1.01e-4 * m.CachedBounds.MaxDim, $"vertex {v}: kept {g.Distance[v]}, the distance is {proven.Distance[v]}");
+            }
+            Assert.True(kept > sources.Length, $"kept {kept}");
+        }
+
         // the rule, value by value, on bent and flat sheets with random narrow columns and rows; each part of it decides some value
         [Fact]
         public void KeptSet_IsTheKeepTestWithinTheBoundOrOnTheLine()
         {
-            int onLine = 0, tooShort = 0, above = 0, covAlone = 0, justWithin = 0, justBeyond = 0, underLine = 0, false1 = 0;
+            int onLine = 0,  tooShort = 0, above = 0, covAlone = 0, justWithin = 0, justBeyond = 0, underLine = 0, false1 = 0;
             for (int seed = 0; seed < 400; ++seed) {
                 var r = new Random(seed);
                 double[] Steps(int n) { var x = new double[n]; int gap = r.Next(1, n), gap2 = r.Next(1, n); double w = Math.Pow(10, -3 - 11 * r.NextDouble()); for (int i = 1; i < n; ++i) x[i] = x[i - 1] + (i == gap || i == gap2 ? w * (1 + 3 * r.NextDouble()) : 0.3 + r.NextDouble()); return x; }
@@ -102,12 +123,12 @@ namespace geometry3Sharp.Tests
                         bool final = PolyhedralGeodesicDistance.IsFinalAtStop(d, xi, g.StopMaxXi, g.StopKey), notAbove = PolyhedralGeodesicDistance.IsChordFinal(d, L, slack), notBelow = L - d <= 64 * slack;
                         bool within = Math.Max(xi, cov) <= limit;
                         bool falseBound = L - d > Math.Max(xi, cov) + 64 * slack;      // (below the line by more than the bound: the bound is false)
-                        Assert.Equal((final || notAbove) && (within || (notAbove && notBelow)) && !falseBound, !double.IsNaN(g.Distance[v]));
+                        Assert.Equal((final || notAbove) && (within || (notAbove && notBelow && xi <= limit)) && !falseBound, !double.IsNaN(g.Distance[v]));
                         if (falseBound && within) ++false1;
                         if (falseBound || (!final && !notAbove)) continue;
                         if (within && (final || notAbove) && !falseBound && !notBelow) ++underLine;
                         if (within) { if (Math.Max(xi, cov) > 1e-2 * limit) ++justWithin; continue; }
-                        if (notAbove && notBelow) { ++onLine; continue; }
+                        if (notAbove && notBelow) { if (xi <= limit) ++onLine; continue; }
                         if (notAbove) ++tooShort; else ++above;
                         if (xi <= limit) ++covAlone;
                         if (Math.Max(xi, cov) < 1e2 * limit) ++justBeyond;

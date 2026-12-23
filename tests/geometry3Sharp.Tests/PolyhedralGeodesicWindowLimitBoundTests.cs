@@ -120,24 +120,24 @@ namespace geometry3Sharp.Tests
             Assert.True(above >= 5 && windows >= 5, $"{above} and {windows} stops");
         }
 
-        // the vertex's own xi decides: next to a sliver ring (1e-7 around the source) the stop at 201 windows has reached vertices with
-        // dist + X < K <= dist + xi + X, which a test without xi would keep
+        // next to a sliver ring (1e-7 around the source): exactly the values that pass the keep test within the bound are kept. The stop at 201 windows held back two vertices for their own xi alone
+        // before a traced path lowered it (#3540); no stop does now, so the unit test above holds that part of the rule
         [Fact]
-        public void SliverFan_HasReachedVerticesInTheXiGap_AndDoesNotKeepThem()
+        public void SliverFan_KeepsWhatPassesTheKeepTest()
         {
-            DMesh3 m = PolyhedralGeodesicSliverTests.Fan(12, 1e-7, 0); int src = 6 * 13 + 6;
-            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, RecordStopState = true, MaxWindows = 201, ChordRule = false };
-            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { src }));
-            int gap = 0, kept = 0;
-            foreach (int v in m.VertexIndices()) {
-                if (double.IsNaN(g.ReachedAtStop[v])) continue;
-                bool keep = PolyhedralGeodesicDistance.IsFinalAtStop(g.ReachedAtStop[v], g.XiAtStop[v], g.StopMaxXi, g.StopKey);
-                bool within = Math.Max(g.XiAtStop[v], g.CovAtStop[v]) <= 1e-4 * m.CachedBounds.MaxDim;      // (a value with a large bound of its own is dropped, #3336)
-                Assert.Equal(keep && within, !double.IsNaN(g.Distance[v]));
-                if (keep) { if (within) ++kept; }
-                else if (PolyhedralGeodesicDistance.IsFinalAtStop(g.ReachedAtStop[v], 0, g.StopMaxXi, g.StopKey)) ++gap;
+            DMesh3 m = PolyhedralGeodesicSliverTests.Fan(12, 1e-7, 0); int src = 6 * 13 + 6, kept = 0;
+            for (int budget = 100; budget < 400; ++budget) {
+                var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, RecordStopState = true, MaxWindows = budget, ChordRule = false };
+                if (g.Compute(new[] { src }) != PolyhedralGeodesicStatus.WindowLimit) break;
+                foreach (int v in m.VertexIndices()) {
+                    if (double.IsNaN(g.ReachedAtStop[v])) continue;
+                    bool keep = PolyhedralGeodesicDistance.IsFinalAtStop(g.ReachedAtStop[v], g.XiAtStop[v], g.StopMaxXi, g.StopKey);
+                    bool within = Math.Max(g.XiAtStop[v], g.CovAtStop[v]) <= 1e-4 * m.CachedBounds.MaxDim;      // (a value with a large bound of its own is dropped, #3336)
+                    Assert.Equal(keep && within, !double.IsNaN(g.Distance[v]));
+                    if (keep && within) ++kept;
+                }
             }
-            Assert.True(gap >= 1 && kept >= 1, $"{gap} in the gap, {kept} kept (measured 2 and 17)");
+            Assert.True(kept >= 1000, $"{kept} kept");
         }
 
         // without the comparison with K (keep every reached vertex, the looser rule) a kept value would be wrong: the stop has reached
