@@ -310,9 +310,9 @@ namespace g3
             // nothing reads: WindowLimit's kept distances are read before it returns, and TracePath needs Ok)
             CompactWindowLists();
             AroundLimit?.Invoke(false, dist, xiV, cov);
-            LimitByPaths();
+            if (!BeforeSplit) LimitByPaths();
             AroundLimit?.Invoke(true, dist, xiV, cov);
-            double worst = WorstBound();
+            double worst = WorstBound(); WorstR = WorstC = 0; for (int v = 0; v < n; ++v) if (Mesh.IsVertex(v) && dist[v] < double.PositiveInfinity) { WorstR = Math.Max(WorstR, xiV[v] / extent); WorstC = Math.Max(WorstC, cov[v] / extent); }
             // next to triangles below the resolution a distance can be far too short (within its own bound): such a mesh is answered only where the
             // bound shows every distance within BoundLimit of the extent (#3306)
             if (hasThin && worst > BoundLimit * extent) return PolyhedralGeodesicStatus.DegenerateTriangles;
@@ -342,12 +342,14 @@ namespace g3
         double[] fan;
         void CarryFan(int q0, double detour)
         {
-            if (detour <= DropSlack * cEps || detour <= fan[q0]) return;
+            if (BeforeSplit || detour <= DropSlack * cEps || detour <= fan[q0]) return;
             fan[q0] = 4 * detour;
             if (kind[q0] != 1 || !(emitted[q0] < double.PositiveInfinity)) return;
             emitted[q0] = double.PositiveInfinity; Push(~q0, dist[q0]);
         }
 
+        internal bool BeforeSplit;     // (measurement only: the errors as one number, as before #3492)
+        internal double WorstR, WorstC;
         double WorstBound()
         {
             double worst = 0;
@@ -440,7 +442,6 @@ namespace g3
         }
 
         int[] sources;
-        internal bool BeforeDetour;      // measurement only: the charges before the correction of #3424
         bool hasThin;       // a triangle of this run has a height below the arithmetic's resolution (#3306)
         bool hasNarrow;     // or one of at most NarrowHeight (#3357)
         // the chord rule tests every source: a run with more sources keeps by the keep test alone (the cost is one pass over the reached vertices per source)
@@ -572,6 +573,7 @@ namespace g3
 
         void SetDist(int v, double d, int rootSource, double xi, double cover, byte how = 0, int e = -1, int side = -1, int origin = -1, double ox = 0, double oy = 0)
         {
+            if (BeforeSplit) cover = xi;
             // (A.11: X must bound the xi of whichever candidate covers v, accepted or not; a candidate can cover only if d - xi <= d(v) <= dist + xiV, by R;
             // the factor keeps a covering candidate within the rounding of the two sums)
             if (cover > xiSeen && MayCover(d, cover, dist[v], xiV[v])) xiSeen = cover;
@@ -599,8 +601,8 @@ namespace g3
         {
             double sl = dist[v]; emitted[v] = sl;
             // the bound the emission carries: R's undercut xiV and C's overshoot cov (#2228)
-            double xe = cov[v] + fan[v], xEdge = xe + EdgeSlack * cEps, winCarried = double.PositiveInfinity;
-            foreach (int nb in Mesh.VtxVerticesItr(v)) SetDist(nb, sl + Len(v, nb), root[v], xiV[v] + EdgeSlack * cEps, xEdge, 2, -1, -1, v);
+            double xe = BeforeSplit ? Math.Max(xiV[v], cov[v]) : cov[v] + fan[v], xEdge = xe + EdgeSlack * cEps, winCarried = double.PositiveInfinity;
+            foreach (int nb in Mesh.VtxVerticesItr(v)) SetDist(nb, sl + Len(v, nb), root[v], BeforeSplit ? xEdge : xiV[v] + EdgeSlack * cEps, xEdge, 2, -1, -1, v);
             foreach (int t in Mesh.VtxTrianglesItr(v)) {
                 Index3i tri = Mesh.GetTriangle(t);
                 int a = -1, b = -1; for (int k = 0; k < 3; ++k) if (tri[k] != v) { if (a < 0) a = tri[k]; else b = tri[k]; }
@@ -610,7 +612,7 @@ namespace g3
                 double L = elen[e];
                 // (the origin is the placed third vertex: its position error, GEODESICS.md A.10 (5), is also the error of f = sigma + |x - S|)
                 double pe = EmissionError(sideCx[sIn], sideCy[sIn], cEps);
-                var w = new Window { Side = sIn ^ 1, Origin = v, B0 = 0, B1 = L, Sx = sideCx[sIn], Sy = -sideCy[sIn], Sigma = sl, Xi = xiV[v] + pe + DropSlack * cEps, Cover = xe + pe + DropSlack * cEps, E = 8 * Eps, P = pe };
+                var w = new Window { Side = sIn ^ 1, Origin = v, B0 = 0, B1 = L, Sx = sideCx[sIn], Sy = -sideCy[sIn], Sigma = sl, Xi = (BeforeSplit ? xe : xiV[v]) + pe + DropSlack * cEps, Cover = xe + pe + DropSlack * cEps, E = 8 * Eps, P = pe };
                 if (EmissionLog != null) winCarried = Math.Min(winCarried, w.Cover - pe - DropSlack * cEps);
                 Add(ref w);
             }
@@ -675,6 +677,7 @@ namespace g3
 
         void Add(ref Window win)
         {
+            if (BeforeSplit) win.Cover = win.Xi;
             int side = win.Side, e = side >> 1;
             if (!(win.B1 > win.B0) || LowerKey(win) > maxDistU) return;
             double L = elen[e];
@@ -1125,8 +1128,8 @@ namespace g3
             // Rule 4 itself keeps only the ray along the edge and leaves the rest of the fan to the end vertex q0, as rule 4' does. That needs (#3492) an origin that projects outside
             // the edge: the way over q0 is then longer by up to h + 2 P_c. An origin beside the interior sees every point of the edge directly.
             // An edge so short that a detour over its end (up to 2 len) is within the slack of every emission is always left to its end: its direction is hardly known, and with it the origin
-            bool shortEdge = 2 * (len + cEps) <= DropSlack * cEps;
-            bool collapse = shortEdge || (h <= tolS && (csx <= 0 || csx >= len));
+            bool shortEdge = !BeforeSplit && 2 * (len + cEps) <= DropSlack * cEps;
+            bool collapse = shortEdge || (h <= tolS && (BeforeSplit || csx <= 0 || csx >= len));
             if (!collapse && h <= w.Xi + 8 * cEps && h + 2 * Pc <= PinSlack * cEps && double.IsPositiveInfinity(maxDistU)) {
                 int q = csx <= 0 ? edgeA[e2] : (csx >= len ? edgeB[e2] : -1);
                 // (and w reaches q: the proof needs q's recorded distance sigma + |Sq|, which a q outside w's clip does not have from w)
@@ -1209,7 +1212,7 @@ namespace g3
             if (hi < 0 || lo > len) return;
             u0 = Math.Max(0, lo); u1 = Math.Min(len, hi);
             if (!(u1 > u0)) return;
-            open = 2 * errU + (BeforeDetour ? 0 : BeyondLastRay(left, snap0 || snap1, sx, w.Sy, sy, xc, w.B0, w.B1, cx: left ? Qx : Px, cy: left ? Qy : Py));
+            open = 2 * errU + BeyondLastRay(left, snap0 || snap1, sx, w.Sy, sy, xc, w.B0, w.B1, cx: left ? Qx : Px, cy: left ? Qy : Py);
             if (open > 1e-10 * extent) {     // (below, rule 2's 2 errU is already far under delta's and xiCap's scale: the charge would only cost time)
                 // what the opening costs in Xi (realisability, GEODESICS.md A.7 rule 2 (e), #1792). A point x of the child's interval beyond
                 // the crossing X of an end ray, the ray through the parent's clip end Xp, has the real path origin -> Xp -> x (Xp is in the
@@ -1224,7 +1227,7 @@ namespace g3
                 // larger of the low and the high bound, each the smaller over the two pivots, never more than rule 2's Lipschitz 2 errU, plus
                 // the rounding of E and of the frame (in EndE). A ray nearly parallel to the edge has a large errU but a small E.
                 double sgn = (ux * ry - uy * rx) > 0 ? -1 : 1;          // the orientation that puts S at y = csy <= 0
-                open = OpeningCharge(BeforeDetour, open, u0, u1, t0, t1, Ax, Ay, ux, uy, sgn, csx, csy, len, aIsP, dHop, snap0, snap1, ok0, ok1, w.B0, w.B1, xc);
+                open = OpeningCharge(open, u0, u1, t0, t1, Ax, Ay, ux, uy, sgn, csx, csy, len, aIsP, dHop, snap0, snap1, ok0, ok1, w.B0, w.B1, xc);
             }
             double o0, o1;
             if (aIsP) { o0 = u0; o1 = u1; } else { o0 = len - u1; o1 = len - u0; }
@@ -1246,7 +1249,7 @@ namespace g3
         // the charge of an opening (GEODESICS.md A.7 rule 2 (e)): the smaller of rule 2's Lipschitz bound open = 2 errU and the larger of the low
         // and the high range's bound, each the smaller over the two pivots Xp_k = (t_k, 0) of the parent's frame (the clip ends, in the child's
         // frame through the direction (ux, uy) from A, sgn the orientation that puts S at y = csy <= 0); u0, u1 the child's interval from P
-        internal static double OpeningCharge(bool before, double open, double u0, double u1, double t0, double t1, double Ax, double Ay, double ux, double uy, double sgn,
+        internal static double OpeningCharge(double open, double u0, double u1, double t0, double t1, double Ax, double Ay, double ux, double uy, double sgn,
             double csx, double csy, double len, bool aIsP, double dHop, bool snap0, bool snap1, bool ok0, bool ok1, double B0, double B1, double xc)
         {
             // E_k(u) = |S Xp_k| + |Xp_k x(u)| - |S x(u)| in the child's frame (S at (csx, csy), csy <= 0), with the rounding of E and the frame:
@@ -1258,10 +1261,9 @@ namespace g3
             double c0 = Hyp(x0 - csx, csy), c1 = Hyp(x1 - csx, csy);
             double e00 = EndE(a0, Hyp(x0 - p0x, p0y), c0, dHop), e01 = EndE(a0, Hyp(x1 - p0x, p0y), c1, dHop);
             double e10 = EndE(a1, Hyp(x0 - p1x, p1y), c0, dHop), e11 = EndE(a1, Hyp(x1 - p1x, p1y), c1, dHop);
-            // a snapped pivot at a flat c may lie up to Es beyond the parent's interval (the closed clips): the real path then turns at the
-            // interval's end, which costs at most twice that gap more
-            // (on either side of it: also where the whole clip lies beyond, a left child with xc < B0 or a right one with xc > B1, #3424)
-            double beyond = 2 * Math.Max(0, Math.Max(B0 - xc, xc - B1)), g0 = snap0 ? (before ? 2 * Math.Max(0, B0 - xc) : beyond) : 0, g1 = snap1 ? (before ? 2 * Math.Max(0, xc - B1) : beyond) : 0;
+            // a snapped pivot at a flat c may lie up to Es beyond the parent's interval (the closed clips), on either side of it: the real path then
+            // turns at the interval's end, which costs at most twice that gap more, at every x (#3424)
+            double beyond = 2 * Math.Max(0, Math.Max(B0 - xc, xc - B1)), g0 = snap0 ? beyond : 0, g1 = snap1 ? beyond : 0;
             e00 += g0; e01 += g0; e10 += g1; e11 += g1;
             double lo0 = ok0 ? e00 : Math.Max(e00, e01), hi0 = ok0 ? e01 : Math.Max(e00, e01);
             double lo1 = ok1 ? e10 : Math.Max(e10, e11), hi1 = ok1 ? e11 : Math.Max(e10, e11);
@@ -1462,6 +1464,7 @@ namespace g3
 
         void Finish(ref Window cw, int e2, int s2)
         {
+            if (BeforeSplit) cw.Cover = cw.Xi;
             if (s2 < 0) {                                   // a boundary edge: terminal, only the end vertices get a distance
                 if (cw.B1 > cw.B0) RecordEnds(ref cw, e2, -1);
                 return;

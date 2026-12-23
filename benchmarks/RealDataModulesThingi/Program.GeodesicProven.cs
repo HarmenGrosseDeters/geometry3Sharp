@@ -39,8 +39,9 @@ static partial class Program
         const double u = 1.0 / (1 << 26); var l = new DMesh3();
         foreach (var (x, y) in new[] { (0.0, 0.0), (2, 0), (0, 1), (1, 1), (1, 2), (u, 1), (2, 16 * u), (2, 2), (1 + 6 * u, 1 + 6 * u), (1.5, 2) }) l.AppendVertex(new Vector3d(x, y, 0));
         foreach (var (p, q, r) in new[] { (0, 5, 2), (5, 6, 3), (1, 5, 0), (5, 1, 6), (6, 8, 3), (9, 6, 7), (8, 6, 4), (8, 4, 3), (4, 6, 9) }) l.AppendTriangle(p, q, r);
-        var old = new PolyhedralGeodesicDistance(l) { SecondAttempt = false, BeforeDetour = true }; old.Compute(new[] { 2 }); var now = new PolyhedralGeodesicDistance(l) { SecondAttempt = false }; now.Compute(new[] { 2 });
-        ok &= Math.Abs(now.Distance[9] - (1 + Math.Sqrt(1.25))) < 1e-9 && !(old.Distance[9] < 2.4);
+        var old = new PolyhedralGeodesicDistance(l) { SecondAttempt = false, BeforeSplit = true }; old.Compute(new[] { 2 }); var now = new PolyhedralGeodesicDistance(l) { SecondAttempt = false }; now.Compute(new[] { 2 });
+        ok &= Math.Abs(now.Distance[9] - (1 + Math.Sqrt(1.25))) < 1e-9; var q8 = new DMesh3(); foreach (var (x, y) in new[] { (-1.5684864526847377, -8.493079803884029E-07), (-1.5684858363238163, -8.535571396350861E-07), (0.5, -1), (0.8438436455908231, -5.029141902923584E-08), (1, 0), (0, 0), (0.0005730929551646113, 8.032657206058502E-09), (0.5, 1) }) q8.AppendVertex(new Vector3d(x, y, 0)); foreach (var (p, q, r) in new[] { (0, 1, 3), (0, 2, 1), (1, 2, 3), (3, 2, 4), (5, 3, 4), (5, 4, 6), (5, 6, 7), (6, 4, 7) }) q8.AppendTriangle(p, q, r);
+        old = new PolyhedralGeodesicDistance(q8) { SecondAttempt = false, BeforeSplit = true }; old.Compute(new[] { 0 }); now = new PolyhedralGeodesicDistance(q8) { SecondAttempt = false }; now.Compute(new[] { 0 }); row["canary_before"] = old.MaxErrorBound; row["canary_after"] = now.MaxErrorBound; row["canary_d5"] = now.Distance[5];
         row["canary"] = ok ? "ok" : "failed";
         if (!ok) Defect("canary", 1);
     }
@@ -71,13 +72,13 @@ static partial class Program
             string key = $"{name}{k}_"; int s = rng.Below(m.MaxVertexID);
             // the run before the correction and the one with it, in turns first; the same distances bit for bit?
             PolyhedralGeodesicDistance before = null; long beforeMs = 0;
-            void Before() { var wb = Stopwatch.StartNew(); before = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, BeforeDetour = true, CancelRequested = Deadline(budgetS) }; before.Compute(new[] { s }); beforeMs = wb.ElapsedMilliseconds; }
+            void Before() { var wb = Stopwatch.StartNew(); before = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, BeforeSplit = true, CancelRequested = Deadline(budgetS) }; before.Compute(new[] { s }); beforeMs = wb.ElapsedMilliseconds; }
             if (k % 2 == 0) Before();
             var w = Stopwatch.StartNew();
             var first = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, CancelRequested = Deadline(budgetS) }; PolyhedralGeodesicStatus st = first.Compute(new[] { s });
             row[key + "first"] = st.ToString(); row[key + "first_ms"] = w.ElapsedMilliseconds; row[key + "first_bound"] = first.MaxErrorBound / extent;
             if (k % 2 == 1) Before();
-            row[key + "before"] = before.Status.ToString(); row[key + "before_ms"] = beforeMs; row[key + "before_windows"] = before.Windows; row[key + "first_windows"] = first.Windows;
+            row[key + "before"] = before.Status.ToString(); row[key + "before_ms"] = beforeMs; row[key + "before_windows"] = before.Windows; row[key + "before_bound"] = before.MaxErrorBound / extent; row[key + "R"] = first.WorstR; row[key + "C"] = first.WorstC; row[key + "far"] = m.VertexIndices().Max(v => Math.Abs(before.Distance[v] - first.Distance[v]) / extent); row[key + "first_windows"] = first.Windows;
             row[key + "changed"] = m.VertexIndices().Count(v => BitConverter.DoubleToInt64Bits(before.Distance[v]) != BitConverter.DoubleToInt64Bits(first.Distance[v]));
             w.Restart(); var g = Second(m); PolyhedralGeodesicStatus st2 = g.Compute(new[] { s });
             row[key + "second"] = g.Proven ? "proven" : st2.ToString(); row[key + "second_ms"] = w.ElapsedMilliseconds; row[key + "work"] = g.SecondWork; row[key + "bound"] = g.MaxErrorBound / extent;
