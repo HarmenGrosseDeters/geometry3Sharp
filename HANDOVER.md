@@ -840,7 +840,7 @@ Behaviour
 
 ### Merges since 12-22 07:10 (136 PRs, GitHub search)
 #3238 #3241 #3243 #3259 #3260 #3261 #3262 #3264 #3265 #3268 #3271 #3274 #3276 #3284 #3287 #3290-#3296 #3298-#3305 #3307 #3309-#3311 #3313-#3319 #3321-#3324 #3326-#3328 #3331-#3334 #3337 #3339-#3341 #3343-#3345 #3347-#3356 #3358-#3361 #3363-#3365 #3367 #3368 #3370-#3375 #3377 #3378 #3380-#3382 #3385 #3386 #3388-#3392 #3394 #3395 #3398 #3399 #3403 #3405-#3410 #3416-#3420 #3422 #3425 #3427 #3433 #3439 #3440 #3447-#3450 #3458-#3460 #3462 #3464 #3466 #3469 #3473 #3475-#3477 #3480 #3484 #3487
-- #3260 was recorded as stopped on 12-22 and now counts as merged in the search; check what it brought.
+- #3260 was recorded as stopped on 12-22; it was merged later (12-22 20:42) with a narrower change, "measure the drift around the defects that are left" (#2641).
 - Master was red once (run 51232554954, determinism ledger count after #3361 and #3398), fixed by #3475. A later batch dispatch on the same SHA showed success without running the suites (retro doubt 3, owner-only CI fix).
 
 ### Open PRs (36 at 07:10) and what each waits for
