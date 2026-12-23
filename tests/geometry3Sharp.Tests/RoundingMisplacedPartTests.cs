@@ -210,5 +210,32 @@ namespace geometry3Sharp.Tests
             foreach (bool on in new[] { false, true })
                 Assert.Equal(on, ExactMeshBoolean.retry_repair(new DMesh3(), new MeshRoundingRepair(new DMesh3()) { RemoveMisplacedParts = on }, 1, false).RemoveMisplacedParts);
         }
+
+        /// <summary> a thin part on the wrong side with a right one inside it: only the outer one goes (the inner one sees winding number 2 or -1) </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Nested_OnlyTheOuterOneGoes(bool solidOuter)
+        {
+            const double U = 1.0 / (1 << 22), F = 1 << 30;
+            var m = new DMesh3();
+            void Tet(double z, double r, double h, bool solid)
+            {
+                int a = m.AppendVertex(new Vector3d(F - r, F - r, z)), b = m.AppendVertex(new Vector3d(F + r, F - r, z));
+                int c = m.AppendVertex(new Vector3d(F, F + r, z)), d = m.AppendVertex(new Vector3d(F, F - r / 4, z + h));
+                foreach (var (i, j, k) in new[] { (a, c, b), (a, b, d), (b, c, d), (c, a, d) })
+                    if (solid) m.AppendTriangle(i, j, k); else m.AppendTriangle(i, k, j);
+            }
+            double z0 = solidOuter ? F : F + 8;
+            Tet(F - 2, 8, 6, true);
+            Tet(z0, 0.5, 11 * U, solidOuter);
+            Tet(z0 + 3 * U, 0.0625, 2 * U, !solidOuter);
+            var r = new MeshRoundingRepair(new DMesh3(m)) { SharedPositionsTouch = true, RemoveMisplacedParts = true, MaxPasses = 0, RemoveTinyComponents = false };
+            r.Apply();
+            Assert.Equal(0, r.InitialIntersections);
+            Assert.Equal(1, r.RemovedComponents);
+            Assert.Equal(8, r.Mesh.TriangleCount);
+            Assert.Equal("", ExactPlaces.Wrong(r.Mesh));
+        }
     }
 }
