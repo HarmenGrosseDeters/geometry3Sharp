@@ -2580,7 +2580,7 @@ namespace gs
         {
             return WeldedOriented(input, null, false, out _);
         }
-        // touching: three or more triangles meet at an edge after the weld. There, or with repeats (triangles that were stored twice), open components that are inside out are turned too
+        // touching: three or more triangles meet at an edge after the weld. repeats: triangles were stored twice; then open components that are inside out are turned too
         static DMesh3 WeldedOriented(DMesh3 input, Func<bool> cancelF, bool repeats, out bool touching)
         {
             touching = false;
