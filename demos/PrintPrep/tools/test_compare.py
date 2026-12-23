@@ -156,10 +156,19 @@ class Report(unittest.TestCase):
         self.assertEqual([r["reason"] for r in c.best_of(rows)], ["not_clean", "too_thin", "", "too_thin"])
 
     def test_printprep_without_corrections_is_the_repair_or_else_the_skin(self):
-        rows = [{"set": "a", "model": "1", "tool": t, "reason": r, "second": s} for t, r, s in
+        rows = [{"set": "a", "model": "1", "tool": t, "reason": r, "second": s, "wall": 1} for t, r, s in
                 (("printprep repair", "shape_lost", "shape_lost"), ("printprep wrap", "hidden_lost", ""), ("printprep prepare", "", ""))]
         last = c.best_of(rows)[-1]
         self.assertEqual((last["tool"], last["reason"], last["second"]), ("PrintPrep, repair or else skin", "hidden_lost", ""))
+
+    def test_the_skin_after_a_failed_repair_takes_the_time_of_both(self):
+        def last(reason, wrap_seconds):
+            rows = [{"set": "a", "model": "1", "tool": "printprep repair", "reason": reason, "seconds": 2, "wall": 3, "one_thread": {"seconds": 5}},
+                    {"set": "a", "model": "1", "tool": "printprep wrap", "reason": "", **wrap_seconds, "wall": 300, "one_thread": {"wall": 300}}]
+            return c.best_of(rows)[-1]
+        self.assertEqual((last("shape_lost", {"seconds": 4})["seconds"], last("shape_lost", {})["seconds"]), (6, 302))
+        self.assertEqual(last("too_thin", {"seconds": 4})["one_thread"], {"seconds": 305})
+        self.assertEqual(last("", {"seconds": 4})["seconds"], 2)
 
     def test_a_wrong_canary_fails(self):
         self.assertEqual(self.report("")[0], 1)

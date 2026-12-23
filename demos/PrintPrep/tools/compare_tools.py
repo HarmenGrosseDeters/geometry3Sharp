@@ -456,6 +456,12 @@ def best_of(rows):
             ways = [r for r in rows if (r["set"], r["model"]) == (group, model) and r["tool"] in tools]
             if ways:
                 best = {**min(ways, key=lambda r: order.index(r["reason"]) if r["reason"] in order else len(order)), "tool": title}
+                repair, skin = (next((r for r in ways if r["tool"] == t), None) for t in ("printprep repair", "printprep wrap"))
+                if repair and skin and repair["reason"] not in ("", "hidden_lost"):     # the skin comes after the failed repair, and takes its time too
+                    both = [repair, skin]
+                    best["seconds"] = sum(r.get("seconds", r["wall"]) for r in both)
+                    if all(r.get("one_thread") for r in both):
+                        best["one_thread"] = {"seconds": sum(r["one_thread"].get("seconds", r["one_thread"].get("wall", 0)) for r in both)}
                 if any("second" in r for r in ways):
                     best["second"] = "" if any(r.get("second") == "" for r in ways) else best.get("second", "no result")
                 out.append(best)
