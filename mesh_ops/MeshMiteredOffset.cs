@@ -774,6 +774,8 @@ namespace gs
             SimplifySelfIntersectionRetries = 0;
             BisectorCapVertexCount = 0;
             BisectorNonPositiveCells = 0;
+            BisectorBorderPrismCount = 0;
+            BisectorBorderWedgeCount = 0;
             ConvexC1CornerCount = 0;
             CutBackCornerCount = 0;
             FlatVertexCellCount = 0;
@@ -1327,7 +1329,10 @@ namespace gs
                         }
                         polyCount++;
                     }
-                    continue;
+                    if (!(bisectorCaps.IsMixedBorderVert[f.a] || bisectorCaps.IsMixedBorderVert[f.b] || bisectorCaps.IsMixedBorderVert[f.c]))
+                        continue;
+                    // (the cell is cut back at a vertex where only a part of the faces has cells: its prism as well, see IsMixedBorderVert)
+                    BisectorBorderPrismCount++;
                 }
 
                 Vector3d a = workVerts[f.a], b = workVerts[f.b], c = workVerts[f.c];
@@ -1400,8 +1405,11 @@ namespace gs
                         continue;
                     }
 
-                    if (bisectorCaps != null && bisectorCaps.IsCoreFace[e0.tri] && bisectorCaps.IsCoreFace[e1.tri])
-                        continue;
+                    if (bisectorCaps != null && bisectorCaps.IsCoreFace[e0.tri] && bisectorCaps.IsCoreFace[e1.tri]) {
+                        if (!(bisectorCaps.IsMixedBorderVert[e0.u] || bisectorCaps.IsMixedBorderVert[e0.v]))
+                            continue;       // (the cells of the two faces cover the wedge)
+                        BisectorBorderWedgeCount++;
+                    }
 
                     Vector3d pa = workVerts[e0.u], pb = workVerts[e0.v], pc0 = workVerts[e0.opp], pc1 = workVerts[e1.opp];
                     int orient = manifold_edge_orient(pa, pb, pc0, pc1, faceNormal[e0.tri], faceNormal[e1.tri]);
