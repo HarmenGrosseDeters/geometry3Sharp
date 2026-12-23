@@ -123,7 +123,7 @@ def decide(head, runs, jobs_of, diff, run_id=None, branch="master"):
     if not paths or ci_scope.docs_only(paths):
         return skip(f"since {sha[:10]} (run {last['id']}) only Markdown that no test reads changed ({len(paths)} files)")
     suites = ci_scope.scope(paths)
-    if state != "green" or failed_since is not None:
+    if state != "green" or failed_since is not None or unreadable is not None:
         # (re-review N2: the last tested head was red; a tools-only batch without the library suites would turn it green)
         suites = {k: True for k in suites}
         what = "the last tested head was red or not known to be green: everything runs"

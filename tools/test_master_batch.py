@@ -234,6 +234,16 @@ class ShortenedRun(unittest.TestCase):
         full, reason, suites = mb.decide(HEAD, [run(2, OLD, conclusion="cancelled")], lambda r: jobs("success"), lambda a, b: ["tools/a.py"])
         self.assertTrue(full and suites["library"], reason)
 
+    def test_a_tools_change_after_a_failed_or_unreadable_newer_run_runs_every_suite(self):
+        def jobs_of(r):
+            if r["id"] == 4:
+                raise RuntimeError("HTTP 502")
+            return {3: jobs("cancelled", linux_b="failure"), 2: jobs("success")}[r["id"]]
+        for newer in (3, 4):
+            runs = [run(newer, OLD, conclusion="cancelled"), run(2, OLD)]
+            full, reason, suites = mb.decide(HEAD, runs, jobs_of, lambda a, b: ["tools/a.py"])
+            self.assertTrue(full and suites["library"], reason)
+
     def test_still_running_is_never_green(self):
         running = [run(2, HEAD, conclusion=None)]
         for full, reason, suites in self.both_skips(running, lambda r: jobs(None)):
