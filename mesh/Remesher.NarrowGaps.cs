@@ -1,5 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
+using System.Collections.Generic;
 
 namespace g3
 {
@@ -23,13 +24,90 @@ namespace g3
             if (!KeepNarrowGaps)
                 return smooth;
             return (mesh, vid, t) => {
-                Vector3d p = mesh.GetVertex(vid), n = MeshNormals.QuickCompute(mesh, vid, out bool oneWay);
-                // (the normal of a knife edge is an average of two opposite ones and says nothing: the move would go inwards, through one of the sides)
-                if (oneWay == false && on_knife_edge(mesh, vid))
+                Vector3d p = mesh.GetVertex(vid);
+                var fan = new NormalFan(mesh, vid);
+                if (fan.IsFlat || MeasureOldKnife) {
+                    Vector3d m = smooth(mesh, vid, 1) - p;
+                    return p + t * (m - fan.Normal.Dot(m) * fan.Normal);
+                }
+                // (a knife edge stays: at a rim that bends, a move along it goes outwards or inwards all the same)
+                if (on_knife_edge(mesh, vid))
                     return p;
-                Vector3d move = smooth(mesh, vid, 1) - p;
-                return p + t * (move - n.Dot(move) * n);
+                return p + t * fan.RemoveNormalParts(smooth(mesh, vid, 1) - p);
             };
+        }
+
+        // the directions in which a vertex would leave one of its triangles: the sum of area * n * n^T over them. Its large eigenvalues belong to the normal of a
+        // smooth place, to both normals of a crease and to all directions of a corner. The mean normal alone is not enough: at a crease it lies between the two
+        // faces, and a move across it leaves the body beside one of them (two boxes with a narrow gap crossed each other)
+        internal readonly struct NormalFan
+        {
+            // eigenvalues above this share of the largest count: two equal faces that meet at more than about 20 degrees
+            const double MinShare = 0.03;
+            readonly double xx, xy, xz, yy, yz, zz;
+            // the mean normal (bit for bit that of MeshNormals.QuickCompute)
+            public readonly Vector3d Normal;
+            // no second direction counts and no triangle is seen from behind: only Normal is a direction to stay away from
+            public readonly bool IsFlat;
+
+            public NormalFan(DMesh3 mesh, int vid)
+            {
+                xx = xy = xz = yy = yz = zz = 0;
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                Vector3d sum = Vector3d.Zero, first = Vector3d.Zero;
+                double firstLength = 0;
+                bool oneWay = true;
+                var tris = new List<int>(mesh.VtxTrianglesItr(vid));
+                tris.Sort();
+                foreach (int tid in tris) {
+                    mesh.GetTriVertices(tid, ref a, ref b, ref c);
+                    Vector3d n = 0.5 * (b - a).Cross(c - a);
+                    sum += n;
+                    double m = n.MaxAbs;
+                    if (!(m > 0))
+                        continue;
+                    // (by its largest component, as by_largest_component)
+                    n /= m;
+                    double length = n.Length, w = m / length;
+                    if (firstLength == 0) {
+                        first = n;
+                        firstLength = length;
+                    }
+                    // (72 degrees from the first one: then no two of them are 154 apart, as at a knife edge)
+                    oneWay &= n.Dot(first) > 0.3 * length * firstLength;
+                    xx += w * n.x * n.x; xy += w * n.x * n.y; xz += w * n.x * n.z;
+                    yy += w * n.y * n.y; yz += w * n.y * n.z; zz += w * n.z * n.z;
+                }
+                Normal = MeshNormals.UnitOrZero(sum);
+                IsFlat = false;
+                double along = Along(Normal);
+                IsFlat = oneWay && xx + yy + zz - along <= MinShare * along;
+            }
+
+            double Along(Vector3d d) => d.x * (xx * d.x + 2 * (xy * d.y + xz * d.z)) + d.y * (yy * d.y + 2 * yz * d.z) + zz * d.z * d.z;
+
+            public Vector3d RemoveNormalParts(Vector3d move)
+            {
+                Vector3d normal = Normal;
+                double sum = xx + yy + zz;
+                if (!(sum > 0))
+                    return Vector3d.Zero;
+                var solver = new SymmetricEigenSolver(3, 64);
+                solver.Solve(new double[] { xx / sum, xy / sum, xz / sum, xy / sum, yy / sum, yz / sum, xz / sum, yz / sum, zz / sum }, SymmetricEigenSolver.SortType.Decreasing);
+                double[] share = solver.GetEigenvalues();
+                for (int i = 0; i < 3 && (i == 0 || share[i] > MinShare * share[0]); ++i) {
+                    double[] q = solver.GetEigenvector(i);
+                    var d = new Vector3d(q[0], q[1], q[2]);
+                    move -= d.Dot(move) * d;
+                    normal -= d.Dot(normal) * d;
+                }
+                // a crease so sharp that the second direction has a small share only: the mean normal shows it
+                if (normal.Length > 0.5) {
+                    normal.Normalize();
+                    move -= normal.Dot(move) * normal;
+                }
+                return move;
+            }
         }
 
         // vid is on a knife edge, where the two sides of a part meet at less than about 26 degrees (the rim of a flat lens, a trailing edge): the sides around

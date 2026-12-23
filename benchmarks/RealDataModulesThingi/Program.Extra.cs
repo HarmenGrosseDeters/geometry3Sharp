@@ -71,7 +71,10 @@ static partial class Program
                   row[pre + "bare_vol"] = MeshMeasurements.VolumeArea(bare, bare.TriangleIndices(), bare.GetVertex).x / vol.Sum();
                   var bt = new DMeshAABBTree3(bare, true); bt.FastWindingNumber(Vector3d.Zero); int bww = 0, bgw = 0;
                   for (int i = 0; i < points.Count; ++i) if ((Math.Abs(bt.FastWindingNumber(points[i])) > 0.5) != isWall[i]) { if (isWall[i]) bww++; else bgw++; }
-                  row[pre + "bare_walls_wrong"] = bww; row[pre + "bare_gaps_wrong"] = bgw; }
+                  row[pre + "bare_walls_wrong"] = bww; row[pre + "bare_gaps_wrong"] = bgw; 
+                  var gb = new DMesh3(mesh); Func<DMesh3, Remesher> mb = c => { var x = new Remesher(c) { SmoothSpeedT = 0.5, KeepNarrowGaps = pre != "base_" }; x.SetProjectionTarget(MeshProjectionTarget.Auto(mesh)); x.SetTargetEdgeLength(target); return x; };
+                  bw.Restart(); row[pre + "bareg_status"] = GuardedRemesh.Run(gb, mb, r => { for (int k = 0; k < 7; ++k) r.BasicRemeshPass(); }, 0, GuardedRemesh.DefaultMaxRerunWork, out long _).ToString(); row[pre + "bareg_ms"] = bw.ElapsedMilliseconds;
+                  row[pre + "bareg_not_clean"] = Head(MeshRobustRepair.NotCleanReason(gb, true)); row[pre + "bareg_tris"] = gb.TriangleCount; }
                 row[pre + "status"] = st.ToString(); row[pre + "work"] = work; row[pre + "undone"] = used.InvertingPassesRejected;
             } else {
                 string outFile = System.IO.Path.Combine(dir, pre + "out.off");
