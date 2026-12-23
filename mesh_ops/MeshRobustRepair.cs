@@ -3527,9 +3527,9 @@ namespace gs
             double loss = MeshRobustRepairLoss.Share(input, fallback, tol, CancelF, true, nested, near_layer(input));
             // (a fallback without a part of the input is refused by Apply() at the end, and stays so: what the exact result lacks would pass there)
             if (CancelF() == false && misses_a_part(input, fallback) == false) {
-                AsGivenCandidate best = best_refused(input, nested, Math.Max(MeshRobustRepairLoss.MaxShare, 0.5 * loss), far_surface(input, fallback, tol), Math.Max(MeshRobustRepairLoss.MaxShare, far_surface(fallback, input, tol)), tol);
+                AsGivenCandidate best = best_refused(input, fallback, nested, Math.Max(MeshRobustRepairLoss.MaxShare, 0.5 * loss), far_surface(input, fallback, tol), Math.Max(MeshRobustRepairLoss.MaxShare, far_surface(fallback, input, tol)), tol);
                 if (best != null) {
-                    take_refused(best);
+                    put_refused(best);
                     replacedResult = fallback;
                     replacedStage = stage;
                 }
@@ -3543,7 +3543,7 @@ namespace gs
         }
         // the refused result that lacks least of the input, at most the share most; null if there is none. Farther than tolOff from the other mesh: at most the share mostNew of its surface, and of the
         // input's, inside of the solid too, inner + InnerShare
-        AsGivenCandidate best_refused(DMesh3 input, Func<Vector3d, bool> nested, double most, double inner, double mostNew, double tolOff)
+        AsGivenCandidate best_refused(DMesh3 input, DMesh3 fallback, Func<Vector3d, bool> nested, double most, double inner, double mostNew, double tolOff)
         {
             double tol = lost_area_tolerance(input, 0), layer = near_layer(input), bestLoss = double.PositiveInfinity;
             AsGivenCandidate best = null;
@@ -3566,14 +3566,14 @@ namespace gs
                 // (what Apply() refuses at the end, where the fallback's result may pass)
                 parts = parts ?? (NoLostPartCheck ? new List<MeshRobustRepairLostParts.Part>() : MeshRobustRepairLostParts.Parts(input));
                 if (MeshRobustRepairLostParts.FirstLost(parts, c.Result) != null || (lostPartInput != null && lost_part(lostPartInput, c.Result))
-                    || (RefuseFilledHollows && fills_a_hollow(input, c.Result)))
+                    || (RefuseFilledHollows && fills_a_hollow(input, c.Result)) || digs_a_hollow(input, c.Result, fallback))
                     continue;
                 best = c;
                 bestLoss = loss;
             }
             return CancelF() ? null : best;
         }
-        void take_refused(AsGivenCandidate c)
+        void put_refused(AsGivenCandidate c)
         {
             Mesh = c.Result;
             ResultReason = "";
@@ -3597,6 +3597,14 @@ namespace gs
             DMesh3 withWalls = NoHollowsPutBack ? null : MeshRobustRepairHollows.WithWalls(reading, input, result, CheckSelfIntersections, CancelF);
             MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, input, withWalls ?? result);
             return counts.Filled > counts.Thin;
+        }
+        // is a loop of an open part that crosses itself empty in the result and solid in the fallback? (inside of a body, a loop that runs backwards)
+        bool digs_a_hollow(DMesh3 input, DMesh3 result, DMesh3 fallback)
+        {
+            if (MeshRobustRepairHollows.HasInnerShell(result) == false)
+                return false;
+            MeshRobustRepairHollows.Counts dug = MeshRobustRepairHollows.Count(result, result, fallback);
+            return dug.Filled > dug.Thin && MeshRobustRepairPartSigns.EmptiesALoop((coreInputWasGiven ? givenWelded : null) ?? input, result, fallback);
         }
         // the share of the surface of a that lies farther than tol from b, wherever (1: not measured)
         double far_surface(DMesh3 a, DMesh3 b, double tol)

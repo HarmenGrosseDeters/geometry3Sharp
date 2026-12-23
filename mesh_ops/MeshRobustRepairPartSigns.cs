@@ -54,6 +54,27 @@ namespace gs
             return byTriangle.TryGetValue(firstTriangle, out Part p) ? p.Sign * Math.Abs(w) : w;
         }
 
+        /// <summary> is a part of mesh that crosses itself, and is not certainly the wall of a cavity, empty in result where it is solid in other? Judged at points that it encloses </summary>
+        internal static bool EmptiesALoop(DMesh3 mesh, DMesh3 result, DMesh3 other)
+        {
+            Part[] loops = Judge(mesh, new DMeshAABBTree3(mesh, true)).Where(p => p.RunsBothWays && (p.Sign > 0 || p.Uncertain)).ToArray();
+            if (loops.Length == 0)
+                return false;
+            var inResult = new DMeshAABBTree3(result, true);
+            var inOther = new DMeshAABBTree3(other, true);
+            for (int k = 0; k < loops.Length; ++k) {
+                Part part = loops[k];
+                var rnd = new Random(1 + 7919 * k);
+                int emptied = 0;
+                for (int i = 0; i < Tries; ++i) {
+                    var p = part.Box.Min + new Vector3d(rnd.NextDouble() * part.Box.Width, rnd.NextDouble() * part.Box.Height, rnd.NextDouble() * part.Box.Depth);
+                    if (Math.Abs(part.Tree.FastWindingNumber(p)) >= Inside && inResult.FastWindingNumber(p) <= Outside && inOther.FastWindingNumber(p) >= Inside && ++emptied >= MinPoints)
+                        return true;
+                }
+            }
+            return false;
+        }
+
         /// <summary> the signs of the connected parts of mesh, the largest boxes first, at most MaxParts and none below MinComponentDiagonal of the largest; tree: winding numbers of mesh </summary>
         internal static List<Part> Judge(DMesh3 mesh, DMeshAABBTree3 tree)
         {

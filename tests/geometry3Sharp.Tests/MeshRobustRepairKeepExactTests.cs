@@ -60,10 +60,13 @@ namespace geometry3Sharp.Tests
 
         static string Bits(DMesh3 m)
         {
-            var h = new HashCode();
-            foreach (int v in m.VertexIndices()) h.Add(m.GetVertex(v));
-            foreach (int t in m.TriangleIndices()) h.Add(m.GetTriangle(t));
-            return m.TriangleCount + ":" + h.ToHashCode();
+            var b = new System.Text.StringBuilder();
+            foreach (int v in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(v);
+                b.Append(BitConverter.DoubleToInt64Bits(p.x)).Append(' ').Append(BitConverter.DoubleToInt64Bits(p.y)).Append(' ').Append(BitConverter.DoubleToInt64Bits(p.z)).Append('\n');
+            }
+            foreach (int t in m.TriangleIndices()) b.Append(m.GetTriangle(t)).Append('\n');
+            return b.ToString();
         }
 
         // a cube without 30 % of its triangles: every corner is still there, so the cube is known
