@@ -101,11 +101,30 @@ namespace geometry3Sharp.Tests
             Assert.True(kept > sources.Length, $"kept {kept}");
         }
 
+        // the bound for too short (xi) of the vertex itself decides at both places, with everything else fulfilled (found by the exact review of #3557):
+        // a strip whose vertex 3 would pass the keep test without its xi, and a box with two needle points whose vertex 9 lies on the straight line with xi between 1e-4 and 1e-3 of the extent
+        [Fact]
+        public void ValueIsHeldBackByItsOwnXi_InTheKeepTestAndOnTheStraightLine()
+        {
+            DMesh3 strip = PolyhedralGeodesicStatedErrorTests.Mesh(new[] { (4.433599189430858, 0, -0.19643436273118176), (4.433599189430858, 2.8370974884977904E-06, -0.1964345299222129), (4.798643084640552, 0, -0.20356386977347035), (4.798643084640552, 2.8370974884977904E-06, -0.20356404303263348), (5.9929609552250165, 0, -0.05847067237596925), (5.9929609552250165, 2.8370974884977904E-06, -0.05847072214206858), (6.229252278844116, 0, -0.011014441314648401), (6.229252278844116, 2.8370974884977904E-06, -0.011014450689361539), (6.229252279056095, 0, -0.01101444127139894), (6.229252279056095, 2.8370974884977904E-06, -0.011014450646112041), (6.562798932321949, 0, 0.05639006672289244), (6.562798932321949, 2.8370974884977904E-06, 0.05639011471812745) },
+                new[] { (0, 2, 3), (0, 3, 1), (2, 4, 3), (4, 5, 3), (4, 6, 7), (4, 7, 5), (6, 8, 9), (6, 9, 7), (8, 10, 11), (8, 11, 9) });
+            var g = new PolyhedralGeodesicDistance(strip) { SecondAttempt = false, RecordStopState = true, MaxWindows = 20 }; Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 10 }));
+            Assert.True(PolyhedralGeodesicDistance.IsFinalAtStop(g.ReachedAtStop[3], 0, g.StopMaxXi, g.StopKey) && Math.Max(g.XiAtStop[3], g.CovAtStop[3]) <= 0.9e-4 * strip.CachedBounds.MaxDim, "strip: xi alone does not decide any more");
+            Assert.True(double.IsNaN(g.Distance[3]));
+
+            DMesh3 box = PolyhedralGeodesicStatedErrorTests.Mesh(new[] { (0.0, -0.6, -0.3), (-1, -0.6, -0.3), (-1, 0, -0.3), (-1, 0.6, -0.3), (0, 0.6, -0.3), (1, 0.6, -0.3), (1, 0, -0.3), (-1, -0.6, 0.3), (0, -0.6, 0.3), (1, -0.6, 0.3), (1, 0, 0.3), (1, 0.6, 0.3), (0, 0.6, 0.3), (-1, 0.6, 0.3), (-1, 0, 0.3), (-1, -0.6, 0), (1, -0.6, 0), (1, 0.6, 0), (0, 0, -0.3), (0, 0, 0.3), (-1, 0, 0), (1, 0, 0), (0, -0.6, 0), (-7.834503859157971E-13, -2.350351157747897E-13, 0.3), (-8.410065940796469E-13, -2.59513272560878E-13, 0.3) },
+                new[] { (0, 1, 2), (0, 2, 18), (6, 18, 4), (6, 4, 5), (18, 2, 3), (18, 3, 4), (7, 8, 19), (7, 19, 23), (8, 9, 10), (8, 10, 19), (14, 19, 12), (14, 12, 13), (19, 10, 11), (19, 11, 12), (1, 15, 20), (1, 20, 2), (15, 7, 14), (15, 14, 20), (20, 14, 13), (9, 16, 21), (9, 21, 10), (16, 6, 21), (10, 21, 17), (10, 17, 11), (21, 6, 5), (21, 5, 17), (1, 0, 22), (0, 16, 22), (15, 8, 7), (22, 16, 9), (22, 9, 8), (19, 14, 23), (7, 23, 24), (23, 14, 24) });
+            g = new PolyhedralGeodesicDistance(box) { SecondAttempt = false, RecordStopState = true, MaxWindows = 93 }; Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 24 }));
+            double part = g.XiAtStop[9] / box.CachedBounds.MaxDim;
+            Assert.True(PolyhedralGeodesicDistance.IsChordFinal(g.ReachedAtStop[9], g.ChordAtStop[9], g.StopChordSlack) && part > 1.2e-4 && part < 0.9e-3, $"box: xi {part} of the extent");
+            Assert.True(double.IsNaN(g.Distance[9]));
+        }
+
         // the rule, value by value, on bent and flat sheets with random narrow columns and rows; each part of it decides some value
         [Fact]
         public void KeptSet_IsTheKeepTestWithinTheBoundOrOnTheLine()
         {
-            int onLine = 0,  tooShort = 0, above = 0, covAlone = 0, justWithin = 0, justBeyond = 0, underLine = 0, false1 = 0;
+            int onLine = 0, tooShort = 0, above = 0, covAlone = 0, justWithin = 0, justBeyond = 0, underLine = 0, false1 = 0;
             for (int seed = 0; seed < 400; ++seed) {
                 var r = new Random(seed);
                 double[] Steps(int n) { var x = new double[n]; int gap = r.Next(1, n), gap2 = r.Next(1, n); double w = Math.Pow(10, -3 - 11 * r.NextDouble()); for (int i = 1; i < n; ++i) x[i] = x[i - 1] + (i == gap || i == gap2 ? w * (1 + 3 * r.NextDouble()) : 0.3 + r.NextDouble()); return x; }

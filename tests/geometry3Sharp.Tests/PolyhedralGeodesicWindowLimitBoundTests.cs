@@ -121,7 +121,7 @@ namespace geometry3Sharp.Tests
         }
 
         // next to a sliver ring (1e-7 around the source): exactly the values that pass the keep test within the bound are kept. The stop at 201 windows held back two vertices for their own xi alone
-        // before a traced path lowered it (#3540); no stop does now, so the unit test above holds that part of the rule
+        // before a traced path lowered it (#3540); PolyhedralGeodesicStopBoundTests has a strip where xi alone still decides
         [Fact]
         public void SliverFan_KeepsWhatPassesTheKeepTest()
         {
