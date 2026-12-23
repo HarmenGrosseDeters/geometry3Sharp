@@ -175,19 +175,27 @@ But almost every point nearer to the input than `d` lies in the offset. `Distanc
 1. A triangle that lies in the core, in halves of halves down to the depth of the open cells, is taken out with its pairs.
 2. The open cells of the other triangles leave out what lies in the core, as they do for a kernel.
 
-**What it rests on.** The proof of section 4 needs one property of the set that is left out: no point of the result's boundary is in it. For a kernel that is proven. For the core it is only expected, and it holds if the polyhedra leave no gap there. Three checks stand behind that, none of them a proof:
+**What it rests on.** The proof of section 4 needs one property of the set that is left out: no point of the result's boundary is in it. For a kernel that is proven. For the core it is only expected: it holds if the polyhedra leave no gap there. So the finished mesh is checked, before the rounding, which could zip a narrow gap shut. If one answer is no, `ExactMeshBoolean` starts again without the core, bit for bit the path of section 6:
 
-1. *Before:* the points at `d / 2` and at 0.992 `d` over every face, and every edge and vertex that is not flat, of the input, on the side of the offset, are in a polyhedron (or in the input for `Outward`, outside it for `Inward`). All these points are nearer than `d`. If one is open, a polyhedron is missing, and there is no core.
-   Without this check a shell of the input that got no polyhedra at all would vanish: its faces lie in the core, the result is closed without them, and the distance check after the boolean only measures the vertices that are there.
-   The points at the end of the core are for a second shell close by, whose polyhedra cover the points at `d / 2` of both: the review filled a cavity 0.45 `d` inside its outer shell that way, with `Success`.
-2. *After:* the assembled mesh is closed and not empty. `ExactMeshBoolean` looks at it before the rounding, which could zip a narrow gap shut, and otherwise starts again without the core, bit for bit the path of section 6.
-3. The checks of the offset on the vertices of the result, as without the core.
+1. The mesh is closed and not empty.
+2. No triangle of it meets a cell of the core.
+3. In each connected part of the core one point is on the right side (in the result; outside it for `Inward`).
+4. In each connected part of the other cells that no triangle meets (a pocket) the result is what the input and the polyhedra give, asked at the center of every cell.
 
-**What can still differ from the path without the core.** Both need a gap in the core that none of the points of the first check lies in, from rounded planes or one polyhedron that is missing:
+`DistanceCore.Agrees` asks 2 to 4 and builds the whole octree for it. The input lies in the core, so what the input decides alone holds for a pocket as a whole and is asked once.
 
-- A void that lies in the core as a whole is filled. Its points are nearer than `d` and belong to the offset; without the core the distance check refuses such a result.
-- A crease of the boundary inside the core is not cut, and a face that reaches out of the core on both sides closes over it. The result is closed and lacks the notch, or has a lump of about its size. Known case (accepted): with one of 26 polyhedra taken away by hand, `Inward`, a lump of 0.08 by 0.13 by 0.09 `d` stays, with `Success`, where the path without the core refuses.
-  Its nearest vertex is at 0.963 `d`, inside the 0.95 `d` that the offset accepts everywhere. No such case is known with every polyhedron present (about 550 random offsets, bit for bit the same).
+**Why that is enough.** Let `R` be the result with the core and `U` the one without, so what the input and the polyhedra give.
+
+- By 2, `R` has no boundary in the core, so each part of the core is in `R` as a whole or not at all, and 3 says which. All of the core is nearer than `d`, so that is right for the offset, also where `U` has a gap.
+- A piece of a triangle that stays away from the core has all its cut lines, so it is a face of `R` exactly if it is one of `U`. A piece that reaches into the core can lack a cut line there. If it were taken as a face, 2 would find it. If it were left out although a part of it is a face of `U`, the mesh is open (1), or the whole bubble that it closes is missing.
+- So outside the core `R` and `U` have the same boundary, up to such a bubble. In a part that a triangle meets they are then the same everywhere, and a pocket is asked by 4, at every cell, so that a bubble that begins at the core, where the cells are small, shows too.
+
+The result is therefore `U` with the gaps in the core filled. What is left to the points of 4 is a bubble smaller than a cell, or one in a part that has other triangles; neither was seen in any probe. The checks of the offset on the vertices of the result follow, as without the core.
+
+**What can still differ from the path without the core.** Only with a gap in the polyhedra, and then a gap in the core is filled where that path refuses the offset: the vertices of the gap are too near to the input. The result is right there. A part of the gap that lies outside the core's cells stays, between about 0.78 `d` (cells of `d / 8`) and `d`, as without the core. The distance check of the offset judges it, with its limit of 0.95 `d`.
+Known case: with one of 26 polyhedra taken away by hand, `Inward`, a lump of 0.08 by 0.13 by 0.09 `d` stays, its nearest vertex at 0.963 `d`. Its faces are faces of `U`.
+
+**How it was found.** Three rounds of the exact review took polyhedra away by hand. Without any check of the core a shell without polyhedra vanished. With test points next to every face, edge and vertex the core was refused in most cases, but a cavity 0.45 `d` inside its outer shell was filled, and with more points a hollow bar: what bounds its void lies in the core, and the void reaches beyond it into a thin tube along the axis. The shapes of that probe: 16 wrong of 450 with the points, none with the check above.
 
 **Where it is off.**
 
@@ -197,7 +205,7 @@ But almost every point nearer to the input than `d` lies in the offset. `Distanc
 
 An empty result costs a second run, since it looks like a core that took everything.
 
-A cancelled offset stops while the octree is built and in the first check too.
+A cancelled offset stops while the octree is built and in the check of the result too.
 
 **Doubles suffice** for the core, with that margin. The state of a cell depends on the cell alone and the cell size on the mesh and the limits, so the answers do not depend on the threads.
 
@@ -212,7 +220,7 @@ A cancelled offset stops while the octree is built and in the first check too.
 | 314587 | `Outward` 0.02 (mean of 2) | 34.4 | 34.1 | 1.0 | 488,780 | 456,665 |
 | 1559370 | `Outward` 0.02 | 134.2 | 55.7 | 2.4 | 511,796 | 447,460 |
 
-Every mesh is the same bit for bit with and without the core, and the core was never given up. 314587 gains nothing: only 4 % of its triangles lie in the core (23 to 32 % in the first four rows, 17 % for 1559370). A repeat with the points at the end of the core, which came later: 129920 1.5, 560534 `Inward` 1.8, 314587 1.0, the same meshes.
+Every mesh is the same bit for bit with and without the core, and the core was never given up. 314587 gains nothing: only 4 % of its triangles lie in the core (23 to 32 % in the first four rows, 17 % for 1559370). These times are from before the check of the result. With it: 129920 1.5, 560534 `Inward` 1.6, 314587 0.9 to 1.05, the same meshes; the check takes 0.1 to 0.4 s.
 
 ## 8. Prior art and patents
 

@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 
 namespace g3
@@ -27,6 +28,7 @@ namespace g3
             public double Half;
             public int State;           // 0: not asked yet
             public Node[] Children;
+            public int Part;            // (Agrees)
         }
         const int Inside = 1, Outside = 2, Mixed = 3;
 
@@ -50,10 +52,10 @@ namespace g3
         }
 
         /// <summary>
-        /// Ask of a new DistanceCore with cells of minCell, or twice that, ... up to maxCell: the smallest that needs at most about maxNodes nodes. Null: none, reach is too small for the
+        /// A new DistanceCore with cells of minCell, or twice that, ... up to maxCell: the smallest that needs at most about maxNodes nodes. Null: none, reach is too small for the
         /// mesh or not finite, or cancelled. The nodes are counted where the surface at the distance reach is, which can be much larger than the mesh (around a thin wire)
         /// </summary>
-        internal static Func<Vector3d, Vector3d, int> Create(DMesh3 mesh, double reach, double minCell, double maxCell, double maxNodes, CancellationToken cancel = default)
+        internal static DistanceCore Create(DMesh3 mesh, double reach, double minCell, double maxCell, double maxNodes, CancellationToken cancel = default)
         {
             maxNodes = Math.Min(MaxNodes, maxNodes);
             if (mesh.TriangleCount == 0 || !(reach >= MinRelativeReach * mesh.CachedBounds.MaxDim) || double.IsInfinity(reach))
@@ -68,7 +70,7 @@ namespace g3
             if (!(cell <= maxCell))
                 return null;
             var core = new DistanceCore(mesh, reach, cell);
-            return core.fit(maxCell, maxNodes, cancel) ? core.Ask : (Func<Vector3d, Vector3d, int>)null;
+            return core.fit(maxCell, maxNodes, cancel) ? core : null;
         }
 
         // builds the levels down to cells of about reach, counts those with a part of the surface, and takes larger cells if the levels below would have too many. False: even maxCell is too small, or cancelled
@@ -145,6 +147,146 @@ namespace g3
             for (int i = 0; i < 8 && found != Mixed; ++i)
                 found |= ask(children[i], min, max);
             return found;
+        }
+
+        /// <summary>
+        /// Whether a closed mesh is right everywhere that this core was used to leave surface out, so that a gap between the polyhedra cannot go unnoticed. inside: the core belongs to the solid
+        /// (false: to its complement); solid: whether a point outside the core belongs to it, by the operands;
+        /// byMesh: the same where the mesh of this core decides it alone (or null): the mesh lies in the core, so this holds for a whole part of the rest. Three questions (the reasons are in section 7a of the note):
+        /// - no triangle meets the core. So each connected part of the core is in the solid as a whole, or not at all;
+        /// - one point of each part of the core is on the right side;
+        /// - outside the core only what was cut and classified there bounds the solid. So a connected part of the rest that has a triangle is right, and in one without, a pocket,
+        ///   the solid is the same everywhere: every cell of it is asked.
+        /// Builds the whole octree. True when cancelled.
+        /// </summary>
+        internal bool Agrees(DMesh3 result, bool inside, Func<Vector3d, bool?> byMesh, Func<Vector3d, bool> solid, CancellationToken cancel = default)
+        {
+            var leaves = new List<Node>();
+            var level = new List<Node>() { root };
+            while (level.Count > 0) {
+                List<Node> nodes = level;
+                gParallel.ForRange(nodes.Count, (i) => {
+                    Node n = nodes[i];
+                    if (cancel.IsCancellationRequested)
+                        return;
+                    if (n.State == 0)
+                        n.State = state_of(n);
+                    if (n.State == Mixed && n.Children == null)
+                        n.Children = children_of(n);
+                });
+                if (cancel.IsCancellationRequested)
+                    return true;
+                level = new List<Node>();
+                foreach (Node n in nodes)
+                    if (n.State == Mixed) {
+                        level.AddRange(n.Children);
+                    } else {
+                        n.Part = leaves.Count;
+                        leaves.Add(n);
+                    }
+            }
+            // (cells that share a part of a face; parts that touch in an edge only stay two, and are both asked)
+            var part = new int[leaves.Count];
+            for (int i = 0; i < part.Length; ++i) part[i] = i;
+            join_parts(root, part);
+            for (int i = 0; i < part.Length; ++i) part[i] = ExactMeshArrangement.find_root(part, i);
+
+            var met = new int[leaves.Count];
+            int bad = 0;
+            int[] triangles = result.TriangleIndices().ToArray();
+            gParallel.ForRange(triangles.Length, (i) => {
+                if (Volatile.Read(ref bad) != 0 || cancel.IsCancellationRequested)
+                    return;
+                Vector3d a = default, b = default, c = default;
+                result.GetTriVertices(triangles[i], ref a, ref b, ref c);
+                if (meets_core(root, a, b, c, result.GetTriBounds(triangles[i]), part, met))
+                    Volatile.Write(ref bad, 1);
+            });
+            if (cancel.IsCancellationRequested)
+                return true;
+            if (bad != 0)
+                return false;
+            var asked = new List<int>();
+            for (int i = 0; i < part.Length; ++i)
+                if (met[part[i]] == 0 && (part[i] == i || leaves[i].State == Outside))
+                    asked.Add(i);
+            if (asked.Count == 0)
+                return true;
+            // (the fast sum is off by up to 1 at a point almost on a face: the full sum confirms)
+            var tree = new DMeshAABBTree3(result, true);
+            tree.FastWindingNumber(Vector3d.Zero);
+            var held = new int[leaves.Count];      // (per part: 1 not in the solid, 2 in it; 0: it has a triangle, or is right)
+            gParallel.ForRange(asked.Count, (k) => {
+                int i = asked[k];
+                if (part[i] != i || cancel.IsCancellationRequested)
+                    return;
+                Node n = leaves[i];
+                double w = tree.FastWindingNumber(n.Center);
+                if (Math.Abs(w - Math.Round(w)) > 0.1)
+                    w = tree.WindingNumber(n.Center);
+                held[i] = w >= 0.5 ? 2 : 1;
+                bool? right = n.State == Inside ? inside : byMesh(n.Center);
+                if (right != null && right.Value != (held[i] == 2))
+                    Volatile.Write(ref bad, 1);
+                if (right != null)
+                    held[i] = 0;
+            });
+            gParallel.ForRange(asked.Count, (k) => {
+                Node n = leaves[asked[k]];
+                if (held[part[asked[k]]] != 0 && Volatile.Read(ref bad) == 0 && cancel.IsCancellationRequested == false && solid(n.Center) != (held[part[asked[k]]] == 2))
+                    Volatile.Write(ref bad, 1);
+            });
+            return bad == 0 || cancel.IsCancellationRequested;
+        }
+
+        // whether the triangle meets a cell of the core; marks the parts of the rest that it meets
+        static bool meets_core(Node n, in Vector3d a, in Vector3d b, in Vector3d c, in AxisAlignedBox3d box, int[] part, int[] met)
+        {
+            if (box.Min.x > n.Center.x + n.Half || box.Min.y > n.Center.y + n.Half || box.Min.z > n.Center.z + n.Half
+                || box.Max.x < n.Center.x - n.Half || box.Max.y < n.Center.y - n.Half || box.Max.z < n.Center.z - n.Half)
+                return false;
+            if (n.State == Outside && Volatile.Read(ref met[part[n.Part]]) != 0)
+                return false;
+            if (gs.WindingNumberOctree.TriangleBoxOverlap(a - n.Center, b - n.Center, c - n.Center, n.Half) == false)
+                return false;
+            if (n.State == Inside)
+                return true;
+            if (n.State == Outside) {
+                Volatile.Write(ref met[part[n.Part]], 1);
+                return false;
+            }
+            foreach (Node child in n.Children)
+                if (meets_core(child, a, b, c, box, part, met))
+                    return true;
+            return false;
+        }
+
+        // joins the leaves of one kind that share a part of a face (axis: the bit of the children)
+        static void join_parts(Node n, int[] part)
+        {
+            if (n.State != Mixed)
+                return;
+            for (int i = 0; i < 8; ++i) {
+                join_parts(n.Children[i], part);
+                for (int axis = 1; axis < 8; axis *= 2)
+                    if ((i & axis) == 0)
+                        join_across(n.Children[i], n.Children[i | axis], axis, part);
+            }
+        }
+
+        static void join_across(Node low, Node high, int axis, int[] part)
+        {
+            if (low.State != Mixed && high.State != Mixed) {
+                if (low.State == high.State) {
+                    int a = ExactMeshArrangement.find_root(part, low.Part), b = ExactMeshArrangement.find_root(part, high.Part);
+                    if (a != b)
+                        part[Math.Max(a, b)] = Math.Min(a, b);
+                }
+                return;
+            }
+            for (int i = 0; i < 8; ++i)
+                if ((i & axis) == 0)
+                    join_across(low.State == Mixed ? low.Children[i | axis] : low, high.State == Mixed ? high.Children[i] : high, axis, part);
         }
 
         int state_of(Node n)

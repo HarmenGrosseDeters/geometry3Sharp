@@ -1083,6 +1083,8 @@ namespace g3
         /// or empty, that was wrong, and Compute starts again without (CoreFellBack)
         /// </summary>
         internal Func<int, Func<Vector3d, Vector3d, int>> CoverCore;
+        /// <summary> with CoverCore: whether the result, closed and before its rounding, is right although the core was left out. If not, Compute starts again without too </summary>
+        internal Func<DMesh3, bool> CoreAgrees;
         /// <summary> of the last Compute: ExactMeshArrangement.UsedCore and CoreCulled, of the run whose result it returned, and whether a run before it was given up </summary>
         internal bool UsedCore, CoreFellBack;
         internal int CoreCulled;
@@ -1526,7 +1528,7 @@ namespace g3
             }
             currentPrepared = prepared;
             Result = assemble(keep, flip);
-            if (UsedCore && Result.IsClosed() == false && Cancellation.IsCancellationRequested == false)
+            if (UsedCore && (Result.IsClosed() == false || CoreAgrees is not null && CoreAgrees(Result) == false) && Cancellation.IsCancellationRequested == false)
                 return compute_without_core();
             if (RecordCertificate)
                 CertificateAssembled = new DMesh3(Result, false, MeshComponents.None);

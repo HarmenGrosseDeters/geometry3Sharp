@@ -231,121 +231,43 @@ namespace gs
 
         /// <summary>
         /// where the covered lines are left out, also what is nearer to the input than this part of the distance, in cells of Distance / CoreCells (up to / MinCoreCells, or none, where the pairs of triangles are few): the offset polyhedra cover it (where they leave a
-        /// gap the result is not closed, and the boolean runs again without). 0: off
+        /// gap the check of the result sees it, DistanceCore.Agrees, and the boolean runs again without). 0: off
         /// </summary>
         internal double CoreFraction = DefaultCoreFraction;
         internal const double DefaultCoreFraction = 0.992, CoreCells = 8, MinCoreCells = 3;
         internal double CoreNodesPerPair = DistanceCore.NodesPerPair;
-        /// <summary> of the last Compute: no core, because a point next to the input that the offset covers is in no polyhedron </summary>
-        internal bool CorePolyhedronMissing;
         /// <summary> of the last Compute: ExactMeshBoolean.CoreCulled and CoreFellBack </summary>
         internal int CoreCulled;
         internal bool CoreFellBack;
 
-        // Whether the points at half the distance and at reach (of the core) over every face, edge and vertex of the input, on the side of the offset, are in the input or a polyhedron (Inward:
-        // outside the input or in one). All of them are nearer than the distance, so one that is not shows a polyhedron that is missing. (At reach: a second shell close by covers the points at
-        // half the distance too; what its polyhedra leave uncovered in the core shows only near the core's end.) What a missing polyhedron leaves open can lie in the core as a whole, and then
-        // the result is closed without it: a shell is gone, or a hollow filled. In doubles: a wrong answer needs a sum of winding numbers that is off by 0.5. False too when cancelled
-        internal static bool covered_next_to_every_feature(DMesh3 input, DMesh3 polyhedra, double d, double reach, OffsetModes mode, CancellationToken cancel = default)
+        // the core of the offset for the boolean (section 7a of the note), and the check of its result
+        void use_core(ExactMeshBoolean booleanOp, DMesh3 workMesh, DMesh3 polyhedra, double dWork)
         {
-            var normals = new Vector3d[input.MaxTriangleID];
-            foreach (int tid in input.TriangleIndices())
-                normals[tid] = input.GetTriNormal(tid);
-            var points = new List<Vector3d>();
-            void add(Vector3d p, Vector3d n)
-            {
-                if (n.Normalize() < 1e-6)
-                    return;
-                if (mode != OffsetModes.Inward) {
-                    points.Add(p + 0.5 * d * n);
-                    points.Add(p + reach * n);
+            DistanceCore core = null;
+            booleanOp.CoverCore = (pairs) => {
+                core = DistanceCore.Create(workMesh, CoreFraction * dWork, dWork / CoreCells, dWork / MinCoreCells, CoreNodesPerPair * pairs, Cancellation);
+                return core == null ? null : core.Ask;
+            };
+            booleanOp.CoreAgrees = (result) => {
+                var inInput = new Lazy<DMeshAABBTree3>(() => winding_tree(workMesh));
+                var inPolyhedra = new Lazy<DMeshAABBTree3>(() => winding_tree(polyhedra));
+                bool contains(DMeshAABBTree3 tree, Vector3d p)
+                {
+                    double w = tree.FastWindingNumber(p);
+                    return (Math.Abs(w - Math.Round(w)) > 0.1 ? tree.WindingNumber(p) : w) >= 0.5;
                 }
-                if (mode != OffsetModes.Outward) {
-                    points.Add(p - 0.5 * d * n);
-                    points.Add(p - reach * n);
-                }
-            }
-            // (where the faces are flat there is no polyhedron for the edge or vertex, only the walls between those of the faces)
-            bool flat(int s, int t) => (normals[s] - normals[t]).LengthSquared < 1e-12;
-            foreach (int tid in input.TriangleIndices())
-                add(input.GetTriCentroid(tid), normals[tid]);
-            foreach (int eid in input.EdgeIndices()) {
-                Index2i t = input.GetEdgeT(eid);
-                if (t.b != DMesh3.InvalidID && flat(t.a, t.b) == false)
-                    add(input.GetEdgePoint(eid, 0.5), normals[t.a] + normals[t.b]);
-            }
-            foreach (int vid in input.VertexIndices()) {
-                Vector3d n = Vector3d.Zero;
-                int first = DMesh3.InvalidID;
-                bool all = true;
-                foreach (int tid in input.VtxTrianglesItr(vid)) {
-                    first = first == DMesh3.InvalidID ? tid : first;
-                    all = all && flat(first, tid);
-                    n += normals[tid];
-                }
-                if (all == false)
-                    add(input.GetVertex(vid), n);
-            }
-            // behind all planes of one closed polyhedron, as almost every point is (the cells of bisector caps are built from parts that are open by themselves)
-            var components = new MeshConnectedComponents(polyhedra);
-            components.FindConnectedT();
-            var closed = new List<int[]>(components.Count);
-            var boxes = new List<AxisAlignedBox3d>(components.Count);
-            foreach (MeshConnectedComponents.Component part in components) {
-                if (Array.Exists(part.Indices, polyhedra.IsBoundaryTriangle))
-                    continue;
-                closed.Add(part.Indices);
-                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
-                foreach (int tid in part.Indices)
-                    box.Contain(polyhedra.GetTriBounds(tid));
-                boxes.Add(box);
-            }
-            var tree = new TriangleBoxTree(boxes);
-            var left = new bool[points.Count];
-            gParallel.ForRange(points.Count, (i) => {
-                if (cancel.IsCancellationRequested)
-                    return;
-                Vector3d p = points[i];
-                bool found = false;
-                tree.Query(new AxisAlignedBox3d(p), (k) => {
-                    if (found)
-                        return;
-                    foreach (int tid in closed[k]) {
-                        Vector3d a = default, b = default, c = default;
-                        polyhedra.GetTriVertices(tid, ref a, ref b, ref c);
-                        Vector3d n = (b - a).Cross(c - a);
-                        if (!((p - a).Dot(n) <= -1e-9 * d * n.Length))
-                            return;
-                    }
-                    found = true;
-                });
-                left[i] = found == false;
-            });
-            if (cancel.IsCancellationRequested)
-                return false;
-            var rest = new List<Vector3d>();
-            for (int i = 0; i < left.Length; ++i)
-                if (left[i])
-                    rest.Add(points[i]);
-            if (rest.Count == 0)
-                return true;
-            // the others by the winding numbers. The fast sum is off by up to 1 at a point almost on a face: the full sum confirms an open point
-            var inPolyhedra = new DMeshAABBTree3(polyhedra, true);
-            var inInput = new DMeshAABBTree3(input, true);
-            inPolyhedra.FastWindingNumber(Vector3d.Zero);       // (builds the caches)
-            inInput.FastWindingNumber(Vector3d.Zero);
-            bool covered(Vector3d p, bool fast)
-            {
-                if (mode != OffsetModes.DoubleSided && ((fast ? inInput.FastWindingNumber(p) : inInput.WindingNumber(p)) >= 0.5) == (mode == OffsetModes.Outward))
-                    return true;
-                return (fast ? inPolyhedra.FastWindingNumber(p) : inPolyhedra.WindingNumber(p)) >= 0.5;
-            }
-            int open = 0;
-            gParallel.ForRange(rest.Count, (i) => {
-                if (Volatile.Read(ref open) == 0 && cancel.IsCancellationRequested == false && covered(rest[i], true) == false && covered(rest[i], false) == false)
-                    Interlocked.Exchange(ref open, 1);
-            });
-            return open == 0 && cancel.IsCancellationRequested == false;
+                return core.Agrees(result, Mode != OffsetModes.Inward,
+                    (p) => Mode != OffsetModes.DoubleSided && contains(inInput.Value, p) == (Mode == OffsetModes.Outward) ? Mode == OffsetModes.Outward : (bool?)null,
+                    (p) => contains(inPolyhedra.Value, p) == (Mode != OffsetModes.Inward), Cancellation);
+            };
+        }
+
+        // (with the caches of the fast winding numbers built, for questions from several threads)
+        static DMeshAABBTree3 winding_tree(DMesh3 mesh)
+        {
+            var tree = new DMeshAABBTree3(mesh, true);
+            tree.FastWindingNumber(Vector3d.Zero);
+            return tree;
         }
 
         const int MaxOverlapPairs = 20000000;
@@ -881,7 +803,7 @@ namespace gs
             UsedCellGraph = false;
             UsedCoveredLines = false;
             CoreCulled = 0;
-            CoreFellBack = CorePolyhedronMissing = false;
+            CoreFellBack = false;
             BoxOverlapsCubed = Crossings = DeepOverlapsCubed = DeepCrossings = 0;
             BooleanPatches = 0;
             BooleanPieces = 0;
@@ -1968,11 +1890,7 @@ namespace gs
                     booleanOp.CoversMayBeNegative = nonPositivePolyhedron;
                     // (at an open rim the offset ends flat, nearer than the distance)
                     if (CoreFraction > 0 && hasOpenOrOddEdge == false)
-                        booleanOp.CoverCore = (pairs) => {
-                            Func<Vector3d, Vector3d, int> core = DistanceCore.Create(workMesh, CoreFraction * dWork, dWork / CoreCells, dWork / MinCoreCells, CoreNodesPerPair * pairs, Cancellation);
-                            CorePolyhedronMissing = core != null && covered_next_to_every_feature(workMesh, combined, dWork, Math.Min(CoreFraction, DefaultCoreFraction) * dWork, Mode, Cancellation) == false;
-                            return CorePolyhedronMissing ? null : core;
-                        };
+                        use_core(booleanOp, workMesh, combined, dWork);
                 }
             }
             PiecesStageHook?.Invoke(workMesh, combined);
