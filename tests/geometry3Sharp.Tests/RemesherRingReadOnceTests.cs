@@ -118,6 +118,54 @@ namespace geometry3Sharp.Tests
             if (scale == 1) Assert.True(cone > 1000 && cone < all - 1000, $"{cone} of {all}");
         }
 
+        class TurnProbe : Remesher
+        {
+            DMesh3 before;
+            public int Collapses, Turned;
+            public TurnProbe(DMesh3 m) : base(m)
+            {
+                before = new DMesh3(m);
+                EnableSplits = EnableFlips = EnableSmoothing = false;
+            }
+            protected override void OnEdgeCollapse(int edgeID, int va, int vb, DMesh3.EdgeCollapseInfo info)
+            {
+                Collapses++;
+                foreach (int t in mesh.VtxTrianglesItr(va)) {
+                    Vector3d o = Normal(before, t), n = Normal(mesh, t);
+                    if (o.Dot(n) < (0.93969262078590838 - 1e-9) * o.Length * n.Length) { Turned++; break; }
+                }
+                before = new DMesh3(mesh);
+            }
+            static Vector3d Normal(DMesh3 m, int t)
+            {
+                Vector3d a = m.GetTriVertex(t, 0);
+                return (m.GetTriVertex(t, 1) - a).Cross(m.GetTriVertex(t, 2) - a);
+            }
+        }
+
+        // a vertex on a knife edge stays and the one beside it goes: that is another collapse than the one that was tested first, so it needs its own test
+        [Fact]
+        public void TheOtherDirectionAtAKnifeEdge_IsTestedToo()
+        {
+            int collapses = 0;
+            for (int seed = 0; seed < 20; ++seed) {
+                var rng = new Random(seed);
+                DMesh3 m = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 0.8, 0.02)), EdgeVertices = 7, NoSharedVertices = false }.Generate().MakeDMesh();
+                foreach (int v in m.VertexIndices()) {
+                    Vector3d p = m.GetVertex(v);
+                    // (a wedge: its thin side is a knife edge)
+                    m.SetVertex(v, new Vector3d(p.x, p.y, p.z * (1.01 - p.x) * 8) + 0.03 * new Vector3d(rng.NextDouble() - 0.5, rng.NextDouble() - 0.5, 0.3 * rng.NextDouble()));
+                }
+                var r = new TurnProbe(m) { KeepNarrowGaps = true };
+                r.SetTargetEdgeLength(0.5);
+                for (int k = 0; k < 3; ++k)
+                    r.BasicRemeshPass();
+                collapses += r.Collapses;
+                Assert.True(r.Turned == 0, $"seed {seed}: {r.Turned} of {r.Collapses}");
+            }
+            Assert.True(collapses > 100, collapses.ToString());
+        }
+
         // a third triangle on both ends of the edge (the collapse is not allowed) is seen from the ring as well
         [Theory]
         [InlineData(0)]
