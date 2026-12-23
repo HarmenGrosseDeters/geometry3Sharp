@@ -101,7 +101,6 @@ namespace geometry3Sharp.Tests
         // ---- the roofs of LoweredSaddle ----
 
         static IList<IList<IList<Vector3d>>> OneToTwo() => Slices(Sl(Disc(48, 4, 0)), Sl(Disc(24, 1.6, 1, -2.2), Disc(24, 1.6, 1, 2.2)));
-        static IList<IList<IList<Vector3d>>> OneToTwoToOne() => Slices(Sl(Disc(48, 4, 0)), Sl(Disc(24, 1.6, 1, -2.2), Disc(24, 1.6, 1, 2.2)), Sl(Disc(48, 4, 2)));
 
         [Fact]
         public void ARoofMesherThatRejectsItsInput_LeavesTheGroupToTheBridgedComposite()
@@ -124,14 +123,15 @@ namespace geometry3Sharp.Tests
         public void TwoRoofsThatShareAChord_DoNotFormAManifold_AndTheStackIsBuiltWithoutThem()
         {
             // the roofs of the two slabs hold the same chord of the middle slice's gap: the second triangle does not fit
-            var options = new ContourLoftStack { CapEnds = true, LoweredSaddle = true, SaddleMesher = new QualityMesh2 { MinAngle = 0 } };
-            var roofs = Run(options, OneToTwoToOne(), roofs: true);
+            var options = new ContourLoftStack { CapEnds = true, LoweredSaddle = true };
+            IList<IList<IList<Vector3d>>> Squares() => Slices(Sl(Disc(4, 4, 0)), Sl(Disc(4, 1.6, 1, -1.7), Disc(4, 1.6, 1, 1.7)), Sl(Disc(4, 4, 2)));
+            var roofs = Run(options, Squares(), roofs: true);
             Assert.Equal(ContourLoftStackStatus.BandFailed, roofs.Status);
             Assert.Equal("the pieces do not form a manifold (a triangle does not fit)", roofs.Reason);
             Assert.Null(roofs.Mesh);
             // the caller builds the stack again without them
-            var r = options.Compute(OneToTwoToOne());
-            var plain = new ContourLoftStack { CapEnds = true }.Compute(OneToTwoToOne());
+            var r = options.Compute(Squares());
+            var plain = new ContourLoftStack { CapEnds = true }.Compute(Squares());
             Assert.Equal(ContourLoftStackStatus.Success, r.Status);
             Assert.Equal(ContourLoftStackHolesTests.Digest(plain.Mesh), ContourLoftStackHolesTests.Digest(r.Mesh));
         }

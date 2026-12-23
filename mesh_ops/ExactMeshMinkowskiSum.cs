@@ -151,6 +151,8 @@ namespace g3
         public Dictionary<string, long> Counts { get; private set; } = new Dictionary<string, long>();
         /// <summary>Per-phase wall timings in milliseconds.</summary>
         public Dictionary<string, long> PhaseMilliseconds { get; private set; } = new Dictionary<string, long>();
+        // tests: the comparer of PhaseMilliseconds in the next Compute (as in ExactMeshBoolean)
+        internal IEqualityComparer<string> PhaseNamesForTests;
 
         internal ExactRational ExactVolumeRational { get; private set; } = ExactRational.Zero;
         internal ExactRational RoundedVolumeRational { get; private set; } = ExactRational.Zero;
@@ -198,7 +200,7 @@ namespace g3
             ExactVolumeRational = ExactRational.Zero;
             RoundedVolumeRational = ExactRational.Zero;
             Counts = new Dictionary<string, long>();
-            PhaseMilliseconds = new Dictionary<string, long>();
+            PhaseMilliseconds = new Dictionary<string, long>(PhaseNamesForTests);
             CommonScaleExp = 0;
             TotalCenterShift = ExactInt3.Zero;
             ExactOrient3dCalls = 0;

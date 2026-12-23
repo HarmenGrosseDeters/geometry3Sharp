@@ -110,14 +110,14 @@ namespace geometry3Sharp.Tests
                 DMesh3 start = Invariance.Transformed(With(solid, at), s);
                 Edit e = edit;
                 e.P = s.Apply(edit.P); e.Q = s.Apply(edit.Q);
-                Assert.Equal("", ThinPartCases.WrongPlaces(start));
+                Assert.Equal("", ExactPlaces.Wrong(start));
 
                 // without the check the edit is made and the part is inside
                 var jumped = new DMesh3(start);
                 MeshRoundingRepair r = Apply(jumped, e, true);
                 Assert.True(r.ScriptAccepted[0], s.Name);
                 Assert.Equal(0, r.PartJumpsRefused);
-                Assert.NotEqual("", ThinPartCases.WrongPlaces(jumped));
+                Assert.NotEqual("", ExactPlaces.Wrong(jumped));
 
                 var kept = new DMesh3(start);
                 r = Apply(kept, e, false);
@@ -149,10 +149,10 @@ namespace geometry3Sharp.Tests
         {
             bool hollow = z == -0.2;
             DMesh3 m = With(Fan(-Depth), new Vector3d(x, y, z), hollow);
-            Assert.Equal("", ThinPartCases.WrongPlaces(m));
+            Assert.Equal("", ExactPlaces.Wrong(m));
             MeshRoundingRepair r = Apply(m, new Edit { Kind = Kind.Move, A = 5, P = new Vector3d(0, 0, to) }, false);
             Assert.Equal(!stops, r.ScriptAccepted[0]);
-            Assert.Equal("", ThinPartCases.WrongPlaces(m));
+            Assert.Equal("", ExactPlaces.Wrong(m));
         }
 
         // a hollow space right under the top: a move of the top down past it would leave it outside
@@ -160,11 +160,11 @@ namespace geometry3Sharp.Tests
         public void AHollowSpace_IsNotLeftOutside()
         {
             DMesh3 m = With(Fan(0), Under, true);
-            Assert.Equal("", ThinPartCases.WrongPlaces(m));
+            Assert.Equal("", ExactPlaces.Wrong(m));
             var edit = new Edit { Kind = Kind.Move, A = 5, P = new Vector3d(0, 0, -Depth) };
             Assert.False(Apply(new DMesh3(m), edit, false).ScriptAccepted[0]);
             Assert.True(Apply(m, edit, true).ScriptAccepted[0]);
-            Assert.NotEqual("", ThinPartCases.WrongPlaces(m));
+            Assert.NotEqual("", ExactPlaces.Wrong(m));
         }
 
         // the part crosses the top (as the rounding can make it): the move to its right side is made, the one to its wrong side is not. A move that leaves
@@ -257,7 +257,7 @@ namespace geometry3Sharp.Tests
             Assert.True(b.Compute(), b.Status + " " + b.Error);
             Assert.True(b.RoundingClean);
             Assert.Equal(1, b.Rounding.RemovedComponents);
-            Assert.Equal("", ThinPartCases.WrongPlaces(b.Result));
+            Assert.Equal("", ExactPlaces.Wrong(b.Result));
         }
 
         // the same where the part crosses the surface and its last corner on the right side would go
@@ -269,7 +269,7 @@ namespace geometry3Sharp.Tests
             Assert.True(b.Compute(), b.Status + " " + b.Error);
             Assert.True(b.RoundingClean);
             Assert.Equal(0, b.Rounding.PartJumpsRefused);
-            Assert.Equal("", ThinPartCases.WrongPlaces(b.Result));
+            Assert.Equal("", ExactPlaces.Wrong(b.Result));
         }
 
         // the part crosses the top and its own corner moves (6 to 9 are the corners of the tetrahedron, 6 the lowest, 9 the highest): the last corner on
@@ -456,13 +456,13 @@ namespace geometry3Sharp.Tests
                         return m;
                     }
                     DMesh3 without = Run(true, Similarity.Identity, out int crossings);
-                    if (crossings == 0 && ThinPartCases.WrongPlaces(without) != "")
+                    if (crossings == 0 && ExactPlaces.Wrong(without) != "")
                         ++wrong;
                     DMesh3 with = Run(false, Similarity.Identity, out crossings);
                     if (crossings > 0)
                         continue;
                     ++repaired;
-                    Assert.Equal("", ThinPartCases.WrongPlaces(with));
+                    Assert.Equal("", ExactPlaces.Wrong(with));
                     foreach (Similarity s in Similarity.All().Where(x => x.IsExact)) {
                         DMesh3 scaled = Run(false, s, out crossings);
                         Assert.Equal(0, crossings);

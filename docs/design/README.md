@@ -52,6 +52,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [EXACT_BOOLEAN_OWN_MESH_CERTIFICATE.md](EXACT_BOOLEAN_OWN_MESH_CERTIFICATE.md) | Own-mesh open classification: footprint filter (B1) versus per-triangle certificate (B2), ranked |
 | [EXACT_IMPRINT.md](EXACT_IMPRINT.md) | Exact surface imprinting (`ExactMeshImprint`) without classification |
 | [EXACT_MESH_PARTITION.md](EXACT_MESH_PARTITION.md) | Patch cell-graph DFS (`4A-1`) & multi-material cellular complexes (`2B` `ExactMeshPartition`, Policy R2 coupled rounding) |
+| [SOLID_FRACTURE.md](SOLID_FRACTURE.md) | Breaking a solid into pieces that fit (`SolidFracture`): cell construction, why there are no gaps, registered checks and real-data results |
 | [EXACT_PARTITION_COUPLED_ROUNDING.md](EXACT_PARTITION_COUPLED_ROUNDING.md) | Complex-aware coupled rounding escalation in `ExactMeshPartition` (on by default, public `EnableCoupledEscalation` opt-out): ablation (`B0`–`B3`, no LP, no cap flips), blind verification, and Tier-L non-inversion, drift, anti-tunneling & termination proofs |
 | [TOLERANCE_BAND_BOOLEAN.md](TOLERANCE_BAND_BOOLEAN.md) | Certified 3-valued tolerance-band / interval-solid booleans (`ToleranceBandBoolean`) via `ExactMeshPartition`, supervaluation + Kleene `K_3` fallback cap, surface-profile scope, and `#2080` dual baseline |
 | [EXACT_MINKOWSKI_SUM.md](EXACT_MINKOWSKI_SUM.md) | Exact 3D Minkowski sum (`ExactMeshMinkowskiSum`): Path 1 convex⊕convex (exact integer 3D Quickhull) and Path 2b general⊕convex (coplanar convex patch sweep + `ExactMeshBoolean` union), pre/post-rounding volumes, support & membership oracles |
@@ -122,6 +123,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 |---|---|
 | [QUADTREE2D_SPEC.md](QUADTREE2D_SPEC.md) | Clean-room behavioral specification for `LooseQuadtree2d` & typed adapters |
 | [MESHING2D_SPEC.md](MESHING2D_SPEC.md) | Clean-room behavioral specification for 2D meshing |
+| [STRAIGHT_SKELETON_2D.md](STRAIGHT_SKELETON_2D.md) | Exact 2D straight skeleton (`StraightSkeleton2d`, `StraightSkeleton2dKernel`) and closed 3D roof / bevel generator (`PolygonRoofGenerator`): method, Felkel-Obdržálek bugs, exact radical bounds, independent judge, and 200-section Thingi10K results (#3421) |
 | [GAME_GEOMETRY_2D.md](GAME_GEOMETRY_2D.md) | 2D game features (convex partition, shortest paths, visibility polygon, Voronoi fracture): what was built, and the plan behind it with class map, oracles and real data |
 | [MESHING2D_PLAN.md](MESHING2D_PLAN.md) | 2D meshing staged implementation plan and handover |
 | [DELAUNAY2_DWYER_MERGE.md](DELAUNAY2_DWYER_MERGE.md) | Option C (#2220 Phase 2) Dwyer (1987) / Guibas & Stolfi (1985) seam merge proof note: Delaunay validity, Euler slot invariant, tie/degeneracy rules, worst-case guard, and determinism |

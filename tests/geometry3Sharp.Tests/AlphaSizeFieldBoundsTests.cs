@@ -101,19 +101,28 @@ namespace geometry3Sharp.Tests
             Assert.True(Math.Abs(v - expected) <= 1e-12 * expected, $"{v:R} vs {expected:R}");
         }
 
-        [Fact]
-        public void SizeField_WindowBeyondTheGrid_FallsBackToTheFullScanWithoutHanging()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+AlphaSizeFieldBoundsTests.`) still select them
+        public class WallClock
         {
-            // a query window of more than 2^53 cells per axis: the grid walk would not end in any useful time, the full scan must run
-            double slope = ExactPoint3.ScaleB(1.0, -1023);
-            var f = new AlphaSizeField(new[] { Vector3d.Zero }, new[] { 1.0 }, 2.5, 1.0, slope);
-            Vector3d q = new Vector3d(-ExactPoint3.ScaleB(1.0, 1023), 0, 0);
-            int visited = -1;
-            double v = 0;
-            Task t = Task.Run(() => { v = f.At(q, out visited); });
-            Assert.True(t.Wait(TimeSpan.FromSeconds(5)), "At did not return: the full-scan fallback for wide query windows is missing");
-            Assert.Equal(2.0, v, 12);
-            Assert.Equal(1, visited);
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class AlphaSizeFieldBoundsTests
+            {
+                [Fact]
+                public void SizeField_WindowBeyondTheGrid_FallsBackToTheFullScanWithoutHanging()
+                {
+                    // a query window of more than 2^53 cells per axis: the grid walk would not end in any useful time, the full scan must run
+                    double slope = ExactPoint3.ScaleB(1.0, -1023);
+                    var f = new AlphaSizeField(new[] { Vector3d.Zero }, new[] { 1.0 }, 2.5, 1.0, slope);
+                    Vector3d q = new Vector3d(-ExactPoint3.ScaleB(1.0, 1023), 0, 0);
+                    int visited = -1;
+                    double v = 0;
+                    Task t = Task.Run(() => { v = f.At(q, out visited); });
+                    Assert.True(t.Wait(TimeSpan.FromSeconds(5)), "At did not return: the full-scan fallback for wide query windows is missing");
+                    Assert.Equal(2.0, v, 12);
+                    Assert.Equal(1, visited);
+                }
+            }
         }
 
         static double BruteAt(Vector3d[] pos, double[] aj, double a0, double aMin, double slope, Vector3d q)
