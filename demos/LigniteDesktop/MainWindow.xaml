@@ -724,6 +724,12 @@
                     <Border x:Name="HudFpsBadge" Width="485" Background="#162032" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="7,2" Margin="0,0,8,0" VerticalAlignment="Center">
                         <TextBlock x:Name="HudFpsText" Text="FPS: -- | Frame: -- ms | Sim: -- ms" FontFamily="Consolas" FontWeight="Bold" FontSize="11.5" Foreground="#34D399" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                     </Border>
+                    <TextBlock Text="1 m terrain:" FontSize="11" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,4,0" />
+                    <ComboBox x:Name="HudFineRadiusBox" SelectedIndex="0" FontSize="11" Margin="0,0,8,0" VerticalAlignment="Center" SelectionChanged="FineRadius_Changed" ToolTip="Half width of the terrain drawn with 1 m spacing around the view centre. Larger costs frame rate.">
+                        <ComboBoxItem Content="64 m" Tag="64" />
+                        <ComboBoxItem Content="128 m" Tag="128" />
+                        <ComboBoxItem Content="256 m" Tag="256" />
+                    </ComboBox>
                     <Button x:Name="HudCopyTraceBtn" Content="Copy Trace" Padding="7,2" Margin="0,0,10,0" FontSize="11" Background="#1E293B" Foreground="#CBD5E1" BorderBrush="#475569" BorderThickness="1" Click="CopyPerfTrace_Click" />
                     <TextBlock x:Name="HudBunkerText" Width="320" Text="Gate: Idle · Bunker: 0 t" FontFamily="Consolas" FontSize="11.5" Foreground="#38BDF8" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </WrapPanel>

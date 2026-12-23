@@ -1123,7 +1123,10 @@ float4 PSMain(PSIn i) : SV_TARGET
         /// <summary> Draw triangle wireframe over the 3D scan surface overlay </summary>
         public bool ShowScanWireframe = true;
 
-        ID3D11Buffer _centerVB, _centerIB, _ringIB;
+        ID3D11Buffer _centerVB, _centerIB, _ringVB, _ringIB;
+        /// <summary>Half width of the 1 m terrain mesh around the focus in metres: 64, 128 or 256. Applied at the next frame.</summary>
+        public int FineRadius = ClipmapLayout.DefaultFineRadius;
+        int _builtFineRadius;
         int _centerIndices, _ringIndices;
 
         ID3D11Texture2D _heightArray;
@@ -2498,30 +2501,46 @@ float4 PSMain(PSIn i) : SV_TARGET
 
         void BuildClipmapMeshes()
         {
-            const int N = 128, H = N / 2, HoleIn = N / 4 + 2, HoleOut = 3 * N / 4 - 2;   // the hole is 2 cells smaller than the finer ring: they overlap, no cracks
-            var verts = new Vector2[(N + 1) * (N + 1)];
-            for (int y = 0; y <= N; ++y)
-                for (int x = 0; x <= N; ++x)
-                    verts[y * (N + 1) + x] = new Vector2(x - H, y - H);
-
-            var cIdx = new List<uint>(N * N * 6);
+            const int N = ClipmapLayout.RingCells, HoleIn = N / 4 + 2, HoleOut = 3 * N / 4 - 2;   // the hole is 2 cells smaller than the finer ring: they overlap, no cracks
             var rIdx = new List<uint>(N * N * 6);
-            for (int y = 0; y < N; ++y) {
-                for (int x = 0; x < N; ++x) {
-                    uint i00 = (uint)(y * (N + 1) + x);
-                    uint i10 = i00 + 1, i01 = i00 + (N + 1), i11 = i01 + 1;
-                    cIdx.Add(i00); cIdx.Add(i10); cIdx.Add(i11);
-                    cIdx.Add(i00); cIdx.Add(i11); cIdx.Add(i01);
-                    if (x >= HoleIn && x < HoleOut && y >= HoleIn && y < HoleOut) continue;
-                    rIdx.Add(i00); rIdx.Add(i10); rIdx.Add(i11);
-                    rIdx.Add(i00); rIdx.Add(i11); rIdx.Add(i01);
-                }
-            }
-            _centerIndices = cIdx.Count;
+            for (int y = 0; y < N; ++y)
+                for (int x = 0; x < N; ++x)
+                    if (x < HoleIn || x >= HoleOut || y < HoleIn || y >= HoleOut) AddCell(rIdx, N, x, y);
             _ringIndices = rIdx.Count;
-            _centerVB = _device.CreateBuffer(verts.AsSpan(), BindFlags.VertexBuffer);
-            _centerIB = _device.CreateBuffer(cIdx.ToArray().AsSpan(), BindFlags.IndexBuffer);
+            _ringVB = _device.CreateBuffer(GridVertices(N).AsSpan(), BindFlags.VertexBuffer);
             _ringIB = _device.CreateBuffer(rIdx.ToArray().AsSpan(), BindFlags.IndexBuffer);
+            BuildCenterMesh();
+        }
+
+        void BuildCenterMesh()
+        {
+            _builtFineRadius = FineRadius;
+            int n = ClipmapLayout.CenterCells(_builtFineRadius);
+            var cIdx = new List<uint>(n * n * 6);
+            for (int y = 0; y < n; ++y)
+                for (int x = 0; x < n; ++x)
+                    AddCell(cIdx, n, x, y);
+            _centerIndices = cIdx.Count;
+            _centerVB?.Dispose(); _centerIB?.Dispose();
+            _centerVB = _device.CreateBuffer(GridVertices(n).AsSpan(), BindFlags.VertexBuffer);
+            _centerIB = _device.CreateBuffer(cIdx.ToArray().AsSpan(), BindFlags.IndexBuffer);
+        }
+
+        static Vector2[] GridVertices(int n)
+        {
+            var verts = new Vector2[(n + 1) * (n + 1)];
+            for (int y = 0; y <= n; ++y)
+                for (int x = 0; x <= n; ++x)
+                    verts[y * (n + 1) + x] = new Vector2(x - n / 2, y - n / 2);
+            return verts;
+        }
+
+        static void AddCell(List<uint> idx, int n, int x, int y)
+        {
+            uint i00 = (uint)(y * (n + 1) + x);
+            uint i10 = i00 + 1, i01 = i00 + (uint)(n + 1), i11 = i01 + 1;
+            idx.Add(i00); idx.Add(i10); idx.Add(i11);
+            idx.Add(i00); idx.Add(i11); idx.Add(i01);
         }
 
         void UploadHeightArray()
@@ -3445,9 +3464,8 @@ float4 PSMain(PSIn i) : SV_TARGET
                 BindSurfaceTextures();
 
                 float maxExtent = (float)Math.Max(_store.WidthMetres, _store.HeightMetres);
-                var steps = new List<float> { 1f };
-                float st = 1f;
-                while (64f * st < maxExtent && steps.Count < 12) { st *= 2f; steps.Add(st); }
+                if (_builtFineRadius != FineRadius) BuildCenterMesh();
+                var steps = ClipmapLayout.Steps(_builtFineRadius, maxExtent);
 
                 for (int li = steps.Count - 1; li >= 0; --li) {
                     float step = steps[li];
@@ -3466,7 +3484,7 @@ float4 PSMain(PSIn i) : SV_TARGET
                         TexMeta = new Vector4(OrthoPhotoEnabled && _orthoSRV != null ? 1f : 0f, MaterialsEnabled && _matSRV != null ? 1f : 0f, AerialDerivedMaterials ? 1f : 0f, ClipToOsmBoundary && _clipMaskSRV != null ? 1f : 0f)
                     };
                     _ctx.UpdateSubresource(cb, _terrainCB);
-                    _ctx.IASetVertexBuffer(0, _centerVB, (uint)Marshal.SizeOf<Vector2>());
+                    _ctx.IASetVertexBuffer(0, li == 0 ? _centerVB : _ringVB, (uint)Marshal.SizeOf<Vector2>());
                     if (li == 0) {
                         _ctx.IASetIndexBuffer(_centerIB, Format.R32_UInt, 0);
                         _ctx.DrawIndexed((uint)_centerIndices, 0, 0);
@@ -3768,7 +3786,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             _ovVB?.Dispose(); _ovIB?.Dispose(); _volVB?.Dispose(); _volIB?.Dispose();
             _markVB?.Dispose(); _markIB?.Dispose();
             _pendingSweepVB?.Dispose(); _pendingSweepIB?.Dispose();
-            _centerVB?.Dispose(); _centerIB?.Dispose(); _ringIB?.Dispose();
+            _centerVB?.Dispose(); _centerIB?.Dispose(); _ringVB?.Dispose(); _ringIB?.Dispose();
             _terrainCB?.Dispose(); _meshCB?.Dispose(); _shadowCB?.Dispose(); _cutAtlasCB?.Dispose();
             _rsTerrain?.Dispose(); _rsMesh?.Dispose(); _rsNoCull?.Dispose(); _rsShadow?.Dispose(); _rsCutAtlas?.Dispose(); _rsWire?.Dispose();
             _cutSampler?.Dispose(); _cutTexSRV?.Dispose(); _cutTex?.Dispose();

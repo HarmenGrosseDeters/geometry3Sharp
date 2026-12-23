@@ -2686,6 +2686,13 @@ namespace LigniteDesktop
             return JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
         }
 
+        void FineRadius_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+        {
+            // also raised while the XAML loads, before the viewport exists
+            if (Viewport != null && HudFineRadiusBox.SelectedItem is System.Windows.Controls.ComboBoxItem item)
+                Viewport.FineRadius = int.Parse((string)item.Tag, System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         void CopyPerfTrace_Click(object sender, RoutedEventArgs e)
         {
             try {

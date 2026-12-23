@@ -185,6 +185,27 @@ namespace LigniteDesktop
         De
     }
 
+    /// <summary>Terrain clipmap: a 1 m centre mesh and rings of doubling spacing around it.</summary>
+    public static class ClipmapLayout
+    {
+        public const int RingCells = 128;
+        public const int DefaultFineRadius = 64;
+
+        public static int CenterCells(int fineRadius) => 2 * fineRadius;
+
+        /// <summary>Vertex spacings to draw, centre (1 m) first; rings that lie inside the centre mesh are left out.</summary>
+        public static List<float> Steps(int fineRadius, float maxExtent)
+        {
+            var steps = new List<float> { 1f };
+            float st = 1f;
+            for (int i = 1; RingCells / 2 * st < maxExtent && i < 12; ++i) {
+                st *= 2f;
+                if (RingCells / 2 * st > fineRadius) steps.Add(st);
+            }
+            return steps;
+        }
+    }
+
     /// <summary> the main window's size before it is maximized: the wanted size, cut to the work area of the screen (both in device independent units), so that un-maximizing leaves the title bar on screen </summary>
     public static class WindowFit
     {
