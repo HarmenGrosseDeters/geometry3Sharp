@@ -206,6 +206,23 @@ public class FilledHollowsTests
         Assert.Contains("1 hollow space inside is filled, 3.2 mm3 in all: 3.2 mm3 at (1, 2, 0)", r.Message);
     }
 
+    // two flat hollow spaces above each other, closer than a wall is thick: both are closed, so both are named
+    [Fact]
+    public void HollowsCloseTogetherThatTheThickeningClosesAreAllNamed()
+    {
+        static DMesh3 Plate(Vector3d center, Vector3d half, int n) => Outward(new GridBox3Generator { Box = new Box3d(center, half), EdgeVertices = n, NoSharedVertices = false }.Generate().MakeDMesh());
+        DMesh3 file = Plate(Vector3d.Zero, new Vector3d(30, 30, 0.18), 31);
+        foreach (double z in new[] { -0.06, 0.06 })
+        {
+            DMesh3 hollow = Plate(new Vector3d(1, 2, z), new Vector3d(4, 4, 0.02), 11);
+            hollow.ReverseOrientation();
+            MeshEditor.Append(file, hollow);
+        }
+        PartPreparation.Result r = PartPreparation.Prepare(file);
+        Assert.True(r.Printable, r.Message);
+        Assert.Contains("2 hollow spaces inside are filled, 5.12 mm3 in all", r.Message);
+    }
+
     // a hollow ball with a loose core, and a gap at rounding level: the gap may not stand for the ball
     [Theory]
     [InlineData(false)]

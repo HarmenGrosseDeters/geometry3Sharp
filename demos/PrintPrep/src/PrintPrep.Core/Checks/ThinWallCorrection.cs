@@ -50,7 +50,10 @@ public static class ThinWallCorrection
             reason = PrintableCheck.Judge(input, thick, mmPerUnit: mmPerUnit).Reason;
             if (reason != "") continue;
             // what was closed on the way, by the union of the grown walls and by the offset too (part is clean, so each of its spaces is closed all around)
-            filled.AddRange(FilledHollows.Find(part, thick).Where(s => !filled.Exists(f => f.Center.Distance(s.Center) < wall)));
+            // (what the union left of one of them is the same space; spaces of the part that lie close together are not)
+            List<FilledHollows.Space> closed = FilledHollows.Find(part, thick);
+            filled.RemoveAll(f => closed.Exists(s => s.Center.Distance(f.Center) < wall));
+            filled.InsertRange(0, closed);
             return new Result(thick, "", by) { Filled = filled };
         }
         return new Result(null, reason, "");
