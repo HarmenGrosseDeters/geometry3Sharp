@@ -12,14 +12,16 @@ Each operation is judged strictly against its documented contract (`intersection
 
 - **Conservative (`MeshSweepCollision`, `ContinuousCollision`):**
   - `missed_hit`: ground truth is `hit`, library returns `NoCollision` (worst error — counted separately).
-  - `false_hit`: ground truth is `miss`, library returns `Collision` whose witness violates G3 (`d_inf(NearContactTime) > MinSeparation + 2 * ErrorBound + ToleranceReached`) or returns `IterationLimit` without proving separation.
-  - `false_hit_within_g3` (`g3_fp`): ground truth is `miss`, library returns `Collision` whose witness satisfies G3 (documented conservative false positive).
-  - `wrong_toi`: ground truth is `hit`, library returns `Collision`/`IterationLimit` with `TimeOfImpact > t*`, `TimeOfImpact` out of `[0, 1]`, `NearContactTime < TimeOfImpact`, `NearContactTime` violating G3, or `t* - TimeOfImpact > 1e-4` without a G3-near contact near `TimeOfImpact`.
-  - `refused` / `timeout` / `crash` / `judge_timeout`: `InvalidInput`, wall-clock limit exceeded, non-zero exit/exception, or judge time budget exceeded. Empty/degenerate/uncertain cases never count as `right`.
+  - `false_hit`: ground truth is `miss`, library returns `Collision` whose witness violates G3 (`d_inf(NearContactTime) > MinSeparation + 2 * ErrorBound + ToleranceReached`) or has non-finite / out-of-range `TimeOfImpact` or `NearContactTime` (`not (0 <= TimeOfImpact <= NearContactTime <= 1)`).
+  - `false_hit_within_g3` (`g3_fp`): ground truth is `miss`, library returns `Collision` with valid `[0, 1]` timestamps whose witness satisfies G3 (documented conservative false positive).
+  - `wrong_toi`: ground truth is `hit`, library returns `Collision` with `TimeOfImpact > t*`, `TimeOfImpact` out of `[0, 1]`, `NearContactTime < TimeOfImpact`, `NearContactTime` violating G3, or `t* - TimeOfImpact > 1e-4` without a G3-near contact near `TimeOfImpact`; or returns `IterationLimit` with an invalid or late `TimeOfImpact > t*` (G2 violation).
+  - `refused`: `InvalidInput` on valid finite input, or `IterationLimit` on a proven `miss` or on a proven `hit` whose returned `TimeOfImpact` satisfies G2 (`<= t*`).
+  - `timeout` / `crash` / `judge_timeout` / `judge_uncertain` / `judge_crash`: wall-clock limit exceeded, non-zero exit/exception, judge time budget exceeded, unconverged positive-separation bracket (`width > 1e-6`), or unexpected judge state. Empty, degenerate, and uncertain cases never count as `right`.
 - **Exact (`MeshSweepCollision(ExactCertification = true)`, `ExactContinuousCollision`):**
   - `missed_hit`: true `hit`, library returns `NoCollision`.
   - `false_hit`: true `miss`, library returns `Collision` (zero false positives permitted).
-  - `wrong_toi`: true `hit`, library returns `Collision` with `TimeLo > t*`, `TimeHi < t*`, or `TimeHi - TimeLo > 2 * ulp(t*)`.
+  - `wrong_toi`: true `hit`, library returns `Collision` with non-finite/out-of-range `[TimeLo, TimeHi]`, `TimeLo > t*`, `TimeHi < t*`, or `TimeHi - TimeLo > 2 * ulp(t*)` (checked against the exact algebraic root `t*`).
+  - `refused`: `InvalidInput` or unexpected `IterationLimit` in exact mode.
 - **Static `t = 0` interior piercing (diagnostic):** recorded separately against exact static triangle–triangle intersection (`exact_static_tri_tri_intersect`) because VF/EE CCD only tests vertex–face and edge–edge contacts.
 
 ### Enforced Time Limits
@@ -37,45 +39,48 @@ Each operation is judged strictly against its documented contract (`intersection
 
 The judge shares zero code with `geometry3Sharp` collision or predicate classes:
 
-1. **`judge_ccd.cpp` (C++17, own code):** independent BVH + `K_FINE = 64` fine temporal substeps + 4-level sound outward-rounded dyadic bisection (`1/1024`) + exact static triangle–triangle candidate search (`G3CD v2` binary protocol).
+1. **`judge_ccd.cpp` (C++17, own code):** independent BVH with deterministic `i < j` tie-breaking + `K_FINE = 64` fine temporal substeps + 4-level sound outward-rounded dyadic bisection (`1/1024`) + exact `frexp`/`ldexp` power-of-2 normal rescaling (`rescale_normal_pow2`) to prevent subnormal underflow in SAT separation margins + `max(|s|, |e|)` overflow-safe interval rounding + exact static triangle–triangle candidate search (`G3CD v2` binary protocol).
 2. **`run_group_b.py` (Python + NumPy/SciPy/SymPy, BSD-3-Clause):**
-   - `MinSeparation = 0`: exact `Fraction` integer-polynomial coplanarity + SymPy `CRootOf` / Sturm real-root isolation + exact rational/algebraic barycentric inclusion (`exact_ccd_zero_sep`). Sampling never proves a miss.
-   - `MinSeparation = 1e-3`: sound 1D exact-`Fraction` Lipschitz branch-and-bound + exact-`Fraction` LP vertex enumeration (`independent_ccd_positive_sep`). Sampling never proves a miss.
+   - `MinSeparation = 0`: exact `int`/`Fraction` integer-polynomial coplanarity + SymPy `Poly.factor_list()` and `Poly.intervals()` (Vincent–Collins–Akritas real-root isolation) + exact rational/algebraic barycentric inclusion (`exact_ccd_zero_sep`). Sampling never proves a miss.
+   - `MinSeparation = 1e-3`: sound 1D exact-`Fraction` Lipschitz branch-and-bound + exact-`Fraction` LP vertex enumeration (`independent_ccd_positive_sep`). Sampling never proves a miss; unconverged wide brackets (`width > 1e-6`) fail closed to `judge_uncertain`.
 3. **`selfcheck` (`12/12` passed, run automatically at the start of every `run`):**
    - 2 known canaries (exact dyadic VF hit `t* = 1/4`; irreducible cubic VF hit `8t^3 - t^2 - 9t + 3 = 0`, `t* ≈ 0.341315838`) + 10 planted errors (missed hits, false hits, G3 violations, wrong TOIs, positive-separation errors, and exact bracket errors).
 4. **Unit & verdict-path tests (`test_run_group_b.py`):**
-   - Bare stdlib: `15 passed, 2 skipped` (`python3 -W default -m unittest benchmarks/CollisionThingi/test_run_group_b.py`).
-   - Full dependencies: `17/17 passed` (including `12/12` `selfcheck`).
-5. **Hand-applied verdict & judge mutation check (`22/22` killed, `0` survived):**
-   - Conservative verdict path: `M01` uncertain→right, `M02` invalid→right, `M03` missed hit→right, `M04` `IterationLimit` skips G2, `M05` skips `[0, 1]` range check, `M06` strict G2 allows late TOI, `M07` `NCT < TOI` ignored, `M08` `NCT` G3 check on hit ignored, `M09` loose TOI allows unjustified gap, `M10` miss G3 check flipped.
-   - Exact verdict path: `M11` uncertain→right, `M12` invalid→right, `M13` missed hit→right, `M14` `TimeLo > t*` ignored, `M15` `TimeHi < t*` ignored, `M16` `2 * ulp` width relaxed, `M17` false hit→right.
-   - G3, positive-sep & provenance guards: `M18` G3 distance bound always true, `M19` sweep G3 ignores earliest NCT match, `M20` positive-sep budget exhaustion returns miss, `M21` dirty-tree guard disabled, `M22` mixed-hash summary rejection disabled.
+   - Bare stdlib: `18 passed, 3 skipped` (`python3 -W default -m unittest benchmarks/CollisionThingi/test_run_group_b.py -v`).
+   - Full dependencies: `21/21 passed` (including `12/12` `selfcheck`, wide-bracket/floor-hit positive-sep regressions, fail-closed verdict/provenance tests, CLI `allow_abbrev=False` checks, and subnormal normal rescaling test).
+5. **Hand-applied verdict & judge mutation check (`28/28` killed, `0` survived):**
+   - Conservative verdict path: `M01` uncertain→right, `M02` invalid→right, `M03` missed hit→right, `M04` `IterationLimit` skips G2, `M05` skips `[0, 1]` range check, `M06` strict G2 allows late TOI, `M07` `NCT < TOI` ignored, `M08` `NCT` G3 check on hit ignored, `M09` loose TOI allows unjustified gap, `M10` miss G3 check flipped, `M25` unexpected `true_state` falls through, `M27` false `Collision` skips `[0, 1]` TOI/NCT check.
+   - Exact verdict path: `M11` uncertain→right, `M12` invalid→right, `M13` missed hit→right, `M14` `TimeLo > t*` ignored, `M15` `TimeHi < t*` ignored, `M16` `2 * ulp` width relaxed, `M17` false hit→right, `M26` unexpected `true_state` falls through.
+   - G3, positive-sep & provenance guards: `M18` G3 distance bound always true, `M19` sweep G3 ignores earliest NCT match, `M20` positive-sep budget exhaustion returns miss, `M21` dirty-tree guard disabled, `M22` mixed-hash summary rejection disabled, `M23` wide positive-sep bracket certifies right, `M24` `time_tol=0` drops left half on floor hit, `M28` `_dedup_jsonl` ignores missing/empty provenance keys.
 
 ---
 
-## 3. Provenance & Post-Pilot Changes
+## 3. Provenance & Post-Pilot / Post-Review Changes
 
-All unseen `main` (`100` pairs, `idx 10..109`) and `stress` (`20` pairs, `idx 110..129`) rows were produced on **one clean committed tree** (`dirty = false`, verified single provenance hash across all 5 JSONL files; documentation added in a subsequent docs-only commit without modifying any harness, driver, or judge code):
+All unseen `main` (`100` pairs, `idx 10..109`) and `stress` (`20` pairs, `idx 110..129`) rows were produced from scratch on **one clean committed tree** (`dirty = false`, verified single provenance tuple across all 5 JSONL files; this README update is committed in a subsequent docs-only commit without modifying any harness, driver, or judge code, so every SHA-256 hash below matches `HEAD` bit-for-bit):
 
 | Field | Value |
 |---|---|
-| Measurement commit | `6115b454b5021693d219afef180ea43614ec08bf` |
+| Measurement commit | `8313f329c9a3ef60fc3a6f419ea483834ac4e89e` |
 | Library commit | `df09b5ad272f3e0448f033cd60f29ffd33407acf` |
-| `harness_sha256` (`run_group_b.py`) | `8e5db30fb603405ae942d3f9e5fe7cbc21f77d3989853f76b6890ddcffb696b6` |
-| `driver_sha256` (`Program.cs`) | `493591ca4975e0b83d83a000768b7ada9fda84da135c68244e47c0d055810604` |
-| `judge_cpp_sha256` (`judge_ccd.cpp`) | `a9a599ae3f75e362bdd2647d23d7ef5c38ef5dbf50ac65abb07d2ce0e08bb1be` |
-| `library_dll_sha256` (`geometry3Sharp.dll`) | `3fbd8f43772f01b3675f75c59f96f456cdafa6c35b7393c9657c31a297baa17e` |
+| `harness_sha256` (`run_group_b.py`) | `a5f2d0f108004694bd8861722729cce559955e63346c43327895b291a914eec0` |
+| `driver_sha256` (`Program.cs`) | `6236f32dcef286c7f238fb40530af28de90fc5d829d7a0d427e5bceae52434f6` |
+| `judge_cpp_sha256` (`judge_ccd.cpp`) | `42574b7ef6cf41ea6f3550184b8fb2ff712913e98fe155f3b0aba08866b52a72` |
+| `library_dll_sha256` (`geometry3Sharp.dll`) | `e8cb17859febf9cee39e376ef73323594d6be7206ff4cc037e5620aa8cc50441` |
 | Machine & toolchain | Local Linux VM, 4-core Intel Xeon @ 2.00 GHz, .NET SDK 10.0.115, g++ 13.3.0, Python 3.12.16 |
-| Sample seed & eligibility | `SEED_GROUP_B = 2026122301`, Thingi10K `10..20,000` faces, `DEV_EXCLUDED_IDS` removed, disjoint splits |
-| Sample face counts | Pilot: 10 pairs (20 models, 36–17,940 faces, med 1,996) · Main: 100 pairs (200 models, 28–19,308 faces, med 2,188) · Stress: 20 pairs (40 models, 16–18,978 faces, med 2,679) |
+| Sample seed & eligibility | `SEED_GROUP_B = 2026122301`, Thingi10K `1..20,000` faces (`MIN_TRIS = 1`, `MAX_TRIS = 20000`), `DEV_EXCLUDED_IDS` removed, disjoint splits |
+| Sample face counts | Pilot: 10 pairs (20 models, 36–17,940 faces, med 1,996) · Main: 100 pairs (200 models, 28–19,308 faces, med 2,188) · Stress: 20 pairs (40 models, 16–18,978 faces, med 2,680) |
 
-### Post-pilot judge & harness changes (pilot `idx 0..9` excluded from main results)
+### Post-pilot & post-review judge/harness changes (pilot `idx 0..9` excluded from unseen results)
 
-Recorded in the `#3423` Pilot Addendum prior to unseen evaluation:
-
-1. Upgraded `judge_ccd.cpp` to `K_FINE = 64` fine buckets + 4-level sound exact-dyadic bisection (`1/1024`) + exact `--max-substep` cutoff; replaced 3D positive-separation subdivision with sound 1D exact-`Fraction` Lipschitz B&B.
-2. Aligned `classify_conservative_verdict` for `MinSeparation > 0` with `ContinuousCollision.cs`'s documented contract: enforce G3 at `NearContactTime` on every `Collision` verdict instead of requiring unpromised `NearContactTime <= t* + 1e-5`.
-3. Fixed high-candidate memory usage (`62.5M` pairs in `fast_motion`) by retaining compact `int32` NumPy arrays in `read_g3cd` and using O(1)-memory index sampling in `_select_direct_queries` (`6115b454`), then ran both `main` and `stress` cleanly from scratch.
+1. **Post-pilot (recorded in the `#3423` Pilot Addendum before unseen runs, `6115b454`):**
+   - Upgraded `judge_ccd.cpp` to `K_FINE = 64` fine buckets + 4-level sound exact-dyadic bisection (`1/1024`) + exact `--max-substep` cutoff; replaced 3D positive-separation subdivision with sound 1D exact-`Fraction` Lipschitz B&B.
+   - Aligned `classify_conservative_verdict` for `MinSeparation > 0` with `ContinuousCollision.cs`'s documented contract: enforce G3 at `NearContactTime` on every `Collision` verdict instead of requiring unpromised `NearContactTime <= t* + 1e-5`.
+   - Retained compact `int32` NumPy arrays in `read_g3cd` and O(1)-memory index sampling in `_select_direct_queries` to handle `62.5M` `fast_motion` candidates.
+2. **Post-independent-review hardening (`8313f329`, full unseen `main` + `stress` rerun from scratch):**
+   - `judge_ccd.cpp`: exact power-of-2 normal rescaling (`rescale_normal_pow2`) in `separated_along` and `static_tri_separated` to prevent subnormal underflow, `max(|s|, |e|)` with `64 * DBL_EPSILON` and finite clamping in `outward_interval_coord`, and deterministic `i < j` tie-breaking in BVH `nth_element`.
+   - `Program.cs`: strict `--modes` validation, `G3Q1` `kind` (`0`/`1`) validation, and 64-bit overflow-checked triangle index reads.
+   - `run_group_b.py`: fixed `time_tol=0` drop in `independent_ccd_positive_sep`, rejected wide positive-sep brackets (`width > 1e-6 -> judge_uncertain`), failed closed (`judge_crash`) on unexpected `true_state` in both classifiers, validated `0 <= toi <= nct <= 1` on `miss + Collision`, enforced every provenance key (including `library_dll_sha256` and non-empty values) in `_dedup_jsonl`, asserted exact driver query-count parity, balanced `MinSeparation = 1e-3` direct-query selection (`400 VF / 600 EE` across all 4 motions instead of `clear_hit` drawing `2 VF / 0 EE`), set `allow_abbrev=False` on all CLI parsers, and rejected `--sweeps-only` + `--queries-only` together.
 
 ---
 
@@ -94,71 +99,71 @@ python3 -W default -m unittest benchmarks/CollisionThingi/test_run_group_b.py -v
 # Selfcheck (2 canaries + 10 planted errors)
 python3 benchmarks/CollisionThingi/run_group_b.py selfcheck
 
-# Plan, fetch (runtime only, outside repo), run, and summarize
-python3 benchmarks/CollisionThingi/run_group_b.py plan    --data /path/to/data_group_b
-python3 benchmarks/CollisionThingi/run_group_b.py fetch   --data /path/to/data_group_b --split main
-python3 benchmarks/CollisionThingi/run_group_b.py run     --data /path/to/data_group_b --split main --sweeps --queries
-python3 benchmarks/CollisionThingi/run_group_b.py summary --data /path/to/data_group_b --split main
-python3 benchmarks/CollisionThingi/run_group_b.py fetch   --data /path/to/data_group_b --split stress
-python3 benchmarks/CollisionThingi/run_group_b.py run     --data /path/to/data_group_b --split stress --sweeps --queries
-python3 benchmarks/CollisionThingi/run_group_b.py summary --data /path/to/data_group_b --split stress
+# Plan, fetch (runtime only, outside repo), run (sweeps + queries by default), and summarize
+python3 benchmarks/CollisionThingi/run_group_b.py plan    --data-dir <data_dir>
+python3 benchmarks/CollisionThingi/run_group_b.py fetch   --data-dir <data_dir> --split main
+python3 benchmarks/CollisionThingi/run_group_b.py run     --data-dir <data_dir> --split main
+python3 benchmarks/CollisionThingi/run_group_b.py summary --data-dir <data_dir> --splits main
+python3 benchmarks/CollisionThingi/run_group_b.py fetch   --data-dir <data_dir> --split stress
+python3 benchmarks/CollisionThingi/run_group_b.py run     --data-dir <data_dir> --split stress
+python3 benchmarks/CollisionThingi/run_group_b.py summary --data-dir <data_dir> --splits stress
 ```
 
 ---
 
-## 5. Results (Unseen Main: 100 Pairs, `6115b454`)
+## 5. Results (Unseen Main: 100 Pairs, `8313f329`)
 
-Zero models or pairs were dropped. One pair (`idx=96`, Thingi10K `1064467 × 449906`) timed out in `pair_setup` (`judge_timeout`, `4` sweeps / `20` `ms=0` queries / `10` `ms=1e-3` queries) and stays in every denominator below; evaluated-only rates are noted beside each table.
+Zero models or pairs were dropped. One pair (`idx=96`, Thingi10K `1064467 × 449906`) timed out in `pair_setup` (`judge_timeout`, `91.67 s`, `4` sweeps / `20` `ms=0` queries / `10` `ms=1e-3` queries) and stays in every denominator below; evaluated-only rates are noted beside each table.
 
 ### 5.1 Unseen Main Sweeps (`n = 400`, 100 pairs × 4 motions)
 
 | Mode & Motion | Right | 95% Wilson CI | Missed | False | G3 FP | Wrong TOI | Refused | Timeout | Crash | Judge TO | Median | Slowest |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **`MeshSweepCollision` (conservative) — ALL** | **385/400 (96.2%)** | **[93.9%, 97.7%]** | **0** | **0** | **11** | **0** | **0** | **0** | **0** | **4** | **309.6 ms** | **3,392.3 ms** |
-| └ `clear_hit` | 99/100 (99.0%) | [94.6%, 99.8%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 807.8 ms | 3,392.3 ms |
-| └ `grazing` | 88/100 (88.0%) | [80.2%, 93.0%] | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 1 | 193.5 ms | 1,061.5 ms |
-| └ `near_miss` | 99/100 (99.0%) | [94.6%, 99.8%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 225.7 ms | 2,822.8 ms |
-| └ `start_touch_or_overlap` | 99/100 (99.0%) | [94.6%, 99.8%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 336.7 ms | 2,303.5 ms |
-| **`MeshSweepCollision` (`ExactCertification=true`) — ALL** | **396/400 (99.0%)** | **[97.5%, 99.6%]** | **0** | **0** | **0** | **0** | **0** | **0** | **0** | **4** | **321.1 ms** | **4,877.0 ms** |
-| └ `clear_hit` | 99/100 (99.0%) | [94.6%, 99.8%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1,820.1 ms | 4,877.0 ms |
-| └ `grazing` | 99/100 (99.0%) | [94.6%, 99.8%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 209.0 ms | 1,680.8 ms |
-| └ `near_miss` | 99/100 (99.0%) | [94.6%, 99.8%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 236.8 ms | 3,418.1 ms |
-| └ `start_touch_or_overlap` | 99/100 (99.0%) | [94.6%, 99.8%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 550.4 ms | 4,264.2 ms |
+| **`MeshSweepCollision` (conservative) — ALL** | **385/400 (96.2%)** | **[93.9%, 97.7%]** | **0** | **0** | **11** | **0** | **0** | **0** | **0** | **4** | **320.8 ms** | **3,537.6 ms** |
+| └ `clear_hit` | 99/100 (99.0%) | [94.6%, 99.8%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 859.8 ms | 3,537.6 ms |
+| └ `grazing` | 88/100 (88.0%) | [80.2%, 93.0%] | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 1 | 202.9 ms | 1,203.5 ms |
+| └ `near_miss` | 99/100 (99.0%) | [94.6%, 99.8%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 237.3 ms | 2,594.9 ms |
+| └ `start_touch_or_overlap` | 99/100 (99.0%) | [94.6%, 99.8%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 331.4 ms | 2,232.8 ms |
+| **`MeshSweepCollision` (`ExactCertification=true`) — ALL** | **396/400 (99.0%)** | **[97.5%, 99.6%]** | **0** | **0** | **0** | **0** | **0** | **0** | **0** | **4** | **315.8 ms** | **4,989.3 ms** |
+| └ `clear_hit` | 99/100 (99.0%) | [94.6%, 99.8%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1,881.3 ms | 4,989.3 ms |
+| └ `grazing` | 99/100 (99.0%) | [94.6%, 99.8%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 212.3 ms | 1,724.5 ms |
+| └ `near_miss` | 99/100 (99.0%) | [94.6%, 99.8%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 243.8 ms | 3,217.2 ms |
+| └ `start_touch_or_overlap` | 99/100 (99.0%) | [94.6%, 99.8%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 604.9 ms | 4,231.3 ms |
 
 - **Evaluated-only (excluding `idx=96` `judge_timeout`):** conservative `385/396` (`97.2%`, `[95.1%, 98.4%]`) + `11` contract-compliant `g3_fp` (`396/396` G1/G2/G3 compliant); `ExactCertification = true` **`396/396` (`100.0%`, `[99.0%, 100.0%]`)**.
 - **Grazing sub-regime breakdown (`n = 99` evaluated):** `exact_hit`: `49/49` right (both); `miss_1e-05`: `25/25` right (both); `miss_1e-07`: conservative `14/25` (`56.0%`) + `11/25` `g3_fp` (because default `RelativeTolerance = 1e-6 > 1e-7`), `ExactCertification = true` **`25/25` (`100.0%`)**.
-- **TOI accuracy across all 247 exact hits:** `ExactCertification = true` enclosed `t*` in `[TimeLo, TimeHi]` on `247/247` hits with `max(TimeHi - TimeLo) = 5.55e-17` (0.5–1 ULP); conservative had `max(t* - TOI) = 8.35e-7`.
+- **TOI accuracy across all 247 exact hits:** `ExactCertification = true` enclosed the exact algebraic root `t*` in `[TimeLo, TimeHi]` on `247/247` hits with `max(TimeHi - TimeLo) = 5.55e-17` (0.5–1 ULP); conservative had `max(t* - TOI) = 8.35e-7`.
 
 ### 5.2 Unseen Main Direct Queries (`MinSeparation = 0`, `n = 2,000`, 400 batches)
 
 | Class & Slice | Right | 95% Wilson CI | Missed | False | G3 FP | Wrong TOI | Refused | Timeout | Crash | Judge TO | Median | Slowest |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **`ContinuousCollision` — ALL** | **1,980/2,000 (99.0%)** | **[98.5%, 99.4%]** | **0** | **0** | **0** | **0** | **0** | **0** | **0** | **20** | **0.19 ms** | **41.73 ms** |
-| └ `VF` | 792/800 (99.0%) | [98.0%, 99.5%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 7.46 ms | 41.73 ms |
-| └ `EE` | 1,188/1,200 (99.0%) | [98.3%, 99.4%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 0.15 ms | 8.00 ms |
-| **`ExactContinuousCollision` — ALL** | **1,980/2,000 (99.0%)** | **[98.5%, 99.4%]** | **0** | **0** | **0** | **0** | **0** | **0** | **0** | **20** | **0.09 ms** | **53.47 ms** |
-| └ `VF` | 792/800 (99.0%) | [98.0%, 99.5%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 11.05 ms | 53.47 ms |
-| └ `EE` | 1,188/1,200 (99.0%) | [98.3%, 99.4%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 0.04 ms | 36.53 ms |
+| **`ContinuousCollision` — ALL** | **1,980/2,000 (99.0%)** | **[98.5%, 99.4%]** | **0** | **0** | **0** | **0** | **0** | **0** | **0** | **20** | **0.20 ms** | **36.64 ms** |
+| └ `VF` | 792/800 (99.0%) | [98.0%, 99.5%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 7.77 ms | 36.64 ms |
+| └ `EE` | 1,188/1,200 (99.0%) | [98.3%, 99.4%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 0.16 ms | 7.98 ms |
+| **`ExactContinuousCollision` — ALL** | **1,980/2,000 (99.0%)** | **[98.5%, 99.4%]** | **0** | **0** | **0** | **0** | **0** | **0** | **0** | **20** | **0.09 ms** | **50.89 ms** |
+| └ `VF` | 792/800 (99.0%) | [98.0%, 99.5%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 11.21 ms | 50.89 ms |
+| └ `EE` | 1,188/1,200 (99.0%) | [98.3%, 99.4%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 0.04 ms | 33.92 ms |
 
-Evaluated-only (`n = 1,980`, `425` hits / `1,555` misses): **`1,980/1,980` (`100.0%`, `[99.8%, 100.0%]`)** for both classes.
+Evaluated-only (`n = 1,980`, `418` hits / `1,562` misses): **`1,980/1,980` (`100.0%`, `[99.8%, 100.0%]`)** for both classes.
 
 ### 5.3 Unseen Main Direct Queries (`MinSeparation = 1e-3`, `n = 1,000`, 400 batches)
 
 | Class & Slice | Right | 95% Wilson CI | Missed | False | G3 FP | Wrong TOI | Refused | Timeout | Crash | Judge TO | Median | Slowest |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **`ContinuousCollision` — ALL** | **989/1,000 (98.9%)** | **[98.0%, 99.4%]** | **0** | **0** | **0** | **1** | **0** | **0** | **0** | **10** | **2.31 ms** | **259.51 ms** |
-| └ `VF` | 791/796 (99.4%) | [98.5%, 99.7%] | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 4 | 8.11 ms | 259.51 ms |
-| └ `EE` | 198/204 (97.1%) | [93.7%, 98.6%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 1.27 ms | 9.84 ms |
-| └ `clear_hit` | 197/200 (98.5%) | [95.7%, 99.5%] | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 2 | 14.74 ms | 259.51 ms |
-| └ `grazing` | 297/300 (99.0%) | [97.1%, 99.7%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 1.66 ms | 35.55 ms |
-| └ `near_miss` | 297/300 (99.0%) | [97.1%, 99.7%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 1.50 ms | 43.75 ms |
-| └ `start_touch_or_overlap` | 198/200 (99.0%) | [96.4%, 99.7%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 7.85 ms | 36.64 ms |
+| **`ContinuousCollision` — ALL** | **990/1,000 (99.0%)** | **[98.2%, 99.5%]** | **0** | **0** | **0** | **0** | **0** | **0** | **0** | **10** | **2.75 ms** | **44.35 ms** |
+| └ `VF` | 396/400 (99.0%) | [97.5%, 99.6%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 20.26 ms | 44.35 ms |
+| └ `EE` | 594/600 (99.0%) | [97.8%, 99.5%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0.88 ms | 12.42 ms |
+| └ `clear_hit` | 198/200 (99.0%) | [96.4%, 99.7%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 7.90 ms | 35.32 ms |
+| └ `grazing` | 297/300 (99.0%) | [97.1%, 99.7%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 1.51 ms | 44.35 ms |
+| └ `near_miss` | 297/300 (99.0%) | [97.1%, 99.7%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 1.34 ms | 34.69 ms |
+| └ `start_touch_or_overlap` | 198/200 (99.0%) | [96.4%, 99.7%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 7.55 ms | 37.56 ms |
 
-Evaluated-only (`n = 990`, `558` hits / `432` misses): **`989/990` (`99.9%`, `[99.4%, 100.0%]`)**, `0` missed hits, `0` false hits, `1` loose conservative TOI (`idx=67`, traced in Section 7.1).
+Evaluated-only (`n = 990`, `519` hits / `471` misses, balanced `400 VF / 600 EE`): **`990/990` (`100.0%`, `[99.6%, 100.0%]`)**, `0` missed hits, `0` false hits, `0` wrong TOIs. Note: in the pre-balancing `6115b454` `MinSeparation = 1e-3` run (where `clear_hit` sampled `2 VF / 0 EE`), two VF queries exposed real library defects on tilted thin/needle triangles (`idx=67` loose conservative TOI `1.64e-4` and `idx=91` `159,806` boxes / `259.5 ms`); both were traced and filed with a standalone procedural C# reproducer in [#3526](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3526) (Section 7.1).
 
 ---
 
-## 6. Results (Stress Split: 20 Unseen Pairs, `6115b454`)
+## 6. Results (Stress Split: 20 Unseen Pairs, `8313f329`)
 
 Separate group testing grazing cubic rotations (`grazing_cubic`), `1e-4` thin parts (`thin_parts`), `50x` fast movement (`fast_motion`), initial contact/piercing (`start_in_contact`), and UTM coordinates `(500,000, 5,600,000, 350)` (`far_utm`).
 
@@ -166,29 +171,34 @@ Separate group testing grazing cubic rotations (`grazing_cubic`), `1e-4` thin pa
 
 | Mode & Regime | Right | 95% Wilson CI | Missed | False | G3 FP | Wrong TOI | Refused | Timeout | Crash | Judge TO | Median | Slowest |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **`MeshSweepCollision` (conservative) — ALL** | **97/100 (97.0%)** | **[91.5%, 99.0%]** | **0** | **0** | **1** | **0** | **0** | **1** | **0** | **1** | **259.7 ms** | **27,448.1 ms** |
-| └ `grazing_cubic` | 19/20 (95.0%) | [76.4%, 99.1%] | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 207.2 ms | 501.8 ms |
-| └ `thin_parts` | 20/20 (100.0%) | [83.9%, 100.0%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 454.9 ms | 11,118.3 ms |
-| └ `fast_motion` | 19/20 (95.0%) | [76.4%, 99.1%] | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1,401.6 ms | 27,448.1 ms |
-| └ `start_in_contact` | 20/20 (100.0%) | [83.9%, 100.0%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 189.8 ms | 651.2 ms |
-| └ `far_utm` | 19/20 (95.0%) | [76.4%, 99.1%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 480.4 ms | 1,242.5 ms |
-| **`MeshSweepCollision` (`ExactCertification=true`) — ALL** | **98/100 (98.0%)** | **[93.0%, 99.4%]** | **0** | **0** | **0** | **0** | **0** | **2** | **0** | **0** | **305.8 ms** | **32,147.3 ms** |
-| └ `grazing_cubic` | 20/20 (100.0%) | [83.9%, 100.0%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 209.0 ms | 583.1 ms |
-| └ `thin_parts` | 20/20 (100.0%) | [83.9%, 100.0%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 755.4 ms | 14,938.1 ms |
-| └ `fast_motion` | 19/20 (95.0%) | [76.4%, 99.1%] | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2,899.1 ms | 32,147.3 ms |
-| └ `start_in_contact` | 20/20 (100.0%) | [83.9%, 100.0%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 190.9 ms | 594.1 ms |
-| └ `far_utm` | 19/20 (95.0%) | [76.4%, 99.1%] | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 640.2 ms | 2,648.1 ms |
+| **`MeshSweepCollision` (conservative) — ALL** | **98/100 (98.0%)** | **[93.0%, 99.4%]** | **0** | **0** | **1** | **0** | **0** | **1** | **0** | **0** | **278.4 ms** | **27,986.6 ms** |
+| └ `grazing_cubic` | 19/20 (95.0%) | [76.4%, 99.1%] | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 217.3 ms | 521.6 ms |
+| └ `thin_parts` | 20/20 (100.0%) | [83.9%, 100.0%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 426.4 ms | 11,620.0 ms |
+| └ `fast_motion` | 19/20 (95.0%) | [76.4%, 99.1%] | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1,398.0 ms | 27,986.6 ms |
+| └ `start_in_contact` | 20/20 (100.0%) | [83.9%, 100.0%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 199.1 ms | 609.4 ms |
+| └ `far_utm` | 20/20 (100.0%) | [83.9%, 100.0%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 484.0 ms | 4,465.9 ms |
+| **`MeshSweepCollision` (`ExactCertification=true`) — ALL** | **99/100 (99.0%)** | **[94.6%, 99.8%]** | **0** | **0** | **0** | **0** | **0** | **1** | **0** | **0** | **309.4 ms** | **35,033.9 ms** |
+| └ `grazing_cubic` | 20/20 (100.0%) | [83.9%, 100.0%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 206.7 ms | 501.6 ms |
+| └ `thin_parts` | 20/20 (100.0%) | [83.9%, 100.0%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 784.1 ms | 15,639.9 ms |
+| └ `fast_motion` | 19/20 (95.0%) | [76.4%, 99.1%] | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2,966.5 ms | 35,033.9 ms |
+| └ `start_in_contact` | 20/20 (100.0%) | [83.9%, 100.0%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 213.9 ms | 663.5 ms |
+| └ `far_utm` | 20/20 (100.0%) | [83.9%, 100.0%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 834.2 ms | 7,035.1 ms |
 
-- **Evaluated-only (`n = 98`):** conservative `97/98` (`99.0%`, `[94.4%, 99.8%]`) + `1` `g3_fp` (`idx=113`, `grazing_cubic/cubic_miss_1e-7`); `ExactCertification = true` **`98/98` (`100.0%`, `[96.2%, 100.0%]`)** with `max(TimeHi - TimeLo) = 1.11e-16` across all 48 exact stress hits (including UTM coordinates `5.6e6`).
+- **All `100` sweeps stay in the denominator:** the `1` timeout (`idx=122`, `fast_motion/fast_hit_50x`) is a genuine `> 60 s` library sweep timeout (`#3528`), not a judge failure, so the headline stress rates are `98/100` conservative and `99/100` exact. (On the first pass, `idx=122 fast_motion` exhausted the `300 s` pair budget before `start_in_contact` and `far_utm`; resuming the stress run on the same commit `8313f329` completed `idx=122` `start_in_contact` and `far_utm` under a fresh pair timer while keeping `idx=122 fast_motion` recorded as `timeout`.)
+- **Non-timeout completed sweeps (`n = 99`):** conservative `98/99` (`99.0%`, `[94.5%, 99.8%]`) + `1` `g3_fp` (`idx=113`, `grazing_cubic/cubic_miss_1e-7`); `ExactCertification = true` **`99/99` (`100.0%`, `[96.3%, 100.0%]`)** with `49/49` exact stress hits enclosed and `max(TimeHi - TimeLo) = 1.11e-16` (including all `20/20` UTM `5.6e6` sweeps; conservative `max(t* - TOI) = 6.86e-8`).
 
 ### 6.2 Stress Direct Queries (`MinSeparation = 0`, `n = 1,000`, 100 batches)
 
-| Class | Right | 95% Wilson CI | Missed | False | G3 FP | Wrong TOI | Timeout | Judge TO | Median | Slowest |
+| Class & Slice | Right | 95% Wilson CI | Missed | False | G3 FP | Wrong TOI | Timeout | Judge TO | Median | Slowest |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **`ContinuousCollision`** | **979/1,000 (97.9%)** | **[96.8%, 98.6%]** | **0** | **0** | **1** | **0** | **10** | **10** | **0.02 ms** | **26.39 ms** |
-| **`ExactContinuousCollision`** | **980/1,000 (98.0%)** | **[96.9%, 98.7%]** | **0** | **0** | **0** | **0** | **10** | **10** | **0.02 ms** | **42.52 ms** |
+| **`ContinuousCollision` — ALL** | **989/1,000 (98.9%)** | **[98.0%, 99.4%]** | **0** | **0** | **1** | **0** | **0** | **10** | **0.02 ms** | **36.72 ms** |
+| └ `VF` | 494/500 (98.8%) | [97.4%, 99.4%] | 0 | 0 | 1 | 0 | 0 | 5 | 0.02 ms | 36.72 ms |
+| └ `EE` | 495/500 (99.0%) | [97.7%, 99.6%] | 0 | 0 | 0 | 0 | 0 | 5 | 0.02 ms | 12.22 ms |
+| **`ExactContinuousCollision` — ALL** | **990/1,000 (99.0%)** | **[98.2%, 99.5%]** | **0** | **0** | **0** | **0** | **0** | **10** | **0.02 ms** | **57.29 ms** |
+| └ `VF` | 495/500 (99.0%) | [97.7%, 99.6%] | 0 | 0 | 0 | 0 | 0 | 5 | 0.03 ms | 57.29 ms |
+| └ `EE` | 495/500 (99.0%) | [97.7%, 99.6%] | 0 | 0 | 0 | 0 | 0 | 5 | 0.02 ms | 32.38 ms |
 
-All `20` non-`right` exact rows come from the single pair `idx=122` (`fast_motion` `select_queries_timeout` + `far_utm` `300 s` pair cap cascade); the 1 conservative `g3_fp` is `idx=113` `grazing_cubic/cubic_miss_1e-7` `vf_a:5:22`, resolved cleanly to `NoCollision` by `ExactContinuousCollision`. Evaluated-only (`n = 980`): `ExactContinuousCollision` **`980/980` (`100.0%`, `[99.6%, 100.0%]`)**.
+All `10` non-`right` exact rows come from the single batch `idx=122 fast_motion` (`select_queries_timeout` at `120 s`); `far_utm`, `start_in_contact`, and `thin_parts` all scored `200/200` (`100.0%`) in both modes. The `1` conservative `g3_fp` is `idx=113` `grazing_cubic/cubic_miss_1e-7` `vf_a:5:22`, resolved cleanly to `NoCollision` by `ExactContinuousCollision`. Evaluated-only (`n = 990`, `178` hits / `812` misses): `ContinuousCollision` `989/990` (`99.9%`, `[99.4%, 100.0%]`) + `1` `g3_fp`; `ExactContinuousCollision` **`990/990` (`100.0%`, `[99.6%, 100.0%]`)**.
 
 ### 6.3 Static `t = 0` Interior Triangle–Triangle Piercing vs VF/EE Contact
 
@@ -201,7 +211,7 @@ All `20` non-`right` exact rows come from the single pair `idx=122` (`fast_motio
 | Stress `static_piercing` | 10 | 9/10 | **0/10** | **0/10** | **9/10** | 0/10 |
 | Stress `touch_apart_0.5` | 10 | 10/10 | 10/10 | 10/10 | 0/10 | 0/10 |
 
-(On 1 of 10 `static_piercing` pairs, `idx=123`, shifting `0.25` along `u` landed in a concavity without piercing; on all `9/9` verified piercing pairs, both conservative and exact `MeshSweepCollision` returned `NoCollision`.)
+(On 1 of 10 `static_piercing` pairs, `idx=123`, shifting `s0 + 0.15` along `u` landed in a concavity without piercing; on all `9/9` verified piercing pairs, both conservative and exact `MeshSweepCollision` returned `NoCollision`.)
 
 ---
 
@@ -209,23 +219,25 @@ All `20` non-`right` exact rows come from the single pair `idx=122` (`fast_motio
 
 Zero missed hits (`0`) and zero G3-violating false hits (`0`) occurred in any evaluated sweep or direct query. Every non-`right` row was traced by hand:
 
-1. **Loose conservative TOI on `MinSeparation = 1e-3` (`idx=67`, `479931 × 95812`, `clear_hit/rot10`, `vf_a:2442:9`) + needle-triangle box explosion (`idx=91`, `110357 × 472102`, `259.5 ms`) — filed as [#3526](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3526):**
-   - `idx=67` is a `43:1` tilted triangle (normal `[-0.685, 0.657, -0.314]`). `ContinuousCollision.VertexTriangle` returned `Collision` after `1,123` iterations (`99` dive + `1,024 = MaxTighteningIterations` exhausted), with `TOI = 0.466704` vs exact `t* = 0.466868` (`t* - TOI = 1.64e-4 > 1e-4`, `NCT - TOI = 6.92e-3`). Exact `d_inf(TOI) = 1.072e-3`, `d_inf(NCT) = 4.25e-4 <= 1e-3` (G2 and G3 hold; documented behavior in `CcdOptions.MaxTighteningIterations`).
-   - `idx=91` (`446:1` needle triangle) took `159,806` boxes (`222–260 ms`) for a single `NoCollision` VF query. Root cause: `CcdSolver.separated_by_normals` omits in-plane triangle edge normals `e_i × n` for `VertexTriangle` (`intersection/ContinuousCollision.cs:512–530`). Procedural reproducer in `#3526` hits `IterationLimit` (`1,000,000` boxes, `873 ms`) on a clear miss (`min L_inf = 1.054e-3 > 1e-3`).
-2. **`MeshSweepCollision` broad-phase quadratic blowup (`idx=122` timeout `> 60 s`, `idx=126` `27.4 s / 32.1 s`, `idx=96` `45.4 s / 49.1 s`) — filed as [#3528](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3528):**
-   - `idx=122` (`37415 × 145502`, `13,340 × 7,706` faces) `fast_motion` (`50x`) exceeded the `60 s` sweep limit in both modes and exhausted the `300 s` pair budget (cascading to `far_utm`; tested standalone, `idx=122 far_utm` succeeds in `4.61 s` conservative / `6.47 s` exact with exact `t* = 0.375`).
-   - `idx=126` (`1437919 × 288609`, `4,900 × 7,944` faces) `fast_motion` emitted `62.5M` candidates (`27.4 s` / `32.1 s`).
-   - `idx=96` (`1064467 × 449906`, `12,497 × 13,228` faces, flat plates with `p99` edge lengths `0.23` and `0.34`) timed out in `pair_setup` (`100.44 s` judge timeout); tested standalone on a normal `1.21x` rigid translation, `MeshSweepCollision` emitted `72.7M` candidates (`45.4 s` conservative / `49.1 s` exact, both returning exact `t* = 0.3743984481586003`).
-   - Root cause: default `SubSteps = 4` (hard cap `64`) plus primitive-index job order instead of earliest-substep-first traversal. Procedural reproducer in `#3528` reaches `116.6M` candidates (`53.2 s`) at `11,532` triangles per sphere (`SubSteps = 64` reduces this to `22.2M` / `13.4 s`).
+1. **`ContinuousCollision.VertexTriangle` with `MinSeparation > 0`: 1M-box `IterationLimit` and loose TOI on tilted thin/needle triangles — filed as [#3526](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3526):**
+   - Discovered in the pre-balancing `6115b454` `MinSeparation = 1e-3` direct-query run (`clear_hit` drew `2 VF / 0 EE`):
+     - `idx=67` (`479931 × 95812`, `clear_hit/rot10`, `vf_a:2442:9`) is a `43:1` tilted triangle (normal `[-0.685, 0.657, -0.314]`). `ContinuousCollision.VertexTriangle` returned `Collision` after `1,123` iterations (`99` dive + `1,024 = MaxTighteningIterations` exhausted), with `TOI = 0.466704` vs exact `t* = 0.466868` (`t* - TOI = 1.64e-4 > 1e-4`, `NCT - TOI = 6.92e-3`). Exact `d_inf(TOI) = 1.072e-3`, `d_inf(NCT) = 4.25e-4 <= 1e-3` (G2 and G3 hold; documented behavior in `CcdOptions.MaxTighteningIterations`).
+     - `idx=91` (`110357 × 472102`, `446:1` needle triangle) took `159,806` boxes (`222–260 ms`) for a single `NoCollision` VF query.
+   - Root cause: `CcdSolver.separated_by_normals` omits in-plane triangle edge normals `e_i × n` for `VertexTriangle` (`intersection/ContinuousCollision.cs:512–530`). The standalone procedural C# reproducer in `#3526` hits `IterationLimit` (`1,000,000` boxes, `768–873 ms`) on a clear miss (`min L_inf = 1.054e-3 > 1e-3`).
+2. **`MeshSweepCollision` broad-phase quadratic blowup (`idx=122` timeout `> 60 s`, `idx=126` `28.0 s / 35.0 s`, `idx=96` `45.4 s / 49.1 s`) — filed as [#3528](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3528):**
+   - `idx=122` (`37415 × 145502`, `13,340 × 7,706` faces) `fast_motion` (`50x`) exceeded the `60 s` sweep limit in both modes (and `120 s` query-candidate selection).
+   - `idx=126` (`1437919 × 288609`, `4,900 × 7,944` faces) `fast_motion` emitted `62.5M` candidates (`28.0 s` conservative / `35.0 s` exact).
+   - `idx=96` (`1064467 × 449906`, `12,497 × 13,228` faces, flat plates with `p99` edge lengths `0.23` and `0.34`) timed out in `pair_setup` (`91.67 s` judge timeout); tested standalone on a normal `1.21x` rigid translation, `MeshSweepCollision` emitted `72.7M` candidates (`45.4 s` conservative / `49.1 s` exact, both returning exact `t* = 0.3743984481586003`).
+   - Root cause: default `SubSteps = 4` (hard cap `64`) plus primitive-index job order instead of earliest-substep-first traversal. The procedural sphere reproducer in `#3528` reaches `116.6M` candidates (`53.2 s`) at `11,532` triangles per sphere (`SubSteps = 64` reduces this to `22.2M` / `13.4 s`).
 3. **Static `t = 0` interior triangle–triangle piercing (`9/9` stationary piercing → `NoCollision`, `50/50` moving overlap → late `t > 0`) — filed as [#3527](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3527):**
    - Contract-compliant for VF/EE CCD, but undocumented on `MeshSweepCollision` and lacking an opt-in `CheckInitialOverlap` option.
 4. **Conservative G3 false positives on `1e-7` grazing misses (`11/25` main + `1/10` stress):**
-   - Expected when `gap = 1e-7 < RelativeTolerance = 1e-6`; every single case satisfied G3 (`g3_ok = True`), and `ExactCertification = true` resolved `12/12` (`100%`) to `NoCollision` with minimal median overhead (`209.0 ms` vs `193.5 ms` on main `grazing`).
+   - Expected when `gap = 1e-7 < RelativeTolerance = 1e-6`; every single case satisfied G3 (`g3_ok = True`), and `ExactCertification = true` resolved `12/12` (`100%`) to `NoCollision` with minimal median overhead (`212.3 ms` vs `202.9 ms` on main `grazing`).
 
 ### Wasted-time accounting (Rule 10 of `docs/qa/benchmark-rules.md`)
 
-- **Main (`100` pairs):** 1 pair (`idx=96`, ~`100.4 s` setup timeout) out of ~`1,050 s` total sweep + query wall time (~`9.5%`, below the 20% threshold).
-- **Stress (`20` pairs):** 1 pair (`idx=122`, `fast_motion` `60 s` conservative + `60 s` exact + `120 s` query selection + `far_utm` pair-cap cascade ≈ `300 s`) out of ~`750 s` total (~`40%`, dominated by the single `idx=122` `50x` fast-motion timeout documented in `#3528`).
+- **Main (`100` pairs):** 1 pair (`idx=96`, `91.67 s` `pair_setup_timeout`) out of `758.1 s` recorded sweep + query + timeout time (`12.1%`, and lower as a share of full wall time including query-judge overhead — well below the 20% threshold).
+- **Stress (`20` pairs):** 1 pair (`idx=122`, `fast_motion` `60 s` conservative + `60 s` exact + `120 s` query selection = `240 s`) out of `717.1 s` recorded sweep + query + timeout time (`33.5%`, dominated by the single `idx=122` `50x` fast-motion timeout documented in `#3528`).
 
 ---
 
@@ -241,5 +253,5 @@ Pilot (`idx 0..9`, 10 pairs, commit `e67333c7`, `library_commit = df09b5ad`, `ha
 
 ## 9. Weakest Point
 
-1. **In the library:** Broad-phase scaling of `MeshSweepCollision` at default `SubSteps = 4` under fast motion (`50x`) or wide-triangle overlaps (`#3528`, exceeding 20 s / 60 s at ~11k–13k triangles per mesh), and `ContinuousCollision.VertexTriangle` box explosion / tightening-budget exhaustion on tilted thin/needle triangles with `MinSeparation > 0` (`#3526`).
-2. **In the measurement:** `1` of `100` main pairs (`idx=96`) timed out in `pair_setup` (judge timeout, leaving 99 evaluated main pairs), `1` of `20` stress pairs (`idx=122`) timed out in `fast_motion` and starved `far_utm` of the `300 s` pair budget, and only `MinSeparation = 0` and `1e-3` (no `SelfSweep` mode and no `> 20k`-triangle meshes) were measured.
+1. **In the library:** Broad-phase scaling of `MeshSweepCollision` at default `SubSteps = 4` under fast motion (`50x`) or wide-triangle overlaps (`#3528`, exceeding `20 s` / `60 s` at ~11k–13k triangles per mesh), and `ContinuousCollision.VertexTriangle` box explosion / tightening-budget exhaustion on tilted thin/needle triangles with `MinSeparation > 0` (`#3526`).
+2. **In the measurement:** `1` of `100` main pairs (`idx=96`) timed out in `pair_setup` (judge timeout, leaving 99 evaluated main pairs), `1` of `20` stress pairs (`idx=122`) timed out in `fast_motion` (`> 60 s` sweeps and `> 120 s` query selection), and only `MinSeparation = 0` and `1e-3` (no `SelfSweep` mode and no `> 20k`-triangle meshes) were measured.
