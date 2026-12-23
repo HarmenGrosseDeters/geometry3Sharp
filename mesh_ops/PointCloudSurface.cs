@@ -83,6 +83,8 @@ namespace gs
         public SurfaceStatus Status;
         public string Error = "";
         public DMesh3 Result;
+        /// <summary> optional, null by default: see PointCloudNormals.ScannerPositions (one per point) </summary>
+        public IList<Vector3d> ScannerPositions;
         /// <summary> the normals stage with its results (Normals, Confident, Wrap, Spacing, ...) </summary>
         public PointCloudNormals NormalsStage;
         public double Spacing, UsedCubeSize;
@@ -124,7 +126,7 @@ namespace gs
                 return false;
             }
 
-            NormalsStage = new PointCloudNormals(Points) { Alpha = Alpha, Offset = Offset, Parallel = Parallel };
+            NormalsStage = new PointCloudNormals(Points) { Alpha = Alpha, Offset = Offset, Parallel = Parallel, ScannerPositions = ScannerPositions };
             bool ok = NormalsStage.Compute();
             Spacing = NormalsStage.Spacing;
             PhaseMilliseconds["normals"] = timer.ElapsedMilliseconds; timer.Restart();

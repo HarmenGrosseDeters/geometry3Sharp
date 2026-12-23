@@ -58,6 +58,9 @@ if (mesh != null) {
 | 2D vector export | `g3.SVGWriter` | `.svg` | Exports 2D curves, polygons, and polylines |
 | Triangle 2D meshes (CLI) | `g3cli mesh2d` | `.poly`, `.node`, `.ele` | Exchange format for 2D constrained/quality meshing ([g3cli README](../../tools/g3cli/README.md)) |
 
+A height grid that reads `Ok` can still carry a note in `HeightGridReadResult.Message`: no node has a height, or a GeoTIFF
+holds a GDAL scale / offset or further pages that are not used.
+
 ### Further Reading
 
 - [Getting Started](getting-started.md) — `DMesh3` basics and project setup.
