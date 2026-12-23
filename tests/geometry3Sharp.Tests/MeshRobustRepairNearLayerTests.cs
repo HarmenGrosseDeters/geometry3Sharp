@@ -135,5 +135,34 @@ namespace geometry3Sharp.Tests
             Assert.True(r.Apply(), r.ResultReason);
             return r;
         }
+
+        // on a block without a bottom, and on its upper side alone: the winding number in the plate is lower there, and the line through it leads into the block and never out
+        [Theory]
+        [InlineData(-0.5)]
+        [InlineData(0.5)]
+        public void AThinPlateThatIsGone_IsLost_AlsoOnAnOpenSurface(double lowest)
+        {
+            DMesh3 open = Block(), plate = Plate(0.3e-4, 0.3e-4);
+            foreach (int t in open.TriangleIndices().ToArray())
+                if (open.GetTriNormal(t).z < lowest) open.RemoveTriangle(t);
+            double lost = Share(Joined(open, plate), open, layers: false);
+            Assert.True(lost > 0.15);
+            Assert.InRange(Share(Joined(open, plate), open), 0.99 * lost, 1.01 * lost);
+            Assert.InRange(Share(Joined(open, Sheet(0.5e-4)), open), 0, 0.005);
+        }
+
+        // no wall is gone where only sheets are: one that faces the surface, two above each other that face the same way, and one of only 3 % of the surface
+        [Fact]
+        public void SheetsAlone_AreNoWall()
+        {
+            DMesh3 facing = Sheet(0.5e-4), small = Sheet(0.5e-4);
+            facing.ReverseOrientation();
+            foreach (int t in small.TriangleIndices().ToArray())
+                if (small.GetTriCentroid(t).x > -0.3) small.RemoveTriangle(t);
+            foreach (DMesh3 sheets in new[] { facing, Joined(Sheet(0.3e-4), Sheet(0.7e-4)), small }) {
+                Assert.InRange(Share(Joined(Block(), sheets), Block(), layers: false), 0.02, 0.2);
+                Assert.InRange(Share(Joined(Block(), sheets), Block()), 0, 0.005);
+            }
+        }
     }
 }

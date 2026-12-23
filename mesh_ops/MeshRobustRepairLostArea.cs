@@ -213,7 +213,7 @@ namespace gs
             }
             report.LostArea = lost;
             report.LostOutsideArea = lostOutside;
-            if (gone != null && gone.Count > 0 && sort_gone(report, input, tree, gone, moved, parallel, cancel) == false)
+            if (gone != null && gone.Count > 0 && sort_gone(report, input, tree, gone, tolerance, moved, parallel, cancel) == false)
                 return null;
             report.MaxDistance = maxDist;
             return report;
@@ -271,7 +271,7 @@ namespace gs
         internal const int MaxSorted = 1 << 15;
 
         // LostOpenArea and MovedArea of the report: the shares of the samples in gone, of the area LostOutsideArea. false if cancelled
-        static bool sort_gone(Report report, DMesh3 input, DMeshAABBTree3 result, List<GoneSample> gone, double moved, bool parallel, Func<bool> cancel)
+        static bool sort_gone(Report report, DMesh3 input, DMeshAABBTree3 result, List<GoneSample> gone, double tolerance, double moved, bool parallel, Func<bool> cancel)
         {
             int stride = (gone.Count + MaxSorted - 1) / MaxSorted, n = (gone.Count + stride - 1) / stride;
             var tree = new DMeshAABBTree3(input, true);
@@ -282,7 +282,7 @@ namespace gs
             Action<int> look = (k) => {
                 GoneSample g = gone[k * stride];
                 behind[k] = behind_of(input, tree, result, g.Triangle, g.Point, step, moved);
-                sheet[k] = g.Near && (behind[k] == Behind.NoSolid || (behind[k] == Behind.Gone && lost_a_wall(input, tree, result, g.Triangle, g.Point, step, moved) == false));
+                sheet[k] = g.Near && lost_both_sides(input, tree, result, g.Triangle, g.Point, step, tolerance) == false && (behind[k] == Behind.NoSolid || (behind[k] == Behind.Gone && lost_a_wall(input, tree, result, g.Triangle, g.Point, step, moved) == false));
             };
             const int batch = 1024;
             for (int first = 0; first < n; first += batch) {
@@ -357,6 +357,31 @@ namespace gs
                 double half = 0.5 * cross.RayParameter;
                 int ahead = ways_out(input, tree, p + (step + half) * d, d), back = ways_out(input, tree, p + (step + half) * d, -d);
                 if (((ahead > 0 && back > 0) || (ahead < 0 && back < 0)) && (result == null || !(result.WindingNumber(p + (step + Math.Min(half, moved)) * d) > 0.5)))
+                    return true;
+            }
+            return false;
+        }
+        // Does the next surface to one side of p face the other way than the one at p (both lead out, or both in), and is it gone too? Then both sides of a wall are gone, whatever lies around it:
+        // beside an open surface neither the winding number nor the directions along the whole line show it
+        static bool lost_both_sides(DMesh3 input, DMeshAABBTree3 tree, DMeshAABBTree3 result, int t, Vector3d p, double step, double tolerance)
+        {
+            Vector3d normal = input.GetTriNormal(t);
+            if (!(normal.LengthSquared > 0.5))
+                return false;
+            for (int side = -1; side <= 1; side += 2) {
+                Vector3d d = side * normal;
+                var ray = new Ray3d(p + step * d, d, true);
+                int hit = tree.FindNearestHitTriangle(ray);
+                if (hit == DMesh3.InvalidID || !(side * input.GetTriNormal(hit).Dot(d) < 0))
+                    continue;
+                var cross = new IntrRay3Triangle3(ray, new Triangle3d(input.GetTriVertex(hit, 0), input.GetTriVertex(hit, 1), input.GetTriVertex(hit, 2)));
+                if (cross.Find() == false)
+                    continue;
+                if (result == null)
+                    return true;
+                Vector3d q = ray.PointAt(cross.RayParameter);
+                int near = result.FindNearestTriangle(q);
+                if (near == DMesh3.InvalidID || MeshQueries.TriangleDistance(result.Mesh, near, q).DistanceSquared > tolerance * tolerance)
                     return true;
             }
             return false;
