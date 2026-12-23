@@ -47,6 +47,7 @@ static partial class Program
         if (mode == "canary") return 0;
         if (mode == "tet-dry") { foreach (var g in MakeGrounds(-1, "canary", WavyHeight, 8, 1)) { TetCase(g, true); TetCase(g, false); } return Totals(); }
         if (mode == "tet-limits") { foreach (var g in MakeGrounds(-1, "canary", WavyHeight, 32, 1)) TetLimits(g); return 0; }
+        if (mode is "planecut-dry" or "fracture-dry" or "tettol-dry" or "damaged-dry") { foreach (var g in MakeGrounds(-1, "canary", WavyHeight, 32, 1)) Round4(mode[..^4], g); return Totals(); }
         if (mode.EndsWith("-dry")) { if (mode == "geodesic-dry") GeodesicSheetsDry(); foreach (var g in MakeGrounds(-1, "canary", WavyHeight, 12, 1)) RunGround(mode[..^4], g); return Totals(); }       // the second round on the procedural ground, without a download
         if (mode == "walls") { WallCost(); return 0; }
         var store = LoadTerrain();
@@ -63,6 +64,14 @@ static partial class Program
             }
             return Totals();
         }
+        if (mode is "planecut" or "fracture" or "tettol" or "damaged") {
+            blocks.AddRange(PickHardPlaces(store));
+            for (int i = 0; i < blocks.Count; ++i) {
+                if (only.Length > 0 && !only.Contains(i)) continue;
+                foreach (var g in Grounds(store, i, blocks[i])) Round4(mode, g);
+            }
+            return Totals();
+        }
         for (int i = 0; i < blocks.Count; ++i) {
             if (only.Length > 0 && !only.Contains(i)) continue;
             if (mode is "grounds" or "cut" or "reduce" or "remesh" or "geodesic" or "hole" or "round" or "missing" or "deform") foreach (var g in Grounds(store, i, blocks[i])) RunGround(mode, g);
@@ -75,6 +84,14 @@ static partial class Program
             if (mode == "collision") { CollisionBlock(store, i, blocks[i]); CollisionBlock(store, i, blocks[i], Utm0E, Utm0N); }
         }
         return Totals();
+    }
+
+    static void Round4(string mode, Ground g)
+    {
+        if (mode == "planecut") PlaneCutGround(g);
+        if (mode == "fracture") { FractureGround(g, 50); if (g.Kind == "plain") FractureGround(g, 200); }
+        if (mode == "tettol") TetToleranceGround(g);
+        if (mode == "damaged") DamagedGround(g);
     }
 
     static int Totals()
