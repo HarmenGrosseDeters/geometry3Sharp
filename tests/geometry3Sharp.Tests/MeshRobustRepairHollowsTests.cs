@@ -991,6 +991,40 @@ namespace geometry3Sharp.Tests
             return c.Filled + " " + c.Thin;
         }
 
+        /// <summary> the file has a body in a body, or a wall that runs the wrong way (winding number 2); the reading has turned the body: the file does not say that a hollow space is there </summary>
+        [Fact]
+        public void WhereTheFileIsSolidTwice_ATurnedShellIsUnclear_NotHollow()
+        {
+            DMesh3 body = Box(0, 5, 4), hollow = Joined(body, Ball(0, 1, false)), twice = Joined(Reversed(Box(0, 5, 4)), Ball(0, 1, false));
+            foreach (Similarity sim in Similarity.All()) {
+                MeshRobustRepairHollows.Counts c = MeshRobustRepairHollows.Count(Invariance.Transformed(hollow, sim), Invariance.Transformed(twice, sim), Invariance.Transformed(body, sim));
+                Assert.Equal(sim.Name + " 0 1", sim.Name + " " + c.Filled + " " + c.Unclear);
+            }
+            // the result has the space: nothing is filled
+            MeshRobustRepairHollows.Count(hollow, twice, hollow, out int filled, out int unclear);
+            Assert.Equal("0 0", filled + " " + unclear);
+            // a file with the space, also inside out, has a hollow space
+            MeshRobustRepairHollows.Count(hollow, Reversed(hollow), body, out filled, out unclear);
+            Assert.Equal("1 0", filled + " " + unclear);
+        }
+
+        /// <summary> triangles with their own corners: the wall of a gap is then a separate part, which the check for lost parts must not ask for where the gap may be filled </summary>
+        [Theory]
+        [InlineData(0.9e-4, true)]
+        [InlineData(1.1e-4, false)]
+        public void AGapAtRoundingLevel_OfLooseTriangles_IsNoLostPart(double thickness, bool passes)
+        {
+            var r = new MeshRobustRepair(Loose(Joined(Box(0, 5, 4), Ball(4.8, 0.5, true), TiltedGap(thickness)))) { ExactResolve = false, SolidifyResolution = 48, NoHollowsPutBack = true };
+            Assert.True(passes == r.Apply(), r.ResultReason);
+            // (the weld of the reading joins the two sides of so thin a gap: only the check for lost parts sees it)
+            Assert.Equal(passes ? "" : MeshRobustRepair.LostHollowSpace, r.ResultReason);
+            Assert.Equal(passes ? "1 1" : "0 0", r.HollowSpacesFilled + " " + r.ThinHollowSpacesFilled);
+            // a real space beside it is still asked for
+            r.Mesh = Loose(Joined(Box(0, 5, 4), Ball(4.8, 0.5, true), TiltedGap(thickness), Ball(-3.5, 0.05, false)));
+            Assert.False(r.Apply());
+            Assert.Contains(MeshRobustRepair.LostHollowSpace, r.ResultReason);
+        }
+
         // the limit is 1e-5 of the body (10), so 1e-4 (owner 2026-12-23)
         [Theory]
         [InlineData(0.9e-4, true)]
