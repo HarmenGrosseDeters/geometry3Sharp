@@ -1999,3 +1999,22 @@ path is found in plain double arithmetic and may be any path. `Distance` is this
 **Measured** (2026-12-22). Generated sheets with gaps of 1e-12 to 1e-3, bent and flat, 100,000 runs with known distances: of 14,396 refused runs 14,377 are answered, of 1,774 stopped ones 1,770; no distance outside its bounds; the
 83,830 `Ok` runs are unchanged. 7 Thingi10K models, raw and as marching cubes output (514 to 27,082 vertices): the second attempt, forced on all 14 meshes, proves all of them within 2e-8 of the extent, in at most 13 s. Attempts that pass the limit took 19 s on 90,000 vertices and 19 to 44 s on 490,000 (one core).
 Against wrong candidates: `PolyhedralGeodesicSecondAttemptTests` (nine kinds of faults, the two bounds themselves under small ones, a smooth wrong wave that a check by sampling accepts, NaN, holes).
+
+### A.14 Finished runs checked with the proven bounds (#3424)
+
+On meshes with needle triangles the first run can finish with distances far too long and a small error bound: 20 of 144,459 finished runs on generated meshes (doubled polygons, cones, saddles, fans; points down to 1e-13 apart),
+up to 0.7 of the extent, all with a smallest triangle height below 2e-11 of the extent. So where that height is at most `NarrowHeight` = 1e-9 of the extent, a finished run is followed by the second attempt of A.13:
+
+- proven, and each reported distance d lies in [lower - own, upper + own], own = the run's `MaxErrorBound` plus 1e-12 of the extent, and no vertex is left out whose upper bound is below `MaxDistance` by more than own: the first result stays, bit for bit, with its paths;
+- proven and contradicted: the proven result replaces it (`Proven`, no paths);
+- not proven at every vertex, but a bound contradicts it (each single bound of A.13 holds by itself): `DegenerateTriangles`;
+- otherwise the first result stays, unproven.
+
+**Measured** (2026-12-22, new seeds): of 106,791 finished runs 43 wrong ones were replaced and 1 refused, none is left; the others kept every bit. 842 of them could not be proven: the 558 of these compared with the exact distance were right, except the one refused.
+
+**The edges tell (every mesh).** A run also ends `DegenerateTriangles` (then A.13 answers) when two distances differ by more than the length of the edge between them plus twice the run's error bound: the edge is a path, so one of them is certainly wrong. Cost: one pass over the edges.
+Cause of the cases found: a flat vertex about 1e-7 of the extent behind a saddle or boundary vertex gets a value too short by more than its own xi (4e-8, with xi 3e-8 or less), so `TrimByVertex` rules out the right windows behind it; a flat vertex never emits, and everything farther along that line comes out up to one extent too long. Without `TrimByVertex` both cases are right. Which window gives the too small xi is not yet traced.
+
+The height does not show these: the largest smallest height seen is 1.5e-8 of the extent. **Measured** above the height limit (1e-9 to 1e-4; cones, saddles, fans): of 1,027,857 runs that finished 5 were wrong; the edges found all 5, the second attempt proved all 5, and none of the others was wrong by more than 1e-9 of the extent.
+Before the edge test, 730,961 other runs above the limit were all right, which shows how rare the case is. A limit on the height alone is measured, not proven; the edge test is a proof of error, but it can miss a wrong run (it finds none of 71 wrong runs with heights below 1e-14, which the proven check catches).
+36 more wrong runs, all that a second search found, are fixed as a test: each is replaced or refused.

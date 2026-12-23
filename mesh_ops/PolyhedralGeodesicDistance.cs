@@ -182,10 +182,12 @@ namespace g3
             Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0; MaxErrorBound = double.NaN;
             StopKey = StopMaxXi = StopWindowsXi = StopXiSeen = StopChordSlack = double.NaN; ReachedAtStop = XiAtStop = CovAtStop = ChordAtStop = null;
             try {
-                Proven = false; LastCheck = null; SecondWork = 0; kind = null; flat = null;
+                Proven = FirstRunReplaced = false; LastCheck = null; SecondWork = 0; kind = null; flat = null;
                 Status = Run(sourceVertices);
                 if (SecondAttempt && (Status == PolyhedralGeodesicStatus.DegenerateTriangles || Status == PolyhedralGeodesicStatus.WindowLimit || Status == PolyhedralGeodesicStatus.PartiallyReached))
                     Status = TrySecond(Status);
+                else if (SecondAttempt && Status == PolyhedralGeodesicStatus.Ok && hasNarrow)
+                    Status = CheckFirst();
             } finally {
                 edgeA = edgeB = sideOpp = sideLeftE = sideRightE = sideLeftS = sideRightS = null;
                 sideCx = sideCy = null;
@@ -311,6 +313,7 @@ namespace g3
             // next to triangles below the resolution a distance can be far too short (within its own bound): such a mesh is answered only where the
             // bound shows every distance within BoundLimit of the extent (#3306)
             if (hasThin && worst > BoundLimit * extent) return PolyhedralGeodesicStatus.DegenerateTriangles;
+            if (AnEdgeContradicts(worst)) return PolyhedralGeodesicStatus.DegenerateTriangles;
             MaxErrorBound = Up(worst);
             for (int v = 0; v < n; ++v)
                 if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity) Report(v);
@@ -327,6 +330,23 @@ namespace g3
                 if (unreached > 0) { UnreachedVertices = unreached; return PolyhedralGeodesicStatus.PartiallyReached; }
             }
             return PolyhedralGeodesicStatus.Ok;
+        }
+
+        // the edge between two vertices is a path, so their distances differ by at most its length and the error of each. A larger difference proves that a
+        // distance is wrong by more than its bound: the way behind a flat vertex was lost, whose own value was too short by more than its bound (#3424)
+        bool AnEdgeContradicts(double worst)
+        {
+            for (int e = 0; e < elen.Length; ++e)
+                if (Mesh.IsEdge(e) && EdgeContradicts(dist[edgeA[e]], dist[edgeB[e]], elen[e], worst, maxDistU, cEps)) return true;
+            return false;
+        }
+
+        // beyond max nothing is computed: only that a vertex lies there is known. Not reached at all without a limit is PartiallyReached, not this
+        internal static bool EdgeContradicts(double da, double db, double length, double error, double max, double cEps)
+        {
+            double near = Math.Min(da, db), far = Math.Max(da, db);
+            if (double.IsPositiveInfinity(far) && double.IsPositiveInfinity(max)) return false;
+            return Math.Min(far, max) - error > near + length + error + 64 * cEps;
         }
 
         // no path is shorter than the straight line to the nearest source: a window's value next to slivers can be, by its error (#3320). A

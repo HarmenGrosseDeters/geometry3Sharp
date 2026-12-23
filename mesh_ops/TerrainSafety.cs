@@ -1966,7 +1966,7 @@ namespace gs
             if (sources.Count == 0) return;
             var list = new List<int>(sources);
             list.Sort();
-            var pg = new PolyhedralGeodesicDistance(mesh) { MaxDistance = band, SecondAttempt = false };      // (the paths are needed: a second attempt has none)
+            var pg = new PolyhedralGeodesicDistance(mesh) { MaxDistance = band };      // (the paths are needed: where the run is replaced by a second attempt there are none, and the measurement fails)
             PolyhedralGeodesicStatus st = pg.Compute(list);
             if (st != PolyhedralGeodesicStatus.Ok && st != PolyhedralGeodesicStatus.PartiallyReached) return;
             var tree = new DMeshAABBTree3(mesh, true);
