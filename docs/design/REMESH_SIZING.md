@@ -157,7 +157,7 @@ by up to 1.6x between runs, the uniform times with them). The diagnosis is from 
 46263704774) and from procedural probes:
 
 1. **The field is not the cost.** Its build takes 0.05-0.06 s. Its queries take a quarter to a half of the time, at
-   about 1.5-3.5 us each, one per processed edge and pass.
+   about 1.5-3.5 us each, one per processed edge and pass (fewer since section 6).
 2. **The time follows the triangle count of the passes, not of the result.** Per triangle and pass the time is about
    constant (about 10 us on 93370 from the first pass to the last). These inputs have long thin triangles: the longest
    edge is about 100x the median. Where the field is shorter than those edges, the first passes split them along their
@@ -178,3 +178,21 @@ inputs whose longest edges are much longer than the field's lengths, the passes 
 - **3 passes without splits first (R2):** as fast there, with the base fidelity on the thin shapes. It is the candidate,
   to be measured on Thingi10K (`curv_nosplit=3`).
 A change to the remesher for the overshoot is a separate decision.
+
+## 6. Calls of the field (#3470)
+
+The separate sweeps (`SeparateSweeps`, #3395) visit each edge three times per pass, and each visit asked the field. The query took 59 to 71 % of
+the time of an adaptive remesh. `ProcessEdge` now asks only where the value can change what the sweep does with the edge:
+
+- **Collapse:** only an edge shorter than the global collapse length. The field only shortens the global lengths, so a longer edge stays.
+- **Split:** not an edge longer than the global split length, which is split anyway, nor one that even the shortest length of the field does not
+  split (known for the fields of `RemeshSizing`: the smallest value at a vertex, less 1e-9 for the rounding of the interpolation).
+- **Flip:** only with `MinTriangleQuality`, for the test for feature folds.
+- **Same edge, same pass:** the value is kept while the midpoint is the same. Vertices move only after the sweeps, so the collapse sweep reuses the
+  values of the split sweep.
+
+The decisions, and with them the mesh, are the same bit for bit (`RemesherSizingCallsTests`; ten real models). On five meshes the calls fall
+from 3.22 to 1.54 million. The time on the ten models falls to 0.67 times in the median and from 74.2 to 53.1 s in the sum.
+
+**Not done:** starting each query from the triangle found last. With the best possible start a query takes 0.9 to 1.4 instead of 1.5 to 2.4 us, so at
+most about a fifth of the remaining time.

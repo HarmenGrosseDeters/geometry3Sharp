@@ -95,7 +95,7 @@ namespace g3 {
 			Vector3d vB = mesh.GetVertex(b);
             double edge_len_sqr = vA.DistanceSquared(vB);
             double minEdgeLen, maxEdgeLen;
-            local_edge_lengths(ref vA, ref vB, out minEdgeLen, out maxEdgeLen);
+            edge_lengths(edgeID, ref vA, ref vB, edge_len_sqr, constraint, out minEdgeLen, out maxEdgeLen);
             if (PartEdgeLength != null)
                 cap_by_part(a, b, ref minEdgeLen, ref maxEdgeLen);
 
