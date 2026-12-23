@@ -7251,7 +7251,7 @@ namespace g3
 
         // does the box of component c lie in the box of another one, at the start. Every cavity does (the inner surface of a hollow solid or of a shell:
         // negative volume, but as it should be); a component inside out beside the others does not. A box can hold one that is no cavity:
-        // that is searched too, which costs time only
+        // that is searched too, and can become clean while it stays inside out: the orientation is not part of IsClean (see NotCleanReason)
         bool box_in_another_component(int c)
         {
             AxisAlignedBox3d b = componentBoxes[c];
