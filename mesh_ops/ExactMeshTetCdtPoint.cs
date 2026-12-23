@@ -28,8 +28,14 @@ namespace gs
         // e = 9 * 2^-52 * (M + D), M the largest coordinate and D the largest difference. The determinants below are polynomials of degree k in
         // such differences with at most N terms: the error is at most N * k * D^(k-1) * e plus the rounding of the evaluation, N * 2k * 2^-53 * D^k.
         // Orient: N = 6, k = 3: below 1e-12 (M + D) D^2. InSphere: N = 72, k = 5: below 1e-11 (M + D) D^4 (first-order terms; the bounds used are 100 times larger,
-        // which covers the higher orders). A bound outside [1e-280, 1e290] is not used (underflow, overflow): exact then.
-        const double OrientBound = 1e-10, SphereBound = 1e-9, MinBound = 1e-280, MaxBound = 1e290;
+        // which covers the higher orders).
+        // InSphere, the second bound, for points at very different distances (needles, the far corners of a triangulation): every monomial takes one difference from each of the
+        // four rows and two from one of them once more, so with d_i the largest difference of row i and m_i the largest coordinate in it, a monomial is at most d_1 d_2 d_3 d_4 max(d),
+        // and the relative error of a factor is at most r_i = 9 * 2^-52 (m_i + d_i) / d_i: 72 monomials of degree 5 give an error below 1e-12 d_1 d_2 d_3 d_4 max(d) max_i((m_i + d_i) / d_i)
+        // in the first order, the rounding of the evaluation included. NearBound is 20 times that. Higher orders: the determinant is at most 72 d_1 d_2 d_3 d_4 max(d), so the filter
+        // decides only where (m_i + d_i) / d_i < 3.6e12, that is r_i < 0.008, and they add less than 2 % then.
+        // A bound outside [1e-280, 1e290] is not used (underflow, overflow): exact then.
+        const double OrientBound = 1e-10, SphereBound = 1e-9, NearBound = 2e-11, MinBound = 1e-280, MaxBound = 1e290;
 
         static double Max3(double m, double x, double y, double z) { return Math.Max(m, Math.Max(Math.Abs(x), Math.Max(Math.Abs(y), Math.Abs(z)))); }
         static double Mag(in TetCdtPoint a, double m) { return Max3(m, a.F.x, a.F.y, a.F.z); }
@@ -65,6 +71,20 @@ namespace gs
         /// <summary> +1 if e lies inside the sphere through the positively oriented a, b, c, d, -1 outside, 0 on it; exact </summary>
         public static int InSphere(in TetCdtPoint a, in TetCdtPoint b, in TetCdtPoint c, in TetCdtPoint d, in TetCdtPoint e)
         {
+            int s = SphereFilter(a, b, c, d, e);
+            if (s != 0) return s;
+            // once more with the differences to one of the two nearest points: short ones then stay short. Two points in each other's place: the other sign
+            double near = Dist2(a, b), n = Dist2(a, c); int o = 0; if (n < near) near = n;
+            n = Dist2(a, d); if (n < near) near = n;
+            n = Math.Min(Dist2(b, c), Dist2(b, d)); if (n < near) { near = n; o = 1; }
+            n = Dist2(c, d); if (n < near) { near = n; o = 2; }
+            s = o == 0 ? SphereFilter(e, b, c, d, a) : o == 1 ? SphereFilter(a, e, c, d, b) : SphereFilter(a, b, e, d, c);
+            return s != 0 ? -s : InSphereExact(a, b, c, d, e);
+        }
+        static double Dist2(in TetCdtPoint a, in TetCdtPoint b) { return (a.F - b.F).LengthSquared; }
+        /// <summary> InSphere from the doubles where they are certain, else 0 </summary>
+        static int SphereFilter(in TetCdtPoint a, in TetCdtPoint b, in TetCdtPoint c, in TetCdtPoint d, in TetCdtPoint e)
+        {
             double ax = a.F.x - e.F.x, ay = a.F.y - e.F.y, az = a.F.z - e.F.z, bx = b.F.x - e.F.x, by = b.F.y - e.F.y, bz = b.F.z - e.F.z;
             double cx = c.F.x - e.F.x, cy = c.F.y - e.F.y, cz = c.F.z - e.F.z, dx = d.F.x - e.F.x, dy = d.F.y - e.F.y, dz = d.F.z - e.F.z;
             double al = ax * ax + ay * ay + az * az, bl = bx * bx + by * by + bz * bz, cl = cx * cx + cy * cy + cz * cz, dl = dx * dx + dy * dy + dz * dz;
@@ -74,7 +94,11 @@ namespace gs
             double dm = Max3(Max3(Max3(Max3(0, ax, ay, az), bx, by, bz), cx, cy, cz), dx, dy, dz), mm = Mag(a, Mag(b, Mag(c, Mag(d, Mag(e, 0)))));
             double bound = SphereBound * (mm + dm) * dm * dm * dm * dm;
             if (bound > MinBound && bound < MaxBound && Math.Abs(det) > bound) return det < 0 ? 1 : -1;
-            return InSphereExact(a, b, c, d, e);
+            double da1 = Max3(0, ax, ay, az), db1 = Max3(0, bx, by, bz), dc1 = Max3(0, cx, cy, cz), dd1 = Max3(0, dx, dy, dz), me = Mag(e, 0);
+            double worst = Math.Max(Math.Max(Mag(a, me) / da1, Mag(b, me) / db1), Math.Max(Mag(c, me) / dc1, Mag(d, me) / dd1)) + 1;       // (NaN or infinite if two points are equal in doubles: exact then)
+            bound = NearBound * (da1 * db1 * dc1 * dd1) * dm * worst;
+            if (bound > MinBound && bound < MaxBound && Math.Abs(det) > bound) return det < 0 ? 1 : -1;
+            return 0;
         }
         internal static int InSphereExact(in TetCdtPoint a, in TetCdtPoint b, in TetCdtPoint c, in TetCdtPoint d, in TetCdtPoint e)
         {
@@ -104,11 +128,16 @@ namespace gs
 
         // ---- in the plane of a triangle ----
 
-        /// <summary> a point off the plane of a, b, c (a plus a multiple of the normal), for the side tests inside the plane </summary>
+        /// <summary>
+        /// a point off the plane of a, b, c, on the side of the normal, for the side tests inside the plane. About as far from the plane as the triangle is wide, so that the
+        /// filters of Orient and InSphere work with it. The sphere through a, b, c and it meets the plane in the circle through a, b, c.
+        /// </summary>
         public static TetCdtPoint OffPlane(in TetCdtPoint a, in TetCdtPoint b, in TetCdtPoint c)
         {
-            Normal(a, b, c, out BigInteger nx, out BigInteger ny, out BigInteger nz, out _);
-            return new TetCdtPoint(ExactPoint3.Create(a.P.X + nx * a.P.W, a.P.Y + ny * a.P.W, a.P.Z + nz * a.P.W, a.P.W));
+            Normal(a, b, c, out BigInteger nx, out BigInteger ny, out BigInteger nz, out BigInteger den);
+            long top = Math.Max(ExactPoint3.BitLength(nx), Math.Max(ExactPoint3.BitLength(ny), ExactPoint3.BitLength(nz)));
+            int k = (int)Math.Max(0, top - (top - ExactPoint3.BitLength(den)) / 2);
+            return new TetCdtPoint(ExactPoint3.Create((a.P.X << k) + nx * a.P.W, (a.P.Y << k) + ny * a.P.W, (a.P.Z << k) + nz * a.P.W, a.P.W << k));
         }
         /// <summary> (b - a) x (c - a) = (x, y, z) / den, den positive </summary>
         static void Normal(in TetCdtPoint a, in TetCdtPoint b, in TetCdtPoint c, out BigInteger x, out BigInteger y, out BigInteger z, out BigInteger den)
@@ -136,24 +165,6 @@ namespace gs
         {
             var (nu, du) = Volume6(a, b, c, u); var (nv, dv) = Volume6(a, b, c, v);
             return Lerp(u, v, nu * dv, nu * dv - nv * du);
-        }
-
-        /// <summary> the circumcentre of the triangle a, b, c, in its plane </summary>
-        public static TetCdtPoint Circumcentre(in TetCdtPoint a, in TetCdtPoint b, in TetCdtPoint c)
-        {
-            Diff(a, b, out BigInteger bx, out BigInteger by, out BigInteger bz, out BigInteger d1); Diff(a, c, out BigInteger cx, out BigInteger cy, out BigInteger cz, out BigInteger d2);
-            BigInteger ux = bx * d2, uy = by * d2, uz = bz * d2, vx = cx * d1, vy = cy * d1, vz = cz * d1;     // b - a and c - a, both times s = d1 d2
-            BigInteger nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-            BigInteger uu = ux * ux + uy * uy + uz * uz, vv = vx * vx + vy * vy + vz * vz, den = 2 * (nx * nx + ny * ny + nz * nz) * d1 * d2;
-            // centre - a = (|v|^2 n x u + |u|^2 v x n) / (2 |n|^2)
-            BigInteger ox = vv * (ny * uz - nz * uy) + uu * (vy * nz - vz * ny), oy = vv * (nz * ux - nx * uz) + uu * (vz * nx - vx * nz), oz = vv * (nx * uy - ny * ux) + uu * (vx * ny - vy * nx);
-            return new TetCdtPoint(ExactPoint3.Create(a.P.X * den + ox * a.P.W, a.P.Y * den + oy * a.P.W, a.P.Z * den + oz * a.P.W, a.P.W * den));
-        }
-        /// <summary> the sign of |p - c|^2 - |a - c|^2 </summary>
-        public static int CompareDistance(in TetCdtPoint c, in TetCdtPoint a, in TetCdtPoint p)
-        {
-            Diff(c, p, out BigInteger px, out BigInteger py, out BigInteger pz, out BigInteger dp); Diff(c, a, out BigInteger ax, out BigInteger ay, out BigInteger az, out BigInteger da);
-            return ((px * px + py * py + pz * pz) * da * da).CompareTo((ax * ax + ay * ay + az * az) * dp * dp);
         }
 
         /// <summary> the area of x, y, z over the area of a, b, c (all in one plane) as a fraction with a positive denominator </summary>
