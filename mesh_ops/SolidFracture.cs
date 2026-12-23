@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Linq;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
@@ -205,16 +206,26 @@ namespace g3
         public bool Compute()
         {
             SeedsMoved = false;
+            edgesStopped = false;
             for (int attempt = 0; ; ++attempt) {
-                if (compute(attempt))
+                if (compute(attempt, attempt == 0))
                     return true;
-                if (Status != SolidFractureStatus.PartitionFailed || attempt == 2)
+                if (Status != SolidFractureStatus.PartitionFailed)
                     return false;
+                if (attempt == 2)
+                    break;
                 SeedsMoved = true;
             }
+            if (!edgesStopped)
+                return false;
+            // no moved seeds worked: split the given seeds after all, however long rounding takes
+            SeedsMoved = false;
+            return compute(0, false);
         }
 
-        bool compute(int attempt)
+        bool edgesStopped;   // the first attempt was given up before the split
+
+        bool compute(int attempt, bool checkEdges)
         {
             Status = SolidFractureStatus.NotComputed;
             Error = null;
@@ -282,7 +293,7 @@ namespace g3
                 }
                 seeds = moved;
             }
-            if (!build_cells(seeds, cellShift, solidBox, allBox, out cells, out cellSeed))
+            if (!build_cells(checkEdges, seeds, cellShift, solidBox, allBox, out cells, out cellSeed))
                 return false;
             if (Cancellation.IsCancellationRequested)
                 return fail(SolidFractureStatus.Cancelled, "cancelled");
@@ -406,7 +417,7 @@ namespace g3
 
         // ---- the cells ----
 
-        bool build_cells(IReadOnlyList<Vector3d> seeds, Vector3d shift, AxisAlignedBox3d solidBox, AxisAlignedBox3d allBox, out List<DMesh3> cells, out List<int> cellSeed)
+        bool build_cells(bool checkEdges, IReadOnlyList<Vector3d> seeds, Vector3d shift, AxisAlignedBox3d solidBox, AxisAlignedBox3d allBox, out List<DMesh3> cells, out List<int> cellSeed)
         {
             cells = new List<DMesh3>();
             cellSeed = new List<int>();
@@ -464,6 +475,7 @@ namespace g3
             for (int v = 8; v < faces.Length; ++v)
                 faces[v] = new List<Index3i>();
             var ring = new List<int>();
+            var segments = new HashSet<(int, int)>();
             foreach (KeyValuePair<long, int> edge in edges) {
                 int i = (int)(edge.Key >> 32), j = (int)(uint)edge.Key;
                 // the face of the Voronoi diagram between i and j: the circumcentres of the tetrahedra around the edge,
@@ -489,6 +501,10 @@ namespace g3
                     ring.RemoveAt(ring.Count - 1);
                 if (ring.Count < 3)
                     continue;
+                for (int k = 0; k < ring.Count; ++k) {
+                    int p = ring[k], q = ring[(k + 1) % ring.Count];
+                    segments.Add(p < q ? (p, q) : (q, p));
+                }
 
                 int first = 0;
                 for (int k = 1; k < ring.Count; ++k) {
@@ -503,6 +519,11 @@ namespace g3
                         faces[i].Add(f);
                     faces[j].Add(new Index3i(f.a, f.c, f.b));
                 }
+            }
+
+            if (checkEdges && a_vertex_on_an_edge(points, segments, solidBox)) {
+                edgesStopped = true;
+                return fail(SolidFractureStatus.PartitionFailed, "cell edges lie on each other");
             }
 
             for (int v = 8; v < faces.Length; ++v) {
@@ -524,6 +545,37 @@ namespace g3
                 cellSeed.Add(siteSeed[v]);
             }
             return true;
+        }
+
+        // a cell vertex inside another cell edge (near the solid): the faces around it are slivers that rounding
+        // works on for a long time, eg many seeds on one circle
+        static bool a_vertex_on_an_edge(List<Vector3d> points, HashSet<(int, int)> segments, AxisAlignedBox3d solidBox)
+        {
+            double tol = 1e-9 * solidBox.DiagonalLength;
+            AxisAlignedBox3d near = solidBox;
+            near.Expand(tol);
+            var order = new List<int>();
+            for (int i = 0; i < points.Count; ++i) {
+                if (near.Contains(points[i]))
+                    order.Add(i);
+            }
+            order.Sort((a, b) => points[a].x.CompareTo(points[b].x));
+            var xs = order.Select(i => points[i].x).ToArray();
+            foreach ((int a, int b) in segments) {
+                Vector3d p = points[a], d = points[b] - p;
+                double length2 = d.LengthSquared;
+                double lo = Math.Min(p.x, points[b].x) - tol, hi = Math.Max(p.x, points[b].x) + tol;
+                int k = Array.BinarySearch(xs, lo);
+                for (k = k < 0 ? ~k : k; k < xs.Length && xs[k] <= hi; ++k) {
+                    int i = order[k];
+                    if (i == a || i == b)
+                        continue;
+                    double t = (points[i] - p).Dot(d) / length2;
+                    if (t > 0 && t < 1 && (p + t * d).Distance(points[i]) <= tol)
+                        return true;
+                }
+            }
+            return false;
         }
 
         static bool even(int a, int b, int c, int d)
