@@ -170,7 +170,7 @@ jobs:
   # recipe in the log, not a failure. The job fails only when its canary does (a scene with a known result) or the tool breaks.
   boolean-random:
     needs: guard
-    if: ${{ needs.guard.outputs.run == 'true' && inputs.ref == '' && inputs.nightly_filter == '' && inputs.wholesim_steps == '' }}
+    if: ${{ needs.guard.outputs.run == 'true' && !inputs.alkis_only && inputs.ref == '' && inputs.nightly_filter == '' && inputs.wholesim_steps == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
