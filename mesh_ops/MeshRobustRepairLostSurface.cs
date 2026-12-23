@@ -13,7 +13,7 @@ namespace gs
         /// 1 point in the solid that is missing, the empty space that is filled, the inner walls that are buried in the solid (a room, a bore), and the surface that is added,
         /// and if everything that the result has right stays where it is (within 3 alphas), solid behind and empty in front. Not seen: holes narrower than alpha in a plate
         /// thinner than about 1 % of the diagonal. Otherwise the result stays as it is, bit for bit, as does every result
-        /// that lost nothing and every failed one. LostSurfaceAttempt says what was taken; ResultPath, ResultLosses and the shares describe the result in Mesh. Costs about the time of the
+        /// that lost nothing and every failed one. LostSurfaceAttempt says what was taken; ResultPath, ResultLosses and the shares describe the result in Mesh. Costs one to three times the time of the
         /// repair again, for the marked results only. A wrap has many more triangles than an exact result and closes gaps narrower than alpha (Losses.NarrowSpace)
         /// </summary>
         public bool RepairLostSurface = false;
