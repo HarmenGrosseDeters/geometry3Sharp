@@ -26,7 +26,7 @@ public static class PartPreparation
             throw new ArgumentOutOfRangeException(nameof(sizeMm), $"The size has to be {PrintableCheck.MinSizeMm} to {PrintableCheck.MaxSizeMm} mm.");
         if (PrintableCheck.LeftOut(input) is { Length: > 0 } none)
             return new Result(false, null, 0, $"The file is {none}, so there is no solid to print.");
-        RepairResult repair = RepairPipeline.Repair(input);
+        RepairResult repair = RepairPipeline.RepairForPrint(input);
         DMesh3? repaired = repair.Applied ? repair.Mesh : null;   // (Judge checks that it is clean)
 
         // from here on every mesh is in mm, and every check is told so: near 5 and 300 mm the size could otherwise be read as another one
@@ -37,7 +37,13 @@ public static class PartPreparation
         PrintableCheck.Result? asIs = null;
         double inputExtent = input.GetBounds().MaxDim;
         Result At(DMesh3 model, DMesh3 made, string message) => Done(made, message) with { Scale = Extent(model) / inputExtent };
-        Result Repaired(DMesh3 model, DMesh3 made, string message) => At(model, made, message + Filled(repair.HollowSpacesFilled));
+// what the repair filled is in the file's units, what the thickening filled in those of the model
+        Result Repaired(DMesh3 model, DMesh3 made, string message, IReadOnlyList<FilledHollows.Space>? thickened = null)
+        {
+            double mm = Extent(model) / inputExtent;
+            var spaces = repair.Filled.Select(s => (s.Volume * mm * mm * mm, s.Center)).Concat((thickened ?? []).Select(s => (s.Volume, s.Center / mm))).ToList();
+            return At(model, made, message + Filled(spaces, repair.HollowSpacesFilled - repair.Filled.Count));
+        }
         if (repaired != null)
         {
             part = SizeCorrection.Clean(SizeCorrection.Scaled(repaired, size / extent));
@@ -47,12 +53,12 @@ public static class PartPreparation
             problem = Explain(asIs.Reason);
             if (Thicken(file, part, asIs) is { Part: { } thick } t)
             {
-                if (sizeMm == 0 || Extent(thick) <= sizeMm + SizeSlackMm) return Repaired(file, thick, Thickened(t.By));
+                if (sizeMm == 0 || Extent(thick) <= sizeMm + SizeSlackMm) return Repaired(file, thick, Thickened(t.By), t.Filled);
                 // the part grew beyond the size: once more from a part that is smaller by as much
                 double less = (2 * sizeMm - Extent(thick)) / sizeMm;
                 DMesh3 smallerFile = SizeCorrection.Scaled(file, less), smaller = SizeCorrection.Clean(SizeCorrection.Scaled(part, less));
                 if (Thicken(smallerFile, smaller, Judge(smallerFile, smaller)) is { Part: { } fits } f && Extent(fits) <= sizeMm + SizeSlackMm)
-                    return Repaired(smallerFile, fits, Thickened(f.By));
+                    return Repaired(smallerFile, fits, Thickened(f.By), f.Filled);
             }
         }
         if (asIs is not { Reason: "too_thin" })
@@ -85,7 +91,7 @@ public static class PartPreparation
             double scale = SizeCorrection.MaxSizeMm / size;
             DMesh3 file200 = SizeCorrection.Scaled(file, scale), part200 = SizeCorrection.Clean(SizeCorrection.Scaled(part, scale));
             if (Thicken(file200, part200, Judge(file200, part200)) is { Part: { } both } b)
-                return Repaired(file200, both, $"{ScaledUp(size, SizeCorrection.MaxSizeMm)}. {Thickened(b.By)}");
+                return Repaired(file200, both, $"{ScaledUp(size, SizeCorrection.MaxSizeMm)}. {Thickened(b.By)}", b.Filled);
         }
         if (size < WrapCorrection.SmallMm && !wentInside)
         {
@@ -102,7 +108,18 @@ public static class PartPreparation
     /// <summary>A corrected part may be larger than the size that was asked for by this much.</summary>
     public const double SizeSlackMm = 0.02;
 
-    internal static string Filled(int hollows) => hollows == 0 ? "" : hollows == 1 ? " A hollow space inside is filled." : $" {hollows} hollow spaces inside are filled.";
+    /// <summary>Every hollow space that is solid in the part, the largest first: volumes in mm3, places in the file's own coordinates.</summary>
+    internal static string Filled(List<(double Mm3, Vector3d At)> spaces, int gaps = 0)
+    {
+        string thin = gaps <= 0 ? "" : $" {gaps} gap{(gaps == 1 ? "" : "s")} inside, at most 1 / 100,000 of the part thick, {(gaps == 1 ? "is" : "are")} closed.";
+        if (spaces.Count == 0) return thin;
+        string each = string.Join(", ", spaces.OrderByDescending(s => s.Mm3).Take(MaxNamed).Select(s => string.Create(CultureInfo.InvariantCulture, $"{Small(s.Mm3)} mm3 at ({s.At.x:G5}, {s.At.y:G5}, {s.At.z:G5})")));
+        string more = spaces.Count > MaxNamed ? $" and {spaces.Count - MaxNamed} smaller" : "";
+        return string.Create(CultureInfo.InvariantCulture, $" {spaces.Count} hollow space{(spaces.Count == 1 ? " inside is" : "s inside are")} filled, {Small(spaces.Sum(s => s.Mm3))} mm3 in all: {each}{more} (places in the file).") + thin;
+    }
+
+    private const int MaxNamed = 10;
+    private static string Small(double mm3) => mm3.ToString(mm3 >= 0.01 ? "0.##" : "G2", CultureInfo.InvariantCulture);
     private static string ScaledUp(double size, double to) => $"Scaled up {Text(to / size)} times, from {Text(size)} to {Text(to)} mm";
     private static double Extent(DMesh3 mesh) => mesh.GetBounds().MaxDim;
     private static PrintableCheck.Result Judge(DMesh3 file, DMesh3 part) => PrintableCheck.Judge(file, part, mmPerUnit: 1);

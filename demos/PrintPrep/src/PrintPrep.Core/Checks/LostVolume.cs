@@ -32,12 +32,6 @@ public static class LostVolume
         public string Verdict => TooMuch ? "hollow" : Unclear ? "unclear" : "kept";
     }
 
-    /// <summary>
-    /// The other way round: is much of the part, where the repair filled hollow spaces, empty in the file? A hollow box with walls under 0.4 mm has its whole surface
-    /// near that of a block, so the check of the surface takes the block for it. True also if it is unclear.
-    /// </summary>
-    public static bool WasHollow(DMesh3 file, DMesh3 part) => Measure(part, file, verdictOnly: true).Verdict != "kept";
-
     /// <summary>verdictOnly: it stops as soon as more points could not change the verdict (six standard deviations), which was 3 to 13 times faster on 7 of 9 web models. The shares are rougher then, and ByRays is not measured.</summary>
     public static Result Measure(DMesh3 input, DMesh3 skin, bool verdictOnly = false)
     {
@@ -166,7 +160,7 @@ public static class LostVolume
         return tree;
     }
 
-    private static Vector3d[] Points(AxisAlignedBox3d box, int side, int seed)
+    internal static Vector3d[] Points(AxisAlignedBox3d box, int side, int seed)
     {
         var rnd = new Random(seed);
         var at = new Vector3d[side * side * side];

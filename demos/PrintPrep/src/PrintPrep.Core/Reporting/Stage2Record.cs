@@ -325,9 +325,15 @@ public sealed class Stage2Record
     [JsonPropertyName("voids_in_solid")]
     public int? VoidsInSolid { get; set; }
 
-    /// <summary>Hollow spaces of the file that the repair filled (before 2026-12-23 the repair refused such a file).</summary>
+    /// <summary>Hollow spaces of the file that the repair filled, by the library's count; their volume in the units of the file; those that thickening filled.</summary>
     [JsonPropertyName("hollow_spaces_filled")]
     public int? HollowSpacesFilled { get; set; }
+
+    [JsonPropertyName("hollow_volume_filled")]
+    public double? HollowVolumeFilled { get; set; }
+
+    [JsonPropertyName("hollow_spaces_filled_thickened")]
+    public int? HollowSpacesFilledThickened { get; set; }
 
     [JsonPropertyName("repair_seconds")]
     public double RepairSeconds { get; set; }

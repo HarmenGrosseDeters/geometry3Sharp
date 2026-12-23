@@ -25,8 +25,9 @@ The numbers of a run, registered on #3248 before the first run (`Checks/Printabl
   The finer skin also follows where only fine detail that is visible is missing. Rows of probes up to `d17d1881` judged only the last skin; do not mix them.
   **A skin that leaves the solid empty does not count** (#3248, 2026-12-23). It goes in through a missing side or wide gaps and lines the inside. `wrapped_volume` and `scaled_wrapped_volume` tell how much is lost
   (`Checks/LostVolume.cs`): `hollow` if more than 5 % of the solid is empty and that is more than 5 % of the part, `unclear` if that is so only with points of which one measure says inside and the other not. A closed hollow space of the file is none. `prepare` refuses both.
-- **A repair that only fills small hollow spaces counts** (PrintPrep alone, #3248, 2026-12-23): the library refuses such a result, PrintPrep judges it. A space that was larger or open to the outside fails as `shape_lost`
-  or `detail_lost`. A hollow box with walls under 0.4 mm looks like a block to that check, so a part of which more than 5 % was empty in the file is refused too. `hollow_spaces_filled` counts them, `prepare` says so.
+- **A repair may fill small hollow spaces inside** (PrintPrep alone, #3248, 2026-12-23): the library refuses such a result. PrintPrep takes it (`Checks/FilledHollows.cs`) if the space is closed all around, at most 0.1 % of the
+  part was empty in the file, and every filled space is found; the check of the surface follows as always. `prepare` names each with its volume and its place in the file, also those that the thickening fills.
+  Rows: `hollow_spaces_filled`, `hollow_volume_filled` (units of the file), `hollow_spaces_filled_thickened`.
 - **A flat missing bottom may be closed** (`printable_flat_cap`, `Checks/FlatCap.cs`; decision on #3248, 2026-12-23): the verdict refuses the repaired part only as `large_cap`, and at least 99 % of the new surface
   is one plane that faces down (z is up), with no part beyond it. An opening at the top or at a side stays a failure: it may be a vase. The report gives C with and without it. `prepare` closes such a bottom and says so. A never counts it.
 - **B, the whole chain:** `overall` is `Pass`. `Pass:ReducedWall` (a thinner wall than asked for) is counted beside it.
