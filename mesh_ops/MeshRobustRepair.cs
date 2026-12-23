@@ -633,6 +633,8 @@ namespace gs
         /// a fallback that starts the stages again, eg after the pass-through of clean parts, keeps the phases of the first attempt under the same
         /// names with the prefix "attempt1_", eg "attempt1_repair", "attempt1_exact.resolve", plus "attempt1_fallback_check" for the check that
         /// decided the fallback; the rule above holds for them without the prefix, and the unprefixed names are those of the second attempt).
+        /// Where the stages ran with the limits of the part and of the scene (#3248), those of the pass whose outcome was not taken have the prefix "partlimits_" or "scenelimits_";
+        /// "part_solid" is the comparison with the input's parts.
         /// Before the stages (#2427): "pre_input" (unused vertices, the diagonal, the working frame), "pre_cap_sheets" (CapCurvedSheets, #2011),
         /// "pre_parts" (the parts for the lost-part check), "pre_reference" (the welded, oriented copies of the input), "pre_nesting_refs" (the
         /// readings of nested shells, #1566), "pre_pass_through" (the clean check and the split of clean parts, PassThroughCleanParts) and
