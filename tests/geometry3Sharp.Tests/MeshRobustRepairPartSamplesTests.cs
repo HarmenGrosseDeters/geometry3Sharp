@@ -97,6 +97,86 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new int[] { 0, 0 }, s.Kept(Box(Vector3d.Zero, 0.75 * Vector3d.One)));
         }
 
+        // a cracked thin pin that sticks out of a cracked ball: its boxes meet those of the ball, but it has points of its own, so its loss is seen
+        [Theory]
+        [InlineData(0, 1)]
+        [InlineData(1e-8, 1)]
+        [InlineData(1e-6, 1)]
+        [InlineData(1e-5, 1)]
+        [InlineData(1e-5, 1048576)]
+        [InlineData(1e-5, 7.62939453125e-6)]
+        public void ACrackedThinPin_BesideACrackedBall_IsAPartOfItsOwn(double crack, double scale)
+        {
+            var sphere = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 8, NoSharedVertices = false };
+            DMesh3 ball = sphere.Generate().MakeDMesh(), pin = Box(new Vector3d(0.9, 0.1, 0.2), new Vector3d(1, 4e-4, 4e-4));
+            if (Invariance.Volume(ball) < 0)
+                ball.ReverseOrientation();
+            DMesh3 input = Join(Soup(ball, crack), Soup(pin, crack)), both = Join(ball, pin);
+            foreach (DMesh3 m in new DMesh3[] { input, both, ball })
+                MeshTransforms.Scale(m, scale);
+            var s = MeshRobustRepairPartSamples.Take(input);
+            Assert.Equal(2, s.Count.Count(c => c > 0));
+            Assert.True(FirstWorse(s, ball, input) >= 0);
+            Assert.Equal(-1, FirstWorse(s, both, input));
+        }
+
+        // the shorter reach of the two corners counts: a small part close to the corner of a large one is not joined to it by the large one's reach
+        [Fact]
+        public void ASmallCrackedPart_NearTheCornerOfALargeOne_StaysAPart()
+        {
+            DMesh3 large = Box(Vector3d.Zero, 0.5 * Vector3d.One), small = Box(0.52 * Vector3d.One, 0.01 * Vector3d.One);
+            foreach (bool first in new bool[] { false, true }) {
+                int parts;
+                MeshRobustRepairPartSamples.parts_by_position(first ? Join(Soup(small, 1e-6), Soup(large, 1e-6)) : Join(Soup(large, 1e-6), Soup(small, 1e-6)), out parts);
+                Assert.Equal(2, parts);
+            }
+            // and at one corner that both have, the shorter of its triangles
+            var m = new DMesh3();
+            foreach (double size in new double[] { 0.01, 1 }) {
+                int a = m.AppendVertex(Vector3d.Zero), b = m.AppendVertex(new Vector3d(size, 0, 0)), c = m.AppendVertex(new Vector3d(0, size, 0));
+                m.AppendTriangle(a, b, c);
+            }
+            m.AppendTriangle(m.AppendVertex(new Vector3d(-0.1, 0, 0)), m.AppendVertex(new Vector3d(-1.1, 0, 0)), m.AppendVertex(new Vector3d(-0.1, -1, 0)));
+            int n;
+            MeshRobustRepairPartSamples.parts_by_position(m, out n);
+            Assert.Equal(2, n);
+        }
+
+        // needles so thin that they have an area but no normal: no points, and no exception
+        [Fact]
+        public void NeedlesWithoutANormal_HaveNoPoints()
+        {
+            var m = new DMesh3();
+            int a = m.AppendVertex(Vector3d.Zero), b = m.AppendVertex(new Vector3d(1, 0, 0)), c = m.AppendVertex(new Vector3d(2, 1e-17, 0)), d = m.AppendVertex(new Vector3d(3, 0, 1e-17));
+            m.AppendTriangle(a, b, c);
+            m.AppendTriangle(b, a, d);
+            m.AppendTriangle(c, b, d);
+            m.AppendTriangle(a, c, d);
+            Assert.True(m.TriangleIndices().All(t => m.GetTriArea(t) > 0 && m.GetTriNormal(t) == Vector3d.Zero));
+            Assert.Equal(new int[] { 0 }, MeshRobustRepairPartSamples.Take(m).Count);
+        }
+
+        // very many corners in one place, all of them loose: the time stays about linear, and they are one part
+        [Fact]
+        public void ManyLooseTriangles_AtOnePole_AreJoined_InShortTime()
+        {
+            const int n = 20000;
+            var rnd = new Random(3);
+            var m = new DMesh3();
+            for (int i = 0; i < n; ++i) {
+                double a = 2 * Math.PI * i / n;
+                Vector3d d = new Vector3d(Math.Cos(a), Math.Sin(a), 0), e = new Vector3d(-d.y, d.x, 0);
+                Vector3d near = 1e-3 * new Vector3d(rnd.NextDouble(), rnd.NextDouble(), rnd.NextDouble());
+                m.AppendTriangle(m.AppendVertex(near), m.AppendVertex(d - 0.3 * e), m.AppendVertex(d + 0.3 * e + new Vector3d(0, 0, 1)));
+            }
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            int parts;
+            MeshRobustRepairPartSamples.parts_by_position(m, out parts);
+            double ms = watch.Elapsed.TotalMilliseconds;
+            Assert.Equal(1, parts);
+            Assert.True(ms < 3000, ms + " ms");
+        }
+
         // loose triangles that fit are one part, beside cracks those whose boxes meet. An open sheet has no solid
         [Fact]
         public void LooseTriangles_AreJoinedByPosition_AndBesideCracksByTheirBoxes()

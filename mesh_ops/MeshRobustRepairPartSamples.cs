@@ -25,7 +25,7 @@ namespace gs
         int[] partOf;
 
         // per vertex the part: triangles connected by vertices at the same position (loose triangles that fit are one part); n: the number of them
-        static int[] parts_by_position(DMesh3 mesh, out int n)
+        internal static int[] parts_by_position(DMesh3 mesh, out int n)
         {
             var parent = new int[mesh.MaxVertexID];
             var at = new Dictionary<Vector3d, int>();
@@ -42,6 +42,7 @@ namespace gs
                 int ra = find(tv.a), rb = find(tv.b), rc = find(tv.c), r = Math.Min(ra, Math.Min(rb, rc));
                 parent[ra] = parent[rb] = parent[rc] = r;
             }
+            join_across_cracks(mesh, at, find, parent);
             var index = new Dictionary<int, int>();
             var partOf = new int[mesh.MaxVertexID];
             foreach (int t in mesh.TriangleIndices()) {
@@ -54,6 +55,89 @@ namespace gs
             n = index.Count;
             return partOf;
         }
+
+        /// <summary> of the corners in one cell of the grid of join_across_cracks, at most this many are compared with others </summary>
+        internal const int MaxPerCell = 64;
+
+        // Loose triangles beside cracks: two of their corners are one if they are nearer than a quarter of the shortest edge of the loose triangles at either. Without it a
+        // small cracked part beside a larger one would be joined to it by the boxes (join_loose), and have no points of its own, as those go by area. No fixed length, so
+        // any crack that is small beside its triangles is closed. at: the vertex that stands for a position
+        static void join_across_cracks(DMesh3 mesh, Dictionary<Vector3d, int> at, Func<int, int> find, int[] parent)
+        {
+            var size = new Dictionary<int, int>();
+            foreach (int t in mesh.TriangleIndices()) {
+                int r = find(mesh.GetTriangle(t).a), k;
+                size.TryGetValue(r, out k);
+                size[r] = k + 1;
+            }
+            var reachOf = new Dictionary<int, double>();
+            var corners = new List<int>();
+            Vector3d origin = Vector3d.MaxValue;
+            foreach (int t in mesh.TriangleIndices()) {
+                Index3i tv = mesh.GetTriangle(t);
+                if (size[find(tv.a)] >= 4)
+                    continue;
+                Vector3d a = mesh.GetVertex(tv.a), b = mesh.GetVertex(tv.b), c = mesh.GetVertex(tv.c);
+                double reach = 0.25 * Math.Min(a.Distance(b), Math.Min(b.Distance(c), c.Distance(a))), old;
+                for (int j = 0; j < 3; ++j) {
+                    Vector3d p = mesh.GetVertex(tv[j]);
+                    int v = at[p];
+                    if (reachOf.TryGetValue(v, out old) == false) {
+                        corners.Add(v);
+                        origin = new Vector3d(Math.Min(origin.x, p.x), Math.Min(origin.y, p.y), Math.Min(origin.z, p.z));
+                        old = reach;
+                    }
+                    reachOf[v] = Math.Min(old, reach);
+                }
+            }
+            // (one grid for each power of two of the reach, with cells of at least twice it, so a corner looks into at most 8 cells of each. The keys are whole numbers held as double: no overflow)
+            var cells = new Dictionary<int, Dictionary<Vector3d, List<int>>>();
+            foreach (int v in corners) {
+                double reach = reachOf[v];
+                if (!(reach > 0 && reach < double.PositiveInfinity))
+                    continue;
+                int level = level_of(reach);
+                Dictionary<Vector3d, List<int>> grid;
+                if (cells.TryGetValue(level, out grid) == false)
+                    cells[level] = grid = new Dictionary<Vector3d, List<int>>();
+                Vector3d key = cell_of(mesh.GetVertex(v) - origin, cell_size(level));
+                List<int> cell;
+                if (grid.TryGetValue(key, out cell) == false)
+                    grid[key] = cell = new List<int>();
+                if (cell.Count < MaxPerCell)
+                    cell.Add(v);
+            }
+            foreach (int v in corners) {
+                double reach = reachOf[v];
+                if (!(reach > 0 && reach < double.PositiveInfinity))
+                    continue;
+                Vector3d p = mesh.GetVertex(v), q = p - origin;
+                int level = level_of(reach);
+                foreach (KeyValuePair<int, Dictionary<Vector3d, List<int>>> grid in cells) {
+                    if (grid.Key < level)       // (the pair is found from the corner with the shorter reach)
+                        continue;
+                    double side = cell_size(grid.Key);
+                    Vector3d lo = cell_of(q - reach * Vector3d.One, side), hi = cell_of(q + reach * Vector3d.One, side);
+                    for (int k = 0; k < 8; ++k) {
+                        if (((k & 1) != 0 && hi.x == lo.x) || ((k & 2) != 0 && hi.y == lo.y) || ((k & 4) != 0 && hi.z == lo.z))
+                            continue;
+                        List<int> cell;
+                        if (grid.Value.TryGetValue(new Vector3d((k & 1) != 0 ? hi.x : lo.x, (k & 2) != 0 ? hi.y : lo.y, (k & 4) != 0 ? hi.z : lo.z), out cell) == false)
+                            continue;
+                        foreach (int w in cell)
+                            if (w != v && p.Distance(mesh.GetVertex(w)) <= Math.Min(reach, reachOf[w])) {
+                                int ra = find(v), rb = find(w);
+                                parent[Math.Max(ra, rb)] = Math.Min(ra, rb);
+                            }
+                    }
+                }
+            }
+        }
+
+        // the binary exponent (biased), and a cell of four times its power of two: read from the bits, so that a scale of 2^k changes no cell
+        static int level_of(double reach) { return (int)(BitConverter.DoubleToInt64Bits(reach) >> 52); }
+        static double cell_size(int level) { return 4 * BitConverter.Int64BitsToDouble((long)Math.Max(level, 1) << 52); }
+        static Vector3d cell_of(Vector3d p, double side) { return new Vector3d(Math.Floor(p.x / side) + 0.0, Math.Floor(p.y / side) + 0.0, Math.Floor(p.z / side) + 0.0); }
 
         /// <summary> the points of the parts of mesh; null if cancelled </summary>
         public static MeshRobustRepairPartSamples Take(DMesh3 mesh, Func<bool> cancel = null)
@@ -116,6 +200,8 @@ namespace gs
                 var tree = new DMeshAABBTree3(mesh, true);
                 tree.WindingNumber(Vector3d.Zero);
                 if (each(from.Count, cancel, (i) => {
+                    if (!(normal[i].LengthSquared > 0.5))      // (a needle can have an area and no normal)
+                        return;
                     // (inward first; outward for a triangle that faces the wrong way)
                     for (int side = -1; side <= 1 && solid[i] == false; side += 2) {
                         Vector3d d = side * normal[i];
