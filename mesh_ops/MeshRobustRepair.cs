@@ -1275,8 +1275,11 @@ namespace gs
         // what is wrong with the result in Mesh against the input as given: the larger of the shares of its surface and of its solid
         double result_loss(DMesh3 given, Func<Vector3d, bool> nestedSolid = null)
         {
-            return MeshRobustRepairLoss.Share(given, Mesh, lost_area_tolerance(given, stage_term()), CancelF, true, nestedSolid);
+            return MeshRobustRepairLoss.Share(given, Mesh, lost_area_tolerance(given, stage_term()), CancelF, true, nestedSolid,
+                LayersCountAsLost ? 0 : MeshRobustRepairLoss.Layer * MeshRepairMetrics.LargestPartDiagonal(given));
         }
+        /// <summary> (tests, benchmarks) result_loss without MeshRobustRepairLoss.Layer, as before </summary>
+        internal bool LayersCountAsLost;
 
         bool apply_one_reading()
         {
