@@ -178,6 +178,17 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the share is one of the whole solid: a few clear points say little where the rest of a large solid is not clear
+        [Fact]
+        public void TheClearShare_IsOneOfTheWholeSolid()
+        {
+            Assert.True(new SolidBooleanPipeline.ResultCheck { Solid = 60, ClearWrong = 8 }.ClearlyExceeds(0.01));
+            Assert.False(new SolidBooleanPipeline.ResultCheck { Solid = 201, ClearWrong = 4 }.ClearlyExceeds(0.01));
+            Assert.True(new SolidBooleanPipeline.ResultCheck { ClearSolid = 60, ClearWrong = 8 }.ClearlyExceeds(0.01));
+            Assert.False(new SolidBooleanPipeline.ResultCheck { Solid = 60, ClearSolid = 1000, ClearWrong = 8 }.ClearlyExceeds(0.01));
+            Assert.True(new SolidBooleanPipeline.ResultCheck { ClearWrong = 4 }.ClearlyExceeds(0.01));
+        }
+
         // a bowl is unclear near its opening: the samples go on until the clear ones decide. And where they show an error, no lost part is looked for
         [Fact]
         public void TheCheck_GoesOnUntilTheClearPointsDecide()
