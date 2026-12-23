@@ -1142,6 +1142,16 @@ namespace gs
                 RetryCountedWork += c.counted_work();
                 return ok;
             }
+            // (refused because of what the second reading shows. In Mesh stays the better result of the two: the caller of a refused repair may use it, and it should not be worse than before)
+            if (again == false && left_worse(c, given)) {
+                if (CancelF()) {
+                    Mesh = given;
+                    return false;
+                }
+                RetryCountedWork += c.counted_work();
+                ResultReason = InsideOutPartLost;
+                return false;
+            }
             c.RetryCountedWork += counted_work();
             c.FullReading = false;
             take_over(c);
@@ -1161,6 +1171,13 @@ namespace gs
         internal bool plainReadingOnly;
         // the input of the last reading has an edge of three or more triangles after the weld; its result lacks a part that is inside out (InsideOutPartLost)
         bool inputTouching, lacksInsideOut;
+
+        // lacks the result of c, refused, at least as much as the one in Mesh? (both measured whole: the loss that led here can be that of the surface alone)
+        bool left_worse(MeshRobustRepair c, DMesh3 given)
+        {
+            Func<Vector3d, bool> solid = MeshRobustRepairLoss.HasToBeSolid(true, Mesh);
+            return c.result_loss(given, solid) >= result_loss(given, solid);
+        }
 
         // what is wrong with the result in Mesh against the input as given: the larger of the shares of its surface and of its solid
         double result_loss(DMesh3 given, Func<Vector3d, bool> nestedSolid = null)
@@ -2769,7 +2786,7 @@ namespace gs
 
         /// <summary>
         /// ResultReason of an Apply() that is false because a body of the input that is inside out is not in the result: in an input where three or more triangles meet at an edge, or that stores
-        /// triangles twice, and whose parts could not all be turned outward. The result stays in Mesh
+        /// triangles twice, and whose parts could not all be turned outward. The result stays in Mesh (of the two readings, see UsedFullReading, the better one)
         /// </summary>
         public const string InsideOutPartLost = "a part of the input that is inside out is lost";
 

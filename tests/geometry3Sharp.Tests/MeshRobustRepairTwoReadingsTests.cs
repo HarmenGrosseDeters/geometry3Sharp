@@ -198,8 +198,24 @@ namespace geometry3Sharp.Tests
             MeshRobustRepair plain = Repaired(input, true), r = Repaired(input);
             Assert.Equal("", plain.ResultReason);
             Assert.InRange(Invariance.Volume(plain.Mesh), 40, 70);
+            Assert.Equal(MeshRobustRepair.InsideOutPartLost, r.ResultReason);
+            // (the full reading's result is no better: in Mesh stays today's)
+            Assert.False(r.UsedFullReading);
+            Assert.Equal(plain.ResultPath, r.ResultPath);
+            Assert.Equal("", Invariance.Difference(plain.Mesh, r.Mesh));
+        }
+
+        // the same beside two boxes that only the full reading gets right: refused too, and in Mesh is its result, the better one of the two
+        [Fact]
+        public void WhenTheFullReadingRefuses_WithTheBetterResult_ThatOneIsLeft()
+        {
+            DMesh3 lost = Soup(Joined(Box(new Vector3d(0, 20, 0), 2), Reversed(Box(new Vector3d(4, 20, 0), 2))), 1);
+            DMesh3 input = Joined(Soup(TouchingBoxes(), 0, turned: t => t % 25 == 5), lost);
+            MeshRobustRepair plain = Repaired(input, true), r = Repaired(input);
             Assert.Contains(MeshRobustRepair.InsideOutPartLost, r.ResultReason);
             Assert.True(r.UsedFullReading);
+            Assert.InRange(Invariance.Volume(plain.Mesh), 170, 180);
+            Assert.InRange(Invariance.Volume(r.Mesh), 191, 193);        // (three of the four boxes, whole)
         }
 
         [Fact]
