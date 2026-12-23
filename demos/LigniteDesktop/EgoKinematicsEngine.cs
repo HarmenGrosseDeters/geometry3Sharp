@@ -92,6 +92,10 @@ namespace LigniteDesktop
     {
         /// <summary> Canonical fixed simulation step (seconds) for deterministic, frame-rate-invariant sweep emission. </summary>
         public const double FixedSimStepSec = 0.25;
+        /// <summary> Shortest state tick (seconds), used near real time so a key press moves the machine in the next frame. </summary>
+        public const double MinSimStepSec = 1.0 / 60.0;
+        /// <summary> State tick for a time scale: one tick per 60 Hz frame at low scales, never longer than <see cref="FixedSimStepSec"/>. </summary>
+        public static double SimStepFor(double timeScale) => Math.Clamp(timeScale / 60.0, MinSimStepSec, FixedSimStepSec);
         /// <summary> Maximum planum micro-slope (degrees) that support dozers can smooth ahead of the crawlers; steeper slopes are genuine bench walls and strictly refused. </summary>
         public const double MaxDozerMicroSlopeDeg = 8.5;
         /// <summary> Maximum vertical elevation step (m) across the crawler footprint that support dozers can smooth on a planum. </summary>
@@ -139,6 +143,15 @@ namespace LigniteDesktop
         long _nextPlanumSeq;
         long _poseSeq;
         float _trailAccumDist;
+        bool _segOpen;
+        ExcavatorPoseState _segStartPose;
+        double _segStartSim;
+        double _digCreditM3;
+        double _capBankPerSec;
+        /// <summary> The wheel moves only as fast as the machine can carry away what it cuts (not in REALLY Fun mode). </summary>
+        public bool LimitDigRate { get; set; } = true;
+        /// <summary> Share of the commanded wheel motion carried out in the last tick (1 = free; less = the wheel digs at its capacity). </summary>
+        public double DigRateFraction { get; private set; } = 1.0;
 
         EgoPoseHandoff _latestPose;
         ManualCutFeedback _latestFeedback = new ManualCutFeedback();
@@ -189,6 +202,12 @@ namespace LigniteDesktop
             _overhangBlockedSign = 0;
             _seenOverhangRefusalSeq = 0;
             _trailAccumDist = 0f;
+            _segOpen = false;
+            _digCreditM3 = 0.0;
+            _capBankPerSec = Spec.CapacityLooseM3PerHour > 0
+                ? unit.PerformanceFactor * Spec.CapacityLooseM3PerHour / (SpreaderAgent.SwellFactor * 3600.0)
+                : double.PositiveInfinity;
+            DigRateFraction = 1.0;
             _recentTrail.Clear();
             _recentTrail.Add((Pos, Z, 0f));
             MaxFrameStepMs = 0.0;
@@ -312,9 +331,10 @@ namespace LigniteDesktop
 
             float travelStepM = 0f;
             int ticksRun = 0;
-            while (_simAccumSec >= FixedSimStepSec - 1e-6) {
-                _simAccumSec = Math.Max(0.0, _simAccumSec - FixedSimStepSec);
-                StepCanonicalTick(FixedSimStepSec, input, heightSnap, fb, ref travelStepM);
+            double step = SimStepFor(scale);
+            while (_simAccumSec >= step - 1e-6) {
+                _simAccumSec = Math.Max(0.0, _simAccumSec - step);
+                StepCanonicalTick(step, input, heightSnap, fb, ref travelStepM);
                 ticksRun++;
             }
 
@@ -378,6 +398,12 @@ namespace LigniteDesktop
 
             string localRefusal = "";
             bool dozerGradingNow = false;
+            DigRateFraction = 1.0;
+            // dig credit: what the wheel may remove now (unused credit does not pile up beyond one second of digging)
+            double cap = fb.CapBankPerSec > 0 ? fb.CapBankPerSec : _capBankPerSec;
+            bool metered = LimitDigRate && !reallyFun && input.WheelOn && double.IsFinite(cap) && cap > 0;
+            if (metered)
+                _digCreditM3 = Math.Min(cap * Math.Max(1.0, dtD), _digCreditM3 + cap * dtD);
 
             if (!reallyFun && fb.IsDown && !input.IgnoreBreakdowns) {
                 if (MathF.Abs(throttle) > 1e-3f || MathF.Abs(steer) > 1e-3f || input.WheelOn)
@@ -435,6 +461,18 @@ namespace LigniteDesktop
                                 candPos = Pos + moveDir * stepLen;
                                 TryEnqueuePlanumGrade(Pos, moveDir, Z, candZMean, width);
                             }
+                        }
+                    }
+
+                    if (moveAllowed && metered) {
+                        var cand = new ExcavatorPoseState(candPos, heightSnap.SampleHeight(candPos.X, candPos.Y), candYaw, GroundPitch, GroundRoll, Wrap(BoomSlew - dYaw), BoomPitch, WheelSpin);
+                        float share = TakeDigCredit(heightSnap, CurrentPoseState(), cand);
+                        if (share < 1f) {
+                            dYaw *= share;
+                            candYaw = Wrap(Yaw + dYaw);
+                            stepLen *= share;
+                            speed *= share;
+                            candPos = Pos + moveDir * stepLen;
                         }
                     }
 
@@ -503,11 +541,17 @@ namespace LigniteDesktop
                 } else {
                     BoomPitch = candPitch;
                 }
+                if (metered && BoomPitch > prePitchPose.BoomPitch) {
+                    var cand = CurrentPoseState();
+                    float share = TakeDigCredit(heightSnap, prePitchPose, cand);
+                    if (share < 1f) BoomPitch = prePitchPose.BoomPitch + (BoomPitch - prePitchPose.BoomPitch) * share;
+                }
                 _overhangBlockedSign = 0;
             }
 
             // 3. Superstructure slew & wheel-sweep segment emission (NEVER drops queued sweeps on Wheel OFF!)
             if (!input.WheelOn) {
+                if (_segOpen) CloseSegment(tickStartSec, startPose, input.IgnoreBreakdowns, reallyFun);
                 _hasEmittedWheelSweep = false;
                 WheelSpin -= MathF.Min(0.15f, dt * 0.25f);
                 if (MathF.Abs(slewIn) > 1e-4f) {
@@ -538,6 +582,7 @@ namespace LigniteDesktop
             WheelSpin -= MathF.Min(0.95f, dt * 1.4f);
 
             if (!reallyFun) {
+                if ((fb.BeltDisconnected || fb.BeltFull) && _segOpen) CloseSegment(tickStartSec, startPose, input.IgnoreBreakdowns, reallyFun);
                 if (fb.BeltDisconnected) {
                     ActiveRefusalReason = "blocked: belt disconnected";
                     return;
@@ -560,6 +605,11 @@ namespace LigniteDesktop
                     localRefusal = "blocked: face above reach / overhang (raise boom ↑ or reverse slew)";
                 } else {
                     float dSlew = slewIn * ManualExcavatorController.SlewRateRadPerS * rateScale * dt;
+                    if (metered) {
+                        var before = CurrentPoseState();
+                        var cand = new ExcavatorPoseState(Pos, Z, Yaw, GroundPitch, GroundRoll, Wrap(BoomSlew + dSlew), BoomPitch, WheelSpin);
+                        dSlew *= TakeDigCredit(heightSnap, before, cand);
+                    }
                     BoomSlew = Wrap(BoomSlew + dSlew);
                 }
             }
@@ -568,13 +618,88 @@ namespace LigniteDesktop
             // Deduplicate zero-motion ticks while stationary (C(P) U C(P) == C(P)): emit once on wheel
             // engage and whenever Pos, Yaw, BoomSlew, BoomPitch, or GroundPitch/Roll actually changed.
             var endPose = CurrentPoseState();
-            if (!_hasEmittedWheelSweep || PosesDiffer(startPose, endPose) || PosesDiffer(_lastEmittedEndPose, endPose)) {
+            bool commanded = MathF.Abs(throttle) >= 0.05f || MathF.Abs(steer) > 1e-4f || MathF.Abs(slewIn) > 1e-4f || MathF.Abs(pitchIn) > 1e-4f;
+            bool moved = PosesDiffer(startPose, endPose) || (_hasEmittedWheelSweep && !_segOpen && PosesDiffer(_lastEmittedEndPose, endPose));
+            if (_segOpen && _lastSlewSign != 0 && _lastSlewSign != _segSlewSign)
+                CloseSegment(tickStartSec, startPose, input.IgnoreBreakdowns, reallyFun);
+            if (moved && !_segOpen) {
+                _segOpen = true;
+                _segStartPose = PosesDiffer(startPose, endPose) ? startPose : _lastEmittedEndPose;
+                _segStartSim = tickStartSec;
+                _segSlewSign = emitSlewSign;
+            }
+            // segments end on the fixed 0.25 s grid of sim time, so near real time (many short ticks) the cutter gets the same pieces
+            bool gridCrossed = Math.Floor(tickEndSec / FixedSimStepSec + 1e-6) > Math.Floor(tickStartSec / FixedSimStepSec + 1e-6);
+            if (!_hasEmittedWheelSweep && !_segOpen) {
+                // engage cut: the standing wheel cuts what it touches
                 EnqueueSweepSegment(tickStartSec, tickEndSec, startPose, endPose, emitSlewSign, input.IgnoreBreakdowns, reallyFun);
                 _hasEmittedWheelSweep = true;
                 _lastEmittedEndPose = endPose;
+            } else if (_segOpen && (!commanded || gridCrossed)) {
+                CloseSegment(tickEndSec, endPose, input.IgnoreBreakdowns, reallyFun);
             }
 
+            if (string.IsNullOrEmpty(localRefusal) && DigRateFraction < 0.5)
+                localRefusal = FormattableString.Invariant($"wheel is digging at full capacity — moving at {Math.Max(1.0, DigRateFraction * 100.0):F0} % of key speed");
             ActiveRefusalReason = reallyFun ? "" : (!string.IsNullOrEmpty(localRefusal) ? localRefusal : (fb.SimRefusalReason ?? ""));
+        }
+
+        int _segSlewSign = 1;
+
+        void CloseSegment(double simEnd, in ExcavatorPoseState endPose, bool ignoreBreakdowns, bool reallyFunMode)
+        {
+            _segOpen = false;
+            EnqueueSweepSegment(_segStartSim, simEnd, _segStartPose, endPose, _segSlewSign, ignoreBreakdowns, reallyFunMode);
+            _hasEmittedWheelSweep = true;
+            _lastEmittedEndPose = endPose;
+        }
+
+        /// <summary> Spends dig credit for the motion from <paramref name="from"/> to <paramref name="to"/> and returns the share of it the credit pays for. </summary>
+        float TakeDigCredit(DgmTileStore.TerrainHeightSnapshot snap, in ExcavatorPoseState from, in ExcavatorPoseState to)
+        {
+            double v = EstimateBiteM3(snap, Spec, from, to);
+            if (v <= _digCreditM3) {
+                _digCreditM3 -= v;
+                return 1f;
+            }
+            float share = (float)(Math.Max(0.0, _digCreditM3) / v);
+            _digCreditM3 = 0.0;
+            DigRateFraction = Math.Min(DigRateFraction, share);
+            return share;
+        }
+
+        /// <summary>
+        /// Volume (m3) the wheel newly cuts when it moves from one pose to another, estimated on the height grid. Heights are read at the
+        /// leading rim, ahead of everything already swept, so cuts that are still being computed are not counted twice.
+        /// </summary>
+        internal static double EstimateBiteM3(DgmTileStore.TerrainHeightSnapshot snap, ExcavatorSpec spec, in ExcavatorPoseState from, in ExcavatorPoseState to)
+        {
+            var a = ExcavatorWheelKinematics.ComputeTransforms(spec, from);
+            var b = ExcavatorWheelKinematics.ComputeTransforms(spec, to);
+            const int n = 8;
+            double r = b.WheelRadius, w = b.WheelHalfWidth, dr = 2.0 * r / n;
+            double volume = 0.0;
+            for (int i = 0; i < n; ++i) {
+                double lx = -r + (i + 0.5) * dr;
+                double lz = -Math.Sqrt(Math.Max(0.0, r * r - lx * lx));
+                var pa = a.TransformWheelHubPoint(lx, 0.0, lz);
+                var pb = b.TransformWheelHubPoint(lx, 0.0, lz);
+                var side = b.TransformWheelHubPoint(lx, 1.0, lz) - pb;
+                var along = b.TransformWheelHubPoint(lx + 1.0, 0.0, lz) - b.TransformWheelHubPoint(lx, 0.0, lz);
+                double mx = pb.x - pa.x, my = pb.y - pa.y;
+                double sideways = (mx * side.x + my * side.y) / Math.Max(1e-9, Math.Sqrt(side.x * side.x + side.y * side.y));
+                double forward = (mx * along.x + my * along.y) / Math.Max(1e-9, Math.Sqrt(along.x * along.x + along.y * along.y));
+                var lead = b.TransformWheelHubPoint(lx, Math.Sign(sideways) * w, lz);
+                double depth = Math.Max(0.0, snap.SampleHeight(lead.x, lead.y) - pb.z);
+                volume += Math.Abs(sideways) * dr * depth;
+                // moving down: the footprint sinks into what is below it
+                double under = Math.Max(0.0, snap.SampleHeight(pb.x, pb.y) - pb.z);
+                volume += dr * 2.0 * w * Math.Min(Math.Max(0.0, pa.z - pb.z), under);
+                // moving along the wheel plane: only the leading end of the wheel meets new ground
+                if ((forward > 0 && i == n - 1) || (forward < 0 && i == 0))
+                    volume += Math.Abs(forward) * 2.0 * w * depth;
+            }
+            return volume;
         }
 
         static bool PosesDiffer(in ExcavatorPoseState a, in ExcavatorPoseState b)
@@ -635,7 +760,7 @@ namespace LigniteDesktop
             float pitchIn = SanitizeAxis(input.PitchInput);
             float vSlew = basePose.BoomSlew;
             if (MathF.Abs(slewIn) > 1e-4f && (reallyFun || !input.WheelOn || _overhangBlockedSign != (slewIn > 0f ? 1 : -1)))
-                vSlew = Wrap(vSlew + slewIn * ManualExcavatorController.SlewRateRadPerS * rateScale * remSimDt);
+                vSlew = Wrap(vSlew + slewIn * ManualExcavatorController.SlewRateRadPerS * rateScale * remSimDt * (float)DigRateFraction);
             float vPitch = basePose.BoomPitch;
             if (MathF.Abs(pitchIn) > 1e-4f && (reallyFun || pitchIn < 0f))
                 vPitch = Math.Clamp(vPitch + pitchIn * ManualExcavatorController.BoomPitchRateRadPerS * rateScale * remSimDt,
