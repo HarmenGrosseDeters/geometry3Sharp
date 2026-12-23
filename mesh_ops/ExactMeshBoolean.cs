@@ -580,7 +580,7 @@ namespace g3
         /// three more repairs, on the refusals only. An accepted retry moves vertices by at most MaxLength, so the volume differs from the unrepaired result's by
         /// at most MaxLength times its area. A different order is still deterministic and 2^k scale invariant
         /// </summary>
-        public int RoundingRetryOrders = 0;
+        public int RoundingRetryOrders = 3;
         /// <summary>
         /// SafeRounding's last resort for a crossing, or a contact the rounding made, that is left after everything else (MeshRoundingRepair.ConflictSearch,
         /// #2978: thin sheets of nearly coplanar inputs), and for a degenerate triangle left with it or (without RoundingRetryOrders) alone. It runs only where the result would not be rounding clean, so a clean result is the same with
@@ -588,7 +588,7 @@ namespace g3
         /// that no result of a successful Compute depends on it; set it to true to have it there too. Operations of the library that answer a boolean that is
         /// not clean with a step of their own (a grid, another run, another method) set it to false for that boolean, so that their results stay the same
         /// </summary>
-        public bool? RoundingConflictSearch = null;
+        public bool? RoundingConflictSearch = true;
         // for tests (#2641): >= 0 sets MaxPasses of the first repair (a handicap, so that the first run ends with defects and the retry runs)
         internal int FirstRepairMaxPassesForTests = -1, RetryMaxPassesForTests = -1, RetryRunsForTests;
         internal double FirstRepairMaxDisplacementForTests = -1, RetryMaxDisplacementForTests = -1;
