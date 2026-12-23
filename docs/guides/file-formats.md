@@ -9,6 +9,7 @@
 - **Namespace & classes:** `g3.StandardMeshReader`, `g3.StandardMeshWriter`, `ReadOptions`, `WriteOptions`
 - **Error handling:** `WriteMesh` returns `IOWriteResult` (`IOCode` + message) without throwing; `StandardMeshReader.ReadMesh` returns `null` on read failure (and throws if a file reads cleanly but contains no mesh).
 - **Files with several meshes** (glTF nodes with a mesh, 3MF build items, STL solids): `ReadMesh` returns the first one only and says nothing about the rest. `ReadMergedMesh` returns all of them as one mesh (parts not welded, triangle groups kept apart); `ReadMeshes` returns a list, one per part.
+- **Content that is not read:** where a reader leaves out part of a file (eg data after the declared counts, a required 3MF or glTF extension), the result is `Ok` and `StandardMeshReader.warningEvent` says what; connect to it to notice incomplete meshes. 3MF files in the 0.93 namespace are read; a model in an unknown namespace fails.
 - **Non-finite coordinates:** by default (`ReadOptions.AllowNonFiniteCoordinates = false`), NaN or infinite vertex coordinates (including text values overflowing `double`) fail with `IOCode.FileParsingError` on every .NET runtime. Set `AllowNonFiniteCoordinates = true` to accept them.
 - **Example:** [MeshIOExample.cs](../examples/MeshIOExample.cs)
 

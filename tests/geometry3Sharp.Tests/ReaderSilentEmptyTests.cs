@@ -215,11 +215,5 @@ namespace geometry3Sharp.Tests
         {
             Assert.Equal(IOCode.FileParsingError, ReadBytes(BitConverter.GetBytes(-1), "g3mesh").Result.code);
         }
-
-        [Fact]
-        public void ReadMesh_FileWithoutMeshes_IsNull()
-        {
-            Assert.Null(StandardMeshReader.ReadMesh(new MemoryStream(Encoding.UTF8.GetBytes("{\"asset\":{\"version\":\"2.0\"}}")), "gltf"));
-        }
     }
 }

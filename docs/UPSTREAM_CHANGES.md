@@ -287,7 +287,6 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `ThreeMFReader` on a model in the 3MF 0.93 namespace or an unknown one | `Ok` with no meshes | 0.93 is read; an unknown namespace is `FileParsingError` (#3430) |
 | OFF or g3mesh with a negative count | `Ok`, empty | `FileParsingError` |
 | Readers, content that is not read (STL bytes after the count or no `endsolid`, OFF and PLY data after the counts, PLY faces outside `face`, 3MF unknown unit or required extension, glTF scene without the meshes, OBJ free-form) | `Ok`, no sign of it | `Ok` with a warning |
-| `StandardMeshReader.ReadMesh` on a file without meshes | `ArgumentOutOfRangeException` | `null` |
 | `PolySimplification2` (spikes, small loops) | A spike along a segment's line was cut off at any length, and a collapsed loop got 3 fixed vertices, however far a corner was. Two points left by the first pass threw | Where the result is over 2 x (simplify + straight-line threshold) from the input, vertices are added back; other results are unchanged (repeated input points aside), as is one where this would add a self-crossing or too much work, or with both thresholds 0 |
 | `GeneralPolygon2d.Area`, `AddHole` after mirroring or reversing the outer polygon | The stored orientation was stale: negative area, holes accepted or refused wrongly | Orientation read from the outer polygon |
 | `Polygon2d.PolyOffset` with a repeated vertex | Corner offset onto one edge: wrong outline | Same result as without the repetition |
