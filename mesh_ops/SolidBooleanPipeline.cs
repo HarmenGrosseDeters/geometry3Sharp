@@ -647,7 +647,7 @@ namespace gs
             /// </summary>
             AutoRepair = 1,
             /// <summary>
-            /// MeshAutoRepair, and if the copy is still not closed, MeshRobustRepair of the input (it may solidify or wrap: the geometry
+            /// MeshAutoRepair, and if the copy is still not closed, or lost a part of the solid and the run with it fails, MeshRobustRepair of the input (it may solidify or wrap: the geometry
             /// can change). A MeshRobustRepair result is used only if its Apply() is true: a refused one (false, eg an unclean solidify or wrap such as self-intersections, ThinShellWrap, a lost part,
             /// NestingAmbiguous, ScaleDisparity (a clean mesh flagged only by the degenerate-area diagnostic, components far apart compared with their size); the mesh may be closed but is not a clean repair of the input) is not used and the run fails with Status OpenInput,
             /// Error naming the ResultReason. A MeshAutoRepair copy that self-intersects where the input does not is refused as with AutoRepair
@@ -1283,7 +1283,7 @@ namespace gs
             lastSheetHasWitnessPoint = false;
             lastSheetWitnessPoint = Vector3d.Zero;
             lastOpenRepairFailedInput = lastClosedInput = -1;
-            closedCopy = false;
+            newSurface = false;
             lossyCopy = null;
             lastAutoSheetDiagInputs = null;
         }

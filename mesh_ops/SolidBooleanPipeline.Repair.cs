@@ -92,7 +92,7 @@ namespace gs
             DMesh3 lossy = null;        // the closed copy that differs least from the input, where none passes
             int lossyUnclear = 0;
             double lossyShare = double.MaxValue;
-            for (int k = 0; k < WeldDistances.Length && !SkipAutoRepairForTests && !Cancellation.IsCancellationRequested; ++k) {
+            for (int k = 0; k < WeldDistances.Length && !lossyInputs.Contains(i) && !SkipAutoRepairForTests && !Cancellation.IsCancellationRequested; ++k) {
                 if (k > 0 && !HasNearBoundary(input, WeldDistances[k - 1], 4 * WeldDistances[k]))
                     continue;
                 var auto = new MeshAutoRepair(new DMesh3(input));
@@ -129,46 +129,57 @@ namespace gs
                 Report.RepairVolumeNotConfirmed |= unclear > 0;
                 if (lossyCopy == null)
                     lastClosedInput = i;
-                closedCopy = true;
                 repaired = passed;
                 return new SolidBooleanInputRepair { Index = i, Method = "MeshAutoRepair", UnclearHollowSpaces = unclear, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
             }
-            if (InputRepair == InputRepairModes.AutoRepairThenRobust && robustCopy(i, input, clock, out repaired) is SolidBooleanInputRepair r) {
-                ResultCheck check = ResultCheck.Run(new List<DMesh3> { input }, ExactMeshBoolean.Operations.Union, repaired, RepairOnRefusalMaxResultError, Cancellation, shareOnly: true);
-                if (check == null)
-                    return null;
-                if (!check.ClearlyExceeds(RepairOnRefusalMaxResultError) || lossy == null || check.ClearShare <= lossyShare) {
-                    closedCopy = true;
-                    return r;
-                }
+            if (lossy != null && !Cancellation.IsCancellationRequested) {
+                // (what it lost may lie where the operation does not look: the result decides, see lossyCopyRefused)
+                lastClosedInput = i;
+                lossyInputs.Add(i);
+                lossyCopy = "every closed copy of MeshAutoRepair is another solid than the input: " + (100 * lossyShare).ToString("G3", CultureInfo.InvariantCulture) + " % of it is missing or added";
+                repaired = lossy;
+                return new SolidBooleanInputRepair { Index = i, Method = "MeshAutoRepair", UnclearHollowSpaces = lossyUnclear, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
             }
-            if (lossy == null || Cancellation.IsCancellationRequested)
+            if (Cancellation.IsCancellationRequested || InputRepair != InputRepairModes.AutoRepairThenRobust || !(robustCopy(i, input, clock, out repaired) is SolidBooleanInputRepair r))
                 return null;
-            // (what it lost may lie where the operation does not look: the result decides, see lossyCopyRefused)
-            lastClosedInput = i;
-            closedCopy = true;
-            lossyCopy = "every closed copy of MeshAutoRepair is another solid than the input: " + (100 * lossyShare).ToString("G3", CultureInfo.InvariantCulture) + " % of it is missing or added";
-            repaired = lossy;
-            return new SolidBooleanInputRepair { Index = i, Method = "MeshAutoRepair", UnclearHollowSpaces = lossyUnclear, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
+            if (lossyCopy == null)
+                lastClosedInput = i;
+            newSurface = true;
+            return r;
         }
 
-        // InputRepair closed an input: the result is compared with the inputs as given (lossyCopyRefused). The last input with a copy of MeshAutoRepair, or -1; before it one of which every closed
-        // copy lost or added more than RepairOnRefusalMaxResultError of the solid (lossyCopy says how much, else it is null)
-        bool closedCopy;
+        // InputRepair closed an input: the result is compared with the inputs as given (lossyCopyRefused). The last closed one, or -1; before it one of which every closed copy
+        // of MeshAutoRepair lost or added more than RepairOnRefusalMaxResultError of the solid (lossyCopy says how much, else it is null). newSurface: a copy of MeshRobustRepair is used
         int lastClosedInput;
         string lossyCopy;
+        bool newSurface;
+        // the inputs with such a lossy copy whose run failed, so that this run takes MeshRobustRepair (AutoRepairThenRobust)
+        readonly HashSet<int> lossyInputs = new HashSet<int>();
+
+        // One run. With AutoRepairThenRobust a lossy copy of MeshAutoRepair is tried first (it is exact where it lost nothing, and fast), and only if that run fails MeshRobustRepair
+        bool compute(Stopwatch total, bool sheetRoute)
+        {
+            lossyInputs.Clear();
+            bool ok = computeOnce(total, sheetRoute);
+            if (ok || lossyCopy == null || InputRepair != InputRepairModes.AutoRepairThenRobust || Cancellation.IsCancellationRequested)
+                return ok;
+            step("InputRepair", lastClosedInput, "the run with the copy of MeshAutoRepair failed: " + Error, "the run is done again with MeshRobustRepair for that input");
+            return computeOnce(total, sheetRoute);
+        }
 
         // Compares the result of an operation with closed copies with the inputs as given, and marks it unless the two agree: a part too small to show in the comparison of the copy can be all that
-        // the operation takes. Returns whether the result is refused: more than RepairOnRefusalMaxResultError of the solid that they should give is clearly wrong in it. (Not with copies of
-        // MeshRobustRepair alone: it compares its copy with its own reading of the input, so it is only marked.) A sheet has no solid that a point can be in: nothing speaks for a copy there
+        // the operation takes. Returns whether the result is refused: more than RepairOnRefusalMaxResultError of the solid that they should give is clearly wrong in it. (With a copy of
+        // MeshRobustRepair only if a part of the inputs is missing too, or if a copy of MeshAutoRepair failed before: it makes a new surface, which may differ by more than that. Else it is
+        // marked.) A sheet has no solid that a point can be in: nothing speaks for a copy there
         bool lossyCopyRefused(List<DMesh3> given, List<int> active, DMesh3 result)
         {
             if (active.Exists(i => isSheet(i))) {
                 Report.RepairVolumeNotConfirmed = true;
                 return lossyCopy != null;
             }
-            ResultCheck check = ResultCheck.Run(active.ConvertAll(i => given[i]), Operation, result, RepairOnRefusalMaxResultError, Cancellation, false, true, true);
-            if (check == null || lastClosedInput >= 0 && check.ClearlyExceeds(RepairOnRefusalMaxResultError))
+            bool lenient = newSurface && lossyInputs.Count == 0;
+            ResultCheck check = ResultCheck.Run(active.ConvertAll(i => given[i]), Operation, result, RepairOnRefusalMaxResultError, Cancellation, false, !lenient, true);
+            if (check == null || check.ClearlyExceeds(RepairOnRefusalMaxResultError) && (!lenient || check.LostParts > 0))
                 return true;
             Report.RepairVolumeNotConfirmed |= lossyCopy != null || check.Exceeds(RepairOnRefusalMaxResultError) || check.LostParts > 0;
             return false;

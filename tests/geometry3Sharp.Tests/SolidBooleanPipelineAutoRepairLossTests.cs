@@ -123,7 +123,7 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // the marks and reasons of one run do not stay for the next, a cutting surface is no way around the refusal, and MeshRobustRepair goes first where it is allowed
+        // the marks and reasons of one run do not stay for the next, a cutting surface is no way around the refusal, and MeshRobustRepair is tried where that fails and it is allowed
         [Fact]
         public void WhereEveryCopyLostTheSolid_OtherWays()
         {
@@ -373,34 +373,51 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, p.Report.RepairedInputs.Single().UnclearHollowSpaces);
         }
 
-        // MeshRobustRepair makes a new surface: the small ball grows by 9 %. That shows where the operation takes it alone
+        // MeshRobustRepair makes a new surface: the small ball grows by 9 %. That shows where the operation takes it alone. Refused where a copy of MeshAutoRepair lost it before (that was
+        // no result either), marked where there was none
         [Fact]
-        public void ARobustCopy_IsMarkedWhereTheResultDiffers()
+        public void ARobustCopy_IsMarkedOrRefusedWhereTheResultDiffers()
         {
             DMesh3 file = Cracked(Ball(), 7e-3, 1);
             MeshEditor.Append(file, Cracked(BallAt(15, 0.5), 7e-5, 1));
-            SolidBooleanPipeline small = Run(file, BoxAt(15, 0.65), Ops.Intersection, Modes.AutoRepairThenRobust), all = Run(file, Far(), Ops.Union, Modes.AutoRepairThenRobust);
-            Assert.True(small.Result != null && all.Result != null, small.Error + all.Error);
-            Assert.Equal("MeshRobustRepair", small.Report.RepairedInputs.Single().Method);
-            Assert.True(small.Report.RepairVolumeNotConfirmed);
-            Assert.False(all.Report.RepairVolumeNotConfirmed);
+            foreach (bool skip in new[] { false, true }) {
+                Func<DMesh3, Ops, SolidBooleanPipeline> run = (tool, op) => {
+                    var p = new SolidBooleanPipeline(file, tool, op) { InputRepair = Modes.AutoRepairThenRobust, SkipAutoRepairForTests = skip };
+                    p.Compute();
+                    return p;
+                };
+                SolidBooleanPipeline small = run(BoxAt(15, 0.65), Ops.Intersection), all = run(Far(), Ops.Union);
+                Assert.Equal("MeshRobustRepair", small.Report.RepairedInputs.Single().Method);
+                Assert.Equal(skip ? SolidBooleanPipeline.PipelineStatus.Success : SolidBooleanPipeline.PipelineStatus.OpenInput, small.Status);
+                Assert.Equal(skip, small.Report.RepairVolumeNotConfirmed);
+                Assert.True(all.Result != null, all.Error);
+                Assert.Equal("MeshRobustRepair", all.Report.RepairedInputs.Single().Method);
+                Assert.False(all.Report.RepairVolumeNotConfirmed);
+                Assert.Equal(skip ? 0 : 1, all.Report.Route.Count(r => r.Change.Contains("done again with MeshRobustRepair")));
+            }
         }
 
-        // both repairs lose a part, MeshRobustRepair a larger one (the box): the copy that lost less is used
+        // MeshAutoRepair loses the cracked box, MeshRobustRepair another one. The copy of MeshAutoRepair goes first and is right where the operation takes the other box; the one of
+        // MeshRobustRepair alone has nothing there: refused
         [Fact]
-        public void ARobustCopyThatLostMore_IsNotUsed()
+        public void ARobustCopyThatLostAPart_IsNeitherFirstNorASuccess()
         {
-            DMesh3 file = Ball(), box = BoxAt(24, 2.5);
+            DMesh3 file = Ball(), box = BoxAt(27, 2.5);
             file.RemoveTriangle(3);
             box.RemoveTriangle(3);
             MeshEditor.Append(file, box);
-            MeshEditor.Append(file, Cracked(BoxAt(15, 2.5), 2.5e-4, 1));
+            MeshEditor.Append(file, Cracked(BoxAt(15, 3), 2.5e-4, 1));
             MeshEditor.Append(file, Cracked(BallAt(35, 0.3), 1e-4, 2));
-            SolidBooleanPipeline p = Run(file, BoxAt(24, 6), Ops.Intersection, Modes.AutoRepairThenRobust);
+            SolidBooleanPipeline p = Run(file, BoxAt(27, 4), Ops.Intersection, Modes.AutoRepairThenRobust);
             Assert.True(p.Result != null, p.Error);
             Assert.Equal("MeshAutoRepair", p.Report.RepairedInputs.Single().Method);
             Assert.True(p.Report.RepairVolumeNotConfirmed);
             Assert.Equal(125, Invariance.Volume(p.Result), 4);
+            p.SkipAutoRepairForTests = true;
+            Assert.False(p.Compute());
+            Assert.Equal("MeshRobustRepair", p.Report.RepairedInputs.Single().Method);
+            Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
+            Assert.Contains("InputRepair closed it on a copy, and the result does not agree", p.Error);
         }
 
         static DMesh3 BoxAt(double x, double half)
