@@ -287,10 +287,34 @@ namespace geometry3Sharp.Tests
             Assert.Equal(booked, m.unit.ManualExcavatedBankM3);
             Assert.StartsWith(EgoReasons.CutFailedPrefix, failed.RefusalReason);
             Assert.Empty(m.engine.GetPendingOverlaySweeps());
+            var second = m.ctrl.ProcessEgoEngineStep(m.unit, m.engine, 1f, 0.5f, m.store, m.net, new HashSet<int>());
+            Assert.StartsWith(EgoReasons.CutFailedPrefix, second.RefusalReason);
             m.store.ExactWorld.TestHook = null;
             double removed = 0.0;
             for (int i = 0; i < 4; ++i) removed += Run().RemovedBankM3;
             Assert.True(removed > 0.0);
         }
+
+        [Fact]
+        public void SwingingOverDugGround_MakesNoMoreCuts()
+        {
+            var m = Machine(MathF.PI * 0.5f - 0.3f);
+            void Swing(float dir, int frames)
+            {
+                for (int f = 1; f <= frames; ++f) {
+                    m.engine.StepFrame(1f / 60f, 30f, new ManualControlInput { SlewInput = dir, WheelOn = true, ReallyFunMode = true }, m.store.LatestHeightSnapshot);
+                    if (f % 2 != 0) continue;
+                    var touched = new HashSet<int>();
+                    m.ctrl.ProcessEgoEngineStep(m.unit, m.engine, 1f, 1f / 30f, m.store, m.net, touched);
+                    if (touched.Count > 0) m.store.CaptureHeightSnapshot();
+                }
+            }
+            for (int i = 0; i < 2; ++i) { Swing(1f, 40); Swing(-1f, 40); }
+            long cuts = m.store.ExactCuts;
+            Assert.True(cuts > 0);
+            for (int i = 0; i < 6; ++i) { Swing(1f, 40); Swing(-1f, 40); }
+            Assert.InRange(m.store.ExactCuts - cuts, 0, 2);
+        }
+
     }
 }
