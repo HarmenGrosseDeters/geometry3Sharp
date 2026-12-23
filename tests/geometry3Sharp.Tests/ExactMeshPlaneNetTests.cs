@@ -427,6 +427,27 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        /// <summary> two boxes that share a wall with opposite sides, counted differently: the stack of the wall adds one weight and takes off the other </summary>
+        [Theory]
+        [InlineData(2)]
+        [InlineData(int.MaxValue)]
+        public void Boolean_TriangleWeights_InOppositeStacks(int cellGraphMinMeshes)
+        {
+            DMesh3 a = BoxMesh(Vector3d.Zero, 1), b = BoxMesh(new Vector3d(2, 0, 0), 1);
+            foreach (var (often, other) in new[] { (3, 1), (1, 3) }) {
+                var two = new DMesh3(a);
+                MeshEditor.Append(two, b);
+                int[] weights = Enumerable.Range(0, two.TriangleCount).Select(t => t < a.TriangleCount ? often : other).ToArray();
+                foreach (int n in new[] { 1, 2, 3 }) {
+                    var op = new ExactMeshBoolean(new[] { two, BoxMesh(new Vector3d(1, 0, 0), 0.5) }, w => w[0] == n)
+                        { TriangleWeights = weights, CellGraphMinMeshes = cellGraphMinMeshes, CellGraphMinPatches = 1 };
+                    Assert.True(op.Compute(), op.Error);
+                    Assert.Equal(cellGraphMinMeshes == 2, op.UsedCellGraph);
+                    Assert.Equal(n == 2 ? 0 : 8, Volume(op.Result), 12);
+                }
+            }
+        }
+
         [Fact]
         public void Boolean_TriangleWeights_AreCheckedAndNeverReorient()
         {
