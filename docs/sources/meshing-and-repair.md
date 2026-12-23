@@ -172,6 +172,8 @@ Implemented from the papers, no code taken over. Hu et al.'s implementation buil
 
 `Remesher.SeparateSweeps`: the order of the steps (split, collapse, flip, relax, project) is that of M. Botsch, L. Kobbelt, *A Remeshing Approach to Multiresolution Modeling*, SGP 2004; the test that a collapse leaves no edge above the split length is part of the usual textbook form of that method (M. Botsch et al., *Polygon Mesh Processing*, 2010; cited from memory, not read again). Written for this library's edge loop, no code taken over.
 
+`Remesher.KeepNarrowGaps`: smoothing within the tangent plane is the tangential relaxation of the same paper; a limit on the turn of the normals in a collapse is common in mesh simplification (eg J. Cohen et al., *Simplification Envelopes*, SIGGRAPH 1996, and the flip test of M. Garland, P. S. Heckbert, SIGGRAPH 1997; cited from memory, not read again). The angle of 20 degrees was chosen on ten models and checked on 200.
+
 The rerun of `GuardedRemesh` (run a pass, test the whole mesh, undo and repeat it with the guard near the crossings) is this library's own. Related: *PaMO: Parallel Mesh Optimization for Intersection-Free Low-Poly Modeling on the GPU*, arXiv 2509.05595, 2025, undoes the edge collapses of a parallel step that made crossings and tests again until none is left; only the paper was looked at.
 
 ## Curvature-adaptive remesh sizing (`RemeshSizing.FromCurvature`)
