@@ -35,6 +35,7 @@ namespace g3
         /// <summary> remesh the triangles regionTris of mesh (the region border is fixed) </summary>
         public RegionRemesher(DMesh3 mesh, int[] regionTris)
         {
+            SeparateSweeps = false;         // (as before #2229: not measured with it)
             BaseMesh = mesh;
             Region = new DSubmesh3(mesh, regionTris);
             Region.ComputeBoundaryInfo(regionTris);
@@ -51,6 +52,7 @@ namespace g3
         /// <summary> remesh the triangles regionTris of mesh (the region border is fixed) </summary>
         public RegionRemesher(DMesh3 mesh, IEnumerable<int> regionTris)
         {
+            SeparateSweeps = false;         // (as before #2229: not measured with it)
             BaseMesh = mesh;
             Region = new DSubmesh3(mesh, regionTris);
             int count = regionTris.Count();

@@ -4,8 +4,27 @@ using System.Diagnostics;
 
 namespace g3
 {
+    /// <summary>
+    /// Extrudes a boundary loop to a plane and closes it. Where the remeshed wall cannot be used, the wall is built
+    /// straight in one row and a set TargetEdgeLen has no effect; TargetEdgeLenUnused then says why.
+    /// </summary>
     public class MeshLoopClosure
     {
+        public enum UnusedLength
+        {
+            /// <summary>No TargetEdgeLen was set, it was applied, or there is no new wall</summary>
+            None,
+            /// <summary>The remesh next to the loop replaced every edge of the loop</summary>
+            LoopNotKept,
+            /// <summary>The remeshed wall did not pass the check</summary>
+            RemeshRejected
+        }
+
+        /// <summary>
+        /// Set by Close and Close_Flat: why the wall was built without the TargetEdgeLen the caller set
+        /// </summary>
+        public UnusedLength TargetEdgeLenUnused { get; private set; }
+
         public DMesh3 Mesh;
         public EdgeLoop InitialBorderLoop;
 
@@ -46,7 +65,8 @@ namespace g3
         /// </summary>
         public virtual bool Close()
         {
-            Close_Flat();
+            if (!close_flat())
+                return false;
             if (refused_input == null)
                 return true;
             Mesh.Copy(refused_input);
@@ -68,7 +88,16 @@ namespace g3
         /// </summary>
         public void Close_Flat()
         {
+            if (!close_flat())
+                throw new ArgumentOutOfRangeException(nameof(InitialBorderLoop),
+                    "no edge of the loop survives the remesh, and closing the loop straight gives no clean result");
+        }
+
+        // false: no result at all, the mesh is unchanged
+        bool close_flat()
+        {
             refused_input = null;
+            TargetEdgeLenUnused = UnusedLength.None;
             double minlen, maxlen, avglen;
             MeshQueries.EdgeLengthStats(Mesh, out minlen, out maxlen, out avglen, 1000);
             double target_edge_len = (TargetEdgeLen <= 0) ? avglen : TargetEdgeLen;
@@ -86,18 +115,20 @@ namespace g3
             bool graded = triangles <= MaxWallTriangles;
             if (TargetEdgeLen <= 0 && (large || length > LongWall * target_edge_len)
                 && CloseStraight(graded ? (int)rows : 1, graded ? 2 * target_edge_len : 0))
-                return;
+                return true;
 
             DMesh3 before = new DMesh3(Mesh);
             cleanup_boundary(Mesh, InitialBorderLoop, avglen, out refinedBorderEdges, 3);
 
             // on a coarse mesh the remesh above can replace every edge of the loop, which used to throw here. Then
             // close the given loop on the unchanged mesh without remeshing or smoothing; if that does not give a clean
-            // result, the mesh stays as it was and this throws as before
+            // result, the mesh stays as it was
             if (refinedBorderEdges.Count == 0) {
                 Mesh.Copy(before);
-                if (CloseStraight())
-                    return;
+                if (!CloseStraight())
+                    return false;
+                note_unused(UnusedLength.LoopNotKept);
+                return true;
             }
 
             // find new border loop. try to find new loop containing edges from loop we refined in cleanup_boundary,
@@ -208,10 +239,19 @@ namespace g3
                 if (!CloseStraight()) {
                     Mesh.Copy(remeshed);
                     refused_input = before;
-                }
+                } else
+                    note_unused(UnusedLength.RemeshRejected);
             }
+            return true;
         }
 
+
+
+        void note_unused(UnusedLength why)
+        {
+            if (TargetEdgeLen > 0)
+                TargetEdgeLenUnused = why;
+        }
 
 
         // true when every boundary other than the closed loop is as in 'before', the result reaches the plane, and no
