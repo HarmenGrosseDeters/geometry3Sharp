@@ -63,10 +63,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Volume(mirror.Mesh), Volume(on.Mesh), 6);
             Assert.Equal(volume, Volume(on.Mesh), 6);
             Assert.Equal(mirror.ComponentsFlippedByNesting, on.ComponentsFlippedByNesting);
-            // (the option is the repair of the mirror; without it the cavity is lost: the limit of the default)
+            // (the option is the repair of the mirror; without it a cavity that dents the wall is lost, the limit of the default; one that only touches it is cut out again)
             var off = Repaired(inside, false);
             Assert.False(off.InputReversedAsAWhole);
-            Assert.Equal(x == 4.0 ? 1000.0 : 1002.4, Volume(off.Mesh), 6);
+            Assert.Equal(x == 4.0 ? 992.0 : 1002.4, Volume(off.Mesh), 6);
         }
 
         [Theory]
