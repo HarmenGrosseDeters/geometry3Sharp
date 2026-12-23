@@ -28,11 +28,10 @@ public static class CompareCommand
                 Write(Read(model), to);
                 return 0;
             case ["run", ("repair" or "wrap" or "prepare") and var way, var from, var to]:
-                // twice: the first run includes compiling the code
-                (DMesh3? result, string note, double[]? place, double first, double work) = Timed(way, from, to + ".timed.stl");
-                (_, _, _, double second, double secondWork) = Timed(way, from, to + ".timed.stl");
+                // once, compiling the code included: the comparison's time limit is for one run, like the other tools
+                (DMesh3? result, string note, double[]? place, double seconds, double work) = Timed(way, from, to + ".timed.stl");
                 if (result != null) Write(result, to);      // every digit, for the judge; not timed
-                output.WriteLine(JsonSerializer.Serialize(new { ok = result != null, note, place, seconds = first, work, seconds_warm = second, work_warm = secondWork }));
+                output.WriteLine(JsonSerializer.Serialize(new { ok = result != null, note, place, seconds, work }));
                 return 0;
             case ["judge", var from, var to]:
                 output.WriteLine(JsonSerializer.Serialize(Judge(Read(from), Read(to))));

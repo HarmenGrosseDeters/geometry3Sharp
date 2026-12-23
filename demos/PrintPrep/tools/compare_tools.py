@@ -413,7 +413,7 @@ def run(a):
                                 os.remove(old)
                     row = timed(command, a.timeout, folder)
                     if a.one_thread:
-                        row["one_thread"] = {k: alone[k] for k in ("seconds", "work", "seconds_warm", "work_warm", "wall") if k in alone}
+                        row["one_thread"] = {k: alone[k] for k in ("seconds", "work", "wall") if k in alone}
                     message = row.pop("note", "")
                     if name == "printprep prepare":
                         # judged inside, at the size and place it was brought to
