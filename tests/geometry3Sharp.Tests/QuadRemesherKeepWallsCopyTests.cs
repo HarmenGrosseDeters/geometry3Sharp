@@ -58,11 +58,11 @@ namespace geometry3Sharp.Tests
             Assert.True(check.FoldedFaces == 0 && !check.InsideOut && check.Hausdorff <= 1, $"{check.FoldedFaces} {check.Hausdorff}");
         }
 
-        /// <summary> the default is off, and off means one run on the plain copy </summary>
+        /// <summary> the default is on; false means one run on the plain copy </summary>
         [Fact]
-        public void Off_ByDefault()
+        public void On_ByDefault_FalseRunsThePlainCopyOnly()
         {
-            Assert.False(new QuadRemesher(Walls('L', 0.065, 0.3)).RemeshedCopyKeepsWalls);
+            Assert.True(new QuadRemesher(Walls('L', 0.065, 0.3)).RemeshedCopyKeepsWalls);
             var runs = new List<bool>();
             Run(Walls('L', 0.065, 0.3), 0.12, false, (q, walls) => runs.Add(walls));
             Assert.Equal(new[] { false }, runs);
