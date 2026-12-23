@@ -54,6 +54,12 @@ class LocalPairsTests(unittest.TestCase):
             files = subprocess.run(["git", "-C", remote, "ls-tree", "-r", "--name-only", refs[0].split("|")[0]], capture_output=True, text=True, check=True).stdout
             self.assertEqual("web-pairs/summary.txt\n", files)
 
+    def test_temporary_files_and_caches_stay_in_the_work_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = lp.keep_in(d)
+            for key in ("TEMP", "TMP", "PIP_CACHE_DIR", "NUGET_PACKAGES", "NUGET_HTTP_CACHE_PATH", "DOTNET_CLI_HOME"):
+                self.assertTrue(env[key].startswith(d + os.sep) and os.path.isdir(env[key]), key)
+
     def test_the_work_folder_must_be_outside_the_repository(self):
         with self.assertRaises(SystemExit):
             lp.main(["--work", os.path.join(lp.REPO, "w")])

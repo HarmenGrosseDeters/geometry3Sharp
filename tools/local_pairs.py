@@ -6,7 +6,7 @@ on random Objaverse pairs, judged by libigl. Run it from a checkout of the commi
 
 It makes its own Python environment in the work folder, builds, runs the canary, fetches the models, runs one pair per process and
 writes result/ (rows.jsonl, summary.txt, commit.txt: ids, counts, verdicts and times; no meshes, paths or names). The same command
-continues after an interruption. --push commits result/ under a neutral identity to a new branch runs/web-pairs-<commit>.
+continues after an interruption. Temporary files and package caches go into the work folder, so it can be on any drive. --push commits result/ under a neutral identity to a new branch runs/web-pairs-<commit>.
 """
 import argparse, concurrent.futures, getpass, json, os, platform, re, shutil, socket, subprocess, sys, time
 
@@ -64,6 +64,18 @@ def sh(cmd, **kw):
     if p.returncode != 0:
         sys.exit(f"FAILED: {' '.join(cmd)}\n{(p.stdout + p.stderr)[-3000:]}")
     return p.stdout
+
+
+def keep_in(work):
+    """temporary files and the caches of pip, NuGet and dotnet go into the work folder, not to the system drive"""
+    dirs = {"TEMP": "tmp", "TMP": "tmp", "TMPDIR": "tmp", "PIP_CACHE_DIR": "cache/pip", "NUGET_PACKAGES": "cache/nuget",
+            "NUGET_HTTP_CACHE_PATH": "cache/nuget-http", "NUGET_PLUGINS_CACHE_PATH": "cache/nuget-plugins", "DOTNET_CLI_HOME": "cache/dotnet"}
+    env = {k: os.path.join(work, *v.split("/")) for k, v in dirs.items()}
+    for d in env.values():
+        os.makedirs(d, exist_ok=True)
+    # (a build server left from another build would keep its own temporary folder)
+    env.update(MSBUILDDISABLENODEREUSE="1", UseSharedCompilation="false")
+    return env
 
 
 def venv_python(work):
@@ -144,7 +156,7 @@ def main(argv=None):
         sys.exit("Python 3.12 or newer is needed (the pinned numpy has no older build)")
     if not re.search(r"^10\.", sh(["dotnet", "--list-sdks"]), re.M):
         sys.exit("the .NET 10 SDK is needed")
-    os.environ.update(DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1")
+    os.environ.update(keep_in(work), DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1")
     sha = sh(["git", "-C", REPO, "rev-parse", "HEAD"]).strip()
     for d in ("cases", "data/meshes", "result"):
         os.makedirs(os.path.join(work, d), exist_ok=True)
