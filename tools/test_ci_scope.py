@@ -815,6 +815,13 @@ class Z3PilotPaths(unittest.TestCase):
         missing = [f"{s} (read by {by})" for s, by in sorted(sources.items()) if not any(re.fullmatch(p, s) for p in patterns)]
         self.assertEqual([], missing)
 
+        # check_pilot_obligations.read_source reads the sources it names together with their partial files: a split adds such a file
+        with open(os.path.join(ROOT, "tools", "Z3Pilot", "check_pilot_obligations.py"), encoding="utf-8") as f:
+            stems = [n[:-3] for n in re.findall(r"""['"]([\w./-]+\.cs)['"]""", f.read()) if n in files]
+        self.assertGreater(len(stems), 1)
+        parts = [s for s in sorted(files) if any(s.startswith(stem + ".") for stem in stems)]
+        self.assertEqual([], [s for s in parts if not any(re.fullmatch(p, s) for p in patterns)])
+
 
 class Quick(unittest.TestCase):
     def _net48_builds_bytes(self):
