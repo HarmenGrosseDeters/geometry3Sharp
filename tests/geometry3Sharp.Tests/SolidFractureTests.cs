@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
@@ -353,6 +353,60 @@ namespace geometry3Sharp.Tests
             f.Solid.Copy(Box(Vector3d.Zero, 0.5));
             Assert.True(f.Compute());
             Assert.False(f.SeedsMoved);
+        }
+
+        // a cut through the tip of a cavity makes Compute() move the seeds; seeds near each other, or far away and side by
+        // side, must not turn that small move into a cut in another place
+        [Theory]
+        [InlineData(1e-6, 0)]
+        [InlineData(1e-9, 0)]
+        [InlineData(0, 1e5)]
+        [InlineData(0, 8e5)]
+        public void MovedSeeds_KeepTheCutsInPlace(double gap, double far)
+        {
+            DMesh3 solid = Box(Vector3d.Zero, 0.5);
+            var hole = new DMesh3();
+            foreach (Vector3d v in new[] { new Vector3d(.2, 0, 0), new Vector3d(0, 0, 0), new Vector3d(.1, .1, 0),
+                new Vector3d(.1, -.1, 0), new Vector3d(.1, 0, .1), new Vector3d(.1, 0, -.1) })
+                hole.AppendVertex(v);
+            foreach (var t in new[] { new Index3i(2, 0, 4), new Index3i(1, 2, 4), new Index3i(3, 1, 4), new Index3i(0, 3, 4),
+                new Index3i(0, 2, 5), new Index3i(2, 1, 5), new Index3i(1, 3, 5), new Index3i(3, 0, 5) })
+                hole.AppendTriangle(t);
+            MeshEditor.Append(solid, hole);
+            var seeds = far == 0
+                ? new[] { new Vector3d(-.25, 0, 0), new Vector3d(.25, 0, 0), new Vector3d(-.25, gap, 0) }
+                : new[] { new Vector3d(-far, .8, 0), new Vector3d(-far, -.2, 0), new Vector3d(far, .8, 0), new Vector3d(far, -.2, 0) };
+            var f = Run(solid, seeds, 0);
+            CheckPieces(solid, f, 1e-5, 1e-5);
+            Assert.True(f.SeedsMoved);
+            var trees = f.Pieces.Select(p => new DMeshAABBTree3(p.Mesh, true)).ToList();
+            var random = new Random(5);
+            for (int n = 0; n < 400; ++n) {
+                var q = new Vector3d(random.NextDouble() - .5, random.NextDouble() - .5, random.NextDouble() - .5);
+                for (int i = 0; i < trees.Count; ++i) {
+                    if (trees[i].WindingNumber(q) <= 0.5)
+                        continue;
+                    Vector3d own = seeds[f.Pieces[i].SeedIndex];
+                    foreach (Vector3d s in seeds.Where(s => s != own)) {
+                        // how far the point lies beyond the middle plane of the two seeds
+                        double beyond = (s - own).Dot((q - s) + (q - own)) / (2 * s.Distance(own));
+                        Assert.True(beyond <= 1e-5, $"{q} is {beyond} beyond the cut of its seed");
+                    }
+                }
+            }
+        }
+
+        // a union that is still small goes to the neighbour it shares the most area with, counting both of its parts
+        [Fact]
+        public void Merging_AddsTheContactsOfAUnion()
+        {
+            var seeds = new[] { new Vector3d(-4, 1, 2), new Vector3d(0, -2, 2), new Vector3d(-1, -2, -1), new Vector3d(-4, 2, 0),
+                new Vector3d(1, 0, -4) }.Select(s => s / 10).ToList();
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            var f = Run(box, seeds, 0.9);
+            CheckPieces(box, f);
+            Assert.Equal(new[] { 1, 4 }, f.Pieces.Select(p => p.SeedIndex));
+            Assert.InRange(f.Pieces[0].Volume, 0.7482, 0.7483);
         }
 
         [Fact]

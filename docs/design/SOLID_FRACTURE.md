@@ -16,6 +16,8 @@ Every inner face is in two cell surfaces with opposite orientation, so the sum o
 
 The pieces are checked with `MeshRobustRepair.NotCleanReason`. A union of small pieces that is not clean is not made. If a piece is still not clean, or the partition refuses to round, the computation is repeated with the seeds moved by up to `1e-7` of the diagonal per axis (`SeedsMoved`).
 
+Moving two seeds by `m` moves their cut by about `m` times their distance from the solid over their distance from each other. Where that factor is large (seeds close together, or far away side by side) the seeds move less, and all cell vertices are shifted together by up to `1e-7` of the diagonal, which moves every cut by the same small amount.
+
 ## Results (linux, net10.0, 30 seeds, one cloud machine)
 
 | Input | Triangles | Pieces | Time |

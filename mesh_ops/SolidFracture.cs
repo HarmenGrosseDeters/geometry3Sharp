@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
@@ -90,7 +90,9 @@ namespace g3
         /// <summary>
         /// True if the last result was computed with every seed moved by up to 1e-7 of the solid's diagonal along each axis. That is done
         /// when the cells of the seeds as given give pieces that are not clean, eg where a cut only touches a cavity, or
-        /// where many seeds lie on one circle. The moves are the same on every platform.
+        /// where many seeds lie on one circle. Seeds close to each other for their distance from the solid move less, and all
+        /// cells are shifted together by up to 1e-7 of the diagonal, so that no cut lands in another place. The moves are the
+        /// same on every platform.
         /// </summary>
         public bool SeedsMoved { get; private set; }
 
@@ -253,12 +255,25 @@ namespace g3
             if (!(largest_coordinate(allBox) < 1e100))
                 return fail(SolidFractureStatus.InvalidInput, "a coordinate is beyond 1e100");
 
+            Vector3d cellShift = Vector3d.Zero;
             List<DMesh3> cells;
             List<int> cellSeed;
             IReadOnlyList<Vector3d> seeds = Seeds;
             if (attempt > 0) {
                 var rng = new SplitMix((ulong)attempt);
                 double reach = 1e-7 * solidBox.DiagonalLength;
+                // moving two seeds by m moves the cut between them by about m * (their distance from the solid) / (their
+                // distance from each other). Where that factor is large the seeds move less, and all cells are shifted together
+                double factor = 1;
+                for (int i = 0; i < Seeds.Count; ++i) {
+                    double fromSolid = Seeds[i].Distance(solidBox.Center) + solidBox.DiagonalLength;
+                    for (int j = 0; j < i; ++j)
+                        factor = Math.Min(factor, 20 * Seeds[i].Distance(Seeds[j]) / (fromSolid + Seeds[j].Distance(solidBox.Center)));
+                }
+                if (factor < 1) {
+                    cellShift = reach * new Vector3d(2 * rng.NextDouble() - 1, 2 * rng.NextDouble() - 1, 2 * rng.NextDouble() - 1);
+                    reach *= factor;
+                }
                 var moved = new Vector3d[Seeds.Count];
                 for (int i = 0; i < moved.Length; ++i) {
                     var d = new Vector3d(2 * rng.NextDouble() - 1, 2 * rng.NextDouble() - 1, 2 * rng.NextDouble() - 1);
@@ -267,7 +282,7 @@ namespace g3
                 }
                 seeds = moved;
             }
-            if (!build_cells(seeds, solidBox, allBox, out cells, out cellSeed))
+            if (!build_cells(seeds, cellShift, solidBox, allBox, out cells, out cellSeed))
                 return false;
             if (Cancellation.IsCancellationRequested)
                 return fail(SolidFractureStatus.Cancelled, "cancelled");
@@ -391,7 +406,7 @@ namespace g3
 
         // ---- the cells ----
 
-        bool build_cells(IReadOnlyList<Vector3d> seeds, AxisAlignedBox3d solidBox, AxisAlignedBox3d allBox, out List<DMesh3> cells, out List<int> cellSeed)
+        bool build_cells(IReadOnlyList<Vector3d> seeds, Vector3d shift, AxisAlignedBox3d solidBox, AxisAlignedBox3d allBox, out List<DMesh3> cells, out List<int> cellSeed)
         {
             cells = new List<DMesh3>();
             cellSeed = new List<int>();
@@ -431,7 +446,7 @@ namespace g3
                     delaunay.GetVertex(sites.c), delaunay.GetVertex(sites.d));
                 if (!cc.IsFinite)
                     return fail(SolidFractureStatus.InvalidInput, "a cell vertex is beyond the range of double");
-                cellPoint[c] = welder.Add(cc);
+                cellPoint[c] = welder.Add(cc + shift);
                 for (int a = 0; a < 3; ++a) {
                     for (int b = a + 1; b < 4; ++b) {
                         int i = delaunay.CellVertex(c, a), j = delaunay.CellVertex(c, b);
