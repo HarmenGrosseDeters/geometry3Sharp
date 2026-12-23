@@ -44,6 +44,7 @@ namespace g3
             var partsBefore = (int[])PartOfVertex?.Clone();
             ComponentSigns signsBefore = signsCached;
             bool signsValid = signsTimestamp == mesh.Timestamp;
+            var volumeBefore = (volumeRatio, volumeFirst, volumeLast, volumeMeasured);
             int crossings = SelfIntersectionsRejected, inverting = InvertingPassesRejected, deviation = DeviationRejected;
             var region = new GuardRegion();
             ShellNesting nesting = nestingCached != null && nestingTimestamp == mesh.Timestamp ? nestingCached : ShellNesting.Of(mesh);
@@ -54,6 +55,7 @@ namespace g3
                 PartOfVertex = (int[])partsBefore?.Clone();
                 signsCached = signsBefore;
                 signsTimestamp = signsValid ? mesh.Timestamp : -1;
+                (volumeRatio, volumeFirst, volumeLast, volumeMeasured) = volumeBefore;
                 SelfIntersectionsRejected = crossings; InvertingPassesRejected = inverting; DeviationRejected = deviation;
             }
             inCheckedPass = true;
