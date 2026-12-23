@@ -68,5 +68,20 @@ namespace geometry3Sharp.Tests
                 new[] { (9, 2, 1), (2, 9, 10), (1, 2, 12), (3, 5, 6), (4, 5, 3), (5, 0, 6), (6, 9, 1), (6, 1, 7), (8, 6, 0), (9, 6, 8), (2, 10, 11), (12, 7, 1), (11, 10, 13) });
             g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, g.Compute(new[] { 13 }));
         }
+
+        // Ok means a stated error of at most 1e-4 of the extent: a bound planted just below and just above it, for either error
+        [Theory]
+        [InlineData(0.99e-4, true)]
+        [InlineData(1.01e-4, false)]
+        public void LimitOfTheStatedError_IsOneTenThousandthOfTheExtent(double bound, bool answered)
+        {
+            DMesh3 m = Grid(4, new Random(3)); double extent = m.CachedBounds.MaxDim;
+            foreach (bool tooShort in new[] { true, false }) {
+                var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
+                g.AroundLimit = (after, dist, xi, cov) => { if (after) (tooShort ? xi : cov)[5] = bound * extent * dist[1] / m.GetVertex(0).Distance(m.GetVertex(1)); };      // (in the units of the run)
+                Assert.Equal(answered ? PolyhedralGeodesicStatus.Ok : PolyhedralGeodesicStatus.DegenerateTriangles, g.Compute(new[] { 0 }));
+                if (answered) Assert.InRange(g.MaxErrorBound / extent, bound * (1 - 1e-9), bound * (1 + 1e-9));
+            }
+        }
     }
 }
