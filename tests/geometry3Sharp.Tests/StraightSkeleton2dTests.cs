@@ -1700,6 +1700,31 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Kernel_CornerRayOfANearlyStraightCorner_IsTightAndRunsAlongBothPlanes()
+        {
+            // Nearly straight corners whose Det2 loses about half its digits in doubles, so the 128-bit path runs.
+            var rng = new Random(5);
+            for (int k = 0; k < 40; ++k) {
+                double Rnd() { return rng.NextDouble() * 2 - 1; }
+                var a = new Vector2d(Rnd(), Rnd());
+                var b = new Vector2d(Rnd(), Rnd());
+                var c = new Vector2d(2 * b.x - a.x + 1e-8 * Rnd(), 2 * b.y - a.y + 1e-8 * Rnd());
+                var p = new RoofPlane(0, a, b, isVertical: false);
+                var q = new RoofPlane(1, b, c, isVertical: false);
+                Assert.True(Det2Interval(p, q).Hi - Det2Interval(p, q).Lo > 1e-10 * Math.Abs(Det2Interval(p, q).Lo));
+                CornerRay ray = ComputeCornerRay(p, q, 512);
+                Assert.True(ray.HasFiniteRay);
+                double wide = Math.Max(ray.Vx.Hi - ray.Vx.Lo, ray.Vy.Hi - ray.Vy.Lo);
+                Assert.True(wide >= 0.0 && wide < 1e-14, $"{k}: width {wide:R}");
+                // A x + B y = L t - C on both planes, so A Vx + B Vy = L.
+                foreach (RoofPlane r in new[] { p, q }) {
+                    ExactInterval gap = r.iA * ray.Vx + r.iB * ray.Vy - r.iL;
+                    Assert.True(gap.Lo <= 0.0 && gap.Hi >= 0.0, $"{k}: [{gap.Lo:R}, {gap.Hi:R}]");
+                }
+            }
+        }
+
+        [Fact]
         public void IdeaA_ConvexEdgeCornerChange_WakesRejectedSplit_KillsM11()
         {
             // Idea A corner-change wake-up trap (kills both M11 and M15):
