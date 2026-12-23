@@ -577,7 +577,7 @@ helper point survives is not proved (OPEN).
 - Triangles the repair did not touch are the exact result, rounded. Every accepted edit moved the surface by at most `maxLength` (Hausdorff, two-sided; removed closed components excepted).
 - The defect count `D = degenerate triangles + intersecting pairs + false contacts` never rises and falls with every accepted edit.
 - Clean: `Rounding.IsClean` = no remaining intersections, no degenerate triangles, no false contacts, no scale problem (`OutsideRange`: 2^-200 to 2^200; `ScaleDisparity`), no removed component thicker than 256 ulps and 1e-3 of `maxLength`. `RoundingClean` can be true with `IsClean` false when only thin removed components remain and `AcceptThinRemovedThickness` (default 0) accepts them. Independent check: `MeshRobustRepair.NotCleanReason(mesh)` (also reports pinches at contacts as "self-intersections").
-- Diagnostics: `PhaseMilliseconds["rounding"]`; `Counts["rounding_intersections"|"rounding_degenerate"|"rounding_false_contacts"]` (initial), `["rounding_edits"]`, `["rounding_removed_resolvable"]`; `Rounding.MaxDrift`, `MaxLength`, `SmallestRejectedDrift`, `RemainingDegenerate`, `RemainingIntersections`, `VolumeChange`.
+- Diagnostics: `PhaseMilliseconds["rounding"]`; `Counts["rounding_intersections"|"rounding_degenerate"|"rounding_false_contacts"|"rounding_crossed_contacts"]` (initial), `["rounding_edits"]`, `["rounding_removed_resolvable"]`; `Rounding.MaxDrift`, `MaxLength`, `SmallestRejectedDrift`, `RemainingDegenerate`, `RemainingIntersections`, `VolumeChange`.
 
 **Algorithm**
 
@@ -738,6 +738,13 @@ Measured 2026-12-20 on master 6d9f0f22019d06d24a5f13939dfb16974a7448c0 (issue #2
   pairs without the self-join 0.07 / 0.07 (boolean-trace 50693411507; hashes equal master).
 - *Rounding.* Its pair tests themselves (fetching triangles, canonical ids, the filter and exact test) are 1-3 % of T; the
   rounding cost is in the search and scans around them (23-32 % of T).
+
+**Check of 2026-12-23** (#2751; `boolean-trace` 51235732178 on master `b39608bd5` against 50754767608 on `f0ec2ab8c`, same
+24 normal and 12 size pairs, union and difference):
+- All 72 output hashes and triangle counts are equal.
+- The sum of the phase times changed by +6 % (normal) and -12 % (size). The two jobs log no CPU model, so this does not
+  separate the code from the runner; no speed change is shown either way.
+- The ratios against Manifold below were not re-measured (that needs `thingi-pairs`).
 
 **In short** (as measured 2026-12-20, see the corrections above).
 - On Thingi10K pairs our boolean takes a median of **3.6x Manifold** in the normal class (1k-100k triangles) and **2.7x** in the size class (100k-1M).

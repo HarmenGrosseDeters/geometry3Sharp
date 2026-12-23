@@ -41,7 +41,7 @@ namespace geometry3Sharp.Tests
                 remeshedMesh.GetOrAdd(name, n => new Lazy<DMesh3>(() => {
                     double t = QuadBooleanScenarioShapes.TargetOf(n);
                     double remeshTarget = (n == "twin-box" ? 2.0 / 3 : 0.5) * t;
-                    return QuadRemeshBooleanScenarioTests.SafeRemesh(QuadBooleanScenarioShapes.Shape(n), remeshTarget);
+                    return QuadRemeshBooleanScenarioTests.SafeRemesh(QuadBooleanScenarioShapes.Shape(n), remeshTarget, separateSweeps: false);     // (the old order: with separate sweeps no refinement is needed, and these tests are about it)
                 })).Value;
 
             public (DMesh3 remeshed, CrossField field, QuadRemesher supplied) RemeshedSupplied(string name)
@@ -166,7 +166,7 @@ namespace geometry3Sharp.Tests
                 own = fixture.RemeshedOwn(name);
             } else {
                 DMesh3 m = Invariance.Transformed(QuadBooleanScenarioShapes.Shape(name), sim);
-                remeshed = QuadRemeshBooleanScenarioTests.SafeRemesh(m, sim.Scale * remeshTarget);
+                remeshed = QuadRemeshBooleanScenarioTests.SafeRemesh(m, sim.Scale * remeshTarget, separateSweeps: false);
                 cf = Field(remeshed, true);
                 supplied = new QuadRemesher(remeshed) { TargetEdgeLength = sim.Scale * t, PreserveCreases = true, Field = cf };
                 supplied.Compute();
@@ -291,8 +291,8 @@ namespace geometry3Sharp.Tests
             double t = QuadBooleanScenarioShapes.TargetOf(name);
             DMesh3 r1 = name == "wedge"
                 ? new DMesh3(fixture.RemeshedMesh(name))
-                : QuadRemeshBooleanScenarioTests.SafeRemesh(QuadBooleanScenarioShapes.Shape(name), 0.5 * t);
-            DMesh3 r2 = QuadRemeshBooleanScenarioTests.SafeRemesh(QuadBooleanScenarioShapes.Shape(name), 0.5 * t);
+                : QuadRemeshBooleanScenarioTests.SafeRemesh(QuadBooleanScenarioShapes.Shape(name), 0.5 * t, separateSweeps: false);
+            DMesh3 r2 = QuadRemeshBooleanScenarioTests.SafeRemesh(QuadBooleanScenarioShapes.Shape(name), 0.5 * t, separateSweeps: false);
             Assert.Equal(PortableMath.Hash(r1), PortableMath.Hash(r2));
             var par = new QuadRemesher(r1) { TargetEdgeLength = t, PreserveCreases = true, Field = Field(r1, true) };
             var ser = new QuadRemesher(r2) { TargetEdgeLength = t, PreserveCreases = true, Field = Field(r2, true), Parallel = false };

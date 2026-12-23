@@ -85,6 +85,7 @@ GPL and AGPL tools run only as black boxes on GitHub runners; no source is read.
 | Convex hull, 3D Delaunay | Qhull through scipy | pip, local | not exact |
 | Minkowski sum | Manifold (Apache-2.0) | pip `manifold3d` 4, local; not compared yet | not exact |
 | Repair as a whole | MeshFix (GPL), fTetWild | `repair-fidelity-thingi.yml` | other goals: compare the time only with the result |
+| Preparing a file for print | MeshFix, MeshLab with CGAL's alpha wrap (GPL), PrusaSlicer (AGPL), trimesh (MIT), fTetWild (MPL-2.0) | `printprep-thingi.yml`, mode `compare` | none thickens or scales; the slicer repairs nothing, its layers are judged |
 
 **No reference set up:** `MeshMiteredOffset` (Manifold's union of the face prisms alone gives a lower bound), the solidify step of the repair (OpenVDB covers only the contouring), swept volume, sweep collision, hole fill, ARAP and biharmonic deformation, 2D meshing, terrain operations, medial axis. For these, the estimate or the same case in an easy position (another direction, not rotated) has to do. A new reference tool needs its licence checked first.
 

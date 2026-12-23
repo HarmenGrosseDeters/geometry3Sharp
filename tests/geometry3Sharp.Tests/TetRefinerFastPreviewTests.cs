@@ -24,7 +24,7 @@ namespace geometry3Sharp.Tests
         static MeshTetrahedralization MakeLShape(DMesh3 mesh, double ra, bool localDev, bool improve, int maxThreads, bool fastRefiner)
         {
             double diag = mesh.CachedBounds.DiagonalLength;
-            return new MeshTetrahedralization(mesh) {
+            return new MeshTetrahedralization(mesh) { MaxVolumeError = 0, RequireSameTopology = false,
                 RelativeAlpha = ra,
                 RelativeOffset = 15.0 * ra,
                 MaxSurfaceDeviation = localDev ? diag / (3.75 * ra) : 0,
@@ -117,7 +117,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 input = shape == "lshape" ? fixture.LShape : TetMeshingStage2Tests.Input(shape);
             double diag = input.CachedBounds.DiagonalLength;
-            MeshTetrahedralization Build(bool fast, int threads) => new MeshTetrahedralization(input) {
+            MeshTetrahedralization Build(bool fast, int threads) => new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false,
                 RelativeAlpha = ra,
                 RelativeOffset = localDev ? 15.0 * ra : 600,
                 MaxSurfaceDeviation = localDev ? diag / (3.75 * ra) : 0,
@@ -149,7 +149,7 @@ namespace geometry3Sharp.Tests
         {
             // High SliverDihedralDegrees exercises heavy parallel Pass 2 branch-and-bound + sharedBestBits.
             DMesh3 box = TetMeshingStage2Tests.Input("box");
-            MeshTetrahedralization Build(bool fast, int threads) => new MeshTetrahedralization(box) {
+            MeshTetrahedralization Build(bool fast, int threads) => new MeshTetrahedralization(box) { MaxVolumeError = 0, RequireSameTopology = false,
                 RelativeAlpha = 12,
                 RelativeOffset = 600,
                 SliverDihedralDegrees = 40.0,
@@ -177,7 +177,7 @@ namespace geometry3Sharp.Tests
             // Large floor relative to target size forces FloorVertexGrid.HasVertexWithin to disable early abort and hit TooClose,
             // exercising the parallel rngMutated/restartBatch path under MaxThreads = 4.
             DMesh3 box = TetMeshingStage2Tests.Input("box");
-            MeshTetrahedralization Build(bool fast, int threads) => new MeshTetrahedralization(box) {
+            MeshTetrahedralization Build(bool fast, int threads) => new MeshTetrahedralization(box) { MaxVolumeError = 0, RequireSameTopology = false,
                 RelativeAlpha = 16,
                 RelativeOffset = 60,
                 MinFeatureFactor = 0.9,
@@ -533,8 +533,8 @@ namespace geometry3Sharp.Tests
         {
             // Work limit parity with legacy path under explicit MaxThreads = 4.
             DMesh3 box = TetMeshingStage2Tests.Input("box");
-            var legLim = new MeshTetrahedralization(box) { RelativeAlpha = 10, MaxRadiusEdgeRatio = 1.0, RescuePasses = 0, Improve = false, MaxThreads = 1, UseFastRefiner = false };
-            var fastLim = new MeshTetrahedralization(box) { RelativeAlpha = 10, MaxRadiusEdgeRatio = 1.0, RescuePasses = 0, Improve = false, MaxThreads = 4, UseFastRefiner = true };
+            var legLim = new MeshTetrahedralization(box) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 10, MaxRadiusEdgeRatio = 1.0, RescuePasses = 0, Improve = false, MaxThreads = 1, UseFastRefiner = false };
+            var fastLim = new MeshTetrahedralization(box) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 10, MaxRadiusEdgeRatio = 1.0, RescuePasses = 0, Improve = false, MaxThreads = 4, UseFastRefiner = true };
             legLim.Compute();
             fastLim.Compute();
             Assert.Equal(MeshTetrahedralization.TetStatus.PointLimitReached, fastLim.Status);
