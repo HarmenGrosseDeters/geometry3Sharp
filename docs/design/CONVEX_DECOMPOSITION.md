@@ -124,6 +124,10 @@ code. Each rule below removes one cause; `MeshConvexDecompositionReliabilityTest
     come from faces of the piece and are rounded, so a cut along an earlier face missed its corners by about `1e-11` and left a hair of that
     thickness on one half. Later cuts met the hair and failed until the attempt limit, or split off hulls without volume. The vertices stay
     in place, only the side changes. If such a cut fails (a half can be pinched at the vertex), the cut with the exact sides is made.
+12. **One cut that is enough is always looked at.** The search has places for 18 to 30 first cuts, and the planes at concave edges came first. A
+    flat disc with many notches in its rim has more of them than places, so no cut parallel to its faces got in, although one is enough (one
+    of 150 random models: 14 hulls instead of 2). The best plane of each frame axis now has a place if it leaves only parts within the
+    limit, measured in both directions. (With the measure in one direction the rule took places from useful planes on thin walls.)
 
 Cost: the parts and concavities of a probe piece are kept while its search runs, since the tree and the rollouts evaluate the same
 planes many times; the exact hull uses a plane filter ([CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) section 4) and its exact volume is

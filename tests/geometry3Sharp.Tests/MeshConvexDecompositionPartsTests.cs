@@ -121,6 +121,38 @@ namespace geometry3Sharp.Tests
             Assert.Equal(layer.ConfirmedConcavity(0.3, 2000, tau), layer.ConfirmedConcavity(0.3, 2000, tau));
         }
 
+        // A flat disc with notches in its rim: one cut parallel to its faces is enough. The planes at the notches took every place of the search.
+        [Theory]
+        [InlineData(100, 0.3, 0)]
+        [InlineData(100, 0.6, 37)]
+        public void NotchedDisc_OneCut(int notches, double depth, double degrees)
+        {
+            var disc = new DMesh3();
+            foreach (double z in new[] { 0, 0.205 }) {
+                disc.AppendVertex(new Vector3d(0, 0, z));
+                for (int i = 0; i < notches; ++i) {
+                    double mid = 2 * Math.PI * (i + 0.5) / notches;
+                    double w = 0.4 * Math.PI / notches;
+                    foreach ((double r, double a) in new[] { (1.0, -1.1 * w), (1 - depth, -w), (1 - depth, w), (1.0, 1.1 * w) })
+                        disc.AppendVertex(new Vector3d(r * Math.Cos(mid + a), r * Math.Sin(mid + a), z));
+                }
+            }
+            int n = 4 * notches, top = n + 1;
+            for (int i = 1; i <= n; ++i) {
+                int j = i % n + 1;
+                disc.AppendTriangle(0, j, i);
+                disc.AppendTriangle(top, top + i, top + j);
+                disc.AppendTriangle(i, j, top + j);
+                disc.AppendTriangle(i, top + j, top + i);
+            }
+            disc = MeshConvexDecompositionReliabilityTests.Rotated(disc, degrees);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(disc, true));
+            var d = new MeshConvexDecomposition(disc);
+            Assert.True(d.Compute(), d.Error);
+            MeshConvexDecompositionOracleTests.AssertValidDecomposition(disc, d, checkCertifiedConcavity: false);
+            Assert.Equal(2, d.Hulls.Count);
+        }
+
         // A block with three cavities, a loose block in one of them, and a cavity in that block. The second cavity of a solid used to throw.
         [Theory]
         [InlineData(false)]

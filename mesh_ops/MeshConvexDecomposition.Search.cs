@@ -327,6 +327,18 @@ namespace gs
             int maxKeep = Math.Min(validIdx.Count, maxKeepCap);
             var selectedIdx = new List<int>(maxKeep);
             var picked = new HashSet<int>();
+            // 0. A single cut that solves the piece. A body with many concave edges in its rim (a perforated disc) has more planes of step 1
+            // than places, and the one cut that is enough was never looked at. Tried is the best plane of each frame axis that looks solved.
+            int tried = 0;
+            for (int k = 0; k < validIdx.Count && tried != 7; ++k) {
+                int idx = validIdx[k];
+                int axis = 1 << ClosestAxisIndex(rootCandidates[idx].Normal, new[] { a0, a1, a2 });
+                if ((tried & axis) != 0 || rootConcs[idx][FindWorst(rootConcs[idx])] > tauWork)
+                    continue;
+                tried |= axis;
+                if (!FindUnsolved(rootParts[idx], (double[])rootConcs[idx].Clone(), tauWork, rolloutSamples) && picked.Add(idx))
+                    selectedIdx.Add(idx);
+            }
             // 1. Always keep every valid concave-edge plane.
             for (int k = 0; k < validIdx.Count && selectedIdx.Count < maxKeep; ++k) {
                 int idx = validIdx[k];
