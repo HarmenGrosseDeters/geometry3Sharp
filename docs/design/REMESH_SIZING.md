@@ -189,10 +189,12 @@ the time of an adaptive remesh. `ProcessEdge` now asks only where the value can 
   split (known for the fields of `RemeshSizing`: the smallest value at a vertex, less 1e-9 for the rounding of the interpolation).
 - **Flip:** only with `MinTriangleQuality`, for the test for feature folds.
 - **Same edge, same pass:** the value is kept while the midpoint is the same. Vertices move only after the sweeps, so the collapse sweep reuses the
-  values of the split sweep.
+  values of the split sweep. The array of values is kept for the next pass and an entry counts only in its own pass, or until another field is set.
 
 The decisions, and with them the mesh, are the same bit for bit (`RemesherSizingCallsTests`; ten real models). On five meshes the calls fall
 from 3.22 to 1.54 million. The time on the ten models falls to 0.67 times in the median and from 74.2 to 53.1 s in the sum.
+With a very cheap field, eg a constant, keeping the values costs more than asking: such a remesh is about 10 to 30 % slower than before (62 to 70 ms
+on a torus of 4,600 triangles).
 
 **Not done:** starting each query from the triangle found last. With the best possible start a query takes 0.9 to 1.4 instead of 1.5 to 2.4 us, so at
 most about a fifth of the remaining time.

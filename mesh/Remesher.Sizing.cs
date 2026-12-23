@@ -5,30 +5,40 @@ namespace g3
 {
     public partial class Remesher
     {
-        // the values of TargetEdgeLengthF that the sweeps of a pass share, by edge id (null: outside a pass with SeparateSweeps). Only smoothing and
-        // projection move vertices, after the sweeps, so most edges are asked for with the same midpoint again. The midpoint is part of the entry:
-        // an id can come back as another edge
+        // the values of TargetEdgeLengthF that the sweeps of a pass share, by edge id. Only smoothing and projection move vertices, after the sweeps, so most
+        // edges are asked for with the same midpoint again. The midpoint is part of the entry: an id can come back as another edge. The array stays for the
+        // next pass; an entry counts only with the number of the current one
         EdgeSizing[] sweepSizing;
+        int sizingPass;
+        bool inSizingSweeps;                    // false outside a pass with SeparateSweeps
 
-        // no value of the field is below this in the sweeps (0: not known)
+        // the field that shortestSizing and the entries of sizingPass belong to
+        Func<Vector3d, double> sizingField;
+
+        // no value of sizingField is below this in the sweeps (0: not known)
         double shortestSizing;
 
         /// <summary> (tests) the field is asked for every edge in every sweep, as before #3470: the same result, slower </summary>
         internal bool AskSizingForEveryEdge = false;
 
-        void begin_sizing()
+        void begin_sizing() { inSizingSweeps = true; start_sizing(); }
+
+        void start_sizing()
         {
-            sweepSizing = (TargetEdgeLengthF != null) ? new EdgeSizing[mesh.MaxEdgeID] : null;
-            shortestSizing = gs.RemeshSizing.ShortestOf(TargetEdgeLengthF);
+            ++sizingPass;
+            sizingField = TargetEdgeLengthF;
+            shortestSizing = gs.RemeshSizing.ShortestOf(sizingField);
+            if (sizingField != null && sweepSizing == null)
+                sweepSizing = new EdgeSizing[mesh.MaxEdgeID];
         }
 
-        void end_sizing() { sweepSizing = null; shortestSizing = 0; }
+        void end_sizing() { inSizingSweeps = false; sizingField = null; shortestSizing = 0; }
 
         struct EdgeSizing
         {
             public Vector3d Midpoint;
             public double Length;
-            public bool IsSet;
+            public int Pass;                    // (sizingPass starts at 1)
         }
 
         // the lengths for ProcessEdge: local_edge_lengths, but TargetEdgeLengthF (typically a nearest-triangle query) is asked only if its answer can change
@@ -47,6 +57,8 @@ namespace g3
                 local_edge_lengths(ref vA, ref vB, out minLen, out maxLen);
                 return;
             }
+            if (inSizingSweeps && ReferenceEquals(sizingField, TargetEdgeLengthF) == false)
+                start_sizing();                 // (another field since the last edge, eg set by a subclass)
             bool decides =
                 (EnableCollapses && (sweepOperations & Operations.Collapse) != 0 && constraint.CanCollapse && lengthSqr < MinEdgeLength * MinEdgeLength)
                 || (EnableSplits && (sweepOperations & Operations.Split) != 0 && constraint.CanSplit && !(lengthSqr > MaxEdgeLength * MaxEdgeLength)
@@ -54,15 +66,15 @@ namespace g3
                 || (EnableFlips && (sweepOperations & Operations.Flip) != 0 && constraint.CanFlip && MinTriangleQuality > 0);
             if (decides == false)
                 return;
-            if (sweepSizing == null) {
+            if (inSizingSweeps == false) {
                 local_edge_lengths(ref vA, ref vB, out minLen, out maxLen);
                 return;
             }
             if (edgeID >= sweepSizing.Length)
                 Array.Resize(ref sweepSizing, Math.Max(edgeID + 1, 2 * sweepSizing.Length));
             Vector3d mid = 0.5 * (vA + vB);
-            if (sweepSizing[edgeID].IsSet == false || sweepSizing[edgeID].Midpoint != mid)
-                sweepSizing[edgeID] = new EdgeSizing { Midpoint = mid, Length = TargetEdgeLengthF(mid), IsSet = true };
+            if (sweepSizing[edgeID].Pass != sizingPass || sweepSizing[edgeID].Midpoint != mid)
+                sweepSizing[edgeID] = new EdgeSizing { Midpoint = mid, Length = TargetEdgeLengthF(mid), Pass = sizingPass };
             cap_by_field(sweepSizing[edgeID].Length, ref minLen, ref maxLen);
         }
 

@@ -137,6 +137,48 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, RemeshSizing.ShortestOf(curvature + (p => 0.001)));      // (value and target of a combined delegate are those of the last one)
         }
 
+        class FieldSwitcher : Remesher
+        {
+            public Func<Vector3d, double> Next;
+            public int AtSplit;
+            int splits;
+            public FieldSwitcher(DMesh3 m) : base(m) { }
+            protected override void OnEdgeSplit(int edgeID, int va, int vb, DMesh3.EdgeSplitInfo splitInfo)
+            {
+                if (++splits == AtSplit) TargetEdgeLengthF = Next;
+                base.OnEdgeSplit(edgeID, va, vb, splitInfo);
+            }
+        }
+
+        /// <summary> neither a value nor the shortest length of a field outlives it: another field for the next pass, the same delegate with other values, or another field within a pass </summary>
+        [Theory]
+        [InlineData("next pass")]
+        [InlineData("next pass, unchanged mesh")]
+        [InlineData("same delegate")]
+        [InlineData("within a pass")]
+        public void AnotherField(string change)
+        {
+            DMesh3 input = Ring();
+            DMesh3 run(bool askAlways, bool second) {
+                var mesh = new DMesh3(input);
+                Func<Vector3d, double> coarse = RemeshSizing.FromCurvature(input, 0.05, 0.12), fine = p => 0.04;
+                double value = 0.12;
+                var r = new FieldSwitcher(mesh) { SmoothSpeedT = 0.5, AskSizingForEveryEdge = askAlways, TargetEdgeLengthF = coarse, Next = fine };
+                r.SetTargetEdgeLength(0.15);
+                if (change == "next pass, unchanged mesh") r.EnableSmoothing = r.EnableCollapses = r.EnableFlips = false;      // (the edges keep their midpoints)
+                if (change == "same delegate") { r.TargetEdgeLengthF = p => value; r.EnableSmoothing = false; }
+                if (change == "within a pass" && second) r.AtSplit = 20;
+                r.BasicRemeshPass();
+                if (second && change.StartsWith("next pass")) r.TargetEdgeLengthF = fine;
+                if (second) value = 0.04;
+                if (change != "within a pass") r.BasicRemeshPass();
+                return mesh;
+            }
+            DMesh3 changed = run(false, true);
+            Assert.Equal("", Invariance.Difference(run(true, true), changed));
+            Assert.True(changed.TriangleCount > 1.3 * run(false, false).TriangleCount);      // (the change matters)
+        }
+
         /// <summary> no value of the field is below the length it states, also off the surface </summary>
         [Fact]
         public void ShortestLengthHolds()
