@@ -168,10 +168,12 @@ namespace gs
         /// <summary>
         /// A warning that a Success may have wrong signs (#3529): a part of the points forms a second surface inside the wrap,
         /// or at one small distance off a denser one. Check the normals if you know that the object has a hollow or a thin wall.
-        /// It changes neither Status nor Normals, and is set only for a Success with Orient true.
+        /// It changes neither Status nor Normals, and is set only for a Success with Orient true and without ScannerPositions (a
+        /// scanner orients both sheets of a wall).
         ///
         /// On generated clouds it marked 67 of 80 wrong Success results of hollow bodies with one sparsely sampled side, so 13
-        /// of 80 stay wrong and unmarked, and all 83 with a wall of about one Spacing or less. It marked 2 of 678 results whose
+        /// of 80 stay wrong and unmarked, and all 83 with an equally sampled wall of about one Spacing or less. A wall with one sparsely sampled side and far
+        /// thinner than the spacing can stay wrong and unmarked. It marked 2 of 678 results whose
         /// normals were all right, and 24 in which only the 2 % of the points on an inner side were wrong. A noisy surface can be
         /// marked too. false does not mean that the normals are right.
         /// </summary>
@@ -387,13 +389,13 @@ namespace gs
                 Status = NormalsStatus.AmbiguousOrientation;
             else {
                 Status = NormalsStatus.Success;
-                SecondSheetSuspected = HasSheetInsideWrap(map, pts) || HasSheetOffNeighbours(map, unit, tree);
+                SecondSheetSuspected = toScanner == null && (HasSheetInsideWrap(map, pts) || HasSheetOffNeighbours(map, unit, tree));
             }
             return Status == NormalsStatus.Success;
         }
 
-        // a sheet inside the wrap: many points lie more than a few offsets from it, most of them at about the same distance
-        // (scattered points do not)
+        // a sheet inside the wrap: many points lie more than a few offsets from it, most of them at about the same distance.
+        // Points scattered at all depths do not; a noise tail just above the threshold can
         bool HasSheetInsideWrap(int[] map, Vector3d[] pts)
         {
             DMeshAABBTree3 wrapTree = new DMeshAABBTree3(Wrap, true);

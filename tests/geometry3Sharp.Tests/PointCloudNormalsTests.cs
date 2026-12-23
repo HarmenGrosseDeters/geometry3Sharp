@@ -701,6 +701,20 @@ namespace geometry3Sharp.Tests
             Assert.False(pn.SecondSheetSuspected);
         }
 
+        // the scanner orients both sheets of a hollow ball, so there is nothing to warn about
+        [Fact]
+        public void SecondSheet_IsNotSuspected_WithScannerPositions()
+        {
+            var pts = TwoSheets(1, 6000, 0.5, 0.15, Similarity.ByName("identity"));
+            var pn = new PointCloudNormals(pts) {
+                ScannerPositions = pts.ConvertAll(q => q.Length > 0.9 ? q + 5 * q.Normalized : 0.5 * q),
+                CheckScannerAgainstProbes = false
+            };
+            Assert.True(pn.Compute(), pn.Status.ToString());
+            for (int i = 0; i < pts.Count; ++i) Assert.True(pn.Normals[i].Dot(pts[i]) * (pts[i].Length > 0.9 ? 1 : -1) > 0);
+            Assert.False(pn.SecondSheetSuspected);
+        }
+
         // only a Success with Orient true carries the warning, and a second run on the same instance forgets the first
         [Fact]
         public void SecondSheet_IsSetOnlyForAnOrientedSuccess()
