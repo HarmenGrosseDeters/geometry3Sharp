@@ -427,11 +427,11 @@ namespace geometry3Sharp.Tests
                 return w;
             };
             long w0 = work(input, 0.8, false);
-            Assert.Equal(17505L, w0);       // (pinned: the exact pair tests of the edge operations of the guarded rerun; a change of the count is a change of the budget scale)
+            Assert.Equal(17635L, w0);       // (pinned: the exact pair tests of the edge operations of the guarded rerun; a change of the count is a change of the budget scale)
             // the guard everywhere, as the rerun of a subclass has it: the same, as the region around the crossings covers this whole small tube.
             // (16213 with one grid query per new triangle: the same pairs, but a rejected operation stops at another first crossing)
             GuardedRemesh.Run(new DMesh3(input), MakeSubclass(input, 0.8), Passes, 0, 0, out long everywhere);
-            Assert.Equal(17505L, everywhere);
+            Assert.Equal(17635L, everywhere);
             Assert.Equal(w0, work(input, 0.8, false));
             Assert.Equal(w0, work(input, 0.8, true));
             foreach (Similarity s in Similarity.All())

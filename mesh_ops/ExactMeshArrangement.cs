@@ -1600,7 +1600,7 @@ namespace g3
                 return;
             find_intersections(clock);
             total.Lap("intersections");
-            if (cancelled() || CoversDoNotPay)
+            if (cancelled() || CoversDoNotPay || (OnlyAskCovers && has_covers))
                 return;
             merge_points();
             clock.Lap("merge.points");
@@ -2870,7 +2870,7 @@ namespace g3
             if (Cancellation.IsCancellationRequested)
                 return;
             CoversDoNotPay = has_covers && covers_pay(pairs) == false;
-            if (CoversDoNotPay)
+            if (CoversDoNotPay || (OnlyAskCovers && has_covers))
                 return;
             if (has_covers) {
                 cull_core(pairs);

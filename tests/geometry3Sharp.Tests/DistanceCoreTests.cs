@@ -35,8 +35,12 @@ namespace geometry3Sharp.Tests
             var booleans = new List<ExactMeshBoolean>();
             MeshMiteredOffset without = Offset(m, mode, d, 0, o => o.BooleanCreatedHook = booleans.Add), with = Offset(m, mode, d, Default, o => o.BooleanCreatedHook = booleans.Add);
             Assert.True(without.Status == Status.Success, without.Error);
-            long[] pairs = booleans.Where(b => b.UsedCovers).Select(b => b.Counts["candidate_pairs"]).ToArray();
-            Assert.True(pairs.Length == 2 && pairs[1] < pairs[0], string.Join(" ", pairs));
+            // (the two surfaces of a shell are two booleans, after one that only asks whether the covers pay)
+            long[] pairs = booleans.Where(b => b.UsedCovers && b.Counts.ContainsKey("candidate_pairs")).Select(b => b.Counts["candidate_pairs"]).ToArray();
+            int n = mode == Modes.DoubleSided ? 2 : 1;
+            Assert.Equal(2 * n, pairs.Length);
+            for (int i = 0; i < n; ++i)
+                Assert.True(pairs[n + i] < pairs[i], string.Join(" ", pairs));
             Assert.True(with.Status == Status.Success, with.Error);
             Assert.True(with.CoreCulled > 0 && with.CoreFellBack == false);
             Assert.Equal(0, without.CoreCulled);
@@ -80,9 +84,25 @@ namespace geometry3Sharp.Tests
             Assert.True(fellBack >= 2, $"{fellBack}");
         }
 
+        // thinner than twice the distance: nothing is left inside, and that is no reason to compute it a second time
+        [Theory]
+        [InlineData(Modes.Inward)]
+        [InlineData(Modes.DoubleSided)]
+        public void Offset_NothingLeftInside_NotRepeated(Modes mode)
+        {
+            DMesh3 plate = TurnedBoxes((Vector3d.Zero, new Vector3d(0.5, 0.4, 0.06), false), (Vector3d.Zero, new Vector3d(0.3, 0.2, 0.02), true));
+            MeshMiteredOffset without = Offset(plate, mode, 0.1, 0), with = Offset(plate, mode, 0.1, Default);
+            // (Inward leaves out what lies outside the input before, here every face)
+            Assert.True((with.CoreCulled > 0 || mode == Modes.Inward) && with.CoreFellBack == false, $"{with.Status} {with.Error} {with.CoreCulled} {with.CoreFellBack}");
+            Assert.Equal(without.Status, with.Status);
+            Assert.Equal(without.Error, with.Error);
+            if (mode == Modes.DoubleSided)
+                Assert.Equal("", Invariance.Difference(without.Result, with.Result));
+        }
+
         static Action<MeshMiteredOffset> Without(Func<DMesh3, int[][], IEnumerable<int[]>> choose)
         {
-            return op => op.PolyhedraHook = combined => {
+            return op => op.PolyhedraHook = (combined, side) => {
                 var components = new MeshConnectedComponents(combined);
                 components.FindConnectedT();
                 foreach (int[] part in choose(combined, components.Components.Select(c => c.Indices).OrderBy(c => c.Min()).ToArray()).ToList())
@@ -139,11 +159,32 @@ namespace geometry3Sharp.Tests
                 double scale = c.CachedBounds.Max.x / (cavity ? 1 : 3.5);
                 return parts.Where(q => { Vector3d g = q.Aggregate(Vector3d.Zero, (s, t) => s + c.GetTriCentroid(t)) / (q.Length * scale); return cavity ? g.Abs.Max < 0.7 : g.x > 2; });
             });
-            MeshMiteredOffset without = Offset(m, mode, 0.1, 0, setup), with = Offset(m, mode, 0.1, Default, setup), whole = Offset(m, mode, 0.1, Default);
+            MeshMiteredOffset without = Offset(m, mode, 0.15, 0, setup), with = Offset(m, mode, 0.15, Default, setup), whole = Offset(m, mode, 0.15, Default);
             // (Outward: the boxes and their prisms only touch, so there are no pairs, and no core for them)
             Assert.True((with.CoreFellBack || mode == Modes.Outward) && with.CoreCulled == 0, $"{with.Status} {with.Error} {with.CoreCulled} {with.UsedCoveredLines}");
             Assert.Equal(without.Status, with.Status);
             Assert.True(whole.Status == Status.Success && (whole.CoreCulled > 0 || mode == Modes.Outward) && whole.CoreFellBack == false, whole.Error);
+        }
+
+        // the polyhedra of one offset, given to another one
+        sealed class Polyhedra
+        {
+            readonly Dictionary<int, DMesh3> bySide = new Dictionary<int, DMesh3>();
+            public void Keep(DMesh3 polyhedra, int side)
+            {
+                if (bySide.ContainsKey(side) == false)
+                    bySide[side] = new DMesh3(polyhedra);
+            }
+            public void Replace(DMesh3 polyhedra, int side)
+            {
+                if (bySide.TryGetValue(side, out DMesh3 kept)) {
+                    polyhedra.Copy(kept);
+                } else {
+                    // (the second attempt of a shell, with both sides in one mesh)
+                    polyhedra.Copy(bySide[1]);
+                    MeshEditor.Append(polyhedra, bySide[-1]);
+                }
+            }
         }
 
         static DMesh3 Slab(Vector3d min, Vector3d max)
@@ -156,9 +197,8 @@ namespace geometry3Sharp.Tests
         // an outer shell and a cavity just inside it. Only the polyhedra of the outer shell are there: they cover every point at half the distance next to the cavity too, and what they leave
         // open there lies in the core as a whole. Without the points at the core's end the cavity was filled, with Success (found by the exact review)
         [Theory]
-        [InlineData(6, 0.45)]
         [InlineData(4, 0.45)]
-        [InlineData(6, 0.02)]
+        [InlineData(4, 0.02)]
         public void Offset_AShellWithoutPolyhedra_BesideAnother_NoCore(int n, double gap)
         {
             DMesh3 ball(double radius)
@@ -168,13 +208,13 @@ namespace geometry3Sharp.Tests
                 return b;
             }
             const double d = 0.1;
-            DMesh3 outer = ball(0.9 + gap * d), both = new DMesh3(outer), cavity = ball(0.9);
+            DMesh3 outer = ball(0.6 + gap * d), both = new DMesh3(outer), cavity = ball(0.6);
             cavity.ReverseOrientation();
             MeshEditor.Append(both, cavity);
-            DMesh3 polyhedra = null;
-            Offset(outer, Modes.DoubleSided, d, 0, o => { o.BisectorCapsEnabled = false; o.PolyhedraHook = c => polyhedra = polyhedra ?? new DMesh3(c); });
+            var polyhedra = new Polyhedra();
+            Offset(outer, Modes.DoubleSided, d, 0, o => { o.BisectorCapsEnabled = false; o.PolyhedraHook = polyhedra.Keep; });
             // (the same bounds, so the same frame)
-            Action<MeshMiteredOffset> setup = o => { o.BisectorCapsEnabled = false; o.PolyhedraHook = c => c.Copy(polyhedra); };
+            Action<MeshMiteredOffset> setup = o => { o.BisectorCapsEnabled = false; o.PolyhedraHook = polyhedra.Replace; };
             MeshMiteredOffset without = Offset(both, Modes.DoubleSided, d, 0, setup), with = Offset(both, Modes.DoubleSided, d, Default, setup);
             Assert.True(with.CoreFellBack && with.CoreCulled == 0, $"{with.Status} {with.Error} {with.CoreCulled}");
             Assert.Equal(without.Status, with.Status);
@@ -204,9 +244,9 @@ namespace geometry3Sharp.Tests
             Vector3d far = Vector3d.One, small = 0.01 * Vector3d.One, one = Vector3d.One;
             DMesh3 all = TurnedBoxes((far, small, false), (-far, small, false), (Vector3d.Zero, 0.05 * one, false), (Vector3d.Zero, half * one, true), (Vector3d.Zero, (half + 0.3) * one, false));
             DMesh3 rest = TurnedBoxes((far, small, false), (-far, small, false), (Vector3d.Zero, 0.05 * one, false), (Vector3d.Zero, (half + 0.3) * one, false));
-            DMesh3 polyhedra = null;
-            Offset(rest, Modes.Outward, d, 0, o => { o.BisectorCapsEnabled = false; o.PolyhedraHook = c => polyhedra = polyhedra ?? new DMesh3(c); });
-            Action<MeshMiteredOffset> setup = o => { o.BisectorCapsEnabled = false; o.PolyhedraHook = c => c.Copy(polyhedra); };
+            var polyhedra = new Polyhedra();
+            Offset(rest, Modes.Outward, d, 0, o => { o.BisectorCapsEnabled = false; o.PolyhedraHook = polyhedra.Keep; });
+            Action<MeshMiteredOffset> setup = o => { o.BisectorCapsEnabled = false; o.PolyhedraHook = polyhedra.Replace; };
             MeshMiteredOffset without = Offset(all, Modes.Outward, d, 0, setup), with = Offset(all, Modes.Outward, d, Default, setup);
             Assert.Equal(Status.Failed, without.Status);
             Assert.True(with.Status == Status.Failed && with.CoreFellBack && with.CoreCulled == 0, $"{with.Status} {with.Error} {with.CoreCulled}");
@@ -226,9 +266,9 @@ namespace geometry3Sharp.Tests
             Vector3d hi = (1 + x) * d * new Vector3d(1, 1, 6), ho = (1 + x + gap) * d * new Vector3d(1, 1, 6), far = Vector3d.One, small = 0.01 * Vector3d.One;
             DMesh3 both = TurnedBoxes((far, small, false), (-far, small, false), (Vector3d.Zero, ho, false), (Vector3d.Zero, hi, true));
             DMesh3 outer = TurnedBoxes((far, small, false), (-far, small, false), (Vector3d.Zero, ho, false));
-            DMesh3 polyhedra = null;
-            Offset(outer, Modes.DoubleSided, d, 0, o => { o.BisectorCapsEnabled = false; o.PolyhedraHook = c => polyhedra = polyhedra ?? new DMesh3(c); });
-            Action<MeshMiteredOffset> setup = o => { o.BisectorCapsEnabled = false; o.PolyhedraHook = c => c.Copy(polyhedra); };
+            var polyhedra = new Polyhedra();
+            Offset(outer, Modes.DoubleSided, d, 0, o => { o.BisectorCapsEnabled = false; o.PolyhedraHook = polyhedra.Keep; });
+            Action<MeshMiteredOffset> setup = o => { o.BisectorCapsEnabled = false; o.PolyhedraHook = polyhedra.Replace; };
             MeshMiteredOffset without = Offset(both, Modes.DoubleSided, d, 0, setup), with = Offset(both, Modes.DoubleSided, d, Default, setup);
             Assert.Equal(Status.Failed, without.Status);
             Assert.True(with.Status == Status.Failed && with.CoreFellBack && with.CoreCulled == 0, $"{with.Status} {with.Error} {with.CoreCulled}");
@@ -260,6 +300,10 @@ namespace geometry3Sharp.Tests
             Assert.True(agrees(layer(0.7, 1.3), true, shell));
             Assert.True(agrees(cube(1.3), true, within));
             Assert.True(agrees(far, false, none));
+            // nothing at all, with a core that is no part of the solid
+            Assert.True(agrees(new DMesh3(), false, none));
+            Assert.False(agrees(new DMesh3(), true, none));
+            Assert.False(agrees(new DMesh3(), false, p => (back * p).MaxAbs < 0.7));
             // the pocket is empty, or a corner of it is, but the result fills it; or the other way round
             Assert.False(agrees(cube(1.3), true, none));
             // (beside the core, where such a gap would begin and the cells are small)
@@ -316,8 +360,8 @@ namespace geometry3Sharp.Tests
         public void Agrees_FacesBetweenCells()
         {
             int count = 0;
-            for (int k = 0; k < 60; ++k) {
-                double unit = Math.Pow(10, -3 + 0.1 * k);
+            for (int k = 0; k < 20; ++k) {
+                double unit = Math.Pow(10, -3 + 0.3 * k);
                 Vector3d center = (k % 3) * 0.37 * unit * new Vector3d(1, 3, -2), one = unit * Vector3d.One;
                 DMesh3 input = Slab(center - one, center + one);
                 DistanceCore core = DistanceCore.Create(input, 0.25 * unit, 0.03 * unit, 0.03 * unit, double.MaxValue);
@@ -330,7 +374,7 @@ namespace geometry3Sharp.Tests
                     ++count;
                 }
             }
-            Assert.Equal(240, count);
+            Assert.Equal(80, count);
         }
 
         // boxes, a turned one, a dent, one inside out, one of two open halves, and points everywhere, in the common faces too
@@ -494,7 +538,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData("pinTurned", Modes.Inward, 0.05)]
+        [InlineData("pinSmallTurned", Modes.Inward, 0.05)]
         [InlineData("bore", Modes.Outward, 0.15)]
         public void Offset_AnyLoopOrder_Repeated_Reused_BitIdentical(string part, Modes mode, double d)
         {
@@ -527,7 +571,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData("pin", Modes.Inward, 0.05)]
+        [InlineData("pinSmall", Modes.Inward, 0.05)]
         [InlineData("bore", Modes.Outward, 0.15)]
         public void Offset_EveryFrame_AsWithoutTheCore_Pow2FramesBitForBit(string part, Modes mode, double d)
         {

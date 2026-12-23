@@ -29,6 +29,8 @@ or strictly outside it (`Inward`), cannot be, so it is left out **before** the c
 **Lemma 1 (no convexity needed).** `x` in `K_j` implies `w_j(x) >= 1`. *Proof.* Every non-degenerate triangle of `P_j` is seen from `x` with a solid angle of the same sign, and `P_j` has at least one. The sum divided by `4 pi` is a positive integer. ∎
 So rounding that makes a polygon of `P_j` slightly non-planar, or `P_j` slightly non-convex, only makes `K_j` smaller. It never makes the statement wrong.
 
+**`DoubleSided` of closed solids (#3278).** There the shell is not one union: it is `X - Y` with `X = M + C_out + S` and `Y = M - C_in - S` ([MITERED_OFFSET_ALGORITHM.md](MITERED_OFFSET_ALGORITHM.md), P4). The union of all `K_j` is no valid `C` for it: a corner of `C_out` whose tip runs through `M` contains a part of the surface of `Y`. So where covers are used, the two surfaces come from two booleans: `X >= 1` with the covers `C_out` and `S` (the case `Outward`), and `M` without `C_in` and `S` with these as covers (the case `Inward`). The first surface lies outside `M`, the second inside, each about `d` away from it, so they do not meet and the shell is both together.
+
 **Lemma 2.** No point of `C` is on the boundary of the result. *Proof.* `C` is open and the membership of a point in the result is constant on it: for `K_j`, `w >= w_j >= 1` (Lemma 1 and the precondition), so it is inside the union (`Outward`, `DoubleSided`) or removed (`Inward`). For the part from `M` the same holds with `w_M`. ∎
 
 **Lemma 3 (homogeneous faces).** Every open face `f` of `A'` in a host `T` is either completely on the boundary of the result or not at all. *Proof.* The pair of winding numbers above and below `T` changes only where another sheet meets `T`, that is on the segments and coplanar edges of `A`. Suppose the status changes inside `f`. The set of change points contains an arc of some `s = T ∩ T'` (the relative boundary of a finite union of polygons has no isolated parts), and each of its points is a limit of boundary points of the result, so by Lemma 2 it is in `N`. Then the arc is part of `s \ C`, a constraint of `A'`, and not inside `f`. ∎
@@ -177,7 +179,7 @@ But almost every point nearer to the input than `d` lies in the offset. `Distanc
 
 **What it rests on.** The proof of section 4 needs one property of the set that is left out: no point of the result's boundary is in it. For a kernel that is proven. For the core it is only expected: it holds if the polyhedra leave no gap there. So the finished mesh is checked, before the rounding, which could zip a narrow gap shut. If one answer is no, `ExactMeshBoolean` starts again without the core, bit for bit the path of section 6:
 
-1. The mesh is closed and not empty.
+1. The mesh is closed. (An empty one is right if 3 and 4 say so.)
 2. No triangle of it meets a cell of the core.
 3. Every cell of the core is on the right side: winding number 1 (`Inward`: 0).
 4. Every other cell that no triangle meets has at its center the winding number that the input and the polyhedra give: 1 in the solid, 0 outside.
@@ -200,7 +202,7 @@ Known case: with one of 26 polyhedra taken away by hand, `Inward`, a lump of 0.0
 | these points at 0.992 `d` too | a hollow bar is filled: what bounds its void lies in the core, the void reaches beyond it (16 of 450 shapes) |
 | the finished result, one point per connected region without a face | a cavity 12 `d` wide with a small box in it is filled: the region has a face, the box's |
 
-With the check above none of these is left, nor one in about 900 further runs with polyhedra taken away. With every polyhedron present the core was never given up, except for empty results, and never changed a result.
+With the check above none of these is left, nor one in about 900 further runs with polyhedra taken away. With every polyhedron present the core was never given up, and never changed a result.
 
 **Where it is off.**
 
@@ -208,7 +210,7 @@ With the check above none of these is left, nor one in about 900 further runs wi
 - Few pairs, or too much memory. The nodes of the octree are counted where the surface at the distance is, down to cells of about `d`, and predicted from there: at most 25 per pair and 3 million, with cells of `d / 8` or `d / 4`, or no core. The area of the input does not bound them: around a wire far thinner than `d` the surface is a tube. A needle cone with a small distance took 1.9 times as long without the limit per pair.
 - `d` below 1e-5 of the input's size: the nearest triangle is found with an error of up to about 1.5e-8 of the size, and 0.8 % of `d` must stay far above it.
 
-An empty result costs a second run, since it looks like a core that took everything.
+`DoubleSided` of a closed solid takes its two surfaces from two booleans where covers are used (#3278): the outer one is `Outward`, the inner one `Inward`, each with its own core and its own check. An inner surface that vanishes, as in a plate thinner than `2 d`, is empty and right.
 
 A cancelled offset stops while the octree is built and in the check of the result too.
 

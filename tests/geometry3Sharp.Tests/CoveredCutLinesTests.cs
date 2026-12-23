@@ -424,7 +424,9 @@ namespace geometry3Sharp.Tests
         // a thin pin on a plate (Inward: the pin is thinner than the distance) and a blind bore (Outward: it closes)
         internal static DMesh3 Part(string name)
         {
-            DMesh3 m = name.StartsWith("pin")
+            DMesh3 m = name.StartsWith("pinSmall")
+                ? Revolved(5, (0, -0.15), (0.3, -0.15), (0.3, 0), (0.02, 0), (0.02, 0.5), (0, 0.5))
+                : name.StartsWith("pin")
                 ? Revolved(7, (0, -0.4), (1, -0.4), (1, 0), (0.02, 0), (0.02, 1.5), (0, 1.5))
                 : Revolved(8, (0, -0.5), (0.6, -0.5), (0.6, 0.5), (0.1, 0.5), (0.12, 0.2), (0.09, 0.1), (0, 0));
             if (name.EndsWith("Turned"))
