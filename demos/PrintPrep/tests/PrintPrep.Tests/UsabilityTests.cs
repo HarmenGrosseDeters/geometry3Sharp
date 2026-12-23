@@ -426,6 +426,24 @@ public sealed class UsabilityTests
     }
 
     [Fact]
+    public void AfterTheUsualSkinsOnlyTheCloserOneIsLeft()
+    {
+        DMesh3 cube = Box(0, 0, 0, 20, 20, 20);
+        PrintableCheck.Result lost = PrintableCheck.Judge(cube, cube) with { Reason = "detail_lost" };
+        List<double> Extents(double thinWallMm, bool onlyCloser)
+        {
+            List<double> made = [];
+            WrapCorrection.Try(cube, thinWallMm, 60, 0, skin => { made.Add(skin.GetBounds().MaxDim); return lost; }, (_, _) => [0, 0], onlyCloser);
+            return made;
+        }
+        List<double> all = Extents(0.2, false), left = Extents(0.2, true);
+        Assert.Equal(3, all.Count);
+        Assert.Equal([all[2]], left);
+        Assert.True(all[2] < all[1] - 0.1);
+        Assert.Empty(Extents(double.NaN, true));
+    }
+
+    [Fact]
     public void WrapCorrection_WhichSkinsRunAndWhichOneCounts()
     {
         DMesh3 cube = Box(0, 0, 0, 5, 5, 5);

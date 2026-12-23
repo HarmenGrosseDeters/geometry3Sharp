@@ -141,7 +141,7 @@ public class PreparationTests
         IsGoodPart(r);
         IsPlaced(plate, r, 1e-9);
         Assert.Equal(12.0, r.SizeMm, 9);
-        Assert.Contains("Scaled up from 6 mm", r.Message);
+        Assert.Contains("Scaled up 2 times, from 6 to 12 mm", r.Message);
         Assert.False(kept.Printable);
         Assert.Null(kept.Part);
         Assert.Contains("printable at 12 mm", kept.Message);
@@ -231,6 +231,24 @@ public class PreparationTests
         return cards;
     }
 
+    // The repair takes the most time and gives no part for sheets: they get the skin first, and the repair only if no skin passes
+    [Theory]
+    [InlineData("sheets", 0, 0, true)]
+    [InlineData("small sheets", 0, 0, true)]      // the skin at 100 mm
+    [InlineData("small sheets", 10, 1, false)]    // no skin passes at that size
+    [InlineData("open box", 0, 1, true)]
+    [InlineData("box", 0, 1, true)]
+    public void SheetsAreOnlyRepairedIfNoSkinPasses(string shape, double sizeMm, int repairs, bool printable)
+    {
+        DMesh3 input = shape switch { "sheets" => Cards(1), "small sheets" => Cards(0.25, 3, 1), _ => Box(40, 20, 10) };
+        if (shape == "open box") input.RemoveTriangle(0);
+        int asked = 0;
+        PartPreparation.Result r = PartPreparation.Prepare(input, sizeMm, mesh => { asked++; return RepairPipeline.Repair(mesh); });
+        Assert.Equal((repairs, printable), (asked, r.Printable));
+        if (printable) IsGoodPart(r);
+        if (repairs == 0) Assert.Contains("closed skin", r.Message);
+    }
+
     [Fact]
     public void WhatIsTooSmallForACorrectionIsScaledUpForIt()
     {
@@ -239,12 +257,13 @@ public class PreparationTests
         IsGoodPart(cards);
         IsPlaced(Cards(0.25, 3, 1), cards, 0.25);
         Assert.InRange(cards.SizeMm, 100.39, 100.44);
-        Assert.Contains("Scaled up from 10 mm", cards.Message);
+        Assert.Contains("Scaled up 10 times, from 10 to 100 mm", cards.Message);
         // 0.17 mm thick at 200 mm: scaling alone is not enough
         PartPreparation.Result plate = PartPreparation.Prepare(Box(6, 0.6, 0.005));
         IsGoodPart(plate);
         IsPlaced(Box(6, 0.6, 0.005), plate, 0.25);
         Assert.InRange(plate.SizeMm, 199.99, 200.5);
+        Assert.Contains("Scaled up 33.33 times, from 6 to 200 mm. ", plate.Message);
         Assert.Contains("thicken", plate.Message);
     }
 

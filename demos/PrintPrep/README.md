@@ -75,6 +75,7 @@ dotnet run --project demos/PrintPrep/src/PrintPrep.Cli -c Release -- prepare mod
 Reads STL, OBJ, 3MF, PLY, OFF and glTF, repairs the model and writes one part in mm that stands on the bed. `--size` is the largest extent of the written part in mm (5 to 300). Without it the
 file's size counts, read as mm. Walls below 0.4 mm are thickened at that size, and open surfaces
 get a closed skin 0.21 mm outside them. Without `--size` a part is also scaled up, at most to 200 mm, if that is what it takes.
+An open file that is mostly sheets (less than half of its visible surface bounds a solid) gets the skin first, and the repair only if no skin passes.
 A model that does not pass the check is not written, and the message says why.
 
 ## Run a Sweep on GitHub Actions
