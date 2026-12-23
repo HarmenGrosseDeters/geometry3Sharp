@@ -58,6 +58,11 @@ namespace gs
             find_inside();
         }
 
+        /// <summary> the steps so far, weighted by about what they cost (1: 10 to 90 ns), and the most of them: above it, WorkLimit. The same on every machine </summary>
+        public long Work { get; private set; }
+        public long MaxWork = long.MaxValue;
+        void add_work(long n) { Work += n; if (Work > MaxWork) throw new TetCdtException(TetCdtFailure.WorkLimit, "the exact mesh needs too much work"); }
+
         void check_cancel() { if (cancelF()) throw new TetCdtException(TetCdtFailure.Cancelled, "cancelled"); }
 
         // ---- the input ----
@@ -81,14 +86,15 @@ namespace gs
             List<(int u, int v)> segs = net.Keys.OrderBy(k => k).ToList();
             var segBox = segs.Select(s => box(s.u, s.v)).ToArray();
             for (int t = 0; t < tris.Count; ++t) {
-                check_cancel();
+                check_cancel(); add_work(segs.Count / 4);
                 var (a, b, c) = tris[t]; AxisAlignedBox3d tb = box(a, b, c);
-                for (int s = 0; s < segs.Count; ++s) if (boxes_meet(tb, segBox[s]) && segment_meets_triangle(segs[s].u, segs[s].v, t)) throw new TetCdtException(TetCdtFailure.Input, "faces cross or touch");
+                for (int s = 0; s < segs.Count; ++s) if (boxes_meet(tb, segBox[s])) { add_work(100); if (segment_meets_triangle(segs[s].u, segs[s].v, t)) throw new TetCdtException(TetCdtFailure.Input, "faces cross or touch"); }
             }
             // two edges that cross in a common plane (a triangle that overlaps another without a vertex in it)
             for (int i = 0; i < segs.Count; ++i) {
                 if ((i & 63) == 0) check_cancel();
-                for (int j = i + 1; j < segs.Count; ++j) if (boxes_meet(segBox[i], segBox[j]) && segments_meet(segs[i], segs[j])) throw new TetCdtException(TetCdtFailure.Input, "edges cross or touch");
+                add_work((segs.Count - i) / 4);
+                for (int j = i + 1; j < segs.Count; ++j) if (boxes_meet(segBox[i], segBox[j])) { add_work(100); if (segments_meet(segs[i], segs[j])) throw new TetCdtException(TetCdtFailure.Input, "edges cross or touch"); }
             }
             return segs;
         }
@@ -152,7 +158,7 @@ namespace gs
             foreach (var (u, v) in segs) { uses[u]++; uses[v]++; }
             chains = segs.Select(s => new List<int> { s.u, s.v }).ToList();
             var input = pts.Skip(Far).ToList();
-            delaunay = new TetCdtDelaunay(input, false);
+            delaunay = new TetCdtDelaunay(input, false, n => add_work(300 * n));
             for (int i = 0; i < Far; ++i) pts[i] = delaunay.Points[i];
             TetCdtDelaunay second = null;                                // the input in reverse, then the split points: built when first asked
             // Most points are far from a piece's ball: then doubles are enough. F is off by at most 4 * 2^-52 M per coordinate, M the largest coordinate, so the distance to
@@ -166,16 +172,16 @@ namespace gs
                 split = false;
                 for (int s = 0; s < chains.Count && !split; ++s)
                     for (int k = 0; k + 1 < chains[s].Count && !split; ++k) {
-                        int u = chains[s][k], v = chains[s][k + 1];
+                        int u = chains[s][k], v = chains[s][k + 1]; add_work(2);
                         Piece ball = pieces[s][k]; int tested = ball.Tested;
                         if (tested >= 0) {
                             int p = Math.Max(tested, Far);
                             while (p < pts.Count && (p == u || p == v || (at[p] - ball.Middle).LengthSquared > ball.Radius2 || !TetCdtPoint.InDiametralBall(pts[u], pts[v], pts[p]))) ++p;
-                            ball.Tested = tested = p == pts.Count ? p : -1; pieces[s][k] = ball;
+                            add_work(p - Math.Max(tested, Far)); ball.Tested = tested = p == pts.Count ? p : -1; pieces[s][k] = ball;
                             if (tested >= 0) continue;
                         }
                         if (delaunay.IsEdge(u, v)) {
-                            second = second ?? new TetCdtDelaunay(input, true);
+                            second = second ?? new TetCdtDelaunay(input, true, n => add_work(300 * n));
                             for (int i = second.Points.Count; i < pts.Count; ++i) second.Add(pts[i]);
                             if (second.IsEdge(u, v)) continue;
                         }
@@ -267,7 +273,7 @@ namespace gs
 
         string recover_facet(int t)
         {
-            bool[] inT = points_in(t);
+            bool[] inT = points_in(t); add_work(pts.Count + faces.Count);
             if (covered(t, faces_in(inT))) return null;
             List<(int, int, int)> lid = triangulate(t, Enumerable.Range(Far, pts.Count - Far).Where(i => inT[i]));
             if (lid == null) return "its points have no triangulation";
@@ -324,7 +330,8 @@ namespace gs
             bool above = false, below = false;
             foreach (int v in cell) { above |= sides[v] > 0; below |= sides[v] < 0; }
             var (a, b, c) = tris[t];
-            if (!above || !below || !boxes_meet(box(cell), box(a, b, c))) return false; var section = new List<TetCdtPoint>();
+            if (!above || !below || !boxes_meet(box(cell), box(a, b, c))) return false;
+            add_work(10000); var section = new List<TetCdtPoint>();
             foreach (int v in cell) if (sides[v] == 0) section.Add(pts[v]);
             for (int i = 0; i < 4; ++i) for (int j = i + 1; j < 4; ++j)
                 if (sides[cell[i]] * sides[cell[j]] < 0) section.Add(TetCdtPoint.Meet(pts[cell[i]], pts[cell[j]], pts[a], pts[b], pts[c]));
@@ -369,7 +376,7 @@ namespace gs
             }
             foreach (int p in points) {
                 sides[p] = (TetCdtPoint.Orient(pa, pb, up, pts[p]) == 0 ? 1 : 0) | (TetCdtPoint.Orient(pb, pc, up, pts[p]) == 0 ? 2 : 0) | (TetCdtPoint.Orient(pc, pa, up, pts[p]) == 0 ? 4 : 0);
-                var keep = new List<(int, int, int)>(); var order = new List<(int, int)>(); var count = new Dictionary<(int, int), int>();
+                add_work(20 * list.Count); var keep = new List<(int, int, int)>(); var order = new List<(int, int)>(); var count = new Dictionary<(int, int), int>();
                 foreach (var f in list) {
                     if (!in_circle(f, p)) { keep.Add(f); continue; }
                     foreach (var (u, v) in new[] { (f.a, f.b), (f.b, f.c), (f.c, f.a) }) { var k = TetCdtDelaunay.EdgeKey(u, v); if (count.TryGetValue(k, out int n)) count[k] = n + 1; else { count[k] = 1; order.Add((u, v)); } }
@@ -415,6 +422,7 @@ namespace gs
         /// <summary> no other vertex of the front in the closed cell, and its three new faces meet the front only in shared vertices, edges and equal faces </summary>
         bool valid_cell(int[] cell, SortedDictionary<(int, int, int), (int, int, int)> front, SortedSet<int> verts)
         {
+            add_work(100 * (verts.Count + front.Count));
             foreach (int w in verts) {
                 if (Array.IndexOf(cell, w) >= 0) continue;
                 bool inside = true;

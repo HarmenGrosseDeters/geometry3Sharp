@@ -241,7 +241,7 @@ namespace gs
                         }
                         Report.RepairedInputs.Add(r);
                         step("InputRepair", i, "input " + i + " is not closed and the boolean refuses it as open (InputRepair = " + InputRepair + ")",
-                            "closed by " + r.Method + " on a copy, " + r.TrianglesBefore + " -> " + r.TrianglesAfter + " triangles"
+                            "closed by " + r.Method + " on a copy, " + r.TrianglesBefore + " -> " + r.TrianglesAfter + " triangles" + innerShellsText(r)
                             + (r.UnclearHollowSpaces > 0 ? "; " + r.UnclearHollowSpaces + " component(s) filled that may be hollow spaces" : "")
                             + (lastClosedInput == i && lossyCopy != null ? "; " + lossyCopy + ", so the result is compared with the inputs as given" : ""));
                         // (a MeshAutoRepair copy that self-intersects where the input did not: the repair crosses the input, eg the fill of the

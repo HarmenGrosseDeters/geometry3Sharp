@@ -77,22 +77,21 @@ public static class PartPreparation
         SizeCorrection.Result? larger = part == null ? null : SizeCorrection.Try(file, part, asIs!);
         if (sizeMm != 0)
             return new Result(false, null, size, problem + (larger is { Printable: true } ? $" It is printable at {Text(larger.NeededSizeMm)} mm." : ""));
-        string scaledUp = $"Scaled up from {Text(size)} mm";
         if (larger is { Part: { } big })
-            return At(SizeCorrection.Scaled(file, Extent(big) / Extent(part!)), big, $"{scaledUp}, because the walls are too thin at that size.");
+            return At(SizeCorrection.Scaled(file, Extent(big) / Extent(part!)), big, $"{ScaledUp(size, larger.NeededSizeMm)}, because the walls are too thin at that size.");
         if (part != null && size < SizeCorrection.MaxSizeMm)
         {
             double scale = SizeCorrection.MaxSizeMm / size;
             DMesh3 file200 = SizeCorrection.Scaled(file, scale), part200 = SizeCorrection.Clean(SizeCorrection.Scaled(part, scale));
             if (Thicken(file200, part200, Judge(file200, part200)) is { Part: { } both } b)
-                return At(file200, both, $"{scaledUp}. {Thickened(b.By)}");
+                return At(file200, both, $"{ScaledUp(size, SizeCorrection.MaxSizeMm)}. {Thickened(b.By)}");
         }
         if (size < WrapCorrection.SmallMm && !wentInside)
         {
             DMesh3 at100 = SizeCorrection.Scaled(file, WrapCorrection.SmallMm / size);
             if (Wrap(at100) is { Part: { } large } l)
             {
-                if (Hollow(at100, large) is not { } hollow) return At(at100, large, $"{scaledUp}. {Wrapped(l)}");
+                if (Hollow(at100, large) is not { } hollow) return At(at100, large, $"{ScaledUp(size, WrapCorrection.SmallMm)}. {Wrapped(l)}");
                 problem = hollow;
             }
         }
@@ -102,6 +101,7 @@ public static class PartPreparation
     /// <summary>A corrected part may be larger than the size that was asked for by this much.</summary>
     public const double SizeSlackMm = 0.02;
 
+    private static string ScaledUp(double size, double to) => $"Scaled up {Text(to / size)} times, from {Text(size)} to {Text(to)} mm";
     private static double Extent(DMesh3 mesh) => mesh.GetBounds().MaxDim;
     private static PrintableCheck.Result Judge(DMesh3 file, DMesh3 part) => PrintableCheck.Judge(file, part, mmPerUnit: 1);
     private static ThinWallCorrection.Result? Thicken(DMesh3 file, DMesh3 part, PrintableCheck.Result asIs) => ThinWallCorrection.Try(file, part, asIs, mmPerUnit: 1);
@@ -110,13 +110,13 @@ public static class PartPreparation
     // The skin goes in through a missing side and lines the inside, which no check of the surface sees. null: the solid is in it
     private static string? Hollow(DMesh3 file, DMesh3 skin)
     {
-        LostVolume.Result lost = LostVolume.Measure(file, skin);
+        LostVolume.Result lost = LostVolume.Measure(file, skin, verdictOnly: true);
         return lost.TooMuch ? $"The part would be hollow instead of solid: {Text(Math.Round(100 * lost.OfSolid))} % of the volume inside the surface would be empty, because a part of the surface is missing in the file. Close it and try again."
             : lost.Unclear ? "It is not clear whether the model is meant as solid: its surface has a large opening, and the part would be a thin shell. Close the opening, or give the walls a thickness, and try again."
             : null;
     }
 
-    private static string Wrapped(WrapCorrection.Result w) => $"The model got a closed skin {Text(WrapCorrection.DistanceMm)} mm outside its surface, because it has open surfaces, thin walls or parts that the repair cannot keep."
+    private static string Wrapped(WrapCorrection.Result w) => $"The model got a closed skin {Text(WrapCorrection.DistanceMm)} mm outside its surface, because it has open surfaces, thin walls or parts that the repair cannot keep. An open surface becomes a wall {Text(2 * WrapCorrection.DistanceMm)} mm thick."
         + (w.Reason == "" ? "" : " What was hidden inside is gone: hollow spaces and inner surfaces are filled.");
 
     // centred over the origin, lowest point at z = 0. repair: SizeCorrection.Clean, or a stand-in for the tests

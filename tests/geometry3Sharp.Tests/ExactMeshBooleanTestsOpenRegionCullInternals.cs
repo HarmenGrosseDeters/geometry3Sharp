@@ -1,7 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using g3;
@@ -577,46 +576,28 @@ namespace geometry3Sharp.Tests
             Assert.True(refOp.OpenRegionCulled >= 392);
             int refCulled = refOp.OpenRegionCulled;
 
-            bool sawCancelled = false;
-            foreach (int delayMs in new[] { 0, 0, 2, 5 }) {
+            // (triangulation: written right after the arrangement, whose cull sets the counters)
+            foreach (string lap in new[] { "triangulation", "classification.firsts_us", "classification.open_us" }) {
                 using (var flightCts = new CancellationTokenSource()) {
                     ExactMeshBoolean inFlight = NewOp(a, b, Ops.Union, cullOpen: true);
                     inFlight.Cancellation = flightCts.Token;
-                    int stop = 0;
-                    TimeSpan delay = TimeSpan.FromMilliseconds(delayMs);
-                    var watcher = new Thread(() => {
-                        while (Volatile.Read(ref stop) == 0) {
-                            if (Volatile.Read(ref inFlight.OpenRegionCulled) > 0) {
-                                var sw = Stopwatch.StartNew();
-                                while (sw.Elapsed < delay && Volatile.Read(ref stop) == 0)
-                                    Thread.SpinWait(20);
-                                flightCts.Cancel();
-                                return;
-                            }
-                            Thread.SpinWait(20);
-                        }
-                    }) { IsBackground = true };
-                    watcher.Start();
-                    bool ok = inFlight.Compute();
-                    Volatile.Write(ref stop, 1);
-                    watcher.Join();
-
-                    if (ok == false) {
-                        sawCancelled = true;
-                        Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, inFlight.Status);
-                        Assert.Null(inFlight.Result);
-                        Assert.Equal(0, inFlight.OpenRegionCulled);
-                        Assert.Equal(0, inFlight.OpenRegionCullEvaluations);
-                        Assert.False(inFlight.R1FallbackTriggered);
-                        inFlight.Cancellation = CancellationToken.None;
-                        Assert.True(inFlight.Compute(), inFlight.Error);
-                        ExactMeshBooleanTestsOpenRegionCull.AssertValidOpenResult(inFlight, $"post-mid-cancel reuse ({delayMs} ms)");
-                    }
+                    int culledThen = 0;
+                    inFlight.PhaseNamesForTests = new CancelAtLap(lap, flightCts, () => culledThen = inFlight.OpenRegionCulled);
+                    Assert.False(inFlight.Compute(), lap);
+                    Assert.Equal(refCulled, culledThen);
+                    Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, inFlight.Status);
+                    Assert.Null(inFlight.Result);
+                    Assert.Equal(0, inFlight.OpenRegionCulled);
+                    Assert.Equal(0, inFlight.OpenRegionCullEvaluations);
+                    Assert.False(inFlight.R1FallbackTriggered);
+                    inFlight.PhaseNamesForTests = null;
+                    inFlight.Cancellation = CancellationToken.None;
+                    Assert.True(inFlight.Compute(), inFlight.Error);
+                    ExactMeshBooleanTestsOpenRegionCull.AssertValidOpenResult(inFlight, "post-mid-cancel reuse (" + lap + ")");
                     Assert.Equal("", Invariance.Difference(refOp.Result, inFlight.Result));
                     Assert.Equal(refCulled, inFlight.OpenRegionCulled);
                 }
             }
-            Assert.True(sawCancelled, "expected at least one mid-flight cancellation during R1 run");
         }
 
         [Fact]

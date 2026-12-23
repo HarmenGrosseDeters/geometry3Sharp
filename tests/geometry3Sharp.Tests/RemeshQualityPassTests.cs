@@ -900,25 +900,34 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        /// <summary> a long skew crease segment over small cells is put into the cells along it only (no box blow-up) </summary>
-        [Fact]
-        public void CreaseGrid_LongSkewSegment_StaysSmall()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+RemeshQualityPassTests.`) still select them
+        public class WallClock
         {
-            // a reference with many tiny sharp edges (a jagged strip) and one long diagonal boundary edge
-            DMesh3 r = new DMesh3();
-            int k = 400;
-            for (int i = 0; i <= k; ++i) { r.AppendVertex(new Vector3d(i * 0.0025, 0, (i % 2) * 0.0025)); r.AppendVertex(new Vector3d(i * 0.0025, 0.0025, (i % 2) * 0.0025)); }
-            for (int i = 0; i < k; ++i) { r.AppendTriangle(2 * i, 2 * i + 2, 2 * i + 3); r.AppendTriangle(2 * i, 2 * i + 3, 2 * i + 1); }
-            int far = r.AppendVertex(new Vector3d(0, 1, 1));
-            r.AppendTriangle(2 * k + 1, far, 1);     // (a long thin triangle: its edges are long skew boundary edges)
-            var pass = new RemeshQualityPass(new DMesh3(r), r) { MaxDeviation = 1e-3 };
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            pass.Prepare();
-            Assert.True(sw.Elapsed.TotalSeconds < 2, $"{sw.Elapsed.TotalSeconds} s");
-            Assert.True(pass.FeatureCellCount < 200000, $"{pass.FeatureCellCount} cells");
-            // the cells along the long edge still find it
-            Vector3d mid = 0.5 * (r.GetVertex(1) + r.GetVertex(far));
-            Assert.True(pass.chord_on_feature(mid - 0.01 * (r.GetVertex(far) - r.GetVertex(1)), mid + 0.01 * (r.GetVertex(far) - r.GetVertex(1))));
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class RemeshQualityPassTests
+            {
+                /// <summary> a long skew crease segment over small cells is put into the cells along it only (no box blow-up) </summary>
+                [Fact]
+                public void CreaseGrid_LongSkewSegment_StaysSmall()
+                {
+                    // a reference with many tiny sharp edges (a jagged strip) and one long diagonal boundary edge
+                    DMesh3 r = new DMesh3();
+                    int k = 400;
+                    for (int i = 0; i <= k; ++i) { r.AppendVertex(new Vector3d(i * 0.0025, 0, (i % 2) * 0.0025)); r.AppendVertex(new Vector3d(i * 0.0025, 0.0025, (i % 2) * 0.0025)); }
+                    for (int i = 0; i < k; ++i) { r.AppendTriangle(2 * i, 2 * i + 2, 2 * i + 3); r.AppendTriangle(2 * i, 2 * i + 3, 2 * i + 1); }
+                    int far = r.AppendVertex(new Vector3d(0, 1, 1));
+                    r.AppendTriangle(2 * k + 1, far, 1);     // (a long thin triangle: its edges are long skew boundary edges)
+                    var pass = new RemeshQualityPass(new DMesh3(r), r) { MaxDeviation = 1e-3 };
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    pass.Prepare();
+                    Assert.True(sw.Elapsed.TotalSeconds < 2, $"{sw.Elapsed.TotalSeconds} s");
+                    Assert.True(pass.FeatureCellCount < 200000, $"{pass.FeatureCellCount} cells");
+                    // the cells along the long edge still find it
+                    Vector3d mid = 0.5 * (r.GetVertex(1) + r.GetVertex(far));
+                    Assert.True(pass.chord_on_feature(mid - 0.01 * (r.GetVertex(far) - r.GetVertex(1)), mid + 0.01 * (r.GetVertex(far) - r.GetVertex(1))));
+                }
+            }
         }
 
         /// <summary> CancelF = null means never cancelled; repeated Computes do not grow the mesh past MaxTriangleGrowth of the first </summary>
