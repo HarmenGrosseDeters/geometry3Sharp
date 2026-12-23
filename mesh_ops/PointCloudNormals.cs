@@ -38,6 +38,17 @@ namespace gs
     /// self-intersections; otherwise a coarser Alpha is tried (Alpha chosen by the class, up to MaxEscalations times), and then the status is WrapFailed. DegenerateCount tells how many
     /// points have a zero normal also when the run is a Success.
     ///
+    /// Scanner positions (ScannerPositions, optional): a scanner sees each point it measures, so each axis is turned toward the
+    /// position that measured its point; the probes do not decide. This also orients walls thinner than the probes can tell apart.
+    /// A point is blocked if other points lie along its line of sight (within Spacing / 3, from 1.5 Spacing and at least
+    /// 4 NoiseSigma off the point up to the scanner); it is not confident, as is a point seen at a grazing angle. With more than
+    /// MaxBlockedFraction of the points blocked the positions contradict the points (ScannerContradicts). The check cannot see
+    /// positions that look at an open sheet from the wrong side. No alpha escalation; the wrap is still built.
+    /// Positions inside the solid (never set, so zero; another unit) block nothing and would turn normals inward. They are
+    /// refused where the probes are sure of the opposite (CheckScannerAgainstProbes, on by default; turn it off for a cavity
+    /// scanned from inside). Zero positions are otherwise taken as given. Views at a small angle to a face also block lines of
+    /// sight and can be refused. As without positions, a wall of less than about 2 Spacing can come out with wrong signs.
+    ///
     /// Two checks take back the confidence of points whose probes can agree on the wrong side (#3428); neither changes a sign.
     /// A point farther than 0.9 Alpha from the wrap (with a larger Offset, the excess over the default is added) was not reached by
     /// it, eg beside a narrow gap. A point whose outward ray leaves the wrap next to other samples, farther out than the noise,
@@ -75,11 +86,30 @@ namespace gs
             /// <summary> fewer than MinConfidentFraction of the points have probes that tell the sides apart (an open sheet, thin walls, holes) </summary>
             AmbiguousOrientation = 5,
             /// <summary> fewer than MinConfidentFraction of the points have a normal axis (collinear or coincident neighbourhoods, eg a line, or a few points repeated); the axes that exist are set </summary>
-            DegenerateInput = 6
+            DegenerateInput = 6,
+            /// <summary> more than MaxBlockedFraction of the points have other points between them and their scanner position (ScannerPositions) </summary>
+            ScannerContradicts = 7
         }
 
         /// <summary> the input points (not changed) </summary>
         public IList<Vector3d> Points;
+
+        /// <summary>
+        /// optional, null by default: ScannerPositions[i] is where the scanner stood (or was on its path) when it measured
+        /// Points[i], in the units and frame of the points. A scanner far away in a known direction is a position far along it.
+        /// </summary>
+        public IList<Vector3d> ScannerPositions;
+        /// <summary> with ScannerPositions: the largest share of points whose line of sight other points block </summary>
+        public double MaxBlockedFraction = 0.04;
+        /// <summary> with ScannerPositions: number of points (duplicates counted) whose line of sight is blocked </summary>
+        public int BlockedCount;
+        /// <summary>
+        /// with ScannerPositions: also refuse (ScannerContradicts) positions that turn more than 3 % of the points against what the
+        /// probes against the wrap say where they are sure, eg positions inside the solid (never set, another unit), from where no
+        /// line of sight is blocked. Set false for a cloud scanned from inside a cavity, eg a room, where the scanner is right and
+        /// the probes are not
+        /// </summary>
+        public bool CheckScannerAgainstProbes = true;
 
         /// <summary> number of neighbours of the PCA, including the point itself; clamped to [8, 256] (default 16) </summary>
         public int Neighbors = 16;
@@ -147,6 +177,7 @@ namespace gs
         public bool Compute()
         {
             Normals = null; Confident = null; Wrap = null; ConfidentCount = 0; AxisCount = 0; PointArea = null; Error = "";
+            BlockedCount = 0; int againstProbes = 0;
             Spacing = NoiseSigma = UsedAlpha = UsedOffset = 0; AlphaConditionMet = false; Escalations = 0;
             WrapStatus = MeshAlphaWrap.WrapStatus.Success;
             if (Points == null) { Status = NormalsStatus.InvalidInput; Error = "Points is null"; return false; }
@@ -160,6 +191,15 @@ namespace gs
                 if (double.IsNaN(p.x + p.y + p.z) || double.IsInfinity(p.x) || double.IsInfinity(p.y) || double.IsInfinity(p.z)) {
                     Status = NormalsStatus.InvalidInput; Error = "point " + i + " is not finite"; return false;
                 }
+            }
+
+            IList<Vector3d> scanner = ScannerPositions;
+            if (scanner != null) {
+                if (scanner.Count != n) { Status = NormalsStatus.InvalidInput; Error = "ScannerPositions has " + scanner.Count + " entries, Points " + n; return false; }
+                for (int i = 0; i < n; ++i)
+                    if (!scanner[i].IsFinite || !(scanner[i] - Points[i]).IsFinite || scanner[i] == Points[i]) {
+                        Status = NormalsStatus.InvalidInput; Error = "scanner position " + i + " is not finite or equals its point"; return false;
+                    }
             }
 
             // merge exact duplicates: unique points U, map[i] = index in U
@@ -235,6 +275,21 @@ namespace gs
 
             Vector3d[] oriented = new Vector3d[m];
             bool[] confident = new bool[m];
+            // the direction from each different point to its scanner (of its first occurrence) and the distance, in the unit frame
+            Vector3d[] toScanner = null;
+            double[] range = null;
+            if (scanner != null) {
+                toScanner = new Vector3d[m];
+                range = new double[m];
+                for (int i = n - 1; i >= 0; --i) {
+                    Vector3d d = scanner[i] - Points[i];
+                    double largest = Math.Max(Math.Abs(d.x), Math.Max(Math.Abs(d.y), Math.Abs(d.z)));
+                    Vector3d scaled = d / largest;        // (the length of d itself may overflow)
+                    double length = scaled.Length;
+                    toScanner[map[i]] = scaled / length;
+                    range[map[i]] = length * (largest / fromUnit);
+                }
+            }
             UsedAlpha = Alpha > 0 ? Alpha : condition;
             for (int attempt = 0; ; ++attempt) {
                 UsedOffset = Offset > 0 ? Offset : UsedAlpha / OffsetDivisor;
@@ -272,11 +327,25 @@ namespace gs
                 Wrap = wrap.Result;
                 Array.Copy(axes, oriented, m);
                 Array.Clear(confident, 0, m);
-                OrientWithWrap(pts, degenerate, oriented, confident, tree, unit, fromUnit);
+                if (toScanner == null)
+                    OrientWithWrap(pts, degenerate, oriented, confident, tree, unit, fromUnit);
+                else {
+                    bool[] blocked = OrientWithScanner(tree, unit, degenerate, toScanner, range,
+                        SightRadiusInSpacings * Spacing / fromUnit,
+                        Math.Max(SightStartInSpacings * Spacing, SightStartInNoiseSigma * NoiseSigma) / fromUnit, oriented, confident);
+                    for (int i = 0; i < n; ++i) if (blocked[map[i]]) ++BlockedCount;
+                    if (CheckScannerAgainstProbes) {
+                        Vector3d[] probed = (Vector3d[])axes.Clone();
+                        bool[] sure = new bool[m];
+                        OrientWithWrap(pts, degenerate, probed, sure, tree, unit, fromUnit);
+                        for (int i = 0; i < n; ++i)
+                            if (sure[map[i]] && confident[map[i]] && probed[map[i]].Dot(oriented[map[i]]) < 0) ++againstProbes;
+                    }
+                }
                 int count = 0;
                 for (int i = 0; i < n; ++i) if (confident[map[i]]) ++count;
                 ConfidentCount = count;
-                if (ConfidentFraction >= MinConfidentFraction || Alpha > 0 || attempt >= MaxEscalations)
+                if (toScanner != null || ConfidentFraction >= MinConfidentFraction || Alpha > 0 || attempt >= MaxEscalations)
                     break;
                 UsedAlpha *= EscalationFactor;
                 Escalations++;
@@ -284,7 +353,15 @@ namespace gs
             expand(oriented);
             for (int i = 0; i < n; ++i) Confident[i] = confident[map[i]];
 
-            if (!AlphaConditionMet) Status = NormalsStatus.AlphaBelowCondition;
+            if ((double)BlockedCount / n > MaxBlockedFraction) {
+                Status = NormalsStatus.ScannerContradicts;
+                Error = BlockedCount + " of " + n + " points have other points between them and their scanner position";
+            }
+            else if (againstProbes > MaxAgainstProbesFraction * n) {
+                Status = NormalsStatus.ScannerContradicts;
+                Error = againstProbes + " of " + n + " normals toward the scanner point into the solid that the points enclose";
+            }
+            else if (!AlphaConditionMet) Status = NormalsStatus.AlphaBelowCondition;
             else if (ConfidentFraction < MinConfidentFraction) Status = NormalsStatus.AmbiguousOrientation;
             else Status = NormalsStatus.Success;
             return Status == NormalsStatus.Success;
@@ -349,6 +426,29 @@ namespace gs
                         normals[i] = -normals[i];
                 }
             }
+        }
+
+        const double MaxAgainstProbesFraction = 0.03;
+        const double SightRadiusInSpacings = 1.0 / 3, SightStartInSpacings = 1.5, SightStartInNoiseSigma = 4, GrazingCosine = 0.2;
+
+        // each axis toward its scanner; confident unless seen at a grazing angle or blocked. Returns the blocked points.
+        bool[] OrientWithScanner(PointTree tree, Vector3d[] unit, bool[] degenerate, Vector3d[] toScanner, double[] range,
+            double radius, double start, Vector3d[] normals, bool[] confident)
+        {
+            bool[] blocked = new bool[unit.Length];
+            Action<int> body = i => {
+                double cos = normals[i].Dot(toScanner[i]);
+                if (cos < 0) normals[i] = -normals[i];
+                // (the unit frame is within [-1, 1]^3: beyond 4 there is no point, and a far scanner stays representable)
+                double end = Math.Min(range[i], 4);
+                blocked[i] = end > start && tree.AnyNearSegment(unit[i] + start * toScanner[i], unit[i] + end * toScanner[i], radius);
+                confident[i] = !degenerate[i] && !blocked[i] && Math.Abs(cos) >= GrazingCosine;
+            };
+            if (Parallel)
+                gParallel.ForRange(unit.Length, () => 0, (i, unused) => body(i));
+            else
+                for (int i = 0; i < unit.Length; ++i) body(i);
+            return blocked;
         }
 
         // A normal with the wrong sign leaves the solid through the point's own wall: where the outward ray leaves the wrap, the samples
@@ -562,14 +662,19 @@ namespace gs
                 Build(0, points.Length);
             }
 
+            /// <summary> whether a point lies within radius of the segment a-b </summary>
+            public bool AnyNearSegment(Vector3d a, Vector3d b, double radius) { return Walk(a, b, radius, false); }
+
             /// <summary> a point within radius of the line through a and b, between a and b </summary>
-            public bool AnyInCylinder(Vector3d a, Vector3d b, double radius)
+            public bool AnyInCylinder(Vector3d a, Vector3d b, double radius) { return Walk(a, b, radius, true); }
+
+            bool Walk(Vector3d a, Vector3d b, double radius, bool cylinder)
             {
                 Vector3d min = new Vector3d(-double.MaxValue, -double.MaxValue, -double.MaxValue), max = -min;
-                return AnyInCylinder(0, pts.Length, min, max, a, b - a, radius);
+                return Walk(0, pts.Length, min, max, a, b - a, radius, cylinder);
             }
 
-            bool AnyInCylinder(int lo, int hi, Vector3d min, Vector3d max, Vector3d a, Vector3d d, double radius)
+            bool Walk(int lo, int hi, Vector3d min, Vector3d max, Vector3d a, Vector3d d, double radius, bool cylinder)
             {
                 // the segment against the cell grown by radius (slabs)
                 double t0 = 0, t1 = 1;
@@ -586,25 +691,26 @@ namespace gs
                 }
                 if (hi - lo <= LeafSize) {
                     for (int s = lo; s < hi; ++s)
-                        if (InCylinder(pts[idx[s]], a, d, radius)) return true;
+                        if (Hit(pts[idx[s]], a, d, radius, cylinder)) return true;
                     return false;
                 }
                 int mid = (lo + hi) / 2, axis = axisAt[mid];
                 Vector3d split = pts[idx[mid]];
-                if (InCylinder(split, a, d, radius)) return true;
+                if (Hit(split, a, d, radius, cylinder)) return true;
                 Vector3d below = max, above = min;
                 below[axis] = split[axis];
                 above[axis] = split[axis];
-                return AnyInCylinder(lo, mid, min, below, a, d, radius) || AnyInCylinder(mid + 1, hi, above, max, a, d, radius);
+                return Walk(lo, mid, min, below, a, d, radius, cylinder) || Walk(mid + 1, hi, above, max, a, d, radius, cylinder);
             }
 
-            // within radius of the segment's line, and between its ends
-            static bool InCylinder(Vector3d p, Vector3d a, Vector3d d, double radius)
+            // within radius of the segment; cylinder: of its line, and between its ends
+            static bool Hit(Vector3d p, Vector3d a, Vector3d d, double radius, bool cylinder)
             {
                 double length2 = d.LengthSquared;
-                if (!(length2 > 0)) return false;
-                double t = (p - a).Dot(d) / length2;
-                return t >= 0 && t <= 1 && (p - a - t * d).LengthSquared <= radius * radius;
+                double t = length2 > 0 ? (p - a).Dot(d) / length2 : 0;
+                if (cylinder && !(length2 > 0 && t >= 0 && t <= 1)) return false;
+                t = Math.Max(0, Math.Min(1, t));
+                return (p - a - t * d).LengthSquared <= radius * radius;
             }
 
             double Coord(int i, int axis) { return axis == 0 ? pts[i].x : (axis == 1 ? pts[i].y : pts[i].z); }
