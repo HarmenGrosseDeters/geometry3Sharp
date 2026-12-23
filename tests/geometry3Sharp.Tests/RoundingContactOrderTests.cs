@@ -214,26 +214,66 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        /// <summary> sheets that cross in the exact result too are no defect: in an open mesh, and where the target of an imprint crosses itself as it was given </summary>
+        /// <summary> sheets that cross in the exact result too are no defect: at an open part, and where the target of an imprint crosses itself as it was given </summary>
         [Fact]
         public void WhatCrossesExactly_IsNoDefect()
         {
             DMesh3 deep = TwoSheets(0.05, new Vector3d(0, 0.25, 0.25)), open = new DMesh3(deep);
+            int cuts = 0;
             Assert.True(MeshRoundingRepair.HasCrossedContacts(deep));
             Assert.False(MeshRoundingRepair.HasCrossedContacts(TwoSheets(-0.05, new Vector3d(0, 0.25, 0.25))));
 
-            // (a triangle on its own, far away: the mesh is open)
+            // (one of the two crossed parts is open, away from the crossed edges)
+            int total = Applied(deep, false).crossed_left();
+            Assert.Equal(3, total);
+            foreach (int t in open.TriangleIndices().ToArray()) {
+                var cut = new DMesh3(open);
+                cut.RemoveTriangle(t);
+                MeshRoundingRepair r = Applied(cut, true);
+                // (without one of its triangles an edge is at the rim: not counted)
+                if (r.RemainingCrossedContacts == 0)
+                    continue;
+                Assert.Equal(r.RemainingCrossedContacts, r.CrossedAtOpenParts);
+                Assert.False(r.RemainingDefectLocated);
+                ++cuts;
+            }
+            Assert.True(cuts > 0);
+
+            // (a triangle on its own, far away: the mesh is open, the crossed parts are not)
             open.AppendTriangle(open.AppendVertex(new Vector3d(3, 0, 0)), open.AppendVertex(new Vector3d(4, 0, 0)), open.AppendVertex(new Vector3d(3, 1, 0)));
-            MeshRoundingRepair r = RepairOf(open);
-            Assert.True(r.Apply());
-            Assert.Equal(3, r.RemainingCrossedContacts);
-            Assert.False(r.RemainingDefectLocated);
+            Assert.Equal((3, 0), (Applied(open, false).RemainingCrossedContacts, Applied(open, false).CrossedAtOpenParts));
 
             DMesh3 tool = BooleanFuzzShapes.Box(new Vector3d(0.5, -1, -1), new Vector3d(2, 2, 2));
             var imprint = new ExactMeshImprint() { Target = new DMesh3(deep), Cutter = tool, StrictRounding = true };
             Assert.True(imprint.Compute(), imprint.Error);
             Assert.True(imprint.CurveEdges.Count > 0 && imprint.RoundingClean);
             Assert.Equal(3, imprint.Rounding.RemainingCrossedContacts);
+        }
+
+        /// <summary> two crossed pairs of parts, one part of the first pair with a hole that no triangle at a crossed edge has a side of: only the second pair is a defect, and its place is given </summary>
+        [Fact]
+        public void OnlyThePartsThatAreOpen_AreExcepted()
+        {
+            DMesh3 m = ManySheets(0, 2);
+            Assert.Equal((6, 0), (Applied(m, false).RemainingCrossedContacts, Applied(m, false).CrossedAtOpenParts));
+            int hole = m.TriangleIndices().First();
+            Assert.True(m.GetTriCentroid(hole).x < 2);
+            for (int k = 0; k < 2; ++k) {
+                Assert.Equal(MeshResult.Ok, m.PokeTriangle(hole, out DMesh3.PokeTriangleInfo info));
+                hole = info.new_t1;
+            }
+            Assert.Equal(MeshResult.Ok, m.RemoveTriangle(hole));
+            MeshRoundingRepair r = Applied(m, false);
+            Assert.Equal((6, 3, 3), (r.RemainingCrossedContacts, r.CrossedAtOpenParts, r.crossed_left()));
+            Assert.True(r.RemainingDefectLocated && r.RemainingDefectAt.x > 2);
+        }
+
+        static MeshRoundingRepair Applied(DMesh3 mesh, bool clean)
+        {
+            MeshRoundingRepair r = RepairOf(new DMesh3(mesh));
+            Assert.Equal(clean, r.Apply());
+            Assert.Equal(clean, r.IsClean);
+            return r;
         }
 
         // pairs of sheets side by side, the first ones too deep to be solved

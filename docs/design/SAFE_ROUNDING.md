@@ -1553,8 +1553,8 @@ directions do not cancel).
 - *What is left* is counted (`RemainingCrossedContacts`), and `IsClean` is false: the sheets overlap, which `RoundingClean` promises not to be
   there. So `StrictRounding` refuses with the place of the first such edge, and `SolidBooleanPipeline` goes on with its next step. Where degenerate
   triangles are left the edges are only counted, because the pipeline can accept such triangles (`AcceptInputDegenerates`). With crossings or
-  contacts of the rounding left both counts are 0: nothing was looked at. Sheets of an open mesh, or of an imprint's target that crosses itself as it
-  was given, can cross in the exact result too: there `IsClean` ignores the count.
+  contacts of the rounding left both counts are 0: nothing was looked at. An open part of the mesh, or an imprint's target that crosses itself as it
+  was given, can cross a sheet in the exact result too: `IsClean` ignores an edge with a triangle of an open part, and every edge of such an imprint.
 
 **Measured** (generated solids of `ExactBooleanManySolidsTests`, 56,148 results): 19 had crossed edges, 18 are solved, with one move each in most cases
 (one of them only by a move along a normal). The last one stays as it was: only a move of the whole contact edge, three vertices at once, would solve it,

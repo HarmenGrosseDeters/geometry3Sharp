@@ -91,6 +91,19 @@ namespace geometry3Sharp.Tests
                 Assert.Contains("2 edges where the solid touches itself with the sheets crossed, eg at ", strict.Error);
             }
 
+            // (an open box far away: the crossed parts are closed, so this is as wrong as before)
+            var with = new DMesh3(a);
+            DMesh3 box = BooleanFuzzShapes.Box(new Vector3d(50, 0, 0), new Vector3d(51, 1, 1));
+            box.RemoveTriangle(0);
+            MeshEditor.Append(with, box);
+            var far = new ExactMeshBoolean(with, new DMesh3(b), op) { AllowOpenMeshes = true, StrictRounding = true };
+            Assert.False(far.Compute());
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, far.Status);
+            far.StrictRounding = false;
+            Assert.True(far.Compute());
+            Assert.Equal(2, far.Rounding.RemainingCrossedContacts);
+            Assert.False(far.RoundingClean);
+
             // (its Grid step answers; without its steps it refuses, and says why)
             var pipeline = new SolidBooleanPipeline(new DMesh3(a), new DMesh3(b), op);
             Assert.True(pipeline.Compute(), pipeline.Error);

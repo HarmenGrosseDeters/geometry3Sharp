@@ -518,7 +518,7 @@ namespace g3
             if (StrictRounding && Rounding.IsClean == false)
                 return fail(ImprintStatus.RoundingNotClean, string.Format(System.Globalization.CultureInfo.InvariantCulture,
                     "rounding not clean within the bound {0:G3}: {1} intersecting pairs, {2} degenerate triangles, {3} contacts made by the rounding, {4} crossed contact edges left",
-                    Rounding.MaxLength, Rounding.RemainingIntersections, Rounding.RemainingDegenerate, Rounding.RemainingFalseContacts, Rounding.RemainingCrossedContacts));
+                    Rounding.MaxLength, Rounding.RemainingIntersections, Rounding.RemainingDegenerate, Rounding.RemainingFalseContacts, Rounding.crossed_left()));
             rederive_sources(before, beforeSource);
             return true;
         }

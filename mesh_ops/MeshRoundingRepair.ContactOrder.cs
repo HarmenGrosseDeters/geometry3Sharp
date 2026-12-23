@@ -14,7 +14,7 @@ namespace g3
         /// made by the rounding: the edges where the solid touches itself around which inside and outside do not alternate, before and after the
         /// stage that repairs them. Two sheets cross in such an edge, so there is a thin zone near it where the winding number is neither 0 nor 1:
         /// a self-intersection that no test of two triangles sees, so IsClean is false while one is left. Where degenerate triangles are left the
-        /// edges are only counted. Nor does one count against IsClean in an open mesh, or where the target of an imprint crosses itself that way:
+        /// edges are only counted. Nor does one count against IsClean at an open part of the mesh, or where the target of an imprint crosses itself that way:
         /// there the sheets can cross in the exact result as well. In a result with crossings or contacts of the rounding left both are 0: nothing was looked at
         /// </summary>
         public int InitialCrossedContacts, RemainingCrossedContacts;
@@ -22,11 +22,13 @@ namespace g3
         /// <summary> of the Moves: those that put the order around a contact edge right (a position with two vertices, moved together, counts once) </summary>
         public int ContactOrderMoves;
 
-        // sheets of the exact result may cross in a contact edge: no inside in an open mesh, or the input does (ExactMeshImprint). Set by Apply
-        // for an open mesh
+        // sheets of the exact result may cross in a contact edge, because those of the input do (ExactMeshImprint)
         internal bool SheetsMayCross;
+        // of the RemainingCrossedContacts: those with a triangle of an open part. Such a part has no inside, so it may cross the other sheet in the exact
+        // result too
+        internal int CrossedAtOpenParts;
         // the crossed edges left that are a defect
-        internal int crossed_left() { return SheetsMayCross ? 0 : RemainingCrossedContacts; }
+        internal int crossed_left() { return SheetsMayCross ? 0 : RemainingCrossedContacts - CrossedAtOpenParts; }
 
         // does a mesh as it is have crossed contact edges (not those at a triangle without any area)?
         internal static bool HasCrossedContacts(DMesh3 mesh)
@@ -218,11 +220,11 @@ namespace g3
             foreach (ContactEdge e in edges)
                 if ((move || has_flat_triangle(e) == false) && is_crossed(e, none, none))
                     crossed.Add(e);
-            InitialCrossedContacts = RemainingCrossedContacts = crossed.Count;
+            InitialCrossedContacts = crossed.Count;
+            RemainingCrossedContacts = 0;
             if (crossed.Count == 0)
                 return;
-            SheetsMayCross = Mesh.IsClosed() == false;
-            crossedContactAt = 0.5 * (crossed.Min.A + crossed.Min.B);
+            count_left(crossed);
             if (move == false || MaxPasses <= 0 || NoContactOrderOnThisThread)
                 return;
             if (tree == null)
@@ -295,10 +297,44 @@ namespace g3
                     }
                 }
             }
-            RemainingCrossedContacts = crossed.Count + left.Count;
             crossed.UnionWith(left);
-            if (crossed.Count > 0)
-                crossedContactAt = 0.5 * (crossed.Min.A + crossed.Min.B);
+            count_left(crossed);
+        }
+
+        // the counts of the crossed edges left, and the place of the first one that is a defect
+        void count_left(SortedSet<ContactEdge> crossed)
+        {
+            RemainingCrossedContacts = crossed.Count;
+            CrossedAtOpenParts = 0;
+            HashSet<int> open = crossed.Count > 0 ? triangles_of_open_parts() : null;
+            bool located = false;
+            foreach (ContactEdge e in crossed) {
+                if (e.Tris.Exists(t => open.Contains(t)))
+                    CrossedAtOpenParts++;
+                else if (located == false) {
+                    crossedContactAt = 0.5 * (e.A + e.B);
+                    located = true;
+                }
+            }
+        }
+
+        // the triangles of the parts (connected by edges) that have a boundary
+        HashSet<int> triangles_of_open_parts()
+        {
+            var open = new HashSet<int>();
+            var stack = new Stack<int>();
+            foreach (int e in Mesh.BoundaryEdgeIndices()) {
+                int t = Mesh.GetEdgeT(e).a;
+                if (open.Add(t))
+                    stack.Push(t);
+            }
+            while (stack.Count > 0) {
+                Index3i next = Mesh.GetTriNeighbourTris(stack.Pop());
+                for (int k = 0; k < 3; ++k)
+                    if (next[k] != DMesh3.InvalidID && open.Add(next[k]))
+                        stack.Push(next[k]);
+            }
+            return open;
         }
 
         // the positions of the corners of the triangles at e, each once

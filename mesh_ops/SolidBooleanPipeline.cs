@@ -1330,7 +1330,7 @@ namespace gs
             lastRoundingRemainingCrossedContacts = r.RemainingCrossedContacts;
             // (a repair that stopped at its effort limit never comes to the search: the run with it would be this one again, bit for bit)
             conflictLeft |= (r.RemainingIntersections > 0 || r.RemainingFalseContacts > 0) && !r.EvaluationLimitReached;
-            lastRoundingHasDefectAt = IsFiniteVec(r.RemainingDefectAt) && (r.RemainingIntersections > 0 || r.RemainingDegenerate > 0 || r.RemainingFalseContacts > 0 || r.RemainingCrossedContacts > 0);
+            lastRoundingHasDefectAt = IsFiniteVec(r.RemainingDefectAt) && (r.RemainingIntersections > 0 || r.RemainingDegenerate > 0 || r.RemainingFalseContacts > 0 || r.crossed_left() > 0);
             lastRoundingDefectAt = lastRoundingHasDefectAt ? r.RemainingDefectAt : Vector3d.Zero;
         }
 

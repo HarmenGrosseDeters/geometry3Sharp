@@ -47,7 +47,7 @@ namespace gs
         internal static bool OnlyThinComponents(MeshRoundingRepair r)
         {
             return r != null && r.Mesh != null && r.ScaleDisparity > 0 && r.RemainingIntersections == 0 && r.RemainingDegenerate == 0
-                && r.RemainingFalseContacts == 0 && r.RemainingCrossedContacts == 0 && !r.ScaleNotFinite && !r.OutsideRange && r.RemovedResolvable == 0;
+                && r.RemainingFalseContacts == 0 && r.crossed_left() == 0 && !r.ScaleNotFinite && !r.OutsideRange && r.RemovedResolvable == 0;
         }
 
         /// <summary>

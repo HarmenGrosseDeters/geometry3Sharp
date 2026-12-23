@@ -474,7 +474,7 @@ namespace g3
             head = "";
             at = RemainingDefectLocated ? string.Format(inv, ", eg at {0:R} {1:R} {2:R}", new object[] { RemainingDefectAt.x, RemainingDefectAt.y, RemainingDefectAt.z }) : "";
             if (crossed_left() > 0)
-                at = string.Format(inv, ", {0} edges where the solid touches itself with the sheets crossed{1}", RemainingCrossedContacts, at);
+                at = string.Format(inv, ", {0} edges where the solid touches itself with the sheets crossed{1}", crossed_left(), at);
             if (RemovedResolvable == 0 || RemainingIntersections != 0 || RemainingDegenerate != 0 || RemainingFalseContacts != 0 || crossed_left() != 0
                 || ScaleDisparity != 0 || ScaleNotFinite || OutsideRange)
                 return;
@@ -1221,7 +1221,7 @@ namespace g3
             JointSearchProposals = 0;
             ConflictMoves = 0;
             ConflictSearchProposals = 0;
-            InitialCrossedContacts = RemainingCrossedContacts = ContactOrderMoves = 0;
+            InitialCrossedContacts = RemainingCrossedContacts = CrossedAtOpenParts = ContactOrderMoves = 0;
             SheetsMayCross = false;
             JointProbes = 0;
             PositionSearchProposals = 0;
