@@ -17,6 +17,9 @@ namespace g3
     /// parts (production extension "path" attribute) are followed. Vertices are converted to millimeters unless
     /// ConvertToMillimeters is false. Invalid triangles are skipped with a warning.
     /// Materials, colors and extensions (beam lattices, slices, ...) are ignored. ReadOptions are ignored.
+    /// The namespace of the 3MF 0.93 drafts (<see cref="LegacyNamespace"/>) is read like the core namespace. A model part
+    /// whose root is not a model of one of the two is an error; an unknown unit, an object without triangles, a repeated
+    /// object id and a required extension that may carry geometry give a warning.
     /// Errors (not a zip package, missing model part, bad XML or numbers, result larger than <see cref="MaxElements"/>) are returned as
     /// <see cref="IOCode.FileParsingError"/>, exceptions are caught. A file without build items reads Ok with no meshes.
     /// The stream is left open.
@@ -25,6 +28,14 @@ namespace g3
     {
         /// <summary> XML namespace of the 3MF core specification </summary>
         public const string CoreNamespace = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02";
+        /// <summary> XML namespace of the 3MF 0.93 drafts, with the same mesh, component and build elements </summary>
+        public const string LegacyNamespace = "http://schemas.microsoft.com/3dmanufacturing/2013/01";
+        // extensions a file may require without its triangles changing: materials, production (followed here), triangle sets
+        static readonly string[] HarmlessExtensions = new string[] {
+            "http://schemas.microsoft.com/3dmanufacturing/material/2015/02",
+            "http://schemas.microsoft.com/3dmanufacturing/production/2015/06",
+            "http://schemas.microsoft.com/3dmanufacturing/trianglesets/2021/07"
+        };
         const string RelsNamespace = "http://schemas.openxmlformats.org/package/2006/relationships";
         const string StartPartType = "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel";
 
@@ -143,6 +154,8 @@ namespace g3
                 if (result.code != IOCode.Ok)
                     return result;
                 FileUnit = unit;
+                if (unit != "millimeter" && unit_to_mm(unit) == 1.0)
+                    emit_warning("unknown 3MF unit '" + unit + "', the vertices are not scaled");
                 double scale = ConvertToMillimeters ? unit_to_mm(unit) : 1.0;
 
                 int nMeshes = 0;
@@ -223,8 +236,19 @@ namespace g3
             using (Stream s = entry.Open())
             using (XmlReader xml = XmlReader.Create(s, settings)) {
                 Object3MF cur = null;
+                bool haveRoot = false;
                 while (xml.Read()) {
-                    if (xml.NodeType != XmlNodeType.Element || xml.NamespaceURI != CoreNamespace)
+                    if (xml.NodeType != XmlNodeType.Element)
+                        continue;
+                    if (!haveRoot) {
+                        // without this check a part in an unknown namespace reads as an empty file (#3430)
+                        haveRoot = true;
+                        if (xml.LocalName != "model" || !is_core(xml.NamespaceURI))
+                            return new IOReadResult(IOCode.FileParsingError, string.Format(
+                                "3MF part {0} has no model in a supported namespace: its root is '{1}' in '{2}'", path, xml.LocalName, xml.NamespaceURI));
+                        check_extensions(xml);
+                    }
+                    if (!is_core(xml.NamespaceURI))
                         continue;
                     switch (xml.LocalName) {
                         case "model":
@@ -238,6 +262,8 @@ namespace g3
                             if (int.TryParse(xml.GetAttribute("id"), NumberStyles.Integer, CultureInfo.InvariantCulture, out id) == false)
                                 return new IOReadResult(IOCode.FileParsingError, "3MF object without valid id");
                             cur = new Object3MF() { Name = xml.GetAttribute("name") };
+                            if (objects.ContainsKey(id))
+                                emit_warning("3MF object id " + id + " is used twice in " + path + ", the later object replaces the earlier");
                             objects[id] = cur;
                             break;
 
@@ -276,6 +302,24 @@ namespace g3
         }
 
 
+        static bool is_core(string ns)
+        {
+            return ns == CoreNamespace || ns == LegacyNamespace;
+        }
+
+        void check_extensions(XmlReader xml)
+        {
+            string required = xml.GetAttribute("requiredextensions");
+            if (required == null)
+                return;
+            foreach (string prefix in required.Split((char[])null, StringSplitOptions.RemoveEmptyEntries)) {
+                string ns = xml.LookupNamespace(prefix) ?? prefix;
+                if (Array.IndexOf(HarmlessExtensions, ns) < 0)
+                    emit_warning("3MF file requires the extension " + ns + ", which is not read: geometry may be missing");
+            }
+        }
+
+
         Component3MF parse_reference(XmlReader xml, string currentPath)
         {
             Component3MF c = new Component3MF() { Path = currentPath, Transform = Matrix4x3.Identity };
@@ -286,7 +330,7 @@ namespace g3
             // production extension: object can be in another model part
             for (int i = 0; i < xml.AttributeCount; ++i) {
                 xml.MoveToAttribute(i);
-                if (xml.LocalName == "path" && xml.NamespaceURI != CoreNamespace && xml.NamespaceURI.Length > 0)
+                if (xml.LocalName == "path" && !is_core(xml.NamespaceURI) && xml.NamespaceURI.Length > 0)
                     c.Path = normalize_path(xml.Value);
             }
             xml.MoveToElement();
@@ -335,6 +379,9 @@ namespace g3
                 return new IOReadResult(IOCode.FileParsingError, "3MF components are nested too deeply (cyclic reference?)");
             if (add_appended(1 + (obj.Mesh != null ? obj.Mesh.Vertices.Count + obj.Mesh.Triangles.Count : 0)) == false)
                 return too_large();
+
+            if (obj.Components.Count == 0 && (obj.Mesh == null || obj.Mesh.Triangles.Count == 0))
+                emit_warning("3MF object " + (obj.Name ?? "without name") + " in " + path + " has no triangles");
 
             if (obj.Mesh != null) {
                 Mesh3MF mesh = obj.Mesh;
