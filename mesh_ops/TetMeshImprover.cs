@@ -316,7 +316,7 @@ namespace gs
         /// <summary> improves the mesh; Counts and the visit budget (MaxVisits) are those of this Run (a second Run continues on the improved mesh) </summary>
         internal void Run()
         {
-            reset_counts();
+            reset_counts(); visitFailed = new VisitEntry[0];       // (a setting may have changed since the last Run)
             if (objective_on() && MaxDihedralStaged) {
                 double g = MaxDihedralDegrees;
                 MaxDihedralDegrees = 0;

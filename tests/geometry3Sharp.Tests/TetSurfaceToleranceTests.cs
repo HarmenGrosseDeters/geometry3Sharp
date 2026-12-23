@@ -389,6 +389,15 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ASecondRunRemembersNoVisits()
+        {
+            // a setting changed between two runs can make an operation succeed that failed before
+            TetMeshImprover imp = Improver(Bumpy(3, 4), 0.002, i => { i.TargetDegrees = 20; i.StopAtFirstPercentile = 0; i.MaxPasses = 6; i.MaxAddedPoints = 60; });
+            Assert.NotEqual(imp.FullRollbackStateForTest(), imp.FullRollbackStateForTest(true));
+            imp.MaxPasses = 0; imp.Run(); Assert.Equal(imp.FullRollbackStateForTest(), imp.FullRollbackStateForTest(true));
+        }
+
+        [Fact]
         public void TheQualityIsThatOfAllSixAngles()
         {
             // only the arc tangents that can be the largest are computed; compared bit for bit with all six, above all where angles are equal or nearly so
