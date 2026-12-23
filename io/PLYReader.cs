@@ -84,7 +84,7 @@ namespace g3
                 return new IOReadResult(IOCode.FormatNotSupportedError, "binary PLY must be read with a BinaryReader");
 
             AsciiTokenizer tokens = new AsciiTokenizer(reader);
-            return read_body(elements, (type) => tokens.NextDouble(), builder);
+            return warn_trailing(read_body(elements, (type) => tokens.NextDouble(), builder), tokens);
         }
 
 
@@ -123,13 +123,25 @@ namespace g3
 
             if (format == PlyFormat.Ascii) {
                 AsciiTokenizer tokens = new AsciiTokenizer(new StreamReader(reader.BaseStream, Encoding.ASCII));
-                return read_body(elements, (type) => tokens.NextDouble(), builder);
+                return warn_trailing(read_body(elements, (type) => tokens.NextDouble(), builder), tokens);
             }
 
             BinaryValueReader values = new BinaryValueReader(reader, format == PlyFormat.BinaryBigEndian);
-            return read_body(elements, (type) => values.Read(type), builder);
+            IOReadResult read = read_body(elements, (type) => values.Read(type), builder);
+            // (one or two bytes: a final newline that some writers add)
+            if (read.code == IOCode.Ok && reader.BaseStream.CanSeek && reader.BaseStream.Length - reader.BaseStream.Position > 2)
+                emit_warning("PLY file has data after the declared elements, which is ignored");
+            return read;
         }
 
+
+
+        IOReadResult warn_trailing(IOReadResult result, AsciiTokenizer tokens)
+        {
+            if (result.code == IOCode.Ok && tokens.HasMore())
+                emit_warning("PLY file has data after the declared elements, which is ignored");
+            return result;
+        }
 
 
         IOReadResult parse_header(List<string> lines, out List<PlyElement> elements, out PlyFormat format)
@@ -319,6 +331,8 @@ namespace g3
                     }
 
                 } else {
+                    if (elem.Count > 0 && elem.Properties.Exists((p) => p.IsList && (p.Name == "vertex_indices" || p.Name == "vertex_index")))
+                        emit_warning("PLY element '" + elem.Name + "' is not read (only 'face' is): the mesh lacks its triangles");
                     // skip unknown element (one without properties has nothing to read, however large its count)
                     if (elem.Properties.Count == 0)
                         continue;
@@ -417,6 +431,16 @@ namespace g3
             public AsciiTokenizer(TextReader reader)
             {
                 this.reader = reader;
+            }
+
+            public bool HasMore()
+            {
+                int ch;
+                while ((ch = reader.Read()) >= 0) {
+                    if (char.IsWhiteSpace((char)ch) == false && ch != 0 && ch != 0x1a)      // (NUL, Ctrl-Z: padding)
+                        return true;
+                }
+                return false;
             }
 
             public double NextDouble()
