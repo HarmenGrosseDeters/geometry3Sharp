@@ -220,6 +220,62 @@ namespace geometry3Sharp.Tests
             Assert.Equal(again, MeshRobustRepair.refused_by_volume(reason));
         }
 
+        static DMesh3 Tube(double inner, bool plugged)
+        {
+            DMesh3 outside = new CappedCylinderGenerator() { BaseRadius = 1, TopRadius = 1, Height = 4, Slices = 32 }.Generate().MakeDMesh();
+            DMesh3 bore = new CappedCylinderGenerator() { BaseRadius = (float)inner, TopRadius = (float)inner, Height = 3, Slices = 32 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(bore, 0, 2, 0);
+            if (plugged)
+                return outside;
+            var cut = new ExactMeshBoolean(outside, bore, ExactMeshBoolean.Operations.Difference);
+            Assert.True(cut.Compute());
+            return cut.Result;
+        }
+
+        [Fact]
+        public void BuriedShare_SeesABoreThatIsFilled()
+        {
+            DMesh3 given = Tube(0.2, false), filled = Tube(0.2, true);
+            var space = new MeshRobustRepairFilledSpace(given, given);
+            double wall = 2 * Math.PI * 0.2 * 2 + Math.PI * 0.04, share = wall / MeshMeasurements.AreaT(given, given.TriangleIndices());
+            double buried = space.BuriedShare(filled);
+            Assert.InRange(buried, 0.9 * share, 1.05 * share);
+            Assert.Equal(buried, space.BuriedShare(filled));
+            Assert.Equal(0, space.BuriedShare(new DMesh3(given)));
+            // the filled bore is a small part of the solid, which the points of the grid hardly see
+            Assert.True(space.FilledShare(filled) < 0.5 * buried);
+            foreach (double k in new[] { 1 / 64.0, 1024 }) {
+                DMesh3 g = new DMesh3(given), f = new DMesh3(filled);
+                MeshTransforms.Scale(g, k); MeshTransforms.Scale(f, k);
+                Assert.Equal(buried, new MeshRobustRepairFilledSpace(g, g).BuriedShare(f));
+            }
+        }
+
+        [Fact]
+        public void BuriedShare_IsNotTheWallBetweenOverlappingBodies()
+        {
+            DMesh3 a = Tube(0.2, true), b = new DMesh3(a);
+            MeshTransforms.Translate(b, 0.7, 0.5, 0);
+            DMesh3 both = new DMesh3(a);
+            MeshEditor.Append(both, b);
+            // a sheet inside the body as well
+            int v0 = both.AppendVertex(new Vector3d(-0.3, 1, -0.3)), v1 = both.AppendVertex(new Vector3d(0.3, 1, -0.3)), v2 = both.AppendVertex(new Vector3d(0, 1, 0.3));
+            both.AppendTriangle(v0, v1, v2);
+            DMesh3 union = ExactMeshBoolean.Union(new[] { a, b });
+            Assert.Equal(0, new MeshRobustRepairFilledSpace(both, both).BuriedShare(union));
+        }
+
+        [Fact]
+        public void Improves_CountsABuriedWallAsLost()
+        {
+            var today = new MeshRobustRepair.ShapeLoss() { LostSurface = 0.009 };
+            Assert.True(new MeshRobustRepair.ShapeLoss() { LostSurface = 0, BuriedSurface = 0.004 }.Improves(today));
+            Assert.False(new MeshRobustRepair.ShapeLoss() { LostSurface = 0, BuriedSurface = 0.006 }.Improves(today));
+            today.LostSurface = 0.5;
+            Assert.True(new MeshRobustRepair.ShapeLoss() { LostSurface = 0, BuriedSurface = 0.009 }.Improves(today));
+            Assert.False(new MeshRobustRepair.ShapeLoss() { LostSurface = 0, BuriedSurface = 0.011 }.Improves(today));
+        }
+
         [Fact]
         public void LostArea_WithoutTheOutsideShare_IsTheSameOtherwise()
         {

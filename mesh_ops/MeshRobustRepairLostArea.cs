@@ -314,7 +314,7 @@ namespace gs
         }
 
         // the centroids of the k*k equal sub-triangles of (a, b, c): k(k+1)/2 pointing like the triangle, k(k-1)/2 pointing the other way
-        static void Samples(Vector3d a, Vector3d b, Vector3d c, int k, Vector3d[] into, int at)
+        internal static void Samples(Vector3d a, Vector3d b, Vector3d c, int k, Vector3d[] into, int at)
         {
             Vector3d e1 = b - a, e2 = c - a;
             for (int i = 0; i < k; ++i)
