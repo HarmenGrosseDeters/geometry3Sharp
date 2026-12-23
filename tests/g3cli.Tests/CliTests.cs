@@ -489,6 +489,18 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Remesh_KeepGaps()
+        {
+            var (exit, r) = Run("remesh", m.Sphere, m.Path_("gaps_off.obj"), "--edge-length", "0.3");
+            AssertOk(exit, r);
+            Assert.False(B(r["keep_gaps"]));
+            var (exitOn, on) = Run("remesh", m.Sphere, m.Path_("gaps_on.obj"), "--edge-length", "0.3", "--keep-gaps");
+            AssertOk(exitOn, on);
+            Assert.True(B(on["keep_gaps"]) && B(on["mesh"]["closed"]));
+            Assert.NotEqual(D(r["mesh"]["area"]), D(on["mesh"]["area"]));      // (the option reaches the remesher)
+        }
+
+        [Fact]
         public void Remesh_MinQuality()
         {
             var (exit, r) = Run("remesh", m.Cube, m.Path_("remeshed_cube_q.stl"), "--edge-length", "0.4", "--min-quality", "0.2");
