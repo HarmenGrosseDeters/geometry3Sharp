@@ -502,6 +502,8 @@ namespace gs
                     e.RepairedTimestamp = robust.Mesh.Timestamp;
                     e.Path = robust.ResultPath;
                     e.VolumeIoU = robust.ResultVolumeIoU;
+                    e.UnclearShellsFilled = robust.UnclearShellsFilled;
+                    e.HollowSpacesPutBack = robust.HollowSpacesPutBack;
                 }
                 RepairOnRefusalCache?.Add(e);
             }
@@ -511,7 +513,7 @@ namespace gs
             }
             if (e.Path == MeshRobustRepair.ResultPaths.PassThrough)
                 return true;
-            var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = e.Path, VolumeIoU = e.VolumeIoU, ClosedSurface = surface, OpenShare = OpenShare(given[i]), Reused = reused, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = e.Repaired.TriangleCount };
+            var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = e.Path, VolumeIoU = e.VolumeIoU, UnclearShellsFilled = e.UnclearShellsFilled, HollowSpacesPutBack = e.HollowSpacesPutBack, ClosedSurface = surface, OpenShare = OpenShare(given[i]), Reused = reused, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = e.Repaired.TriangleCount };
             MeasureInput(given[i], out r.VolumeBefore, out r.AreaBefore);
             MeasureInput(e.Repaired, out r.VolumeAfter, out r.AreaAfter);
             r.Milliseconds = clock.ElapsedMilliseconds;
@@ -526,7 +528,8 @@ namespace gs
             foreach (SolidBooleanInputRepair r in repairs)
                 parts.Add("input " + r.Index + " by " + r.RepairPath + ", " + r.TrianglesBefore + " -> " + r.TrianglesAfter + " triangles, volume "
                     + r.VolumeBefore.ToString("G6", CultureInfo.InvariantCulture) + " -> " + r.VolumeAfter.ToString("G6", CultureInfo.InvariantCulture) + ", volume IoU " + r.VolumeIoU.ToString("G4", CultureInfo.InvariantCulture)
-                    + (r.ClosedSurface ? ", an open tool that may be a cutting surface, closed into a solid" : ""));
+                    + (r.ClosedSurface ? ", an open tool that may be a cutting surface, closed into a solid" : "")
+                    + (r.HollowSpacesPutBack ? ", hollow spaces put back" : "") + (r.UnclearShellsFilled > 0 ? ", " + r.UnclearShellsFilled + " inner shells of the same orientation taken for solid" : ""));
             return string.Join("; ", parts);
         }
     }

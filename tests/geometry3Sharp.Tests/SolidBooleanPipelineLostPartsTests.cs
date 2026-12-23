@@ -313,5 +313,31 @@ namespace geometry3Sharp.Tests
             if (hole == "outer")
                 Assert.False(p.Report.RepairVolumeNotConfirmed);
         }
+
+        // what the repair says about inner shells reaches the report, also from the cache and from InputRepair: a wall that faces outward (taken for solid), and one that had to be put back
+        [Theory]
+        [InlineData("outward")] [InlineData("hole")] [InlineData("plain")]
+        public void Pipeline_SaysWhatTheRepairDidWithInnerShells(string kind)
+        {
+            DMesh3 inner = kind == "outward" ? Box(4.1, 6) : kind == "hole" ? Open(Hollow(4.1, 6)) : Hollow(4.1, 6), given = Join(Open(Box(0, 10)), inner);
+            var cache = new SolidBooleanRepairCache();
+            foreach (string way in new[] { "refusal", "cache", "robust", "auto" }) {
+                bool onRefusal = way == "refusal" || way == "cache";
+                var p = new SolidBooleanPipeline(given, Tool(), Ops.Difference) { RepairOnRefusal = onRefusal, RepairOnRefusalCache = onRefusal ? cache : null, SkipAutoRepairForTests = way == "robust", RobustRepairSetupForTests = r => r.PassThroughCleanParts = false };
+                if (!onRefusal)
+                    p.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust;
+                Assert.True(p.Compute(), p.Error);
+                SolidBooleanInputRepair rep = p.Report.RepairedInputs.Single(r => r.Index == 0);
+                Assert.Equal(way == "auto" ? "MeshAutoRepair" : "MeshRobustRepair", rep.Method);
+                Assert.Equal(kind == "outward" && way != "auto" ? 1 : 0, rep.UnclearShellsFilled);
+                if (way == "auto")      // (that copy keeps the shell, so the boolean sees and reports it)
+                    Assert.Equal(kind == "outward", p.Report.InputsWithWindingOutsideZeroOne.Contains(0));
+                double want = 100 * Cut - (kind == "outward" ? 0 : 1.9 * 1.9 * (Cut - 4.1)), v = Invariance.Volume(p.Result);
+                Assert.True(Math.Abs(v - want) < 1e-9 * want, "volume " + v + " instead of " + want + ", method " + rep.Method + ", put back " + rep.HollowSpacesPutBack);
+                Assert.False(p.Report.RepairVolumeNotConfirmed);
+                if (onRefusal)
+                    Assert.Equal(rep.HollowSpacesPutBack, kind == "hole");
+            }
+        }
     }
 }
