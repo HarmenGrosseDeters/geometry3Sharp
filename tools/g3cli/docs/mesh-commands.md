@@ -28,6 +28,8 @@ g3cli repair scan.obj scan_fixed.stl --rounding-max-displacement 1e-6
 - **`--self-intersections=false`** only skips the exact self-intersection count in the reported `input_mesh` / `mesh` metrics (`not_clean_reason` then reads "self-intersections not checked"); the repair itself always checks and resolves self-intersections (#1834). For `--method auto`, if the result is not clean (checked exactly, whatever the flag), `warnings` has "the repair result is not clean: <reason>"; `--method robust` refuses unclean results with `operation_failed` (#2733).
 - **Clean input:** a `robust` input that is clean as a whole (one or more parts) is returned as it is (`result_path: PassThrough`; `volume_iou` and `phase_milliseconds` are empty) unless `--tolerance` is set.
 
+- **`--refuse-wrap-missing-volume`** (default `false`): refuses an alpha wrap that leaves out more than 5 % of the input's solid (`result_code: "wrap_missing_volume"`), after a try with alpha and offset x2 and x4. The measured share is `wrap_missing_volume_share`.
+
 ### Additive Result Fields (`repair`)
 
 - `result_path`: winning stage (`PassThrough`, `Repair`, `ExactResolve`, `Solidify`, `AlphaWrap`).

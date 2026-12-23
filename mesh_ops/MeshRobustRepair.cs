@@ -252,7 +252,7 @@ namespace gs
         /// WrapMissingVolumeShare is the measured share. See MeshRobustRepairWrapVolume for what counts as inside
         /// </summary>
         public bool RefuseWrapMissingVolume = false;
-        /// <summary> RefuseWrapMissingVolume: the share of the input's solid that the alpha wrap of the result leaves out (0 to 1; sampled); NaN if it was not measured (option off, no wrap, or an input without a solid) </summary>
+        /// <summary> RefuseWrapMissingVolume: the share of the input's solid that the alpha wrap of the result leaves out (0 to 1; sampled); NaN if it was not measured (option off, no wrap, or an input without a solid: such a wrap is not refused) </summary>
         public double WrapMissingVolumeShare { get; private set; } = double.NaN;
         // the factor on alpha and offset in effect for the wrap of the current attempt (1, 2 or 4)
         int wrapAlphaScale = 1;

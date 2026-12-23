@@ -83,6 +83,11 @@ if (robust.Apply()) {
 - **Pre-wrap hole fill:** Short boundary loops on the welded surface are filled (`SimpleHoleFiller` for triangles, `MinimalHoleFill` for larger loops) before wrapping so the alpha ball does not leak inside and wrap both sides of a sheet.
 - **Loop filter:** Fills loops with length `<= max(64 * Alpha, 8 * medianEdge)` and `<= 0.25 * diagonal`, and fill area `<= 0.5 * componentArea` (open sheet/bowl rims are left untouched). Inputs without qualifying loops are unchanged bit for bit. Cracks and long rims are still wrapped on both sides.
 - **Thin-shell refusal (`ResultReason = ThinShellWrap`):** Refuses a wrap (`Apply()` returns `false`, keeping the clean shell in `Mesh`) if the wrapped input has a boundary, the wrap volume is `<= 2 * area * offset`, and the input's solid (points with `|winding number| > 0.6` on a `32^3` grid) has more than twice the wrap volume.
+- **Missing volume (`RefuseWrapMissingVolume`, off by default):** openings wider than alpha let the wrap into the body: it then covers both sides of the surface, and the solid is gone. The thin-shell check misses that if a solid part lies beside the skin. With the option a wrap that leaves out more than 5 % of the input's solid is refused (`ResultReason = WrapMissingVolume`).
+  - Before that it is tried with alpha and offset x2, then x4 (`WrapAlphaEscalation`). A wrap that passes at the default alpha is the same bit for bit. The larger alpha can also save an input that is refused as `ThinShellWrap` without the option.
+  - `WrapMissingVolumeShare` is the measured share. It is measured along 576 lines per axis through the bounding box, so thin walls count with their volume. A body smaller than 5 % of all solid can still be lost, and NaN means that the input has no solid.
+  - An open cup of one sheet counts as solid inside. A wrap that covers the sheet on both sides is then refused.
+  - Between walls that run in mixed directions the input does not say what is solid. Such points do not count.
 - **Scope & limits:** Flat/slightly curved sheets and small solids pass; holed shells and deep bowls are refused. Long open tubes and half-cylinder panels enclose enough winding to trigger this guard if they reach the wrap stage (at defaults, panels are solidified first).
 
 ### Sharp Features on the Wrap (`AlphaWrapSharpFeatures`, `AlphaWrapSharpFeaturesOnSoups`)
