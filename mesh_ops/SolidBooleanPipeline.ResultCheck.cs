@@ -423,7 +423,8 @@ namespace gs
                                 odd.Add(k);
                         }
                     }
-                    double size = g.Box.DiagonalLength;
+                    double size = g.Size = g.Box.DiagonalLength;
+                    g.Flat = isFlat(m, part, size);
                     g.Box.Expand(0.01 * size);
                     g.Reach = g.Box;
                     if (g.Triangles < 4)
@@ -438,10 +439,54 @@ namespace gs
                     foreach (Group g in open)
                         if (g.Triangles >= 4)
                             groups.Add(new Group { Box = g.Box, Triangles = g.Triangles, Parts = g.Parts });
-                foreach (Group g in Merged(open, MaxBoxTests))
+                List<Group> merged = Merged(open, MaxBoxTests);
+                foreach (Group g in merged)
                     if (g.Triangles >= 4 && !(singles && g.Parts.Count == 1))
                         groups.Add(g);
+                if (singles && open.Exists(g => g.Triangles >= 4 && g.Flat)) {
+                    // (once more with the flat ones looking farther: the walls of a box with gaps between them. Beside the groups above, not in their place: in a larger group a lost part shows less)
+                    foreach (Group g in open)
+                        if (g.Triangles >= 4 && g.Flat)
+                            g.Reach.Expand(LooseReach * g.Size);
+                    var known = new HashSet<(List<int>, int)>(merged.ConvertAll(g => (first(g), g.Parts.Count)));
+                    foreach (Group g in Merged(open, MaxBoxTests))
+                        if (g.Parts.Count > 1 && !known.Contains((first(g), g.Parts.Count)))
+                            groups.Add(g);
+                }
                 return groups;
+            }
+
+            // the part of a group that comes first in the file (the parts of a mesh share no triangle)
+            static List<int> first(Group g)
+            {
+                List<int> f = g.Parts[0];
+                foreach (List<int> p in g.Parts)
+                    if (p[0] < f[0])
+                        f = p;
+                return f;
+            }
+
+            // all corners within FlatShare of the size from the plane of the largest triangle
+            const double FlatShare = 0.01;
+            static bool isFlat(DMesh3 m, List<int> part, double size)
+            {
+                int largest = part[0];
+                double area = -1;
+                foreach (int t in part) {
+                    double a = m.GetTriArea(t);
+                    if (a > area) {
+                        area = a;
+                        largest = t;
+                    }
+                }
+                Vector3d o = m.GetTriCentroid(largest), n = m.GetTriNormal(largest);
+                foreach (int t in part) {
+                    Index3i v = m.GetTriangle(t);
+                    for (int k = 0; k < 3; ++k)
+                        if (!(Math.Abs((m.GetVertex(v[k]) - o).Dot(n)) <= FlatShare * size))
+                            return false;
+                }
+                return true;
             }
 
             internal sealed class Group
@@ -449,6 +494,8 @@ namespace gs
                 public AxisAlignedBox3d Box, Reach;      // (Reach: meets others; Box: gets the samples)
                 public int Triangles;
                 public bool Closed;                      // (by position)
+                public bool Flat;                        // (one part: a plane sheet, which encloses nothing by itself)
+                public double Size;                      // (one part: the diagonal of its box)
                 public List<List<int>> Parts = new List<List<int>>();
             }
 
