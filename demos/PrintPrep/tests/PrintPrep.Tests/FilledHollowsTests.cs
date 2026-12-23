@@ -96,6 +96,24 @@ public class FilledHollowsTests
         Assert.Equal((false, 1, 0), (r.Applied, r.HollowSpacesFilled, r.Filled.Count));
     }
 
+    // a gap at rounding level is found in the same file: it may not stand for the one that is not
+    [Fact]
+    public void AGapDoesNotStandForWhatIsNotFound()
+    {
+        DMesh3 file = Pocket(0.0005, 0.05, 0.3, x: 20, seed: 2);
+        MeshEditor.Append(file, Turned(Pocket(0.0005, 0.01, 1.5)));
+        RepairResult r = RepairPipeline.RepairForPrint(file);
+        Assert.Equal((false, 2, 1), (r.Applied, r.HollowSpacesFilled, r.Filled.Count));
+
+        // the pocket alone, without its block and bar
+        static DMesh3 Turned(DMesh3 with)
+        {
+            var pieces = new MeshConnectedComponents(with);
+            pieces.FindConnectedT();
+            return new DSubmesh3(with, pieces.Components.OrderBy(c => c.Indices.Max(t => with.GetTriBounds(t).DiagonalLength)).First().Indices).SubMesh;
+        }
+    }
+
     private static DMesh3 Minus(DMesh3 a, params DMesh3[] cuts)
     {
         foreach (DMesh3 cut in cuts)
@@ -224,6 +242,31 @@ public class FilledHollowsTests
         hollow.ReverseOrientation();
         MeshEditor.Append(file, hollow);
         Assert.True(Assert.Single(FilledHollows.Find(file, block)).MayBeOpen);
+    }
+
+    // the opening is a channel with a surface of its own, turned inward like the space
+    [Theory]
+    [InlineData(1.0, 0.2)]
+    [InlineData(1.5, 0.27)]
+    public void AChannelToTheOutsideIsSeen(double size, double width)
+    {
+        DMesh3 block = Block(0, 60), file = new(block);
+        foreach (DMesh3 empty in new[] { CanaryGenerators.CreateBox(30, 30, 30, 30 + size, 30 + size, 30 + size), CanaryGenerators.CreateBox(30.55, 30.3, 30.4 + size / 2, 30.55 + width, 30.3 + width, 61) })
+        {
+            DMesh3 wall = Outward(empty);
+            wall.ReverseOrientation();
+            MeshEditor.Append(file, wall);
+        }
+        Assert.Contains(FilledHollows.Find(file, block), s => s.MayBeOpen && s.Center.EpsilonEqual((30 + size / 2) * Vector3d.One, 1e-9));
+    }
+
+    // two specks far apart: almost no point meets the part, so nobody can say how much of it was empty
+    [Fact]
+    public void TooFewPointsRefuse()
+    {
+        DMesh3 file = Outward(CanaryGenerators.CreateBox(0, 0, 0, 0.1, 0.1, 0.1));
+        MeshEditor.Append(file, Outward(CanaryGenerators.CreateBox(100, 100, 100, 100.1, 100.1, 100.1)));
+        Assert.True(FilledHollows.TooMuch(file, new DMesh3(file)));
     }
 
     // a second solid in the block pokes into the hollow space: its surface crosses the wall, but nothing opens (real files are often like this)
