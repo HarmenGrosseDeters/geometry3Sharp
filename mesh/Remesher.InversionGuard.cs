@@ -182,51 +182,68 @@ namespace g3 {
             DMesh3 before = snapshot.Mesh;
             var parts = new MeshConnectedComponents(before);
             parts.FindConnectedT();
-            bool[] held = new bool[before.MaxVertexID];
-            // the part of each vertex. One that belongs to two parts has the sign of only one of them, so it does not vote
-            const int NoPart = -1, SeveralParts = -2;
-            int[] partOf = new int[before.MaxVertexID];
+            if (parts.Count < 2)
+                return false;
+            var partsAfter = new MeshConnectedComponents(mesh);
+            partsAfter.FindConnectedT();
+            int[] partBefore = parts_of_vertices(before, parts), partAfter = parts_of_vertices(mesh, partsAfter);
+            // a vertex that became shared in the pass has the sign of only one of its parts, so a part can be held without need because of it. Such vertices count only if
+            // no part is found without them, because then the whole mesh would stay as it is
+            return find_inverted_parts(false) || find_inverted_parts(true);
+
+            bool find_inverted_parts(bool sharedAfterToo) {
+                bool[] held = new bool[before.MaxVertexID];
+                int found = 0, kept = 0;
+                foreach (MeshConnectedComponents.Component part in parts) {
+                    bool wasHeld = part.Indices.All(t => { Index3i tv = before.GetTriangle(t); return vertex_is_held(tv.a) && vertex_is_held(tv.b) && vertex_is_held(tv.c); });
+                    bool inverted = false;
+                    if (wasHeld == false) {
+                        // a vertex that belongs to this part only, before and after the pass, is in a part with another sign now. One is enough, also if the part fell
+                        // into pieces or has only two vertices left: what comes of a part has no vertices of another one, except shared ones
+                        foreach (int t in part.Indices) {
+                            Index3i tv = before.GetTriangle(t);
+                            for (int k = 0; k < 3; ++k) {
+                                int v = tv[k];
+                                if (removed[v] == false && mesh.IsVertex(v) && partBefore[v] != SeveralParts && (sharedAfterToo || partAfter[v] != SeveralParts))
+                                    inverted |= after.VertexSign[v] != snapshot.Signs.VertexSign[v];
+                            }
+                        }
+                    }
+                    if (wasHeld == false && inverted == false) {
+                        kept++;
+                        continue;
+                    }
+                    if (inverted)
+                        found++;
+                    foreach (int t in part.Indices) {
+                        Index3i tv = before.GetTriangle(t);
+                        held[tv.a] = held[tv.b] = held[tv.c] = true;
+                    }
+                }
+                if (found == 0 || kept == 0)
+                    return false;
+                heldVertices = held;
+                InvertingPartsHeld += found;
+                return true;
+            }
+        }
+
+        const int NoPart = -1, SeveralParts = -2;
+
+        // the part (index in parts) of each vertex id; NoPart: no triangle, SeveralParts: in more than one
+        static int[] parts_of_vertices(DMesh3 mesh, MeshConnectedComponents parts)
+        {
+            int[] partOf = new int[mesh.MaxVertexID];
             for (int v = 0; v < partOf.Length; ++v)
                 partOf[v] = NoPart;
             for (int i = 0; i < parts.Count; ++i) {
                 foreach (int t in parts[i].Indices) {
-                    Index3i tv = before.GetTriangle(t);
+                    Index3i tv = mesh.GetTriangle(t);
                     for (int k = 0; k < 3; ++k)
                         partOf[tv[k]] = partOf[tv[k]] == NoPart || partOf[tv[k]] == i ? i : SeveralParts;
                 }
             }
-            int found = 0, kept = 0;
-            foreach (MeshConnectedComponents.Component part in parts) {
-                bool wasHeld = part.Indices.All(t => { Index3i tv = before.GetTriangle(t); return vertex_is_held(tv.a) && vertex_is_held(tv.b) && vertex_is_held(tv.c); });
-                bool inverted = false;
-                if (wasHeld == false) {
-                    // a vertex of its own that is still there is in a part with another sign now. What comes of a part contains only its own vertices, so one is
-                    // enough, also if the part fell into pieces or has only two vertices left
-                    foreach (int t in part.Indices) {
-                        Index3i tv = before.GetTriangle(t);
-                        for (int k = 0; k < 3; ++k) {
-                            int v = tv[k];
-                            if (removed[v] == false && partOf[v] != SeveralParts && mesh.IsVertex(v))
-                                inverted |= after.VertexSign[v] != snapshot.Signs.VertexSign[v];
-                        }
-                    }
-                }
-                if (wasHeld == false && inverted == false) {
-                    kept++;
-                    continue;
-                }
-                if (inverted)
-                    found++;
-                foreach (int t in part.Indices) {
-                    Index3i tv = before.GetTriangle(t);
-                    held[tv.a] = held[tv.b] = held[tv.c] = true;
-                }
-            }
-            if (found == 0 || kept == 0)
-                return false;
-            heldVertices = held;
-            InvertingPartsHeld += found;
-            return true;
+            return partOf;
         }
 
         /// <summary> called after RejectInvertingPasses restored the mesh (subclasses reset their state that refers to ids) </summary>

@@ -268,13 +268,15 @@ namespace geometry3Sharp.Tests
         [InlineData(1, new[] { 56, 171, 358, 370 })]
         [InlineData(1, new[] { 4253 })]
         [InlineData(2, new[] { 3549, 5396 })]
-        public void PartsThatShareAVertex_TheThinOneIsFound(int thinBoxes, int[] seeds)
+        [InlineData(2, new[] { 1809, 6209 }, true)]              // (a collapse to the shared corner: a vertex of its own belongs to two parts after the pass)
+        [InlineData(2, new[] { 2486, 4455, 8001 }, true)]        // (that happened to all of them, so they have to count)
+        public void PartsThatShareAVertex_TheThinOneIsFound(int thinBoxes, int[] seeds, bool sameCorner = false)
         {
             foreach (int seed in seeds) {
                 var rng = new Random(seed);
                 DMesh3 m = Box(Vector3d.Zero, 2, 2);
                 for (int k = 0; k < thinBoxes; ++k) {
-                    var dir = new Vector3d(k == 0 ? 1 : -1, 1, 1);
+                    var dir = new Vector3d(k == 0 || sameCorner ? 1 : -1, 1, 1);
                     DMesh3 thin = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(0.2 + 0.4 * rng.NextDouble(), 0.1 + 0.4 * rng.NextDouble(), 0.005 + 0.07 * rng.NextDouble())), EdgeVertices = 2, NoSharedVertices = false }.Generate().MakeDMesh();
                     MeshTransforms.Rotate(thin, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(rng.NextDouble() - 0.5, rng.NextDouble() - 0.5, rng.NextDouble() - 0.5).Normalized, 360 * rng.NextDouble()));
                     int corner = m.VertexIndices().OrderByDescending(v => m.GetVertex(v).Dot(dir)).First(), low = thin.VertexIndices().OrderBy(v => thin.GetVertex(v).Dot(dir)).First();
@@ -286,6 +288,32 @@ namespace geometry3Sharp.Tests
                 Assert.True(r.InvertingPassesRejected == 0 && r.InvertingPartsHeld >= 1, $"{seed}: {r.InvertingPassesRejected} passes undone, {r.InvertingPartsHeld} parts held");
                 Assert.True(m.TriangleCount > 150, $"{seed}: {m.TriangleCount} triangles");
                 Assert.Equal(new Index2i(1 + thinBoxes, 0), Remesher.ClosedComponentSigns(m));
+                Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
+            }
+        }
+
+        // a hollow that touches the outside of its body in one corner: the body did not turn, but the vertices that a collapse moved to the corner said so
+        [Fact]
+        public void HollowThatTouchesTheOutsideInACorner_BodyIsRemeshed()
+        {
+            foreach (int seed in new[] { 212, 566, 3062, 5138, 5588, 5972 }) {
+                var rng = new Random(seed);
+                DMesh3 m = Box(Vector3d.Zero, 2, 2 + seed % 3);
+                DMesh3 hollow = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(0.3 + 0.6 * rng.NextDouble(), 0.3 + 0.6 * rng.NextDouble(), 0.03 + 0.6 * rng.NextDouble())), EdgeVertices = 2 + seed / 3 % 2, NoSharedVertices = false }.Generate().MakeDMesh();
+                int corner = m.VertexIndices().OrderByDescending(v => m.GetVertex(v).Dot(Vector3d.One)).First(), top = hollow.VertexIndices().OrderByDescending(v => hollow.GetVertex(v).Dot(Vector3d.One)).First();
+                Vector3d shift = m.GetVertex(corner) - hollow.GetVertex(top);
+                double shrink = 0.05 + 0.1 * rng.NextDouble();
+                int[] map = hollow.VertexIndices().Select(v => {
+                    if (v == top) return corner;
+                    Vector3d p = hollow.GetVertex(v) + shift;
+                    for (int k = 0; k < 3; ++k) if (p[k] > 2 - shrink) p[k] = 2 - shrink * (1 + rng.NextDouble());
+                    return m.AppendVertex(p);
+                }).ToArray();
+                foreach (Index3i t in hollow.Triangles()) m.AppendTriangle(map[t.a], map[t.c], map[t.b]);
+                Remesher r = Warped(m, 0.6 + 0.6 * rng.NextDouble(), false);
+                Assert.True(r.InvertingPassesRejected == 0 && r.InvertingPartsHeld == 1, $"{seed}: {r.InvertingPassesRejected} passes undone, {r.InvertingPartsHeld} parts held");
+                Assert.True(m.TriangleCount > 140, $"{seed}: {m.TriangleCount} triangles");
+                Assert.Equal(new Index2i(1, 1), Remesher.ClosedComponentSigns(m));
                 Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
             }
         }
