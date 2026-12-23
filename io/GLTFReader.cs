@@ -203,8 +203,8 @@ namespace g3
             // extensions this reader knows not to move or add triangles; any other required one may
             foreach (object ext in get_list(root, "extensionsRequired")) {
                 string name = ext as string;
-                if (name != null && name != "KHR_mesh_quantization" && !name.StartsWith("KHR_materials_") && !name.StartsWith("KHR_texture_")
-                        && !name.StartsWith("EXT_texture_") && name != "KHR_lights_punctual" && name != "KHR_xmp_json_ld")
+                if (name != null && name != "KHR_mesh_quantization" && !name.Contains("_materials_") && !name.Contains("_texture_")
+                        && name != "KHR_lights_punctual" && name != "KHR_xmp_json_ld")
                     emit_warning("glTF file requires the extension " + name + ", which is not read: geometry may be missing or misplaced");
             }
 
@@ -343,6 +343,8 @@ namespace g3
         {
             List<Primitive> result = new List<Primitive>();
             int nSkipped = 0;
+            if (get_list(mesh, "primitives").Count == 0)
+                emit_warning("a glTF mesh has no primitives, so no triangles");
             foreach (object po in get_list(mesh, "primitives")) {
                 Dictionary<string, object> p = po as Dictionary<string, object>;
                 int mode = get_int(p, "mode", 4);

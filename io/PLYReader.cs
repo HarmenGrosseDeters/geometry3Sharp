@@ -128,7 +128,8 @@ namespace g3
 
             BinaryValueReader values = new BinaryValueReader(reader, format == PlyFormat.BinaryBigEndian);
             IOReadResult read = read_body(elements, (type) => values.Read(type), builder);
-            if (read.code == IOCode.Ok && reader.BaseStream.CanSeek && reader.BaseStream.Position < reader.BaseStream.Length)
+            // (one or two bytes: a final newline that some writers add)
+            if (read.code == IOCode.Ok && reader.BaseStream.CanSeek && reader.BaseStream.Length - reader.BaseStream.Position > 2)
                 emit_warning("PLY file has data after the declared elements, which is ignored");
             return read;
         }
@@ -436,7 +437,7 @@ namespace g3
             {
                 int ch;
                 while ((ch = reader.Read()) >= 0) {
-                    if (char.IsWhiteSpace((char)ch) == false && ch != 0)
+                    if (char.IsWhiteSpace((char)ch) == false && ch != 0 && ch != 0x1a)      // (NUL, Ctrl-Z: padding)
                         return true;
                 }
                 return false;

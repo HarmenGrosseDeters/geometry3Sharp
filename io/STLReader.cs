@@ -342,7 +342,9 @@ namespace g3
                     in_solid = true;
 
 
-                } else if (tokens[0].Equals("endsolid", StringComparison.OrdinalIgnoreCase)) {
+                } else if (tokens[0].StartsWith("endsolid", StringComparison.OrdinalIgnoreCase)
+                        || (tokens.Length > 1 && tokens[0].Equals("end", StringComparison.OrdinalIgnoreCase)
+                            && tokens[1].Equals("solid", StringComparison.OrdinalIgnoreCase))) {
                     // done object
                     if (in_facet && vertices_in_facet != 3)
                         return fail("ASCII STL line " + nLines + ": a facet has " + vertices_in_facet + " vertices, not three");
@@ -363,6 +365,8 @@ namespace g3
                 return fail("ASCII STL has no facet and no endsolid (the file is truncated, or is not an STL text file)");
             if (in_solid)
                 emit_warning("ASCII STL ends without endsolid: the file may be truncated");
+            if (nTokenLines == 0)
+                emit_warning("STL file is empty");
 
             foreach (STLSolid solid in Objects)
                 BuildMesh(solid, builder);

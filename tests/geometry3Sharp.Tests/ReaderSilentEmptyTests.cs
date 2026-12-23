@@ -117,7 +117,9 @@ namespace geometry3Sharp.Tests
         public void Stl_NoEndsolid_Warns()
         {
             Assert.Contains("without endsolid", ReadText("solid a\n" + Facet, "stl").All);
-            Assert.Empty(ReadText("solid a\n" + Facet + "endsolid\n", "stl").Warnings);
+            foreach (string end in new[] { "endsolid\n", "end solid a\n", "endsolid_a\n" })
+                Assert.Empty(ReadText("solid a\n" + Facet + end, "stl").Warnings);
+            Assert.Contains("empty", ReadText("", "stl").All);
         }
 
         [Fact]
@@ -136,7 +138,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Off_CountsAndData()
         {
-            Assert.Empty(ReadText(Off + "\n# end\n", "off").Warnings);
+            Assert.Empty(ReadText(Off + "\n# end\n\0\0\u001a", "off").Warnings);
             Assert.Contains("data after", ReadText(Off + "3 0 2 1\n", "off").All);
             Assert.Contains("data after", ReadText("OFF\n0 0 0\n0 0 0\n", "off").All);
             Assert.Equal(IOCode.FileParsingError, ReadText("OFF\n-1 0 0\n0 0 0\n", "off").Result.code);
@@ -162,6 +164,7 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [InlineData(0, false)]
+        [InlineData(2, false)]
         [InlineData(5, true)]
         public void Ply_BinaryTrailingBytes_Warn(int extra, bool warns)
         {
@@ -199,7 +202,7 @@ namespace geometry3Sharp.Tests
         [InlineData("", 2, 4, "whole triangles")]
         [InlineData("", 2, 5, "whole triangles")]
         [InlineData(",\"extensionsRequired\":[\"X_unknown\"]", 3, 4, "requires the extension X_unknown")]
-        [InlineData(",\"extensionsRequired\":[\"KHR_mesh_quantization\",\"KHR_materials_unlit\"]", 3, 4, "")]
+        [InlineData(",\"extensionsRequired\":[\"KHR_mesh_quantization\",\"KHR_materials_unlit\",\"MSFT_texture_dds\"]", 3, 4, "")]
         public void Gltf_ContentThatIsNotRead_Warns(string extra, int count, int mode, string warning)
         {
             Read read = ReadText(Gltf(extra, count, mode), "gltf");
@@ -208,6 +211,22 @@ namespace geometry3Sharp.Tests
                 Assert.Empty(read.Warnings);
             else
                 Assert.Contains(warning, read.All);
+        }
+
+        [Fact]
+        public void Gltf_MeshWithoutPrimitives_Warns()
+        {
+            Read read = ReadText("{\"asset\":{\"version\":\"2.0\"},\"meshes\":[{\"primitives\":[]}]}", "gltf");
+            Assert.Contains("no primitives", read.All);
+        }
+
+        [Theory]
+        [InlineData("3 0 1 2\n\0\u001a", "")]
+        [InlineData("3 0 1 2\nx", "data after")]
+        public void Ply_PaddingAfterTheData(string data, string warning)
+        {
+            Read read = ReadText(Ply + "element face 1\nproperty list uchar int vertex_indices\nend_header\n" + PlyVertices + data, "ply");
+            Assert.Equal(warning == "" ? 0 : 1, read.Warnings.Count);
         }
 
         [Fact]

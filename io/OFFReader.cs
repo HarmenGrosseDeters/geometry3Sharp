@@ -23,6 +23,9 @@ namespace g3
         Dictionary<string, int> warningCount = new Dictionary<string, int>();
 
 
+        // white space, NUL and the end-of-file mark of old tools (Ctrl-Z) after the data are not data
+        static readonly char[] padding = new char[] { ' ', '\t', '\r', '\n', '\f', '\v', '\0', '\x1a' };
+
         public IOReadResult Read(BinaryReader reader, ReadOptions options, IMeshBuilder builder)
         {
             return new IOReadResult(IOCode.FormatNotSupportedError, "binary read not supported for OFF format");
@@ -159,7 +162,7 @@ namespace g3
             // data after the declared faces: the counts are too small, or the file is not what its header says
             string rest;
             while ((rest = reader.ReadLine()) != null) {
-                string trimmed = rest.TrimStart();
+                string trimmed = rest.Trim(padding);
                 if (trimmed.Length > 0 && trimmed[0] != '#') {
                     emit_warning("OFF file has data after the declared vertices and faces, which is ignored");
                     break;
