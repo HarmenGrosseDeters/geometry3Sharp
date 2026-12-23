@@ -766,24 +766,47 @@ class DocsOnly(unittest.TestCase):
         self.assertIn('else state=failure', text)
 
 
+class BenchmarkAnalysisStep(unittest.TestCase):
+    """the step "Test the benchmark analysis" of the job linux-tools hung once until the job's limit (2026-12-23, PR 3400) and left no
+    log: every program a test of that step starts has a time limit, so a repeat fails there and names the test"""
+
+    def test_every_program_started_by_the_step_has_a_time_limit(self):
+        import ast, glob
+        with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
+            step = f.read().split("- name: Test the benchmark analysis")[1].split("\n  # ")[0]
+        files = [s for s in re.findall(r"python3 (\S+\.py)", step)]
+        for folder, pattern in re.findall(r"discover -s (\S+) -p '(\S+)'", step):
+            files += [os.path.relpath(p, ROOT) for p in glob.glob(os.path.join(ROOT, folder, pattern))]
+        self.assertGreater(len(set(files)), 15)
+        untimed = []
+        for path in sorted(set(files)):
+            with open(os.path.join(ROOT, path), encoding="utf-8") as f:
+                tree = ast.parse(f.read())
+            for n in ast.walk(tree):
+                if (isinstance(n, ast.Call) and ast.unparse(n.func) in ("subprocess.run", "subprocess.call", "subprocess.check_call",
+                                                                       "subprocess.check_output")
+                        and not any(k.arg == "timeout" for k in n.keywords)):
+                    untimed.append(f"{path}:{n.lineno}")
+        self.assertEqual([], untimed)
+
+
 class Z3PilotPaths(unittest.TestCase):
     """.github/workflows/z3-pilot.yml runs when a source that a proof reads changes (2026-12-23: four such files started no run)"""
 
     def test_every_source_of_a_proof_contract_starts_the_z3_run(self):
-        import glob
-        dirs = (r"(?:addons|approximation|benchmarks|color|comp_geom|containment|core|curve|distance|implicit|intersection|io|math|mesh|"
-                r"mesh_generators|mesh_ops|mesh_selection|parameterization|queries|shapes3|solvers|spatial|tools)")
+        import glob, subprocess
+        files = set(subprocess.run(["git", "-C", ROOT, "ls-files", "*.cs", "*.spec"], capture_output=True, text=True, check=True,
+                                   timeout=60).stdout.splitlines())
+        by_name = {}
+        for f in files:
+            by_name.setdefault(os.path.basename(f), []).append(f)
         sources = {}
         for path in glob.glob(os.path.join(ROOT, "tools", "Z3Pilot", "*.py")):
-            if os.path.basename(path).startswith("test_"):
-                continue
             with open(path, encoding="utf-8") as f:
                 text = f.read()
-            # 'dir/File.cs' literals, and ROOT / 'dir' / 'File.cs'
-            found = re.findall(r"['\"](%s/[\w./-]+\.(?:cs|spec))['\"]" % dirs, text)
-            found += ["/".join(re.findall(r"'([\w.-]+)'", m)) for m in re.findall(r"ROOT((?:\s*/\s*'[\w.-]+')+)", text)]
-            for source in found:
-                if source.endswith((".cs", ".spec")):
+            # every quoted name of a source, however the path around it is built: by its path, else every file of that name
+            for name in re.findall(r"""['"]([\w./-]+\.(?:cs|spec))['"]""", text):
+                for source in [name] if name in files else by_name.get(os.path.basename(name), []):
                     sources.setdefault(source, os.path.basename(path))
         self.assertGreater(len(sources), 40)
         with open(os.path.join(ROOT, ".github", "workflows", "z3-pilot.yml"), encoding="utf-8") as f:
