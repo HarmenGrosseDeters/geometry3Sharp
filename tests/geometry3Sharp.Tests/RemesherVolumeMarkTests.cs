@@ -40,7 +40,14 @@ namespace geometry3Sharp.Tests
             Remesher r = Make(eaten, 0.1), f = Make(kept, 0.1, true);
             Assert.True(double.IsNaN(r.ClosedVolumeRatio));
             Assert.False(r.LostVolume);
-            Passes(r, 7); Passes(f, 7);
+            bool between = false;
+            for (int k = 0; k < 7; ++k) {
+                Passes(r, 1);
+                Assert.Equal(Volume(eaten) < 0.75 * Volume(input), r.LostVolume);
+                between |= r.ClosedVolumeRatio > 0.45 && r.LostVolume;
+            }
+            Assert.True(between);
+            Passes(f, 7);
             Assert.True(Volume(eaten) < 0.7 * Volume(input));
             Assert.Equal(Volume(eaten) / Volume(input), r.ClosedVolumeRatio, 10);
             Assert.True(r.LostVolume);
