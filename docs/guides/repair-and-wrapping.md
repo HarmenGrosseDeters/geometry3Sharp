@@ -166,7 +166,7 @@ Both flags need `MarkLostSurface = true` (off by default) and are set where more
 - **`OpenSurface`:** the surface bounded no solid, eg an open sheet or a fin (`LostOpenSurfaceShare`). No closed result can keep it as it is; give it a thickness first if it is needed.
 - **Difference to `MeasureLostArea`:** the derived tolerance there is two grid cells after a solidify, so a thin wall next to kept surface reads as present. The mark uses one tolerance for every path. The two switches do not affect each other.
 - **No mark does not mean that nothing is lost.** Not seen are: losses below 1 % of the area, even if they are whole small parts; relief on a thick body that is lower than two cells of the grid (or the offset of the wrap) after such a stage; walls closer than the distance above to other kept surface; dropped interior walls; filled hollows and added volume; and a solid that was hollowed out while its surface is still there (an alpha wrap can enter an open part through its gaps). Compare volumes (`MeasureResultVolumeIoU`) where that matters.
-- **It does not say which result would be right.** In a file whose triangles disagree in orientation, a wall can count as an open sheet.
+- **It does not say which result would be right.** In a file whose triangles disagree in orientation, a wall can count as an open sheet; so can a wall thinner than about 2e-9 of the scene's diagonal, beside a very far part.
 - **Cost:** a copy of the input and one lost-area report for the triangles that are not in the result unchanged. `Mesh`, `ResultReason` and the other outputs are bit for bit the same with and without it. A cancel during the report makes `Apply()` false.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairAndCheckWalls`).
 

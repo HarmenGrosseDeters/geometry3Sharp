@@ -451,6 +451,49 @@ namespace geometry3Sharp.Tests
             Assert.Null(MeshRobustRepairLostArea.Measure(input, kept, 1e-3, false, () => --left == 0, true, 1e-3));
         }
 
+        [Fact]
+        public void ALostPartBetweenCornersThatAreKept_IsMeasured()
+        {
+            // a wedge between two boxes with all its corners at corners of the boxes: the corners are in the result, its triangles are not
+            DMesh3 result = Box(new Vector3d(0, 0, 0), new Vector3d(.5, .5, .5)), wedge = new DMesh3();
+            MeshEditor.Append(result, Box(new Vector3d(3, 0, 0), new Vector3d(.5, .5, .5)));
+            int a = wedge.AppendVertex(new Vector3d(.5, -.5, .5)), b = wedge.AppendVertex(new Vector3d(.5, .5, .5));
+            int c = wedge.AppendVertex(new Vector3d(2.5, .5, .5)), d = wedge.AppendVertex(new Vector3d(2.5, -.5, -.5));
+            wedge.AppendTriangle(a, c, b); wedge.AppendTriangle(a, b, d); wedge.AppendTriangle(b, c, d); wedge.AppendTriangle(c, a, d);
+            DMesh3 input = new DMesh3(result);
+            MeshEditor.Append(input, wedge);
+            var r = With(input, result);
+            o.WriteLine($"share {r.LostSurfaceShare} open {r.LostOpenSurfaceShare}");
+            Assert.Equal(MeshRobustRepair.Losses.OuterSurface, r.ResultLosses);
+            Assert.InRange(r.LostSurfaceShare, 0.2, 0.4);
+        }
+
+        [Fact]
+        public void AShortTubeWithoutEnds_IsAnOpenSheet()
+        {
+            // a cube without its bottom and top: the winding number at its centre is 2/3, and nowhere half way between its walls more
+            DMesh3 kept = Box(new Vector3d(4, 0, 0), new Vector3d(.5, .5, .5)), tube = Box(Vector3d.Zero, new Vector3d(.5, .5, .5));
+            foreach (int t in new List<int>(tube.TriangleIndices()))
+                if (Math.Abs(tube.GetTriNormal(t).z) > 0.5)
+                    tube.RemoveTriangle(t, false);
+            DMesh3 input = new DMesh3(kept);
+            MeshEditor.Append(input, tube);
+            MeshRobustRepairLostArea.Report r = MeshRobustRepairLostArea.Measure(input, kept, 1e-3, true, null, true, 1e-3);
+            Assert.Equal(4.0, r.LostOutsideArea, 9);
+            Assert.Equal(r.LostOutsideArea, r.LostOpenArea);
+        }
+
+        [Fact]
+        public void ManyMovedSamples_OnlySomeAreLookedAt_TheMovedAreaStays()
+        {
+            DMesh3 input = Sphere(1, 80), result = Sphere(0.98, 80);
+            MeshRobustRepairLostArea.Report r = MeshRobustRepairLostArea.Measure(input, result, 1e-3, true, null, true, 0.05);
+            o.WriteLine($"samples {r.Samples} lost {r.LostOutsideArea} moved {r.MovedArea}");
+            Assert.True(r.Samples > 3 * MeshRobustRepairLostArea.MaxSorted / 2, "samples " + r.Samples);
+            Assert.Equal(r.InputArea, r.LostOutsideArea, 9);
+            Assert.Equal(r.LostOutsideArea, r.MovedArea, 9);
+        }
+
         public static IEnumerable<object[]> Names() { return Similarity.Names(); }
 
         [Theory]
