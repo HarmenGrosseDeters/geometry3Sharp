@@ -27,6 +27,14 @@ public class PreparationTests
         Assert.True(PrintableCheck.Judge(r.Part, r.Part).Printable);
     }
 
+    // Scale and Moved bring the file to the part, up to what was added around it
+    private static void IsPlaced(DMesh3 input, PartPreparation.Result r, double added)
+    {
+        AxisAlignedBox3d file = input.GetBounds(), part = r.Part!.GetBounds();
+        Vector3d low = file.Min * r.Scale + r.Moved, high = file.Max * r.Scale + r.Moved;
+        Assert.True((low - part.Min).MaxAbs <= added && (high - part.Max).MaxAbs <= added, $"{low} {high} against {part}");
+    }
+
     [Theory]
     [InlineData(1, 0, 40)]        // read as mm
     [InlineData(0.01, 0, 100)]    // 0.4 units: an unlikely size in mm
@@ -36,6 +44,7 @@ public class PreparationTests
     {
         PartPreparation.Result r = PartPreparation.Prepare(Box(40 * unit, 20 * unit, 10 * unit), sizeMm);
         IsGoodPart(r);
+        IsPlaced(Box(40 * unit, 20 * unit, 10 * unit), r, 1e-9);
         Assert.True(Size(r.Part!).EpsilonEqual(new Vector3d(1, 0.5, 0.25) * expected, 1e-9), Size(r.Part!).ToString());
         Assert.Equal(expected, r.SizeMm, 9);
     }
@@ -118,6 +127,7 @@ public class PreparationTests
     {
         PartPreparation.Result r = PartPreparation.Prepare(Box(60, 60, 0.2));
         IsGoodPart(r);
+        IsPlaced(Box(60, 60, 0.2), r, 0.12);
         Assert.True(Size(r.Part!).EpsilonEqual(new Vector3d(60, 60, 0.42), 0.01), Size(r.Part!).ToString());
         Assert.Contains("thickened", r.Message);
     }
@@ -129,6 +139,7 @@ public class PreparationTests
         DMesh3 plate = Box(6, 3, 0.21);
         PartPreparation.Result r = PartPreparation.Prepare(plate), kept = PartPreparation.Prepare(plate, 6);
         IsGoodPart(r);
+        IsPlaced(plate, r, 1e-9);
         Assert.Equal(12.0, r.SizeMm, 9);
         Assert.Contains("Scaled up from 6 mm", r.Message);
         Assert.False(kept.Printable);
@@ -145,6 +156,7 @@ public class PreparationTests
         // two crossing cards, as plants in web models are made
         PartPreparation.Result r = PartPreparation.Prepare(sizeMm == 300 ? Cards(1, 0.6, 0.3) : Cards(1), sizeMm);
         IsGoodPart(r);
+        IsPlaced(sizeMm == 300 ? Cards(1, 0.6, 0.3) : Cards(1), r, 0.25);
         Assert.Contains("closed skin", r.Message);
         Assert.DoesNotContain("hidden inside", r.Message);
         Assert.InRange(Size(r.Part!).x, expected - 0.03, expected + 0.02);
@@ -225,11 +237,13 @@ public class PreparationTests
         // 10 mm: the skin is further out than 1 % of the part
         PartPreparation.Result cards = PartPreparation.Prepare(Cards(0.25, 3, 1));
         IsGoodPart(cards);
+        IsPlaced(Cards(0.25, 3, 1), cards, 0.25);
         Assert.InRange(cards.SizeMm, 100.39, 100.44);
         Assert.Contains("Scaled up from 10 mm", cards.Message);
         // 0.17 mm thick at 200 mm: scaling alone is not enough
         PartPreparation.Result plate = PartPreparation.Prepare(Box(6, 0.6, 0.005));
         IsGoodPart(plate);
+        IsPlaced(Box(6, 0.6, 0.005), plate, 0.25);
         Assert.InRange(plate.SizeMm, 199.99, 200.5);
         Assert.Contains("thicken", plate.Message);
     }

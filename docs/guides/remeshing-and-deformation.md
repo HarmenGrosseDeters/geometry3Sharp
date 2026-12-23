@@ -48,7 +48,27 @@ for (int i = 0; i < 50; ++i) {
 }
 ```
 
-A fixed count of 15 passes is a good start for a target near the input's edge length (`g3cli remesh` default): on 86 Thingi10K models, 15 passes left 1146 triangles below quality 0.01 against 1445 after 10, and 20 or 30 passes left 1154 (#2664, `docs/perf/REMESHER_DEFAULT_QUALITY.md`).
+A fixed count of 7 passes is a good start for a target near the input's edge length (`g3cli remesh` default). On 200 Thingi10K models, 7 passes with `SeparateSweeps` gave cleaner results than 10 passes without it, closer to the input and in half the total time (#2229). With `SeparateSweeps = false` use 15 passes (`docs/perf/REMESHER_DEFAULT_QUALITY.md`).
+
+### Thin parts need kept features
+
+A plain `Remesher` without kept features and borders eats thin parts away from their edges, also with a projection target. Ten Thingi10K models with walls thinner than the target edge length lost 28 to 98 % of their volume in 7 passes, and three of the results had no defect that a check of the mesh could find (#3454). With `PreserveBoundaryAndFeatures` at 30 degrees all ten kept 93 % or more. The recipe, with the check:
+
+```csharp
+var input = new DMesh3(mesh);
+var status = GuardedRemesh.Run(mesh, m => {
+    var r = new Remesher(m) { SmoothSpeedT = 0.5 };
+    r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+    MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+    r.SetTargetEdgeLength(edgeLength);
+    return r;
+}, r => { for (int k = 0; k < 7; ++k) r.BasicRemeshPass(); }, 0, GuardedRemesh.DefaultMaxRerunWork, out long _, out GuardedRemeshReport report);
+if (report.Loss.SurfaceLost)
+    Console.WriteLine($"lost: distance {report.Loss.InputDistanceFound}, volume {report.Loss.VolumeRatio:P0}");
+```
+
+- **`RemeshLoss.Compute(input, result, edgeLength)`** gives the same answer for any other remesher. `InputDistanceFound` is the largest distance found from the input to the result; `VolumeRatio` is for closed meshes (else NaN) and measures the whole mesh. Only `GuardedRemesh` also compares each closed part (`PartsLost`, `WorstPartVolumeRatio`), so that a small part that shrinks beside large ones is marked; `PartsNotMeasured` counts the parts where that is not possible, eg one that crosses itself.
+- **`SurfaceLost`** is set unless every point of the input, not only samples, is shown to lie within one target edge length of the result, or if the volume of a closed mesh or part changed by more than 25 %. It changes neither the result nor the status. It is also set, with NaN numbers, for a remesher without a largest edge length. A part much smaller than the edge length can still vanish unmarked: use `redoCollapsedParts` for those.
 
 ### Safeguards & Sizing Options
 
@@ -59,8 +79,17 @@ A fixed count of 15 passes is a good start for a target near the input's edge le
 - **Resolution limit at sharp creases (#2404):** A feature curve whose edges are shorter than the collapse length (0.66 times the target) is decimated, and its curve becomes coarse chords. A thin cylinder of radius 0.1 remeshed to 0.1 keeps 7-8 of its 16 rim vertices, and wall triangles at the chords can fold against the cap from pass to pass, even with `MinTriangleQuality`. Pick a target the features can hold (here 0.05: clean from pass 17 on).
 - **`PreventSelfIntersections` (opt-in):** Rejects any edit that introduces a new self-intersection; inputs without self-intersections remain self-intersection-free (higher runtime cost). If it rejects the projection of a smoothed vertex, the vertex goes back to where it was before the smoothing, so the two sheets of a thin wall do not drift inwards.
 - **`ProjectionQualityFloor` (default `1e-9`, `0` = off; with `MinTriangleQuality`):** A projection move that takes a triangle from this quality or above to below it is refused (the half, quarter or eighth step is tried); a triangle already below it is not held back. A floor for near-degenerate moves only: on the 20 Thingi10K meshes of the Remesh2Reference benchmark the lowest quality an ordinary projection move reaches is 3.3e-7, and the default changes none of their results (#2303). Two moves that each pass are not checked together. The effective floor is the smaller of it and `MinTriangleQuality`.
+- **`SeparateSweeps` (default true; false = the order of 1.0.324):** Each pass does all splits, then all collapses, then all flips, and refuses a collapse that would leave an edge longer than `MaxEdgeLength`. Without it one walk over the edges does whichever applies first, and a pass on an easy mesh is faster. With it fewer triangles cross at thin curved walls, fewer edges stay too short, and long thin input triangles do not end in a surplus of triangles after about 10 passes. It does not help where flat triangles of the target size alone leave the wall. Works with `GuardedRemesh`. `RegionRemesher`, `EdgeLoopRemesher` and `RemesherPro` start with false.
+  - Coarse fixed borders: with `MinTriangleQuality` an edge beside a longer edge that may not be split stays unsplit if a split would only flatten the triangle there, so some edges beside such a border stay long.
+- **`KeepNarrowGaps` (opt-in, default false):** Stays closer to the surface, so that narrow gaps stay open and thin walls keep their thickness.
+  - Smoothing moves a vertex only within its tangent plane (not with a `CustomSmoothF`). A collapse keeps one of the two vertices and is refused if it would turn a triangle by more than 20 degrees.
+  - Gain: on two sets of 200 Thingi10K models, 88 % and 85 % fewer sample points in narrow gaps end up filled, and 77 % and 69 % fewer in thin walls end up outside.
+  - Price: about 12 % more triangles and 12 to 15 % more time per model; 1.3 to 2.4 percentage points fewer edges near the target length.
+  - Open borders and the rims of thin plates are not protected: use `MeshConstraintUtil.PreserveBoundaryAndFeatures` or `FixAllBoundaryEdges` for them.
+  - No guarantee: a gap far narrower than the target edge length can still close where creases meet. `g3cli remesh --keep-gaps`.
 - **`ApplySafePreset()` (opt-in):** Sets `MinTriangleQuality = 0.2` and `PreventSelfIntersections = true`.
 - **`GuardedRemesh.Run(mesh, make, run)`:** Runs the remesher without `PreventSelfIntersections`, tests the result exactly and remeshes the input again with the guard only if the result has a crossing that the input did not have (`GuardedRemeshStatus` says which).
+- **`GuardedRemesh` and collapsed parts (opt-in):** a closed part smaller than the target edge length can collapse to a sliver that is still "clean". `Run(..., redoCollapsedParts: true, ...)` checks every closed part and runs again, up to three times, with a finer target for those that are lost, inside out or below half their volume. A part gets no more than about four times its triangles of the input (or 200): a very thin plate can stay collapsed. The report has `CollapsedParts` (still collapsed) and `PartRedoRounds`. The finer runs cost time and triangles and move other parts a little.
 - **`GuardedRemesh` and degenerate triangles:** if the final result has a triangle below the degenerate area that the input did not have, the whole procedure is done again with `Remesher.MinTriangleAreaRelative = 1e-12` (an area floor for flips and collapses, off by default). That result replaces the first only if it has no degenerate triangle, no further defect, no new self-intersection and is at most one `MaxEdgeLength` farther from the input.
 - **`GuardedRemesh` rerun:** each pass runs without the guard, then the whole mesh is tested exactly. A pass that made crossings is undone and repeated with the guard only near them, at last everywhere. A pass that turns a closed part inside out, or moves it into or out of another one, is repeated with the guard everywhere, and undone if that does not help.
 - **What `GuardedRemesh` does not detect (nor with the guard on everywhere):** two closed parts beside each other that swap places in one pass, open sheets that pass completely through something, and strands that pass each other in the middle, so linked parts can come apart. The result differs from a remesher with `PreventSelfIntersections` on. Subclasses of `Remesher` rerun with the guard everywhere.
@@ -267,6 +296,8 @@ The mesh a backtrack returns is certified clean, not always the converged ARAP p
 
 `Options.QuasiNewtonHistory` (default 0, off; 1 to 32, 5 measured) replaces the Anderson acceleration by a preconditioned L-BFGS step with `QuasiNewtonHalvings` (default 4) step halvings; the energy never rises. On 56 slow-tail motions (32 Thingi10K models where the default was still more than 1 % above the best energy after 200 iterations) it reached 1e-4 of the best energy in a median 2.2 times less time (95 % CI 1.9 to 2.6; a lower bound, the default did not reach it on 27 of 56 within 2000 iterations); on easy motions the result is equal and the time was up to 1.22 times at the 90th percentile. Thingi10K only, no drag or warm start measured. [Details](../design/ARAP_DEFORMATION.md).
 
+Large bends and twists often do not finish within the default 200 iterations and end with `Status` `MaxIterations`. On 100 Thingi10K models this was 33 % of such solves (handles moved by 10 % or 30 % of the diagonal, or a 90 degree twist), and 21 % with `QuasiNewtonHistory = 5`. To finish more, set `QuasiNewtonHistory = 5`, raise `MaxIterations`, or both: of 18 unfinished solves, `MaxIterations = 1000` finished 9, 3000 finished 16, and 1000 with the quasi-Newton step finished 17. This costs time (up to about a minute per 1000 iterations at 58k triangles), and the quasi-Newton step flips slightly more triangles.
+
 `Options.VerifyContinuousPath` (default `false`; bit-identical when off) checks the linear vertex path with `MeshSweepCollision` (`MinSeparation == 0`, `ContinuousPathParallel = true`), catching tunneling missed by discrete checks (`PathIntersects` + `FirstContactTime`; `IterationLimit` is conservatively treated as contact, coordinates beyond `2^1000` return `NumericalRange`). With single-step `BacktrackToClean`, `FirstContactTime` stays `+infinity` because the returned pose is clean.
 
 `ComputePath` and `SolvePath` require `steps >= 1`, return `Status.StoppedAtContact` on intersecting input or blocked steps, and map `FirstContactTime` into `[HandleFraction, 1]` (an estimate from the failed trial sweep after backtracking, not a certified global lower bound).
@@ -280,7 +311,8 @@ The mesh a backtrack returns is certified clean, not always the converged ARAP p
 - **Guarantees & limits:** Uses a scale-relative collapse tolerance (`RelativeDegenerateEdgeTol = 1e-6 * diagonal` when `DegenerateEdgeTol` is at its default) and avoids overflow up to `2^1020`, keeping cuts scale-invariant. `FillHoles()` optionally caps the closed `CutLoops` (see Caps); open `CutSpans` are not filled.
 - **Caps (`FillHoles`):** A loop gets a `SimpleHoleFiller` cap (one triangle for 3 vertices, else a fan around a new centroid vertex) where the fan cannot cross itself. Nested loops (torus, tube) and loops that are not star-shaped are triangulated in the plane, without new vertices; a section that crosses itself still gets fans.
 - **Bad caps:** `FillHoles()` returns `false` and sets `CapNotClean` when a cap is degenerate or crosses the mesh or another cap (e.g. nested shells that face the same way). The caps stay in the mesh. Caps that only touch other parts do not count.
-- **Not checked:** the rest of the result. A plane nearly in a face, through the corner of a hole, or through crossing shells can give a mesh that is not clean although `Cut()` and `FillHoles()` return `true`. For solids use `SolidPlaneCut`, or check with `MeshRobustRepair.NotCleanReason`.
+- **Not checked:** the rest of the result, so a mesh can be not clean although `Cut()` and `FillHoles()` return `true`. On clean real solids, with mostly difficult planes, that was 1 cut in 9. In a sample, most of these had only nearly degenerate wall triangles, from a plane a tiny distance beside a vertex or a face, in a closed mesh of the right volume. The rest crossed themselves, touched at a vertex or had a degenerate cap triangle.
+- **Which one to use:** `SolidPlaneCut` for closed solids that go on to a boolean, offset or tet mesher; `MeshPlaneCut` for open meshes, for edits in place, or where tiny triangles do no harm. To check a capped result, call `MeshRobustRepair.NotCleanReason` (an open mesh is always "not closed" there).
 - **Example:** [PlaneCutExample.cs](../examples/PlaneCutExample.cs)
 
 ### Cutting a solid (`SolidPlaneCut`)
@@ -290,9 +322,10 @@ The mesh a backtrack returns is certified clean, not always the converged ARAP p
 - **Output:** `Kept` and `Removed`, both new compact meshes; `ComputeRemoved = false` leaves out the second. `KeptKind` / `RemovedKind` say `Empty`, `Solid`, or `SolidWithContacts` (the half touches itself in the plane, at points or along edges).
 - **Guarantees:** `Compute()` returns `true` only when each half passed the checks of `MeshRobustRepair.NotCleanReason` (closed, manifold, no degenerate triangles, no crossings), contacts of the exact half excepted. Hollow spaces stay hollow.
 - **Method:** The halves of `MeshPlaneCut` are checked, their volume too. If one fails, both come from the exact boolean against a half space (`IsExact`). Then shells that cross, or lie inside each other facing the same way, become one solid.
-- **Limits:** Parts thinner than about 1e-6 of the diagonal beside larger ones (a plane just beside a face) may be dropped or deformed, and such a cut can also be refused. The exact way needs coordinates between about 2^-200 and 2^200.
+- **Limits:** Parts thinner than about 1e-6 of the diagonal beside larger ones (a plane just beside a face) may be dropped or deformed, and such a cut can also be refused. A layer below 1e-10 of the diagonal whose walls (the parts of the input triangles there) are degenerate counts as `Empty`. The exact way needs coordinates between about 2^-200 and 2^200.
 - **Too thin or too far:** `Failed` also for a solid with a mean thickness (twice the volume over the area) below 1e-8 of the diagonal, or below a thousand roundings of its coordinates. `InvalidInput` also for a `PlaneOrigin` so far away that its rounding leaves the plane open; give a point near the mesh.
 - **Refusals:** `Status` and `Error` say why: `InvalidInput`, `OpenInput`, `InconsistentOrientation` (also an inside-out component that is no hollow; a hollow that breaks through the surface may count as one), or `Failed`. Repair the mesh first with `MeshRobustRepair`.
+- **Many planes:** `SolidPlaneCut.CutEach(mesh, origins, normals)` cuts one mesh with each plane on its own (in parallel from as many planes as cores) and returns one object per plane with its `Status`. The results are those of single cuts, bit for bit. Single objects are also safe on several threads: one object per plane, the mesh shared and unchanged.
 - **Attributes:** With triangle groups the cut faces of both halves get `CutGroupID`; all other triangles keep their group. Vertex normals, colors and UVs are kept only while `IsExact` is `false`.
 - **Example:** [SolidPlaneCutExample.cs](../examples/SolidPlaneCutExample.cs)
 
