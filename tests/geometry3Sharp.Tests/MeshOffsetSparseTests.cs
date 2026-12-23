@@ -592,6 +592,20 @@ namespace geometry3Sharp.Tests
             Assert.True(sparse.SparseStoredNodes > 0);
         }
 
+        // the halving is chosen as for the dense grid, not by the nodes that the sparse one stored: with these limits it would be left out, and the cell stay twice as large
+        [Fact]
+        public void LargeDenseGrid_NothingFound_HalvesAsTheDenseGrid()
+        {
+            GridsAlone();
+            Action<MeshOffset> set = o => { o.MaxCellRefinements = 1; o.RetryAtSuggestedCell = false; o.MaxRefinementNodes = 800; };
+            MeshOffset dense = Run(Box(), -0.248, 0.5, false, true, set);
+            MeshOffset.PreferSparseNodes = 1;
+            MeshOffset sparse = Run(Box(), -0.248, 0.5, false, true, set);
+            Assert.Equal(0.25 * 0.248, dense.UsedCellSize, 12);
+            AssertSame(dense, sparse);
+            Assert.Equal(dense.RefinementLimited, sparse.RefinementLimited);
+        }
+
         // the reports of a run do not outlive it: a sparse run, then a dense one on the same instance
         [Fact]
         public void UsedSparseGrid_IsReset_OnReuse()
