@@ -182,8 +182,11 @@ class Workflow(unittest.TestCase):
 
     def test_every_input_used_has_a_default_for_the_scheduled_run(self):
         # a scheduled run has no inputs: `inputs.x` alone would be empty (and `inputs.ref` would check out nothing)
+        # (a step that runs for a manual dispatch only, the dispatch guard, may read the inputs as they are)
         import re
-        for m in re.finditer(r"\$\{\{ ([^}]*inputs\.(\w+)[^}]*) \}\}", self.text()):
+        steps = re.split(r"(?m)^(?=      - )", self.text())
+        scheduled = "".join(b for b in steps if not re.search(r"(?m)^        if: github\.event_name == 'workflow_dispatch'", b))
+        for m in re.finditer(r"\$\{\{ ([^}]*inputs\.(\w+)[^}]*) \}\}", scheduled):
             expr, name = m.group(1), m.group(2)
             self.assertTrue("||" in expr or name == "compare_previous" or "== 'gso'" in expr, expr)
 
