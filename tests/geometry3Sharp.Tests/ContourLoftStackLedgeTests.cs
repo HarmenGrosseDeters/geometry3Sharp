@@ -183,16 +183,104 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // two discs close together above (or below) one large disc: the mesher puts triangles with all corners on the two discs
+        static IList<IList<IList<Vector3d>>> CloseDiscs(int n, double gap, bool merge, bool inner)
+        {
+            var big = Sl(Disc(24, 3, 0));
+            var two = Sl(Disc(n, 0.9, 1, -0.9 - gap / 2), Disc(n, 0.9, 1, 0.9 + gap / 2));
+            IList<Vector3d>[] At(IList<Vector3d>[] c, double z) => c.Select(l => (IList<Vector3d>)l.Select(p => new Vector3d(p.x, p.y, z)).ToList()).ToArray();
+            var s = merge ? new List<IList<Vector3d>[]> { At(two, 0), At(big, 1) } : new List<IList<Vector3d>[]> { At(big, 0), At(two, 1) };
+            if (inner) {    // the two discs on an inner slice of the stack
+                if (merge) s.Insert(0, At(two, -1)); else s.Add(At(two, 2));
+            }
+            return Slices(s.ToArray());
+        }
+
+        static double AreaInPlane(DMesh3 m, double z, double tolerance) => m.TriangleIndices().Where(t => {
+            var i = m.GetTriangle(t);
+            return new[] { i.a, i.b, i.c }.All(v => Math.Abs(m.GetVertex(v).z - z) <= tolerance);
+        }).Sum(t => m.GetTriArea(t));
+
+        [Theory]
+        [InlineData(16, 0.6, false, false)]
+        [InlineData(16, 0.2, false, false)]
+        [InlineData(13, 0.2, false, false)]
+        [InlineData(24, 0.1, false, false)]
+        [InlineData(8, 0.4, false, false)]
+        [InlineData(16, 0.6, false, true)]
+        [InlineData(16, 0.6, true, false)]
+        [InlineData(16, 0.6, true, true)]
+        public void ARoof_AddsNoFaceInASlicePlane(int n, double gap, bool merge, bool inner)
+        {
+            var slices = CloseDiscs(n, gap, merge, inner);
+            var old = Loft(slices, ledge: false);
+            var r = Loft(slices);
+            ContourLoftStackHolesTests.AssertClean(old, 2);
+            ContourLoftStackHolesTests.AssertClean(r, 2);
+            ContourLoftStackHolesTests.AssertBoundaryIsTheInput(slices, r.Mesh);
+            Assert.True(r.Mesh.VertexCount > old.Mesh.VertexCount);
+            foreach (double z in slices.Select(sl => sl[0][0].z))
+                Assert.Equal(AreaInPlane(old.Mesh, z, 0), AreaInPlane(r.Mesh, z, 0), 9);
+        }
+
+        [Fact]
+        public void ARoof_AddsNoFaceInASlicePlane_WithThreeContoursAroundOneGap()
+        {
+            // one triangle of the mesher with a corner on each of three discs: all three of its edges are split
+            IList<Vector3d> At(double angle) => Disc(8, 0.9, 1, 1.15 * Math.Cos(angle), 1.15 * Math.Sin(angle));
+            var slices = Slices(Sl(Disc(24, 3, 0)), Sl(At(0.1), At(0.1 + 2 * Math.PI / 3), At(0.1 + 4 * Math.PI / 3)));
+            var old = Loft(slices, ledge: false, mesher: new QualityMesh2 { MinAngle = 0 });
+            var r = Loft(slices, mesher: new QualityMesh2 { MinAngle = 0 });
+            ContourLoftStackHolesTests.AssertClean(r, 2);
+            Assert.True(r.Mesh.VertexCount > old.Mesh.VertexCount);
+            Assert.Equal(AreaInPlane(old.Mesh, 1, 0), AreaInPlane(r.Mesh, 1, 0), 9);
+        }
+
+        [Fact]
+        public void ARoof_CutsNoNotchIntoTheContourAroundIt()
+        {
+            // a long tip of the outer contour, away from the discs, on an inner slice: the mesher puts triangles with all corners on it
+            IList<Vector3d> Outer(double z) => new[] { (-4.0, -2.0), (4.0, -2.0), (6.0, -1.5), (7.0, 0.0), (6.0, 1.5), (4.0, 2.0), (-4.0, 2.0) }
+                .Select(p => new Vector3d(p.Item1, p.Item2, z)).ToList();
+            var slices = Slices(Sl(Outer(-1)), Sl(Outer(0)), Sl(Disc(12, 0.8, 1, -1.8), Disc(12, 0.8, 1, 1.8)));
+            var old = Loft(slices, ledge: false);
+            var r = Loft(slices, mesher: new QualityMesh2 { MinAngle = 0 });
+            ContourLoftStackHolesTests.AssertClean(r, 2);
+            Assert.True(r.Mesh.VertexCount > old.Mesh.VertexCount);
+            Assert.Equal(AreaInPlane(old.Mesh, 0, 0), AreaInPlane(r.Mesh, 0, 0), 9);
+        }
+
+        [Fact]
+        public void ARoof_AddsNoFaceInASlicePlane_UnderSimilarities()
+        {
+            var slices = CloseDiscs(16, 0.6, merge: false, inner: false);
+            var reference = Loft(slices).Mesh;
+            foreach (var s in Similarity.All()) {
+                var moved = Slices(slices.Select(sl => sl.Select(c => (IList<Vector3d>)c.Select(s.Apply).ToList()).ToArray()).ToArray());
+                var r = Loft(moved);
+                Assert.True(r.Status == ContourLoftStackStatus.Success, s.Name + ": " + r.Status + " " + r.Reason);
+                var back = r.Mesh.VertexIndices().Select(v => s.Inverse(r.Mesh.GetVertex(v))).ToList();
+                if (s.IsExact) {
+                    Assert.Equal(reference.VertexIndices().Select(v => reference.GetVertex(v)), back);
+                    Assert.Equal(reference.TriangleIndices().Select(reference.GetTriangle), r.Mesh.TriangleIndices().Select(r.Mesh.GetTriangle));
+                }
+                // no face of the top plane beyond the two discs
+                double top = AreaInPlane(r.Mesh, s.Apply(slices[1][0][0]).z, 1e-6 * s.Scale) / (s.Scale * s.Scale);
+                if (s.Rotation.EpsilonEqual(Matrix3d.Identity, 0))
+                    Assert.Equal(2 * 0.5 * 16 * 0.81 * Math.Sin(2 * Math.PI / 16), top, 4);   // UTM coordinates round to about 1e-9
+            }
+        }
+
         [Fact]
         public void TheSaddleMesher_IsUsed()
         {
             var slices = Contained()["1 to 2"];
             int inputCount = slices.Sum(sl => sl.Sum(c => c.Count));
-            // without refinement the roof has no vertex of its own (the crotch is then flat at the upper plane, but valid)
+            // without refinement the roof's own vertices are only the midpoints that lift its flat triangles off the slice plane
             var plain = Loft(slices, mesher: new QualityMesh2 { MinAngle = 0 });
             ContourLoftStackHolesTests.AssertClean(plain, 2);
             // CapEnds adds cap vertices of its own only with a refining cap mesher; the default caps do not
-            Assert.Equal(inputCount, plain.Mesh.VertexCount);
+            Assert.InRange(plain.Mesh.VertexCount, inputCount + 1, Loft(slices).Mesh.VertexCount);
             var fine = Loft(slices, mesher: new QualityMesh2 { MinAngle = 28 });
             ContourLoftStackHolesTests.AssertClean(fine, 2);
             Assert.True(fine.Mesh.VertexCount > Loft(slices).Mesh.VertexCount);
