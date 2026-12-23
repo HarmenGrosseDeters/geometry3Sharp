@@ -198,6 +198,36 @@ namespace geometry3Sharp.Tests
 
         static int Env(string name, int fallback) => int.TryParse(Environment.GetEnvironmentVariable(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) ? v : fallback;
 
+        /// <summary>
+        /// walls thinner than the rounding's bound: the repair may remove them, and what they enclosed must go too (#3609). A result
+        /// that says it is clean is closed and its own union in exact arithmetic (no overlap, nothing inside out)
+        /// </summary>
+        [Fact]
+        public void ThinHollowSolids_ACleanResultIsASolid()
+        {
+            var faults = new List<string>();
+            int clean = 0, removed = 0;
+            for (int seed = 0; seed < 500; ++seed) {
+                DMesh3[] solids = BooleanManySolidsCases.Make("thin", seed, out string note);
+                Ops op = new[] { Ops.Union, Ops.Difference, Ops.Intersection }[seed % 3];
+                ExactMeshBoolean b = Run(solids, null, op, false);
+                if (!b.RoundingClean) continue;
+                ++clean;
+                if (b.Rounding.RemovedComponents > 0) ++removed;
+                DMesh3 m = b.Result;
+                if (m.TriangleCount == 0) continue;
+                string fault = Closed(m);
+                if (fault == "") {
+                    ExactMeshBoolean u = Run(new[] { m, m }, null, Ops.Union, true);
+                    fault = SurfaceFingerprint.Difference(SurfaceFingerprint.Of(u.Result, u.ResultExactVertices), SurfaceFingerprint.Of(m));
+                }
+                if (fault != "") faults.Add($"thin {seed} ({note}) {op}: {fault}");
+            }
+            output.WriteLine($"{clean} clean, {removed} of them with a removed part, {faults.Count} wrong");
+            Assert.True(clean >= 450 && removed >= 20, $"{clean} clean, {removed} with a removed part");
+            Assert.Equal("", string.Join("\n", faults.Take(5)));
+        }
+
         // ---- chains: the rounded result of a step is the input of the next
 
         string RunChain(int seed, int most)
