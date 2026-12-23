@@ -58,17 +58,18 @@ namespace LigniteDesktop
             double gs = Vector2.Distance(from, to) < 3f ? 0.0 : TerrainPlanner.MaxGradeDeg(s, straight);
             if (gs <= limit) { Set(result, straight, gs); return result; }
 
+            // only the grid is under the lock: an abandoned search gives it up at its next cancellation check
+            int start, goal;
+            List<Vector2> toNear90 = null, found = null;
+            double foundGrade = 0.0;
+            bool anyPath = false;
+            var end = from;
+            double Tan(double factor) => Math.Tan(maxSlopeDeg * factor * Math.PI / 180.0);
             lock (_sync) {
                 Update(s, ct);
-                int start = NodeAt(from), goal = NodeAt(to);
-                double Tan(double factor) => Math.Tan(maxSlopeDeg * factor * Math.PI / 180.0);
+                start = NodeAt(from); goal = NodeAt(to);
 
-                // the factors of TerrainPlanner.Plan; a smaller factor only removes moves, so it is only tried after a search that found a path
                 int near90 = start;
-                List<Vector2> toNear90 = null;   // without a route: the path at 0.9 to the goal, or to the reached node closest to it
-                List<Vector2> found = null;
-                double foundGrade = 0.0;
-                bool anyPath = false;
                 bool anyPathAt90 = true;
                 // the factors of TerrainPlanner.Plan, then the limit itself before saying no (every finished route is measured against the limit)
                 foreach (double factor in new[] { 0.9, 0.8, 0.7, 1.0 }) {
@@ -78,7 +79,10 @@ namespace LigniteDesktop
                     for (int round = 0; round < MaxRepairs; ++round) {
                         var nodes = Search(start, goal, Tan(factor), banned, ct, out int near, out var toNear);
                         if (factor == 0.9 && round == 0) { near90 = near; toNear90 = nodes ?? toNear; anyPathAt90 = nodes != null; }
-                        if (nodes == null) break;
+                        if (nodes == null) {
+                            if (round == 0 && factor < 0.9) anyPathAt90 = false;   // no path even before a ban: a smaller factor has none either
+                            break;
+                        }
                         anyPath = true;
                         var path = TerrainPlanner.FinishRoute(s, from, to, nodes, Tan(factor), limit, out double g);
                         if (path != null) { found = path; foundGrade = g; break; }
@@ -87,34 +91,37 @@ namespace LigniteDesktop
                     }
                 }
 
-                // The 8 m nodes of this grid lie elsewhere than those of TerrainPlanner.Plan's window, and now and then only one of the two hits a narrow
-                // passage. Ask the planner too where that can matter: after a long detour, or when paths existed but no finished route kept the limit.
-                if (found != null ? TerrainPlanner.PathLength(found) > DetourRatio * Vector2.Distance(from, to) : anyPath) {
-                    var other = TerrainPlanner.Plan(s, from, to, maxSlopeDeg, out _, wide: false);
-                    if (other != null && (found == null || TerrainPlanner.PathLength(other) < TerrainPlanner.PathLength(found))) {
-                        found = other;
-                        foundGrade = TerrainPlanner.MaxGradeDeg(s, other);
-                    }
-                    ct.ThrowIfCancellationRequested();
-                }
-                if (found != null) { Set(result, found, foundGrade); return result; }
-
-                // offer the closest point only if driving there brings the machine noticeably nearer and the route there keeps the limit
-                var end = Position(near90);
-                if (toNear90 != null && Vector2.Distance(end, to) < Vector2.Distance(from, to) - 3 * Cell) {
-                    var path = TerrainPlanner.FinishRoute(s, from, end, toNear90, Tan(0.9), limit, out _);
-                    if (path != null) {
-                        result.NearestRoute = path;
-                        result.LengthM = TerrainPlanner.PathLength(path);
-                        result.GradeDeg = TerrainPlanner.MaxGradeDeg(s, path);
-                    }
-                }
-                if (result.NearestRoute == null) end = from;   // never claim a point the machine cannot be taken to
-                result.MissingM = Vector2.Distance(end, to);
-                result.MissingRiseM = s.SampleHeight(to.X, to.Y) - s.SampleHeight(end.X, end.Y);
-                result.BlockingGradeDeg = TerrainPlanner.MaxGradeDeg(s, TerrainPlanner.Resample(new List<Vector2> { end, to }, 6f));
-                return result;
+                end = Position(near90);
             }
+
+            // The 8 m nodes of this grid lie elsewhere than those of TerrainPlanner.Plan's window, and now and then only one of the two hits a narrow
+            // passage. Ask the planner too where that can matter: after a long detour, or when paths existed but no finished route kept the limit.
+            // (Not without any path: that keeps "no route" quick.)
+            ct.ThrowIfCancellationRequested();
+            if (found != null ? TerrainPlanner.PathLength(found) > DetourRatio * Vector2.Distance(from, to) : anyPath) {
+                var other = TerrainPlanner.Plan(s, from, to, maxSlopeDeg, out _, wide: false);
+                if (other != null && (found == null || TerrainPlanner.PathLength(other) < TerrainPlanner.PathLength(found))) {
+                    found = other;
+                    foundGrade = TerrainPlanner.MaxGradeDeg(s, other);
+                }
+                ct.ThrowIfCancellationRequested();
+            }
+            if (found != null) { Set(result, found, foundGrade); return result; }
+
+            // offer the closest point only if driving there brings the machine noticeably nearer and the route there keeps the limit
+            if (toNear90 != null && Vector2.Distance(end, to) < Vector2.Distance(from, to) - 3 * Cell) {
+                var path = TerrainPlanner.FinishRoute(s, from, end, toNear90, Tan(0.9), limit, out _);
+                if (path != null) {
+                    result.NearestRoute = path;
+                    result.LengthM = TerrainPlanner.PathLength(path);
+                    result.GradeDeg = TerrainPlanner.MaxGradeDeg(s, path);
+                }
+            }
+            if (result.NearestRoute == null) end = from;   // never claim a point the machine cannot be taken to
+            result.MissingM = Vector2.Distance(end, to);
+            result.MissingRiseM = s.SampleHeight(to.X, to.Y) - s.SampleHeight(end.X, end.Y);
+            result.BlockingGradeDeg = TerrainPlanner.MaxGradeDeg(s, TerrainPlanner.Resample(new List<Vector2> { end, to }, 6f));
+            return result;
         }
 
         const int MaxRepairs = 6;
