@@ -192,7 +192,8 @@ The faces there are cut and classified as without the core, and the checks of th
 
 **What can still differ from the path without the core.** Only with a gap in the polyhedra. A gap in the core is filled where that path refuses the offset, because the vertices of the gap are too near to the input. The result is right there. A part of the gap that lies outside the core's cells stays, between about 0.78 `d` (cells of `d / 8`) and `d`, as without the core. The distance check of the offset judges it, with its limit of 0.95 `d`.
 Known case: with one of 26 polyhedra taken away by hand, `Inward`, a lump of 0.08 by 0.13 by 0.09 `d` stays, its nearest vertex at 0.963 `d`. Its faces are faces that the polyhedra give.
-The widest one found: an ellipsoid with four inside polyhedra taken away, `DoubleSided`, keeps dents of up to 1.2 by 0.5 by 0.25 `d`, nearest point at 0.965 `d`, volume 4e-4 `d`³, where the path without the core refuses (0.53 `d`).
+The widest dents found: an ellipsoid with four inside polyhedra taken away, `DoubleSided`, keeps dents of up to 1.2 by 0.5 by 0.25 `d`, nearest point at 0.965 `d`, volume 4e-4 `d`³, where the path without the core refuses (0.53 `d`).
+The largest by volume: tips of miters of up to 0.08 `d`³, at 1.0 to 1.73 `d`, `DoubleSided`, that the complete offset does not have.
 
 **What the exact review found.** Four rounds took polyhedra away by hand, and each found a wrong `Success` that the check of that time let through:
 
@@ -228,7 +229,14 @@ A cancelled offset stops while the octree is built and in the check of the resul
 | 314587 | `Outward` 0.02 | 27.9 | 27.6 | 1.0 | 488,780 | 456,665 |
 | 1559370 | `Outward` 0.02 | 91.2 | 37.7 | 2.4 | 511,796 | 447,460 |
 
-Every mesh is the same bit for bit with and without the core, and the core was never given up. The check of the result takes 0.1 to 0.6 s of it. 314587 gains nothing: only 4 % of its triangles lie in the core (23 to 32 % in the first four rows, 17 % for 1559370).
+In these six every vertex is the same, in the same order, and the core was never given up. The check of the result takes 0.1 to 0.6 s of it. 314587 gains nothing: only 4 % of its triangles lie in the core (23 to 32 % in the first four rows, 17 % for 1559370).
+
+**On runners** (run 51284998461, registered on #2363, the 15 models of section 7, three modes, distances 0.02 and 0.05, 90 pairs without and with the core on the same machine):
+
+- 68 succeed, 10 are refused and 12 are empty, the same with and without the core. No violation of the sampling oracle, and the check never sent a boolean back.
+- Of the 68 meshes 62 are the same bit for bit. The other 6 are the same solid: in the 5 looked at so far the vertices are the same but numbered in another order, and in one of them two triangles share the other diagonal of a flat quad.
+- 1.3 times faster in the median of the 58 successes that take 5 s or more, 5.3 times at best (55448 `Inward` 0.02), 2,820 instead of 3,762 s in the sum. `Inward` 1.5, `DoubleSided` 1.35, `Outward` 1.05 (medians).
+- `Outward` 0.02 can lose: at most 1.1 s, where few triangles lie in the core (196196: 10.7 instead of 9.6 s).
 
 ## 8. Prior art and patents
 
