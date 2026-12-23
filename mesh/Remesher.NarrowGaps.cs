@@ -111,28 +111,35 @@ namespace g3
         }
 
         // vid is on a knife edge, where the two sides of a part meet at less than about 26 degrees (the rim of a flat lens, a trailing edge): the sides around
-        // it lie over each other, and the edge goes on at both ends. The second condition tells it from a vertex that was pushed over its neighbours, which
+        // it lie over each other, and the edge goes on at both ends, bent the same way. The second condition tells it from a vertex that was pushed over its neighbours, which
         // has the same ring, but whose neighbours lie in one sheet: smoothing has to move that one back
         public static bool MeasureOldKnife = false;     // MEASUREMENT BRANCH ONLY
         internal static bool on_knife_edge(DMesh3 mesh, int vid)
         {
             if (MeasureOldKnife || sides_overlap(mesh, vid) == false)
                 return false;
-            int n = 0;
+            int convex = 0, concave = 0;
             foreach (int eid in mesh.VtxEdgesFast(vid)) {
                 Index2i ev = mesh.GetEdgeV(eid);
-                if (is_folded_edge(mesh, eid) && sides_overlap(mesh, ev.a == vid ? ev.b : ev.a))
-                    n++;
+                int fold = folded_edge_side(mesh, eid);
+                if (fold == 0 || sides_overlap(mesh, ev.a == vid ? ev.b : ev.a) == false)
+                    continue;
+                if (fold > 0) convex++; else concave++;
             }
-            return n >= 2;
+            return convex >= 2 || concave >= 2;
         }
 
-        // the two triangles of an inner edge have nearly opposite normals
-        internal static bool is_folded_edge(DMesh3 mesh, int eid)
+        // 0 unless the two triangles of an inner edge have nearly opposite normals: then 1 at the outer edge of a thin part, -1 at the bottom of a narrow slit
+        // (0 too if all four vertices lie in one plane: that is a sheet folded onto itself)
+        static int folded_edge_side(DMesh3 mesh, int eid)
         {
             Index2i et = mesh.GetEdgeT(eid);
             Vector3d n0 = triangle_direction(mesh, et.a), n1 = triangle_direction(mesh, et.b);
-            return n0.Dot(n1) < CosKnifeEdge * n0.Length * n1.Length;
+            if (!(n0.Dot(n1) < CosKnifeEdge * n0.Length * n1.Length))
+                return 0;
+            Vector3d d = by_largest_component(mesh.GetVertex(mesh.GetEdgeOpposingV(eid).b) - mesh.GetVertex(mesh.GetEdgeV(eid).a));
+            double side = d.Dot(n0), limit = 1e-12 * d.Length * n0.Length;
+            return side < -limit ? 1 : side > limit ? -1 : 0;
         }
 
         static Vector3d triangle_direction(DMesh3 mesh, int tid)
