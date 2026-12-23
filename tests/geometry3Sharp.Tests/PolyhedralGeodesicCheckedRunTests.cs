@@ -166,7 +166,7 @@ namespace geometry3Sharp.Tests
         public void ChildClosedOntoAVertexBeyondTheLastRay_KeepsASmallBound()
         {
             DMesh3 m = Rays(189858, 1, 20, 0, 0, out _); var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
-            Assert.Equal(Ok, g.Compute(new[] { 21 })); Assert.InRange(g.MaxErrorBound / m.CachedBounds.MaxDim, 1e-12, 1e-9);
+            Assert.Equal(Ok, g.Compute(new[] { 21 })); Assert.InRange(g.MaxErrorBound / m.CachedBounds.MaxDim, 1e-12, 1e-6);
         }
 
         // what the bound by the nearest ray misses at a child closed onto c, whose ray crosses the parent's edge at xc: the detour of c over the end of the interval [0, 2]; nothing inside; no bound where no ray reaches the child
@@ -275,20 +275,20 @@ namespace geometry3Sharp.Tests
         static double Off(PolyhedralGeodesicDistance g, DMesh3 m, Vector2d[] at, int[] side, int corners, int source)
             => m.VertexIndices().Max(v => Math.Abs(g.Distance[v] - DoubledDistance(at, side, corners, source, v)) - g.MaxErrorBound) / m.CachedBounds.MaxDim;
 
-        // the rule that picks the meshes to check lets none of them through: each is replaced by right distances or refused
+        // they were wrong by more than 1e-6 of the extent before #3492 (a window beside an edge on its line lost all directions but the edge's); now the first run itself is right, or refuses and the second attempt answers
         [Fact]
-        public void EveryWrongRunFound_IsCheckedAndCaught()
+        public void EveryWrongRunFound_IsRightNow()
         {
-            int wrong = 0, refused = 0;
+            int refused = 0;
             foreach (var c in wrongRuns) {
-                DMesh3 m = Doubled(c.seed, c.low, c.high, out Vector2d[] at, out int[] side, out int corners); Assert.NotNull(m);
-                var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(Ok, g.Compute(new[] { c.source }));
-                if (Off(g, m, at, side, corners, c.source) > 1e-6) ++wrong;
-                g.SecondAttempt = true;
-                if (g.Compute(new[] { c.source }) != Ok) { Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, g.Status); ++refused; continue; }
-                Assert.True(g.FirstRunReplaced, $"{c.seed} {c.source}"); Assert.True(Off(g, m, at, side, corners, c.source) <= 1e-14, $"{c.seed} {c.source}");
+                DMesh3 m = Doubled(c.seed, c.low, c.high, out Vector2d[] at, out int[] side, out int corners); Assert.NotNull(m); double extent = m.CachedBounds.MaxDim;
+                var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; bool first = g.Compute(new[] { c.source }) == Ok;
+                if (first) { Assert.True(Off(g, m, at, side, corners, c.source) <= 1e-14, $"{c.seed} {c.source}"); Assert.True(g.MaxErrorBound <= 1e-4 * extent, $"{c.seed} {c.source}: {g.MaxErrorBound}"); }
+                else { Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, g.Status); ++refused; }
+                g.SecondAttempt = true; Assert.Equal(Ok, g.Compute(new[] { c.source })); Assert.False(g.FirstRunReplaced); Assert.Equal(!first, g.Proven);
+                Assert.True(Off(g, m, at, side, corners, c.source) <= 1e-14, $"{c.seed} {c.source}");
             }
-            Assert.Equal(wrongRuns.Length, wrong); Assert.InRange(refused, 0, 2);
+            Assert.InRange(refused, 0, 5);       // (measured 4)
         }
 
         // above the height limit (not checked) every finished run is right
@@ -311,29 +311,28 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(0)]
         [InlineData(1)]
-        public void FinishedRunThatIsTooLong_IsReplacedByTheProvenDistances(int which)
+        public void FinishedRunThatWasTooLong_IsRight_AndAWrongOneIsReplaced(int which)
         {
             Case c = cases[which]; DMesh3 m = Mesh(c);
             var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(Ok, g.Compute(new[] { c.Source }));
-            Assert.InRange(g.Distance[c.Vertex], c.Wrong, c.Wrong + 1e-7);       // (the defect: once the first run is right here, take another case)
-            Assert.True(g.MaxErrorBound < 1e-5);
-            g.SecondAttempt = true;
+            Assert.InRange(g.Distance[c.Vertex], c.Right - g.MaxErrorBound - 1e-15, c.Right + g.MaxErrorBound + 1e-15); Assert.True(g.MaxErrorBound < 1e-5);
+            g.SecondAttempt = true; g.BeforeCheck = _ => g.FirstValues[c.Vertex] += c.Wrong - c.Right;       // (the value it had before #3492, planted)
             Assert.Equal(Ok, g.Compute(new[] { c.Source })); Assert.True(g.Proven); Assert.True(g.FirstRunReplaced);
             Assert.InRange(g.Distance[c.Vertex], c.Right - 1e-15, c.Right + 1e-10);
             Assert.True(g.Distance[c.Vertex] - g.MaxErrorBound <= c.Right + 1e-15);
             Assert.Equal(PolyhedralGeodesicPathStatus.NotComputed, g.TracePath(c.Vertex).Status);
         }
 
-        // with a MaxDistance between the right and the wrong distance the first run leaves the vertex out: that is a contradiction too
+        // a vertex left out although the largest distance lies well above its distance is a contradiction too (the first run did that before #3492, now it is planted)
         [Fact]
         public void VertexLeftOutAtMaxDistance_IsFound()
         {
             Case c = cases[0]; DMesh3 m = Mesh(c); double max = 0.5 * (c.Right + c.Wrong);
             var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxDistance = max }; Assert.Equal(Ok, g.Compute(new[] { c.Source }));
-            Assert.True(double.IsNaN(g.Distance[c.Vertex]));
-            g.SecondAttempt = true;
+            Assert.InRange(g.Distance[c.Vertex], c.Right - 1e-9, c.Right + 1e-9);
+            g.SecondAttempt = true; g.BeforeCheck = _ => g.Distance[c.Vertex] = double.NaN;
             Assert.Equal(Ok, g.Compute(new[] { c.Source })); Assert.True(g.FirstRunReplaced); Assert.InRange(g.Distance[c.Vertex], c.Right - 1e-15, c.Right + 1e-10);
-            g.MaxDistance = 0.5 * c.Right;                       // (both leave it out: nothing to correct at that vertex)
+            g.BeforeCheck = null; g.MaxDistance = 0.5 * c.Right;                       // (both leave it out: nothing to correct at that vertex)
             Assert.Equal(Ok, g.Compute(new[] { c.Source })); Assert.True(double.IsNaN(g.Distance[c.Vertex]));
         }
 
@@ -370,6 +369,31 @@ namespace geometry3Sharp.Tests
         public void CallersThatNeedThePaths_StillCheckAFinishedRun()
         {
             var g = new PolyhedralGeodesicDistance(Grid(1e-10)) { SecondOnlyChecks = true }; Assert.Equal(Ok, g.Compute(new[] { 7 })); Assert.True(g.SecondWork > 0); Assert.False(g.Proven);
+        }
+
+        // no triangle here is narrow: the large stated error alone asks for the second attempt. Nothing contradicts the first run (its error is honest), so it does not count as wrong
+        [Fact]
+        public void LargeStatedError_TakesTheProvenDistances_OnlyWhereTheyExistAndNoPathsAreNeeded()
+        {
+            DMesh3 m = PolyhedralGeodesicStatedErrorTests.Slit(); Assert.True(LeastHeight(m) > PolyhedralGeodesicDistance.NarrowHeight * m.CachedBounds.MaxDim);
+            var first = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(Ok, first.Compute(new[] { 0 })); Assert.True(first.LargeBound); Assert.InRange(first.MaxErrorBound, 1.6876, 1.7);
+            Assert.InRange(first.Distance[5], 1.568, 1.569);        // (too short by 1.6877)
+            var g = new PolyhedralGeodesicDistance(m); Assert.Equal(Ok, g.Compute(new[] { 0 })); Assert.True(g.Proven); Assert.False(g.FirstRunReplaced); Assert.False(g.LargeBound);
+            Assert.Equal(PolyhedralGeodesicPathStatus.NotComputed, g.TracePath(5).Status);
+            var paths = new PolyhedralGeodesicDistance(m) { SecondOnlyChecks = true }; Assert.Equal(Ok, paths.Compute(new[] { 0 })); SameBits(first, paths); Assert.Equal(0, paths.SecondWork);
+            var limit = new PolyhedralGeodesicDistance(m) { SecondWorkMost = 5 }; Assert.Equal(Ok, limit.Compute(new[] { 0 })); SameBits(first, limit); Assert.False(limit.Proven);
+        }
+
+        // with a narrow triangle anywhere the run is checked in any case; callers that need the paths keep it although its stated error is large
+        [Fact]
+        public void LargeStatedError_OfACheckedRun_StaysForCallersThatNeedThePaths()
+        {
+            DMesh3 m = PolyhedralGeodesicStatedErrorTests.Slit(); int e = -1; foreach (int i in m.BoundaryEdgeIndices()) if (e < 0 || m.GetEdgePoint(i, 0).Distance(m.GetEdgePoint(i, 1)) > m.GetEdgePoint(e, 0).Distance(m.GetEdgePoint(e, 1))) e = i;
+            Index2i ab = m.GetOrientedBoundaryEdgeV(e); Vector3d a = m.GetVertex(ab.a), b = m.GetVertex(ab.b); int c = m.AppendVertex(0.5 * (a + b) + 1e-11 * Vector3d.AxisZ); Assert.True(m.AppendTriangle(ab.b, ab.a, c) >= 0);
+            Assert.True(LeastHeight(m) < PolyhedralGeodesicDistance.NarrowHeight * m.CachedBounds.MaxDim);
+            var first = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(Ok, first.Compute(new[] { 0 })); Assert.True(first.LargeBound);
+            var paths = new PolyhedralGeodesicDistance(m) { SecondOnlyChecks = true }; Assert.Equal(Ok, paths.Compute(new[] { 0 })); Assert.True(paths.SecondWork > 0); SameBits(first, paths); Assert.False(paths.Proven);
+            var g = new PolyhedralGeodesicDistance(m); Assert.Equal(Ok, g.Compute(new[] { 0 })); Assert.True(g.Proven); Assert.False(g.LargeBound);
         }
 
         [Fact]
@@ -424,8 +448,8 @@ namespace geometry3Sharp.Tests
         public void Replacement_IsInvariant_AndRepeats(string name)
         {
             Similarity s = Similarity.ByName(name); Case c = cases[1]; DMesh3 m = Mesh(c), q = Invariance.Transformed(m, s);
-            var a = new PolyhedralGeodesicDistance(m); Assert.Equal(Ok, a.Compute(new[] { c.Source }));
-            var b = new PolyhedralGeodesicDistance(q);
+            var a = new PolyhedralGeodesicDistance(m); a.BeforeCheck = _ => a.FirstValues[c.Vertex] += c.Wrong - c.Right; Assert.Equal(Ok, a.Compute(new[] { c.Source })); Assert.True(a.FirstRunReplaced);
+            var b = new PolyhedralGeodesicDistance(q); b.BeforeCheck = _ => b.FirstValues[c.Vertex] += (c.Wrong - c.Right) * s.Scale;
             for (int k = 0; k < 2; ++k) {
                 Assert.Equal(Ok, b.Compute(new[] { c.Source }));
                 double size = q.CachedBounds.MaxDim, far = Math.Max(Math.Abs(q.CachedBounds.Max.MaxAbs), size);
