@@ -294,7 +294,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void EmptyInput_AndACancel_AreNotMeasured()
+        public void EmptyInput_AndACancel_AreNotMeasured_TheCancelledMarkKeepsTheSuccess()
         {
             var empty = new MeshRobustRepair(new DMesh3()) { MarkLostSurface = true };
             empty.Apply();
@@ -304,8 +304,9 @@ namespace geometry3Sharp.Tests
             // (ResultPath is set just before the mark; every stage before it runs to its end)
             var r = new MeshRobustRepair(BoxWithFin(1)) { MarkLostSurface = true };
             r.CancelF = () => r.ResultPath != MeshRobustRepair.ResultPaths.None;
-            Assert.False(r.Apply());
+            Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal("", r.ResultReason);
+            Assert.Equal(Bits(Run(BoxWithFin(1), mark: false).Mesh), Bits(r.Mesh));
             Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
             Assert.True(double.IsNaN(r.LostSurfaceShare));
         }

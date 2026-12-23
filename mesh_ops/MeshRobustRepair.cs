@@ -505,7 +505,7 @@ namespace gs
         /// It says that surface is gone, not what is right, and does not make Apply() false. An open sheet or a fin that a
         /// solid cannot keep has a flag of its own, Losses.OpenSurface. It does not see a loss below LostSurfaceMarkShare, a filled hollow, nor added volume. Costs a
         /// copy of the input and a report of its own, for the input's triangles that are not in the result unchanged.
-        /// Cancelling (CancelF) during it makes Apply() false, as in any stage
+        /// Cancelling (CancelF) during it ends the mark only: Apply() keeps its value, LostSurfaceShare is NaN
         /// </summary>
         public bool MarkLostSurface = true;
         /// <summary> MarkLostSurface: the distance beyond which surface counts as lost, relative to the diagonal of the input's largest part (components whose boxes meet) </summary>
@@ -1163,8 +1163,7 @@ namespace gs
                 end_phase("lost_area");
             }
             if (MarkLostSurface && lostAreaInput != null && (ok || ResultPath != ResultPaths.None)) {
-                if (mark_lost_surface(lostAreaInput, Mesh) == false)
-                    ok = false;
+                mark_lost_surface(lostAreaInput, Mesh);      // (a cancel ends the mark only: the result is complete, and its success does not depend on the note)
                 end_phase("lost_surface");
             }
             return ok;
@@ -1179,18 +1178,16 @@ namespace gs
             ResultLosses = Losses.None;
         }
 
-        // MarkLostSurface, in the working frame (a share does not depend on it). false if cancelled
-        bool mark_lost_surface(DMesh3 input, DMesh3 result)
+        // MarkLostSurface, in the working frame (a share does not depend on it). Cancelled: not measured
+        void mark_lost_surface(DMesh3 input, DMesh3 result)
         {
             double tol = LostSurfaceMarkTolerance * MeshRepairMetrics.LargestPartDiagonal(input);
             // (nothing to measure, or coordinates that are not finite: not marked, and LostSurfaceShare says that it was not measured)
             if (input.TriangleCount == 0 || !(tol > 0 && tol < double.PositiveInfinity))
-                return true;
+                return;
             MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF, true, Math.Max(tol, stage_term()));
-            if (rep == null)
-                return false;
-            if (!(rep.InputArea > 0 && rep.InputArea < double.PositiveInfinity))
-                return true;
+            if (rep == null || !(rep.InputArea > 0 && rep.InputArea < double.PositiveInfinity))
+                return;
             LostSurfaceShare = (rep.LostOutsideArea - rep.MovedArea) / rep.InputArea;
             LostOpenSurfaceShare = rep.LostOpenArea / rep.InputArea;
             double solid = LostSurfaceShare - LostOpenSurfaceShare;
@@ -1201,7 +1198,6 @@ namespace gs
             // (both small, together above the limit: the larger one)
             if (LostSurfaceShare > LostSurfaceMarkShare && ResultLosses == Losses.None)
                 ResultLosses |= solid >= LostOpenSurfaceShare ? Losses.OuterSurface : Losses.OpenSurface;
-            return true;
         }
 
         // MeasureLostArea (MeshRobustRepairLostArea), in the working frame: the tolerance from the stage of the result, the lengths back to the caller's
