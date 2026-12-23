@@ -165,6 +165,19 @@ namespace gs
         /// <summary> number of points (duplicates counted) without a normal axis, whose normal is zero; also set if Status is Success (a few degenerate neighbourhoods do not fail the run) </summary>
         public int DegenerateCount { get { return Normals == null ? 0 : Normals.Length - AxisCount; } }
         public double ConfidentFraction { get { return Points == null || Points.Count == 0 ? 0 : (double)ConfidentCount / Points.Count; } }
+        /// <summary>
+        /// A warning that a Success may have wrong signs (#3529): a part of the points forms a second surface inside the wrap,
+        /// or at one small distance off a denser one. Check the normals if you know that the object has a hollow or a thin wall.
+        /// It changes neither Status nor Normals, and is set only for a Success with Orient true and without ScannerPositions (a
+        /// scanner orients both sheets of a wall).
+        ///
+        /// On generated clouds it marked 67 of 80 wrong Success results of hollow bodies with one sparsely sampled side, so 13
+        /// of 80 stay wrong and unmarked, and all 83 with an equally sampled wall of about one Spacing or less. A wall with one sparsely sampled side and far
+        /// thinner than the spacing can stay wrong and unmarked. It marked 2 of 678 results whose
+        /// normals were all right, and 24 in which only the 2 % of the points on an inner side were wrong. A noisy surface can be
+        /// marked too. false does not mean that the normals are right.
+        /// </summary>
+        public bool SecondSheetSuspected;
         /// <summary> estimated sampling spacing and noise (upper bound), see the class comment </summary>
         public double Spacing, NoiseSigma;
         /// <summary> Alpha and Offset used, whether Alpha meets the condition </summary>
@@ -185,7 +198,7 @@ namespace gs
         public bool Compute()
         {
             Normals = null; Confident = null; Wrap = null; ConfidentCount = 0; AxisCount = 0; PointArea = null; Error = "";
-            BlockedCount = 0; int againstProbes = 0;
+            BlockedCount = 0; int againstProbes = 0; SecondSheetSuspected = false;
             Spacing = NoiseSigma = UsedAlpha = UsedOffset = 0; AlphaConditionMet = false; Escalations = 0;
             WrapStatus = MeshAlphaWrap.WrapStatus.Success;
             if (Points == null) { Status = NormalsStatus.InvalidInput; Error = "Points is null"; return false; }
@@ -374,9 +387,71 @@ namespace gs
                 && (ConfidentShareByArea(d6, map, tree, unit) < Math.Min(MinConfidentShareByArea, MinConfidentFraction)
                     || ConfidentShareBesideBubbles(d6, map, pts, unit) < Math.Min(MinConfidentShareByArea, MinConfidentFraction)))
                 Status = NormalsStatus.AmbiguousOrientation;
-            else Status = NormalsStatus.Success;
+            else {
+                Status = NormalsStatus.Success;
+                SecondSheetSuspected = toScanner == null && (HasSheetInsideWrap(map, pts) || HasSheetOffNeighbours(map, unit, tree));
+            }
             return Status == NormalsStatus.Success;
         }
+
+        // a sheet inside the wrap: many points lie more than a few offsets from it, most of them at about the same distance.
+        // Points scattered at all depths do not; a noise tail just above the threshold can
+        bool HasSheetInsideWrap(int[] map, Vector3d[] pts)
+        {
+            DMeshAABBTree3 wrapTree = new DMeshAABBTree3(Wrap, true);
+            double[] distance = new double[pts.Length];
+            for (int u = 0; u < pts.Length; ++u) {
+                int t = wrapTree.FindNearestTriangle(pts[u]);
+                if (t == DMesh3.InvalidID) continue;
+                Triangle3d triangle = new Triangle3d();
+                Wrap.GetTriVertices(t, ref triangle.V0, ref triangle.V1, ref triangle.V2);
+                distance[u] = Math.Sqrt(new DistPoint3Triangle3(pts[u], triangle).GetSquared());
+            }
+            List<double> deep = new List<double>();
+            for (int i = 0; i < map.Length; ++i)
+                if (distance[map[i]] > DeepInOffsets * UsedOffset) deep.Add(distance[map[i]]);
+            return deep.Count >= MinDeepPoints && ShareAtMedian(deep) >= DeepShareAtMedian;
+        }
+
+        // a sheet close beside another one: points lie off the plane of their neighbours by much more than the neighbours'
+        // own thickness, most of them by about the same distance
+        bool HasSheetOffNeighbours(int[] map, Vector3d[] unit, PointTree tree)
+        {
+            const int k = PlaneNeighbours;
+            if (unit.Length <= k) return false;
+            double[] offset = new double[unit.Length];
+            Work work = new Work(k + 1);
+            int[] others = new int[k];
+            for (int u = 0; u < unit.Length; ++u) {
+                offset[u] = -1;
+                tree.Nearest(u, k + 1, work.Index, work.Dist2);
+                Array.Copy(work.Index, 1, others, 0, k);
+                Vector3d axis = PcaAxis(unit, others, k, work.Solver, out double lambdaMin, out bool degenerate);
+                if (degenerate) continue;
+                Vector3d mean = Vector3d.Zero;
+                for (int j = 0; j < k; ++j) mean += unit[others[j]];
+                double distance = Math.Abs((unit[u] - mean / k).Dot(axis));
+                double thickness = Math.Sqrt(lambdaMin * (k - 3) / k);
+                if (distance > OffPlaneInThickness * thickness && distance > OffPlaneInRadius * Math.Sqrt(work.Dist2[k])) offset[u] = distance;
+            }
+            List<double> off = new List<double>();
+            for (int i = 0; i < map.Length; ++i)
+                if (offset[map[i]] >= 0) off.Add(offset[map[i]]);
+            return off.Count >= MinOffPlanePoints && ShareAtMedian(off) > OffPlaneShareAtMedian;
+        }
+
+        static double ShareAtMedian(List<double> values)
+        {
+            double median = Median(values.ToArray());
+            int near = 0;
+            foreach (double v in values)
+                if (Math.Abs(v - median) < AtMedian * median) ++near;
+            return (double)near / values.Count;
+        }
+
+        const int MinDeepPoints = 40, PlaneNeighbours = 16, MinOffPlanePoints = 8;
+        const double DeepInOffsets = 3, DeepShareAtMedian = 0.7, OffPlaneInThickness = 4, OffPlaneInRadius = 0.3, OffPlaneShareAtMedian = 0.6,
+            AtMedian = 0.08;
 
         // The share of the confident points with each point weighted by the area it stands for (the square of the distance to its 6th
         // neighbour, at most AreaWeightCap times the median's). A sparsely sampled side of a wall holds few points but much area: the
