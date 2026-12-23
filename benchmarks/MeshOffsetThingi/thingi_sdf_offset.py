@@ -160,6 +160,7 @@ def missing_table(rs):
     print("\n### Missing offset surface (#2623; not complete = a part is missing or not proven to be there)\n")
     print("| mode | fraction | Success | certified | near the offset only (certified before the check) | not complete | part > 0.5 d away | complete with RefineMissingSurface | then part > 0.5 d away | certified then | median time factor | max | peak MB before / then (max) |")
     print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    away = {str(r["id"]) for r in rs if (r.get("centre_over_extent") or 0) > 16}
     for m, f in sorted({(r["mode"], r["fraction"]) for r in succ}):
         x = [r for r in succ if (r["mode"], r["fraction"]) == (m, f)]
         bad = [r for r in x if not r["surface_complete"]]
@@ -171,6 +172,7 @@ def missing_table(rs):
               f"{far('missing_distance_over_d', bad)} | {sum(1 for r in bad if r.get('rm_surface_complete'))} | {sum(1 for v in after if v > 0.5)} | "
               f"{sum(1 for r in x if r.get('band_certified') or r.get('rm_band_certified'))} | {pct(t, .5) if t else 0:.1f} | {max(t) if t else 0:.1f} | "
               f"{max((r.get('peak_mb') or 0 for r in bad), default=0):.0f} / {max((r.get('rm_peak_mb') or 0 for r in bad), default=0):.0f} |")
+    print(f"\nModels far from the origin (centre beyond 16 extents, computed around the origin): {len(away)}")
 
 
 def _quantile(xs, q):
