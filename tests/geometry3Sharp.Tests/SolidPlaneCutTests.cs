@@ -627,6 +627,75 @@ namespace geometry3Sharp.Tests
             Assert.Equal(HalfKind.None, cut.KeptKind);
         }
 
+        static void AssertSameCut(SolidPlaneCut a, SolidPlaneCut b)
+        {
+            Assert.Equal(a.Status, b.Status);
+            Assert.Equal(a.Error, b.Error);
+            Assert.Equal(a.IsExact, b.IsExact);
+            Assert.Equal((a.KeptKind, a.RemovedKind, a.CutGroupID), (b.KeptKind, b.RemovedKind, b.CutGroupID));
+            foreach (var (x, y) in new[] { (a.Kept, b.Kept), (a.Removed, b.Removed) }) {
+                Assert.Equal(x == null, y == null);
+                if (x == null)
+                    continue;
+                Assert.Equal(x.Vertices(), y.Vertices());
+                Assert.Equal(x.Triangles(), y.Triangles());
+            }
+        }
+
+        // more planes than cores (in parallel) and one (serial): each cut is the one of its own object, also where it is refused
+        [Theory]
+        [InlineData(false, true)]
+        [InlineData(false, false)]
+        [InlineData(true, true)]
+        public void CutEach_IsTheSameAsOneByOne(bool one, bool both)
+        {
+            DMesh3 plate = Plate(), before = new DMesh3(plate);
+            var planes = DifficultPlanes(plate, one ? 1 : Math.Max(20, 2 * Environment.ProcessorCount), 8);
+            if (!one)
+                planes[3] = new KeyValuePair<Vector3d, Vector3d>(planes[3].Key, Vector3d.Zero);
+            Vector3d[] origins = planes.Select(p => p.Key).ToArray(), normals = planes.Select(p => p.Value).ToArray();
+            for (int run = 0; run < 2; ++run) {
+                SolidPlaneCut[] cuts = SolidPlaneCut.CutEach(plate, origins, normals, both);
+                Assert.Equal(planes.Count, cuts.Length);
+                for (int i = 0; i < cuts.Length; ++i) {
+                    var single = new SolidPlaneCut(plate, origins[i], normals[i]) { ComputeRemoved = both };
+                    Assert.Equal(!one && i == 3, !single.Compute());
+                    AssertSameCut(single, cuts[i]);
+                }
+                Assert.Equal(both, cuts[0].Removed != null);
+                if (!one)
+                    Assert.True(cuts.Any(c => c.IsExact) && cuts.Any(c => !c.IsExact));
+            }
+            Assert.True(plate.IsSameMesh(before, true));
+        }
+
+        // a list that throws at some indices, as a cut might
+        class Planes : IReadOnlyList<Vector3d>
+        {
+            public int[] Bad = { };
+            public int Count { get; set; }
+            public Vector3d this[int i] => Array.IndexOf(Bad, i) >= 0 ? throw new InvalidOperationException("plane " + i) : new Vector3d(0, 0, 1);
+            public IEnumerator<Vector3d> GetEnumerator() => throw new NotSupportedException();
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => throw new NotSupportedException();
+        }
+
+        [Fact]
+        public void CutEach_BadArguments()
+        {
+            DMesh3 box = Box(0, 0, 0, 1, 1, 2);
+            Assert.Throws<ArgumentNullException>(() => SolidPlaneCut.CutEach(box, null, new Vector3d[1]));
+            Assert.Throws<ArgumentNullException>(() => SolidPlaneCut.CutEach(box, new Vector3d[1], null));
+            Assert.Throws<ArgumentException>(() => SolidPlaneCut.CutEach(box, new Vector3d[1], new Vector3d[2]));
+            Assert.Empty(SolidPlaneCut.CutEach(box, new Vector3d[0], new Vector3d[0]));
+            Assert.Equal(CutStatus.InvalidInput, SolidPlaneCut.CutEach(null, new Vector3d[1], new[] { Vector3d.AxisZ })[0].Status);
+            foreach (int count in new[] { 2, 2 * Environment.ProcessorCount + 2 }) {
+                var error = Assert.Throws<InvalidOperationException>(() => SolidPlaneCut.CutEach(box,
+                    new Planes { Count = count, Bad = new[] { count - 1, 1 } }, new Planes { Count = count }));
+                Assert.Equal("plane 1", error.Message);
+            }
+            Assert.False(gParallel.SerialOnThisThread);
+        }
+
         [Fact]
         public void NormalOfAnyLength_GivesTheSameCut()
         {

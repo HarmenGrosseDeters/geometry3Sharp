@@ -92,6 +92,53 @@ namespace gs
             reset();
         }
 
+        /// <summary>
+        /// Cut mesh with many planes, each cut on its own from the whole mesh: result i is that of
+        /// new SolidPlaneCut(mesh, origins[i], normals[i]).Compute(), bit for bit, with its own Status. With at least as many planes as cores the cuts run in
+        /// parallel, each on one thread, else one after the other with their own parallel loops. All halves are in memory at the end;
+        /// computeRemoved = false leaves out the second ones. The mesh must not change meanwhile.
+        /// </summary>
+        /// <exception cref="ArgumentNullException">origins or normals is null</exception>
+        /// <exception cref="ArgumentException">origins and normals have different lengths</exception>
+        /// <exception cref="Exception">an exception thrown by a cut is rethrown after all cuts ran, the one of the lowest index</exception>
+        public static SolidPlaneCut[] CutEach(DMesh3 mesh, IReadOnlyList<Vector3d> origins, IReadOnlyList<Vector3d> normals, bool computeRemoved = true)
+        {
+            if (origins == null)
+                throw new ArgumentNullException(nameof(origins));
+            if (normals == null)
+                throw new ArgumentNullException(nameof(normals));
+            if (origins.Count != normals.Count)
+                throw new ArgumentException("origins and normals must have the same length", nameof(normals));
+            var cuts = new SolidPlaneCut[origins.Count];
+            var errors = new Exception[cuts.Length];
+            Action<int> one = (i) => {
+                try {
+                    cuts[i] = new SolidPlaneCut(mesh, origins[i], normals[i]) { ComputeRemoved = computeRemoved };
+                    cuts[i].Compute();
+                } catch (Exception e) {
+                    errors[i] = e;
+                }
+            };
+            if (cuts.Length >= Environment.ProcessorCount && cuts.Length > 1)
+                gParallel.ForRange(cuts.Length, (i) => {
+                    // (no parallel loops inside a parallel loop, as in ExactMeshBoolean.IntersectEach)
+                    bool serial = gParallel.SerialOnThisThread;
+                    gParallel.SerialOnThisThread = true;
+                    try {
+                        one(i);
+                    } finally {
+                        gParallel.SerialOnThisThread = serial;
+                    }
+                });
+            else
+                for (int i = 0; i < cuts.Length; ++i)
+                    one(i);
+            foreach (Exception e in errors)
+                if (e != null)
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e).Throw();
+            return cuts;
+        }
+
         void reset()
         {
             Kept = Removed = null;
