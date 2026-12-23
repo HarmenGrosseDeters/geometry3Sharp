@@ -766,6 +766,33 @@ class DocsOnly(unittest.TestCase):
         self.assertIn('else state=failure', text)
 
 
+class Z3PilotPaths(unittest.TestCase):
+    """.github/workflows/z3-pilot.yml runs when a source that a proof reads changes (2026-12-23: four such files started no run)"""
+
+    def test_every_source_of_a_proof_contract_starts_the_z3_run(self):
+        import glob
+        dirs = (r"(?:addons|approximation|benchmarks|color|comp_geom|containment|core|curve|distance|implicit|intersection|io|math|mesh|"
+                r"mesh_generators|mesh_ops|mesh_selection|parameterization|queries|shapes3|solvers|spatial|tools)")
+        sources = {}
+        for path in glob.glob(os.path.join(ROOT, "tools", "Z3Pilot", "*.py")):
+            if os.path.basename(path).startswith("test_"):
+                continue
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            # 'dir/File.cs' literals, and ROOT / 'dir' / 'File.cs'
+            found = re.findall(r"['\"](%s/[\w./-]+\.(?:cs|spec))['\"]" % dirs, text)
+            found += ["/".join(re.findall(r"'([\w.-]+)'", m)) for m in re.findall(r"ROOT((?:\s*/\s*'[\w.-]+')+)", text)]
+            for source in found:
+                if source.endswith((".cs", ".spec")):
+                    sources.setdefault(source, os.path.basename(path))
+        self.assertGreater(len(sources), 40)
+        with open(os.path.join(ROOT, ".github", "workflows", "z3-pilot.yml"), encoding="utf-8") as f:
+            paths = f.read().split("    paths:\n")[1].split("workflow_dispatch")[0]
+        patterns = [re.escape(p).replace(r"\*\*", ".*").replace(r"\*", "[^/]*") for p in re.findall(r"^\s*- '([^']+)'", paths, re.M)]
+        missing = [f"{s} (read by {by})" for s, by in sorted(sources.items()) if not any(re.fullmatch(p, s) for p in patterns)]
+        self.assertEqual([], missing)
+
+
 class Quick(unittest.TestCase):
     def _net48_builds_bytes(self):
         import io
