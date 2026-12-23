@@ -459,7 +459,7 @@ branching every 8 slices, 100 / 1000 vertices per contour, in `benchmarks/Contou
   contours are defensive: the mesher refuses or merges the same inputs (mutating the strict containment test or the edge-touch test
   keeps all tests green; the fallbacks they produce are pinned by `ContoursThatTouch_KeepTheBridgedComposite`).
 - **Measured** (`benchmarks/ContourLoftBenchmark -- saddle`, README): max dihedral at non-contour edges 41.9 -> 33.3 degrees (1 to 2),
-  55.2 -> 35.2 (1 to 3), 20.6 -> 13.2 (dissimilar r10 -> r2, r5), 41.9 -> 33.3 (the merge); 20-30 more vertices; the crotch of the
+  55.2 -> 36.6 (1 to 3), 20.6 -> 13.2 (dissimilar r10 -> r2, r5), 41.9 -> 33.3 (the merge); 16-30 more vertices; the crotch of the
   1 to 2 case at 0.85 of the slab (merge: 0.15), where the bridged composite has it at 1.0.
 - **Probe for 1c (not built): per-vertex heights for the cut groups.** The vertices of the pieces' loops at the intermediate plane,
   moved to the same distance-ratio height (clamped to [c, 1 - c]); `CapEnds` off, the vertices of the intermediate plane only:

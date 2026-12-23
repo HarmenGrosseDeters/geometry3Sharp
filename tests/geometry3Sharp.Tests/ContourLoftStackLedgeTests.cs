@@ -255,7 +255,7 @@ namespace geometry3Sharp.Tests
         {
             var slices = CloseDiscs(16, 0.6, merge: false, inner: false);
             var reference = Loft(slices).Mesh;
-            foreach (var s in Similarity.All()) {
+            foreach (var s in Similarity.All2D()) {
                 var moved = Slices(slices.Select(sl => sl.Select(c => (IList<Vector3d>)c.Select(s.Apply).ToList()).ToArray()).ToArray());
                 var r = Loft(moved);
                 Assert.True(r.Status == ContourLoftStackStatus.Success, s.Name + ": " + r.Status + " " + r.Reason);
@@ -266,9 +266,15 @@ namespace geometry3Sharp.Tests
                 }
                 // no face of the top plane beyond the two discs
                 double top = AreaInPlane(r.Mesh, s.Apply(slices[1][0][0]).z, 1e-6 * s.Scale) / (s.Scale * s.Scale);
-                if (s.Rotation.EpsilonEqual(Matrix3d.Identity, 0))
-                    Assert.Equal(2 * 0.5 * 16 * 0.81 * Math.Sin(2 * Math.PI / 16), top, 4);   // UTM coordinates round to about 1e-9
+                Assert.Equal(2 * 0.5 * 16 * 0.81 * Math.Sin(2 * Math.PI / 16), top, 4);   // UTM coordinates round to about 1e-9
             }
+        }
+
+        [Fact]
+        public void ARoofWithoutAFlatTriangle_IsUnchanged()
+        {
+            // the digest of this roof from before the midpoints were added: it has no triangle with all corners on one side
+            Assert.Equal("a08d03e8012201a7", ContourLoftStackHolesTests.Digest(Loft(Contained()["dissimilar"]).Mesh));
         }
 
         [Fact]
