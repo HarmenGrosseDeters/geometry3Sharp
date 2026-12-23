@@ -27,7 +27,53 @@ namespace gs
             out string error,
             double roundingMaxDisplacement = double.NaN,
             double roundingDegenerateArea = double.NaN)
+            => ExactPlaneCut(piece, normal, offset, out neg, out pos, out nonSplitting, out error, out _,
+                roundingMaxDisplacement, roundingDegenerateArea);
+
+        /// <summary>
+        /// As above; <paramref name="crossing"/> is how far the repair of thin triangles moved a vertex of a half out of the
+        /// convex hull of that half (0 if it did not).
+        /// </summary>
+        internal static bool ExactPlaneCut(
+            DMesh3 piece,
+            Vector3d normal,
+            double offset,
+            out DMesh3 neg,
+            out DMesh3 pos,
+            out bool nonSplitting,
+            out string error,
+            out double crossing,
+            double roundingMaxDisplacement = double.NaN,
+            double roundingDegenerateArea = double.NaN)
         {
+            // A vertex closer to the plane than MaxCutCrossing counts as on it. A cut almost through an earlier face otherwise leaves a hair of
+            // that thickness on one half, and every later cut of the half meets the hair and fails or splits off dust.
+            double onPlane = piece == null || piece.TriangleCount == 0 ? 0.0 : MaxCutCrossing * UsedBounds(piece).DiagonalLength * normal.Length;
+            bool ok = ExactPlaneCut(piece, normal, offset, onPlane, out bool snapped, out neg, out pos, out nonSplitting, out error, out crossing,
+                roundingMaxDisplacement, roundingDegenerateArea);
+            if (ok || !snapped || nonSplitting)
+                return ok;
+            return ExactPlaneCut(piece, normal, offset, 0.0, out _, out neg, out pos, out nonSplitting, out error, out crossing,
+                roundingMaxDisplacement, roundingDegenerateArea);
+        }
+
+        // onPlane: vertices with a smaller plane value are moved onto the plane in the combinatorics (not in space); snapped: there was one.
+        static bool ExactPlaneCut(
+            DMesh3 piece,
+            Vector3d normal,
+            double offset,
+            double onPlane,
+            out bool snapped,
+            out DMesh3 neg,
+            out DMesh3 pos,
+            out bool nonSplitting,
+            out string error,
+            out double crossing,
+            double roundingMaxDisplacement,
+            double roundingDegenerateArea)
+        {
+            snapped = false;
+            crossing = 0.0;
             neg = null;
             pos = null;
             nonSplitting = false;
@@ -144,6 +190,10 @@ namespace gs
                     BigInteger ev = EvalPlaneExact(p, pAx, pAy, pAz, pD, eGrid);
                     exactPlaneValCache[vid] = ev;
                     s = (sbyte)ev.Sign;
+                }
+                if (s != 0 && onPlane > 0.0 && Math.Abs(normal.Dot(p) - offset) <= onPlane) {
+                    s = 0;
+                    snapped = true;
                 }
 
                 side[vid] = s;
@@ -371,43 +421,95 @@ namespace gs
             neg = BuildHalfMesh(negTris, maxVertId, GetNodeDouble, out bool[] negOrig);
             pos = BuildHalfMesh(posTris, maxVertId, GetNodeDouble, out bool[] posOrig);
 
-            if (!EnsureCleanHalf(neg, negOrig, effMaxDisp, effDegenArea, out error)) {
+            if (!EnsureCleanHalf(ref neg, negOrig, effMaxDisp, effDegenArea, out double negBeyond, out error)) {
                 error = "neg half not clean: " + error;
                 return false;
             }
-            if (!EnsureCleanHalf(pos, posOrig, effMaxDisp, effDegenArea, out error)) {
+            if (!EnsureCleanHalf(ref pos, posOrig, effMaxDisp, effDegenArea, out double posBeyond, out error)) {
                 error = "pos half not clean: " + error;
                 return false;
             }
 
+            crossing = Math.Max(negBeyond, posBeyond);
             return true;
         }
 
-        static bool EnsureCleanHalf(DMesh3 half, bool[] isOrig, double maxDisp, double degenArea, out string error)
+        // Repairs the thin triangles of a half, first with moves that stay in its convex hull: the hulls of the two halves touch in the
+        // cut plane, and the hull of the piece touches those of its neighbours in the planes of earlier cuts, so a vertex pushed out
+        // of the hull makes hulls overlap there. If that leaves a defect, without this limit.
+        // beyondHull: how far a vertex of the result lies outside of the hull.
+        static bool EnsureCleanHalf(ref DMesh3 half, bool[] isOrig, double maxDisp, double degenArea, out double beyondHull, out string error)
         {
-            string reason = MeshRobustRepair.NotCleanReason(half, checkSelfIntersections: true);
-            if (string.IsNullOrEmpty(reason)) {
-                error = null;
+            beyondHull = 0.0;
+            error = null;
+            if (string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(half, checkSelfIntersections: true)))
+                return true;
+            double limit = 0.1 * MaxCutCrossing * half.CachedBounds.DiagonalLength;
+            Func<Vector3d, double> distance = DistanceBeyondHull(half);
+            if (distance != null) {
+                var kept = new DMesh3(half);
+                RepairHalf(kept, isOrig, maxDisp, degenArea, (v, p) => distance(p) <= limit);
+                if (KeepsVertices(kept, isOrig) && string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(kept, checkSelfIntersections: true))) {
+                    half = kept;
+                    return true;
+                }
+            }
+            RepairHalf(half, isOrig, maxDisp, degenArea, null);
+            error = MeshRobustRepair.NotCleanReason(half, checkSelfIntersections: true);
+            if (string.IsNullOrEmpty(error) && !KeepsVertices(half, isOrig))
+                error = "the repair removed a vertex of the piece";
+            if (!string.IsNullOrEmpty(error))
+                return false;
+            error = null;
+            if (distance == null) {
+                beyondHull = double.PositiveInfinity;
                 return true;
             }
-            var repair = new MeshRoundingRepair(half) {
+            foreach (int vid in half.VertexIndices())
+                beyondHull = Math.Max(beyondHull, distance(half.GetVertex(vid)));
+            return true;
+        }
+
+        // Signed distance of a point to the farthest facet plane of the convex hull of the mesh (positive: outside); null if it has no hull.
+        static Func<Vector3d, double> DistanceBeyondHull(DMesh3 mesh)
+        {
+            var hull = new ConvexHull3(mesh) { BuildMesh = false, MergeCoplanarFaces = true };
+            if (!hull.Compute() || hull.HullFacets == null)
+                return null;
+            // (At the end of a rod thinner than about 2e-5 of its length HullPlanes has no plane: a vertex pushed out there is not reported,
+            // and the overlap test of the hulls has to find it.)
+            HullPlanes(hull, out List<Vector3d> normals, out List<double> offsets);
+            return p => {
+                double max = double.NegativeInfinity;
+                for (int i = 0; i < normals.Count; ++i)
+                    max = Math.Max(max, normals[i].Dot(p) - offsets[i]);
+                return max;
+            };
+        }
+
+        // The vertices of the piece stay in place, and a separate small part of the half is not a defect: a result without them has lost volume.
+        static bool KeepsVertices(DMesh3 half, bool[] isOrig)
+        {
+            for (int v = 0; v < isOrig.Length; ++v)
+                if (isOrig[v] && !half.IsVertex(v))
+                    return false;
+            return true;
+        }
+
+        static void RepairHalf(DMesh3 half, bool[] isOrig, double maxDisp, double degenArea, Func<int, Vector3d, bool> allowed)
+        {
+            new MeshRoundingRepair(half) {
                 SharedPositionsTouch = true,
+                RemoveTinyComponents = false,
                 FixedVertexF = v => v < isOrig.Length && isOrig[v],
                 ExactVertexF = v => v < isOrig.Length && isOrig[v],
+                AllowedPositionF = allowed,
                 FixedWhereCoarse = false,
                 UlpFactor = 0,
                 AbsoluteTolerance = 0,
                 MaxDisplacement = maxDisp,
                 DegenerateArea = degenArea
-            };
-            repair.Apply();
-            reason = MeshRobustRepair.NotCleanReason(half, checkSelfIntersections: true);
-            if (string.IsNullOrEmpty(reason)) {
-                error = null;
-                return true;
-            }
-            error = reason;
-            return false;
+            }.Apply();
         }
 
         static DMesh3 BuildHalfMesh(List<Index3i> tris, int origMaxVertId, Func<int, Vector3d> getPos, out bool[] isOrig)

@@ -1,0 +1,161 @@
+using System;
+using g3;
+
+namespace gs
+{
+    /// <summary>
+    /// What is wrong with a repair result against its input as given, without a reading of the input that could be wrong itself (MeshRobustRepair.apply_reported decides by it which of two readings gave the
+    /// better result): the larger of two shares.
+    /// - Surface: the area of the input farther than the tolerance from the result and outside its solid (MeshRobustRepairLostArea).
+    /// - Solid: of the points at random in the input's box with a winding number above 0.9 in size, those outside the result. The size, because an input can be inside out. A point outside
+    ///   the result counts only if at least half of 32 rays from it cross the input an odd number of times: between walls that run in mixed directions the winding number can be 1 where no
+    ///   solid is. Added to them the points inside the result with a winding number below 0.1 in size and at most a quarter of such rays: space that the result fills, eg a hollow.
+    /// - Where two solids that run the same way overlap, or between two walls of which one is inside the other, the winding number is 2 in size and the rays are even: a body in a body, or a hollow
+    ///   whose wall is the wrong way round. The input does not say which, so by itself a result lacks nothing there, empty or solid. But the full reading may not empty what the plain one has solid
+    ///   there: nestedSolid says where a result has to be solid, and one that has more than MaxShare of the solid empty there counts as lost (1), whatever it gains elsewhere.
+    /// </summary>
+    internal static class MeshRobustRepairLoss
+    {
+        /// <summary> a result with more than this share is not good enough </summary>
+        internal const double MaxShare = 0.01;
+        /// <summary> of two results that are both successes the second is taken if it has at most this part of the first one's share </summary>
+        internal const double ClearlyBetter = 0.75;
+        /// <summary> a success that lacks more than this share of the solid is refused where the other reading shows that a part is missing </summary>
+        internal const double ClearlyLost = 0.05;
+        const double Winding = 0.9, NestedWinding = 1.5, Empty = 0.1;
+        const int Points = 1 << 14, Block = 256, Rays = 32;
+        // (fewer wrong points say nothing: a point on the surface, of a solid that few points hit)
+        const int MinPoints = 3;
+
+        /// <summary> is a second result, a success with this loss, taken over the first one? Over a success only if it is clearly better, over a refusal (ok false) if it is good enough </summary>
+        internal static bool IsBetter(bool ok, double loss, double lossAgain)
+        {
+            return lossAgain <= (ok ? ClearlyBetter * loss : MaxShare);
+        }
+
+        /// <summary> nestedSolid for the second result: where the first one is solid, if that is a success; over a refusal everywhere, as closed shells that run the same way are read (#2609) </summary>
+        internal static Func<Vector3d, bool> HasToBeSolid(bool ok, DMesh3 first)
+        {
+            return ok ? MeshRepairMetrics.SolidInside(first) : (p) => true;
+        }
+
+        /// <summary>
+        /// the second reading refuses its result because a part that is inside out is lost: does that count for the first result too, a success that lacks this share of the solid (Solid without filled)? Only if it
+        /// clearly lacks something; else the refusal says more about the reading than about the result
+        /// </summary>
+        internal static bool RefusalStands(double lacking)
+        {
+            return lacking > ClearlyLost;
+        }
+
+        /// <summary>
+        /// does the input run inward as a whole: of the random points in its box with a winding number above 1/2 in size, less than a tenth have a positive one? Not by the signed volume: the
+        /// holes of an open input can turn its sign (78533 of Thingi10K: -9,787 against 7,591 points with 1 and 2,356 with -1)
+        /// </summary>
+        internal static bool RunsInward(DMesh3 given)
+        {
+            AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(given);
+            if (!(box.Volume > 0))
+                return false;
+            var tree = new DMeshAABBTree3(given, true);
+            tree.FastWindingNumber(box.Center);
+            var rnd = new Random(1);
+            int inward = 0, outward = 0;
+            for (int i = 0; i < Points / 4; ++i) {
+                double w = tree.FastWindingNumber(box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth));
+                if (w < -0.5) ++inward;
+                if (w > 0.5) ++outward;
+            }
+            return inward >= MinPoints && 9 * outward < inward;
+        }
+
+        /// <summary> the share (0 to 1). NaN counts as nothing measured, so as no loss: an input without area or box. Cancelled: 0 </summary>
+        internal static double Share(DMesh3 given, DMesh3 result, double tolerance, Func<bool> cancelF, bool parallel = true, Func<Vector3d, bool> nestedSolid = null)
+        {
+            if (given.TriangleCount == 0)
+                return 0;
+            if (result == null || result.TriangleCount == 0)
+                return 1;
+            double surface = 0;
+            if (tolerance > 0) {
+                MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(given, result, tolerance, parallel, cancelF);
+                if (rep == null)
+                    return 0;
+                if (rep.InputArea > 0 && rep.InputArea < double.PositiveInfinity)
+                    surface = rep.LostOutsideArea / rep.InputArea;
+            }
+            // (of the first result only: is it good enough? Of the second one the solid counts too, where the surface alone would already say no)
+            return surface > MaxShare && nestedSolid == null ? surface : Math.Max(surface, Solid(given, result, parallel, true, nestedSolid));
+        }
+
+        /// <summary> what the result lacks of the input's solid and, with filled, fills of its empty space, as a share of that solid (0 if no point is in it). nestedSolid: see the class; null: nowhere </summary>
+        internal static double Solid(DMesh3 given, DMesh3 result, bool parallel = true, bool filled = true, Func<Vector3d, bool> nestedSolid = null)
+        {
+            AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(given);
+            if (!(box.Volume > 0))
+                return 0;
+            var tree = new DMeshAABBTree3(given, true);
+            tree.FastWindingNumber(box.Center);       // (builds its cache before the parallel queries)
+            Func<Vector3d, bool> solid = MeshRepairMetrics.SolidInside(result);
+            solid(box.Center);
+            Vector3d[] rays = directions();
+            var wrong = new int[Points / Block];
+            var all = new int[Points / Block];
+            var emptied = new int[Points / Block];
+            // (counts per block, summed in order: the same in parallel and in series)
+            Action<int> count = (b) => {
+                var rnd = new Random(1 + b);
+                for (int i = 0; i < Block; ++i) {
+                    Vector3d p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
+                    double w = Math.Abs(tree.FastWindingNumber(p));
+                    bool inside = solid(p);
+                    if (w > Winding) {
+                        if (inside)
+                            all[b]++;
+                        else if (2 * crossed_oddly(tree, p, rays) >= Rays) {
+                            all[b]++;
+                            wrong[b]++;
+                        } else if (w >= NestedWinding && nestedSolid != null && nestedSolid(p)) {
+                            all[b]++;
+                            emptied[b]++;
+                        }
+                    } else if (filled && w < Empty && inside && 4 * crossed_oddly(tree, p, rays) <= Rays)
+                        wrong[b]++;
+                }
+            };
+            if (parallel)
+                gParallel.ForEach(Interval1i.Range(all.Length), count);
+            else
+                for (int b = 0; b < all.Length; ++b)
+                    count(b);
+            int n = 0, m = 0, e = 0;
+            for (int b = 0; b < all.Length; ++b) {
+                n += wrong[b];
+                m += all[b];
+                e += emptied[b];
+            }
+            if (e >= MinPoints && e > MaxShare * m)
+                return 1;
+            return n < MinPoints ? 0 : m == 0 ? 1 : n / (double)m;
+        }
+
+        static int crossed_oddly(DMeshAABBTree3 tree, Vector3d p, Vector3d[] rays)
+        {
+            int odd = 0;
+            foreach (Vector3d r in rays)
+                odd += tree.FindAllHitTriangles(new Ray3d(p, r)) & 1;
+            return odd;
+        }
+
+        // evenly spread directions (Fibonacci sphere), none along an axis
+        static Vector3d[] directions()
+        {
+            var d = new Vector3d[Rays];
+            for (int i = 0; i < d.Length; ++i) {
+                double z = 1 - 2 * (i + 0.5) / d.Length, f = i * Math.PI * (3 - Math.Sqrt(5)), s = Math.Sqrt(1 - z * z);
+                d[i] = new Vector3d(s * Math.Cos(f), s * Math.Sin(f), z);
+            }
+            return d;
+        }
+    }
+}

@@ -434,8 +434,11 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
          faces shifted by |d|, the arcs along the edges between the normals of their two faces, and the spheres at the vertices (directions with no positive part along an edge)
          hold all of it. They are cut into patches of about half a cell, each inside a ball of radius r around its centre y = p + |d| n
   patch: covered  if the result is within tol - r of y
-         empty    if the input is nearer than |d| + step/2 - r' to p + (|d| + step) n, step = 0.02 h, r' = r (1 + step/|d|) (no part of depth step lies behind any of its points), or if y is
-                  on the wrong side of the input (tested once the ball is free of it: an offset inside a second part that touches the first)
+         empty    if the input is nearer than |d| + step/2 - r' to p + (|d| + step) n, step = 0.02 h, r' = r (1 + step/|d|) (no part of depth step lies behind any of its points; along a tip that is as flat as 0.02 : 1 this leaves out up to a cell of its length), or if y is
+                  on the wrong side of the input (tested once the ball is free of it: an offset inside a second part that touches the first), or if the corners of the patch are all
+                  nearer than |d| + step/2 (moved out by step) or |d| to the one triangle nearest to its centre: that distance is convex, so it is largest at a corner; an arc of
+                  angle t bulges out of the hull of its corners by |d| t^2 / 8, a cap of chord radius q by |d| q^2 / 2 (`hull_near`). Without this rule the strip along the rim
+                  of a sheet with nearly parallel sides is split down to h/128: 178 million patches for 116 triangles, now 5 million
          missing  if y itself is a point of the offset surface and farther than tol from the result
          else split; at r <= h/128 (h/1024 where y is within tol) it stays open. A patch of r <= h/16 not farther than one known to be missing is left open too
   work limit: a block that has used 1024 patches for each of its first ones (about one is usual) splits only down to r <= h/16 from there on; cancelling is read every 1024 patches
@@ -445,7 +448,26 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
     region = the coarse cells of the missing and open patches, of earlier kept rounds and of the last round's uncertified triangles; grown through every coarse face that the fine
              surface crosses unseen (corners of one sign with a fine sign change, or a face edge with two), so that the coarse side of a transition holds the same surface
     fine cells by Lipschitz pruning of each region cell (|sd(centre)| against |d|); more than 8 MaxStoredNodes evaluations or MaxStoredNodes / 4 such cells: stop, the result so far stays
+    contour only the cells within 6 rings of the region, and take from it the triangles with a corner within 3 rings; the others stay those of the contour without finer cells. A vertex depends
+      on its cell and the cells next to it, so this is the contour of the whole grid, up to the choice of moved vertices where triangles intersected. The band is certified for the new triangles, the uncertified ones that stay are tested
+      again, and only patches within max(h, 1.5 tol) + tol + 4 cells (`covered_reach`: 6 rings) are covered again: a patch is up to a cell wide. The part is open, so its orientation is that of the first contour, not that of its volume. Not possible (the first contour
+      or the part intersects itself, the seam does not close, or the part is over half of the cells): the whole grid
+    collapse_flat: a triangle below twice the degenerate area of NotCleanReason loses an edge (the shortest that can go), if fewer flat triangles are left around it and nothing crosses
+      (one or two in a million of the finest triangles, and small groups at the edge of a tip; before, one of them rejected the round)
     contour, accept if as clean as before, band bound <= max(tolerance, bound before), and MissingBound lower (or about the same with fewer patches left)
+    band bound larger: the round again with the cells of the triangles that were not certified, and the 26 around each, among the region (`RejectedCells`; at most 3 times, while cells are new)
+  still MissingBound > tol after F = 8 (the edge of a wedge of slope s misses a strip of about h / (8 s)): refine_tips (MeshOffsetTips.cs), F = 16, 32, 64
+    the contour with the cells h/8 is the coarse one now, its cells of h/8 the grid, and a round as above runs on them at F/8, only as a part (never on the whole grid)
+    region of a round = the h/8 cells of all patches that this coarse contour or the kept result still misses, and 2 around each. Patches farther than `covered_reach`
+      (a cell of the first grid + tol + 4 cells of h/8, taken as 3 first cells) are not tested again, so none may be left out
+    seam: every h/8 cell within 6 of the region has to lie in the region of the round F = 8. At the border of that one the contour differs from one with fine cells on both sides, and the seam
+      would stay open. Where it does not, the round F = 8 is contoured once more with a wider region (12). That also gives the coarse contour where F = 8 was not kept (a gap along the grid's axes).
+      A band bound that got larger repeats that round as above
+    fine cells of a round: at most four times the cells of the whole contour, or MaxStoredNodes / 20 (500,000) if that is more. Tips are strips (at most about 680,000 cells on mine terrain, 2.9 times those of the contour); more is a sheet,
+      which took over a minute and millions of triangles to complete. It stays missing and reported ("node limit")
+    more than 100,000 such cells (a wide flat gap): 512 of them tell before anything is contoured whether these cells see a quarter of the gap (else the next factor) and whether the fine cells
+      would exceed the limit (else stop); two plates with a gap of 0.05 h between their offsets are given up after 5 s instead of 66 s
+    the repeat of a rejected round can keep a coarser round that was dropped before, and then need one factor more in the end (review of PR 3491: 1 of 120 solids, 103,018 triangles instead of 22,798)
   no attempt of M6 free with the finer cells: the first grid without them, if that is free
 ```
 

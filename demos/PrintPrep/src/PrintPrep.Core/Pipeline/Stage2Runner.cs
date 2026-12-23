@@ -122,6 +122,7 @@ public static class Stage2Runner
     /// </summary>
     public static void Correct(Stage2Record rec, DMesh3 input, DMesh3? repaired, PrintableCheck.Result? r)
     {
+        if (repaired != null && r is { Reason: "large_cap" }) Guarded(() => rec.PrintableFlatCap = FlatCap.IsAllThatIsWrong(input, repaired, r), _ => rec.PrintableFlatCap = false);
         if (repaired != null && r is { Reason: "too_thin" })
         {
             Guarded(() =>
@@ -153,12 +154,15 @@ public static class Stage2Runner
             var sw = Stopwatch.StartNew();
             WrapCorrection.Result wrapped = WrapCorrection.Try(input, r?.ThinWallMm ?? double.NaN);
             FillSkin(rec, wrapped, scaled: false);
+            if (wrapped.Part != null) rec.WrappedVolume = Volume(input, wrapped.Part);
             rec.WrapSeconds = sw.Elapsed.TotalSeconds;
             double extent = input.GetBounds().MaxDim;
             if (TriedLarger(wrapped, extent))
             {
-                WrapCorrection.Result larger = WrapCorrection.Try(SizeCorrection.Scaled(input, WrapCorrection.SmallMm / extent));
+                DMesh3 at100 = SizeCorrection.Scaled(input, WrapCorrection.SmallMm / extent);
+                WrapCorrection.Result larger = WrapCorrection.Try(at100);
                 FillSkin(rec, larger, scaled: true);
+                if (larger.Part != null) rec.ScaledWrappedVolume = Volume(at100, larger.Part);
             }
             rec.WrapSeconds = sw.Elapsed.TotalSeconds;
         }, reason =>
@@ -180,6 +184,17 @@ public static class Stage2Runner
         else
             (rec.PrintableWrapped, rec.NotPrintableWrappedReason, rec.WrappedVisibleKept, rec.WrappedVisibleKeptStrict)
                 = (skin.Reason == "", skin.Reason, skin.VisibleKept, skin.VisibleKeptStrict);
+    }
+
+    // null: it could not be measured, which counts as "no trusted reference"
+    private static LostVolumeRow? Volume(DMesh3 input, DMesh3 skin)
+    {
+        try
+        {
+            LostVolume.Result v = LostVolume.Measure(input, skin);
+            return new LostVolumeRow(v.Verdict, Math.Round(v.OfSolid, 4), Math.Round(v.ToPart, 4), Math.Round(v.OfPossible, 4), Math.Round(v.PossibleToPart, 4), Math.Round(v.SolidToPart, 4), Math.Round(v.ByRays, 4), v.SolidPoints, Math.Round(v.OpenToPart, 4));
+        }
+        catch (Exception) { return null; }
     }
 
     private static void Guarded(Action correction, Action<string> failed)
