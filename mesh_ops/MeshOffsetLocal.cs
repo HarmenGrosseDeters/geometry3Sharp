@@ -16,6 +16,7 @@ namespace gs
             public List<int> CoarseBad;      // its uncertified triangles
             public double[] CoarseDev;       // the deviation of each of its triangles
             public bool CoarseFree;
+            public bool Finest;              // the coarse contour is that of the finest round (refine_tips): only its small part is contoured, the whole is no way out
             public List<Vector3i> Cells;
             public Func<List<Vector3i>, DualContouring> Contour;
             public bool Reversed;            // DualContouring turned it over: a part of it is open, so its volume does not tell
@@ -31,15 +32,17 @@ namespace gs
 
         // null: rejected, with the reason in RefineRejectReason, or without one not possible (the contour of the whole grid is used)
         DMesh3 refine_local(LocalBase b, Vector3d origin, double h, DMeshAABBTree3 tree, DMesh3 input, DMesh3 first, List<Vector3i> cells, List<Vector3i> fineCells, Func<Vector3i, double> fine,
-            double d, double tol, int F, ref double dev, ref int unc, List<Vector3d> badCorners, out Func<Vector3d, bool> nearby)
+            double d, double tol, int F, ref double dev, ref int unc, List<Vector3d> badCorners, out Func<Vector3d, bool> nearby, MissingRound round)
         {
             nearby = null;
-            if (!LocalRefinement || !b.CoarseFree || tol > h) return null;
+            if (!b.CoarseFree || (!b.Finest && (!LocalRefinement || tol > h))) return null;
+            // (a covering triangle is within tol of a patch centre, and the patch within half a cell of the first grid)
+            int covered = b.Finest ? Math.Max(LocalCovered, (int)Math.Ceiling(tol / h) + 5) : LocalCovered;
             // the rings, as the distance of a cell from the region
             var ring = new Dictionary<long, int>(EdgeKeyComparer.Instance);
             var front = new List<Vector3i>(cells);
             foreach (Vector3i c in cells) ring[pack(c.x, c.y, c.z)] = 0;
-            for (int r = 1; r <= LocalContoured; ++r) {
+            for (int r = 1; r <= Math.Max(LocalContoured, covered); ++r) {
                 var next = new List<Vector3i>();
                 foreach (Vector3i c in front)
                     for (int q = 0; q < 27; ++q) {
@@ -50,7 +53,8 @@ namespace gs
                         ring[k] = r; next.Add(o);
                     }
                 front = next;
-                if (ring.Count > 20L * b.Cells.Count + 100000) return null;      // (far more than the surface has: no gain)
+                if (b.Finest) { if (ring.Count > MaxStoredNodes) { RefineRejectReason = "node limit"; return null; } }      // (there is no other way)
+                else if (ring.Count > 20L * b.Cells.Count + 100000) return null;      // (far more than the surface has: no gain)
             }
             Func<Vector3d, int, bool> within = (v, r) => {
                 Vector3i c = cell_at(v, origin, h);
@@ -58,11 +62,12 @@ namespace gs
                 return c.x >= 0 && c.y >= 0 && c.z >= 0 && ring.TryGetValue(pack(c.x, c.y, c.z), out at) && at <= r;
             };
             var part = new List<Vector3i>();
-            foreach (Vector3i c in b.Cells) if (ring.ContainsKey(pack(c.x, c.y, c.z))) part.Add(c);
-            if (part.Count > b.Cells.Count / 2) return null;      // (most of the surface: no gain)
+            Func<Vector3i, bool> contoured = (c) => { int at; return c.x >= 0 && c.y >= 0 && c.z >= 0 && ring.TryGetValue(pack(c.x, c.y, c.z), out at) && at <= LocalContoured; };
+            foreach (Vector3i c in b.Cells) if (contoured(c)) part.Add(c);
+            if (!b.Finest && part.Count > b.Cells.Count / 2) return null;      // (most of the surface: no gain)
             DualContouring dc = b.Contour(part);
             dc.ReverseResult = b.Reversed;
-            dc.SearchWithinF = (c) => c.x >= 0 && c.y >= 0 && c.z >= 0 && ring.ContainsKey(pack(c.x, c.y, c.z));
+            dc.SearchWithinF = contoured;
             dc.SetRefinement(F, cells, fineCells, fine);
             dc.Generate();
             if (CancelF() || dc.Mesh == null || dc.NonManifoldTriangles != 0 || !dc.SelfIntersectionFree) return null;
@@ -78,11 +83,13 @@ namespace gs
             var map = new int[coarse.MaxVertexID];
             for (int v = 0; v < map.Length; ++v) map[v] = -1;
             var seam = new Dictionary<Vector3d, int>();
+            var stayed = new List<int>();      // (the triangle of the coarse contour for each kept one, whose ID is its place here)
             foreach (int t in coarse.TriangleIndices()) {
                 Index3i v = coarse.GetTriangle(t);
                 if (dropped(v)) { for (int k = 0; k < 3; ++k) if (!drop[v[k]]) seam[coarse.GetVertex(v[k])] = v[k]; continue; }
                 for (int k = 0; k < 3; ++k) if (map[v[k]] < 0) map[v[k]] = result.AppendVertex(coarse.GetVertex(v[k]));
                 if (result.AppendTriangle(map[v.a], map[v.b], map[v.c]) < 0) return null;
+                stayed.Add(t);
             }
             // and those of the new one there
             var freshMap = new int[fresh.MaxVertexID];
@@ -106,7 +113,7 @@ namespace gs
                 }
                 if (result.AppendTriangle(at.a, at.b, at.c) < 0) return null;
             }
-            collapse_flat(result, joinedFrom);
+            collapse_flat(result, joinedFrom);      // (never the kept triangles: their deviation is not measured again)
             string reject = refined_reject_reason(dc, first, result, false);
             if (reject == "degenerate triangle") RefineRejectReason = reject;      // (the contour of the whole grid has the same triangle)
             if (reject != "") return null;
@@ -123,27 +130,39 @@ namespace gs
 
             // the band: the kept triangles are those certified before, except the ones that were not
             var added = new DMesh3();
+            var addedAs = new List<int>();
             for (int t = joinedFrom; t < result.MaxTriangleID; ++t)
-                if (result.IsTriangle(t)) added.AppendTriangle(added.AppendVertex(result.GetTriVertex(t, 0)), added.AppendVertex(result.GetTriVertex(t, 1)), added.AppendVertex(result.GetTriVertex(t, 2)));
+                if (result.IsTriangle(t)) {
+                    added.AppendTriangle(added.AppendVertex(result.GetTriVertex(t, 0)), added.AppendVertex(result.GetTriVertex(t, 1)), added.AppendVertex(result.GetTriVertex(t, 2)));
+                    addedAs.Add(t);
+                }
+            round.Bad = new List<int>();
+            round.Dev = new double[result.MaxTriangleID];
             int uncAdded, uncKept = 0;
             var bad = new List<int>();
-            dev = band_deviation(input, tree, added, d, tol, MaxBandSplitDepth, UseParallel, out uncAdded, bad, ExtraCertifyDepth, CancelF);
+            var devs = new double[added.MaxTriangleID];
+            dev = band_deviation(input, tree, added, d, tol, MaxBandSplitDepth, UseParallel, out uncAdded, bad, ExtraCertifyDepth, CancelF, devs);
             add_corners(added, bad, badCorners);
+            for (int i = 0; i < devs.Length; ++i) round.Dev[addedAs[i]] = devs[i];
+            foreach (int t in bad) round.Bad.Add(addedAs[t]);
+            var again = new HashSet<int>(b.CoarseBad);
             var kept = new DMesh3();
-            foreach (int t in b.CoarseBad) {
-                Index3i v = coarse.GetTriangle(t);
-                if (!dropped(v)) kept.AppendTriangle(kept.AppendVertex(coarse.GetVertex(v.a)), kept.AppendVertex(coarse.GetVertex(v.b)), kept.AppendVertex(coarse.GetVertex(v.c)));
+            var keptAs = new List<int>();
+            for (int i = 0; i < stayed.Count; ++i) {
+                if (!again.Contains(stayed[i])) { round.Dev[i] = b.CoarseDev[stayed[i]]; dev = Math.Max(dev, round.Dev[i]); continue; }
+                kept.AppendTriangle(kept.AppendVertex(result.GetTriVertex(i, 0)), kept.AppendVertex(result.GetTriVertex(i, 1)), kept.AppendVertex(result.GetTriVertex(i, 2)));
+                keptAs.Add(i);
             }
             if (kept.TriangleCount > 0) {
                 bad.Clear();
-                dev = Math.Max(dev, band_deviation(input, tree, kept, d, tol, MaxBandSplitDepth, UseParallel, out uncKept, bad, ExtraCertifyDepth, CancelF));
+                devs = new double[kept.MaxTriangleID];
+                dev = Math.Max(dev, band_deviation(input, tree, kept, d, tol, MaxBandSplitDepth, UseParallel, out uncKept, bad, ExtraCertifyDepth, CancelF, devs));
                 add_corners(kept, bad, badCorners);
+                for (int i = 0; i < devs.Length; ++i) round.Dev[keptAs[i]] = devs[i];
+                foreach (int t in bad) round.Bad.Add(keptAs[t]);
             }
-            var again = new HashSet<int>(b.CoarseBad);
-            foreach (int t in coarse.TriangleIndices())
-                if (!again.Contains(t) && !dropped(coarse.GetTriangle(t))) dev = Math.Max(dev, b.CoarseDev[t]);
             unc = uncAdded + uncKept;
-            nearby = (y) => within(y, LocalCovered);
+            nearby = (y) => within(y, covered);
             ++LocalRounds;
             return result;
         }

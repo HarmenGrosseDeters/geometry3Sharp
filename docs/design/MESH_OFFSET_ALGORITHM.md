@@ -447,10 +447,21 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
       on its cell and the cells next to it, so this is the contour of the whole grid, up to the choice of moved vertices where triangles intersected. The band is certified for the new triangles, the uncertified ones that stay are tested
       again, and only patches within 6 rings are covered again. The part is open, so its orientation is that of the first contour, not that of its volume. Not possible (the first contour
       or the part intersects itself, the seam does not close, or the part is over half of the cells): the whole grid
-    collapse_flat: a triangle below twice the degenerate area of NotCleanReason loses its shortest edge, if the triangles around it keep their side and area and cross nothing
-      (one or two in a million of the finest triangles; before, one of them rejected the round)
+    collapse_flat: a triangle below twice the degenerate area of NotCleanReason loses an edge (the shortest that can go), if fewer flat triangles are left around it and nothing crosses
+      (one or two in a million of the finest triangles, and small groups at the edge of a tip; before, one of them rejected the round)
     contour, accept if as clean as before, band bound <= max(tolerance, bound before), and MissingBound lower (or about the same with fewer patches left)
     band bound larger: the round again with the cells of the triangles that were not certified, and the 26 around each, among the region (`RejectedCells`; at most 3 times, while cells are new)
+  still MissingBound > tol after F = 8 (the edge of a wedge of slope s misses a strip of about h / (8 s)): refine_tips (MeshOffsetTips.cs), F = 16, 32, 64
+    the contour with the cells h/8 is the coarse one now, its cells of h/8 the grid, and a round as above runs on them at F/8, only as a part (never on the whole grid)
+    region of a round = the h/8 cells of all patches that this coarse contour or the kept result still misses, and 2 around each. Patches outside a round are not tested again, so none may be left out
+    seam: every h/8 cell within 6 of the region has to lie in the region of the round F = 8. At the border of that one the contour differs from one with fine cells on both sides, and the seam
+      would stay open. Where it does not, the round F = 8 is contoured once more with a wider region (12). That also gives the coarse contour where F = 8 was not kept (a gap along the grid's axes).
+      A band bound that got larger repeats that round as above
+    fine cells of a round: at most twice the cells of the whole contour, or MaxStoredNodes / 20 (500,000) if that is more. Tips are strips (up to 1.2 times the cells of the contour on mine terrain, 280,000); more is a sheet,
+      which took over a minute and millions of triangles to complete. It stays missing and reported ("node limit")
+    more than 100,000 such cells (a wide flat gap): 512 of them tell before anything is contoured whether these cells see a quarter of the gap (else the next factor) and whether the fine cells
+      would exceed the limit (else stop); two plates with a gap of 0.05 h between their offsets are given up after 5 s instead of 66 s
+    the repeat of a rejected round can keep a coarser round that was dropped before, and then need one factor more in the end (review of PR 3491: 1 of 120 solids, 103,018 triangles instead of 22,798)
   no attempt of M6 free with the finer cells: the first grid without them, if that is free
 ```
 
