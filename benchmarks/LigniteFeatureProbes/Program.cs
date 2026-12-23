@@ -20,6 +20,7 @@ static partial class Program
         if (raw == null) return DgmTileStore.DownloadHambach1mAsync(10).GetAwaiter().GetResult();
         const int n = 10, t = DgmTileStore.TileSize; var tiles = new float[n * n][]; var row = new byte[4 * n * t];
         using (var f = System.IO.File.OpenRead(raw)) {
+            if (f.Length != 4L * n * t * n * t) throw new InvalidOperationException($"G3_TERRAIN_RAW has {f.Length} bytes, not {4L * n * t * n * t}");
             for (int i = 0; i < tiles.Length; ++i) tiles[i] = new float[t * t];
             for (int y = 0; y < n * t; ++y) {
                 f.ReadExactly(row); int ty = n - 1 - y / t;
@@ -27,7 +28,8 @@ static partial class Program
             }
         }
         string source = Environment.GetEnvironmentVariable("G3_TERRAIN_SOURCE") ?? "unnamed raster";
-        Row(new { kind = "terrain", source });
+        long noData = 0; foreach (var r in tiles) foreach (float v in r) if (!(v > -1000 && v < 9000)) ++noData;
+        Row(new { kind = "terrain", source, noDataShare = noData / (double)(n * t * (long)(n * t)) });
         return DgmTileStore.FromRasterTiles(n, n, tiles, 0, 0, source);
     }
 
@@ -40,7 +42,7 @@ static partial class Program
         var (sha, dirty) = Commit(); string lib = System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(DMesh3).Assembly)?.InformationalVersion ?? "unknown";
         Row(new { kind = "run", mode, args = string.Join(" ", args.Skip(1)), sha, dirty, library = lib, cores = Environment.ProcessorCount });
         if (sha == "unknown" && mode != "canary" && !mode.EndsWith("-dry")) { Row(new { kind = "invalid", reason = "no commit: run inside the repository or set G3_REF_SHA" }); return 1; }
-        Canaries(); CollisionCanaries(); CoverCanaries(); CutCanaries(); SimplifyCanaries(); GeodesicCanaries(); RoundOffsetCanaries(); TetCanaries();
+        Canaries(); CollisionCanaries(); CoverCanaries(); CutCanaries(); SimplifyCanaries(); GeodesicCanaries(); RoundOffsetCanaries(); TetCanaries(); MissingCanaries();
         if (canaryFailed) { Row(new { kind = "invalid", reason = "a canary is wrong" }); return 1; }
         if (mode == "canary") return 0;
         if (mode == "tet-dry") { foreach (var g in MakeGrounds(-1, "canary", WavyHeight, 8, 1)) { TetCase(g, true); TetCase(g, false); } return Totals(); }

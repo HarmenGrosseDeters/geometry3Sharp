@@ -91,6 +91,18 @@ static partial class Program
     }
     static double[] Gaps(Vector3d[] pts, DMesh3 result) { var o = new DistanceOracle(result, 1); var w = new double[pts.Length]; System.Threading.Tasks.Parallel.For(0, pts.Length, i => w[i] = o.Distance(pts[i])); return w; }
 
+    /// <summary> the result lacks no more surface than it says, and a certified one no more than the tolerance </summary>
+    static bool Surface(double missing, double bound, bool certified, double band) => missing <= bound + 1e-6 && (!certified || missing <= band + 1e-6);
+
+    /// <summary> the inset of a box by 1 m is known: no point of it is missing from that box, and 1 m from a box whose top lies 1 m lower </summary>
+    static void MissingCanaries()
+    {
+        var box = BoxMesh(BoxPts(0, 0, 0, 8, 8, 8)); var (pts, depth) = OffsetPoints(box, new DistanceOracle(box, 2), -1, 4000);
+        double whole = pts.Length == 0 ? double.NaN : Gaps(pts, BoxMesh(BoxPts(1, 1, 1, 7, 7, 7))).Max(), cut = pts.Length == 0 ? double.NaN : Gaps(pts, BoxMesh(BoxPts(1, 1, 1, 7, 7, 6))).Max();
+        int thick = depth.Count(t => t >= 0.005);
+        Expect("offset-missing-patch", pts.Length > 1000 && thick > 0.9 * pts.Length && whole < 1e-9 && Math.Abs(cut - 1) < 0.02 && !Surface(cut, 2, true, 0.125) && !Surface(cut, 0.5, false, 0.125) && Surface(whole, 0.125, true, 0.125), new { points = pts.Length, thick, whole, cut });
+    }
+
     static void MissingGround(Ground g)
     {
         var dist = new DistanceOracle(g.Mesh, 2); string only = Environment.GetEnvironmentVariable("G3_ONLY");
@@ -98,18 +110,20 @@ static partial class Program
             if (only != null && only != g.Kind + "/" + d) continue; var (pts, depth) = OffsetPoints(g.Mesh, dist, d, 200000); double cellFirst = 0;
             for (int round = 0; round < 2; ++round) {
                 var op = new MeshOffset(g.Mesh, d); if (round == 1) op.RefineMissingSurface = op.RefineUncertified = op.FallbackToFinerCell = true;
-                var sw = Stopwatch.StartNew(); bool ok = op.Compute() && op.ResultStatus == MeshOffset.Status.Success; double ms = sw.Elapsed.TotalMilliseconds, tol = 0.15 + 1e-6, own = double.PositiveInfinity, ownThin = 0, thinDepth = 0, planted = 0; string clean = ""; bool shape = false, seen = false; int far = 0, beyond = 0; double cell = op.UsedCellSize;
+                var sw = Stopwatch.StartNew(); op.CancelF = () => sw.Elapsed.TotalSeconds > 900; bool ok = op.Compute() && op.ResultStatus == MeshOffset.Status.Success; double ms = sw.Elapsed.TotalMilliseconds, tol = 0.15 + 1e-6, own = double.PositiveInfinity, ownThin = 0, thinDepth = 0, planted = 0; string clean = ""; bool shape = false, seen = false; int far = 0, beyond = 0; double cell = op.UsedCellSize;
                 if (round == 0) cellFirst = cell; double band = 0.5 * cellFirst;      // (the tolerance stays that of the first cell)
                 if (ok) {
                     clean = Clean(op.Result); shape = JudgeRound(g.Mesh, dist, op.Result, d, Math.Min(tol, op.BandDeviation + 1e-6), 20000, 4).Right && PiecesAt(g.Mesh, dist, op.Result, d, Math.Min(tol, op.BandDeviation + 1e-6));
                     var w = Gaps(pts, op.Result); own = 0; for (int i = 0; i < w.Length; ++i) if (depth[i] >= 0.02 * cell) { own = Math.Max(own, w[i]); if (w[i] > band) ++far; } else { ownThin = Math.Max(ownThin, w[i]); if (w[i] > op.MissingBound + 1e-6) { ++beyond; thinDepth = Math.Max(thinDepth, depth[i]); } }
                     int c = pts.Length / 2; for (int tries = 0; tries < 20 && !seen; ++tries, c = (c + 7919) % pts.Length) {      // (a second sheet nearer than the hole can hide it)
                         var holed = new DMesh3(op.Result); foreach (int t in op.Result.TriangleIndices()) if ((op.Result.GetTriCentroid(t) - pts[c]).Length < 0.5 || op.Result.GetTriangle(t).array.Any(v => (op.Result.GetVertex(v) - pts[c]).Length < 0.5)) holed.RemoveTriangle(t);
-                        var near = pts.Where((q, i) => i != c && (q - pts[c]).Length < 1).ToArray(); planted = near.Length == 0 ? 0 : Gaps(near, holed).Max(); seen = planted > 0.25 && (planted > op.MissingBound || !op.SurfaceComplete);
+                        var near = pts.Where((q, i) => i != c && depth[i] >= 0.02 * cell && (q - pts[c]).Length < 1).ToArray(); planted = near.Length == 0 ? 0 : Gaps(near, holed).Max();
+                        seen = !Surface(planted, op.MissingBound, true, band);      // (the holed result through the same test as the real one, as if certified)
                     }
                 }
                 bool honest = own <= op.MissingBound + 1e-6;
-                Row(new { kind = "round-missing", verdict = Verdict("round missing", ok, ok && shape && clean == "" && honest && (!op.BandCertified || own <= band + 1e-6), seen), g.Id, g.Class, ground = g.Kind, d, refine = round == 1, status = op.ResultStatus.ToString(), ms = Math.Round(ms), tris = op.Result?.TriangleCount ?? 0, clean, shape, points = pts.Length, ownMissing = own, ownThin, beyond, thinDepth, thinPoints = depth.Count(x => x < 0.02 * cell), far, honest, planted, op.BandCertified, op.BandDeviation, op.SurfaceComplete, op.MissingBound, op.MissingPoints, op.MissingDistance, op.OffsetPointsChecked, cell, band, finer = op.FinerCellUsed, op.RefineRejectReason });
+                bool surface = Surface(own, op.MissingBound, op.BandCertified, band);
+                Row(new { kind = "round-missing", verdict = Verdict("round missing", ok, ok && shape && clean == "" && surface, seen), g.Id, g.Class, ground = g.Kind, d, refine = round == 1, status = op.ResultStatus.ToString(), ms = Math.Round(ms), tris = op.Result?.TriangleCount ?? 0, clean, shape, points = pts.Length, ownMissing = own, ownThin, beyond, thinDepth, thinPoints = depth.Count(x => x < 0.02 * cell), far, honest, planted, op.BandCertified, op.BandDeviation, op.SurfaceComplete, op.MissingBound, op.MissingPoints, op.MissingDistance, op.OffsetPointsChecked, cell, band, finer = op.FinerCellUsed, op.RefineRejectReason });
                 if (op.BandCertified) break;
             }
         }
