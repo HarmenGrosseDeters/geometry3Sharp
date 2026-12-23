@@ -95,6 +95,8 @@ namespace geometry3Sharp.Tests
             var d0 = new MeshConvexDecomposition(plate);
             Assert.True(d0.Compute(), d0.Error);
             foreach (Similarity sim in Similarity.All()) {
+                if (sim == Similarity.RotatedUtmMillimetre)
+                    continue;   // (PlateWithHole_RotatedMillimetreUtm_ValidOrRefusedAsOverlap)
                 DMesh3 m = Invariance.Transformed(plate, sim);
                 var d = new MeshConvexDecomposition(m);
                 Assert.True(d.Compute(), sim.Name + ": " + d.Error);
@@ -109,6 +111,29 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(d0.Hulls[i].Triangles(), back.Triangles());
                 }
             }
+        }
+
+        // A plate of 1 mm at UTM coordinates: writing the hulls back rounds them by up to 5e-10 m, more than the contact tolerance, so two
+        // hulls at one cut can overlap. That is refused, never returned as a success.
+        [Fact]
+        public void PlateWithHole_RotatedMillimetreUtm_ValidOrRefusedAsOverlap()
+        {
+            DMesh3 plate = Plate(1, 1, 12, 0.1);
+            const int angles = 8;
+            int refused = 0;
+            for (int i = 0; i < angles; ++i) {
+                Similarity sim = i == 0 ? Similarity.RotatedUtmMillimetre
+                    : new Similarity("angle " + i, 1e-3, Matrix3d.AxisAngleD(new Vector3d(i % 3, 1, i % 2), 7 + 11 * i), new Vector3d(632117.25, 5712043.5, 113.75));
+                DMesh3 m = Invariance.Transformed(plate, sim);
+                var d = new MeshConvexDecomposition(m);
+                if (!d.Compute()) {
+                    Assert.Contains("overlap", d.Error);
+                    refused++;
+                    continue;
+                }
+                MeshConvexDecompositionOracleTests.AssertValidDecomposition(m, d, checkCertifiedConcavity: false);
+            }
+            Assert.InRange(refused, 0, angles - 1);   // (about half of the angles, by the luck of the rounding)
         }
 
         [Fact]

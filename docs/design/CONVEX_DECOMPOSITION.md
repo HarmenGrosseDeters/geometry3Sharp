@@ -87,9 +87,14 @@ code. Each rule below removes one cause; `MeshConvexDecompositionReliabilityTest
 2. **Solved states.** A state counts as solved only if every piece is within the limit in both directions, first with the few samples
    of the rollouts, then with all `SamplePointCount` samples. The few samples miss holes, and then every layer cut of a plate counted as
    solved. The limit is `min(tau, 0.95 * measured concavity of the root)`: the certified root value is above `tau`, but its samples can
-   be below, and then every cut that changes nothing would count.
-3. **Fewer cuts first.** Among solved states the number of cuts decides, then the margin. With the margin first, cutting off a sliver
-   before the same useful cuts won again and again until `MaxDepth`.
+   be below, and then every cut that changes nothing would count. A state that looks solved from the part to the hull is measured in
+   both directions at once, also inside the look-ahead: with walls thinner than `tau` the part is near its hull everywhere and only the
+   middle of the hull is far from the part. The look-ahead ended there after one cut, could not see that cutting along the tube helps,
+   and cut across it instead (a tube of 8 x 1 x 1 with walls of 0.02: 24 to 53 hulls instead of 3).
+3. **Fewer cuts first, then fewer pieces.** Among solved states the number of cuts decides, then the number of pieces, then the margin.
+   With the margin first, cutting off a sliver before the same useful cuts won again and again until `MaxDepth`. The pieces count less
+   than a cut because those on one side of a cut (the tips of a row of bumps) often merge again. The cuts of a solved plan have no
+   useful order: if the first one takes off less than 2 % of the volume, the cut of the plan that helps most on its own is made first.
 4. **Halves within their hulls.** The repair of thin triangles after a cut may move a vertex only within the convex hull of its half
    (tolerance `1e-11` of the diagonal). A vertex pushed over the cut plane made the hulls of the two halves overlap, and the overlap
    step then split until a budget ended. Where the half does not get clean under this limit, the repair runs without it, and up to
@@ -109,6 +114,13 @@ code. Each rule below removes one cause; `MeshConvexDecompositionReliabilityTest
    hull surface as well), and the merged part has several shells. CoACD also merges pieces
    that do not touch. Separate solids of the input still merge only where they touch.
 
+9. **Overlap step.** It may use `2 * MaxHulls` pieces, like the split. A cut that frees less than 2 % of the piece from the other hull is
+   the last resort: along the facets of a curved hull such cuts shaved off slivers until `MaxDepth`. Among the cuts that leave the same
+   number of overlapping pieces, one that keeps the pieces within `tau` comes first, then the one with the least volume still overlapping.
+10. **No refusal by an old failure.** A piece that a cut of the overlap step left above `tau` is split further after merging, and a budget
+    that ended the overlap step counts only if hulls still overlap after merging. Before, both marks were final, and results
+    with few hulls were refused (chains of two to four frames: 20 of 93 random ones, with 3 to 16 of 64 hulls used).
+
 Cost: the parts and concavities of a probe piece are kept while its search runs, since the tree and the rollouts evaluate the same
 planes many times; the exact hull uses a plane filter ([CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) section 4) and its exact volume is
 computed only when read. The edge-pair part of the overlap test looks at the extreme vertices of the previous axis first, and the
@@ -116,8 +128,8 @@ search for a common interior point leaves out facets that are needles (sine belo
 None of these four changes a result.
 
 **Measured** (own machine, one thread per model, three models at a time, default options; every result passes the judge of
-`benchmarks/RealDataModulesThingi`). 50 Thingi10K models, 10 of them picked because they failed or were slow, all used while this section was
-written, so they show the effect and no success rate:
+`benchmarks/RealDataModulesThingi`). 50 Thingi10K models, 10 of them picked because they failed or were slow, all used while rules 1 to 8 were
+written, so they show the effect of those rules and no success rate:
 
 | | Before | After |
 |---|---|---|
@@ -131,8 +143,15 @@ written, so they show the effect and no success rate:
 Fewer hulls fit a little less closely, within the same limit. An earlier state (rules 1 to 5) was tested on 10 unseen random models with version and bars
 fixed before the draw: 10 of 10 before and after, 224 to 124 hulls (#3130).
 
-**Known limits.** A part of 2 mm at UTM coordinates (metres) is refused as overlapping at about one rotation in twenty: the coordinates there resolve
-only 1e-9 m, more than the contact tolerance.
+153 unseen random models on GitHub runners with rules 1 to 8: 150 succeed (before 111) with no wrong result, but 19 of the 110 that succeed in both had
+more hulls (one 54 instead of 11), and one was lost. Rules 9 and 10 and the additions to rules 2 and 3 come from these models. On the 19 the hulls
+fell from 364 to 211 in total (246 before all rules). These models were used here, so a rate for the present state needs new ones (#3130).
+
+**Known limits.** Small parts at UTM coordinates (metres) can be refused as overlapping. The hulls are separate in the centred working frame, but
+writing them back rounds each coordinate by up to 5e-10 m, more than the contact tolerance (`1e-8` of the diameter). A plate with a hole is refused at
+about half of the rotations with a size of 1 mm, at a third with 3 mm and at one in twenty with 30 mm; an L of 2 mm at one in twenty. Nearly all of
+these overlaps are at most half a unit in the last place of the coordinates. Move such parts to the origin first.
+A chain of 42 linked parts (one of 153 random Thingi10K models) needs about 190 hulls and is refused with the default `MaxHulls` of 64.
 
 ---
 

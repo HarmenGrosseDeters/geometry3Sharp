@@ -581,7 +581,7 @@ namespace geometry3Sharp.Tests
                 BuildTorus(10, 6, 1.0, 0.35), 0.06, 20, 8, "Torus_10x6", maxHulls: 32, samplePointCount: 512);
             // Pinned totals (review of #3091): a change in the per-split attempt accounting moves these.
             Assert.Equal(5L, dTorus.Counts["cuts_committed"]);
-            Assert.Equal(9L, dTorus.Counts["exact_cut_attempts"]);
+            Assert.Equal(7L, dTorus.Counts["exact_cut_attempts"]);
         }
 
         [Fact]
@@ -871,15 +871,26 @@ namespace geometry3Sharp.Tests
                         $"Output hulls {i} and {j} overlap interior with PreventHullOverlap=true");
             }
 
-            // With MaxHulls=2, the C-bracket + post cannot be split into non-overlapping hulls => BudgetExceeded.
+            // One hull around both is within this threshold. With MaxHulls = 2 the overlap step runs out of its budget, but then merging
+            // removes the overlap: a valid result.
             var capped = new MeshConvexDecomposition(scene) {
                 ConcavityThreshold = 0.5,
                 PreventHullOverlap = true,
                 MaxHulls = 2,
                 MctsIterations = 16
             };
-            Assert.False(capped.Compute());
-            Assert.Equal(ConvexDecompositionStatus.BudgetExceeded, capped.Status);
+            Assert.True(capped.Compute(), capped.Error);
+            MeshConvexDecompositionOracleTests.AssertValidDecomposition(scene, capped, 0.5 * capped.ReferenceScale);
+
+            // With a smaller threshold one hull is not enough, and the C-bracket + post cannot be split into two hulls that do not overlap.
+            var tight = new MeshConvexDecomposition(scene) {
+                ConcavityThreshold = 0.1,
+                PreventHullOverlap = true,
+                MaxHulls = 2,
+                MctsIterations = 16
+            };
+            Assert.False(tight.Compute());
+            Assert.Equal(ConvexDecompositionStatus.BudgetExceeded, tight.Status);
         }
 
         [Fact]

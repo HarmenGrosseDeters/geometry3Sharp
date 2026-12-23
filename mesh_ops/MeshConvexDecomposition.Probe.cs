@@ -108,7 +108,7 @@ namespace gs
                 return confirmedConcavity;
             }
 
-            // (kept only for the pieces that need it twice)
+            // (kept: most pieces that look solved in direction 1 are measured again in both)
             ConvexHull3 hull;
             ConvexHull3 Hull()
             {
@@ -137,7 +137,7 @@ namespace gs
             {
                 if (!double.IsNaN(searchConcavity))
                     return searchConcavity;
-                double c = ComputeProbeConcavity(this, volumeWeight, sampleCount, computeHb: true, computeDir2: false, maxCutoff: maxCutoff).Concavity;
+                double c = ComputeProbeConcavity(this, volumeWeight, sampleCount, computeHb: true, computeDir2: false, hullOverride: Hull(), maxCutoff: maxCutoff).Concavity;
                 if (c <= maxCutoff)
                     searchConcavity = c;
                 return c;

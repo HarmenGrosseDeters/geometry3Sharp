@@ -136,6 +136,7 @@ namespace gs
             public double SumScore;
             public bool HasCachedTerminalScore;
             public double CachedTerminalScore;
+            public List<CuttingPlane> BestPlan;   // (children of the root) all cuts of the best state found below
 
             public MctsNode(
                 MctsNode parent, CuttingPlane planeFromParent,
@@ -445,6 +446,9 @@ namespace gs
                             childConcs[dst++] = splitConcs[pi];
                         }
 
+                        if (childConcs[FindWorst(childConcs)] <= tauWork)
+                            FindUnsolved(childPieces, childConcs, tauWork, rolloutSamples);
+
                         int newDepth = cur.Depth + 1;
                         var nextUntried = newDepth < maxDepth
                             ? BuildRolloutCandidates(childPieces[FindWorst(childConcs)], frameAxes, rootCandidates, refScale)
@@ -476,12 +480,17 @@ namespace gs
 
                 // DefaultPolicy: fast greedy look-ahead rollout to maxDepth using Dir1 + Rv.
                 MctsNode rolledLeaf = cur;
-                double score = RolloutScore(cur, maxDepth, frameAxes, rootCandidates, tauWork, solvedLimit, refScale, rolloutSamples);
+                double score = RolloutScore(cur, maxDepth, frameAxes, rootCandidates, tauWork, solvedLimit, refScale, rolloutSamples, out List<CuttingPlane> plan);
                 if (rolledLeaf.Depth == 1 && score > 0.0)
                     depth1Solved = true;
 
                 // Backup (CoACD Algorithm 2: max value backup + visit count).
                 while (cur != null) {
+                    if (cur.Parent != null) {
+                        plan.Add(cur.PlaneFromParent);
+                        if (cur.Depth == 1 && score > cur.BestScore)
+                            cur.BestPlan = plan;
+                    }
                     cur.Visits++;
                     cur.SumScore += score;
                     if (score > cur.BestScore)
@@ -503,6 +512,30 @@ namespace gs
 
             var ranked = new List<CuttingPlane>(root.Children.Count + validIdx.Count);
             var added = new HashSet<CuttingPlane>();
+
+            // The cuts of a solved plan come in no useful order. If the first one takes off a sliver, the same plan is found again after it,
+            // and the search cuts slivers until MaxDepth. Then the cut of the plan that helps most on its own is made first. (Only then:
+            // the later cuts of a plan are meant for one piece, and through the whole they can make more pieces.)
+            if (root.Children.Count > 0 && root.Children[0].BestScore > 0.0 && root.Children[0].BestPlan.Count > 1
+                && LargestShare(root.Children[0].Pieces) > 1.0 - MinSeparatedShare) {
+                double best = double.PositiveInfinity;
+                CuttingPlane bestPlane = root.Children[0].PlaneFromParent;
+                foreach (CuttingPlane cp in root.Children[0].BestPlan) {
+                    List<ProbePiece> parts = rootCache.TryGetValue(cp, out int ri) ? rootParts[ri] : rootProbe.SplitCached(cp);
+                    if (parts == null)
+                        continue;
+                    double mx = 0.0;
+                    for (int i = 0; i < parts.Count; ++i)
+                        mx = Math.Max(mx, parts[i].SearchConcavity(VolumeWeight, rolloutSamples));
+                    double immediate = ConcavityWeight * mx + CutTerm(parts);
+                    if (immediate < best) {
+                        best = immediate;
+                        bestPlane = cp;
+                    }
+                }
+                added.Add(bestPlane);
+                ranked.Add(bestPlane);
+            }
             for (int i = 0; i < root.Children.Count; ++i) {
                 CuttingPlane cp = root.Children[i].PlaneFromParent;
                 if (added.Add(cp))
@@ -573,10 +606,38 @@ namespace gs
             return list;
         }
 
+        // The pieces look solved in direction 1: measures them in both directions until one is above the limit, and puts that value into
+        // `concs`. First with the few samples of the rollouts, which reject most, then with all: the few miss the holes of a plate, and
+        // then every cut that only makes it thinner counts as solved. Without this step the look-ahead at a tube with walls thinner than
+        // the limit ended after one cut, and the search could not see that cutting along the tube helps.
+        // False: every piece is within the limit, `concs` has the full values.
+        bool FindUnsolved(List<ProbePiece> pieces, IList<double> concs, double tauWork, int sampleN)
+        {
+            for (int i = 0; i < pieces.Count; ++i) {
+                double c = pieces[i].TwoSidedConcavity(VolumeWeight, sampleN);
+                if (c > tauWork) {
+                    concs[i] = c;
+                    return true;
+                }
+            }
+            int samples = Math.Max(sampleN, SamplePointCount);
+            for (int i = 0; i < pieces.Count; ++i) {
+                double c = pieces[i].ConfirmedConcavity(VolumeWeight, samples, tauWork);
+                if (c > tauWork) {
+                    concs[i] = c;
+                    return true;
+                }
+            }
+            for (int i = 0; i < pieces.Count; ++i)
+                concs[i] = Math.Max(concs[i], Math.Max(pieces[i].TwoSidedConcavity(VolumeWeight, sampleN), pieces[i].ConfirmedConcavity(VolumeWeight, samples, tauWork)));
+            return false;
+        }
+
         double RolloutScore(
             MctsNode start, int maxDepth, Vector3d[] frameAxes, List<CuttingPlane> rootCandidates,
-            double tauWork, double solvedLimit, double refScale, int sampleN)
+            double tauWork, double solvedLimit, double refScale, int sampleN, out List<CuttingPlane> plan)
         {
+            plan = new List<CuttingPlane>();
             bool isTerminalStart = start.Depth >= maxDepth || start.Concavities[start.WorstIdx] <= tauWork;
             if (isTerminalStart && start.HasCachedTerminalScore)
                 return start.CachedTerminalScore;
@@ -587,8 +648,11 @@ namespace gs
 
             while (splitsUsed < maxDepth) {
                 int wi = FindWorst(concs);
-                if (concs[wi] <= tauWork)
-                    break;
+                if (concs[wi] <= tauWork) {
+                    if (!FindUnsolved(pieces, concs, tauWork, sampleN))
+                        break;
+                    wi = FindWorst(concs);
+                }
                 ProbePiece target = pieces[wi];
                 var rollPlanes = new List<CuttingPlane>(4);
                 for (int ai = 0; ai < 3; ++ai) {
@@ -623,6 +687,7 @@ namespace gs
                 double bestMax = double.PositiveInfinity;
                 List<ProbePiece> bestParts = null;
                 double[] bestConcs = null;
+                CuttingPlane bestCut = default(CuttingPlane);
                 for (int i = 0; i < rollPlanes.Count; ++i) {
                     CuttingPlane cp = rollPlanes[i];
                     List<ProbePiece> sp = target.SplitCached(cp);
@@ -646,11 +711,13 @@ namespace gs
                         bestMax = mx;
                         bestParts = sp;
                         bestConcs = sc;
+                        bestCut = cp;
                     }
                 }
                 if (bestParts == null)
                     break;
 
+                plan.Add(bestCut);
                 pieces[wi] = bestParts[0];
                 concs[wi] = bestConcs[0];
                 for (int pi = 1; pi < bestParts.Count; ++pi) {
@@ -660,25 +727,18 @@ namespace gs
                 splitsUsed++;
             }
 
-            double worst = 0.0;
-            for (int i = 0; i < concs.Count; ++i)
-                if (concs[i] > worst) worst = concs[i];
-
-            // Confirm an apparent early solve in both directions, first with the few samples of the rollouts, which reject most, then
-            // with all: the few miss the holes of a plate, and then every cut that only makes it thinner counts as solved.
+            double worst = concs[FindWorst(concs)];
             if (worst <= tauWork) {
-                worst = 0.0;
-                for (int i = 0; i < pieces.Count; ++i)
-                    worst = Math.Max(worst, pieces[i].TwoSidedConcavity(VolumeWeight, sampleN));
-                for (int i = 0; i < pieces.Count && worst <= tauWork; ++i)
-                    worst = Math.Max(worst, pieces[i].ConfirmedConcavity(VolumeWeight, Math.Max(sampleN, SamplePointCount), tauWork));
+                FindUnsolved(pieces, concs, tauWork, sampleN);
+                worst = concs[FindWorst(concs)];
             }
 
-            // A solved state (positive score) with fewer cuts always beats one with more, the margin decides only between equal counts.
-            // With the margin first, cutting off a sliver before the same useful cuts could win, again and again until MaxDepth.
+            // Among solved states (positive score) fewer cuts come first, then fewer pieces, then the margin. The pieces that one cut makes on
+            // one side (the tips of a row of bumps) often merge again, so they count less than a cut. With the margin first, cutting off a
+            // sliver before the same useful cuts could win, again and again until MaxDepth.
             double unit = Math.Max(tauWork, 1e-6 * refScale);
             double result = worst <= solvedLimit
-                ? unit * (maxDepth - splitsUsed + 1) - worst
+                ? unit * (maxDepth - splitsUsed + 1.0 / (1 + pieces.Count)) - 1e-9 * worst
                 : -ConcavityWeight * worst - 0.01 * unit * splitsUsed - CutTerm(pieces);
             if (isTerminalStart) {
                 start.CachedTerminalScore = result;
@@ -724,6 +784,17 @@ namespace gs
             double cpv = ComputeProbeConcavity(pos, VolumeWeight, sampleN, computeHb: true, computeDir2: false).Concavity;
             double balance = Math.Abs(neg.Volume - pos.Volume) / Math.Max(1e-18, neg.Volume + pos.Volume);
             return ConcavityWeight * Math.Max(cn, cpv) + CutTerm(new[] { neg, pos }) + 1e-4 * tauWork * balance;
+        }
+
+        // The share of the volume that the largest piece has.
+        static double LargestShare(List<ProbePiece> pieces)
+        {
+            double sum = 0.0, largest = 0.0;
+            for (int i = 0; i < pieces.Count; ++i) {
+                sum += pieces[i].Volume;
+                largest = Math.Max(largest, pieces[i].Volume);
+            }
+            return sum > 0.0 ? largest / sum : 1.0;
         }
 
         static int FindWorst(IReadOnlyList<double> concs)

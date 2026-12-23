@@ -626,20 +626,43 @@ namespace gs
         int LimitFor(SplitRun run, (DMesh3 Mesh, int Depth, double EstConc, string CanonKey, int Body) current, int parts)
         {
             if (run.MayExtend && run.Leaves.Count + run.Queue.Count + parts > MaxHulls) {
-                run.MayExtend = false;
-                run.PieceLimit = (int)Math.Min(2L * MaxHulls, int.MaxValue);
-                var atLimit = run.Clone();
-                atLimit.PieceLimit = MaxHulls;
-                atLimit.Leaves = run.Leaves.ConvertAll(wp => wp.Clone());
-                atLimit.Queue = new List<(DMesh3 Mesh, int Depth, double EstConc, string CanonKey, int Body)>(run.Queue) { current };
-                run.AtLimit = atLimit;
+                ExtendLimit(run, new List<(DMesh3 Mesh, int Depth, double EstConc, string CanonKey, int Body)>(run.Queue) { current });
             }
             return run.PieceLimit;
+        }
+
+        void ExtendLimit(SplitRun run, List<(DMesh3 Mesh, int Depth, double EstConc, string CanonKey, int Body)> queue)
+        {
+            run.MayExtend = false;
+            run.PieceLimit = (int)Math.Min(2L * MaxHulls, int.MaxValue);
+            var atLimit = run.Clone();
+            atLimit.PieceLimit = MaxHulls;
+            atLimit.Leaves = run.Leaves.ConvertAll(wp => wp.Clone());
+            atLimit.Queue = queue;
+            run.AtLimit = atLimit;
         }
 
         // Splits the queued pieces until each is within the threshold or a budget stops it, removes hull overlaps and merges.
         // False: failed or cancelled (Status is set).
         bool SplitResolveMerge(SplitRun run, double tauWork, double rootDiamWork)
+        {
+            while (true) {
+                if (!SplitResolveMergeOnce(run, tauWork, rootDiamWork))
+                    return false;
+                if (run.BudgetHit || run.OverlapBudgetHit)
+                    return true;
+                // A cut that only removes an overlap can leave a piece above the threshold: split it further. (Each round cuts every such piece
+                // deeper, or hits a budget; a result within the threshold never gets here a second time.)
+                List<WorkingPiece> above = run.Leaves.FindAll(wp => wp.Alive && !(wp.Concavity <= tauWork));
+                if (above.Count == 0)
+                    return true;
+                run.Leaves.RemoveAll(wp => !wp.Alive || !(wp.Concavity <= tauWork));
+                foreach (WorkingPiece wp in above)
+                    run.Queue.Add((wp.Part, wp.Depth, wp.Concavity, CanonicalMeshKey(wp.Part), wp.Body));
+            }
+        }
+
+        bool SplitResolveMergeOnce(SplitRun run, double tauWork, double rootDiamWork)
         {
             List<WorkingPiece> leaves = run.Leaves;
             var queue = run.Queue;
@@ -854,11 +877,13 @@ namespace gs
 
             // Enforce PreventHullOverlap across sibling leaves produced during splitting (e.g., enclosing components).
             if (PreventHullOverlap && !run.BudgetHit && leaves.Count > 1) {
+                if (run.MayExtend)
+                    ExtendLimit(run, new List<(DMesh3 Mesh, int Depth, double EstConc, string CanonKey, int Body)>());
                 var swOv = Stopwatch.StartNew();
-                ResolveHullOverlaps(leaves, run.PieceLimit, tauWork, rootDiamWork, out run.OverlapBudgetHit, out bool overlapConcExceeded, out bool overlapCancel, out run.OverlapSplits, ref run.ExactCutAttempts);
+                ResolveHullOverlaps(leaves, run.PieceLimit, tauWork, rootDiamWork, out run.OverlapBudgetHit, out bool overlapCancel, out long overlapSplits, ref run.ExactCutAttempts);
+                run.OverlapSplits += overlapSplits;
                 swOv.Stop();
                 PhaseMilliseconds["resolve_overlaps"] = swOv.ElapsedMilliseconds;
-                run.BudgetHit |= overlapConcExceeded;
                 if (overlapCancel || IsCancelled())
                     return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
             }
@@ -866,13 +891,36 @@ namespace gs
             // Post-processing greedy merge pass.
             if (MergeHulls && leaves.Count > 1) {
                 var swM = Stopwatch.StartNew();
-                run.MergeCount = MergePass(leaves, tauWork, rootDiamWork, out bool mergeCancel, out run.MergeUnionAttempts, out run.MergeUnionCapHit);
+                run.MergeCount += MergePass(leaves, tauWork, rootDiamWork, out bool mergeCancel, out int unionAttempts, out bool unionCapHit);
+                run.MergeUnionAttempts += unionAttempts;
+                run.MergeUnionCapHit |= unionCapHit;
                 swM.Stop();
                 PhaseMilliseconds["merge"] = swM.ElapsedMilliseconds;
                 if (mergeCancel || IsCancelled())
                     return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
             }
+
+            // Merging two pieces also removes their overlap, so a budget that ended the overlap step may not matter any more.
+            if (run.OverlapBudgetHit)
+                run.OverlapBudgetHit = FindOverlap(leaves, 1e-9 * rootDiamWork, out _, out _);
             return true;
+        }
+
+        // The first pair of live pieces whose hulls overlap.
+        static bool FindOverlap(List<WorkingPiece> leaves, double contactTol, out int first, out int second)
+        {
+            for (int i = 0; i < leaves.Count; ++i) {
+                if (!leaves[i].Alive) continue;
+                for (int j = i + 1; j < leaves.Count; ++j) {
+                    if (leaves[j].Alive && HullsOverlapInterior(leaves[i].HullObj, leaves[j].HullObj, contactTol)) {
+                        first = i;
+                        second = j;
+                        return true;
+                    }
+                }
+            }
+            first = second = -1;
+            return false;
         }
 
         // Stage 1: exact-style touch/degenerate repair with zero ULP rounding drift.
@@ -923,13 +971,11 @@ namespace gs
             double tauWork,
             double rootDiamWork,
             out bool overlapBudgetHit,
-            out bool childConcavityExceeded,
             out bool cancelled,
             out long splitsPerformed,
             ref long exactCutAttempts)
         {
             overlapBudgetHit = false;
-            childConcavityExceeded = false;
             cancelled = false;
             splitsPerformed = 0;
 
@@ -942,26 +988,12 @@ namespace gs
                     return;
                 }
 
-                // Find canonical first live overlapping pair (i, j).
-                int ovI = -1, ovJ = -1;
                 int liveCount = 0;
                 for (int i = 0; i < leaves.Count; ++i) {
                     if (!leaves[i].Alive) continue;
                     liveCount++;
                 }
-                for (int i = 0; i < leaves.Count && ovI < 0; ++i) {
-                    if (!leaves[i].Alive) continue;
-                    for (int j = i + 1; j < leaves.Count; ++j) {
-                        if (!leaves[j].Alive) continue;
-                        if (HullsOverlapInterior(leaves[i].HullObj, leaves[j].HullObj, contactTol)) {
-                            ovI = i;
-                            ovJ = j;
-                            break;
-                        }
-                    }
-                }
-
-                if (ovI < 0)
+                if (!FindOverlap(leaves, contactTol, out int ovI, out int ovJ))
                     return; // Zero pairwise interior overlaps remaining.
 
                 WorkingPiece wi = leaves[ovI];
@@ -1010,10 +1042,9 @@ namespace gs
                     splitDone = TryCommitOverlapSplit(
                         leaves, pieceLimit, targetIdx, other.HullObj, candidates, liveCount,
                         tauWork, rootDiamWork, contactTol,
-                        out bool hitBudget, out bool concExceeded, out bool splitCancel, ref exactCutAttempts);
+                        MinSeparatedShare, out bool hitBudget, out bool splitCancel, ref exactCutAttempts);
                     if (splitCancel) { cancelled = true; return; }
                     if (hitBudget) { overlapBudgetHit = true; return; }
-                    if (splitDone) childConcavityExceeded |= concExceeded;
                 }
 
                 if (!splitDone) {
@@ -1032,10 +1063,9 @@ namespace gs
                         splitDone = TryCommitOverlapSplit(
                             leaves, pieceLimit, targetIdx, other.HullObj, ranked, liveCount,
                             tauWork, rootDiamWork, contactTol,
-                            out bool hitBudget, out bool concExceeded, out bool splitCancel, ref exactCutAttempts);
+                            MinSeparatedShare, out bool hitBudget, out bool splitCancel, ref exactCutAttempts);
                         if (splitCancel) { cancelled = true; return; }
                         if (hitBudget) { overlapBudgetHit = true; return; }
-                        if (splitDone) childConcavityExceeded |= concExceeded;
                     }
                 }
 
@@ -1049,12 +1079,21 @@ namespace gs
                             splitDone = TryCommitOverlapSplit(
                                 leaves, pieceLimit, otherIdx, target.HullObj, altCands, liveCount,
                                 tauWork, rootDiamWork, contactTol,
-                                out bool hitBudget, out bool concExceeded, out bool splitCancel, ref exactCutAttempts);
+                                MinSeparatedShare, out bool hitBudget, out bool splitCancel, ref exactCutAttempts);
                             if (splitCancel) { cancelled = true; return; }
                             if (hitBudget) { overlapBudgetHit = true; return; }
-                            if (splitDone) childConcavityExceeded |= concExceeded;
                         }
                     }
+                }
+
+                if (!splitDone && candidates.Count > 0) {
+                    // (last resort: cuts that separate only a sliver)
+                    splitDone = TryCommitOverlapSplit(
+                        leaves, pieceLimit, targetIdx, other.HullObj, candidates, liveCount,
+                        tauWork, rootDiamWork, contactTol,
+                        0.0, out bool hitBudget, out bool splitCancel, ref exactCutAttempts);
+                    if (splitCancel) { cancelled = true; return; }
+                    if (hitBudget) { overlapBudgetHit = true; return; }
                 }
 
                 if (!splitDone)
@@ -1149,7 +1188,11 @@ namespace gs
             return result;
         }
 
-        bool TryCommitOverlapSplit(
+        // Smallest share of the volume that a cut takes off without being a sliver. In the overlap step the facet planes of a curved hull can shave off slivers of a
+        // millionth of the volume until MaxDepth, while another plane or a cut of the other piece solves it; the search has a similar case.
+        internal const double MinSeparatedShare = 0.02;
+
+        internal bool TryCommitOverlapSplit(
             List<WorkingPiece> leaves,
             int pieceLimit,
             int targetIdx,
@@ -1159,13 +1202,12 @@ namespace gs
             double tauWork,
             double rootDiamWork,
             double contactTol,
+            double minSeparatedShare,
             out bool hitBudget,
-            out bool concavityExceeded,
             out bool cancelled,
             ref long exactCutAttempts)
         {
             hitBudget = false;
-            concavityExceeded = false;
             cancelled = false;
             WorkingPiece target = leaves[targetIdx];
 
@@ -1174,6 +1216,7 @@ namespace gs
             List<WorkingPiece> bestChildren = null;
             int bestOvWithOther = int.MaxValue;
             int bestOverTau = 1;
+            double bestOvVolume = double.PositiveInfinity;
             double bestMaxConc = double.PositiveInfinity;
             bool anyExceededLimit = false;
 
@@ -1197,6 +1240,7 @@ namespace gs
                 var children = new List<WorkingPiece>(childCount);
                 bool childrenValid = true;
                 int ovWithOther = 0;
+                double ovVolume = 0.0;
 
                 // Pass 1: build hulls and check overlap first (skip immediately if no child separates from otherHull).
                 for (int side = 0; side < 2 && childrenValid; ++side) {
@@ -1207,8 +1251,10 @@ namespace gs
                         if (pVol <= 0.0) { childrenValid = false; break; }
                         var ch = new ConvexHull3(cm) { BuildMesh = true, MergeCoplanarFaces = true };
                         if (!ch.Compute() || ch.Result == null) { childrenValid = false; break; }
-                        if (HullsOverlapInterior(ch, otherHull, contactTol))
+                        if (HullsOverlapInterior(ch, otherHull, contactTol)) {
                             ovWithOther++;
+                            ovVolume += pVol;
+                        }
 
                         children.Add(new WorkingPiece {
                             Part = cm,
@@ -1223,7 +1269,7 @@ namespace gs
                     }
                 }
 
-                if (!childrenValid || ovWithOther >= childCount)
+                if (!childrenValid || ovWithOther >= childCount || (ovWithOther > 0 && ovVolume > (1.0 - minSeparatedShare) * target.PartVolume))
                     continue;
 
                 // Pass 2: fast Dir1 probe concavity for candidate ranking.
@@ -1253,7 +1299,8 @@ namespace gs
                 int overTau = maxChildConc > tauWork ? 1 : 0;
                 if (ovWithOther < bestOvWithOther ||
                     (ovWithOther == bestOvWithOther && (overTau < bestOverTau ||
-                    (overTau == bestOverTau && maxChildConc < bestMaxConc)))) {
+                    (overTau == bestOverTau && (ovVolume < bestOvVolume || (ovVolume == bestOvVolume && maxChildConc < bestMaxConc)))))) {
+                    bestOvVolume = ovVolume;
                     bestOvWithOther = ovWithOther;
                     bestOverTau = overTau;
                     bestMaxConc = maxChildConc;
@@ -1266,19 +1313,18 @@ namespace gs
 
             if (bestChildren != null) {
                 // Certify only the winning non-convex children once.
-                bool anyOverTau = false;
                 for (int k = 0; k < bestChildren.Count; ++k) {
                     WorkingPiece wp = bestChildren[k];
                     if (!wp.Certified && CertifyConcavity) {
                         bool ok = VerifyConcavityCertified(
                             wp.Part, wp.HullMesh, wp.HullVolume, wp.PartVolume,
                             VolumeWeight, tauWork, rootDiamWork,
-                            out double hbLow, out double hbHigh, out double rv, out double conc, out bool within, IsCancelled);
+                            out double hbLow, out double hbHigh, out double rv, out double conc, out _, IsCancelled);
                         if (!ok) {
                             if (IsCancelled()) { cancelled = true; return false; }
                             wp.HbHigh = double.PositiveInfinity;
                             wp.Certified = false;
-                            anyOverTau = true;
+                            wp.Concavity = double.PositiveInfinity;   // (nothing is known about it: it must not pass the final check)
                             continue;
                         }
                         wp.HbLow = hbLow;
@@ -1286,16 +1332,12 @@ namespace gs
                         wp.Rv = rv;
                         wp.Concavity = conc;
                         wp.Certified = IsFinite(hbHigh) && hbHigh < double.MaxValue * 0.5;
-                        if (!within) anyOverTau = true;
-                    } else if (wp.Concavity > tauWork) {
-                        anyOverTau = true;
                     }
                 }
 
                 target.Alive = false;
                 for (int i = 0; i < bestChildren.Count; ++i)
                     leaves.Add(bestChildren[i]);
-                concavityExceeded = anyOverTau;
                 return true;
             }
 
