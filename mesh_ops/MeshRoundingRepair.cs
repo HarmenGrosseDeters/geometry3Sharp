@@ -93,7 +93,7 @@ namespace g3
     /// of every edit with the displacement of each triangle's own moved corners) and for the drift (the bound of the triangles and ghosts at both, at their new positions; each vertex moves by at most its
     /// room, so the bound holds). A result that has no degenerate triangle without it is the same with it, bit for bit. The stage has its
     /// own evaluation budget (JointStageEvaluationsPerDefect) and never sets EvaluationLimitReached; it skips a closed component that is
-    /// inside out. Where the rounds of the free pairs make no move and a degenerate triangle is left, the extension of the stage (JointExtension,
+    /// inside out (a cavity is not). Where the rounds of the free pairs make no move and a degenerate triangle is left, the extension of the stage (JointExtension,
     /// JointMovesWithFixedCorner; docs/design/SAFE_ROUNDING.md section 9.1.1) goes on: the pairs that include a corner that FixedVertexF marks
     /// (a preference; never one that FixedHard keeps), then the free pairs with two levels j that differ (by at most 3), each round with
     /// a budget of its own; a corner that FixedVertexF marks can be moved by it, within the bound like every other. The work of its searches
@@ -780,6 +780,7 @@ namespace g3
         // their bound coarse. Per vertex its component; per component the degenerate area, the drift bound and whether
         // the ulp term of the bound is active (see UlpFactor). maxLength is the largest bound, for MaxLength
         int[] componentOf;
+        List<AxisAlignedBox3d> componentBoxes;
         double[] areaEpsC, sizeAreaC, maxLengthC;
         bool[] coarseC;
         double maxLength;
@@ -1652,6 +1653,7 @@ namespace g3
         void component_scales()
         {
             List<AxisAlignedBox3d> boxes = gs.MeshRepairMetrics.ComponentBoxes(Mesh, out componentOf);
+            componentBoxes = boxes;
             int n = Math.Max(boxes.Count, 1);
             areaEpsC = new double[n]; sizeAreaC = new double[n]; maxLengthC = new double[n]; coarseC = new bool[n];
             maxLength = 0;
@@ -7214,8 +7216,8 @@ namespace g3
             }
         }
 
-        // is triangle t in a closed component of negative volume (the memo: one answer for every triangle of a component; a joint move
-        // does not change the connectivity, and the sign of an inside out component is not changed by the stage, which skips it)
+        // is triangle t in a closed component that is inside out: of negative volume, and no cavity (the memo: one answer for every triangle of a component;
+        // a joint move does not change the connectivity, and the sign of an inside out component is not changed by the stage, which skips it)
         bool in_inside_out_component(int t, Dictionary<int, bool> memo)
         {
             bool known;
@@ -7240,11 +7242,26 @@ namespace g3
                     Index3i tv = Mesh.GetTriangle(x);
                     volume += (Mesh.GetVertex(tv.a) - o).Dot((Mesh.GetVertex(tv.b) - o).Cross(Mesh.GetVertex(tv.c) - o)) / 6;
                 }
-                negative = volume < 0;
+                negative = volume < 0 && !box_in_another_component(componentOf[Mesh.GetTriangle(t).a]);
             }
             foreach (int x in comp)
                 memo[x] = negative;
             return negative;
+        }
+
+        // does the box of component c lie in the box of another one, at the start. Every cavity does (the inner surface of a hollow solid or of a shell:
+        // negative volume, but as it should be); a component inside out beside the others does not. A box can hold one that is no cavity:
+        // that is searched too, which costs time only
+        bool box_in_another_component(int c)
+        {
+            AxisAlignedBox3d b = componentBoxes[c];
+            for (int i = 0; i < componentBoxes.Count; ++i) {
+                AxisAlignedBox3d o = componentBoxes[i];
+                if (i != c && o.Min.x <= b.Min.x && o.Min.y <= b.Min.y && o.Min.z <= b.Min.z
+                    && o.Max.x >= b.Max.x && o.Max.y >= b.Max.y && o.Max.z >= b.Max.z)
+                    return true;
+            }
+            return false;
         }
 
         // the pairs of vertices whose joint search found no move (as searchFailed): kept for the whole stage, and dropped where a move

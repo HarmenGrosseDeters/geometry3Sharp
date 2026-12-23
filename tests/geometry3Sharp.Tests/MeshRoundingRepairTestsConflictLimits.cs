@@ -123,6 +123,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, r.ConflictSearchProposals);
         }
 
+        // (#2641) the same surface as the wall of a cavity: negative volume, but as it should be
+        [Fact]
+        public void ACavity_IsSearched()
+        {
+            DMesh3 m = State();
+            m.ReverseOrientation();
+            AxisAlignedBox3d b = m.CachedBounds;
+            b.Expand(1e-3 * b.DiagonalLength);
+            new MeshEditor(m).AppendMesh(new TrivialBox3Generator { Box = new Box3d(b) }.Generate().MakeDMesh());
+            MeshRoundingRepair r = Repair(m);
+            Assert.True(r.ConflictSearchProposals > 0);
+            Assert.True(r.ConflictMoves > 0);
+            Assert.Equal(0, r.RemainingIntersections);
+        }
+
         [Fact]
         public void TheEvaluationsPerCrossing_AreCapped()
         {
