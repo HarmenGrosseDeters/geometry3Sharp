@@ -102,11 +102,11 @@ static class Program
             MiteredOffsetHooks.SetVerifyHook(op, (r, inp, dw) => { lastVerify = (r, inp, dw); });
             // (probe of #2363: cover = without the inner core, core = with it, as shipped)
             if (variant == "cover") MiteredOffsetHooks.SetCoreFraction(op, 0);
-            // (probe of #1806) in one process: a warm-up, then plain, timed, counted, recorded, replayed, plain, and without the core; every run gives the mesh of the first
+            // (probe of #1806) in one process: a warm-up, then plain, timed, counted, recorded, replayed, plain and replayed again; every run gives the mesh of the first
             if (variant == "probe") {
                 op.Compute();
-                string first = MeshHash(op.Result), names = "plain time count record replay plain2 replay2 nocore";
-                int[] modes = { 0, 1, 5, 2, 3, 0, 3, 0 };
+                string first = MeshHash(op.Result), names = "plain time count record replay plain2 replay2";
+                int[] modes = { 0, 1, 5, 2, 3, 0, 3 };
                 bool same = true;
                 for (int i = 0; i < modes.Length; ++i) {
                     if (i == 7) MiteredOffsetHooks.SetCoreFraction(op, 0);

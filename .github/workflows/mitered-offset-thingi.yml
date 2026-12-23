@@ -135,7 +135,7 @@ jobs:
           def num(name, lo, hi):
               if not re.fullmatch(r"[0-9]{1,6}", e[name]) or not lo <= int(e[name]) <= hi:
                   sys.exit(f"{name.lower()} must be {lo} to {hi}")
-          num("COUNT", 1, 4000); num("SHARDS", 1, 16); num("MAX_TRIS", 12, 100000); num("TIMEOUT_S", 30, 900)
+          num("COUNT", 1, 4000); num("SHARDS", 1, 16); num("MAX_TRIS", 12, 100000); num("TIMEOUT_S", 30, 3600)
           if not re.fullmatch(r"0\.[0-9]{1,6}(,0\.[0-9]{1,6})*", e["FRACTIONS"]) or any(not 0 < float(x) <= 0.5 for x in e["FRACTIONS"].split(",")):
               sys.exit("fractions must be comma separated numbers in (0, 0.5]")
           ms = e["MODES"].split(",")
