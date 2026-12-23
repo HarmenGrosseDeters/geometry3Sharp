@@ -53,7 +53,7 @@ namespace geometry3Sharp.Tests
             foreach (var (h, nx, ny, alt) in StripFamily()) {
                 DMesh3 m = Strip(h, nx, ny, alt);
                 foreach (int src in new[] { 0, (ny / 2) * nx + nx / 2 }) {
-                    var g = new PolyhedralGeodesicDistance(m);
+                    var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
                     if (g.Compute(new[] { src }) != PolyhedralGeodesicStatus.WindowLimit) continue;
                     ++limited;
                     Assert.Equal(0.0, g.Distance[src]);
@@ -79,7 +79,7 @@ namespace geometry3Sharp.Tests
             foreach (var (h, nx, ny, alt) in StripFamily()) {
                 DMesh3 m = Strip(h, nx, ny, alt, 0.3);
                 foreach (int src in new[] { 0, (ny / 2) * nx + nx / 2 }) {
-                    var g = new PolyhedralGeodesicDistance(m);
+                    var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
                     if (g.Compute(new[] { src }) != PolyhedralGeodesicStatus.WindowLimit) continue;
                     ++limited;
                     foreach (int v in m.VertexIndices()) {
@@ -104,7 +104,7 @@ namespace geometry3Sharp.Tests
         public void SlightlyBentStrip_ValuesAFewCEpsAboveTheChord_AreNotKept(double h, double bend, int expectedKept)
         {
             DMesh3 m = Strip(h, 5, 5, true, bend);
-            var g = new PolyhedralGeodesicDistance(m);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0 }));
             int kept = 0;
             foreach (int v in m.VertexIndices()) {
@@ -127,9 +127,9 @@ namespace geometry3Sharp.Tests
             int s2 = m.AppendVertex(new Vector3d(-0.8, 0, 0)), a = m.AppendVertex(new Vector3d(-0.4, 0.3, 0)), b = m.AppendVertex(new Vector3d(-0.4, -0.3, 0));
             int v = m.AppendVertex(Vector3d.Zero), s1 = m.AppendVertex(new Vector3d(1, 0, 0));
             foreach (var t in new[] { new Index3i(s2, b, a), new Index3i(a, b, v), new Index3i(v, b, s1), new Index3i(v, s1, a) }) Assert.True(m.AppendTriangle(t) >= 0);
-            var full = new PolyhedralGeodesicDistance(m); Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(new[] { s1, s2 }));
+            var full = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(new[] { s1, s2 }));
             Assert.Equal(0.8, full.Distance[v], 12);
-            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 1 };
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = 1 };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { s1, s2 }));
             Assert.True(double.IsNaN(g.Distance[v]), $"vertex v kept: {g.Distance[v]:R}");
             Assert.Equal(0.0, g.Distance[s1]);
@@ -145,8 +145,8 @@ namespace geometry3Sharp.Tests
             Similarity s = Similarity.ByName(name);
             DMesh3 a = Strip(1e-7, 9, 5, true), b = Invariance.Transformed(a, s);
             // (the budget of 64 per vertex, the former default: the case needs the run to end in WindowLimit, and the default is 256 since #2208's census)
-            var ga = new PolyhedralGeodesicDistance(a) { MaxWindows = 64L * a.VertexCount }; Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, ga.Compute(new[] { 0 }));
-            var gb = new PolyhedralGeodesicDistance(b) { MaxWindows = 64L * b.VertexCount };
+            var ga = new PolyhedralGeodesicDistance(a) { SecondAttempt = false, MaxWindows = 64L * a.VertexCount }; Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, ga.Compute(new[] { 0 }));
+            var gb = new PolyhedralGeodesicDistance(b) { SecondAttempt = false, MaxWindows = 64L * b.VertexCount };
             PolyhedralGeodesicStatus st = gb.Compute(new[] { 0 });
             // (scaled by 1e-3 and moved to UTM, the strip's height 2e-10 lies below the rounding unit 9e-10 of its coordinates: it collapses)
             if (s == Similarity.RotatedUtmMillimetre) { Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, st); return; }
@@ -170,7 +170,7 @@ namespace geometry3Sharp.Tests
         public void ChordRule_Reuse_SameBits()
         {
             DMesh3 m = Strip(1e-7, 9, 5, false);      // (1e-8 before #3357: that run is Ok now)
-            var g = new PolyhedralGeodesicDistance(m);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 22 }));
             double[] d1 = (double[])g.Distance.Clone(); int[] s1 = (int[])g.NearestSource.Clone();
             Assert.Contains(d1, d => d > 0);

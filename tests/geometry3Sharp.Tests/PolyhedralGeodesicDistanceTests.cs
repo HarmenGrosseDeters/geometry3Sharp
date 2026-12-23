@@ -283,7 +283,7 @@ namespace geometry3Sharp.Tests
         {
             // the bound of the class docs: at most 128 bytes x (MaxWindows + 2 x the largest valence) + 97 bytes per vertex (+ result arrays + 80 transient bytes/edge for precomputed side frames, released on return)
             int n = 41; var m = Grid(1, n, (x, y) => 0); int c = (n / 2) * n + n / 2;
-            long limit = 2000; var g = new PolyhedralGeodesicDistance(m) { MaxWindows = limit };
+            long limit = 2000; var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = limit };
             int valence = m.VertexIndices().Max(v => m.GetVtxEdgeCount(v));
             var full = Run(m, c); GC.Collect();                         // warm up (JIT, statics)
             long before = GC.GetAllocatedBytesForCurrentThread();
@@ -339,7 +339,7 @@ namespace geometry3Sharp.Tests
             var m = Grid(-1, -1e-8, 1, 1e-8, 21, 5, (x, y) => 0);
             int limited = 0;
             foreach (int src in new[] { 10, 0 }) {
-                var g = new PolyhedralGeodesicDistance(m); var st = g.Compute(new[] { src });
+                var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; var st = g.Compute(new[] { src });
                 Assert.True(st == PolyhedralGeodesicStatus.Ok || st == PolyhedralGeodesicStatus.WindowLimit, st.ToString());
                 if (st != PolyhedralGeodesicStatus.Ok) ++limited;
                 int nan = m.VertexIndices().Count(v => double.IsNaN(g.Distance[v]));
@@ -542,7 +542,7 @@ namespace geometry3Sharp.Tests
             // small budgets also make the regression check cheap with the original full scan.
             double h = 1.0 / (1 << 26);
             DMesh3 mesh = Grid(-1, -h, 1, h, 5, 5, (x, y) => 0);
-            var g = new PolyhedralGeodesicDistance(mesh);
+            var g = new PolyhedralGeodesicDistance(mesh) { SecondAttempt = false };
             // The test also compiles against the pre-index library in the New tests on base job.
             PropertyInfo counter = typeof(PolyhedralGeodesicDistance).GetProperty("WindowVisits", BindingFlags.Instance | BindingFlags.NonPublic);
             long Visits(long budget)
