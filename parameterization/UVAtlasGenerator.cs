@@ -295,7 +295,9 @@ namespace g3
         // the charts of a component; used: the number of charts of the first pass
         bool flattenCharts(List<int> comp, int budget, out int used)
         {
-            List<Chart> result = splitCharts(comp, budget, budget, false);
+            // the segmentation of the second pass is the first one stopped at half: it is resumed from there
+            MeshChartSegmentation.State half0 = null;
+            List<Chart> result = splitCharts(comp, budget, budget, false, null, budget - budget / 2, out half0);
             used = 0;
             if (result == null)
                 return false;
@@ -305,7 +307,8 @@ namespace g3
             // surface is over the limits it cannot close the gap, at several times the work of the first
             if (over > 0 && used >= budget && budget > 1 && over <= SecondPassShare * areaOf(comp)) {
                 string error = Error;
-                List<Chart> half = splitCharts(comp, budget, budget - budget / 2, true);
+                MeshChartSegmentation.State unused;
+                List<Chart> half = splitCharts(comp, budget, budget - budget / 2, true, half0, 0, out unused);
                 if (half != null && areaOverLimits(half) < over)
                     result = half;
                 Error = error;
@@ -316,11 +319,13 @@ namespace g3
 
         // segmentation into at most firstCharts charts, each flattened; then charts over the limits split while there
         // are fewer than budget, the worst first or breadth first. null if a chart has no injective flattening
-        List<Chart> splitCharts(List<int> comp, int budget, int firstCharts, bool worstFirst)
+        List<Chart> splitCharts(List<int> comp, int budget, int firstCharts, bool worstFirst,
+            MeshChartSegmentation.State from, int saveAt, out MeshChartSegmentation.State saved)
         {
             int[] labels;
             double maxAngle;
-            int n = MeshChartSegmentation.Segment(work, comp, MaxNormalAngle, firstCharts, 0.1, 4, 1, out labels, out maxAngle);
+            int n = MeshChartSegmentation.Segment(work, comp, MaxNormalAngle, firstCharts, 0.1, 4, 1, out labels, out maxAngle,
+                from, saveAt, out saved);
             var regions = new List<int>[n];
             for (int k = 0; k < n; ++k) regions[k] = new List<int>();
             for (int i = 0; i < comp.Count; ++i) regions[labels[i]].Add(comp[i]);
