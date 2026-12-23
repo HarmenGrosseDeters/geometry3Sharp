@@ -728,16 +728,19 @@ namespace g3
         }
 
 
-        // the model for parameters x around the base model (local parameterization, x = 0 is base)
+        // the model for parameters x around the base model (local parameterization, x = 0 is base). All parameters are
+        // lengths: an axis tilt or a change of the cone angle is its length x divided by the size of the cloud (scale).
+        // So the columns of the Jacobian have no unit; with angles as parameters they grew with the cloud against the
+        // others, and a large cloud failed the pivot test of solve, a small one the floor of the damping.
         Model local_model(Model b, Vector3d b1, Vector3d b2, double[] x)
         {
             switch (Primitive) {
                 case Primitives.Sphere:
                     return new Model(b.a + new Vector3d(x[0], x[1], x[2]), b.d, b.r + x[3]);
                 case Primitives.Cylinder:
-                    return new Model(b.a + x[0] * b1 + x[1] * b2, (b.d + x[2] * b1 + x[3] * b2).Normalized, b.r + x[4]);
+                    return new Model(b.a + x[0] * b1 + x[1] * b2, (b.d + (x[2] / scale) * b1 + (x[3] / scale) * b2).Normalized, b.r + x[4]);
                 default:
-                    return new Model(b.a + x[0] * b1 + x[1] * b2 + x[2] * b.d, (b.d + x[3] * b1 + x[4] * b2).Normalized, b.r + x[5]);
+                    return new Model(b.a + x[0] * b1 + x[1] * b2 + x[2] * b.d, (b.d + (x[3] / scale) * b1 + (x[4] / scale) * b2).Normalized, b.r + x[5] / scale);
             }
         }
 
@@ -763,8 +766,7 @@ namespace g3
                 double[] zero = new double[np];
                 for (int k = 0; k < m; ++k) r[k] = distance(cur, Points[idx[k]]);
                 for (int p = 0; p < np; ++p) {
-                    // parameters are lengths, except the axis tilts and the cone angle
-                    double h = (p_is_length(p) ? scale : 1) * 1e-7;
+                    double h = scale * 1e-7;
                     double[] xp = new double[np], xm = new double[np];
                     xp[p] = h; xm[p] = -h;
                     Model mp = local_model(cur, b1, b2, xp), mm = local_model(cur, b1, b2, xm);
@@ -811,16 +813,6 @@ namespace g3
             result = cur;
             return true;
         }
-
-        bool p_is_length(int p)
-        {
-            switch (Primitive) {
-                case Primitives.Sphere: return true;
-                case Primitives.Cylinder: return p != 2 && p != 3;
-                default: return p < 3;
-            }
-        }
-
 
         void set_outputs(Model m, bool[] inl)
         {
