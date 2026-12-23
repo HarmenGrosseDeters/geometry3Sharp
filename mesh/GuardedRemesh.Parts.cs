@@ -9,6 +9,9 @@ namespace g3
         /// <summary> a closed part that keeps less than this share of its volume counts as collapsed </summary>
         const double MinPartVolumeShare = 0.5;
 
+        /// <summary> a part with less than this share of its volume left is lost even if it crosses itself in the input: a crossing counts some volume twice, not twenty times </summary>
+        const double MinMeasuredShare = 0.05;
+
         /// <summary> finer runs for collapsed parts, at most </summary>
         const int MaxPartRounds = 3;
 
@@ -213,7 +216,7 @@ namespace g3
             }
 
             // the numbers per part of loss. A part of the input that crosses itself counts some of its volume twice or not at all, and pulling the
-            // crossing apart changes that: it is not measured, unless nothing of it is left. (Tested only for a part that would be marked)
+            // crossing apart changes that: it is not measured, unless less than MinMeasuredShare of it is left. (Tested only for a part that would be marked)
             public void AddTo(ref RemeshLoss loss, DMesh3 input, DMesh3 result, int[] partOfVertexNow)
             {
                 loss.PartsNotMeasured = unmeasured;
@@ -221,7 +224,7 @@ namespace g3
                 double worst = double.NaN;
                 for (int i = 0; i < Count; ++i) {
                     bool lost = !(Math.Abs(share[i] - 1) <= RemeshLoss.MaxVolumeChange);
-                    if (hasVertices[i] == false || (lost && share[i] != 0 && MeshRepairMetrics.HasSelfIntersections(new DSubmesh3(input, triangles[i]).SubMesh))) {
+                    if (hasVertices[i] == false || (lost && Math.Abs(share[i]) > MinMeasuredShare && MeshRepairMetrics.HasSelfIntersections(new DSubmesh3(input, triangles[i]).SubMesh))) {
                         loss.PartsNotMeasured++;
                         continue;
                     }

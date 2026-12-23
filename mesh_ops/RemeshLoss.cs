@@ -31,7 +31,7 @@ namespace gs
         public int PartsLost;
         /// <summary>
         /// (GuardedRemesh only) closed connected parts whose volume could not be compared: without a volume, all vertices shared with other parts, or a change
-        /// of a part that crosses itself in the input, whose volume means little. No reason for SurfaceLost
+        /// of a part that crosses itself in the input, whose volume means little (unless less than 5 % of it is left: that is lost). No reason for SurfaceLost
         /// </summary>
         public int PartsNotMeasured;
         /// <summary> (GuardedRemesh only) volume of the result / volume of the input for the part where it changed most; NaN if no part was compared </summary>

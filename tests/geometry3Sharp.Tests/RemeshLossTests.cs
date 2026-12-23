@@ -135,6 +135,28 @@ namespace geometry3Sharp.Tests
             Assert.True(report.Loss.PartsNotMeasured == 1 && report.Loss.PartsLost == 0, $"{report.Loss.PartsNotMeasured} {report.Loss.PartsLost} {report.Loss.WorstPartVolumeRatio}");
         }
 
+        /// <summary> a part that grows is marked like one that shrinks; one that crosses itself is marked if next to nothing of it is left </summary>
+        [Theory]
+        [InlineData(1.2, false, 1, 0)]
+        [InlineData(1.05, false, 0, 0)]
+        [InlineData(0.2, false, 1, 0)]
+        [InlineData(0.2, true, 1, 0)]
+        [InlineData(0.8, true, 0, 1)]
+        public void PartScaledByTheRun_IsJudgedByItsVolume(double scale, bool crosses, int lost, int notMeasured)
+        {
+            var center = new Vector3d(0, 0, 0.5);
+            DMesh3 part = Ball(0.9 * Edge, center);
+            if (crosses)
+                part.SetVertex(part.VertexIndices().OrderByDescending(v => part.GetVertex(v).z).First(), center - 1.5 * Edge * Vector3d.AxisZ);
+            Assert.Equal(crosses, MeshRepairMetrics.HasSelfIntersections(part));
+            DMesh3 mesh = Joined(Plate(0.5), part);
+            GuardedRemesh.Run(mesh, m => { var r = new Remesher(m); r.SetTargetEdgeLength(Edge); return r; }, r => {
+                foreach (int v in r.Mesh.VertexIndices())
+                    if (r.Mesh.GetVertex(v).z > 0.3) r.Mesh.SetVertex(v, center + scale * (r.Mesh.GetVertex(v) - center));
+            }, 0, GuardedRemesh.DefaultMaxRerunWork, out long _, out GuardedRemeshReport report);
+            Assert.True(report.Loss.PartsLost == lost && report.Loss.PartsNotMeasured == notMeasured && report.Loss.SurfaceLost == (lost > 0), $"{report.Loss.PartsLost} {report.Loss.PartsNotMeasured} {report.Loss.SurfaceLost} {report.Loss.WorstPartVolumeRatio}");
+        }
+
         /// <summary> an open part has no volume to compare and is no closed part; a closed one whose vertices all belong to other parts too cannot be found again </summary>
         [Fact]
         public void OpenPartsAndPartsWithoutOwnVertices()
