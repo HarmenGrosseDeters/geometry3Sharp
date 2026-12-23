@@ -608,6 +608,147 @@ namespace geometry3Sharp.Tests
             Assert.True(pn.ConfidentFraction >= pn.MinConfidentFraction, "refused by the count of the points alone: the test does not reach the area check");
         }
 
+        // a hollow ball, wall 0.3, with 3 % of the points on the outer side: the wrap only puts a bubble around each of them, they are too
+        // few for the count and lie too far apart to count as area one by one, but together they are a surface (#3529)
+        [Theory]
+        [MemberData(nameof(SimilarityNames))]
+        public void VeryFewOuterPoints_OfAThickWall_IsNotASuccess(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            var rnd = new Random(1);
+            var pts = new List<Vector3d>();
+            for (int i = 0; i < 6000; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 2 * Math.PI * rnd.NextDouble(), r = Math.Sqrt(1 - z * z);
+                var d = new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z);
+                pts.Add(s.Apply(rnd.NextDouble() < 0.03 ? d : 0.7 * d));
+            }
+            var pn = new PointCloudNormals(pts);
+            Assert.False(pn.Compute());
+            Assert.Equal(PointCloudNormals.NormalsStatus.AmbiguousOrientation, pn.Status);
+            Assert.True(pn.ConfidentFraction >= pn.MinConfidentFraction, "refused by the count of the points alone");
+        }
+
+        // a hollow ball with very few points on the inner side keeps its Success: the dense outer side is right
+        [Theory]
+        [InlineData(0.3)]
+        [InlineData(0.5)]
+        public void VeryFewInnerPoints_DoNotRefuseIt(double wall)
+        {
+            var rnd = new Random(2);
+            var pts = new List<Vector3d>();
+            var truth = new List<Vector3d>();
+            for (int i = 0; i < 6000; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 2 * Math.PI * rnd.NextDouble(), r = Math.Sqrt(1 - z * z);
+                var d = new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z);
+                bool inner = rnd.NextDouble() < 0.02;
+                pts.Add(inner ? (1 - wall) * d : d);
+                truth.Add(inner ? -d : d);
+            }
+            var pn = new PointCloudNormals(pts);
+            Assert.True(pn.Compute(), pn.Status.ToString());
+            for (int i = 0; i < pts.Count; ++i)
+                if (truth[i].Dot(pts[i]) > 0) Assert.True(pn.Normals[i].Dot(truth[i]) > 0);
+        }
+
+        // a box with a few points beside it keeps its Success: a floor at its bottom, or a sparse halo off its faces
+        [Theory]
+        [InlineData(1.0, 1500, 30, false)]
+        [InlineData(0.4, 1500, 75, true)]
+        [InlineData(1.0, 4000, 200, true)]
+        public void FewPointsBesideABox_DoNotRefuseIt(double height, int n, int extra, bool halo)
+        {
+            var rnd = new Random(0);
+            var size = new Vector3d(2, height == 1 ? 1.4 : 2, height);
+            var pts = new List<Vector3d>();
+            var truth = new List<Vector3d>();
+            Vector3d OnBox(out Vector3d m)
+            {
+                double xy = size.x * size.y, yz = size.y * size.z, xz = size.x * size.z, u = rnd.NextDouble() * (xy + yz + xz);
+                int axis = u < xy ? 2 : u < xy + yz ? 0 : 1;
+                double side = rnd.Next(2) * 2 - 1;
+                var p = new Vector3d((rnd.NextDouble() - 0.5) * size.x, (rnd.NextDouble() - 0.5) * size.y, (rnd.NextDouble() - 0.5) * size.z);
+                p[axis] = side * size[axis] / 2;
+                m = Vector3d.Zero;
+                m[axis] = side;
+                return p;
+            }
+            for (int i = 0; i < n; ++i) {
+                pts.Add(OnBox(out var m));
+                truth.Add(m);
+            }
+            for (int i = 0; i < extra; ++i) {
+                if (halo) {
+                    var p = OnBox(out var m);
+                    pts.Add(p + (0.4 + 0.3 * rnd.NextDouble()) * m);
+                } else {
+                    pts.Add(new Vector3d(5 * rnd.NextDouble() - 2.5, 5 * rnd.NextDouble() - 2.5, -height / 2));
+                }
+            }
+            var pn = new PointCloudNormals(pts);
+            Assert.True(pn.Compute(), pn.Status.ToString());
+            for (int i = 0; i < n; ++i) Assert.True(pn.Normals[i].Dot(truth[i]) >= 0);
+        }
+
+        // two balls in a corner of sparsely sampled walls: more than half of their area can face the walls (refused with
+        // a facing limit of one half), and looking inward instead of outward from the points finds far more of it
+        [Fact]
+        public void ObjectInACornerOfSparseWalls_DoesNotRefuseIt()
+        {
+            var rnd = new Random(0);
+            var pts = new List<Vector3d>();
+            var truth = new List<Vector3d>();
+            for (int i = 0; i < 4000; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 2 * Math.PI * rnd.NextDouble(), r = Math.Sqrt(1 - z * z);
+                var d = new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z);
+                pts.Add(new Vector3d(i % 2 == 0 ? -0.75 : 0.75, 0, 0) + 0.6 * d);
+                truth.Add(d);
+            }
+            for (int i = 0; i < 60; ++i) {
+                double u = 4 * rnd.NextDouble() - 1.6, w = 4 * rnd.NextDouble() - 1.6;
+                int wall = rnd.Next(3);
+                pts.Add(wall == 0 ? new Vector3d(-1.6, u, w) : wall == 1 ? new Vector3d(u, -1.6, w) : new Vector3d(u, w, -1.6));
+            }
+            var pn = new PointCloudNormals(pts);
+            Assert.True(pn.Compute(), pn.Status.ToString());
+            for (int i = 0; i < truth.Count; ++i) Assert.True(pn.Normals[i].Dot(truth[i]) > 0);
+        }
+
+        // 36 points around a ball lie outward of all of it, but fewer than 40 loose points are no evidence of a wall
+        [Fact]
+        public void FewerThanFortyPointsAroundABall_DoNotRefuseIt()
+        {
+            var rnd = new Random(4);
+            var pts = new List<Vector3d>();
+            for (int i = 0; i < 1536; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 2 * Math.PI * rnd.NextDouble(), r = Math.Sqrt(1 - z * z);
+                var d = new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z);
+                pts.Add(i < 1500 ? d : 1.5 * d);
+            }
+            var pn = new PointCloudNormals(pts);
+            Assert.True(pn.Compute(), pn.Status.ToString());
+            for (int i = 0; i < 1500; ++i) Assert.True(pn.Normals[i].Dot(pts[i]) > 0);
+        }
+
+        // a solid ball over a sparsely sampled floor: the floor points are a surface of their own, but it lies on one side only
+        [Theory]
+        [InlineData(4000)]
+        [InlineData(10000)]
+        public void SparseFloorNearAnObject_DoesNotRefuseIt(int n)
+        {
+            var rnd = new Random(3);
+            var pts = new List<Vector3d>();
+            for (int i = 0; i < n; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 2 * Math.PI * rnd.NextDouble(), r = Math.Sqrt(1 - z * z);
+                pts.Add(new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z));
+            }
+            for (int i = 0; i < n / 50; ++i)
+                pts.Add(new Vector3d(5 * rnd.NextDouble() - 2.5, 5 * rnd.NextDouble() - 2.5, -1.6));
+            var pn = new PointCloudNormals(pts);
+            Assert.True(pn.Compute(), pn.Status.ToString());
+            for (int i = 0; i < n; ++i)
+                Assert.True(pn.Normals[i].Dot(pts[i]) > 0);
+        }
+
         // stray points all around a solid: they are never confident and far from everything, but they stand for no area
         [Theory]
         [InlineData(0.03)]
