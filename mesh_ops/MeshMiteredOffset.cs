@@ -229,6 +229,34 @@ namespace gs
         internal double BoxOverlapsCubed, Crossings, DeepOverlapsCubed, DeepCrossings;
         internal bool UsedCoveredLines;
 
+        /// <summary>
+        /// where the covered lines are left out, also what is nearer to the input than this part of the distance, in cells of Distance / CoreCells (up to / MinCoreCells, or none, where the pairs of triangles are few): the offset polyhedra cover it (where they leave a
+        /// gap the check of the result sees it, DistanceCore.Agrees, and the boolean runs again without). 0: off
+        /// </summary>
+        internal double CoreFraction = DefaultCoreFraction;
+        internal const double DefaultCoreFraction = 0.992, CoreCells = 8, MinCoreCells = 3;
+        internal double CoreNodesPerPair = DistanceCore.NodesPerPair;
+        /// <summary> of the last Compute: ExactMeshBoolean.CoreCulled and CoreFellBack </summary>
+        internal int CoreCulled;
+        internal bool CoreFellBack;
+
+        // the core of the offset for the boolean (section 7a of the note), and the check of its result
+        void use_core(ExactMeshBoolean booleanOp, DMesh3 workMesh, DMesh3 polyhedra, double dWork, OffsetModes surface)
+        {
+            DistanceCore core = null;
+            booleanOp.CoverCore = (pairs) => {
+                core = DistanceCore.Create(workMesh, CoreFraction * dWork, dWork / CoreCells, dWork / MinCoreCells, CoreNodesPerPair * pairs, Cancellation);
+                return core == null ? null : core.Ask;
+            };
+            booleanOp.CoreAgrees = (result) => {
+                var inInput = new Lazy<DMeshAABBTree3>(() => DistanceCore.WindingTree(workMesh));
+                var inPolyhedra = new Lazy<PolyhedraWinding>(() => new PolyhedraWinding(polyhedra));
+                return core.Agrees(result, surface != OffsetModes.Inward,
+                    (p) => surface != OffsetModes.DoubleSided && DistanceCore.Winding(inInput.Value, p) > 0 == (surface == OffsetModes.Outward) ? surface == OffsetModes.Outward : (bool?)null,
+                    (p) => inPolyhedra.Value.Contains(p) == (surface != OffsetModes.Inward), Cancellation);
+            };
+        }
+
         const int MaxOverlapPairs = 20000000;
         internal static double box_overlaps_cubed(DMesh3 polyhedra, out double deep)
         {
@@ -825,6 +853,8 @@ namespace gs
         internal bool ForceNotSliversForTests;
         /// <summary> (tests) a mesh in the work frame that Compute adds to the polyhedra of the booleans, eg a thin solid that the rounding removes (#2642) </summary>
         internal DMesh3 ExtraComponentForTests;
+        /// <summary> (tests) called with the mesh of all offset polyhedra before they are joined and 0, or, where the two surfaces of a shell are computed apart, with those outside and 1 and those inside and -1; may change it </summary>
+        internal Action<DMesh3, int> PolyhedraHook;
         /// <summary> (tests) the thickness bounds that the booleans of Compute were given, in order, or null </summary>
         internal List<double> AcceptThinSeenForTests;
         /// <summary>
@@ -870,6 +900,8 @@ namespace gs
             UsedConvexInset = false;
             UsedCellGraph = false;
             UsedCoveredLines = false;
+            CoreCulled = 0;
+            CoreFellBack = false;
             BoxOverlapsCubed = Crossings = DeepOverlapsCubed = DeepCrossings = 0;
             BooleanPatches = 0;
             BooleanPieces = 0;

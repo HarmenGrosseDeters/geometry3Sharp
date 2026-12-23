@@ -766,6 +766,30 @@ class DocsOnly(unittest.TestCase):
         self.assertIn('else state=failure', text)
 
 
+class BenchmarkAnalysisStep(unittest.TestCase):
+    """the step "Test the benchmark analysis" of the job linux-tools hung once until the job's limit (2026-12-23, PR 3400) and left no
+    log: every program a test of that step starts has a time limit, so a repeat fails there and names the test"""
+
+    def test_every_program_started_by_the_step_has_a_time_limit(self):
+        import ast, glob
+        with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
+            step = f.read().split("- name: Test the benchmark analysis")[1].split("\n  # ")[0]
+        files = [s for s in re.findall(r"python3 (\S+\.py)", step)]
+        for folder, pattern in re.findall(r"discover -s (\S+) -p '(\S+)'", step):
+            files += [os.path.relpath(p, ROOT) for p in glob.glob(os.path.join(ROOT, folder, pattern))]
+        self.assertGreater(len(set(files)), 15)
+        untimed = []
+        for path in sorted(set(files)):
+            with open(os.path.join(ROOT, path), encoding="utf-8") as f:
+                tree = ast.parse(f.read())
+            for n in ast.walk(tree):
+                if (isinstance(n, ast.Call) and ast.unparse(n.func) in ("subprocess.run", "subprocess.call", "subprocess.check_call",
+                                                                       "subprocess.check_output")
+                        and not any(k.arg == "timeout" for k in n.keywords)):
+                    untimed.append(f"{path}:{n.lineno}")
+        self.assertEqual([], untimed)
+
+
 class Quick(unittest.TestCase):
     def _net48_builds_bytes(self):
         import io

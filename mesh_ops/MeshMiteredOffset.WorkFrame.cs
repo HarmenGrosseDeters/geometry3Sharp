@@ -686,6 +686,9 @@ namespace gs
                 append_open_polyhedra(combinedNeg, combinedNegKinds, combinedOpen, combinedOpenKinds, solidBounds);
             }
             PolyhedraCount = polyCount;
+            PolyhedraHook?.Invoke(combined, twoSided ? 1 : 0);
+            if (twoSided)
+                PolyhedraHook?.Invoke(combinedNeg, -1);
             if (ExtraComponentForTests != null)
                 MeshEditor.Append(combined, ExtraComponentForTests);
             if (combined.TriangleCount == 0) {
@@ -731,12 +734,15 @@ namespace gs
             // (#3278) set where both surfaces of the shell are computed apart: booleanOp gives the outer one, innerOp the inner one
             ExactMeshBoolean innerOp = null;
             Action surfaces_apart = null;
-            void leave_out_covered(ExactMeshBoolean op, DMesh3 covers)
+            void leave_out_covered(ExactMeshBoolean op, DMesh3 covers, OffsetModes surface)
             {
                 op.CoverMesh = covers;
                 op.CoverMinCrossings = MinCrossings;
                 op.CoverMaxCrossings = MaxCrossings;
                 op.CoversMayBeNegative = nonPositivePolyhedron;
+                // (at an open rim the offset ends flat, nearer than the distance)
+                if (CoreFraction > 0 && hasOpenOrOddEdge == false)
+                    use_core(op, workMesh, covers, dWork, surface);
             }
             ExactMeshBoolean booleanOp = null;
             byte[] provMesh0Kinds = null;
@@ -889,11 +895,11 @@ namespace gs
                         innerOp = shell_boolean(solids, CancelExactOppositeTriangles(null, polyhedraInside, out _), ExactMeshBoolean.Operations.Difference);
                         // (the shell is judged as a whole, and the inner surface is smaller than the outer one, with a far sheet much smaller)
                         innerOp.RoundingDegenerateDiagonal = safe_diag(outer.CachedBounds);
-                        leave_out_covered(booleanOp, combined);
-                        leave_out_covered(innerOp, polyhedraInside);
+                        leave_out_covered(booleanOp, combined, OffsetModes.Outward);
+                        leave_out_covered(innerOp, polyhedraInside, OffsetModes.Inward);
                         provMesh1Kinds = null;
                     };
-                    leave_out_covered(booleanOp, appended(combined, polyhedraInside));
+                    leave_out_covered(booleanOp, appended(combined, polyhedraInside), OffsetModes.DoubleSided);
                 }
             } else {
                 List<byte> outKinds = trackProv ? new List<byte>() : null;
@@ -939,7 +945,7 @@ namespace gs
                             out res, out booleanRoundingClean, out refWorkMesh, out refBoundaryEdges);
                 }
                 if (inputChecked && !twoSided)
-                    leave_out_covered(booleanOp, combined);
+                    leave_out_covered(booleanOp, combined, Mode);
             }
             PiecesStageHook?.Invoke(workMesh, combined);
             bool booleanOk = booleanOp.Compute();
@@ -947,6 +953,8 @@ namespace gs
                 surfaces_apart();
                 booleanOk = booleanOp.Compute();
             }
+            CoreCulled = booleanOp.CoreCulled;
+            CoreFellBack = booleanOp.CoreFellBack;
             if (trackProv) {
                 ArrangementProvenanceHook(new ArrangementProvenanceSnapshot {
                     Boolean = booleanOp,
@@ -976,6 +984,8 @@ namespace gs
                 Crossings = Math.Max(Crossings, innerOp.CoverCrossings);
                 DeepCrossings = Math.Max(DeepCrossings, innerOp.CoverDeepCrossings);
                 UsedCoveredLines |= innerOp.UsedCovers;
+                CoreCulled += innerOp.CoreCulled;
+                CoreFellBack |= innerOp.CoreFellBack;
                 BooleanPatches += innerOp.Patches;
                 BooleanPieces += innerOp.Counts.TryGetValue("pieces", out bp) ? bp : 0;
                 BooleanCoplanarTests += innerOp.Counts.TryGetValue("coplanar_tests", out bc) ? bc : 0;
