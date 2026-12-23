@@ -48,7 +48,10 @@ public static class ThinWallCorrection
                 continue;
             }
             reason = PrintableCheck.Judge(input, thick, mmPerUnit: mmPerUnit).Reason;
-            if (reason == "") return new Result(thick, "", by) { Filled = filled };
+            if (reason != "") continue;
+            // what was closed on the way, by the union of the grown walls and by the offset too (part is clean, so each of its spaces is closed all around)
+            filled.AddRange(FilledHollows.Find(part, thick).Where(s => !filled.Exists(f => f.Center.Distance(s.Center) < wall)));
+            return new Result(thick, "", by) { Filled = filled };
         }
         return new Result(null, reason, "");
     }

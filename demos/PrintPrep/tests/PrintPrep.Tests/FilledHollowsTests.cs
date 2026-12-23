@@ -26,12 +26,17 @@ public class FilledHollowsTests
         MeshTransforms.Translate(ball, 0.06, 0.12, 0);
         MeshEditor.Append(file, ball);
         MeshEditor.Append(file, Outward(CanaryGenerators.CreateBox(24, -6, -18, 36, 6, 18)));
+        return (file, Coarse(file, resolution));
+    }
+
+    private static RepairResult Coarse(DMesh3 file, int resolution)
+    {
         var noWallsBack = typeof(MeshRobustRepair).GetField("NoHollowsPutBack", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-        return (file, RepairPipeline.Repair(file, null, print: true, r =>
+        return RepairPipeline.Repair(file, null, print: true, r =>
         {
             (r.ExactResolve, r.SolidifyResolution) = (false, resolution);
             noWallsBack.SetValue(r, true);
-        }));
+        });
     }
 
     [Theory]
@@ -149,6 +154,89 @@ public class FilledHollowsTests
         MeshEditor.Append(part, box);
         Assert.Equal(tooMuch, FilledHollows.TooMuch(file, part));
         Assert.Equal((side - 0.6) * (side - 0.6) * (side - 0.6), Assert.Single(FilledHollows.Find(file, part)).Volume, 6);
+    }
+
+    // the sum counts, not the single space: 0.1 % of the block is 216 mm3, one of these spaces is 10.6 mm3
+    [Theory]
+    [InlineData(20, false)]
+    [InlineData(30, true)]
+    public void ManySmallSpacesCountTogether(int count, bool tooMuch)
+    {
+        DMesh3 block = Block(-30, 30), file = new(block);
+        for (int i = 0; i < count; i++)
+        {
+            var at = new Vector3d(-20 + 10 * (i % 5), -20 + 10 * (i / 5 % 5), -5 + 10 * (i / 25));
+            DMesh3 space = Outward(CanaryGenerators.CreateBox(at.x - 1.1, at.y - 1.1, at.z - 1.1, at.x + 1.1, at.y + 1.1, at.z + 1.1));
+            space.ReverseOrientation();
+            MeshEditor.Append(file, space);
+        }
+        Assert.Equal(count, FilledHollows.Find(file, block).Count);
+        Assert.Equal(tooMuch, FilledHollows.TooMuch(file, block));
+    }
+
+    // a thin plate with a flat hollow space: the walls grow through it, and the union of them closes it
+    [Fact]
+    public void AHollowThatTheThickeningClosesIsNamed()
+    {
+        static DMesh3 Plate(Vector3d center, Vector3d half, int n) => Outward(new GridBox3Generator { Box = new Box3d(center, half), EdgeVertices = n, NoSharedVertices = false }.Generate().MakeDMesh());
+        DMesh3 file = Plate(Vector3d.Zero, new Vector3d(30, 30, 0.175), 31), hollow = Plate(new Vector3d(1, 2, 0), new Vector3d(4, 4, 0.025), 11);
+        hollow.ReverseOrientation();
+        MeshEditor.Append(file, hollow);
+        PartPreparation.Result r = PartPreparation.Prepare(file);
+        Assert.True(r.Printable, r.Message);
+        Assert.True(new DMeshAABBTree3(r.Part!, true).FastWindingNumber(r.Scale * new Vector3d(1, 2, 0) + r.Moved) > 0.5);
+        Assert.Contains("1 hollow space inside is filled, 3.2 mm3 in all: 3.2 mm3 at (1, 2, 0)", r.Message);
+    }
+
+    // a hollow ball with a loose core, and a gap at rounding level: the gap may not stand for the ball
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AHollowWithACoreIsNamed_AlsoBesideAGap(bool gap)
+    {
+        DMesh3 file = Outward(Block(-30, 30)), ball = Outward(new Sphere3Generator_NormalizedCube { Radius = 0.8, EdgeVertices = 5 }.Generate().MakeDMesh()), core = new(ball);
+        MeshTransforms.Scale(core, 0.4);
+        ball.ReverseOrientation();
+        MeshEditor.Append(ball, core);
+        MeshTransforms.Translate(ball, 5.06, 3.12, 0);
+        MeshEditor.Append(file, ball);
+        MeshEditor.Append(file, Outward(CanaryGenerators.CreateBox(24, -6, -18, 36, 6, 18)));
+        if (gap)
+        {
+            DMesh3 flat = Outward(CanaryGenerators.CreateBox(-10, -10, -10, -9, -9, -9.9998));
+            flat.ReverseOrientation();
+            MeshEditor.Append(file, flat);
+        }
+        RepairResult r = Coarse(file, 48);
+        Assert.True(r.Applied, r.ResultReason);
+        Assert.Equal(gap ? 2 : 1, r.HollowSpacesFilled);
+        Assert.Equal(gap ? 2 : 1, r.Filled.Count);
+        Assert.Contains(r.Filled, s => s.Center.EpsilonEqual(new Vector3d(5.06, 3.12, 0), 1e-9) && s.Volume > 1);
+    }
+
+    // a slot from the top into a hollow space, between its corners, edge middles and triangle centres
+    [Theory]
+    [InlineData(0.1)]
+    [InlineData(0.4)]
+    public void ANarrowOpeningIsSeen(double width)
+    {
+        DMesh3 block = Block(0, 60), file = Minus(block, CanaryGenerators.CreateBox(30.6, 30.3, 59.1, 30.6 + width, 30.3 + width, 61)), hollow = Outward(CanaryGenerators.CreateBox(30, 30, 57.9, 31.6, 31.6, 59.5));
+        hollow.ReverseOrientation();
+        MeshEditor.Append(file, hollow);
+        Assert.True(Assert.Single(FilledHollows.Find(file, block)).MayBeOpen);
+    }
+
+    // a second solid in the block pokes into the hollow space: its surface crosses the wall, but nothing opens (real files are often like this)
+    [Theory]
+    [InlineData(0.1)]
+    [InlineData(1.0)]
+    public void ASolidThatCrossesTheWallIsNoOpening(double width)
+    {
+        DMesh3 block = Block(0, 60), file = new(block), hollow = Outward(CanaryGenerators.CreateBox(30, 30, 30, 32, 32, 32));
+        hollow.ReverseOrientation();
+        MeshEditor.Append(file, hollow);
+        MeshEditor.Append(file, Outward(CanaryGenerators.CreateBox(30.6, 30.3, 31.5, 30.6 + width, 30.3 + width, 40)));
+        Assert.False(Assert.Single(FilledHollows.Find(file, block)).MayBeOpen);
     }
 
     [Fact]

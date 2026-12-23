@@ -5,12 +5,12 @@ namespace PrintPrep.Core.Checks;
 
 /// <summary>
 /// Which hollow spaces of the file did a repair fill, how large are they and where (#3248)? The library only counts them. A hollow space is a separate surface inside the
-/// solid that runs against it. It is filled if the file is empty and the part solid at most of the points halfway between its walls.
+/// solid that runs against it. It is filled if the file is empty and the part solid at most of the points halfway between its wall and what lies opposite (also a loose core).
 /// </summary>
 public static class FilledHollows
 {
-    /// <summary>Volume and Center are in the units and the place of the file. MayBeOpen: without it, a part of its wall is not inside the solid, so it is a dent or a hole that a print shows, or joined to another space.</summary>
-    public sealed record Space(double Volume, Vector3d Center, bool MayBeOpen);
+    /// <summary>Volume and Center are in the units and the place of the file. MayBeOpen: without it, a part of its wall is not inside the solid, so it is a dent or a hole that a print shows, or joined to another space. Thickness: the widest gap that was met.</summary>
+    public sealed record Space(double Volume, Vector3d Center, bool MayBeOpen, double Thickness = 0);
 
     /// <summary>A filled share of the part above this is no small space.</summary>
     public const double MaxFilled = 0.001;
@@ -30,12 +30,17 @@ public static class FilledHollows
         {
             if (boxes[i].Volume >= 0.999 * all.Volume) continue;      // the outside of the file
             var wall = new DMesh3(new DSubmesh3(surface, pieces.Components[i].Indices).SubMesh, true);
-            DMeshAABBTree3 own = new(wall, true);
+            DMeshAABBTree3 own = Tree(wall);
             int points = 0, filled = 0;
-            foreach (Vector3d p in Halfway(wall, own))
+            double thickness = 0;
+            foreach ((Vector3d p, double width) in Halfway(wall, surface, before))
             {
+                // the solid on the other side of the wall, or a core; or the wall is a solid that pokes into the space
+                if (Math.Abs(before.FastWindingNumber(p)) >= 0.5 || Math.Abs(own.FastWindingNumber(p)) < 0.5) continue;
                 points++;
-                if (Math.Abs(before.FastWindingNumber(p)) < 0.5 && Math.Abs(after.FastWindingNumber(p)) > 0.5) filled++;
+                if (Math.Abs(after.FastWindingNumber(p)) <= 0.5) continue;
+                filled++;
+                thickness = Math.Max(thickness, width);
             }
             if (points == 0 || 2 * filled < points) continue;
             var others = new DMesh3(surface);
@@ -45,7 +50,7 @@ public static class FilledHollows
             // (from its own middle, so that a wall with holes has about the right volume too)
             AxisAlignedBox3d box = boxes[i];
             double volume = Math.Abs(MeshMeasurements.VolumeArea(wall, wall.TriangleIndices(), v => wall.GetVertex(v) - box.Center).x);
-            found.Add(new Space(volume, box.Center, outside > 0));
+            found.Add(new Space(volume, box.Center, outside > 0 || OpensWhereItCrosses(wall, others), thickness));
         }
         return found;
     }
@@ -58,7 +63,9 @@ public static class FilledHollows
     {
         filled = repair.HollowSpacesFilled == 0 ? [] : Find(file, repair.Mesh);
         int counted = repair.HollowSpacesFilled - repair.ThinHollowSpacesFilled;
-        return counted == 0 || filled.Count >= counted && !filled.Any(s => s.MayBeOpen) && !TooMuch(file, repair.Mesh);
+        // (one at rounding level may not stand for one that was not found)
+        double thin = 1e-5 * repair.Mesh.GetBounds().DiagonalLength;
+        return counted == 0 || filled.Count(s => s.Thickness > thin) >= counted && !filled.Any(s => s.MayBeOpen) && !TooMuch(file, repair.Mesh);
     }
 
     /// <summary>
@@ -92,8 +99,29 @@ public static class FilledHollows
             .Average(p => Math.Abs(solid.FastWindingNumber(p)) < 0.5 ? 1.0 : 0.0);
     }
 
-    // the middle between a triangle and what lies opposite on the same wall, for evenly chosen triangles
-    private static IEnumerable<Vector3d> Halfway(DMesh3 wall, DMeshAABBTree3 own)
+    // A narrow opening lies between the points that Outside asks. Its rim is where the wall crosses the other surfaces, so the wall is outside the solid on one side of the rim.
+    // Where only solids overlap at the space, both sides are inside.
+    private static bool OpensWhereItCrosses(DMesh3 wall, DMesh3 others)
+    {
+        DMeshAABBTree3 solid = Tree(new DMesh3(others, true));
+        double step = 1e-6 * others.GetBounds().DiagonalLength;
+        foreach (DMeshAABBTree3.SegmentIntersection s in new DMeshAABBTree3(wall, true).FindAllIntersections(solid).Segments)
+        {
+            Vector3d along = s.point1 - s.point0, side = step * wall.GetTriNormal(s.t0).Cross(along).Normalized;
+            if (!(side.LengthSquared > 0)) continue;
+            foreach (double at in new[] { 0.25, 0.5, 0.75 })
+                foreach (Vector3d d in new[] { side, -side })
+                {
+                    Vector3d p = s.point0 + at * along + d;
+                    Vector3d b = MathUtil.BarycentricCoords(p, wall.GetTriVertex(s.t0, 0), wall.GetTriVertex(s.t0, 1), wall.GetTriVertex(s.t0, 2));
+                    if (b.x >= 0 && b.y >= 0 && b.z >= 0 && Math.Abs(solid.FastWindingNumber(p)) < 0.5) return true;
+                }
+        }
+        return false;
+    }
+
+    // the middle between a triangle of the wall and what lies opposite, on both sides, and how far that is, for evenly chosen triangles
+    private static IEnumerable<(Vector3d At, double Width)> Halfway(DMesh3 wall, DMesh3 surface, DMeshAABBTree3 all)
     {
         int step = Math.Max(1, wall.TriangleCount / PointsPerSpace), at = 0;
         double off = 1e-9 * wall.GetBounds().DiagonalLength;
@@ -105,8 +133,10 @@ public static class FilledHollows
             foreach (Vector3d d in new[] { n, -n })
             {
                 var ray = new Ray3d(c + off * d, d);
-                int hit = own.FindNearestHitTriangle(ray);
-                if (hit != DMesh3.InvalidID) yield return ray.PointAt(0.5 * MeshQueries.TriangleIntersection(wall, hit, ray).RayParameter);
+                int hit = all.FindNearestHitTriangle(ray);
+                if (hit == DMesh3.InvalidID) continue;
+                double width = MeshQueries.TriangleIntersection(surface, hit, ray).RayParameter;
+                yield return (ray.PointAt(0.5 * width), width);
             }
         }
     }
