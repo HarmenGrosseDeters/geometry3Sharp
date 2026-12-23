@@ -13,6 +13,24 @@ using LigniteDesktop;
 
 static partial class Program
 {
+    /// <summary> the NRW DGM1 block, or, with G3_TERRAIN_RAW, a 10 x 10 km square of 1 m heights from another source: float32, 10,000 x 10,000, north row first </summary>
+    static DgmTileStore LoadTerrain()
+    {
+        string raw = Environment.GetEnvironmentVariable("G3_TERRAIN_RAW");
+        if (raw == null) return DgmTileStore.DownloadHambach1mAsync(10).GetAwaiter().GetResult();
+        const int n = 10, t = DgmTileStore.TileSize; var tiles = new float[n * n][]; var row = new byte[4 * n * t];
+        using (var f = System.IO.File.OpenRead(raw)) {
+            for (int i = 0; i < tiles.Length; ++i) tiles[i] = new float[t * t];
+            for (int y = 0; y < n * t; ++y) {
+                f.ReadExactly(row); int ty = n - 1 - y / t;
+                for (int tx = 0; tx < n; ++tx) Buffer.BlockCopy(row, 4 * t * tx, tiles[ty * n + tx], 4 * t * (y % t), 4 * t);
+            }
+        }
+        string source = Environment.GetEnvironmentVariable("G3_TERRAIN_SOURCE") ?? "unnamed raster";
+        Row(new { kind = "terrain", source });
+        return DgmTileStore.FromRasterTiles(n, n, tiles, 0, 0, source);
+    }
+
     const double Utm0E = 319000, Utm0N = 5637000;      // the UTM origin of the 10 km block, used for the frame check
     static bool canaryFailed;
 
@@ -28,7 +46,7 @@ static partial class Program
         if (mode == "tet-dry") { foreach (var g in MakeGrounds(-1, "canary", WavyHeight, 8, 1)) { TetCase(g, true); TetCase(g, false); } return Totals(); }
         if (mode.EndsWith("-dry")) { if (mode == "geodesic-dry") GeodesicSheetsDry(); foreach (var g in MakeGrounds(-1, "canary", WavyHeight, 12, 1)) RunGround(mode[..^4], g); return Totals(); }       // the second round on the procedural ground, without a download
         if (mode == "walls") { WallCost(); return 0; }
-        var store = DgmTileStore.DownloadHambach1mAsync(10).GetAwaiter().GetResult();
+        var store = LoadTerrain();
         var blocks = PickBlocks(store);
         if (mode is "grounds" or "cut" or "reduce" or "remesh" or "geodesic" or "hole" or "round" or "missing" or "deform") blocks.AddRange(PickHardPlaces(store));      // ids 8 to 11, only for the second round
         var only = args.Skip(1).Select(int.Parse).ToArray();
