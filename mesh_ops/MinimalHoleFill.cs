@@ -418,7 +418,7 @@ namespace gs
         // without one, or refuse
         bool replace_degenerate(HashSet<(int, int, int)> aroundBefore)
         {
-            if (HoleFillDegenerate.Any(Mesh, FillTriangles) == false)
+            if (HoleFillDegenerate.Spoils(Mesh, FillTriangles) == false)
                 return true;
             // (a fill that also changed a triangle around the hole cannot be taken out again: kept as it is)
             if (changed_triangles(aroundBefore).Count != FillTriangles.Length)

@@ -252,7 +252,7 @@ namespace gs
                 }
                 if (fill_result < 0) {
                     // a 3-vertex loop: the one triangle, which no attempt can change; judged as the others are (constrained mode only: #2657)
-                    if (ConstrainToHoleInterior && OffsetDistance <= 0 && (fill_cuts_mesh(FillTriangles) || (mendSlivers && HoleFillDegenerate.Any(Mesh, FillTriangles)))) {
+                    if (ConstrainToHoleInterior && OffsetDistance <= 0 && (fill_cuts_mesh(FillTriangles) || (judge_degenerate && HoleFillDegenerate.Spoils(Mesh, FillTriangles)))) {
                         foreach (int tid in FillTriangles)
                             if (Mesh.IsTriangle(tid))
                                 Mesh.RemoveTriangle(tid, true, false);
@@ -265,9 +265,9 @@ namespace gs
                 }
                 bool sound = (guarded && mendSlivers) ? mend_and_check(FillTriangles) : FillIsSound(Mesh, FillTriangles);
                 // the fill inside the hole has no triangle below the degenerate area of NotCleanReason (#3789)
-                bool degenerate = guarded && mendSlivers && sound && HoleFillDegenerate.Any(Mesh, FillTriangles);
+                bool degenerate = guarded && judge_degenerate && sound && HoleFillDegenerate.Spoils(Mesh, FillTriangles);
                 bool slivers = sound && declineSlivers && HasSliver(Mesh, FillTriangles);
-                if (attempt == bareAttempt && mendSlivers && ConstrainToHoleInterior && HoleFillDegenerate.Any(Mesh, FillTriangles))
+                if (attempt == bareAttempt && judge_degenerate && ConstrainToHoleInterior && HoleFillDegenerate.Spoils(Mesh, FillTriangles))
                     order.Insert(next + 1, cleanAttempt);       // (also where it is declined: the clean one may pass)
                 else if (degenerate && !slivers) {
                     // this fill would be taken but for the degenerate triangle: the bare triangulation without one next. The other
@@ -538,6 +538,9 @@ namespace gs
 
         // off only in tests, which need the slivers
         internal bool mendSlivers = true;
+        // MeshAutoRepair: fill regardless of degenerate triangles, it cleans up later
+        internal bool AllowDegenerate;
+        bool judge_degenerate { get { return mendSlivers && !AllowDegenerate; } }
 
         // remove the slivers of the fill where that is possible, and judge the fill. A vertex is not moved if the fill is sound only without that
         internal bool mend_and_check(int[] tris)
@@ -967,7 +970,7 @@ namespace gs
                 OffsetDirection = OffsetDirection, OffsetDistance = OffsetDistance, TargetEdgeLength = TargetEdgeLength, SmoothAlpha = SmoothAlpha,
                 InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
                 ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
-                ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, declineSlivers = true, mendSlivers = mendSlivers,
+                ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, declineSlivers = true, mendSlivers = mendSlivers, AllowDegenerate = AllowDegenerate,
                 startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair
             };
         }
