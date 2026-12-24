@@ -1399,7 +1399,7 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Compute());
             return p.Result;
         }
-        static List<string> TriangleSet(DMesh3 m)
+        internal static List<string> TriangleSet(DMesh3 m)
         {
             var all = new List<string>();
             foreach (Index3i t in m.Triangles()) {

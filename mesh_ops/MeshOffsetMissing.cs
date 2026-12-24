@@ -615,8 +615,12 @@ namespace gs
             bool free2 = local != null && local.CoarseFree;
             if (redo && local != null) {
                 var from = new LocalBase { Coarse = previous.Mesh, CoarseBad = previous.Bad, CoarseDev = previous.Dev, CoarseFree = previous.Free, Previous = previous, Cells = local.Cells, Contour = local.Contour, Reversed = local.Reversed };
-                joined = refine_local(from, origin, h, tree, input, first, newCells, cells, fineCells, fine, d, tol, F, ref dev2, ref unc2, bad, out nearby, round);
-                if (CancelF()) return null;
+                for (int attempt = 0; attempt < 2 && joined == null && (attempt == 0 || from.Misfit.Count > 0); ++attempt) {
+                    foreach (Vector3i c in from.Misfit) if (c.x >= 0 && c.y >= 0 && c.z >= 0) newCells.Add(c);
+                    RefineRejectReason = ""; bad.Clear(); dev2 = 0; unc2 = 0;
+                    joined = refine_local(from, origin, h, tree, input, first, newCells, cells, fineCells, fine, d, tol, F, ref dev2, ref unc2, bad, out nearby, round);
+                    if (CancelF()) return null;
+                }
                 if (joined != null) { free2 = true; ++ReusedRounds; }
                 else { RefineRejectReason = ""; bad.Clear(); dev2 = 0; unc2 = 0; }      // (the parts do not fit, or a triangle is flat: as without the round before)
             }

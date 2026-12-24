@@ -148,6 +148,61 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
         }
 
+        static DMesh3 TiltedLid(double length, double width, double slopeX, double slopeY, int turn)
+        {
+            DMesh3 m = new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(0, 0, 0, length, width, 1)), NoSharedVertices = false }.Generate().MakeDMesh();
+            foreach (int v in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(v);
+                if (p.z > 0.5) m.SetVertex(v, new Vector3d(p.x, p.y, 2 * Ad + slopeX * (p.x - 1) + slopeY * (p.y - width / 2)));
+            }
+            MeshTransforms.Rotate(m, Vector3d.Zero, Turn(turn));
+            return m;
+        }
+
+        static MeshOffset RepeatedRounds(DMesh3 m, double tolerance, bool reuse = true, bool parallel = true, double scale = 1)
+        {
+            var o = new MeshOffset(m, -Ad * scale) { RefineMissingSurface = true, BandTolerance = tolerance * Ad * scale, UseParallel = parallel, ReuseRounds = reuse };
+            Assert.True(o.Compute(), o.ResultStatus.ToString());
+            return o;
+        }
+
+        // a repeated round contours only what its new cells change, and gives the triangles and the numbers of the round from the beginning
+        [Theory]
+        [InlineData(1.5797709692641027, 1.1309211456826522, 0.14198283784183807, 0.02511861146666045, 6, 0.1)]
+        [InlineData(2.4783638459529556, 0.8610294211940046, 0.08850664851651836, 0.047967627853140064, 147, 0.125)]
+        [InlineData(2.3255311520889084, 0.8656375620819804, 0.06204418815767587, 0.030007337867285745, 27, 0.1)]
+        public void ARepeatedRound_FromTheOneBefore_IsTheOneFromTheBeginning(double length, double width, double slopeX, double slopeY, int turn, double tolerance)
+        {
+            DMesh3 m = TiltedLid(length, width, slopeX, slopeY, turn);
+            MeshOffset a = RepeatedRounds(m, tolerance), b = RepeatedRounds(m, tolerance, reuse: false);
+            Assert.True(a.ReusedRounds > 0);
+            Assert.Equal(0, b.ReusedRounds);
+            Assert.Equal((b.SurfaceComplete, b.BandCertified, b.UncertifiedTriangles, b.MissingRefineFactor, b.RefineRejectReason, b.BandDeviation, b.MissingBound, b.MissingPoints),
+                (a.SurfaceComplete, a.BandCertified, a.UncertifiedTriangles, a.MissingRefineFactor, a.RefineRejectReason, a.BandDeviation, a.MissingBound, a.MissingPoints));
+            Assert.Equal(MeshOffsetMissingSurfaceTests.TriangleSet(b.Result), MeshOffsetMissingSurfaceTests.TriangleSet(a.Result));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(a.Result, checkSelfIntersections: true) ?? "");
+            // the band of the returned mesh, measured again on all of it
+            double dev = MeshOffset.band_deviation(m, new DMeshAABBTree3(m, true), a.Result, -Ad, tolerance * Ad, a.MaxBandSplitDepth, true, out int uncertified);
+            Assert.Equal(a.UncertifiedTriangles, uncertified);
+            Assert.InRange(dev, 0, a.BandDeviation * (1 + 1e-9));
+        }
+
+        [Fact]
+        public void ARepeatedRound_SerialAgainAndScaled_GivesTheSame()
+        {
+            DMesh3 m = TiltedLid(1.5797709692641027, 1.1309211456826522, 0.14198283784183807, 0.02511861146666045, 6);
+            MeshOffset a = RepeatedRounds(m, 0.1);
+            int reused = a.ReusedRounds;
+            Assert.True(reused > 0);
+            DMesh3 first = a.Result;
+            Assert.True(a.Compute());
+            Assert.Equal(reused, a.ReusedRounds);
+            Assert.Equal("", Invariance.Difference(first, a.Result));
+            Assert.Equal("", Invariance.Difference(first, RepeatedRounds(m, 0.1, parallel: false).Result));
+            foreach (Similarity s in new[] { Similarity.Pow2Small, Similarity.Pow2Large })
+                Assert.Equal("", Invariance.Difference(first, Invariance.MappedBack(RepeatedRounds(Invariance.Transformed(m, s), 0.1, scale: s.Scale).Result, s)));
+        }
+
         // two plates whose offsets leave a gap of 0.05 cells: the cells for the whole gap are over the limit, and that is known before any round at the tips is contoured
         [Fact]
         public void AWideGapOverTheLimit_IsLeft_WithoutARound()

@@ -18,6 +18,7 @@ namespace gs
             public bool CoarseFree;
             public bool Finest;              // the coarse contour is that of the finest round (refine_tips): only its small part is contoured, the whole is no way out
             public MissingRound Previous;    // the coarse contour is that of an earlier round at the same factor: only what the new cells change is contoured, with the finer cells of both
+            public readonly List<Vector3i> Misfit = new List<Vector3i>();      // the cells where the part did not fit to that round
             public List<Vector3i> Cells;
             public Func<List<Vector3i>, DualContouring> Contour;
             public bool Reversed;            // DualContouring turned it over: a part of it is open, so its volume does not tell
@@ -69,14 +70,15 @@ namespace gs
             var part = new List<Vector3i>();
             Func<Vector3i, bool> contoured = (c) => { int at; return c.x >= 0 && c.y >= 0 && c.z >= 0 && ring.TryGetValue(pack(c.x, c.y, c.z), out at) && at <= LocalContoured; };
             foreach (Vector3i c in b.Cells) if (contoured(c)) part.Add(c);
-            if (!b.Finest && part.Count > b.Cells.Count / 2) return null;      // (most of the surface: no gain)
+            if (b.Previous != null) {     // (the finer cells of the round before that reach into the part)
+                int all = fineCells.Count;
+                allCells = allCells.FindAll(c => contoured(c));
+                fineCells = fineCells.FindAll(c => contoured(new Vector3i(c.x / F, c.y / F, c.z / F)));
+                if (fineCells.Count > all * 3L / 4) return null;      // (most of them: no gain)
+            } else if (!b.Finest && part.Count > b.Cells.Count / 2) return null;      // (most of the surface: no gain)
             DualContouring dc = b.Contour(part);
             dc.ReverseResult = b.Reversed;
             dc.SearchWithinF = contoured;
-            if (b.Previous != null) {     // (the finer cells of the round before that reach into the part)
-                allCells = allCells.FindAll(c => contoured(c));
-                fineCells = fineCells.FindAll(c => contoured(new Vector3i(c.x / F, c.y / F, c.z / F)));
-            }
             dc.SetRefinement(F, allCells, fineCells, fine);
             dc.Generate();
             if (CancelF() || dc.Mesh == null || dc.NonManifoldTriangles != 0 || !dc.SelfIntersectionFree) return null;
@@ -92,10 +94,11 @@ namespace gs
             var map = new int[coarse.MaxVertexID];
             for (int v = 0; v < map.Length; ++v) map[v] = -1;
             var seam = new Dictionary<Vector3d, int>();
+            var twins = new Dictionary<Vector3d, List<int>>();      // (several vertices of the seam at one position: two sheets that touch)
             var stayed = new List<int>();      // (the triangle of the coarse contour for each kept one, whose ID is its place here)
             foreach (int t in coarse.TriangleIndices()) {
                 Index3i v = coarse.GetTriangle(t);
-                if (dropped(v)) { for (int k = 0; k < 3; ++k) if (!drop[v[k]]) seam[coarse.GetVertex(v[k])] = v[k]; continue; }
+                if (dropped(v)) { for (int k = 0; k < 3; ++k) if (!drop[v[k]]) add_seam(coarse.GetVertex(v[k]), v[k], seam, twins); continue; }
                 for (int k = 0; k < 3; ++k) if (map[v[k]] < 0) map[v[k]] = result.AppendVertex(coarse.GetVertex(v[k]));
                 if (result.AppendTriangle(map[v.a], map[v.b], map[v.c]) < 0) return null;
                 stayed.Add(t);
@@ -114,7 +117,9 @@ namespace gs
                     if (id < 0) {
                         Vector3d p = fresh.GetVertex(v[k]);
                         int o;
-                        if (seam.TryGetValue(p, out o) && map[o] >= 0) id = map[o];
+                        List<int> all;
+                        if (seam.TryGetValue(p, out o) && twins.TryGetValue(p, out all)) o = same_neighbours(fresh, v[k], coarse, all);
+                        if (seam.ContainsKey(p) && map[o] >= 0) id = map[o];
                         else id = result.AppendVertex(p);
                         freshMap[v[k]] = id;
                     }
@@ -125,7 +130,15 @@ namespace gs
             collapse_flat(result, joinedFrom);      // (never the kept triangles: their deviation is not measured again)
             string reject = refined_reject_reason(dc, first, result, false);
             if (reject == "degenerate triangle") RefineRejectReason = reject;      // (the contour of the whole grid has the same triangle)
-            if (reject != "") return null;
+            if (reject != "") {
+                // (a quad at the seam is split along its other diagonal where triangles were moved apart: the cells there for a second try)
+                if (b.Previous != null)
+                    foreach (int e in result.BoundaryEdgeIndices()) {
+                        Index2i v = result.GetEdgeV(e);
+                        b.Misfit.Add(cell_at(result.GetVertex(v.a), origin, h)); b.Misfit.Add(cell_at(result.GetVertex(v.b), origin, h));
+                    }
+                return null;
+            }
             // (the mesh does not check it: along every edge the two triangles run in opposite directions)
             for (int t = joinedFrom; t < result.MaxTriangleID; ++t) {
                 if (!result.IsTriangle(t)) continue;
@@ -192,6 +205,30 @@ namespace gs
             }
             ++LocalRounds;
             return result;
+        }
+
+        static void add_seam(Vector3d p, int v, Dictionary<Vector3d, int> seam, Dictionary<Vector3d, List<int>> twins)
+        {
+            int o;
+            if (!seam.TryGetValue(p, out o)) { seam[p] = v; return; }
+            if (o == v) return;
+            List<int> all;
+            if (!twins.TryGetValue(p, out all)) twins[p] = all = new List<int> { o };
+            if (!all.Contains(v)) all.Add(v);
+        }
+
+        // the vertex of coarse among those at the position of v whose neighbours lie where those of v do
+        static int same_neighbours(DMesh3 fresh, int v, DMesh3 coarse, List<int> among)
+        {
+            var at = new HashSet<Vector3d>();
+            foreach (int w in fresh.VtxVerticesItr(v)) at.Add(fresh.GetVertex(w));
+            int best = among[0], most = -1;
+            foreach (int c in among) {
+                int n = 0;
+                foreach (int w in coarse.VtxVerticesItr(c)) if (at.Contains(coarse.GetVertex(w))) ++n;
+                if (n > most) { most = n; best = c; }
+            }
+            return best;
         }
     }
 }
