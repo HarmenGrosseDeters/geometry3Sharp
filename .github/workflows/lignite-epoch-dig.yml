@@ -1,88 +1,44 @@
-name: Lignite epoch dig on NRW terrain (2022 to 2025)
-
-# The real-data verdict run of part 1 of the pre-registration in issue 3000 (design: docs/design/LIGNITE_STRESS_TEST.md): the exact dig of the lignite demo
-# replays the change between two terrain epochs of the Hambach pit (E0 = DGM1 2022, E2 = bDOM50 2025) and is checked against the prism reference and the
-# analytic canaries. The procedural canaries run first; the run is invalid if one fails. The survey noise band of E2 - E0 is fixed on issue 3000 (0.7 m, 95 %).
-# Data: Geobasis NRW (licence dl-de/zero-2-0), downloaded at run time from www.opengeodata.nrw.de, deleted with the runner, never committed or uploaded;
-# the artifact holds the log (numbers only). Manual only (workflow_dispatch). `ref` must be a full 40-character commit SHA; the log names the checked-out commit.
+name: Lignite epoch dig (probe #2959 on this branch, never merged)
+# Probe branch only: measures #2959 H2 and H4 on real NRW laser-scan ground points (Geobasis NRW, dl-de/zero-2-0), downloaded at run time,
+# deleted with the runner, never committed or uploaded; the log holds numbers only.
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Full 40-character commit SHA of the library and the tests'
+        description: 'Full 40-character commit SHA'
         required: true
-
 permissions:
   contents: read
-
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
   REF: ${{ inputs.ref }}
-
-# Dispatches queue instead of cancelling each other.
-concurrency:
-  group: lignite-epoch-dig-${{ github.run_id }}
-  cancel-in-progress: false
-
 jobs:
-  epoch-dig:
-    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+  probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 30
     steps:
-      - name: Validate the ref
-        run: |
-          python3 -I -c "import os,re,sys; sys.exit(0 if re.fullmatch(r'[0-9a-f]{40}', os.environ['REF']) else 'ref must be a full 40-character SHA')"
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.REF }}
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Log the checked-out commit
+      - name: Build and fetch
         run: |
           test "$(git rev-parse HEAD)" = "$REF"
-          echo "ref=$REF commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Build the tests
-        run: dotnet build tests/geometry3Sharp.Tests -c Release -f net10.0
-      - name: Canaries (procedural, the run is invalid if one fails)
-        shell: bash
-        run: |
-          set -o pipefail
-          dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --no-build \
-            --filter "FullyQualifiedName~geometry3Sharp.Tests.LigniteEpochDigTests&(FullyQualifiedName~.Canary_|FullyQualifiedName~.MixedDifference_)" \
-            --logger "console;verbosity=normal" 2>&1 | tee canary.txt
-          # a filter that matches nothing must not pass: the three procedural tests have to run
-          n=$(grep -oE 'Total( tests)?: *[0-9]+' canary.txt | grep -oE '[0-9]+$' | tail -1)
-          test "${n:-0}" -ge 3 || { echo "canary filter matched ${n:-0} tests, expected at least 3"; exit 1; }
-      - name: Fetch the 2025 rasters (not committed, not uploaded)
-        run: |
-          # pinned to the versions the downloader was tested with (a failed install is loud, never a silent drift)
-          # a venv: python3 -I (isolated) ignores the user site, where a plain pip install of the runner's python puts the packages
+          echo "commit=$(git rev-parse HEAD)"
+          dotnet build benchmarks/Probe2959 -c Release
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet numpy==2.5.3 laspy==2.7.0 lazrs==0.9.0 tifffile==2026.12.12 imagecodecs==2026.11.11
-          { echo "python $("$RUNNER_TEMP/venv/bin/python" --version)"; "$RUNNER_TEMP/venv/bin/python" -m pip list 2>/dev/null | grep -i -E '^(numpy|laspy|lazrs|tifffile|imagecodecs) '; } | tee -a "$GITHUB_STEP_SUMMARY"
-          mkdir -p "$RUNNER_TEMP/epochs"
-          "$RUNNER_TEMP/venv/bin/python" -I demos/LigniteDesktop/tools/epoch_rasters.py --out "$RUNNER_TEMP/epochs" --east0 321 --north0 5639 --km 6 --products bdom2025
-      - name: Epoch dig on the real terrain
-        shell: bash
-        env:
-          G3_REAL_TERRAIN: '1'
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet numpy==2.5.3 laspy==2.7.0 lazrs==0.9.0
+          base=https://www.opengeodata.nrw.de/produkte/geobasis/hm/3dm_l_las/3dm_l_las
+          name=$(curl -fsS --retry 3 $base/index.json | grep -oE '3dm_32_324_5642_1_nw[A-Za-z0-9_.-]*\.laz' | head -1)
+          echo "tile=$name"
+          curl -fsS --retry 3 -o "$RUNNER_TEMP/tile.laz" "$base/$name"
+          tool=demos/LigniteDesktop/tools/lidar_ground_points.py
+          "$RUNNER_TEMP/venv/bin/python" -I $tool "$RUNNER_TEMP/tile.laz" "$RUNNER_TEMP/w250.f64" 324300 5642300 250 2
+          "$RUNNER_TEMP/venv/bin/python" -I $tool "$RUNNER_TEMP/tile.laz" "$RUNNER_TEMP/w1000.f64" 324000 5642000 1000 2
+      - name: Probe
         run: |
-          set -o pipefail
-          export G3_EPOCH_DIR="$RUNNER_TEMP/epochs"
-          dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --no-build \
-            --filter "FullyQualifiedName~geometry3Sharp.Tests.LigniteEpochDigTests.Real_Hambach_EpochDig" --logger "console;verbosity=detailed" 2>&1 | tee epoch-dig.txt
-          n=$(grep -oE 'Total( tests)?: *[0-9]+' epoch-dig.txt | grep -oE '[0-9]+$' | tail -1)
-          test "${n:-0}" -ge 1 || { echo "the epoch dig filter matched ${n:-0} tests, expected 1"; exit 1; }
-          { echo '```'; grep -E "E2 tiles|H1.0|window|epoch dig|per year|Passed|Failed" epoch-dig.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: lignite-epoch-dig-log
-          path: |
-            canary.txt
-            epoch-dig.txt
-          if-no-files-found: ignore
+          dotnet benchmarks/Probe2959/bin/Release/net10.0/Probe2959.dll "$RUNNER_TEMP/w250.f64:324300:5642300:250:2" "$RUNNER_TEMP/w1000.f64:324000:5642000:1000:2" | tee -a "$GITHUB_STEP_SUMMARY"
