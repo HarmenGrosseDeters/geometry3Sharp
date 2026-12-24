@@ -10,7 +10,12 @@ namespace PrintPrep.Core.Checks;
 /// </summary>
 public sealed class OpenSpace
 {
-    private const int Cells = 96, Reach = 2, SkyPlaces = 2000, SkyRays = 64;
+    private const int Cells = 96, Reach = 2, SkyPlaces = 2000, SkyRays = 64, DarkRays = 1024;
+    // (in a mixed order, so that an open place is known after a few)
+    private static readonly Vector3d[] DarkWays = [.. VisibleSurface.Sphere(DarkRays).Select((d, i) => (d, i)).OrderBy(x => x.i * 389 % DarkRays).Select(x => x.d)];
+
+    /// <summary>In the corners of a vase 0.009 of all directions lead outside.</summary>
+    private const double MinPlaceSky = 0.003;
 
     /// <summary>What one place that Bodies gives stands for.</summary>
     public double CellVolume => cell * cell * cell;
@@ -96,6 +101,15 @@ public sealed class OpenSpace
             while (root[i] != i) i = root[i] = root[root[i]];
             return i;
         }
+    }
+
+    /// <summary>Is the place closed in: does less than 0.3 % of all directions lead outside? True for most places in a body with a small hole, whatever the hole leads into.</summary>
+    public bool IsDark(Vector3d place)
+    {
+        int free = 0;
+        foreach (Vector3d d in DarkWays)
+            if (surface.FindNearestHitTriangle(new Ray3d(place, d)) == DMesh3.InvalidID && ++free >= MinPlaceSky * DarkRays) return false;
+        return true;
     }
 
     private double Sky(List<Vector3d> places)
