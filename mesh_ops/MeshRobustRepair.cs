@@ -567,6 +567,16 @@ namespace gs
         /// closed. A closed solid needs such surface wherever the input is open, so the number describes the result and does not judge it. NaN if not measured, if there is no result, or if cancelled
         /// </summary>
         public double AddedSurfaceShare { get; private set; } = double.NaN;
+        /// <summary>
+        /// opt-in (default false): measure FilledSpaceShare. Changes no result; costs ray and distance queries on both surfaces, about 1 to 3 % of the repair's time on real files
+        /// </summary>
+        public bool MeasureFilledSpace = false;
+        /// <summary>
+        /// MeasureFilledSpace: the share (0 to 1) of the input's area in front of which a large empty space, open to the outside, is solid in the result although its opening was no hole in the
+        /// surface, eg an attic between beams that got a false floor. A hole closed from open edge to open edge does not count, nor do gaps narrower than 1.5 % of the diagonal and rooms that
+        /// are closed all around. 0 for most results; from about 0.001 on it is worth a look at the result. NaN if not measured, if there is no result, or if cancelled
+        /// </summary>
+        public double FilledSpaceShare { get; private set; } = double.NaN;
         /// <summary> the stage that produced the result in Mesh (ResultPath) </summary>
         public enum ResultPaths
         {
@@ -1536,7 +1546,7 @@ namespace gs
             UsedLostAreaTolerance = LostArea = LostAreaShare = LostAreaMaxDistance = LostOutsideArea = LostOutsideShare = double.NaN;
             if (LostTriangleIds == null || LostTriangleIds.Count > 0)
                 LostTriangleIds = new List<int>();
-            LostSurfaceShare = LostOpenSurfaceShare = AddedSurfaceShare = double.NaN;
+            LostSurfaceShare = LostOpenSurfaceShare = AddedSurfaceShare = FilledSpaceShare = double.NaN;
             LostSurfaceAttempt = LostSurfaceAttempts.None;
             SurfaceInputSolidShare = double.NaN;
             UsedSurfaceThickness = 0;
@@ -1926,6 +1936,7 @@ namespace gs
             c.MarkLostSurface = false;
             c.RepairLostSurface = false;
             c.MeasureAddedSurface = false;
+            c.MeasureFilledSpace = false;
             c.WrapSurfaceInputs = false;
             c.LostTriangleIds = new List<int>();
             c.ExactResolveSelfIntersections = new List<int>();
