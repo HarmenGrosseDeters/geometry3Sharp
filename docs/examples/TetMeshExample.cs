@@ -20,7 +20,8 @@ namespace g3.Examples
 
             var tet = new MeshTetrahedralization(box) {
                 RelativeAlpha = 10,
-                RelativeOffset = 200
+                RelativeOffset = 200,
+                FinalDihedralDegrees = 15       // every tet well shaped, for a little more time (0 = off, the default)
             };
             if (!tet.Compute()) {
                 markers = null;

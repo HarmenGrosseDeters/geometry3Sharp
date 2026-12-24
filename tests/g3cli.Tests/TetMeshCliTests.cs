@@ -158,6 +158,17 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void FinalMinDihedral_ImprovesTheFinishedTets()
+        {
+            var (exit, r) = Run(new[] { "tetmesh", m.Cube, m.Path_("t_final.mesh"), "--final-min-dihedral", "15" }.Concat(Fast).ToArray());
+            Assert.Equal(0, exit); Assert.Equal("success", S(r["tet_status"])); Assert.Equal(1, I(r["steps"]["final_angle"]));
+            Assert.True(D(r["targets"]["worst_min_dihedral_degrees"]) >= 15); Assert.Equal(10, D(r["targets"]["min_dihedral_degrees"]));
+            foreach (string wrong in new[] { "-1", "71" }) {
+                (exit, r) = Run("tetmesh", m.Cube, m.Path_("t_final2.mesh"), "--final-min-dihedral", wrong); AssertError(exit, r, ResultCodes.InvalidArguments);
+            }
+        }
+
+        [Fact]
         public void Targets_FollowTheOptions()
         {
             var (e1, off) = Run(new[] { "tetmesh", m.Cube, m.Path_("t_off.mesh"), "--min-dihedral", "0", "--max-radius-edge", "1000" }.Concat(Fast).ToArray());
@@ -302,7 +313,7 @@ namespace g3cli.Tests
             JsonNode a = r["arguments"];
             Assert.True(B(a["input"]["required"]) && B(a["output"]["required"]));
             Assert.Equal(new[] { "auto", "medit", "msh41", "msh22", "vtk" }, a["format"]["enum"].AsArray().Select(x => S(x)).ToArray());
-            foreach (string name in new[] { "relative_alpha", "relative_offset", "min_dihedral", "max_radius_edge", "max_circumradius", "target_edge_length", "grading_factor", "curvature_sizing_factor", "target_tet_count", "boundary_follows_size", "max_steiner_points", "improve", "markers", "deviation", "self_intersections" })
+            foreach (string name in new[] { "relative_alpha", "relative_offset", "min_dihedral", "final_min_dihedral", "max_radius_edge", "max_circumradius", "target_edge_length", "grading_factor", "curvature_sizing_factor", "target_tet_count", "boundary_follows_size", "max_steiner_points", "improve", "markers", "deviation", "self_intersections" })
                 Assert.NotNull(a[name]);
             Assert.Equal("boolean", S(a["markers"]["type"]));
             Assert.Equal("boolean", S(a["boundary_follows_size"]["type"]));
