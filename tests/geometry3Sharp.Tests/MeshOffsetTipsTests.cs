@@ -171,14 +171,20 @@ namespace geometry3Sharp.Tests
         [InlineData(1.5797709692641027, 1.1309211456826522, 0.14198283784183807, 0.02511861146666045, 6, 0.1)]
         [InlineData(2.4783638459529556, 0.8610294211940046, 0.08850664851651836, 0.047967627853140064, 147, 0.125)]
         [InlineData(2.3255311520889084, 0.8656375620819804, 0.06204418815767587, 0.030007337867285745, 27, 0.1)]
-        public void ARepeatedRound_FromTheOneBefore_IsTheOneFromTheBeginning(double length, double width, double slopeX, double slopeY, int turn, double tolerance)
+        [InlineData(2.1634256900583515, 1.4252623993089715, 0.15970756937736064, 0.021677425774595433, 75, 0.125)]      // (triangles that were not certified before stay in the repeat)
+        [InlineData(2.0685458949620585, 1.482114138026775, 0.12957754486686435, 0.0622094485825903, 41, 0.1, true)]      // (the round before is itself joined from parts)
+        public void ARepeatedRound_FromTheOneBefore_IsTheOneFromTheBeginning(double length, double width, double slopeX, double slopeY, int turn, double tolerance, bool block = false)
         {
-            DMesh3 m = TiltedLid(length, width, slopeX, slopeY, turn);
+            DMesh3 m = TiltedLid(length, width, slopeX, slopeY, block ? 0 : turn);
+            if (block) {
+                MeshEditor.Append(m, new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(4, -1, -1, 6, 1, 1)), NoSharedVertices = false }.Generate().MakeDMesh());
+                MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, turn));
+            }
             MeshOffset a = RepeatedRounds(m, tolerance), b = RepeatedRounds(m, tolerance, reuse: false);
             Assert.True(a.ReusedRounds > 0);
             Assert.Equal(0, b.ReusedRounds);
-            Assert.Equal((b.SurfaceComplete, b.BandCertified, b.UncertifiedTriangles, b.MissingRefineFactor, b.RefineRejectReason, b.BandDeviation, b.MissingBound, b.MissingPoints),
-                (a.SurfaceComplete, a.BandCertified, a.UncertifiedTriangles, a.MissingRefineFactor, a.RefineRejectReason, a.BandDeviation, a.MissingBound, a.MissingPoints));
+            Assert.Equal((b.SurfaceComplete, b.BandCertified, b.UncertifiedTriangles, b.MissingRefineFactor, b.RefineRejectReason, b.BandDeviation, b.MissingBound, b.MissingPoints, b.OffsetPointsChecked),
+                (a.SurfaceComplete, a.BandCertified, a.UncertifiedTriangles, a.MissingRefineFactor, a.RefineRejectReason, a.BandDeviation, a.MissingBound, a.MissingPoints, a.OffsetPointsChecked));
             Assert.Equal(MeshOffsetMissingSurfaceTests.TriangleSet(b.Result), MeshOffsetMissingSurfaceTests.TriangleSet(a.Result));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(a.Result, checkSelfIntersections: true) ?? "");
             // the band of the returned mesh, measured again on all of it
@@ -238,6 +244,11 @@ namespace geometry3Sharp.Tests
                 Assert.True(cut.MissingBound < plain.MissingBound && cut.MissingBound > all.MissingBound, $"{cut.MissingBound}");
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(cut.Result, checkSelfIntersections: true) ?? "");
                 Assert.Equal("", Invariance.Difference(cut.Result, run(limit, false).Result));
+                long cells = cut.MissingRefineCells;
+                DMesh3 first = cut.Result;
+                Assert.True(cut.Compute());      // (the work counts from 0 again)
+                Assert.Equal(cells, cut.MissingRefineCells);
+                Assert.Equal("", Invariance.Difference(first, cut.Result));
             }
         }
 
