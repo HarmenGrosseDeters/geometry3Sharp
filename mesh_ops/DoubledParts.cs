@@ -104,8 +104,10 @@ namespace gs
             var solids = new List<Patch>();
             foreach (List<Patch> body in Bodies(patches, groups, edges)) {
                 List<Patch> open = body.FindAll(p => Cancels(p, groups));
-                // (a solid that fills a hollow space: its wall and that of the space are the same triangles, there three times, so nothing cancels)
-                bool core = open.Count == 0 && body.Count == 1 && body[0].Closed && body[0].Oriented && body[0].Triangles.TrueForAll(i => groups[i].Both);
+                // (a solid with both sides that fills a hollow space, and a hollow space that is stored three times, are the same triangles, and nothing cancels. The space stays as the file has it,
+                // and is marked)
+                bool core = open.Count == 0 && body.Count == 1 && body[0].Closed && body[0].Oriented && body[0].Triangles.TrueForAll(i => groups[i].Both)
+                    && Math.Abs(body[0].Volume) > Flat * body[0].Area * Math.Sqrt(body[0].Area);
                 if (open.Count == 0 && core == false && body.Exists(p => p.Triangles.Exists(i => groups[i].Both)) == false)
                     continue;
                 DoubledPartChambers chambers = body.Count > 1 ? ChambersOf(body, groups, edges, points, face) : null;
@@ -145,8 +147,10 @@ namespace gs
                 }
                 var rest = new List<Patch>();
                 var read = new List<Patch>();
-                if (core && Math.Abs(body[0].Volume) > Flat * body[0].Area * Math.Sqrt(body[0].Area))
-                    read.Add(body[0]);
+                if (core) {
+                    body[0].Turn = body[0].Triangles.ConvertAll(_ => body[0].Volume > 0 ? 1 : -1);
+                    found.Unclear |= IsEmpty(body[0], groups, points, face, given_at.Value);
+                }
                 foreach (Patch p in open) {
                     if (p.Oriented && p.Closed == false)
                         rest.Add(p);
@@ -175,7 +179,7 @@ namespace gs
                     if (IsEmpty(p, groups, points, face, given_at.Value) == false)
                         continue;
                     solids.Add(p);
-                    found.Unclear |= core || (body.Count > 1 && (p.Closed == false || p.Oriented == false));
+                    found.Unclear |= body.Count > 1 && (p.Closed == false || p.Oriented == false);
                 }
             }
             foreach (Patch p in solids) {
