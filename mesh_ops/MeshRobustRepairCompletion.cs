@@ -48,9 +48,10 @@ namespace gs
             secondRefused = null;
             bool completes = NoCompletion == false && MinVolumeIoU > 0, ok;
             InputWraps wrapInput = WrapInput;
+            bool measureFilled = MeasureFilledSpace;
             bool markLostSurface = MarkLostSurface;
             inputWrapFailed = false;
-            DMesh3 given = completes || RepairLostSurface || MeasureAddedSurface || wrapInput == InputWraps.SurfaceFilesAndFailures ? new DMesh3(Mesh) : null;
+            DMesh3 given = completes || RepairLostSurface || MeasureAddedSurface || MeasureFilledSpace || wrapInput == InputWraps.SurfaceFilesAndFailures ? new DMesh3(Mesh) : null;
             // (before any repair. A finished wrap is complete, as after the attempts below)
             bool wrapped = wrapInput != InputWraps.None && wrap_surface_input();
             if (wrapInput != InputWraps.None && wrapped == false && CancelF())
@@ -66,6 +67,7 @@ namespace gs
             // (a result taken over from another instance brings that one's fields, where the option is off)
             WrapInput = wrapInput;
             MarkLostSurface = markLostSurface;
+            MeasureFilledSpace = measureFilled;
             SurfaceInputSolidShare = solidShare;
             // (of the result that stands, completed or not. The attempts of RepairLostSurface have resolves of their own; a cancel ends the attempts only: the first result is complete)
             if (ok && wrapped == false && RepairLostSurface)
@@ -75,6 +77,12 @@ namespace gs
             if (MeasureAddedSurface && ResultPath != ResultPaths.None && CancelF() == false) {
                 AddedSurfaceShare = added_surface_share(given, Mesh, AddedSurfaceTolerance * MeshRepairMetrics.TriangleBounds(given).DiagonalLength);
                 end_phase("added_surface");
+            }
+            if (measureFilled && ResultPath != ResultPaths.None && CancelF() == false) {
+                // (a clock of its own: the phase timer also holds the steps since the last phase)
+                var own = System.Diagnostics.Stopwatch.StartNew();
+                FilledSpaceShare = MeshRobustRepairFilledOpenings.Share(given, Mesh, CancelF);
+                add_phase("filled_space", own.ElapsedMilliseconds);
             }
             return ok;
         }
