@@ -28,7 +28,7 @@ algorithms, repair that reports whether its result is clean, and a command line 
 | Measure distances on a surface or make UV maps | `PolyhedralGeodesicDistance`, `UVAtlasGenerator` | [Geodesics and UV](docs/guides/geodesics-and-uv.md) |
 | Work with terrain or point clouds | `TerrainGridTin`, `TerrainSlopeDesign`, `PointCloudSurface` | [Terrain and point clouds](docs/guides/terrain-and-pointclouds.md) |
 
-Every task and class is listed in the [operations index](docs/OPERATIONS.md), each with an example that the tests compile.
+A task-by-task list of operations, with examples that the tests compile, is in the [operations index](docs/OPERATIONS.md).
 From the command line or from an AI agent, use [`g3cli`](tools/g3cli/README.md). For 2D polygon booleans and offsets
 there is an [optional Clipper2 add-on](addons/geometry3Sharp.Clipper2/README.md).
 
@@ -52,29 +52,38 @@ Use `geometry3Sharp_netstandard.csproj`; the older `geometry3Sharp.csproj` is ou
 
 ### A first program
 
-Read two solids, repair the first, unite them, simplify the result and ask two questions about it:
+Put this into `MyApp/Program.cs` and run `dotnet run --project MyApp`. It builds two overlapping spheres, checks and
+repairs one, unites them, simplifies the result, asks two questions about it and writes `result.ply`:
 
 ```csharp
 using System;
 using g3;
 using gs;
 
-// 1. Read a mesh. ReadMergedMesh takes all parts of a file as one mesh.
-DMesh3 a = StandardMeshReader.ReadMergedMesh("a.stl");
-DMesh3 b = StandardMeshReader.ReadMergedMesh("b.stl");
+// Two solids to work with: spheres of radius 1, their centres 1 apart
+DMesh3 Sphere(double x)
+{
+    DMesh3 mesh = new Sphere3Generator_NormalizedCube { EdgeVertices = 30 }.Generate().MakeDMesh();
+    MeshTransforms.Translate(mesh, new Vector3d(x, 0, 0));
+    return mesh;
+}
+DMesh3 a = Sphere(0), b = Sphere(1);
+// From files instead: DMesh3 a = StandardMeshReader.ReadMergedMesh("a.stl");  (null if it cannot be read)
 
-// An empty string means closed, manifold, without self-intersections or degenerate triangles
-string problem = MeshRobustRepair.NotCleanReason(a);
+// 1. Check: an empty string means closed, manifold, no self-intersections, no degenerate triangles
+Console.WriteLine($"problem: '{MeshRobustRepair.NotCleanReason(a)}'");
 
-// 2. Repair (the repair changes the mesh you give it, so pass a copy)
+// 2. Repair (it changes the mesh you give it, so pass a copy). Models from files often need this, b as well as a
 var repair = new MeshRobustRepair(new DMesh3(a));
 if (repair.Apply())
     a = repair.Mesh;
 
 // 3. Boolean: both inputs must be closed, with triangles facing outward
 var boolean = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union);
-if (!boolean.Compute() || !boolean.RoundingClean)
+if (!boolean.Compute() || !boolean.RoundingClean) {
+    Console.WriteLine("the boolean failed");
     return;
+}
 DMesh3 union = boolean.Result;
 
 // 4. Simplify to 2000 triangles, without creating self-intersections
@@ -88,7 +97,15 @@ var point = new Vector3d(3, 0, 0);
 int nearest = tree.FindNearestTriangle(point);
 double distance = Math.Sqrt(MeshQueries.TriangleDistance(union, nearest, point).DistanceSquared);
 
+Console.WriteLine($"{union.TriangleCount} triangles, origin inside: {inside}, distance: {distance:F3}");
 StandardMeshWriter.WriteMesh("result.ply", union, WriteOptions.Defaults);
+```
+
+It prints:
+
+```text
+problem: ''
+2000 triangles, origin inside: True, distance: 0.999
 ```
 
 Operations report failure through their return value and status fields, so check them before you use a result. More on
@@ -124,6 +141,8 @@ Sources:
 - 2D [#2743](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2743)
 - winding numbers [WindingAgreementThingi](benchmarks/WindingAgreementThingi/README.md#results)
 
+Exact boolean speed: about 2.6 to 4.1 times the time of Manifold on Thingi10K pairs, depending on the runner CPU (less above 100k triangles); see [the algorithm document](docs/design/BOOLEAN_ALGORITHM.md#12-theoretical-floor-and-current-gap).
+
 ### Usable with stated limits
 
 Hole filling, `MeshOffset` (slow at small distances), `Remesher` and `Reducer` (use the guarded modes), deformation (a motion can cross the mesh over itself), tetrahedral meshing (volume can drift on thin parts), TPMS lattices (some domains refused), geodesics (heat method is approximate), UV atlas, plane cut, terrain, convex decomposition (slow on some models), sweep along a line, Minkowski sum.
@@ -131,8 +150,6 @@ Hole filling, `MeshOffset` (slow at small distances), `Remesher` and `Reducer` (
 ### Experimental
 
 `MeshMiteredOffset`, `QuadRemesher` (can report success on a folded result), hex meshing, point cloud to surface, rotational sweep, `MeshSkinWeights` (can put vertices on a wrong limb), and every other new class without a rate on real data.
-
-Exact boolean speed: about 2.6 to 4.1 times the time of Manifold on Thingi10K pairs, depending on the runner CPU (less above 100k triangles); see [the algorithm document](docs/design/BOOLEAN_ALGORITHM.md#12-theoretical-floor-and-current-gap).
 
 ---
 
