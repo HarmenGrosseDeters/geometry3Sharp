@@ -589,11 +589,11 @@ namespace gs
         }
         bool ComputeJudged()
         {
-            far = SkipFarTries ? FarTries.Of(this) : null; FarTriesSkipped = FarTriesMadeUp = 0;
+            far = SkipFarTries ? FarTries.Of(this) : null; FarTriesSkipped = FarTriesSampled = FarTriesMadeUp = 0;
             try {
                 bool ok = ComputeFollowing();
                 if (far == null || far.Skipped == 0) return ok;
-                FarTriesSkipped = far.Skipped;
+                FarTriesSkipped = far.Skipped; FarTriesSampled = far.Sampled;
                 if (ok || far.LastIsBest(this)) return ok;
                 // another try could be the one that is returned: the skipped ones are made up for, from their wraps, and the choice is made among all
                 FarTriesMadeUp = far.Skipped; far.MakeUp = true;
@@ -624,14 +624,15 @@ namespace gs
         // most the integral of the winding number's size, and that at most the sum of the parts' own volumes, taken positive, if no part winds both ways. So the wrap's volume over that sum is a lower
         // bound of 1 + the error. The tets are smaller than the wrap by the peeled slivers (#2964, 100 models: 0.1 points at errors below 10 %, 2 points at 80 %), hence the margin. The last wrap size is always
         // meshed and judged, so the bound decides no refusal and no success.
-        // A part that winds both ways (twisted through itself) makes the bound too high: samples of the wrap have to agree with it
-        internal bool SkipFarTries = true; internal int FarTriesSkipped, FarTriesMadeUp;       // (tests)
+        // A part that winds both ways (twisted through itself) makes the bound too high: samples of the wrap have to agree with it. They bound that mistake for
+        // the finer tries too, so these are sampled again only where the rest of the doubt could matter
+        internal bool SkipFarTries = true; internal int FarTriesSkipped, FarTriesSampled, FarTriesMadeUp;       // (tests)
         FarTries far; int triesMissed;
         sealed class FarTries
         {
             const double Margin = 0.01, Loss = 0.1, MostError = 10;
-            readonly MeshAlphaWrap[] wraps = new MeshAlphaWrap[2]; readonly double largest, limit; readonly int tries; double least = double.PositiveInfinity;
-            public int Number, Skipped; public bool MakeUp; public readonly Attempt[] Finished = new Attempt[4];
+            readonly MeshAlphaWrap[] wraps = new MeshAlphaWrap[2]; readonly double largest, limit; readonly int tries; double least = double.PositiveInfinity, doubt = double.PositiveInfinity;
+            public int Number, Skipped, Sampled; public bool MakeUp; public readonly Attempt[] Finished = new Attempt[4];
             FarTries(double largest, double limit, int tries) { this.largest = largest; this.limit = limit; this.tries = tries; }
 
             // null: no try is skipped. With a cancel function none is, as a cancelled run keeps the best try before; nor with options that change the wrap or the size after it
@@ -650,7 +651,12 @@ namespace gs
                 if (MakeUp || Number >= Math.Min(wraps.Length, tries)) return false;
                 double error = Math.Abs(TetMeshFidelity.SignedVolume(wrap.Result)) / largest - 1;
                 // (far above every limit it is a sheet, which gets no finer try)
-                if (!(error > limit + Margin && error < MostError) || !TetMeshFidelity.ExcessReaches(error, wrap.ExtractTetMesh(), input, shared)) return false;
+                if (!(error > limit + Margin && error < MostError)) return false;
+                if (!((1 + error) / (1 + doubt) - 1 > limit + Margin)) {
+                    (double excess, double scatter) = TetMeshFidelity.SampledExcess(wrap.ExtractTetMesh(), input, shared);
+                    if (!(excess + scatter >= error)) return false;
+                    doubt = Math.Max(0, (1 + error) / (1 + Math.Max(0, excess - scatter)) - 1); ++Sampled;       // (how much larger than largest the solid can be)
+                }
                 wraps[Number] = wrap; ++Skipped; least = Math.Min(least, error);
                 return true;
             }
