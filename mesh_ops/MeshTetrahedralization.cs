@@ -22,7 +22,7 @@ namespace gs
     /// surface after 2-2 flips of peeled boundary slivers: the same vertices (all the wrap's), still closed, 2-manifold and
     /// intersection-free, touching no input triangle (exact), moved inwards by at most the heights of the peeled slivers.
     /// Stage 2 (Improve, the default; TetMeshImprover) then flips and smooths; with BoundarySlideFactor > 0 it also moves boundary
-    /// vertices, each by at most BoundarySlideFactor offsets from its wrap position (cumulative), every move checked exactly: all
+    /// vertices, each by at most BoundarySlideFactor offsets from its wrap position (cumulative; with FinalDihedralDegrees as far again), every move checked exactly: all
     /// tets stay positive, the boundary stays free of self-intersections and the input strictly inside it (TET_MESHING.md 15).
     /// Every tet is exactly positively oriented (Delaunay3). The price: a bad tet whose circumcentre lies beyond the surface, or
     /// whose cavity would reach it, stays (counted in unrefined_bad_tets); the surface's own quality bounds those tets.

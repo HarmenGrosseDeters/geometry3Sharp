@@ -11,7 +11,9 @@ namespace gs
         /// The new tets are used only if their smallest angle is not smaller and they meet every limit on the input (MaxVolumeError, MaxRelativeDistance, RequireSameTopology), else the tets before
         /// stay: Counts["final_angle"] is 1 or 0, and absent if this step did not run. Unlike a larger SliverDihedralDegrees it cannot turn a success into a failure and changes neither the refinement nor the
         /// finer tries. It does not run where the first improvement missed SliverDihedralDegrees, without Improve, or on tets that keep the input surface
-        /// (KeepInputSurface, a used SurfaceTolerance). Targets.WorstMinDihedral has the angle reached. 0 = off
+        /// (KeepInputSurface, a used SurfaceTolerance). Targets.WorstMinDihedral has the angle reached.
+        /// The price: the improver works for the dihedral angles only, so more tets miss MaxRadiusEdgeRatio (Targets.TetsAboveRadiusEdge; on generated solids about 30 % more). Above about 25 degrees
+        /// the time grows steeply (at 36 degrees some small meshes ran 200 times as long): set MaxImproveVisitsPerVertex there. 0 = off
         /// </summary>
         public double FinalDihedralDegrees = 0;
 
