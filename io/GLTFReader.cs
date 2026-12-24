@@ -787,7 +787,8 @@ namespace g3
             {
                 Affine3d[] result;
                 if (skins.TryGetValue(skin, out result))
-                    return result;
+                    return result ?? throw new FormatException("the skin cannot be applied");
+                skins[skin] = null;     // (until it is complete: a bad skin is tried once, not once per mesh node)
                 Dictionary<string, object> s = get_list(reader.root, "skins")[skin] as Dictionary<string, object>;
                 List<object> joints = get_list(s, "joints");
                 double[] bind = null;
