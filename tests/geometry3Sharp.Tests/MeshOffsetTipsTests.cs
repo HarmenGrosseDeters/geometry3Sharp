@@ -203,6 +203,44 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("", Invariance.Difference(first, Invariance.MappedBack(RepeatedRounds(Invariance.Transformed(m, s), 0.1, scale: s.Scale).Result, s)));
         }
 
+        // the limit on the work of the repair: a round over it is not contoured, the result is that of the rounds before and says so
+        [Fact]
+        public void TheWorkLimit_KeepsTheRoundsBefore_AndReportsWhatStays()
+        {
+            DMesh3 m = TiltedLid(1.5797709692641027, 1.1309211456826522, 0.14198283784183807, 0.02511861146666045, 6);
+            Func<long, bool, MeshOffset> run = (limit, parallel) => {
+                var o = new MeshOffset(m, -Ad) { BandTolerance = 0.1 * Ad, MaxMissingRefineCells = limit, RefineMissingSurface = true, UseParallel = parallel };
+                Assert.True(o.Compute(), o.ResultStatus.ToString());
+                return o;
+            };
+            MeshOffset all = run(0, true);
+            long spent = all.MissingRefineCells;
+            Assert.True(all.SurfaceComplete && spent > 0);
+            Assert.Equal("", all.RefineRejectReason);
+            var plain = new MeshOffset(m, -Ad) { BandTolerance = 0.1 * Ad, RefineMissingSurface = false };
+            Assert.True(plain.Compute());
+            Assert.False(plain.SurfaceComplete);
+
+            // exactly the work it takes: the same result; negative: no limit
+            foreach (long enough in new[] { spent, -1 }) Assert.Equal("", Invariance.Difference(all.Result, run(enough, true).Result));
+            // nothing allowed: the mesh without the repair
+            MeshOffset none = run(1, true);
+            Assert.Equal("work limit", none.RefineRejectReason);
+            Assert.Equal(0, none.MissingRefineCells);
+            Assert.Equal((plain.MissingBound, plain.MissingPoints, false, 1), (none.MissingBound, none.MissingPoints, none.SurfaceComplete, none.MissingRefineFactor));
+            Assert.Equal("", Invariance.Difference(plain.Result, none.Result));
+            // one cell less than it takes, and half of it: some rounds
+            foreach (long limit in new[] { spent - 1, spent / 2 }) {
+                MeshOffset cut = run(limit, true);
+                Assert.Equal("work limit", cut.RefineRejectReason);
+                Assert.InRange(cut.MissingRefineCells, 1, limit);
+                Assert.False(cut.SurfaceComplete || cut.BandCertified);
+                Assert.True(cut.MissingBound < plain.MissingBound && cut.MissingBound > all.MissingBound, $"{cut.MissingBound}");
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(cut.Result, checkSelfIntersections: true) ?? "");
+                Assert.Equal("", Invariance.Difference(cut.Result, run(limit, false).Result));
+            }
+        }
+
         // two plates whose offsets leave a gap of 0.05 cells: the cells for the whole gap are over the limit, and that is known before any round at the tips is contoured
         [Fact]
         public void AWideGapOverTheLimit_IsLeft_WithoutARound()

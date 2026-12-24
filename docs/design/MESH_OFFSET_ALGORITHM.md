@@ -477,6 +477,11 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
     more than 100,000 such cells (a wide flat gap): 512 of them tell before anything is contoured whether these cells see a quarter of the gap (else the next factor) and whether the fine cells
       would exceed the limit (else stop); two plates with a gap of 0.05 h between their offsets are given up after 5 s instead of 66 s
     the repeat of a rejected round can keep a coarser round that was dropped before, and then need one factor more in the end (review of PR 3491: 1 of 120 solids, 103,018 triangles instead of 22,798)
+  - a round repeated at the same factor starts from the round before (`ReuseRounds`, `LocalBase.Previous`): its cells are all among the new ones, so only the rings around
+      the added cells are contoured, joined to its mesh and certified, with its finer cells that reach into them. Where the parts do not fit (a quad at the seam split along its
+      other diagonal, where triangles were moved apart), once more with the cells there, then from the beginning. The triangles are those of the round from the beginning
+  - `MaxMissingRefineCells` limits the work: the finer cells of each round (of a repeated one: the added ones) and a sixteenth of the result's triangles, summed over the rounds.
+      It is asked while the cells of a round are counted, before its contour. Over it: "work limit", and the result of the rounds before stays, as with "node limit"
   an attempt of M6 that is not free with the finer cells also checks its contour without them (`unrepaired`). After two such attempts (or all) the first grid whose contour
     without finer cells is free is the result, bit for bit that with the option off (`RefineRejectReason` "self-intersecting"); else the first attempt
   CancelF during the repair or a later attempt: the last round that was kept, or a contour without finer cells that is free (`Success`, "cancelled"); `Cancelled` if there is no

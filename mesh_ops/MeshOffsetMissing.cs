@@ -25,7 +25,7 @@ namespace gs
         /// missing then (the thin edge of a wedge) at down to a sixty-fourth of it. A
         /// result is kept only if it is closed and manifold, no worse in SelfIntersectionFree and degenerate triangles, its BandDeviation is within the tolerance or
         /// no larger than before, and MissingBound is lower (or as high with less missing). Changes the output only where SurfaceComplete is
-        /// false without it, and takes 2 to 3 times the time there in total. Needs CheckMissingSurface: without it nothing is repaired. A part can still stay missing (thinner than the finest cells, or too large for the limit on their number): see SurfaceComplete.
+        /// false without it, and takes 2 to 3 times the time there in total, limited by MaxMissingRefineCells. Needs CheckMissingSurface: without it nothing is repaired. A part can still stay missing (thinner than the finest cells, or over a limit on their number): see SurfaceComplete.
         /// </summary>
         public bool RefineMissingSurface = true;
         /// <summary>

@@ -451,8 +451,8 @@ namespace g3cli.Tests
         [Fact]
         public void MeshOffset_MissingSurface_IsBroughtBackByDefault_AndNamedWithoutTheOption()
         {
-            DMesh3 two = new TrivialBox3Generator { Box = new Box3d(new Vector3d(0, 0, 0), new Vector3d(0.5, 1, 1)) }.Generate().MakeDMesh();
-            MeshEditor.Append(two, new TrivialBox3Generator { Box = new Box3d(new Vector3d(1.305, 0, 0), new Vector3d(0.5, 1, 1)) }.Generate().MakeDMesh());
+            DMesh3 two = new TrivialBox3Generator { Box = new Box3d(new Vector3d(0, 0, 0), new Vector3d(0.5, 0.5, 0.5)) }.Generate().MakeDMesh();
+            MeshEditor.Append(two, new TrivialBox3Generator { Box = new Box3d(new Vector3d(1.305, 0, 0), new Vector3d(0.5, 0.5, 0.5)) }.Generate().MakeDMesh());
             string input = m.Path_("off_slit.obj");
             Assert.True(StandardMeshWriter.WriteMesh(input, two, WriteOptions.Defaults).code == IOCode.Ok);
 
@@ -501,10 +501,25 @@ namespace g3cli.Tests
             Assert.DoesNotContain("refine_uncertified", warnings);
         }
 
+        // the limit on the repair of missing surface: one cell of work repairs nothing, and the warning names the option; without a limit the tips are back
+        [Fact]
+        public void MeshOffset_WorkLimitOfTheRepair_IsNamed()
+        {
+            string star = Star();
+            var (exit, r) = Run("offset", star, m.Path_("off_star_cut.obj"), "--distance=-0.08", "--method", "mesh_offset", "--max-missing-refine-cells", "1", "--compact");
+            Assert.Equal(0, exit);
+            Assert.False(r["surface_complete"].GetValue<bool>());
+            Assert.Contains("max_missing_refine_cells 0 can bring it back", r["warnings"].ToJsonString());
+            var (e2, all) = Run("offset", star, m.Path_("off_star_all.obj"), "--distance=-0.08", "--method", "mesh_offset", "--max-missing-refine-cells", "0", "--compact");
+            Assert.Equal(0, e2);
+            Assert.True(all["surface_complete"].GetValue<bool>());
+        }
+
         [Theory]
         [InlineData("--refine-uncertified")]
         [InlineData("--fallback-to-finer-cell")]
         [InlineData("--refine-missing-surface")]
+        [InlineData("--max-missing-refine-cells=5")]
         public void CertificationOptions_NeedMeshOffset(string option)
         {
             string output = m.Path_("off_never.obj");
