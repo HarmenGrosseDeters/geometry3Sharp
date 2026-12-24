@@ -28,7 +28,7 @@ namespace gs
         }
 
         // the run with its steps (sheet route, Grid step, fallback); the result is checked by Compute (Verification)
-        bool computeRoute(Stopwatch total)
+        bool computeRouteAsRead(Stopwatch total)
         {
             conflictRun = false;
             conflictLeft = false;
