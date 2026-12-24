@@ -169,5 +169,51 @@ namespace geometry3Sharp.Tests
             Assert.True(Read(Grid(1e-4), false, 1e-5).TriangleCount < 2 * Cells * Cells);
             Assert.Equal(6, Read(CrackedSquare(Vector3d.Zero, 1e-3, 5e-7), false, 1e-7).VertexCount);
         }
+
+        // a small closed model with cracks below 1e-6 and two slivers on an edge: the 1e-6 weld drops the slivers and closes it, as before (relative to the size the cracks would stay open)
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SmallClosedModelWithSlivers_IsStillClosed(bool binary)
+        {
+            const double Size = 0.05;
+            const int N = 24;
+            Func<int, Vector3d> ring = (i) => Size * new Vector3d(Math.Cos(2 * Math.PI * i / N), Math.Sin(2 * Math.PI * i / N), 0);
+            Vector3d top = new Vector3d(0, 0, Size), bottom = -top, near = ring(0) + 5e-7 * (ring(1) - ring(0)).Normalized;
+            var soup = new List<Vector3d>();
+            for (int i = 1; i < N; ++i)
+                soup.AddRange(new[] { ring(i), ring((i + 1) % N), top, ring((i + 1) % N), ring(i), bottom });
+            soup.AddRange(new[] { ring(0), near, top, near, ring(1), top, near, ring(0), bottom, ring(1), near, bottom });
+            for (int i = 0; i < soup.Count - 12; i += 5)
+                soup[i] += new Vector3d(0, 0, 3e-7);
+            DMesh3 read = Read(soup, binary);
+            Assert.True(read.IsClosed());
+            Assert.Equal(2 * N, read.TriangleCount);
+        }
+
+        // a ribbon of thin triangles (long edges, 5e-7 wide) is all of the model: they are not slivers to be dropped
+        [Fact]
+        public void SmallModelOfThinStrips_KeepsThem()
+        {
+            var soup = new List<Vector3d>();
+            const int N = 10;
+            for (int i = 0; i < N; ++i) {
+                double y = 5e-7 * i, z = y + 5e-7;
+                Vector3d a = new Vector3d(0, y, 0), b = new Vector3d(1e-4, y, 0), c = new Vector3d(1e-4, z, 0), d = new Vector3d(0, z, 0);
+                soup.AddRange(new[] { a, b, c, a, c, d });
+            }
+            Assert.Equal(2 * N, Read(soup, false).TriangleCount);
+        }
+
+        // a small but real part (edges about 1e-6) beside a large face: next to no area, but not slivers
+        [Fact]
+        public void TinyPartOfASmallModel_IsKept()
+        {
+            var soup = new List<Vector3d>();
+            soup.AddRange(CrackedSquare(Vector3d.Zero, 0.5, 0));
+            var p = new Vector3d(0.6, 0, 0);
+            soup.AddRange(new[] { p, p + new Vector3d(8e-7, 0, 0), p + new Vector3d(0, 8e-7, 0) });
+            Assert.Equal(3, Read(soup, false).TriangleCount);
+        }
     }
 }
