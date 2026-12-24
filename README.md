@@ -132,7 +132,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs Linux (`net10.0`) and Windows (
 |---|---|---|---|
 | `.obj` | yes | yes | Materials (`.mtl`), face groups, UVs, vertex colors extension |
 | `.stl` | yes | yes | ASCII and binary (`WriteOptions.bWriteBinary`) |
-| `.off` | yes | yes | Fan-triangulates polygons |
+| `.off` | yes | yes | Triangulates polygons |
 | `.g3mesh` | yes | yes | Packed binary `DMesh3` (`gSerialization`) |
 | `.xyz` | yes | yes | ASCII point cloud (`x y z` or `x y z nx ny nz`, vertices only) |
 | `.ply` | yes | yes | ASCII & binary (LE/BE read, LE write); normals, colors, UVs, point sets; double positions by default |

@@ -12,7 +12,7 @@ namespace g3
     /// 
     /// Reads the vertex element (x,y,z and optionally normals nx,ny,nz, colors red/green/blue and
     /// UVs s,t or u,v) and the face element (vertex_indices or vertex_index list) into one mesh.
-    /// Polygons are fan-triangulated (unless the builder is an <see cref="IPolygonMeshBuilder"/>, which gets them whole, with the optional
+    /// Polygons are fan-triangulated, one with an inward corner by ear clipping (unless the builder is an <see cref="IPolygonMeshBuilder"/>, which gets them whole, with the optional
     /// int face property "face_group"); a face with fewer than 3 or an out-of-range index is a FileParsingError naming the face (nothing is appended to the builder then).
     /// uchar/ushort colors are scaled to [0,1]. Files without faces are read as point sets (a mesh with only vertices).
     /// Other elements (edges, materials, ...) and other properties are skipped.
@@ -367,7 +367,16 @@ namespace g3
             foreach (KeyValuePair<int[], int> f in faces) {
                 face.Clear();
                 face.AddRange(f.Key);
-                append_polygon(face, vertexMap, builder, f.Value);
+                List<Index3i> ears = null;
+                if (face.Count > 3 && builder is IPolygonMeshBuilder == false) {
+                    var corners = new Vector3d[face.Count];
+                    for (int k = 0; k < corners.Length; ++k)
+                        corners[k] = vertexInfos[face[k]].v;
+                    ears = PolygonTriangles.Ears(corners, out bool overlaps);
+                    if (overlaps)
+                        emit_warning("PLY face with an inward corner could not be split: its triangles overlap");
+                }
+                append_polygon(face, vertexMap, builder, f.Value, ears);
             }
             return IOReadResult.Ok;
         }
@@ -394,9 +403,9 @@ namespace g3
             return list_length(v);
         }
 
-        // fan-triangulate polygon (or, for an IPolygonMeshBuilder, pass it on whole, with the face_group value),
+        // triangulate polygon, by the fan or by the given ears (indices into polygon) (or, for an IPolygonMeshBuilder, pass it on whole, with the face_group value),
         // returns false if polygon was invalid
-        static bool append_polygon(List<int> polygon, List<int> vertexMap, IMeshBuilder builder, int group)
+        static bool append_polygon(List<int> polygon, List<int> vertexMap, IMeshBuilder builder, int group, List<Index3i> ears)
         {
             if (polygon.Count < 3)
                 return false;
@@ -412,9 +421,9 @@ namespace g3
                 polygonBuilder.AppendPolygon(ids, group);
                 return true;
             }
-            int a = vertexMap[polygon[0]];
-            for (int k = 1; k + 1 < polygon.Count; ++k) {
-                int b = vertexMap[polygon[k]], c = vertexMap[polygon[k + 1]];
+            for (int k = 0; k + 2 < polygon.Count; ++k) {
+                Index3i t = ears != null ? ears[k] : new Index3i(0, k + 1, k + 2);
+                int a = vertexMap[polygon[t.a]], b = vertexMap[polygon[t.b]], c = vertexMap[polygon[t.c]];
                 if (a != b && b != c && a != c)
                     builder.AppendTriangle(a, b, c);
             }
