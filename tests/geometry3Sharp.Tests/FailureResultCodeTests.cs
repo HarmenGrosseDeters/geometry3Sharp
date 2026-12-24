@@ -35,6 +35,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(before.TriangleCount, mesh.TriangleCount);
             foreach (int t in before.TriangleIndices())
                 Assert.Equal(before.GetTriangle(t), mesh.GetTriangle(t));
+            foreach (int v in before.VertexIndices())
+                Assert.Equal(before.GetVertex(v), mesh.GetVertex(v));
             Assert.True(mesh.CheckValidity(false, FailMode.ReturnOnly));
         }
 
