@@ -544,7 +544,9 @@ namespace gs
             /// narrow space of the input is filled: more than LostSurfaceMarkShare of its surface had empty space beside it and lies inside the result's solid, eg the gap between two walls
             /// that an alpha wrap closes (only for a result that RepairLostSurface took; LostSurfaceShare does not include it)
             /// </summary>
-            NarrowSpace = 32
+            NarrowSpace = 32,
+            /// <summary> the file is mostly surfaces without thickness, and the result is a solid around them (only with WrapSurfaceInputs; see UsedSurfaceThickness) </summary>
+            ThickenedSurface = 64
         }
         /// <summary> the known losses of the result of the last Apply() </summary>
         public Losses ResultLosses { get; private set; }
@@ -1057,6 +1059,7 @@ namespace gs
             LostArea *= s * s;
             LostOutsideArea *= s * s;
             LostAreaMaxDistance *= s;
+            UsedSurfaceThickness *= s;
             var done = new HashSet<DMesh3>();
             Action<DMesh3> back = (m) => {
                 if (m != null && done.Add(m))
@@ -1498,6 +1501,8 @@ namespace gs
                 LostTriangleIds = new List<int>();
             LostSurfaceShare = LostOpenSurfaceShare = AddedSurfaceShare = double.NaN;
             LostSurfaceAttempt = LostSurfaceAttempts.None;
+            SurfaceInputSolidShare = double.NaN;
+            UsedSurfaceThickness = 0;
             ResultLosses = Losses.None;
             LostParts = new LostPart[0];
             LostPartsSearched = false;
@@ -1882,6 +1887,7 @@ namespace gs
             c.MarkLostSurface = false;
             c.RepairLostSurface = false;
             c.MeasureAddedSurface = false;
+            c.WrapSurfaceInputs = false;
             c.LostTriangleIds = new List<int>();
             c.ExactResolveSelfIntersections = new List<int>();
             c.ExactRoundingEdits = new List<Index2i>();
