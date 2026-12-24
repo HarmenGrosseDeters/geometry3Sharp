@@ -198,8 +198,6 @@ namespace gs
             ResultLosses = c.ResultLosses;
             BodiesPutBack = c.BodiesPutBack;
             BodiesLost = c.BodiesLost;
-            BodiesPutBack = c.BodiesPutBack;
-            BodiesLost = c.BodiesLost;
         }
 
         // false if cancelled
