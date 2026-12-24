@@ -71,6 +71,35 @@ namespace geometry3Sharp.Tests
             Assert.True(yes > 1500 && no > 1500 && gaveUp > 200, $"{yes} {no} {gaveUp}");
         }
 
+        /// <summary> tolerances of a few rounding steps of the coordinates, far from the origin: the plain walk measures rounded corners there </summary>
+        [Fact]
+        public void SameAnswers_ToleranceNearTheRoundingOfTheCoordinates()
+        {
+            int yes = 0, no = 0, looks = 0;
+            var bad = new List<string>();
+            for (int scene = 0; scene < 400; ++scene) {
+                var rnd = new Random(37720 + scene);
+                double far = Math.Pow(10, 10 + 3.5 * rnd.NextDouble()), step = MathUtil.Epsilon * far, eps = step * Math.Pow(2, 9 * rnd.NextDouble() - 3);
+                DMesh3 m = Sheet(6, rnd, 0.3, scene % 2 == 0 ? 0 : 4 * step, 0, false);
+                Quaterniond turn = new Quaterniond(new Vector3d(rnd.NextDouble(), rnd.NextDouble(), rnd.NextDouble()).Normalized, 360 * rnd.NextDouble());
+                MeshTransforms.Rotate(m, Vector3d.Zero, turn);
+                MeshTransforms.Translate(m, far * new Vector3d(1, 0.7, -0.4));
+                var tree = new DMeshAABBTree3(m, true);
+                var plain = new TriangleDeviationBounds(m);
+                var look = new TriangleDeviationBounds(m) { PatchTouchingEdges = true };
+                look.UseOneLook();
+                if (scene % 4 < 2) look.FlatFirst = look.PrepareFlatRegions(eps);
+                for (int q = 0; q < 40; ++q) {
+                    Vector3d a = m.GetVertex(rnd.Next(m.MaxVertexID)), b = m.GetVertex(rnd.Next(m.MaxVertexID)), c = m.GetVertex(rnd.Next(m.MaxVertexID));
+                    bool within = plain.IsWithin(tree, a, b, c, eps, 6);
+                    if (within != look.IsWithin(tree, a, b, c, eps, 6)) bad.Add($"{scene}/{q} {within} {far:E1} {eps/step:F2}");
+                    if (within) ++yes; else ++no;
+                }
+                looks += (int)look.LookCertified;
+            }
+            Assert.True(bad.Count == 0 && yes > 1000 && no > 1000 && looks > 100, $"{yes} {no} {looks}, {bad.Count} differ: " + string.Join(", ", bad.Take(12)));
+        }
+
         // a sphere with bumps, or two plates with waves and a gap
         static DMesh3 Input(string shape, int cells = 21)
         {

@@ -1141,7 +1141,9 @@ namespace g3
         internal void UseOneLook()
         {
             OneLook = true;
-            measuredRounding = Target.GetBounds().DiagonalLength / (1 << 25);
+            AxisAlignedBox3d box = Target.GetBounds();
+            double farthest = Math.Max(box.Min.Abs.Max, box.Max.Abs.Max);
+            measuredRounding = box.DiagonalLength / (1 << 25) + 8 * MathUtil.Epsilon * farthest;
         }
         /// <summary> (with OneLook) IsWithin asks the flat regions first; PrepareFlatRegions(eps) must have answered true </summary>
         internal bool FlatFirst = false;
@@ -1149,7 +1151,8 @@ namespace g3
         internal long LookCertified;
         // a piece of a radius below this many eps is not looked at: its parts are soon small enough without it (measured, 4 of 0.5 to 8)
         const double OneLookMinRadius = 4;
-        // the rounding of a measured distance, as in FlatRegions.Covers (2^-25 of the target's extent; set by UseOneLook)
+        // the rounding of a measured distance, as in FlatRegions.Covers (2^-25 of the target's extent), and that of the corners the plain walk
+        // halves its way to (a few steps of the largest coordinate; both set by UseOneLook)
         double measuredRounding;
 
         // is the piece shown to be within eps, as by UpperBound(..) <= eps without PatchBound, or by one look? levels: those left below the piece
