@@ -177,6 +177,57 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Theory]
+        [InlineData(Trunk)]
+        [InlineData(Left)]
+        public void Figure_BoneOutsideMovesNothing(int group)
+        {
+            // just in front of the hand and the left leg, nearer to some of their skin than the leg's own bone
+            var skin = Figure();
+            skin.Bones = skin.Bones.Concat(new[] { new Segment3d(new Vector3d(-0.95, 0.45, 3.8), new Vector3d(-0.95, 0.45, 2.6)) }).ToArray();
+            skin.BoneGroups = new[] { Trunk, Left, Right, 3, group };
+            Assert.True(skin.Compute());
+            AssertWellFormed(skin);
+            Assert.All(skin.Mesh.VertexIndices(), v => Assert.Equal(0, Row(skin, v)[4]));
+        }
+
+        [Fact]
+        public void BoneOutside_StillServesWhatMayFollowNothingElse()
+        {
+            var bar = Bar();
+            bar.Bones = bar.Bones.Concat(new[] { new Segment3d(new Vector3d(-1, 2, 0), new Vector3d(1, 2, 0)) }).ToArray();
+            bar.AllowedBones = (v, b) => b == 2 || bar.Mesh.GetVertex(v).x < 4;
+            Assert.True(bar.Compute());
+            AssertWellFormed(bar);
+            foreach (int v in bar.Mesh.VertexIndices()) Assert.Equal(bar.Mesh.GetVertex(v).x < 4 ? 0 : 1, Row(bar, v)[2]);
+        }
+
+        [Fact]
+        public void SeparateLeg_AlsoFollowsTheTrunk()
+        {
+            var both = Figure();
+            var mesh = Join(Box(new Vector3d(-1, -0.4, 4), new Vector3d(1, 0.4, 7), 8), Box(new Vector3d(-0.9, -0.35, 0), new Vector3d(-0.01, 0.35, 4.2), 10));
+            var skin = new MeshSkinWeights(mesh, both.Bones.Take(2).ToArray()) { BoneGroups = new[] { Trunk, Left }, SolidResolution = 47 };
+            Assert.True(skin.Compute());
+            AssertWellFormed(skin);
+            Assert.Contains(mesh.VertexIndices(), v => mesh.GetVertex(v).z < 3.9 && Row(skin, v)[0] > 0.1);
+        }
+
+        [Fact]
+        public void ShearedTriangles_KeepTheWeightsSmooth()
+        {
+            // very slanted triangles have negative cotangents; kept, they would let a bone push heat away
+            var skin = Bar();
+            foreach (int v in skin.Mesh.VertexIndices()) {
+                var p = skin.Mesh.GetVertex(v);
+                skin.Mesh.SetVertex(v, new Vector3d(p.x + 8 * p.y * (1 - Math.Abs(p.x) / 5), p.y, p.z));
+            }
+            Assert.True(skin.Compute());
+            AssertWellFormed(skin);
+            double step = skin.Mesh.EdgeIndices().Max(e => { var x = skin.Mesh.GetEdgeV(e); return Math.Abs(Row(skin, x.a)[1] - Row(skin, x.b)[1]); });
+            Assert.InRange(step, 0, 0.44);
+        }
+
         [Fact]
         public void TextureSeams_ChangeNothing()
         {

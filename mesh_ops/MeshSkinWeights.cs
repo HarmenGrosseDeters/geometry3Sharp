@@ -13,7 +13,7 @@ namespace g3
     /// that surface, four bones each.
     ///
     /// The mesh can be open, in many pieces and self-intersecting: the closed surface is a remeshed solid of it (<see cref="SolidResolution"/>),
-    /// unless <see cref="ClosedMesh"/> is given. Bones are segments in the mesh's coordinates, joints inside the body (a bone outside moves nothing); nothing is searched or
+    /// unless <see cref="ClosedMesh"/> is given. Bones are segments in the mesh's coordinates, joints inside the body (a bone outside moves nothing, unless <see cref="AllowedBones"/> leaves a vertex no other); nothing is searched or
     /// moved. Bones of different <see cref="BoneGroups"/> (left leg, right leg) never move the same vertex.
     /// The mesh is not modified. Experimental: where limbs touch, and on held objects and loose plates, a vertex can follow the wrong limb;
     /// the guide says what to do: docs/guides/remeshing-and-deformation.md.
@@ -89,6 +89,7 @@ namespace g3
 
         int[] group; // per bone, 0 .. groupCount-1; 0 is the shared one
         int groupCount;
+        bool[] warming; // per bone: some point of the closed surface is warmed by it
 
         public MeshSkinWeights(DMesh3 mesh, IReadOnlyList<Segment3d> bones)
         {
@@ -213,6 +214,8 @@ namespace g3
                 for (int b = 0; b < m; b++) share[v][b] /= sum;
             });
             if (Cancelled) return Status.Cancelled;
+            warming = new bool[m];
+            foreach (var x in share) for (int b = 0; x != null && b < m; b++) warming[b] |= x[b] > 0;
 
             // (cotangent Laplacian + heat) w = heat * share
             var diagonal = new double[n]; var area = new double[n]; var heat = new double[n];
@@ -252,6 +255,7 @@ namespace g3
 
             for (int v = 0; v < n; v++) {
                 if (!body.IsVertex(v) || body.GetVtxEdgeCount(v) == 0) { solver.Add(v, v, 1); continue; }
+                // the floor: a bone just under the skin would otherwise pin it, with a heat that grows without bound and swamps the solve
                 if (share[v] != null) { double d = Math.Max(near[v], 0.005 * size); heat[v] = area[v] / (d * d); }
                 solver.Add(v, v, diagonal[v] + (isCold[v] ? 1 : heat[v]));
             }
@@ -382,6 +386,8 @@ namespace g3
                     for (int b = 0; b < m; b++) both[b] = allowed[b] && pieceGroups[v][group[b]];
                     if (both.Any(x => x)) allowed = both;
                 }
+                // a bone that warms no point lies outside the body, or behind others everywhere: it takes over only where nothing else is allowed
+                if (allowed.Where((x, b) => x && warming[b]).Any()) allowed = allowed.Select((x, b) => x && warming[b]).ToArray();
                 var source = Source(far, allowed);
                 double lost = 0;
                 for (int b = 0; b < m; b++) if (!allowed[b]) { lost += w[b]; w[b] = 0; }
