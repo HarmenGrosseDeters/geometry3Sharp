@@ -219,7 +219,7 @@ def alike(H, W):
 def one_side(V, F):
     """a file that stores solids with both sides of every triangle (#3729): the winding numbers of the sides cancel, but the file shows a solid. Triangles that are there as often one way
     as the other are taken once, by connected part: closed ones (every edge an even number of times) face away from the ray parity of the part; an open one is taken only if it holds something
-    (winding number of one side above 0.7 at 5 % of the points of its box). The others stay. Written apart from the library's own reading"""
+    (winding number of one side above 0.7 in at least half of the volume that the sum over its triangles gives; a share of its box would miss thin plates, pair 141). The others stay. Written apart from the library's own reading"""
     import numpy as np
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -239,7 +239,7 @@ def one_side(V, F):
             if abs(own_volume(V, H)) < 1e-9 * size.sum() ** 1.5: continue
         else:
             H = alike(H, W[own]); w = winding(V, H, rng.uniform(lo, hi, (2000, 3)))
-            if (abs(w) > 0.7).mean() < 0.05: continue
+            if (abs(w) > 0.7).mean() * (hi - lo).prod() < 0.5 * abs(own_volume(V, H)) or not (abs(w) > 0.7).any(): continue      # (its volume is really there: a leaf that bends has a volume by the sum only)
             if w[abs(w) > 0.7].mean() < 0: H = H[:, ::-1]
         drop[np.isin(inv, inv[own])] = True; extra.append(H)
     return (V, np.vstack([F[~drop]] + extra)) if extra else (V, F)
@@ -628,7 +628,9 @@ def canary_judge(d, join, cube):
     pull = join(cube, turn(away, 2, 3)); lap = join(mix, turn(box((0.5, 0, 0), (1.5, 1, 1)), 1, 6))      # the same for a whole file; two parts that overlap
     c = 0.5 ** 0.5; over = join(cube, ([[c * (x - y), c * (x + y), z] for x, y, z in cube[0]], cube[1])); inner = box((0.2, 0.6, 0.25), (0.3, 0.75, 0.75))      # one part, oriented alike, that overlaps itself: 2 is inside
     both = lambda m: (m[0] + m[0], m[1] + [[i + len(m[0]) for i in t[::-1]] for t in m[1]]); leaf = both((cube[0], cube[1][:2])); pan = both((cube[0], cube[1][:-2]))      # (#3729: solids and a leaf stored with both sides)
-    doubles = [(both(cube), small, "Union", cube, True, "right"), (both(cube), small, "Union", small, True, "silent: wrong solid"), (both(cube), small, "Intersection", small, True, "right"), (both(cube), small, "Intersection", empty, True, "silent: wrong solid"),
+    tilt = lambda m: ([[0.6 * x - 0.8 * z, y, 0.8 * x + 0.6 * z] for x, y, z in m[0]], m[1]); slab = tilt(box((3, 0, 0), (6, 3, 0.03))); slit = (slab[0] + [[(slab[0][slab[1][0][0]][i] + slab[0][slab[1][0][1]][i]) / 2 for i in range(3)]], slab[1])
+    a, b, c = slab[1][0]; slit = (slit[0], [[a, 8, c]] + slab[1][1:])      # (half of one large triangle is open)
+    doubles = [(join(cube, both(slit)), small, "Union", join(cube, slab), True, "right"), (both(cube), small, "Union", cube, True, "right"), (both(cube), small, "Union", small, True, "silent: wrong solid"), (both(cube), small, "Intersection", small, True, "right"), (both(cube), small, "Intersection", empty, True, "silent: wrong solid"),
         (join(side, both(cube)), small, "Union", side, True, "silent: wrong solid"), (join(side, both(cube)), small, "Union", join(side, cube), True, "right"), (join(side, leaf), small, "Union", join(side, small), True, "right"), (join(side, pan), small, "Union", side, True, "not judged")]
     foot = box((0.6, 0.6, 0.6), (1.6, 1, 1)); stand = join(cube, flip(foot)); near = box((1.4, 0.5, 0.5), (2, 1.1, 1.1)); body = join(box((0, 0, 0), (1, 1, 0.6)), box((0, 0, 0.6), (1, 0.6, 1)), box((0, 0.6, 0.6), (0.6, 1, 1))); lone = box((2, 0, 0), (2.8, 1, 1))      # (#3729: one part inside out)
     turned = [(join(cube, flip(lone)), small, "Union", join(cube, lone), True, "right"), (join(cube, flip(lone)), small, "Union", cube, True, "silent: wrong solid"), (stand, near, "Union", join(body, near), True, "silent: wrong solid"),
@@ -658,7 +660,7 @@ def canary_judge(d, join, cube):
         ((mix[0] + [[0.9, 0.87, 1]], mix[1] + [[0, 1, 7], [7, 1, 0], [0, 1, 8], [8, 1, 0]]), small, "Union", cube, True, "right"),      # one degree between two sheets is no repetition
         (join(mix, (box((1.2, 0, 0), (1.25, 0.05, 0.05))[0], lid * 2)), small, "Union", cube, True, "right"), ((cube[0], lid + [[0, 0, 1]] + lid), small, "Union", small, True, "not judged"),
         (lap, small, "Union", box((0, 0, 0), (1.5, 1, 1)), True, "right"), (over, inner, "Intersection", inner, True, "right")]
-    bad = []
+    bad = [] if len(one_side(*map(np.array, both(slit)))[1]) == len(slit[1]) and len(one_side(*map(np.array, leaf))[1]) == len(leaf[1]) else ["thin plate or leaf"]
     for i, (A, B, op, m, clean, want) in enumerate(plants):
         T = Truth(*(tuple(map(np.array, x)) for x in (A, B))); p = {"plant": {op: {"status": "ok", "clean": clean}}}; f = os.path.join(d, f"plant_{op}.off")
         if os.path.exists(f): os.remove(f)
