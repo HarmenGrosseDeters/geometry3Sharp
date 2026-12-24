@@ -296,11 +296,6 @@ namespace g3
             SignedSVD(J, out s1, out s2, out phi, out theta);
         }
 
-        /// <summary> angle of the rotation closest to J (Frobenius norm) </summary>
-        public static double ClosestRotationAngle(Matrix2d J)
-        {
-            return Math.Atan2(J.m10 - J.m01, J.m00 + J.m11);
-        }
     }
 
 

@@ -405,22 +405,6 @@ namespace g3
 
 
 
-        bool inPolygon(Vector2d v2, List<GeneralPolygon2d> polys, bool all = false)
-        {
-            int inside = 0;
-            foreach (var poly in polys) {
-                if (poly.Contains(v2)) {
-                    if (all)
-                        inside++;
-                    else
-                        return true;
-                }
-            }
-            if (all && inside == polys.Count)
-                return true;
-            return false;
-        }
-
         Vector2d to2D(Vector3d v)
         {
             Vector3d dv = v - PlaneOrigin;
