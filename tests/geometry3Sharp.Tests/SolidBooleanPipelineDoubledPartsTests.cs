@@ -618,11 +618,11 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void RandomHollowCells_AreRight_OrMarked()
+        public void RandomHollowCells_StayHollow()
         {
-            // bodies with random hollow cells, each with its own walls. Behind the skin of the body (skin) the outer walls of a cell cancel with the skin, like those of a solid with both sides
+            // bodies with random hollow cells, each with its own walls. Behind the skin of the body (skin) the outer walls of a cell cancel with the skin, like those of a solid with both sides: such cells
+            // stay as the file has them, and are marked
             var random = new Random(3729);
-            int right = 0;
             for (int i = 0; i < 80; ++i) {
                 bool skin = i % 4 == 3;
                 int n = 2 + i % 3;
@@ -639,14 +639,29 @@ namespace geometry3Sharp.Tests
                     file = Reversed(file);
                 DoubledParts d = DoubledParts.Find(file, 0.45);
                 double volume = sign * Invariance.Volume(d == null ? file : d.OneSide(file)), want = body.Length - hollow.Length + (beside ? 2 : 0);
-                if (Math.Abs(volume - want) < 1e-9)
-                    right++;
-                else
-                    Assert.True(skin && d.Unclear, "case " + i + ": volume " + volume + ", right " + want);
+                Assert.True(Math.Abs(volume - want) < 1e-9, "case " + i + ": volume " + volume + ", right " + want);
                 if (skin == false)
                     Assert.False(d != null && d.Unclear, "case " + i + " is marked");
             }
-            Assert.InRange(right, 60, 80);
+        }
+
+        [Fact]
+        public void ARebateOfCubes_StaysOne_AndIsMarked()
+        {
+            // a box of 4 x 4 x 4 without the four cubes along one edge, each stored as a cube that is inside out: right as given, so a guess must not change it
+            DMesh3 file = Join(Cells(Block(4, 4, 4)), Reversed(Join(Enumerable.Range(0, 4).Select(x => Cells(new[] { new Vector3i(x, 3, 3) })).ToArray())));
+            foreach (bool repair in new[] { false, true }) {
+                SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide, repair);
+                AssertSolid(p, 60 + 1, 1e-9);
+                SolidBooleanDoubledInput d = Assert.Single(p.Report.DoubledInputs);
+                Assert.Equal((0, true, false), (d.Parts, d.UnclearSides, d.ReadOneSide));
+                Assert.True(p.Report.RepairVolumeNotConfirmed);
+            }
+            // a clear part beside it is read
+            DMesh3 with = Join(file, BothSides(Box(6, 0, 0, 7, 1, 1)));
+            SolidBooleanPipeline q = Run(with, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide);
+            AssertSolid(q, 60 + 1 + 1, 1e-9);
+            Assert.Equal((1, true, true), (q.Report.DoubledInputs[0].Parts, q.Report.DoubledInputs[0].UnclearSides, q.Report.DoubledInputs[0].ReadOneSide));
         }
 
         [Theory]
