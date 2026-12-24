@@ -37,10 +37,20 @@ namespace gs
                 return true;
             }
 
+            double tolerance = Math.Max(1e-7 * rootDiameterWork, 0.02 * Math.Max(tauWork, 1e-12 * rootDiameterWork));
+
+            // (#3130) a part beyond the threshold mostly shows it from the hull's side after a few hundred subdivisions, while the other
+            // direction uses up its whole limit first on a part whose faces lie on the hull
+            if (RejectFromHullSide(part, hullMesh, tauWork, tolerance, cancelF, out hbLow, out hbHigh)) {
+                concavity = Math.Max(hbHigh, weightedRv);
+                withinThreshold = false;
+                return true;
+            }
+
             var hd = new MeshHausdorffDistance(part, hullMesh) {
                 Symmetric = true,
                 CertifiedUpper = true,
-                Tolerance = Math.Max(1e-7 * rootDiameterWork, 0.02 * Math.Max(tauWork, 1e-12 * rootDiameterWork)),
+                Tolerance = tolerance,
                 RelativeTolerance = 1e-4,
                 StopAboveLowerBound = tauWork,
                 MaxSubdivisions = 500000
@@ -63,6 +73,39 @@ namespace gs
             // if certified upper bound <= tauWork, definitely within threshold.
             // If not converged and hbLow <= tauWork < hbHigh, treat conservatively as exceeding threshold.
             withinThreshold = concavity <= tauWork;
+            return true;
+        }
+
+        // the direction hull to part finds its point within a few hundred subdivisions, the coarse run of the other one needs some thousands
+        const int RejectHullSideSubdivisions = 1024, RejectPartSideSubdivisions = 16384;
+
+        // True if the part is shown to be farther than tauWork from its hull, with [low, high] a certified interval of the symmetric
+        // distance: that of the direction hull to part. A coarse run of the other direction has to show that it stays within tauWork,
+        // else the symmetric distance would stop in that direction and report its values.
+        static bool RejectFromHullSide(
+            DMesh3 part, DMesh3 hullMesh, double tauWork, double tolerance, Func<bool> cancelF, out double low, out double high)
+        {
+            low = high = double.NaN;
+            var fromHull = new MeshHausdorffDistance(hullMesh, part) {
+                Symmetric = false, CertifiedUpper = true, Tolerance = tolerance, RelativeTolerance = 1e-4,
+                StopAboveLowerBound = tauWork, MaxSubdivisions = RejectHullSideSubdivisions
+            };
+            if (cancelF != null)
+                fromHull.CancelF = cancelF;
+            if (!fromHull.Compute() || !(fromHull.LowerBound > tauWork))
+                return false;
+
+            var fromPart = new MeshHausdorffDistance(part, hullMesh) {
+                Symmetric = false, CertifiedUpper = true, Tolerance = 0.5 * tauWork, RelativeTolerance = 1e-4,
+                MaxSubdivisions = RejectPartSideSubdivisions
+            };
+            if (cancelF != null)
+                fromPart.CancelF = cancelF;
+            if (!fromPart.Compute() || !(fromPart.UpperBound <= tauWork))
+                return false;
+
+            low = fromHull.LowerBound;
+            high = fromHull.UpperBound;
             return true;
         }
 
