@@ -32,6 +32,15 @@ namespace gs
         public bool RemoveFailed = false;
 
         /// <summary>
+        /// RayParity: holes of the last Apply() that could not be filled in the copy the inside test runs on. Not 0: what
+        /// counts as inside near them may be wrong
+        /// </summary>
+        public int UnfilledHoles { get; private set; }
+
+        /// <summary> (tests) every hole fill counts as failed </summary>
+        internal bool FailHoleFills;
+
+        /// <summary>
         /// if true, then we discard tris if any vertex is occluded.
         /// Otherwise we discard based on tri centroids
         /// </summary>
@@ -103,6 +112,7 @@ namespace gs
             EffectiveNormalOffset = double.IsNaN(NormalOffset)
                 ? MeshScaleTolerance.Relative(Mesh, MathUtil.ZeroTolerance) : NormalOffset;
             DMesh3 testAgainstMesh = Mesh;
+            UnfilledHoles = 0;
             if (InsideMode == CalculationMode.RayParity) {
                 MeshBoundaryLoops loops = new MeshBoundaryLoops(testAgainstMesh);
                 if (loops.Count > 0) {
@@ -111,7 +121,8 @@ namespace gs
                         if (Cancelled())
                             return false;
                         SimpleHoleFiller filler = new SimpleHoleFiller(testAgainstMesh, loop);
-                        filler.Fill();
+                        if (FailHoleFills || !filler.Fill())
+                            UnfilledHoles++;
                     }
                 }
             }

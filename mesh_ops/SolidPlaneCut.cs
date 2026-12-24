@@ -476,7 +476,7 @@ namespace gs
             if (!is_in_bounds(op.Result, n, bounds)
                     || !(has_volume_of_side(op.Result, n, bounds, MaxExactMove, 1e-2) || has_volume_of_merged(op.Result, n, bounds))) {
                 kind = HalfKind.None;
-                fail(CutStatus.Failed, "the rounding of the result changed its shape");
+                fail(CutStatus.Failed, "the rounding of the result changed its shape" + MergedProblem);
                 return null;
             }
             return op.Result;
@@ -485,16 +485,26 @@ namespace gs
         // the mesh with crossing shells and shells inside others merged, computed where the signed volume of Mesh is not the volume of the solid
         DMesh3 merged;
 
-        bool has_volume_of_merged(DMesh3 half, Vector3d n, AxisAlignedBox3d bounds)
+        // why the last has_volume_of_merged had no mesh to compare with, else ""
+        internal string MergedProblem = "";
+
+        internal bool has_volume_of_merged(DMesh3 half, Vector3d n, AxisAlignedBox3d bounds)
         {
+            MergedProblem = "";
             if (merged == null) {
+                string why;
                 try {
-                    merged = ExactMeshBoolean.Resolve(Mesh);
-                } catch (Exception) {
+                    merged = ExactMeshBoolean.Resolve(Mesh, out ExactMeshBoolean run);
+                    why = run.Error;
+                } catch (Exception e) {
+                    why = e.Message;
+                }
+                if (merged == null) {
+                    MergedProblem = "; the merged solid to compare the volume with could not be computed: " + why;
                     return false;
                 }
             }
-            return merged != null && volumes_agree(merged, half, n, bounds, MaxExactMove, 1e-2);
+            return volumes_agree(merged, half, n, bounds, MaxExactMove, 1e-2);
         }
 
         // no vertex of an exact half lies out of the bounds or over the plane by more than the rounding may move it, or by much of the thickness
