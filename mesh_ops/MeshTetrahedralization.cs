@@ -407,7 +407,7 @@ namespace gs
         {
             double ra = targetAlphaOverride > 0 ? targetAlphaOverride : RelativeAlpha;
             return new MeshAlphaWrap(Mesh) { RelativeAlpha = ra, RelativeOffset = RelativeOffset, CancelF = CancelF, MaxThreads = MaxThreads, GuardNarrowPassages = WrapGuardNarrowPassages,
-                RefineMinAngleDegrees = surfaceAngle, AlphaField = alphaField, CenterInput = false };
+                RefineMinAngleDegrees = surfaceAngle, AlphaField = alphaField, CenterInput = false, Shared = shared };
         }
 
         const int DeviationSamples = 20000;
@@ -569,6 +569,16 @@ namespace gs
         /// </summary>
         public bool Compute()
         {
+            shared = new TetInputStructures { Keep = KeepInputStructures };
+            try { return ComputeWithFallback(); }
+            finally { InputStructuresBuilt = shared.Built; shared = null; }
+        }
+        // (of the input, for one Compute(): the finer tries and the checks ask for the same ones)
+        TetInputStructures shared;
+        internal bool KeepInputStructures = true; internal int InputStructuresBuilt;       // (tests)
+
+        bool ComputeWithFallback()
+        {
             SurfaceToleranceRefusal = null;
             if (KeepInputSurface || !LimitOn(SurfaceTolerance)) return ComputeJudged();
             if (ComputeWithinTolerance()) return true;
@@ -582,7 +592,7 @@ namespace gs
             Fidelity = null;
             bool ok = ComputeCanonical();
             if (Result != null && Mesh != null)
-                Fidelity = TetMeshFidelity.Measure(Result, Mesh);
+                Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared);
             if (Fidelity == null || Mesh.TriangleCount == 0 || !(LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || RequireSameTopology))
                 return ok;
             if (!Judge()) { Status = TetStatus.Cancelled; return false; }       // (Result stays, as in a finer try)
@@ -594,7 +604,7 @@ namespace gs
         {
             List<(int[] Cavity, int[] Encloser)> cavities = FillEnclosedCavities && !KeepInputSurface ? MeshPostRepairCleanup.FindEnclosedCavities(Mesh) : null;
             DMesh3 solid = Mesh;
-            if (cavities == null || cavities.Count == 0) Fidelity.Judge(Result, Mesh);
+            if (cavities == null || cavities.Count == 0) Fidelity.Judge(Result, Mesh, shared);
             else {
                 var filled = new HashSet<int>(); foreach (var c in cavities) filled.UnionWith(c.Cavity);
                 solid = new DSubmesh3(Mesh, Mesh.TriangleIndices().Where(t => !filled.Contains(t)).ToArray()).SubMesh;
@@ -657,7 +667,7 @@ namespace gs
                     if (Status == TetStatus.Cancelled) return cancelled();
                     if (finerTryStopped != null) break;
                     if (!ok || Result == null) continue;                // (the finer wrap or refinement did not finish: the results before count)
-                    Fidelity = TetMeshFidelity.Measure(Result, Mesh); Fidelity.InputCrosses = best.Fidelity.InputCrosses;
+                    Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared); Fidelity.InputCrosses = best.Fidelity.InputCrosses;
                     if (!Judge()) return cancelled();
                     List<string> now = Misses(Fidelity);
                     // the best try misses the fewest limits, then has the smallest volume error; the first of equals (fewer tets)
@@ -1072,7 +1082,7 @@ namespace gs
             double workLimit = MaxTrialInsertionsPerWrapVertex > 0 && !sizeBound ? MaxTrialInsertionsPerWrapVertex * dt.VertexCount + 2000 : double.PositiveInfinity;
             var r = new Refiner(dt, UsedFloor, MaxRadiusEdgeRatio, effMaxCircumradius, SliverDihedralDegrees, firstAlpha > 0 ? Math.Min(MaxSteinerPoints, MaxFinerPoints) : MaxSteinerPoints, CancelF) {
                 TrialLimit = workLimit,
-                Input = PeelBoundarySlivers ? Mesh : null,
+                Input = PeelBoundarySlivers ? Mesh : null, Shared = shared,
                 UseFastPreview = UseFastRefiner,
                 MaxThreads = MaxThreads };
             if (BuildSizeField(wrap, out SizeField field)) {
@@ -1100,7 +1110,7 @@ namespace gs
                 var imp = new TetMeshImprover(Result) { TargetDegrees = SliverDihedralDegrees, CancelF = CancelF };
                 if (TetMeshImprover.ObjectiveActive(MaxDihedralDegrees)) { imp.MaxDihedralDegrees = MaxDihedralDegrees; imp.MaxDihedralGuard = MaxDihedralGuard; imp.MaxDihedralStaged = MaxDihedralStaged; }
                 if (BoundarySlideFactor > 0 && Mesh.TriangleCount > 0) {
-                    imp.InputTree = new DMeshAABBTree3(Mesh, true);
+                    imp.InputTree = shared.Tree(Mesh);
                     imp.BoundarySlideLimit = BoundarySlideFactor * UsedOffset;
                     imp.TangentOnly = BoundaryMovesTangentOnly;
                 }
@@ -2080,6 +2090,7 @@ namespace gs
             /// <summary> (peeling) the input the surface must keep enclosing; null = no peeling </summary>
             internal DMesh3 Input;
             DMeshAABBTree3 inputTree;
+            public TetInputStructures Shared;
 
             /// <summary> (tests) TryPeel of cell c: true if it was moved outside </summary>
             internal bool TryPeel(int c) { return try_peel(c); }
@@ -2123,7 +2134,7 @@ namespace gs
                     }
                 }
                 Index4i t = dt.GetCell(c);
-                if (Input.TriangleCount > 0 && inputTree == null) inputTree = new DMeshAABBTree3(Input, true);
+                if (Input.TriangleCount > 0 && inputTree == null) inputTree = Shared != null ? Shared.Tree(Input) : new DMeshAABBTree3(Input, true);
                 if (inputTree != null && TetTouchesMesh(inputTree, dt.GetVertex(t.a), dt.GetVertex(t.b), dt.GetVertex(t.c), dt.GetVertex(t.d))) {
                     inc("peel_refused_input");
                     return false;
