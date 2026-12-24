@@ -307,6 +307,7 @@ namespace g3
         /// to get it). Throws ArgumentOutOfRangeException if the file was read successfully but contains no mesh.
         /// Other meshes in the file (eg further 3MF build items, glTF nodes, STL solids) are discarded without any message:
         /// use <see cref="ReadMergedMesh(string)"/> for the whole file or <see cref="ReadMeshes(string)"/> to see how many there are.
+        /// Warnings are not returned either, eg that triangles are missing at the 32,766-per-vertex limit.
         /// </summary>
         static public DMesh3 ReadMesh(string sFilename)
         {
