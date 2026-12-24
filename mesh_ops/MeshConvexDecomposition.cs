@@ -383,7 +383,7 @@ namespace gs
                 atLimit.ExactCutAttempts = run.ExactCutAttempts;
                 // Only the overlap step needed too many pieces: if the run at the limit fails too, try that step again with cuts at the pieces' own concave edges.
                 SplitRun second = null;
-                if (atLimit.Queue.Count == 0 && FewestHulls(atLimit.Leaves, 1e-9 * rootDiamWork) <= MaxHulls) {
+                if (atLimit.Queue.Count == 0) {
                     second = atLimit.Clone();
                     second.PieceLimit = run.PieceLimit;
                     second.Leaves = atLimit.Leaves.ConvertAll(wp => wp.Clone());
@@ -1211,46 +1211,6 @@ namespace gs
         internal const double MinSeparatedShare = 0.02;
 
         const int MaxOverlapCuts = 6;
-
-        // A number of hulls that no decomposition of these pieces can go below: one per input solid, two for a solid that had to be cut, and one more for each
-        // pair of whole solids whose hulls overlap (one of the two must be cut; each solid counts in one pair only).
-        internal static int FewestHulls(List<WorkingPiece> leaves, double contactTol)
-        {
-            var bodies = new HashSet<int>();
-            var cut = new HashSet<int>();
-            foreach (WorkingPiece wp in leaves) {
-                if (!bodies.Add(wp.Body))
-                    cut.Add(wp.Body);
-            }
-            int fewest = bodies.Count + cut.Count;
-            var whole = new List<WorkingPiece>();
-            foreach (WorkingPiece wp in leaves)
-                if (!cut.Contains(wp.Body)) whole.Add(wp);
-            var pairs = new List<(int A, int B)>();
-            var degree = new int[whole.Count];
-            for (int i = 0; i < whole.Count; ++i) {
-                for (int j = i + 1; j < whole.Count; ++j) {
-                    if (HullsOverlapInterior(whole[i].HullObj, whole[j].HullObj, contactTol)) {
-                        pairs.Add((i, j));
-                        degree[i]++;
-                        degree[j]++;
-                    }
-                }
-            }
-            // Pairs at the ends of chains first: on chains and trees that finds the most pairs, elsewhere it can only find fewer.
-            while (pairs.Count > 0) {
-                (int A, int B) end = pairs[0];
-                foreach (var p in pairs)
-                    if (Math.Min(degree[p.A], degree[p.B]) < Math.Min(degree[end.A], degree[end.B])) end = p;
-                fewest++;
-                pairs.RemoveAll(p => {
-                    bool gone = p.A == end.A || p.B == end.A || p.A == end.B || p.B == end.B;
-                    if (gone) { degree[p.A]--; degree[p.B]--; }
-                    return gone;
-                });
-            }
-            return fewest;
-        }
 
         internal bool TryCommitOverlapSplit(
             List<WorkingPiece> leaves,
