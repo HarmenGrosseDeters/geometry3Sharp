@@ -592,8 +592,8 @@ namespace gs
             far = SkipFarTries ? FarTries.Of(this) : null; FarTriesSkipped = FarTriesSampled = FarTriesMadeUp = 0;
             try {
                 bool ok = ComputeFollowing();
+                if (far != null) { FarTriesSkipped = far.Skipped; FarTriesSampled = far.Sampled; }
                 if (far == null || far.Skipped == 0) return ok;
-                FarTriesSkipped = far.Skipped; FarTriesSampled = far.Sampled;
                 if (ok || far.LastIsBest(this)) return ok;
                 // another try could be the one that is returned: the skipped ones are made up for, from their wraps, and the choice is made among all
                 FarTriesMadeUp = far.Skipped; far.MakeUp = true;
@@ -622,18 +622,21 @@ namespace gs
         }
         // Tries whose wrap alone proves that they miss MaxVolumeError are not meshed and not measured. The wrap encloses the input, whose edges are used equally often in both directions (TetMeshFidelity.LargestVolume). The volume of the solid (where the winding number is not 0) is at
         // most the integral of the winding number's size, and that at most the sum of the parts' own volumes, taken positive, if no part winds both ways. So the wrap's volume over that sum is a lower
-        // bound of 1 + the error. The tets are smaller than the wrap by the peeled slivers (#2964, 100 models: 0.1 points at errors below 10 %, 2 points at 80 %), hence the margin. The last wrap size is always
-        // meshed and judged, so the bound decides no refusal and no success.
+        // bound of 1 + the error. The tets are smaller than the wrap by the peeled slivers (#2964, 100 models: 0.1 points at errors below 10 %, 2 points at 80 %; more at coarser sizes), hence the margin
+        // and the largest limit. The last wrap size is always meshed and judged, so the bound decides no refusal and no success.
         // A part that winds both ways (twisted through itself) makes the bound too high. Only a part that crosses itself can; for such an input, or one whose vertices are doubled, samples of a wrap say
         // how much too high it can be, for the finer tries too, and a try is skipped only if it is above the limit even so
         internal bool SkipFarTries = true; internal int FarTriesSkipped, FarTriesSampled, FarTriesMadeUp;       // (tests)
         FarTries far; int triesMissed;
+        // by how much the solid can be larger than the volume a wrap's error is relative to, if the samples of the wrap give excess with that scatter
+        internal static double LargerThan(double error, double excess, double scatter) { return excess > scatter ? Math.Max(0, (1 + error) / (1 + excess - scatter) - 1) : double.PositiveInfinity; }
+        internal double FarTriesFromAlpha = 40, FarTriesFromOffset = 600;       // (tests: coarser)
         sealed class FarTries
         {
-            const double Margin = 0.01, Loss = 0.1, MostError = 10;
-            readonly MeshAlphaWrap[] wraps = new MeshAlphaWrap[2]; readonly double largest, limit; readonly int tries; double least = double.PositiveInfinity, doubt = double.PositiveInfinity;
+            const double Loss = 0.1, MostError = 10, MostLimit = 0.2;
+            readonly MeshAlphaWrap[] wraps = new MeshAlphaWrap[2]; readonly double largest, above; readonly int tries; double least = double.PositiveInfinity, doubt = double.PositiveInfinity; DMesh3 solid;
             public int Number, Skipped, Sampled; public bool MakeUp; public bool? Crosses; public readonly Attempt[] Finished = new Attempt[4];
-            FarTries(double largest, double limit, int tries) { this.largest = largest; this.limit = limit; this.tries = tries; }
+            FarTries(double largest, double limit, int tries) { this.largest = largest; above = limit + Math.Max(0.01, limit / 5); this.tries = tries; }
 
             // null: no try is skipped. With a cancel function none is, as a cancelled run keeps the best try before; nor with options that change the wrap or the size after it
             public static FarTries Of(MeshTetrahedralization m)
@@ -641,22 +644,25 @@ namespace gs
                 bool on(double x) { return x > 0 && !double.IsInfinity(x); }
                 if (m.CancelF != NeverCancel || m.KeepInputSurface || m.TargetTetCount > 0 || m.FidelityRetries <= 0 || !LimitOn(m.MaxVolumeError) || m.Mesh == null || m.Mesh.TriangleCount == 0) return null;
                 if (on(m.CreaseAngleDegrees) || on(m.MaxSurfaceDeviation) || on(m.MaxCircumradius) || on(m.TargetEdgeLength) || on(m.CurvatureSizingFactor) || m.SizeFunction != null) return null;
+                // (the margin is measured for usual limits and sizes)
+                if (m.MaxVolumeError > MostLimit || !(m.RelativeAlpha >= m.FarTriesFromAlpha && m.RelativeOffset >= m.FarTriesFromOffset)) return null;
                 double largest = TetMeshFidelity.LargestVolume(m.Mesh);
                 return largest > 0 && !double.IsInfinity(largest) ? new FarTries(largest, m.MaxVolumeError, m.FidelityRetries) : null;
             }
             public bool Has(int number) { return number < wraps.Length && wraps[number] != null; }
             public MeshAlphaWrap Ready { get { return Has(Number) ? wraps[Number] : null; } }
-            public bool Skip(MeshAlphaWrap wrap, DMesh3 input, TetInputStructures shared)
+            public bool Skip(MeshAlphaWrap wrap, MeshTetrahedralization m)
             {
+                DMesh3 input = m.Mesh;
                 if (MakeUp || Number >= Math.Min(wraps.Length, tries)) return false;
                 double error = Math.Abs(TetMeshFidelity.SignedVolume(wrap.Result)) / largest - 1;
                 // (far above every limit it is a sheet, which gets no finer try)
-                if (!(error > limit + Margin && error < MostError)) return false;
-                bool certain() { return (1 + error) / (1 + doubt) - 1 > limit + Margin; }
+                if (!(error > above && error < MostError)) return false;
+                bool certain() { return (1 + error) / (1 + doubt) - 1 > above; }
                 if (Crosses == null && input.IsClosed()) { Crosses = MeshRepairMetrics.HasSelfIntersections(input); if (Crosses == false) doubt = 0; }       // (asked by the last check too)
                 if (!certain()) {
-                    (double excess, double scatter) = TetMeshFidelity.SampledExcess(wrap.ExtractTetMesh(), input, shared); ++Sampled;
-                    if (excess > scatter) doubt = Math.Min(doubt, Math.Max(0, (1 + error) / (1 + excess - scatter) - 1));       // (how much larger than largest the solid can be)
+                    (double excess, double scatter) = TetMeshFidelity.SampledExcess(wrap.ExtractTetMesh(), solid = solid ?? m.SolidToFollow(), ReferenceEquals(solid, input) ? m.shared : new TetInputStructures()); ++Sampled;
+                    doubt = Math.Min(doubt, LargerThan(error, excess, scatter));
                     if (!certain()) return false;
                 }
                 wraps[Number] = wrap; ++Skipped; least = Math.Min(least, error);
@@ -666,18 +672,20 @@ namespace gs
             public bool LastIsBest(MeshTetrahedralization m) { return m.Result != null && m.Fidelity != null && m.triesMissed == 1 && m.Fidelity.VolumeError < (1 - Loss) * least; }
         }
 
+        // the input, or a copy without the cavities that are to be filled
+        DMesh3 SolidToFollow()
+        {
+            List<(int[] Cavity, int[] Encloser)> cavities = FillEnclosedCavities && !KeepInputSurface ? MeshPostRepairCleanup.FindEnclosedCavities(Mesh) : null;
+            if (cavities == null || cavities.Count == 0) return Mesh;
+            var filled = new HashSet<int>(); foreach (var c in cavities) filled.UnionWith(c.Cavity);
+            return new DSubmesh3(Mesh, Mesh.TriangleIndices().Where(t => !filled.Contains(t)).ToArray()).SubMesh;
+        }
         // (cavities that are to be filled are no error; KeepInputSurface never fills them)
         // false: cancelled during the exact volumes (Fidelity then has the numbers of the samples)
         bool Judge()
         {
-            List<(int[] Cavity, int[] Encloser)> cavities = FillEnclosedCavities && !KeepInputSurface ? MeshPostRepairCleanup.FindEnclosedCavities(Mesh) : null;
-            DMesh3 solid = Mesh;
-            if (cavities == null || cavities.Count == 0) Fidelity.Judge(Result, Mesh, shared);
-            else {
-                var filled = new HashSet<int>(); foreach (var c in cavities) filled.UnionWith(c.Cavity);
-                solid = new DSubmesh3(Mesh, Mesh.TriangleIndices().Where(t => !filled.Contains(t)).ToArray()).SubMesh;
-                Fidelity.JudgeAgainst(Result, solid);
-            }
+            DMesh3 solid = SolidToFollow();
+            if (ReferenceEquals(solid, Mesh)) Fidelity.Judge(Result, Mesh, shared); else Fidelity.JudgeAgainst(Result, solid);
             // samples scatter (0.4 % at 5 %) and are wrong near triangles that are turned over, so they alone do not refuse a result: a closed input is measured exactly first.
             // Near the limit more samples come first, as an exact boolean can take longer than the tets; it decides on a closed input that is still in doubt
             bool over() { return !(Fidelity.VolumeError <= MaxVolumeError); }
@@ -1150,7 +1158,7 @@ namespace gs
             UsedAlpha = wrap.UsedAlpha; UsedOffset = wrap.UsedOffset;
             UsedFloor = MinFeatureFactor * Math.Min(UsedOffset, UsedAlpha - UsedOffset);
             if (stopFinerTry != null && (finerTryStopped = stopFinerTry(wrap.Result)) != null) { Status = TetStatus.WrapFailed; return false; }     // (FollowInput keeps the try before)
-            if (far != null && far.Skip(wrap, Mesh, shared)) { Status = TetStatus.WrapFailed; return false; }
+            if (far != null && far.Skip(wrap, this)) { Status = TetStatus.WrapFailed; return false; }
             Delaunay3 dt = null;
             bool creaseOn = CreaseAngleDegrees > 0 && !double.IsInfinity(CreaseAngleDegrees) && Mesh != null && Mesh.TriangleCount > 0;
             if (creaseOn) {
