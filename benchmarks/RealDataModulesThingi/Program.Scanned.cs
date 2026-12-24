@@ -53,7 +53,7 @@ static partial class Program
     }
     static void CompareLostParts(DMesh3 mesh, MeshRobustRepair on, bool okOn)
     {
-        var off = new MeshRobustRepair(new DMesh3(mesh));
+        var off = new MeshRobustRepair(new DMesh3(mesh)) { ResolveLostParts = false };
         if (on.BodiesPutBack > 0)
             typeof(MeshRobustRepair).GetField("NoBodiesPutBack", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(off, true);
         var sw = Stopwatch.StartNew();

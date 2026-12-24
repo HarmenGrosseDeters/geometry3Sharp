@@ -149,7 +149,7 @@ static class Program
             row["ms_open"] = on.PhaseMilliseconds.TryGetValue("lost_parts_resolve", out long msOpen) ? msOpen : 0;
             bool sampled = int.TryParse((string)row["id"], out int number) && number % 20 == 0;
             if (acted == false && okOn && sampled == false) { Emit(row, "not acted"); return 0; }
-            var off = new MeshRobustRepair(new DMesh3(mesh));
+            var off = new MeshRobustRepair(new DMesh3(mesh)) { ResolveLostParts = false };
             sw.Restart();
             bool okOff = off.Apply();
             row["off_ms"] = sw.ElapsedMilliseconds;
