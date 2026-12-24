@@ -513,6 +513,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 - `MeshMiteredOffset` (fork-only; #2363): a flat corner tip between two nearly opposite edges is cut back into the envelope `sqrt(3) * MiterLimit * Distance`. Before, such an offset was refused, or returned as `Success` with a vertex up to 5 % outside of the envelope, more often with a small `MiterLimit`. Offsets without such a tip are the same bit for bit. No API change.
 - `MeshRobustRepair` (fork-only; #3248): opt-in `RepairLostSurface` (default `false`) makes two more attempts where a result lost surface, and takes one only if it keeps the shape better. No output changes while it is off.
   - New public: `RepairLostSurface`, `LostSurfaceAttempts`, `LostSurfaceAttempt`, `Losses.NarrowSpace`.
+- `MeshRobustRepair` (fork-only; #3248): the repair of an open wall of a hollow space puts back the walls in that wall, but no longer those further in. That could start repairs in repairs without an end, until the memory ran out.
 - `MeshRobustRepair` (fork-only; #3248): opt-in `MeasureAddedSurface` (default `false`) reports the share of the result's area that is far from the input. No output changes.
   - New public: `MeasureAddedSurface`, `AddedSurfaceShare`, `AddedSurfaceTolerance` (0.005 of the diagonal).
 - `MeshMiteredOffset` (fork-only; #2363): an offset is no longer refused ("result vertex distance (0*d)") because of a vertex on a straight, nearly flat crease between two planes. The hair-thin hole that the wedges of the two crease edges left there is filled. No API change.
