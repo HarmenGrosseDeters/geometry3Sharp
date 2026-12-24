@@ -374,14 +374,14 @@ namespace gs
         /// so it is used as given too. Empty without InputGrid and where no snap folds
         /// </summary>
         public List<int> InputsUsedUnsnapped = new List<int>();
-        /// <summary> the inputs with solid parts stored with both sides of every triangle (DoubledPartsMode; empty if none). As given, such a part is empty for the boolean </summary>
+        /// <summary> the inputs with solid parts stored with both sides of every triangle (DoubledPartsMode; empty if none). ReadOneSide in the entry says whether the run used one side; as given, such a part is empty for the boolean </summary>
         public List<SolidBooleanDoubledInput> DoubledInputs = new List<SolidBooleanDoubledInput>();
         /// <summary> the inputs that were repaired, with the method (empty if none) </summary>
         public List<SolidBooleanInputRepair> RepairedInputs = new List<SolidBooleanInputRepair>();
         /// <summary>
         /// with RepairOnRefusal: the result was made from repaired copies and differs from the operation on the inputs as given (RepairResultError, SolidBooleanPipeline.RepairOnRefusalMaxResultError) or lost a part of them (RepairLostParts),
         /// or an input was open so wide that nobody can know the missing part (RepairOnRefusalMarkOpenShare), or the step
-        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or a side of a part stored with both sides is a guess (SolidBooleanDoubledInput.UnclearSides), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces) or the result with its copy may differ from the operation on the inputs as given: look at the result. Not a refusal
+        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or a side of a part stored with both sides is a guess (SolidBooleanDoubledInput.UnclearSides, also without RepairOnRefusal), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces) or the result with its copy may differ from the operation on the inputs as given: look at the result. Not a refusal
         /// </summary>
         public bool RepairVolumeNotConfirmed;
         /// <summary>
@@ -1416,9 +1416,15 @@ namespace gs
         /// diagnosis and <c>Report.DroppedInsideOutComponents</c> lists what was removed). Unstated open tools of a <c>Difference</c>
         /// (when <see cref="InputRepair"/> != <c>ThickenOpenSheet</c>) follow <see cref="Compute"/>'s automatic sheet route instead of
         /// failing with <see cref="PipelineStatus.OpenInput"/> and emit an advisory <c>set_input_role_sheet</c> remediation.
+        /// Solids stored with both sides of every triangle are diagnosed as <see cref="DoubledPartsMode"/> reads them.
         /// Does not run <see cref="ExactMeshBoolean"/>'s per-cell winding check or sheet-rim test.
         /// </summary>
         public bool Diagnose()
+        {
+            return diagnoseRoute();
+        }
+
+        bool diagnoseAsRead(List<SolidBooleanDoubledInput> doubled)
         {
             var total = Stopwatch.StartNew();
             Result = null;
@@ -1653,7 +1659,7 @@ namespace gs
             }
 
             // 6. Solids stored with both sides of every triangle (DoubledPartsMode)
-            Report.DoubledInputs = findDoubled();
+            Report.DoubledInputs = doubled;
             if (DoubledPartsMode == DoubledPartsModes.Refuse && Report.DoubledInputs.Exists(d => d.Parts > 0)) {
                 fail(PipelineStatus.DoubledInput, doubledError(Report.DoubledInputs), total);
                 Report.ResultKind = SolidBooleanResultKind.None;

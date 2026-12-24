@@ -88,7 +88,7 @@ namespace geometry3Sharp.Tests
                     DMesh3 plain = inputs[which];
                     inputs[which] = BothSides(plain);
                     var before = new DMesh3(inputs[which]);
-                    SolidBooleanPipeline p = Run(inputs[0], inputs[1], op, byRepair ? Modes.Report : Modes.ReadOneSide, byRepair);
+                    SolidBooleanPipeline p = Run(inputs[0], inputs[1], op, Modes.ReadOneSide, byRepair);
                     AssertSolid(p, Expected(op), 0);
                     // the exact boolean of the solid that the file shows: no repair, and the caller's meshes stay
                     Assert.Empty(p.Report.RepairedInputs);
@@ -105,7 +105,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void TheDefault_NamesTheInput_AndChangesNothingElse()
+        public void Report_NamesTheInput_AndChangesNothingElse()
         {
             DMesh3 a = BothSides(Workpiece()), b = Tool();
             foreach (Ops op in AllOps) {
@@ -118,6 +118,53 @@ namespace geometry3Sharp.Tests
                 Assert.Equal((0, 1, false), (d.Index, d.Parts, d.ReadOneSide));
                 Assert.Empty(p.Report.Route);
             }
+        }
+
+        [Fact]
+        public void TheDefault_ReadsOneSide_WithTheSameResultInEveryFrame()
+        {
+            foreach (Ops op in AllOps)
+                foreach (Similarity f in Similarity.All()) {
+                    DMesh3 a = Invariance.Transformed(Workpiece(), f), b = Invariance.Transformed(Tool(), f);
+                    SolidBooleanPipeline plain = new SolidBooleanPipeline(a, b, op), p = new SolidBooleanPipeline(a, BothSides(b), op);
+                    Assert.True(plain.Compute(), plain.Status + ": " + plain.Error);
+                    // twice on one instance
+                    for (int run = 0; run < 2; ++run) {
+                        Assert.True(p.Compute(), p.Status + ": " + p.Error);
+                        AssertSameMesh(plain.Result, p.Result);
+                        Assert.True(Assert.Single(p.Report.DoubledInputs).ReadOneSide);
+                        Assert.False(p.Report.RepairVolumeNotConfirmed);
+                    }
+                }
+        }
+
+        [Fact]
+        public void AnOpenDoubledSolid_IsRefusedAsOpen_AndDiagnoseSaysSo()
+        {
+            DMesh3 open = BothSides(Without(Tool(), 0));
+            var p = new SolidBooleanPipeline(Workpiece(), open, Ops.Union);
+            Assert.False(p.Compute());
+            Assert.Equal(PS.OpenInput, p.Status);
+            Assert.False(p.Diagnose());
+            Assert.Equal(PS.OpenInput, p.Status);
+            Assert.Null(p.Result);
+            Assert.Equal((1, true), (Assert.Single(p.Report.DoubledInputs).OpenParts, p.Report.DoubledInputs[0].ReadOneSide));
+            Assert.Equal(open.TriangleCount, p.Report.InputTriangles[1]);
+            Assert.Same(open, p.Inputs[1]);
+            // as given the two sides cancel, also with a hole
+            p.DoubledPartsMode = Modes.Report;
+            Assert.True(p.Diagnose());
+            Assert.False(Assert.Single(p.Report.DoubledInputs).ReadOneSide);
+        }
+
+        [Fact]
+        public void SolidPlaneCut_UsesTheMeshAsGiven()
+        {
+            // its checks compare with the mesh as given, where the doubled box is nothing
+            var cut = new SolidPlaneCut(Join(Workpiece(), BothSides(Box(10, 0, 0, 12, 1, 4))), new Vector3d(0, 0, 2), Vector3d.AxisZ) { SkipFastPath = true };
+            Assert.True(cut.Compute(), cut.Status + ": " + cut.Error);
+            Assert.Equal(32, Invariance.Volume(cut.Kept), 9);
+            Assert.Equal(32, Invariance.Volume(cut.Removed), 9);
         }
 
         [Fact]
@@ -219,7 +266,7 @@ namespace geometry3Sharp.Tests
             Assert.True(SolidBooleanPipeline.OpenShare(open) < 0.45);
             SolidBooleanPipeline off = Run(Workpiece(), BothSides(open), Ops.Union, Modes.ReadOneSide);
             Assert.Equal(PS.OpenInput, off.Status);
-            SolidBooleanPipeline on = Run(Workpiece(), BothSides(open), Ops.Union, Modes.Report, true);
+            SolidBooleanPipeline on = Run(Workpiece(), BothSides(open), Ops.Union, Modes.ReadOneSide, true);
             AssertSolid(on, 72, 1e-9);
             Assert.Equal((1, 1), (on.Report.DoubledInputs[0].Parts, on.Report.DoubledInputs[0].OpenParts));
             Assert.Equal(new[] { "ReadOneSide", "Refused", "RepairOnRefusal" }, on.Report.Route.Select(s => s.Name));
@@ -314,7 +361,7 @@ namespace geometry3Sharp.Tests
         {
             // a doubled part inside a solid that is given inside out: read against it, it would be a hollow space after the repair turned the file
             DMesh3 a = Join(Reversed(Workpiece()), BothSides(Box(0.5, 0.5, 0.5, 1.5, 1.5, 1.5)));
-            AssertSolid(Run(a, Tool(), Ops.Union, Modes.Report, true), 72, 1e-9);
+            AssertSolid(Run(a, Tool(), Ops.Union, Modes.ReadOneSide, true), 72, 1e-9);
         }
 
         [Fact]
@@ -326,7 +373,7 @@ namespace geometry3Sharp.Tests
             foreach (Ops op in AllOps) {
                 var with = new SolidBooleanPipeline(a, b, op) { RepairOnRefusal = true, RepairOnRefusalCache = cache, RobustRepairSetupForTests = r => repairs++ };
                 Assert.True(with.Compute(), with.Status + ": " + with.Error);
-                SolidBooleanPipeline without = Run(a, b, op, Modes.Report, true);
+                SolidBooleanPipeline without = Run(a, b, op, Modes.ReadOneSide, true);
                 AssertSameMesh(without.Result, with.Result);
                 Assert.Equal(1, Assert.Single(with.Report.DoubledInputs).Parts);
             }
@@ -382,7 +429,7 @@ namespace geometry3Sharp.Tests
                     AssertSolid(p, 126, 0);
                     Assert.Empty(p.Report.DoubledInputs);
                 }
-                Assert.Empty(Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.Report, true).Report.RepairedInputs);
+                Assert.Empty(Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide, true).Report.RepairedInputs);
                 // the same file with everything stored with both sides is empty as given, and read
                 AssertSolid(Run(BothSides(file), Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide), 126, 0);
             }
@@ -399,7 +446,7 @@ namespace geometry3Sharp.Tests
             double x = 3 - 2 * inside;
             DMesh3 file = Join(Box(0, 0, 0, 3, 3, 3), BothSides(Box(x, 1, 1, x + 2, 2, 2)));
             foreach (bool repair in new[] { false, true }) {
-                SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, repair ? Modes.Report : Modes.ReadOneSide, repair);
+                SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide, repair);
                 AssertSolid(p, 27 + 2 * (1 - inside) + 1, 1e-9);
                 Assert.Equal(1, p.Report.DoubledInputs[0].Parts);
             }
@@ -434,7 +481,7 @@ namespace geometry3Sharp.Tests
             Assert.True(bar.IsClosed());
             Assert.Equal(2, Invariance.Volume(bar), 12);
             foreach (bool repair in new[] { false, true }) {
-                SolidBooleanPipeline p = Run(Join(Box(0, 0, 0, 3, 3, 3), BothSides(bar)), Box(10, 0, 0, 11, 1, 1), Ops.Union, repair ? Modes.Report : Modes.ReadOneSide, repair);
+                SolidBooleanPipeline p = Run(Join(Box(0, 0, 0, 3, 3, 3), BothSides(bar)), Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide, repair);
                 AssertSolid(p, 27 + 1 + 1, 1e-9);
             }
         }
@@ -469,7 +516,7 @@ namespace geometry3Sharp.Tests
             DMesh3 file = BothSides(Join(a, b));
             DoubledParts d = DoubledParts.Find(file, 0.45);
             Assert.True(d.Unclear && d.Open > 0);
-            SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.Report, true);
+            SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide, true);
             Assert.True(p.Report.DoubledInputs[0].UnclearSides);
             Assert.Equal((PS.Success, true), (p.Status, p.Report.RepairVolumeNotConfirmed));
             var cache = new SolidBooleanRepairCache();
@@ -498,7 +545,7 @@ namespace geometry3Sharp.Tests
                 var both = Enumerable.Range(0, parts).Select(_ => random.Next(2) == 0).ToArray();
                 var cells = Block(size, size, size).Select(c => (Cell: c, Owner: random.Next(parts + 1))).Where(c => c.Owner < parts).ToArray();
                 DMesh3 file = Join(cells.GroupBy(c => c.Owner).Select(g => Cells(g.Select(c => c.Cell))).Select((m, k) => both[k] ? BothSides(m) : m).ToArray());
-                SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.Report, true);
+                SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide, true);
                 Assert.Equal(PS.Success, p.Status);
                 if (Math.Abs(Invariance.Volume(p.Result) - cells.Length - 1) < 1e-9)
                     right++;
