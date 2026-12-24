@@ -269,6 +269,9 @@ with its seams merged, turned: by 37 degrees about (1, 2, 3); the tolerance is r
   first. So the work grows with its area, and it is repeated for the whole star of the kept vertex after every collapse.
 - **Flat regions** (`queries/FlatRegions.cs`, with the proof): the number of layers above a point changes only at the
   border of a region, so its border edges near the triangle decide. The regions are found once (about 1 µs per triangle).
+- **Same results.** The subdivision gives up at `MaxDeviationDepth`, also on triangles within the tolerance. The regions answer only
+  where it surely says yes (`subdivision_rest`): without that, 61 of 300 random reductions and one real model at 0.0002 of the
+  diagonal gave another mesh; with it none of 600, nor of 60 runs on 10 Thingi10K models (0.0002, 0.0005 and 0.001).
 - **Order of the tests.** The limit of triangles around a vertex (`PreventSelfIntersections`) is asked before the deviation
   test: the same collapses are refused, without the expensive test.
 - **Against the achievable time** (the reduction without `MaxDeviation`), to a tenth with `PreventSelfIntersections`: box 45

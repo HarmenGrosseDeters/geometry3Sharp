@@ -466,7 +466,7 @@ namespace g3
             }
             // triangles over a flat face of the reference: one query each, no samples needed
             if (DeviationFlatRegions && deviationBounds.PrepareFlatRegions(MaxDeviation)) {
-                tris.RemoveAll((t) => deviationBounds.CoveredByFlatRegion(deviationTarget, t.V0, t.V1, t.V2, MaxDeviation, cache));
+                tris.RemoveAll((t) => deviationBounds.CoveredByFlatRegion(deviationTarget, t.V0, t.V1, t.V2, MaxDeviation, MaxDeviationDepth, cache));
                 if (tris.Count == 0)
                     return true;
             }
