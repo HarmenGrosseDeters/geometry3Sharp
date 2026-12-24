@@ -190,9 +190,10 @@ namespace geometry3Sharp.Tests
         {
             PipelineChain chain = PipelineChain.Parse("profile 6 94 | Offset 399024 | MiteredOffset 830196");
             DMesh3 baseMesh = PipelineFuzzer.BuildInput(chain);
-            var offsetStep = PipelineFuzzer.AllSteps.First(s => s.Name == "Offset");
+            var offsetStep = new OffsetStep { RefineMissingSurface = false };
             FuzzStepResult offRes = offsetStep.Run(new DMesh3(baseMesh), new Random(399024));
             Assert.NotNull(offRes?.Mesh);
+            Assert.Equal(628, offRes.Mesh.TriangleCount);      // (the mesh of the seed; repaired it has 1,860 triangles, over the limits of the next step)
 
             var rng = new Random(830196);
             rng.Next(2);
@@ -228,11 +229,28 @@ namespace geometry3Sharp.Tests
         public void Seed1017208_MinimalChain_PipelineFuzzerInvariance_Passes()
         {
             PipelineChain chain = PipelineChain.Parse("profile 6 94 | Offset 399024 | MiteredOffset 830196");
+            var mitered = new CountResultsStep();
             var failure = PipelineFuzzer.Run(chain, new PipelineOptions {
                 ForcedFrame = Similarity.RotatedUtmMillimetre.Name,
-                ForcedStep = "MiteredOffset"
+                ForcedStep = "MiteredOffset",
+                Steps = PipelineFuzzer.AllSteps.Select(s => s.Name == "Offset" ? new OffsetStep { RefineMissingSurface = false } : s.Name == "MiteredOffset" ? mitered : s).ToList()
             });
             Assert.Null(failure);
+            Assert.True(mitered.Results >= 2, "the step skipped its input");      // (at the origin and in the frame)
+        }
+
+        // the MiteredOffset step (it skips a mesh above its size limit), with the number of its results
+        sealed class CountResultsStep : PipelineStep
+        {
+            readonly PipelineStep inner = PipelineFuzzer.FindStep("MiteredOffset");
+            public int Results;
+            public override string Name => inner.Name;
+            public override FuzzStepResult Run(DMesh3 m, Random rng)
+            {
+                FuzzStepResult r = inner.Run(m, rng);
+                if (r.Mesh != null) ++Results;
+                return r;
+            }
         }
 
         [Fact]

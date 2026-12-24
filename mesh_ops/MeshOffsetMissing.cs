@@ -16,17 +16,19 @@ namespace gs
         /// <summary>
         /// Proves that the offset surface is near the result (BandDeviation is the other direction) and sets MissingBound, SurfaceComplete, MissingPoints and
         /// MissingDistance. The offset surface is covered by small patches at |Distance| over the input's faces, edges and vertices, each of them proven near the result,
-        /// proven to hold no offset surface, or found missing. Off: less time, the same mesh, but BandCertified stays false, as a missing part would go unseen.
+        /// proven to hold no offset surface, or found missing. Off: less time, but nothing is repaired (RefineMissingSurface needs it) and BandCertified stays false, as a
+        /// missing part would go unseen.
         /// </summary>
         public bool CheckMissingSurface = true;
         /// <summary>
-        /// Opt-in (default false): where the check finds missing surface, the cells around it are contoured again at half, a quarter and an eighth of the cell, and what is
+        /// Default true: where the check finds missing surface, the cells around it are contoured again at half, a quarter and an eighth of the cell, and what is
         /// missing then (the thin edge of a wedge) at down to a sixty-fourth of it. A
         /// result is kept only if it is closed and manifold, no worse in SelfIntersectionFree and degenerate triangles, its BandDeviation is within the tolerance or
-        /// no larger than before, and MissingBound is lower (or as high with less missing). Implies CheckMissingSurface. Changes the output only where it is on and SurfaceComplete is false
-        /// without it. A part can still stay missing (thinner than the finest cells, or too large for the limit on their number): see SurfaceComplete.
+        /// no larger than before, and MissingBound is lower (or as high with less missing). Changes the output only where SurfaceComplete is
+        /// false without it, and takes 2 to 3 times the time there in total. Needs CheckMissingSurface: without it nothing is repaired. A part can still stay missing (thinner than the finest cells, or too large for the limit on their number): see SurfaceComplete.
         /// </summary>
-        public bool RefineMissingSurface = false;
+        public bool RefineMissingSurface = true;
+        bool RepairsMissing { get { return CheckMissingSurface && RefineMissingSurface; } }
         /// <summary> with CheckMissingSurface: the patches tested (0: not tested) </summary>
         public int OffsetPointsChecked { get; private set; }
         /// <summary> with CheckMissingSurface: points of the offset surface farther than the band tolerance from Result, some per cell; above 0, a part of the offset surface is missing in Result </summary>

@@ -404,20 +404,20 @@ namespace g3cli.Tests
             return star;
         }
 
-        // an inward offset of a star prism with sharp tips is not certified by default: the warning names the two options, and they bring it within the band; its tips (0.7 distances long)
-        // are missing in either: refine_missing_surface, named too, brings them back, and only then it is certified
+        // an inward offset of a star prism with sharp tips is not certified without the repair of missing surface: the warning names the two options, and they bring it within the band; its
+        // tips (0.7 distances long) are missing in either: refine_missing_surface, named too and on by default, brings them back, and only then it is certified
         [Fact]
         public void MeshOffset_Uncertified_NamesTheOptions_AndTheyCertify()
         {
             string star = Star();
 
-            var (exit, r) = Run("offset", star, m.Path_("off_star_out.obj"), "--distance=-0.08", "--method", "mesh_offset", "--compact");
+            var (exit, r) = Run("offset", star, m.Path_("off_star_out.obj"), "--distance=-0.08", "--method", "mesh_offset", "--refine-missing-surface", "false", "--compact");
             Assert.Equal(0, exit);
             Assert.False(r["band_certified"].GetValue<bool>());
             string warnings = r["warnings"].ToJsonString();
             Assert.Contains("refine_uncertified and fallback_to_finer_cell", warnings);
 
-            var (e2, on) = Run("offset", star, m.Path_("off_star_on.obj"), "--distance=-0.08", "--method", "mesh_offset", "--refine-uncertified", "--fallback-to-finer-cell", "--compact");
+            var (e2, on) = Run("offset", star, m.Path_("off_star_on.obj"), "--distance=-0.08", "--method", "mesh_offset", "--refine-uncertified", "--fallback-to-finer-cell", "--refine-missing-surface", "false", "--compact");
             Assert.Equal(0, e2);
             Assert.DoesNotContain("refine_uncertified", on["warnings"].ToJsonString());
             Assert.Equal(0, on["uncertified_triangles"].GetValue<int>());
@@ -425,7 +425,7 @@ namespace g3cli.Tests
             Assert.Contains("refine_missing_surface", warnings);
             Assert.Contains("refine_missing_surface", on["warnings"].ToJsonString());
 
-            var (e3, whole) = Run("offset", star, m.Path_("off_star_whole.obj"), "--distance=-0.08", "--method", "mesh_offset", "--refine-missing-surface", "--compact");
+            var (e3, whole) = Run("offset", star, m.Path_("off_star_whole.obj"), "--distance=-0.08", "--method", "mesh_offset", "--compact");
             Assert.Equal(0, e3);
             Assert.True(whole["band_certified"].GetValue<bool>() && whole["surface_complete"].GetValue<bool>());
         }
@@ -439,7 +439,7 @@ namespace g3cli.Tests
         public void MeshOffset_EachCertificationOptionAlone(string option, double cell, string maxCells, bool within, string warning)
         {
             string output = m.Path_("off_star_one.obj");
-            var (exit, r) = Run("offset", Star(), output, "--distance=-0.08", "--method", "mesh_offset", "--max-cells", maxCells, option, "--compact");
+            var (exit, r) = Run("offset", Star(), output, "--distance=-0.08", "--method", "mesh_offset", "--max-cells", maxCells, option, "--refine-missing-surface", "false", "--compact");
             Assert.Equal(0, exit);
             Assert.Equal(within, r["uncertified_triangles"].GetValue<int>() == 0);
             Assert.Equal(cell, r["cell_size"].GetValue<double>(), 12);
@@ -447,16 +447,16 @@ namespace g3cli.Tests
                 Assert.Contains(warning, r["warnings"].ToJsonString());
         }
 
-        // two parts 2 distances and an eighth of a cell apart: the slit between their offsets is thinner than a cell. The default fills it and says so; the option keeps it open
+        // two parts 2 distances and an eighth of a cell apart: the slit between their offsets is thinner than a cell. The default keeps it open; without the option it is filled, and that is said
         [Fact]
-        public void MeshOffset_MissingSurface_IsNamed_AndTheOptionBringsItBack()
+        public void MeshOffset_MissingSurface_IsBroughtBackByDefault_AndNamedWithoutTheOption()
         {
             DMesh3 two = new TrivialBox3Generator { Box = new Box3d(new Vector3d(0, 0, 0), new Vector3d(0.5, 1, 1)) }.Generate().MakeDMesh();
             MeshEditor.Append(two, new TrivialBox3Generator { Box = new Box3d(new Vector3d(1.305, 0, 0), new Vector3d(0.5, 1, 1)) }.Generate().MakeDMesh());
             string input = m.Path_("off_slit.obj");
             Assert.True(StandardMeshWriter.WriteMesh(input, two, WriteOptions.Defaults).code == IOCode.Ok);
 
-            var (exit, r) = Run("offset", input, m.Path_("off_slit_out.obj"), "--distance", "0.15", "--method", "mesh_offset", "--compact");
+            var (exit, r) = Run("offset", input, m.Path_("off_slit_out.obj"), "--distance", "0.15", "--method", "mesh_offset", "--refine-missing-surface", "false", "--compact");
             Assert.Equal(0, exit);
             Assert.False(r["surface_complete"].GetValue<bool>());
             Assert.False(r["band_certified"].GetValue<bool>());
@@ -464,7 +464,7 @@ namespace g3cli.Tests
             Assert.True(r["missing_bound"].GetValue<double>() > 0.15);
             Assert.Contains("refine_missing_surface brings most such parts back", r["warnings"].ToJsonString());
 
-            var (e2, on) = Run("offset", input, m.Path_("off_slit_on.obj"), "--distance", "0.15", "--method", "mesh_offset", "--refine-missing-surface", "--compact");
+            var (e2, on) = Run("offset", input, m.Path_("off_slit_on.obj"), "--distance", "0.15", "--method", "mesh_offset", "--compact");
             Assert.Equal(0, e2);
             Assert.True(on["surface_complete"].GetValue<bool>());
             Assert.True(on["band_certified"].GetValue<bool>());
@@ -493,7 +493,7 @@ namespace g3cli.Tests
         [Fact]
         public void MeshOffset_StillUncertifiedAfterRefinement_NamesTheFallbackOnly()
         {
-            var (exit, r) = Run("offset", Star(0.05, 0.08), m.Path_("off_star_sharp.obj"), "--distance=-0.02", "--method", "mesh_offset", "--refine-uncertified", "--compact");
+            var (exit, r) = Run("offset", Star(0.05, 0.08), m.Path_("off_star_sharp.obj"), "--distance=-0.02", "--method", "mesh_offset", "--refine-uncertified", "--refine-missing-surface", "false", "--compact");
             Assert.Equal(0, exit);
             Assert.False(r["band_certified"].GetValue<bool>());
             string warnings = r["warnings"].ToJsonString();
