@@ -173,6 +173,7 @@ namespace geometry3Sharp.Tests
         [InlineData(2.3255311520889084, 0.8656375620819804, 0.06204418815767587, 0.030007337867285745, 27, 0.1)]
         [InlineData(2.1634256900583515, 1.4252623993089715, 0.15970756937736064, 0.021677425774595433, 75, 0.125)]      // (triangles that were not certified before stay in the repeat)
         [InlineData(2.0685458949620585, 1.482114138026775, 0.12957754486686435, 0.0622094485825903, 41, 0.1, true)]      // (the round before is itself joined from parts)
+        [InlineData(2.4769535270412235, 1.021859083427982, 0.08042997569797093, 0.04552401935938933, 23, 0.06, true)]      // (the repeat keeps cells that the round before grew into: without them other triangles)
         public void ARepeatedRound_FromTheOneBefore_IsTheOneFromTheBeginning(double length, double width, double slopeX, double slopeY, int turn, double tolerance, bool block = false)
         {
             DMesh3 m = TiltedLid(length, width, slopeX, slopeY, block ? 0 : turn);
@@ -250,6 +251,27 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(cells, cut.MissingRefineCells);
                 Assert.Equal("", Invariance.Difference(first, cut.Result));
             }
+        }
+
+        // the limit reaches the second run with a finer and with a coarser cell
+        [Theory]
+        [InlineData(true, 2.4103336554534422, 0.8566625561829017, 0.156012344330555, 0.007931903082845687, 143)]
+        [InlineData(false, 1.8102602604358737, 1.0447314166672208, 0.13575079196866174, 0.02720354740843342, 34)]
+        public void TheWorkLimit_HoldsInTheFallbackRuns(bool finer, double length, double width, double slopeX, double slopeY, int turn)
+        {
+            DMesh3 m = TiltedLid(length, width, slopeX, slopeY, turn);
+            Func<long, MeshOffset> run = (limit) => {
+                var o = new MeshOffset(m, -Ad) { RefineMissingSurface = true, MaxMissingRefineCells = limit };
+                if (finer) { o.FallbackToFinerCell = true; o.RelativeCellSize = 0.5; o.BandTolerance = 0.1875 * Ad; }
+                else { o.AllowCoarserCell = true; o.MaxGridNodes = 1; o.MaxStoredNodes = 3000; }
+                Assert.True(o.Compute(), o.ResultStatus.ToString());
+                return o;
+            };
+            MeshOffset cut = run(1);
+            Assert.Equal((finer, !finer), (cut.FinerCellUsed, cut.CoarserCellUsed));
+            Assert.Equal("work limit", cut.RefineRejectReason);
+            Assert.False(cut.SurfaceComplete || cut.BandCertified);
+            Assert.True(run(0).SurfaceComplete);
         }
 
         // two plates whose offsets leave a gap of 0.05 cells: the cells for the whole gap are over the limit, and that is known before any round at the tips is contoured

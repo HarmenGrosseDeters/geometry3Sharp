@@ -31,7 +31,8 @@ namespace gs
         /// <summary>
         /// Limit on the work of RefineMissingSurface, in contoured cells: the finer cells that hold a part of the surface, over all rounds, and a share of the result's size for each
         /// round. A round that would exceed it is not contoured: the result is that of the rounds before, with what is still missing reported (SurfaceComplete) and RefineRejectReason
-        /// "work limit". The default takes about 10 s on a 4-core machine. It counts work, not time, so the same input gives the same result everywhere. 0 or less: no limit
+        /// "work limit". The default takes about 10 s on a 4-core machine. It counts work, not time, so the same input gives the same result everywhere.
+        /// It counts from 0 again for each grid that Compute() tries (another grid shift far from the origin, FallbackToFinerCell, AllowCoarserCell). 0 or less: no limit
         /// </summary>
         public long MaxMissingRefineCells = 300000;
         long missingRefineCells;      // spent, of the grid in work
