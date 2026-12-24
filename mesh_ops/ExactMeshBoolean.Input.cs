@@ -682,6 +682,9 @@ namespace g3
         /// nested shells and duplicated faces are resolved exactly, the result with SafeRounding (the default). A repair of one
         /// mesh: an open mesh is taken (AllowOpenMeshes is set here; its solid is where the generalized winding number is above 1/2,
         /// and the result is then generally open). Returns null if Compute() fails.
+        /// The result is not guaranteed to be clean: where the rounding to doubles cannot remove a defect within its bound, it
+        /// stays, and this method does not say so. To know, check the result (MeshRobustRepair.NotCleanReason) or use an instance
+        /// and read RoundingClean, or set StrictRounding there.
         /// </summary>
         public static DMesh3 Resolve(DMesh3 mesh)
         {
