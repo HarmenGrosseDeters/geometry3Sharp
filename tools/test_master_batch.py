@@ -16,8 +16,8 @@ HEAD = "h" * 40
 OLD = "a" * 40
 
 
-def run(i, sha, branch="master"):
-    return {"id": i, "head_sha": sha, "head_branch": branch}
+def run(i, sha, branch="master", conclusion="success"):
+    return {"id": i, "head_sha": sha, "head_branch": branch, "conclusion": conclusion}
 
 
 def jobs(linux, **others):
@@ -37,7 +37,7 @@ class Decide(unittest.TestCase):
         full, reason = self.decide([run(2, HEAD)], {2: "success"})
         self.assertFalse(full)
         self.assertIn("already tested", reason)
-        # a red run tested it too: running it again would not change the head's result
+        # a red run tested it too: running it again would not change the head's result (ShortenedRun: the batch then fails)
         self.assertFalse(self.decide([run(2, HEAD)], {2: "failure"})[0])
 
     def test_library_change_since_the_last_tested_head_runs(self):
@@ -94,7 +94,7 @@ class Decide(unittest.TestCase):
         for leg in ("linux_b", "linux_c"):
             self.assertFalse(mb.tested(jobs("success", **{leg: "cancelled"})), leg)
             self.assertFalse(mb.tested(jobs("success", **{leg: "absent"})), leg)
-            self.assertTrue(mb.failed(jobs("success", **{leg: "failure"})), leg)
+            self.assertTrue(mb.job_failed(jobs("success", **{leg: "failure"})), leg)
         self.assertFalse(mb.tested(jobs("success", tier_rule="cancelled")))
         self.assertFalse(mb.tested(jobs("success", tier_rule="skipped")))
         self.assertFalse(mb.tested(jobs("success", isolated="cancelled")))
@@ -103,15 +103,15 @@ class Decide(unittest.TestCase):
         self.assertTrue(mb.tested(jobs("success", tier_rule="absent")))
         self.assertTrue(mb.tested(jobs("success", tier_rule="success")))
         # (a run of the old shape that has the job still counts its failure; in the new shape the failure is a failed `linux`)
-        self.assertTrue(mb.failed(jobs("success", tier_rule="failure")))
-        self.assertTrue(mb.failed(jobs("failure", netstandard="success")))
+        self.assertTrue(mb.job_failed(jobs("success", tier_rule="failure")))
+        self.assertTrue(mb.job_failed(jobs("failure", netstandard="success")))
         # net11 (the .NET 11 leg of master runs, #2261): required where a run has it, absent in runs from before it
         self.assertTrue(mb.tested(jobs("success", net11="success")))
         self.assertTrue(mb.tested(jobs("success", net11="failure")))
         self.assertFalse(mb.tested(jobs("success", net11="cancelled")))
         self.assertTrue(mb.tested(jobs("success", net11="absent")))
-        self.assertTrue(mb.failed(jobs("success", net11="failure")))
-        self.assertFalse(mb.failed(jobs("success", net11="success")))
+        self.assertTrue(mb.job_failed(jobs("success", net11="failure")))
+        self.assertFalse(mb.job_failed(jobs("success", net11="success")))
         self.assertTrue(mb.tested(jobs("failure", netstandard="success")))
         full, _ = Decide.decide(self, [run(3, HEAD), run(2, OLD)], {3: "success", 2: "success"}, run_id=None)
         self.assertFalse(full)
@@ -158,8 +158,10 @@ class Decide(unittest.TestCase):
                 raise RuntimeError("HTTP 502")
             return jobs("success")
         full, reason, _ = mb.decide(HEAD, [run(3, HEAD), run(2, HEAD)], jobs_of, lambda a, b: [])
-        self.assertFalse(full)
+        # (the search goes on and finds run 2, but the newer run 3 could be a red one: everything runs, no green skip)
+        self.assertTrue(full)
         self.assertIn("run 2", reason)
+        self.assertIn("run 3 cannot be told", reason)
 
     def test_the_own_run_tag_runs_and_other_branches_are_ignored(self):
         full, _ = self.decide([run(9, HEAD), run(8, HEAD, branch="v1.0"), run(2, OLD)], {9: "success", 8: "success", 2: "success"},
@@ -177,6 +179,118 @@ class Decide(unittest.TestCase):
         self.assertTrue(mb.tested(jobs("failure")))
         self.assertFalse(mb.tested(jobs("cancelled")))
         self.assertFalse(mb.tested([{"name": "quick", "conclusion": "success"}]))
+
+
+class ShortenedRun(unittest.TestCase):
+    """owner 2026-12-23: run 51235245127 skipped a head whose run 51232554954 had failed, and showed green. A batch that tests
+    nothing is green only after a green run"""
+    DOCS = staticmethod(lambda a, b: ["docs/x.md"])
+
+    def both_skips(self, runs, jobs_of):
+        """the two ways to test nothing: the head was tested, or only Markdown changed since"""
+        yield mb.decide(HEAD, [dict(r, head_sha=HEAD) for r in runs], jobs_of, self.DOCS)
+        yield mb.decide(HEAD, [dict(r, head_sha=OLD) for r in runs], jobs_of, self.DOCS)
+
+    def test_green_skips(self):
+        for full, reason, suites in self.both_skips([run(2, HEAD)], lambda r: jobs("success")):
+            self.assertEqual((False, None), (full, suites), reason)
+
+    def test_failed_is_red(self):
+        for failed in (jobs("failure"), jobs("success", windows_net10="failure"), jobs("success", determinism="failure")):
+            for full, reason, suites in self.both_skips([run(2, HEAD, conclusion="failure")], lambda r, j=failed: j):
+                self.assertEqual((False, mb.RED), (full, suites), reason)
+                self.assertIn("run 2 failed", reason)
+
+    def test_an_earlier_red_batch_keeps_it_red(self):
+        # (the runs that only said "red" or "skipped" are not full runs: the failed one behind them still counts)
+        by_id = {3: [{"name": "scope", "conclusion": "failure"}], 2: jobs("failure")}
+        runs = [run(3, HEAD, conclusion="failure"), run(2, HEAD, conclusion="failure")]
+        for full, reason, suites in self.both_skips(runs, lambda r: by_id[r["id"]]):
+            self.assertEqual((False, mb.RED), (full, suites), reason)
+
+    def test_a_flake_of_scope_after_a_green_run_stays_green(self):
+        by_id = {3: [{"name": "scope", "conclusion": "failure"}], 2: jobs("success")}
+        for full, reason, suites in self.both_skips([run(3, HEAD, conclusion="failure"), run(2, HEAD)], lambda r: by_id[r["id"]]):
+            self.assertEqual((False, None), (full, suites), reason)
+
+    def test_cancelled_is_never_green(self):
+        # (a run whose full stage finished but which was cancelled elsewhere: everything again)
+        for full, reason, suites in self.both_skips([run(2, HEAD, conclusion="cancelled")], lambda r: jobs("success")):
+            self.assertEqual((True, None), (full, suites), reason)
+        # the only run was cancelled in its full stage: no full run is known
+        for full, reason, suites in self.both_skips([run(2, HEAD, conclusion="cancelled")], lambda r: jobs("cancelled")):
+            self.assertTrue(full, reason)
+        # cancelled after a job had already failed, with an older green run of the same head: red
+        by_id = {3: jobs("cancelled", linux_b="failure"), 2: jobs("success")}
+        for full, reason, suites in self.both_skips([run(3, HEAD, conclusion="cancelled"), run(2, HEAD)], lambda r: by_id[r["id"]]):
+            self.assertEqual((False, mb.RED), (full, suites), reason)
+
+    def test_the_runs_own_conclusion_counts(self):
+        # (GitHub calls the run failed although no listed job says so: red)
+        for full, reason, suites in self.both_skips([run(2, HEAD, conclusion="failure")], lambda r: jobs("success")):
+            self.assertEqual((False, mb.RED), (full, suites), reason)
+
+    def test_a_change_after_a_run_not_known_green_runs_every_suite(self):
+        full, reason, suites = mb.decide(HEAD, [run(2, OLD, conclusion="cancelled")], lambda r: jobs("success"), lambda a, b: ["tools/a.py"])
+        self.assertTrue(full and suites["library"], reason)
+
+    def test_a_tools_change_after_a_failed_or_unreadable_newer_run_runs_every_suite(self):
+        def jobs_of(r):
+            if r["id"] == 4:
+                raise RuntimeError("HTTP 502")
+            return {3: jobs("cancelled", linux_b="failure"), 2: jobs("success")}[r["id"]]
+        for newer in (3, 4):
+            runs = [run(newer, OLD, conclusion="cancelled"), run(2, OLD)]
+            full, reason, suites = mb.decide(HEAD, runs, jobs_of, lambda a, b: ["tools/a.py"])
+            self.assertTrue(full and suites["library"], reason)
+
+    def test_still_running_is_never_green(self):
+        running = [run(2, HEAD, conclusion=None)]
+        for full, reason, suites in self.both_skips(running, lambda r: jobs(None)):
+            self.assertTrue(full, reason)
+        for full, reason, suites in self.both_skips(running, lambda r: jobs("success")):
+            self.assertTrue(full, reason)
+
+    def test_no_earlier_run_is_a_full_run(self):
+        for full, reason, suites in self.both_skips([], lambda r: []):
+            self.assertEqual((True, None), (full, suites), reason)
+
+    def test_an_unreadable_newer_run_is_a_full_run(self):
+        def jobs_of(r):
+            if r["id"] == 3:
+                raise RuntimeError("HTTP 502")
+            return jobs("success")
+        for full, reason, suites in self.both_skips([run(3, HEAD), run(2, HEAD)], jobs_of):
+            self.assertEqual((True, None), (full, suites), reason)
+            self.assertIn("run 3", reason)
+
+    def test_main_exits_1_on_red(self):
+        import io, contextlib, unittest.mock as um
+        listed = {"workflow_runs": [dict(run(2, HEAD, conclusion="failure"), event="schedule")]}
+        with um.patch.object(mb, "gh_json", side_effect=[listed, {"jobs": jobs("failure")}]):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = mb.main(["--repo", "o/r", "--head", HEAD, "--run-id", "9"])
+        self.assertEqual(1, code)
+        self.assertIn("full=false", out.getvalue().splitlines())
+        self.assertIn("::error::", err.getvalue())
+
+    def test_the_step_of_ci_yml_fails_with_the_script(self):
+        # (runs the step's own shell text as GitHub does, `bash -e`, with a stand-in script: without pipefail tee hides the exit)
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
+            text = f.read()
+        step = text.split("      - id: full\n")[1].split("        run: |\n")[1].split("\n      # ")[0]
+        script = "\n".join(line[10:] for line in step.splitlines())
+        for code in (0, 1):
+            with tempfile.TemporaryDirectory() as d:
+                os.mkdir(os.path.join(d, "tools"))
+                with open(os.path.join(d, "tools", "master_batch.py"), "w") as f:
+                    f.write(f"import sys\nprint('full=false')\nsys.exit({code})\n")
+                env = dict(os.environ, EVENT="workflow_dispatch", BATCH="true", REPO="o/r", HEAD_SHA=HEAD, RUN_ID="1", BRANCH="master",
+                           GITHUB_OUTPUT=os.path.join(d, "out"), GITHUB_STEP_SUMMARY=os.path.join(d, "summary"))
+                p = subprocess.run(["bash", "-e", "-c", script], cwd=d, env=env, capture_output=True, text=True)
+                self.assertEqual(code, p.returncode, p.stderr)
 
 
 class Bisect(unittest.TestCase):
