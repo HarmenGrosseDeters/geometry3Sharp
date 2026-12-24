@@ -624,15 +624,15 @@ namespace gs
         // most the integral of the winding number's size, and that at most the sum of the parts' own volumes, taken positive, if no part winds both ways. So the wrap's volume over that sum is a lower
         // bound of 1 + the error. The tets are smaller than the wrap by the peeled slivers (#2964, 100 models: 0.1 points at errors below 10 %, 2 points at 80 %), hence the margin. The last wrap size is always
         // meshed and judged, so the bound decides no refusal and no success.
-        // A part that winds both ways (twisted through itself) makes the bound too high: samples of the wrap have to agree with it. They bound that mistake for
-        // the finer tries too, so these are sampled again only where the rest of the doubt could matter
+        // A part that winds both ways (twisted through itself) makes the bound too high. Only a part that crosses itself can; for such an input, or one whose vertices are doubled, samples of a wrap say
+        // how much too high it can be, for the finer tries too, and a try is skipped only if it is above the limit even so
         internal bool SkipFarTries = true; internal int FarTriesSkipped, FarTriesSampled, FarTriesMadeUp;       // (tests)
         FarTries far; int triesMissed;
         sealed class FarTries
         {
             const double Margin = 0.01, Loss = 0.1, MostError = 10;
             readonly MeshAlphaWrap[] wraps = new MeshAlphaWrap[2]; readonly double largest, limit; readonly int tries; double least = double.PositiveInfinity, doubt = double.PositiveInfinity;
-            public int Number, Skipped, Sampled; public bool MakeUp; public readonly Attempt[] Finished = new Attempt[4];
+            public int Number, Skipped, Sampled; public bool MakeUp; public bool? Crosses; public readonly Attempt[] Finished = new Attempt[4];
             FarTries(double largest, double limit, int tries) { this.largest = largest; this.limit = limit; this.tries = tries; }
 
             // null: no try is skipped. With a cancel function none is, as a cancelled run keeps the best try before; nor with options that change the wrap or the size after it
@@ -652,10 +652,12 @@ namespace gs
                 double error = Math.Abs(TetMeshFidelity.SignedVolume(wrap.Result)) / largest - 1;
                 // (far above every limit it is a sheet, which gets no finer try)
                 if (!(error > limit + Margin && error < MostError)) return false;
-                if (!((1 + error) / (1 + doubt) - 1 > limit + Margin)) {
-                    (double excess, double scatter) = TetMeshFidelity.SampledExcess(wrap.ExtractTetMesh(), input, shared);
-                    if (!(excess + scatter >= error)) return false;
-                    doubt = Math.Max(0, (1 + error) / (1 + Math.Max(0, excess - scatter)) - 1); ++Sampled;       // (how much larger than largest the solid can be)
+                bool certain() { return (1 + error) / (1 + doubt) - 1 > limit + Margin; }
+                if (Crosses == null && input.IsClosed()) { Crosses = MeshRepairMetrics.HasSelfIntersections(input); if (Crosses == false) doubt = 0; }       // (asked by the last check too)
+                if (!certain()) {
+                    (double excess, double scatter) = TetMeshFidelity.SampledExcess(wrap.ExtractTetMesh(), input, shared); ++Sampled;
+                    if (excess > scatter) doubt = Math.Min(doubt, Math.Max(0, (1 + error) / (1 + excess - scatter) - 1));       // (how much larger than largest the solid can be)
+                    if (!certain()) return false;
                 }
                 wraps[Number] = wrap; ++Skipped; least = Math.Min(least, error);
                 return true;
@@ -749,7 +751,7 @@ namespace gs
                         if (Status == TetStatus.Cancelled) return cancelled();
                         if (finerTryStopped != null) break;
                         if (!ok || Result == null) continue;                // (the finer wrap or refinement did not finish: the results before count)
-                        Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared); Fidelity.InputCrosses = best?.Fidelity.InputCrosses;
+                        Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared); Fidelity.InputCrosses = best == null ? far?.Crosses : best.Fidelity.InputCrosses;
                         if (!Judge()) return cancelled();
                         if (far != null) far.Finished[ran] = new Attempt(this);
                     }

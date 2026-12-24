@@ -34,7 +34,7 @@ namespace geometry3Sharp.Tests
         static MeshTetrahedralization Both(DMesh3 m, int skipped, int madeUp, Action<MeshTetrahedralization> set = null)
         {
             MeshTetrahedralization all = Run(m, false, set), tm = Run(m, true, set); AssertSame(all, tm);
-            Assert.Equal(0, all.FarTriesSkipped); Assert.Equal((skipped, madeUp), (tm.FarTriesSkipped, tm.FarTriesMadeUp)); return tm;
+            Assert.Equal(0, all.FarTriesSkipped); Assert.True((skipped, madeUp) == (tm.FarTriesSkipped, tm.FarTriesMadeUp), tm.FarTriesSkipped + " skipped, " + tm.FarTriesMadeUp + " made up for, first errors " + all.Fidelity.VolumeError); return tm;
         }
         static DMesh3 Plate() => Box(new Vector3d(0.5, 0.5, 0.006));
 
@@ -68,6 +68,11 @@ namespace geometry3Sharp.Tests
             // (a run that can be cancelled keeps the best try before)
             Both(Plate(), 0, 0, t => { t.FidelityRetries = 1; t.CancelF = () => false; });
             Both(Plate(), 0, 0, t => { t.FidelityRetries = 1; t.MaxVolumeError = 0; });
+            // (the options that change the wrap or the sizes after it)
+            Both(Plate(), 0, 0, t => { t.FidelityRetries = 1; t.CreaseAngleDegrees = 30; });
+            Both(Plate(), 0, 0, t => { t.FidelityRetries = 1; t.TargetEdgeLength = 0.5; });
+            // a first try far off, and within a wide limit
+            MeshTetrahedralization wide = Both(Box(new Vector3d(0.5, 0.5, 0.05)), 0, 0, t => t.MaxVolumeError = 0.9); Assert.InRange(wide.Fidelity.VolumeError, 0.07, 0.89); Assert.DoesNotContain("fidelity_retries", wide.Counts.Keys);
             // a sheet, 100 times as large with the offset, gets no finer try
             Both(Box(new Vector3d(0.5, 0.5, 0.00002)), 0, 0);
         }
@@ -80,7 +85,18 @@ namespace geometry3Sharp.Tests
             foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); double u = (p.x - 0.4) / 0.6; if (u > 0) m.SetVertex(v, new Vector3d(p.x + 2 * u, p.y * (1 - 2 * u), p.z)); }
             MeshTetrahedralization tm = Both(m, 0, 0, t => { t.RelativeAlpha = 40; t.RelativeOffset = 600; });
             Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status); Assert.DoesNotContain("fidelity_retries", tm.Counts.Keys);
-            Assert.True(Math.Abs(TetMeshFidelity.SignedVolume(tm.Wrap.Result)) > 1.5 * TetMeshFidelity.LargestVolume(m), "no case for this test");
+            Assert.True(Math.Abs(TetMeshFidelity.SignedVolume(tm.Wrap.Result)) > 1.5 * TetMeshFidelity.LargestVolume(m), "no case for this test, error " + tm.Fidelity.VolumeError + ", bound " + (Math.Abs(TetMeshFidelity.SignedVolume(tm.Wrap.Result)) / TetMeshFidelity.LargestVolume(m) - 1));
+        }
+
+        [Fact]
+        public void ASmallTwistedEnd_IsSeenAtTheFinerTry()
+        {
+            // a bar with a twisted end, its signed volume 4 % too small: far above the limit that does not matter, at the second try it decides
+            DMesh3 m = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(3, 1, 1)), EdgeVertices = 13 }.Generate().MakeDMesh(); new MergeCoincidentEdges(m).Apply();
+            foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); double u = 2 * p.x - 5; if (u > 0) m.SetVertex(v, new Vector3d(p.x, p.y * (1 - 2 * u), p.z)); }
+            MeshTetrahedralization tm = Both(m, 1, 0, t => { t.RelativeAlpha = 4; t.RelativeOffset = 50; t.FidelityRetries = 2; t.MaxVolumeError = 0.14; });
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status); Assert.Equal(1, tm.Counts["fidelity_retries"]);
+            Assert.True(Math.Abs(TetMeshFidelity.SignedVolume(tm.Wrap.Result)) / TetMeshFidelity.LargestVolume(m) - 1 > tm.MaxVolumeError + 0.01, "no case for this test, error " + tm.Fidelity.VolumeError + ", bound " + (Math.Abs(TetMeshFidelity.SignedVolume(tm.Wrap.Result)) / TetMeshFidelity.LargestVolume(m) - 1));
         }
 
         [Fact]
