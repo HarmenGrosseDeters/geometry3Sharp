@@ -84,6 +84,44 @@ namespace geometry3Sharp.Tests
             Assert.True(beside.Count > 100 && beside.SetEquals(Beside(first)));
         }
 
+        // a hollow ball whose reduced walls cross
+        static DMesh3 HollowBall(int n, double wall, int more)
+        {
+            DMesh3 m = Sphere(1, n, Vector3d.Zero), hollow = Sphere(1 - wall, n + more, new Vector3d(0.2 * wall, 0, 0));
+            hollow.ReverseOrientation();
+            MeshEditor.Append(m, hollow);
+            return m;
+        }
+        static Reducer.LocalizedReplayStats ReduceBall(DMesh3 m, double tolerance)
+        {
+            return Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(m, tolerance * tolerance, Settings(), MeshRepairMetrics.SelfIntersectionPairs, 0, replayLog: true);
+        }
+
+        // the vertices of the collapses that are left out are checked for crossings too: one local round is enough
+        [Theory]
+        [InlineData(18, 0.014, 0, 0.07)]
+        [InlineData(18, 0.016, 1, 0.08)]
+        [InlineData(20, 0.014, 0, 0.07)]
+        [InlineData(20, 0.016, 1, 0.08)]
+        public void LeftOutCollapses_AreChecked_OneRoundIsEnough(int n, double wall, int more, double tolerance)
+        {
+            DMesh3 m = HollowBall(n, wall, more);
+            Reducer.LocalizedReplayStats s = ReduceBall(m, tolerance);
+            Assert.True(s.Rounds == 1 && s.UsedFullFallback == false, s.Rounds + " rounds, whole again: " + s.UsedFullFallback);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(new DMesh3(m, true)));
+        }
+
+        // the second round replays the log of the first one, with the positions of the first one
+        [Fact]
+        public void SecondRound_ReplaysTheFirstRoundsPositions()
+        {
+            DMesh3 m = HollowBall(18, 0.002, 0);
+            Reducer.LocalizedReplayStats s = ReduceBall(m, 0.05);
+            Assert.True(s.Rounds == 2 && s.UsedFullFallback == false, s.Rounds + " rounds, whole again: " + s.UsedFullFallback);
+            Assert.Equal(s.FinalReducer.ReplayLog.Count, s.FinalReducer.ReplayPositions.Count);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(new DMesh3(m, true)));
+        }
+
         class Quadrics : Reducer
         {
             public Quadrics(DMesh3 m) : base(m) { }
