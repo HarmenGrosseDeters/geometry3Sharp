@@ -252,6 +252,17 @@ namespace gs
 		}
 
 
+        readonly List<Exception> errors = new List<Exception>();
+
+        /// <summary>
+        /// exceptions of single steps (welding cracks, a smoothed hole fill) that the last Apply() went on from. Empty as a
+        /// rule. Apply() does not fail for them: check the mesh
+        /// </summary>
+        public IReadOnlyList<Exception> Errors { get { return errors; } }
+
+        /// <summary> (tests) runs inside each step whose exception is collected </summary>
+        internal Action StageHook;
+
         /// <summary>
         /// Run the repair pipeline (see class comment).
         /// </summary>
@@ -263,6 +274,7 @@ namespace gs
             if (Mesh == null)
                 throw new ArgumentNullException(nameof(Mesh));
 
+			errors.Clear();
 			bool do_checks = false;
 
 			if ( do_checks ) Mesh.CheckValidity();
@@ -568,8 +580,10 @@ namespace gs
                 SmoothedHoleFill fill = new SmoothedHoleFill(Mesh, loop);
                 fill.TargetEdgeLength = len / NV;
                 fill.ConstrainToHoleInterior = true;
+                StageHook?.Invoke();
                 return fill.Apply();
-            } catch (Exception) {
+            } catch (Exception e) {
+                errors.Add(e);
                 return false;
             }
         }
@@ -584,9 +598,10 @@ namespace gs
 				merge.OnlyUniquePairs = bUniqueOnly;
 				merge.AllowFlippedNeighbours = true;
 				merge.MergeDistance = mergeDist;
+				StageHook?.Invoke();
 				return merge.Apply();
-			} catch (Exception /*e*/) {
-				// ??
+			} catch (Exception e) {
+				errors.Add(e);     // (the later stages go on)
 				return false;
 			}
 		}
