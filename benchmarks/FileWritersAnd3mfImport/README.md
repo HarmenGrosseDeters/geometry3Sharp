@@ -67,6 +67,8 @@ The initial Group A run (before review of PR #3438) was followed by six judge an
 5. **Row provenance and dirty-tree guard:** every JSONL row now logs `commit`, `library_commit`, `harness_sha256`, `driver_sha256`, and `library_dll_sha256`, and runners refuse dirty working trees by default.
 6. **Verdict-path tests and 24-plant selfcheck:** added tests directly through `judge_written_file` and `judge_3mf_import_case` killing all 17 hand-applied verdict mutants (including all 14 that survived in the PR #3438 review).
 
+Changing `_CaseTimeout` from `Exception` to `BaseException` (PR #3438 review R1) changes `harness_sha256`, but only cases over a time limit are affected, and none was (slowest `30.96 s` for writers and `15.56 s` for 3MF), so no rerun is needed.
+
 ---
 
 ## Sample Selection & Provenance

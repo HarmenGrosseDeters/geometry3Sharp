@@ -94,8 +94,8 @@ UNIT_TO_MM = {
 }
 
 
-class _CaseTimeout(Exception):
-    pass
+class _CaseTimeout(BaseException):
+    """Not an Exception: the judge's `except Exception` blocks must not turn a timeout into a verdict."""
 
 
 @contextlib.contextmanager

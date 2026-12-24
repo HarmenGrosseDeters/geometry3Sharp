@@ -476,6 +476,27 @@ class GeometryJudgeUnitTests(unittest.TestCase):
             j_empty_fb = ga.judge_3mf_import_case(p_empty_fb, ok_info, [np.zeros((0, 3, 3), dtype=np.float64)])
             self.assertEqual((j_empty_fb["ref_reader"], j_empty_fb["verdict"]), ("trimesh_fallback", "no_mesh_geometry"))
 
+    @unittest.skipUnless(HAS_JUDGE_DEPS, "judge dependencies not installed")
+    def test_timeout_inside_judge_is_never_a_verdict(self):
+        import time
+        from unittest import mock
+
+        def slow(*_args, **_kwargs):
+            time.sleep(5.0)
+
+        V, F = ga._box_mesh((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "c.3mf")
+            ga._write_canary_3mf(p)
+            parts = ga.load_3mf_with_lib3mf(p)["parts"]
+            info = {"ok": True, "code": "Ok", "unit": "inch", "warnings": []}
+            with mock.patch.object(ga, "load_with_trimesh", slow), self.assertRaises(ga._CaseTimeout):
+                with ga._time_limit(0.1):
+                    ga.judge_written_file("3mf", V, F, p)
+            with mock.patch.object(ga, "load_3mf_with_lib3mf", slow), self.assertRaises(ga._CaseTimeout):
+                with ga._time_limit(0.1):
+                    ga.judge_3mf_import_case(p, info, parts)
+
 
 @unittest.skipUnless(HAS_JUDGE_DEPS and os.path.exists(ga.TOOL), "judge dependencies or C# tool not built")
 class FullSelfCheckTest(unittest.TestCase):
