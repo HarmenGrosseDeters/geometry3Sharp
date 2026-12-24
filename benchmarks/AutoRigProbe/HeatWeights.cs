@@ -149,6 +149,44 @@ public static class HeatWeights
     }
 
     /// <summary>
+    /// The limbs whose bones run through the inside of each separate piece of the figure; a piece without any is not listed. A robe
+    /// follows the legs in it and not the hand beside it, a hand not the hip it hangs against.
+    /// </summary>
+    static Dictionary<int, bool[]> Through(DMesh3 figure, Func<int, int> piece, MarkedRig rig)
+    {
+        var parts = figure.TriangleIndices().GroupBy(t => piece(figure.GetTriangle(t).a)).ToDictionary(g => g.Key, g => g.ToArray());
+        var result = new Dictionary<int, bool[]>();
+        foreach (var part in parts) {
+            var tree = new DMeshAABBTree3(new DSubmesh3(figure, part.Value).SubMesh, true);
+            var box = tree.Bounds;
+            var limb = new bool[5]; limb[0] = true;
+            for (int b = 5; b < 17; b++) for (int k = 1; k < 8 && !limb[Limb(b)]; k++) {
+                var p = Vector3d.Lerp(rig.Bones[b].P0, rig.Bones[b].P1, k / 8.0);
+                if (box.Contains(p) && tree.FastWindingNumber(p) > 0.5) limb[Limb(b)] = true;
+            }
+            if (limb.Skip(1).Any(x => x)) result[part.Key] = limb;
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// No vertex follows two limbs. The nearest limb wins: heat leaks where two limbs touch. What it shares with the others goes to the trunk where the trunk pulls too (the
+    /// crotch: both thighs fade out towards the middle), and to the nearest limb where it does not (feet that touch).
+    /// </summary>
+    static void OneLimb(double[] w, double[] far)
+    {
+        var limb = new double[5];
+        for (int b = 0; b < w.Length; b++) limb[Limb(b)] += w[b];
+        int first = Enumerable.Range(1, 4).OrderByDescending(l => limb[l] / Math.Pow(Enumerable.Range(5 + 3 * (l - 1), 3).Min(b => far[b]) + 1e-300, 2)).First();
+        double others = limb.Skip(1).Sum() - limb[first], trunk = limb[0], all = trunk + limb[first] + others;
+        if (others <= 0) return;
+        double middle = Math.Min(1, trunk / (0.2 * all));
+        double up = Math.Max(0, limb[first] + others - 2 * middle * others) / limb[first];
+        for (int b = 5; b < w.Length; b++) w[b] = Limb(b) == first ? w[b] * up : 0;
+        if (trunk > 0) for (int b = 0; b < 5; b++) w[b] *= (all - up * limb[first]) / trunk;
+    }
+
+    /// <summary>
     /// The four strongest bones of every vertex of the figure as given: [vertex][bone], sum 1. A separate piece that reaches the head but
     /// no forearm or shin (long hair, a hood, a helmet) gets no limb bones, although it may lie on the shoulders. One that reaches a
     /// single forearm or shin, but neither the head nor the middle (an arm stuck into the body), gets no trunk bones.
@@ -172,6 +210,7 @@ public static class HeatWeights
             int s = Math.Sign(figure.GetVertex(v).x - cx);
             if (side.TryGetValue(Find(v), out int other) && s != other) middle.Add(Find(v)); else side[Find(v)] = s;
         }
+        var through = Through(figure, Find, rig);
         var loose = new bool[figure.MaxVertexID]; var limbOnly = new int[figure.MaxVertexID];
         foreach (int v in figure.VertexIndices()) {
             int piece = Find(v);
@@ -189,12 +228,14 @@ public static class HeatWeights
             var tri = body.GetTriangle(t);
             var w = weights.Select(b => bary.x * b[tri.a] + bary.y * b[tri.b] + bary.z * b[tri.c]).ToArray();
             if (loose[v]) { for (int b = 5; b < w.Length; b++) w[b] = 0; if (w.Sum() < 1e-6) w[Head] = 1; }
+            if (through.TryGetValue(Find(v), out var own)) { var all = w.ToArray(); for (int b = 5; b < w.Length; b++) if (!own[Limb(b)]) w[b] = 0; if (w.Sum() < 1e-6) w = all; }
             var near = new Vector3d[17]; var d = new double[17];
             Nearest(rig, p, near, d);
             if (limbOnly[v] > 0) {
                 for (int b = 0; b < w.Length; b++) if (Limb(b) != limbOnly[v]) w[b] = 0;
                 if (w.Sum() < 0.01) w[Enumerable.Range(5, 12).Where(b => Limb(b) == limbOnly[v]).OrderBy(b => d[b]).First()] = 1;
             } else { var kept = w.ToArray(); Fade(d, w); if (w.Sum() < 1e-6) w = kept; }
+            OneLimb(w, d);
             double fourth = w.OrderByDescending(x => x).ElementAt(3), sum = 0;
             for (int b = 0; b < w.Length; b++) { if (w[b] < fourth) w[b] = 0; sum += w[b]; }
             for (int b = 0; b < w.Length; b++) w[b] /= sum;

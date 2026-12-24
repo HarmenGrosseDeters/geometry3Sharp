@@ -40,3 +40,8 @@ In a recorded walk 95 % of the vertices end within 3.4 % of the height of where 
 keep a few vertices between the legs that follow the wrong leg (12 in all), and hips hidden by a coat are easy to mark too low. 4 of 5
 figures passed the fair test; the fifth failed on the depth of the neck, which the shoulders give since then. About 4 s per
 figure, most of it for the closed surface. Tables and limits: #3714.
+
+A second fair test on ten figures of four makers was missed: 8 of 10 passed, but not one of every maker. On the figures' own joints
+the weights hold on all ten, so the misses come from the marks: an orc with one foot back, and a wrist hidden by a sleeve. Since then
+each side measures its own depth, a separate piece follows only the limbs whose bones run through it, no vertex follows two limbs and
+the hand bone reaches the fingertips. With that, 9 vertices of one figure follow the wrong limb, 180 of all ten before.

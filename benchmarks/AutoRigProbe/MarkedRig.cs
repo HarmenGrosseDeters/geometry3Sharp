@@ -27,6 +27,7 @@ public sealed class MarkedRig
     {
         double h = box.Depth, middle = 0;
         bool neckGiven = false;
+        var given = new HashSet<string>(); // points marked with their depth
         foreach (string line in File.ReadAllLines(path)) {
             var f = line.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
             if (f.Length == 0 || f[0].StartsWith("#")) continue;
@@ -35,13 +36,20 @@ public sealed class MarkedRig
             var p = new Vector3d(box.Center.x + x[0] * h, 0, box.Min.z + x[1] * h);
             p.y = x.Length > 2 ? box.Center.y + x[2] * h : Depth(body, p, box);
             Joints[f[0]] = p;
+            if (x.Length > 2) given.Add(f[0]);
             if (f[0] == "NeckBase") neckGiven = x.Length > 2;
         }
         // chin, collar and hood hide the depth of the neck; the shoulders show it
         if (!neckGiven) { var p = Joints["NeckBase"]; p.y = Joints["LeftShoulder"].y; Joints["NeckBase"] = p; }
         foreach (string left in Joints.Keys.Where(k => k.StartsWith("Left")).ToList()) {
             string right = "Right" + left.Substring(4);
-            if (!Joints.ContainsKey(right)) { var p = Joints[left]; Joints[right] = new Vector3d(2 * middle - p.x, p.y, p.z); }
+            if (!Joints.ContainsKey(right)) {
+                // a figure may stand with one foot forward: the mirrored point has its own depth
+                var p = Joints[left];
+                p.x = 2 * middle - p.x;
+                if (!given.Contains(left) && TryDepth(body, p, box, out double y)) p.y = y;
+                Joints[right] = p;
+            }
         }
 
         Vector3d J(string n) => Joints[n];
@@ -56,23 +64,35 @@ public sealed class MarkedRig
         foreach (string s in new[] { "Left", "Right" }) {
             Set(s + "UpperArm", J(s + "Shoulder"), J(s + "Elbow"));
             Set(s + "Forearm", J(s + "Elbow"), J(s + "Wrist"));
-            Set(s + "Hand", J(s + "Wrist"), J(s + "Wrist") + (J(s + "Wrist") - J(s + "Elbow")).Normalized * (0.06 * h));
+            Set(s + "Hand", J(s + "Wrist"), HandEnd(body, J(s + "Wrist"), (J(s + "Wrist") - J(s + "Elbow")).Normalized, h));
             Set(s + "Thigh", J(s + "Hip"), J(s + "Knee"));
             Set(s + "Shin", J(s + "Knee"), J(s + "Ankle"));
             Set(s + "Foot", J(s + "Ankle"), J(s + "Toe"));
         }
     }
 
-    static double Depth(DMeshAABBTree3 body, Vector3d p, AxisAlignedBox3d box)
+    /// <summary>The hand reaches along the forearm to the skin: a hand longer than its bone would follow the hip it hangs beside.</summary>
+    static Vector3d HandEnd(DMeshAABBTree3 body, Vector3d wrist, Vector3d along, double h)
+    {
+        var ray = new Ray3d(wrist, along);
+        int t = body.FindNearestHitTriangle(ray, 0.2 * h);
+        double length = t == DMesh3.InvalidID ? 0 : MeshQueries.TriangleIntersection(body.Mesh, t, ray).RayParameter;
+        return wrist + along * Math.Max(0.06 * h, length);
+    }
+
+    static double Depth(DMeshAABBTree3 body, Vector3d p, AxisAlignedBox3d box) =>
+        TryDepth(body, p, box, out double y) ? y : throw new InvalidDataException("a marked point lies beside the figure");
+
+    static bool TryDepth(DMeshAABBTree3 body, Vector3d p, AxisAlignedBox3d box, out double y)
     {
         var ray = new Ray3d(new Vector3d(p.x, box.Min.y - box.Depth, p.z), Vector3d.AxisY);
         var hits = new List<int>();
         body.FindAllHitTriangles(ray, hits);
         var at = hits.Select(t => MeshQueries.TriangleIntersection(body.Mesh, t, ray).RayParameter).OrderBy(t => t).ToList();
-        double best = 0, y = box.Center.y;
+        double best = 0;
+        y = box.Center.y;
         for (int i = 0; i + 1 < at.Count; i += 2)
             if (at[i + 1] - at[i] > best) { best = at[i + 1] - at[i]; y = ray.Origin.y + (at[i] + at[i + 1]) / 2; }
-        if (best == 0) throw new InvalidDataException("a marked point lies beside the figure");
-        return y;
+        return best > 0;
     }
 }
