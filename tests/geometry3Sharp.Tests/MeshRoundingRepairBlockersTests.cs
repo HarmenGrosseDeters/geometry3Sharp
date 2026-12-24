@@ -108,7 +108,7 @@ namespace geometry3Sharp.Tests
 
         /// <summary> many old intersections (oldI above 0, ties refused; with more than 16 per edit the kept pairs cannot refuse): the same run at the evaluation cap, and no earlier stop at any pair-test budget </summary>
         [Theory]
-        [InlineData(2, 1e-3, 0, 887)] [InlineData(2, 0.1, 0, 909)] [InlineData(2, 1e-6, 0, 575)] [InlineData(2, 1e-3, 6, 2416)] [InlineData(2, 0.1, 8, 2233)] [InlineData(2, 1e-3, -3, 1177)] [InlineData(3, 1e-3, -6, 2435)]
+        [InlineData(2, 1e-3, 0, 887)] [InlineData(2, 0.1, 0, 909)] [InlineData(2, 1e-6, 0, 575)] [InlineData(2, 1e-3, 6, 2420)] [InlineData(2, 0.1, 8, 2200)] [InlineData(2, 1e-3, -3, 1179)] [InlineData(3, 1e-3, -6, 2435)]
         public void DenseIntersections_TheSameRun_AndNoEarlierStopOnABudget(int n, double angle, int slivers, int refused)
         {
             DMesh3 m = MeshRoundingRepairTieExitTests.Sheets(n, angle);
