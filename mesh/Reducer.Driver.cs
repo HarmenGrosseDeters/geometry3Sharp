@@ -302,8 +302,8 @@ namespace g3
         /// <summary>
         /// (tests, benchmarks) the cell size of the self-intersection grid in mean edge lengths of the mesh at the
         /// start. The check's answers do not depend on it (only which candidates a query visits), so the reduction
-        /// is the same bit for bit; larger cells mean fewer cells per query and per update (1.5 before 2026-11-08,
-        /// see the reducer profile in docs/roadmap/alpha-wrap-and-repair.md)
+        /// is the same bit for bit; larger cells mean fewer cells per query and per update (see
+        /// the reducer profile in docs/roadmap/alpha-wrap-and-repair.md)
         /// </summary>
         internal double GridCellEdgeLengths = 3.0;
         /// <summary> (tests) false: IsBowtieVertex on every collapse instead of the per-vertex states; the same answers </summary>

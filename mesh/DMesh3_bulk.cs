@@ -17,8 +17,8 @@ namespace g3
         /// then corner) that has them. triEdges: the edge id of corner k of triangle t at 3 t + k (the edge from corner k to k + 1).
         /// vertexEdgeBegin (vertexCount + 1) and vertexEdges: the edges at each vertex in increasing id (the order of the inserts).
         /// The mesh is a manifold and closed or open without isolated vertices (every edge has one or two triangles, runs different
-        /// ways in two, every vertex an edge): the caller checks this; nothing is validated here, with one exception: a vertex count is a short (#1693), so a
-        /// vertex with more than 32,766 triangles cannot be built: the result is then null (nothing is built), as AppendTriangle would refuse the 32,767th triangle (#1684).
+        /// ways in two, every vertex an edge): the caller checks this; nothing is validated here, with one exception: a vertex count is a short, so a
+        /// vertex with more than 32,766 triangles cannot be built: the result is then null (nothing is built), as AppendTriangle would refuse the 32,767th triangle.
         /// </summary>
         internal static DMesh3 FromEdgeStructure(double[] positions, int[] tris, int[] edges, int[] triEdges, int[] vertexEdgeBegin, int[] vertexEdges)
         {
