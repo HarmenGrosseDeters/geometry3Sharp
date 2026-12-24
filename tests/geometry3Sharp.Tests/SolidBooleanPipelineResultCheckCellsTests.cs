@@ -103,7 +103,7 @@ namespace geometry3Sharp.Tests
             DMesh3 a = Ball(Vector3d.Zero), b = Other(gap), extra = Ball(new Vector3d(-0.5, 1.2, 0.3), 0.1);
             Func<DMesh3, Check.Cells.Body> body = m => {
                 var w = new Check.WindingNumber(m);
-                return new Check.Cells.Body { Mesh = m, Inside = p => Math.Abs(w.At(p)) >= 0.5, Clear = p => true };
+                return new Check.Cells.Body { Mesh = m, At = p => Check.Cells.KindOf(w.At(p, true), 0) };
             };
             var region = new List<AxisAlignedBox3d> { a.CachedBounds, b.CachedBounds, extra.CachedBounds };
             var bodies = new List<Check.Cells.Body> { body(a), body(b), body(extra) };
@@ -111,7 +111,7 @@ namespace geometry3Sharp.Tests
                 Check.Cells cells = Check.Cells.Of(bodies, op, region, CancellationToken.None, false);
                 var at = new HashSet<Vector3d>(cells.Corners);
                 Assert.Equal(at.Count, cells.Corners.Count);
-                Assert.InRange(cells.Corners.Count, 100, Check.Cells.MaxCells);
+                Assert.InRange(cells.Corners.Count, 100, 8 * Check.Cells.EnoughCells);
                 DMesh3 solid = Exact(a, b, op);
                 var tree = new DMeshAABBTree3(solid, true);
                 var rnd = new Random(7);
@@ -138,13 +138,66 @@ namespace geometry3Sharp.Tests
             DMesh3 a = Ball(Vector3d.Zero), b = Other(-0.1);
             Func<DMesh3, bool, Check.Cells.Body> body = (m, clear) => {
                 var w = new Check.WindingNumber(m);
-                return new Check.Cells.Body { Mesh = m, Inside = p => Math.Abs(w.At(p)) >= 0.5, Clear = p => clear };
+                return new Check.Cells.Body { Mesh = m, At = p => clear ? Check.Cells.KindOf(w.At(p, true), 0) : Check.Cells.Kind.Unclear };
             };
             var region = new List<AxisAlignedBox3d> { a.CachedBounds, b.CachedBounds };
             foreach (bool clear in new[] { true, false }) {
                 Check.Cells cells = Check.Cells.Of(new List<Check.Cells.Body> { body(a, clear), body(b, true), body(new DMesh3(), true) }, Ops.Intersection, region, CancellationToken.None, false);
                 Assert.Equal(!clear, Held(cells, b.CachedBounds.Center));
             }
+        }
+
+        // the winding number of a file with many open edges takes nearly all of the time (#1786, 47 s on a real pair): asked once for a cube, not for one that is out already, and no
+        // halving is done and thrown away
+        [Fact]
+        public void TheCells_AskFewPoints()
+        {
+            DMesh3 a = Ball(Vector3d.Zero), b = Subdivided(Other(-0.03));
+            var asked = new int[3];
+            var bodies = new List<Check.Cells.Body>();
+            foreach (DMesh3 m in new[] { b, a, new DMesh3() }) {
+                var w = new Check.WindingNumber(m);
+                int i = bodies.Count;
+                bodies.Add(new Check.Cells.Body { Mesh = m, At = p => { Interlocked.Increment(ref asked[i]); return Check.Cells.KindOf(w.At(p, true), 0); } });
+            }
+            Check.Cells cells = Check.Cells.Of(bodies, Ops.Intersection, new List<AxisAlignedBox3d> { a.CachedBounds, b.CachedBounds }, CancellationToken.None, false);
+            Assert.InRange(cells.Corners.Count, Check.Cells.EnoughCells, 8 * Check.Cells.EnoughCells);
+            string counts = cells.Corners.Count + " cubes, asked " + string.Join(" ", asked);
+            // (the ball with more triangles is asked last: only for cubes that the other one does not rule out)
+            Assert.True(asked[0] + asked[1] < cells.Corners.Count, counts);
+            Assert.True(asked[0] < 0.95 * asked[1], counts);
+        }
+
+        // a first set that cannot decide even with all points ends early; one that has enough of them in the solid goes on to the last
+        [Fact]
+        public void TooFewPointsInTheSolid_EndTheFirstSet()
+        {
+            DMesh3 a = Ball(Vector3d.Zero), b = Other(-0.03), lens = Exact(a, b, Ops.Intersection);
+            Check few = Run(a, b, Ops.Intersection, lens);
+            Assert.True(few.Decides(0.01));
+            Assert.InRange(few.Sampled, Check.FirstSamples + 1, Check.MaxSamples);
+            Assert.Equal(Check.MaxSamples, Run(a, b, Ops.Intersection, lens, false).Sampled);
+            // (a cap of 1 % of the ball is missing: the share is too near to the limit for any number of points)
+            DMesh3 cut = new DMesh3(a);
+            var plane = new MeshPlaneCut(cut, new Vector3d(0, 0, 0.88), Vector3d.AxisZ);
+            Assert.True(plane.Cut());
+            plane.FillHoles();
+            double missing = 1 - Invariance.Volume(cut) / Invariance.Volume(a);
+            Assert.True(missing > 0.0095 && missing < 0.0105, missing.ToString());
+            Check near = Run(a, Ball(new Vector3d(5, 0, 0)), Ops.Difference, cut);
+            Assert.True(near.Sampled > Check.MaxSamples + Check.FirstSamples, near.Sampled + " points");
+        }
+
+        [Theory]
+        [InlineData(0, 0, Check.Cells.Kind.Empty)] [InlineData(1, 0, Check.Cells.Kind.Solid)] [InlineData(-1.1, 0, Check.Cells.Kind.Solid)] [InlineData(0, 1, Check.Cells.Kind.Solid)]
+        [InlineData(0.3, 0, Check.Cells.Kind.Unclear)] [InlineData(0, 0.3, Check.Cells.Kind.Unclear)] [InlineData(1, 0.7, Check.Cells.Kind.Unclear)]
+        internal void ACube_IsSolidByOneReading_AndUnclearByOneDoubt(double read, double given, Check.Cells.Kind kind) => Assert.Equal(kind, Check.Cells.KindOf(read, given));
+
+        static DMesh3 Subdivided(DMesh3 m)
+        {
+            foreach (int e in m.EdgeIndices().Take(20).ToArray())
+                m.SplitEdge(e, out _);
+            return m;
         }
         static bool Held(Check.Cells cells, Vector3d p)
         {

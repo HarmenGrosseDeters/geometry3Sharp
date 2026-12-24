@@ -60,6 +60,9 @@ namespace gs
                 return file > 0 && !(Share >= file) ? file : Share;
             }
 
+            /// <summary> all points taken, those of a first set that decided nothing included </summary>
+            internal int Sampled;
+
             /// <summary>
             /// whether the points say anything: an error was seen, or enough points are in the solid to exclude one above maxShare. Not where the solid is empty or so thin that
             /// it got too few of them
@@ -126,15 +129,15 @@ namespace gs
                 Func<Vector3d, bool> resultInside = Inside(resultWinding);
                 Func<Vector3d, bool> expected = p => Expected(inputs, op, p);
                 var region = new MeshRepairMetrics.SampleRegion(boxes, true);
-                if (!check.Sample(region.Next, given.Count, op, expected, resultInside, fileWindings, contradicts, maxShare, untilClear, cancel, serial))
+                if (!check.Sample(region.Next, given.Count, op, expected, resultInside, fileWindings, contradicts, maxShare, untilClear, cancel, serial, refine))
                     return null;
                 if (refine && check.LeavesOpen(maxShare)) {
                     var bodies = new List<Cells.Body>();
                     for (int i = 0; i < read.Count; ++i) {
                         WindingNumber w = windings[i], file = fileWindings[i];
-                        bodies.Add(new Cells.Body { Mesh = read[i], Inside = p => Math.Abs(w.At(p)) >= 0.5 || Math.Abs(file.At(p)) >= 0.5, Clear = p => Clear(w.At(p, true)) && Clear(file.At(p, true)) });
+                        bodies.Add(new Cells.Body { Mesh = read[i], At = p => Cells.KindOf(w.At(p, true), file == w ? 0 : file.At(p, true)) });
                     }
-                    bodies.Add(new Cells.Body { Mesh = result, Inside = resultInside, Clear = p => Clear(resultWinding.At(p, true)) });
+                    bodies.Add(new Cells.Body { Mesh = result, At = p => Cells.KindOf(resultWinding.At(p, true), 0) });
                     Cells cells = Cells.Of(bodies, op, boxes, cancel, serial);
                     if (cells == null)
                         return null;
@@ -142,7 +145,7 @@ namespace gs
                         check.NothingByBoxes = check.Solid + check.Wrong == 0;
                     else {
                         // (all counts anew: each set of points is spread evenly over a region that holds the whole solid)
-                        check = new ResultCheck();
+                        check = new ResultCheck { Sampled = check.Sampled };
                         if (!check.Sample(cells.Next, given.Count, op, expected, resultInside, fileWindings, contradicts, maxShare, untilClear, cancel, serial))
                             return null;
                     }
@@ -158,7 +161,7 @@ namespace gs
 
             // counts points of next until they decide. false for a cancel
             bool Sample(Func<Random, Vector3d> next, int inputCount, ExactMeshBoolean.Operations op, Func<Vector3d, bool> expected, Func<Vector3d, bool> resultInside, List<WindingNumber> fileWindings,
-                bool contradicts, double maxShare, bool untilClear, CancellationToken cancel, bool serial)
+                bool contradicts, double maxShare, bool untilClear, CancellationToken cancel, bool serial, bool giveUp = false)
             {
                 ResultCheck check = this;
                 var rnd = new Random(1);
@@ -183,6 +186,7 @@ namespace gs
                             cls[k] |= (byte)((resultInside(pts[k]) ? 2 : 0) | (clear ? 4 : 0) | (byFile ? 8 : 0) | (negative ? 16 : 0));
                         }
                     }, 256, serial);
+                    check.Sampled += count;
                     foreach (byte c in cls) {
                         check.Solid += c & 1;
                         check.Wrong += (c & 3) == 1 || (c & 3) == 2 ? 1 : 0;
@@ -201,6 +205,9 @@ namespace gs
                             check.FileWrong += byFile != inResult ? 1 : 0;
                         }
                     }
+                    // (giveUp: so few in the solid that even all points could not exclude an error above maxShare. The cells find the solid)
+                    if (giveUp && done == 0 && (check.Solid + check.Wrong) * (double)(MaxSamples / count) * maxShare < Z * Z)
+                        break;
                     if (untilClear && !check.ClearlyExceeds(maxShare) && Bound(check.ClearSolid, check.ClearWrong, 1) > maxShare
                         && (check.ClearWrong > 0 || Bound(check.ClearSolid * (MaxSamples / (done + count)), 0, 1) <= maxShare))
                         continue;
