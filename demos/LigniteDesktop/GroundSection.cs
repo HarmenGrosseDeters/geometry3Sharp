@@ -25,10 +25,16 @@ namespace LigniteDesktop
         /// <summary> pieces thinner than this at a sample count as absent there (m) </summary>
         public const double MinThicknessM = 0.01;
 
+        /// <summary> the face follows the ground (and the original ground) along the line to within this (m) </summary>
+        public const double GroundToleranceM = 0.25;
+
+        /// <summary> most samples in one solid: the checks of a cut cost more than linearly in its length, so long pieces are cut in parts </summary>
+        const int MaxPieceColumns = 30;
+
         /// <summary>
         /// Cuts the ground open along the vertical plane through <paramref name="a"/> and <paramref name="b"/>, from the terrain down to
-        /// <paramref name="depthM"/> below the reference horizon. The ground next to the line is built as closed solids, one per layer (samples every
-        /// <paramref name="stepM"/> metres along the line, <paramref name="halfWidthM"/> to both sides), and each is cut with <see cref="SolidPlaneCut"/>; the cut faces are the result.
+        /// <paramref name="depthM"/> below the reference horizon. The ground next to the line is built as closed solids, one per layer (samples at most
+        /// <paramref name="stepM"/> metres apart along the line, closer where the ground bends, <paramref name="halfWidthM"/> to both sides), and each is cut with <see cref="SolidPlaneCut"/>; the cut faces are the result.
         /// Ground above <paramref name="original"/> (the terrain as loaded, may be null) is dumped material.
         /// </summary>
         public static GroundSection Compute(DgmTileStore store, DgmTileStore original, Vector2 a, Vector2 b, double stepM = 5.0, double depthM = 480.0, double halfWidthM = 0.5)
@@ -40,7 +46,8 @@ namespace LigniteDesktop
             ux /= length; uy /= length;
             double vx = -uy, vy = ux;   // across the plane, to the left of a -> b
 
-            int columns = Math.Max(1, (int)Math.Ceiling(length / Math.Max(0.5, stepM))) + 1;
+            var samples = Samples(store, original, a.X, a.Y, ux, uy, length, Math.Max(0.5, stepM));
+            int columns = samples.Count;
             int bands = store.LayerBandCount;
             // the heights that bound the pieces of one sample column: floor, ground, original ground, and every layer top and base
             int levels = 3 + 2 * bands;
@@ -53,7 +60,7 @@ namespace LigniteDesktop
                 px[row] = new double[columns]; py[row] = new double[columns]; orig[row] = new double[columns];
                 double off = (row == 0 ? -1 : 1) * halfWidthM;
                 for (int i = 0; i < columns; ++i) {
-                    double s = length * i / (columns - 1);
+                    double s = samples[i];
                     double x = a.X + ux * s + vx * off, y = a.Y + uy * s + vy * off;
                     double ground = store.SampleHeight(x, y);
                     double floor = Math.Min(store.LocalHorizonZRef(x, y) - depthM, ground - 10.0);
@@ -88,8 +95,8 @@ namespace LigniteDesktop
                 for (int i = 0; i < columns; ++i) {
                     bool cell = i + 1 < columns && !(ColumnEmpty(i, j) && ColumnEmpty(i + 1, j));
                     int c = cell ? CellClass(i, j) : -1;
-                    // a run of cells ends where the class changes or the piece pinches out
-                    if (start >= 0 && (!cell || c != cls || ColumnEmpty(i, j))) {
+                    // a run of cells ends where the class changes or the piece pinches out, or when it is long
+                    if (start >= 0 && (!cell || c != cls || ColumnEmpty(i, j) || i - start >= MaxPieceColumns)) {
                         CutRun(result, z, px, py, j, start, i, cls, origin, normal);
                         start = -1;
                     }
@@ -97,6 +104,64 @@ namespace LigniteDesktop
                 }
             }
             return result;
+        }
+
+        /// <summary>
+        /// Positions along the line, thinned from the places where the ground along it can bend (it has one height per metre, so it bends where the
+        /// line passes a height, at the half metres of x and y): the straight lines between the kept positions stay within
+        /// <see cref="GroundToleranceM"/> of the ground, and no two are more than <paramref name="maxSpacing"/> apart where that is possible.
+        /// </summary>
+        static List<double> Samples(DgmTileStore store, DgmTileStore original, double ax, double ay, double ux, double uy, double length, double maxSpacing)
+        {
+            var at = new List<double> { 0, length };
+            void Crossings(double start, double direction)
+            {
+                if (Math.Abs(direction) < 1e-9) return;
+                double end = start + direction * length;
+                for (double line = Math.Ceiling(Math.Min(start, end) - 0.5) + 0.5; line < Math.Max(start, end); line += 1.0)
+                    at.Add((line - start) / direction);
+            }
+            Crossings(ax, ux);
+            Crossings(ay, uy);
+            at.Sort();
+            // places closer than 5 cm are one (the ends stay)
+            var s = new List<double> { 0 };
+            foreach (double v in at)
+                if (v - s[^1] > 0.05 && length - v > 0.05) s.Add(v);
+            s.Add(length);
+            int n = s.Count - 1;
+            var ground = new double[n + 1];
+            var old = new double[n + 1];
+            for (int i = 0; i <= n; ++i) {
+                double x = ax + ux * s[i], y = ay + uy * s[i];
+                ground[i] = store.SampleHeight(x, y);
+                old[i] = original != null ? original.SampleHeight(x, y) : ground[i];
+            }
+            var keep = new bool[n + 1];
+            keep[0] = keep[n] = true;
+            var open = new Stack<(int, int)>();
+            open.Push((0, n));
+            while (open.Count > 0) {
+                var (lo, hi) = open.Pop();
+                if (hi - lo < 2) continue;
+                int split = -1;
+                double worst = GroundToleranceM;
+                for (int i = lo + 1; i < hi; ++i) {
+                    double t = (s[i] - s[lo]) / (s[hi] - s[lo]);
+                    double off = Math.Max(Math.Abs(ground[i] - (ground[lo] + t * (ground[hi] - ground[lo]))),
+                                          Math.Abs(old[i] - (old[lo] + t * (old[hi] - old[lo]))));
+                    if (off > worst) { worst = off; split = i; }
+                }
+                if (split < 0 && s[hi] - s[lo] > maxSpacing) split = (lo + hi) / 2;
+                if (split < 0) continue;
+                keep[split] = true;
+                open.Push((lo, split));
+                open.Push((split, hi));
+            }
+            var samples = new List<double>();
+            for (int i = 0; i <= n; ++i)
+                if (keep[i]) samples.Add(s[i]);
+            return samples;
         }
 
         /// <summary> closed solid of the piece between the levels j and j+1 over the columns first..last, cut in the plane </summary>

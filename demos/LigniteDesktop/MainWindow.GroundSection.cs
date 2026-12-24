@@ -27,7 +27,7 @@ namespace LigniteDesktop
                         for (double x = 12.5; x < _store.WidthMetres; x += 25) {
                             double z = _store.SampleHeight(x, y);
                             // gaps in the loaded data are filled with the lowest height (ZMin + 30): they are not the pit floor
-                            if (z < best && z > _store.ZMin + 30.05) { best = z; bestX = x; bestY = y; }
+                            if (z < best && Math.Abs(z - (_store.ZMin + 30)) > 0.05) { best = z; bestX = x; bestY = y; }
                         }
                 }
                 double position = best < double.MaxValue ? 100.0 * (alongY ? bestX / _store.WidthMetres : bestY / _store.HeightMetres) : SectionSlider.Value;
@@ -56,8 +56,7 @@ namespace LigniteDesktop
                 float w = (float)copy.WidthMetres, h = (float)copy.HeightMetres, f = (float)(SectionSlider.Value / 100.0);
                 Vector2 a = alongY ? new Vector2(f * w, 0f) : new Vector2(0f, f * h);
                 Vector2 b = alongY ? new Vector2(f * w, h) : new Vector2(w, f * h);
-                double step = Math.Clamp(Vector2.Distance(a, b) / 1000.0, 2.0, 10.0);
-                var section = await Task.Run(() => GroundSection.Compute(copy, original, a, b, step));
+                var section = await Task.Run(() => GroundSection.Compute(copy, original, a, b, 10.0));
                 if (CutOpen && ReferenceEquals(store, _store)) {
                     Viewport.SetGroundCut(ToDisplay(section), alongY ? Vector2.UnitX : Vector2.UnitY, alongY ? f * w : f * h);
                     if (section.Refused > 0) StatusText.Text = $"Cut face incomplete: {section.Refused} pieces refused ({section.Error})";
