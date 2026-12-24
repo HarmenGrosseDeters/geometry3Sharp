@@ -120,6 +120,32 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // hollow cells side by side in a body (stored once, the walls between them with both sides), or pockets with partitions under a lid
+        [Theory]
+        [InlineData(3, 3, 3)] [InlineData(4, 3, 3)] [InlineData(5, 5, 1)] [InlineData(2, 2, 2)]
+        public void HollowCellsWithCommonWalls_StayHollow(int nx, int ny, int nz)
+        {
+            var parts = new List<DMesh3> { Box(-1, -1, -1, 6, 6, 6) };
+            for (int i = 0; i < nx * ny * nz; ++i) {
+                int x = i % nx, y = i / nx % ny, z = i / (nx * ny);
+                parts.Add(Reversed(Cells(new[] { new Vector3i(x, y, z) })));
+            }
+            foreach (bool backwards in new[] { false, true }) {
+                DMesh3 file = Join(parts.ToArray());
+                foreach (bool repair in new[] { false, true }) {
+                    SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide, repair);
+                    AssertSolid(p, 343 - nx * ny * nz + 1, 1e-9);
+                    Assert.Empty(p.Report.DoubledInputs);
+                    Assert.False(p.Report.RepairVolumeNotConfirmed);
+                }
+                parts.Reverse();
+            }
+            // with a doubled solid beside the body, only that one is read
+            SolidBooleanPipeline q = Run(Join(Join(parts.ToArray()), BothSides(Box(8, 0, 0, 9, 1, 1))), Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide);
+            AssertSolid(q, 343 - nx * ny * nz + 2, 1e-9);
+            Assert.Equal(1, Assert.Single(q.Report.DoubledInputs).Parts);
+        }
+
         [Fact]
         public void Refuse_FailsWithItsOwnStatus_AlsoOnAReusedInstance()
         {
@@ -509,7 +535,27 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void AHollowSpaceWithAPartition_StaysHollow_AndIsNamed()
+        public void APocketWithALid_StaysHollow_AndIsNamed()
+        {
+            // a plain body with a pocket of one cell, and a lid with both sides on it: a pocket, or a solid in it whose other walls went
+            DMesh3 body = Cells(Block(3, 3, 3).Where(c => !(c.x == 1 && c.y == 1 && c.z == 2)));
+            DMesh3 lid = Cells(new[] { new Vector3i(1, 1, 2) });
+            lid = Without(lid, lid.TriangleIndices().Where(t => lid.GetTriNormal(t).z < 0.5).ToArray());
+            Assert.Equal(2, lid.TriangleCount);
+            DMesh3 file = Join(body, BothSides(lid));
+            foreach (Modes mode in new[] { Modes.Report, Modes.Refuse, Modes.ReadOneSide }) {
+                SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, mode);
+                AssertSolid(p, 26 + 1, 0);
+                SolidBooleanDoubledInput d = Assert.Single(p.Report.DoubledInputs);
+                Assert.Equal((0, true, false), (d.Parts, d.UnclearSides, d.ReadOneSide));
+                Assert.Equal(mode == Modes.ReadOneSide, p.Report.RepairVolumeNotConfirmed);
+                Assert.Empty(p.Report.Route);
+            }
+            Assert.True(new SolidBooleanPipeline(file, Tool(), Ops.Union) { DoubledPartsMode = Modes.Refuse }.Diagnose());
+        }
+
+        [Fact]
+        public void AHollowSpaceWithAPartition_StaysHollow()
         {
             // a plain body with a hollow space of 2 x 1 x 1, and a partition with both sides in the middle of it
             DMesh3 body = Cells(Block(4, 3, 3).Where(c => !(c.y == 1 && c.z == 1 && (c.x == 1 || c.x == 2))));
@@ -517,15 +563,43 @@ namespace geometry3Sharp.Tests
             wall = Without(wall, wall.TriangleIndices().Where(t => wall.GetTriNormal(t).x < 0.5).ToArray());
             Assert.Equal(2, wall.TriangleCount);
             DMesh3 file = Join(body, BothSides(wall));
-            foreach (Modes mode in new[] { Modes.Report, Modes.Refuse, Modes.ReadOneSide }) {
-                SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, mode);
-                AssertSolid(p, 34 + 1, 0);
-                SolidBooleanDoubledInput d = Assert.Single(p.Report.DoubledInputs);
-                Assert.Equal((0, true, false), (d.Parts, d.UnclearSides, d.ReadOneSide));
-                Assert.Equal(mode == Modes.ReadOneSide, p.Report.RepairVolumeNotConfirmed);
-                Assert.Empty(p.Report.Route);
+            // (the partition says nothing about the two spaces, and their other walls are there once)
+            SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide);
+            AssertSolid(p, 34 + 1, 0);
+            Assert.Empty(p.Report.DoubledInputs);
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        [Fact]
+        public void RandomHollowCells_AreRight_OrMarked()
+        {
+            // bodies with random hollow cells, each with its own walls. Behind the skin of the body (skin) the outer walls of a cell cancel with the skin, like those of a solid with both sides
+            var random = new Random(3729);
+            int right = 0;
+            for (int i = 0; i < 80; ++i) {
+                bool skin = i % 4 == 3;
+                int n = 2 + i % 3;
+                Vector3i[] all = Block(n, n, n).ToArray(), hollow = all.Where(_ => random.NextDouble() < 0.3 + 0.7 * i / 80).Skip(1).ToArray();
+                Vector3i[] body = skin ? all : Block(n + 2, n + 2, n + 2).Select(c => new Vector3i(c.x - 1, c.y - 1, c.z - 1)).ToArray();
+                var parts = hollow.Select(c => Reversed(Cells(new[] { c }))).Append(Cells(body)).ToList();
+                bool beside = i % 2 == 0;
+                if (beside)
+                    parts.Insert(random.Next(parts.Count), BothSides(Cells(new[] { new Vector3i(n + 1, 0, 0), new Vector3i(n + 1, 1, 0) })));
+                DMesh3 file = Join(parts.ToArray());
+                // (inside out as a whole: the same reading, turned)
+                int sign = i % 5 == 0 ? -1 : 1;
+                if (sign < 0)
+                    file = Reversed(file);
+                DoubledParts d = DoubledParts.Find(file, 0.45);
+                double volume = sign * Invariance.Volume(d == null ? file : d.OneSide(file)), want = body.Length - hollow.Length + (beside ? 2 : 0);
+                if (Math.Abs(volume - want) < 1e-9)
+                    right++;
+                else
+                    Assert.True(skin && d.Unclear, "case " + i + ": volume " + volume + ", right " + want);
+                if (skin == false)
+                    Assert.False(d != null && d.Unclear, "case " + i + " is marked");
             }
-            Assert.True(new SolidBooleanPipeline(file, Tool(), Ops.Union) { DoubledPartsMode = Modes.Refuse }.Diagnose());
+            Assert.InRange(right, 60, 80);
         }
 
         [Fact]
