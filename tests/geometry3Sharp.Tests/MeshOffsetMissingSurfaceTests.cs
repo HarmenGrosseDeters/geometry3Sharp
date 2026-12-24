@@ -1282,6 +1282,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal(cut.Bound, serial.Bound);
         }
 
+        // the same limit with thin sheets, which have a limit of their own: walls of exactly 2 |d| leave no sheet and the limit adds no report, a sheet 0.004 cells thick still is, to its far edge.
+        // The boxes in the result are too small, just within the tolerance: the work that reaches the limit
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void WorkLimitOfTheWholeSearch_JudgesThinSheetsAsBefore(bool sheet)
+        {
+            DMesh3 m = sheet ? CubeWithFlange(0.001) : FineWalls(2, 76), result = sheet ? Box(1.1, 1.1, 1.1, 6.9, 6.9, 6.9) : Box(7.2, 1.2, 1.2, 7.8, 1.8, 1.8);
+            double h = sheet ? 0.25 : 0.5;
+            var tree = new DMeshAABBTree3(m, true);
+            Func<long, MeshOffset.Cover> run = most => MeshOffset.cover_offset(m, tree, result, -1, h, 0.5 * h, true, () => false, block: 1, mostPatches: most);
+            MeshOffset.Cover full = run(long.MaxValue), cut = run(0);
+            Assert.Equal(0, full.CappedBlocks);
+            Assert.True(cut.CappedBlocks > 10, $"{cut.CappedBlocks} blocks, {full.Patches} {cut.Patches} patches");
+            string count = $"{full.Thin.Count} {cut.Thin.Count}, {cut.CappedBlocks} blocks, {full.Patches} {cut.Patches} patches";
+            if (!sheet) { Assert.True(cut.Thin.Count <= full.Thin.Count, count); return; }
+            for (double y = 1.5; y <= 6.5; y += 0.5)
+                Assert.True(cut.Thin.Any(t => t.At.Distance(new Vector3d(11.9, y, 4)) < h), count);
+        }
+
         // a hole in the result, and a tolerance that only its middle exceeds: a patch is covered only if all of its ball is within the tolerance, not its centre
         [Fact]
         public void HoleJustAboveTheTolerance_IsSeen()
