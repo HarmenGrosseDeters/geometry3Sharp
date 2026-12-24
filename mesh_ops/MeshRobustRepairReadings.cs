@@ -69,8 +69,8 @@ namespace gs
             if (stopped == false && cancel() == false) {
                 my.Other = c;
                 my.OtherOk = ok;
-                // (what it lacks is asked as of a first result)
-                my.Stopped = ok && (c.loss_before(my.Given, null) <= MeshRobustRepairLoss.MaxShare || Math.Abs(my.Wrong - my.WrongOfOther) < SameSolid);
+                // (whether the first reading would be refused is not known: as over a refusal, closed shells that run the same way have to be solid everywhere (#2609), else the two results are compared as without the option)
+                my.Stopped = ok && (c.loss_before(my.Given, MeshRobustRepairLoss.HasToBeSolid(false, null)) <= MeshRobustRepairLoss.MaxShare || Math.Abs(my.Wrong - my.WrongOfOther) < SameSolid);
             }
             phase_timer.Restart();      // (the time of the copy is in its phases)
             return my.Stopped;
