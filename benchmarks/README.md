@@ -68,6 +68,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | Benchmark | Focus |
 |---|---|
 | [MeshRepairBenchmark](MeshRepairBenchmark/README.md) | `MeshAutoRepair` and `MeshRobustRepair` evaluation on Thingi10K and procedural failure cases |
+| [MeshAutoRepairThingi](MeshAutoRepairThingi/README.md) | Independent exact C++17 judge for `MeshAutoRepair` (`default`, `cleanup`, `cleanup_liepa`) on 100 unseen broken Thingi10K models + UTM/tiny stress (#3423) |
 | [TargetedMeshRegression](TargetedMeshRegression/README.md) | Procedural cases (and runtime-only ABC inputs on a hosted runner) for Alpha Wrap, robust repair, exact Boolean, and export fidelity |
 | [NotCleanBenchmark](NotCleanBenchmark/README.md) | Runtime of the checks behind `MeshRobustRepair.NotCleanReason` on large procedural meshes |
 | [OpenSoupWrapBenchmark](OpenSoupWrapBenchmark/README.md) | Alpha-wrap size estimation on open inputs and `WrapMaxEstimatedTriangles` budget |
