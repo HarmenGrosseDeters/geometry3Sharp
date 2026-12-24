@@ -70,7 +70,7 @@ namespace g3 {
         /// <summary>
         /// With MinTriangleQuality: a projection move is refused, or taken as a smaller step, when it takes a triangle from this quality or above
         /// to below it (TriangleQuality: 1 equilateral, about 1.7 x width / length for a needle). Default 1e-9 (DefaultProjectionQualityFloor): a
-        /// floor for near-degenerate moves only (issue #2303: one move took a triangle from 0.9 to 1e-14). On the 20 Thingi10K meshes of the
+        /// floor for near-degenerate moves only (one move took a triangle from 0.9 to 1e-14). On the 20 Thingi10K meshes of the
         /// Remesh2Reference benchmark (safe preset, 1 x and 2 x) the lowest quality an ordinary projection move reaches is 3.3e-7, and only one
         /// move, from 6e-4 to 7e-16, is refused; a floor of 1e-3 changed 10 of the 40 results. A triangle that is below the floor already is not
         /// held back. The effective floor is the smaller of this and MinTriangleQuality; 0 (or a negative or NaN value) switches the check off, so
@@ -88,7 +88,7 @@ namespace g3 {
         /// PreventNormalFlips / MinTriangleQuality: the projection of vertex vID from cur towards projected, or the largest of the
         /// half, quarter and eighth of that step that flips none of its triangles and, with MinTriangleQuality, leaves none below
         /// ProjectionQualityFloor (or MinTriangleQuality if that is smaller) that was at or above it before the move
-        /// (issue #2303: a single projection move took a triangle of quality 0.93 to 1e-14, the flip test alone accepted it;
+        /// (a single projection move took a triangle of quality 0.93 to 1e-14, the flip test alone accepted it;
         /// the floor is a sliver floor, not MinTriangleQuality itself: a projection has to follow the surface, and the floor of
         /// 0.2 left twin boxes with a worse remesh); cur if none does (then OnVertexMoveRejected). The next pass gets closer.
         /// </summary>

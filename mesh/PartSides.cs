@@ -5,7 +5,7 @@ namespace g3
 {
     /// <summary>
     /// The separate parts of a mesh that is being simplified or remeshed, to see before an edge collapse whether it would jump over one of them (Reducer and
-    /// Remesher with PreventSelfIntersections, #3698, #3708). The owner reports every change of the mesh.
+    /// Remesher with PreventSelfIntersections). The owner reports every change of the mesh.
     /// </summary>
     internal sealed partial class PartSides
     {

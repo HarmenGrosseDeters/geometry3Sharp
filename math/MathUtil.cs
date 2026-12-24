@@ -8,7 +8,7 @@ namespace g3
     public static class MathUtil
     {
         /// <summary> floor(log2 x), exactly, for a finite x &gt; 0 (also subnormal): the unbiased exponent of the double. Math.Log(x, 2) is off by one at exact
-        /// powers of two (#1612) and Math.ILogB does not exist on netstandard2.0. Throws ArgumentOutOfRangeException for zero, negative, NaN and infinity. </summary>
+        /// powers of two and Math.ILogB does not exist on netstandard2.0. Throws ArgumentOutOfRangeException for zero, negative, NaN and infinity. </summary>
         internal static int FloorLog2(double x)
         {
             if (!(x > 0) || double.IsInfinity(x)) throw new ArgumentOutOfRangeException(nameof(x), "FloorLog2 needs a finite x > 0");
