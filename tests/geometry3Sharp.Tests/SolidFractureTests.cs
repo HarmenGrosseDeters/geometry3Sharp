@@ -359,6 +359,8 @@ namespace geometry3Sharp.Tests
         // a cut through the tip of a cavity makes Compute() move the seeds; seeds near each other, or far away and side by
         // side, must not turn that small move into a cut in another place
         [Theory]
+        [InlineData(1e-2, 0)]    // a factor between 1e-3 and 1: one factor for all seeds
+        [InlineData(1e-3, 0)]
         [InlineData(1e-6, 0)]
         [InlineData(1e-9, 0)]
         [InlineData(1e-15, 0)]
