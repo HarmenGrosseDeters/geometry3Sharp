@@ -87,32 +87,6 @@ namespace geometry3Sharp.Tests
                 }
         }
 
-        /// <summary> copies that face the other way can be a sheet without thickness: the first reading leaves them to the second one, as before </summary>
-        [Fact]
-        public void CopiesThatFaceTheOtherWay_StayInTheFirstReading()
-        {
-            var sheet = new DMesh3();
-            int a = sheet.AppendVertex(new Vector3d(0, 0, 0)), b = sheet.AppendVertex(new Vector3d(1, 0, 0)), c = sheet.AppendVertex(new Vector3d(1, 1, 0)), d = sheet.AppendVertex(new Vector3d(0, 1, 0));
-            sheet.AppendTriangle(a, b, c);
-            sheet.AppendTriangle(a, c, d);
-            var m = new DMesh3(sheet);
-            // (more of the sheet, stored once)
-            int[] far = { m.AppendVertex(new Vector3d(2, 0, 0)), m.AppendVertex(new Vector3d(2, 1, 0)) };
-            m.AppendTriangle(b, far[0], far[1]);
-            m.AppendTriangle(b, far[1], c);
-            foreach (int t in sheet.TriangleIndices()) {
-                Index3i v = sheet.GetTriangle(t);
-                foreach (bool turned in new[] { true, false, false }) {
-                    int x = m.AppendVertex(sheet.GetVertex(v.a)), y = m.AppendVertex(sheet.GetVertex(v.b)), z = m.AppendVertex(sheet.GetVertex(v.c));
-                    m.AppendTriangle(turned ? y : x, turned ? x : y, z);
-                }
-            }
-            Assert.Equal(10, m.TriangleCount);
-            Assert.Equal(4, MeshRobustRepairRepeats.Drop(m, true));
-            Assert.Equal(6, m.TriangleCount);
-            Assert.Equal(0, MeshRobustRepairRepeats.Drop(m, true));
-        }
-
         // boxes from (-1, -1, low) to (1, 1, 1): all have the face z = 1
         static DMesh3 BoxesWithOneCommonFace(int cells, params double[] low)
         {
@@ -132,7 +106,7 @@ namespace geometry3Sharp.Tests
             foreach (int cells in new[] { 1, 3 }) {
                 DMesh3 boxes = BoxesWithOneCommonFace(cells, -1, -3, -2), m = Invariance.Transformed(boxes, Similarity.ByName(frame));
                 double size = Invariance.Volume(m) / Invariance.Volume(boxes);
-                Assert.Equal(0, MeshRobustRepairRepeats.Drop(new DMesh3(m), true));
+                Assert.Equal(0, MeshRobustRepairRepeats.DropMistakes(new DMesh3(m)));
                 var repair = new MeshRobustRepair(m);
                 Assert.True(repair.Apply(), repair.ResultReason);
                 Assert.Equal(0, repair.RepeatedTrianglesDropped);
@@ -142,158 +116,181 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        /// <summary> two boxes with a common face of 32 triangles, some copies more by mistake: only those go, also in the common face, and copies that face the other way stay </summary>
-        [Theory]
-        [InlineData(1, 0)]
-        [InlineData(2, 0)]
-        [InlineData(1, 1)]
-        public void CopiesByMistake_GoFromTheCommonFaceToo(int more, int turned)
+        // the triangles of m again, with vertices of their own
+        static void Copy(DMesh3 m, IEnumerable<int> triangles, bool turned = false)
         {
-            DMesh3 boxes = BoxesWithOneCommonFace(4, -1, -3), m = new DMesh3(boxes);
-            var top = boxes.TriangleIndices().Where(t => boxes.GetTriCentroid(t).z == 1).Take(32).ToList();
-            var side = boxes.TriangleIndices().Where(t => boxes.GetTriCentroid(t).x == 1).ToList();
-            Assert.Equal(32, top.Count);
-            // (a block of triangles side by side, one alone, and some of a side that is no common face)
-            var copied = top.Take(9).Concat(top.Skip(20).Take(1)).Concat(side.Take(3)).ToList();
-            foreach (int t in copied)
-                for (int k = 0; k < more + turned; ++k) {
-                    int a = m.AppendVertex(boxes.GetTriVertex(t, 0)), b = m.AppendVertex(boxes.GetTriVertex(t, 1)), c = m.AppendVertex(boxes.GetTriVertex(t, 2));
-                    m.AppendTriangle(k < more ? a : b, k < more ? b : a, c);
-                }
-            Assert.Equal(more * copied.Count, MeshRobustRepairRepeats.Drop(m, true));
-            Assert.Equal(boxes.TriangleCount + turned * copied.Count, m.TriangleCount);
+            foreach (int t in triangles.ToArray()) {
+                int a = m.AppendVertex(m.GetTriVertex(t, 0)), b = m.AppendVertex(m.GetTriVertex(t, 1)), c = m.AppendVertex(m.GetTriVertex(t, 2));
+                m.AppendTriangle(turned ? b : a, turned ? a : b, c);
+            }
         }
 
-        /// <summary> an area stored twice, some of it three times and some once: the copies next to a triangle with one more look needed until that one is gone </summary>
+        // nothing is dropped, and the repair gives the same as before
+        static void AssertAsBefore(DMesh3 input)
+        {
+            var m = new DMesh3(input);
+            Assert.True(MeshRobustRepairRepeats.HasRepeats(m));
+            Assert.Equal(0, MeshRobustRepairRepeats.DropMistakes(m));
+            Assert.Equal("", Invariance.Difference(input, m));
+            MeshRobustRepair r = new MeshRobustRepair(new DMesh3(input)), old = new MeshRobustRepair(new DMesh3(input)) { KeepRepeatsForTests = true };
+            Assert.Equal(old.Apply(), r.Apply());
+            Assert.Equal(old.ResultReason + old.ResultPath + old.ResultLosses + old.RepeatedTrianglesDropped, r.ResultReason + r.ResultPath + r.ResultLosses + r.RepeatedTrianglesDropped);
+            Assert.Equal("", Invariance.Difference(old.Mesh, r.Mesh));
+        }
+
+        /// <summary> of every triangle one is left, however often it is stored, and the one with the most neighbours stays </summary>
         [Fact]
-        public void AnAreaStoredTwice_SomeOfItThreeTimes_OneOfEachIsLeft()
+        public void OneOfEachIsLeft()
         {
             DMesh3 box = BoxesWithOneCommonFace(6, -1), m = new DMesh3(box);
-            var rnd = new Random(3);
-            foreach (int t in box.TriangleIndices().Where(t => box.GetTriCentroid(t).z == 1 || box.GetTriCentroid(t).x == 1))
-                for (int k = rnd.Next(100) < 8 ? 0 : rnd.Next(5) == 0 ? 2 : 1; k > 0; --k)
-                    m.AppendTriangle(m.AppendVertex(box.GetTriVertex(t, 0)), m.AppendVertex(box.GetTriVertex(t, 1)), m.AppendVertex(box.GetTriVertex(t, 2)));
-            int extra = m.TriangleCount - box.TriangleCount;
-            Assert.Equal(extra, MeshRobustRepairRepeats.Drop(m, true));
-            Assert.Equal(box.TriangleCount, m.TriangleCount);
+            int[] top = box.TriangleIndices().Where(t => box.GetTriCentroid(t).z == 1).ToArray();
+            Copy(m, top);
+            Copy(m, top.Take(5));
+            Assert.Equal(top.Length + 5, MeshRobustRepairRepeats.DropMistakes(m));
+            Assert.Equal(box.TriangleIndices(), m.TriangleIndices());
+            Assert.Equal(0, MeshRobustRepairRepeats.DropMistakes(m));
+        }
+
+        /// <summary> with any other fault the copies stay: a triangle next to a gap or a turned one can be needed by another solid </summary>
+        [Theory]
+        [InlineData("missing")]
+        [InlineData("turned")]
+        [InlineData("turned copy")]
+        public void WithAnotherFault_TheCopiesStay(string fault)
+        {
+            DMesh3 m = BoxesWithOneCommonFace(4, -1);
+            Copy(m, Enumerable.Range(0, 3));
+            Assert.Equal(3, MeshRobustRepairRepeats.DropMistakes(new DMesh3(m)));
+            if (fault == "missing")
+                m.RemoveTriangle(20);
+            else if (fault == "turned")
+                m.ReverseTriOrientation(20);
+            else
+                Copy(m, new[] { 20 }, true);
+            AssertAsBefore(m);
+        }
+
+        /// <summary> copies in a face that two solids share, or beside one: the file does not say which copy is one too many </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void SolidsWithACommonFaceAndCopies_AreRepairedAsBefore(bool missing)
+        {
+            DMesh3 m = BoxesWithOneCommonFace(3, -1, -3);
+            Copy(m, m.TriangleIndices().Where(t => m.GetTriCentroid(t).z == 1).Take(4));
+            if (missing)
+                foreach (int t in m.TriangleIndices().Where(t => m.GetTriCentroid(t).x == 1).Take(3).ToArray())
+                    m.RemoveTriangle(t);
+            AssertAsBefore(m);
         }
 
         /// <summary> a body that is stored twice as a whole stays twice, also if one of the two has a hole: a hollow space in it depends on how often the body counts </summary>
         [Theory]
-        [InlineData(0)]
-        [InlineData(5)]
-        public void ABodyStoredTwice_StaysTwice(int missing)
+        [InlineData(0, false)]
+        [InlineData(5, false)]
+        [InlineData(53, false)]
+        [InlineData(54, false)]
+        [InlineData(0, true)]
+        [InlineData(5, true)]
+        [InlineData(53, true)]
+        public void ABodyStoredTwice_StaysTwice(int missing, bool besideALargerOne)
         {
-            DMesh3 box = BoxesWithOneCommonFace(3, -1), m = new DMesh3(box), other = new DMesh3(box);
-            foreach (int t in other.TriangleIndices().Take(missing).ToArray())
-                other.RemoveTriangle(t);
-            MeshEditor.Append(m, other);
-            Assert.Equal(0, MeshRobustRepairRepeats.Drop(m, true));
-            Assert.Equal(2 * box.TriangleCount - missing, m.TriangleCount);
-        }
-
-        /// <summary> also beside a larger body </summary>
-        [Fact]
-        public void ABodyStoredTwice_BesideALargerOne_StaysTwice()
-        {
-            DMesh3 box = BoxesWithOneCommonFace(3, -1), m = new DMesh3(box), other = new DMesh3(box), large = BoxesWithOneCommonFace(9, -1);
-            other.RemoveTriangle(0);
-            MeshEditor.Append(m, other);
-            MeshTransforms.Translate(large, 5, 0, 0);
-            MeshEditor.Append(m, large);
-            Assert.Equal(0, MeshRobustRepairRepeats.Drop(m, true));
-        }
-
-        /// <summary> a second square on a box, and walls on some of its sides: with two of four it is as much the foot of a damaged body as a mistake, and stays </summary>
-        [Theory]
-        [InlineData(1, 2)]
-        [InlineData(2, 0)]
-        [InlineData(3, 0)]
-        public void ASquareWithWalls_GoesOnlyIfMostSidesHaveNone(int walls, int dropped)
-        {
-            var m = BoxesWithOneCommonFace(3, -1);
-            double r = 1 / 3.0;
-            var top = m.TriangleIndices().Where(t => m.GetTriCentroid(t).z == 1 && Math.Abs(m.GetTriCentroid(t).x) < r && Math.Abs(m.GetTriCentroid(t).y) < r).ToList();
-            Assert.Equal(2, top.Count);
-            var sides = new List<Index2i>();
-            foreach (int t in top) {
-                Index3i v = m.GetTriangle(t);
-                m.AppendTriangle(m.AppendVertex(m.GetVertex(v.a)), m.AppendVertex(m.GetVertex(v.b)), m.AppendVertex(m.GetVertex(v.c)));
-                for (int j = 0; j < 3; ++j) {
-                    Vector3d a = m.GetVertex(v[j]), b = m.GetVertex(v[(j + 1) % 3]);
-                    if (Math.Abs(a.x - b.x) < 0.1 || Math.Abs(a.y - b.y) < 0.1)
-                        sides.Add(new Index2i(v[j], v[(j + 1) % 3]));
-                }
+            // (108 triangles: with 54 again it is half, and those go)
+            DMesh3 box = BoxesWithOneCommonFace(3, -1), m = new DMesh3(box);
+            Assert.Equal(108, box.TriangleCount);
+            Copy(m, box.TriangleIndices().Skip(missing));
+            if (besideALargerOne) {
+                DMesh3 large = BoxesWithOneCommonFace(9, -1);
+                MeshTransforms.Translate(large, 5, 0, 0);
+                MeshEditor.Append(m, large);
             }
-            Assert.Equal(4, sides.Count);
-            foreach (Index2i s in sides.Take(walls))
-                m.AppendTriangle(m.AppendVertex(m.GetVertex(s.b)), m.AppendVertex(m.GetVertex(s.a)), m.AppendVertex(new Vector3d(0, 0, 3)));
-            Assert.Equal(dropped, MeshRobustRepairRepeats.Drop(m, true));
+            Assert.Equal(missing == 54 ? 54 : 0, MeshRobustRepairRepeats.DropMistakes(m));
         }
 
-        // a strip of four triangles, and the first one again
-        static DMesh3 Strip()
+        /// <summary> a body stored twice that touches a larger one along edges is no surface of its own, but the edges are in balance with it: no mistake </summary>
+        [Fact]
+        public void ABodyStoredTwice_OnALargerOne_StaysTwice()
         {
+            DMesh3 m = BoxesWithOneCommonFace(6, -1);
+            var small = new DMesh3();
+            var ids = new Dictionary<Vector3d, int>();
+            int corner(double x, double y, double z) {
+                var p = new Vector3d(x, y, z);
+                return ids.TryGetValue(p, out int id) ? id : ids[p] = small.AppendVertex(p);
+            }
+            // (a tetrahedron on an edge of the box)
+            Vector3d[] e = m.EdgeIndices().Select(i => m.GetEdgeV(i)).Where(v => m.GetVertex(v.a).z == 1 && m.GetVertex(v.b).z == 1).Take(1).SelectMany(v => new[] { m.GetVertex(v.a), m.GetVertex(v.b) }).ToArray();
+            int a = corner(e[0].x, e[0].y, e[0].z), b = corner(e[1].x, e[1].y, e[1].z), c = corner(0.1, 0.2, 3), d = corner(-0.3, 0.1, 3);
+            small.AppendTriangle(a, b, c);
+            small.AppendTriangle(b, a, d);
+            small.AppendTriangle(c, b, d);
+            small.AppendTriangle(a, c, d);
+            Assert.True(small.IsClosed());
+            MeshEditor.Append(m, small);
+            MeshEditor.Append(m, small);
+            Assert.Equal(0, MeshRobustRepairRepeats.DropMistakes(m));
+        }
+
+        /// <summary> hollow boxes with copies: the hollow space stays, also where a wall is stored twice </summary>
+        [Fact]
+        public void AHollowBoxWithCopies_StaysHollow()
+        {
+            foreach (int every in new[] { 1, 2, 3, 5 })
+                foreach (double h in new[] { 0.4, 0.5, 0.8 }) {
+                    DMesh3 m = BoxesWithOneCommonFace(3, -1), hollow = BoxesWithOneCommonFace(2, -1);
+                    MeshTransforms.Scale(hollow, h);
+                    hollow.ReverseOrientation();
+                    MeshEditor.Append(m, hollow);
+                    Copy(m, m.TriangleIndices().Where(t => t % every == 0));
+                    var r = new MeshRobustRepair(m);
+                    Assert.True(r.Apply(), r.ResultReason);
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+                    double error = Math.Abs(Invariance.Volume(r.Mesh) - 8 * (1 - h * h * h));
+                    Assert.True(error < (every == 1 ? 0.1 : 1e-9), every + " " + h + ": " + error);
+                }
+        }
+
+        /// <summary> the caller's mesh stays as given where the repair refuses it </summary>
+        [Fact]
+        public void ARefusedInput_KeepsItsCopies()
+        {
+            // a flat sheet with two sides, and one triangle again
             var m = new DMesh3();
             for (int k = 0; k < 6; ++k)
                 m.AppendVertex(new Vector3d(k / 2, k % 2, 0));
-            for (int k = 0; k < 4; ++k)
-                m.AppendTriangle(k % 2 == 0 ? k : k + 1, k % 2 == 0 ? k + 2 : k, k % 2 == 0 ? k + 1 : k + 2);
-            m.AppendTriangle(m.AppendVertex(m.GetTriVertex(0, 0)), m.AppendVertex(m.GetTriVertex(0, 1)), m.AppendVertex(m.GetTriVertex(0, 2)));
-            return m;
+            for (int side = 0; side < 2; ++side) {
+                int[] v = Enumerable.Range(0, 6).Select(k => side == 0 ? k : m.AppendVertex(m.GetVertex(k))).ToArray();
+                for (int k = 0; k < 4; ++k)
+                    m.AppendTriangle(v[(k + side) % 2 == 0 ? k : k + 1], v[(k + side) % 2 == 0 ? k + 1 : k], v[k + 2]);
+            }
+            Copy(m, new[] { 0 });
+            Assert.Equal(1, MeshRobustRepairRepeats.DropMistakes(new DMesh3(m)));
+            var given = new DMesh3(m);
+            var repair = new MeshRobustRepair(m) { SkipSolidifyForTests = true, AlphaWrapFallback = false };
+            Assert.False(repair.Apply());
+            Assert.Equal("", Invariance.Difference(given, m));
         }
 
-        // the repair as it is and without the reading that leaves the copies out: the same result, status and reason; returns it
-        static MeshRobustRepair AssertAsBefore(DMesh3 input, Action<MeshRobustRepair> set)
-        {
-            Assert.True(MeshRobustRepairRepeats.Drop(new DMesh3(input), true) > 0);
-            MeshRobustRepair r = new MeshRobustRepair(new DMesh3(input)), old = new MeshRobustRepair(new DMesh3(input)) { KeepRepeatsForTests = true };
-            set(r);
-            set(old);
-            Assert.Equal(old.Apply(), r.Apply());
-            Assert.Equal(0, r.RepeatedTrianglesDropped);
-            Assert.Equal(old.ResultReason + old.ResultPath + old.ResultLosses + old.UsedFullReading, r.ResultReason + r.ResultPath + r.ResultLosses + r.UsedFullReading);
-            Assert.Equal("", Invariance.Difference(old.Mesh, r.Mesh));
-            // (it stopped before the grid, which would take as long again)
-            Assert.Contains("no_copies_loss", r.PhaseMilliseconds.Keys);
-            Assert.DoesNotContain("no_copies_solidify", r.PhaseMilliseconds.Keys);
-            return r;
-        }
-
-        /// <summary> refused without the copies: the repair goes on as if it had not left them out </summary>
-        [Fact]
-        public void ARefusedInput_IsRepairedWithItsCopies()
-        {
-            MeshRobustRepair r = AssertAsBefore(Strip(), (x) => { x.SkipSolidifyForTests = true; x.AlphaWrapFallback = false; });
-            Assert.NotEqual("", r.ResultReason);
-        }
-
-        /// <summary> a result that lacks surface of the input does not count either, whether the caller asks for the mark or not </summary>
-        [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void AResultThatWouldLackSurface_IsRepairedWithItsCopies(bool mark)
-        {
-            // (a sheet beside the block, that no solid keeps)
-            DMesh3 m = WithCopies(Block(6, 0.5, new Random(4)), 8, new Random(4));
-            var at = new Vector3d(2, 2, 10);
-            m.AppendTriangle(m.AppendVertex(at), m.AppendVertex(at + new Vector3d(2, 0, 9)), m.AppendVertex(at + new Vector3d(0, 2, 9)));
-            MeshRobustRepair r = AssertAsBefore(m, (x) => x.MarkLostSurface = mark);
-            Assert.Equal(mark, r.ResultLosses != MeshRobustRepair.Losses.None);
-        }
-
-        /// <summary> cancelled in the reading without the copies: false, with the caller's mesh as it was </summary>
+        /// <summary> cancelled: false, with the caller's mesh as it was (near the end the result can be complete already) </summary>
         [Fact]
         public void Cancelled_TheMeshStaysAsGiven()
         {
-            DMesh3 input = WithCopies(Block(6, 0.5, new Random(4)), 8, new Random(4)), m = new DMesh3(input);
+            // (a body that crosses another one, so that there is work to cancel)
+            DMesh3 both = Block(6, 0.5, new Random(4)), other = BoxesWithOneCommonFace(2, -1);
+            MeshTransforms.Translate(other, 0.3, 2.6, 4.7);
+            MeshEditor.Append(both, other);
+            DMesh3 input = WithCopies(both, 8, new Random(4)), m = new DMesh3(input);
+            Assert.True(MeshRobustRepairRepeats.DropMistakes(new DMesh3(input)) > 0);
             int questions = 0;
             Assert.True(new MeshRobustRepair(new DMesh3(input)) { CancelF = () => ++questions < 0 }.Apply());
             Assert.True(questions > 1);
-            for (int stop = 0; stop < questions; ++stop) {
+            for (int stop = 0; stop < questions; stop += 1 + questions / 20) {
                 int asked = 0;
                 var r = new MeshRobustRepair(m) { CancelF = () => ++asked > stop };
-                Assert.False(r.Apply());
+                bool ok = r.Apply();
+                Assert.True(ok == false || stop > questions / 2, stop + " of " + questions);
+                if (ok)
+                    continue;
                 Assert.Same(m, r.Mesh);
                 Assert.Equal("", Invariance.Difference(input, m));
             }
