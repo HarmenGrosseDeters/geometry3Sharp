@@ -51,9 +51,10 @@ namespace geometry3Sharp.Tests
             return any;
         }
 
-        static DMesh3 Box(Vector3d center, double half)
+        static DMesh3 Box(Vector3d center, double half) { return Box(center, half * Vector3d.One); }
+        static DMesh3 Box(Vector3d center, Vector3d half)
         {
-            DMesh3 m = new TrivialBox3Generator() { NoSharedVertices = false, Box = new Box3d(center, half * Vector3d.One) }.Generate().MakeDMesh();
+            DMesh3 m = new TrivialBox3Generator() { NoSharedVertices = false, Box = new Box3d(center, half) }.Generate().MakeDMesh();
             if (Invariance.Volume(m) < 0) m.ReverseOrientation();
             return m;
         }
@@ -161,6 +162,36 @@ namespace geometry3Sharp.Tests
             var all = new MeshRepairMetrics.SolidReference(new DMesh3(), p => { Interlocked.Increment(ref asked); return true; });
             Assert.False(MeshRepairMetrics.LosesAPartOrCavity(MeshRepairMetrics.SolidReference.Unoriented(Box(Vector3d.Zero, 1)), all));
             Assert.Equal(32, asked);
+        }
+
+        // a part that adds exactly one half decides
+        [Fact]
+        public void HalfByThePart_Counts()
+        {
+            var reading = MeshRepairMetrics.SolidReference.Unoriented(Box(Vector3d.Zero, 1));
+            double w = reading.Winding(Vector3d.Zero);
+            Assert.Equal(1, reading.SolidByPart(Vector3d.Zero, 0.5, w, w - 0.5));
+            Assert.Equal(0, reading.SolidByPart(Vector3d.Zero, 0.4, 0.75, 0.25));
+        }
+
+        // a thin plate across its box: of the 2048 points tried only 8 (7) lie in it
+        [Theory]
+        [InlineData(8, true)]
+        [InlineData(7, false)]
+        public void EightPointsAreEnough(int points, bool lost)
+        {
+            for (int k = 0; k < 4000; ++k) {
+                DMesh3 part = Box(Vector3d.Zero, new Vector3d(1, 1, 0.0004 + 0.000004 * k));
+                MeshTransforms.Rotate(part, Vector3d.Zero, new Quaterniond(new Vector3d(1, 1, 0).Normalized, 45));
+                int asked = 0;
+                var nothing = new MeshRepairMetrics.SolidReference(new DMesh3(), p => { Interlocked.Increment(ref asked); return false; });
+                bool answer = MeshRepairMetrics.LosesAPartOrCavity(MeshRepairMetrics.SolidReference.Unoriented(part), nothing);
+                if (asked == points) {
+                    Assert.Equal(lost, answer);
+                    return;
+                }
+            }
+            Assert.Fail("no plate with " + points + " points");
         }
     }
 }

@@ -214,7 +214,6 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // the tree follows its mesh and its settings
         [Theory]
         [InlineData("box")]
         [InlineData("damaged")]
@@ -243,6 +242,23 @@ namespace geometry3Sharp.Tests
             return x == 0 ? double.Epsilon : BitConverter.Int64BitsToDouble(x > 0 ? bits + 1 : bits - 1);
         }
 
+        // the winding number itself on the first threshold and beside it, where nothing else asks for the full sum
+        [Theory]
+        [InlineData("box")]
+        [InlineData("damaged")]
+        [InlineData("many")]
+        public void TheWindingNumberOnTheFirstThreshold(string shape)
+        {
+            DMesh3 m = Shape(shape);
+            DMeshAABBTree3 tree = Asked(m, 1.5);
+            foreach (Vector3d p in Points(m, 600, 5)) {
+                double w = tree.FastWindingNumber(p);
+                foreach (double t in new[] { w, BitIncrement(w), -BitIncrement(-w) })
+                    Assert.Equal(w.CompareTo(t), tree.FastWindingBetween(p, t, w - 3, 10).CompareTo(t));
+            }
+        }
+
+        // the tree follows its mesh and its settings
         [Fact]
         public void AfterAChange_TheNewMeshAndSettingsCount()
         {
