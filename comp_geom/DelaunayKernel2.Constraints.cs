@@ -901,7 +901,7 @@ namespace g3
         }
 
         /// <summary>
-        /// Fused verification and tie-canonicalization pass for the constrained phase (#2557): finds all non-Delaunay
+        /// Fused verification and tie-canonicalization pass for the constrained phase: finds all non-Delaunay
         /// unconstrained real edges; when none exist, canonicalizes every connected unconstrained cocircular cell to
         /// the fan from its lexicographically smallest vertex in (x, y) (equivalent to paraboloid symbolic perturbation).
         /// Costs zero extra InCircle evaluations and zero extra tie allocations when no cocircular ties exist.

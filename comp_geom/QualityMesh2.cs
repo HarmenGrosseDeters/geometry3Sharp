@@ -83,12 +83,12 @@ namespace g3
         public bool ResolveCrossings = true;
         /// <summary>
         /// Snap tolerance in coordinate units (spec O11, decision D14), as <see cref="ConstrainedDelaunayMesh2.SnapTolerance"/>; 0: automatic
-        /// only. Every vertex refinement adds is on the grid too (owner decision 2026-11-01): Steiner and split points are rounded to pixel
+        /// only. Every vertex refinement adds is on the grid too: Steiner and split points are rounded to pixel
         /// centres when inserted; a triangle whose shortest edge is at most two pixels is not refined; a triangle whose rounded point is
         /// taken or within half a pixel of a constraint stays, and a subsegment without a valid split point on the grid stays; both are
         /// counted in the diagnostics.
         /// The input's own rounding moves a point by at most half a pixel per axis; refinement vertices are hot pixels too and may reroute other
-        /// chains, so at a sub-pixel wedge a chain can end up to about 2 pixels from its input edge (MESHING2D_SNAP.md, D14, amended 2026-11-10).
+        /// chains, so at a sub-pixel wedge a chain can end up to about 2 pixels from its input edge (MESHING2D_SNAP.md, D14).
         /// </summary>
         public double SnapTolerance;
 
@@ -153,7 +153,7 @@ namespace g3
         /// Opt-in for <see cref="CoarseningRounds"/> (default false: every round visits every vertex): after the first round, the
         /// smoothing moves only vertices near the removals and (2,1) moves of the rounds, and each pass tries only the vertices whose
         /// neighbourhood changed since that pass last tried them. The later rounds then cost in proportion to what changes, not to
-        /// the mesh (#1990); the result has somewhat more triangles than with the global smoothing (on 200k triangles about 0.7 to
+        /// the mesh; the result has somewhat more triangles than with the global smoothing (on 200k triangles about 0.7 to
         /// 0.8 % more for about 30 to 40 % less time; on small meshes about 2 % more and no gain; docs/design/MESHING2D_GRADED_SEEDING.md). Every bound is kept
         /// as with the default; deterministic. Ignored on the snap grid (its pixel checks reach beyond a vertex's neighbourhood).
         /// </summary>
@@ -604,7 +604,7 @@ namespace g3
             [ThreadStatic] internal static bool? KeepPinchFreeForTests;
             readonly bool keepPinchFree;
             /// <summary> tests only (per thread): a bad triangle is queued again instead of split, a livelock that does work without progress,
-            /// which the defect cap of the refinement loop must stop (#638) </summary>
+            /// which the defect cap of the refinement loop must stop </summary>
             [ThreadStatic] internal static bool StallForTests;
             readonly Queue<long> segments = new Queue<long>();
             readonly TriangleQueue triangles;
@@ -721,8 +721,8 @@ namespace g3
             /// <summary> vertices below this id existed before refinement: input points and crossings, the apexes of input angles </summary>
             int firstSteiner;
 
-            /// <summary> with a snap tolerance: the snapped input's grid, on which every vertex refinement adds must lie (owner decision
-            /// 2026-11-01, MESHING2D_SNAP.md section 3g); null otherwise </summary>
+            /// <summary> with a snap tolerance: the snapped input's grid, on which every vertex refinement adds must lie
+            /// (MESHING2D_SNAP.md section 3g); null otherwise </summary>
             readonly SnapRounding2 snap;
             readonly SnapGrid grid;
             readonly TriangleAreaMap triangleAreas;
