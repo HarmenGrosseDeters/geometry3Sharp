@@ -6,7 +6,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     // (#2363) A vertex on a straight, nearly flat crease between two planes whose faces are planar only up to rounding (real model 42882): it has two convex edges, but no corner polyhedron, and a
-    // hair-thin hole down to the vertex stayed between the wedges of the two edges. The offset was refused ("result vertex distance (0*d)"). Public API only.
+    // hair-thin hole down to the vertex stayed between the wedges of the two edges. The offset was refused ("result vertex distance (0*d)"). Members of master only.
     public class MeshMiteredOffsetFlatCreaseTests
     {
         const double D = 0.1;
@@ -82,6 +82,23 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Roof(seed, valley);
             foreach (var mode in new[] { valley ? MeshMiteredOffset.OffsetModes.Inward : MeshMiteredOffset.OffsetModes.Outward, MeshMiteredOffset.OffsetModes.DoubleSided })
                 Offset(m, mode, D, seed + " " + mode);
+        }
+
+        // an open sheet ends flat at its rim, so a vertex on a crease with the rim nearer than d gets no cells (they would stick out by a sliver)
+        [Theory]
+        [InlineData(27)]
+        [InlineData(142)]
+        [InlineData(226)]
+        [InlineData(282)]
+        public void OpenSheet_RimNearTheCreaseVertex_GetsNoCells(int seed)
+        {
+            DMesh3 m = Roof(seed, false);
+            int top = m.MaxVertexID - 1;
+            foreach (int t in new List<int>(m.TriangleIndices()))
+                if (m.GetTriangle(t).a != top) m.RemoveTriangle(t);
+            var op = new MeshMiteredOffset { Mesh = m, Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = D };
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(0.0, op.FlatVertexCellReach);
         }
 
         [Fact]
