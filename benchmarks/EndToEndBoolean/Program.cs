@@ -168,6 +168,23 @@ static class Program
                         p.Orientation = ExactMeshBoolean.OrientationModes.ByNesting;
                     }
                     ok = p.Compute(); result = p.Result; status = p.Status + " " + p.Report.ResultKind;
+                    var g = p.Report.Route.FirstOrDefault(x => x.Name == "Grid");
+                    if (g != null) {
+                        o["grid_reason"] = g.Reason;
+                        o["grid_ok"] = ok;
+                        o["grid_clean"] = p.Report.Clean || p.Report.OnlyContacts;
+                        long total = sw.ElapsedMilliseconds;
+                        var q = new SolidBooleanPipeline(A, B, op) { AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.GridBeforeFallback };
+                        if (path == "pipeline_repair") {
+                            q.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust;
+                            q.Orientation = ExactMeshBoolean.OrientationModes.ByNesting;
+                        }
+                        var sq = Stopwatch.StartNew();
+                        q.Compute();
+                        o["grid_total_ms"] = total;
+                        o["grid_first_ms"] = sq.ElapsedMilliseconds;
+                        o["grid_first_status"] = q.Status.ToString();
+                    }
                     o["clean"] = p.Report.Clean || p.Report.OnlyContacts || p.Report.ResultKind == SolidBooleanResultKind.EmptyExact;
                 } else {
                     var b = new ExactMeshBoolean(A, B, op);
