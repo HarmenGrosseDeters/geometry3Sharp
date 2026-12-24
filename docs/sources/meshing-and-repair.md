@@ -679,3 +679,10 @@ Implemented from published papers only; **no external code read or ported**. Reu
 | Component | Source |
 |---|---|
 | Co3Ne prototype (`Co3Ne.cs`): tangent-disk Voronoi cells, triangles voted by their vertices, manifold extraction | D. Boltcheva, B. Lévy, *Surface reconstruction by computing restricted Voronoi cells in parallel*, Computer-Aided Design 90, 2017; ported in outline from geogram `src/lib/geogram/points/co3ne.cpp` (BSD-3, Inria; notice in the file) |
+
+## Figure joints from the surface (`benchmarks/AutoRigProbe`, spike, issue [#3714](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3714))
+
+| Component | Source |
+|---|---|
+| Centre lines from level curves of the surface distance from each end | F. Lazarus, A. Verroust, *Level set diagrams of polyhedral objects*, Solid Modeling 1999 (idea; no code) |
+| Body segment lengths as shares of the height | R. Drillis, R. Contini, *Body segment parameters*, 1966 |
