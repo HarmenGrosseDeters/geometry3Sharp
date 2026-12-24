@@ -1,0 +1,1398 @@
+#!/usr/bin/env python3
+"""Independent real-data benchmark harness for gs.TerrainBasins and gs.TerrainSlopeDesign
+(Group C of #3423, G2).
+
+Uses Geobasis NRW DGM1 1 m GeoTIFF tiles (Datenlizenz Deutschland - Zero - Version 2.0,
+dl-de/zero-2-0) drawn uniformly at random across the full 35,860-tile catalog.
+No tile files are committed, and no place, site, or company names are used.
+All judging runs in the independent C++17 Boost-1.0 judge (judge_terrain) and this
+pure-stdlib + Pillow-reader harness with zero geometry3Sharp logic and zero GPL code.
+"""
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+BENCH_DIR = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.abspath(os.path.join(BENCH_DIR, "..", ".."))
+DRIVER_CS = os.path.join(BENCH_DIR, "Program.cs")
+JUDGE_CPP = os.path.join(BENCH_DIR, "judge_terrain.cpp")
+DRIVER_DLL = os.path.join(BENCH_DIR, "bin", "Release", "net10.0", "TerrainSlopesAndBasins.dll")
+LIBRARY_DLL = os.path.join(BENCH_DIR, "bin", "Release", "net10.0", "geometry3Sharp.dll")
+JUDGE_BIN = os.path.join(BENCH_DIR, "bin", "Release", "judge_terrain")
+
+SEED_TERRAIN = 2026122403
+NRW_DGM1_BASE = "https://www.opengeodata.nrw.de/produkte/geobasis/hm/dgm1_tiff/dgm1_tiff"
+PATCH_CELLS = 80  # 81x81 vertices = 80x80 m = 12,800 triangles per tile
+SLOPE_SCENARIOS = ["cut_pad", "fill_pad", "auto_open"]
+ALL_MODES = ["basins"] + SLOPE_SCENARIOS
+
+BASIN_VOL_REL_TOL = 1e-9
+BASIN_VOL_ABS_TOL = 1e-12
+BASIN_SPILL_TOL = 0.0  # exact vertex height equality on piecewise-linear TIN
+SLOPE_VOL_REL_TOL = 1e-3
+SLOPE_VOL_ABS_TOL = 1e-3
+SLOPE_AREA2D_REL_TOL = 1e-5
+DEFAULT_DRIVER_TIMEOUT_S = 60.0
+DEFAULT_JUDGE_TIMEOUT_S = 120.0
+
+REQUIRED_BASINS_JUDGE_KEYS = (
+    "all_finite",
+    "ref_leaf_count",
+    "n_flats_gt1",
+    "max_flat_size",
+    "ref_closed_node_count",
+    "ref_closed_leaf_count",
+    "ref_total_closed_leaf_capacity",
+    "ref_closed_nodes",
+)
+
+REQUIRED_SLOPE_JUDGE_KEYS = (
+    "reg_n_tris",
+    "comp_n_tris",
+    "reg_all_finite",
+    "reg_valid_indices",
+    "reg_dup_vert_tris",
+    "comp_all_finite",
+    "comp_valid_indices",
+    "comp_dup_vert_tris",
+    "inverted_slope_tris",
+    "steep_slope_tris",
+    "max_slope_ratio_vs_spec",
+    "n_catch_pts",
+    "catch_nonfinite",
+    "catch_off_footprint",
+    "max_catch_terrain_err",
+    "inverted_comp_tris",
+    "xy_overlap_pairs",
+    "terr_area2d",
+    "comp_area2d",
+    "area2d_rel_err",
+    "overlay_area_rel_err",
+    "bbox_err",
+    "ref_cut_vol",
+    "ref_fill_vol",
+    "ref_cut_area",
+    "ref_fill_area",
+)
+
+
+class _CaseTimeout(BaseException):
+    """Wall-clock timeout exception; inherits BaseException so Exception handlers cannot mask it."""
+
+
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(1 << 16)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _git_head(cwd):
+    try:
+        out = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=cwd, stderr=subprocess.DEVNULL)
+        return out.decode("utf-8").strip()
+    except Exception:
+        return "unknown"
+
+
+def _compute_provenance():
+    return {
+        "library_commit": _git_head(REPO_ROOT),
+        "harness_sha256": _sha256_file(os.path.abspath(__file__)),
+        "driver_sha256": _sha256_file(DRIVER_CS),
+        "judge_cpp_sha256": _sha256_file(JUDGE_CPP),
+        "library_dll_sha256": _sha256_file(LIBRARY_DLL) if os.path.exists(LIBRARY_DLL) else "missing",
+    }
+
+
+def _splitmix64_next(state):
+    state = (state + 0x9E3779B97F4A7C15) & 0xFFFFFFFFFFFFFFFF
+    z = state
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & 0xFFFFFFFFFFFFFFFF
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & 0xFFFFFFFFFFFFFFFF
+    return state, (z ^ (z >> 31)) & 0xFFFFFFFFFFFFFFFF
+
+
+def deterministic_shuffle(items, seed):
+    arr = list(items)
+    state = seed & 0xFFFFFFFFFFFFFFFF
+    for i in range(len(arr) - 1, 0, -1):
+        state, r = _splitmix64_next(state)
+        j = r % (i + 1)
+        arr[i], arr[j] = arr[j], arr[i]
+    return arr
+
+
+def _is_finite_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _is_nonneg_int(v):
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def write_g3tb(path, verts, tris, groups=None):
+    has_g = 1 if groups is not None else 0
+    with open(path, "wb") as f:
+        f.write(b"G3TB")
+        f.write(struct.pack("<iiii", 1, len(verts), len(tris), has_g))
+        buf = bytearray()
+        for x, y, z in verts:
+            buf.extend(struct.pack("<ddd", float(x), float(y), float(z)))
+        for a, b, c in tris:
+            buf.extend(struct.pack("<iii", int(a), int(b), int(c)))
+        if has_g:
+            for g in groups:
+                buf.extend(struct.pack("<i", int(g)))
+        f.write(buf)
+
+
+def read_g3tb(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    if len(data) < 20 or data[:4] != b"G3TB":
+        raise ValueError("invalid G3TB")
+    ver, nv, nt, has_g = struct.unpack("<iiii", data[4:20])
+    if ver != 1 or nv < 0 or nt < 0 or has_g not in (0, 1):
+        raise ValueError("invalid G3TB header")
+    off = 20
+    verts = list(struct.iter_unpack("<ddd", data[off : off + nv * 24]))
+    off += nv * 24
+    tris = list(struct.iter_unpack("<iii", data[off : off + nt * 12]))
+    off += nt * 12
+    groups = None
+    if has_g:
+        groups = [x[0] for x in struct.iter_unpack("<i", data[off : off + nt * 4])]
+    return verts, tris, groups
+
+
+def write_catch_bin(path, lines):
+    with open(path, "wb") as f:
+        f.write(struct.pack("<i", len(lines)))
+        for closed, pts in lines:
+            f.write(struct.pack("<ii", len(pts), 1 if closed else 0))
+            for x, y, z in pts:
+                f.write(struct.pack("<ddd", float(x), float(y), float(z)))
+
+
+def read_catch_bin(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    (n_lines,) = struct.unpack("<i", data[:4])
+    off = 4
+    lines = []
+    for _ in range(n_lines):
+        np, cl = struct.unpack("<ii", data[off : off + 8])
+        off += 8
+        pts = list(struct.iter_unpack("<ddd", data[off : off + np * 24]))
+        off += np * 24
+        lines.append((cl != 0, pts))
+    return lines
+
+
+def build_grid_tin(z_rows, x0, y0, step=1.0):
+    """Build a strictly CCW-in-XY TIN from a (ny x nx) row-major grid z_rows[row][col],
+    where row 0 is at y = y0 (south) and row increases north."""
+    ny = len(z_rows)
+    nx = len(z_rows[0])
+    verts = []
+    for j in range(ny):
+        yj = y0 + j * step
+        row = z_rows[j]
+        for i in range(nx):
+            verts.append((x0 + i * step, yj, float(row[i])))
+    tris = []
+    for j in range(ny - 1):
+        r0 = j * nx
+        r1 = (j + 1) * nx
+        for i in range(nx - 1):
+            v00 = r0 + i
+            v10 = v00 + 1
+            v01 = r1 + i
+            v11 = v01 + 1
+            tris.append((v00, v10, v11))
+            tris.append((v00, v11, v01))
+    return verts, tris
+
+
+def load_geotiff_patch(tif_path, patch_cells=PATCH_CELLS, quantize_step=0.0):
+    """Read an NRW DGM1 float32 GeoTIFF tile and deterministically extract a nodata-free
+    (patch_cells+1) x (patch_cells+1) window in UTM coordinates (row 0 = south, increasing north)."""
+    from PIL import Image
+
+    with Image.open(tif_path) as im:
+        w, h = im.size
+        scale = im.tag_v2.get(33550)
+        tie = im.tag_v2.get(33922)
+        if not scale or not tie or len(scale) < 2 or len(tie) < 5:
+            return None, "missing_geotiff_tags"
+        sx, sy = float(scale[0]), float(scale[1])
+        # Tiepoint (0,0,0) -> (origin_x, origin_y_north, 0); GeoTIFF rows run north -> south
+        ox = float(tie[3])
+        oy_north = float(tie[4])
+        raw = im.tobytes()
+    if len(raw) != w * h * 4:
+        return None, f"unexpected_geotiff_bytes:{len(raw)}"
+    vals = struct.unpack(f"<{w * h}f", raw)
+
+    n = patch_cells + 1
+    if w < n or h < n:
+        return None, "tile_smaller_than_patch"
+
+    # Candidate top-left window starts: center first, then deterministic grid scan
+    cands = [((h - n) // 2, (w - n) // 2)]
+    for r0 in range(0, h - n + 1, 80):
+        for c0 in range(0, w - n + 1, 80):
+            if (r0, c0) != cands[0]:
+                cands.append((r0, c0))
+
+    for r0, c0 in cands:
+        ok = True
+        rows_ns = []
+        for r in range(r0, r0 + n):
+            base = r * w + c0
+            sl = vals[base : base + n]
+            for v in sl:
+                if not math.isfinite(v) or v < -500.0 or v > 5000.0:
+                    ok = False
+                    break
+            if not ok:
+                break
+            rows_ns.append(sl)
+        if ok:
+            # Flip north->south rows to south->north so y increases with row index
+            rows_sn = list(reversed(rows_ns))
+            if quantize_step > 0.0:
+                rows_sn = [
+                    [round(v / quantize_step) * quantize_step for v in row]
+                    for row in rows_sn
+                ]
+            # Pixel center coordinates in UTM: x = ox + (c + 0.5)*sx, y = oy_north - (r + 0.5)*sy
+            x_south_west = ox + (c0 + 0.5) * sx
+            y_south_west = oy_north - (r0 + n - 1 + 0.5) * sy
+            return {
+                "z_rows": rows_sn,
+                "x0": x_south_west,
+                "y0": y_south_west,
+                "step": sx,
+                "win_r0": r0,
+                "win_c0": c0,
+            }, "ok"
+    return None, "no_nodata_free_window"
+
+
+def make_synthetic_stress_patch(kind):
+    """5 procedural flat / equal-height stress patches (81x81 vertices = 80x80 m)."""
+    n = PATCH_CELLS + 1
+    x0, y0 = 350000.0, 5680000.0
+    if kind == "syn_flat_sheet":
+        # Perfectly flat plateau z = 100.0 m everywhere
+        z_rows = [[100.0 for _ in range(n)] for _ in range(n)]
+    elif kind == "syn_terraced_bowl":
+        # Flat-bottomed bowl with flat terraces at z = 90, 94, 98, 100 m
+        z_rows = []
+        for j in range(n):
+            row = []
+            for i in range(n):
+                r = max(abs(i - 40), abs(j - 40))
+                if r <= 8:
+                    z = 90.0
+                elif r <= 18:
+                    z = 94.0
+                elif r <= 28:
+                    z = 98.0
+                else:
+                    z = 100.0
+                row.append(z)
+            z_rows.append(row)
+    elif kind == "syn_triple_equal_saddle":
+        # 3 distinct flat-bottomed basins (z = 92, 93, 94) all merging at a single equal-height flat saddle z = 97 inside rim z = 100
+        z_rows = [[100.0 for _ in range(n)] for _ in range(n)]
+        for j in range(10, 71):
+            for i in range(10, 71):
+                z_rows[j][i] = 97.0  # shared equal-height saddle shelf
+        for j in range(18, 30):
+            for i in range(18, 30):
+                z_rows[j][i] = 92.0
+        for j in range(18, 30):
+            for i in range(50, 62):
+                z_rows[j][i] = 93.0
+        for j in range(50, 62):
+            for i in range(34, 46):
+                z_rows[j][i] = 94.0
+    elif kind == "syn_flat_rim_shelf":
+        # Deep pit with a wide equal-height flat rim shelf at z = 96 draining to a single boundary outlet at z = 96
+        z_rows = [[100.0 for _ in range(n)] for _ in range(n)]
+        for j in range(15, 65):
+            for i in range(15, 65):
+                z_rows[j][i] = 96.0
+        for j in range(28, 52):
+            for i in range(28, 52):
+                z_rows[j][i] = 91.0
+        for i in range(65, n):
+            z_rows[40][i] = 96.0  # flat channel connecting shelf to boundary
+    elif kind == "syn_stepped_plateau":
+        # Two-level stepped flat plateau (west z=100, east z=104) to stress Auto cut/fill crossing a flat step
+        z_rows = []
+        for j in range(n):
+            row = [100.0 if i < 40 else (102.0 if i == 40 else 104.0) for i in range(n)]
+            z_rows.append(row)
+    else:
+        raise ValueError(f"Unknown synthetic stress kind: {kind}")
+    return {"z_rows": z_rows, "x0": x0, "y0": y0, "step": 1.0, "win_r0": 0, "win_c0": 0}
+
+
+def build_slope_spec(patch, scenario, local_frame=True):
+    z_rows = patch["z_rows"]
+    x0, y0, step = patch["x0"], patch["y0"], patch["step"]
+    ny = len(z_rows)
+    nx = len(z_rows[0])
+    cx = nx // 2
+    cy = ny // 2
+
+    if scenario in ("cut_pad", "fill_pad"):
+        # Closed 20x20 m interior pad centered at (cx, cy) -> indices [cx-10 .. cx+10]
+        half = 10
+        sub_zs = [z_rows[j][i] for j in range(cy - half, cy + half + 1) for i in range(cx - half, cx + half + 1)]
+        if scenario == "cut_pad":
+            z_pad = min(sub_zs) - 3.0
+            direction = "Cut"
+            ratio = 1.5
+        else:
+            z_pad = max(sub_zs) + 3.0
+            direction = "Fill"
+            ratio = 2.0
+        xa = x0 + (cx - half) * step
+        xb = x0 + (cx + half) * step
+        ya = y0 + (cy - half) * step
+        yb = y0 + (cy + half) * step
+        # CCW closed square; Side = Outside builds slope outward onto terrain
+        pts = [[xa, ya, z_pad], [xb, ya, z_pad], [xb, yb, z_pad], [xa, yb, z_pad]]
+        return {
+            "direction": direction,
+            "closed": True,
+            "side": "Outside",
+            "slope_ratio": ratio,
+            "tolerance": 0.05,
+            "local_frame": local_frame,
+            "points": pts,
+        }
+    elif scenario == "auto_open":
+        # Open 3-segment interior polyline (24 m span across patch center), Side = Left, Direction = Auto
+        # Elevation = median terrain elevation along toe (or +1.5 m offset if completely flat so Auto has nonzero earthwork)
+        ij_pts = [(cx - 12, cy - 2), (cx - 4, cy + 2), (cx + 4, cy - 2), (cx + 12, cy + 2)]
+        zs = sorted(z_rows[j][i] for i, j in ij_pts)
+        z_med = 0.5 * (zs[1] + zs[2])
+        # If completely flat along toe, nudge by -1.5 m so the slope is non-trivial
+        if zs[-1] - zs[0] < 1e-6:
+            z_med -= 1.5
+        pts = [[x0 + i * step, y0 + j * step, z_med] for i, j in ij_pts]
+        return {
+            "direction": "Auto",
+            "closed": False,
+            "side": "Left",
+            "slope_ratio": 1.5,
+            "tolerance": 0.05,
+            "local_frame": local_frame,
+            "points": pts,
+        }
+    else:
+        raise ValueError(f"Unknown scenario: {scenario}")
+
+
+def plan_cases(data_dir, seed=SEED_TERRAIN):
+    idx_path = os.path.join(data_dir, "index.json")
+    with open(idx_path, "r", encoding="utf-8") as f:
+        catalog = json.load(f)
+    names = sorted(e["name"] for e in catalog["datasets"][0]["files"] if e["name"].endswith(".tif"))
+    shuffled = deterministic_shuffle(names, seed)
+
+    cases = []
+    idx = 0
+    # Pilot: 10 unseen tiles
+    for i in range(10):
+        cases.append({
+            "idx": idx,
+            "split": "pilot",
+            "kind": "real_utm",
+            "tile_name": shuffled[i],
+            "quantize_step": 0.0,
+            "local_frame": True,
+        })
+        idx += 1
+    # Unseen main: 100 tiles
+    for i in range(10, 110):
+        cases.append({
+            "idx": idx,
+            "split": "main",
+            "kind": "real_utm",
+            "tile_name": shuffled[i],
+            "quantize_step": 0.0,
+            "local_frame": True,
+        })
+        idx += 1
+    # Stress: 10 quantized_flat + 5 raw_utm + 5 synthetic_flat = 20 cases
+    for i in range(110, 120):
+        cases.append({
+            "idx": idx,
+            "split": "stress",
+            "kind": "quantized_flat",
+            "tile_name": shuffled[i],
+            "quantize_step": 0.25,
+            "local_frame": True,
+        })
+        idx += 1
+    for i in range(120, 125):
+        cases.append({
+            "idx": idx,
+            "split": "stress",
+            "kind": "raw_utm",
+            "tile_name": shuffled[i],
+            "quantize_step": 0.0,
+            "local_frame": False,
+        })
+        idx += 1
+    for syn_kind in (
+        "syn_flat_sheet",
+        "syn_terraced_bowl",
+        "syn_triple_equal_saddle",
+        "syn_flat_rim_shelf",
+        "syn_stepped_plateau",
+    ):
+        cases.append({
+            "idx": idx,
+            "split": "stress",
+            "kind": syn_kind,
+            "tile_name": None,
+            "quantize_step": 0.0,
+            "local_frame": True,
+        })
+        idx += 1
+
+    out_path = os.path.join(data_dir, "cases_terrain.jsonl")
+    with open(out_path, "w", encoding="utf-8") as f:
+        for c in cases:
+            f.write(json.dumps(c, separators=(",", ":")) + "\n")
+    return out_path, len(names), len(cases)
+
+
+def _node_sort_key(nd):
+    return (
+        1 if nd["is_leaf"] else 0,
+        round(float(nd["min_height"]), 12),
+        round(float(nd["level"]), 12),
+        round(float(nd["spill_level"]), 12),
+        round(float(nd["capacity"]), 9),
+    )
+
+
+def classify_basins_verdict(
+    driver_rec,
+    judge_rec,
+    *,
+    timed_out=False,
+    crashed=False,
+    patch_failed=False,
+    judge_failed=False,
+):
+    if timed_out:
+        return "timeout", "driver_timeout", {}
+    if crashed:
+        return "crash", "driver_crash", {}
+    if patch_failed:
+        return "not_judged", "patch_load_failed", {}
+    if judge_failed or not isinstance(driver_rec, dict) or not isinstance(judge_rec, dict):
+        return "not_judged", "judge_failed_or_missing", {}
+    if "ok" not in driver_rec or not isinstance(driver_rec["ok"], bool):
+        return "not_judged", "missing_driver_ok", {}
+    for k in REQUIRED_BASINS_JUDGE_KEYS:
+        if k not in judge_rec:
+            return "not_judged", f"missing_judge_key:{k}", {}
+    if not isinstance(judge_rec["all_finite"], bool):
+        return "not_judged", "invalid_bool_key:all_finite", {}
+    for ik in ("ref_leaf_count", "n_flats_gt1", "max_flat_size", "ref_closed_node_count", "ref_closed_leaf_count"):
+        if not _is_nonneg_int(judge_rec[ik]):
+            return "not_judged", f"invalid_int_key:{ik}", {}
+    if not isinstance(judge_rec["ref_closed_nodes"], list):
+        return "not_judged", "invalid_ref_closed_nodes", {}
+
+    if not driver_rec["ok"]:
+        return "refused", f"status={driver_rec.get('status')}:{driver_rec.get('message', '')[:80]}", {}
+
+    for dk in ("leaf_count", "closed_node_count", "closed_leaf_count"):
+        if dk not in driver_rec or not _is_nonneg_int(driver_rec[dk]):
+            return "not_judged", f"invalid_driver_int:{dk}", {}
+    if not isinstance(driver_rec.get("closed_nodes"), list):
+        return "not_judged", "invalid_driver_closed_nodes", {}
+
+    if not judge_rec["all_finite"]:
+        return "wrong_basins", "non_finite_input_accepted", {}
+
+    if driver_rec["leaf_count"] != judge_rec["ref_leaf_count"]:
+        return (
+            "wrong_basins",
+            f"leaf_count:{driver_rec['leaf_count']}!=ref:{judge_rec['ref_leaf_count']}",
+            {},
+        )
+    drv_nodes = driver_rec["closed_nodes"]
+    ref_nodes = judge_rec["ref_closed_nodes"]
+    if len(drv_nodes) != len(ref_nodes) or driver_rec["closed_leaf_count"] != judge_rec["ref_closed_leaf_count"]:
+        return (
+            "wrong_basins",
+            f"closed_nodes:{len(drv_nodes)}({driver_rec['closed_leaf_count']})!=ref:{len(ref_nodes)}({judge_rec['ref_closed_leaf_count']})",
+            {},
+        )
+
+    drv_sorted = sorted(drv_nodes, key=_node_sort_key)
+    ref_sorted = sorted(ref_nodes, key=_node_sort_key)
+
+    max_spill_err = 0.0
+    max_vol_rel_err = 0.0
+    max_area_rel_err = 0.0
+    for dn, rn in zip(drv_sorted, ref_sorted):
+        for fld in ("min_height", "level", "spill_level", "capacity", "area_spill", "vol_half", "area_half"):
+            if not _is_finite_number(dn.get(fld)) or not _is_finite_number(rn.get(fld)):
+                return "not_judged", f"non_finite_basin_field:{fld}", {}
+        if dn["is_leaf"] != rn["is_leaf"]:
+            return "wrong_basins", "node_is_leaf_mismatch", {}
+        h_err = max(
+            abs(dn["min_height"] - rn["min_height"]),
+            abs(dn["level"] - rn["level"]),
+            abs(dn["spill_level"] - rn["spill_level"]),
+        )
+        if h_err > max_spill_err:
+            max_spill_err = h_err
+        for vf in ("capacity", "vol_half"):
+            diff = abs(dn[vf] - rn[vf])
+            rel = diff / max(abs(rn[vf]), 1e-12)
+            if diff > BASIN_VOL_ABS_TOL and rel > max_vol_rel_err:
+                max_vol_rel_err = rel
+        for af in ("area_spill", "area_half"):
+            diff = abs(dn[af] - rn[af])
+            rel = diff / max(abs(rn[af]), 1e-12)
+            if diff > BASIN_VOL_ABS_TOL and rel > max_area_rel_err:
+                max_area_rel_err = rel
+
+    diag = {
+        "max_spill_err": max_spill_err,
+        "max_vol_rel_err": max_vol_rel_err,
+        "max_area_rel_err": max_area_rel_err,
+    }
+    if max_spill_err > BASIN_SPILL_TOL:
+        return "wrong_basins", f"max_spill_err={max_spill_err:.3e}", diag
+    if max_vol_rel_err > BASIN_VOL_REL_TOL:
+        return "wrong_basins", f"max_vol_rel_err={max_vol_rel_err:.3e}", diag
+    if max_area_rel_err > BASIN_VOL_REL_TOL:
+        return "wrong_basins", f"max_area_rel_err={max_area_rel_err:.3e}", diag
+    return "right", "ok", diag
+
+
+def classify_slope_verdict(
+    driver_rec,
+    judge_rec,
+    *,
+    tolerance=0.05,
+    timed_out=False,
+    crashed=False,
+    patch_failed=False,
+    judge_failed=False,
+):
+    if timed_out:
+        return "timeout", "driver_timeout", {}
+    if crashed:
+        return "crash", "driver_crash", {}
+    if patch_failed:
+        return "not_judged", "patch_load_failed", {}
+    if not isinstance(driver_rec, dict) or "ok" not in driver_rec or not isinstance(driver_rec["ok"], bool):
+        return "not_judged", "missing_driver_ok", {}
+
+    status = driver_rec.get("status", "")
+    is_complete = driver_rec.get("is_complete")
+    if not driver_rec["ok"] or status != "Success" or is_complete is not True:
+        return "refused", f"status={status}:complete={is_complete}:{driver_rec.get('message', '')[:80]}", {}
+
+    if judge_failed or not isinstance(judge_rec, dict):
+        return "not_judged", "judge_failed_or_missing", {}
+
+    for k in REQUIRED_SLOPE_JUDGE_KEYS:
+        if k not in judge_rec:
+            return "not_judged", f"missing_judge_key:{k}", {}
+    for bk in ("reg_all_finite", "reg_valid_indices", "comp_all_finite", "comp_valid_indices"):
+        if not isinstance(judge_rec[bk], bool):
+            return "not_judged", f"invalid_bool_key:{bk}", {}
+    for ik in (
+        "reg_n_tris", "comp_n_tris", "reg_dup_vert_tris", "comp_dup_vert_tris",
+        "inverted_slope_tris", "steep_slope_tris", "n_catch_pts", "catch_nonfinite",
+        "catch_off_footprint", "inverted_comp_tris", "xy_overlap_pairs",
+    ):
+        if not _is_nonneg_int(judge_rec[ik]):
+            return "not_judged", f"invalid_int_key:{ik}", {}
+
+    # 1. Basic finiteness & index validity on exported meshes (must precede derived float checks so NaN vertices classify as wrong_shape!)
+    if (
+        not judge_rec["reg_all_finite"]
+        or not judge_rec["reg_valid_indices"]
+        or judge_rec["reg_dup_vert_tris"] > 0
+        or not judge_rec["comp_all_finite"]
+        or not judge_rec["comp_valid_indices"]
+        or judge_rec["comp_dup_vert_tris"] > 0
+    ):
+        return "wrong_shape", "non_finite_or_invalid_mesh", {}
+
+    for fk in (
+        "max_slope_ratio_vs_spec", "max_catch_terrain_err", "terr_area2d", "comp_area2d",
+        "area2d_rel_err", "overlay_area_rel_err", "bbox_err",
+        "ref_cut_vol", "ref_fill_vol", "ref_cut_area", "ref_fill_area",
+    ):
+        if not _is_finite_number(judge_rec[fk]):
+            return "not_judged", f"non_finite_judge_key:{fk}", {}
+
+    for dfk in ("cut_volume", "fill_volume", "volume", "piece_vol_sum", "used_toe_lowering"):
+        if not _is_finite_number(driver_rec.get(dfk)):
+            return "not_judged", f"non_finite_driver_key:{dfk}", {}
+
+    if judge_rec["comp_n_tris"] == 0:
+        return "wrong_shape", "empty_composite", {}
+    if judge_rec["inverted_comp_tris"] > 0:
+        return "wrong_shape", f"inverted_comp_tris={judge_rec['inverted_comp_tris']}", {}
+    if judge_rec["xy_overlap_pairs"] > 0:
+        return "wrong_shape", f"xy_overlap_pairs={judge_rec['xy_overlap_pairs']}", {}
+    if judge_rec["area2d_rel_err"] > SLOPE_AREA2D_REL_TOL:
+        return "wrong_shape", f"area2d_rel_err={judge_rec['area2d_rel_err']:.3e}", {}
+    if judge_rec["bbox_err"] > max(1e-4, 2.0 * tolerance):
+        return "wrong_shape", f"bbox_err={judge_rec['bbox_err']:.4f}", {}
+
+    # 2. Slope angle guarantee (never steeper than specified, upward-facing)
+    if judge_rec["inverted_slope_tris"] > 0:
+        return "wrong_slope_angle", f"inverted_slope_tris={judge_rec['inverted_slope_tris']}", {}
+    if judge_rec["steep_slope_tris"] > 0:
+        return (
+            "wrong_slope_angle",
+            f"steep_slope_tris={judge_rec['steep_slope_tris']}(max_ratio={judge_rec['max_slope_ratio_vs_spec']:.6f})",
+            {},
+        )
+
+    # 3. Toe & catch line on terrain
+    if judge_rec["catch_nonfinite"] > 0 or judge_rec["catch_off_footprint"] > 0:
+        return (
+            "wrong_toe_or_catch",
+            f"catch_nonfinite={judge_rec['catch_nonfinite']},off_fp={judge_rec['catch_off_footprint']}",
+            {},
+        )
+    catch_tol = max(1e-3, tolerance)
+    if judge_rec["max_catch_terrain_err"] > catch_tol:
+        return "wrong_toe_or_catch", f"max_catch_terrain_err={judge_rec['max_catch_terrain_err']:.5f}>{catch_tol}", {}
+    if driver_rec["used_toe_lowering"] > tolerance + 1e-6:
+        return "wrong_toe_or_catch", f"used_toe_lowering={driver_rec['used_toe_lowering']:.5f}>{tolerance}", {}
+
+    # 4. Independent cut & fill volume verification (plus overlay area conservation sanity check)
+    if judge_rec["overlay_area_rel_err"] > 1e-4:
+        return "not_judged", f"overlay_area_mismatch:{judge_rec['overlay_area_rel_err']:.3e}", {}
+
+    drv_cut = float(driver_rec["cut_volume"])
+    drv_fill = float(driver_rec["fill_volume"])
+    drv_vol = float(driver_rec["volume"])
+    drv_psum = float(driver_rec["piece_vol_sum"])
+    ref_cut = float(judge_rec["ref_cut_vol"])
+    ref_fill = float(judge_rec["ref_fill_vol"])
+
+    cut_abs = abs(drv_cut - ref_cut)
+    fill_abs = abs(drv_fill - ref_fill)
+    cut_rel = cut_abs / max(ref_cut, drv_cut, 1e-9)
+    fill_rel = fill_abs / max(ref_fill, drv_fill, 1e-9)
+    psum_abs = abs(drv_psum - (drv_cut + drv_fill))
+    vol_abs = abs(drv_vol - (drv_cut + drv_fill))
+    diag = {
+        "cut_vol_abs_err": cut_abs,
+        "cut_vol_rel_err": cut_rel,
+        "fill_vol_abs_err": fill_abs,
+        "fill_vol_rel_err": fill_rel,
+    }
+
+    if cut_abs > SLOPE_VOL_ABS_TOL and cut_rel > SLOPE_VOL_REL_TOL:
+        return "wrong_volume", f"cut_vol:drv={drv_cut:.4f}!=ref={ref_cut:.4f}(rel={cut_rel:.4f})", diag
+    if fill_abs > SLOPE_VOL_ABS_TOL and fill_rel > SLOPE_VOL_REL_TOL:
+        return "wrong_volume", f"fill_vol:drv={drv_fill:.4f}!=ref={ref_fill:.4f}(rel={fill_rel:.4f})", diag
+    if psum_abs > max(SLOPE_VOL_ABS_TOL, 1e-6 * max(1.0, drv_cut + drv_fill)):
+        return "wrong_volume", f"piece_sum={drv_psum:.4f}!=cut+fill={drv_cut + drv_fill:.4f}", diag
+    if vol_abs > max(SLOPE_VOL_ABS_TOL, 1e-6 * max(1.0, drv_cut + drv_fill)):
+        return "wrong_volume", f"volume={drv_vol:.4f}!=cut+fill={drv_cut + drv_fill:.4f}", diag
+
+    return "right", "ok", diag
+
+
+def _run_subprocess_json(cmd, timeout_s):
+    t0 = time.perf_counter()
+    try:
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_s, check=False)
+    except subprocess.TimeoutExpired:
+        return None, (time.perf_counter() - t0) * 1000.0, True, False, "timeout"
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    stdout_txt = proc.stdout.decode("utf-8", errors="replace").strip()
+    stderr_txt = proc.stderr.decode("utf-8", errors="replace").strip()
+    if proc.returncode != 0:
+        parsed = None
+        if stdout_txt:
+            try:
+                parsed = json.loads(stdout_txt.splitlines()[-1])
+            except Exception:
+                parsed = None
+        return parsed, elapsed_ms, False, True, (stderr_txt or stdout_txt)[:300]
+    if not stdout_txt:
+        return None, elapsed_ms, False, True, "empty_stdout"
+    try:
+        return json.loads(stdout_txt.splitlines()[-1]), elapsed_ms, False, False, ""
+    except Exception as exc:
+        return None, elapsed_ms, False, True, f"bad_json:{exc}"
+
+
+def run_selfcheck():
+    if not os.path.exists(DRIVER_DLL) or not os.path.exists(JUDGE_BIN):
+        raise RuntimeError("Driver DLL or judge binary not built; build both before selfcheck")
+
+    # 1. C++ selftest (integrator vs quadrature, 2D overlay split, 2D overlap, terraced bowl merge tree)
+    st, _, to, cr, err = _run_subprocess_json([JUDGE_BIN, "selftest"], 30.0)
+    if to or cr or not st or not st.get("selftest_ok"):
+        raise RuntimeError(f"C++ judge selftest failed: {err}")
+
+    with tempfile.TemporaryDirectory(prefix="g3tb_sc_") as td:
+        # 2. Basins canary: 21x21 double-bowl + flat-bottom TIN
+        z_bowl = []
+        for j in range(21):
+            row = []
+            for i in range(21):
+                d1 = math.hypot(i - 6, j - 10)
+                d2 = math.hypot(i - 14, j - 10)
+                z = 10.0
+                if d1 < 4.0:
+                    z = min(z, 4.0 + 1.5 * d1)
+                if d2 < 4.0:
+                    z = min(z, 6.0 if d2 <= 1.5 else 6.0 + 1.6 * (d2 - 1.5))
+                if 8 <= i <= 12 and j == 10:
+                    z = min(z, 8.5)  # saddle connecting the two bowls at 8.5
+                row.append(z)
+            z_bowl.append(row)
+        bv, bt = build_grid_tin(z_bowl, 0.0, 0.0, 1.0)
+        bowl_tin = os.path.join(td, "canary_bowl.g3tb")
+        write_g3tb(bowl_tin, bv, bt)
+        bowl_drv_json = os.path.join(td, "canary_basins.json")
+        _, _, dto, dcr, derr = _run_subprocess_json(["dotnet", DRIVER_DLL, "basins", bowl_tin, bowl_drv_json], 30.0)
+        if dto or dcr:
+            raise RuntimeError(f"Basins canary driver failed: {derr}")
+        with open(bowl_drv_json, "r", encoding="utf-8") as bf:
+            drv_b = json.load(bf)
+        ref_b, _, jto, jcr, jerr = _run_subprocess_json([JUDGE_BIN, "basins", bowl_tin], 30.0)
+        if jto or jcr or not ref_b:
+            raise RuntimeError(f"Basins canary judge failed: {jerr}")
+        vb, db, bdiag = classify_basins_verdict(drv_b, ref_b)
+        if vb != "right" or ref_b["ref_closed_leaf_count"] < 2:
+            raise RuntimeError(f"Basins canary expected right with >=2 closed leaves, got {vb} ({db}), ref={ref_b}")
+
+        # 3. Slopes canary: 41x41 flat/tilted terrain with cut_pad, fill_pad, and auto_open
+        z_flat = [[100.0 for _ in range(41)] for _ in range(41)]
+        z_tilt = [[100.0 + 0.1 * (i - 20) for i in range(41)] for _ in range(41)]
+        slope_canary = {}
+        saved_cut_files = None
+        for scen, z_grid in (("cut_pad", z_flat), ("fill_pad", z_flat), ("auto_open", z_tilt)):
+            sv, st_tris = build_grid_tin(z_grid, 350000.0, 5680000.0, 1.0)
+            tin_p = os.path.join(td, f"canary_{scen}.g3tb")
+            write_g3tb(tin_p, sv, st_tris)
+            patch = {"z_rows": z_grid, "x0": 350000.0, "y0": 5680000.0, "step": 1.0}
+            spec = build_slope_spec(patch, scen, local_frame=True)
+            # Shrink pad/polyline slightly for 41x41 canary so plenty of daylight margin
+            if scen in ("cut_pad", "fill_pad"):
+                z_pad = 96.0 if scen == "cut_pad" else 104.0
+                spec["points"] = [
+                    [350015.0, 5680015.0, z_pad],
+                    [350025.0, 5680015.0, z_pad],
+                    [350025.0, 5680025.0, z_pad],
+                    [350015.0, 5680025.0, z_pad],
+                ]
+            else:
+                spec["points"] = [
+                    [350012.0, 5680019.0, 100.0],
+                    [350020.0, 5680021.0, 100.0],
+                    [350028.0, 5680019.0, 100.0],
+                ]
+            spec_p = os.path.join(td, f"spec_{scen}.json")
+            reg_p = os.path.join(td, f"reg_{scen}.g3tb")
+            comp_p = os.path.join(td, f"comp_{scen}.g3tb")
+            catch_p = os.path.join(td, f"catch_{scen}.bin")
+            with open(spec_p, "w", encoding="utf-8") as f:
+                json.dump(spec, f)
+            drec, _, dto, dcr, derr = _run_subprocess_json(
+                ["dotnet", DRIVER_DLL, "slope", tin_p, spec_p, reg_p, comp_p, catch_p], 30.0
+            )
+            if dto or dcr or not drec:
+                raise RuntimeError(f"Slope canary {scen} driver failed: {derr}")
+            jrec, _, jto, jcr, jerr = _run_subprocess_json(
+                [
+                    JUDGE_BIN, "slope", tin_p, reg_p, comp_p, catch_p,
+                    repr(drec["used_origin_x"]), repr(drec["used_origin_y"]), repr(spec["slope_ratio"]),
+                ],
+                30.0,
+            )
+            if jto or jcr or not jrec:
+                raise RuntimeError(f"Slope canary {scen} judge failed: {jerr}")
+            vs, ds, sdiag = classify_slope_verdict(drec, jrec, tolerance=spec["tolerance"])
+            if vs != "right":
+                raise RuntimeError(f"Slope canary {scen} expected right, got {vs} ({ds}); drec={drec} jrec={jrec}")
+            # Analytical volume check on cut_pad: 10x10 pad lowered 4 m at 1:1.5 -> 4*(4*10*6/2) + pi/3*36*4 = 480 + 48*pi = 630.7964
+            if scen == "cut_pad":
+                analytic_cut = 480.0 + 48.0 * math.pi
+                if abs(jrec["ref_cut_vol"] - analytic_cut) / analytic_cut > 0.01:
+                    raise RuntimeError(f"Canary cut_pad volume {jrec['ref_cut_vol']} disagrees with analytical {analytic_cut}")
+                saved_cut_files = (tin_p, reg_p, comp_p, catch_p, drec, spec)
+            slope_canary[scen] = {
+                "verdict": vs,
+                "cut_vol": drec["cut_volume"],
+                "ref_cut_vol": jrec["ref_cut_vol"],
+                "fill_vol": drec["fill_volume"],
+                "ref_fill_vol": jrec["ref_fill_vol"],
+                "max_slope_ratio": jrec["max_slope_ratio_vs_spec"],
+                "max_catch_err": jrec["max_catch_terrain_err"],
+            }
+
+        # 4. 13 Planted Wrong Results through real judge_terrain + classify_*_verdict
+        planted_results = []
+
+        def check_planted_basins(name, mut_drv, expected):
+            v, det, _ = classify_basins_verdict(mut_drv, ref_b)
+            if v != expected:
+                raise RuntimeError(f"Planted {name} expected {expected}, got {v} ({det})")
+            planted_results.append({"name": name, "expected": expected, "got": v, "detail": det})
+
+        # P01-P05: Basins planted errors
+        b1 = json.loads(json.dumps(drv_b)); b1["leaf_count"] += 1
+        check_planted_basins("P01_wrong_leaf_count", b1, "wrong_basins")
+
+        b2 = json.loads(json.dumps(drv_b)); b2["closed_nodes"].pop()
+        check_planted_basins("P02_wrong_closed_count", b2, "wrong_basins")
+
+        b3 = json.loads(json.dumps(drv_b)); b3["closed_nodes"][0]["spill_level"] += 0.01
+        check_planted_basins("P03_wrong_spill_height", b3, "wrong_basins")
+
+        b4 = json.loads(json.dumps(drv_b)); b4["closed_nodes"][0]["capacity"] *= 1.05
+        check_planted_basins("P04_wrong_basin_volume", b4, "wrong_basins")
+
+        b5 = json.loads(json.dumps(drv_b)); b5["closed_nodes"][0]["area_spill"] *= 1.05
+        check_planted_basins("P05_wrong_basin_area", b5, "wrong_basins")
+
+        # P06-P13: Slopes planted errors (modifying real exported G3TB/catch files and running judge_terrain!)
+        tin_p, reg_p, comp_p, catch_p, base_drec, base_spec = saved_cut_files
+        rv0, rt0, rg0 = read_g3tb(reg_p)
+        cv0, ct0, _ = read_g3tb(comp_p)
+        cl0 = read_catch_bin(catch_p)
+        ox_s, oy_s, sr_s = repr(base_drec["used_origin_x"]), repr(base_drec["used_origin_y"]), repr(base_spec["slope_ratio"])
+
+        def check_planted_slope(name, rp, cp, kp, drec_use, expected):
+            jr, _, jto, jcr, jerr = _run_subprocess_json([JUDGE_BIN, "slope", tin_p, rp, cp, kp, ox_s, oy_s, sr_s], 30.0)
+            if jto or jcr or not jr:
+                raise RuntimeError(f"Planted {name} judge execution failed: {jerr}")
+            v, det, _ = classify_slope_verdict(drec_use, jr, tolerance=base_spec["tolerance"])
+            if v != expected:
+                raise RuntimeError(f"Planted {name} expected {expected}, got {v} ({det}); judge={jr}")
+            planted_results.append({"name": name, "expected": expected, "got": v, "detail": det})
+
+        # P06: Steep slope triangle (raise the highest vertex of triangle 0 in SlopeRegion by +2.0 m -> violates 1:1.5)
+        rv_steep = list(rv0)
+        t_first = rt0[0]
+        v_hi = max(t_first, key=lambda idx_v: rv_steep[idx_v][2])
+        vx, vy, vz = rv_steep[v_hi]
+        rv_steep[v_hi] = (vx, vy, vz + 2.0)
+        p_reg_steep = os.path.join(td, "p06_reg.g3tb")
+        write_g3tb(p_reg_steep, rv_steep, rt0, rg0)
+        check_planted_slope("P06_steep_slope_tri", p_reg_steep, comp_p, catch_p, base_drec, "wrong_slope_angle")
+
+        # P07: Inverted slope triangle (flip winding of one triangle in SlopeRegion)
+        rt_inv = list(rt0)
+        a, b, c = rt_inv[0]
+        rt_inv[0] = (a, c, b)
+        p_reg_inv = os.path.join(td, "p07_reg.g3tb")
+        write_g3tb(p_reg_inv, rv0, rt_inv, rg0)
+        check_planted_slope("P07_inverted_slope_tri", p_reg_inv, comp_p, catch_p, base_drec, "wrong_slope_angle")
+
+        # P08: Catch line lifted off terrain (+1.0 m)
+        cl_bad = [(cl, [(x, y, z + 1.0) for x, y, z in pts]) for cl, pts in cl0]
+        p_catch_bad = os.path.join(td, "p08_catch.bin")
+        write_catch_bin(p_catch_bad, cl_bad)
+        check_planted_slope("P08_catch_off_terrain", reg_p, comp_p, p_catch_bad, base_drec, "wrong_toe_or_catch")
+
+        # P09: Wrong cut volume (+15% misreported)
+        d9 = dict(base_drec)
+        d9["cut_volume"] *= 1.15
+        d9["volume"] = d9["cut_volume"] + d9["fill_volume"]
+        d9["piece_vol_sum"] = d9["volume"]
+        check_planted_slope("P09_wrong_cut_volume", reg_p, comp_p, catch_p, d9, "wrong_volume")
+
+        # P10: Piece volume sum disagrees with CutVolume + FillVolume
+        d10 = dict(base_drec)
+        d10["piece_vol_sum"] *= 0.80
+        check_planted_slope("P10_wrong_piece_vol_sum", reg_p, comp_p, catch_p, d10, "wrong_volume")
+
+        # P11: XY-overlapping triangle added to Composite
+        cv_ov = list(cv0) + [(0.0, 0.0, 100.0), (1.0, 0.0, 100.0), (0.0, 1.0, 100.0)]
+        ct_ov = list(ct0) + [(len(cv0), len(cv0) + 1, len(cv0) + 2)]
+        p_comp_ov = os.path.join(td, "p11_comp.g3tb")
+        write_g3tb(p_comp_ov, cv_ov, ct_ov)
+        check_planted_slope("P11_xy_overlap_composite", reg_p, p_comp_ov, catch_p, base_drec, "wrong_shape")
+
+        # P12: Interior crack / missing triangle deleted from Composite
+        p_comp_hole = os.path.join(td, "p12_comp.g3tb")
+        write_g3tb(p_comp_hole, cv0, ct0[:-1])
+        check_planted_slope("P12_missing_tri_crack_composite", reg_p, p_comp_hole, catch_p, base_drec, "wrong_shape")
+
+        # P13: NaN coordinate in Composite
+        cv_nan = list(cv0)
+        cv_nan[0] = (float("nan"), cv_nan[0][1], cv_nan[0][2])
+        p_comp_nan = os.path.join(td, "p13_comp.g3tb")
+        write_g3tb(p_comp_nan, cv_nan, ct0)
+        check_planted_slope("P13_nan_coord_composite", reg_p, p_comp_nan, catch_p, base_drec, "wrong_shape")
+
+    return {
+        "selftest_ok": True,
+        "basins_canary": {"verdict": vb, "closed_leaves": ref_b["ref_closed_leaf_count"], **bdiag},
+        "slopes_canary": slope_canary,
+        "planted_count": len(planted_results),
+        "planted": planted_results,
+    }
+
+
+def _download_one(url, dst):
+    if os.path.exists(dst) and os.path.getsize(dst) > 0:
+        return True
+    tmp = dst + ".part"
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r, open(tmp, "wb") as w:
+                while True:
+                    chunk = r.read(1 << 18)
+                    if not chunk:
+                        break
+                    w.write(chunk)
+            os.replace(tmp, dst)
+            return True
+        except Exception:
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            if attempt == 3:
+                return False
+            time.sleep(2 ** attempt)
+    return False
+
+
+def cmd_fetch(args):
+    cases_path = os.path.join(args.data_dir, "cases_terrain.jsonl")
+    tiles_dir = os.path.join(args.data_dir, "tiles")
+    os.makedirs(tiles_dir, exist_ok=True)
+    with open(cases_path, "r", encoding="utf-8") as f:
+        cases = [json.loads(line) for line in f if line.strip()]
+    if args.splits:
+        allowed = set(args.splits.split(","))
+        cases = [c for c in cases if c["split"] in allowed]
+    tile_names = sorted({c["tile_name"] for c in cases if c.get("tile_name")})
+
+    def dl(name):
+        return name, _download_one(f"{NRW_DGM1_BASE}/{name}", os.path.join(tiles_dir, name))
+
+    ok = 0
+    failed = []
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        for name, good in ex.map(dl, tile_names):
+            if good:
+                ok += 1
+            else:
+                failed.append(name)
+    print(f"Fetched {ok}/{len(tile_names)} NRW DGM1 tiles (failed: {len(failed)})")
+    return 0 if not failed else 1
+
+
+def _load_existing_rows(out_path, current_prov, expected_split=None):
+    done = set()
+    if not os.path.exists(out_path):
+        return done
+    with open(out_path, "r", encoding="utf-8") as f:
+        for lineno, line in enumerate(f, 1):
+            line = line.strip()
+            if not line:
+                continue
+            row = json.loads(line)
+            if expected_split is not None and row.get("split") != expected_split:
+                raise RuntimeError(
+                    f"Split mismatch on resume in {out_path} line {lineno}: "
+                    f"file={row.get('split')} != current={expected_split}."
+                )
+            for k in ("library_commit", "harness_sha256", "driver_sha256", "judge_cpp_sha256", "library_dll_sha256"):
+                if row.get(k) != current_prov.get(k):
+                    raise RuntimeError(
+                        f"Provenance mismatch on resume in {out_path} line {lineno} for {k}: "
+                        f"file={row.get(k)} != current={current_prov.get(k)}."
+                    )
+            done.add((row["idx"], row["mode"]))
+    return done
+
+
+def _alarm_handler(_signum, _frame):
+    raise _CaseTimeout("wall_clock_case_timeout")
+
+
+def cmd_run(args):
+    if not os.path.exists(DRIVER_DLL) or not os.path.exists(JUDGE_BIN):
+        raise RuntimeError("Driver DLL or judge binary missing; build first")
+
+    prov = _compute_provenance()
+    if not args.skip_canary:
+        sc = run_selfcheck()
+        print(f"Selfcheck + canaries OK: {sc['planted_count']} planted checks, basins + 3/3 slope canaries passed.")
+
+    cases_path = os.path.join(args.data_dir, "cases_terrain.jsonl")
+    tiles_dir = os.path.join(args.data_dir, "tiles")
+    with open(cases_path, "r", encoding="utf-8") as f:
+        cases = [json.loads(line) for line in f if line.strip()]
+    cases = [c for c in cases if c["split"] == args.split]
+    if args.limit > 0:
+        cases = cases[: args.limit]
+
+    out_path = args.out
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    done = _load_existing_rows(out_path, prov, expected_split=args.split) if args.resume else set()
+    if not args.resume and os.path.exists(out_path):
+        os.remove(out_path)
+
+    modes = args.modes.split(",") if args.modes else ALL_MODES
+    driver_to = args.driver_timeout
+    judge_to = args.judge_timeout
+
+    t_start = time.perf_counter()
+    completed = 0
+    with open(out_path, "a", encoding="utf-8") as out_f, tempfile.TemporaryDirectory(prefix="g3tb_run_") as td:
+        for c in cases:
+            idx = c["idx"]
+            if all((idx, m) in done for m in modes):
+                completed += len(modes)
+                continue
+
+            patch = None
+            patch_err = ""
+            if c["tile_name"] is None:
+                patch = make_synthetic_stress_patch(c["kind"])
+            else:
+                tif_path = os.path.join(tiles_dir, c["tile_name"])
+                if not os.path.exists(tif_path):
+                    patch_err = "tile_missing"
+                else:
+                    patch, patch_err = load_geotiff_patch(tif_path, PATCH_CELLS, c.get("quantize_step", 0.0))
+
+            tin_path = os.path.join(td, f"tin_{idx}.g3tb")
+            z_min = z_max = None
+            if patch is not None:
+                verts, tris = build_grid_tin(patch["z_rows"], patch["x0"], patch["y0"], patch["step"])
+                write_g3tb(tin_path, verts, tris)
+                flat_zs = [z for row in patch["z_rows"] for z in row]
+                z_min, z_max = min(flat_zs), max(flat_zs)
+
+            for mode in modes:
+                if (idx, mode) in done:
+                    completed += 1
+                    continue
+
+                dto = False
+                dcr = False
+                jfail = False
+                drec = None
+                jrec = None
+                d_wall_ms = 0.0
+                j_wall_ms = 0.0
+                err_msg = patch_err if patch is None else ""
+                verdict = "not_judged"
+                detail = ""
+                extra_diag = {}
+
+                if patch is not None:
+                    old_handler = None
+                    in_judge_phase = False
+                    case_budget = int(math.ceil(driver_to + judge_to + 15.0))
+                    try:
+                        if hasattr(signal, "SIGALRM"):
+                            old_handler = signal.signal(signal.SIGALRM, _alarm_handler)
+                            signal.alarm(case_budget)
+
+                        if mode == "basins":
+                            out_bjson = os.path.join(td, f"basins_{idx}.json")
+                            d_short, d_wall_ms, dto, dcr, derr = _run_subprocess_json(
+                                ["dotnet", DRIVER_DLL, "basins", tin_path, out_bjson], driver_to
+                            )
+                            if derr:
+                                err_msg = derr
+                            if not dto and not dcr:
+                                if os.path.exists(out_bjson):
+                                    with open(out_bjson, "r", encoding="utf-8") as bf:
+                                        drec = json.load(bf)
+                                else:
+                                    drec = d_short
+                                in_judge_phase = True
+                                jrec, j_wall_ms, jto, jcr, jerr = _run_subprocess_json(
+                                    [JUDGE_BIN, "basins", tin_path], judge_to
+                                )
+                                if jto or jcr or not jrec:
+                                    jfail = True
+                                    err_msg = "judge_timeout" if jto else (jerr or "judge_failed")
+                        else:
+                            spec = build_slope_spec(patch, mode, local_frame=c.get("local_frame", True))
+                            spec_p = os.path.join(td, f"spec_{idx}_{mode}.json")
+                            reg_p = os.path.join(td, f"reg_{idx}_{mode}.g3tb")
+                            comp_p = os.path.join(td, f"comp_{idx}_{mode}.g3tb")
+                            catch_p = os.path.join(td, f"catch_{idx}_{mode}.bin")
+                            for p_rm in (reg_p, comp_p, catch_p):
+                                if os.path.exists(p_rm):
+                                    os.remove(p_rm)
+                            with open(spec_p, "w", encoding="utf-8") as sf:
+                                json.dump(spec, sf)
+                            drec, d_wall_ms, dto, dcr, derr = _run_subprocess_json(
+                                ["dotnet", DRIVER_DLL, "slope", tin_path, spec_p, reg_p, comp_p, catch_p], driver_to
+                            )
+                            if derr:
+                                err_msg = derr
+                            if not dto and not dcr and isinstance(drec, dict) and drec.get("ok") and drec.get("status") == "Success" and drec.get("is_complete") is True:
+                                in_judge_phase = True
+                                if not (os.path.exists(reg_p) and os.path.exists(comp_p) and os.path.exists(catch_p)):
+                                    jfail = True
+                                    err_msg = "missing_slope_outputs"
+                                else:
+                                    jrec, j_wall_ms, jto, jcr, jerr = _run_subprocess_json(
+                                        [
+                                            JUDGE_BIN, "slope", tin_path, reg_p, comp_p, catch_p,
+                                            repr(drec["used_origin_x"]), repr(drec["used_origin_y"]), repr(spec["slope_ratio"]),
+                                        ],
+                                        judge_to,
+                                    )
+                                    if jto or jcr or not jrec:
+                                        jfail = True
+                                        err_msg = "judge_timeout" if jto else (jerr or "judge_failed")
+                    except _CaseTimeout:
+                        if in_judge_phase:
+                            jfail = True
+                            err_msg = "wall_clock_judge_timeout"
+                        else:
+                            dto = True
+                            err_msg = "wall_clock_case_timeout"
+                    finally:
+                        if hasattr(signal, "SIGALRM"):
+                            signal.alarm(0)
+                            if old_handler is not None:
+                                signal.signal(signal.SIGALRM, old_handler)
+
+                if mode == "basins":
+                    verdict, detail, extra_diag = classify_basins_verdict(
+                        drec, jrec, timed_out=dto, crashed=dcr, patch_failed=(patch is None), judge_failed=jfail
+                    )
+                else:
+                    verdict, detail, extra_diag = classify_slope_verdict(
+                        drec, jrec, tolerance=0.05, timed_out=dto, crashed=dcr, patch_failed=(patch is None), judge_failed=jfail
+                    )
+
+                # Store compact summary row (omit huge closed_nodes array in JSONL rows)
+                row = {
+                    "idx": idx,
+                    "split": c["split"],
+                    "kind": c["kind"],
+                    "tile_id": c["tile_name"].replace(".tif", "") if c.get("tile_name") else c["kind"],
+                    "quantize_step": c.get("quantize_step", 0.0),
+                    "local_frame": c.get("local_frame", True),
+                    "mode": mode,
+                    "verdict": verdict,
+                    "detail": detail,
+                    "z_min": round(z_min, 4) if z_min is not None else None,
+                    "z_max": round(z_max, 4) if z_max is not None else None,
+                    "relief_m": round(z_max - z_min, 4) if (z_min is not None and z_max is not None) else None,
+                    "elapsed_ms": round(drec["elapsed_ms"], 3) if isinstance(drec, dict) and _is_finite_number(drec.get("elapsed_ms")) else round(d_wall_ms, 3),
+                    "driver_wall_ms": round(d_wall_ms, 3),
+                    "judge_wall_ms": round(j_wall_ms, 3),
+                    "status": drec.get("status") if isinstance(drec, dict) else None,
+                    "error": err_msg if err_msg else None,
+                }
+                if mode == "basins":
+                    if isinstance(drec, dict):
+                        for k in ("leaf_count", "closed_node_count", "closed_leaf_count", "total_closed_leaf_capacity"):
+                            row[f"drv_{k}"] = drec.get(k)
+                    if isinstance(jrec, dict):
+                        for k in ("ref_leaf_count", "ref_closed_node_count", "ref_closed_leaf_count", "ref_total_closed_leaf_capacity", "n_flats_gt1", "max_flat_size"):
+                            row[k] = jrec.get(k)
+                else:
+                    if isinstance(drec, dict):
+                        for k in (
+                            "is_complete", "local_frame_fallback", "coordinate_ratio", "used_toe_lowering",
+                            "max_slope_ratio", "cut_volume", "fill_volume", "volume", "piece_vol_sum", "attempts",
+                        ):
+                            row[f"drv_{k}"] = drec.get(k)
+                    if isinstance(jrec, dict):
+                        for k in (
+                            "reg_n_tris", "comp_n_tris", "inverted_slope_tris", "steep_slope_tris",
+                            "max_slope_ratio_vs_spec", "n_catch_pts", "max_catch_terrain_err",
+                            "inverted_comp_tris", "xy_overlap_pairs", "area2d_rel_err",
+                            "ref_cut_vol", "ref_fill_vol",
+                        ):
+                            row[k] = jrec.get(k)
+                row.update(extra_diag)
+                row.update(prov)
+                out_f.write(json.dumps(row, separators=(",", ":")) + "\n")
+                out_f.flush()
+                completed += 1
+
+            if os.path.exists(tin_path):
+                os.remove(tin_path)
+
+            if (completed % (len(modes) * 10) == 0) or (idx == cases[-1]["idx"]):
+                dt = time.perf_counter() - t_start
+                print(f"[{args.split}] completed {completed}/{len(cases)*len(modes)} runs in {dt:.1f}s (last idx={idx}, tile={c.get('tile_name') or c['kind']})")
+
+    print(f"Done: {completed} rows written to {out_path} in {time.perf_counter() - t_start:.1f}s")
+    return 0
+
+
+def wilson_ci(k, n, z=1.959963984540054):
+    if n <= 0:
+        return 0.0, 0.0
+    p = k / n
+    denom = 1.0 + (z * z) / n
+    center = (p + (z * z) / (2.0 * n)) / denom
+    half = (z * math.sqrt((p * (1.0 - p) + (z * z) / (4.0 * n)) / n)) / denom
+    return max(0.0, center - half), min(1.0, center + half)
+
+
+def _median(vals):
+    if not vals:
+        return float("nan")
+    s = sorted(vals)
+    m = len(s)
+    return s[m // 2] if m % 2 == 1 else 0.5 * (s[m // 2 - 1] + s[m // 2])
+
+
+def cmd_report(args):
+    with open(args.rows, "r", encoding="utf-8") as f:
+        rows = [json.loads(l) for l in f if l.strip()]
+    if not rows:
+        print("No rows found.")
+        return 1
+    commits = sorted({r.get("library_commit", "?") for r in rows})
+    hashes = sorted({r.get("harness_sha256", "?")[:12] for r in rows})
+    print(f"Rows: {len(rows)} | library_commit={commits} | harness_sha256={hashes}")
+
+    by_mode = {}
+    for r in rows:
+        by_mode.setdefault(r["mode"], []).append(r)
+
+    verdicts_order = [
+        "right", "refused", "wrong_basins", "wrong_slope_angle",
+        "wrong_toe_or_catch", "wrong_volume", "wrong_shape",
+        "timeout", "crash", "not_judged",
+    ]
+    print("\n| Mode | Right | 95% Wilson CI | Ref | W.Basin | W.Angle | W.Catch | W.Vol | W.Shape | TO | Crash | NJ | Med ms | Max ms |")
+    print("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    for mode in ALL_MODES:
+        mrows = by_mode.get(mode, [])
+        if not mrows:
+            continue
+        n = len(mrows)
+        vc = {v: sum(1 for r in mrows if r["verdict"] == v) for v in verdicts_order}
+        rc = vc["right"]
+        lo, hi = wilson_ci(rc, n)
+        times = [r["elapsed_ms"] for r in mrows if _is_finite_number(r.get("elapsed_ms"))]
+        print(
+            f"| `{mode}` | {rc}/{n} ({100.0*rc/n:.1f}%) | [{100*lo:.1f}%, {100*hi:.1f}%] | "
+            f"{vc['refused']} | {vc['wrong_basins']} | {vc['wrong_slope_angle']} | {vc['wrong_toe_or_catch']} | "
+            f"{vc['wrong_volume']} | {vc['wrong_shape']} | {vc['timeout']} | {vc['crash']} | {vc['not_judged']} | "
+            f"{_median(times):.1f} | {max(times) if times else 0:.1f} |"
+        )
+
+    slow_20 = [r for r in rows if _is_finite_number(r.get("elapsed_ms")) and r["elapsed_ms"] > 20000.0]
+    print(f"\nRuns > 20 s: {len(slow_20)}/{len(rows)}")
+    for r in sorted(rows, key=lambda x: x.get("elapsed_ms") or 0.0, reverse=True)[:8]:
+        print(
+            f"  slow: idx={r['idx']} kind={r['kind']} mode={r['mode']} {r['elapsed_ms']:.1f} ms "
+            f"verdict={r['verdict']} ({r['detail']}) relief={r.get('relief_m')}"
+        )
+
+    non_right = [r for r in rows if r["verdict"] != "right"]
+    print(f"\nNon-right rows ({len(non_right)}/{len(rows)}):")
+    for r in non_right[:30]:
+        print(
+            f"  idx={r['idx']} tile={r['tile_id']} kind={r['kind']} mode={r['mode']} "
+            f"verdict={r['verdict']} detail={r['detail']} status={r.get('status')} relief={r.get('relief_m')} ({r.get('elapsed_ms')} ms)"
+        )
+    return 0
+
+
+def build_parser():
+    p = argparse.ArgumentParser(
+        description="Independent real-data benchmark harness for gs.TerrainBasins and gs.TerrainSlopeDesign "
+        "(Group C of #3423, G2). Reports rates with 95%% Wilson intervals, shape/volume fidelity, and runtimes."
+    )
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    p_plan = sub.add_parser("plan", help="Plan deterministic pilot (10), unseen main (100), and stress (20) terrain cases.")
+    p_plan.add_argument("--data-dir", required=True)
+    p_plan.add_argument("--seed", type=int, default=SEED_TERRAIN)
+
+    p_fetch = sub.add_parser("fetch", help="Download planned NRW DGM1 GeoTIFF tiles into <data-dir>/tiles.")
+    p_fetch.add_argument("--data-dir", required=True)
+    p_fetch.add_argument("--splits", default="pilot,main,stress")
+
+    sub.add_parser("selfcheck", help="Run C++ selftest, basins + 3/3 slope canaries, and 13 planted judge checks.")
+
+    p_run = sub.add_parser("run", help="Run terrain basins & slopes benchmark on a planned split.")
+    p_run.add_argument("--data-dir", required=True)
+    p_run.add_argument("--split", choices=["pilot", "main", "stress"], required=True)
+    p_run.add_argument("--out", required=True)
+    p_run.add_argument("--modes", default=",".join(ALL_MODES))
+    p_run.add_argument("--driver-timeout", type=float, default=DEFAULT_DRIVER_TIMEOUT_S)
+    p_run.add_argument("--judge-timeout", type=float, default=DEFAULT_JUDGE_TIMEOUT_S)
+    p_run.add_argument("--resume", action="store_true")
+    p_run.add_argument("--skip-canary", action="store_true")
+    p_run.add_argument("--limit", type=int, default=0)
+
+    p_rep = sub.add_parser("report", help="Summarize JSONL results with 95%% Wilson intervals and failure breakdown.")
+    p_rep.add_argument("--rows", required=True)
+    return p
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.cmd == "plan":
+        out, n_cat, n_cases = plan_cases(args.data_dir, args.seed)
+        print(f"Planned {n_cases} cases -> {out} (catalog={n_cat}, seed={args.seed})")
+        return 0
+    if args.cmd == "fetch":
+        return cmd_fetch(args)
+    if args.cmd == "selfcheck":
+        res = run_selfcheck()
+        print(json.dumps(res, indent=2))
+        return 0
+    if args.cmd == "run":
+        return cmd_run(args)
+    if args.cmd == "report":
+        return cmd_report(args)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
