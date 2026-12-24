@@ -63,8 +63,8 @@ namespace gs
 
         /// <summary>
         /// The other components are loose triangles that enclose nothing: the check for lost parts asks for none of them (parts of fewer than MeshRobustRepairLostParts.MinTriangles triangles,
-        /// else it would refuse the result without them), and none bounds a solid. A body stored as separate triangles with cracks between them is one: its winding number is near 1 on the inner
-        /// side of its triangles
+        /// else it would refuse the result without them), and none bounds a solid. A body stored as separate triangles with cracks between them does: most rays from the inner side of its
+        /// triangles meet others. (Not its winding number: triangles that face the wrong way cancel in it)
         /// </summary>
         public static bool AreLooseTriangles(DMesh3 rest)
         {
@@ -74,16 +74,29 @@ namespace gs
             if (MeshRobustRepairLostParts.Parts(rest, out skipped) != null || skipped == "one part")
                 return false;
             var tree = new DMeshAABBTree3(rest, true);
+            Vector3d[] rays = MeshRobustRepairWrapVolume.directions();
             foreach (int t in rest.TriangleIndices()) {
                 Vector3d n = rest.GetTriNormal(t), c = rest.GetTriCentroid(t);
                 double step = 1e-4 * Math.Sqrt(rest.GetTriArea(t));
-                if (n.LengthSquared > 0.5 && step > 0 && (Math.Abs(tree.FastWindingNumber(c + step * n)) > SolidWinding || Math.Abs(tree.FastWindingNumber(c - step * n)) > SolidWinding))
-                    return false;
+                if (!(n.LengthSquared > 0.5 && step > 0))
+                    continue;
+                for (int side = -1; side <= 1; side += 2) {
+                    int all = 0, hits = 0;
+                    foreach (Vector3d d in rays) {
+                        if (!(side * d.Dot(n) > 0))
+                            continue;
+                        ++all;
+                        if (tree.FindNearestHitTriangle(new Ray3d(c + side * step * n, d)) != DMesh3.InvalidID)
+                            ++hits;
+                    }
+                    if (hits > EnclosedShare * all)
+                        return false;
+                }
             }
             return true;
         }
-        // (beside a single triangle it is 1/2)
-        const double SolidWinding = 0.75;
+        // of the rays that leave a triangle on one side. (Beside a single triangle or a flat sheet it is 0; in a box of triangles shrunk to 0.7 of their size it is about 1/2)
+        const double EnclosedShare = 0.35;
 
         // closed boxes: touching boxes meet (AxisAlignedBox3d.Intersects is strict)
         static bool Meets(AxisAlignedBox3d a, AxisAlignedBox3d b)

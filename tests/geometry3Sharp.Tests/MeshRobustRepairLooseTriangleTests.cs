@@ -84,14 +84,16 @@ namespace geometry3Sharp.Tests
         }
 
         // a body stored as separate triangles with cracks is no loose triangles: it stays a body, and so does an open box beside a loose triangle
-        [Fact]
-        public void ABodyOfSeparateTriangles_IsKept()
+        // also where every other triangle faces the wrong way (in its winding number they cancel)
+        [Theory]
+        [InlineData(0.98, false)] [InlineData(0.99, true)]
+        public void ABodyOfSeparateTriangles_IsKept(double size, bool turned)
         {
             DMesh3 cube = Box(new Vector3d(20, 0, 0), 3, 2), m = Box(Vector3d.Zero, 5);
             foreach (int t in cube.TriangleIndices()) {
                 Vector3d c = cube.GetTriCentroid(t);
                 Index3i tv = cube.GetTriangle(t);
-                m.AppendTriangle(m.AppendVertex(c + 0.98 * (cube.GetVertex(tv.a) - c)), m.AppendVertex(c + 0.98 * (cube.GetVertex(tv.b) - c)), m.AppendVertex(c + 0.98 * (cube.GetVertex(tv.c) - c)));
+                m.AppendTriangle(m.AppendVertex(c + size * (cube.GetVertex(tv.a) - c)), m.AppendVertex(c + size * (cube.GetVertex(turned && t % 2 == 1 ? tv.c : tv.b) - c)), m.AppendVertex(c + size * (cube.GetVertex(turned && t % 2 == 1 ? tv.b : tv.c) - c)));
             }
             var r = new MeshRobustRepair(m) { SolidifyResolution = 48 };
             Assert.True(r.Apply(), r.ResultReason);
