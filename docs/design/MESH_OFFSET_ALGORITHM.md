@@ -351,7 +351,8 @@ The numbers are those of the tree bit for bit. For several triangles at exactly 
 many of them a search tests hundreds of boxes and triangles that are far away. The tree then also keeps, for each box and triangle, the smallest and largest value along the six face
 diagonals and four space diagonals of a cube, and leaves out what is farther along one of them. Compared with a margin above the rounding of the values and of the squared distances, so
 the nearest triangle and the side of a point are those of the search without them, bit for bit. In the walk for the lower bound the margin is 0.1 %: the bound computed for a needle can
-lie some 1e-4 below its distance, and leaving the needle out would give another number. That margin is measured, not proven; a needle beyond it could only make the certificate tighter.
+lie some 1e-4 below its distance, and leaving the needle out would give another number. That margin is measured, not proven: for extremely thin
+needles the certificate can differ slightly (0.014 % of 2.9 million bounds on needles made for it), nearly always tighter, and it stays valid.
 
 On ordinary meshes the comparisons cost more than they save (up to 1.9 times the time per question). `Compute()` therefore counts, at 256 points at the offset distance, the boxes and
 triangles that a search visits, and uses the bounds only from 100 visits on and if they halve them. They help only where the triangles run near one of the directions.

@@ -201,7 +201,7 @@ namespace g3
 
         /// <summary>
         /// DoTraversal without the boxes and triangles that are certainly farther from p than the root of reachSq(), by a thousandth: the lower bound that the band certificate
-        /// computes for a needle can be some 1e-4 below its distance, and leaving that one out would change the certificate (it would be tighter, not wrong).
+        /// computes for a needle can be some 1e-4 below its distance (more for an extremely thin one), and leaving that one out can change the certificate slightly. It stays valid.
         /// reachSq may fall during the search. Needs the bounds
         /// </summary>
         internal void DoTraversalNear(TreeTraversal traversal, Vector3d p, Func<double> reachSq)
