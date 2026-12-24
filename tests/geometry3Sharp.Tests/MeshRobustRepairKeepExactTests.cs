@@ -386,19 +386,32 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshRobustRepair.HollowFilled, r.ResultReason);
             Assert.False(r.ExactKeptOnLoss);
         }
-        static DMesh3 BoxesWithSmallHollows(int seed)
+        // ... and none in exchange for another one: here the exact result fills a hollow space that is six times as large as the one the grid's result fills
+        [Fact]
+        public void BoxesWithSmallHollows_OneFilledInExchangeForAnother_IsRefused()
+        {
+            DMesh3 m = BoxesWithSmallHollows(1030);
+            MeshEditor.Append(m, BoxesWithSmallHollows(1190, new Vector3d(3.2, 0, 0)));
+            MeshEditor.Append(m, BoxesWithSmallHollows(1066, new Vector3d(-3.2, 0, 0)));
+            var r = new MeshRobustRepair(m) { KeepExactOnLoss = true, RefuseFilledHollows = false, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.False(r.ExactKeptOnLoss);
+        }
+        // at: only the boxes with the hollow spaces, there
+        static DMesh3 BoxesWithSmallHollows(int seed, Vector3d? at = null)
         {
             var rnd = new Random(seed);
             Func<double, double> within = q => q * (2 * rnd.NextDouble() - 1);
             DMesh3 m = Torn(Box(Vector3d.Zero, 1, 2 + seed % 3), 0.1 + 0.25 * rnd.NextDouble(), rnd);
-            Action<Vector3d, double> hollow = (at, half) => {
-                DMesh3 wall = Box(at, half, 1);
+            if (at.HasValue) m = new DMesh3();
+            Action<Vector3d, double> hollow = (center, half) => {
+                DMesh3 wall = Box(center, half, 1);
                 wall.ReverseOrientation();
                 MeshEditor.Append(m, wall);
             };
             int bodies = 1 + rnd.Next(3);
             for (int b = 0; b < bodies; ++b) {
-                var c = new Vector3d(within(1.2), within(1.2), within(1.2));
+                Vector3d c = (at ?? Vector3d.Zero) + new Vector3d(within(1.2), within(1.2), within(1.2));
                 double size = .2 + .3 * rnd.NextDouble();
                 MeshEditor.Append(m, Box(c, size, 1));
                 for (int k = 0; k < 4; ++k) {
