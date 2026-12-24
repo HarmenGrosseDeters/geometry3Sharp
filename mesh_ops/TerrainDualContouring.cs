@@ -319,7 +319,6 @@ namespace gs
 
 
         int cid(int i, int j) { return i + NX * j; }
-        Vector3d to_world(Vector3d local) { return local + origin; }
 
         // top surface hit of a vertical ray at world (x,y): local point and upward normal
         bool sample(double x, double y, out Vector3d p, out Vector3d n)
