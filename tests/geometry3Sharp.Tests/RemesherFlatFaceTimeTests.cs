@@ -1,4 +1,6 @@
 using System;
+using System.Reflection;
+using System.Threading;
 using g3;
 using gs;
 using Xunit;
@@ -8,9 +10,13 @@ namespace geometry3Sharp.Tests
     /// <summary> Remesher.MaxDeviation on flat faces of many triangles takes no more than a few times the remeshing without it (#3755) </summary>
     public class RemesherFlatFaceTimeTests
     {
-        /// <summary> A turned box of 14,700 triangles with edges 8 times as long: about 10 s before. Stopped after 3 s, it must have finished all passes before </summary>
+        /// <summary>
+        /// A turned box of 14,700 triangles with edges 8 times as long: about 10 s before. The remeshing is cancelled once it has tested 2 million
+        /// triangles of the input in its searches for the nearest one, a count of the work that does not depend on the machine
+        /// (263,000 with the flat regions, 42 million without)
+        /// </summary>
         [Fact]
-        public void BoxOfManyCells_RemeshesInTime()
+        public void BoxOfManyCells_RemeshesWithFewDistanceTests()
         {
             var g = new GridBox3Generator() { EdgeVertices = 36 };
             g.Generate();
@@ -31,11 +37,17 @@ namespace geometry3Sharp.Tests
                     constraints.SetOrUpdateEdgeConstraint(e, new EdgeConstraint(EdgeRefineFlags.NoFlip));
             }
             r.SetExternalConstraints(constraints);
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            r.Progress = new ProgressCancel(() => sw.Elapsed.TotalSeconds > 3);
+            // count in the tree of the deviation reference (private: made here as the first pass makes it)
+            r.SetDeviationReference(input);
+            const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(Remesher).GetMethod("ensure_deviation_reference", Private).Invoke(r, null);
+            var counted = (DMeshAABBTree3)typeof(Remesher).GetField("deviationTree", Private).GetValue(r);
+            long tested = 0;
+            counted.TriangleFilterF = t => { Interlocked.Increment(ref tested); return true; };
+            r.Progress = new ProgressCancel(() => Interlocked.Read(ref tested) > 2000000);
             for (int pass = 0; pass < 7; ++pass)
                 r.BasicRemeshPass();
-            Assert.True(sw.Elapsed.TotalSeconds < 3, $"{sw.Elapsed.TotalSeconds:F1} s");
+            Assert.True(tested > 0 && tested <= 2000000, $"{tested} distance tests");
             Assert.True(m.IsClosed() && m.CheckValidity(eFailMode: FailMode.ReturnOnly) && m.TriangleCount < 1000, $"{m.TriangleCount}");
             var tree = new DMeshAABBTree3(input, true);
             foreach (int t in m.TriangleIndices()) {
