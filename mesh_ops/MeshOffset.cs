@@ -252,6 +252,14 @@ namespace gs
         /// <summary> ms per phase of the last Compute() </summary>
         public Dictionary<string, long> PhaseMilliseconds = new Dictionary<string, long>();
 
+        /// <summary>
+        /// solid parts that Mesh stores with both sides of every triangle (files made for renderers have them, #3729) cancel to nothing in the winding number. true (default): the operation uses a copy
+        /// with the side that faces out of each such part, as SolidBooleanPipeline.DoubledPartsMode does. false: the mesh as given
+        /// </summary>
+        public bool ReadOneSide = true;
+        /// <summary> the parts of Mesh that are stored with both sides, or null if there are none. With UnclearSides look at the result: it was a guess what is solid there </summary>
+        public SolidBooleanDoubledInput DoubledInput { get; private set; }
+
         public MeshOffset(DMesh3 mesh, double distance)
         {
             Mesh = mesh; Distance = distance;
@@ -288,8 +296,15 @@ namespace gs
             bool yes = false;
             Func<bool> kept = () => { if (!yes && asked()) yes = true; return yes; };
             CancelF = kept;
+            DMesh3 given = Mesh;
+            var read = new DoubledPartsReading(given, ReadOneSide);
+            DoubledInput = read.Doubled;
+            Mesh = read.Mesh;
             try { return compute_all(); }
-            finally { if (CancelF == kept) CancelF = asked; }
+            finally {
+                Mesh = given;
+                if (CancelF == kept) CancelF = asked;
+            }
         }
 
         bool compute_all()
@@ -311,7 +326,8 @@ namespace gs
             double ad = Math.Abs(Distance);
             bool finer = CellSize > 0 ? CellSize < 0.5 * ad : RelativeCellSize < 0.5;
             if (!finer || !(RelativeCellSize > 0 || CellSize > 0)) return false;
-            var o = new MeshOffset(new DMesh3(Mesh), Distance) {
+            var o = new MeshOffset(new DMesh3(Mesh), Distance) {      // (Mesh is read already)
+                ReadOneSide = false,
                 CellSize = 0, RelativeCellSize = 0.5, BandTolerance = BandTolerance, MaxBandSplitDepth = MaxBandSplitDepth, ExtraCertifyDepth = ExtraCertifyDepth,
                 MaxGridNodes = MaxGridNodes, MaxStoredNodes = MaxStoredNodes, MaxStoredNodesForRetry = MaxStoredNodesForRetry, MaxCellRefinements = MaxCellRefinements,
                 MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF,
@@ -335,7 +351,8 @@ namespace gs
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             double tol = (BandTolerance > 0) ? BandTolerance : 0.5 * UsedCellSize;
-            var o = new MeshOffset(new DMesh3(Mesh), Distance) {
+            var o = new MeshOffset(new DMesh3(Mesh), Distance) {      // (Mesh is read already)
+                ReadOneSide = false,
                 CellSize = CellSize > 0 ? 0.5 * CellSize : 0, RelativeCellSize = 0.5 * RelativeCellSize, BandTolerance = tol, MaxBandSplitDepth = MaxBandSplitDepth, ExtraCertifyDepth = ExtraCertifyDepth,
                 MaxGridNodes = MaxGridNodes, MaxStoredNodes = MaxStoredNodes, MaxStoredNodesForRetry = MaxStoredNodesForRetry, MaxCellRefinements = MaxCellRefinements,
                 MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF, CheckMissingSurface = CheckMissingSurface, RefineMissingSurface = RefineMissingSurface, MaxMissingRefineCells = MaxMissingRefineCells };

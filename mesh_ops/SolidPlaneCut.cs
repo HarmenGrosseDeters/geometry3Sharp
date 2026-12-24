@@ -120,7 +120,7 @@ namespace gs
             var cuts = new SolidPlaneCut[origins.Count];
             var errors = new Exception[cuts.Length];
             // (what the mesh stores with both sides is the same for every plane)
-            var read = new Lazy<Reading>(() => new Reading(mesh, true));
+            var read = new Lazy<DoubledPartsReading>(() => new DoubledPartsReading(mesh, true));
             Action<int> one = (i) => {
                 try {
                     cuts[i] = new SolidPlaneCut(mesh, origins[i], normals[i]) { ComputeRemoved = computeRemoved, reading = read };
@@ -165,26 +165,14 @@ namespace gs
             UsedVanishing = false;
         }
 
-        // Mesh as the cut takes it: the mesh itself, or a copy with one side of its doubled parts
-        sealed class Reading
-        {
-            public readonly DMesh3 Mesh;
-            public readonly SolidBooleanDoubledInput Doubled;
-            public Reading(DMesh3 mesh, bool oneSide)
-            {
-                DoubledParts parts = mesh == null ? null : DoubledParts.Find(mesh, SolidBooleanPipeline.DoubledMaxOpenShare);
-                Doubled = parts == null ? null : SolidBooleanPipeline.DoubledEntry(0, parts, oneSide && parts.Any);
-                Mesh = Doubled != null && Doubled.ReadOneSide ? parts.OneSide(mesh) : mesh;
-            }
-        }
-        Lazy<Reading> reading;      // (CutEach: one for all planes)
+        Lazy<DoubledPartsReading> reading;      // (CutEach: one for all planes)
 
         /// <summary> compute the halves; true for Status Success </summary>
         public bool Compute()
         {
             reset();
             DMesh3 given = Mesh;
-            Reading read = reading != null ? reading.Value : new Reading(given, ReadOneSide);
+            DoubledPartsReading read = reading != null ? reading.Value : new DoubledPartsReading(given, ReadOneSide);
             DoubledInput = read.Doubled;
             Mesh = read.Mesh;
             try {
