@@ -10,13 +10,13 @@ namespace gs
         /// Closed parts of a file that are inside out while the file as a whole is not (#3729, web pair 408: a small mirrored copy of a foot under a body). Alone in space such a part has the
         /// winding number -1, so a boolean loses it, and where it reaches into another part it takes a dent out of that one. A wall of a hollow space runs the same way, but has the solid around
         /// it: the winding number in it is 0. So points inside the part decide: it is turned if most of them have a negative winding number in the whole file. A part with another part in
-        /// it is not turned, because the two belong together (a solid with its hollow space, both turned), unless that one is a closed solid that is inside out too. And if a part would cancel one
-        /// that stays as it is where the two overlap, none is turned
+        /// it is not turned, because the two belong together (a solid with its hollow space, both turned), unless that one is a closed solid that is inside out too. And a part that would cancel
+        /// one that stays as it is, where the two overlap, stays too: both are solid as they are there (winding number -2)
         /// </summary>
         internal static class TurnedParts
         {
             /// <summary> the points taken in a part, each under a random point of its surface </summary>
-            internal const int Samples = 256;
+            internal const int Samples = 64;
             /// <summary> a part with less volume than this share of its area to the power of 1.5 is flat: there is nothing to turn </summary>
             const double Flat = 1e-9;
 
@@ -36,33 +36,42 @@ namespace gs
                     boxes[k] = AxisAlignedBox3d.Empty;
                     foreach (int t in parts[k])
                         boxes[k].Contain(mesh.GetTriBounds(t));
-                    volumes[k] = VolumeOf(mesh, parts[k], boxes[k].Center);
+                    volumes[k] = VolumeOf(mesh, parts[k]);
                     all += volumes[k];
                     any |= volumes[k] < 0;
                 }
                 // (a file that is inside out as a whole is turned as a whole, by the repair)
                 if (any == false || !(all > 0))
                     return null;
-                List<List<int>> turn = null;
-                var points = new List<Vector3d>();
+                var turn = new List<int>();
+                var overlaps = new List<List<Vector3d>>();
                 ResultCheck.WindingNumber file = null;
                 for (int k = 0; k < parts.Count; ++k) {
                     if (!(volumes[k] < 0) || IsFlat(mesh, parts[k], -volumes[k]) || !IsClosed(mesh, vid, parts[k]) || HoldsAnother(mesh, vid, parts, volumes, boxes, k))
                         continue;
                     file = file ?? new ResultCheck.WindingNumber(new DMesh3(mesh));
-                    if (MostlyNegative(mesh, parts[k], file, points) == false)
+                    var overlap = new List<Vector3d>();
+                    if (MostlyNegative(mesh, parts[k], file, overlap) == false)
                         continue;
-                    (turn = turn ?? new List<List<int>>()).Add(parts[k]);
+                    turn.Add(k);
+                    overlaps.Add(overlap);
+                }
+                // (a part that stays can be the reason for the next one to stay)
+                while (overlaps.Exists(o => o.Count > 0)) {
+                    var after = new ResultCheck.WindingNumber(Turned(mesh, turn.ConvertAll(k => parts[k])));
+                    bool stays = false;
+                    for (int i = turn.Count - 1; i >= 0; --i)
+                        if (overlaps[i].Exists(p => Math.Abs(after.At(p)) < 0.5)) {
+                            turn.RemoveAt(i);
+                            overlaps.RemoveAt(i);
+                            stays = true;
+                        }
+                    if (stays == false)
+                        break;
+                }
+                foreach (int k in turn)
                     volume -= volumes[k];
-                }
-                if (turn == null)
-                    return null;
-                var after = new ResultCheck.WindingNumber(Turned(mesh, turn));
-                if (points.Exists(p => Math.Abs(after.At(p)) < 0.5)) {
-                    volume = 0;
-                    return null;
-                }
-                return turn;
+                return turn.Count == 0 ? null : turn.ConvertAll(k => parts[k]);
             }
 
             /// <summary> a copy of the mesh with these parts turned; every triangle keeps its id </summary>
@@ -83,9 +92,13 @@ namespace gs
                 return volume <= Flat * area * Math.Sqrt(area);
             }
 
-            static double VolumeOf(DMesh3 m, List<int> part, Vector3d c)
+            // (over the mean of the corners, so that the volume of an open part does not depend on how the file is turned)
+            static double VolumeOf(DMesh3 m, List<int> part)
             {
                 double v = 0;
+                Vector3d c = Vector3d.Zero;
+                foreach (int t in part)
+                    c += m.GetTriCentroid(t) / part.Count;
                 foreach (int t in part) {
                     Index3i i = m.GetTriangle(t);
                     v += (m.GetVertex(i.a) - c).Dot((m.GetVertex(i.b) - c).Cross(m.GetVertex(i.c) - c)) / 6;
@@ -124,23 +137,23 @@ namespace gs
                 return false;
             }
 
-            // (points: the ones with a negative winding number are added)
-            static bool MostlyNegative(DMesh3 m, List<int> part, ResultCheck.WindingNumber file, List<Vector3d> points)
+            // (overlap: gets the points where another part that is inside out is there too)
+            static bool MostlyNegative(DMesh3 m, List<int> part, ResultCheck.WindingNumber file, List<Vector3d> overlap)
             {
                 var rng = new Random(31337);
-                int inside = 0, before = points.Count;
+                int inside = 0, negative = 0;
                 for (int i = 0; i < Samples; ++i) {
                     Vector3d p = HalfWayThrough(m, part, rng);
                     if (Math.Abs(WindingOf(m, part, p)) < 0.5)
                         continue;
                     inside++;
-                    if (file.At(p) < -0.5)
-                        points.Add(p);
+                    double w = file.At(p, true);
+                    if (w < -0.5)
+                        negative++;
+                    if (w < -1.5)
+                        overlap.Add(p);
                 }
-                if (2 * (points.Count - before) > inside)
-                    return true;
-                points.RemoveRange(before, points.Count - before);
-                return false;
+                return 2 * negative > inside;
             }
 
             // from a point of the surface against the way out, half way to the next triangle, so that a wall of any thickness gets points (the part is inside out, so the normals point inward)
