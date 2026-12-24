@@ -211,6 +211,8 @@ namespace LigniteDesktop
         long _lastProcessedCutSeq;
         long _overhangRefusalSeq;
         string _stickyWheelHint = "";
+        /// <summary> why a swept cutter could not be built in the current cut step ("" if none failed) </summary>
+        string _cutterFailure = "";
 
         /// <summary>
         /// Simulation-thread half of the decoupled 60 Hz Ego architecture:
@@ -292,6 +294,7 @@ namespace LigniteDesktop
             float overhangAnchor = unit.BoomSlew;
             string simRefusal = "";
             bool cutAny = false;
+            _cutterFailure = "";
 
             if (isDown) {
                 simRefusal = "blocked: machine down";
@@ -332,7 +335,10 @@ namespace LigniteDesktop
                         runStart = runEnd;
                     }
 
-                    if (refusedOverhang) {
+                    if (_cutterFailure.Length > 0) {
+                        simRefusal = _cutterFailure;
+                        _stickyWheelHint = simRefusal;
+                    } else if (refusedOverhang) {
                         simRefusal = "blocked: face above reach / overhang (raise boom ↑ or reverse slew)";
                         _stickyWheelHint = simRefusal;
                     } else if (cutAny) {
@@ -356,7 +362,8 @@ namespace LigniteDesktop
                 simRefusal = _stickyWheelHint;
 
             unit.SetManualCuttingState(cutAny || (wheelFeedBusy && !beltFull) || (reallyFun && wheelOn), blockedDownstream: !reallyFun && (beltFull || !bridgeConnected));
-            unit.LastManualRefusalReason = reallyFun ? "" : (!string.IsNullOrEmpty(simRefusal) ? simRefusal : (pose?.LocalRefusalReason ?? ""));
+            bool silent = reallyFun && _cutterFailure.Length == 0;   // free play shows no refusals, only errors
+            unit.LastManualRefusalReason = silent ? "" : (!string.IsNullOrEmpty(simRefusal) ? simRefusal : (pose?.LocalRefusalReason ?? ""));
 
             double beltFillPct = 0.0;
             if (net != null) {
@@ -386,7 +393,7 @@ namespace LigniteDesktop
                 RemainingDigestBankM3 = remainingDigest,
                 ActiveStripBankM3 = activeStripVol,
                 CapBankPerSec = capBankPerSec,
-                SimRefusalReason = reallyFun ? "" : simRefusal
+                SimRefusalReason = silent ? "" : simRefusal
             });
 
             _lastSpeedMs = pose?.SpeedMs ?? 0f;
@@ -710,7 +717,16 @@ namespace LigniteDesktop
         {
             if (batch == null || batch.Count == 0) return;
             double? topOverride = isFunMode ? (store.ZMax + 20.0) : (double?)null;
-            g3.DMesh3 cutter = ExcavatorWheelKinematics.CoalesceSweepCutters(unit.Spec, batch, topOverride);
+            g3.DMesh3 cutter;
+            try {
+                cutter = ExcavatorWheelKinematics.CoalesceSweepCutters(unit.Spec, batch, topOverride);
+            } catch (InvalidOperationException ex) {
+                // nothing is dug for this batch; the caller shows the reason
+                totalAttempted++;
+                totalRefused++;
+                _cutterFailure = "cut failed: " + ex.Message;
+                return;
+            }
             if (cutter == null || cutter.TriangleCount < 4) return;
 
             double[] before = (double[])store.RemovedByClass.Clone();

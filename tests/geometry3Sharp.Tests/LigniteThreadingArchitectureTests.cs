@@ -46,6 +46,21 @@ namespace g3.Tests
         }
 
         [Fact]
+        public void WheelCutterUnion_ThatFails_ThrowsInsteadOfAppending()
+        {
+            // two overlapping open sheets: no closed union exists
+            static DMesh3 Sheet(double z0, double z1)
+            {
+                var m = new DMesh3();
+                int a = m.AppendVertex(new Vector3d(0, 0, z0)), b = m.AppendVertex(new Vector3d(2, 0, z1)), c = m.AppendVertex(new Vector3d(0, 2, z1));
+                m.AppendTriangle(a, b, c);
+                return m;
+            }
+            var ex = Assert.Throws<InvalidOperationException>(() => ExcavatorWheelKinematics.UnionTwoSolids(Sheet(0, 1), Sheet(1, 0)));
+            Assert.Contains("union failed", ex.Message);
+        }
+
+        [Fact]
         public void EgoKinematicsEngine_Full360MidAirSlew_AndDrive_ReadsImmutableSnapshotWithoutBlocking()
         {
             var store = MakeBenchedTerrain(upperHeightM: 28.0, faceSlopeDeg: 35.0);
