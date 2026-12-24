@@ -180,11 +180,11 @@ def summary(paths):
               ("no solid (open, inside-out or badly oriented): right is to refuse", [r for r in ok if not r["solid"]])]
     print(f"## Plane cuts on {len(rows)} random Thingi10K files\n\nWithout a row: {len(rows) - len(ok)}. Stopped at the time budget: {sum(1 for r in ok if r.get('truncated'))}.")
     for name, part in groups:
-        print(f"\n### {name}: {len(part)} models\n\n| cut | planes | right | wrong, reported as success | refused | models with a wrong result |\n|---|---|---|---|---|---|")
+        print(f"\n### {name}: {len(part)} models\n\n| cut | planes | right | wrong, reported as success | wrong, but marked | refused | models with a wrong result |\n|---|---|---|---|---|---|---|")
         for arm, title in (("plain", "`MeshPlaneCut` (one half)"), ("solid", "`SolidPlaneCut` (both halves)")):
             for label, kinds in (("ordinary", lambda k: k in ORDINARY), ("difficult", lambda k: k not in ORDINARY)):
-                n = [cell(part, arm, kinds, w) for w in ("right", "wrong", "refused")]
-                print(f"| {title} | {label}, {sum(n)} | {n[0]} | {n[1]} | {n[2]} | {sum(1 for r in part if cell([r], arm, kinds, 'wrong'))} |")
+                n = [cell(part, arm, kinds, w) for w in ("right", "wrong", "marked", "refused")]
+                print(f"| {title} | {label}, {sum(n)} | {n[0]} | {n[1]} | {n[2]} | {n[3]} | {sum(1 for r in part if cell([r], arm, kinds, 'wrong'))} |")
     print(f"\nTest points that lay on the surface: {sum(r.get('points_redrawn', 0) for r in ok)} drawn again, {sum(r.get('points_unused', 0) for r in ok)} left out, in {sum(1 for r in ok if r.get('points_redrawn'))} models.")
     solids = [r for r in ok if r["solid"]]
     if solids:
@@ -193,6 +193,9 @@ def summary(paths):
         print(f"\nOf {sum(r['cuts'] for r in solids)} cuts of solids {sum(r['exact'] for r in solids)} needed the exact boolean; {sum(r['contacts'] for r in solids)} have a half that touches itself.")
         if med:
             print(f"Time per model, median of its cuts: median {med[len(med) // 2]} ms, largest {med[-1]} ms. Slowest cuts: " + ", ".join(f"{r['id']} ({r['tris']} triangles) {r['solid_max_ms'] / 1000:.1f} s" for r in slow))
+        print(f"`MeshPlaneCut` halves that are right for the judge and marked all the same: {sum(r.get('plain_right_marked', 0) for r in solids)}.")
+        silent = [(r["id"], b) for r in solids if not r["defects"] for b in r.get("plain_unmarked", [])]
+        print(f"\n### Wrong halves of `MeshPlaneCut` without a mark, clean solids: {len(silent)}\n" + "".join(f"\n- {k}: {b}" for k, b in silent[:200]))
         bad = [(r["id"], b) for r in solids for b in r["bad"]]
         print(f"\n### Cuts of solids that are wrong or refused\n" + "".join(f"\n- {k}: {b}" for k, b in bad[:200]))
     for r in rows:

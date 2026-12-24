@@ -13,7 +13,7 @@ namespace gs
     ///   - degenerate triangles (collapse needles onto a corner or the end that keeps the volume, bounded by MaxCollapseDisplacement and by the
     ///     volume guard below; flip caps and non-collapsible needles only when the new diagonal's midpoint stays within MaxCollapseDisplacement
     ///     of the old triangle pair and the flip fits in the same per-component volume budget)
-    ///   - folded edges (flip, only if it reduces the local fold count)
+    ///   - folded edges (flip, only if it reduces the local fold count; the sharp edge of a thin wedge or gap is no fold and stays)
     ///   - bowtie vertices
     ///   - inside-out closed components that are not cavities of another component
     /// Self-intersections are not handled, and holes are not filled (it does not close a mesh).
@@ -268,7 +268,7 @@ namespace gs
                     continue;
                 if (Mesh.GetTriNormal(et.a).Dot(Mesh.GetTriNormal(et.b)) >= foldCos)
                     continue;
-                if (try_flip(eid, false))
+                if (is_sharp_edge(et.a, et.b) == false && try_flip(eid, false))
                     nFixed++;
             }
             FixedFolds += nFixed;
@@ -352,6 +352,36 @@ namespace gs
         }
 
 
+        // Is the fold between triangles t0 and t1 the sharp edge of a thin wedge (or of a thin gap), and no fault of the surface? Where a triangle is turned over, the
+        // surface runs forth, back and forth again: it is folded against its other neighbours too, and the folds bend both ways. Along the edge of a wedge they all
+        // bend the same way, and a flip there cuts the wedge off and leaves a small wall. A fold flatter than sqrt(areaEps) bends neither way
+        bool is_sharp_edge(int t0, int t1)
+        {
+            int bends = 0;
+            Index3i e0 = Mesh.GetTriEdges(t0), e1 = Mesh.GetTriEdges(t1);
+            for (int j = 0; j < 6; ++j) {
+                int eid = j < 3 ? e0[j] : e1[j - 3];
+                if (is_fold(eid, 0) == false)       // (turned by more than 90 degrees: the second fold can be a blunter one)
+                    continue;
+                int bend = fold_bend(eid);
+                if (bend == 0 || bends * bend < 0)
+                    return false;
+                bends = bend;
+            }
+            return true;
+        }
+
+        // 1: the triangles of the edge enclose material (a wedge), -1: they enclose a gap, 0: flat, no nearer to one than to the other
+        int fold_bend(int eid)
+        {
+            Index2i et = Mesh.GetEdgeT(eid), ov = Mesh.GetEdgeOpposingV(eid);
+            Vector3d p = Mesh.GetVertex(Mesh.GetEdgeV(eid).a);
+            // (the height of each opposite corner over the plane of the other triangle: the smaller one counts)
+            double h0 = Mesh.GetTriNormal(et.a).Dot(Mesh.GetVertex(ov.b) - p), h1 = Mesh.GetTriNormal(et.b).Dot(Mesh.GetVertex(ov.a) - p);
+            double h = Math.Abs(h0) < Math.Abs(h1) ? h0 : h1;
+            return Math.Abs(h) <= Math.Sqrt(areaEps) ? 0 : h < 0 ? 1 : -1;
+        }
+
         // number of folded edges among the edges of triangles t0 and t1
         int local_folds(int t0, int t1)
         {
@@ -360,15 +390,17 @@ namespace gs
             for (int j = 0; j < 3; ++j) { edges.Add(e0[j]); edges.Add(e1[j]); }
             int n = 0;
             foreach (int eid in edges) {
-                Index2i et = Mesh.GetEdgeT(eid);
-                if (et.b == DMesh3.InvalidID)
-                    continue;
-                if (Mesh.GetTriArea(et.a) < areaEps || Mesh.GetTriArea(et.b) < areaEps)
-                    continue;
-                if (Mesh.GetTriNormal(et.a).Dot(Mesh.GetTriNormal(et.b)) < foldCos)
+                if (is_fold(eid, foldCos))
                     n++;
             }
             return n;
+        }
+
+        bool is_fold(int eid, double cos)
+        {
+            Index2i et = Mesh.GetEdgeT(eid);
+            return et.b != DMesh3.InvalidID && !(Mesh.GetTriArea(et.a) < areaEps) && !(Mesh.GetTriArea(et.b) < areaEps)
+                && Mesh.GetTriNormal(et.a).Dot(Mesh.GetTriNormal(et.b)) < cos;
         }
 
 

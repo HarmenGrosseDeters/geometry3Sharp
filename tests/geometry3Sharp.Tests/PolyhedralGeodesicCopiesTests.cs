@@ -232,7 +232,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void WindowsThatAreNotJoined_StayWhole()
         {
-            var g = Limited(Strip(true)); g.MaxWindows = 0; Assert.Equal(Ok, g.Compute(new[] { 1 })); Assert.Equal((160L, 5L), (g.Windows, g.Absorbed));      // (159 windows with the piece lost)
+            var g = Limited(Strip(true)); g.MaxWindows = 0; g.UseReserve = false; Assert.Equal(Ok, g.Compute(new[] { 1 })); Assert.Equal((160L, 5L), (g.Windows, g.Absorbed));      // (159 windows with the piece lost)
         }
 
         // after a finished run every vertex has emitted with the bound for "too long" that it has at the end, or more, also after small raises (review of #3597)

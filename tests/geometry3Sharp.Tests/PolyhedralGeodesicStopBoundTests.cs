@@ -58,7 +58,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Grid(new[] { 0, 2.0803911469785455E-10, 8.502855313785568E-08, 8.521392450126797E-08, 0.6228004972070035, 1.0946645295667339, 2.15093767617198 },
                 new[] { 0, 1.5595032026212846E-10, 1.080151499488881, 1.7672476094691774, 2.450244658200604, 2.4502446583615924 }, true, true);
-            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = 10 * m.VertexCount };
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, UseReserve = false, MaxWindows = 10 * m.VertexCount };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0 }));
             Assert.True(double.IsNaN(g.Distance[23]), $"{g.Distance[23]}");
         }
