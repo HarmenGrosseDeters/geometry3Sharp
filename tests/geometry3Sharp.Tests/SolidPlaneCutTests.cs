@@ -496,6 +496,23 @@ namespace geometry3Sharp.Tests
             Assert.True(alone.Compute() && alone.IsExact);
         }
 
+        // a shell inside another that faces the same way: only the exact way merges them, and beside a face it is not needed any more. So the solid half is
+        // the one that the plane in the face gives, and the one asked for alone
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1e-12)]
+        [InlineData(5e-11)]
+        public void NestedShell_StaysInTheSolidHalf_InAndBesideTheFace(double depth)
+        {
+            DMesh3 mesh = Join(LongAndShortWalls(), Box(1, 1, 0.5, 2, 2, 1.5));
+            foreach (bool both in new[] { true, false }) {
+                var cut = new SolidPlaneCut(mesh, new Vector3d(1, 1, 2 - depth), Vector3d.AxisZ) { ComputeRemoved = both };
+                Assert.True(cut.Compute() && !cut.IsExact);
+                Assert.InRange(Volume(cut.Kept), 25 - 1e-6, 25 + 1e-6);
+                Assert.True(!both || cut.RemovedKind == HalfKind.Empty);
+            }
+        }
+
         [Fact]
         public void LayerWithACleanRemainder_IsEmpty_WithBothHalvesAndAlone()
         {
@@ -552,7 +569,14 @@ namespace geometry3Sharp.Tests
                 if (v.z == 2)
                     tilted.SetVertex(vid, new Vector3d(v.x, v.y, 2 + 1e-11 * size * (v.x - 2.5)));
             }
-            var cases = new[] { (roofs, 2.0), (tilted, 2.0), (GridTop(4), 2 - 1e-8 * size), (small, 2 - 1e-9 * size), (GridTop(4, 1e-11 * size), 2.0), (plate, 2 - 1e-12 * size) };
+            // and a steeper one: the flat part is a strip of about 1e-7 squared diagonals
+            DMesh3 strip = GridTop(4);
+            foreach (int vid in strip.VertexIndices().ToArray()) {
+                Vector3d v = strip.GetVertex(vid);
+                if (v.z == 2)
+                    strip.SetVertex(vid, new Vector3d(v.x, v.y, 2 + 1e-5 * size * (v.x - (4 - 1e-6))));
+            }
+            var cases = new[] { (roofs, 2.0), (tilted, 2.0), (strip, 2.0), (GridTop(4), 2 - 1e-8 * size), (small, 2 - 1e-9 * size), (GridTop(4, 1e-11 * size), 2.0), (plate, 2 - 1e-12 * size) };
             foreach (var (mesh, z) in cases) {
                 var cut = new SolidPlaneCut(mesh, new Vector3d(1, 1, z), Vector3d.AxisZ) { SkipFastPath = true };
                 bool ok = cut.Compute();
@@ -564,8 +588,8 @@ namespace geometry3Sharp.Tests
                 if (ok)
                     Assert.True(cut.Removed.IsSameMesh(other.Removed, true));
             }
-            // (the third is a solid, so the comparison is not of empty halves alone)
-            Assert.Equal(HalfKind.Solid, Cut(cases[2].Item1, new Vector3d(1, 1, cases[2].Item2), Vector3d.AxisZ).RemovedKind);
+            // (the fourth is a solid, so the comparison is not of empty halves alone)
+            Assert.Equal(HalfKind.Solid, Cut(cases[3].Item1, new Vector3d(1, 1, cases[3].Item2), Vector3d.AxisZ).RemovedKind);
         }
 
         [Fact]

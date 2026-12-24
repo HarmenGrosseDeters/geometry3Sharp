@@ -12,12 +12,13 @@ namespace gs
     /// Each half is first cut with <see cref="MeshPlaneCut"/> and checked, also its volume against the volume of the input on that side of the plane.
     /// Where a check fails (a plane nearly in a face, through the corners of holes, crossing or nested shells) both are computed again with
     /// <see cref="SolidBooleanPipeline"/> against a box with one face in the plane. So hollow spaces stay hollow, and shells that cross or lie inside each other
-    /// facing the same way become one solid (nonzero rule) then; the halves add up to the volume of that solid, else to the signed volume of the input.
+    /// facing the same way become one solid (nonzero rule) only then (IsExact); the halves add up to the volume of that solid, else to the signed volume of the input.
     ///
     /// Triangle groups are kept (see CutGroupID). Vertex normals, colors and UVs are kept only while IsExact is false.
     ///
     /// Parts thinner than about 1e-6 of the diagonal of the bounds beside larger ones may be dropped or deformed (the plane beside a face); a layer
-    /// of less than 1e-10 whose walls, the parts of the input triangles there, are degenerate counts as empty. Refused are an
+    /// of less than 1e-10 may count as empty: it does where its walls, the parts of the input triangles there, are partly degenerate, and the other half
+    /// is then computed again only if its own checks fail. Refused are an
     /// input that is not closed, inconsistently oriented or has an inside-out component (also a hollow that breaks through the surface may count as one; repair it first, <see cref="MeshRobustRepair"/>,
     /// or use MeshPlaneCut, which cuts surfaces and checks only its caps), a solid with a mean thickness (twice the volume over the area) below 1e-8 of the diagonal or
     /// a thousand roundings of its coordinates, and a PlaneOrigin so far away that its rounding leaves the plane open. The exact way needs coordinates
@@ -202,14 +203,14 @@ namespace gs
             }
 
             DMesh3 kept = null, removed = null;
-            bool keptVanishes = false, removedVanishes = false;
+            bool keptVanishes = false;
             // (MeshPlaneCut takes every vertex within 16 roundings as on the plane)
             if (!SkipFastPath && 16 * rounding <= MaxFastMove * bounds.DiagonalLength && !misoriented) {
                 kept = fast_half(n, bounds);
                 if (kept != null && ComputeRemoved) {
                     removed = fast_half(-n, bounds);
                     // (nothing is left of the other half, so the fast one is not combined with one of the exact way)
-                    if (removed == null && (removedVanishes = vanishes(-n, bounds)))
+                    if (removed == null && vanishes(-n, bounds))
                         removed = empty_half();
                 } else if (kept == null && (keptVanishes = vanishes(n, bounds)) && (removed = fast_half(-n, bounds)) != null) {
                     kept = empty_half();
