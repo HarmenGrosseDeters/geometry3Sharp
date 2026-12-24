@@ -1,0 +1,201 @@
+using System;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary> #3838: a flat sheet that the wrap or the grid step turned into a thin plate is marked (Losses.ThickenedSurface), a true thin wall is not </summary>
+    public class MeshRobustRepairThickenedTests
+    {
+        const MeshRobustRepair.Losses Thickened = MeshRobustRepair.Losses.ThickenedSurface;
+
+        static DMesh3 Box(Vector3d center, Vector3d half, int n = 6) => new GridBox3Generator { Box = new Box3d(center, half), EdgeVertices = n, NoSharedVertices = false }.Generate().MakeDMesh();
+
+        static DMesh3 Sheet(Vector3d o, Vector3d u, Vector3d v, int n = 4)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; j <= n; ++j)
+                    m.AppendVertex(o + u * i / n + v * j / n);
+            for (int i = 0; i < n; ++i) {
+                for (int j = 0; j < n; ++j) {
+                    int a = i * (n + 1) + j, b = a + n + 1;
+                    m.AppendTriangle(a, b, b + 1);
+                    m.AppendTriangle(a, b + 1, a + 1);
+                }
+            }
+            return m;
+        }
+
+        static DMesh3 Join(params DMesh3[] parts)
+        {
+            var m = new DMesh3();
+            foreach (DMesh3 p in parts)
+                MeshEditor.Append(m, p);
+            return m;
+        }
+
+        static DMesh3 Without(DMesh3 m, Func<int, bool> gone)
+        {
+            m = new DMesh3(m);
+            foreach (int t in m.TriangleIndices().Where(gone).ToArray())
+                m.RemoveTriangle(t);
+            return m;
+        }
+
+        // two solids and a sheet of 72 beside them: 14 % of 2 * 600 + 2 * 216 + 73 is not reached, the sheet is 4.3 %
+        static DMesh3 SolidsAndSheet(double size = 6) =>
+            Join(Box(Vector3d.Zero, new Vector3d(5, 5, 5)), Box(new Vector3d(0, 14, 0), new Vector3d(3, 3, 3)), Sheet(new Vector3d(9, -3, -3), new Vector3d(size, 0, 0), new Vector3d(0, size, size / 6)));
+
+        static double SheetShare(DMesh3 m) => m.TriangleIndices().Where(t => m.GetTriCentroid(t).x > 8).Sum(m.GetTriArea) / m.TriangleIndices().Sum(m.GetTriArea);
+
+        // (a coarser wrap of the same shape takes a tenth of the time)
+        static MeshRobustRepair Repair(DMesh3 m) => new MeshRobustRepair(new DMesh3(m)) { WrapRelativeAlpha = 30, WrapRelativeOffset = 300, SolidifyResolution = 48 };
+
+        [Fact]
+        public void SolidsBesideOneSheet_AreMarked_AndTheMeshIsTheSame()
+        {
+            DMesh3 m = SolidsAndSheet();
+            MeshRobustRepair r = Repair(m), off = Repair(m);
+            off.MarkLostSurface = false;
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            Assert.Equal(Thickened, r.ResultLosses);
+            Assert.InRange(r.ThickenedSurfaceShare, 0.85 * SheetShare(m), 1.02 * SheetShare(m));
+            Assert.True(off.Apply());
+            Assert.Equal(MeshRobustRepair.Losses.None, off.ResultLosses);
+            Assert.True(double.IsNaN(off.ThickenedSurfaceShare));
+            Assert.True(r.Mesh.IsSameMesh(off.Mesh, true));
+            Assert.Equal(off.ResultPath, r.ResultPath);
+        }
+
+        // under 1 % of the area: in the number, without a mark
+        [Fact]
+        public void ASmallSheet_IsInTheNumberOnly()
+        {
+            DMesh3 m = SolidsAndSheet(2);
+            MeshRobustRepair r = Repair(m);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
+            Assert.InRange(r.ThickenedSurfaceShare, 0.4 * SheetShare(m), 1.6 * SheetShare(m));
+        }
+
+        // the grid step: a tray with a wall of 0.7 % of the diagonal and no lid has no solid to speak of; two crossing solids with holes and a box with a decal have
+        [Fact]
+        public void TheGridStep_IsAskedToo()
+        {
+            DMesh3 plate = Box(Vector3d.Zero, new Vector3d(5, 5, 0.05));
+            var r = new MeshRobustRepair(Without(plate, t => plate.GetTriCentroid(t).z > 0.0499)) { ExactResolve = false };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, r.ResultPath);
+            Assert.Equal(Thickened, r.ResultLosses & Thickened);
+            Assert.True(r.ThickenedSurfaceShare > 0.9, r.ThickenedSurfaceShare.ToString());
+
+            DMesh3 crossing = Join(Box(Vector3d.Zero, new Vector3d(5, 5, 5)), Box(new Vector3d(4, 4, 4), new Vector3d(5, 5, 5)));
+            foreach (DMesh3 solid in new[] { Without(crossing, t => t % 40 == 0), Join(Without(Box(Vector3d.Zero, new Vector3d(5, 5, 5)), t => t % 40 == 0), Sheet(new Vector3d(-2, -2, 5.001), new Vector3d(4, 0, 0), new Vector3d(0, 4, 0))) }) {
+                r = new MeshRobustRepair(solid) { ExactResolve = false, SolidifyResolution = 48 };
+                Assert.True(r.Apply(), r.ResultReason);
+                Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, r.ResultPath);
+                Assert.Equal(0, r.ThickenedSurfaceShare);
+                Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
+            }
+        }
+
+        static double Share(DMesh3 given, DMesh3 result) => MeshRobustRepairThickened.Share(given, result, null);
+
+        // the measure by itself, on results made by hand
+        [Fact]
+        public void OnlyASheetInAPlate_Counts()
+        {
+            DMesh3 sheet = Sheet(new Vector3d(-5, -5, 0), new Vector3d(10, 0, 0), new Vector3d(0, 10, 0));
+            // (diagonal 14.1: 2 % are 0.28, 0.5 % are 0.07)
+            Assert.Equal(1, Share(sheet, Box(Vector3d.Zero, new Vector3d(5.1, 5.1, 0.1))));
+            Assert.Equal(1, Share(sheet, Box(new Vector3d(0, 0, 0.15), new Vector3d(5.1, 5.1, 0.1))));       // (the grid can run a little beside the sheet)
+            Assert.Equal(0, Share(sheet, Box(new Vector3d(0, 0, 0.18), new Vector3d(5.1, 5.1, 0.1))));
+            Assert.Equal(0, Share(sheet, Box(new Vector3d(0, 0, -0.18), new Vector3d(5.1, 5.1, 0.1))));
+            Assert.Equal(0, Share(sheet, Box(Vector3d.Zero, new Vector3d(5.1, 5.1, 0.3))));                 // (no thin plate)
+            Assert.Equal(0, Share(sheet, Box(new Vector3d(0, 0, -5), new Vector3d(5.1, 5.1, 5))));           // (the lid of a solid)
+            Assert.Equal(0.5, Share(sheet, Box(new Vector3d(2.6, 0, 0), new Vector3d(2.6, 5.1, 0.1))), 2);   // (half of it became one)
+            // (two plates, the sheet in one of them: the other is passed on the way)
+            Assert.Equal(1, Share(sheet, Join(Box(Vector3d.Zero, new Vector3d(5.1, 5.1, 0.05)), Box(new Vector3d(0, 0, 0.2), new Vector3d(5.1, 5.1, 0.05)))));
+            Assert.Equal(0, Share(sheet, new DMesh3()));
+
+            // a closed plate and one with holes bound a solid, however thin, and whichever way they are turned
+            DMesh3 plate = Box(Vector3d.Zero, new Vector3d(5, 5, 0.05), 12), holes = Without(plate, t => t % 50 == 0), turned = new DMesh3(plate);
+            turned.ReverseOrientation();
+            foreach (DMesh3 p in new[] { plate, holes, turned })
+                Assert.InRange(Share(p, Box(Vector3d.Zero, new Vector3d(5.01, 5.01, 0.06))), 0, 0.01);
+        }
+
+        // the same sheet stored with loose triangles, both ways round, or twice
+        [Fact]
+        public void HowTheSheetIsStored_DoesNotMatter()
+        {
+            DMesh3 sheet = Sheet(new Vector3d(-5, -5, 0), new Vector3d(10, 0, 0), new Vector3d(0, 10, 0)), made = Box(Vector3d.Zero, new Vector3d(5.1, 5.1, 0.1));
+            var loose = new DMesh3();
+            var rnd = new Random(1);
+            for (int copy = 0; copy < 2; ++copy) {
+                foreach (int t in sheet.TriangleIndices()) {
+                    Vector3d a = Vector3d.Zero, b = a, c = a;
+                    sheet.GetTriVertices(t, ref a, ref b, ref c);
+                    bool turn = rnd.Next(2) == 0;
+                    loose.AppendTriangle(loose.AppendVertex(a), loose.AppendVertex(turn ? c : b), loose.AppendVertex(turn ? b : c));
+                }
+            }
+            Assert.Equal(1, Share(loose, made));
+        }
+
+        public static TheoryData<string> Frames() { var d = new TheoryData<string>(); foreach (Similarity s in Similarity.All()) d.Add(s.Name); return d; }
+
+        [Theory, MemberData(nameof(Frames))]
+        public void InEveryFrame_AndTwice(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 m = SolidsAndSheet(), moved = Invariance.Transformed(m, s);
+            MeshRobustRepair first = Repair(m), r = Repair(moved);
+            Assert.True(first.Apply());
+            for (int run = 0; run < 2; ++run) {
+                r.Mesh = new DMesh3(moved);
+                Assert.True(r.Apply(), r.ResultReason);
+                Assert.Equal(Thickened, r.ResultLosses);
+                if (frame.StartsWith("scale 2^"))
+                    Assert.Equal(first.ThickenedSurfaceShare, r.ThickenedSurfaceShare);
+                else
+                    Assert.Equal(first.ThickenedSurfaceShare, r.ThickenedSurfaceShare, 2);
+            }
+            // (nothing stays for the next input)
+            r.Mesh = Invariance.Transformed(Box(Vector3d.Zero, new Vector3d(5, 5, 5)), s);
+            Assert.True(r.Apply());
+            Assert.True(double.IsNaN(r.ThickenedSurfaceShare));
+            Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
+        }
+
+        [Fact]
+        public void ParallelEqualsSerial_AndACancelIsNaN()
+        {
+            DMesh3 m = SolidsAndSheet();
+            MeshRobustRepair r = Repair(m);
+            Assert.True(r.Apply());
+            double serial = MeshRobustRepairThickened.Share(m, r.Mesh, null, parallel: false);
+            for (int i = 0; i < 3; ++i)
+                Assert.Equal(serial, MeshRobustRepairThickened.Share(m, r.Mesh, null));
+            Assert.True(double.IsNaN(MeshRobustRepairThickened.Share(m, r.Mesh, () => true)));
+        }
+
+        // a cancel while the mark is made ends the mark only
+        [Fact]
+        public void ACancelInTheMark_KeepsTheSuccess()
+        {
+            DMesh3 m = SolidsAndSheet();
+            MeshRobustRepair r = Repair(m);
+            r.CancelF = () => r.PhaseMilliseconds.ContainsKey("lost_surface");
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            Assert.True(double.IsNaN(r.ThickenedSurfaceShare));
+            Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
+        }
+    }
+}

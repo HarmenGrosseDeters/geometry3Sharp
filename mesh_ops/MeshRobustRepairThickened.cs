@@ -17,6 +17,8 @@ namespace gs
         {
             if (given.IsClosed())
                 return;
+            // (the timer still runs from the last phase of this instance: the repair before may have run in copies, whose time is not the mark's)
+            phase_timer.Restart();
             ThickenedSurfaceShare = MeshRobustRepairThickened.Share(given, Mesh, CancelF);
             if (ThickenedSurfaceShare > LostSurfaceMarkShare)
                 ResultLosses |= Losses.ThickenedSurface;
@@ -53,8 +55,10 @@ namespace gs
                     return;
                 Vector3d n = normals[i];
                 // (the plate first: most points have none, and the winding number costs more)
-                plate[i] = in_plate(made, points[i], n, diagonal)
-                    && Math.Abs(tree.FastWindingNumber(points[i] + Step * diagonal * n)) < Solid && Math.Abs(tree.FastWindingNumber(points[i] - Step * diagonal * n)) < Solid;
+                double front, back;
+                plate[i] = in_plate(made, points[i], n, diagonal, out front, out back)
+                    && Math.Abs(tree.FastWindingNumber(points[i] + Step * diagonal * n)) < Solid && Math.Abs(tree.FastWindingNumber(points[i] - Step * diagonal * n)) < Solid
+                    && another_wall(tree, points[i], n, front, back, Step * diagonal) == false;
             };
             if (parallel)
                 gParallel.ForEach(Interval1i.Range(points.Length), ask);
@@ -69,9 +73,23 @@ namespace gs
             return of / (double)points.Length;
         }
 
-        // along the normal, from outside: the result is entered and left again within MaxThickness on both sides of the point, and passes it no farther than Beside
-        static bool in_plate(DMeshAABBTree3 made, Vector3d p, Vector3d n, double diagonal)
+        // a second wall of the input in the same plate: the two bound a thin solid. Beside a hole in one of them the winding number does not say so
+        static bool another_wall(DMeshAABBTree3 tree, Vector3d p, Vector3d n, double front, double back, double step)
         {
+            return (front > step && hits_within(tree, p + step * n, n, front - step)) || (back < -step && hits_within(tree, p - step * n, -n, -back - step));
+        }
+
+        static bool hits_within(DMeshAABBTree3 tree, Vector3d from, Vector3d along, double length)
+        {
+            var ray = new Ray3d(from, along, true);
+            int t = tree.FindNearestHitTriangle(ray, length);
+            return t != DMesh3.InvalidID && MeshQueries.TriangleIntersection(tree.Mesh, t, ray).RayParameter <= length;
+        }
+
+        // along the normal, from outside: the result is entered and left again within MaxThickness on both sides of the point, and passes it no farther than Beside
+        static bool in_plate(DMeshAABBTree3 made, Vector3d p, Vector3d n, double diagonal, out double front, out double back)
+        {
+            front = back = 0;
             double far = MaxThickness * diagonal, beside = Beside * diagonal;
             double at = far, entered = double.NaN;
             // (a few layers at most lie within this distance; more is no plate to tell)
@@ -86,8 +104,11 @@ namespace gs
                     return false;
                 if (made.Mesh.GetTriNormal(t).Dot(n) > 0)
                     entered = hit;
-                else if (entered >= -beside && hit <= beside)
+                else if (entered >= -beside && hit <= beside) {
+                    front = entered;
+                    back = hit;
                     return true;
+                }
                 else if (hit < -beside)
                     return false;
                 at = hit - Step * diagonal * 0.01;
