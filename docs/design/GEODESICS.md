@@ -2256,7 +2256,7 @@ The offers are found again from the windows that are left, at both ends of their
 
 So a window w of o is dropped only where f_w exceeds the other value by `Cover` + xi + margin + r(o), with r(o) = 1e-10 of the extent + twice the loss of o known by then. If y(o) <= r(o) at every cut of a window of o, then what was cut did not cover: f_w > d + `Cover` + y(o) there. The loss known by then is an estimate, updated in `SetDist` by the formula above. After the run `CompareReserve` compares the final y(o) with the smallest r(o) that a window of o was cut with. If none is larger, the count is a bound. (`AddOffer` skips an offer that lies more than 1e-4 of the extent under what v knows. It matters only where a loss is above 1e-4, and then L is as well and the sum is not stated.)
 
-If one is larger (a loss that shows after the cuts), the run is repeated once with the losses found. If that is not enough, or the repeated run does not finish, the first run stands without the sum: the second attempt looks at it, and otherwise 1e-4 of the extent is stated. At `WindowLimit` nothing is counted: the keep test (A.11) still rests on C with the gap.
+If one is larger (a loss that shows after the cuts), the run is repeated with the losses found, at most twice. If that is not enough, or the repeated run does not finish, the first run stands without the sum: the second attempt looks at it, and otherwise 1e-4 of the extent is stated. At `WindowLimit` nothing is counted: the keep test (A.11) still rests on C with the gap.
 
 **Measured** (2026-12-24, second attempt off, against proven distances):
 
@@ -2275,5 +2275,5 @@ The table is from before the reserve. With and without the reserve (2026-12-24):
 | 160 on 7 real models | 155 proven at once, 5 after the repeated run; 0 to 0.3 % more windows |
 | 87 on 10 real models, default settings | the same distances bit for bit, the same stated error, 83.7 s in place of 81.2 s |
 | 36,000 with planted losses of 1e-9 to 1e-3 of the extent | a vertex beyond C + L: 93 without the reserve; with it 1, with L = 9e-4, above what is ever stated (the skipped offers: 0 without that filter) |
-| 5,966 on needle shapes, default settings | no answer lost; about 1 in 6 runs is repeated, 19 % more time |
+| 5,966 on needle shapes, default settings | no answer lost; about 1 in 6 runs is repeated, about 20 % more time |
 | the same, `SecondAttempt = false` | 5 of 3,420 answers lost |

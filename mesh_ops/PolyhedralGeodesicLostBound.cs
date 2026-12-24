@@ -62,7 +62,7 @@ namespace g3
 
         internal const double LeastReserve = 1e-10;             // of the extent
         internal bool UseReserve { get; set; } = true;          // (for the tests)
-        internal bool RepeatForLosses { get; set; } = true;     // (for the tests)
+        internal int MostRepeats { get; set; } = 2;              // (for the tests)
         internal long NotedCuts { get; private set; }           // (for the tests)
         internal double[] PlantedError { get; set; }            // (for the tests: per vertex, of the extent: every value offered to the vertex is too long by this, and its own bound does not say so)
         internal int OpenLosses { get; private set; }           // vertices with a loss above the reserve in the last run
@@ -96,7 +96,7 @@ namespace g3
         // Ok runs with a loss above the reserve again, with the losses found. If such a run does not finish, the first one stands, and its error is not proven by its own bounds
         void CloseReserve(List<int> sourceVertices)
         {
-            if (UseReserve && RepeatForLosses && Status == PolyhedralGeodesicStatus.Ok && OpenLosses > 0) RunAgain(sourceVertices, lossFound);
+            while (UseReserve && Status == PolyhedralGeodesicStatus.Ok && OpenLosses > 0 && RepeatedRuns < MostRepeats) RunAgain(sourceVertices, lossFound);
             if (RepeatedRuns > 0 && Status != PolyhedralGeodesicStatus.Ok && Status != PolyhedralGeodesicStatus.Cancelled) RunAgain(sourceVertices, null);
         }
 

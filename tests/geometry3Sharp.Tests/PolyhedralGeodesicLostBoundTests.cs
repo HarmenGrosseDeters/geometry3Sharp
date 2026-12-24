@@ -242,9 +242,9 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(g.Distance.Select(BitConverter.DoubleToInt64Bits), again.Distance.Select(BitConverter.DoubleToInt64Bits)); Assert.Equal((g.MaxErrorBound, g.Windows, g.RepeatedRuns), (again.MaxErrorBound, again.Windows, again.RepeatedRuns));
 
                     // not repeated: the sum proves nothing, so the limit is stated, or what the second attempt shows
-                    double limit = 1e-4 * m.CachedBounds.MaxDim; var first = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, RepeatForLosses = false };
+                    double limit = 1e-4 * m.CachedBounds.MaxDim; var first = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MostRepeats = 0 };
                     Assert.Equal(Ok, first.Compute(new[] { source })); Assert.True(first.OpenLosses > 0); Assert.InRange(first.MaxErrorBound, limit * (1 - 1e-12), limit * (1 + 1e-12));
-                    var check = new PolyhedralGeodesicDistance(m) { RepeatForLosses = false }; Assert.Equal(Ok, check.Compute(new[] { source })); Assert.True(check.Proven || check.LastCheck != null); Assert.True(check.MaxErrorBound < 0.1 * limit, $"{check.MaxErrorBound}");
+                    var check = new PolyhedralGeodesicDistance(m) { MostRepeats = 0 }; Assert.Equal(Ok, check.Compute(new[] { source })); Assert.True(check.Proven || check.LastCheck != null); Assert.True(check.MaxErrorBound < 0.1 * limit, $"{check.MaxErrorBound}");
 
                     // a repeated run that ends at the window limit: the first one stands
                     if (g.Windows <= first.Windows) continue; ++limited;
