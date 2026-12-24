@@ -47,6 +47,37 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // neither the volume checks nor the mark have to be on
+        [Theory]
+        [InlineData(true)] [InlineData(false)]
+        public void AFilledAttic_IsReplaced_WithoutTheChecks(bool volume)
+        {
+            MeshRobustRepair r = Grid(Attic(), MeshRobustRepair.InputWraps.GridFilledSpaces);
+            if (volume)
+                r.MinVolumeIoU = 0;
+            else
+                r.MarkLostSurface = false;
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, r.InputWrapReason);
+            Assert.Equal(volume, r.MarkLostSurface);
+        }
+
+        // a file of surfaces is no reason of its own here
+        [Fact]
+        public void AFileOfSurfaces_IsRepairedAsWithoutTheOption()
+        {
+            DMesh3 walls = new DMesh3();       // (one sheet with a flat fold: nothing to fill)
+            foreach (Vector3d v in new[] { new Vector3d(0, 0, 0), new Vector3d(4, 0, 0), new Vector3d(4, 0, 3), new Vector3d(0, 0, 3), new Vector3d(8, 0.1, 0), new Vector3d(8, 0.1, 3) })
+                walls.AppendVertex(v);
+            foreach (Index3i t in new[] { new Index3i(0, 1, 2), new Index3i(0, 2, 3), new Index3i(1, 4, 5), new Index3i(1, 5, 2) })
+                walls.AppendTriangle(t);
+            MeshRobustRepair off = Grid(walls, MeshRobustRepair.InputWraps.None), on = Grid(walls, MeshRobustRepair.InputWraps.GridFilledSpaces);
+            Assert.Equal(off.Apply(), on.Apply());
+            Assert.Equal("", on.InputWrapReason);
+            Assert.Equal(off.ResultPath, on.ResultPath);
+            Assert.Equal("", Invariance.Difference(off.Mesh, on.Mesh));
+        }
+
         // where the grid filled nothing, the result stays, bit for bit
         [Fact]
         public void AGridResultWithoutAFilledSpace_StaysAsItIs()
@@ -60,6 +91,44 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("", on.InputWrapReason);
                 Assert.Equal("", Invariance.Difference(off.Mesh, on.Mesh));
             }
+        }
+
+        // a ceiling of bars closer than the wrap's ball: the wrap fills the attic too, so nothing is gained by it
+        [Fact]
+        public void AWrapThatFillsTheSpaceToo_IsNotTaken()
+        {
+            DMesh3 m = Attic();
+            for (double x = 1.6; x < 6.6; x += 0.35)
+                MeshEditor.Append(m, Box(x, 1.2, 2.8, x + 0.08, 4.8, 2.9));
+            MeshRobustRepair off = Grid(m, MeshRobustRepair.InputWraps.None), on = Grid(m, MeshRobustRepair.InputWraps.GridFilledSpaces);
+            off.MeasureFilledSpace = true;
+            Assert.True(off.Apply(), off.ResultReason);
+            Assert.True(on.Apply(), on.ResultReason);
+            Assert.True(off.FilledSpaceShare > MeshRobustRepair.FilledSpaceLimit);
+            Assert.True(on.PhaseMilliseconds.ContainsKey("surface.wrap"), "the wrap was tried");
+            Assert.Equal("", on.InputWrapReason);
+            Assert.Equal("", Invariance.Difference(off.Mesh, on.Mesh));
+        }
+
+        // a hollow space sealed in a body: the wrap would fill it, the grid keeps it
+        [Fact]
+        public void AWrapThatFillsAHollowSpace_IsNotTaken()
+        {
+            DMesh3 m = Attic();
+            AxisAlignedBox3d b = m.CachedBounds;
+            MeshEditor.Append(m, Box(b.Max.x + 1, 0, 0, b.Max.x + 5, 4, 4));
+            DMesh3 hollow = Box(b.Max.x + 1.5, 0.5, 0.5, b.Max.x + 4.5, 3.5, 3.5);
+            hollow.ReverseOrientation();
+            MeshEditor.Append(m, hollow);
+            MeshRobustRepair off = Grid(m, MeshRobustRepair.InputWraps.None), on = Grid(m, MeshRobustRepair.InputWraps.GridFilledSpaces);
+            off.MeasureFilledSpace = true;
+            Assert.True(off.Apply(), off.ResultReason);
+            Assert.True(on.Apply(), on.ResultReason);
+            Assert.True(off.FilledSpaceShare > MeshRobustRepair.FilledSpaceLimit);
+            Assert.True(on.PhaseMilliseconds.ContainsKey("surface.wrap"), "the wrap was tried");
+            Assert.Equal("", on.InputWrapReason);
+            Assert.False(Solid(on.Mesh, b.Max.x + 3, 2, 2), "the hollow space is there");
+            Assert.Equal("", Invariance.Difference(off.Mesh, on.Mesh));
         }
 
         // only the grid step fills this way: a repair that filled the space itself stays

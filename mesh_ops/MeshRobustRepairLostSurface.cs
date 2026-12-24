@@ -30,7 +30,7 @@ namespace gs
         /// <summary> RepairLostSurface: the attempt that gave the result in Mesh </summary>
         public LostSurfaceAttempts LostSurfaceAttempt { get; private set; }
 
-        bool marks_lost_surface { get { return MarkLostSurface || RepairLostSurface || WrapInput == InputWraps.SurfaceFilesAndFailures || WrapInput == InputWraps.GridFilledSpaces; } }
+        bool marks_lost_surface { get { return MarkLostSurface || RepairLostSurface || WrapInput == InputWraps.SurfaceFilesAndFailures; } }
         // an attempt of RepairLostSurface: the stages up to the exact resolve only
         bool stopBeforeSolidify;
         // surface that the first result has right may lie this many alphas from the attempt's (a wrap rounds inner corners by up to one)

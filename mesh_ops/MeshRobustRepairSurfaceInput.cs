@@ -107,8 +107,14 @@ namespace gs
             double emptied = MeshRobustRepairWrapVolume.MissingShare(given, OrientedReference(given) ?? given, wrap.Mesh, winding: MeshRobustRepairWrapVolume.SureWinding);
             if (emptied > MaxSolidLostByWrap || CancelF())
                 return false;
-            wrap.mark_lost_surface(given, wrap.Mesh);
-            if (CancelF() || !(wrap.LostSurfaceShare <= Math.Max(LostSurfaceMarkShare, LostSurfaceShare)))
+            // (what the wrap cannot reach is solid in it: the hollow space of another body, which the grid keeps. It lies in the solid, so no mark for lost surface sees it)
+            DMesh3 reading = welded_reading(given, CancelF, false, out _) ?? given;
+            if (MeshRobustRepairHollows.HasInnerShell(reading)) {
+                MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, given, wrap.Mesh);
+                if (counts.Filled - counts.Thin > HollowSpacesFilled - ThinHollowSpacesFilled)
+                    return false;
+            }
+            if (CancelF())
                 return false;
             take_input_wrap(wrap, given, InputWrapFilledSpace);
             filledShare = wrapShare;

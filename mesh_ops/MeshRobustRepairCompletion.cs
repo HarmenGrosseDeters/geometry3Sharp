@@ -73,7 +73,7 @@ namespace gs
             if (ok && wrapped == false && RepairLostSurface)
                 repair_lost_surface(given);
             if (wrapped == false && wrapInput == InputWraps.SurfaceFilesAndFailures && wrap_failed_input(given, ok))
-                ok = wrapped = true;
+                ok = true;
             double filledShare = double.NaN;
             if (ok && wrapped == false && (wrapInput == InputWraps.SurfaceFilesAndFailures || wrapInput == InputWraps.GridFilledSpaces))
                 wrap_filled_space(given, out filledShare);
