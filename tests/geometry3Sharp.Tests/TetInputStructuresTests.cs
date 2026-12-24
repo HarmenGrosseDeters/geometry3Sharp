@@ -50,9 +50,8 @@ namespace geometry3Sharp.Tests
         public void OneTreeAndOneOracle_ForAllTries()
         {
             MeshTetrahedralization tm = Run(Input("plate"), true, null);
-            // a tree, an oracle and the distances to the result of each try that was meshed
-            Assert.Equal(2, tm.Counts["fidelity_retries"]); Assert.Equal(2, tm.FarTriesSkipped); Assert.Equal(2 + 1, tm.InputStructuresBuilt);
-            Assert.Equal(2 + 3, Run(Input("plate"), true, t => t.SkipFarTries = false).InputStructuresBuilt);
+            // a tree, an oracle and the distances to the result of each try
+            Assert.Equal(2, tm.Counts["fidelity_retries"]); Assert.Equal(2 + 3, tm.InputStructuresBuilt);
             // the public wrap does not keep them alive
             Assert.NotNull(tm.Wrap); Assert.Null(tm.Wrap.Shared);
         }
