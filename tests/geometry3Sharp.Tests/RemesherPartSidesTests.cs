@@ -163,8 +163,11 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = null;
             double edge = 0;
-            for (int seed = 0; m == null; ++seed)
+            for (int seed = 0; m == null; ++seed) {
                 m = larger ? RemesherPartJumpTests.LargerParts(seed, out edge) : RemesherPartJumpTests.ManyParts(seed, 30, out edge);
+                if (m != null && larger && Remesh(new Remesher(new DMesh3(m)) { SmoothSpeedT = 0.5 }, edge, 3, true, false).PartMovesReverted == 0)
+                    m = null;
+            }
             string before = ReducerPartJumpTests.Sides(m), key = null;
             foreach (Similarity s in Similarity.All()) {
                 var moved = new DMesh3(m);
