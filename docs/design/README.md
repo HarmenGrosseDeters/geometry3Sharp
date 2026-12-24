@@ -157,6 +157,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 |---|---|
 | [TERRAIN.md](TERRAIN.md) | Certified slope construction and daylighting on TINs (`TerrainSlopeDesign`) |
 | [TERRAIN_DGM_TO_TIN.md](TERRAIN_DGM_TO_TIN.md) | Certified DGM-to-TIN simplification with breaklines (`TerrainGridTin`) |
+| [TERRAIN_SCATTERED_TIN.md](TERRAIN_SCATTERED_TIN.md) | Scattered-point terrain TIN with guaranteed height error (`TerrainScatteredTIN`, #2973) |
 | [TERRAIN_BASINS.md](TERRAIN_BASINS.md) | Proposal (#2704): connected basins, spill levels and volumes per basin on a TIN, join tree, pre-registered real-data check |
 | [TERRAIN_RAMPS.md](TERRAIN_RAMPS.md) | Access ramps as design geometry (`SlopeRamp`) |
 | [TERRAIN_SECTORS.md](TERRAIN_SECTORS.md) | Sector polygons and exterior distance |
