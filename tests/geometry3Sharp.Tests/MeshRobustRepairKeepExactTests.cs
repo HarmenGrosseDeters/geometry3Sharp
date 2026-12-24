@@ -221,6 +221,105 @@ namespace geometry3Sharp.Tests
             MeshRobustRepair r = RepairAt32(Joined(HollowBox(seed, inner, n, size), Torn(Box(new Vector3d(2.7, 0, 0), 2), 0.15, 1)), 64);
             Assert.False(MeshRepairMetrics.SolidInside(r.Mesh)(Vector3d.Zero));
         }
+        // A cube of cells around a hollow space of cells, each wall with its own share of missing, doubled and turned triangles: both walls are known cell by cell
+        [Theory]
+        // the first reading keeps an exact result that fills the hollow space, the second one's grid leaves it: without the question for surface inside of the solid it was filled, without a mark
+        [InlineData(134, 0.01, false)]
+        // the grid loses thin walls, the exact result has them: refused if solid near the input's surface counted as a filled space
+        [InlineData(71, 0.01, true)]
+        [InlineData(155, 0.01, true)]
+        [InlineData(407, 0.01, true)]
+        // an exact result, right in every cell: refused if half of the rays were enough to call a point solid, as half of them are odd in a hollow space whose wall has holes
+        [InlineData(55, 0.001, true)]
+        public void HollowCells_AreRight(int seed, double mostWrong, bool kept)
+        {
+            bool[,,] solid;
+            Matrix3d frame;
+            DMesh3 input = HollowCells(seed, out solid, out frame);
+            var r = new MeshRobustRepair(input) { SolidifyResolution = seed % 2 == 0 ? 32 : 48 };
+            if (seed % 2 != 0)
+                r.WrapRelativeAlpha = 20;
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
+            Assert.Equal(kept, r.ExactKeptOnLoss);
+            Func<Vector3d, bool> inside = MeshRepairMetrics.SolidInside(r.Mesh);
+            int n = solid.GetLength(0), wrong = 0;
+            foreach (Vector3i c in new Interval1i(0, n - 1).SelectMany(x => new Interval1i(0, n - 1).SelectMany(y => new Interval1i(0, n - 1).Select(z => new Vector3i(x, y, z)))))
+                foreach (Vector3d at in new[] { new Vector3d(.31, .37, .43), new Vector3d(.71, .67, .63) })
+                    wrong += inside(frame * (new Vector3d(c.x, c.y, c.z) + at)) != solid[c.x, c.y, c.z] ? 1 : 0;
+            Assert.True(wrong <= mostWrong * 2 * n * n * n, $"{wrong} of {2 * n * n * n} points");
+        }
+        // (the numbers are drawn in the order of the generator of the review of PR 3641, also those that this shape does not use)
+        static DMesh3 HollowCells(int seed, out bool[,,] solid, out Matrix3d frame)
+        {
+            var r = new Random(seed * 31 + 7);
+            Func<double, double, double> between = (a, b) => a + (b - a) * r.NextDouble();
+            int n = r.Next(5, 11);
+            r.Next(5);
+            for (int h = r.Next(0, 4); h > 0; --h) {
+                for (int i = 0; i < 3; ++i) r.Next(1, Math.Max(2, n - 3));
+                for (int i = 0; i < 3; ++i) r.Next(1, n - 1);
+            }
+            int wx = r.Next(1, n / 2), wy = r.Next(1, n / 2), wz = r.Next(1, n / 2);
+            Func<int, int, int, bool> hollow = (x, y, z) => x >= wx && x < n - wx && y >= wy && y < n - wy && z >= wz && z < n - wz;
+            // the damage of the outer wall (0) and of the wall of the hollow space (2)
+            double[] missing = new double[7], doubled = new double[7], turned = new double[7];
+            bool alike = r.Next(3) == 0;
+            for (int i = 0; i < 7; ++i) {
+                missing[i] = r.Next(4) == 0 ? 0 : between(.02, .45);
+                doubled[i] = r.Next(2) == 0 ? 0 : between(.05, .6);
+                turned[i] = r.Next(4) == 0 ? between(.01, .15) : 0;
+                if (alike) {
+                    missing[i] = missing[0];
+                    doubled[i] = doubled[0];
+                }
+            }
+            doubled[2] = r.Next(3) == 0 ? 0 : between(.05, .6);
+            missing[2] = between(.05, .45);
+            turned[2] *= .5;
+            int openSide = r.Next(4) == 0 ? r.Next(0, 5) : -1;
+            bool inward = r.Next(6) == 0, loose = r.Next(3) > 0;
+            Matrix3d R = frame = r.Next(2) == 0 ? Matrix3d.Identity : new Quaterniond(new Vector3d(between(0, 1), between(0, 1), between(.1, 1)).Normalized, between(0, 360)).ToRotationMatrix();
+            var m = new DMesh3();
+            var ids = new Dictionary<Vector3d, int>();
+            Func<Vector3d, bool, int> vertex = (v, own) => {
+                if (own || loose) return m.AppendVertex(R * v);
+                if (ids.TryGetValue(v, out int id) == false) ids[v] = id = m.AppendVertex(R * v);
+                return id;
+            };
+            Action<Vector3d, Vector3d, Vector3d, int> triangle = (a, b, c, wall) => {
+                if (r.NextDouble() < missing[wall]) return;
+                if (r.NextDouble() < turned[wall] != inward) (b, c) = (c, b);
+                for (int i = r.NextDouble() < doubled[wall] ? 2 : 1, k = 0; k < i; ++k)
+                    if (k > 0 || m.AppendTriangle(vertex(a, false), vertex(b, false), vertex(c, false)) < 0)
+                        m.AppendTriangle(vertex(a, true), vertex(b, true), vertex(c, true));
+            };
+            solid = new bool[n, n, n];
+            for (int x = 0; x < n; ++x)
+                for (int y = 0; y < n; ++y)
+                    for (int z = 0; z < n; ++z) {
+                        if ((solid[x, y, z] = hollow(x, y, z) == false) == false) continue;
+                        for (int axis = 0; axis < 3; ++axis)
+                            for (int side = 0; side < 2; ++side) {
+                                int[] next = { x, y, z };
+                                next[axis] += side == 0 ? -1 : 1;
+                                bool outside = next[axis] < 0 || next[axis] >= n;
+                                if (outside == false && hollow(next[0], next[1], next[2]) == false) continue;
+                                if (openSide == axis && next[axis] >= n && r.Next(3) > 0) continue;
+                                Func<int, int, Vector3d> corner = (u, v) => {
+                                    var p = new Vector3d(x, y, z);
+                                    p[axis] += side;
+                                    p[(axis + 1) % 3] += u;
+                                    p[(axis + 2) % 3] += v;
+                                    return p;
+                                };
+                                Vector3d a = corner(0, 0), b = corner(side, 1 - side), c = corner(1, 1), d = corner(1 - side, side);
+                                triangle(a, b, c, outside ? 0 : 2);
+                                triangle(a, c, d, outside ? 0 : 2);
+                            }
+                    }
+            return m;
+        }
         static MeshRobustRepair RepairAt32(DMesh3 input, int resolution = 32)
         {
             var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = resolution, WrapRelativeAlpha = 20 };

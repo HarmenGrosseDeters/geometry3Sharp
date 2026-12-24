@@ -205,6 +205,39 @@ namespace gs
             return false;
         }
 
+        /// <summary>
+        /// KeepExactOnLoss: the solid of the result that fallback does not have, where the winding number of the input decides nothing (between -1/2 and 1/2) and its surface is not near (as in FillsEmpty): a hollow space with a badly
+        /// damaged wall, or an opening closed another way. The share of the result's solid, and the largest share of one of its parts
+        /// </summary>
+        internal static double OpenSpace(DMesh3 given, DMesh3 result, DMesh3 fallback, double tolerance, out double largest)
+        {
+            var tree = new DMeshAABBTree3(given, true);
+            tree.FastWindingNumber(Vector3d.Zero);
+            Func<Vector3d, bool> inResult = MeshRepairMetrics.SolidInside(result), inFallback = MeshRepairMetrics.SolidInside(fallback);
+            var boxes = new List<AxisAlignedBox3d>() { MeshRepairMetrics.TriangleBounds(result) };
+            List<AxisAlignedBox3d> parts = part_bounds(result);
+            if (parts.Count > 1)
+                boxes.AddRange(parts);
+            double whole = 0;
+            largest = 0;
+            for (int k = 0; k < boxes.Count; ++k) {
+                Vector3d[] p = points_in(boxes[k], k == 0 ? Points / 4 : PartPoints, 1 + k);
+                var solid = new bool[p.Length];
+                var open = new bool[p.Length];
+                gParallel.ForEach(Interval1i.Range(p.Length), (i) => {
+                    solid[i] = inResult(p[i]);
+                    open[i] = solid[i] && inFallback(p[i]) == false && Math.Abs(tree.FastWindingNumber(p[i])) < 0.5
+                        && (tolerance > 0 == false || tree.FindNearestTriangle(p[i], WallShare * tolerance) == DMesh3.InvalidID);
+                });
+                int n = solid.Count(b => b), o = open.Count(b => b);
+                double share = o >= MinPoints ? o / (double)n : 0;
+                if (k == 0)
+                    whole = share;
+                largest = Math.Max(largest, share);
+            }
+            return whole;
+        }
+
         // of a part of the fallback's solid the result may lack this share where the input has a solid, too
         const double MaxEmptied = 0.2;
 

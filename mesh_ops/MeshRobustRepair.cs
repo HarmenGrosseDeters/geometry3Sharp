@@ -149,7 +149,7 @@ namespace gs
         /// On by default (#3248): the volume of an open input depends on how its holes are closed, so the volume check can refuse the right exact result, and the solidify that
         /// follows loses walls thinner than its cells. Therefore the refused exact results are compared with the result of the solidify or the wrap, and the one that lacks least of the input
         /// replaces it if it lacks at most 1 %, or at most half as much, has no more new surface (caps of holes) and keeps the walls inside that the other keeps. Never one that lacks a
-        /// separate part or fills a hollow space, also not one whose wall has holes, where the other result has none. ExactKeptOnLoss says that it happened; what the result still lacks is in LostSurfaceShare and ResultLosses. false: the result of the
+        /// separate part or fills a hollow space, also not one whose wall has holes, where the other result has none; a hollow space behind a badly damaged wall thinner than about two cells of the grid can still be filled, and ResultLosses then has OpenSpaceFilled if it is large. ExactKeptOnLoss says that it happened; what the result still lacks is in LostSurfaceShare and ResultLosses. false: the result of the
         /// solidify or the wrap stays. Without effect with AcceptInputAsGiven false, RawInputReference or MinVolumeIoU &lt;= 0.
         /// </summary>
         public bool KeepExactOnLoss = true;
@@ -554,8 +554,16 @@ namespace gs
             /// narrow space of the input is filled: more than LostSurfaceMarkShare of its surface had empty space beside it and lies inside the result's solid, eg the gap between two walls
             /// that an alpha wrap closes (only for a result that RepairLostSurface took; LostSurfaceShare does not include it)
             /// </summary>
-            NarrowSpace = 32
+            NarrowSpace = 32,
+            // (64: the surface without thickness that a wrap thickened, #3248)
+            /// <summary>
+            /// space that the input leaves open may be filled: more than OpenSpaceMarkShare of the result's solid lies where the input's winding number decides nothing (between -1/2 and 1/2), away from its surface, and the
+            /// result of the solidify or the wrap was empty there. Usually an opening that the exact result closes in another way, sometimes a hollow space with a badly damaged wall (only with ExactKeptOnLoss)
+            /// </summary>
+            OpenSpaceFilled = 128
         }
+        /// <summary> KeepExactOnLoss: the share of the result's solid above which ResultLosses has OpenSpaceFilled </summary>
+        public const double OpenSpaceMarkShare = 0.1;
         /// <summary> the known losses of the result of the last Apply() </summary>
         public Losses ResultLosses { get; private set; }
         /// <summary> MarkLostSurface: the share of the input's area that is lost outside the result's solid, at the tolerance LostSurfaceMarkTolerance (NaN if not measured) </summary>
@@ -1142,6 +1150,8 @@ namespace gs
             bool ok = apply_keeping_resolves();
             if (ok && RepairLostSurface)
                 repair_lost_surface(lossInput);     // (a cancel ends the attempts only: the first result is complete)
+            if (ExactKeptOnLoss && filledOpenSpace)
+                ResultLosses |= Losses.OpenSpaceFilled;
             if (MeasureAddedSurface && ResultPath != ResultPaths.None && CancelF() == false) {
                 AddedSurfaceShare = added_surface_share(lossInput, Mesh, AddedSurfaceTolerance * MeshRepairMetrics.TriangleBounds(lossInput).DiagonalLength);
                 end_phase("added_surface");
@@ -1221,8 +1231,16 @@ namespace gs
             if (take == false && again && c.replacedResult != null && replacedResult == null)
                 take = MeshRobustRepairLoss.IsBetter(ok, loss, c.result_loss(given, solidBefore));
             // (only the first one did, and the second one is a fallback's: is it better than the kept one, not only than what that replaced?)
-            if (take && again && replacedResult != null && c.replacedResult == null && (c.UsedSolidify || c.UsedAlphaWrap))
-                take = MeshRobustRepairLoss.IsBetter(ok, result_loss(given), lossAgain);
+            // The loss does not see a hollow space that the kept one filled, where the first fallback's result was no better. Then much more of the input's surface lies inside of its solid, or it has solid
+            // where the input decides nothing and the second result has none: more of it than it has less loss
+            if (take && again && replacedResult != null && c.replacedResult == null && (c.UsedSolidify || c.UsedAlphaWrap)) {
+                double tol = lost_area_tolerance(given, stage_term(c.UsedAlphaWrap ? ResultPaths.AlphaWrap : ResultPaths.Solidify));
+                double kept = result_loss(given), open = 0;
+                take = MeshRobustRepairLoss.IsBetter(ok, kept, lossAgain) || far_surface(given, Mesh, tol) > far_surface(given, c.Mesh, tol) + MeshRobustRepairLoss.MaxShare;
+                if (take == false)
+                    MeshRobustRepairLoss.OpenSpace(given, Mesh, c.Mesh, tol, out open);
+                take |= open > MeshRobustRepairLoss.MaxShare && lossAgain - kept < open;
+            }
             foreach (var kv in c.PhaseMilliseconds)
                 add_phase("full_" + kv.Key, kv.Value);
             if (take == false) {
@@ -1319,6 +1337,8 @@ namespace gs
         // the fallback's result in whose place an exact one is, and its stage_term; null: none
         DMesh3 replacedResult;
         double replacedStage;
+        // the kept exact result has more than OpenSpaceMarkShare of its solid in space that the input leaves open (Losses.OpenSpaceFilled)
+        bool filledOpenSpace;
         /// <summary> (tests, benchmarks) result_loss without MeshRobustRepairLoss.Layer, as before </summary>
         internal bool LayersCountAsLost;
 
@@ -2007,7 +2027,7 @@ namespace gs
                     MeshEditor.Append(replacedResult, c.replacedResult ?? c.Mesh);
                 replacedStage = stageBefore;
             }
-            UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = AcceptedAsGiven = ExactKeptOnLoss = ResolvedOpenInput = false;
+            UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = AcceptedAsGiven = ExactKeptOnLoss = filledOpenSpace = ResolvedOpenInput = false;
             double worstShare = double.NaN;       // (of the clusters alone: the attempt as a whole is replaced)
             foreach (MeshRobustRepair c in results) {
                 UsedExactResolve |= c.UsedExactResolve;
@@ -2016,6 +2036,7 @@ namespace gs
                 UsedInput |= c.UsedInput;
                 AcceptedAsGiven |= c.AcceptedAsGiven;
                 ExactKeptOnLoss |= c.ExactKeptOnLoss;
+                filledOpenSpace |= c.filledOpenSpace;
                 ResolvedOpenInput |= c.ResolvedOpenInput;
                 if (c.WrapMissingVolumeShare > worstShare || double.IsNaN(worstShare))
                     worstShare = c.WrapMissingVolumeShare;
@@ -2267,7 +2288,7 @@ namespace gs
             ResultReason = "not repaired";
             UsedInput = false;
             AcceptedAsGiven = false;
-            ExactKeptOnLoss = false;
+            ExactKeptOnLoss = filledOpenSpace = false;
             replacedResult = null;
             replacedStage = 0;
             ResolvedOpenInput = false;
@@ -3532,6 +3553,7 @@ namespace gs
             if (CancelF() == false && misses_a_part(input, fallback) == false) {
                 AsGivenCandidate best = best_refused(input, fallback, nested, Math.Max(MeshRobustRepairLoss.MaxShare, 0.5 * loss), far_surface(input, fallback, tol), Math.Max(MeshRobustRepairLoss.MaxShare, far_surface(fallback, input, tol)), tol);
                 if (best != null) {
+                    filledOpenSpace = MeshRobustRepairLoss.OpenSpace(input, best.Result, fallback, tol, out _) > OpenSpaceMarkShare;
                     put_refused(best);
                     replacedResult = fallback;
                     replacedStage = stage;
