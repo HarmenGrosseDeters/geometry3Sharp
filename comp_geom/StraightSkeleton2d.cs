@@ -3614,7 +3614,9 @@ namespace g3
                 // Rounding made a face invalid. Join the nodes that rounding can no longer tell apart and verify again;
                 // if that does not give a valid result either, report the first failure.
                 if (TryJoinRoundedNodes(outNodes, outArcs, truncLoops, out var joinedNodes, out var joinedArcs, out var joinedLoops)) {
-                    StraightSkeleton2dResult joined = VerifyRoundedResult(joinedNodes, joinedArcs, joinedLoops, maxTimeFound);
+                    double joinedMaxTime = 0.0;     // the highest node may have been joined to a slightly lower one
+                    foreach (StraightSkeleton2dNode nd in joinedNodes) joinedMaxTime = Math.Max(joinedMaxTime, nd.Time);
+                    StraightSkeleton2dResult joined = VerifyRoundedResult(joinedNodes, joinedArcs, joinedLoops, joinedMaxTime);
                     if (joined.Ok) return joined;
                 }
                 if (verified.Ok) return verified;

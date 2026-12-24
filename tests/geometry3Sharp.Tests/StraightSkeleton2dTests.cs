@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using g3;
 using Xunit;
@@ -2515,6 +2516,80 @@ namespace geometry3Sharp.Tests
                     StraightSkeletonJudge.CompareRoofBitIdentical(pv, baseRoof, r, (int)Math.Round(Math.Log(s.Scale, 2.0)));
                     Assert.True(pv.Passed, $"{s.Name}: {pv.Summary()}");
                 }
+            }
+        }
+
+        static GeneralPolygon2d Rings(int start, params double[][] rings)
+        {
+            Polygon2d Ring(double[] xy)
+            {
+                int n = xy.Length / 2;
+                return new Polygon2d(Enumerable.Range(0, n).Select(k => new Vector2d(xy[2 * ((start + k) % n)], xy[2 * ((start + k) % n) + 1])).ToArray());
+            }
+            var poly = new GeneralPolygon2d(Ring(rings[0]));
+            for (int i = 1; i < rings.Length; ++i) poly.AddHole(Ring(rings[i]), false, false);
+            return poly;
+        }
+
+        // a round bay on a straight wall: valid as rounded, and refused if its close nodes were joined all the same
+        [Fact]
+        public void Issue3594_NodesOfAValidResult_AreNotJoined()
+        {
+            var bay = new double[] { -13.31, -5.35, 0, -5.35, 0, -2.82, 2.4421916386721167, -1.41, 2.442191638672117, 1.4099999999999995,
+                1.726751986797768E-16, 2.82, 0, 5.35, -13.31, 5.35 };
+            for (int start = 0; start < 8; ++start) {
+                GeneralPolygon2d poly = Rings(start, bay);
+                PolygonRoofResult r = PolygonRoofGenerator.GenerateFullRoof(poly, 1.35);
+                Assert.True(r.Ok, $"start {start}: {r.FailureReason}");
+                StraightSkeleton2dResult joined = StraightSkeleton2d.Compute(poly, new StraightSkeleton2dOptions { JoinRoundedNodes = true });
+                Assert.True(joined.Ok, joined.FailureReason);
+                Assert.True(joined.Nodes.Count < r.Skeleton.Nodes.Count, "the case has no close nodes");
+            }
+        }
+
+        // the last pass, which keeps slivers, runs only where the earlier ones fail: this roof keeps all its vertices
+        [Fact]
+        public void Issue3594_AValidRoof_IsNotContracted()
+        {
+            GeneralPolygon2d poly = Rings(0, new double[] { -12.295162925119303, -6.550200674431003, -4.890201160633193, -10.164635798554645,
+                1.942472359431698, -5.55896835851905, 1.3701841150104754, 2.6611342056401903, -6.03477764947563, 6.275569329763833,
+                -12.867451169540535, 1.669901889728226 });
+            PolygonRoofResult r = PolygonRoofGenerator.GenerateFullRoof(poly);
+            Assert.True(r.Ok, r.FailureReason);
+            Assert.Equal(10, r.Mesh.VertexCount);
+        }
+
+        // a flat top whose outline has two corners a few ulps apart: the joined node must appear once in the loop
+        [Fact]
+        public void Issue3594_Bevel_JoinedNodesOfTheFlatTop()
+        {
+            var plan = new double[] { 0, 0, 8.371227550392554, -1.222353999277083, 8.608185063254778, 0.40043715706379013, 10.09244526722509,
+                0.18370772456785356, 10.439212359218589, 2.5585240509203513, 8.954952155248277, 2.7752534834162876, 9.3306165049079,
+                5.34797117029816, 0.9593889545153463, 6.570325169575243 };
+            const double width = 1.9448071109699114, slope = 0.01;
+            for (int start = 0; start < 8; ++start) {
+                GeneralPolygon2d poly = Rings(start, plan);
+                PolygonRoofResult r = PolygonRoofGenerator.GenerateBevel(poly, width, slope);
+                Assert.True(r.Ok, $"start {start}: {r.FailureReason}");
+                StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeRoof(poly, r, PolygonRoofMode.Bevel, width, slope);
+                Assert.True(v.Passed, $"start {start}: {v.Summary()}");
+            }
+        }
+
+        // a triangular house with a triangular courtyard: a join may not leave an arc that falls towards the joined node, and the
+        // reported maximum is the height of a node that is still there
+        [Fact]
+        public void Issue3594_Courtyard_ArcsRiseAndMaximumIsANode()
+        {
+            var outer = new double[] { 2.044131972046183, 1.054288613643619, -1.9351067083591424, 1.2431259096581668, -0.10902526368704087, -2.2974145233017853 };
+            var court = new double[] { -0.08532411940724938, -1.7979765834535713, -1.5144313369767202, 0.9728811466890002, 1.5997554563839693, 0.8250954367645713 };
+            for (int start = 0; start < 3; ++start) {
+                GeneralPolygon2d poly = Rings(start, outer, court);
+                PolygonRoofResult r = PolygonRoofGenerator.GenerateFullRoof(poly);
+                Assert.True(r.Ok, $"start {start}: {r.FailureReason}");
+                StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeRoof(poly, r, PolygonRoofMode.FullRoof);
+                Assert.True(v.Passed, $"start {start}: {v.Summary()}");
+                Assert.Equal(r.Skeleton.Nodes.Max(n => n.Time), r.Skeleton.MaxSkeletonTime);
             }
         }
 
