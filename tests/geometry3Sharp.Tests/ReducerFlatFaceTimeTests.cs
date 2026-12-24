@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using g3;
 using gs;
 using Xunit;
@@ -19,18 +20,22 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
-        /// The box of issue 3738, turned: more than 20 s before. The reduction is cancelled after 4 s and must have finished long before
+        /// The box of issue 3738, turned: more than 20 s before. The reduction is cancelled once it has tested 10 million triangles of the input
+        /// in its searches for the nearest one, a count of the work that does not depend on the machine (1.5 million
+        /// with the flat regions, 490 million without)
         /// </summary>
         [Fact]
-        public void BoxOfManyCells_ReducesInTime()
+        public void BoxOfManyCells_ReducesWithFewDistanceTests()
         {
             DMesh3 m = Box(35);
             double eps = 0.001 * m.CachedBounds.DiagonalLength;
             var tree = new DMeshAABBTree3(new DMesh3(m), true);
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            var r = new Reducer(m) { MaxDeviation = eps, Progress = new ProgressCancel(() => sw.Elapsed.TotalSeconds > 4) };
+            long tested = 0;
+            var counted = new DMeshAABBTree3(new DMesh3(m), true) { TriangleFilterF = t => { Interlocked.Increment(ref tested); return true; } };
+            var r = new Reducer(m) { MaxDeviation = eps, Progress = new ProgressCancel(() => Interlocked.Read(ref tested) > 10000000) };
+            r.SetDeviationReference(counted);
             r.ReduceToTriangleCount(1470);
-            Assert.True(m.TriangleCount <= 1470, $"stopped at {m.TriangleCount} triangles");
+            Assert.True(tested > 0 && m.TriangleCount <= 1470, $"stopped at {m.TriangleCount} triangles after {tested} distance tests");
             Assert.True(m.CheckValidity(eFailMode: FailMode.ReturnOnly) && m.IsClosed());
             foreach (int t in m.TriangleIndices()) {
                 Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
