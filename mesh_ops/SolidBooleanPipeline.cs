@@ -374,6 +374,8 @@ namespace gs
         /// so it is used as given too. Empty without InputGrid and where no snap folds
         /// </summary>
         public List<int> InputsUsedUnsnapped = new List<int>();
+        /// <summary> the inputs with solid parts stored with both sides of every triangle (DoubledPartsMode; empty if none). As given, such a part is empty for the boolean </summary>
+        public List<SolidBooleanDoubledInput> DoubledInputs = new List<SolidBooleanDoubledInput>();
         /// <summary> the inputs that were repaired, with the method (empty if none) </summary>
         public List<SolidBooleanInputRepair> RepairedInputs = new List<SolidBooleanInputRepair>();
         /// <summary>
@@ -727,7 +729,9 @@ namespace gs
             /// Verification refused the result (NoInventedSurface, RoundingVolume, ExactQuantities, TopologyPreservation, or InputIntentGuard);
             /// Result is null, Error names the check(s), measured values and limits, and Report keeps the run (the route with its Verification step and measurements)
             /// </summary>
-            VerificationFailed = 9
+            VerificationFailed = 9,
+            /// <summary> an input has solid parts stored with both sides of every triangle and DoubledPartsMode is Refuse (Report.DoubledInputs lists them); Result is null </summary>
+            DoubledInput = 10
         }
 
         /// <summary> the checks of a finished result that Verification switches on (opt-in; combine with |) </summary>

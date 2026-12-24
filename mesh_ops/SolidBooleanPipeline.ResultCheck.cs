@@ -540,6 +540,26 @@ namespace gs
                 public bool Flat;                        // (one part: a plane sheet, which encloses nothing by itself)
                 public double Size;                      // (one part: the diagonal of its box)
                 public List<List<int>> Parts = new List<List<int>>();
+                /// <summary> the groups that this one took in, while groups are being merged </summary>
+                public List<Group> Joined;
+
+                // the parts of all groups in it: its own first, then those of each group in turn. Once at the end, because a group can grow by one part at a time, a hundred thousand times
+                public void TakeJoined()
+                {
+                    if (Joined == null)
+                        return;
+                    var parts = new List<List<int>>();
+                    var left = new Stack<Group>();
+                    left.Push(this);
+                    while (left.Count > 0) {
+                        Group g = left.Pop();
+                        parts.AddRange(g.Parts);
+                        for (int i = (g.Joined == null ? 0 : g.Joined.Count) - 1; i >= 0; --i)
+                            left.Push(g.Joined[i]);
+                    }
+                    Parts = parts;
+                    Joined = null;
+                }
             }
 
             // the boxes that meet joined into one. After maxTests tests the rest is taken as one group
@@ -571,7 +591,7 @@ namespace gs
                             g.Box.Contain(h.Box);
                             g.Reach.Contain(h.Reach);
                             g.Triangles += h.Triangles;
-                            g.Parts.AddRange(h.Parts);
+                            (g.Joined = g.Joined ?? new List<Group>()).Add(h);
                         } else if (h.Reach.Max.x < next.Reach.Min.x)
                             done.Add(h);
                         else
@@ -581,6 +601,8 @@ namespace gs
                     active.Add(g);
                 }
                 done.AddRange(active);
+                foreach (Group g in done)
+                    g.TakeJoined();
                 return done;
             }
 
