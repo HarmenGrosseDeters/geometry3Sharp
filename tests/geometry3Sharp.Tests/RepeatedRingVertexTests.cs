@@ -133,21 +133,47 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // The rules for repeats let these finish with a wrong area (before them they stopped with an error): the repeated
-        // corner of the first outer ring loses 4% of the area, the near-repeat in the second almost all of it.
+        // The rules for repeats let these finish with a wrong area (before them they stopped with an error): the first
+        // gets 3.4 times the outline's area, the near-repeat in the second loses almost all of it.
         [Fact]
         public void RepeatThatGivesAWrongArea_IsRefused()
         {
-            Vector2d[] exact = Ring(1.7462299097078962, 103.5207345190089, -48.25377009029211, 58.52073451900889,
-                55.49622990970789, -6.47926548099111, 55.49622990970789, -6.47926548099111);
-            Vector2d[] hole = Ring(44.673932008285895, 29.37845910753083, 58.41876696231324, 37.09542084472081,
-                43.65136385264748, 45.21041271522985, 37.84820268746134, 43.21142457531326);
+            Vector2d[] exact = Ring(-0.47500000000000003, 0.325, -0.47500000000000003, 0.325, -0.41250000000000003, -0.6125,
+                0.6000000000000001, -0.25, -0.47500000000000003, 0.325);
+            Vector2d[] first = Ring(-0.025, 0.08750000000000001, -0.025, 0.21250000000000002, -0.1875, 0.225,
+                -0.15000000000000002, 0.1375);
+            Vector2d[] second = Ring(-0.1056192082138297, -0.1638539004095936, -0.1060608538658709, -0.17603879641764308,
+                -0.09620867849178322, -0.18033562671507958, -0.0943110668072682, -0.1696657005534344);
             Vector2d[] near = Ring(-5.979667998432394, 2.1149337207565995, -4.009574373503805, -3.316975935051798,
                 -2.6357504220808705, -6.584768722477987, 6.526110233105505, -4.131795444396926, 5.523522147049842, 1.855584001382284,
                 2.4264225371613515, 5.760465534104731, 2.425423112048941, 5.760431630643495, -0.3690891796246678, 6.105865595181971,
                 -5.979858237461382, 2.113951982954613);
-            Assert.Contains("do not cover the area", Assert.Throws<Exception>(() => Mesh(exact, hole)).Message);
+            Assert.Contains("do not cover the area", Assert.Throws<Exception>(() => Mesh(exact, Ring(0.2, 0), first, second)).Message);
             Assert.Contains("do not cover the area", Assert.Throws<Exception>(() => Mesh(near, Ring(2, 0))).Message);
+        }
+
+        // a hole in a hole, a hole listed twice and a hole outside are not subtracted twice by the check of the area
+        [Fact]
+        public void RepeatWithHolesThatAreNotSideBySide_IsNotRefused()
+        {
+            Vector2d[] outer = Repeat(Ring(0, 0, 10, 0, 10, 10, 0, 10), 2);
+            Vector2d[] hole = Ring(2, 2, 2, 5, 5, 5, 5, 2), around = Ring(1, 1, 1, 9, 9, 9, 9, 1), outside = Ring(20, 2, 20, 4, 22, 4, 22, 2);
+            Assert.Equal(36, Area(Mesh(outer, around, Ring(3, 3, 3, 5, 5, 5, 5, 3))), 9);
+            Assert.Equal(91, Area(Mesh(outer, hole, hole)), 9);
+            Assert.Equal(91, Area(Mesh(Ring(0, 0, 10, 0, 10, 10, 0, 10), Repeat(hole, 2), outside)), 9);
+        }
+
+        // MeshInsertPolygon on the caller's own mesh, which need not cover the polygon, is not checked
+        [Fact]
+        public void InsertIntoAMeshWithAnOpening_IsNotRefused()
+        {
+            var grid = new GriddedRectGenerator { Width = 20, Height = 20, EdgeVertices = 21, Clockwise = true, IndicesMap = new Index2i(1, 2) };
+            DMesh3 mesh = grid.Generate().MakeDMesh();
+            foreach (int t in mesh.TriangleIndices().Where(t => mesh.GetTriCentroid(t).xy.Length < 1.5).ToList())
+                mesh.RemoveTriangle(t);
+            var polygon = new GeneralPolygon2d(new Polygon2d(Repeat(Ring(-6, -6, 6, -6, 6, 6, -6, 6), 2)));
+            var insert = new MeshInsertPolygon { Mesh = mesh, Polygon = polygon };
+            Assert.True(insert.Insert());
         }
 
         static readonly Vector2d[][] Degenerate = {

@@ -76,6 +76,8 @@ namespace g3
             bool bOK = insert.Insert();
             if (!bOK)
                 throw new Exception("TriangulatedPolygonGenerator: failed to Insert()");
+            if (insert.UsedRepeatRule && insert.CoversPolygonArea() == false)
+                throw new Exception("TriangulatedPolygonGenerator: the triangles do not cover the area of the polygon");
 
             MeshFaceSelection selected = insert.InteriorTriangles;
             MeshEditor editor = new MeshEditor(base_mesh);
