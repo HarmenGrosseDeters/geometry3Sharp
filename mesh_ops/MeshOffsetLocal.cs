@@ -4,7 +4,7 @@ using g3;
 
 namespace gs
 {
-    // (#2623) The rounds of RefineMissingSurface on the cells around the missing surface only. A vertex of the contour depends on the field in its cell and the cells
+    // (#2623, #3147) The rounds of RefineMissingSurface on the cells around the missing surface only, and those of RefineUncertified on the cells around the uncertified triangles. A vertex of the contour depends on the field in its cell and the cells
     // next to it, so away from the refined cells the contour with them is the one without (except where intersecting triangles were moved apart): only a neighbourhood is contoured again and joined to the rest,
     // and only its triangles are certified and its part of the offset surface is covered again.
     public partial class MeshOffset
@@ -37,9 +37,10 @@ namespace gs
         internal int LocalTriangles { get; private set; }      // (tests) of the last contour of a part
 
         // cells: the refined cells that b does not have yet, allCells: all of them, fineCells: those of allCells
+        // collapse: triangles that are nearly flat are collapsed (false: the triangles are those of the contour of the whole grid)
         // null: rejected, with the reason in RefineRejectReason, or without one not possible (the contour of the whole grid is used)
         DMesh3 refine_local(LocalBase b, Vector3d origin, double h, DMeshAABBTree3 tree, DMesh3 input, DMesh3 first, List<Vector3i> cells, List<Vector3i> allCells, List<Vector3i> fineCells, Func<Vector3i, double> fine,
-            double d, double tol, int F, ref double dev, ref int unc, List<Vector3d> badCorners, out Func<Vector3d, bool> nearby, MissingRound round)
+            double d, double tol, int F, ref double dev, ref int unc, List<Vector3d> badCorners, out Func<Vector3d, bool> nearby, MissingRound round, bool collapse = true)
         {
             nearby = null;
             if (!b.CoarseFree || (!b.Finest && (!LocalRefinement || tol > h))) return null;
@@ -124,7 +125,7 @@ namespace gs
                 }
                 if (result.AppendTriangle(at.a, at.b, at.c) < 0) return null;
             }
-            collapse_flat(result, joinedFrom);      // (never the kept triangles: their deviation is not measured again)
+            if (collapse) collapse_flat(result, joinedFrom);      // (never the kept triangles: their deviation is not measured again)
             string reject = refined_reject_reason(dc, first, result, false);
             if (reject == "degenerate triangle") RefineRejectReason = reject;      // (the contour of the whole grid has the same triangle)
             if (reject != "") {

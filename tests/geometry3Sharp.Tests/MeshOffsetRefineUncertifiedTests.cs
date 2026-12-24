@@ -127,6 +127,43 @@ namespace geometry3Sharp.Tests
             Assert.False(o.BandCertified);
         }
 
+        // #3147: a round contours and certifies only the cells around the refined ones. The triangles are those of the contour of the whole grid, in every round, only their order differs
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ARoundOnAPartOfTheGrid_IsTheOneOnTheWholeGrid(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            // (the ball is certified: with it the cells around the refined ones are less than half of all)
+            DMesh3 plain = TiltedCube(), ball = new Sphere3Generator_NormalizedCube() { Radius = 1.7, EdgeVertices = 16 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(ball, 6, 0, 0);
+            new MeshEditor(plain).AppendMesh(ball);
+            DMesh3 m = Invariance.Transformed(plain, s);
+            const double tolOverD = 0.08;
+            Func<bool, bool, MeshOffset> make = (part, parallel) => {
+                var o = new MeshOffset(m, D * s.Scale) { RefineMissingSurface = false, CheckMissingSurface = false, RefineUncertified = true, UseParallel = parallel,
+                    BandTolerance = tolOverD * Math.Abs(D) * s.Scale, LocalRefinement = part };
+                Assert.True(o.Compute());
+                return o;
+            };
+            MeshOffset whole = make(false, true), one = make(true, true), serial = make(true, false);
+            Assert.Equal(0, whole.LocalRounds);
+            // (rotated: certified without a round. Rotated and far away: the round is rejected, "bound not lower", on the part as on the whole grid)
+            bool kept = !frame.StartsWith("rotated", StringComparison.Ordinal);
+            Assert.Equal(kept, whole.RefineRounds > 0);
+            Assert.Equal(whole.RefineRounds, one.RefineRounds);
+            Assert.Equal(kept ? one.RefineRounds : (frame == "rotated") ? 0 : 1, one.LocalRounds);
+            Assert.Equal(MeshOffsetMissingSurfaceTests.TriangleSet(whole.Result), MeshOffsetMissingSurfaceTests.TriangleSet(one.Result));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(whole.BandDeviation), BitConverter.DoubleToInt64Bits(one.BandDeviation));
+            Assert.Equal((whole.UncertifiedTriangles, whole.RefinedCells, whole.RefineFlaggedCells, whole.RefineFineCells, whole.SelfIntersectionFree, whole.RefineRejectReason),
+                (one.UncertifiedTriangles, one.RefinedCells, one.RefineFlaggedCells, one.RefineFineCells, one.SelfIntersectionFree, one.RefineRejectReason));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(one.Result, checkSelfIntersections: true) ?? "");
+            Assert.True(one.Result.IsSameMesh(serial.Result, true));
+            DMesh3 first = one.Result;
+            Assert.True(one.Compute());
+            Assert.True(one.Result.IsSameMesh(first, true));
+            Assert.Equal(serial.LocalRounds, one.LocalRounds);
+        }
+
         [Fact]
         public void Off_IsTheDefault_AndOnWithACertifiedResultChangesNothing()
         {
