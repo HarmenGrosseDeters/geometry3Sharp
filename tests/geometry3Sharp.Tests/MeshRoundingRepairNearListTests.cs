@@ -173,6 +173,25 @@ namespace geometry3Sharp.Tests
             Assert.InRange(surface.Distance(Vector3d.Zero, c, h, limit / 4, limit, null, null, ref left), height, 3 * height);
         }
 
+        // the tip of a needle is within the radius of a listed triangle and its longest side is not: the tip is measured all the same
+        [Fact]
+        public void ANeedle_WhoseTipAloneIsNearAListedTriangle_IsMeasured()
+        {
+            const double limit = 1e-4, height = 1e-11;
+            Vector3d P(double x, double y, double z) => new Vector3d(x, y, z);
+            var lost = new MeshRoundingRepair.NearList();
+            lost.Add(P(0.5, 1, 0), P(0, 2, 0), P(1, 2, 0), 1 - 0.5 * height);
+            Assert.False(lost.Meets(P(0, 0, 0), P(1, 0, 0), P(1, 0, 0)));
+            Assert.True(lost.Meets(P(0.5, height, 0), P(0.5, height, 0), P(0.5, height, 0)));
+            var surface = new MeshRoundingRepair.NearSurface();
+            surface.AddIfNear(lost.Widened(1), 0, P(-3, -3, -0.5 * limit), P(6, 0, -0.5 * limit), P(-3, 3, -0.5 * limit));
+            surface.Build();
+            long parts = 1 << 16;
+            Assert.InRange(surface.Distance(P(0, 0, 0), P(1, 0, 0), P(0.5, height, 0), limit / 4, limit, lost, null, ref parts), 0.5 * limit, 0.51 * limit);
+            // (the caller's list keeps its radii)
+            Assert.False(lost.Meets(P(0, 0, 0), P(1, 0, 0), P(1, 0, 0)));
+        }
+
         // the farthest point of a needle lies inside one half of it: a slope that falls away below the needle, and a small sheet at its low end
         [Theory]
         [InlineData(false)]

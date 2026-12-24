@@ -388,6 +388,15 @@ namespace g3
                 return list;
             }
 
+            // the same triangles, with each radius larger by more
+            public NearList Widened(double more)
+            {
+                var list = new NearList();
+                for (int i = 0; i < boxes.Count; ++i)
+                    list.Add(corners[3 * i], corners[3 * i + 1], corners[3 * i + 2], radii[i] + more);
+                return list;
+            }
+
             // the first triangle from i on that (a, b, c) can be near (Count: none); computed: own has the axes of (a, b, c)
             int next(int i, Vector3d a, Vector3d b, Vector3d c, bool computed)
             {
@@ -474,6 +483,9 @@ namespace g3
                 int made = 0;
                 double least = 0;
                 needle = as_segment(ref a, ref b, ref c, target);
+                // (a point of the needle can be nearer to a listed triangle than its longest edge, by the height)
+                if (needle > 0 && only != null)
+                    only = only.Widened(needle);
                 push(a, b, c, only, 0, ref made, ref least);
                 double enough = target;
                 for (; ; ) {

@@ -521,5 +521,5 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
   - New public: `MeasureAddedSurface`, `AddedSurfaceShare`, `AddedSurfaceTolerance` (0.005 of the diagonal).
 - `MeshRoundingRepair` (fork-only; the repair of `ExactMeshBoolean`, `MeshMiteredOffset` and the other operations with `SafeRounding`; #2764): turned solids with long thin triangles are repaired more often. Pairs of triangles that a separating axis proves apart get no exact test and count as neighbours, and the measured drift finishes where such triangles lie over each other.
   - A repair that ended before its limits and before the measured drift gives the same result, bit for bit. Refusals can become clean results; a result of the measured drift can differ within the same bound.
-  - `MeshMiteredOffset` (fork-only): the last run after a refusal also tries the other edit orders of the repair.
+  - `MeshMiteredOffset` (fork-only): the last run after a refusal also tries the other edit orders of the repair and gives its last stage, the joint sample, more proposals.
 - `MeshMiteredOffset` (fork-only; #2363): an offset is no longer refused ("result vertex distance (0*d)") because of a vertex on a straight, nearly flat crease between two planes. The hair-thin hole that the wedges of the two crease edges left there is filled. No API change.

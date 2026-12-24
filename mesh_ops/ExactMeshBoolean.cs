@@ -1662,6 +1662,7 @@ namespace g3
                 };
                 // (degenerate triangles alone are answered by the retries below, where they are asked for: such a call keeps its result)
                 Rounding.JointSampleDegenerateOnly = RoundingRetryOrders <= 0;
+                Rounding.JointSampleLong = last;
                 if (FirstRepairMaxPassesForTests >= 0)
                     Rounding.MaxPasses = FirstRepairMaxPassesForTests;
                 if (FirstRepairMaxDisplacementForTests >= 0)
@@ -1681,6 +1682,7 @@ namespace g3
                     MeshRoundingRepair failed = Rounding;
                     Result = new DMesh3(beforeRepair, false, MeshComponents.VertexNormals);
                     Rounding = retry_repair(Result, failed, variant, again || (last && search));
+                    Rounding.JointSampleLong = last;
                     ++RetryRunsForTests;
                     if (RetryMaxPassesForTests >= 0)
                         Rounding.MaxPasses = RetryMaxPassesForTests;

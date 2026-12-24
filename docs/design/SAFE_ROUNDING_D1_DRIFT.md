@@ -697,7 +697,7 @@ of them, so it was halved down to the width of the bound: one such triangle used
 records (rounds 0 in all four turned offsets that were replayed; the surface had moved by about 1e-9 of the bound). With the separating axes and the cuts
 along the sides, the largest of them takes 5,171 parts instead of 1.3 million, whatever the bound. Which triangles of the other surface are taken into the tree
 uses the axes of the records alone (`MeetsWide`): with those of the taken triangle too, a point could count as near a record while the surface at it is left
-out. A needle lower than 2^-20 of the target is measured as its longest side, with its height added. A round that ends at its limit but leaves
+out. A needle lower than 2^-20 of the target is measured as its longest side, with its height added. The radii of the lost records are widened by that height for it, so that a tip near a record is measured where its longest side is not. A round that ends at its limit but leaves
 fewer defects is followed by the next one, each with its own budget.
 
 **What it does not promise.** A vertex can now travel farther than the bound along the surface (at most one bound per round and record); the

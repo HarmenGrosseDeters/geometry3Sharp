@@ -191,11 +191,11 @@ namespace geometry3Sharp.Tests
         public void TheLastRun_HasEveryStage_AndTakesUpTo20FlatTriangles(double firstBound, bool solved)
         {
             DMesh3 m = RoundedBox(0);
-            ExactMeshBoolean lastRun = null;
+            ExactMeshBoolean firstRun = null, lastRun = null;
             var op = new MeshMiteredOffset {
                 Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.005 * m.CachedBounds.DiagonalLength, MiterLimit = 4,
                 CanonicalInputOrderEnabled = false,
-                BooleanCreatedHook = b => { b.FirstRepairMaxDisplacementForTests = firstBound; b.RetryMaxDisplacementForTests = 1e-5; lastRun = b; }
+                BooleanCreatedHook = b => { b.FirstRepairMaxDisplacementForTests = firstBound; b.RetryMaxDisplacementForTests = 1e-5; firstRun = firstRun ?? b; lastRun = b; }
             };
             Assert.Equal(solved, op.Compute());
             Assert.Equal(1, op.ConflictRuns);
@@ -203,6 +203,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(solved ? new[] { 1 } : new int[0], lastRun.RetryOrdersForTests);
             Assert.True(lastRun.Rounding.ConflictSearch);
             Assert.True(lastRun.Rounding.JointSampleDegenerateOnly);
+            Assert.True(lastRun.Rounding.JointSampleLong);
+            Assert.False(firstRun.Rounding.JointSampleLong);
             if (solved)
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
         }

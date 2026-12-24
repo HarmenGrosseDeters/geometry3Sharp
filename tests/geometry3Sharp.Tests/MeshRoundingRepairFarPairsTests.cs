@@ -144,7 +144,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the late stages (after Apply): a vertex moved alone, by star_crossings of the conflict stage and by a proposal of the joint sample. The same crossings as with every
-        // pair tested, and the sample charges each pair that is apart as a neighbour
+        // pair tested, and the sample charges each pair that is apart as a test, or as a neighbour where it may go on for longer
         [Fact]
         public void LateStages_TheSameCrossings_AndTheirCharge()
         {
@@ -159,6 +159,7 @@ namespace geometry3Sharp.Tests
                 Vector3d p = a.GetVertex(v) + 0.4 * new Vector3d(rng.NextDouble() - 0.5, rng.NextDouble() - 0.5, rng.NextDouble() - 0.5);
                 var one = new HashSet<long>();
                 var two = new HashSet<long>();
+                far.JointSampleLong = i % 2 == 1;
                 // (a call that ends at its first crossing leaves the axes of the first triangle, at another position)
                 far.star_crossings(v, a.GetVertex(v) + 0.3 * new Vector3d(rng.NextDouble() - 0.5, rng.NextDouble() - 0.5, rng.NextDouble() - 0.5), 0, two);
                 bool ok = every.star_crossings(v, p, int.MaxValue, one);
@@ -168,7 +169,7 @@ namespace geometry3Sharp.Tests
                 long pairs = far.FarPairs, neighbours = far.EnumeratedNeighbours, tests = far.ExactPairTests, testsEvery = every.ExactPairTests;
                 var near = new[] { new KeyValuePair<int, Vector3d>(v, a.GetVertex(v) + 1e-9 * (p - a.GetVertex(v))) };
                 Assert.Equal(every.SampleForTests(near, 99, 99), far.SampleForTests(near, 99, 99));
-                Assert.Equal(far.FarPairs - pairs, far.EnumeratedNeighbours - neighbours);
+                Assert.Equal((far.JointSampleLong ? 1 : MeshRoundingRepair.NeighbourWeight) * (far.FarPairs - pairs), far.EnumeratedNeighbours - neighbours);
                 Assert.Equal(every.ExactPairTests - testsEvery, far.ExactPairTests - tests + far.FarPairs - pairs);
                 apart += (int)(far.FarPairs - pairs);
             }

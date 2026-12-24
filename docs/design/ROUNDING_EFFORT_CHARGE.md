@@ -29,7 +29,7 @@ solid an edit there has thousands of box neighbours that are nowhere near it. Be
 charged as a box neighbour, 1/16 (`FarPairs` counts them). The decisions are those of the exact test, so an `Apply` that ends before its limit
 makes the same edits. In turned mitered offsets 90 % of the exact tests were such pairs, and the repair ended at `MaxPairTests` although the
 limit was ample for the same solid along the axes; a turned row of pipes took 34 times the effort of the straight one, now 3 times. The same
-filter runs in the joint sample (each such pair is charged there as a neighbour) and in the crossings of a joint move.
+filter runs in the joint sample (there such a pair is charged as a test, so that the sample ends where it did, except in the last run of a refused offset, where it is charged as a neighbour and the sample goes on for longer: two of 280 offsets need that) and in the crossings of a joint move.
 
 The hub index and the batch list a hub's star by a search in sorted azimuth ranges. The neighbours they keep do not show that work:
 before lever B it was not charged at all (the "uncharged index scans" of #2509), so its time was bounded by the structure, not by the
