@@ -363,16 +363,17 @@ namespace gs
         // boolean cannot see). By points just behind some of its triangles
         static bool IsEmpty(Patch part, List<Group> groups, List<Vector3d> points, SolidBooleanPipeline.ResultCheck.WindingNumber given)
         {
-            const int Most = 8;
+            // (one place that is empty is enough: a part that lies in another one for the most part, but looks out of it, is missing there)
+            const int Most = 32;
             List<int> walls = part.Triangles.FindAll(i => groups[i].Net == 0);
-            int n = Math.Min(Most, walls.Count), solid = 0;
+            int n = Math.Min(Most, walls.Count);
             for (int k = 0; k < n; ++k) {
                 Index3i t = groups[walls[(int)((long)k * walls.Count / n)]].Corners;
                 // (either side will do: the two copies between them cancel)
-                if (Math.Abs(given.At(Beside(t, points, 1))) > 0.5)
-                    solid++;
+                if (Math.Abs(given.At(Beside(t, points, 1))) <= 0.5)
+                    return true;
             }
-            return 2 * solid <= n;
+            return n == 0;
         }
 
         // the patches that hang together over the edges where they end
