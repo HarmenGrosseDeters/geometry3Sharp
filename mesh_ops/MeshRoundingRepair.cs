@@ -1295,6 +1295,7 @@ namespace g3
             pairBudget = MaxPairTests;      // (until the defects are counted; also where Apply returns before)
             evaluations = maxEvaluations = 0;      // (maxEvaluations too: an early return below leaves no limit of an earlier Apply, #1489)
             reset_effort();
+            useFarPairs = NoFarPairsOnThisThread == false && LegacyEffortOnThisThread == false;
             // (the partner lists hold for no mesh yet: the caller may have changed it since the last Apply)
             partners.Clear();
             partnersAt = -1;
@@ -3523,6 +3524,7 @@ namespace g3
 
         void reset_effort()
         {
+            FarPairs = 0;
             ExactPairTests = ExactPairTestsOld = ExactPairTestsAdded = 0;
             CountRejections = CountRejectionTests = CountRejectionFewestTests = 0;
             WitnessTests = WitnessHits = WitnessExits = TieExits = 0;
@@ -4043,6 +4045,8 @@ namespace g3
                         continue;
                     Triangle3d U = triangle(u);
                     if (ExactTriangleIntersection.IsDegenerate(ref U))
+                        continue;
+                    if (far_apart(i, t, ref tris[i], u, ref U))
                         continue;
                     if (check) {
                         // (the box of the added triangle taken anew, not the pass's own; once per added triangle, not per pair: near
@@ -5327,6 +5331,7 @@ namespace g3
 
             movedV = movedV2 = -1;
             var removedSet = new HashSet<int>(removed);
+            farOf = -1;
             // (the same triangles were evaluated for the last proposal, eg a move by another distance: the same count)
             bool cached = version == cacheVersion && removed.Count == cacheRemoved.Count;
             for (int i = 0; cached && i < removed.Count; ++i)
@@ -5493,6 +5498,8 @@ namespace g3
                     // (the moved vertex's triangles are all removed: u has the current geometry)
                     Triangle3d U = triangle(u);
                     if (ExactTriangleIntersection.IsDegenerate(ref U))
+                        continue;
+                    if (far_apart(i, t, ref tris[i], u, ref U))
                         continue;
                     if (ordered) {
                         toTest.Add(x);
@@ -7857,6 +7864,7 @@ namespace g3
             bool ok = true;
             for (int i = 0; i < star.Count && ok; ++i)
                 ok = badNow[i] || is_bad(Mesh.GetTriangle(star[i])) == false;
+            farOf = -1;
             for (int i = 0; i < star.Count && ok; ++i) {
                 Index3i t = Mesh.GetTriangle(star[i]);
                 Triangle3d T = triangle(t);
@@ -7871,6 +7879,8 @@ namespace g3
                     Index3i c = Mesh.GetTriangle(x);
                     Triangle3d C = triangle(c);
                     if (ExactTriangleIntersection.IsDegenerate(ref C))
+                        continue;
+                    if (far_apart(i, t, ref T, c, ref C))
                         continue;
                     if (pairTests >= jointPairTestsEnd) {
                         ok = false;

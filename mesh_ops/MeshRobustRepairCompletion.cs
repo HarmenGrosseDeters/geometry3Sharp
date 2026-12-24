@@ -48,15 +48,23 @@ namespace gs
             secondRefused = null;
             bool completes = NoCompletion == false && MinVolumeIoU > 0, ok;
             DMesh3 given = completes || RepairLostSurface || MeasureAddedSurface ? new DMesh3(Mesh) : null;
+            // (before any repair. A finished wrap is complete, as after the attempts below)
+            bool wrapSurfaces = WrapSurfaceInputs, wrapped = wrapSurfaces && wrap_surface_input();
+            if (wrapSurfaces && wrapped == false && CancelF())
+                return false;
+            double solidShare = SurfaceInputSolidShare;
             try {
-                ok = apply_reported() || (completes && completed(given));
+                ok = wrapped || apply_reported() || (completes && completed(given));
             } finally {
                 guardParts = null;
                 farPartInput = null;
                 secondRefused = null;
             }
+            // (a result taken over from another instance brings that one's fields, where the option is off)
+            WrapSurfaceInputs = wrapSurfaces;
+            SurfaceInputSolidShare = solidShare;
             // (of the result that stands, completed or not. The attempts of RepairLostSurface have resolves of their own; a cancel ends the attempts only: the first result is complete)
-            if (ok && RepairLostSurface)
+            if (ok && wrapped == false && RepairLostSurface)
                 repair_lost_surface(given);
             if (MeasureAddedSurface && ResultPath != ResultPaths.None && CancelF() == false) {
                 AddedSurfaceShare = added_surface_share(given, Mesh, AddedSurfaceTolerance * MeshRepairMetrics.TriangleBounds(given).DiagonalLength);

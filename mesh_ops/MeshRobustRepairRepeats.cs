@@ -15,6 +15,8 @@ namespace gs
     ///   at triangles that are stored once.
     ///
     /// The copy that shares the most edges with its neighbours is kept, else the first one.
+    ///
+    /// DropMistakes is for inputs that have no other fault: it drops only copies that were stored by mistake for certain.
     /// </summary>
     internal static class MeshRobustRepairRepeats
     {
@@ -27,7 +29,85 @@ namespace gs
             if (HasEqualKeys(mesh) == false)
                 return 0;
 
-            // vertices of equal position have one id
+            List<Group> groups = Groups(mesh, Places(mesh), out bool repeated, out bool bothWays);
+            if (bothWays)
+                repeated |= DropOpposite(mesh, groups);
+            return repeated ? Remove(mesh, groups) : 0;
+        }
+
+        /// <summary>
+        /// drops the copies that face the same way, all but one, if they are the only fault of the mesh, and returns how many (0: mesh is not touched). In closed surfaces as many triangles run
+        /// along an edge one way as the other. So the copies are the only fault if that fails somewhere with them and nowhere without them. Then they are no face that solids share either, which
+        /// each of them needs. A surface of which more than half is stored again stays: that can be a body stored twice, with a hole in one of the two, and the file may count it so
+        /// </summary>
+        public static int DropMistakes(DMesh3 mesh)
+        {
+            if (HasEqualKeys(mesh) == false)
+                return 0;
+            int[] pos = Places(mesh);
+            List<Group> groups = Groups(mesh, pos, out bool repeated, out _);
+            if (repeated == false)
+                return 0;
+            var dropped = new HashSet<int>();
+            foreach (Group g in groups)
+                if (g.Drop != null)
+                    dropped.UnionWith(g.Drop);
+            // (for every edge the triangles that run it from the smaller id to the larger one, minus those that run it the other way; the number of edges where they differ)
+            var balance = new Dictionary<Index2i, int>();
+            int open = 0;
+            void add(int tid, int by) {
+                Index3i t = mesh.GetTriangle(tid);
+                for (int j = 0; j < 3; ++j) {
+                    int a = pos[t[j]], b = pos[t[(j + 1) % 3]];
+                    if (a == b)
+                        continue;
+                    var e = new Index2i(Math.Min(a, b), Math.Max(a, b));
+                    balance.TryGetValue(e, out int n);
+                    int m = n + (a < b ? by : -by);
+                    balance[e] = m;
+                    open += (m != 0 ? 1 : 0) - (n != 0 ? 1 : 0);
+                }
+            }
+            foreach (int tid in mesh.TriangleIndices())
+                add(tid, 1);
+            if (open == 0)
+                return 0;
+            foreach (int tid in dropped)
+                add(tid, -1);
+            if (open != 0 || MostlyRepeated(groups))
+                return 0;
+            return Remove(mesh, groups);
+        }
+
+        // is there a connected surface (over equal edges) of which more than half is stored more than once?
+        static bool MostlyRepeated(List<Group> groups)
+        {
+            var surface = new int[groups.Count];
+            int root(int i) {
+                while (surface[i] != i)
+                    i = surface[i] = surface[surface[i]];
+                return i;
+            }
+            var on = new Dictionary<Index2i, int>();
+            for (int i = 0; i < groups.Count; ++i) {
+                surface[i] = i;
+                for (int j = 0; j < 3; ++j) {
+                    Index2i e = Edge(groups[i].Corners, j);
+                    if (on.TryGetValue(e, out int o))
+                        surface[root(o)] = root(i);
+                    else
+                        on[e] = i;
+                }
+            }
+            var more = new int[groups.Count];
+            for (int i = 0; i < groups.Count; ++i)
+                more[root(i)] += groups[i].Drop != null ? 1 : -1;
+            return Array.Exists(more, n => n > 0);
+        }
+
+        // vertices of equal position have one id
+        static int[] Places(DMesh3 mesh)
+        {
             var ids = new Dictionary<Vector3d, int>();
             var pos = new int[mesh.MaxVertexID];
             foreach (int vid in mesh.VertexIndices()) {
@@ -36,10 +116,15 @@ namespace gs
                     ids[p] = id = ids.Count;
                 pos[vid] = id;
             }
+            return pos;
+        }
 
+        // the triangles by their corners, with the copies that face the same way in Drop but one. repeated: there are such copies; bothWays: some face both ways
+        static List<Group> Groups(DMesh3 mesh, int[] pos, out bool repeated, out bool bothWays)
+        {
             var first = new Dictionary<Index3i, int>();      // (sorted corners: index into groups)
             var groups = new List<Group>();
-            bool repeated = false, bothWays = false;
+            repeated = bothWays = false;
             foreach (int tid in mesh.TriangleIndices()) {
                 Index3i t = mesh.GetTriangle(tid);
                 int a = pos[t.a], b = pos[t.b], c = pos[t.c];
@@ -63,10 +148,11 @@ namespace gs
                 groups[gi] = g;
                 bothWays |= g.Even >= 0 && g.Odd >= 0;
             }
-            if (bothWays)
-                repeated |= DropOpposite(mesh, groups);
-            if (repeated == false)
-                return 0;
+            return groups;
+        }
+
+        static int Remove(DMesh3 mesh, List<Group> groups)
+        {
             int dropped = 0;
             foreach (Group g in groups)
                 if (g.Drop != null)

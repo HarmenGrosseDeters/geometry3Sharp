@@ -87,6 +87,17 @@ class PrintableSectionTests(unittest.TestCase):
         self.assertIn("no reference for it can be trusted: 3\n", text)
         self.assertIn("A, printable as a solid part: 1 / 7", text)
 
+    def test_open_shells_are_a_number_of_their_own(self):
+        kept, hollow = {"verdict": "kept"}, {"verdict": "hollow"}
+        skin = lambda i, shell, **more: row(i, False, "shape_lost", **{"printable_wrapped": True, "wrapped_volume": hollow, "wrapped_open_shell": shell, **more})
+        rows = [row(1), skin(2, kept), skin(3, hollow), skin(4, kept, printable_wrapped=False),
+                skin(5, hollow, scaled_wrapped_visible_kept_strict=True, scaled_wrapped_volume=hollow, scaled_wrapped_open_shell=kept),
+                skin(6, kept, printable_flat_cap=True)]
+        text = census.printable_section(rows, [])
+        self.assertIn("no progress of the code): 2 / 6", text)
+        self.assertIn("(no solids, not in C): 2; C with them: 4 / 6", text)
+        self.assertNotIn("thin-walled", census.printable_section([row(1), skin(2, None)], []))
+
     def test_a_repaired_part_that_lacks_only_hidden_surface_is_in_c_but_not_by_the_rule_before(self):
         r = {"printable": False, "not_printable_reason": "shape_lost", "printable_hidden_gone": True}
         self.assertTrue(census.in_c(r, False))
