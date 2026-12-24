@@ -1171,7 +1171,7 @@ namespace gs
             bool repeats = MeshRobustRepairRepeats.HasRepeats(given);
             var compared = readings = new Readings() { Differ = DisableApplyCacheOnThisThread };
             Func<bool> cancel = CancelF;
-            ReadingChoice chosen = ChooseReadingFirst ? new ReadingChoice() { Given = given, Repeats = repeats } : null;
+            ReadingChoice chosen = ChooseReadingFirst ? new ReadingChoice() { Given = given, Repeats = repeats, Cancel = cancel } : null;
             if (chosen != null) {
                 choice = chosen;
                 CancelF = () => chosen.Stopped || cancel();

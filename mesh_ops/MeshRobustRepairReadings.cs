@@ -22,6 +22,8 @@ namespace gs
         {
             public DMesh3 Given;
             public bool Repeats;
+            // the caller's CancelF: that of the running attempts also stops with this reading
+            public Func<bool> Cancel;
             // of the second reading: the choice of the first one, which waits at its grid
             public ReadingChoice First;
             // this reading has reached its grid / leaves it to the other one, and everything after it stops
@@ -58,7 +60,7 @@ namespace gs
             end_phase("choose");
             MeshRobustRepair c = second_reading(my.Given, out _);
             c.choice = new ReadingChoice() { Given = my.Given, First = my };
-            Func<bool> cancel = CancelF;
+            Func<bool> cancel = my.Cancel;
             c.CancelF = () => c.choice.Stopped || cancel();
             bool ok = c.apply_one_reading();
             bool stopped = c.choice.Stopped;

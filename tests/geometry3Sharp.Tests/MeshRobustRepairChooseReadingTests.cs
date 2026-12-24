@@ -43,20 +43,107 @@ namespace geometry3Sharp.Tests
             return string.Join(";", m.VertexIndices().Select(v => m.GetVertex(v)).Select(p => BitConverter.DoubleToInt64Bits(p.x) + " " + BitConverter.DoubleToInt64Bits(p.y) + " " + BitConverter.DoubleToInt64Bits(p.z)))
                 + "|" + string.Join(";", m.TriangleIndices().Select(t => m.GetTriangle(t)));
         }
-        static bool RanGrid(MeshRobustRepair r) { return r.PhaseMilliseconds.Keys.Any(k => k == "solidify" || k == "full_solidify"); }
 
-        // the second reading is exact: no solidify at all (the box of #3693, whose wrap took most of a minute and was thrown away)
-        [Fact]
-        public void ExactSecondReading_NeedsNoGrid()
+        static int Grids(MeshRobustRepair r) { return r.PhaseMilliseconds.Keys.Count(k => k == "solidify" || k == "full_solidify"); }
+        // the second reading of this one is exact; the outer wall of Holes has gaps, and neither is
+        static DMesh3 Exact(int seed = 1) { return HollowBox(seed, 0.6, 4, 3, 0.9); }
+        static DMesh3 Holes(int seed = 1) { return HollowBox(seed, 0.6, 3, 3, 0.3, 0.15); }
+
+        // the second reading is exact: no solidify at all (the kind of box of #3693, whose wrap took most of a minute and was thrown away)
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void ExactSecondReading_NeedsNoGrid(int seed)
         {
-            DMesh3 m = HollowBox(3, 0.6, 5, 4, 0.97);
-            MeshRobustRepair off = Repair(m, false), on = Repair(m);
-            Assert.True(RanGrid(off));
-            Assert.False(RanGrid(on));
+            MeshRobustRepair off = Repair(Exact(seed), false), on = Repair(Exact(seed));
+            Assert.Equal(1, Grids(off));
+            Assert.Equal(0, Grids(on));
+            Assert.False(off.GridSavedByReading);
             Assert.True(on.UsedFullReading && on.GridSavedByReading);
             Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, on.ResultPath);
             Assert.Equal(8 * (1 - 0.216), Invariance.Volume(on.Mesh), 6);
-            Assert.False(on.CancelF());
+            Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
+        }
+
+        // no reading is exact: one solidify instead of two, and the solid stays
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void NoExactReading_OneGrid(int seed)
+        {
+            MeshRobustRepair off = Repair(Holes(seed), false), on = Repair(Holes(seed));
+            Assert.Equal(2, Grids(off));
+            Assert.Equal(1, Grids(on));
+            Assert.True(on.GridSavedByReading);
+            Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
+        }
+
+        // every triangle twice: both readings are the same mesh, and nothing is chosen
+        [Fact]
+        public void SameReadings_ChooseNothing()
+        {
+            DMesh3 m = HollowBox(1, 0.6, 4, 3, 1.0);
+            MeshRobustRepair off = Repair(m, false), on = Repair(m);
+            Assert.False(on.GridSavedByReading);
+            Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
+        }
+
+        [Fact]
+        public void Reuse_SameInstance_SameBits()
+        {
+            var r = new MeshRobustRepair(Exact()) { ChooseReadingFirst = true, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
+            Assert.True(r.Apply());
+            string first = Bits(r.Mesh);
+            Assert.True(r.GridSavedByReading);
+            // a clean input next: the state of the first one is gone, the setting stays
+            r.Mesh = Box(Vector3d.Zero, 1, 2);
+            Assert.True(r.Apply());
+            Assert.False(r.GridSavedByReading || r.UsedFullReading);
+            r.Mesh = Exact();
+            Assert.True(r.Apply());
+            Assert.True(r.ChooseReadingFirst && r.GridSavedByReading);
+            Assert.Equal(first, Bits(r.Mesh));
+        }
+
+        [Theory]
+        [InlineData(false, 0)]
+        [InlineData(false, 1)]
+        [InlineData(false, 2)]
+        [InlineData(true, 0)]
+        [InlineData(true, 1)]
+        [InlineData(true, 2)]
+        public void SimilarityFrames(bool holes, int third)
+        {
+            DMesh3 m = holes ? Holes() : Exact();
+            MeshRobustRepair reference = Repair(m);
+            double volume = Invariance.Volume(reference.Mesh);
+            foreach (Similarity s in Similarity.All().Where((_, i) => i % 3 == third)) {
+                MeshRobustRepair r = Repair(Invariance.Transformed(m, s));
+                if (s.IsExact)      // (turned, the first reading of Exact can be exact itself)
+                    Assert.True(r.GridSavedByReading, s.ToString());
+                double k = Math.Pow(s.Scale, 3);
+                Assert.True(Math.Abs(Invariance.Volume(r.Mesh) / k - volume) < (holes ? 0.05 : 1e-6) * volume, s + ": " + Invariance.Volume(r.Mesh) / k + " / " + volume);
+                if (s.IsExact)
+                    Assert.Equal(Bits(Invariance.Transformed(reference.Mesh, s)), Bits(r.Mesh));
+            }
+        }
+
+        // a cancel at any time ends the repair, also inside the second reading, and is not taken for a choice
+        [Fact]
+        public void Cancel_AtAnyTime()
+        {
+            int calls = 0;
+            var whole = new MeshRobustRepair(Exact()) { ChooseReadingFirst = true, SolidifyResolution = 32, WrapRelativeAlpha = 20, CancelF = () => { System.Threading.Interlocked.Increment(ref calls); return false; } };
+            Assert.True(whole.Apply());
+            Assert.False(whole.CancelF());
+            for (int i = 1; i <= 8; ++i) {
+                int left = calls * i / 10;
+                var r = new MeshRobustRepair(Exact()) { ChooseReadingFirst = true, SolidifyResolution = 32, WrapRelativeAlpha = 20, CancelF = () => System.Threading.Interlocked.Decrement(ref left) < 0 };
+                Assert.False(r.Apply(), i + ": " + r.ResultPath);
+                Assert.True(r.CancelF());
+            }
         }
     }
 }

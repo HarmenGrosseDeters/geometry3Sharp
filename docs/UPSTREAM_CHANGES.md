@@ -498,6 +498,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
   - Speed (#3554), the same results bit for bit: no second repair where both readings are the same mesh, and no exact resolve of the same mesh twice in one `Apply()`.
   - Within 1/10,000 of the size, only a wall that is gone counts as lacking, not a loose sheet on a surface that is still there. So the right first result of such a file stays, and the second repair is saved.
   - The result can change for inputs with repeated triangles or with three or more triangles at an edge after the weld (58 of 196 selected Thingi10K files). An input without either gives the same mesh bit for bit.
+  - New public: `ChooseReadingFirst` (#3693, default `false`): both readings run their fast steps first, and mostly only one of them runs `Solidify`. No API break; `false` gives the same bits.
 - `MeshRobustRepair` (fork-only; #3248): where the repair ends in `Solidify` or the wrap, an exact result that only the volume check had refused is taken instead if it lacks clearly less of the input (at most 1 %, or at most half as much).
   - New public: `KeepExactOnLoss` (default `true`), `ExactKeptOnLoss`, the mark `Losses.OpenSpaceFilled` with `OpenSpaceMarkShare` (0.1). No API break. `false` gives the results from before.
   - Results change for open or torn inputs that ended in `Solidify` or the wrap. An input that no step before them could close can now succeed, with the mark `LostSurface`, where it was refused for its lost surface.
