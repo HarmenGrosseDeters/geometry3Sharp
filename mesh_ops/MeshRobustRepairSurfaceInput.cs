@@ -132,6 +132,8 @@ namespace gs
             var own = System.Diagnostics.Stopwatch.StartNew();
             double share = MeshRobustRepairFilledOpenings.Share(given, result, CancelF, cell);
             add_phase("filled_space", own.ElapsedMilliseconds);
+            // (else the next phase counts this time again)
+            phase_timer.Restart();
             return share;
         }
 
