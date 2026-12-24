@@ -575,8 +575,10 @@ namespace g3
         }
 
         /// <summary>
-        /// as Resolve(mesh), and hands out the run that made the result: run.RoundingClean says whether the result is verified
-        /// clean (if not, run.Rounding.NotCleanReason names the defects left), and where null is returned run.Error says why
+        /// as Resolve(mesh), and hands out the run that made the result: run.RoundingClean says whether the rounding to doubles
+        /// left self-intersections or degenerate triangles (false: run.Rounding.NotCleanReason names them), and where null is
+        /// returned run.Error says why. RoundingClean does not ask whether the result is closed or has any triangle (an open
+        /// mesh gives an open result, a box turned inside out an empty one): MeshRobustRepair.NotCleanReason(result) checks that
         /// </summary>
         public static DMesh3 Resolve(DMesh3 mesh, out ExactMeshBoolean run)
         {
