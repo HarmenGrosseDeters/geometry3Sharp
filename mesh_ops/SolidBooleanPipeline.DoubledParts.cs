@@ -28,6 +28,25 @@ namespace gs
         public bool ReadOneSide;
     }
 
+    /// <summary>
+    /// with RepairOnRefusal: an input with closed parts that are inside out while the file as a whole is not, eg a mirrored copy of a part. A boolean would lose them, so the run uses a copy with
+    /// these parts turned. The wall of a hollow space runs that way too, but lies in the solid around it, and stays. Where a file has a part that may be either, nothing in it is turned: a refusal
+    /// repairs the file, and a result that is not checked against the repair, or has such a part that lies partly in the others, is marked (SolidBooleanReport.RepairVolumeNotConfirmed)
+    /// </summary>
+    public sealed class SolidBooleanTurnedInput
+    {
+        /// <summary> index of the input </summary>
+        public int Index;
+        /// <summary> how many parts were turned, and their triangles </summary>
+        public int Parts, Triangles;
+        /// <summary> closed inside-out parts that may be solids or walls of hollow spaces, eg one that comes out of the body, or two walls that lie over each other. With one of them nothing is turned, except where all but a short end of it is in the body </summary>
+        public int UnclearParts;
+        // (of these, those that are partly in the solid of the other parts: no check after the boolean can tell what they are)
+        internal int PartsBetween;
+        /// <summary> the volume they enclose, each by itself </summary>
+        public double Volume;
+    }
+
     public partial class SolidBooleanPipeline
     {
         /// <summary> what happens to an input with solid parts that are stored with both sides of every triangle </summary>
@@ -51,30 +70,51 @@ namespace gs
         // (above it a doubled part is a sheet seen from both sides, eg a leaf. The default of RepairOnRefusalMaxOpenShare: half a sphere has 0.5)
         internal const double DoubledMaxOpenShare = 0.45;
 
-        // The route with the doubled parts of the inputs read by one side, where the mode asks for it
+        // The route with the doubled parts of the inputs read by one side, where the mode asks for it, and with RepairOnRefusal the inside-out parts turned (TurnedParts)
         bool computeRoute(Stopwatch total)
         {
             var found = new List<SolidBooleanDoubledInput>();
+            var turned = new List<SolidBooleanTurnedInput>();
             List<DMesh3> given = Inputs, read = null;
             bool oneSide = DoubledPartsMode == DoubledPartsModes.ReadOneSide || (DoubledPartsMode == DoubledPartsModes.Report && RepairOnRefusal);
+            // (not where the caller wants inside-out parts as they are, or oriented by nesting)
+            bool turn = RepairOnRefusal && !AllowInsideOutInputs && Orientation != ExactMeshBoolean.OrientationModes.ByNesting;
             for (int i = 0; given != null && i < given.Count && !Cancellation.IsCancellationRequested; ++i) {
                 if (given[i] == null || statedSheet(i))
                     continue;
                 DMesh3 copy = null;
-                SolidBooleanDoubledInput d = oneSide && RepairOnRefusalCache != null ? RepairOnRefusalCache.FindOneSide(given[i], out copy) : null;
-                if (d == null) {
+                SolidBooleanDoubledInput d = null;
+                SolidBooleanTurnedInput u = null;
+                bool cached = (oneSide || turn) && RepairOnRefusalCache != null && RepairOnRefusalCache.FindReading(given[i], turn, oneSide, out copy, out d, out u);
+                if (!cached) {
                     DoubledParts parts = DoubledParts.Find(given[i], DoubledMaxOpenShare);
-                    if (parts == null)
-                        continue;
-                    d = entryOf(i, parts, oneSide && parts.Any);
-                    if (d.ReadOneSide) {
+                    if (parts != null)
+                        d = entryOf(i, parts, oneSide && parts.Any);
+                    if (d != null && d.ReadOneSide)
                         copy = parts.OneSide(given[i]);
-                        RepairOnRefusalCache?.AddOneSide(given[i], copy, d);
+                    if (turn) {
+                        List<List<int>> inward = TurnedParts.Find(copy ?? given[i], out double volume, out int unclear, out int between);
+                        if (unclear > 0)
+                            u = new SolidBooleanTurnedInput { UnclearParts = unclear, PartsBetween = between };
+                        if (inward != null) {
+                            u = new SolidBooleanTurnedInput { Parts = inward.Count, Volume = volume, UnclearParts = unclear, PartsBetween = between };
+                            foreach (List<int> part in inward)
+                                u.Triangles += part.Count;
+                            copy = TurnedParts.Turned(copy ?? given[i], inward);
+                        }
                     }
+                    if (oneSide || turn)
+                        RepairOnRefusalCache?.AddReading(given[i], turn, oneSide, copy, d, u);
                 }
-                d.Index = i;
-                found.Add(d);
-                if (d.ReadOneSide) {
+                if (d != null) {
+                    d.Index = i;
+                    found.Add(d);
+                }
+                if (u != null) {
+                    u.Index = i;
+                    turned.Add(u);
+                }
+                if (copy != null) {
                     read = read ?? new List<DMesh3>(given);
                     read[i] = copy;
                 }
@@ -89,7 +129,10 @@ namespace gs
                 Inputs = given;
             }
             Report.DoubledInputs = found;
+            Report.TurnedInputs = turned;
             Report.RepairVolumeNotConfirmed |= done && oneSide && found.Exists(d => d.UnclearSides);
+            // (where the input was repaired, the checks of the repaired copy have compared the result with the file, except for a part that may be either)
+            Report.RepairVolumeNotConfirmed |= done && turned.Exists(u => u.PartsBetween > 0 || (u.UnclearParts > 0 && !Report.RepairedInputs.Exists(r => r.Index == u.Index)));
             if (read != null) {
                 var steps = new List<SolidBooleanRouteStep>();
                 foreach (SolidBooleanDoubledInput d in found.FindAll(x => x.ReadOneSide)) {
@@ -98,6 +141,9 @@ namespace gs
                     if (Report.InputTriangles != null && d.Index < Report.InputTriangles.Length)
                         Report.InputTriangles[d.Index] = given[d.Index].TriangleCount;
                 }
+                foreach (SolidBooleanTurnedInput u in turned.FindAll(x => x.Parts > 0))
+                    steps.Add(new SolidBooleanRouteStep { Name = "TurnParts", Input = u.Index, Reason = "input " + u.Index + " has " + u.Parts + " closed part(s) that are inside out beside others that are not (" + u.Triangles + " triangles)",
+                        Change = "the run uses a copy with these parts turned" });
                 route.InsertRange(0, steps);
             }
             return done;
