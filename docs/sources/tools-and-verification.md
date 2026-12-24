@@ -107,6 +107,10 @@ description of the iterated cube grid.
 Used by the benchmark only, never read for the library or shipped with it: libigl 2.6.3 from the package index as the judge (fast winding number, core module, MPL-2.0 by its package data; the wheel also carries GPL parts, which are not loaded), manifold3d 4.0.0
 (Apache-2.0 by its package data) and MeshFix (GPL, pinned commit, built and run as a black box).
 
+## Hole filling real-data benchmark (`benchmarks/HoleFillThingi`, `#3423`)
+
+Pure Python 3 standard library harness (`run_holefill.py`) plus own C++17 exact geometry/shape judge (`judge_holefill.cpp`, Boost-1.0, implementing textbook Voronoi point-to-triangle distance after C. Ericson, *Real-Time Collision Detection*, §5.1.5, and exact dyadic `BigInt` `orient2d`/`orient3d` predicates). Thingi10K meshes are fetched at run time outside the repository (individual per-model licenses; no geometry committed). No external Python packages and no GPL code are read, linked, or invoked.
+
 ## Print preparation against other tools (`demos/PrintPrep/tools/compare_tools.py`, `.github/workflows/printprep-thingi.yml` mode `compare`, `#3248`)
 
 Black boxes only, installed as packages on a GitHub runner, never read, linked or redistributed: MeshFix (pymeshfix 0.18.1, GPL), MeshLab (pymeshlab 2025.7, GPL) with CGAL's alpha wrap (GPL), PrusaSlicer 2.7.2 (AGPL-3.0), fTetWild (pytetwild 0.4.2; fTetWild is MPL-2.0) and trimesh 5.2.6 (MIT). The second judge runs on Open3D (MIT, with Embree, Apache-2.0) and Manifold (Apache-2.0). ManifoldPlus is left out: its licence allows non-commercial use only.
