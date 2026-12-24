@@ -22,8 +22,8 @@ namespace gs
         /// UsedSurfaceThickness (0.033 % of the diagonal, too thin to print on most models), edges get rounded, OPENINGS AND GAPS UP TO ABOUT 0.7 % OF THE DIAGONAL CLOSE (twice alpha, which is a
         /// radius), a room or hollow without a wider opening becomes solid, and a body with a wider gap in its skin can become hollow. ResultLosses then has ThickenedSurface, and InputWrapReason says
         /// why the wrap was taken: do not take the result for the solid of the file, eg for its volume or in an exact boolean.
-        /// A repair that ends clean and unmarked stays, bit for bit, as does the outcome where the
-        /// wrap is not clean, or where the parts lie so far apart that alpha, a share of the whole scene, is large against them. A cancelled repair is not wrapped.
+        /// A repair that ends clean and unmarked stays, bit for bit, as does the outcome where the wrap is not clean, or where the parts lie so far apart that alpha, a share of the whole scene, is
+        /// large against them. A cancelled repair is not wrapped.
         /// </summary>
         public InputWraps WrapInput = InputWraps.None;
         /// <summary> WrapInput: why the result is a wrap of the file as given: InputWrapSurfaceFile, InputWrapLostSurface, or the ResultReason of the refused repair. "" if it is none </summary>
@@ -34,7 +34,6 @@ namespace gs
         public const string InputWrapLostSurface = "the repair lost surface of the file";
         /// <summary> WrapInput: a file is mostly surface if less than this share of its visible surface bounds a solid </summary>
         public const double SurfaceInputMaxSolidShare = 0.5;
-        /// <summary> WrapInput: alpha (the radius of the ball that has to pass an opening) and offset of the wrap, as shares of the diagonal of the input's bounding box </summary>
         // alpha and offset of the wrap, shares of the diagonal. (fields and not constants for the tests only: a coarser wrap of the same shape takes a tenth of the time)
         internal double SurfaceWrapAlpha = 1.0 / 300, SurfaceWrapOffset = 1.0 / 3000;
         /// <summary>
