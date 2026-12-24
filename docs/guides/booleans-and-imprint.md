@@ -907,7 +907,8 @@ Both `ExactMeshBoolean` and `SolidBooleanPipeline` keep triangle groups and face
 - **Small pieces:** a piece below `MinPieceFraction` (default `0.01`) of the mean piece volume is joined with its largest neighbour. `0` keeps every piece.
 - **Materials:** the new surfaces get the triangle group `InteriorGroupID`; the solid's surface keeps its groups. `Contacts` lists the pieces that share a surface, with its area.
 - **Refusals:** an open solid gives `OpenInput`; a repeated or non-finite seed gives `InvalidInput`; a solid with an inside-out part gives `InvalidInput`.
-- **Retry:** if the pieces would not be clean, eg where a cut only touches a cavity, or if cell edges lie on each other, eg with many seeds on one circle, `Compute()` tries again with every seed moved by up to `1e-7` of the diagonal per axis and sets `SeedsMoved`. Seeds close to each other for their distance from the solid move less, and all cells are shifted together instead, so no cut lands in another place. If that does not help either, the status is `PartitionFailed` and there are no pieces.
+- **Retry:** if the pieces would not be clean, eg where a cut only touches a cavity, `Compute()` tries again with every seed moved by up to `1e-7` of the diagonal per axis and sets `SeedsMoved`. Seeds close to each other for their distance from the solid move less, and all cells are shifted together instead, so no cut lands in another place. If that does not help either, the status is `PartitionFailed` and there are no pieces.
+- **Seeds on a circle:** the cells then meet on one line. Where cell corners lie on cell edges they are joined before the split, so such seeds are used as given. Seeds only close to a circle can be moved as above, and some give `PartitionFailed`.
 - **Example:** [SolidFractureExample.cs](../examples/SolidFractureExample.cs); design: [SOLID_FRACTURE.md](../design/SOLID_FRACTURE.md).
 
 ## Tolerance-Band / Interval-Solid Booleans (`ToleranceBandBoolean`)
