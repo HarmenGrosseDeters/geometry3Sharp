@@ -109,21 +109,28 @@ def exact2d(model, case_id, budget, timeout):
     proj = os.path.join(HERE, "..", "RealData2DBenchmark")
     dll = os.path.join(proj, "bin", "Release", "net10.0", "RealData2DBenchmark.dll")
     if not exact2d.checked:
-        subprocess.run(["dotnet", "build", proj, "-c", "Release", "-f", "net10.0"], check=True, capture_output=True, text=True)
-        exact2d.checked = [c for c in ("canary", "selftest") if subprocess.run(["dotnet", dll, c], capture_output=True, timeout=600).returncode != 0] or ["ok"]
+        def passes(command):
+            try:
+                return subprocess.run(command, capture_output=True, timeout=600).returncode == 0
+            except subprocess.TimeoutExpired:
+                return False
+        if not passes(["dotnet", "build", proj, "-c", "Release", "-f", "net10.0"]):
+            exact2d.checked = ["build"]
+        else:
+            exact2d.checked = [c for c in ("canary", "selftest") if not passes(["dotnet", dll, c])] or ["ok"]
+    if exact2d.checked != ["ok"]:
+        return {"verdict": "defects", "defects": {"canary": 1}, "checks": exact2d.checked}
     p = subprocess.run(["dotnet", dll, "run", model, case_id, "rating", str(budget)], capture_output=True, text=True, timeout=timeout)
     lines = [l for l in p.stdout.splitlines() if l.startswith("{")]
     if p.returncode != 0 or not lines:
         return {"verdict": "process failed", "error": re.sub(r"/\S+", "<path>", (p.stderr or ""))[-200:]}
     r = json.loads(lines[-1])
-    row = {k: r.get(k) for k in ("load_status", "total_cases", "total_ok", "total_empty", "total_refused", "total_defect", "total_exception", "total_timeout", "over_20s", "pow2_checked", "pow2_failed", "total_ms")}
+    row = {k: r.get(k) for k in ("load_status", "total_cases", "total_ok", "total_empty", "total_refused", "total_defect", "total_exception", "total_timeout", "over_20s", "pow2_checked", "pow2_failed", "total_ms", "timed_out_budget")}
     row["failures"] = r.get("notable_failures", [])[:8]
     row["checks"] = exact2d.checked
     defects = {n: r[k] for n, k in (("oracle", "total_defect"), ("exception", "total_exception"), ("scale", "pow2_failed")) if r.get(k)}
-    if exact2d.checked != ["ok"]:
-        defects["canary"] = 1
     row["defects"] = defects
-    row["verdict"] = "load-failed" if r.get("load_status") != "ok" else "defects" if defects else "timeout" if r.get("total_timeout") else "ok"
+    row["verdict"] = "load-failed" if r.get("load_status") != "ok" else "defects" if defects else "timeout" if r.get("total_timeout") or r.get("timed_out_budget") else "refused" if r.get("total_refused") else "ok"
     return row
 
 exact2d.checked = None

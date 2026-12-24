@@ -104,8 +104,8 @@ jobs:
           num("COUNT", 0, 5000); num("SHARDS", 1, 64); num("MAX_TRIS", 12, 1000000); num("TIMEOUT_S", 30, 900); num("BUDGET_S", 5, 300)
           if not re.fullmatch(r"([0-9]{1,8}(,[0-9]{1,8}){0,199})?", e["IDS"]):
               sys.exit("ids must be a comma list of model ids (at most 200)")
-          if not re.fullmatch(r"(geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|alphawrap_frame|sweep|sweep_planes|convex|reduce_parts)(,(geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|alphawrap_frame|sweep|sweep_planes|convex|reduce_parts)){0,7}", e["MODULES"]):
-              sys.exit("modules must be a comma list of geodesic, arap, biharmonic, holefill, tpms, remesh, contour, slice2d, alphawrap_frame, sweep, sweep_planes, convex, reduce_parts")
+          if not re.fullmatch(r"(geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|alphawrap_frame|sweep|sweep_planes|convex|reduce_parts|exact2d)(,(geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|alphawrap_frame|sweep|sweep_planes|convex|reduce_parts|exact2d)){0,7}", e["MODULES"]):
+              sys.exit("modules must be a comma list of geodesic, arap, biharmonic, holefill, tpms, remesh, contour, slice2d, alphawrap_frame, sweep, sweep_planes, convex, reduce_parts, exact2d")
           with open(e["GITHUB_OUTPUT"], "a") as f:
               f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
           PY

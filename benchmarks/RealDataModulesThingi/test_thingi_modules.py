@@ -43,6 +43,31 @@ class Plan(unittest.TestCase):
         self.assertEqual(set().union(*parts), whole)
         self.assertEqual(sum(len(p) for p in parts), len(whole))
 
+class Exact2d(unittest.TestCase):
+    def row(self, checked=("ok",), **fields):
+        out = dict(load_status="ok", total_cases=60, total_defect=0, total_exception=0, pow2_failed=0, total_timeout=0, total_refused=0)
+        out.update(fields)
+        t.exact2d.checked = list(checked)
+        real = t.subprocess.run
+        t.subprocess.run = lambda *a, **k: real([sys.executable, "-c", "print(%r)" % json.dumps(out)], capture_output=True, text=True)
+        try:
+            return t.exact2d("m.obj", "1", 60, 60)
+        finally:
+            t.subprocess.run = real
+            t.exact2d.checked = None
+
+    def test_verdicts(self):
+        self.assertEqual("ok", self.row()["verdict"])
+        self.assertEqual("defects", self.row(total_defect=1)["verdict"])
+        self.assertEqual("defects", self.row(pow2_failed=1)["verdict"])
+        self.assertEqual("timeout", self.row(timed_out_budget=True)["verdict"])
+        self.assertEqual("refused", self.row(total_refused=1)["verdict"])
+        self.assertEqual("load-failed", self.row(load_status="error")["verdict"])
+
+    def test_wrong_canary_is_never_ok(self):
+        r = self.row(checked=("canary",))
+        self.assertEqual(("defects", {"canary": 1}), (r["verdict"], r["defects"]))
+
 class Run(unittest.TestCase):
     def test_deadline_and_missing_model_become_rows(self):
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
