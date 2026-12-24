@@ -102,9 +102,9 @@ namespace gs
         /// <summary>
         /// Fill the hole. Afterwards the loop edges are interior edges and FillTriangles holds the new triangles.
         /// </summary>
-        /// <remarks>With CheckFill, no new triangle has an area below the degenerate area of MeshRobustRepair.NotCleanReason
-        /// (1e-12 of the squared diagonal of the mesh): where the best triangulation has one, the best one without is taken,
-        /// and Apply() is false where every triangulation has one.</remarks>
+        /// <remarks>With CheckFill, on a mesh without a triangle below the degenerate area of MeshRobustRepair.NotCleanReason
+        /// (1e-12 of the squared diagonal of the mesh), no new triangle is below it: where the best triangulation has one, the
+        /// best one without is taken, and Apply() is false where every triangulation has one.</remarks>
         /// <returns>false if the loop is not a simple, boundary-oriented boundary loop, too long, has no valid
         /// triangulation, the triangles could not be added, or the check failed (existing triangles and vertices are
         /// then unchanged); true otherwise</returns>
@@ -116,7 +116,7 @@ namespace gs
             // (so a fill that had none is what it was)
             if (apply(false) == false)
                 return false;
-            if (HoleFillDegenerate.Any(Mesh, FillTriangles) == false)
+            if (HoleFillDegenerate.Spoils(Mesh, FillTriangles) == false)
                 return true;
             remove(new List<int>(FillTriangles));
             return apply(true);

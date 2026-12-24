@@ -41,9 +41,10 @@ namespace geometry3Sharp.Tests
         static double MeanEdge(DMesh3 m, EdgeLoop l) =>
             Enumerable.Range(0, l.VertexCount).Average(i => m.GetVertex(l.Vertices[i]).Distance(m.GetVertex(l.Vertices[(i + 1) % l.VertexCount])));
 
-        static bool Fill(string filler, DMesh3 m)
+        static bool Fill(string filler, DMesh3 m) => Fill(filler, m, Assert.Single(new MeshBoundaryLoops(m).Loops));
+
+        static bool Fill(string filler, DMesh3 m, EdgeLoop l)
         {
-            EdgeLoop l = Assert.Single(new MeshBoundaryLoops(m).Loops);
             switch (filler) {
                 case "minimal": return new MinimalHoleFill(m, l).Apply();
                 case "liepa": return new LiepaHoleFill(m, l).Apply();
@@ -72,6 +73,25 @@ namespace geometry3Sharp.Tests
             Assert.False(Fill(filler, m));
             Assert.Equal(18, m.TriangleCount);
             Assert.Equal(12, m.VertexCount);
+        }
+
+        // a mesh that has a triangle below the limit already (a tiny part beside the box) is filled as before: the refusal would
+        // leave the hole open and the mesh no cleaner
+        [Theory]
+        [InlineData("minimal", 4e-9)] [InlineData("liepa", 4e-9)] [InlineData("biharmonic", 4e-9)] [InlineData("auto", 4e-9)]
+        [InlineData("minimal", 1e-5)] [InlineData("liepa", 1e-5)] [InlineData("biharmonic", 1e-5)] [InlineData("auto", 1e-5)]
+        [InlineData("smoothed", 1e-5)] [InlineData("smoothed_rf", 1e-5)]     // (narrower, their remeshing of the surroundings takes minutes)
+        public void MeshWithSuchATriangleAlready_IsFilledAsBefore(string filler, double width)
+        {
+            DMesh3 m = BoxWithSlit(width);
+            int a = m.AppendVertex(new Vector3d(200, 0, 0)), b = m.AppendVertex(new Vector3d(200.0001, 0, 0)), c = m.AppendVertex(new Vector3d(200, 0.0001, 0));
+            m.AppendTriangle(a, b, c);
+            EdgeLoop slit = new MeshBoundaryLoops(m).Loops.Single(l => l.VertexCount == 4);
+            Assert.True(Fill(filler, m, slit));
+            Assert.All(slit.Vertices, v => Assert.False(m.VtxEdgesItr(v).Any(e => m.IsBoundaryEdge(e))));
+            // the short diagonal as before: its triangle is below the limit
+            var box = MeshRepairMetrics.TriangleBounds(m);
+            Assert.Contains(m.TriangleIndices(), t => t > 14 && m.GetTriArea(t) < 1e-12 * box.DiagonalLength * box.DiagonalLength);
         }
 
         public static IEnumerable<object[]> FillersAndFrames() =>

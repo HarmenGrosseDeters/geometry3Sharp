@@ -568,6 +568,7 @@ namespace gs
                 SmoothedHoleFill fill = new SmoothedHoleFill(Mesh, loop);
                 fill.TargetEdgeLength = len / NV;
                 fill.ConstrainToHoleInterior = true;
+                fill.AllowDegenerate = true;   // (unchanged behaviour, #3789)
                 return fill.Apply();
             } catch (Exception) {
                 return false;

@@ -244,7 +244,7 @@ namespace gs
             foreach (int t in fill) {
                 one[0] = t;
                 mesh.GetTriVertices(t, ref va, ref vb, ref vc);
-                if (SmoothedHoleFill.CountSlivers(mesh, one) > 0 || degenerate.Below(va, vb, vc)) { bad.Add(t); continue; }
+                if (SmoothedHoleFill.CountSlivers(mesh, one) > 0 || (degenerate.Below(va, vb, vc) && HoleFillDegenerate.Spoils(mesh, one, fill))) { bad.Add(t); continue; }
                 Vector3d normal = LiepaHoleFill.UnitTriNormal(mesh, t);
                 Index3i nbrs = mesh.GetTriNeighbourTris(t);
                 for (int j = 0; j < 3; ++j)
