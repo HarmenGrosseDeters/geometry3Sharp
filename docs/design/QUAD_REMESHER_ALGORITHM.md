@@ -44,7 +44,7 @@
  Q6 guard & retry ladder   [ClosedOutputGuard = true; retries require Field == null && Frames == null]
                            1. RefinedCopy (midpoint splits to 0.5 s) if closed->open/NoFaces or open < 0.9
                            2. QuadHoleFill.TryClose (A2/A3/A4 hole split/merge/unblock, closed only)
-                           3. TryRemeshedRun (20 serial Remesher passes at 0.5 s, closed only, default on)
+                           3. TryRemeshedRun (20 Remesher passes at 0.5 s, closed only, default on)
                            4. TryFinerRun ({0.85, 0.7} * s, closed only, opt-in RetryFinerScales)
                            5. TryAdaptedRun (2 * p05 inscribed-sphere thickness, opt-in RetryAdaptedEdge)
                            6. TryAlignCreasesLadder ({60, 45} deg, opt-in RetryAlignCreases)
@@ -65,7 +65,7 @@
 
 [code (read)] When `ClosedOutputGuard` is true (default, `mesh_ops/QuadRemesher.cs`), `Success` on a closed input guarantees two properties checked before return (`mesh_ops/QuadRemesher.cs`): `OpenReason(Result) == null` (zero polygon boundary vertices AND zero skipped faces and zero boundary edges after `DPolyMesh.ToDMesh3`), and area coverage `>= MinOpenCoverage` (`0.5`, `mesh_ops/QuadRemesher.cs`). On an open input, `Success` guarantees total area coverage `>= MinOpenCoverage` (`mesh_ops/QuadRemesher.cs`).
 
-[code (read)] The result is then checked (`CheckResult`, `mesh_ops/QuadRemesher.cs`; `PolyRemeshCheck`): by default (`ResultCheck = RefuseFolded`, `RetryNotClean`) a closed input whose result is not clean (folded, degenerate faces, inside out or farther than `MaxResultDistance`) is run again at 0.85 and 0.75 of the edge (`TryCleanRun`), and `Success` on a closed input also means no folded face found. Degenerate faces and the distance are reported, not refused.
+[code (read)] The result is then checked (`CheckResult`, `mesh_ops/QuadRemesher.cs`; `PolyRemeshCheck`): by default (`ResultCheck = RefuseFolded`, `RetryNotClean`) a closed input whose result is not clean (folded, degenerate faces, inside out or farther than `MaxResultDistance`) is run again at 0.85 and 0.75 of the edge (`TryCleanRun`), and `Success` on a closed input also means no folded face found. Degenerate faces and the distance are reported, not refused. The runs of one `Compute()` take common steps from each other (`SharedRuns`: the input's cross field, the state before the remeshed copies, the run on the plain copy), and with `Parallel` the runs that an unclean first result needs start side by side (`StartAhead`); the order in which they are judged stays, so the result is that of separate serial runs bit for bit (#3308).
 
 [code (read)] When `PureQuads` is true (`mesh_ops/QuadRemesher.cs`), `PureQuadStatus` reports `Success` only if every face is a quad, the polygon mesh is closed and manifold (`PolyMeshMetrics.IsManifold && QuadFraction == 1 && BoundaryVertices == 0`), all vertices are finite, `InvertedTriangles == 0`, and `FlippedQuads == 0` (`mesh_ops/QuadFlowRepair.cs`). Otherwise `Result` stays the Q4 quad-dominant mesh and `PureQuadStatus` names the first failed check of the first attempt (`mesh_ops/QuadRemesher.cs`).
 
@@ -447,7 +447,7 @@ Q6 guard & retry ladder (ComputeCore, after first ComputeStages): # mesh_ops/Qua
        accept iff OpenReason == null, IsManifold, MaxSides <= maxSides, used-vtx Euler == input,
          all added faces face nearest input tri, no vertex dropped, area <= 1.1 * input, leastCov >= 0.5
   3. TryRemeshedRun (default on, closed & open/NoFaces):
-       copy = RemeshedCopy(caller, 0.5 * s, RemeshedCopyFeatureAngle)  # 20 serial Remesher passes
+       copy = RemeshedCopy(caller, 0.5 * s, RemeshedCopyFeatureAngle)  # 20 Remesher passes
        run clone with RemeshRetry/RetryAdaptedEdge/RetryAlignCreases = false (RetryFinerScales inherited)
        accept iff Status == Success && RemeshedRefusal == null
        (default on, RemeshedCopyKeepsWalls: the same first with a copy made with SeparateSweeps and KeepNarrowGaps; if a run on it is taken and the end is not clean, the run with false decides)

@@ -15,7 +15,7 @@ namespace g3 {
             double qOld = double.MaxValue, qNew = double.MaxValue;
             Vector3d ring = Vector3d.Zero;      // the summed normals of the triangles that are not flat
             bool anyFlat = false, crossed = false;
-            foreach (int tid in mesh.VtxTrianglesItr(vID)) {
+            foreach (int tid in mesh.VtxTrianglesFast(vID)) {
                 Index3i t = mesh.GetTriangle(tid);
                 Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
                 Vector3d n0 = (b - a).Cross(c - a);
@@ -49,7 +49,7 @@ namespace g3 {
         // ring before (#3395: beside a long fixed edge such triangles turned over and overlapped the next ones)
         bool folds_flat_triangle(int vID, Vector3d newPos, ref Vector3d ring)
         {
-            foreach (int tid in mesh.VtxTrianglesItr(vID)) {
+            foreach (int tid in mesh.VtxTrianglesFast(vID)) {
                 Index3i t = mesh.GetTriangle(tid);
                 Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
                 if (TriangleQuality(ref a, ref b, ref c) >= DegenerateFlipQuality)
@@ -354,7 +354,7 @@ namespace g3 {
             Vector3d curveSum = Vector3d.Zero;
             if (MinTriangleQuality > 0 && vConstraint.Target != null && constraints != null) {
                 // along the curve: towards the neighbours across the edges constrained to the same target
-                foreach (int eid in mesh.VtxEdgesItr(vID)) {
+                foreach (int eid in mesh.VtxEdgesFast(vID)) {
                     if (constraints.GetEdgeConstraint(eid).Target != vConstraint.Target)
                         continue;
                     Index2i ev = mesh.GetEdgeV(eid);

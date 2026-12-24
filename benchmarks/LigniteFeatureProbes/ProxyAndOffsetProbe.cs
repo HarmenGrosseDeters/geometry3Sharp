@@ -34,6 +34,7 @@ static partial class Program
     {
         if (id == 0) { ProxyCase(-1, "tool", "ublade", UBlade(0).Mesh); ProxyCase(-1, "tool", "machine", Joined(Machine(0))); ProxyCase(-1, "tool", "machine-turned", Joined(Machine(36.86989764584402))); }
         ProxyCase(id, b.Class, "terrain", Terrain(s, b, 100, 10));
+        ProxyCase(id, b.Class, "terrain1m", Terrain(s, b, 16, 1));
     }
 
     static void OffsetBlock(DgmTileStore s, int id, Block b)
