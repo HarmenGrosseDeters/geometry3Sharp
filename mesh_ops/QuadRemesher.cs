@@ -2,6 +2,8 @@
 using System;
 using g3.CoreMathPort;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Collections.Generic;
 using g3;
 
@@ -134,6 +136,7 @@ namespace gs
         public double TargetEdgeLength = 0;
         /// <summary> Gauss-Seidel sweeps per level of the position field </summary>
         public int Sweeps = 20;
+        /// <summary> several threads; the result is the same bit for bit. The runs of RetryNotClean are then made side by side (not with a SizeFunction), which takes up to about three times the processor time where the first of them is already clean; false: one after the other </summary>
         public bool Parallel = true;
         /// <summary> faces with more sides are not part of the result (a hole, normally none) </summary>
         public int MaxFaceSides = 6;
@@ -402,7 +405,6 @@ namespace gs
             } else {
                 FieldSeconds += plain.FieldSeconds; PositionSeconds += plain.PositionSeconds; ExtractSeconds += plain.ExtractSeconds; RefinementSeconds += plain.RefinementSeconds;
             }
-            RemeshedCopyKeepsWalls = true;
             return Status;
         }
 
@@ -430,16 +432,28 @@ namespace gs
             folded = ran && IsFolded(check);
         }
 
+        static readonly double[] CleanRunScales = { 0.85, 0.75 };
+
+        // a run of RetryNotClean that has not started
+        QuadRemesher FinerRun(double scale)
+        {
+            Func<Vector3d, double> size = SizeFunction;
+            var second = (QuadRemesher)MemberwiseClone();
+            second.TargetEdgeLength = TargetEdgeLength * scale;
+            if (size != null) second.SizeFunction = p => scale * size(p);
+            second.RetryFinerScales = second.RetryAdaptedEdge = second.RetryAlignCreases = false;   // (their edges are other ones)
+            second.sharedScale = scale;
+            return second;
+        }
+
         // the finer runs of RetryNotClean, judged against the edge that was asked for; nothing changes unless one is clean
         void TryCleanRun()
         {
             Func<Vector3d, double> size = SizeFunction;
             QuadRemesher unfolded = null; double unfoldedScale = 0;
-            foreach (double scale in new[] { 0.85, 0.75 }) {
-                var second = (QuadRemesher)MemberwiseClone();
-                second.TargetEdgeLength = TargetEdgeLength * scale;
-                if (size != null) second.SizeFunction = p => scale * size(p);
-                second.RetryFinerScales = second.RetryAdaptedEdge = second.RetryAlignCreases = false;   // (their edges are other ones)
+            StartAhead();
+            foreach (double scale in CleanRunScales) {
+                QuadRemesher second = FinerRun(scale);
                 try {
                     second.ComputeCore();
                     if (second.Status == QuadRemeshStatus.Success) {
@@ -528,8 +542,13 @@ namespace gs
                 if (k != 0) return ComputeScaled(k);
             }
             wallRunsTaken = new int[1];
-            ComputeCore();
-            return CheckResult();
+            NewShared();
+            try {
+                ComputeCore();
+                return CheckResult();
+            } finally {
+                StopAhead();
+            }
         }
 
         QuadRemeshStatus ComputeScaled(int k)
@@ -552,9 +571,11 @@ namespace gs
                 SizeFunction = p => ExactPoint3.ScaleB(size(new Vector3d(ExactPoint3.ScaleB(p.x, k), ExactPoint3.ScaleB(p.y, k), ExactPoint3.ScaleB(p.z, k))), -k);
             try {
                 wallRunsTaken = new int[1];
+                NewShared();
                 ComputeCore();
                 CheckResult();
             } finally {
+                StopAhead();
                 Mesh = caller; TargetEdgeLength = target; SizeFunction = size;
             }
             if (AdaptedEdgeLength > 0) AdaptedEdgeLength = ExactPoint3.ScaleB(AdaptedEdgeLength, k);
@@ -565,6 +586,97 @@ namespace gs
                 }
             return Status;
         }
+
+        // What the runs of one Compute() have in common (#3308): the runs of RetryNotClean and the run without RemeshedCopyKeepsWalls (CheckResult) start with the same steps on the same mesh, and some make the
+        // same remeshed copy. All steps are deterministic, so a run that takes one from here is the same bit for bit as one that computes it, also if another thread has made it ahead (StartAhead).
+        // Only the thread of Compute() changes the tables. The keys are the factors of the edge
+        sealed class SharedRuns
+        {
+            public DMesh3 Mesh;         // (the copies are other meshes, for which nothing is shared)
+            public CrossField Field;    // (it does not depend on the edge length)
+            public readonly Dictionary<double, Task<QuadRemesher>> Starts = new Dictionary<double, Task<QuadRemesher>>();              // the state before the remeshed copies
+            public readonly Dictionary<double, Task<QuadRemesher>>[] CopyRuns = { new Dictionary<double, Task<QuadRemesher>>(), new Dictionary<double, Task<QuadRemesher>>() };  // CopyRun: on the plain copy, on the one that keeps walls
+            public CancellationTokenSource Stop;            // of the runs made ahead; null if there are none
+            public readonly List<Task> Ahead = new List<Task>();
+            public int Taken;           // how often a run took a step from here
+        }
+        SharedRuns shared;          // (null outside of Compute())
+        double sharedScale;         // the factor of the edge of this run in shared; NaN: a run with other settings, which shares nothing
+        bool startOnly;             // ComputeCore ends before the remeshed copies
+        string startOpen;           // why the result is open there; null if it is closed or there is none
+        double copySeconds;         // (CopyRun: the time of the remeshed copy)
+        CancellationToken ahead;    // of a run made ahead
+
+        /// <summary> (tests) false: every run of Compute() makes all its steps itself, one after the other </summary>
+        internal bool ShareRuns = true;
+        /// <summary> (tests) of the last Compute(): how often a run took the steps of another one, and how many were started on other threads and have ended </summary>
+        internal int SharedSteps, StepsAhead;
+
+        void NewShared()
+        {
+            sharedScale = 1;
+            SharedSteps = StepsAhead = 0;
+            shared = ShareRuns && Field == null && Frames == null && ResultCheck != QuadResultCheckMode.Off && ClosedOutputGuard ? new SharedRuns { Mesh = Mesh } : null;
+        }
+
+        bool Shares => shared != null && !double.IsNaN(sharedScale) && ReferenceEquals(Mesh, shared.Mesh);
+
+        // (the probes of the tests see every run, in order)
+        bool SharesCopyRuns => Shares && RemeshedCopyProbe == null && RemeshedRunProbe == null;
+
+        // Starts the runs that a first result that is not clean will need on other threads: the finer ones, and the one on the plain copy that CheckResult compares with. StopAhead ends those that were not needed
+        void StartAhead()
+        {
+            if (!Parallel || !SharesCopyRuns || sharedScale != 1 || shared.Stop != null || SizeFunction != null /* (the caller's function may not be made for several threads) */ || Environment.ProcessorCount < 2) return;
+            shared.Stop = new CancellationTokenSource();
+            CancellationToken stop = shared.Stop.Token;
+            DMesh3 mesh = Mesh;
+            foreach (double scale in CleanRunScales) {
+                QuadRemesher run = FinerRun(scale);
+                run.ahead = stop;
+                run.startOnly = true;
+                Task<QuadRemesher> start = Task.Run(() => { run.ComputeCore(); run.startOnly = false; return run; }, stop);
+                shared.Ahead.Add(shared.Starts[scale] = start);
+                for (int walls = RemeshedCopyKeepsWalls ? 1 : 0; walls >= 0; --walls) {
+                    bool keepWalls = walls == 1;
+                    shared.Ahead.Add(shared.CopyRuns[walls][scale] = start.ContinueWith(t => {
+                        QuadRemesher r = t.GetAwaiter().GetResult();
+                        return r.NeedsCopyRun(r.startOpen) ? r.CopyRun(mesh, keepWalls) : null;
+                    }, stop, TaskContinuationOptions.None, TaskScheduler.Default));
+                }
+            }
+            if (RemeshedCopyKeepsWalls && wallRunsTaken[0] > 0 && !shared.CopyRuns[0].ContainsKey(1)) {
+                var run = (QuadRemesher)MemberwiseClone();
+                run.ahead = stop;
+                shared.Ahead.Add(shared.CopyRuns[0][1] = Task.Run(() => run.CopyRun(mesh, false), stop));
+            }
+        }
+
+        // the end of Compute(): no run made ahead is left (an exception of one that was not needed is dropped: a serial Compute() would not have made it)
+        void StopAhead()
+        {
+            SharedRuns s = shared;
+            shared = null;
+            if (s == null) return;
+            SharedSteps = s.Taken;
+            if (s.Stop == null) return;
+            s.Stop.Cancel();
+            try { Task.WaitAll(s.Ahead.ToArray()); } catch (AggregateException) { }
+            StepsAhead = s.Ahead.Count(t => t.IsCompleted);
+            s.Stop.Dispose();
+        }
+
+        // all fields of a run on the same mesh with the same settings (except RemeshedCopyKeepsWalls)
+        void TakeState(QuadRemesher from)
+        {
+            bool walls = RemeshedCopyKeepsWalls; Func<Vector3d, double> size = SizeFunction; CancellationToken own = ahead;
+            foreach (System.Reflection.FieldInfo fi in typeof(QuadRemesher).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+                fi.SetValue(this, fi.GetValue(from));
+            RemeshedCopyKeepsWalls = walls; SizeFunction = size; ahead = own;
+        }
+
+        // (a shared run is counted once in the stage times)
+        void ClearSeconds() { FieldSeconds = PositionSeconds = ExtractSeconds = RefinementSeconds = copySeconds = 0; }
 
         // the state of a run that has not started (every result field of the last Compute)
         void ResetResults()
@@ -605,7 +717,9 @@ namespace gs
             // whose first run is closed is not touched (the same result bit for bit as without the refinement)
             DMesh3 caller = Mesh;
             bool closed = caller.IsClosed();
-            ComputeStages();
+            Task<QuadRemesher> start = null;     // (#3308: another run of this Compute() made the steps up to the remeshed copies)
+            bool started = closed && !startOnly && Shares && shared.Starts.TryGetValue(sharedScale, out start);
+            if (!started) ComputeStages();
             // (#2063: an open input whose faces do not cover it, the same cause, is run once more the same way)
             bool suppliedFieldOrFrames = Field != null || Frames != null;
             bool guarded = ClosedOutputGuard && !suppliedFieldOrFrames;
@@ -623,7 +737,7 @@ namespace gs
                 if (!ReferenceEquals(r, judged)) { judged = r; judgedOpen = OpenReason(r, out judgedEuler); }
                 return judgedOpen;
             };
-            if (guarded && (closed ? (Status == QuadRemeshStatus.NoFaces || (Status == QuadRemeshStatus.Success && openOf(Result) != null)) : openShort)) {
+            if (!started && guarded && (closed ? (Status == QuadRemeshStatus.NoFaces || (Status == QuadRemeshStatus.Success && openOf(Result) != null)) : openShort)) {
                 // (a throw in the refinement or the second run leaves NotComputed and no Result, not the first run's status, #1786)
                 QuadRemeshStatus firstStatus = Status; DPolyMesh firstResult = Result;
                 Status = QuadRemeshStatus.NotComputed; Result = null;
@@ -664,15 +778,27 @@ namespace gs
             }
             // the backstop: a closed input whose result has a boundary (a dropped face or another hole), or whose triangulation is open (#2338),
             // is not a success
-            string open = ClosedOutputGuard && Status == QuadRemeshStatus.Success && closed ? openOf(Result) : null;
+            string open = !started && ClosedOutputGuard && Status == QuadRemeshStatus.Success && closed ? openOf(Result) : null;
             // (#2338 option A: only here, where the extraction, its repairs and the refined retry failed, the holes of the result are closed by
             // QuadHoleFill; a result that closed before is never touched)
             if (FallbackApplies(open, HoleFallback, PureQuadStatus)) {
                 DPolyMesh filled = QuadHoleFill.TryClose(Result, caller, MaxFaceSides, out int added);
                 if (filled != null) { Result = filled; FallbackFaces = added; open = null; }
             }
+            if (started) {
+                QuadRemesher state = start.GetAwaiter().GetResult();
+                if (!RemeshedCopyKeepsWalls) shared.Starts.Remove(sharedScale);     // (the last run that needs it)
+                TakeState(state);
+                state.ClearSeconds();
+                ++shared.Taken;
+                open = startOpen;
+            } else {
+                startOpen = open;
+                if (startOnly) return Status;
+                if (closed && Shares && RemeshedCopyKeepsWalls) shared.Starts[sharedScale] = Task.FromResult((QuadRemesher)MemberwiseClone());
+            }
             // (the retry on a remeshed copy: only where everything above failed, so a result that closes today is not touched)
-            if (RemeshRetry && guarded && closed && (open != null || Status == QuadRemeshStatus.NoFaces) && TryRemeshedRun(caller, openOf)) {
+            if (guarded && closed && NeedsCopyRun(open) && TryRemeshedRun(caller)) {
                 open = null;
                 if (Result != null) openOf(Result);
             }
@@ -931,31 +1057,51 @@ namespace gs
         /// corpus) and covers at least MinOpenCoverage of the input's area (measured on the input, not on the copy); then Positions and the pure-quad repair refer to that copy, the stage times are those of all runs, and RemeshedRun is true.
         /// Returns whether the run was taken; if not, nothing of this instance changes.
         /// </summary>
-        bool TryRemeshedRun(DMesh3 caller, Func<DPolyMesh, string> openOf)
+        bool TryRemeshedRun(DMesh3 caller)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            double featureAngle = RemeshedCopyFeatureAngle;
-            RemeshedCopyAngleProbe?.Invoke(featureAngle);
+            RemeshedCopyAngleProbe?.Invoke(RemeshedCopyFeatureAngle);
+            bool shares = SharesCopyRuns, withPlain = RemeshedCopyKeepsWalls;
             // (the copy that keeps thin walls first; if its run is not taken, the plain copy, so that no input loses the result it has without the option)
-            for (int attempt = RemeshedCopyKeepsWalls ? 0 : 1; attempt < 2; ++attempt) {
-                DMesh3 copy = RemeshedCopy(caller, 0.5 * TargetEdgeLength, featureAngle, attempt == 0);
-                double secondsBefore = sw.Elapsed.TotalSeconds;     // (the remesh, and a run that was not taken)
-                if (RemeshedCopyProbe != null) copy = RemeshedCopyProbe(copy, attempt == 0);
-                if (copy == null) continue;
-                var second = (QuadRemesher)MemberwiseClone();
-                second.Mesh = copy;
-                second.RemeshRetry = false;
-                second.RetryAdaptedEdge = false;     // (the adapted edge is judged on the input, not on its remeshed copy)
-                second.RetryAlignCreases = false;     // (the crease ladder is the last tier of the top level only)
-                second.ComputeCore();       // (the whole run on the copy: its own refined copy and hole fallback, but no third level)
-                RemeshedRunProbe?.Invoke(second, attempt == 0);
-                if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) continue;
-                Adopt(second, caller, secondsBefore);
-                if (attempt == 0 && wallRunsTaken != null) wallRunsTaken[0]++;
+            for (int walls = RemeshedCopyKeepsWalls ? 1 : 0; walls >= 0; --walls) {
+                double secondsBefore = sw.Elapsed.TotalSeconds;     // (a run that was not taken)
+                Task<QuadRemesher> made = null;
+                bool found = shares && shared.CopyRuns[walls].TryGetValue(sharedScale, out made);
+                if (found) ++shared.Taken;
+                QuadRemesher second = found ? made.GetAwaiter().GetResult() : CopyRun(caller, walls == 1);
+                if (shares && walls == 0 && withPlain) shared.CopyRuns[0][sharedScale] = found ? made : Task.FromResult(second);     // (the run without RemeshedCopyKeepsWalls needs it again)
+                else if (found) shared.CopyRuns[walls].Remove(sharedScale);
+                if (second == null) continue;
+                Adopt(second, caller, secondsBefore + second.copySeconds);
+                second.ClearSeconds();
+                if (walls == 1 && wallRunsTaken != null) wallRunsTaken[0]++;
                 RemeshedRun = true;
                 return true;
             }
             return false;
+        }
+
+        // whether a closed input is run on a remeshed copy: the steps before gave no closed result
+        bool NeedsCopyRun(string open) { return RemeshRetry && (open != null || Status == QuadRemeshStatus.NoFaces); }
+
+        // the run of TryRemeshedRun on one of the two copies; null if it is not taken. Changes nothing of this instance
+        QuadRemesher CopyRun(DMesh3 caller, bool keepWalls)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            DMesh3 copy = RemeshedCopy(caller, 0.5 * TargetEdgeLength, RemeshedCopyFeatureAngle, keepWalls, Parallel, ahead);
+            double seconds = sw.Elapsed.TotalSeconds;
+            if (RemeshedCopyProbe != null) copy = RemeshedCopyProbe(copy, keepWalls);
+            if (copy == null) return null;
+            var second = (QuadRemesher)MemberwiseClone();
+            second.Mesh = copy;
+            second.RemeshRetry = false;
+            second.RetryAdaptedEdge = false;     // (the adapted edge is judged on the input, not on its remeshed copy)
+            second.RetryAlignCreases = false;     // (the crease ladder is the last tier of the top level only)
+            second.ComputeCore();       // (the whole run on the copy: its own refined copy and hole fallback, but no third level)
+            RemeshedRunProbe?.Invoke(second, keepWalls);
+            if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, OpenReason(second.Result)) != null) return null;
+            second.copySeconds = seconds;
+            return second;
         }
 
         /// <summary>
@@ -965,7 +1111,7 @@ namespace gs
         void Adopt(QuadRemesher second, DMesh3 caller, double extraSeconds)
         {
             double f = FieldSeconds, ps = PositionSeconds, e = ExtractSeconds, rs = RefinementSeconds, edge = TargetEdgeLength; int splits = RefinementSplits;
-            bool retry = RemeshRetry, finer = RetryFinerScales, adapted = RetryAdaptedEdge, align = AlignCreases, ladder = RetryAlignCreases; double angleDeg = CreaseAngleDegrees;
+            bool retry = RemeshRetry, finer = RetryFinerScales, adapted = RetryAdaptedEdge, align = AlignCreases, ladder = RetryAlignCreases; double angleDeg = CreaseAngleDegrees; bool walls = RemeshedCopyKeepsWalls; double factor = sharedScale; CancellationToken own = ahead;
             foreach (System.Reflection.FieldInfo fi in typeof(QuadRemesher).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
                 fi.SetValue(this, fi.GetValue(second));
             Mesh = caller;
@@ -974,6 +1120,7 @@ namespace gs
             RetryFinerScales = finer;
             RetryAdaptedEdge = adapted;
             AlignCreases = align; RetryAlignCreases = ladder; CreaseAngleDegrees = angleDeg;
+            RemeshedCopyKeepsWalls = walls; sharedScale = factor; ahead = own;
             RefinementSplits = splits;
             FieldSeconds += f; PositionSeconds += ps; ExtractSeconds += e; RefinementSeconds = rs + extraSeconds;
         }
@@ -989,6 +1136,7 @@ namespace gs
             if (!(edge > 0) || !(edge <= 0.97 * TargetEdgeLength)) return false;
             var second = (QuadRemesher)MemberwiseClone();
             second.TargetEdgeLength = edge;
+            second.sharedScale = double.NaN;
             second.RetryAdaptedEdge = false;     // (no further level)
             second.RetryAlignCreases = false;     // (the crease ladder is the last tier of the top level only)
             second.ComputeCore();
@@ -1007,6 +1155,7 @@ namespace gs
                 if (!(angle > 0) || double.IsInfinity(angle)) continue;
                 var second = (QuadRemesher)MemberwiseClone();
                 second.AlignCreases = true;
+                second.sharedScale = double.NaN;
                 second.CreaseAngleDegrees = angle;
                 second.RetryAlignCreases = false;     // (no further level)
                 second.ComputeCore();
@@ -1075,6 +1224,7 @@ namespace gs
                 var second = (QuadRemesher)MemberwiseClone();
                 second.TargetEdgeLength = TargetEdgeLength * scale;
                 second.RetryFinerScales = false;     // (no further level)
+                second.sharedScale = double.NaN;
                 second.RetryAdaptedEdge = false;     // (the last resort of the adapted edge comes after this one)
                 second.RetryAlignCreases = false;     // (the crease ladder is the last tier of the top level only)
                 second.FinerRunProbe = null;
@@ -1216,24 +1366,27 @@ namespace gs
         }
 
         /// <summary>
-        /// A closed manifold copy of the mesh remeshed to isotropic triangles of edge length maxEdge (Remesher, 20 passes, serial, smoothing 0.5, normal
+        /// A closed manifold copy of the mesh remeshed to isotropic triangles of edge length maxEdge (Remesher, 20 passes, smoothing 0.5, normal
         /// flips prevented, projected onto the input: the input the stage 2 gates always had), or null if the mesh is not closed, the copy would
         /// exceed the size budget of RefinedCopy (4 times the input's triangles plus 250000, estimated at 8 triangles per maxEdge^2 of area) or the
-        /// remeshed copy is not closed. Deterministic (no parallel loop); the same at every 2^k scale up to the scaling, as Compute() runs on the
+        /// remeshed copy is not closed. Deterministic (parallel: smoothing and projection on several threads, which gives the same bits); the same at every 2^k scale up to the scaling, as Compute() runs on the
         /// normalized copy of the mesh. keepWalls: with Remesher.SeparateSweeps and KeepNarrowGaps, which keep walls thinner than maxEdge better (#3454).
         /// </summary>
-        internal static DMesh3 RemeshedCopy(DMesh3 mesh, double maxEdge, double featureAngle = -1, bool keepWalls = false)
+        internal static DMesh3 RemeshedCopy(DMesh3 mesh, double maxEdge, double featureAngle = -1, bool keepWalls = false, bool parallel = false, CancellationToken cancel = default(CancellationToken))
         {
             if (!(maxEdge * maxEdge > 0) || double.IsInfinity(maxEdge * maxEdge) || !mesh.IsClosed()) return null;
             double area = 0;
             foreach (int t in mesh.TriangleIndices()) area += mesh.GetTriArea(t);
             if (!(mesh.TriangleCount + 8 * (area / (maxEdge * maxEdge)) <= 4.0 * mesh.TriangleCount + 250000)) return null;
             var work = new DMesh3(mesh);
-            var rem = new Remesher(work) { SeparateSweeps = keepWalls, KeepNarrowGaps = keepWalls, GapRulesAtBends = false /* (as measured, #2229) */, SmoothSpeedT = 0.5, PreventNormalFlips = true, MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false };
+            var rem = new Remesher(work) { SeparateSweeps = keepWalls, KeepNarrowGaps = keepWalls, GapRulesAtBends = false /* (as measured, #2229) */, SmoothSpeedT = 0.5, PreventNormalFlips = true, MinTriangleQuality = 0, EnableParallelSmooth = parallel, EnableParallelProjection = parallel };
             rem.SetProjectionTarget(MeshProjectionTarget.Auto(mesh));
             if (featureAngle > 0) MeshConstraintUtil.PreserveBoundaryAndFeatures(rem, featureAngle);
             rem.SetTargetEdgeLength(maxEdge);
-            for (int k = 0; k < 20; ++k) rem.BasicRemeshPass();
+            for (int k = 0; k < 20; ++k) {
+                cancel.ThrowIfCancellationRequested();
+                rem.BasicRemeshPass();
+            }
             var result = new DMesh3(work, true);
             return result.TriangleCount > 0 && result.IsClosed() ? result : null;
         }
@@ -1259,12 +1412,15 @@ namespace gs
         // the stages of a run on Mesh, after the checks of the settings
         QuadRemeshStatus ComputeStages()
         {
+            ahead.ThrowIfCancellationRequested();
             var sw = System.Diagnostics.Stopwatch.StartNew();
             CrossField cf = Field;
+            if (cf == null && Shares) cf = shared.Field;
             if (cf == null) {
                 cf = new CrossField(Mesh) { CurvatureAlignment = CurvatureAlignment, AlignCreases = AlignCreases || PreserveCreases, CreaseAngleDegrees = CreaseAngleDegrees };
                 cf.Compute();
                 FieldSeconds = sw.Elapsed.TotalSeconds;
+                if (Shares) shared.Field = cf;
             }
             FieldStatus = cf.Status;
             if (!cf.Success)
@@ -1293,9 +1449,11 @@ namespace gs
                 }
             }
             sw.Restart();
+            ahead.ThrowIfCancellationRequested();
             Positions = pf;
             if (pf.Compute() != PositionFieldStatus.Success) return Fail(QuadRemeshStatus.PositionFieldFailed, pf.Error);
             PositionSeconds = sw.Elapsed.TotalSeconds; sw.Restart();
+            ahead.ThrowIfCancellationRequested();
             Result = Extract(pf);
             ExtractSeconds = sw.Elapsed.TotalSeconds;
             if (Result.FaceCount == 0) { Result = null; return Fail(QuadRemeshStatus.NoFaces, "no face was extracted"); }

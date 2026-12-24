@@ -297,6 +297,78 @@ namespace g3
 
 
         /// <summary>
+        /// (internal, the band certificate of MeshOffset, #3201) which of several triangles FindNearestTriangle visits first. A caller that has all
+        /// triangles near a point at hand can so name the triangle that FindNearestTriangle returns, without the search.
+        /// Made for the tree as it is; queries are thread safe
+        /// </summary>
+        internal sealed class NearestOrder
+        {
+            readonly DMeshAABBTree3 tree;
+            readonly int[] parent, depth;           // per box
+            readonly int[] leaf, position;          // per triangle: its box, its place in the box's list
+
+            /// <summary> false: the tree has a box with two parents (some bottom-up trees), or it is not up to date. Do not ask then </summary>
+            public readonly bool Valid;
+
+            public NearestOrder(DMeshAABBTree3 tree)
+            {
+                this.tree = tree;
+                if (tree.mesh_timestamp != tree.mesh.ShapeTimestamp || tree.mesh.TriangleCount == 0) return;
+                int n = tree.box_centers.Length;
+                parent = new int[n];
+                depth = new int[n];
+                leaf = new int[tree.mesh.MaxTriangleID];
+                position = new int[leaf.Length];
+                for (int i = 0; i < n; ++i) depth[i] = -1;
+                for (int i = 0; i < leaf.Length; ++i) leaf[i] = -1;
+                var stack = new Stack<int>();
+                stack.Push(tree.root_index);
+                parent[tree.root_index] = -1;
+                depth[tree.root_index] = 0;
+                while (stack.Count > 0) {
+                    int box = stack.Pop(), idx = tree.box_to_index[box];
+                    if (idx < tree.triangles_end) {
+                        for (int i = 1; i <= tree.index_list[idx]; ++i) {
+                            int t = tree.index_list[idx + i];
+                            if (leaf[t] >= 0) return;
+                            leaf[t] = box;
+                            position[t] = i;
+                        }
+                        continue;
+                    }
+                    int i0 = tree.index_list[idx];
+                    int children = (i0 < 0) ? 1 : 2;
+                    for (int k = 0; k < children; ++k) {
+                        int child = (i0 < 0) ? -i0 - 1 : tree.index_list[idx + k] - 1;
+                        if (depth[child] >= 0) return;
+                        depth[child] = depth[box] + 1;
+                        parent[child] = box;
+                        stack.Push(child);
+                    }
+                }
+                Valid = true;
+            }
+
+            /// <summary> the squared distance from p to the box of triangle t, as the search computes it; the boxes above it are at most as far, up to
+            /// a few units in the last place of the coordinates. The search visits t if all of them are nearer than the nearest triangle </summary>
+            public double BoxDistanceSqr(int t, Vector3d p) { return tree.box_distance_sqr(leaf[t], p); }
+
+            /// <summary> true if the search for p comes to triangle a before triangle b (it visits both) </summary>
+            public bool Before(int a, int b, Vector3d p)
+            {
+                int x = leaf[a], y = leaf[b];
+                if (x == y) return position[a] < position[b];
+                int fx = x, fy = y;         // the children of the common box through which the two are reached
+                while (depth[x] > depth[y]) { fx = x; x = parent[x]; }
+                while (depth[y] > depth[x]) { fy = y; y = parent[y]; }
+                while (x != y) { fx = x; fy = y; x = parent[x]; y = parent[y]; }
+                double dx = tree.box_distance_sqr(fx, p), dy = tree.box_distance_sqr(fy, p);
+                if (dx != dy) return dx < dy;
+                return fx != tree.index_list[tree.box_to_index[x]] - 1;     // (equally far: find_nearest_tri takes the second child)
+            }
+        }
+
+        /// <summary>
         /// Find the vertex closest to p, strictly closer than fMaxDist, or return DMesh3.InvalidID.
         /// Only vertices of triangles in the tree are considered (isolated vertices are never found).
         /// </summary>

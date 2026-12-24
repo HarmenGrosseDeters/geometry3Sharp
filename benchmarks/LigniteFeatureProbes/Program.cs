@@ -13,6 +13,26 @@ using LigniteDesktop;
 
 static partial class Program
 {
+    /// <summary> the NRW DGM1 block, or, with G3_TERRAIN_RAW, a 10 x 10 km square of 1 m heights from another source: float32, 10,000 x 10,000, north row first </summary>
+    static DgmTileStore LoadTerrain()
+    {
+        string raw = Environment.GetEnvironmentVariable("G3_TERRAIN_RAW");
+        if (raw == null) return DgmTileStore.DownloadHambach1mAsync(10).GetAwaiter().GetResult();
+        const int n = 10, t = DgmTileStore.TileSize; var tiles = new float[n * n][]; var row = new byte[4 * n * t];
+        using (var f = System.IO.File.OpenRead(raw)) {
+            if (f.Length != 4L * n * t * n * t) throw new InvalidOperationException($"G3_TERRAIN_RAW has {f.Length} bytes, not {4L * n * t * n * t}");
+            for (int i = 0; i < tiles.Length; ++i) tiles[i] = new float[t * t];
+            for (int y = 0; y < n * t; ++y) {
+                f.ReadExactly(row); int ty = n - 1 - y / t;
+                for (int tx = 0; tx < n; ++tx) Buffer.BlockCopy(row, 4 * t * tx, tiles[ty * n + tx], 4 * t * (y % t), 4 * t);
+            }
+        }
+        string source = Environment.GetEnvironmentVariable("G3_TERRAIN_SOURCE") ?? "unnamed raster";
+        long noData = 0; foreach (var r in tiles) foreach (float v in r) if (!(v > -1000 && v < 9000)) ++noData;
+        Row(new { kind = "terrain", source, noDataShare = noData / (double)(n * t * (long)(n * t)) });
+        return DgmTileStore.FromRasterTiles(n, n, tiles, 0, 0, source);
+    }
+
     const double Utm0E = 319000, Utm0N = 5637000;      // the UTM origin of the 10 km block, used for the frame check
     static bool canaryFailed;
 
@@ -22,18 +42,39 @@ static partial class Program
         var (sha, dirty) = Commit(); string lib = System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(DMesh3).Assembly)?.InformationalVersion ?? "unknown";
         Row(new { kind = "run", mode, args = string.Join(" ", args.Skip(1)), sha, dirty, library = lib, cores = Environment.ProcessorCount });
         if (sha == "unknown" && mode != "canary" && !mode.EndsWith("-dry")) { Row(new { kind = "invalid", reason = "no commit: run inside the repository or set G3_REF_SHA" }); return 1; }
-        Canaries(); CollisionCanaries(); CoverCanaries(); CutCanaries(); SimplifyCanaries(); GeodesicCanaries(); RoundOffsetCanaries();
+        Canaries(); CollisionCanaries(); CoverCanaries(); CutCanaries(); SimplifyCanaries(); GeodesicCanaries(); RoundOffsetCanaries(); TetCanaries(); TetLocationCanary(); MissingCanaries();
         if (canaryFailed) { Row(new { kind = "invalid", reason = "a canary is wrong" }); return 1; }
         if (mode == "canary") return 0;
+        if (mode == "tet-dry") { foreach (var g in MakeGrounds(-1, "canary", WavyHeight, 8, 1)) { TetCase(g, true); TetCase(g, false); } return Totals(); }
+        if (mode == "tet-limits") { foreach (var g in MakeGrounds(-1, "canary", WavyHeight, 32, 1)) TetLimits(g); return 0; }
+        if (mode is "planecut-dry" or "fracture-dry" or "tettol-dry" or "damaged-dry") { foreach (var g in MakeGrounds(-1, "canary", WavyHeight, 32, 1)) Round4(mode[..^4], g); return Totals(); }
         if (mode.EndsWith("-dry")) { if (mode == "geodesic-dry") GeodesicSheetsDry(); foreach (var g in MakeGrounds(-1, "canary", WavyHeight, 12, 1)) RunGround(mode[..^4], g); return Totals(); }       // the second round on the procedural ground, without a download
         if (mode == "walls") { WallCost(); return 0; }
-        var store = DgmTileStore.DownloadHambach1mAsync(10).GetAwaiter().GetResult();
+        var store = LoadTerrain();
         var blocks = PickBlocks(store);
-        if (mode is "grounds" or "cut" or "reduce" or "remesh" or "geodesic" or "hole" or "round" or "deform") blocks.AddRange(PickHardPlaces(store));      // ids 8 to 11, only for the second round
+        if (mode is "grounds" or "cut" or "reduce" or "remesh" or "geodesic" or "hole" or "round" or "missing" or "deform") blocks.AddRange(PickHardPlaces(store));      // ids 8 to 11, only for the second round
         var only = args.Skip(1).Select(int.Parse).ToArray();
+        if (mode == "tet") {
+            blocks.AddRange(PickHardPlaces(store));
+            for (int i = 0; i < blocks.Count; ++i) {
+                if (only.Length > 0 && !only.Contains(i)) continue;
+                var b = blocks[i];
+                foreach (var g in MakeGrounds(i, b.Class, (x, y) => H(store, b.X + x, b.Y + y), 8, 1)) TetCase(g, true);
+                foreach (var g in Grounds(store, i, b)) TetCase(g, false);
+            }
+            return Totals();
+        }
+        if (mode is "planecut" or "fracture" or "tettol" or "damaged") {
+            blocks.AddRange(PickHardPlaces(store));
+            for (int i = 0; i < blocks.Count; ++i) {
+                if (only.Length > 0 && !only.Contains(i)) continue;
+                foreach (var g in Grounds(store, i, blocks[i])) Round4(mode, g);
+            }
+            return Totals();
+        }
         for (int i = 0; i < blocks.Count; ++i) {
             if (only.Length > 0 && !only.Contains(i)) continue;
-            if (mode is "grounds" or "cut" or "reduce" or "remesh" or "geodesic" or "hole" or "round" or "deform") foreach (var g in Grounds(store, i, blocks[i])) RunGround(mode, g);
+            if (mode is "grounds" or "cut" or "reduce" or "remesh" or "geodesic" or "hole" or "round" or "missing" or "deform") foreach (var g in Grounds(store, i, blocks[i])) RunGround(mode, g);
             if (mode == "geodesic") GeodesicSheets(store, i, blocks[i]);
             if (mode == "sweep") SweepBlock(store, i, blocks[i]);
             if (mode == "mink") MinkowskiBlock(store, i, blocks[i]);
@@ -43,6 +84,14 @@ static partial class Program
             if (mode == "collision") { CollisionBlock(store, i, blocks[i]); CollisionBlock(store, i, blocks[i], Utm0E, Utm0N); }
         }
         return Totals();
+    }
+
+    static void Round4(string mode, Ground g)
+    {
+        if (mode == "planecut") PlaneCutGround(g);
+        if (mode == "fracture") { FractureGround(g, 50); if (g.Kind == "plain") FractureGround(g, 200); }
+        if (mode == "tettol") TetToleranceGround(g);
+        if (mode == "damaged") DamagedGround(g);
     }
 
     static int Totals()
@@ -70,7 +119,7 @@ static partial class Program
 
     static void RunGround(string mode, Ground g)
     {
-        if (mode == "cut") CutGround(g); if (mode == "reduce") ReduceGround(g); if (mode == "remesh") RemeshGround(g); if (mode == "geodesic") GeodesicGround(g); if (mode == "hole") HoleGround(g); if (mode == "round") RoundOffsetGround(g); if (mode == "deform") DeformGround(g);
+        if (mode == "cut") CutGround(g); if (mode == "reduce") ReduceGround(g); if (mode == "remesh") RemeshGround(g); if (mode == "geodesic") GeodesicGround(g); if (mode == "hole") HoleGround(g); if (mode == "round") RoundOffsetGround(g); if (mode == "missing") MissingGround(g); if (mode == "deform") DeformGround(g);
     }
 
     static readonly JsonSerializerOptions Json = new JsonSerializerOptions { NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals };
