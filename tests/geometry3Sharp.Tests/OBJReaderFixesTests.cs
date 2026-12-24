@@ -137,5 +137,33 @@ namespace geometry3Sharp.Tests
             foreach (int vid in mesh.VertexIndices())
                 Assert.Equal(ExpectedUV(mesh.GetVertex(vid)), mesh.GetVertexUV(vid));
         }
+
+        static string[] IndexWarnings(string obj)
+        {
+            var warnings = new System.Collections.Generic.List<string>();
+            var reader = new OBJReader();
+            reader.warningEvent += (message, extra) => warnings.Add(message);
+            Assert.Equal(IOCode.Ok, reader.Read(new StringReader(obj), ReadOptions.Defaults, new DMesh3Builder()).code);
+            return warnings.Where(w => w.Contains("index")).ToArray();
+        }
+
+        [Theory]
+        [InlineData("vn 0 0 1\nf 1//1 2//1 3//2\n", "invalid normal index in 1 triangles (first: line 6; the file has 1 normals)")]
+        [InlineData("vn 0 0 1\nf 1//0 2//1 3//1\n", "invalid normal index")]
+        [InlineData("vn 0 0 1\nf 1//-3 2//1 3//1\n", "invalid normal index")]       // relative, before the first
+        [InlineData("f 1//1 2//1 3//1\n", "the file has 0 normals")]
+        [InlineData("vt 0 0\nf 1/2 2/1 3/1\n", "invalid UV index in 1 triangles (first: line 6; the file has 1 UVs)")]
+        [InlineData("vt 0 0\nvn 0 0 1\nf 1/1/1 2/1/1 3/2/1\n", "invalid UV index")]
+        public void NormalOrUVIndexOutsideItsList_IsWarned(string faces, string expected)
+        {
+            Assert.Contains(expected, Assert.Single(IndexWarnings(Quad + faces)));
+        }
+
+        [Fact]
+        public void ValidIndices_AreNotWarned()
+        {
+            // by number, relative, a normal that comes after its face, and a quad without any
+            Assert.Empty(IndexWarnings(Quad + "vt 0 0\nvn 0 0 1\nf 1/1/1 2/-1/-1 3/1/2\nf 1//2 2//1 3//1\nf 1 2 3 4\nvn 0 0 1\n"));
+        }
     }
 }
