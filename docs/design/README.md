@@ -219,6 +219,8 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [GEODESICS_NOTES.md](GEODESICS_NOTES.md) | Geodesics: dead ends and traps |
 | [GRADE_LIMITED_GEODESICS.md](GRADE_LIMITED_GEODESICS.md) | Grade-limited geodesics on terrain meshes (#2971): anisotropic OUM vs grade-constrained visibility/switchback graphs vs grid A* + cached `MeshGeodesicPath` (study, docs only) |
 | [AFFINE_LOGMAP_GATE.md](AFFINE_LOGMAP_GATE.md) | Affine heat log map accuracy gate evaluation (closed) |
+| [UV_ATLAS_ALGORITHM.md](UV_ATLAS_ALGORITHM.md) | Paper: how `UVAtlasGenerator` unwraps a mesh |
+| [UV_ATLAS_NOTES.md](UV_ATLAS_NOTES.md) | UV atlas: traps |
 | [FOLDOVER_FREE_MAPS.md](FOLDOVER_FREE_MAPS.md) | Fixed-boundary foldover-free UV untangling (`FoldoverFreeParameterization`) |
 | [ARAP_DEFORMATION.md](ARAP_DEFORMATION.md) | As-rigid-as-possible mesh deformation (`ArapMeshDeformer`) |
 | [BIHARMONIC_DEFORMATION.md](BIHARMONIC_DEFORMATION.md) | Biharmonic displacement deformation (`BiharmonicMeshDeformer`) |
