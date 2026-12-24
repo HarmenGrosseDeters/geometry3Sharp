@@ -86,8 +86,11 @@ namespace geometry3Sharp.Tests
         // every one of these is read right, and only the one that fills its space needs a mark (a space that is stored three times has the same triangles)
         public static IEnumerable<object[]> Fixed => new[] {
             "one edge on the inner edge of an L-shaped space", "an edge of a plain post", "loose", "on the floor", "two on the floor, one on the other", "two that touch at a corner", "between two walls",
-            "a block of 27 cubes on the edge of a post", "it fills the space, beside another one at an edge"
+            "a block of 27 cubes on the edge of a post", "on a wall without thickness", "two back to back on a wall without thickness", "on the floor and on a wall without thickness",
+            "from the floor through a wall without thickness", "it fills the space, beside another one at an edge"
         }.Select(n => new object[] { n });
+
+        static Scene TwoRooms(Scene s, HashSet<Vector3i> room, int cut) => s.Hollow(room.Where(c => c.x < cut).ToHashSet()).Hollow(room.Where(c => c.x >= cut).ToHashSet());
 
         [Theory]
         [MemberData(nameof(Fixed))]
@@ -106,6 +109,11 @@ namespace geometry3Sharp.Tests
                 case "two on the floor, one on the other": s.Hollow(room).Put(Set(1, 1, 0), true).Put(Set(1, 1, 1), true); break;
                 case "two that touch at a corner": s.Hollow(room).Put(Set(1, 1, 1), true).Put(Set(2, 2, 2), true); break;
                 case "between two walls": s.Hollow(room).Put(Set(0, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1, 1), true); break;
+                // (two hollow spaces side by side, their common wall is there twice)
+                case "on a wall without thickness": TwoRooms(s, room, 2).Put(Set(2, 1, 1), true); break;
+                case "two back to back on a wall without thickness": TwoRooms(s, room, 2).Put(Set(2, 1, 1), true).Put(Set(1, 1, 1), true); break;
+                case "on the floor and on a wall without thickness": TwoRooms(s, room, 2).Put(Set(2, 1, 0), true); break;
+                case "from the floor through a wall without thickness": TwoRooms(s, room, 2).Put(Set(1, 1, 0, 1, 1, 1, 2, 1, 1), true); break;
                 case "a block of 27 cubes on the edge of a post":
                     // (the cube in the middle has cubes around it only)
                     s = new Scene(Block(-1, 6)).Hollow(Block(0, 5)).Put(Set(0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0, 4), false);
@@ -161,6 +169,39 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ASolidThroughAWallWithoutThickness_IsMarked()
+        {
+            // its two halves are the same triangles as two hollow cells
+            Scene s = TwoRooms(new Scene(Block(-1, 5)), Block(0, 4), 2).Put(Set(1, 1, 1, 2, 1, 1), true);
+            Assert.True(DoubledParts.Find(s.File(), 0.45).Unclear);
+            // through the walls of three rooms
+            s = new Scene(Block(-1, 6)).Hollow(Block(0, 5).Where(c => c.x < 2).ToHashSet()).Hollow(Block(0, 5).Where(c => c.x == 2).ToHashSet()).Hollow(Block(0, 5).Where(c => c.x > 2).ToHashSet());
+            Assert.True(DoubledParts.Find(s.Put(Set(1, 1, 1, 2, 1, 1, 3, 1, 1), true).File(), 0.45).Unclear);
+            // hollow cells in the middle of others are not marked
+            s = new Scene(Block(-1, 4));
+            foreach (Vector3i c in Block(0, 3))
+                s.Hollow(Set(c.x, c.y, c.z));
+            DMesh3 file = s.File();
+            DoubledParts d = DoubledParts.Find(file, 0.45);
+            Assert.Equal(0, s.Wrong(file, d));
+            Assert.True(d == null || d.Unclear == false);
+        }
+
+        [Fact]
+        public void ARoomBetweenOthers_WithASolidAgainstItsWall_StaysHollow()
+        {
+            // 3 x 3 x 3 rooms with walls without thickness, and a solid in one of them against the room in the middle. That wall is there four times: which side is the solid, the file does not say
+            var s = new Scene(Block(-1, 7));
+            foreach (Vector3i r in Block(0, 3))
+                s.Hollow(Block(0, 2).Select(c => c + 2 * r).ToHashSet());
+            s.Put(Set(1, 2, 2), true);
+            DMesh3 file = s.File();
+            DoubledParts d = DoubledParts.Find(file, 0.45);
+            Assert.Equal(0, s.Wrong(file, d));
+            Assert.Equal((1, true), (d.Parts, d.Unclear));
+        }
+
+        [Fact]
         public void ARoomWithSheetsOnItsWalls_IsMarked()
         {
             // a hollow cell beside another one. Four of its other walls have a sheet with both sides on them, like the walls of a solid in it, and one has none, which speaks for a room
@@ -176,9 +217,9 @@ namespace geometry3Sharp.Tests
             Assert.True(DoubledParts.Find(file, 0.45).Unclear);
         }
 
-        // solids in a hollow space or two; several hollow spaces side by side; solids outside; both
+        // solids in two rooms with a wall without thickness between them (-1), also through that wall; solids in a hollow space or two; several hollow spaces side by side; solids outside; both
         [Theory]
-        [InlineData(1, false, 85)] [InlineData(2, false, 60)] [InlineData(0, true, 100)] [InlineData(2, true, 60)]
+        [InlineData(-1, false, 90)] [InlineData(1, false, 85)] [InlineData(2, false, 60)] [InlineData(0, true, 100)] [InlineData(2, true, 60)]
         public void RandomScenes_AreRight_OrMarked(int spaces, bool outside, int rightWithoutMark)
         {
             var random = new Random(3742 + spaces);
@@ -204,6 +245,11 @@ namespace geometry3Sharp.Tests
                 HashSet<Vector3i> free = Block(0, n), around = Block(n + 1, n + 4);
                 around.UnionWith(Block(0, n).Where(c => c.x < 2).Select(c => new Vector3i(c.x + n + 1, c.y, c.z)));
                 var s = new Scene(Block(-1, n + 1));
+                if (spaces == -1) {
+                    TwoRooms(s, free, 1 + random.Next(n - 1));
+                    for (int k = 1 + random.Next(5); k > 0 && free.Count > 0; --k)
+                        s.Put(Walk(free, random.Next(6), true), random.Next(3) > 0);
+                }
                 for (int h = 0; h < (spaces == 2 ? 2 + random.Next(4) : spaces); ++h) {
                     HashSet<Vector3i> room = Walk(free, 4 + random.Next(40), true);
                     if (room.Count == 0)
