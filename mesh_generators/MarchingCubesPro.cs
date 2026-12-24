@@ -521,12 +521,10 @@ namespace gs
             cell.i[6] = new Vector3i(idx.x + 1, idx.y + 1, idx.z + 1);
             cell.i[7] = new Vector3i(idx.x + 0, idx.y + 1, idx.z + 1);
 
-            //initialize_cell_values(cell, false);
             if (RootMode == RootfindingModes.LinearEdges)
                 initialize_cell_values_nohash(cell, false);
             else
                 initialize_cell_values_grid(cell, false);
-            //initialize_cell_values_nohash(cell, false);
         }
 
 
@@ -543,12 +541,10 @@ namespace gs
             cell.i[0].x = xi; cell.i[1].x = xi+1; cell.i[2].x = xi+1; cell.i[3].x = xi;
             cell.i[4].x = xi; cell.i[5].x = xi+1; cell.i[6].x = xi+1; cell.i[7].x = xi;
 
-            //initialize_cell_values(cell, true);
             if (RootMode == RootfindingModes.LinearEdges)
                 initialize_cell_values_nohash(cell, true);
             else
                 initialize_cell_values_grid(cell, true);
-            //initialize_cell_values_nohash(cell, true);
         }
 
 

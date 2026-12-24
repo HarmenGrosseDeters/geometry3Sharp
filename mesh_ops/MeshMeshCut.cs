@@ -541,7 +541,7 @@ namespace g3
                 // poke or split that we could flip to get edge AB. 
                 // this is much faster and we should do it where possible!
                 // HOWEVER we need to know which edges we can and cannot flip
-                // is_inserted_free_edge() should do this but not implemented yet
+                // telling an inserted free edge apart is not implemented yet
                 // possibly also requires that we do all these flips before any
                 // calls to insert_segment() !
 

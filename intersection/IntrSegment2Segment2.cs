@@ -131,7 +131,6 @@ namespace g3
 				IntersectionResult.Intersects : IntersectionResult.NoIntersection;
 
 			// [RMS] for debugging...
-			//sanity_check();
 
 			return (Result == IntersectionResult.Intersects);
         }

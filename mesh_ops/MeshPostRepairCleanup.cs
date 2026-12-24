@@ -1386,7 +1386,7 @@ namespace gs
             NestingReadingsOutwardCached(b, out reading, out union, out count, out outward, null);
         }
 
-        /// <summary> NestingReadingsCached with outward: how many of the differing components are outward shells inside outward ones (the parity reading takes them for cavities, the nonzero rule merges them) </summary>
+        /// <summary> outward: how many of the differing components are outward shells inside outward ones (the parity reading takes them for cavities, the nonzero rule merges them) </summary>
         internal static void NestingReadingsOutwardCached(DMesh3 b, out DMesh3 reading, out DMesh3 union, out int count, out int outward, InvertedComponentsCache cache)
         {
             reading = union = null;

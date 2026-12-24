@@ -159,7 +159,6 @@ namespace g3
             //    L[r, j] = (1.0 / L[j, j]) * (A[r, j] - row_dot);
             //    Interlocked.Increment(ref row_progress[r]);
             //};
-            //gParallel.ForEach(diag_itr(), elemF);
 
             return diagonal_is_positive();
 		}

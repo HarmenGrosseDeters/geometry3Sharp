@@ -157,7 +157,6 @@ namespace g3
         public void Multiply(SymmetricSparseMatrix M2, ref SymmetricSparseMatrix R, bool bParallel = true)
         {
             // testing code
-            //multiply_slow(M2, ref R);
             //SymmetricSparseMatrix R2 = new SymmetricSparseMatrix();
             //multiply_fast(M2, ref R2);
             //Debug.Assert(R.EpsilonEqual(R2));

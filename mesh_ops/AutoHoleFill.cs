@@ -262,7 +262,7 @@ namespace gs
 
             bool[] bad_poly = new bool[N];
             for (int k = 0; k < N; ++k)
-                bad_poly[k] = false; // self_intersects(plines[k]);
+                bad_poly[k] = false;
 
             bool[] used = new bool[N];
             for (int k = 0; k < N; ++k) {

@@ -3596,7 +3596,6 @@ namespace g3
                 indices[i] = iStart + i;
 
             Func<int, int, double> boxMetric = combined_box_volume;
-            //Func<int, int, double> boxMetric = combined_box_length;
 
             // sort indices by x axis
             // cycling axes (ie at each depth) seems to produce much worse results...
