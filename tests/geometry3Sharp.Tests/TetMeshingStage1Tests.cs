@@ -73,7 +73,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(tm.Counts["unrefined_bad_tets"], bad);
             int rawBad = Bad(raw, tm.MaxRadiusEdgeRatio, tm.SliverDihedralDegrees);
             Assert.True(bad < 0.7 * rawBad && bad <= 0.06 * t.Tets.Count, bad + " of " + t.Tets.Count + ", raw " + rawBad + " of " + raw.Tets.Count);
-            // all counted ones touch the surface with at least two wrap vertices (the surface is fixed, section 14): no bad tet is
+            // all counted ones touch the surface with at least two wrap vertices (the surface is fixed): no bad tet is
             // left inside
             Assert.Equal(0, tm.Counts["bad_with_0_wrap_vertices"] + tm.Counts["bad_with_1_wrap_vertices"]);
         }

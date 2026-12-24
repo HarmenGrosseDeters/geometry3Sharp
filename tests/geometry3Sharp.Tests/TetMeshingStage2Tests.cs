@@ -189,7 +189,7 @@ namespace geometry3Sharp.Tests
             TetMesh3 r1 = a.Result;
             Assert.True(a.Compute());
             var b = new MeshTetrahedralization(Input("torus thin")) { MaxVolumeError = 0, RequireSameTopology = false }; Assert.True(b.Compute());
-            Assert.True(a.Counts["improve_insertions"] > 0);            // the splits (section 16) are part of what must repeat
+            Assert.True(a.Counts["improve_insertions"] > 0);            // the splits are part of what must repeat
             foreach (TetMesh3 r in new[] { a.Result, b.Result }) {
                 Assert.Equal(r1.Vertices, r.Vertices); Assert.Equal(r1.Tets, r.Tets); Assert.Equal(r1.BoundaryTriangles, r.BoundaryTriangles);
             }

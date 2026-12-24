@@ -110,7 +110,7 @@ namespace geometry3Sharp.Tests
             {          // (one pass: the identity case of the similarity test below checks the same invariants)
                 int passes = 2;
                 var tm = Local(input, 150, passes); Run(tm);
-                Assert.Equal(0.0, tm.Wrap.RefineMinAngleDegrees);       // the wrap's surface angle refinement is not used with a local alpha (17.13)
+                Assert.Equal(0.0, tm.Wrap.RefineMinAngleDegrees);       // the wrap's surface angle refinement is not used with a local alpha
                 TetMeshingStage2Tests.Invariants(tm);
                 Assert.True(tm.Targets.MinDihedralMet, "worst dihedral " + tm.Targets.WorstMinDihedral);
                 Assert.Equal(passes, tm.Counts["local_alpha_passes"]);

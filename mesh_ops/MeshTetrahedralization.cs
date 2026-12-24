@@ -49,7 +49,7 @@ namespace gs
         /// <summary> the wrap's parameters (MeshAlphaWrap.RelativeAlpha / RelativeOffset: the bounding box diagonal over alpha / offset).
         /// The default alpha is diagonal / 40, finer than the wrap's own default of / 20 (docs/design/TET_MESHING.md; 500-mesh
         /// Thingi10K sample: every tet >= 10 degrees on 494 instead of 461 meshes, the input-to-boundary distance 0.77x, 1.3x the time, 1.7x the
-        /// tets). Larger values follow the input more closely at more tets (17.2). </summary>
+        /// tets). Larger values follow the input more closely at more tets. </summary>
         public double RelativeAlpha = 40, RelativeOffset = 600;
         /// <summary> the wrap does not enter a space through a gap of the input narrower than its ball (MeshAlphaWrap.GuardNarrowPassages; default true, false: the wraps of before) </summary>
         public bool WrapGuardNarrowPassages = true;
@@ -57,19 +57,19 @@ namespace gs
         /// Surface fidelity target, absolute, in the input's units (docs/design/TET_MESHING.md); 0, a negative value, NaN or infinity = off
         /// (the default: the uniform alpha, the output as before bit for bit). With a value above 0 the wrap is refined only where the input is farther
         /// than this from the wrap's boundary: the wrap at RelativeAlpha measures the distance of area-weighted input samples to its boundary
-        /// (concave detail and thin gaps are bridged there, and that is where the distance is, 17.2), and the next wrap uses a local alpha
+        /// (concave detail and thin gaps are bridged there, and that is where the distance is), and the next wrap uses a local alpha
         /// (MeshAlphaWrap.AlphaField) of alpha * MaxSurfaceDeviation / distance, between alpha / 4 and alpha, graded with a slope of 0.25. One
         /// pass costs one more wrap, and the tets stay below those of a uniform alpha with the same deviation (on 39 Thingi10K meshes about 0.6x
-        /// the tets of the uniform alpha / 80 for its maximum distance, 17.13). The distance cannot go below about 2 offsets (the offset surface
+        /// the tets of the uniform alpha / 80 for its maximum distance). The distance cannot go below about 2 offsets (the offset surface
         /// is the least distance of the wrap): the tolerance is raised to that, and the alpha floor of alpha / 4 bounds what is reachable;
         /// Counts["local_alpha_fine_samples"] says how many samples got a finer alpha. The wrap's surface angle refinement (SurfaceMinAngleDegrees) is not used
-        /// with it (the short edges it adds where alpha changes cost the dihedral floor, 17.13). Only for an input with triangles; without,
+        /// with it (the short edges it adds where alpha changes cost the dihedral floor). Only for an input with triangles; without,
         /// the option does nothing. Combines with every other option; the local alpha is for the wrap's boundary, the tets inside follow it.
         /// </summary>
         public double MaxSurfaceDeviation = 0;
         /// <summary>
         /// the passes of the local alpha (MaxSurfaceDeviation), 1 to 3 (other values count as 1): every pass measures the distance of the wrap before it and refines
-        /// its alpha where it is still above the tolerance, at one more wrap. Two passes reach about 0.87x the maximum distance of one at 1.1x the tets (17.13)
+        /// its alpha where it is still above the tolerance, at one more wrap. Two passes reach about 0.87x the maximum distance of one at 1.1x the tets
         /// </summary>
         public int LocalAlphaPasses = 1;
         /// <summary>
@@ -165,7 +165,7 @@ namespace gs
         public bool BoundaryFollowsSize = false;
         /// <summary> the wrap's local alpha per unit of wanted size h with BoundaryFollowsSize (calibrated on the four procedural shapes of the research note) </summary>
         internal const double BoundaryAlphaPerSize = 0.6;
-        /// <summary> size control: sizes below this many alpha (UsedAlpha) are clamped and counted (a cost guard, 17.12); 0, a negative value or NaN = 0.25 </summary>
+        /// <summary> size control: sizes below this many alpha (UsedAlpha) are clamped and counted (a cost guard); 0, a negative value or NaN = 0.25 </summary>
         public double MinSizeFactor = 0.25;
         /// <summary> size control: the tets of the refinement (before stage 2) at whose centroid SizeFunction gave an invalid value (NaN, not positive or infinite): the function applied no size there (other size options still do). 0 if no size option is set; reset by Compute() </summary>
         public long InvalidSizeSamples;
@@ -271,7 +271,7 @@ namespace gs
         /// Counted, never wall-clock, so the result is deterministic and the same for every 2^k scale. When spent the improvement ends (the worst tets are
         /// visited first in each pass) and Counts["improve_work_cap_reached"] = 1 says so (only then the key exists); the run does not fail.
         /// 0, a negative value, NaN or infinity: no cap (the default; the result is bit for bit as before the option). A time/quality trade: it saves time
-        /// where the improvement does not converge and leaves more tets below SliverDihedralDegrees there; see TET_MESHING.md for the measured effect of 5 and the other levels.
+        /// where the improvement does not converge and leaves more tets below SliverDihedralDegrees there; the measured effect of 5 and the other levels is in benchmarks/TetMeshBenchmark/README.md, "Work cap".
         /// </summary>
         public double MaxImproveVisitsPerVertex = 0;
         /// <summary> (diagnosis, docs/design/TET_MESHING.md) after stage 2, classify the tets left below the target: "diag_*" counts and DiagnosticLines </summary>
@@ -284,7 +284,7 @@ namespace gs
         /// where PeelBoundarySlivers moved it inwards, single points can be further from the wrap by the height of the peeled slivers (measured: 29 mm for a band of 19 mm, #3204).
         /// </summary>
         public double BoundarySlideFactor = 0.5;
-        /// <summary> stage 2: boundary moves only in the tangent plane of the vertex's boundary fan (TET_MESHING.md: 39 of 40 instead of 40 of 40 on the subset) </summary>
+        /// <summary> stage 2: boundary moves only in the tangent plane of the vertex's boundary fan (measured: 39 of 40 instead of 40 of 40 on the subset) </summary>
         public bool BoundaryMovesTangentOnly = false;
         /// <summary>
         /// the floor in units of the wrap's vertex separation min(Offset, Alpha - Offset). Not checked (#1786): NaN, 0 or a negative value
@@ -563,7 +563,7 @@ namespace gs
 
         /// <summary>
         /// Runs the pipeline. With a local alpha (MaxSurfaceDeviation, or BoundaryFollowsSize when its wrap was refined), if the result misses the dihedral target (Targets.MinDihedralMet is false: the size jumps of
-        /// the local alpha can cost the floor on a few meshes, 17.13), (and Improve is on: the target is about the improved mesh) it runs once more with half the gradation slope (0.125, a smoother field) and keeps
+        /// the local alpha can cost the floor on a few meshes), (and Improve is on: the target is about the improved mesh) it runs once more with half the gradation slope (0.125, a smoother field) and keeps
         /// the result that meets the target, else the one with the larger smallest dihedral angle (Counts["local_alpha_retry"] = 1, and "local_alpha_retry_kept" = 1 if the
         /// second was kept); the target is checked on the output as ever, so a miss is reported in Targets, never silent.
         /// </summary>
@@ -1123,7 +1123,7 @@ namespace gs
             Counts = new Dictionary<string, long>();
             LastWorkStats = default;
             bool local = MaxSurfaceDeviation > 0 && !double.IsInfinity(MaxSurfaceDeviation) && Mesh != null && Mesh.TriangleCount > 0;
-            // (the surface angle refinement adds short edges where alpha changes: not with a local alpha, section 17.13)
+            // (the surface angle refinement adds short edges where alpha changes: not with a local alpha)
             double surfaceAngle = local ? 0 : SurfaceMinAngleDegrees;
             MeshAlphaWrap ready = far?.Ready, wrap = ready ?? MakeWrap(null, surfaceAngle);
             bool ok = ready != null || wrap.Compute();
@@ -1391,7 +1391,7 @@ namespace gs
             long sizeSplits;
             bool sizeCause;
             // a tet is too large if its circumradius exceeds 0.75 h. The regular tet of edge h has circumradius 0.612 h, but the refined tets are not regular:
-            // measured (17.12) the mean edge of the result is 0.81 h with 0.612 and about h with 0.75, which gives the count volume / (0.12 h^3) within a factor 1.5
+            // measured: the mean edge of the result is 0.81 h with 0.612 and about h with 0.75, which gives the count volume / (0.12 h^3) within a factor 1.5
             const double RegularCircumradius = 0.75;
 
             internal bool UseFastPreview = true;

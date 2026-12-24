@@ -142,7 +142,7 @@ namespace geometry3Sharp.Tests
         // ---- T7: tet count within a factor 2 of volume / (0.12 h^3), uniform h; the dihedral floor and the targets report hold
         [Theory]
         [InlineData("box", 0.5), InlineData("box", 0.35), InlineData("sphere", 0.5), InlineData("sphere", 0.35)]
-        // h below the boundary spacing (alpha): coarser sizes are met by the wrap's own tets, which a size cannot coarsen (17.12)
+        // h below the boundary spacing (alpha): coarser sizes are met by the wrap's own tets, which a size cannot coarsen
         public void UniformSize_TetCountIsWithinAFactorTwoOfTheVolumeEstimate(string shape, double hOverAlpha)
         {
             DMesh3 input = TetMeshingStage2Tests.Input(shape);
@@ -372,7 +372,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void SizeAndAShapeRunaway_TheWorkBoundStillStopsIt()
         {
-            // radius-edge 1.0 does not end on the sphere (17.10); a size on top must not hide the shape trials from the bound
+            // radius-edge 1.0 does not end on the sphere; a size on top must not hide the shape trials from the bound
             double alpha = Diagonal(TetMeshingStage2Tests.Input("sphere")) / 12;
             MeshTetrahedralization tm = Make("sphere"); tm.MaxRadiusEdgeRatio = 1.0; tm.TargetEdgeLength = alpha;
             Go(tm);
