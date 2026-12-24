@@ -13,7 +13,7 @@ public static class OpenShell
     /// <summary>So much of such bodies may be empty, in units of the part's volume: the share that a filled hollow space may have too (<see cref="FilledHollows"/>).</summary>
     public const double MaxEmptied = 0.001;
 
-    /// <summary>Emptied: what is empty in bodies that are closed but for a hole, in units of the part's volume. Sampled: LostVolume with openIsFine, for bodies too thin for the grid; null where Emptied decides.</summary>
+    /// <summary>Emptied: what is empty in bodies that are closed but for a hole and in closed-in places of open ones (OpenSpace.IsDark), in units of the part's volume. Sampled: LostVolume with openIsFine, for bodies too thin for the grid; null where Emptied decides.</summary>
     public sealed record Result(double Emptied, LostVolume.Result? Sampled)
     {
         public string Verdict => Sampled?.Verdict ?? "hollow";
@@ -28,6 +28,11 @@ public static class OpenShell
         foreach ((List<Vector3d> places, double sky) in space.Bodies(p => Math.Abs(file.FastWindingNumber(p)) > 0.5 || Math.Abs(turned.FastWindingNumber(p)) > 0.5))
             if (sky < MinSky)
                 Parallel.ForEach(places, p => { if (Math.Abs(part.FastWindingNumber(p)) < 0.5) Interlocked.Increment(ref emptied); });
+            else        // an open body can hold a closed one that no neck parts from it, such as a plate with a hole: one place in eight, at random, is asked by itself
+                Parallel.For(0, places.Count, i =>
+                {
+                    if ((uint)i * 2654435761u >> 29 == 0 && Math.Abs(part.FastWindingNumber(places[i])) < 0.5 && space.IsDark(places[i])) Interlocked.Add(ref emptied, 8);
+                });
         double share = emptied * space.CellVolume / Math.Abs(MeshMeasurements.VolumeArea(skin, skin.TriangleIndices(), skin.GetVertex).x);
         return new Result(share, share > MaxEmptied ? null : LostVolume.Measure(input, skin, verdictOnly: true, openIsFine: space));
     }
