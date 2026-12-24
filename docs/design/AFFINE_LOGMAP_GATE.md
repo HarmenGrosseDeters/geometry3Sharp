@@ -5,7 +5,7 @@ Soliman & Sharp, *The Affine Heat Method*, CGF 2025, ported from geometry-centra
 was not met: no pointwise regression against the existing log map, and better behaviour near the sphere's cut
 locus. The prototype is not merged. Its code, tests, raw data and the reproduction commands stay on the branch
 `agents/implement-logarithmic-map-brief-2` at `f8a5f388` (PR #371, closed). The gate's effort estimate is in
-[RESEARCH_GATES_2026_11_03.md](RESEARCH_GATES_2026_11_03.md).
+[RESEARCH_GATES_2026_11_03.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/design/RESEARCH_GATES_2026_11_03.md).
 
 ## What was built
 
