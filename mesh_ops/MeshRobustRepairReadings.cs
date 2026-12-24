@@ -12,7 +12,7 @@ namespace gs
         /// check and lacks at most 1 % stands, else the reading whose solid is nearer to that of the input as given gets the solidify first. The other one gets it only where that result is refused, or lacks more than 1 % and the two
         /// solids differ. The result can be another one than with false, where the first reading's would lack less than 1 %
         /// </summary>
-        public bool ChooseReadingFirst;
+        public bool ChooseReadingFirst = true;
 
         // two solids that differ by less from the input's are the same to this measure
         const double SameSolid = 1e-3;
