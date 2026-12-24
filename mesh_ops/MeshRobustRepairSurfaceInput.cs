@@ -10,22 +10,22 @@ namespace gs
         /// opt-in (default false, #3248): wrap a file that is mostly surfaces without thickness (a stage set, a room, a scanned terrain; see SurfaceInputSolidShare) as it is, instead of repairing it.
         /// Such a file has no solid that a repair could restore: Solidify keeps the places where two sheets happen to lie close, and loses the rest.
         /// The result is a closed solid around every surface of the file. IT ADDS THICKNESS: it lies about UsedSurfaceThickness (0.25 % of the diagonal) outside of the surfaces on every side, so a sheet
-        /// becomes a plate of about twice that, edges get slightly rough, and openings narrower than alpha (1 % of the diagonal) close. ResultLosses then has ThickenedSurface: do not take the result
+        /// becomes a plate of about twice that, and edges get slightly rough. OPENINGS AND GAPS UP TO ABOUT 2 % OF THE DIAGONAL CLOSE (twice alpha, which is a radius), and separate parts closer than that become one part. ResultLosses then has ThickenedSurface: do not take the result
         /// for the solid of the file, eg for its volume or in an exact boolean. A closed input, and one whose surface mostly bounds a solid, is repaired as without the option.
         /// If the wrap fails, or the sheets lie so far apart that the thickness would bury them (0.25 % of the whole scene is much for a sheet of a tenth of it), the repair goes on as without the option.
-        /// The wrap encloses: a room or a hollow without an opening wider than alpha becomes solid.
+        /// The wrap encloses: a room or a hollow without an opening wider than about 2 % of the diagonal becomes solid.
         /// </summary>
         public bool WrapSurfaceInputs = false;
         /// <summary> WrapSurfaceInputs: a file is mostly surface if less than this share of its visible surface bounds a solid </summary>
         public const double SurfaceInputMaxSolidShare = 0.5;
-        /// <summary> WrapSurfaceInputs: alpha and offset of the wrap, as shares of the diagonal of the input's bounding box </summary>
+        /// <summary> WrapSurfaceInputs: alpha (the radius of the ball that has to pass an opening) and offset of the wrap, as shares of the diagonal of the input's bounding box </summary>
         public const double SurfaceWrapAlpha = 0.01, SurfaceWrapOffset = 0.0025;
         /// <summary>
         /// WrapSurfaceInputs: the share (0 to 1) of the input's visible surface that bounds a solid: by the winding number (without its sign) at least 3/4 on one side and at most 1/4 on the other. An open sheet has about
         /// 1/2 on both sides. NaN if not measured (option off, or the input is closed)
         /// </summary>
         public double SurfaceInputSolidShare { get; private set; } = double.NaN;
-        /// <summary> WrapSurfaceInputs: how far the result lies outside the surfaces of the input, in its units (the offset of the wrap; at single spots up to 1.5 times as far, and more where it bridges an inner corner or closes a gap); 0 if the result is no such wrap </summary>
+        /// <summary> WrapSurfaceInputs: how far the result lies outside the surfaces of the input, in its units (the offset of the wrap; around a single sheet up to 1.5 times as far at some spots, and where surfaces meet or lie close, and the wrap bridges the corner or the gap, up to about 4 times); 0 if the result is no such wrap </summary>
         public double UsedSurfaceThickness { get; private set; }
 
         // WrapSurfaceInputs, in the working frame, before any repair: true with the wrap in Mesh. false: not such a file, no clean wrap, or cancelled

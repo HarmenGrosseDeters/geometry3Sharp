@@ -1133,7 +1133,8 @@ namespace gs
         {
             DMesh3 lossInput = RepairLostSurface || MeasureAddedSurface ? new DMesh3(Mesh) : null;
             bool wrapSurfaces = WrapSurfaceInputs, wrapped = wrapSurfaces && wrap_surface_input();
-            if (wrapSurfaces && CancelF())
+            // (a finished wrap is complete, as after the attempts below)
+            if (wrapSurfaces && wrapped == false && CancelF())
                 return false;
             double solidShare = SurfaceInputSolidShare;
             bool ok = wrapped || apply_keeping_resolves();

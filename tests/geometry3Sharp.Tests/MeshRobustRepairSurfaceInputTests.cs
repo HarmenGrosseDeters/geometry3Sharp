@@ -278,6 +278,75 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, r.UsedSurfaceThickness);
         }
 
+        // the yes at every question in turn: never false with a finished wrap in the outputs
+        [Fact]
+        public void CancelledLate_IsNotAFinishedResultWithFalse()
+        {
+            DMesh3 sheet = FlatSheets(0.015);
+            int asked = 0;
+            Assert.True(new MeshRobustRepair(new DMesh3(sheet)) { WrapSurfaceInputs = true, CancelF = () => { System.Threading.Interlocked.Increment(ref asked); return false; } }.Apply());
+            int last = 0;
+            foreach (int back in new[] { 0, 1, 2, 3, 4, 5, 8, 20 }) {
+                int calls = 0;
+                var r = new MeshRobustRepair(new DMesh3(sheet)) { WrapSurfaceInputs = true, CancelF = () => System.Threading.Interlocked.Increment(ref calls) >= asked - back };
+                bool ok = r.Apply();
+                last += ok ? 1 : 0;
+                Assert.Equal(ok, Thickened(r));
+                Assert.Equal(ok, r.UsedSurfaceThickness > 0);
+                Assert.Equal(ok, r.ResultPath != MeshRobustRepair.ResultPaths.None);
+            }
+            Assert.True(last > 0, "no yes came after the wrap was finished");
+        }
+
+        // two flat sheets of 1 x 1 side by side, the gap a share of the diagonal: alpha is a radius, so the gap closes up to twice alpha
+        static DMesh3 FlatSheets(double gap)
+        {
+            var m = new DMesh3();
+            foreach (double x in new[] { 0, 1 + gap * Math.Sqrt(5) }) {
+                int a = m.AppendVertex(new Vector3d(x, 0, 0)), b = m.AppendVertex(new Vector3d(x + 1, 0, 0)), c = m.AppendVertex(new Vector3d(x + 1, 1, 0)), d = m.AppendVertex(new Vector3d(x, 1, 0));
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+            }
+            return m;
+        }
+        [Theory]
+        [InlineData(0.015, 1)]
+        [InlineData(0.03, 2)]
+        public void GapsUpToTwiceAlpha_Close(double gap, int parts)
+        {
+            var r = Run(FlatSheets(gap));
+            Assert.True(Thickened(r));
+            var components = new MeshConnectedComponents(r.Mesh);
+            components.FindConnectedT();
+            Assert.Equal(parts, components.Count);
+        }
+
+        // surface that cannot be seen from outside does not count: a cube with a small hole, full of sheets that face each other in pairs
+        [Fact]
+        public void SheetsInsideASolid_DoNotMakeItASurface()
+        {
+            DMesh3 m = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)), EdgeVertices = 9 }.Generate().MakeDMesh();
+            m.RemoveTriangle(0, true, false);
+            for (int i = 0; i < 12; ++i) {
+                double z = -0.8 + 0.14 * i;
+                int a = m.AppendVertex(new Vector3d(-.9, -.9, z)), b = m.AppendVertex(new Vector3d(.9, -.9, z)), c = m.AppendVertex(new Vector3d(.9, .9, z)), d = m.AppendVertex(new Vector3d(-.9, .9, z));
+                m.AppendTriangle(a, i % 2 == 0 ? b : c, i % 2 == 0 ? c : b);
+                m.AppendTriangle(a, i % 2 == 0 ? c : d, i % 2 == 0 ? d : c);
+            }
+            Assert.InRange(MeshRobustRepairSurfaceInput.SolidShare(m, null), 0.8, 1);
+        }
+
+        // the wrap lacks nothing, so RepairLostSurface has nothing to do and does not start
+        [Fact]
+        public void WithRepairLostSurface_TheWrapStays()
+        {
+            DMesh3 sheet = Wavy();
+            var r = Run(sheet, true, c => c.RepairLostSurface = true);
+            Assert.Equal(Bits(Run(sheet).Mesh), Bits(r.Mesh));
+            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, r.ResultLosses);
+            Assert.DoesNotContain(r.PhaseMilliseconds.Keys, k => k.StartsWith("lost"));
+        }
+
         [Fact]
         public void TheExample_SaysTheThickness()
         {
