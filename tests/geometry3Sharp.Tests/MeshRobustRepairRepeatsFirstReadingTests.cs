@@ -231,21 +231,72 @@ namespace geometry3Sharp.Tests
             Assert.Equal(dropped, MeshRobustRepairRepeats.Drop(m, true));
         }
 
-        /// <summary> the caller's mesh stays as given where the repair refuses it </summary>
-        [Fact]
-        public void ARefusedInput_KeepsItsCopies()
+        // a strip of four triangles, and the first one again
+        static DMesh3 Strip()
         {
-            // a strip of four triangles, and the first one again
             var m = new DMesh3();
             for (int k = 0; k < 6; ++k)
                 m.AppendVertex(new Vector3d(k / 2, k % 2, 0));
             for (int k = 0; k < 4; ++k)
                 m.AppendTriangle(k % 2 == 0 ? k : k + 1, k % 2 == 0 ? k + 2 : k, k % 2 == 0 ? k + 1 : k + 2);
             m.AppendTriangle(m.AppendVertex(m.GetTriVertex(0, 0)), m.AppendVertex(m.GetTriVertex(0, 1)), m.AppendVertex(m.GetTriVertex(0, 2)));
-            Assert.Equal(1, MeshRobustRepairRepeats.Drop(new DMesh3(m), true));
-            var repair = new MeshRobustRepair(m) { SkipSolidifyForTests = true, AlphaWrapFallback = false };
-            Assert.False(repair.Apply());
-            Assert.Equal(5, m.TriangleCount);
+            return m;
+        }
+
+        // the repair as it is and without the reading that leaves the copies out: the same result, status and reason; returns it
+        static MeshRobustRepair AssertAsBefore(DMesh3 input, Action<MeshRobustRepair> set)
+        {
+            Assert.True(MeshRobustRepairRepeats.Drop(new DMesh3(input), true) > 0);
+            MeshRobustRepair r = new MeshRobustRepair(new DMesh3(input)), old = new MeshRobustRepair(new DMesh3(input)) { KeepRepeatsForTests = true };
+            set(r);
+            set(old);
+            Assert.Equal(old.Apply(), r.Apply());
+            Assert.Equal(0, r.RepeatedTrianglesDropped);
+            Assert.Equal(old.ResultReason + old.ResultPath + old.ResultLosses + old.UsedFullReading, r.ResultReason + r.ResultPath + r.ResultLosses + r.UsedFullReading);
+            Assert.Equal("", Invariance.Difference(old.Mesh, r.Mesh));
+            // (it stopped before the grid, which would take as long again)
+            Assert.Contains("no_copies_loss", r.PhaseMilliseconds.Keys);
+            Assert.DoesNotContain("no_copies_solidify", r.PhaseMilliseconds.Keys);
+            return r;
+        }
+
+        /// <summary> refused without the copies: the repair goes on as if it had not left them out </summary>
+        [Fact]
+        public void ARefusedInput_IsRepairedWithItsCopies()
+        {
+            MeshRobustRepair r = AssertAsBefore(Strip(), (x) => { x.SkipSolidifyForTests = true; x.AlphaWrapFallback = false; });
+            Assert.NotEqual("", r.ResultReason);
+        }
+
+        /// <summary> a result that lacks surface of the input does not count either, whether the caller asks for the mark or not </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AResultThatWouldLackSurface_IsRepairedWithItsCopies(bool mark)
+        {
+            // (a sheet beside the block, that no solid keeps)
+            DMesh3 m = WithCopies(Block(6, 0.5, new Random(4)), 8, new Random(4));
+            var at = new Vector3d(2, 2, 10);
+            m.AppendTriangle(m.AppendVertex(at), m.AppendVertex(at + new Vector3d(2, 0, 9)), m.AppendVertex(at + new Vector3d(0, 2, 9)));
+            MeshRobustRepair r = AssertAsBefore(m, (x) => x.MarkLostSurface = mark);
+            Assert.Equal(mark, r.ResultLosses != MeshRobustRepair.Losses.None);
+        }
+
+        /// <summary> cancelled in the reading without the copies: false, with the caller's mesh as it was </summary>
+        [Fact]
+        public void Cancelled_TheMeshStaysAsGiven()
+        {
+            DMesh3 input = WithCopies(Block(6, 0.5, new Random(4)), 8, new Random(4)), m = new DMesh3(input);
+            int questions = 0;
+            Assert.True(new MeshRobustRepair(new DMesh3(input)) { CancelF = () => ++questions < 0 }.Apply());
+            Assert.True(questions > 1);
+            for (int stop = 0; stop < questions; ++stop) {
+                int asked = 0;
+                var r = new MeshRobustRepair(m) { CancelF = () => ++asked > stop };
+                Assert.False(r.Apply());
+                Assert.Same(m, r.Mesh);
+                Assert.Equal("", Invariance.Difference(input, m));
+            }
         }
     }
 }
