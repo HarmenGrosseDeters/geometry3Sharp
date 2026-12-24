@@ -77,12 +77,21 @@ namespace gs
             c.UsedFullReading = UsedFullReading;
             if (ok && c.ResolvedOpenInput && CancelF() == false) {
                 c.mark_lost_surface(given, c.Mesh);
-                if (CancelF() == false && c.LostSurfaceShare <= 0.5 * LostSurfaceShare) {
+                // (resolve_with_more_surface has asked nearly the same of the share; here it is that of the whole report. Lost surface alone does not see a hollow that is filled)
+                if (CancelF() == false && c.LostSurfaceShare <= 0.5 * LostSurfaceShare
+                        && MeshRobustRepairPartSigns.FillsAHollowOfATurnedLobe(given, c.Mesh, CancelF) == false && CancelF() == false) {
                     take_attempt(c);
                     ResolvedOpenInput = true;
                     ExactResolveReason = c.ExactResolveReason;
                     ExactResolveRounding = c.ExactResolveRounding;
                     SeparatedRounding = c.SeparatedRounding;
+                    ExactResolveRoundsUsed = c.ExactResolveRoundsUsed;
+                    ExactResolveSelfIntersections = c.ExactResolveSelfIntersections;
+                    ExactRoundingEdits = c.ExactRoundingEdits;
+                    TopologyChanged = c.TopologyChanged;
+                    GenusBefore = c.GenusBefore;
+                    GenusAfter = c.GenusAfter;
+                    HollowSpacesPutBack = c.HollowSpacesPutBack;
                     RepairVolumeIoU = c.RepairVolumeIoU;
                     if (MeasureResultVolumeIoU)
                         ResultVolumeIoU = final_volume_iou(OrientedReference(given) ?? given, Mesh);
