@@ -377,7 +377,7 @@ MeshRoundingRepair.Apply: local verified edits (contraction, flip, zip, move, ve
 if clean: done
 if SafeRounding, RepairRetryOrders > 0 and 1..5 degenerate triangles left (no intersection, contact, effort limit, scale flag, outside-range flag):
     for variant in 1..min(3, RoundingRetryOrders): repair the saved copy of the result mesh from before the first repair with another edit order (`OrderVariant & 1`: largest bad triangle first, `OrderVariant & 2`: other collapse direction first); first clean result wins
-in the last run (after a refusal, conflict search on), with RepairRetryOrders = 0: the same three orders for 1..20 degenerate triangles left, each with every stage of the repair (`RoundingLastOrders`, #2764)
+in the last run (after a refusal, conflict search on), with RepairRetryOrders = 0: the same three orders for 1..20 degenerate triangles left, each with every stage of the repair, side by side on several threads; the clean one with the smallest number wins, whichever ends first (`RoundingLastOrders`, `MeshRoundingRepair.FirstClean`, #2764, #3697)
 if refused with RoundingNotClean and d < SmallOffsetLimit (1e-4 of the diagonal): compute_runs runs the whole offset once more with rounding_degenerate_area = min(1e-12, 1e-4 (dWork / diagInput)^2)
 ```
 
