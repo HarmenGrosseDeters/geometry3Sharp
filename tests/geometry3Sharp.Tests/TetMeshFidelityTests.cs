@@ -675,12 +675,14 @@ namespace geometry3Sharp.Tests
         }
 
         // two bars that cross: closed, but its volume comes from samples. The coarse wrap is 10.6 % off (exactly), the samples say 10.1 %
-        static DMesh3 CrossedBars()
+        static DMesh3 CrossedBars(double half = 0.52, bool open = false)
         {
-            DMesh3 m = Box(new Vector3d(0.5, 0.15, 0.15)); MeshEditor.Append(m, Box(new Vector3d(0.15, 0.52, 0.155))); return m;
+            DMesh3 m = Box(new Vector3d(0.5, 0.15, 0.15)); MeshEditor.Append(m, Box(new Vector3d(0.15, half, 0.155)));
+            if (open) m.RemoveTriangle(0);
+            return m;
         }
-        static MeshTetrahedralization RunCrossedBars(DMesh3 m, double limit) =>
-            Run(m, limit, t => { t.RelativeAlpha = 15; t.RelativeOffset = 300; t.Improve = false; t.FidelityRetries = 0; });
+        static MeshTetrahedralization RunCrossedBars(DMesh3 m, double limit, Action<MeshTetrahedralization> set = null) =>
+            Run(m, limit, t => { t.RelativeAlpha = 15; t.RelativeOffset = 300; t.Improve = false; t.FidelityRetries = 0; set?.Invoke(t); });
 
         [Fact]
         public void SamplesJustBelowTheLimit_DoNotAcceptAWrongMesh()
@@ -688,7 +690,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = CrossedBars(); const double limit = 0.1035;
             var samples = RunCrossedBars(m, 0.2);
             Assert.Equal(MeshTetrahedralization.TetStatus.Success, samples.Status);
-            Assert.True(samples.Fidelity.VolumeBySamples);          // far below the limit: no exact boolean
+            Assert.True(samples.Fidelity.VolumeBySamples); Assert.Equal(TetMeshFidelity.VolumeSamples, samples.Fidelity.SamplesTaken);          // far below the limit: no more work
             Assert.InRange(samples.Fidelity.VolumeError, 0.09, limit - 1e-3);
 
             var t = RunCrossedBars(m, limit);
@@ -710,6 +712,36 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SamplesNearTheLimit_MoreOfThemDecideWithoutAnExactBoolean()
+        {
+            var t = RunCrossedBars(CrossedBars(), 0.12);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, t.Status); Assert.True(t.Fidelity.VolumeBySamples);
+            Assert.InRange(t.Fidelity.SamplesTaken, 4 * TetMeshFidelity.VolumeSamples, TetMeshFidelity.MostVolumeSamples);
+            Assert.InRange(t.Fidelity.VolumeError, 0.103, 0.108);       // (exactly 0.1056; the first 4,000 samples say 0.1013)
+        }
+
+        // an open input cannot be measured exactly: the best estimate decides, in both directions (the first 4,000 samples say 0.2098 and 0.2142, a million 0.2140 and 0.2109)
+        [Theory]
+        [InlineData(0.5, 0.212, false)]
+        [InlineData(0.52, 0.2125, true)]
+        public void SamplesNearTheLimit_OpenInput(double half, double limit, bool follows)
+        {
+            DMesh3 m = CrossedBars(half, open: true); double first = RunCrossedBars(m, 0.9).Fidelity.VolumeError;
+            Assert.Equal(!follows, first <= limit);
+            var t = RunCrossedBars(m, limit);
+            Assert.Equal(follows ? MeshTetrahedralization.TetStatus.Success : MeshTetrahedralization.TetStatus.InputNotFollowed, t.Status);
+            Assert.True(t.Fidelity.VolumeBySamples); Assert.Equal(TetMeshFidelity.MostVolumeSamples, t.Fidelity.SamplesTaken); Assert.Equal(follows, t.Fidelity.VolumeError <= limit);
+        }
+
+        [Fact]
+        public void SamplesNearTheLimit_CancelBeforeMoreOfThem()
+        {
+            MeshTetrahedralization op = null;
+            var t = RunCrossedBars(CrossedBars(), 0.12, x => { op = x; x.CancelF = () => op.Fidelity != null && !double.IsNaN(op.Fidelity.VolumeError); });
+            Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, t.Status); Assert.Equal(TetMeshFidelity.VolumeSamples, t.Fidelity.SamplesTaken); Assert.NotNull(t.Result);
+        }
+
+        [Fact]
         public void SamplesNearTheLimit_InEveryFrame()
         {
             DMesh3 m = CrossedBars(); const double limit = 0.1035; double first = double.NaN;
@@ -726,7 +758,10 @@ namespace geometry3Sharp.Tests
         [InlineData(0.05, 0.013784)]
         [InlineData(0.5, 0.031623)]
         [InlineData(3, 0.031623)]
-        public void SampleScatter_IsFourStandardErrors(double share, double want) => Assert.Equal(want, TetMeshFidelity.SampleScatter(share), 6);
+        public void SampleScatter_IsFourStandardErrors(double share, double want)
+        {
+            Assert.Equal(want, TetMeshFidelity.SampleScatter(share, 4000), 6); Assert.Equal(want / 4, TetMeshFidelity.SampleScatter(share, 64000), 6);
+        }
 
         [Fact]
         public void TurnedTriangles_DoNotRefuseARightMesh()

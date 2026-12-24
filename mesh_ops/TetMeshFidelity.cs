@@ -27,7 +27,7 @@ namespace gs
         /// <summary>
         /// the volume error for a limit (MeshTetrahedralization.MaxVolumeError), 0.05 for 5 %: the volume of the tets outside the input plus the volume of the input without
         /// tets, over the volume of the input. |VolumeDrift| where that is the same (closed, consistently oriented, one component that does not cross itself), else from
-        /// ExcessVolume and MissingVolume, which exact booleans measure for a closed input before samples refuse it or accept it near the limit. NaN until Judge ran (Compute() calls it with a limit only: it costs a winding number tree)
+        /// ExcessVolume and MissingVolume, which exact booleans measure for a closed input before samples refuse it. Near the limit more samples are taken first, and exact booleans measure a closed input if these do not decide. NaN until Judge ran (Compute() calls it with a limit only: it costs a winding number tree)
         /// </summary>
         public double VolumeError { get; private set; } = double.NaN;
         /// <summary>
@@ -37,8 +37,19 @@ namespace gs
         /// </summary>
         public double ExcessVolume { get; private set; } = double.NaN;
         internal const int VolumeSamples = 4000;
-        // how far a volume error from samples can be off: four standard errors of a share counted at VolumeSamples points
-        internal static double SampleScatter(double share) { double p = Math.Min(Math.Max(share, 0), 0.5); return 4 * Math.Sqrt(p * (1 - p) / VolumeSamples); }
+        // how far a volume error from samples can be off: four standard errors of a share counted at samples points
+        internal static double SampleScatter(double share, int samples) { double p = Math.Min(Math.Max(share, 0), 0.5); return 4 * Math.Sqrt(p * (1 - p) / samples); }
+        // is a volume error from samples so near the limit that they do not tell on which side it is
+        internal bool VolumeInDoubt(double limit) { return VolumeBySamples && Math.Abs(VolumeError - limit) <= SampleScatter(VolumeError, samples); }
+        int samples = VolumeSamples;
+        internal int SamplesTaken { get { return samples; } }
+        internal const int MostVolumeSamples = 16 * VolumeSamples;
+        // ExcessVolume and VolumeError again with more samples; result and input as given to Judge
+        internal void SampleVolume(TetMesh3 result, DMesh3 input, TetInputStructures shared, int count)
+        {
+            samples = count; ExcessVolume = excess_volume(result, input, shared, count);
+            VolumeError = ExcessVolume * (1 - MissingVolume) + MissingVolume;
+        }
         /// <summary>
         /// the share of the input's volume (winding number at least 1/2) that no tet covers: a wrap that goes through an opening leaves a thin shell of the part behind it.
         /// Sampled in the boxes of the open parts; 0 for a closed input whose tets have no less than its signed volume (a wrap cannot enter it). NaN if not measured, or if parts that fill very little of their boxes could hide more than 1 % of the solid
@@ -122,7 +133,7 @@ namespace gs
             if (input == null) throw new ArgumentNullException(nameof(input));
             var parts = new MeshConnectedComponents(input); parts.FindConnectedT();
             DMesh3 boundary = result.ToSurfaceMesh();
-            ExcessVolume = excess_volume(result, input, shared);
+            ExcessVolume = excess_volume(result, input, shared, samples = VolumeSamples);
             double within = VolumeInside(result, ExcessVolume), drift = Math.Abs(VolumeDrift);
             bool closed = input.IsClosed();
             // (a wrap covers a closed input, so there the samples are needed only for other tets, or where a part crosses itself: the signed volume is above the solid)
@@ -194,7 +205,7 @@ namespace gs
         }
         const int CancelPollMilliseconds = 20;
 
-        internal void TakeVolumes(TetMeshFidelity f) { VolumeError = f.VolumeError; ExcessVolume = f.ExcessVolume; MissingVolume = f.MissingVolume; SampledInputVolume = f.SampledInputVolume; VolumeBySamples = f.VolumeBySamples; }
+        internal void TakeVolumes(TetMeshFidelity f) { VolumeError = f.VolumeError; ExcessVolume = f.ExcessVolume; MissingVolume = f.MissingVolume; SampledInputVolume = f.SampledInputVolume; VolumeBySamples = f.VolumeBySamples; samples = f.samples; }
 
         // Judge against another solid than the input (FillEnclosedCavities: the input without its cavities)
         internal void JudgeAgainst(TetMesh3 result, DMesh3 solid)
@@ -277,7 +288,7 @@ namespace gs
         }
 
         // systematic samples in the volume of the tets (equal steps of the running volume), the place in the tet by a low-discrepancy sequence: no random numbers, no threads
-        static double excess_volume(TetMesh3 m, DMesh3 input, TetInputStructures shared)
+        static double excess_volume(TetMesh3 m, DMesh3 input, TetInputStructures shared, int count)
         {
             if (m.Tets.Count == 0 || input.TriangleCount == 0) return double.NaN;
             DMeshAABBTree3 tree = shared.Tree(input);
@@ -286,7 +297,7 @@ namespace gs
             if (!(total > 0)) return double.NaN;
             foreach (Index4i t in m.Tets) {
                 sum += volume6(m, t);
-                for (; next < VolumeSamples && (next + 0.5) * total <= sum * VolumeSamples; ++next) {
+                for (; next < count && (next + 0.5) * total <= sum * count; ++next) {
                     // three numbers in [0, 1) (steps: powers of the inverse of the root of x^4 = x + 1), sorted: the gaps are uniform barycentric coordinates
                     double x = fraction(0.5 + 0.8191725133961645 * next), y = fraction(0.5 + 0.6710436067037893 * next), z = fraction(0.5 + 0.5497004779019703 * next);
                     double lo = Math.Min(x, Math.Min(y, z)), hi = Math.Max(x, Math.Max(y, z)), mid = Math.Max(Math.Min(x, y), Math.Min(Math.Max(x, y), z));
