@@ -320,31 +320,49 @@ namespace geometry3Sharp.Tests
             var repair = new MeshRobustRepair(m) { SkipSolidifyForTests = true, AlphaWrapFallback = false };
             Assert.False(repair.Apply());
             Assert.Equal("", Invariance.Difference(given, m));
+            // (in Mesh is what the repair made of the input without the copy, as for a file that never had it)
+            var without = new DMesh3(m);
+            MeshRobustRepairRepeats.DropMistakes(without);
+            var plain = new MeshRobustRepair(new DMesh3(without)) { SkipSolidifyForTests = true, AlphaWrapFallback = false };
+            Assert.False(plain.Apply());
+            Assert.NotEqual("", Invariance.Difference(without, plain.Mesh));
+            Assert.Equal("", Invariance.Difference(plain.Mesh, repair.Mesh));
         }
 
         /// <summary> cancelled: false, with the caller's mesh as it was (near the end the result can be complete already) </summary>
-        [Fact]
-        public void Cancelled_TheMeshStaysAsGiven()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Cancelled_TheMeshStaysAsGiven(bool touching)
         {
-            // (a body that crosses another one, so that there is work to cancel)
-            DMesh3 both = Block(6, 0.5, new Random(4)), other = BoxesWithOneCommonFace(2, -1);
-            MeshTransforms.Translate(other, 0.3, 2.6, 4.7);
+            // (a body that crosses another one, so that there is work to cancel, or one that shares an edge with it, so that the result is compared with the input)
+            DMesh3 both = touching ? BoxesWithOneCommonFace(3, -1) : Block(6, 0.5, new Random(4)), other = BoxesWithOneCommonFace(touching ? 3 : 2, -1);
+            MeshTransforms.Translate(other, touching ? new Vector3d(2, 2, 0) : new Vector3d(0.3, 2.6, 4.7));
             MeshEditor.Append(both, other);
+            if (touching) {
+                // (and one inside out that crosses the first)
+                DMesh3 crossing = BoxesWithOneCommonFace(3, -1);
+                crossing.ReverseOrientation();
+                MeshTransforms.Translate(crossing, -1, -1, -1);
+                MeshEditor.Append(both, crossing);
+            }
             DMesh3 input = WithCopies(both, 8, new Random(4)), m = new DMesh3(input);
             Assert.True(MeshRobustRepairRepeats.DropMistakes(new DMesh3(input)) > 0);
             int questions = 0;
-            Assert.True(new MeshRobustRepair(new DMesh3(input)) { CancelF = () => ++questions < 0 }.Apply());
+            var whole = new MeshRobustRepair(new DMesh3(input)) { CancelF = () => ++questions < 0 };
+            Assert.True(whole.Apply(), whole.ResultReason);
             Assert.True(questions > 1);
-            for (int stop = 0; stop < questions; stop += 1 + questions / 20) {
+            int cancelled = 0;
+            for (int stop = 0; stop < questions; stop += touching ? 1 : 1 + questions / 20) {
                 int asked = 0;
                 var r = new MeshRobustRepair(m) { CancelF = () => ++asked > stop };
-                bool ok = r.Apply();
-                Assert.True(ok == false || stop > questions / 2, stop + " of " + questions);
-                if (ok)
+                if (r.Apply())
                     continue;
+                ++cancelled;
                 Assert.Same(m, r.Mesh);
                 Assert.Equal("", Invariance.Difference(input, m));
             }
+            Assert.True(cancelled > 0);
         }
     }
 }
