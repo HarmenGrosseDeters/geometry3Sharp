@@ -109,6 +109,7 @@ namespace gs
         }
 
         /// <summary> the empty space of given that result keeps, closed in on nearly all sides by its surface, and wrap fills, as a share (0 or more) of the solid of result; NaN if that has none on the grid of points.
+        /// Empty is a place with a winding number below 1/2 that most rays leave with an even number of crossings: in a body with parts turned both ways the winding number alone reads the solid as empty.
         /// Places closer than the clearance of MeshRobustRepairFilledOpenings to the surface do not count: there it is the wrap's own thickness </summary>
         internal static double FilledShare(DMesh3 given, DMesh3 result, DMesh3 wrap, bool parallel = true, int grid = Grid)
         {
@@ -130,7 +131,7 @@ namespace gs
                         if (resultTree.FastWindingNumber(q) > 0.5)
                             ++solid[i];
                         else if (wrapTree.FastWindingNumber(q) > 0.5 && Math.Abs(givenTree.FastWindingNumber(q)) < 0.5
-                                 && givenTree.FindNearestTriangle(q, clearance) == DMesh3.InvalidID && closed_in(resultTree, q, rays))
+                                 && givenTree.FindNearestTriangle(q, clearance) == DMesh3.InvalidID && closed_in(resultTree, q, rays) && crossed_oddly(givenTree, q, rays) == false)
                             ++filled[i];
                     }
             };
