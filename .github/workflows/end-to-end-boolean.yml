@@ -158,8 +158,7 @@ jobs:
           TIMEOUT_S: ${{ inputs.timeout_s }}
           SHARD: ${{ matrix.shard }}
         run: |
-          python3 benchmarks/EndToEndBoolean/end_to_end.py plan "$RUNNER_TEMP/data" reserved.jsonl --pairs 410 --max-tris 50000 --source objaverse-all --only "$(seq -s, 200 409)"
-          cd benchmarks/EndToEndBoolean && python3 skins.py "$RUNNER_TEMP/data" ../../cases.jsonl "../../rows-$SHARD.jsonl" ../../reserved.jsonl
+          cd benchmarks/EndToEndBoolean && python3 skins.py "$RUNNER_TEMP/data" ../../cases.jsonl "../../rows-$SHARD.jsonl"
           cat "../../rows-$SHARD.jsonl"
       - name: Summary of the shard
         if: always() && inputs.trace_ids == '' && inputs.import_only != 'true'

@@ -49,6 +49,23 @@ def census(V, F, seed=1):
             "thick": round(float(np.median(d[good]) / size), 5), "same_count": bool((lab == to).sum() == len(k)), "open": round(op, 4)})
     r["out"], r["in"] = round(r["out"], 3), round(r["in"], 3); return r
 
+def doubled(V, F):
+    """triangles that cancel (#3729): the same three corners as often with one orientation as with the other. And the closed parts that are inside out"""
+    F, G, lab, n = parts(V, F); r = {"cancel": 0.0}
+    if not len(F): return r
+    T = V[F]; A = np.linalg.norm(np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]), axis=1) / 2; total = A.sum() or 1; S = np.sort(G, 1)
+    even = (G == S).all(1) | (G == S[:, [1, 2, 0]]).all(1) | (G == S[:, [2, 0, 1]]).all(1); _, i, inv = np.unique(S, axis=0, return_index=True, return_inverse=True); inv = np.asarray(inv).ravel()
+    net = np.bincount(inv, np.where(even, 1.0, -1.0)); gone = net[inv] == 0; r["cancel"] = round(float(A[gone].sum() / total), 5); r["times"] = np.bincount(np.bincount(inv))[:9].tolist()
+    box = float(np.prod(np.ptp(T.reshape(-1, 3), axis=0))) or 1.0
+    # (the parts of these triangles, those that are closed, what they enclose as a share of the box, those of them that face inward)
+    def solids(k):
+        if not len(k): return {"parts": 0, "closed": 0, "volume": 0.0, "inward": 0}
+        F1, G1, l, m = parts(V, F[k])
+        E = np.sort(np.stack([G1[:, [0, 1]], G1[:, [1, 2]], G1[:, [2, 0]]], 1).reshape(-1, 2), axis=1); _, x, y = np.unique(E, axis=0, return_inverse=True, return_counts=True); odd = (y % 2 == 1)[np.asarray(x).ravel()].reshape(-1, 3).any(1)
+        ok = np.bincount(l, odd, m) == 0; t = V[F1] - V[F1].reshape(-1, 3).mean(0); w = np.bincount(l, np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])) / 6, m)
+        return {"parts": int(m), "closed": int(ok.sum()), "volume": round(float(abs(w[ok]).sum()) / box, 6), "inward": int((ok & (w < 0)).sum())}
+    one = np.zeros(len(F), bool); one[i] = True; r["pairs"], r["rest"] = solids(np.nonzero(gone & one)[0]), solids(np.nonzero(~gone)[0]); return r
+
 def materials(p):
     b = open(p, "rb").read(); n = int.from_bytes(b[12:16], "little"); m = json.loads(b[20:20 + n]).get("materials", []); names = [x.get("name", "") for x in m]
     return {"materials": len(m), "two_sided": sum(bool(x.get("doubleSided")) for x in m), "outline_name": sum("outline" in x.lower() or "contour" in x.lower() for x in names)}
@@ -58,7 +75,9 @@ def canary():
     a, b = trimesh.creation.icosphere(3, 1.0), trimesh.creation.icosphere(3, 1.03); j = lambda x, y: (np.vstack([a.vertices, b.vertices]), np.vstack([a.faces[:, ::x], b.faces[:, ::y] + len(a.vertices)]))
     skin, hollow, both = census(*j(1, -1)), census(*j(-1, 1)), census(*j(1, 1))
     ok = len(skin["skins"]) == 1 and not skin["hollow"] and len(hollow["hollow"]) == 1 and not hollow["skins"] and not both["skins"] and not both["hollow"]
-    print("canary", "right" if ok else "WRONG", skin, hollow, both, flush=True); return ok
+    V, F = a.vertices, np.asarray(a.faces); twice, half = doubled(V, np.vstack([F, F[:, ::-1]])), doubled(V, F); mixed = doubled(np.vstack([V, V + 5]), np.vstack([F, F + len(V), F[:, ::-1] + len(V)]))
+    good = [twice["cancel"] == 1, twice["pairs"]["closed"] == 1, half["cancel"] == 0, half["rest"]["closed"] == 1, abs(mixed["cancel"] - 2 / 3) < 1e-3, mixed["rest"]["closed"] == mixed["pairs"]["closed"] == 1, doubled(V, np.vstack([F, F]))["cancel"] == 0, doubled(V, F[:, ::-1])["rest"]["inward"] == 1]
+    ok &= all(good); print("canary", "right" if ok else "WRONG", good, skin, hollow, both, twice, half, mixed, flush=True); return ok
 
 def run(data, cases, out, reserved):
     import end_to_end as e
@@ -70,7 +89,7 @@ def run(data, cases, out, reserved):
             for k in "ab":
                 if r[k] in known: continue
                 x = {"pair": r["pair"], "side": k, "id": r[k]}; t = time.time(); p = os.path.join(data, "meshes", r[k] + ".glb")
-                try: x.update(census(*e.read_glb(p))); x.update(materials(p))
+                try: V, F = e.read_glb(p); x.update(census(V, F)); x.update(doubled(V, F)); x.update(materials(p))
                 except Exception as ex: x["error"] = repr(ex)[:200]
                 x["s"] = round(time.time() - t, 1); f.write(json.dumps(x) + "\n"); f.flush()
 if __name__ == "__main__": run(*sys.argv[1:5]) if len(sys.argv) > 4 else run(*sys.argv[1:4], None)
