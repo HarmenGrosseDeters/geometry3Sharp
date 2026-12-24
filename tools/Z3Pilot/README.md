@@ -483,9 +483,10 @@ node integer coordinates small enough to be represented exactly.
 
 Standard binary64 RNE with gradual underflow (no FTZ/DAZ), no fused contraction
 and no extended intermediates are assumptions, not re-proved IEEE lemmas.
-Nonfinite samples are excluded. Existing `LinearEdges` guards reject overflowing
-differences/nonfinite quotients and collapsed crossings; failed runs never
-certify a mesh. Thus successful extraction does not need a magnitude ceiling to
+Nonfinite samples are excluded. Existing `LinearEdges` guards reject nonfinite
+quotients and collapsed crossings, and `MarchingCubes` overflowing differences;
+`MarchingCubesPro` takes quarters there, which the same model covers. Failed runs
+never certify a mesh. Thus successful extraction does not need a magnitude ceiling to
 make the subtraction model valid.
 
 For exact 1-Lipschitz samples the linear edge slope has magnitude <= 1, so the
@@ -514,8 +515,8 @@ bound `S` on the sampled linear edge slopes, use a level strictly above
 `S <= 1 + 2*e/min_edge_length` when a true 1-Lipschitz field underlies the samples.
 An unquantified mesh-SDF approximation or arbitrary additional epsilon is not
 certified by this recipe. Far coordinates, nonexact grids and other root modes
-remain outside these FP lemmas. Overflow remains a rejected extraction, not a
-certified output.
+remain outside these FP lemmas. Overflowing differences remain a rejected
+extraction in `MarchingCubes`, not a certified output.
 
 ### Recorded outcome
 
