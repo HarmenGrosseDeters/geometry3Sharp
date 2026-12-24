@@ -68,7 +68,7 @@ namespace g3
 	///   1) parse OBJ into internal data structures that represent OBJ exactly
 	///   2) convert to mesh objects based on options/etc
 	/// 
-	/// Reads v (optionally with r g b vertex colors), vn, vt and f lines (polygons are fan-triangulated,
+	/// Reads v (optionally with r g b vertex colors), vn, vt and f lines (polygons are fan-triangulated, one with an inward corner by ear clipping,
 	/// negative indices are supported; a \ at the end of such a line continues it on the next one), "g" groups as triangle groups, and with ReadOptions.ReadMaterials
 	/// mtllib/usemtl materials (set <see cref="MTLFileSearchPaths"/>; an mtllib name is read only from inside a search
 	/// path: rooted names and names that leave it with ../ are refused with a warning, symbolic links are not resolved, a link
@@ -96,6 +96,8 @@ namespace g3
         DVector<float> vUVs;
         DVector<float> vColors;
         DVector<Triangle> vTriangles;
+        // faces with more than three corners: their first triangle in vTriangles and their corner count
+        List<Index2i> vPolygons;
 
 		Dictionary<string, OBJMaterial> Materials;
         Dictionary<int, string> UsedMaterials;
@@ -167,6 +169,9 @@ namespace g3
             var parseResult = ParseInput(reader, options);
             if (parseResult.code != IOCode.Ok)
                 return parseResult;
+
+            // (after the whole file: a face may name a vertex that comes later)
+            split_inward_polygons();
 
             if (nWarningLevel >= 1)
                 emit_warning("[OBJReader] completed parse. building.");
@@ -380,6 +385,7 @@ namespace g3
             vUVs = new DVector<float>();
             vColors = new DVector<float>();
             vTriangles = new DVector<Triangle>();
+            vPolygons = new List<Index2i>();
 
             bool bVerticesHaveColors = false;
             int nMaxUVLength = 0;
@@ -475,7 +481,9 @@ namespace g3
                                 HasComplexVertices = true;
 
                         } else {
+                            int nFirst = vTriangles.Length;
                             append_face(tokens, activeMaterial, nActiveGroup);
+                            vPolygons.Add(new Index2i(nFirst, tokens.Length - 1));
                         }
 
                     } else if (tokens[0][0] == 'g') {
@@ -623,6 +631,46 @@ namespace g3
                     vTriangles.Add(t);
                     if (t.is_complex())
                         HasComplexVertices = true;
+                }
+            }
+        }
+
+        // append_face stores every polygon as its fan: corners 0, 1, 2 in the first triangle, one more corner in each next
+        // one. Where the fan overlaps itself, the triangles are replaced by the ears, with the same corners.
+        void split_inward_polygons()
+        {
+            foreach (Index2i polygon in vPolygons) {
+                int first = polygon.a, n = polygon.b;
+                var corners = new Vector3d[n];
+                var v = new int[n];
+                var vn = new int[n];
+                var vt = new int[n];
+                bool bValid = true;
+                for (int k = 0; k < n && bValid; ++k) {
+                    Triangle t = vTriangles[first + Math.Max(0, k - 2)];
+                    int j = Math.Min(k, 2);
+                    v[k] = t.vIndices[j]; vn[k] = t.vNormals[j]; vt[k] = t.vUVs[j];
+                    int vi = v[k] - 1;
+                    bValid = vi >= 0 && vi < vPositions.Length / 3;     // (an invalid index is reported when building)
+                    if (bValid)
+                        corners[k] = new Vector3d(vPositions[3 * vi], vPositions[3 * vi + 1], vPositions[3 * vi + 2]);
+                }
+                if (bValid == false)
+                    continue;
+                List<Index3i> ears = PolygonTriangles.Ears(corners, out bool overlaps);
+                if (overlaps)
+                    emit_warning("[OBJReader] face with an inward corner could not be split (line " + vTriangles[first].nLine + "): its triangles overlap");
+                if (ears == null)
+                    continue;
+                for (int i = 0; i < ears.Count; ++i) {
+                    Triangle t = vTriangles[first + i];
+                    for (int j = 0; j < 3; ++j) {
+                        int k = ears[i][j];
+                        t.vIndices[j] = v[k];
+                        t.vNormals[j] = vn[k];
+                        t.vUVs[j] = vt[k];
+                    }
+                    vTriangles[first + i] = t;
                 }
             }
         }

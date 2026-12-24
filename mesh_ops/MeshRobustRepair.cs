@@ -162,7 +162,14 @@ namespace gs
         /// so it can be low. With RawInputReference the check reads the input as given, as the others do. Without effect without ExactResolve or with MinVolumeIoU &lt;= 0.
         /// </summary>
         public bool ResolveOpenInputs = false;
-        /// <summary> the result is the exact resolve of ResolveOpenInputs; for a union of clusters: that of one of them is </summary>
+        /// <summary>
+        /// On by default (#3413; owner 2026-12-24), for exact results that are already marked as lacking outside surface of a solid (Losses.OuterSurface; so without effect
+        /// with MarkLostSurface = false), eg half a body with an inside-out part joined to it: the repair runs once more, with the exact resolve by the nonzero rule in the place of the accepted one, and that
+        /// result is taken if it passes the same checks and lacks at most half as much. Every other result stays bit for bit, and costs no time. false: the marked result stays. ResolvedOpenInput says that it was taken. Without
+        /// effect with ResolveOpenInputs, which includes it, without ExactResolve or with MinVolumeIoU &lt;= 0.
+        /// </summary>
+        public bool ResolveLostParts = true;
+        /// <summary> the result is the exact resolve of ResolveOpenInputs or ResolveLostParts; for a union of clusters: that of one of them is </summary>
         public bool ResolvedOpenInput { get; private set; }
         /// <summary>
         /// also a result that lost a connected component of the input (MeshRepairMetrics.LostComponents: a part too small
@@ -1143,17 +1150,29 @@ namespace gs
         // (MeshRobustRepairLoss). Only else the full reading runs, on a copy, and its result is taken if it is the better one
         bool apply_reported()
         {
-            if (resolves != null || DisableApplyCacheOnThisThread)
+            if (resolves != null)
                 return apply_readings();
+            if (DisableApplyCacheOnThisThread)
+                return apply_readings_with_lost_parts();
             resolves = new MeshRobustRepairResolves();
             try {
-                return apply_readings();
+                return apply_readings_with_lost_parts();
             } finally {
                 ResolvesAsked = resolves.Asked;
                 ResolvesKept = resolves.Hits;
                 AsGivenRepeats = resolves.RepeatedResults;
                 resolves = null;
             }
+        }
+
+        // (inside apply_reported, so that ResolveLostParts finds the resolves of the first run; a cancel ends its attempt only: the first result is complete)
+        bool apply_readings_with_lost_parts()
+        {
+            DMesh3 given = ResolveLostParts ? new DMesh3(Mesh) : null;
+            bool ok = apply_readings();
+            if (ok && ResolveLostParts)
+                resolve_lost_parts(given);
+            return ok;
         }
 
         // An input whose only fault is triangles stored more than once is repaired without the copies (#3654): welded, they take the edges of their real neighbours, a square of the surface falls out
@@ -1216,6 +1235,7 @@ namespace gs
             c.MarkLostSurface = marks_lost_surface;     // (the copy has no WrapInput, which asks for the mark too; apply_or_complete puts the caller's setting back)
             c.MeasureAddedSurface = MeasureAddedSurface;
             c.RepairLostSurface = RepairLostSurface;     // (its attempts run once, on the reading that is taken)
+            c.ResolveLostParts = ResolveLostParts;
             c.FullReading = true;
             bool again = c.apply_one_reading();
             double lossAgain = again ? c.result_loss(given, MeshRobustRepairLoss.HasToBeSolid(ok, Mesh)) : double.PositiveInfinity;
@@ -1936,6 +1956,7 @@ namespace gs
             c.MeasureLostArea = false;
             c.MarkLostSurface = false;
             c.RepairLostSurface = false;
+            c.ResolveLostParts = false;
             c.MeasureAddedSurface = false;
             c.MeasureFilledSpace = false;
             c.WrapInput = InputWraps.None;
@@ -2648,7 +2669,7 @@ namespace gs
                 if (exact != null) {
                     if (partShare < 1 && scene_limits_decide(input, exact, ReferenceEquals(exact, raisedResult), out bool sceneOk))
                         return sceneOk;
-                    if (ResolveOpenInputs && MinVolumeIoU > 0) {
+                    if ((ResolveOpenInputs || resolvesLostParts) && MinVolumeIoU > 0) {
                         DMesh3 fuller = resolve_with_more_surface(input, fromResult ? result : solidifyFrom, reference, exact);
                         end_phase("open");
                         if (CancelF())
