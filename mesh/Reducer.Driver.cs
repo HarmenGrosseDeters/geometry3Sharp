@@ -17,7 +17,15 @@ namespace g3
 
             ensure_vertex_pairs();      // (first: it may throw, before any state of the pass is begun)
             begin_pass();
-            collapseLog = RecordCollapseLog ? new List<Index2i>() : null;
+            start_collapse_log();
+            bool replayed = ReplayLog != null && can_replay();
+            if (replayed) {
+                begin_setup();
+                replay_log();
+                end_setup();
+                if (Cancelled())
+                    return;
+            }
             init_localized_masks();
 
             begin_setup();
@@ -25,11 +33,13 @@ namespace g3
             ensure_triangle_grid();
             ensure_parts();
             ensure_obstacle_deg_cache();
-            Precompute();
-            ensure_reference_normals();
-            if (Cancelled())
-                return;
-            InitializeVertexQuadrics();
+            if (replayed == false) {
+                Precompute();
+                ensure_reference_normals();
+                if (Cancelled())
+                    return;
+                InitializeVertexQuadrics();
+            }
             if (Cancelled())
                 return;
             InitializeQueue();
@@ -183,7 +193,7 @@ namespace g3
                 return;
 
             ensure_vertex_pairs();
-            collapseLog = RecordCollapseLog ? new List<Index2i>() : null;
+            start_collapse_log();
             init_localized_masks();
             MinEdgeLength = fMinEdgeLength;
             double min_sqr = MinEdgeLength * MinEdgeLength;

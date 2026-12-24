@@ -346,6 +346,7 @@
     <Compile Include="curve\DGraph2.cs" />
     <Compile Include="mesh\Reducer.cs" />
     <Compile Include="mesh\Reducer.Localized.cs" />
+    <Compile Include="mesh\Reducer.Replay.cs" />
     <Compile Include="mesh\Reducer.Driver.cs" />
     <Compile Include="mesh\Reducer.Setup.cs" />
     <Compile Include="mesh\Reducer.KeepClearOf.cs" />

@@ -1518,6 +1518,10 @@ namespace gs
         [ThreadStatic]
         static bool disableLocalizedReplay;
 
+        /// <summary> (#2429, tests and benchmarks: false on the current thread) the localized replay applies the collapses of the first pass away from the marked region in place of reducing the whole contour again </summary>
+        internal static bool ReplayReductionLog { get { return !reduceContourAgain; } set { reduceContourAgain = !value; } }
+        [ThreadStatic] static bool reduceContourAgain;
+
         /// <summary>
         /// (#2429, #2452) When true on the current thread (default), PostProcess uses Reducer's localized self-intersection
         /// replay (mark ancestor vertices of Pass-1 SI pairs + margin rings, replay from contour with PreventSelfIntersections
@@ -1584,7 +1588,8 @@ namespace gs
                         baselineSelfIntersections: contourFree ? 0 : -1,
                         marginRings: 3,
                         maxReplayRounds: 2,
-                        cancelF: cancelF);
+                        cancelF: cancelF,
+                        replayLog: ReplayReductionLog);
                     if (contourFree && LastReplayStats.InitialSelfIntersections > 0)
                         LastPostProcessContourSICheck = 1;
                 } else {

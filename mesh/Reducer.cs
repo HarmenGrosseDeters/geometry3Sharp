@@ -351,6 +351,9 @@ namespace g3
         /// </summary>
         internal List<Index2i> CollapseLog { get { return collapseLog; } }
         List<Index2i> collapseLog;
+        /// <summary> where the kept vertex of each collapse in <see cref="CollapseLog"/> was put </summary>
+        internal List<Vector3d> CollapsePositions { get { return collapsePositions; } }
+        List<Vector3d> collapsePositions;
 
         /// <summary>
         /// (opt-in prototype, #2429 / #2226) When non-null and <see cref="PreventSelfIntersections"/> is true,

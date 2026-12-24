@@ -62,7 +62,7 @@ namespace g3
             // vertex quadrics can be computed in parallel
             gParallel.BlockStartEndSmall(0, MaxEID-1, (start_eid, end_eid) => {
                 for (int eid = start_eid; eid <= end_eid; eid++) {
-                    if (mesh.IsEdge(eid)) {
+                    if (is_queued(eid)) {
                         Index2i ev = mesh.GetEdgeV(eid);
                         QuadricError Q = edge_quadric(ev.a, ev.b);
                         Vector3d opt = OptimalPoint(eid, ref Q, ev.a, ev.b);
@@ -86,7 +86,7 @@ namespace g3
             // now do inserts
             for ( int i = 0; i < edgeErrors.Length; ++i ) {
                 int eid = indices[i];
-                if ( mesh.IsEdge(eid) ) {
+                if (is_queued(eid)) {
                     QEdge edge = EdgeQuadrics[eid];
                     EdgeQueue.Insert(edge.eid, edgeErrors[i]);
                 }
