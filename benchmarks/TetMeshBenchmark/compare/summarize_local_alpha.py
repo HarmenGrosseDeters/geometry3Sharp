@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summary of run_local_alpha.sh (TET_MESHING.md 17.13): per configuration, the medians over the meshes of the per-mesh ratios against uniform alpha / 80
+"""Summary of run_local_alpha.sh (TET_MESHING.md): per configuration, the medians over the meshes of the per-mesh ratios against uniform alpha / 80
 (tets, input-to-boundary max distance, time), the absolute medians, and the counts of valid results and of meshes with every tet >= 10 degrees."""
 import csv, statistics as st, sys
 rows = [r for r in csv.reader(open(sys.argv[1])) if len(r) > 25 and r[0] != 'skipped']
