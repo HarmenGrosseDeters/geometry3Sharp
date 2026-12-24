@@ -12,7 +12,7 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class TetWorkBoundWithoutSizeBoundTests
     {
-        // radius-edge 1.0 does not terminate on the sphere (TET_MESHING.md 17.10): the work bound stops it (V + 2000 trials)
+        // radius-edge 1.0 does not terminate on the sphere (TET_MESHING.md): the work bound stops it (V + 2000 trials)
         [Theory]
         [InlineData(double.NaN)]
         [InlineData(double.PositiveInfinity)]

@@ -470,7 +470,7 @@ after the owner's decision of 2026-11-10 and merged in #513 (69f13be3), which co
 **Lévy-style classification (owner 2026-11-08, queued):** for the self-intersecting, unknown and open cohorts;
 phase 1 (data, profile, upper bound, Lévy 2024 / Geogram BSD-3, design note; no library code until the merge queue
 clears). Started and paused the same day (owner: wait); its session is archived, the hand-over note is on branch
-`claude/levy-classification-phase1` (docs/design/LEVY_CLASSIFICATION_HANDOVER.md). Restarted 2026-11-08 (owner): a fresh session
+`claude/levy-classification-phase1` ([LEVY_CLASSIFICATION_HANDOVER.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/design/LEVY_CLASSIFICATION_HANDOVER.md)). Restarted 2026-11-08 (owner): a fresh session
 continues phase 1 now (data, design, benchmarks only); the library code PR (phase 2) waits until the exact-boolean
 merge queue behind the #403 mutation gate has cleared. Phase 2 merged in #501 (2026-11-10).
 

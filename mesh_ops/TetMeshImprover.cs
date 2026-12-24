@@ -332,7 +332,7 @@ namespace gs
         {
             stallInit = true; stalled = false;
             hill_climb(MaxPasses);
-            // rescue phase (TET_MESHING.md section 17): only if tets below the target are left (a mesh without any would stop after one
+            // rescue phase (TET_MESHING.md): only if tets below the target are left (a mesh without any would stop after one
             // empty pass anyway; the test saves that scan and keeps the counts as before)
             if (RescuePasses > 0 && !CancelF() && !stalled && !visitCapSpent && any_bad()) {
                 ActiveSet = true;
@@ -895,7 +895,7 @@ namespace gs
             }
         }
 
-        // ---- diagnosis (docs/design/TET_MESHING.md section 16): why the tets left below the target stay there ----
+        // ---- diagnosis (docs/design/TET_MESHING.md): why the tets left below the target stay there ----
 
         bool dry;
         double lastDp;

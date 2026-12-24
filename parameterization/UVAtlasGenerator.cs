@@ -314,6 +314,8 @@ namespace g3
         internal int AheadFrom = MeshChartSegmentation.LocalFrom;
         /// <summary> for tests: the segmentations computed beside a cone attempt that the charts then used </summary>
         internal int AheadUsed;
+        /// <summary> for tests: runs on the second thread before its segmentation </summary>
+        internal Action AheadStarted;
 
         // the first segmentation of a component's charts, on another thread: a function of the mesh (only read) and its
         // arguments, so the result is that of the call it replaces, whatever the threads do
@@ -330,6 +332,7 @@ namespace g3
             {
                 this.gen = gen;
                 task = System.Threading.Tasks.Task.Factory.StartNew(() => {
+                    gen.AheadStarted?.Invoke();
                     int before = MeshChartSegmentation.LocalPasses;
                     count = gen.firstSegmentation(comp, budget, localFrom, () => abandoned, out labels, out saved);
                     localPasses = MeshChartSegmentation.LocalPasses - before;

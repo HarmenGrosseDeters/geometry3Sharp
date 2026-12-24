@@ -319,6 +319,7 @@ namespace g3
             // [TODO] could we skip this one-ring check in CollapseEdge? pass in hints?
             // (with PreventFoldOver in one pass with its check; without it, as before)
             // (the twin edge, if there is one, is checked like the edge, for the same new position: the two one-rings do not meet)
+            bool checkSiHere = PreventSelfIntersections && (localSiVerts == null || is_marked(localSiVerts, a, b, twinEdge >= 0 ? ta : -1, tb));
             for (int side = 0; side < (twinEdge >= 0 ? 2 : 1); ++side) {
                 int sa = side == 0 ? a : ta, sb = side == 0 ? b : tb, s0 = side == 0 ? t0 : tT0, s1 = side == 0 ? t1 : tT1;
                 begin_quality_check(sa, sb, s0, s1);
@@ -341,6 +342,13 @@ namespace g3
                     retVal = ProcessResult.Ignored_CreatesFlip;
                     goto skip_to_end;
                 }
+                // (before the deviation test, which costs far more for the large stars this refuses, #3738. The order changes no result: a
+                // blocked collapse is blocked for every position, so a second try at an end of the edge would be refused too)
+                if (side == 0 && (checkSiHere || (PreventSelfIntersections && KeepClearOf != null))
+                    && collapse_blocked_by_valence(a, b, t1, twinEdge >= 0 ? ta : -1, tb, tT1)) {
+                    retVal = ProcessResult.Ignored_CannotCollapse;
+                    goto skip_to_end;
+                }
                 bool checkDevHere = (localDevVerts == null) || is_marked(localDevVerts, sa, sb, -1, -1);
                 if (checkDevHere && SampleDeviation > 0 && SampleReference != null && collapse_samples_far(sa, sb, vNewPos)) {
                     retVal = ProcessResult.Ignored_ExceedsDeviation;
@@ -348,13 +356,6 @@ namespace g3
                 }
                 if (checkDevHere && MaxDeviation > 0 && collapse_within_deviation(sa, sb, vNewPos) == false) {
                     retVal = ProcessResult.Ignored_ExceedsDeviation;
-                    goto skip_to_end;
-                }
-            }
-            bool checkSiHere = PreventSelfIntersections && (localSiVerts == null || is_marked(localSiVerts, a, b, twinEdge >= 0 ? ta : -1, tb));
-            if (checkSiHere || (PreventSelfIntersections && KeepClearOf != null)) {
-                if (collapse_blocked_by_valence(a, b, t1, twinEdge >= 0 ? ta : -1, tb, tT1)) {
-                    retVal = ProcessResult.Ignored_CannotCollapse;
                     goto skip_to_end;
                 }
             }

@@ -8,14 +8,14 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The edge splits and edge contractions of stage 2 (docs/design/TET_MESHING.md section 16): splits of interior edges and in-place
+    /// The edge splits and edge contractions of stage 2 (docs/design/TET_MESHING.md): splits of interior edges and in-place
     /// splits of boundary edges with roll-back, contractions of an interior vertex into a neighbour under the link condition. They keep
     /// the mesh exactly valid, the boundary closed and around the input, and the boundary as a point set (splits) or unchanged
     /// (contractions).
     /// </summary>
     public class TetMeshingStage2SplitTests
     {
-        /// <summary> the wrap resolution these mechanism tests were built on (the default up to TET_MESHING.md 17.5): at the finer
+        /// <summary> the wrap resolution these mechanism tests were built on (the former default, diagonal / 20; see TET_MESHING.md): at the finer
         /// default the bad tets they act on (peels, splits, diagnoses) are gone, so they pin it </summary>
         internal const double MechanismAlpha = 20;
 

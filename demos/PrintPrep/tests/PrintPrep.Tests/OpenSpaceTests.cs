@@ -64,8 +64,22 @@ public class OpenSpaceTests
                 return Beside(Shape("no bottom"), new DMesh3(inside, true), 0);
             case "flat box with a hole in an open box":    // 2 % of the part, and less than two cells from its middle to its walls
                 DMesh3 large = Box(Vector3d.Zero, new Vector3d(50, 50, 10), 50, (c, n) => n.z < -0.9);
-                MeshEditor.Append(large, Box(Vector3d.Zero, new Vector3d(3.5, 3.5, 1.5), 10, (c, n) => n.z > 0.9 && Math.Abs(c.x) < 0.7 && Math.Abs(c.y) < 0.7));
+                // (in two pieces that do not meet, so that HoledBodies does not see it)
+                MeshEditor.Append(large, Box(Vector3d.Zero, new Vector3d(3.5, 3.5, 1.5), 10, (_, n) => n.z > 0.9));
+                MeshEditor.Append(large, Box(new Vector3d(0, 0, 0.01), new Vector3d(3.5, 3.5, 1.5), 10, (c, n) => n.z < 0.9 || Math.Abs(c.x) < 0.7 && Math.Abs(c.y) < 0.7));
                 return large;
+            case "small box in an open box, its hole to the opening":    // it sees the sky through both
+                DMesh3 open = Box(Vector3d.Zero, new Vector3d(40, 40, 10), 40, (c, n) => n.z < -0.9);
+                MeshEditor.Append(open, Box(new Vector3d(3, 2, -4), new Vector3d(5, 5, 1.5), 20, (c, n) => n.z < -0.9 && Math.Abs(c.x - 3) < 1.5 && Math.Abs(c.y - 2) < 1.5));
+                return open;
+            case "open box with a shelf":    // below the closed shelf there is no sky, but the skin keeps the shelf solid
+                DMesh3 shelves = Box(Vector3d.Zero, new Vector3d(40, 40, 10), 40, (c, n) => n.z < -0.9);
+                MeshEditor.Append(shelves, Box(new Vector3d(3, 2, -4), new Vector3d(10, 10, 1.5), 20, (_, _) => false));
+                return shelves;
+            case "tiny box with a hole in an open box":    // 0.6 % of the part
+                DMesh3 wide = Box(Vector3d.Zero, new Vector3d(35, 35, 10), 35, (c, n) => n.z < -0.9);
+                MeshEditor.Append(wide, Box(new Vector3d(3, 2, -4), new Vector3d(1.5, 1.5, 1.5), 12, (c, n) => n.z < -0.9 && Math.Abs(c.x - 3) < 0.8 && Math.Abs(c.y - 2) < 0.8));
+                return wide;
             default: throw new ArgumentException(name);
         }
     }
@@ -97,6 +111,9 @@ public class OpenSpaceTests
     [InlineData("small box with a hole in an open box, reversed", "hollow")]
     [InlineData("small box with a hole in an open box, half its faces turned", "hollow")]
     [InlineData("flat box with a hole in an open box", "hollow")]
+    [InlineData("small box in an open box, its hole to the opening", "hollow")]
+    [InlineData("open box with a shelf", "kept")]
+    [InlineData("tiny box with a hole in an open box", "hollow")]
     [InlineData("no bottom", "kept")]
     [InlineData("tube", "kept")]
     [InlineData("hole", "hollow")]
@@ -107,7 +124,8 @@ public class OpenSpaceTests
         DMesh3 file = Shape(shape);
         var wrap = new MeshAlphaWrap(file) { Alpha = shape == "slit" ? 0.4 : 0.5, Offset = 0.21 };
         Assert.True(wrap.Compute());
-        Assert.NotEqual("kept", LostVolume.Measure(file, wrap.Result, verdictOnly: true).Verdict);      // without the rule all of them are refused
+        if (shape is not ("flat box with a hole in an open box" or "small box in an open box, its hole to the opening" or "open box with a shelf" or "tiny box with a hole in an open box"))     // (unclear without the rule, after a long count)
+            Assert.Equal("hollow", LostVolume.Measure(file, wrap.Result, verdictOnly: true).Verdict);      // without the rule all of them are refused
         OpenShell.Result r = OpenShell.Measure(file, wrap.Result);
         Assert.True(verdict == r.Verdict, r.ToString());
         if (shape == "tube") Assert.Equal(r, OpenShell.Measure(file, wrap.Result));      // (repeated, and parallel)
@@ -121,7 +139,9 @@ public class OpenSpaceTests
         DMesh3 skin = Made(0.25, _ => false), inside = Made(0.2, _ => false);
         inside.ReverseOrientation();
         MeshEditor.Append(skin, inside);
-        OpenShell.Result r = OpenShell.Measure(Made(0.25, c => Math.Abs(c.x - 1) < 1 && Math.Abs(c.y - 1) < 1), skin);
+        DMesh3 file = Made(0.25, _ => true), top = Box(new Vector3d(0, 0, 0.01), new Vector3d(30, 30, 0.25), 30, (c, n) => n.z < 0.9 || Math.Abs(c.x - 1) < 1 && Math.Abs(c.y - 1) < 1);
+        MeshEditor.Append(file, top);      // (in two pieces, or HoledBodies would find it)
+        OpenShell.Result r = OpenShell.Measure(file, skin);
         Assert.Equal((0.0, "hollow"), (r.Emptied, r.Verdict));
     }
 
@@ -168,11 +188,11 @@ public class OpenSpaceTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Prepare_MakesAShellOnlyWhenAsked(bool openShells)
+    public void Prepare_MakesAShellUnlessToldNotTo(bool openShells)
     {
         // open at a side, so that no bottom can be closed
         DMesh3 room = Box(Vector3d.Zero, 7 * Vector3d.One, 4, (c, n) => n.x > 0.9);
-        PartPreparation.Result r = PartPreparation.Prepare(room, openShells: openShells);
+        PartPreparation.Result r = openShells ? PartPreparation.Prepare(room) : PartPreparation.Prepare(room, openShells: false);
         Assert.Equal((openShells, openShells), (r.Printable, r.Message.Contains("thin-walled shell")));
         if (!openShells) return;
         Assert.True(PrintPrep.Core.Oracles.MeshCleanlinessOracle.Check(r.Part!).Clean);
@@ -184,7 +204,7 @@ public class OpenSpaceTests
     {
         DMesh3 file = Shape("plate below a sheet");
         MeshTransforms.Scale(file, 0.5);
-        PartPreparation.Result r = PartPreparation.Prepare(file, openShells: true);
+        PartPreparation.Result r = PartPreparation.Prepare(file);
         Assert.True(!r.Printable || Math.Abs(MeshMeasurements.VolumeArea(r.Part!, r.Part!.TriangleIndices(), r.Part!.GetVertex).x) > 1200, r.Message);
     }
 

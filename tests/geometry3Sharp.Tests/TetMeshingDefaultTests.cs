@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The default resolution of MeshTetrahedralization (docs/design/TET_MESHING.md section 17.5, stage P1): RelativeAlpha chosen by the
+    /// The default resolution of MeshTetrahedralization (docs/design/TET_MESHING.md, stage P1): RelativeAlpha chosen by the
     /// runner sample. The result keeps the library's rules at the default: 2^k scales bit for bit, every MaxThreads the same result
     /// (TetMeshingStage2Tests runs at the default: the reuse test, and every tet >= 10 degrees with the invariants on the procedural set).
     /// </summary>

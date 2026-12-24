@@ -92,7 +92,7 @@ namespace gs
             MeshRobustRepair c = cluster_instance(outward);
             c.MeasureResultVolumeIoU = MeasureResultVolumeIoU;
             c.MeasureLostArea = MeasureLostArea;
-            c.MarkLostSurface = MarkLostSurface;
+            c.MarkLostSurface = marks_lost_surface;     // (the copy has no WrapInput, which asks for the mark too; apply_or_complete puts the caller's setting back)
             c.MeasureAddedSurface = MeasureAddedSurface;
             c.RepairLostSurface = RepairLostSurface;     // (its attempts run once, on the reading that is taken)
             c.ResolveLostParts = ResolveLostParts;
