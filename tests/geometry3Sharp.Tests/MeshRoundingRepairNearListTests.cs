@@ -1,0 +1,155 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// NearList and NearSurface of the measured drift (#2764): "not near" is a proof, the parts of a triangle are near only what the triangle is near, the
+    /// surface around a point that is near is in the tree, and the distance of a triangle or needle is never below the sampled one.
+    /// </summary>
+    public class MeshRoundingRepairNearListTests
+    {
+        static Vector3d Any(Random r, double size) => size * new Vector3d(2 * r.NextDouble() - 1, 2 * r.NextDouble() - 1, 2 * r.NextDouble() - 1);
+
+        // a triangle, a long thin one, a needle on a line but for rounding, or one with equal corners
+        static Vector3d[] Triangle(Random r)
+        {
+            Vector3d a = Any(r, 1), b = Any(r, 1), c = Any(r, 1);
+            switch (r.Next(5)) {
+                case 0: return new[] { a, b, c };
+                case 1: return new[] { a, b, b + Any(r, 0.02) };
+                case 2: return new[] { a, b, a + r.NextDouble() * (b - a) };
+                case 3: return new[] { a, b, b };
+                default: return new[] { a, a + Any(r, 0.05), a + Any(r, 0.05) };
+            }
+        }
+
+        static double Distance(Vector3d p, Vector3d[] t)
+        {
+            // (the nearest of the triangle and its sides: the distance query alone is not reliable for a needle)
+            double d = Enumerable.Range(0, 3).Min(k => new Segment3d(t[k], t[(k + 1) % 3]).DistanceSquared(p));
+            if ((t[1] - t[0]).Cross(t[2] - t[0]).Length > 1e-9)
+                d = Math.Min(d, new DistPoint3Triangle3(p, new Triangle3d(t[0], t[1], t[2])).GetSquared());
+            return Math.Sqrt(d);
+        }
+
+        static IEnumerable<Vector3d> Samples(Vector3d[] t, int n)
+        {
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; i + j <= n; ++j)
+                    yield return (i * t[0] + j * t[1] + (n - i - j) * t[2]) / n;
+        }
+
+        [Fact]
+        public void NotNear_IsAProof_AndTightForThinTriangles()
+        {
+            var r = new Random(1);
+            int apart = 0, boxesMeet = 0;
+            for (int i = 0; i < 4000; ++i) {
+                Vector3d[] t = Triangle(r), u = Triangle(r);
+                double radius = Math.Pow(10, -4 * r.NextDouble() - 0.5);
+                var list = new MeshRoundingRepair.NearList();
+                list.Add(t[0], t[1], t[2], radius);
+                bool near = list.Meets(u[0], u[1], u[2]);
+                Assert.Equal(near ? 1 : 0, list.Near(u[0], u[1], u[2]).Count);
+                double sampled = Samples(u, 12).Min(p => Distance(p, t));
+                if (near == false)
+                    Assert.True(sampled > radius);
+                if (near == false && list.MeetsWide(u[0], u[1], u[2]))
+                    apart++;
+                AxisAlignedBox3d a = AxisAlignedBox3d.Empty, b = AxisAlignedBox3d.Empty;
+                foreach (Vector3d p in t) a.Contain(p);
+                foreach (Vector3d p in u) b.Contain(p);
+                a.Expand(radius);
+                if (near == false && a.Intersects(b))
+                    boxesMeet++;
+            }
+            // (the axes of both triangles count, and most pairs with common boxes are not near)
+            Assert.True(apart > 100, apart.ToString());
+            Assert.True(boxesMeet > 800, boxesMeet.ToString());
+        }
+
+        // a point whose distance is just below the radius is near, for every kind of triangle
+        [Fact]
+        public void APointWithinTheRadius_IsNear()
+        {
+            var r = new Random(2);
+            for (int i = 0; i < 4000; ++i) {
+                Vector3d[] t = Triangle(r);
+                double radius = Math.Pow(10, -9 * r.NextDouble() - 1), x = r.NextDouble(), y = r.NextDouble() * (1 - x);
+                Vector3d p = x * t[0] + y * t[1] + (1 - x - y) * t[2] + 0.999999 * radius * Any(r, 1).Normalized;
+                var list = new MeshRoundingRepair.NearList();
+                list.Add(t[0], t[1], t[2], radius);
+                Assert.True(list.Meets(p, p, p));
+                Vector3d q = p + Any(r, 1), s = p + Any(r, 1);
+                Assert.True(list.Meets(p, q, s));
+                Assert.True(list.MeetsWide(p, q, s));
+            }
+        }
+
+        // what a part is near, its triangle is near; and the surface within r of a point that is near with radius R is near with R + r
+        [Fact]
+        public void Parts_And_TheSurfaceAround()
+        {
+            var r = new Random(3);
+            for (int i = 0; i < 600; ++i) {
+                double radius = Math.Pow(10, -3 * r.NextDouble() - 1), bound = 0.5 * radius;
+                var lost = new MeshRoundingRepair.NearList();
+                var around = new MeshRoundingRepair.NearList();
+                for (int k = 0; k < 20; ++k) {
+                    Vector3d[] t = Triangle(r);
+                    lost.Add(t[0], t[1], t[2], radius);
+                    around.Add(t[0], t[1], t[2], radius + bound);
+                }
+                Vector3d[] u = Triangle(r);
+                MeshRoundingRepair.NearList here = lost.Near(u[0], u[1], u[2]);
+                foreach (Vector3d p in Samples(u, 8)) {
+                    bool near = lost.Meets(p, p, p);
+                    Assert.Equal(near, here.Meets(p, p, p));
+                    Vector3d q = p + 0.999 * bound * Any(r, 1).Normalized;
+                    if (near)
+                        Assert.True(around.MeetsWide(q, q + Any(r, 1), q + Any(r, 1)));
+                }
+            }
+        }
+
+        // a needle (or a triangle) over a fan of thin triangles, one corner of which is lifted: an upper bound of the sampled distance, below the
+        // limit, with a number of parts of the order of the triangles it lies over
+        [Theory]
+        [InlineData(0.0)]
+        [InlineData(0.6)]
+        public void OverAFanOfThinTriangles_FewParts(double lift)
+        {
+            const int n = 40;
+            const double limit = 1e-4;
+            var r = new Random(4);
+            Matrix3d turn = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 50);
+            var fan = new List<Vector3d[]>();
+            Vector3d at(int i) => turn * new Vector3d(0, (double)i / n, i == n / 2 ? lift * limit : 0);
+            for (int i = 0; i < n; ++i)
+                fan.Add(new[] { turn * new Vector3d(1, 0.5, 0), at(i), at(i + 1) });
+            var all = new MeshRoundingRepair.NearList();
+            all.Add(Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY, 4);
+            var surface = new MeshRoundingRepair.NearSurface();
+            for (int t = 0; t < n; ++t)
+                surface.AddIfNear(all, t, fan[t][0], fan[t][1], fan[t][2]);
+            surface.Build();
+            for (int i = 0; i < 60; ++i) {
+                Vector3d inside() { double x = r.NextDouble(); return turn * new Vector3d(x, 0.5 * x + (1 - x) * r.NextDouble(), 0); }
+                Vector3d a = inside(), b = inside(), c = i % 2 == 0 ? inside() : a + r.NextDouble() * (b - a);
+                long parts = 1 << 16;
+                var close = new Dictionary<int, double>();
+                double far = surface.Distance(a, b, c, limit / 4, limit, null, close, ref parts);
+                double sampled = Samples(new[] { a, b, c }, 30).Max(p => fan.Min(t => Distance(p, t)));
+                // (the sampled distance is a root of a square: about 1e-8 for a point in a triangle)
+                Assert.InRange(far, sampled - 1e-7, limit);
+                Assert.Equal(far, close.Values.Max());
+                Assert.False(surface.Stopped);
+                Assert.InRange((1 << 16) - parts, 0, 12 * n);
+            }
+        }
+    }
+}

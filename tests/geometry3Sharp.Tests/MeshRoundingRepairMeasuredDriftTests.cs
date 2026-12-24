@@ -48,8 +48,13 @@ namespace geometry3Sharp.Tests
                 Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.005 * m.CachedBounds.DiagonalLength, MiterLimit = 4,
                 CanonicalInputOrderEnabled = false
             };
-            if (maxPasses >= 0)
-                op.BooleanCreatedHook = b => b.FirstRepairMaxPassesForTests = maxPasses;
+            // (without it nor the other edit orders of the last run, #2764: one of them may repair the same case)
+            op.BooleanCreatedHook = b => {
+                if (maxPasses >= 0)
+                    b.FirstRepairMaxPassesForTests = maxPasses;
+                if (measured == false)
+                    b.RoundingLastOrders = 0;
+            };
             Exec(measured, () => op.Compute());
             return op;
         }
@@ -141,6 +146,39 @@ namespace geometry3Sharp.Tests
             Assert.True(other.Status == MeshMiteredOffset.OffsetStatus.Success, other.Error);
             double v0 = Volume(after.Result), v1 = Volume(other.Result);
             Assert.True(Math.Abs(v0 - v1) <= 1e-8 * v1, $"{v0:R} {v1:R}");
+        }
+
+        // the last run of a refused offset tries the other edit orders (#2764): the same refusal, with the two stages that repair it switched off
+        [Fact]
+        public void TheLastRun_TriesTheOtherOrders()
+        {
+            MeshMiteredOffset run(double scale)
+            {
+                DMesh3 m = RoundedBox(2);
+                foreach (int v in m.VertexIndices().ToList())
+                    m.SetVertex(v, scale * m.GetVertex(v));
+                var op = new MeshMiteredOffset {
+                    Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.005 * m.CachedBounds.DiagonalLength, MiterLimit = 4,
+                    CanonicalInputOrderEnabled = false
+                };
+                var orders = new List<int>();
+                op.BooleanCreatedHook = b => { orders.Add(b.RoundingLastOrders); Assert.Equal(0, b.RoundingRetryOrders); };
+                Exec(false, () => { op.Compute(); op.Compute(); });
+                Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, op.Status);
+                Assert.Equal(1, op.ConflictRuns);
+                Assert.Equal(new[] { 0, 3, 0, 3 }, orders);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
+                return op;
+            }
+            DMesh3 one = run(1).Result;
+            foreach (int e in new[] { -7, 12 }) {
+                DMesh3 other = run(Math.Pow(2, e)).Result;
+                foreach (int v in other.VertexIndices().ToList())
+                    other.SetVertex(v, other.GetVertex(v) * Math.Pow(2, -e));
+                Assert.Equal("", Invariance.Difference(one, other));
+            }
+            double volume = Volume(Offset(RoundedBox(0), true).Result);
+            Assert.True(Math.Abs(Volume(one) - volume) <= 1e-8 * volume);
         }
 
         static double Volume(DMesh3 m) => MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
@@ -727,8 +765,8 @@ namespace geometry3Sharp.Tests
         public void NearSurface_ALiftedCorner_StaysBelowTheLimit(double lift)
         {
             const double limit = 0.06;
-            var all = new MeshRoundingRepair.BoxList();
-            all.Add(new AxisAlignedBox3d(new Vector3d(-1, -1, -1), new Vector3d(2, 2, 2)));
+            var all = new MeshRoundingRepair.NearList();
+            all.Add(Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY, 2);
             var grid = new List<(Vector3d a, Vector3d b, Vector3d c)>();
             Vector3d at(int i, int j) => new Vector3d(i / 6.0, j / 6.0, i == 0 && j == 0 ? lift * limit : 0);
             for (int i = 0; i < 6; ++i)

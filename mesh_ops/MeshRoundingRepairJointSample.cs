@@ -108,6 +108,7 @@ namespace g3
         bool sample_crossings(int most)
         {
             sampleCross.Clear();
+            farOf = -1;
             foreach (int r in sampleTris) {
                 Index3i t = Mesh.GetTriangle(r);
                 Triangle3d T = sample_triangle(t);
@@ -127,6 +128,15 @@ namespace g3
                     Triangle3d U = sample_triangle(u);
                     if (ExactTriangleIntersection.IsDegenerate(ref U))
                         continue;
+                    // (a pair that a separating axis proves apart is charged as a box neighbour, #2764)
+                    if (far_apart(r, ref T, ref U)) {
+                        enumeratedNeighbours++;
+                        if (check && TriangleTriangleFilter.IntersectsBeyondShared(ct, ref T, sample_canonical(u), ref U))
+                            throw new InvalidOperationException("MeshRoundingRepair check: a separating axis for two triangles that intersect");
+                        if (pairTests >= samplePairTestsEnd)
+                            return false;
+                        continue;
+                    }
                     // (within a proposal too: the pairs of a hub's triangles grow with their square)
                     if (pairTests >= samplePairTestsEnd)
                         return false;

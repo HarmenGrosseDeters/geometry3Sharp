@@ -127,7 +127,7 @@ compute_once():
 **Failure modes**
 
 - A distance below the part's limit with `SafeRounding`: the repair cannot keep the slivers under the degenerate area (#2145); documented limits are 1e-9 of the diagonal for axis-aligned boxes, 3e-6 to 2e-5 for acute parts and general rotations ([doc] `docs/guides/contouring-and-offsets.md`).
-- The result depends on the frame (rotation, mirror) even after the canonical order: 59 of 270 comparable cases on 80 Thingi10K models change class over 5 rotations and a mirror, against 49 for the file order ([run] runs 49732335734 and 49989407225, #2764 comment 7804811908; the runs differ by PR 2923, which confounds the budget part). The causes are P4 (rounding repair is chaotic in its edit order) and the budget of the repair (#2763).
+- The result depends on the frame (rotation, mirror) even after the canonical order: 59 of 270 comparable cases on 80 Thingi10K models change class over 5 rotations and a mirror, against 49 for the file order ([run] runs 49732335734 and 49989407225, #2764 comment 7804811908; the runs differ by PR 2923, which confounds the budget part). The causes are P4 (rounding repair is chaotic in its edit order) and the budget of the repair (#2763). Two causes in the repair of long thin triangles that lie askew to the axes are removed (2026-12-24): exact tests of pairs that are far apart used up its effort limit ([ROUNDING_EFFORT_CHARGE.md](ROUNDING_EFFORT_CHARGE.md)), and the measured drift gave up ([SAFE_ROUNDING_D1_DRIFT.md](SAFE_ROUNDING_D1_DRIFT.md) section 9). RESULTLINE
 
 **Decisions and dropped ideas**
 
@@ -375,6 +375,7 @@ MeshRoundingRepair.Apply: local verified edits (contraction, flip, zip, move, ve
 if clean: done
 if SafeRounding, RepairRetryOrders > 0 and 1..5 degenerate triangles left (no intersection, contact, effort limit, scale flag, outside-range flag):
     for variant in 1..min(3, RoundingRetryOrders): repair the saved copy of the result mesh from before the first repair with another edit order (`OrderVariant & 1`: largest bad triangle first, `OrderVariant & 2`: other collapse direction first); first clean result wins
+in the last run (after a refusal, conflict search on), with RepairRetryOrders = 0: the same three orders for 1..20 degenerate triangles left, each with every stage of the repair (`RoundingLastOrders`, #2764)
 if refused with RoundingNotClean and d < SmallOffsetLimit (1e-4 of the diagonal): compute_runs runs the whole offset once more with rounding_degenerate_area = min(1e-12, 1e-4 (dWork / diagInput)^2)
 ```
 
