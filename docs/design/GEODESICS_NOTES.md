@@ -20,6 +20,7 @@ The paper is [GEODESICS.md](GEODESICS.md), the arguments are in [GEODESICS_PROOF
 
 ## Traps
 
+- The library's cube-grid sphere has reflex edges, so its exact distance can exceed the arc length by about 2e-6: do not use it as a closed-form test shape without that allowance.
 - Count the lost bounds before the paths lower the distances, else they are inflated.
 - A vertex that drops a window can be wrong by the size of the mesh, not only by the lost bound. Nearly symmetric folded sheets show it; random needle meshes never did. Planting a loss (`PlantedError`) is how to test it.
 - A mutant that compares against a raised bound survives a "not smaller" test. Plant a known amount and ask for exactly it.

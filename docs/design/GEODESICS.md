@@ -22,7 +22,7 @@ Windows are processed in order of distance, like Dijkstra's algorithm on a graph
 2. **Start.** Each source puts windows on the opposite edges of its triangles and offers distances to its neighbours.
 3. **Propagate.** Take the nearest waiting window or vertex. A window is carried across the next triangle: it splits at the ray to the third corner into at most two windows on the other two edges. A vertex that bends paths starts new windows with itself as origin.
 4. **Trim.** A new window is compared with the windows already on its edge. Where one is worse than the other by more than the error either could have, that part is cut off. Windows that are the same within 1e-12 of the mesh size are merged.
-5. **Judge.** After the run: bounds are tightened with the traced paths; if the error bound of some vertex exceeds 1e-4 of the mesh size, or two neighbouring distances differ by more than the edge between them allows, the run is refused. A value below the straight line to the source is raised to it.
+5. **Judge.** After the run: bounds are tightened with the traced paths; if the error bound of some vertex exceeds 1e-4 of the mesh size, or two neighbouring distances differ by more than the edge between them allows, the run is refused. With up to 64 sources, a value below the straight line to the nearest one is raised to it.
 6. **Second attempt**, on by default. Where the run is refused, stopped or suspicious (see below), the distances are computed again in about 106 bits and checked by a method that does not depend on how they were computed.
 
 ## The error bounds
@@ -58,7 +58,7 @@ Outcomes other than `Ok` leave `Distance` as NaN, except `PartiallyReached` (rea
 
 ## Limits
 
-- **Window count.** Memory and time grow with the windows. Each vertex may create 256 by default (`MaxWindows`); beyond that the run ends `WindowLimit`. On meshes with many saddles the count per vertex grows with the grid width, about 0.8 to 0.9 times the vertices per side on the saddle `0.3 (x^2 - y^2)`.
+- **Window count.** Memory and time grow with the windows. The budget is for the whole run, by default 256 times the number of vertices (`MaxWindows`), so a single vertex may create more; beyond it the run ends `WindowLimit`. On meshes with many saddles the count per vertex grows with the grid width, about 0.8 to 0.9 times the vertices per side on the saddle `0.3 (x^2 - y^2)`.
 - **Needle triangles** (aspect beyond about 1e5) cost windows and accuracy; the first run often refuses and the second attempt, without paths, answers.
 - **Distances from vertices only.** A source must be a vertex; `TracePath` can end at a point inside a triangle.
 - `TracePath` fails (`TraceFailed`) on a few percent of targets next to triangles narrower than about 1e-5 of the mesh size.
@@ -67,7 +67,7 @@ Outcomes other than `Ok` leave `Distance` as NaN, except `PartiallyReached` (rea
 
 | What | Result | Source |
 |---|---|---|
-| Time, one source, 100,489 vertices, 4-core cloud machine, 2026-11-26 | terrain 4.0 s, flat plane 3.5 s, ridges 3.3 to 3.5 s; a saddle stops at the former limit of 64 windows per vertex after 24 s | [GeodesicOracleBenchmark](../../benchmarks/GeodesicOracleBenchmark/README.md) |
+| Time, one source, 100,489 vertices, Xeon 2.30 GHz with 2 CPUs, run serially, 2026-11-26 | terrain 4.0 s, flat plane 3.5 s, ridges 3.3 to 3.5 s; a saddle stops at the former limit of 64 windows per vertex after 24 s | [GeodesicOracleBenchmark](../../benchmarks/GeodesicOracleBenchmark/README.md) |
 | 91 real models (Thingi10K), 526 runs, 2026-12-23 | 510 finish `Ok`; of those, 2 (one model) state an error above 1e-4 and get proven distances | run 51311328116, proofs A.15 |
 | Second attempt on generated sheets with gaps of 1e-12 to 1e-3, 2026-12-22 | 14,377 of 14,396 refused runs answered; no distance outside its bounds | proofs A.13 |
 | Second attempt on 7 real models and their marching cubes surfaces | all 14 proven within 2e-8 of the mesh size, at most 13 s | proofs A.13 |
@@ -81,7 +81,7 @@ The runs above are not all from one version of the code; each date says which.
 | `MeshGeodesicDistance` | heat method (Crane et al. 2013) on an intrinsic Delaunay triangulation; fast, reusable for many sources | none; about 2 % plus half an edge length on smooth, even meshes |
 | `MeshGeodesicPath` | shortens a path by flipping edges (Sharp and Crane 2020) | a real path, locally shortest; its length is an upper bound of the distance |
 | `MeshGeodesicBezier` | Bezier curves drawn with geodesics | measured |
-| `ExactMeshGeodesicDistance` (internal) | window propagation entirely in intervals; a certified `[lower, upper]` used as a test reference | proven, for up to about 10^4 vertices |
+| `ExactMeshGeodesicDistance` (internal) | window propagation entirely in intervals; a certified `[lower, upper]` used as a test reference | proven, assuming `CoreMath.Atan2` rounds correctly (tested bit for bit, not proven); for up to about 10^4 vertices |
 | `PolyhedralGeodesicDistance.TracePath` | walks back from a vertex or point to the source through the unfoldings | the length matches the distance to about 1e-14 relative on the tested families |
 
 ## Prior art
