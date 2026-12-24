@@ -23,11 +23,15 @@ namespace gs
             const double Flat = 1e-9;
             /// <summary> the share of a part's points in the solid of the parts that face out, from which on the part is the wall of a hollow space </summary>
             const double Wall = 0.95;
+            /// <summary> how deep in a part, as a share of its diagonal, and at how many of its triangles at most a wall is asked whether it comes out of the solid (the points alone miss a short end) </summary>
+            const double Depth = 1e-3;
+            const int Ends = 2000;
 
             /// <summary> the triangles of the parts to turn (each part one list), null if there are none; volume: what they enclose </summary>
             public static List<List<int>> Find(DMesh3 mesh, out double volume) => Find(mesh, out volume, out _, out _);
 
-            /// <summary> unclear: the closed inside-out parts that are neither to be turned nor the wall of a hollow space. With one of them the result is null; between: those that are partly in the solid of the parts that face out </summary>
+            /// <summary> unclear: the closed inside-out parts that are neither to be turned nor the wall of a hollow space. With one of them the result is null, but for one that is a wall except for an end that comes
+            /// out of the solid. between: those that are partly in the solid of the parts that face out </summary>
             public static List<List<int>> Find(DMesh3 mesh, out double volume, out int unclear, out int between)
             {
                 volume = 0;
@@ -57,6 +61,7 @@ namespace gs
                 var closedIn = new bool[parts.Count];
                 for (int k = 0; k < parts.Count; ++k)
                     closedIn[k] = (volumes[k] < 0 || IsFlat(mesh, parts[k], volumes[k])) && IsClosed(mesh, vid, parts[k]);
+                bool blocked = false;
                 ResultCheck.WindingNumber file = null, outward = null;
                 for (int k = 0; k < parts.Count; ++k) {
                     if (closedIn[k] == false || IsFlat(mesh, parts[k], volumes[k]))
@@ -68,20 +73,26 @@ namespace gs
                     if (2 * negative > inside && 2 * solid <= inside && HoldsAnother(mesh, parts, closedIn, boxes, k) == false) {
                         turn.Add(k);
                         overlaps.Add(overlap);
-                    } else if (2 * negative > inside || solid < Wall * inside || inside == 0) {
+                    } else if (2 * negative > inside || solid < Wall * inside) {
                         unclear++;
+                        blocked = true;
                         if (solid > (1 - Wall) * inside && solid < Wall * inside)
                             between++;
+                    } else if (ComesOut(mesh, parts[k], outward, Depth * boxes[k].DiagonalLength)) {
+                        unclear++;
+                        between++;
                     }
                 }
                 // (one that would cancel a part that stays, eg an open one that is inside out)
-                if (unclear == 0 && overlaps.Exists(o => o.Count > 0)) {
+                if (blocked == false && overlaps.Exists(o => o.Count > 0)) {
                     var after = new ResultCheck.WindingNumber(Turned(mesh, turn.ConvertAll(k => parts[k])));
                     foreach (List<Vector3d> overlap in overlaps)
-                        if (overlap.Exists(p => Math.Abs(after.At(p)) < 0.5))
+                        if (overlap.Exists(p => Math.Abs(after.At(p)) < 0.5)) {
                             unclear++;
+                            blocked = true;
+                        }
                 }
-                if (unclear > 0)
+                if (blocked)
                     return null;
                 foreach (int k in turn)
                     volume -= volumes[k];
@@ -180,6 +191,18 @@ namespace gs
                     if (outward.At(p, true) > 0.5)
                         solid++;
                 }
+            }
+
+            // whether a part that is a wall by its points has an end outside of the solid of the parts that face out: from the middle of a triangle a little into the part (its normals point inward)
+            static bool ComesOut(DMesh3 m, List<int> part, ResultCheck.WindingNumber outward, double depth)
+            {
+                int step = 1 + part.Count / Ends;
+                for (int i = 0; i < part.Count; i += step) {
+                    Vector3d p = m.GetTriCentroid(part[i]) + depth * m.GetTriNormal(part[i]);
+                    if (outward.At(p, true) < 0.25 && Math.Abs(WindingOf(m, part, p)) > 0.5)
+                        return true;
+                }
+                return false;
             }
 
             // from a point of the surface against the way out, half way to the next triangle, so that a wall of any thickness gets points (the part is inside out, so the normals point inward)

@@ -39,7 +39,7 @@ namespace gs
         public int Index;
         /// <summary> how many parts were turned, and their triangles </summary>
         public int Parts, Triangles;
-        /// <summary> closed inside-out parts that may be solids or walls of hollow spaces, eg one that comes out of the body, or two walls that lie over each other. With one of them Parts is 0 </summary>
+        /// <summary> closed inside-out parts that may be solids or walls of hollow spaces, eg one that comes out of the body, or two walls that lie over each other. With one of them nothing is turned, except where all but a short end of it is in the body </summary>
         public int UnclearParts;
         // (of these, those that are partly in the solid of the other parts: no check after the boolean can tell what they are)
         internal int PartsBetween;
@@ -97,7 +97,7 @@ namespace gs
                         if (unclear > 0)
                             u = new SolidBooleanTurnedInput { UnclearParts = unclear, PartsBetween = between };
                         if (inward != null) {
-                            u = new SolidBooleanTurnedInput { Parts = inward.Count, Volume = volume };
+                            u = new SolidBooleanTurnedInput { Parts = inward.Count, Volume = volume, UnclearParts = unclear, PartsBetween = between };
                             foreach (List<int> part in inward)
                                 u.Triangles += part.Count;
                             copy = TurnedParts.Turned(copy ?? given[i], inward);
