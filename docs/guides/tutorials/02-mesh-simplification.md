@@ -2,7 +2,7 @@
 
 - **Original Gradientspace post (2017):** [Mesh Simplification with Reducer class](http://www.gradientspace.com/tutorials/2017/8/30/mesh-simplification)
 - **Compiled example:** [Tutorial02MeshSimplificationExample.cs](../../examples/Tutorial02MeshSimplificationExample.cs) (tested by `DocExamplesTests.Tutorial02MeshSimplificationExample_RunsOldAndNewRoutesAndVerifiesDifferences`)
-- **Related guides:** [Remeshing & Deformation](../remeshing-and-deformation.md), [UPSTREAM_CHANGES.md](../../UPSTREAM_CHANGES.md), [BOUNDED_SIMPLIFICATION.md](../../design/BOUNDED_SIMPLIFICATION.md)
+- **Related guides:** [Remeshing & Deformation](../remeshing-and-deformation.md), [UPSTREAM_CHANGES.md](../../UPSTREAM_CHANGES.md), [BOUNDED_SIMPLIFICATION.md][o1]
 
 The 2017 Gradientspace tutorial covers `Reducer`, Garland–Heckbert Quadric Error Metric (QEM) edge-collapse simplification in place, `MeshConstraints` for pinning boundaries, and `DMesh3.CheckValidity()` for sanity checking. That core API still compiles unchanged in this fork.
 
@@ -151,3 +151,6 @@ Measured on `CreateSphere(44)` (`22,188` tris) with `PreventSelfIntersections = 
 | Serial `Reducer.ReduceToMaxQuadricError(1e-6)` | `940` | — | `~358 ms` |
 | `PartitionedReducer` (`MaxThreads = 1`) | `970` | `0` (reference) | `~420 ms` |
 | `PartitionedReducer` (`MaxThreads = 0`) | `970` | `0` | `~312 ms` |
+
+<!-- Removed documents, at an earlier commit -->
+[o1]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/BOUNDED_SIMPLIFICATION.md

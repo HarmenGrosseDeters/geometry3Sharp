@@ -1,7 +1,7 @@
 # MeshOffset on a sparse band: design note (2026-12-12)
 
 Status: **design. Decided by the owner 2026-12-12 (Harmen): build the sparse band as the real fix for #2624, and a coarser cell fallback only as an opt-in
-option, off by default. The five choices of section 7 were then approved as recommended (Harmen, 2026-12-12 17:53). Everything else here is proposed.** Implemented in `mesh_ops/MeshOffsetSparse.cs` (plan step 2, #2624; see section 8 for what differs from the proposal). Context: [MESH_OFFSET.md](MESH_OFFSET.md) (section 10 describes stage A1); the Thingi10K run that motivates it is
+option, off by default. The five choices of section 7 were then approved as recommended (Harmen, 2026-12-12 17:53). Everything else here is proposed.** Implemented in `mesh_ops/MeshOffsetSparse.cs` (plan step 2, #2624; see section 8 for what differs from the proposal). Context: [MESH_OFFSET.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESH_OFFSET.md) (section 10 describes stage A1); the Thingi10K run that motivates it is
 workflow `mesh-offset-thingi.yml` run 48844922126 (#2624).
 
 ## 1. Problem
@@ -74,7 +74,7 @@ evaluations, 9 s), see #2624.
   Implicit Functions and Constructive Solid Geometry*: Lipschitz and interval bounds with recursive subdivision to find the cells that hold a surface, the same pruning
   as section 3.
 - Hart 1996 (The Visual Computer 12(10)), *Sphere Tracing: a geometric method for the antialiased ray tracing of implicit surfaces*: the Lipschitz bound used to skip space that cannot contain the surface, here applied to cells.
-- Feature-preserving offset meshing from topology-adapted octrees (arXiv 2412.15564, listed in MESH_OFFSET.md section 3): an octree around the
+- Feature-preserving offset meshing from topology-adapted octrees (arXiv 2412.15564, listed in [MESH_OFFSET.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESH_OFFSET.md) section 3): an octree around the
   surface for offsets with sharp features.
 
 ## 6. Plan (proposed)

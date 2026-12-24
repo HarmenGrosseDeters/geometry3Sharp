@@ -57,7 +57,7 @@ Inputs are integer or dyadic, without trigonometry, so many fixtures are dyadic 
 | F-15 | Snap cycle, tolerance 11/1024 | covered | f-15 | shifted from the origin into a frame of area 4; dyadic analog; band case (D14, w = tol): the ends are 0.91 tol apart, merged or not both pass |
 | F-16 | Near-collinear pair with a third segment close to the shared end | covered | f-16 | dyadic analog at UTM scale |
 | F-17 | Snap tolerance larger than a hole | covered | f-17 | the hole's four corners merge into one point: at most 5 vertices (today 8: no explicit tolerance yet) |
-| F-17/b | A hole marker inside a hole smaller than the tolerance | covered | f-17/b | the contour collapses into one pixel; its marker must not empty the domain (area 100, at most 5 vertices); from the clean-room Q&A, MESHING2D_SNAP_QA.md answer 6 |
+| F-17/b | A hole marker inside a hole smaller than the tolerance | covered | f-17/b | the contour collapses into one pixel; its marker must not empty the domain (area 100, at most 5 vertices); from the clean-room Q&A, [MESHING2D_SNAP_QA.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_SNAP_QA.md) answer 6 |
 | F-18/a | Building wall 4 mm along a parcel border, tolerance merges it | covered | f-18/a | dyadic analog: 2^-8 instead of 5 mm; band case (D14, w = tol): the wall at exactly tol/2, merged or not both pass |
 | F-18/b | Wall 62 mm away is kept | covered | f-18/b |  |
 | F-19 | Thin wedges, wedge tolerance | covered | f-19 | O13: dyadic analog (o=1/32, snap=1/128, wedge=5/128); the fixture is the first of the spec's five |
