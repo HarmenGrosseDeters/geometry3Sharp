@@ -110,7 +110,7 @@ read(input):
   nested = NestingReadingsOutwardCached(ref)   # parity reading and nonzero reading (union); the union is stored as the oriented copy
 ```
 
-**Order and gates** (`apply_reported_inner`): reset; drop unused vertices; `ScaleNotFinite` if the diagonal is not below infinity; `OutsideRange` unless every used coordinate is 0 or has magnitude in [2^-200, 2^400] and the largest extent is at least 2^-40 of the largest magnitude; then the frame.
+**Order and gates** (`apply_reported_inner`): reset; drop unused vertices; `ScaleNotFinite` if the diagonal is not below infinity; `OutsideRange` unless every used coordinate is 0 or has magnitude in [2^-200, 2^400] and the largest extent is at least 2^-40 of the largest magnitude; `NoArea` if every triangle has zero area up to rounding; then the frame.
 
 - `CheckInsideOut` (default off) runs before all of it: `WindingContouring.InsideOutAsAWhole` on the given mesh reverses it in place; an exception, or a false result with `Mesh` still the given one, restores it.
 - The frame is skipped (scale 1) when `RepairF` or `NoWorkingFrame` is set, the mesh has no triangle, or `ConfigureRepair` sets an absolute `ToleranceMode` (or throws) on an empty probe. It scales `RoundingAbsoluteTolerance` with the mesh.
