@@ -6,7 +6,7 @@ using Xunit;
 
 namespace PrintPrep.Tests;
 
-/// <summary>Open files as thin-walled shells: what is open, and what is a body with a hole (OpenSpace).</summary>
+/// <summary>Open files as thin-walled shells: what is open, and what is a body with a hole (OpenShell, OpenSpace).</summary>
 public class OpenSpaceTests
 {
     // a box of small faces; the ones that drop(center, normal) names are missing
@@ -31,11 +31,53 @@ public class OpenSpaceTests
                 DMesh3 body = Box(new Vector3d(0, 0, -4), 6 * Vector3d.One, 12, (c, n) => n.z > 0.9 && Math.Abs(c.x) < 1 && Math.Abs(c.y) < 1);
                 MeshEditor.Append(body, Box(new Vector3d(0, 0, 6), 4 * Vector3d.One, 8, (c, n) => Math.Abs(n.z) > 0.9 && Math.Abs(c.x) < 1 && Math.Abs(c.y) < 1));
                 return body;
+            case "vase": return Box(Vector3d.Zero, new Vector3d(4, 4, 10), 10, (c, n) => n.z > 0.9);
+            case "room": return Box(Vector3d.Zero, new Vector3d(10, 10, 5), 10, (c, n) => n.x > 0.9);
+            case "large hole": return Box(Vector3d.Zero, half, 8, (c, n) => n.z > 0.9 && Math.Abs(c.x) < 5 && Math.Abs(c.y) < 5);
+            case "plate": return Plate(1);
+            case "plate, larger hole": return Plate(3);
+            case "rod": return Box(Vector3d.Zero, new Vector3d(3, 3, 20), 40, (c, n) => n.x > 0.9 && Math.Abs(c.y) < 1 && Math.Abs(c.z) < 1);
+            case "plate below a sheet": return Beside(Plate(1), Box(new Vector3d(0, 0, 8), new Vector3d(20, 20, 1), 4, (c, n) => n.z < 0.9), 0);
+            case "open box, plate": return Beside(Shape("no bottom"), Plate(1), 40);
+            case "open box, rod": return Beside(Shape("no bottom"), Shape("rod"), 20);
+            case "open box, small box with a hole": return Beside(Shape("no bottom"), Box(Vector3d.Zero, 4 * Vector3d.One, 8, (c, n) => n.z > 0.9 && Math.Abs(c.x) < 1 && Math.Abs(c.y) < 1), 20);
+            case "open box, closed box": return Beside(Shape("no bottom"), Box(Vector3d.Zero, half, 4, (_, _) => false), 30);
+            case "open box, head behind a neck":    // the head is 3 % of the solid
+                DMesh3 figure = Box(Vector3d.Zero, half, 20, (c, n) => n.z < -0.9 || n.z > 0.9 && Math.Abs(c.x) < 1 && Math.Abs(c.y) < 1);
+                MeshEditor.Append(figure, Box(new Vector3d(0, 0, 13), 3 * Vector3d.One, 6, (c, n) => n.z < -0.9 && Math.Abs(c.x) < 1 && Math.Abs(c.y) < 1));
+                return figure;
+            case "open box on a plate":    // only their walls part the two, and the plate is 3 cells thick
+                DMesh3 plate = Box(new Vector3d(0, 0, -1), new Vector3d(30, 30, 1), 30, (c, n) => n.z > 0.9 && Math.Abs(c.x - 15) < 1 && Math.Abs(c.y - 1) < 1);
+                MeshEditor.Append(plate, Box(new Vector3d(0, 0, 10), half, 10, (c, n) => n.z > 0.9));
+                return plate;
             default: throw new ArgumentException(name);
         }
     }
 
+    // 40 x 40 x 6 in faces of 2, with a hole of 2 or 6 in the top
+    private static DMesh3 Plate(double half) => Box(Vector3d.Zero, new Vector3d(20, 20, 3), 20, (c, n) => n.z > 0.9 && Math.Abs(c.x - 1) < half && Math.Abs(c.y - 1) < half);
+
+    private static DMesh3 Beside(DMesh3 a, DMesh3 b, double x)
+    {
+        MeshTransforms.Translate(b, new Vector3d(x, 0, 0));
+        MeshEditor.Append(a, b);
+        return a;
+    }
+
     [Theory]
+    [InlineData("vase", "kept")]
+    [InlineData("room", "kept")]
+    [InlineData("large hole", "hollow")]
+    [InlineData("plate", "hollow")]
+    [InlineData("plate, larger hole", "hollow")]
+    [InlineData("rod", "hollow")]
+    [InlineData("plate below a sheet", "hollow")]
+    [InlineData("open box, plate", "hollow")]
+    [InlineData("open box, rod", "hollow")]
+    [InlineData("open box, small box with a hole", "hollow")]
+    [InlineData("open box, closed box", "kept")]
+    [InlineData("open box, head behind a neck", "hollow")]
+    [InlineData("open box on a plate", "hollow")]
     [InlineData("no bottom", "kept")]
     [InlineData("tube", "kept")]
     [InlineData("hole", "hollow")]
@@ -47,8 +89,21 @@ public class OpenSpaceTests
         var wrap = new MeshAlphaWrap(file) { Alpha = shape == "slit" ? 0.4 : 0.5, Offset = 0.21 };
         Assert.True(wrap.Compute());
         Assert.Equal("hollow", LostVolume.Measure(file, wrap.Result, verdictOnly: true).Verdict);      // without the rule all of them are refused
-        LostVolume.Result r = LostVolume.Measure(file, wrap.Result, verdictOnly: true, openIsFine: true);
+        OpenShell.Result r = OpenShell.Measure(file, wrap.Result);
         Assert.True(verdict == r.Verdict, r.ToString());
+        if (shape == "tube") Assert.Equal(r, OpenShell.Measure(file, wrap.Result));      // (repeated, and parallel)
+    }
+
+    // 60 x 60 x 0.5 between two planes of the grid, which are 0.6 apart
+    [Fact]
+    public void APlateThinnerThanTheGridIsFoundByTheSamples()
+    {
+        DMesh3 Made(double z, Func<Vector3d, bool> hole) => Box(Vector3d.Zero, new Vector3d(30, 30, z), 30, (c, n) => n.z > 0.9 && hole(c));
+        DMesh3 skin = Made(0.25, _ => false), inside = Made(0.2, _ => false);
+        inside.ReverseOrientation();
+        MeshEditor.Append(skin, inside);
+        OpenShell.Result r = OpenShell.Measure(Made(0.25, c => Math.Abs(c.x - 1) < 1 && Math.Abs(c.y - 1) < 1), skin);
+        Assert.Equal((0.0, "hollow"), (r.Emptied, r.Verdict));
     }
 
     [Fact]
@@ -83,6 +138,12 @@ public class OpenSpaceTests
             if (gap) behind++;
         }
         Assert.InRange(behind, 200, 1500);
+        // the same bodies, and the sky from them
+        List<(List<Vector3d> Places, double Sky)> one = first.Bodies(InBoxes), two = other.Bodies(p => InBoxes(p / scale));
+        Assert.Equal(one.Select(b => (b.Places.Count, b.Sky)), two.Select(b => (b.Places.Count, b.Sky)));
+        Assert.Equal(2, one.Count);     // parted at the neck
+
+        static bool InBoxes(Vector3d p) => Math.Max(Math.Abs(p.x), Math.Abs(p.y)) < (p.z < 2 ? 6 : 4) && p.z > -10 && p.z < 10;
     }
 
     [Theory]
@@ -100,11 +161,12 @@ public class OpenSpaceTests
     }
 
     [Fact]
-    public void Prepare_MakesNoShellOfABodyWithAHole()
+    public void Prepare_PrintsNoHollowPlateBesideAnOpenPart()
     {
-        DMesh3 file = Shape("hole");
+        DMesh3 file = Shape("plate below a sheet");
         MeshTransforms.Scale(file, 0.5);
-        Assert.DoesNotContain("thin-walled shell", PartPreparation.Prepare(file, openShells: true).Message);
+        PartPreparation.Result r = PartPreparation.Prepare(file, openShells: true);
+        Assert.True(!r.Printable || Math.Abs(MeshMeasurements.VolumeArea(r.Part!, r.Part!.TriangleIndices(), r.Part!.GetVertex).x) > 1200, r.Message);
     }
 
     private static OpenSpace Space(DMesh3 file)

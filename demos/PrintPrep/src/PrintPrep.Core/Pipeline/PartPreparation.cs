@@ -20,7 +20,7 @@ public static class PartPreparation
     }
 
     /// <summary>sizeMm: the largest extent of the written part, 5 to 300; 0 takes the size of the file (read as mm, or 100 mm if that is an unlikely size).
-    /// openShells: a file whose surface is open, such as a scan without a bottom, may become a thin-walled shell; one that is closed but for a gap may not (<see cref="OpenSpace"/>).</summary>
+    /// openShells: a file whose surface is open, such as a scan without a bottom, may become a thin-walled shell; one that is closed but for a hole may not (<see cref="OpenShell"/>).</summary>
     public static Result Prepare(DMesh3 input, double sizeMm = 0, bool openShells = false)
     {
         if (sizeMm != 0 && !(sizeMm >= PrintableCheck.MinSizeMm && sizeMm <= PrintableCheck.MaxSizeMm))
@@ -133,14 +133,14 @@ public static class PartPreparation
     private static string? Hollow(DMesh3 file, DMesh3 skin, bool openShells, out bool shell)
     {
         LostVolume.Result lost = LostVolume.Measure(file, skin, verdictOnly: true);
-        shell = openShells && lost.Verdict != "kept" && LostVolume.Measure(file, skin, verdictOnly: true, openIsFine: true).Verdict == "kept";
+        shell = openShells && lost.Verdict != "kept" && OpenShell.Measure(file, skin).Verdict == "kept";
         return shell ? null
             : lost.TooMuch ? $"The part would be hollow instead of solid: {Text(Math.Round(100 * lost.OfSolid))} % of the volume inside the surface would be empty, because a part of the surface is missing in the file. Close it and try again."
             : lost.Unclear ? "It is not clear whether the model is meant as solid: its surface has a large opening, and the part would be a thin shell. Close the opening, or give the walls a thickness, and try again."
             : null;
     }
 
-    internal const string Shell = " The surface of the file is open, so the part is a thin-walled shell there and not solid.";
+    internal const string Shell = " The surface of the file is open, so its open parts are thin-walled shells and not solid. Bodies that are closed but for a hole are solid.";
 
     internal static string Wrapped(WrapCorrection.Result w) => $"The model got a closed skin {Text(WrapCorrection.DistanceMm)} mm outside its surface, because it has open surfaces, thin walls or parts that the repair cannot keep. An open surface becomes a wall {Text(2 * WrapCorrection.DistanceMm)} mm thick."
         + (w.Reason == "" ? "" : " What was hidden inside is gone: hollow spaces and inner surfaces are filled.");

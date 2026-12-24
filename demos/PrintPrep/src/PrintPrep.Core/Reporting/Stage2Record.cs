@@ -289,12 +289,12 @@ public sealed class Stage2Record
     [JsonPropertyName("scaled_wrapped_volume")]
     public LostVolumeRow? ScaledWrappedVolume { get; set; }
 
-    // the same where a place in an opening of the file is no lost solid (OpenSpace); only where the verdict above is not "kept". No part of any rate but its own
-    [JsonPropertyName("wrapped_volume_behind_gaps")]
-    public LostVolumeRow? WrappedVolumeBehindGaps { get; set; }
+    // whether that skin could count as a thin-walled shell of an open file (OpenShell); only where the verdict above is not "kept". No part of any rate but its own
+    [JsonPropertyName("wrapped_open_shell")]
+    public OpenShellRow? WrappedOpenShell { get; set; }
 
-    [JsonPropertyName("scaled_wrapped_volume_behind_gaps")]
-    public LostVolumeRow? ScaledWrappedVolumeBehindGaps { get; set; }
+    [JsonPropertyName("scaled_wrapped_open_shell")]
+    public OpenShellRow? ScaledWrappedOpenShell { get; set; }
 
     [JsonPropertyName("wrap_seconds")]
     public double? WrapSeconds { get; set; }
@@ -389,3 +389,10 @@ public sealed record LostVolumeRow(
     [property: JsonPropertyName("by_rays")] double ByRays,
     [property: JsonPropertyName("solid_points")] int SolidPoints,
     [property: JsonPropertyName("open_to_part")] double OpenToPart);
+
+/// <summary>The numbers of an OpenShell.Result; verdict: kept (a shell of an open file), hollow or unclear.</summary>
+public sealed record OpenShellRow(
+    [property: JsonPropertyName("verdict")] string Verdict,
+    [property: JsonPropertyName("emptied")] double Emptied,
+    [property: JsonPropertyName("of_possible")] double? OfPossible,
+    [property: JsonPropertyName("possible_to_part")] double? PossibleToPart);

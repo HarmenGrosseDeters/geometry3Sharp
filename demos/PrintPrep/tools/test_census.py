@@ -89,9 +89,9 @@ class PrintableSectionTests(unittest.TestCase):
 
     def test_open_shells_are_a_number_of_their_own(self):
         kept, hollow = {"verdict": "kept"}, {"verdict": "hollow"}
-        skin = lambda i, shell, **more: row(i, False, "shape_lost", **{"printable_wrapped": True, "wrapped_volume": hollow, "wrapped_volume_behind_gaps": shell, **more})
+        skin = lambda i, shell, **more: row(i, False, "shape_lost", **{"printable_wrapped": True, "wrapped_volume": hollow, "wrapped_open_shell": shell, **more})
         rows = [row(1), skin(2, kept), skin(3, hollow), skin(4, kept, printable_wrapped=False),
-                skin(5, hollow, scaled_wrapped_visible_kept_strict=True, scaled_wrapped_volume=hollow, scaled_wrapped_volume_behind_gaps=kept),
+                skin(5, hollow, scaled_wrapped_visible_kept_strict=True, scaled_wrapped_volume=hollow, scaled_wrapped_open_shell=kept),
                 skin(6, kept, printable_flat_cap=True)]
         text = census.printable_section(rows, [])
         self.assertIn("no progress of the code): 2 / 6", text)
