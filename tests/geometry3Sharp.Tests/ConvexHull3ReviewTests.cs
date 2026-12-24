@@ -342,6 +342,25 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void PointsMadeToCollide_ThePointAtTheLimit_Stays()
+        {
+            // without repeats point k takes k steps, so the limit of 1,024 + 16 * 1,000 is reached at point 184
+            List<Vector3d> pts = Colliding(1000, new Random(5));
+            var hull = new ConvexHull3(pts.ToArray());
+            Assert.True(hull.Compute());
+            foreach (int corner in hull.HullVertexIndices)
+                for (int at = 182; at <= 186; ++at) {
+                    Vector3d[] moved = pts.ToArray();
+                    moved[at] = pts[corner];
+                    moved[corner] = pts[at];
+                    var again = new ConvexHull3(moved);
+                    Assert.True(again.Compute());
+                    Assert.Equal(hull.HullVertices, again.HullVertices);
+                    Assert.Equal(hull.HullVertices.Select(v => Array.IndexOf(moved, v)), again.HullVertexIndices);
+                }
+        }
+
+        [Fact]
         public void RepeatedPoints_OnTallGrids_DoNotReachTheLimit()
         {
             // whole numbers have only high bits set, so a table place that ignores high bits of a coordinate puts each column on one place
