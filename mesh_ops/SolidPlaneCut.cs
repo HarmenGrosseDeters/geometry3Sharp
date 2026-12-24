@@ -75,7 +75,7 @@ namespace gs
         public HalfKind KeptKind { get; private set; }
         /// <summary> what Removed is </summary>
         public HalfKind RemovedKind { get; private set; }
-        /// <summary> the halves come from the exact boolean (both, so that they add up also where it merged shells; false where one is empty and the other did not need it) </summary>
+        /// <summary> the halves come from the exact boolean (both, so that they add up also where it merged shells; false where one is empty and the other did not need it, nor a shell inside another that faces the same way) </summary>
         public bool IsExact { get; private set; }
         /// <summary> the triangle group of the cut faces in both halves, if Mesh has triangle groups (else -1): one that Mesh does not use. The other triangles keep theirs </summary>
         public int CutGroupID { get; private set; }
@@ -210,9 +210,9 @@ namespace gs
                 if (kept != null && ComputeRemoved) {
                     removed = fast_half(-n, bounds);
                     // (nothing is left of the other half, so the fast one is not combined with one of the exact way)
-                    if (removed == null && vanishes(-n, bounds))
+                    if (removed == null && vanishes(-n, bounds) && !has_nested_shell())
                         removed = empty_half();
-                } else if (kept == null && (keptVanishes = vanishes(n, bounds)) && (removed = fast_half(-n, bounds)) != null) {
+                } else if (kept == null && (keptVanishes = vanishes(n, bounds)) && !has_nested_shell() && (removed = fast_half(-n, bounds)) != null) {
                     kept = empty_half();
                     if (!ComputeRemoved)
                         removed = null;
@@ -409,6 +409,13 @@ namespace gs
                         reached.Push(next[j]);
             }
             return UsedVanishing = layer.Count == 0 && has_volume_of_side(empty_half(), n, bounds, MaxExactMove, 1e-2);
+        }
+
+        // a shell lies inside another that faces the same way: the exact way merges them. (the mesh is not misoriented by the nonzero rule here, so what
+        // the parity rule would turn over is such a shell)
+        bool has_nested_shell()
+        {
+            return MeshPostRepairCleanup.FindInvertedComponents(Mesh).Count > 0;
         }
 
         // the area of the part of a triangle with negative heights a, b, c of its corners, in squared diagonals

@@ -496,21 +496,24 @@ namespace geometry3Sharp.Tests
             Assert.True(alone.Compute() && alone.IsExact);
         }
 
-        // a shell inside another that faces the same way: only the exact way merges them, and beside a face it is not needed any more. So the solid half is
-        // the one that the plane in the face gives, and the one asked for alone
+        // a shell inside another that faces the same way: only the exact way merges them, so beside a face it still makes both halves
         [Theory]
-        [InlineData(0)]
-        [InlineData(1e-12)]
-        [InlineData(5e-11)]
-        public void NestedShell_StaysInTheSolidHalf_InAndBesideTheFace(double depth)
+        [InlineData(1, 1e-12)]
+        [InlineData(-1, 1e-12)]
+        [InlineData(1, 5e-11)]
+        [InlineData(-1, 5e-11)]
+        public void NestedShell_IsMerged_BesideTheFace(int side, double depth)
         {
-            DMesh3 mesh = Join(LongAndShortWalls(), Box(1, 1, 0.5, 2, 2, 1.5));
-            foreach (bool both in new[] { true, false }) {
-                var cut = new SolidPlaneCut(mesh, new Vector3d(1, 1, 2 - depth), Vector3d.AxisZ) { ComputeRemoved = both };
-                Assert.True(cut.Compute() && !cut.IsExact);
-                Assert.InRange(Volume(cut.Kept), 25 - 1e-6, 25 + 1e-6);
-                Assert.True(!both || cut.RemovedKind == HalfKind.Empty);
-            }
+            DMesh3 body = LongAndShortWalls();
+            var origin = new Vector3d(1, 1, 2 - depth);
+            SolidPlaneCut cut = Cut(Join(body, Box(1, 1, 0.5, 2, 2, 1.5)), origin, side * Vector3d.AxisZ);
+            Assert.True(cut.IsExact);
+            Assert.InRange(Volume(side > 0 ? cut.Kept : cut.Removed), 24 - 1e-6, 24 + 1e-6);
+            Assert.Equal(HalfKind.Empty, side > 0 ? cut.RemovedKind : cut.KeptKind);
+            // (a hollow and a part beside it are no reason for the exact way)
+            cut = Cut(Join(body, Inward(Box(1, 1, 0.5, 2, 2, 1.5)), Box(6, 0, 0, 7, 1, 1)), origin, side * Vector3d.AxisZ);
+            Assert.False(cut.IsExact);
+            Assert.InRange(Volume(side > 0 ? cut.Kept : cut.Removed), 24 - 1e-6, 24 + 1e-6);
         }
 
         [Fact]
