@@ -1477,7 +1477,9 @@ A larger `SliverDihedralDegrees` works on the refinement and on every finer try,
 
 - **Method:** the target of 10 degrees stays for everything up to the result. The result alone goes through the improver once more (`TetMeshImprover`, the same operations), now towards `FinalDihedralDegrees`. The limits on the input are checked again; if one is missed or the smallest angle is smaller, the tets before stay.
 - **Not where 10 degrees were missed:** a first version ran there too. One model took 94 of 114 extra seconds on tets that three or four corners on the surface hold, and gained little.
-- **Volume:** the improver moves boundary vertices by at most a part of the offset. Measured with exact booleans, the volume error of six models moves by at most 0.004 percentage points. The number in `Fidelity` can move by more, because it is sampled for most inputs.
+- **Radius-edge ratio:** it gets worse, because the improver works for the dihedral angles only. Over 1,114 runs on generated solids the tets above the ratio of 2 rose by 29 % (306,311 to 395,013).
+- **Surface:** each of the two improvements may move a boundary vertex by `BoundarySlideFactor` offsets, counted from where it starts, so both together by twice that. The result is checked against the input again.
+- **Volume:** Measured with exact booleans, the volume error of six models moves by at most 0.004 percentage points. The number in `Fidelity` can move by more, because it is sampled for most inputs.
 
 Ten random Thingi10K models with the default settings, 15 degrees, one machine, both settings in turn:
 
