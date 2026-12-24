@@ -255,7 +255,7 @@ namespace gs
         /// <summary>
         /// Run the repair pipeline (see class comment).
         /// </summary>
-        /// <returns>false if cancelled, otherwise true, also if the mesh could not be closed (check Mesh.IsClosed()); throws ArgumentNullException if Mesh is null</returns>
+        /// <returns>false if cancelled, or if the repair removed every triangle of a mesh that had some (eg no triangle shares an edge with another one), otherwise true, also if the mesh could not be closed (check Mesh.IsClosed()); throws ArgumentNullException if Mesh is null</returns>
 		public bool Apply()
 		{
             EffectiveRepairTolerance = 0;
@@ -263,6 +263,7 @@ namespace gs
             if (Mesh == null)
                 throw new ArgumentNullException(nameof(Mesh));
 
+            int givenTriangles = Mesh.TriangleCount;
 			bool do_checks = false;
 
 			if ( do_checks ) Mesh.CheckValidity();
@@ -475,7 +476,8 @@ namespace gs
             if (seedCleanAfterCompact)
                 InvertedCache.SeedEmpty(Mesh);
 
-			return true;
+			// (an empty result of a non-empty input is no repair)
+			return givenTriangles == 0 || Mesh.TriangleCount > 0;
 		}
 
 
