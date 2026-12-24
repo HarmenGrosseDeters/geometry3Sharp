@@ -168,6 +168,62 @@ namespace geometry3Sharp.Tests
             Assert.True(on.UsedFullReading && on.LostSurfaceShare > 0.01 && on.LostSurfaceShare < off.LostSurfaceShare);
         }
 
+        // the first reading is refused, and the second one's exact result leaves a closed shell empty that runs the same way as the one around it: over a refusal that is not good enough, also where the refusal
+        // is not known yet. (Before, the option let it pass without a mark: a sixth of the solid was wrong)
+        [Fact]
+        public void ShellsThatRunTheSameWay_RefusedAsWithoutTheOption()
+        {
+            DMesh3 m = NestedShells(657);
+            Func<bool, MeshRobustRepair> run = (choose) => {
+                var r = new MeshRobustRepair(new DMesh3(m)) { ChooseReadingFirst = choose, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
+                Assert.False(r.Apply(), r.ResultPath.ToString());
+                return r;
+            };
+            MeshRobustRepair off = run(false), on = run(true);
+            Assert.Equal(off.ResultReason, on.ResultReason);
+            Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
+        }
+        // turned boxes that overlap, some with a hollow box and a core in them, loose triangles, some stored twice; a third of the shells runs the wrong way
+        static DMesh3 NestedShells(int seed)
+        {
+            var rnd = new Random(seed);
+            var m = new DMesh3();
+            int bodies = 1 + rnd.Next(3);
+            double twice = 0.3 * rnd.Next(2), missing = rnd.Next(3) == 0 ? 0.03 : 0;
+            Matrix3d frame = Matrix3d.Identity;
+            if (rnd.Next(2) == 0) {
+                var axis = new Vector3d(rnd.NextDouble() + 0.1, rnd.NextDouble(), rnd.NextDouble());
+                frame = Matrix3d.AxisAngleD(axis.Normalized, 360 * rnd.NextDouble());
+            }
+            double scale = rnd.Next(3) == 0 ? 1000 : 1;
+            Vector3d center = Vector3d.Zero;
+            for (int b = 0; b < bodies; ++b) {
+                double half = 0.4 + 0.6 * rnd.NextDouble();
+                var shells = new List<(double half, int n)>() { (half, 1 + rnd.Next(4)) };
+                if (b > 0) center += new Vector3d(1.5 * rnd.NextDouble() + 0.3, rnd.NextDouble(), rnd.NextDouble());
+                if (rnd.Next(2) == 0) {
+                    double inner = half * (0.3 + 0.5 * rnd.NextDouble());
+                    shells.Add((inner, 1 + rnd.Next(3)));
+                    if (rnd.Next(3) == 0) shells.Add((0.5 * inner, 1 + rnd.Next(2)));
+                }
+                for (int k = 0; k < shells.Count; ++k) {
+                    DMesh3 box = Box(Vector3d.Zero, shells[k].half, shells[k].n);
+                    if (k == 1) box.ReverseOrientation();
+                    if (rnd.Next(3) == 0) box.ReverseOrientation();
+                    foreach (int t in box.TriangleIndices()) {
+                        if (rnd.NextDouble() < missing) continue;
+                        rnd.NextDouble();
+                        for (int copies = rnd.NextDouble() < twice ? 2 : 1, i = 0; i < copies; ++i) {
+                            if (i == 1) rnd.NextDouble();
+                            m.AppendTriangle(m.AppendVertex(scale * (frame * (box.GetTriVertex(t, 0) + center))), m.AppendVertex(scale * (frame * (box.GetTriVertex(t, 1) + center))),
+                                m.AppendVertex(scale * (frame * (box.GetTriVertex(t, 2) + center))));
+                        }
+                    }
+                }
+            }
+            return m;
+        }
+
         [Fact]
         public void Reuse_SameInstance_SameBits()
         {
