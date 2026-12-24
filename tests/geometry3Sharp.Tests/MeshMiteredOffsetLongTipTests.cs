@@ -15,6 +15,9 @@ namespace geometry3Sharp.Tests
             new[] { (7.7363, -3.7548, -0.265), (-0.0198, 12.6464, 0.01279), (-0.1697, 7.0721, 0.05861), (0.013, -9.6806, -0.0114) },
             new[] { (13.7911, 0.3188, -0.13852), (0.0933, 5.9269, -0.00688), (-0.457, -19.9138, -0.00553), (-0.0139, -1.0184, 0.00068) },
             new[] { (10.8539, -4.5762, -0.01693), (-0.0158, 0.6056, 0.00013), (0.0048, -1.3368, 0.00541), (0.0029, -0.1772, -0.00005) },
+            new[] { (7.5835, 3.9528, -0.15265), (0.0204, 0.5041, -0.00028), (-0.0147, 1.1855, -0.00216), (0.0184, -18.7101, 0.13078), (1.6305, -24.6391, -0.10257) },
+            new[] { (-0.1992, 0.2962, 0.05545), (-8.5859, 4.0345, 0.52609), (-1.1152, -1.521, 0.25179), (1.8538, 0, -1.28822) },
+            new[] { (0.0007, -0.2975, 0.00123), (0.0512, 15.6385, 0.06591), (-0.0037, 4.3173, -0.02963), (-0.0093, -15.4533, -0.17802) },
         };
 
         // a solid with this top, vertical walls and a flat bottom
@@ -64,6 +67,18 @@ namespace geometry3Sharp.Tests
             foreach (var mode in new[] { MeshMiteredOffset.OffsetModes.Outward, MeshMiteredOffset.OffsetModes.DoubleSided })
                 Offset(m, mode, 1, miterLimit, which + " " + mode);
         }
+
+        // two tips on opposite sides: both have to be cut
+        [Fact]
+        public void TwoFlatTips_BothEndWithinTheEnvelope() => Offset(Solid(Tops[6]), MeshMiteredOffset.OffsetModes.Outward, 1, 1.2, "two tips");
+
+        // the volume, so that a cut that takes more than it has to is seen. 4: the cut starts from the nearest point of the faces, not from the vertex (0.02 less there). 5: a corner of 4.83 d, longer than the
+        // limit but within the envelope, stays as it is (0.09 less if it is cut at the limit)
+        [Theory]
+        [InlineData(4, 2, 2220.8953)]
+        [InlineData(5, 4, 545.1823)]
+        public void TheCutTakesNoMoreThanTheTip(int which, double miterLimit, double volume) =>
+            Assert.Equal(volume, Invariance.Volume(Offset(Solid(Tops[which]), MeshMiteredOffset.OffsetModes.Outward, 1, miterLimit, "volume " + which)), 0.002);
 
         // the same vertex as a dent in the wall of a hollow space: Inward builds the corner on the other side
         [Theory]
