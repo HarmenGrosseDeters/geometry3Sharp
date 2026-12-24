@@ -286,6 +286,91 @@ namespace geometry3Sharp.Tests
             Assert.Equal(hits + 1 + 10 + 4, kept.Asked);
         }
 
+        /// <summary> a repaired wall is kept for the same triangles in the same order, a refusal for them in any order, and what a cancelled repair gives not at all </summary>
+        [Fact]
+        public void AWallIsRepairedOnce()
+        {
+            DMesh3 m = Soup(Box(Vector3d.Zero, 2), 0, 0), order = new DMesh3(), rotated = new DMesh3(), other = Soup(Box(Vector3d.Zero, 2), 0, 0);
+            foreach (int t in m.TriangleIndices().Reverse())
+                order.AppendTriangle(order.AppendVertex(m.GetTriVertex(t, 0)), order.AppendVertex(m.GetTriVertex(t, 1)), order.AppendVertex(m.GetTriVertex(t, 2)));
+            foreach (int t in m.TriangleIndices())
+                rotated.AppendTriangle(rotated.AppendVertex(m.GetTriVertex(t, (t + 1) % 3)), rotated.AppendVertex(m.GetTriVertex(t, (t + 2) % 3)), rotated.AppendVertex(m.GetTriVertex(t, t % 3)));
+            other.ReverseTriOrientation(5);
+            int repairs = 0;
+            Func<DMesh3, bool, DMesh3> give = (part, good) => { ++repairs; return good ? Box(Vector3d.Zero, 3) : null; };
+
+            var kept = new MeshRobustRepairResolves();
+            Func<DMesh3, bool, bool, bool, DMesh3> ask = (part, ofAWall, good, cancelled) => kept.Wall(part, ofAWall, () => cancelled, () => give(part, good));
+            DMesh3 first = ask(m, false, true, false), again = ask(new DMesh3(m), false, true, false);
+            Assert.Equal("1: 1 of 2", repairs + ": " + kept.WallsKept + " of " + kept.WallsAsked);
+            Assert.Equal("", Invariance.Difference(first, again));
+            // (the caller turns what it gets)
+            first.ReverseOrientation();
+            again.ReverseOrientation();
+            Assert.True(Invariance.Volume(ask(m, false, true, false)) > 0);
+            Assert.Equal(1, repairs);
+            ask(order, false, true, false);
+            ask(m, true, true, false);
+            Assert.Equal(3, repairs);
+
+            repairs = 0;
+            kept = new MeshRobustRepairResolves();
+            Assert.Null(ask(m, false, false, true));
+            Assert.Null(ask(m, false, false, false));
+            Assert.Equal(2, repairs);
+            foreach (DMesh3 same in new[] { m, order, rotated })
+                Assert.Null(ask(same, false, true, false));
+            Assert.Equal(2, repairs);
+            Assert.NotNull(ask(other, false, true, false));
+            Assert.NotNull(ask(m, true, true, false));
+            Assert.Equal(4, repairs);
+        }
+
+        /// <summary>
+        /// two hollow spaces thinner than the cells, each around a body with missing triangles (its own repair): the solidify fills both, and the wall of one lies in the outer face (or crosses it), so that they can't be put
+        /// back together and each try asks for the bodies again. The repairs are made once, and the result is the same bit for bit
+        /// </summary>
+        [Theory]
+        [InlineData(4, true)]
+        [InlineData(3.99, false)]
+        public void WallsAndTheBodiesInThem_AreRepairedOnce_WithTheSameResult(double at, bool putBackAll)
+        {
+            var parts = new List<DMesh3>() { Box(Vector3d.Zero, 5, 5) };
+            foreach (double x in new[] { at, -2.2 }) {
+                DMesh3 wall = Reversed(Box(new Vector3d(x, 0, 0), 1, 3)), body = Box(new Vector3d(x, 0, 0), 0.93, 2);
+                wall.RemoveTriangle(9);
+                body.RemoveTriangle(4);
+                body.RemoveTriangle(17);
+                parts.Add(wall);
+                parts.Add(body);
+            }
+            DMesh3 input = Soup(Joined(parts.ToArray()), 0, 0);
+            Func<MeshRobustRepair> make = () => new MeshRobustRepair(new DMesh3(input)) { ExactResolve = false, SolidifyResolution = 32, AlphaWrapFallback = false, RepairF = _ => new DMesh3() };
+            bool before = MeshRobustRepair.DisableApplyCacheOnThisThread;
+            MeshRobustRepair old = make(), now = make();
+            bool applied;
+            MeshRobustRepair.DisableApplyCacheOnThisThread = true;
+            try {
+                applied = old.Apply();
+            } finally {
+                MeshRobustRepair.DisableApplyCacheOnThisThread = before;
+            }
+            Assert.Equal(applied, now.Apply());
+            Assert.Equal(putBackAll, applied);
+            Assert.Equal(0, old.WallRepairsKept);
+            Assert.True(now.WallRepairsKept >= 2, now.WallRepairsKept + " of " + now.WallRepairsAsked);
+            Assert.True(now.HollowSpacesPutBack);
+            Assert.Equal("", Invariance.Difference(old.Mesh, now.Mesh));
+            Assert.Equal(old.ResultReason, now.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(now.Mesh, true));
+            // on the same instance: nothing of the first run is left
+            string counts = now.WallRepairsAsked + " " + now.WallRepairsKept;
+            now.Mesh = new DMesh3(input);
+            Assert.Equal(applied, now.Apply());
+            Assert.Equal(counts, now.WallRepairsAsked + " " + now.WallRepairsKept);
+            Assert.Equal("", Invariance.Difference(old.Mesh, now.Mesh));
+        }
+
         /// <summary> a refusal is taken again only where all that its checks depend on is the same (the full reading looks at lost parts in another way, and matters only with them) </summary>
         [Fact]
         public void ARefusalIsKept_ForTheSameQuestionOnly()

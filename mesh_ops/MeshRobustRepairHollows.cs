@@ -357,14 +357,15 @@ namespace gs
         /// result with the walls of the hollow spaces of reading that it fills put back, as the input has them (a wall that is open or not clean: repaired by itself), with
         /// the bodies in them; what result has in such a hollow space goes. null if there is none, or none can be put back: a wall must lie in the solid of result and
         /// cross nothing, and the whole must be clean. Some may stay filled: see Count. counts: those of result, before anything is put back. ofAWall: the input is itself such a wall, so the
-        /// repairs of its walls put back none
+        /// repairs of its walls put back none. kept: the repairs of walls that this Apply() has made
         /// </summary>
         public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF)
         {
             return WithWalls(reading, given, result, checkSelfIntersections, cancelF, out _);
         }
-        public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF, out Counts counts, bool ofAWall = false)
+        public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF, out Counts counts, bool ofAWall = false, MeshRobustRepairResolves kept = null)
         {
+            var repairs = new WallRepairs { CancelF = cancelF, OfAWall = ofAWall, Kept = kept ?? new MeshRobustRepairResolves() };
             Shell[] shells = judge(reading, given, result, true);
             counts = count(shells);
             var filled = new List<Shell>();
@@ -376,7 +377,7 @@ namespace gs
             var walls = new List<DMesh3>();
             var wallOf = new Dictionary<DMesh3, int[]>();
             foreach (Shell s in filled) {
-                DMesh3 wall = cancelF() ? null : closed_outward(reading, s.Triangles, cancelF, ofAWall);
+                DMesh3 wall = cancelF() ? null : closed_outward(reading, s.Triangles, repairs);
                 if (wall == null)
                     continue;
                 walls.Add(wall);
@@ -412,7 +413,7 @@ namespace gs
                 put(group.GetRange(0, group.Count / 2), with);
                 put(group.GetRange(group.Count / 2, group.Count - group.Count / 2), with);
             };
-            Func<List<DMesh3>, DMesh3> fitted = (group) => put_back(reading, shells, all ?? result, group, true, checkSelfIntersections, cancelF, ofAWall);
+            Func<List<DMesh3>, DMesh3> fitted = (group) => put_back(reading, shells, all ?? result, group, true, checkSelfIntersections, repairs);
             List<DMesh3> plain = walls.FindAll(wall => through.Contains(wall) == false);
             if (plain.Count > 0 && take(plain, fitted) == false && cancelF() == false) {
                 // (a wall that meets the surface around it in the input too, eg the bottom of a dent in the plane of the face: cut out exactly)
@@ -427,7 +428,7 @@ namespace gs
                     put(plain.GetRange(plain.Count / 2, plain.Count - plain.Count / 2), fitted);
                 } else if (meeting.Count > 0) {
                     put(plain.FindAll(wall => meeting.Contains(wall) == false), fitted);
-                    put(meeting, (group) => cut_out(reading, shells, all ?? result, group, new List<int[]>(), checkSelfIntersections, cancelF, ofAWall));
+                    put(meeting, (group) => cut_out(reading, shells, all ?? result, group, new List<int[]>(), checkSelfIntersections, repairs));
                     // (it may meet only what is not in the result)
                     if (plain.Count > 1)
                         put(meeting.FindAll(wall => done.Contains(wall) == false), fitted);
@@ -439,8 +440,8 @@ namespace gs
                 foreach (Inside s in insides)
                     if (s.Apart == false && group.Contains(s.Wall) && parts.Contains(s.Triangles) == false)
                         parts.Add(s.Triangles);
-                return put_back(reading, shells, all ?? result, group, false, checkSelfIntersections, cancelF, ofAWall) == null ? null
-                    : cut_out(reading, shells, all ?? result, group, parts, checkSelfIntersections, cancelF, ofAWall);
+                return put_back(reading, shells, all ?? result, group, false, checkSelfIntersections, repairs) == null ? null
+                    : cut_out(reading, shells, all ?? result, group, parts, checkSelfIntersections, repairs);
             });
             return cancelF() ? null : all;
         }
@@ -722,7 +723,7 @@ namespace gs
         }
 
         // the component of m as a clean closed mesh that faces outward; null if it has none
-        static DMesh3 closed_outward(DMesh3 m, int[] triangles, Func<bool> cancelF, bool ofAWall)
+        static DMesh3 closed_outward(DMesh3 m, int[] triangles, WallRepairs repairs)
         {
             DMesh3 part = new DSubmesh3(m, triangles).SubMesh;
             if (MeshMeasurements.VolumeArea(part, part.TriangleIndices(), part.GetVertex).x < 0)
@@ -730,17 +731,31 @@ namespace gs
             if (part.IsClosed() && MeshRobustRepair.NotCleanReason(part) == "")
                 return part;
             // (with its loose pieces: they are the wall where the component has a hole, which would be closed by a guess)
-            return repaired(with_loose_pieces(m, triangles), cancelF, ofAWall);
+            return repairs.Repaired(with_loose_pieces(m, triangles));
         }
 
-        static DMesh3 repaired(DMesh3 part, Func<bool> cancelF, bool ofAWall)
+        // the repairs of the walls of one repair
+        sealed class WallRepairs
         {
-            // (no wrap: it lies outside the wall. A solidify keeps it within a cell, better than no hollow space. The volume of an open wall is not known within 1 %: how
-            // its holes are closed is a guess, and the result is asked again whether the space is empty)
-            // (it puts back the walls in the wall, but the repairs of those put back none: with its loose pieces a wall can be the whole input again, and each repair would
-            // start the next one without an end, #3248)
-            var repair = new MeshRobustRepair(part) { AlphaWrapFallback = false, SolidifyResolution = 48, MinVolumeIoU = 0.9, CancelF = cancelF, RepairsAWall = true, NoHollowsPutBack = ofAWall };
-            return part.TriangleCount > 0 && repair.Apply() ? repair.Mesh : null;
+            public Func<bool> CancelF;
+            public bool OfAWall;
+            public MeshRobustRepairResolves Kept;
+
+            // part repaired by itself; null if that is refused
+            public DMesh3 Repaired(DMesh3 part)
+            {
+                if (part.TriangleCount == 0)
+                    return null;
+                // (every body in a space is asked for again in each try, and with its loose pieces each can be the whole input: the same refusal ten times and more, #3248)
+                return Kept.Wall(part, OfAWall, CancelF, () => {
+                    // (no wrap: it lies outside the wall. A solidify keeps it within a cell, better than no hollow space. The volume of an open wall is not known within 1 %: how
+                    // its holes are closed is a guess, and the result is asked again whether the space is empty)
+                    // (it puts back the walls in the wall, but the repairs of those put back none: with its loose pieces a wall can be the whole input again, and each repair would
+                    // start the next one without an end, #3248)
+                    var repair = new MeshRobustRepair(part) { AlphaWrapFallback = false, SolidifyResolution = 48, MinVolumeIoU = 0.9, CancelF = CancelF, RepairsAWall = true, NoHollowsPutBack = OfAWall };
+                    return repair.Apply() ? repair.Mesh : null;
+                });
+            }
         }
 
         // the component of m and the pieces that have an edge with it, or with another such piece, in common, as loose triangles, each once: a triangle
@@ -795,9 +810,9 @@ namespace gs
             return c != 0 ? c : a.z.CompareTo(b.z);
         }
 
-        static DMesh3 put_back(DMesh3 reading, Shell[] shells, DMesh3 result, List<DMesh3> walls, bool contentsToo, bool checkSelfIntersections, Func<bool> cancelF, bool ofAWall)
+        static DMesh3 put_back(DMesh3 reading, Shell[] shells, DMesh3 result, List<DMesh3> walls, bool contentsToo, bool checkSelfIntersections, WallRepairs repairs)
         {
-            if (walls.Count == 0 || cancelF())
+            if (walls.Count == 0 || repairs.CancelF())
                 return null;
             DMesh3 inner = joined(walls);
             var tree = new DMeshAABBTree3(inner, true);
@@ -811,7 +826,7 @@ namespace gs
                         outer.RemoveTriangle(t);
             // (contentsToo false: does the wall by itself fit?)
             Shell[] kept = contentsToo ? shells : new Shell[0];
-            List<DMesh3> bodies = contents(tree, reading, kept, Kinds.Apart, cancelF, ofAWall), hollows = contents(tree, reading, kept, Kinds.HollowKept, cancelF, ofAWall);
+            List<DMesh3> bodies = contents(tree, reading, kept, Kinds.Apart, repairs), hollows = contents(tree, reading, kept, Kinds.HollowKept, repairs);
             if (bodies == null || hollows == null)
                 return null;
             // (a wall that is not in the solid of outer is an inside-out part, or crosses it: not clean)
@@ -829,18 +844,18 @@ namespace gs
 
         // result without the solids of the walls, but with the bodies in them and the parts (components of reading) that go through them, by an exact boolean; null
         // if that is not clean
-        static DMesh3 cut_out(DMesh3 reading, Shell[] shells, DMesh3 result, List<DMesh3> walls, List<int[]> parts, bool checkSelfIntersections, Func<bool> cancelF, bool ofAWall)
+        static DMesh3 cut_out(DMesh3 reading, Shell[] shells, DMesh3 result, List<DMesh3> walls, List<int[]> parts, bool checkSelfIntersections, WallRepairs repairs)
         {
-            if (walls.Count == 0 || cancelF())
+            if (walls.Count == 0 || repairs.CancelF())
                 return null;
             DMesh3 inner = joined(walls);
             var tree = new DMeshAABBTree3(inner, true);
             tree.FastWindingNumber(Vector3d.Zero);
-            List<DMesh3> bodies = contents(tree, reading, shells, Kinds.Apart, cancelF, ofAWall), hollows = contents(tree, reading, shells, Kinds.HollowKept, cancelF, ofAWall);
+            List<DMesh3> bodies = contents(tree, reading, shells, Kinds.Apart, repairs), hollows = contents(tree, reading, shells, Kinds.HollowKept, repairs);
             if (bodies == null || hollows == null)
                 return null;
             foreach (int[] part in parts) {
-                DMesh3 body = closed_outward(reading, part, cancelF, ofAWall);
+                DMesh3 body = closed_outward(reading, part, repairs);
                 if (body == null)
                     return null;
                 bodies.Add(body);
@@ -897,13 +912,13 @@ namespace gs
 
         // the shells of the kind in the walls (tree): the bodies (Apart), or the walls of the hollow spaces that the result had and that went with it (HollowKept),
         // outward; null if one cannot be closed
-        static List<DMesh3> contents(DMeshAABBTree3 tree, DMesh3 reading, Shell[] shells, Kinds kind, Func<bool> cancelF, bool ofAWall)
+        static List<DMesh3> contents(DMeshAABBTree3 tree, DMesh3 reading, Shell[] shells, Kinds kind, WallRepairs repairs)
         {
             var bodies = new List<DMesh3>();
             foreach (Shell s in shells) {
                 if (s.Kind != kind || lies_in(tree, reading, s.Triangles) == false)
                     continue;
-                DMesh3 body = closed_outward(reading, s.Triangles, cancelF, ofAWall);
+                DMesh3 body = closed_outward(reading, s.Triangles, repairs);
                 if (body == null)
                     return null;
                 bodies.Add(body);

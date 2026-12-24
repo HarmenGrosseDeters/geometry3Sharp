@@ -62,6 +62,65 @@ namespace gs
             return o;
         }
 
+        readonly Dictionary<string, DMesh3> walls = new Dictionary<string, DMesh3>();
+        readonly HashSet<string> refusedWalls = new HashSet<string>();
+        /// <summary> repairs of walls of hollow spaces asked for, and those that were there </summary>
+        internal int WallsAsked { get; private set; }
+        internal int WallsKept { get; private set; }
+
+        /// <summary>
+        /// what repair makes of part, a triangle soup (null: refused): a kept one for the same triangles in the same order (a copy, which the caller may change), a kept refusal for them in any order, or computed now.
+        /// ofAWall: the setting that changes within an Apply()
+        /// </summary>
+        internal DMesh3 Wall(DMesh3 part, bool ofAWall, Func<bool> cancelF, Func<DMesh3> repair)
+        {
+            if (MeshRobustRepair.DisableApplyCacheOnThisThread)
+                return repair();
+            string kind = ofAWall ? "w" : "", key = kind + Key(part), set = kind + SetKey(part);
+            ++WallsAsked;
+            if (refusedWalls.Contains(set)) {
+                ++WallsKept;
+                return null;
+            }
+            if (walls.TryGetValue(key, out DMesh3 known)) {
+                ++WallsKept;
+                return new DMesh3(known);
+            }
+            DMesh3 made = repair();
+            if (made != null)
+                walls[key] = new DMesh3(made);
+            else if (cancelF() == false)        // (a cancelled one says nothing)
+                refusedWalls.Add(set);
+            return made;
+        }
+
+        /// <summary> the triangles of mesh by their coordinates, with their direction, in any order </summary>
+        internal static string SetKey(DMesh3 mesh)
+        {
+            var corners = new List<(Vector3d a, Vector3d b, Vector3d c)>(mesh.TriangleCount);
+            foreach (int t in mesh.TriangleIndices()) {
+                Index3i tv = mesh.GetTriangle(t);
+                Vector3d a = mesh.GetVertex(tv.a), b = mesh.GetVertex(tv.b), c = mesh.GetVertex(tv.c);
+                // (from its smallest corner on)
+                corners.Add(compare(a, b) <= 0 && compare(a, c) <= 0 ? (a, b, c) : compare(b, c) <= 0 ? (b, c, a) : (c, a, b));
+            }
+            corners.Sort((x, y) => {
+                int d = compare(x.a, y.a);
+                if (d == 0) d = compare(x.b, y.b);
+                return d != 0 ? d : compare(x.c, y.c);
+            });
+            var soup = new DMesh3();
+            foreach ((Vector3d a, Vector3d b, Vector3d c) in corners)
+                soup.AppendTriangle(soup.AppendVertex(a), soup.AppendVertex(b), soup.AppendVertex(c));
+            return Key(soup);
+        }
+        static int compare(Vector3d a, Vector3d b)
+        {
+            int c = a.x.CompareTo(b.x);
+            if (c == 0) c = a.y.CompareTo(b.y);
+            return c != 0 ? c : a.z.CompareTo(b.z);
+        }
+
         internal static Outcome Run(ExactMeshBoolean resolve)
         {
             DMesh3 result = resolve.Compute() ? resolve.Result : null;

@@ -94,6 +94,8 @@ namespace gs
                         second.FullReading = false;
                         second.ResolvesAsked = ResolvesAsked;
                         second.ResolvesKept = ResolvesKept;
+                        second.WallRepairsAsked = WallRepairsAsked;
+                        second.WallRepairsKept = WallRepairsKept;
                         second.AsGivenRepeats = AsGivenRepeats;
                         copy_fields(second);
                         UsedFullReading = ok = true;
