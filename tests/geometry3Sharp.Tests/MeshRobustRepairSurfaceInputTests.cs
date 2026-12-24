@@ -439,7 +439,6 @@ namespace geometry3Sharp.Tests
             MeshRobustRepair off = Refused(TwoBoxes(), MeshRobustRepair.InputWraps.SurfaceFiles), on = Refused(TwoBoxes());
             Assert.False(off.Apply());
             Assert.NotEqual("", off.ResultReason);
-            Assert.NotEmpty(off.LostParts);
             Assert.Equal("", off.InputWrapReason);
             Assert.True(on.Apply());
             Assert.Equal("", on.ResultReason);
@@ -480,6 +479,22 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(Bits(r.Mesh, f.Scale), Bits(q.Mesh));
                 Assert.Equal(r.UsedSurfaceThickness * f.Scale, q.UsedSurfaceThickness);
             }
+        }
+
+        // a refusal that names the lost part: the wrap has it, so the list is empty
+        [Fact]
+        public void TheLostPartsOfARefusal_AreGone()
+        {
+            DMesh3 small = FirstBox();
+            MeshTransforms.Scale(small, 0.1);
+            MeshTransforms.Translate(small, new Vector3d(2, 0, 0));
+            DMesh3 m = Plus(FirstBox(), small);
+            MeshRobustRepair off = Refused(m, MeshRobustRepair.InputWraps.None), on = Refused(m);
+            Assert.False(off.Apply());
+            Assert.True(off.LostPartsSearched && off.LostParts.Count == 1);
+            Assert.True(on.Apply() && Thickened(on));
+            Assert.True(on.LostPartsSearched == false && on.LostParts.Count == 0);
+            Assert.True(new DMeshAABBTree3(on.Mesh, true).WindingNumber(new Vector3d(2, 0, 0)) > 0.5, "the small box is there");
         }
 
         // filled narrow space is no lost surface: the result that RepairLostSurface took stays, with its mark
