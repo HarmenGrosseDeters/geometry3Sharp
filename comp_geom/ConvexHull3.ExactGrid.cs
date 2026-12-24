@@ -403,8 +403,6 @@ namespace g3
             public void MakePlane(int a, int b, int c, out FacePlane plane) { plane = default(FacePlane); }
             public void MakePlanePts(Vector3d pa, Vector3d pb, Vector3d pc, out FacePlane plane) { plane = default(FacePlane); }
 
-            public int Side(ref FacePlane plane, int a, int b, int c, int p) => Orient3d(a, b, c, p);
-
             public int SidePt(ref FacePlane plane, int a, int b, int c, int p, Vector3d q, out double score)
             {
                 score = 0.0;

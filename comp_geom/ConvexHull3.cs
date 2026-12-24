@@ -251,8 +251,8 @@ namespace g3
                     preSorted = true;
                 } else {
                     workPts = scratch.Pts;
+                    workCount = removeRepeated(scratch, rawCount, ref hasOrigIdx);
                     workOrigIdx = hasOrigIdx ? scratch.OrigIdx : null;
-                    workCount = rawCount;
                     preSorted = false;
                 }
 
@@ -361,7 +361,7 @@ namespace g3
                         onBoundary = true;
                 }
             } else {
-                Index3i[] tris = HullTriangles;
+                Index3i[] tris = volumeTriangles;
                 for (int i = 0; i < tris.Length; ++i) {
                     Index3i t = tris[i];
                     int s = ExactPredicates.Orient3d(HullVertices[t.a], HullVertices[t.b], HullVertices[t.c], pn);
@@ -776,6 +776,7 @@ namespace g3
             public int[] OrigIdx = new int[64];
             public Vector3d[] Scaled = new Vector3d[64];
             public bool[] Used = new bool[64];
+            public int[] Table = new int[256];
             public readonly IndexedPoint[] SmallItems = new IndexedPoint[SmallPreSortLimit];
             public readonly double[] SmallXs = new double[SmallPreSortLimit];
 
@@ -821,6 +822,21 @@ namespace g3
                 else if (n > 0)
                     Array.Clear(Used, 0, n);
                 return Used;
+            }
+
+            // Zeroed hash table of a power of two size, at least twice n; not kept above 4 MaxKeptPoints.
+            public int[] TakeTable(int n)
+            {
+                int size = 256;
+                while (size < 2L * n && size < (1 << 30))
+                    size <<= 1;
+                if (size > 4 * MaxKeptPoints)
+                    return new int[size];
+                if (Table.Length < size)
+                    Table = new int[size];
+                else
+                    Array.Clear(Table, 0, size);
+                return Table;
             }
 
             static int growSize(int current, int needed)
@@ -1003,6 +1019,55 @@ namespace g3
             rawCount = count;
             eScale = maxExp == int.MinValue ? 0 : maxExp;
             return true;
+        }
+
+        // Removes repeated points in place and keeps the smallest original index of each, so that they cost no orientation tests.
+        // The order of the others stays. Returns the number of points left.
+        static int removeRepeated(HullScratch scratch, int n, ref bool hasOrigIdx)
+        {
+            Vector3d[] pts = scratch.Pts;
+            int[] idx = scratch.OrigIdx;
+            int[] table = scratch.TakeTable(n);     // position + 1 of the point, 0: free
+            int mask = 255;
+            while (mask + 1 < 2L * n && mask + 1 < (1 << 30))
+                mask = 2 * mask + 1;
+            bool given = hasOrigIdx;
+            int u = 0;
+            for (int i = 0; i < n; ++i) {
+                Vector3d p = pts[i];
+                ulong h;
+                unchecked {
+                    h = (ulong)BitConverter.DoubleToInt64Bits(p.x) * 0x9E3779B97F4A7C15UL;
+                    h = (h ^ (h >> 32) ^ (ulong)BitConverter.DoubleToInt64Bits(p.y)) * 0xC2B2AE3D27D4EB4FUL;
+                    h = (h ^ (h >> 32) ^ (ulong)BitConverter.DoubleToInt64Bits(p.z)) * 0x9E3779B97F4A7C15UL;
+                }
+                int slot = (int)(h >> 33) & mask;
+                int q;
+                while ((q = table[slot]) != 0) {
+                    Vector3d o = pts[q - 1];
+                    if (o.x == p.x && o.y == p.y && o.z == p.z)
+                        break;
+                    slot = (slot + 1) & mask;
+                }
+                if (q != 0) {
+                    if (!hasOrigIdx) {
+                        idx = scratch.EnsureOrigIdx(n);
+                        for (int k = 0; k < u; ++k)
+                            idx[k] = k;
+                        hasOrigIdx = true;
+                    }
+                    if (given && idx[i] < idx[q - 1])
+                        idx[q - 1] = idx[i];
+                    continue;
+                }
+                table[slot] = u + 1;
+                if (u != i)
+                    pts[u] = p;
+                if (hasOrigIdx)
+                    idx[u] = given ? idx[i] : i;
+                u++;
+            }
+            return u;
         }
 
         static void deduplicateAndSortSmall(
@@ -1466,7 +1531,6 @@ namespace g3
             // The plane of a face and the side of a point against it: the sign of Orient3d(a, b, c, p), counted as one call.
             void MakePlane(int a, int b, int c, out FacePlane plane);
             void MakePlanePts(Vector3d pa, Vector3d pb, Vector3d pc, out FacePlane plane);
-            int Side(ref FacePlane plane, int a, int b, int c, int p);
             int SidePt(ref FacePlane plane, int a, int b, int c, int p, Vector3d q, out double score);
             // The farthest of the points head, next[head], ... (-1 ends), all of them strictly outside of the face; ties: canonical IsBefore.
             int PickFarthestPoint(ref FacePlane plane, int fa, int fb, int fc, int head, int[] next);
@@ -1931,18 +1995,10 @@ namespace g3
                 makeFacePlane(pa, pb, pc, extent, out plane);
             }
 
+            // Direct face-side entry point retained for unit testing (SideOfAFace_EqualsOrient3d).
             public int Side(ref FacePlane plane, int a, int b, int c, int p)
             {
-                double d = Height(ref plane, p);
-                if (d < -plane.Bound) {
-                    countCall();
-                    return -1;
-                }
-                if (d > plane.Bound) {
-                    countCall();
-                    return 1;
-                }
-                return Orient3d(a, b, c, p);
+                return SidePt(ref plane, a, b, c, p, scaled[p], out _);
             }
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1964,25 +2020,11 @@ namespace g3
                 return s;
             }
 
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            double Height(ref FacePlane plane, int p)
-            {
-                Vector3d q = scaled[p];
-                return plane.Nx * (q.x - plane.Ax) + plane.Ny * (q.y - plane.Ay) + plane.Nz * (q.z - plane.Az);
-            }
-
+            // Required by IHullKernel (used by GridIntKernel where HasCachedFarthest is false);
+            // unreachable for DoubleKernel because RunQuickhull tracks the cached farthest point per face.
             public int PickFarthestPoint(ref FacePlane plane, int fa, int fb, int fc, int head, int[] next)
             {
-                int apex = -1;
-                double bestDist = -1.0;
-                for (int pi = head; pi >= 0; pi = next[pi]) {
-                    double score = Math.Max(Height(ref plane, pi), 0.0);
-                    if (score > bestDist || (score == bestDist && (apex < 0 || IsBefore(pi, apex)))) {
-                        bestDist = score;
-                        apex = pi;
-                    }
-                }
-                return apex;
+                throw new InvalidOperationException("DoubleKernel tracks cached farthest points; PickFarthestPoint is unreachable.");
             }
         }
 

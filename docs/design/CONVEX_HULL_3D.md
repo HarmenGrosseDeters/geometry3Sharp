@@ -46,17 +46,17 @@ Both double-precision inputs (`DoubleKernel`) and arbitrary-precision integer-gr
 run the same private generic method `RunQuickhull<TKernel>` (Barber, Dobkin & Huhdanpaa 1996) specialized
 over `where TKernel : struct, IHullKernel`:
 
-1. **Canonical collection and zero-sort Quickhull (`N > 64`):** Inputs validate finiteness (single branchless
-   `x - x` check with exact error-index fallback on invalid input), normalize `-0.0` to `+0.0`, and compute
-   `eScale` from the single maximum coordinate magnitude `maxAbs`. Small clouds (`N <= 64`) and `GridIntKernel`
-   pre-sort and deduplicate upfront; larger double-precision clouds (`N > 64`) skip full `O(N log N)` input
-   sorting and instead preserve identical canonical order by breaking all ties (initial simplex extremes, cached
-   farthest apex, and horizon cycle start) via `kernel.IsBefore` (exact `(x, y, z)`, then smallest original
-   index or mesh `vid`). Exact duplicates follow the same face transitions as their earliest copy and are
-   dropped (`Orient3d == 0`) as soon as that copy enters the hull.
+1. **Canonical collection, duplicate removal, and zero-sort Quickhull (`N > 64`):** Inputs validate finiteness
+   (single branchless `x - x` check with exact error-index fallback on invalid input), normalize `-0.0` to
+   `+0.0`, and compute `eScale` from the single maximum coordinate magnitude `maxAbs`. Small clouds (`N <= 64`)
+   and `GridIntKernel` pre-sort and deduplicate upfront; larger double-precision clouds (`N > 64`) remove
+   repeated points in place with a pooled open-addressed hash table (keeping the smallest original index or
+   mesh `vid`) so duplicates cost zero orientation tests, then skip full `O(N log N)` input sorting and
+   preserve identical canonical order by breaking all ties (initial simplex extremes, cached farthest apex,
+   and horizon cycle start) via `kernel.IsBefore`. Adversarial hash collisions can degrade deduplication to
+   quadratic (matching Quickhull's own worst case), while outputs never depend on hash-table order.
 2. **Initial simplex selection:** For `N <= 64`, `i0 = 0` and `i1 = n - 1` after sorting; for `N > 64`,
-   exact lexicographic min `i0` and max `i1` (breaking duplicates by smallest original index) are fused into
-   the `DoubleKernel` scaling pass. `i2` maximizes heuristic cross-product area squared subject to exact
+   exact lexicographic min `i0` and max `i1` are fused into the `DoubleKernel` scaling pass. `i2` maximizes heuristic cross-product area squared subject to exact
    non-collinearity (one exact check on the global maximum with exact fallback on collinear/underflow ties);
    `i3` maximizes heuristic tetrahedron volume subject to exact `Orient3d(i0, i1, i2, i) != 0` (same fast-path
    with exact fallback). If no such `i2` or `i3` exists, `Dimension` is reported as `0`, `1`, or `2` with
@@ -83,7 +83,7 @@ over `where TKernel : struct, IHullKernel`:
    canonicalized by an `O(V + F)` single-pass bucket sort on their rotated minimum vertex (`<= 32` uses
    `Array.Sort`). When all facets are triangles (`polyCount == 0`), `HullFacets` is materialized lazily on first
    access from the immutable triangle snapshot via `Interlocked.CompareExchange` (matching `Volume` and
-   `SurfaceArea`), and `PointLocation` reads `HullTriangles` directly without forcing allocation.
+   `SurfaceArea`), and `PointLocation` reads that immutable triangle snapshot directly without forcing allocation.
 
 ---
 
@@ -96,7 +96,7 @@ over `where TKernel : struct, IHullKernel`:
   `ExactPredicates.Orient2d` on `(x, y)`, `(y, z)`, `(z, x)` for collinearity) on the original unscaled
   `Vector3d` coordinates, so extreme mixed exponents (even where scaled heuristics underflow to `0.0`)
   keep exact signs.
-- **Plane filter:** `DoubleKernel.Side` first evaluates `n . (p - a)` on the scaled coordinates, `n = (b - a) x (c - a)`.
+- **Plane filter:** `DoubleKernel.SidePt` first evaluates `n . (p - a)` on the scaled coordinates, `n = (b - a) x (c - a)`.
   With `u = 2^-53`, `m1`, `m2` the largest components of `b - a` and `c - a`, and `E` the largest extent of
   the points: a component of `n` has two products with three rounding errors each and one subtraction,
   `8 u m1 m2`, over the three terms `24 u m1 m2 E`; the differences `p - a` add 6, the products 6 and the two

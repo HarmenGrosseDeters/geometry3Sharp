@@ -456,9 +456,12 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, locOn);
             Assert.Equal(1, locOut);
 
-            // Mutating caller's HullTriangles must not corrupt lazily materialized HullFacets.
+            // Mutating caller's HullTriangles must not corrupt PointLocation or lazily materialized HullFacets.
             Index3i saved0 = hull.HullTriangles[0];
             hull.HullTriangles[0] = new Index3i(0, 0, 0);
+            Assert.Equal(-1, hull.PointLocation(Vector3d.Zero));
+            Assert.Equal(0, hull.PointLocation(pts[0]));
+            Assert.Equal(1, hull.PointLocation(pts[0] * 1.1));
 
 #if NET
             long before1 = GC.GetAllocatedBytesForCurrentThread();
