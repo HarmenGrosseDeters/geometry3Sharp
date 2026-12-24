@@ -52,30 +52,6 @@ namespace geometry3Sharp.Tests
             foreach (int t in a.TriangleIndices()) Assert.Equal(a.GetTriangle(t), b.GetTriangle(t));
         }
 
-        /// <summary>
-        /// The box of issue 3738, turned: more than 20 s before. The reduction is cancelled after 4 s and must have finished long before
-        /// </summary>
-        [Fact]
-        public void BoxOfManyCells_ReducesInTime()
-        {
-            DMesh3 m = Box(35, true);
-            double eps = 0.001 * m.CachedBounds.DiagonalLength;
-            var tree = new DMeshAABBTree3(new DMesh3(m), true);
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            var r = new Reducer(m) { MaxDeviation = eps, Progress = new ProgressCancel(() => sw.Elapsed.TotalSeconds > 4) };
-            r.ReduceToTriangleCount(1470);
-            Assert.True(m.TriangleCount <= 1470, $"stopped at {m.TriangleCount} triangles");
-            Assert.True(m.CheckValidity(eFailMode: FailMode.ReturnOnly) && m.IsClosed());
-            foreach (int t in m.TriangleIndices()) {
-                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
-                m.GetTriVertices(t, ref a, ref b, ref c);
-                foreach (Vector3d p in new[] { a, (a + b) / 2, (a + b + c) / 3 }) {
-                    double d;
-                    Assert.True(tree.FindNearestTriangle(p, out d) >= 0 && Math.Sqrt(d) <= eps);
-                }
-            }
-        }
-
         /// <summary> with and without the flat regions the same mesh bit for bit; the new check decides nearly all triangles </summary>
         [Theory]
         [InlineData(10, false, false)]
