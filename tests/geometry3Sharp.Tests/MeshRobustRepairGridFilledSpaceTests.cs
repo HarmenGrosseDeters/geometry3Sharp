@@ -111,13 +111,15 @@ namespace geometry3Sharp.Tests
         }
 
         // a hollow space sealed in a body: the wrap would fill it, the grid keeps it
-        [Fact]
-        public void AWrapThatFillsAHollowSpace_IsNotTaken()
+        [Theory]
+        [InlineData(1.5)]
+        [InlineData(0.5)]       // (under the noise limit of the share: only the count of hollow spaces sees it)
+        public void AWrapThatFillsAHollowSpace_IsNotTaken(double half)
         {
             DMesh3 m = Attic();
             AxisAlignedBox3d b = m.CachedBounds;
             MeshEditor.Append(m, Box(b.Max.x + 1, 0, 0, b.Max.x + 5, 4, 4));
-            DMesh3 hollow = Box(b.Max.x + 1.5, 0.5, 0.5, b.Max.x + 4.5, 3.5, 3.5);
+            DMesh3 hollow = Box(b.Max.x + 3 - half, 2 - half, 2 - half, b.Max.x + 3 + half, 2 + half, 2 + half);
             hollow.ReverseOrientation();
             MeshEditor.Append(m, hollow);
             MeshRobustRepair off = Grid(m, MeshRobustRepair.InputWraps.None), on = Grid(m, MeshRobustRepair.InputWraps.GridFilledSpaces);
@@ -129,6 +131,37 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", on.InputWrapReason);
             Assert.False(Solid(on.Mesh, b.Max.x + 3, 2, 2), "the hollow space is there");
             Assert.Equal("", Invariance.Difference(off.Mesh, on.Mesh));
+        }
+
+        // a room with thick walls and an opening narrower than the wrap's ball has no inner shell and shows little sky: the grid keeps it, the wrap would fill it
+        [Theory]
+        [InlineData(0.1, false)]
+        [InlineData(1.5, true)]
+        public void AWrapThatFillsARoomWithASmallOpening_IsNotTaken(double window, bool taken)
+        {
+            DMesh3 room = Minus(Minus(Box(10, 0, 0, 14, 4, 4), Box(10.6, 0.6, 0.6, 13.4, 3.4, 3.4)), Box(9.5, 1.2, 1.2, 10.8, 1.2 + window, 1.2 + window));
+            DMesh3 m = Join(Attic(), room);
+            MeshRobustRepair off = Grid(m, MeshRobustRepair.InputWraps.None), on = Grid(m, MeshRobustRepair.InputWraps.GridFilledSpaces);
+            Assert.True(off.Apply(), off.ResultReason);
+            Assert.True(on.Apply(), on.ResultReason);
+            Assert.True(Solid(off.Mesh, 4, 3, 4.5) && !Solid(off.Mesh, 12, 2, 2));
+            Assert.True(on.PhaseMilliseconds.ContainsKey("surface.wrap"), "the wrap was tried");
+            Assert.Equal(taken ? MeshRobustRepair.InputWrapFilledSpace : "", on.InputWrapReason);
+            Assert.False(Solid(on.Mesh, 12, 2, 2), "the room is open");
+            if (taken == false)
+                Assert.Equal("", Invariance.Difference(off.Mesh, on.Mesh));
+        }
+
+        [Fact]
+        public void TheFilledShare_ParallelEqualsSerial()
+        {
+            DMesh3 solid = Box(10, 0, 0, 14, 4, 4), room = Minus(solid, Box(10.6, 0.6, 0.6, 13.4, 3.4, 3.4));
+            double share = MeshRobustRepairWrapVolume.FilledShare(room, room, solid);
+            Assert.InRange(share, 0.4, 0.55);       // (2.8^3 of 42 is 0.52, less the points near the walls)
+            Assert.Equal(share, MeshRobustRepairWrapVolume.FilledShare(room, room, solid, parallel: false));
+            Assert.Equal(0, MeshRobustRepairWrapVolume.FilledShare(room, room, room));
+            Assert.Equal(0, MeshRobustRepairWrapVolume.FilledShare(solid, room, solid));      // (solid in the file)
+            Assert.Equal(0, MeshRobustRepairWrapVolume.FilledShare(room, Box(10, 0, 0, 14, 4, 0.6), solid));      // (the result kept only the floor: no room to lose)
         }
 
         // only the grid step fills this way: a repair that filled the space itself stays

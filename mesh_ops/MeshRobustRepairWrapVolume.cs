@@ -108,6 +108,55 @@ namespace gs
             return solid > 0 ? lost / solid : double.NaN;
         }
 
+        /// <summary> the empty space of given that result keeps, closed in on nearly all sides by its surface, and wrap fills, as a share (0 or more) of the solid of result; NaN if that has none on the grid of points.
+        /// Places closer than the clearance of MeshRobustRepairFilledOpenings to the surface do not count: there it is the wrap's own thickness </summary>
+        internal static double FilledShare(DMesh3 given, DMesh3 result, DMesh3 wrap, bool parallel = true, int grid = Grid)
+        {
+            AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(given);
+            if (given.TriangleCount == 0 || result.TriangleCount == 0 || wrap.TriangleCount == 0)
+                return double.NaN;
+            DMeshAABBTree3 givenTree = tree(given, box.Center), resultTree = tree(result, box.Center), wrapTree = tree(wrap, box.Center);
+            double clearance = MeshRobustRepairFilledOpenings.MinClearance * box.DiagonalLength;
+            var rays = directions();
+            var solid = new int[grid];
+            var filled = new int[grid];
+            Action<int> slab = (i) => {
+                for (int j = 0; j < grid; ++j)
+                    for (int k = 0; k < grid; ++k) {
+                        // (each line elsewhere in its cell, as above)
+                        double u = LineU + k * Golden, v = LineV + j * Golden;
+                        Vector3d at = new Vector3d(i + 0.5, j + u - Math.Floor(u), k + v - Math.Floor(v)) / grid, size = box.Max - box.Min;
+                        Vector3d q = box.Min + new Vector3d(at.x * size.x, at.y * size.y, at.z * size.z);
+                        if (resultTree.FastWindingNumber(q) > 0.5)
+                            ++solid[i];
+                        else if (wrapTree.FastWindingNumber(q) > 0.5 && Math.Abs(givenTree.FastWindingNumber(q)) < 0.5
+                                 && givenTree.FindNearestTriangle(q, clearance) == DMesh3.InvalidID && closed_in(resultTree, q, rays))
+                            ++filled[i];
+                    }
+            };
+            if (parallel)
+                gParallel.ForEach(Interval1i.Range(grid), slab);
+            else
+                for (int i = 0; i < grid; ++i)
+                    slab(i);
+            int all = 0, lost = 0;
+            for (int i = 0; i < grid; ++i) {
+                all += solid[i];
+                lost += filled[i];
+            }
+            return all > 0 ? lost / (double)all : double.NaN;
+        }
+
+        // at most one in ten directions leaves (a place whose walls the result lost is not kept)
+        static bool closed_in(DMeshAABBTree3 tree, Vector3d q, Vector3d[] rays)
+        {
+            int free = 0;
+            foreach (Vector3d r in rays)
+                if (tree.FindNearestHitTriangle(new Ray3d(q, r)) == DMesh3.InvalidID && ++free > rays.Length / 10)
+                    return false;
+            return true;
+        }
+
         // the length of the piece around q of the line through q along an axis
         static double piece_length(DMeshAABBTree3 tree, Vector3d q, int axis, AxisAlignedBox3d box)
         {

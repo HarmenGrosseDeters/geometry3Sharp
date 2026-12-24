@@ -16,7 +16,7 @@ namespace gs
             /// <summary> these, and every file that the repair refuses, or whose result has lost surface or a body (OuterSurface, OpenSurface or Body in ResultLosses, measured for this also without MarkLostSurface), after the repair </summary>
             SurfaceFilesAndFailures,
             /// <summary> only a file whose large open space the grid step (Solidify) has filled, eg the attic under a roof of single sheets: FilledSpaceShare above FilledSpaceLimit, measured for this
-            /// also without MeasureFilledSpace. Taken only if the wrap fills none, loses no surface that the repair kept, and leaves out no solid (#3759). SurfaceFilesAndFailures includes this case </summary>
+            /// also without MeasureFilledSpace. Taken only if the wrap fills none, fills no room that the repair kept, and leaves out at most 1 % of the solid (#3759; a smaller body with a crack can become hollow). SurfaceFilesAndFailures includes this case </summary>
             GridFilledSpaces
         }
         /// <summary>
@@ -114,14 +114,15 @@ namespace gs
                 if (counts.Filled - counts.Thin > HollowSpacesFilled - ThinHollowSpacesFilled)
                     return false;
             }
-            if (CancelF())
+            // (a room with an opening narrower than the wrap's ball has no inner shell, and too few rays get out for the filled share)
+            if (MeshRobustRepairWrapVolume.FilledShare(given, Mesh, wrap.Mesh) > MaxSpaceFilledByWrap || CancelF())
                 return false;
             take_input_wrap(wrap, given, InputWrapFilledSpace);
             filledShare = wrapShare;
             return true;
         }
         // (the noise of the samples, as in RepairLostSurface)
-        internal const double MaxSolidLostByWrap = 0.01;
+        internal const double MaxSolidLostByWrap = 0.01, MaxSpaceFilledByWrap = 0.01;
 
         double filled_space_share(DMesh3 given, DMesh3 result)
         {
