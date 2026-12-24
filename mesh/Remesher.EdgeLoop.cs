@@ -174,6 +174,12 @@ namespace g3 {
                     goto abort_collapse;
                 }
 
+                // ... or would leave a separate part of the mesh on the other side of the surface, without a crossing (issue #3708)
+                if (PreventSelfIntersections && parts != null && parts.CollapseJumps(a, b, vNewPos, newRingBoxValid ? newRingBox : (AxisAlignedBox3d?)null)) {
+                    PartJumpsRefused++;
+                    goto abort_collapse;
+                }
+
                 if (MaxDeviation > 0 && collapse_leaves_band(a, b, vNewPos)) {
                     DeviationRejected++;
                     goto abort_collapse;
@@ -195,7 +201,7 @@ namespace g3 {
                     if (PartOfVertex != null && iCollapse < PartOfVertex.Length)
                         PartOfVertex[iCollapse] = -1;      // (the id can come back as any other vertex)
                     if (PreventSelfIntersections)
-                        update_triangle_grid_after_collapse(iKeep);
+                        update_triangle_grid_after_collapse(iKeep, t0, t1);
                     if (constraints != null) {
                         constraints.ClearEdgeConstraint(edgeID);
                         constraints.ClearEdgeConstraint(collapseInfo.eRemoved0);
@@ -269,6 +275,11 @@ namespace g3 {
 
                 if (bTryFlip && PreventSelfIntersections && flip_creates_intersection(a, b, c, d, t0, t1)) {
                     SelfIntersectionsRejected++;
+                    bTryFlip = false;
+                }
+
+                if (bTryFlip && PreventSelfIntersections && parts != null && parts.FlipJumps(a, b, c, d)) {
+                    PartJumpsRefused++;
                     bTryFlip = false;
                 }
 

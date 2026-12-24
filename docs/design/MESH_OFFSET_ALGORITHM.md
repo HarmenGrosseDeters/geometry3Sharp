@@ -379,6 +379,8 @@ else recurse on the 4 children (midpoints (l0+l1)/2 etc., 3 corner and 1 middle)
 
 **The first pass** runs every result triangle with `depth = MaxBandSplitDepth` and `tighten = -2`. A triangle fails (is "uncertified") if it does not reach `dev <= tol` everywhere. If none fails, `BandDeviation` is the largest `dev`.
 
+Once a part of the triangle has stopped as failing with the bound `b`, a part with `tol < dev <= b` is not split any more (#3147): the triangle fails in any case, and its number is the largest of its parts, which is at least `b`. All numbers and the list of failing triangles are the same as with the full split (`FailingTriangles_StopEarly_WithTheSameNumbers`).
+
 **Extra certification depth** (opt-in `ExtraCertifyDepth`, default 0; `extra = min(ExtraCertifyDepth, 12 - MaxBandSplitDepth)`, none if `MaxBandSplitDepth >= 12`): only if at most `64 + tris/50` triangles fail. Serially, in the order of `dev` descending (ties by index), a failing triangle is run again, its depth-0 leaves with `centre <= tol` are collected (any other failing leaf, or more than 8192, drops the triangle) and each is split `extra` more levels. All leaves within `tol` certifies the triangle; for a triangle that was not dropped and whose leaves were all done within the budget, the smaller (tighter) upper bound is kept. One `band_deviation` call spends at most 524,288 evaluations here; cancel stops it.
 
 **The lazy tightening** of the reported number (only the failing triangles):
@@ -459,6 +461,8 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
          missing  if y itself is a point of the offset surface and farther than tol from the result
          else split; at r <= h/128 (h/1024 where y is within tol) it stays open. A patch of r <= h/16 not farther than one known to be missing is left open too
   work limit: a block that has used 1024 patches for each of its first ones (about one is usual) splits only down to r <= h/16 from there on; cancelling is read every 1024 patches
+              the whole search: its blocks run in up to 64 turns; once 32 million patches, and one for each first one, are used, the blocks of the turns that follow split only down to h/16 too
+              (#3147: 700 million patches and 16 minutes on a mesh of needles, most of them on long rims just at the tolerance). Counted between the turns, so the same for every number of threads
   needle (its normal moves a point at |d| by more than h/2048): no face patches, its edges sweep the full circle, r grows by its height
   MissingBound = max(tol, distance of the missing and open centres + r)      (sd and the distance to the result are 1-Lipschitz)
   for F = 2, 4, 8 (from the factor of RefineUncertified on) while MissingBound > tol:
