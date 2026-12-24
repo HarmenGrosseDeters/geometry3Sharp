@@ -162,7 +162,9 @@ namespace g3
                 if (ReadInvariantCulture)
                     Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
 
+                int refused = refused_triangles();
                 var result = useReader.ReadFile(sFilename, MeshBuilder, options, on_warning);
+                report_refused_triangles(ref result, refused);
 
                 // restore culture
                 if (ReadInvariantCulture)
@@ -210,7 +212,9 @@ namespace g3
                 if (ReadInvariantCulture)
                     Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
 
+                int refused = refused_triangles();
                 var result = useReader.ReadFile(stream, MeshBuilder, options, on_warning);
+                report_refused_triangles(ref result, refused);
 
                 // restore culture
                 if (ReadInvariantCulture)
@@ -229,6 +233,23 @@ namespace g3
 
 
 
+
+
+        int refused_triangles()
+        {
+            return (MeshBuilder is DMesh3Builder b) ? b.RefusedTriangles : 0;
+        }
+
+        // a read that left triangles out must not look like a complete one: warning and result message say how many
+        void report_refused_triangles(ref IOReadResult result, int before)
+        {
+            int n = refused_triangles() - before;
+            if (n <= 0 || result.code != IOCode.Ok)
+                return;
+            string message = n + " triangles are missing from the mesh: a vertex can have at most 32766 triangles";
+            on_warning(message, null);
+            result.message = (result.message == "(no message)") ? message : result.message + "; " + message;
+        }
 
 
         /// <summary>
@@ -286,6 +307,7 @@ namespace g3
         /// to get it). Throws ArgumentOutOfRangeException if the file was read successfully but contains no mesh.
         /// Other meshes in the file (eg further 3MF build items, glTF nodes, STL solids) are discarded without any message:
         /// use <see cref="ReadMergedMesh(string)"/> for the whole file or <see cref="ReadMeshes(string)"/> to see how many there are.
+        /// Warnings are not returned either, eg that triangles are missing at the 32,766-per-vertex limit.
         /// </summary>
         static public DMesh3 ReadMesh(string sFilename)
         {

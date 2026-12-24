@@ -383,16 +383,14 @@ namespace g3
 
         protected virtual void BuildMesh(STLSolid solid, IMeshBuilder builder)
         {
-            if (RebuildStrategy == Strategy.AutoBestResult) {
-                DMesh3 result = BuildMesh_Auto(solid);
+            if (RebuildStrategy != Strategy.NoProcessing) {
+                refusedOfWeld = 0;
+                DMesh3 result = RebuildStrategy == Strategy.AutoBestResult ? BuildMesh_Auto(solid)
+                    : RebuildStrategy == Strategy.IdenticalVertexWeld ? BuildMesh_IdenticalWeld(solid) : BuildMesh_TolerantWeld(solid, WeldTolerance);
                 builder.AppendNewMesh(result);
-
-            } else if (RebuildStrategy == Strategy.IdenticalVertexWeld) {
-                DMesh3 result = BuildMesh_IdenticalWeld(solid);
-                builder.AppendNewMesh(result);
-            } else if (RebuildStrategy == Strategy.TolerantVertexWeld) {
-                DMesh3 result = BuildMesh_TolerantWeld(solid, WeldTolerance);
-                builder.AppendNewMesh(result);
+                // (the weld has a builder of its own)
+                if (builder is DMesh3Builder meshes)
+                    meshes.RefusedTriangles += refusedOfWeld;
             } else {
                 BuildMesh_NoMerge(solid, builder);
             }
@@ -438,6 +436,7 @@ namespace g3
         protected virtual DMesh3 BuildMesh_Auto(STLSolid solid)
         {
             DMesh3 fastWeldMesh = BuildMesh_IdenticalWeld(solid);
+            int refusedOfFastWeld = refusedOfWeld;
             int fastWeldMesh_bdryCount;
             if (check_for_cracks(fastWeldMesh, out fastWeldMesh_bdryCount, WeldTolerance)) {
                 DMesh3 tolWeldMesh = BuildMesh_TolerantWeld(solid, WeldTolerance);
@@ -454,8 +453,8 @@ namespace g3
                 if (tolWeldMesh_bdryCount < fastWeldMesh_bdryCount) {
                     restore_vanished_parts(solid, tolWeldMesh);
                     return tolWeldMesh;
-                } else
-                    return fastWeldMesh;
+                }
+                refusedOfWeld = refusedOfFastWeld;
 
             }
 
@@ -750,6 +749,9 @@ namespace g3
             return collapsedMinLongestEdge > 10 * WeldTolerance && collapsedArea < 1e-3 * area;
         }
 
+        // the triangles that the last weld could not add because a vertex had too many (DMesh3Builder.RefusedTriangles)
+        int refusedOfWeld = 0;
+
         void append_mapped_triangles(STLSolid solid, DMesh3Builder builder, int[] mapV)
         {
             collapsedMinLongestEdge = double.MaxValue;
@@ -776,6 +778,7 @@ namespace g3
                 }
                 builder.AppendTriangle(a, b, c);
             }
+            refusedOfWeld = builder.RefusedTriangles;
         }
 
 
