@@ -13,7 +13,7 @@ using gs;
 public sealed class FigureRig
 {
     // adjusted on the development figures, whose arms and hands differ from the body shares
-    const double HandLong = 0.095, ElbowAt = 0.52;
+    const double HandShare = 0.32, ElbowAt = 0.47, HipOfShoulder = 0.68;
     const double UpperArm = 0.186, Forearm = 0.146, AnkleUp = 0.055, NeckAbove = 0.04, TrunkShare = 0.65, KneeUp = 0.285, HipUp = 0.530, ShoulderUp = 0.818;
     public readonly Dictionary<string, Vector3d> Joints = new Dictionary<string, Vector3d>();
     public readonly List<string> Notes = new List<string>();
@@ -54,7 +54,7 @@ public sealed class FigureRig
         var armRings = new Dictionary<string, List<Ring>>();
         foreach (var (side, s) in new[] { ("Left", -1), ("Right", 1) }) {
             var feet = ends.Where(v => { var p = mesh.GetVertex(v); return p.z < z0 + 0.2 * h && s * (p.x - cx) > 0; }).ToList();
-            var hands = ends.Where(v => { var p = mesh.GetVertex(v); return p.z > z0 + 0.2 * h && p.z < z0 + 0.75 * h && s * (p.x - cx) > 0.08 * h; }).ToList();
+            var hands = ends.Where(v => { var p = mesh.GetVertex(v); return p.z > z0 + 0.2 * h && s * (p.x - cx) > 0.08 * h; }).ToList();
             if (feet.Count == 0) { Notes.Add(side + " foot end not found"); return false; }
             if (hands.Count == 0) { Notes.Add(side + " hand end not found"); return false; }
             tips[side + "Foot"] = feet.OrderByDescending(v => geo.Distance[v]).First();
@@ -68,12 +68,14 @@ public sealed class FigureRig
             armRings[side] = arm;
             Joints[side + "Shoulder"] = Shoulder(mesh, tree, arm, h, cx, s);
             var tip = mesh.GetVertex(tips[side + "Hand"]);
-            // the wrist is a waist of the arm near the hand, if the shape shows a clear one
-            Ring at = arm.OrderBy(r => Math.Abs(r.Centre.Distance(tip) - HandLong * h)).First();
-            var waists = Enumerable.Range(1, arm.Count - 2).Where(i => arm[i].S > 0.05 * h && arm[i].S < 0.14 * h
-                && arm[i].Length < arm[i - 1].Length && arm[i].Length < arm[i + 1].Length
-                && arm[i].Length < 0.9 * arm.Take(i).Max(r => r.Length)).ToList();
-            if (waists.Count > 0) at = arm[waists.OrderBy(i => arm[i].Length).First()];
+            // the wrist is a clear waist behind the hand, if the shape shows one; otherwise a share of the arm
+            double reach = tip.Distance(Joints[side + "Shoulder"]);
+            double From(Ring r) => r.Centre.Distance(tip) / reach;
+            Ring at = arm.OrderBy(r => Math.Abs(From(r) - HandShare)).First();
+            var waists = Enumerable.Range(2, Math.Max(0, arm.Count - 4)).Where(i => From(arm[i]) > 0.18 && From(arm[i]) < 0.5
+                && arm[i].Length <= arm[i - 1].Length && arm[i].Length <= arm[i + 1].Length
+                && arm[i].Length < 0.7 * arm.Take(i).Max(r => r.Length)).ToList();
+            if (waists.Count > 0) at = arm[waists[0]];
             Joints[side + "Wrist"] = at.Centre;
         }
         // an arm that touches the body joins it early and low: then the other side, mirrored, is the better one
@@ -150,9 +152,10 @@ public sealed class FigureRig
     {
         var tracks = new[] { new List<(double Z, Sections.Loop L)>(), new List<(double Z, Sections.Loop L)>() };
         bool covered = false;
+        int lobes = 0;
         double join = double.NaN, shell = double.PositiveInfinity;
         for (double q = 0.06; q < 0.6 && double.IsNaN(join) && !covered; q += 0.01) {
-            var loops = Sections.At(mesh, z0 + q * h).Where(c => c.Area > 5e-4 * h * h).ToList();
+            var loops = Sections.At(mesh, z0 + q * h, cx).Where(c => c.Area > 5e-4 * h * h).ToList();
             var now = new Sections.Loop[2];
             for (int k = 0; k < 2; k++) {
                 int s = k == 0 ? -1 : 1;
@@ -163,6 +166,8 @@ public sealed class FigureRig
                 } else {
                     var last = tracks[k][tracks[k].Count - 1].L;
                     var over = loops.Where(c => c.MinX < last.Centre.x && c.MaxX > last.Centre.x && c.MinY < last.Centre.y && c.MaxY > last.Centre.y).ToList();
+                    // out of a big shoe the leg starts anywhere above it
+                    if (over.Count == 0 && q < 0.2) over = loops.Where(c => s * (c.Centre.x - cx) > 0).OrderBy(c => c.Centre.Distance(last.Centre)).Take(1).ToList();
                     if (over.Count == 0) { covered = true; break; }
                     now[k] = over.OrderBy(c => Math.Abs(Math.Log(c.Area / last.Area))).First();
                 }
@@ -172,6 +177,8 @@ public sealed class FigureRig
             // one leg alone runs into something that reaches around both: a skirt
             if (!one && tracks[0].Count > 0 && (now[0].MaxX > now[1].Centre.x || now[1].MinX < now[0].Centre.x)) { covered = true; break; }
             if (one) {
+                // legs that only touch are still two lobes with a neck between them: go on until the middle is filled
+                if (now[0].Middle < 0.6 * (now[0].MaxY - now[0].MinY) && tracks[0].Count > 0) { lobes++; if (lobes < 25) continue; }
                 double before = tracks.Sum(t => t.Skip(t.Count - 4).Select(c => c.L.Area).DefaultIfEmpty(0).Max());
                 if (before == 0) { Notes.Add("no separate legs"); return false; }
                 // legs that end in the shell of a skirt around them are not a crotch either
@@ -184,9 +191,10 @@ public sealed class FigureRig
         // a boot top swells and shrinks again; a coat swells and stays
         int enters = int.MaxValue;
         foreach (var t in tracks)
-            for (int i = 4; i < t.Count; i++) {
-                double legArea = t[i - 4].L.Area;
-                if (t[i].L.Area > 1.6 * legArea && t.Skip(i).Min(c => c.L.Area) > 1.4 * legArea && i < t.Count - 4) { enters = Math.Min(enters, i - 4); break; }
+            for (int i = 2; i < t.Count; i++) {
+                double legArea = t[i - 2].L.Area;
+                if (t[i - 2].Z < z0 + 0.12 * h) continue; // a foot or an ankle, from which every leg widens
+                if (t[i].L.Area > 1.5 * legArea && t.Skip(i).Min(c => c.L.Area) > 1.4 * legArea && i < t.Count - 4) { enters = Math.Min(enters, i - 2); break; }
             }
         if (enters < int.MaxValue) {
             covered = true; join = double.NaN;
@@ -200,9 +208,9 @@ public sealed class FigureRig
             var t = tracks[k];
             var top = t[t.Count - 1].L;
             // the hip joint lies 0.4 leg widths above the crotch
-            double hipZ = double.IsNaN(join) ? z0 + (shoulderZ - z0) * (HipUp / ShoulderUp) : join + 0.4 * (top.MaxX - top.MinX);
+            double hipZ = double.IsNaN(join) ? z0 + (shoulderZ - z0) * HipOfShoulder : join + 0.4 * (top.MaxX - top.MinX);
             var hip = double.IsNaN(join) ? new Vector3d(cx + 0.75 * (top.Centre.x - cx), top.Centre.y, hipZ) : new Vector3d(top.Centre.x, top.Centre.y, hipZ);
-            var thin = t.Where(c => c.Z < z0 + 0.13 * h).OrderBy(c => c.L.Area).First().L;
+            var thin = t.Where(c => c.Z < z0 + 0.2 * h).OrderBy(c => c.L.Area).First().L;
             var ankle = new Vector3d(thin.Centre.x, thin.Centre.y, z0 + AnkleUp * h);
             var knee = (hip + ankle) * 0.5;
             if (knee.z <= t[t.Count - 1].Z) { var c = t.OrderBy(x => Math.Abs(x.Z - knee.z)).First().L.Centre; knee = new Vector3d(c.x, c.y, knee.z); }

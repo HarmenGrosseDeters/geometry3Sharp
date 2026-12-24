@@ -24,15 +24,21 @@ class Program
         var solid = new MeshWindingNumberSolidify(input) { Method = MeshWindingNumberSolidify.Methods.MarchingCubes, CellSize = h / 160 };
         if (!solid.Compute()) { Console.WriteLine("solidify failed " + solid.ResultReason); return 1; }
         var body = solid.Result;
-        var cc = new MeshConnectedComponents(body);
-        cc.FindConnectedT();
-        int components = cc.Count;
-        if (components > 1) body = new DSubmesh3(body, cc.Components[cc.LargestByCount].Indices).SubMesh;
+        body = Largest(body, out int components);
+        // clothes and limbs that are separate shells: when the largest piece is not the whole figure, close the gaps by a wrap
+        AxisAlignedBox3d whole = input.CachedBounds, piece = body.CachedBounds;
+        bool bridged = piece.Width < 0.95 * whole.Width || piece.Depth < 0.9 * whole.Depth;
+        if (bridged) {
+            var wrap = new MeshAlphaWrap(input) { Alpha = h / 60, Offset = h / 300 };
+            if (!wrap.Compute()) { Console.WriteLine("wrap failed"); return 1; }
+            body = Largest(wrap.Result, out components);
+        }
         long wrapped = clock.ElapsedMilliseconds;
 
         var rig = new FigureRig();
         bool ok = rig.Compute(body);
-        Console.WriteLine($"{Path.GetFileNameWithoutExtension(args[0])}: triangles {input.TriangleCount} -> {body.TriangleCount}, components {components}, solidify {wrapped} ms, total {clock.ElapsedMilliseconds} ms, {(ok ? "ok" : "FAILED")}; {string.Join("; ", rig.Notes)}");
+        Console.WriteLine($"{Path.GetFileNameWithoutExtension(args[0])}: triangles {input.TriangleCount} -> {body.TriangleCount}, components {components}{(bridged ? " wrapped" : "")}, solidify {wrapped} ms, total {clock.ElapsedMilliseconds} ms, {(ok ? "ok" : "FAILED")}; {string.Join("; ", rig.Notes)}");
+        if (args.Length > 2) File.WriteAllLines(args[2], rig.Joints.Select(j => $"{j.Key} {j.Value.x} {j.Value.y} {j.Value.z}"));
         if (args.Length < 2) return ok ? 0 : 1;
 
         var truth = File.ReadAllLines(args[1]).Select(l => l.Split(' ')).ToDictionary(f => f[0],
@@ -48,6 +54,14 @@ class Program
         }
         if (mine.Count > 0) Console.WriteLine($"  median {Median(mine):0.0} %  max {mine.Max():0.0} %   baseline median {Median(plain):0.0} %  max {plain.Max():0.0} %");
         return ok ? 0 : 1;
+    }
+
+    static DMesh3 Largest(DMesh3 mesh, out int count)
+    {
+        var cc = new MeshConnectedComponents(mesh);
+        cc.FindConnectedT();
+        count = cc.Count;
+        return count > 1 ? new DSubmesh3(mesh, cc.Components[cc.LargestByCount].Indices).SubMesh : mesh;
     }
 
     static double Median(List<double> v) { var s = v.OrderBy(x => x).ToList(); return (s[(s.Count - 1) / 2] + s[s.Count / 2]) / 2; }
