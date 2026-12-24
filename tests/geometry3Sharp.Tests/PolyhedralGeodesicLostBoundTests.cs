@@ -59,7 +59,7 @@ namespace geometry3Sharp.Tests
         public void VertexThatForgotAWindow_IsWithinItsBoundAndTheLostOne()
         {
             foreach (var (m, source) in new[] { (Box(), 0), (LargeBox(), 2) }) {
-                Judged now = Judge(m, source), before = Judge(m, source, g => g.CountLost = false);
+                Judged now = Judge(m, source, g => g.UseReserve = false), before = Judge(m, source, g => g.CountLost = g.UseReserve = false);
                 Assert.True(now.Excess > 1e-10, $"{now.Excess:E2}"); Assert.True(Lost(now) > now.Excess); Assert.Equal(0, before.Run.LostBound);
                 Assert.True(now.Run.MaxErrorBound >= before.Run.MaxErrorBound + now.Run.LostBound); Assert.True(now.Run.MaxErrorBound <= 1e-4 * m.CachedBounds.MaxDim);
                 Assert.Equal(before.Run.Distance.Select(BitConverter.DoubleToInt64Bits), now.Run.Distance.Select(BitConverter.DoubleToInt64Bits)); Assert.Equal(before.Run.Windows, now.Run.Windows);
@@ -85,7 +85,7 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(0, 0, 1.4299021202106961E-07)]
         [InlineData(1, 2, 2.7585994112926213E-07)]
-        [InlineData(1, 31, 4.249255210725349E-06)]          // (the sum: the rounds do not settle)
+        [InlineData(1, 31, 4.2492561587947224E-06)]          // (the sum: the rounds do not settle)
         [InlineData(2, 3, 4.90004407292165E-13)]
         public void LostBound_IsPinned(int mesh, int source, double expected)
         {
@@ -129,9 +129,9 @@ namespace geometry3Sharp.Tests
         // the sums over the runs from every vertex
         [Theory]
         [InlineData(0, 2.1153748702061168E-06, 11)]
-        [InlineData(1, 3.0644816635131656E-05, 34)]
+        [InlineData(1, 3.0846353807620675E-05, 34)]
         [InlineData(2, 2.6750211003782348E-11, 56)]
-        [InlineData(3, 0.00021922745666253397, 35)]
+        [InlineData(3, 0.00022228996909386741, 35)]
         public void LostBound_FromEverySource_IsPinned(int mesh, double expected, int runs)
         {
             DMesh3 m = mesh == 0 ? Box() : mesh == 1 ? LargeBox() : mesh == 2 ? Dented(4) : Bent(); double sum = 0; int count = 0;
@@ -200,6 +200,74 @@ namespace geometry3Sharp.Tests
             var check = Run(true, 3); Assert.NotNull(check.LastCheck); Assert.False(check.Proven); Assert.True(check.LostBound > limit, $"{check.LostBound}"); Assert.True(check.MaxErrorBound < 0.1 * limit, $"{check.MaxErrorBound} {limit}");
             double stated = Run(false, 3).MaxErrorBound; Assert.InRange(stated, limit * (1 - 1e-12), limit * (1 + 1e-12));
             Assert.Equal(plain.Distance, check.Distance);
+        }
+
+        // a folded sheet, symmetric up to 1e-5. Every value offered to vertex 9 is 5e-5 too long and its bound does not say so. In a tie of that size the pruning took the window that covers
+        // vertex 9's far side, and nothing else covered it: a vertex was too long by the size of the sheet. The reserve holds the window
+        [Fact]
+        public void NearTie_DoesNotCostTheCoveringWindow()
+        {
+            DMesh3 m = Mesh(new[] { (0.0, 0.0, 2.0), (0, 1, 2), (0, 2, 2), (0, 3, 2), (1, 0, 1), (1, 1, 0.8), (1, 2, 0.8), (1, 3, 1), (2.000027, 0, 3E-05), (2.00004, 1, 0), (2, 2, -4.4E-05), (2.00002, 3, -5E-05), (3, 0, 1), (3, 1, 0.8), (3, 2, 0.8), (3, 3, 1) },
+                new[] { (0, 4, 1), (1, 4, 5), (2, 5, 6), (3, 6, 7), (4, 8, 5), (5, 8, 9), (5, 9, 6), (6, 9, 10), (6, 10, 11), (6, 11, 7), (8, 12, 9), (9, 12, 13), (9, 13, 10), (10, 13, 14), (10, 14, 11), (11, 14, 15) });
+            var truth = new PolyhedralGeodesicDistance(m); Assert.Equal(Ok, truth.Compute(new[] { 8 }));
+            foreach (bool reserve in new[] { false, true }) {
+                double[] d = null, cov = null; double scale = 0; var plant = new double[16]; plant[9] = 5e-5;
+                var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, UseReserve = reserve, PlantedError = plant };
+                g.AroundLimit = (after, x, xi, c) => { if (after) { d = (double[])x.Clone(); cov = (double[])c.Clone(); scale = m.GetVertex(8).Distance(m.GetVertex(12)) / x[12]; } };
+                g.Compute(new[] { 8 }); double excess = m.VertexIndices().Max(v => (d[v] - cov[v]) * scale - truth.Distance[v]) - g.LostBound;
+                if (reserve) { Assert.True(excess <= 1e-9, $"{excess}"); Assert.Equal(0, g.OpenLosses); } else Assert.True(excess > 0.9, $"{excess}");
+            }
+        }
+
+        // every place that cuts a window records the reserve it was cut with: a pin of the counts, since one forgotten place rarely changes a result
+        [Fact]
+        public void EveryCutOfAWindow_IsRecorded()
+        {
+            var cuts = new[] { Box(), LargeBox(), Dented(4), Bent() }.Select(m => { var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(Ok, g.Compute(new[] { 0 })); return g.NotedCuts; }).ToArray();
+            Assert.Equal(new long[] { 136, 701, 687, 495 }, cuts);
+        }
+
+        // a loss found after the windows were cut: the run is repeated with the losses known, on the same instance as on a new one, also for sources that can be read only once
+        [Fact]
+        public void LossFoundLate_RepeatsTheRun()
+        {
+            int repeated = 0, limited = 0;
+            foreach (var m in new[] { Box(), LargeBox(), Dented(4), Bent() }) {
+                var again = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
+                foreach (int source in m.VertexIndices()) {
+                    if (again.Compute(new[] { source }) != Ok) continue;
+                    Assert.Equal(0, again.OpenLosses); if (again.RepeatedRuns == 0) continue; ++repeated;
+                    var once = new System.Collections.Generic.Queue<int>(new[] { source }); System.Collections.Generic.IEnumerable<int> Read() { while (once.Count > 0) yield return once.Dequeue(); }
+                    var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(Ok, g.Compute(Read()));
+                    Assert.Equal(g.Distance.Select(BitConverter.DoubleToInt64Bits), again.Distance.Select(BitConverter.DoubleToInt64Bits)); Assert.Equal((g.MaxErrorBound, g.Windows, g.RepeatedRuns), (again.MaxErrorBound, again.Windows, again.RepeatedRuns));
+
+                    // not repeated: the sum proves nothing, so the limit is stated, or what the second attempt shows
+                    double limit = 1e-4 * m.CachedBounds.MaxDim; var first = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, RepeatForLosses = false };
+                    Assert.Equal(Ok, first.Compute(new[] { source })); Assert.True(first.OpenLosses > 0); Assert.InRange(first.MaxErrorBound, limit * (1 - 1e-12), limit * (1 + 1e-12));
+                    var check = new PolyhedralGeodesicDistance(m) { RepeatForLosses = false }; Assert.Equal(Ok, check.Compute(new[] { source })); Assert.True(check.Proven || check.LastCheck != null); Assert.True(check.MaxErrorBound < 0.1 * limit, $"{check.MaxErrorBound}");
+
+                    // a repeated run that ends at the window limit: the first one stands
+                    if (g.Windows <= first.Windows) continue; ++limited;
+                    var little = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = first.Windows }; Assert.Equal(Ok, little.Compute(new[] { source }));
+                    Assert.Equal(first.Distance.Select(BitConverter.DoubleToInt64Bits), little.Distance.Select(BitConverter.DoubleToInt64Bits)); Assert.True(little.OpenLosses > 0 && little.RepeatedRuns > 1); Assert.Equal(first.MaxErrorBound, little.MaxErrorBound);
+                }
+            }
+            Assert.Equal((52, 38), (repeated, limited));
+        }
+
+        // the second attempt's bounds belong to one run: a later run on the same instance, which it does not check, may not use them
+        [Fact]
+        public void ProofOfOneRun_IsNotUsedForTheNext()
+        {
+            DMesh3 m = Dented(4); double limit = 1e-4 * m.CachedBounds.MaxDim;
+            var g = new PolyhedralGeodesicDistance(m) { EmissionLog = new System.Collections.Generic.List<(int, double, double, double, double, double)>() };
+            g.AroundLimit = (after, d, xi, cov) => {
+                if (after) return; int far = m.VertexIndices().OrderByDescending(v => d[v]).First(), at = g.EmissionLog.Select(x => x.Vertex).First(v => v != 3 && m.FindEdge(v, 3) >= 0);
+                cov[at] += 3e-4 * d[far];
+            };
+            Assert.Equal(Ok, g.Compute(new[] { 3 })); Assert.True(g.MaxErrorBound < 0.1 * limit);
+            g.SecondAttempt = false; g.EmissionLog.Clear();
+            Assert.Equal(Ok, g.Compute(new[] { 3 })); Assert.InRange(g.MaxErrorBound, limit * (1 - 1e-12), limit * (1 + 1e-12));
         }
 
         [Theory]

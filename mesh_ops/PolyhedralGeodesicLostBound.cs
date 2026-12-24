@@ -47,12 +47,63 @@ namespace g3
                     if (x > loss[o.To] && CanPrecede(o.From, o.To, loss[o.From])) { loss[o.To] = x; changed = true; }
                 }
             }
-            if (changed) return SumOfLosses(offers);
+            if (changed) { double all = SumOfLosses(offers); for (int v = 0; v < n; ++v) loss[v] = all; CompareReserve(loss); return all; }
+            CompareReserve(loss);
 
             double worst = 0;
             foreach (double x in loss) worst = Math.Max(worst, x);
             foreach (Offer o in offers) if (kind[o.To] != 1 && CanPrecede(o.From, o.To, loss[o.From])) worst = Math.Max(worst, ExactInterval.Up(loss[o.From] + o.Extra));
             return worst;
+        }
+
+        // ---- the reserve of the pruning (A.18, "The near tie")
+        // A window of v carries a Cover that is short by the loss of v. So the pruning drops it only where it is worse by a reserve more: twice the loss of v known by then, and a little for one that
+        // shows later. After the run the final losses are compared with the smallest reserve a window of v was cut with. Where one is larger, the run is repeated with the losses known from the start
+
+        internal const double LeastReserve = 1e-10;             // of the extent
+        internal bool UseReserve { get; set; } = true;          // (for the tests)
+        internal bool RepeatForLosses { get; set; } = true;     // (for the tests)
+        internal long NotedCuts { get; private set; }           // (for the tests)
+        internal double[] PlantedError { get; set; }            // (for the tests: per vertex, of the extent: every value offered to the vertex is too long by this, and its own bound does not say so)
+        internal int OpenLosses { get; private set; }           // vertices with a loss above the reserve in the last run
+        internal int RepeatedRuns { get; private set; }         // (diagnostics)
+        double[] lossSoFar, cutWithin, lossBefore, lossFound;
+
+        void StartReserve(int n)
+        {
+            lossSoFar = lossBefore != null ? (double[])lossBefore.Clone() : new double[n]; cutWithin = new double[n]; lossFound = null; OpenLosses = 0; NotedCuts = 0;
+            for (int v = 0; v < n; ++v) cutWithin[v] = double.PositiveInfinity;
+        }
+
+        double Reserve(int origin) => UseReserve ? LeastReserve * extent + 2 * lossSoFar[origin] : 0;
+
+        void NoteCut(int origin) { ++NotedCuts; double r = Reserve(origin); if (r < cutWithin[origin]) cutWithin[origin] = r; }
+
+        // as an Offer: what a candidate for v shows about the loss of v, with the loss of its origin so far. (An estimate only: CompareReserve decides)
+        void NoteLoss(int v, double d, double cover, int origin)
+        {
+            if (origin < 0 || !UseReserve) return;
+            double x = lossSoFar[origin] + (cover - (d - dist[v])) - (HasEmitted(v) ? sent[v] : cov[v]);
+            if (x > lossSoFar[v]) lossSoFar[v] = x;
+        }
+
+        void CompareReserve(double[] loss)
+        {
+            lossFound = loss;
+            if (UseReserve) for (int v = 0; v < loss.Length; ++v) if (HasEmitted(v) && loss[v] > cutWithin[v]) ++OpenLosses;
+        }
+
+        // Ok runs with a loss above the reserve again, with the losses found. If such a run does not finish, the first one stands, and its error is not proven by its own bounds
+        void CloseReserve(List<int> sourceVertices)
+        {
+            if (UseReserve && RepeatForLosses && Status == PolyhedralGeodesicStatus.Ok && OpenLosses > 0) RunAgain(sourceVertices, lossFound);
+            if (RepeatedRuns > 0 && Status != PolyhedralGeodesicStatus.Ok && Status != PolyhedralGeodesicStatus.Cancelled) RunAgain(sourceVertices, null);
+        }
+
+        void RunAgain(List<int> sourceVertices, double[] losses)
+        {
+            ForgetRun(Mesh.MaxVertexID); EmissionLog?.Clear(); JoinLog?.Clear();
+            lossBefore = losses; ++RepeatedRuns; Status = Run(sourceVertices);
         }
 
         bool HasEmitted(int v) => kind[v] == 1 && emitted[v] < double.PositiveInfinity;
@@ -100,7 +151,7 @@ namespace g3
 
         internal static double ErrorBetween(double d, double lower, double upper) => ExactInterval.Up(Math.Max(d - lower, upper - d));
 
-        internal bool FirstRunIsUncertain => Down(MaxErrorBound) + lost > BoundLimit * extent;
+        internal bool FirstRunIsUncertain => OpenLosses > 0 || Down(MaxErrorBound) + lost > BoundLimit * extent;
 
         // The error stated for a first run: its own bound and what was lost, or less where the second attempt has bounds. Never above BoundLimit of the extent: where neither shows that,
         // the limit is stated (only next to needle triangles; in no run compared with proven distances was the error above the run's own bound since #3424)

@@ -137,7 +137,7 @@ namespace geometry3Sharp.Tests
             double[] xs = { 0, 0.8787700850417699, 1.3013411138678628, 1.3013411158245096 }, ys = { 0, 1.0510194223146045, 1.48782134274385 };
             DMesh3 m = Mesh(ys.SelectMany(y => xs.Select(x => new Vector3d(x, y, 0))).ToArray(),
                 "0 1 5,0 5 4,1 2 6,1 6 5,2 3 7,2 7 6,4 5 9,4 9 8,5 6 10,5 10 9,6 7 11,6 11 10");
-            var g = new PolyhedralGeodesicDistance(m);
+            var g = new PolyhedralGeodesicDistance(m) { UseReserve = false };      // (the windows of this rule alone)
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { source }));
             Assert.Equal(windows, g.Windows);
         }
