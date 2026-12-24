@@ -39,7 +39,9 @@ static partial class Program
         row["repair_iou"] = repair.RepairVolumeIoU;
         foreach (var kv in repair.PhaseMilliseconds) row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
         DMesh3 result = repair.Mesh;
-        if (repair.ResolvedOpenInput) CompareLostParts(mesh, repair, ok);
+        // (PR 3677, this branch only: what the put-back of lost bodies did, against the repair without it)
+        row["bodies_back"] = repair.BodiesPutBack; row["bodies_lost"] = repair.BodiesLost;
+        if (repair.ResolvedOpenInput || repair.BodiesPutBack > 0) CompareLostParts(mesh, repair, ok);
         row["losses"] = repair.ResultLosses.ToString(); row["acted"] = repair.ResolvedOpenInput;
         row["tris_out"] = result?.TriangleCount ?? 0;
         if (s > 20) Defect("apply_over_20s", s);
@@ -52,6 +54,8 @@ static partial class Program
     static void CompareLostParts(DMesh3 mesh, MeshRobustRepair on, bool okOn)
     {
         var off = new MeshRobustRepair(new DMesh3(mesh));
+        if (on.BodiesPutBack > 0)
+            typeof(MeshRobustRepair).GetField("NoBodiesPutBack", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(off, true);
         var sw = Stopwatch.StartNew();
         bool okOff = off.Apply();
         row["off_ms"] = sw.ElapsedMilliseconds;
