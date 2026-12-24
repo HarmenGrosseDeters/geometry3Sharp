@@ -205,24 +205,32 @@ namespace gs
             return false;
         }
 
-        /// <summary> KeepExactOnLoss: the share of OpenSpace up to which it does not count against a kept result (made-up shapes: from 0.055 on with a filled hollow space, but up to 0.13 in 4 of some 180 better results) </summary>
+        // each triangle once: the winding number in a hollow space whose wall is stored twice is about -1, as in a part that is inside out.
+        static DMesh3 without_repeats(DMesh3 given)
+        {
+            if (MeshRobustRepairRepeats.HasRepeats(given) == false)
+                return given;
+            var once = new DMesh3(given);
+            MeshRobustRepairRepeats.Drop(once);
+            return once;
+        }
+
+        /// <summary> KeepExactOnLoss: the share of OpenSpace up to which it does not count against a kept result (made-up shapes: from 0.059 on with a filled hollow space; one of 180 better results, too, has 0.052) </summary>
         internal const double MaxOpen = 0.05;
-        // (in a hollow space whose wall is stored twice for the most part, beside a part that is inside out, the winding number is some -0.6 to -0.8)
-        const double OpenFrom = -0.9, OpenTo = 0.5;
         /// <summary>
-        /// KeepExactOnLoss: the solid of the result that fallback does not have, where the winding number of the input decides nothing (OpenFrom to OpenTo, signed so that a solid has a positive one) and its surface is not near (as in FillsEmpty): a hollow space with a badly
+        /// KeepExactOnLoss: the solid of the result that fallback does not have, where the winding number of the input decides nothing (between -1/2 and 1/2) and its surface is not near (as in FillsEmpty): a hollow space with a badly
         /// damaged wall, or an opening closed another way. The share of the result's solid, and the largest share of one of its parts
         /// </summary>
         internal static double OpenSpace(DMesh3 given, DMesh3 result, DMesh3 fallback, double tolerance, out double largest)
         {
-            var tree = new DMeshAABBTree3(given, true);
+            var tree = new DMeshAABBTree3(without_repeats(given), true);
             tree.FastWindingNumber(Vector3d.Zero);
             Func<Vector3d, bool> inResult = MeshRepairMetrics.SolidInside(result), inFallback = MeshRepairMetrics.SolidInside(fallback);
             var boxes = new List<AxisAlignedBox3d>() { MeshRepairMetrics.TriangleBounds(result) };
             List<AxisAlignedBox3d> parts = part_bounds(result);
             if (parts.Count > 1)
                 boxes.AddRange(parts);
-            double whole = 0, sign = RunsInward(given) ? -1 : 1;
+            double whole = 0;
             largest = 0;
             for (int k = 0; k < boxes.Count; ++k) {
                 Vector3d[] p = points_in(boxes[k], k == 0 ? Points / 4 : PartPoints, 1 + k);
@@ -232,8 +240,7 @@ namespace gs
                     solid[i] = inResult(p[i]);
                     if (solid[i] == false || inFallback(p[i]))
                         return;
-                    double w = sign * tree.FastWindingNumber(p[i]);
-                    open[i] = w > OpenFrom && w < OpenTo && (tolerance > 0 == false || tree.FindNearestTriangle(p[i], WallShare * tolerance) == DMesh3.InvalidID);
+                    open[i] = Math.Abs(tree.FastWindingNumber(p[i])) < 0.5 && (tolerance > 0 == false || tree.FindNearestTriangle(p[i], WallShare * tolerance) == DMesh3.InvalidID);
                 });
                 int n = solid.Count(b => b), o = open.Count(b => b);
                 double share = o >= MinPoints ? o / (double)n : 0;

@@ -158,9 +158,10 @@ namespace geometry3Sharp.Tests
         [InlineData(126, 0.84)]     // a part that is inside out, with holes: not taken for a hollow space
         [InlineData(435, 0.80)]
         [InlineData(124, 0.99)]     // the first reading keeps an exact result, and the second one's is that of the grid: better than what the kept one replaced, but worse than it
-        [InlineData(172, 0.80)]     // (0.84 with the kept one: 6 % of its solid lies where the input decides nothing, which here is right and in a hollow space whose wall is stored twice is not)
+        [InlineData(172, 0.80)]     // (0.84 with the kept one: 5.2 % of its solid lies where the input decides nothing, the limit is 5 %)
         [InlineData(319, 0.96)]     // the exact result has more surface that is not the input's than the grid's result, and would be the worse one (0.91, 0.93)
         [InlineData(77, 0.96)]
+        [InlineData(384, 0.6)]      // the exact result lacks nine tenths of what the grid's lacks, and is worse (0.35): at most half as much is taken
         public void DamagedShape_IsAsGoodAsWithoutTheOption(int seed, double minIoU)
         {
             List<(DMesh3 outer, DMesh3 hollow)> shapes;
@@ -241,10 +242,12 @@ namespace geometry3Sharp.Tests
         [InlineData(8, 0.35, 0.05)]
         [InlineData(10, 0.35, 0.05)]     // (the second reading lacks 1.2 % of the surface, the kept one 0.9 %)
         [InlineData(33, 0.35, 0.06)]
-        // most of the wall stored twice: -0.6 to -0.8 in the hollow space
+        // most of the wall stored twice, or all of it: -0.6 to -1 in the hollow space, as in a part that is inside out
         [InlineData(11, 0.7, 0.02)]
         [InlineData(40, 0.7, 0.05)]
         [InlineData(62, 0.7, 0.04)]
+        [InlineData(5, 1, 0.02)]
+        [InlineData(14, 1, 0.04)]
         public void HollowBox_WithAnInsideOutBoxOverItsCorner_StaysHollow(int seed, double twice, double mostWrong)
         {
             MeshRobustRepair r = RepairAt32(CornerBoxes(seed, twice, out Func<Vector3d, bool> solid, out DMesh3 bounds));
@@ -286,7 +289,7 @@ namespace geometry3Sharp.Tests
         public void OpenSpace_IsWhatTheResultFillsAndTheFallbackLeaves()
         {
             Vector3d at = new Vector3d(20, 0, 0);
-            DMesh3 large = Box(Vector3d.Zero, 10), wall = Box(at, 0.8);
+            DMesh3 large = Box(Vector3d.Zero, 10), wall = Box(at, 0.8, 10);
             wall.ReverseOrientation();
             DMesh3 filled = Joined(large, Box(at, 1)), hollow = Joined(large, Box(at, 1), wall);
             // half of the small box is hollow: hardly anything of the whole, but half of that part
@@ -298,16 +301,14 @@ namespace geometry3Sharp.Tests
             turned.ReverseOrientation();
             Assert.Equal(whole, MeshRobustRepairLoss.OpenSpace(turned, filled, hollow, 0.1, out double largestTurned));
             Assert.Equal(largest, largestTurned);
-            // -0.7 there (most of the wall twice), and +0.7 with the input turned: open. At -1 it is a part that is inside out
+            // most of the wall stored twice, or all of it: -0.7 or -1 there, and the other sign with the input turned
             foreach (double times in new[] { 0.7, 1.0 }) {
-                DMesh3 twice = Joined(large, Box(at, 1), wall), more = Box(at, 0.8, 10);
-                more.ReverseOrientation();
-                MeshEditor.Append(twice, times < 1 ? Torn(more, 1 - times, 3) : more);
+                DMesh3 twice = Joined(large, Box(at, 1), wall, times < 1 ? Torn(wall, 1 - times, 3) : wall);
                 MeshRobustRepairLoss.OpenSpace(twice, filled, hollow, 0.1, out double open);
                 twice.ReverseOrientation();
                 MeshRobustRepairLoss.OpenSpace(twice, filled, hollow, 0.1, out double openTurned);
                 Assert.Equal(open, openTurned);
-                Assert.True(times < 1 ? open > 0.4 : open < 0.1, times + ": " + open);
+                Assert.True(open > 0.4, times + ": " + open);
             }
             // nothing where the fallback fills it as well, and nothing within a quarter of the tolerance of the surface: a wall that the grid lost
             MeshRobustRepairLoss.OpenSpace(hollow, filled, filled, 0.1, out largest);
