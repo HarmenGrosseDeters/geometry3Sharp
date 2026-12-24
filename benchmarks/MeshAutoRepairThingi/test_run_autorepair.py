@@ -33,19 +33,25 @@ def _clean_judge_rec(**overrides):
         "out_si_capped": False,
         "hd_in_to_out_rel": 1e-6,
         "hd_out_to_in_rel": 1e-6,
+        "hd_out_to_in_outside_holes_rel": 1e-6,
+        "hd_out_to_in_excess_rel": 0.0,
         "hd_sym_rel": 1e-6,
         "wn_iou_valid": True,
         "wn_iou": 0.995,
+        "lost_comp_count": 0,
+        "lost_comp_area_frac": 0.0,
+        "invented_comp_count": 0,
+        "invented_comp_area_frac": 0.0,
     }
     rec.update(overrides)
     return rec
 
 
 class TestRunAutoRepair(unittest.TestCase):
-    def test_selfcheck_canary_and_15_planted(self):
+    def test_selfcheck_canary_and_21_planted(self):
         res = ra.run_selfcheck()
         self.assertTrue(res["selftest_ok"])
-        self.assertEqual(res["planted_count"], 15)
+        self.assertEqual(res["planted_count"], 21)
         for mode in ra.MODES:
             self.assertEqual(res["canary"][mode]["verdict"], "right")
 
@@ -88,8 +94,12 @@ class TestRunAutoRepair(unittest.TestCase):
         self.assertEqual(ra.classify_autorepair_verdict(drv, _clean_judge_rec(out_degen_tris=1))[0], "wrong_degenerate")
         self.assertEqual(ra.classify_autorepair_verdict(drv, _clean_judge_rec(hd_in_to_out_rel=0.025))[0], "wrong_shape")
         self.assertEqual(ra.classify_autorepair_verdict(drv, _clean_judge_rec(hd_out_to_in_rel=0.025))[0], "wrong_shape")
+        self.assertEqual(ra.classify_autorepair_verdict(drv, _clean_judge_rec(hd_out_to_in_outside_holes_rel=0.025))[0], "wrong_shape")
+        self.assertEqual(ra.classify_autorepair_verdict(drv, _clean_judge_rec(hd_out_to_in_excess_rel=0.005))[0], "wrong_shape")
         self.assertEqual(ra.classify_autorepair_verdict(drv, _clean_judge_rec(wn_iou=0.85))[0], "wrong_shape")
-        # Open input allows fill up to 0.55 * hole_diag / in_diag, but rejects beyond
+        self.assertEqual(ra.classify_autorepair_verdict(drv, _clean_judge_rec(lost_comp_area_frac=0.005))[0], "wrong_shape")
+        self.assertEqual(ra.classify_autorepair_verdict(drv, _clean_judge_rec(invented_comp_area_frac=0.005))[0], "wrong_shape")
+        # Open input allows fill up to 0.55 * hole_diag / in_diag INSIDE the hole, but rejects outside or beyond
         self.assertEqual(
             ra.classify_autorepair_verdict(
                 drv, _clean_judge_rec(in_max_bdr_comp_diag=0.5, in_diag=1.0, hd_out_to_in_rel=0.20)
@@ -98,10 +108,31 @@ class TestRunAutoRepair(unittest.TestCase):
         )
         self.assertEqual(
             ra.classify_autorepair_verdict(
+                drv, _clean_judge_rec(in_max_bdr_comp_diag=0.5, in_diag=1.0, hd_out_to_in_rel=0.20, hd_out_to_in_outside_holes_rel=0.05)
+            )[0],
+            "wrong_shape",
+        )
+        self.assertEqual(
+            ra.classify_autorepair_verdict(
                 drv, _clean_judge_rec(in_max_bdr_comp_diag=0.5, in_diag=1.0, hd_out_to_in_rel=0.35)
             )[0],
             "wrong_shape",
         )
+
+    def test_classify_shape_only_independent_of_earlier_verdicts(self):
+        # Even when out_degen_tris > 0 or out_boundary_edges > 0 fires first, classify_shape_only reports shape status.
+        rec_degen_bad_shape = _clean_judge_rec(out_degen_tris=5, hd_in_to_out_rel=0.10)
+        self.assertEqual(ra.classify_autorepair_verdict({"apply_ok": True}, rec_degen_bad_shape)[0], "wrong_degenerate")
+        ok, detail = ra.classify_shape_only(rec_degen_bad_shape)
+        self.assertFalse(ok)
+        self.assertIn("hd_in_to_out_rel", detail)
+
+        rec_degen_good_shape = _clean_judge_rec(out_degen_tris=5)
+        ok2, _ = ra.classify_shape_only(rec_degen_good_shape)
+        self.assertTrue(ok2)
+
+        ok3, _ = ra.classify_shape_only(_clean_judge_rec(out_n_tris=0))
+        self.assertIsNone(ok3)
 
     def test_verdict_fail_closed_on_malformed_types(self):
         drv = {"apply_ok": True}
@@ -116,12 +147,129 @@ class TestRunAutoRepair(unittest.TestCase):
             "out_boundary_edges", "out_nonmanifold_edges", "out_bowtie_verts",
             "out_inconsistent_edges", "out_dup_tris", "out_degen_tris",
             "out_outer_inverted_components", "out_exact_si_pairs",
+            "lost_comp_count", "invented_comp_count",
         ):
             for bad in (None, True, False, -1, "0", 1.5):
                 j = _clean_judge_rec(**{ik: bad})
                 verdict, detail = ra.classify_autorepair_verdict(drv, j)
                 self.assertEqual(verdict, "not_judged", f"{ik}={bad!r} was not fail-closed")
                 self.assertIn(ik, detail)
+
+    def test_cpp_judge_mutation_guards(self):
+        """Exercise the real C++ judge binary to kill C++ judge mutants (area_eps, barycentric samples,
+        side-by-side inverted component, WN signs, near-surface sampling & 20-pt threshold, hole size,
+        non-adjacent SI pairs, SI cap, and 5% inconsistent-edge gate)."""
+        def run_judge(td, name, vi, ti, vo, to_tris, extra_args=()):
+            pin = os.path.join(td, f"{name}_in.g3ar")
+            pout = os.path.join(td, f"{name}_out.g3ar")
+            ra.write_g3ar(pin, vi, ti)
+            ra.write_g3ar(pout, vo, to_tris)
+            cmd = [ra.JUDGE_BIN] + list(extra_args) + [pin, pout]
+            jrec, _, jto, jcr, jerr = ra._run_subprocess_json(cmd, 30.0)
+            self.assertFalse(jto or jcr, f"{name} failed: {jerr}")
+            self.assertIsInstance(jrec, dict)
+            return jrec
+
+        with tempfile.TemporaryDirectory(prefix="g3ar_mut_") as td:
+            v_cube, t_cube = ra._make_box_verts_tris(0, 0, 0, 1, 1, 1, invert=False)
+            v_inv, t_inv = ra._make_box_verts_tris(0, 0, 0, 1, 1, 1, invert=True)
+
+            # 1. area_eps = 1e-12 * diag^2 (kills mutant 1e-9): slender tri area = 5e-11 (~1.67e-11 * diag^2) -> 0 degen
+            v_sl = list(v_cube) + [(0.5, 1e-10, 1.0)]
+            t_sl = [t for t in t_cube if t not in ((4, 5, 6), (4, 6, 7))] + [
+                (4, 5, 8), (5, 6, 8), (6, 7, 8), (7, 4, 8)
+            ]
+            j1 = run_judge(td, "area_1e11", v_cube, t_cube, v_sl, t_sl)
+            self.assertEqual(j1["out_degen_tris"], 0)
+            self.assertEqual(ra.classify_autorepair_verdict({"apply_ok": True}, j1)[0], "right")
+
+            # 2. Interior & off-center Hausdorff samples (kills vertices-only AND centroid-only mutants)
+            v_tri = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]
+            t_tri = [(0, 1, 2)]
+            # Four tiny patches covering ONLY the 3 vertices and the centroid (1/3, 1/3, 0)
+            v_pts, t_pts = [], []
+            eps = 0.005
+            for cx, cy in ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0 / 3.0, 1.0 / 3.0)):
+                b = len(v_pts)
+                v_pts.extend([(cx, cy, 0.0), (cx + eps, cy, 0.0), (cx, cy + eps, 0.0)])
+                t_pts.append((b, b + 1, b + 2))
+            j2 = run_judge(td, "bary_samples", v_tri, t_tri, v_pts, t_pts)
+            self.assertGreater(j2["hd_in_to_out"], 0.20)
+
+            # 3. Side-by-side inverted component MUST NOT be excused as a hollow cavity
+            v_s2, t_s2 = ra._make_box_verts_tris(2, 0, 0, 3, 1, 1, invert=True)
+            v_side, t_side = ra._merge_meshes(v_cube, t_cube, v_s2, t_s2)
+            j3 = run_judge(td, "side_inverted", v_side, t_side, v_side, t_side)
+            self.assertEqual(j3["out_outer_inverted_components"], 1)
+            self.assertEqual(j3["out_cavity_components"], 0)
+            self.assertEqual(ra.classify_autorepair_verdict({"apply_ok": True}, j3)[0], "wrong_topology")
+
+            # 4. Output winding number MUST keep its sign (kills fabs(wo) > 0.5)
+            j4 = run_judge(td, "out_wn_sign", v_cube, t_cube, v_inv, t_inv)
+            self.assertTrue(j4["wn_iou_valid"])
+            self.assertLess(j4["wn_iou"], 0.05)
+
+            # 5. Input winding number MUST use |wi| > 0.5 (kills wi > 0.5 on inverted input repaired to positive output)
+            j5 = run_judge(td, "in_wn_abs", v_inv, t_inv, v_cube, t_cube)
+            self.assertTrue(j5["wn_iou_valid"])
+            self.assertGreater(j5["wn_iou"], 0.99)
+            self.assertEqual(ra.classify_autorepair_verdict({"apply_ok": True}, j5)[0], "right")
+
+            # 6. Near-surface points & 20-point threshold (kills "no near-surface points" AND "400 instead of 20")
+            va, ta = ra._make_box_verts_tris(0.0, 0.0, 0.0, 0.04, 0.04, 0.04, invert=False)
+            vb, tb = ra._make_box_verts_tris(0.96, 0.96, 0.96, 1.0, 1.0, 1.0, invert=False)
+            v_tiny2, t_tiny2 = ra._merge_meshes(va, ta, vb, tb)
+            j6 = run_judge(td, "near_surf_20", v_tiny2, t_tiny2, v_tiny2, t_tiny2)
+            self.assertTrue(j6["wn_iou_valid"])
+            self.assertGreaterEqual(j6["wn_in_inside"], 20)
+            self.assertLess(j6["wn_in_inside"], 400)
+            self.assertGreater(j6["wn_iou"], 0.99)
+
+            # 7. Hole size must reflect the boundary component, not the whole model diagonal
+            fv, ft = ra._make_subdivided_box(12)
+            ft_small_hole = [t for t in ft if not (
+                all(abs(fv[i][2] - 1.0) < 1e-9 for i in t)
+                and 0.41 <= sum(fv[i][0] for i in t) / 3.0 <= 0.59
+                and 0.41 <= sum(fv[i][1] for i in t) / 3.0 <= 0.59
+            )]
+            vo_bump = list(fv)
+            for idx_v, (x, y, z) in enumerate(vo_bump):
+                if abs(z - 1.0) < 1e-9 and abs(x - 0.5) < 0.02 and abs(y - 0.5) < 0.02:
+                    vo_bump[idx_v] = (x, y, 1.20)
+            j7 = run_judge(td, "small_hole_bump", fv, ft_small_hole, vo_bump, ft)
+            self.assertLess(j7["in_max_bdr_comp_diag"], 0.35)
+            self.assertGreater(j7["hd_out_to_in_outside_holes_rel"], 0.05)
+            self.assertEqual(ra.classify_autorepair_verdict({"apply_ok": True}, j7)[0], "wrong_shape")
+
+            # 8. Exact SI must find non-adjacent triangle pairs in F (kills j == i + 1 mutant)
+            v_na = [
+                (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0),  # tri 0 (z=0)
+                (5.0, 0.0, 0.0), (6.0, 0.0, 0.0), (5.0, 1.0, 0.0),  # tri 1 (far)
+                (7.0, 0.0, 0.0), (8.0, 0.0, 0.0), (7.0, 1.0, 0.0),  # tri 2 (far)
+                (9.0, 0.0, 0.0), (10.0, 0.0, 0.0), (9.0, 1.0, 0.0),  # tri 3 (far)
+                (11.0, 0.0, 0.0), (12.0, 0.0, 0.0), (11.0, 1.0, 0.0),  # tri 4 (far)
+                (0.25, 0.25, -0.5), (0.25, 0.25, 0.5), (0.5, 0.25, 0.5),  # tri 5 pierces tri 0
+            ]
+            t_na = [(0, 1, 2), (3, 4, 5), (6, 7, 8), (9, 10, 11), (12, 13, 14), (15, 16, 17)]
+            j8 = run_judge(td, "non_adj_si", v_na, t_na, v_na, t_na)
+            self.assertEqual(j8["out_exact_si_pairs"], 1)
+
+            # 9. SI cap via --si-cap 5 must set si_capped=True and fail closed to not_judged
+            v_o2, t_o2 = ra._make_box_verts_tris(0.5, 0.5, 0.5, 1.5, 1.5, 1.5, invert=False)
+            v_si, t_si = ra._merge_meshes(v_cube, t_cube, v_o2, t_o2)
+            j9 = run_judge(td, "si_cap", v_cube, t_cube, v_si, t_si, extra_args=("--si-cap", "5"))
+            self.assertTrue(j9["out_si_capped"])
+            self.assertEqual(j9["out_exact_si_pairs"], 5)
+            self.assertEqual(ra.classify_autorepair_verdict({"apply_ok": True}, j9)[0], "not_judged")
+
+            # 10. > 5% inconsistent input edges must invalidate wn_iou (kills removing 5% gate)
+            v_4, t_4 = ra._make_subdivided_box(4)
+            t_flip = list(t_4)
+            for idx_t in range(0, 100, 10):  # 10 scattered tris -> 30 inconsistent / 288 interior edges = 10.4% > 5%
+                a, b, c = t_flip[idx_t]
+                t_flip[idx_t] = (a, c, b)
+            j10 = run_judge(td, "inc_edge_5pct", v_4, t_flip, v_4, t_4)
+            self.assertFalse(j10["wn_iou_valid"])
 
     def test_resume_provenance_refuses_mismatch(self):
         prov = {

@@ -927,6 +927,14 @@ struct MeshReport {
     int exact_si_pairs = 0;
     bool si_capped = false;
     Box3 bbox = Box3::empty();
+    // Internal per-mesh structures retained for compare_shape
+    std::vector<Box3> bdr_comp_boxes;
+    std::vector<double> tri_areas;
+    std::vector<int> comp_of;
+    std::vector<Box3> comp_box;
+    std::vector<double> comp_area;
+    std::vector<bool> comp_closed;
+    std::vector<bool> comp_orientable;
 };
 
 static MeshReport analyze_mesh(const Mesh& M, int si_cap = 200000) {
@@ -966,7 +974,7 @@ static MeshReport analyze_mesh(const Mesh& M, int si_cap = 200000) {
     std::map<std::pair<int, int>, std::vector<std::pair<int, int>>> edges;
     std::vector<std::vector<int>> vtris(r.n_verts);
     std::vector<Vec3> tri_normals(r.n_tris, {0.0, 0.0, 0.0});
-    std::vector<double> tri_areas(r.n_tris, 0.0);
+    r.tri_areas.assign(r.n_tris, 0.0);
 
     for (int tid = 0; tid < r.n_tris; ++tid) {
         const Tri& t = M.F[tid];
@@ -980,7 +988,7 @@ static MeshReport analyze_mesh(const Mesh& M, int si_cap = 200000) {
         Vec3 cr = cross(p1 - p0, p2 - p0);
         double cn = norm(cr);
         double ar = 0.5 * cn;
-        tri_areas[tid] = ar;
+        r.tri_areas[tid] = ar;
         r.area += ar;
         if (cn > 0.0) tri_normals[tid] = cr * (1.0 / cn);
         if (ar <= area_eps) r.degen_tris++;
@@ -1018,7 +1026,7 @@ static MeshReport analyze_mesh(const Mesh& M, int si_cap = 200000) {
             if (d0 == d1) r.inconsistent_edges++;
             tri_adj[t0].push_back(t1);
             tri_adj[t1].push_back(t0);
-            if (tri_areas[t0] > area_eps && tri_areas[t1] > area_eps) {
+            if (r.tri_areas[t0] > area_eps && r.tri_areas[t1] > area_eps) {
                 double dp = dot(tri_normals[t0], tri_normals[t1]);
                 if (dp < fold_cos) r.fold_edges++;
             }
@@ -1049,6 +1057,7 @@ static MeshReport analyze_mesh(const Mesh& M, int si_cap = 200000) {
                     if (bvis.insert(w).second) q.push_back(w);
                 }
             }
+            r.bdr_comp_boxes.push_back(bbox_c);
             double cd = bbox_c.diag();
             if (cd > r.max_bdr_comp_diag) r.max_bdr_comp_diag = cd;
         }
@@ -1088,19 +1097,19 @@ static MeshReport analyze_mesh(const Mesh& M, int si_cap = 200000) {
     }
 
     // Connected components & outer inverted component check
-    std::vector<int> comp_of(r.n_tris, -1);
+    r.comp_of.assign(r.n_tris, -1);
     int n_comp = 0;
     for (int tid = 0; tid < r.n_tris; ++tid) {
-        if (comp_of[tid] != -1) continue;
+        if (r.comp_of[tid] != -1) continue;
         std::vector<int> q;
         q.push_back(tid);
-        comp_of[tid] = n_comp;
+        r.comp_of[tid] = n_comp;
         while (!q.empty()) {
             int cur = q.back();
             q.pop_back();
             for (int nxt : tri_adj[cur]) {
-                if (comp_of[nxt] == -1) {
-                    comp_of[nxt] = n_comp;
+                if (r.comp_of[nxt] == -1) {
+                    r.comp_of[nxt] = n_comp;
                     q.push_back(nxt);
                 }
             }
@@ -1109,46 +1118,48 @@ static MeshReport analyze_mesh(const Mesh& M, int si_cap = 200000) {
     }
     r.comp_count = n_comp;
 
-    std::vector<bool> comp_closed(n_comp, true);
-    std::vector<bool> comp_orientable(n_comp, true);
-    std::vector<Box3> comp_box(n_comp, Box3::empty());
+    r.comp_closed.assign(n_comp, true);
+    r.comp_orientable.assign(n_comp, true);
+    r.comp_box.assign(n_comp, Box3::empty());
+    r.comp_area.assign(n_comp, 0.0);
     std::vector<int> comp_rep_tri(n_comp, -1);
     std::vector<double> comp_best_area(n_comp, -1.0);
     for (int tid = 0; tid < r.n_tris; ++tid) {
-        int c = comp_of[tid];
+        int c = r.comp_of[tid];
         const Tri& t = M.F[tid];
-        comp_box[c].expand(M.V[t.a]);
-        comp_box[c].expand(M.V[t.b]);
-        comp_box[c].expand(M.V[t.c]);
-        if (tri_areas[tid] > comp_best_area[c]) {
-            comp_best_area[c] = tri_areas[tid];
+        r.comp_box[c].expand(M.V[t.a]);
+        r.comp_box[c].expand(M.V[t.b]);
+        r.comp_box[c].expand(M.V[t.c]);
+        r.comp_area[c] += r.tri_areas[tid];
+        if (r.tri_areas[tid] > comp_best_area[c]) {
+            comp_best_area[c] = r.tri_areas[tid];
             comp_rep_tri[c] = tid;
         }
     }
     for (const auto& kv : edges) {
         const auto& inc = kv.second;
         if (inc.size() == 1) {
-            comp_closed[comp_of[inc[0].first]] = false;
+            r.comp_closed[r.comp_of[inc[0].first]] = false;
         } else if (inc.size() == 2) {
-            int c0 = comp_of[inc[0].first];
-            if (inc[0].second == inc[1].second) comp_orientable[c0] = false;
+            int c0 = r.comp_of[inc[0].first];
+            if (inc[0].second == inc[1].second) r.comp_orientable[c0] = false;
         } else {
             for (const auto& p : inc) {
-                comp_closed[comp_of[p.first]] = false;
-                comp_orientable[comp_of[p.first]] = false;
+                r.comp_closed[r.comp_of[p.first]] = false;
+                r.comp_orientable[r.comp_of[p.first]] = false;
             }
         }
     }
     std::vector<double> comp_vol(n_comp, 0.0);
     for (int tid = 0; tid < r.n_tris; ++tid) {
-        int c = comp_of[tid];
-        Vec3 cref = comp_box[c].center();
+        int c = r.comp_of[tid];
+        Vec3 cref = r.comp_box[c].center();
         const Tri& t = M.F[tid];
         comp_vol[c] += dot(M.V[t.a] - cref, cross(M.V[t.b] - cref, M.V[t.c] - cref)) / 6.0;
     }
     for (int c = 0; c < n_comp; ++c) {
-        if (!comp_closed[c] || !comp_orientable[c]) continue;
-        double cdiag = comp_box[c].diag();
+        if (!r.comp_closed[c] || !r.comp_orientable[c]) continue;
+        double cdiag = r.comp_box[c].diag();
         double vol_eps = 1e-18 * cdiag * cdiag * cdiag;
         if (comp_vol[c] < -vol_eps) {
             // Check whether this negative-volume shell is a legitimate hollow cavity enclosed inside other components
@@ -1156,7 +1167,7 @@ static MeshReport analyze_mesh(const Mesh& M, int si_cap = 200000) {
             if (rt >= 0 && n_comp > 1) {
                 const Tri& t = M.F[rt];
                 Vec3 pt = (M.V[t.a] + M.V[t.b] + M.V[t.c]) * (1.0 / 3.0);
-                double w_other = mesh_winding_number(M, pt, &comp_of, c);
+                double w_other = mesh_winding_number(M, pt, &r.comp_of, c);
                 if (w_other > 0.5) {
                     r.cavity_components++;
                     continue;
@@ -1166,12 +1177,19 @@ static MeshReport analyze_mesh(const Mesh& M, int si_cap = 200000) {
         }
     }
 
-    // Exact self-intersections via BVH + exact dyadic BigInt tri-tri predicate
+    // Exact self-intersections via BVH + exact dyadic BigInt tri-tri predicate.
+    // Only non-degenerate triangles (area > area_eps) are tested on both input and output
+    // so zero-area input triangles cannot inflate in_exact_si_pairs and hide new SIs.
+    std::vector<int> non_degen_tids;
+    non_degen_tids.reserve(r.n_tris);
+    for (int i = 0; i < r.n_tris; ++i) {
+        if (r.tri_areas[i] > area_eps) non_degen_tids.push_back(i);
+    }
     TriBvh bvh;
-    bvh.build(M);
+    bvh.build(M, non_degen_tids);
     std::vector<int> cands;
     cands.reserve(64);
-    for (int i = 0; i < r.n_tris; ++i) {
+    for (int i : non_degen_tids) {
         const Tri& ti = M.F[i];
         Box3 bi = tri_box(M, i);
         cands.clear();
@@ -1193,19 +1211,23 @@ static MeshReport analyze_mesh(const Mesh& M, int si_cap = 200000) {
 }
 
 // ============================================================================
-// Independent Shape Fidelity: Symmetric Hausdorff + Exact Winding Number IoU
+// Independent Shape Fidelity: Hole-Local Hausdorff + Area/Component WN IoU
 // ============================================================================
+static const double HAUSDORFF_BARY[10][3] = {
+    {1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0},
+    {0.5, 0.5, 0.0},
+    {0.5, 0.0, 0.5},
+    {0.0, 0.5, 0.5},
+    {0.7, 0.15, 0.15},
+    {0.15, 0.7, 0.15},
+    {0.15, 0.15, 0.7},
+    {0.45, 0.45, 0.10},
+    {0.45, 0.10, 0.45},
+    {0.10, 0.45, 0.45}
+};
+
 static double directed_hausdorff_bvh(const Mesh& src, const TriBvh& dst_bvh) {
-    // 7 deterministic barycentric interior points per triangle + all triangle vertices
-    static const double BARY[7][3] = {
-        {1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0},
-        {0.5, 0.5, 0.0},
-        {0.5, 0.0, 0.5},
-        {0.0, 0.5, 0.5},
-        {0.7, 0.15, 0.15},
-        {0.15, 0.7, 0.15},
-        {0.15, 0.15, 0.7}
-    };
+    // 10 deterministic symmetric barycentric points per triangle + all triangle vertices
     double max_d2 = 0.0;
     std::vector<char> v_seen(src.V.size(), 0);
     for (const auto& t : src.F) {
@@ -1221,8 +1243,8 @@ static double directed_hausdorff_bvh(const Mesh& src, const TriBvh& dst_bvh) {
         const Vec3& a = src.V[t.a];
         const Vec3& b = src.V[t.b];
         const Vec3& c = src.V[t.c];
-        for (int s = 0; s < 7; ++s) {
-            Vec3 p = a * BARY[s][0] + b * BARY[s][1] + c * BARY[s][2];
+        for (int s = 0; s < 10; ++s) {
+            Vec3 p = a * HAUSDORFF_BARY[s][0] + b * HAUSDORFF_BARY[s][1] + c * HAUSDORFF_BARY[s][2];
             double d2 = dst_bvh.nearest_dist2(p);
             if (d2 > max_d2) max_d2 = d2;
         }
@@ -1230,9 +1252,90 @@ static double directed_hausdorff_bvh(const Mesh& src, const TriBvh& dst_bvh) {
     return std::sqrt(std::max(0.0, max_d2));
 }
 
+struct HoleLocalHausdorff {
+    double hd_global = 0.0;
+    double hd_outside_holes = 0.0;
+    double excess_rel = 0.0;
+};
+
+static HoleLocalHausdorff directed_hausdorff_out_to_in_hole_local(
+    const Mesh& Out,
+    const TriBvh& bvh_in,
+    const std::vector<Box3>& bdr_comp_boxes,
+    double in_diag
+) {
+    HoleLocalHausdorff res;
+    const double base_tol = 0.02 * in_diag;
+    struct HoleEnv {
+        Box3 box;
+        double pad2;
+        double local_tol;
+    };
+    std::vector<HoleEnv> envs;
+    envs.reserve(bdr_comp_boxes.size());
+    for (const Box3& bc : bdr_comp_boxes) {
+        double dc = bc.diag();
+        double pad = std::max(base_tol, 0.10 * dc);
+        envs.push_back({bc, pad * pad, std::max(base_tol, 0.55 * dc)});
+    }
+
+    auto eval_pt = [&](const Vec3& p) {
+        double d2 = bvh_in.nearest_dist2(p);
+        double d = std::sqrt(std::max(0.0, d2));
+        if (d > res.hd_global) res.hd_global = d;
+        if (d <= res.hd_outside_holes && d <= base_tol) return;
+        bool in_any_hole = false;
+        double tol = base_tol;
+        for (const auto& he : envs) {
+            if (he.box.dist2_point(p) <= he.pad2) {
+                in_any_hole = true;
+                if (he.local_tol > tol) tol = he.local_tol;
+            }
+        }
+        if (!in_any_hole && d > res.hd_outside_holes) {
+            res.hd_outside_holes = d;
+        }
+        if (d > tol && in_diag > 0.0) {
+            double ex = (d - tol) / in_diag;
+            if (ex > res.excess_rel) res.excess_rel = ex;
+        }
+    };
+
+    std::vector<char> v_seen(Out.V.size(), 0);
+    for (const auto& t : Out.F) {
+        int vs[3] = {t.a, t.b, t.c};
+        for (int k = 0; k < 3; ++k) {
+            int vid = vs[k];
+            if (!v_seen[vid]) {
+                v_seen[vid] = 1;
+                eval_pt(Out.V[vid]);
+            }
+        }
+        const Vec3& a = Out.V[t.a];
+        const Vec3& b = Out.V[t.b];
+        const Vec3& c = Out.V[t.c];
+        for (int s = 0; s < 10; ++s) {
+            Vec3 p = a * HAUSDORFF_BARY[s][0] + b * HAUSDORFF_BARY[s][1] + c * HAUSDORFF_BARY[s][2];
+            eval_pt(p);
+        }
+    }
+    return res;
+}
+
+static double min_positive_box_extent(const Box3& b, double fallback_diag) {
+    double best = fallback_diag;
+    for (int k = 0; k < 3; ++k) {
+        double e = b.hi[k] - b.lo[k];
+        if (e > 1e-12 * fallback_diag && e < best) best = e;
+    }
+    return best;
+}
+
 struct ShapeReport {
     double hd_in_to_out = 0.0;
     double hd_out_to_in = 0.0;
+    double hd_out_to_in_outside_holes = 0.0;
+    double hd_out_to_in_excess_rel = 0.0;
     double hd_sym_rel = 0.0;
     bool wn_iou_valid = false;
     double wn_iou = 0.0;
@@ -1240,6 +1343,10 @@ struct ShapeReport {
     int wn_out_inside = 0;
     int wn_intersection = 0;
     int wn_union = 0;
+    int lost_comp_count = 0;
+    double lost_comp_area_frac = 0.0;
+    int invented_comp_count = 0;
+    double invented_comp_area_frac = 0.0;
     double area_ratio = 0.0;
     double vol_ratio = 0.0;
     bool has_vol_ratio = false;
@@ -1257,7 +1364,10 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
     bvh_out.build(Out);
 
     sr.hd_in_to_out = directed_hausdorff_bvh(In, bvh_out);
-    sr.hd_out_to_in = directed_hausdorff_bvh(Out, bvh_in);
+    HoleLocalHausdorff hl = directed_hausdorff_out_to_in_hole_local(Out, bvh_in, ri.bdr_comp_boxes, ri.diag);
+    sr.hd_out_to_in = hl.hd_global;
+    sr.hd_out_to_in_outside_holes = hl.hd_outside_holes;
+    sr.hd_out_to_in_excess_rel = hl.excess_rel;
     sr.hd_sym_rel = std::max(sr.hd_in_to_out, sr.hd_out_to_in) / ri.diag;
 
     if (ri.area > 0.0) sr.area_ratio = ro.area / ri.area;
@@ -1267,7 +1377,7 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
     }
 
     // Independent exact solid-angle generalized winding number IoU
-    // 512 uniform union-bbox points + 512 stratified near-surface offset points = 1024 deterministic points
+    // 512 uniform union-bbox points + 512 area-weighted near-surface offset points = 1024 deterministic points
     Box3 ubox = ri.bbox;
     ubox.expand(ro.bbox);
     Vec3 ext = ubox.hi_vec() - ubox.lo_vec();
@@ -1285,11 +1395,28 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
             lo.z + rng.next_unit() * (hi.z - lo.z)
         });
     }
-    auto add_near_surface = [&](const Mesh& M, int count) {
-        int nt = static_cast<int>(M.F.size());
-        if (nt == 0) return;
+
+    auto add_near_surface_area_weighted = [&](const Mesh& M, const MeshReport& rm, int count) {
+        if (M.F.empty() || rm.area <= 0.0) return;
+        std::vector<double> cdf;
+        std::vector<int> tids;
+        cdf.reserve(M.F.size());
+        tids.reserve(M.F.size());
+        double acc = 0.0;
+        for (size_t tid = 0; tid < M.F.size(); ++tid) {
+            double a = rm.tri_areas[tid];
+            if (a > 0.0) {
+                acc += a;
+                cdf.push_back(acc);
+                tids.push_back(static_cast<int>(tid));
+            }
+        }
+        if (tids.empty() || acc <= 0.0) return;
         for (int i = 0; i < count; ++i) {
-            int tid = static_cast<int>(rng.next_u64() % static_cast<uint64_t>(nt));
+            double u = rng.next_unit() * acc;
+            auto it = std::lower_bound(cdf.begin(), cdf.end(), u);
+            size_t pos = (it == cdf.end()) ? (tids.size() - 1) : static_cast<size_t>(it - cdf.begin());
+            int tid = tids[pos];
             const Tri& t = M.F[tid];
             const Vec3& a = M.V[t.a];
             const Vec3& b = M.V[t.b];
@@ -1302,14 +1429,19 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
             if (nl > 0.0) {
                 n = n * (1.0 / nl);
                 double sign = (i % 2 == 0) ? 1.0 : -1.0;
-                double step = (0.005 + 0.025 * rng.next_unit()) * ri.diag;
+                int comp = rm.comp_of[tid];
+                double cdiag = rm.comp_box[comp].diag();
+                double min_dim = min_positive_box_extent(rm.comp_box[comp], cdiag > 0.0 ? cdiag : ri.diag);
+                double global_step = (0.005 + 0.025 * rng.next_unit()) * ri.diag;
+                double local_cap = 0.25 * min_dim;
+                double step = std::min(global_step, local_cap);
                 p = p + n * (sign * step);
             }
             pts.push_back(p);
         }
     };
-    add_near_surface(In, 256);
-    add_near_surface(Out, 256);
+    add_near_surface_area_weighted(In, ri, 256);
+    add_near_surface_area_weighted(Out, ro, 256);
 
     for (const Vec3& q : pts) {
         double wi = mesh_winding_number(In, q);
@@ -1329,6 +1461,96 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
         sr.wn_iou_valid = true;
         sr.wn_iou = static_cast<double>(sr.wn_intersection) / static_cast<double>(sr.wn_union);
     }
+
+    // Per-component solid correspondence check (catches lost small/thin parts and invented extra bodies
+    // regardless of mesh tessellation density). Up to 64 largest components by area per side.
+    auto check_components = [&](const Mesh& Src, const MeshReport& rs, bool src_is_in,
+                                int& miss_count, double& miss_area_frac) {
+        miss_count = 0;
+        miss_area_frac = 0.0;
+        if (!sr.wn_iou_valid || rs.comp_count <= 0 || rs.area <= 0.0) return;
+
+        std::vector<std::vector<int>> comp_tris(rs.comp_count);
+        for (int tid = 0; tid < rs.n_tris; ++tid) {
+            if (rs.tri_areas[tid] > 0.0) comp_tris[rs.comp_of[tid]].push_back(tid);
+        }
+        std::vector<int> order(rs.comp_count);
+        std::iota(order.begin(), order.end(), 0);
+        std::sort(order.begin(), order.end(), [&](int a, int b) {
+            if (rs.comp_area[a] != rs.comp_area[b]) return rs.comp_area[a] > rs.comp_area[b];
+            return a < b;
+        });
+
+        int checked = 0;
+        double miss_area = 0.0;
+        for (int c : order) {
+            if (checked >= 64) break;
+            if (rs.comp_area[c] < 1e-5 * rs.area || comp_tris[c].empty()) continue;
+            double cdiag = rs.comp_box[c].diag();
+            if (cdiag <= 0.0) continue;
+            checked++;
+
+            std::vector<double> cdf;
+            cdf.reserve(comp_tris[c].size());
+            double acc = 0.0;
+            for (int tid : comp_tris[c]) {
+                acc += rs.tri_areas[tid];
+                cdf.push_back(acc);
+            }
+            if (acc <= 0.0) continue;
+
+            double min_dim = min_positive_box_extent(rs.comp_box[c], cdiag);
+            int src_inside = 0;
+            int both_inside = 0;
+            // 12 area-weighted samples per component: 6 along +n, 6 along -n
+            // Half use ultra-near scale (handles tilted thin bars/plates), half use component min-extent scale.
+            for (int i = 0; i < 12; ++i) {
+                double u = rng.next_unit() * acc;
+                auto it = std::lower_bound(cdf.begin(), cdf.end(), u);
+                size_t pos = (it == cdf.end()) ? (comp_tris[c].size() - 1) : static_cast<size_t>(it - cdf.begin());
+                int tid = comp_tris[c][pos];
+                const Tri& t = Src.F[tid];
+                const Vec3& a = Src.V[t.a];
+                const Vec3& b = Src.V[t.b];
+                const Vec3& cv = Src.V[t.c];
+                double r1 = std::sqrt(rng.next_unit());
+                double r2 = rng.next_unit();
+                Vec3 p = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + cv * (r1 * r2);
+                Vec3 n = cross(b - a, cv - a);
+                double nl = norm(n);
+                if (nl <= 0.0) continue;
+                n = n * (1.0 / nl);
+                double sign = (i % 2 == 0) ? 1.0 : -1.0;
+                double step = (i < 6)
+                    ? ((0.0005 + 0.0015 * rng.next_unit()) * cdiag)
+                    : std::min(0.02 * cdiag, (0.05 + 0.20 * rng.next_unit()) * min_dim);
+                Vec3 q = p + n * (sign * step);
+                double wi = mesh_winding_number(In, q);
+                double wo = mesh_winding_number(Out, q);
+                bool in_in = (std::fabs(wi) > 0.5);
+                bool out_in = (wo > 0.5);
+                if (src_is_in) {
+                    if (in_in) {
+                        src_inside++;
+                        if (out_in) both_inside++;
+                    }
+                } else {
+                    if (out_in) {
+                        src_inside++;
+                        if (in_in) both_inside++;
+                    }
+                }
+            }
+            if (src_inside >= 3 && (4 * both_inside < src_inside)) {
+                miss_count++;
+                miss_area += rs.comp_area[c];
+            }
+        }
+        miss_area_frac = miss_area / rs.area;
+    };
+
+    check_components(In, ri, true, sr.lost_comp_count, sr.lost_comp_area_frac);
+    check_components(Out, ro, false, sr.invented_comp_count, sr.invented_comp_area_frac);
     return sr;
 }
 
@@ -1398,12 +1620,23 @@ static int run_selftest() {
         return 18;
     }
 
-    // 5. Standalone inverted cube MUST count as outer_inverted_components == 1
+    // 5. Standalone inverted cube AND side-by-side inverted cube MUST count as outer_inverted_components == 1
     Mesh inv_cube = make_box_mesh(0, 0, 0, 1, 1, 1, true);
     MeshReport ri = analyze_mesh(inv_cube);
     if (ri.outer_inverted_components != 1) {
         std::fprintf(stderr, "inverted cube check failed: outer_inv=%d\n", ri.outer_inverted_components);
         return 19;
+    }
+    Mesh side_by_side = make_box_mesh(0, 0, 0, 1, 1, 1, false);
+    Mesh side_inv = make_box_mesh(2, 0, 0, 3, 1, 1, true);
+    int sbase = static_cast<int>(side_by_side.V.size());
+    side_by_side.V.insert(side_by_side.V.end(), side_inv.V.begin(), side_inv.V.end());
+    for (auto t : side_inv.F) side_by_side.F.push_back({t.a + sbase, t.b + sbase, t.c + sbase});
+    MeshReport rs = analyze_mesh(side_by_side);
+    if (rs.outer_inverted_components != 1 || rs.cavity_components != 0) {
+        std::fprintf(stderr, "side-by-side inverted cube check failed: outer_inv=%d cav=%d\n",
+                     rs.outer_inverted_components, rs.cavity_components);
+        return 22;
     }
 
     // 6. Duplicate-vertex triangles must never trigger OOB in tri_tri_improper_intersect or analyze_mesh
@@ -1419,6 +1652,19 @@ static int run_selftest() {
     if (rd.duplicate_vertex_tris != 2) {
         std::fprintf(stderr, "duplicate-vertex analyze_mesh check failed: %d\n", rd.duplicate_vertex_tris);
         return 21;
+    }
+
+    // 7. Exact SI cap enforcement check
+    Mesh si_mesh = make_box_mesh(0, 0, 0, 1, 1, 1, false);
+    Mesh si_b2 = make_box_mesh(0.5, 0.5, 0.5, 1.5, 1.5, 1.5, false);
+    int b2 = static_cast<int>(si_mesh.V.size());
+    si_mesh.V.insert(si_mesh.V.end(), si_b2.V.begin(), si_b2.V.end());
+    for (auto t : si_b2.F) si_mesh.F.push_back({t.a + b2, t.b + b2, t.c + b2});
+    MeshReport rcap = analyze_mesh(si_mesh, 5);
+    if (!rcap.si_capped || rcap.exact_si_pairs != 5) {
+        std::fprintf(stderr, "SI cap check failed: capped=%d pairs=%d\n",
+                     rcap.si_capped ? 1 : 0, rcap.exact_si_pairs);
+        return 23;
     }
 
     std::printf("{\"selftest_ok\":true}\n");
@@ -1467,28 +1713,43 @@ int main(int argc, char** argv) {
     if (argc >= 2 && std::string(argv[1]) == "selftest") {
         return run_selftest();
     }
-    if (argc != 3) {
-        std::fprintf(stderr, "usage: judge_autorepair selftest | judge_autorepair <in.g3ar> <out.g3ar>\n");
+    int si_cap = 200000;
+    std::vector<std::string> pos;
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--si-cap" && i + 1 < argc) {
+            si_cap = std::atoi(argv[++i]);
+            if (si_cap <= 0) {
+                std::fprintf(stderr, "invalid --si-cap value\n");
+                return 2;
+            }
+        } else {
+            pos.push_back(a);
+        }
+    }
+    if (pos.size() != 2) {
+        std::fprintf(stderr, "usage: judge_autorepair selftest | judge_autorepair [--si-cap N] <in.g3ar> <out.g3ar>\n");
         return 2;
     }
 
     Mesh In, Out;
     std::string err;
-    if (!read_g3ar(argv[1], In, err)) {
+    if (!read_g3ar(pos[0], In, err)) {
         std::fprintf(stderr, "in read error: %s\n", err.c_str());
         return 3;
     }
-    if (!read_g3ar(argv[2], Out, err)) {
+    if (!read_g3ar(pos[1], Out, err)) {
         std::fprintf(stderr, "out read error: %s\n", err.c_str());
         return 3;
     }
 
-    MeshReport ri = analyze_mesh(In);
-    MeshReport ro = analyze_mesh(Out);
+    MeshReport ri = analyze_mesh(In, si_cap);
+    MeshReport ro = analyze_mesh(Out, si_cap);
     ShapeReport sr = compare_shape(In, ri, Out, ro);
 
     double hd_in_rel = (ri.diag > 0.0) ? (sr.hd_in_to_out / ri.diag) : 0.0;
     double hd_out_rel = (ri.diag > 0.0) ? (sr.hd_out_to_in / ri.diag) : 0.0;
+    double hd_out_outside_rel = (ri.diag > 0.0) ? (sr.hd_out_to_in_outside_holes / ri.diag) : 0.0;
 
     std::printf("{");
     print_mesh_report_fields("in_", ri);
@@ -1497,11 +1758,17 @@ int main(int argc, char** argv) {
     print_double_json("hd_out_to_in", sr.hd_out_to_in, true);
     print_double_json("hd_in_to_out_rel", hd_in_rel, true);
     print_double_json("hd_out_to_in_rel", hd_out_rel, true);
+    print_double_json("hd_out_to_in_outside_holes_rel", hd_out_outside_rel, true);
+    print_double_json("hd_out_to_in_excess_rel", sr.hd_out_to_in_excess_rel, true);
     print_double_json("hd_sym_rel", sr.hd_sym_rel, true);
     std::printf("\"wn_iou_valid\":%s,", sr.wn_iou_valid ? "true" : "false");
     print_double_json("wn_iou", sr.wn_iou, true);
     std::printf("\"wn_in_inside\":%d,\"wn_out_inside\":%d,\"wn_intersection\":%d,\"wn_union\":%d,",
                 sr.wn_in_inside, sr.wn_out_inside, sr.wn_intersection, sr.wn_union);
+    std::printf("\"lost_comp_count\":%d,", sr.lost_comp_count);
+    print_double_json("lost_comp_area_frac", sr.lost_comp_area_frac, true);
+    std::printf("\"invented_comp_count\":%d,", sr.invented_comp_count);
+    print_double_json("invented_comp_area_frac", sr.invented_comp_area_frac, true);
     print_double_json("area_ratio", sr.area_ratio, true);
     std::printf("\"has_vol_ratio\":%s,", sr.has_vol_ratio ? "true" : "false");
     print_double_json("vol_ratio", sr.vol_ratio, false);

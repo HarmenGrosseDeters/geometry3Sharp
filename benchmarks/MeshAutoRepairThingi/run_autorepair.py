@@ -57,6 +57,8 @@ MAIN_STRATA = [
 
 HD_SYM_REL_MAX = 0.02
 WN_IOU_MIN = 0.90
+LOST_COMP_AREA_FRAC_MAX = 0.002
+INVENTED_COMP_AREA_FRAC_MAX = 0.001
 DEFAULT_DRIVER_TIMEOUT_S = 60.0
 DEFAULT_JUDGE_TIMEOUT_S = 120.0
 THINGI_BASE = "https://huggingface.co/datasets/Thingi10K/Thingi10K"
@@ -84,9 +86,15 @@ REQUIRED_JUDGE_KEYS = (
     "out_si_capped",
     "hd_in_to_out_rel",
     "hd_out_to_in_rel",
+    "hd_out_to_in_outside_holes_rel",
+    "hd_out_to_in_excess_rel",
     "hd_sym_rel",
     "wn_iou_valid",
     "wn_iou",
+    "lost_comp_count",
+    "lost_comp_area_frac",
+    "invented_comp_count",
+    "invented_comp_area_frac",
 )
 
 
@@ -392,6 +400,71 @@ def _is_nonneg_int(v):
     return isinstance(v, int) and not isinstance(v, bool) and v >= 0
 
 
+def classify_shape_only(judge_rec):
+    """Evaluate shape fidelity independently of topology/degeneracy/SI verdicts.
+
+    Returns (shape_ok, detail) where shape_ok is True (pass), False (bad shape),
+    or None (not judged: missing/malformed metrics or empty mesh).
+    """
+    if not isinstance(judge_rec, dict):
+        return None, "missing_judge_rec"
+    if not _is_nonneg_int(judge_rec.get("in_n_tris")) or judge_rec["in_n_tris"] <= 0:
+        return None, "empty_input"
+    if not _is_nonneg_int(judge_rec.get("out_n_tris")) or judge_rec["out_n_tris"] <= 0:
+        return None, "empty_output"
+    if judge_rec.get("out_all_finite") is not True or judge_rec.get("out_valid_indices") is not True:
+        return None, "non_finite_or_invalid_output"
+
+    in_diag = judge_rec.get("in_diag")
+    in_bdr_diag = judge_rec.get("in_max_bdr_comp_diag")
+    hd_in_rel = judge_rec.get("hd_in_to_out_rel")
+    hd_out_rel = judge_rec.get("hd_out_to_in_rel")
+    hd_out_outside_rel = judge_rec.get("hd_out_to_in_outside_holes_rel")
+    hd_out_excess_rel = judge_rec.get("hd_out_to_in_excess_rel")
+    hd_sym_rel = judge_rec.get("hd_sym_rel")
+    lost_frac = judge_rec.get("lost_comp_area_frac")
+    inv_frac = judge_rec.get("invented_comp_area_frac")
+    wn_valid = judge_rec.get("wn_iou_valid")
+    wn_iou = judge_rec.get("wn_iou")
+
+    if not (
+        _is_finite_number(in_diag)
+        and in_diag > 0.0
+        and _is_finite_number(in_bdr_diag)
+        and _is_finite_number(hd_in_rel)
+        and _is_finite_number(hd_out_rel)
+        and _is_finite_number(hd_out_outside_rel)
+        and _is_finite_number(hd_out_excess_rel)
+        and _is_finite_number(hd_sym_rel)
+        and _is_finite_number(lost_frac)
+        and _is_finite_number(inv_frac)
+        and isinstance(wn_valid, bool)
+    ):
+        return None, "non_finite_hausdorff_or_diag"
+
+    if hd_in_rel > HD_SYM_REL_MAX:
+        return False, f"hd_in_to_out_rel={hd_in_rel:.4f}>{HD_SYM_REL_MAX}"
+    if hd_out_outside_rel > HD_SYM_REL_MAX:
+        return False, f"hd_out_to_in_outside_holes_rel={hd_out_outside_rel:.4f}>{HD_SYM_REL_MAX}"
+    if hd_out_excess_rel > 0.0:
+        return False, f"hd_out_to_in_excess_rel={hd_out_excess_rel:.4f}>0"
+    out_tol = max(HD_SYM_REL_MAX, 0.55 * (in_bdr_diag / in_diag))
+    if hd_out_rel > out_tol:
+        return False, f"hd_out_to_in_rel={hd_out_rel:.4f}>{out_tol:.4f}"
+
+    if wn_valid:
+        if not _is_finite_number(wn_iou):
+            return None, "non_finite_wn_iou"
+        if wn_iou < WN_IOU_MIN:
+            return False, f"wn_iou={wn_iou:.4f}<{WN_IOU_MIN}"
+        if lost_frac > LOST_COMP_AREA_FRAC_MAX:
+            return False, f"lost_comp_area_frac={lost_frac:.4f}>{LOST_COMP_AREA_FRAC_MAX}"
+        if inv_frac > INVENTED_COMP_AREA_FRAC_MAX:
+            return False, f"invented_comp_area_frac={inv_frac:.4f}>{INVENTED_COMP_AREA_FRAC_MAX}"
+
+    return True, "ok"
+
+
 def classify_autorepair_verdict(
     driver_rec,
     judge_rec,
@@ -433,6 +506,8 @@ def classify_autorepair_verdict(
         "out_degen_tris",
         "out_outer_inverted_components",
         "out_exact_si_pairs",
+        "lost_comp_count",
+        "invented_comp_count",
     ):
         if not _is_nonneg_int(judge_rec[ik]):
             return "not_judged", f"invalid_int_key:{ik}"
@@ -481,26 +556,11 @@ def classify_autorepair_verdict(
             f"new_si:{judge_rec['in_exact_si_pairs']}->{judge_rec['out_exact_si_pairs']}",
         )
 
-    in_diag = judge_rec["in_diag"]
-    in_bdr_diag = judge_rec["in_max_bdr_comp_diag"]
-    hd_in_rel = judge_rec["hd_in_to_out_rel"]
-    hd_out_rel = judge_rec["hd_out_to_in_rel"]
-    hd_sym_rel = judge_rec["hd_sym_rel"]
-    if not (_is_finite_number(in_diag) and in_diag > 0.0 and _is_finite_number(in_bdr_diag)
-            and _is_finite_number(hd_in_rel) and _is_finite_number(hd_out_rel) and _is_finite_number(hd_sym_rel)):
-        return "not_judged", "non_finite_hausdorff_or_diag"
-    if hd_in_rel > HD_SYM_REL_MAX:
-        return "wrong_shape", f"hd_in_to_out_rel={hd_in_rel:.4f}>{HD_SYM_REL_MAX}"
-    out_tol = max(HD_SYM_REL_MAX, 0.55 * (in_bdr_diag / in_diag))
-    if hd_out_rel > out_tol:
-        return "wrong_shape", f"hd_out_to_in_rel={hd_out_rel:.4f}>{out_tol:.4f}"
-
-    if judge_rec["wn_iou_valid"]:
-        wn_iou = judge_rec["wn_iou"]
-        if not _is_finite_number(wn_iou):
-            return "not_judged", "non_finite_wn_iou"
-        if wn_iou < WN_IOU_MIN:
-            return "wrong_shape", f"wn_iou={wn_iou:.4f}<{WN_IOU_MIN}"
+    shape_ok, shape_detail = classify_shape_only(judge_rec)
+    if shape_ok is None:
+        return "not_judged", shape_detail
+    if not shape_ok:
+        return "wrong_shape", shape_detail
 
     return "right", "ok"
 
@@ -608,12 +668,13 @@ def run_selfcheck():
         raise RuntimeError(f"C++ judge selftest failed: {err}")
 
     with tempfile.TemporaryDirectory(prefix="g3ar_sc_") as td:
-        # 2. Canary: broken 4x4-subdivided unit cube (1 missing top triangle + 1 flipped front triangle)
+        # 2. Canary: broken 4x4-subdivided unit cube (1 missing top triangle + 1 flipped front triangle + 1 duplicate triangle)
         cv, ct = _make_subdivided_box(4)
         ct_broken = list(ct)
-        # Flip one interior triangle on -y face and remove one triangle on +z face
+        # Flip one interior triangle on -y face, duplicate one triangle, and remove one triangle on +z face
         fa, fb, fc = ct_broken[50]
         ct_broken[50] = (fa, fc, fb)
+        ct_broken.append(ct_broken[10])
         del ct_broken[0]
         canary_in = os.path.join(td, "canary_in.g3ar")
         write_g3ar(canary_in, cv, ct_broken)
@@ -661,14 +722,8 @@ def run_selfcheck():
         # P01: Open hole
         planted.append(("P01_open_hole", v_cube, t_cube, v_cube, t_cube[:-1], ok_drv, "open_unrepaired"))
 
-        # P02: Non-manifold edge (extra fin attached to edge (0,1))
-        v_nm = list(v_cube) + [(0.5, -0.5, 0.5)]
-        t_nm = list(t_cube) + [(0, 1, 8)]
-        # Make it closed except the fin? Wait: a fin has boundary edges -> open_unrepaired!
-        # To test nonmanifold edge on a CLOSED mesh: two cubes sharing edge (1,5)!
-        # Cube 1: [0,1]x[0,1]x[0,1]; Cube 2: [1,2]x[-1,0]x[0,1] sharing edge (1,0,0)-(1,0,1) -> 4 tris on that edge, 0 boundary edges!
+        # P02: Non-manifold edge on a CLOSED mesh: two cubes sharing edge (1,5)
         v_c2, t_c2 = _make_box_verts_tris(1, -1, 0, 2, 0, 1, invert=False)
-        # Share vertices (1,0,0)=v1 and (1,0,1)=v5 of cube 1 with v3=(1,0,0) and v7=(1,0,1) of cube 2
         v_nm_closed = list(v_cube)
         map_c2 = {}
         for i, p in enumerate(v_c2):
@@ -710,7 +765,6 @@ def run_selfcheck():
         planted.append(("P06_dup_tri_pair", v_cube, t_cube, v_dup, t_dup, ok_drv, "wrong_topology"))
 
         # P07: Zero-area / degenerate triangle (area = 5e-14 <= 1e-12 * 3, 0 SI) on closed cube
-        # Replace top face (4,5,6),(4,6,7) using vertex 8 at (0.5, 1e-13, 1.0)
         v_deg = list(v_cube) + [(0.5, 1e-13, 1.0)]
         t_deg = [t for t in t_cube if t not in ((4, 5, 6), (4, 6, 7))] + [
             (4, 5, 8), (5, 6, 8), (6, 7, 8), (7, 4, 8)
@@ -748,6 +802,61 @@ def run_selfcheck():
         v_spike = list(v_cube) + [(0.5, 0.5, 3.0)]
         t_spike = [t for t in t_cube if t != (4, 6, 7)] + [(4, 6, 8), (6, 7, 8), (7, 4, 8)]
         planted.append(("P15_open_balloon_fill", v_cube, [t for t in t_cube if t != (4, 6, 7)], v_spike, t_spike, ok_drv, "wrong_shape"))
+
+        # P16-P20: Fine-mesh (24x24 = 6,912 tris) shape failure cases
+        fv, ft = _make_subdivided_box(24)
+
+        def _in_top_hole(tri):
+            pts = [fv[i] for i in tri]
+            if all(abs(p[2] - 1.0) < 1e-9 for p in pts):
+                cx = sum(p[0] for p in pts) / 3.0
+                cy = sum(p[1] for p in pts) / 3.0
+                return 0.2 <= cx <= 0.8 and 0.2 <= cy <= 0.8
+            return False
+
+        ft_open = [t for t in ft if not _in_top_hole(t)]
+
+        # P16: Open fine box -> hole filled flat + invented 0.4 cube beside box
+        vc16, tc16 = _make_box_verts_tris(1.02, 0.3, 0.3, 1.42, 0.7, 0.7, invert=False)
+        vo16, to16 = _merge_meshes(fv, ft, vc16, tc16)
+        planted.append(("P16_fine_invented_cube", fv, ft_open, vo16, to16, ok_drv, "wrong_shape"))
+
+        # P17: Open fine box -> hole filled flat + invented 1 x 1 x 0.1 plate beside box
+        vc17, tc17 = _make_box_verts_tris(1.19, 0.0, 0.0, 1.29, 1.0, 1.0, invert=False)
+        vo17, to17 = _merge_meshes(fv, ft, vc17, tc17)
+        planted.append(("P17_fine_invented_plate", fv, ft_open, vo17, to17, ok_drv, "wrong_shape"))
+
+        # P18: Open fine box -> 0.6 x 0.6 hole filled with a 0.25-high dome
+        vo18 = list(fv)
+        for idx_v, (x, y, z) in enumerate(vo18):
+            if abs(z - 1.0) < 1e-9 and 0.21 < x < 0.79 and 0.21 < y < 0.79:
+                dx = (x - 0.5) / 0.3
+                dy = (y - 0.5) / 0.3
+                r2 = dx * dx + dy * dy
+                if r2 < 1.0:
+                    vo18[idx_v] = (x, y, 1.0 + 0.25 * (1.0 - r2))
+        planted.append(("P18_fine_domed_fill", fv, ft_open, vo18, ft, ok_drv, "wrong_shape"))
+
+        # P19: Closed fine box + 12 small bars close to the box -> 12 bars lost
+        vi19, ti19 = list(fv), list(ft)
+        for k in range(12):
+            y0 = 0.05 + k * 0.075
+            vb, tb = _make_box_verts_tris(1.015, y0, 0.2, 1.027, y0 + 0.012, 0.6, invert=False)
+            vi19, ti19 = _merge_meshes(vi19, ti19, vb, tb)
+        planted.append(("P19_fine_lost_12_bars", vi19, ti19, fv, ft, ok_drv, "wrong_shape"))
+
+        # P20: Closed fine box + 0.8 x 0.8 thin plate close to the box -> plate lost
+        vp20, tp20 = _make_box_verts_tris(1.02, 0.1, 0.1, 1.03, 0.9, 0.9, invert=False)
+        vi20, ti20 = _merge_meshes(fv, ft, vp20, tp20)
+        planted.append(("P20_fine_lost_plate", vi20, ti20, fv, ft, ok_drv, "wrong_shape"))
+
+        # P21: 12 zero-area input triangles across top face must NOT hide a new piercing box SI
+        vi21, ti21 = list(v_cube), list(t_cube)
+        for k in range(12):
+            a = len(vi21)
+            vi21.extend([(0.0, 0.5, 1.0), (1.0, 0.5, 1.0), (0.5, 0.5, 1.0)])
+            ti21.append((a, a + 1, a + 2))
+        planted.append(("P21_zero_area_input_hiding_si", vi21, ti21, v_si, t_si, ok_drv, "wrong_self_intersection"))
 
         planted_summary = []
         for name, vi, ti, vo, to_tris, drv, expected in planted:
@@ -988,6 +1097,7 @@ def cmd_run(args):
                     load_failed=load_failed,
                     judge_failed=jfail,
                 )
+                shape_ok, shape_detail = classify_shape_only(jrec) if isinstance(jrec, dict) else (None, "no_judge_rec")
 
                 row = {
                     "idx": idx,
@@ -999,6 +1109,8 @@ def cmd_run(args):
                     "mode": mode,
                     "verdict": verdict,
                     "detail": detail,
+                    "shape_ok": shape_ok,
+                    "shape_detail": shape_detail,
                     "load_ms": round(load_ms, 3),
                     "elapsed_ms": round(drec["elapsed_ms"], 3) if isinstance(drec, dict) and _is_finite_number(drec.get("elapsed_ms")) else round(d_wall_ms, 3),
                     "driver_wall_ms": round(d_wall_ms, 3),
@@ -1061,6 +1173,7 @@ def cmd_report(args):
     commits = sorted({r.get("library_commit", "?") for r in rows})
     h_hashes = sorted({r.get("harness_sha256", "?")[:12] for r in rows})
     print(f"Rows: {len(rows)} | library_commit={commits} | harness_sha256={h_hashes}")
+    print("Note: Sample is stratified across the 6 Thingi10K defect flags (<= 30,000 faces) and over-represents harder defects; rates apply to this stratified sample, not to an unweighted average broken Thingi10K model.")
 
     by_mode = {}
     for r in rows:
@@ -1071,8 +1184,8 @@ def cmd_report(args):
         "wrong_self_intersection", "wrong_shape", "wrong_empty",
         "refused", "timeout", "crash", "not_judged",
     ]
-    print("\n| Mode | Right | 95% Wilson CI | Clean 0-SI | Open | W.Topo | W.Degen | W.SI | W.Shape | W.Empty | Ref | TO | Crash | NJ | Med ms | Max ms | Med HD | Med IoU |")
-    print("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    print("\n| Mode | Right | 95% Wilson CI | Clean 0-SI | Hole-Tol Right | Open | W.Topo | W.Degen | W.SI | W.Shape | Bad Shape (all) | W.Empty | Ref | TO | Crash | NJ | Med ms | Max ms | Med HD | Med IoU |")
+    print("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for mode in MODES:
         mrows = by_mode.get(mode, [])
         if not mrows:
@@ -1082,14 +1195,21 @@ def cmd_report(args):
         r_cnt = counts["right"]
         lo, hi = wilson_ci(r_cnt, n)
         clean_0si = sum(1 for r in mrows if r["verdict"] == "right" and r.get("out_exact_si_pairs", 1) == 0)
+        hole_tol_right = sum(
+            1 for r in mrows
+            if r["verdict"] == "right"
+            and _is_finite_number(r.get("hd_out_to_in_rel"))
+            and r["hd_out_to_in_rel"] > HD_SYM_REL_MAX
+        )
+        bad_shape_all = sum(1 for r in mrows if classify_shape_only(r)[0] is False)
         times = [r["elapsed_ms"] for r in mrows if _is_finite_number(r.get("elapsed_ms"))]
         hds = [r["hd_sym_rel"] for r in mrows if r["verdict"] == "right" and _is_finite_number(r.get("hd_sym_rel"))]
         ious = [r["wn_iou"] for r in mrows if r["verdict"] == "right" and r.get("wn_iou_valid") and _is_finite_number(r.get("wn_iou"))]
         print(
             f"| `{mode}` | {r_cnt}/{n} ({100.0*r_cnt/n:.1f}%) | [{100*lo:.1f}%, {100*hi:.1f}%] | "
-            f"{clean_0si}/{n} ({100.0*clean_0si/n:.1f}%) | "
+            f"{clean_0si}/{n} ({100.0*clean_0si/n:.1f}%) | {hole_tol_right} | "
             f"{counts['open_unrepaired']} | {counts['wrong_topology']} | {counts['wrong_degenerate']} | "
-            f"{counts['wrong_self_intersection']} | {counts['wrong_shape']} | {counts['wrong_empty']} | "
+            f"{counts['wrong_self_intersection']} | {counts['wrong_shape']} | {bad_shape_all}/{n} | {counts['wrong_empty']} | "
             f"{counts['refused']} | {counts['timeout']} | {counts['crash']} | {counts['not_judged']} | "
             f"{_median(times):.1f} | {max(times) if times else 0:.1f} | "
             f"{_median(hds):.4f} | {_median(ious):.4f} |"
@@ -1107,14 +1227,21 @@ def cmd_report(args):
             or (r.get("in_outer_inverted_components") or 0) > 0
         )
 
-    print("\nLoaded-with-defect subset (excluding models already topology+degen clean after STL vertex welding):")
+    print("\nLoaded-with-defect subset (stratified sample, excluding models already topology+degen clean after STL vertex welding):")
     for mode in MODES:
         mrows = [r for r in by_mode.get(mode, []) if had_in_defect(r)]
         if not mrows:
             continue
         r_cnt = sum(1 for r in mrows if r["verdict"] == "right")
+        c0_cnt = sum(1 for r in mrows if r["verdict"] == "right" and r.get("out_exact_si_pairs", 1) == 0)
+        bs_cnt = sum(1 for r in mrows if classify_shape_only(r)[0] is False)
         lo, hi = wilson_ci(r_cnt, len(mrows))
-        print(f"  {mode}: {r_cnt}/{len(mrows)} ({100.0*r_cnt/len(mrows):.1f}%, 95% CI [{100*lo:.1f}%, {100*hi:.1f}%])")
+        c0_lo, c0_hi = wilson_ci(c0_cnt, len(mrows))
+        print(
+            f"  {mode}: right {r_cnt}/{len(mrows)} ({100.0*r_cnt/len(mrows):.1f}%, 95% CI [{100*lo:.1f}%, {100*hi:.1f}%]), "
+            f"clean 0-SI {c0_cnt}/{len(mrows)} ({100.0*c0_cnt/len(mrows):.1f}%, 95% CI [{100*c0_lo:.1f}%, {100*c0_hi:.1f}%]), "
+            f"bad shape (all) {bs_cnt}/{len(mrows)}"
+        )
 
     # Slowest 5 cases overall and > 20s count
     slow_20 = [r for r in rows if _is_finite_number(r.get("elapsed_ms")) and r["elapsed_ms"] > 20000.0]
@@ -1124,6 +1251,17 @@ def cmd_report(args):
         print(
             f"  slow: idx={r['idx']} id={r['file_id']} mode={r['mode']} {r['elapsed_ms']:.1f} ms "
             f"verdict={r['verdict']} ({r['detail']}) in_tris={r.get('in_n_tris')} out_tris={r.get('out_n_tris')}"
+        )
+
+    # Bad-shape rows across all verdicts
+    bad_shape_rows = [r for r in rows if classify_shape_only(r)[0] is False]
+    print(f"\nBad-shape rows across all verdicts ({len(bad_shape_rows)}/{len(rows)}):")
+    for r in bad_shape_rows[:40]:
+        _, sdet = classify_shape_only(r)
+        print(
+            f"  idx={r['idx']} id={r['file_id']} mode={r['mode']} verdict={r['verdict']} "
+            f"shape_detail={sdet} hd_in={r.get('hd_in_to_out_rel')} hd_out_oh={r.get('hd_out_to_in_outside_holes_rel')} "
+            f"iou={r.get('wn_iou')} lost={r.get('lost_comp_area_frac')} inv={r.get('invented_comp_area_frac')}"
         )
 
     # Non-right breakdown
@@ -1156,7 +1294,7 @@ def build_parser():
     p_fetch.add_argument("--splits", default="pilot,main,stress")
     p_fetch.add_argument("--cache-dirs", nargs="*", default=[])
 
-    sub.add_parser("selfcheck", help="Run C++ predicate selftest, 3/3 canary, and 15 planted judge checks.")
+    sub.add_parser("selfcheck", help="Run C++ predicate selftest, 3/3 canary, and 21 planted judge checks.")
 
     p_run = sub.add_parser("run", help="Run MeshAutoRepair benchmark on a planned split.")
     p_run.add_argument("--data-dir", required=True)
