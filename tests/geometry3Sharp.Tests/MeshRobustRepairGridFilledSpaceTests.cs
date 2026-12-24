@@ -233,6 +233,30 @@ namespace geometry3Sharp.Tests
             Assert.True(r.FilledSpaceShare > MeshRobustRepair.FilledSpaceLimit);
         }
 
+        // the same beside a loose sheet that faces the box, a ground plate or a wall: it takes a third from the winding number in the box, whose own surface still closes it in
+        [Theory]
+        [InlineData(true)] [InlineData(false)]
+        public void AWrapThatEmptiesABody_BesideASheet_IsNotTaken(bool ground)
+        {
+            DMesh3 sheet = ground ? Sheet(new Vector3d(6, -4, -0.3), new Vector3d(12, 0, 0), new Vector3d(0, 12, 0)) : Sheet(new Vector3d(15, -4, -1), new Vector3d(0, 0, 8), new Vector3d(0, 12, 0));
+            DMesh3 m = Join(Attic(), Cracked(Box(10, 0, 0, 14, 4, 4), 0.9), sheet);
+            MeshRobustRepair off = Grid(m, MeshRobustRepair.InputWraps.None), on = Grid(m, MeshRobustRepair.InputWraps.GridFilledSpaces);
+            Assert.True(off.Apply(), off.ResultReason);
+            Assert.True(on.Apply(), on.ResultReason);
+            Assert.True(Solid(off.Mesh, 12, 2, 2) && Solid(on.Mesh, 12, 2, 2), "the box is solid");
+            Assert.Equal("", on.InputWrapReason);
+            Assert.Equal("", Invariance.Difference(off.Mesh, on.Mesh));
+        }
+        static DMesh3 Sheet(Vector3d corner, Vector3d u, Vector3d v)
+        {
+            var m = new DMesh3();
+            foreach (Vector3d p in new[] { corner, corner + u, corner + u + v, corner + v })
+                m.AppendVertex(p);
+            m.AppendTriangle(0, 1, 2);
+            m.AppendTriangle(0, 2, 3);
+            return m;
+        }
+
         // a box beside the attic with a crack that is wider than the wrap's ball: the wrap would empty the box, so the grid result stays
         [Theory]
         [InlineData(0.5, false)]

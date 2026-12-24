@@ -104,11 +104,11 @@ namespace gs
             if (!(wrapShare <= FilledSpaceLimit) || CancelF())
                 return false;
             // (a wrap goes in through a crack and empties the body behind it. The space under an open roof is no lost solid: it is closed in on one side)
-            double emptied = MeshRobustRepairWrapVolume.MissingShare(given, OrientedReference(given) ?? given, wrap.Mesh, winding: MeshRobustRepairWrapVolume.SureWinding);
+            DMesh3 reading = welded_reading(given, CancelF, false, out _) ?? given;
+            double emptied = MeshRobustRepairWrapVolume.MissingShare(given, OrientedReference(given) ?? given, wrap.Mesh, winding: MeshRobustRepairWrapVolume.SureWinding, parts: large_parts(reading));
             if (emptied > MaxSolidLostByWrap || CancelF())
                 return false;
             // (what the wrap cannot reach is solid in it: the hollow space of another body, which the grid keeps. It lies in the solid, so no mark for lost surface sees it)
-            DMesh3 reading = welded_reading(given, CancelF, false, out _) ?? given;
             if (MeshRobustRepairHollows.HasInnerShell(reading)) {
                 MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, given, wrap.Mesh);
                 if (counts.Filled - counts.Thin > HollowSpacesFilled - ThinHollowSpacesFilled)
@@ -120,6 +120,18 @@ namespace gs
             take_input_wrap(wrap, given, InputWrapFilledSpace);
             filledShare = wrapShare;
             return true;
+        }
+        // the connected parts of a mesh with at least 1 % of its area each (at most 100)
+        static List<DMesh3> large_parts(DMesh3 m)
+        {
+            var parts = new List<DMesh3>();
+            double all = MeshMeasurements.AreaT(m, m.TriangleIndices());
+            var components = new MeshConnectedComponents(m);
+            components.FindConnectedT();
+            foreach (MeshConnectedComponents.Component c in components)
+                if (c.Indices.Length > 3 && MeshMeasurements.AreaT(m, c.Indices) >= MaxSolidLostByWrap * all)
+                    parts.Add(new DSubmesh3(m, c.Indices).SubMesh);
+            return parts;
         }
         double grid_cell() { return ResultPath == ResultPaths.Solidify && Solidify != null ? Solidify.UsedCellSize * Solidify.RefineFactor : 0; }
         // (the noise of the samples, as in RepairLostSurface)
