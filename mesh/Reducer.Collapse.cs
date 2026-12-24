@@ -358,6 +358,7 @@ namespace g3
                     goto skip_to_end;
                 }
             }
+            newRingBoxValid = false;
             if (checkSiHere) {
                 if (twinEdge >= 0 ? collapse_creates_intersection(a, b, iKeep, vNewPos, ta, tb, iKeep == b ? tb : ta) : collapse_creates_intersection(a, b, iKeep, vNewPos)) {
                     retVal = ProcessResult.Ignored_CreatesIntersection;

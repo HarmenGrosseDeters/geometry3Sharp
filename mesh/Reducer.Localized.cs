@@ -112,6 +112,8 @@ namespace g3
         /// 2. If exact self-intersection detection finds more pairs than the original mesh, marks ancestor vertices plus
         ///    marginRings on the original mesh and replays from it with PreventSelfIntersections active only on collapses
         ///    touching the marked region (deterministic, zero seams).
+        ///    A result without crossings whose closed parts lie inside each other in another way than in the input (a small part that the surface
+        ///    jumped over, or crossed and left again) has no triangle to mark: it goes to the full pass.
         /// 3. Repeats up to maxReplayRounds (widening the marked region on any residual SI pair), falling back to a full
         ///    PreventSelfIntersections pass if needed.
         /// When <paramref name="cancelF"/> is non-null, it is also wired into each pass's <see cref="MeshRefinerBase.Progress"/>
@@ -134,6 +136,12 @@ namespace g3
                 return stats;
 
             DMesh3 original = new DMesh3(mesh);
+            ShellNesting nesting = null;
+            // (a small part can jump over the surface or cross it and be on its other side at the end, without a crossing left)
+            bool partsMoved() {
+                nesting = nesting ?? ShellNesting.Of(original);
+                return ShellNesting.Of(mesh).SameAs(nesting, null) == false;
+            }
             var sw = Stopwatch.StartNew();
 
             // Pass 1: no si_grid (KeepClearOf stays active if configured) + record collapse log
@@ -141,7 +149,7 @@ namespace g3
             configure?.Invoke(pass1);
             if (cancelF != null && pass1.Progress == null) pass1.Progress = new ProgressCancel(cancelF);
             pass1.RecordCollapseLog = true;
-            pass1.KeepPartSides = true;     // (a jumped part leaves no crossing for the test below)
+            pass1.PreventPartJumps = false;     // (partsMoved finds the parts on another side at the end)
             if (pass1.KeepClearOf != null) {
                 pass1.PreventSelfIntersections = true;
                 pass1.LocalizedSelfIntersectionVertices = new bool[0];
@@ -162,21 +170,22 @@ namespace g3
             List<Index2i> pairs = findSelfIntersectionPairs(mesh);
             stats.InitialSelfIntersections = pairs.Count;
             stats.FinalSelfIntersections = pairs.Count;
-            if (pairs.Count == 0) {
+            bool moved = pairs.Count == 0 && partsMoved();
+            if (pairs.Count == 0 && moved == false) {
                 stats.DetectMs = sw.ElapsedMilliseconds;
                 return stats;
             }
             if (baselineSelfIntersections < 0)
                 baselineSelfIntersections = findSelfIntersectionPairs(original).Count;
             stats.DetectMs = sw.ElapsedMilliseconds;
-            if (pairs.Count <= baselineSelfIntersections || (cancelF != null && cancelF()))
+            if ((pairs.Count <= baselineSelfIntersections && moved == false) || (cancelF != null && cancelF()))
                 return stats;
 
             // Localized replay rounds from original
             var swReplay = Stopwatch.StartNew();
             bool[] marked = null;
             List<Index2i> lastLog = pass1.CollapseLog;
-            for (int round = 1; round <= maxReplayRounds; ++round) {
+            for (int round = 1; round <= maxReplayRounds && moved == false; ++round) {
                 if (cancelF != null && cancelF()) {
                     stats.FinalSelfIntersections = -1;
                     break;
@@ -193,6 +202,7 @@ namespace g3
                 configure?.Invoke(rep);
                 if (cancelF != null && rep.Progress == null) rep.Progress = new ProgressCancel(cancelF);
                 rep.PreventSelfIntersections = true;
+                rep.PreventPartJumps = false;
                 rep.LocalizedSelfIntersectionVertices = marked;
                 rep.RecordCollapseLog = true;
                 rep.ReduceToMaxQuadricError(maxQuadricError);
@@ -208,7 +218,8 @@ namespace g3
                 pairs = findSelfIntersectionPairs(mesh);
                 stats.DetectMs += swDet.ElapsedMilliseconds;
                 stats.FinalSelfIntersections = pairs.Count;
-                if (pairs.Count <= baselineSelfIntersections) {
+                moved = pairs.Count == 0 && partsMoved();
+                if (pairs.Count <= baselineSelfIntersections && moved == false) {
                     stats.ReplayMs = swReplay.ElapsedMilliseconds;
                     return stats;
                 }

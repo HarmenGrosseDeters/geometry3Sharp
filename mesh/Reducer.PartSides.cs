@@ -10,19 +10,16 @@ namespace g3
         //
         // Let C be the closed surface "triangles around a and b before the collapse, minus those after it" (closed if a and b are interior vertices). A part
         // that meets neither has one winding number with respect to C, the same for all of its points, and it is on another side of the surface
-        // after the collapse exactly if that number is not 0. So one vertex per part decides. The part that is being collapsed cannot jump over itself: its
-        // other triangles hang on the border of the rings, which stays.
+        // after the collapse exactly if that number is not 0. So one vertex per part decides. The same holds for the rest of the part that is being
+        // collapsed, which hangs on the border of the rings: with a number other than 0 the collapse turns the part inside out there.
         //
         // Parts are connected by edges (parts that share only a vertex are two). Each has one of its triangles as its probe, found by the position of the
         // probe's first vertex: only parts with that point in the box of C are looked at, so a mesh of one part costs nothing.
 
         /// <summary>
-        /// (internal) refuse collapses that jump over a whole part also without PreventSelfIntersections: for passes that look for crossings only at their end,
-        /// where such a jump leaves none (ReduceToMaxQuadricErrorWithLocalizedReplay, WindingContouring)
+        /// (internal) false: no check for jumped parts, as before issue 3698 (tests and benchmarks; passes that are checked as a whole at their end,
+        /// ReduceToMaxQuadricErrorWithLocalizedReplay: there the surface may also cross a part and leave it again on the other side)
         /// </summary>
-        internal bool KeepPartSides = false;
-
-        /// <summary> (tests, benchmarks) false: no check for jumped parts, as before issue 3698 </summary>
         internal bool PreventPartJumps = true;
 
         /// <summary> (tests, benchmarks) collapses refused because they would have jumped over a part, summed over all reductions of this instance </summary>
@@ -34,7 +31,8 @@ namespace g3
         TriangleHashGrid partGrid;      // the same points by grid cell; null with few parts, which are compared one by one
         const int MaxPartsWithoutGrid = 32;
         readonly List<Triangle3d> jumpOld = new List<Triangle3d>(), jumpNew = new List<Triangle3d>();
-        // the box of all triangles around a and b after the collapse, from the self-intersection check that has just passed (saves a walk around both)
+        // the box of all triangles around a and b after the collapse, from the self-intersection check that has just passed (saves a walk around both; with a twin edge
+        // it is the box of both pairs of rings, whose ends lie at the positions of a and b)
         AxisAlignedBox3d newRingBox;
         bool newRingBoxValid;
         readonly List<int> jumpNear = new List<int>();
@@ -42,8 +40,8 @@ namespace g3
 
         void ensure_parts()
         {
-            partOfTri = null; partProbe = null; partPoint = null; partGrid = null; newRingBoxValid = false;
-            if ((PreventSelfIntersections || KeepPartSides) == false || PreventPartJumps == false)
+            partOfTri = null; partProbe = null; partPoint = null; partGrid = null;
+            if (PreventSelfIntersections == false || PreventPartJumps == false)
                 return;
             var part = new int[mesh.MaxTriangleID];
             for (int t = 0; t < part.Length; ++t)
@@ -81,7 +79,30 @@ namespace g3
                 partGrid.Insert(p, new AxisAlignedBox3d(partPoint[p]));
         }
 
-        // would collapsing (a, b) to newPos jump over another part of the mesh?
+        /// <summary> (tests) "" if every part has a live triangle of its own as its probe and the point (and the grid) follow it, else the first difference </summary>
+        internal string PartProbeDifference()
+        {
+            if (partOfTri == null)
+                return "no parts";
+            for (int p = 0; p < partProbe.Length; ++p) {
+                int tid = partProbe[p];
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                bool inGrid = partGrid != null && partGrid.TryGetBox(p, out box);
+                if (tid < 0) {
+                    if (inGrid)
+                        return "part " + p + " has no triangle left and is still in the grid";
+                    continue;
+                }
+                if (mesh.IsTriangle(tid) == false || partOfTri[tid] != p)
+                    return "part " + p + " has the probe " + tid + ", which is not one of its triangles";
+                Vector3d v = mesh.GetVertex(mesh.GetTriangle(tid).a);
+                if (partPoint[p] != v || (partGrid != null && (inGrid == false || box.Min != v || box.Max != v)))
+                    return "part " + p + " has a stale point";
+            }
+            return "";
+        }
+
+        // would collapsing (a, b) to newPos jump over another part of the mesh (or turn its own inside out)?
         bool collapse_jumps_part(int a, int b, Vector3d newPos)
         {
             AxisAlignedBox3d box;
@@ -89,7 +110,6 @@ namespace g3
                 box = newRingBox;
                 box.Contain(mesh.GetVertex(a));
                 box.Contain(mesh.GetVertex(b));
-                newRingBoxValid = false;
             } else {
                 box = new AxisAlignedBox3d(newPos);
                 box.Contain(mesh.GetVtxOneRingBounds(a));
@@ -110,8 +130,6 @@ namespace g3
             bool have = false;
             for (int i = 0; i < jumpNear.Count; ++i) {
                 int part = jumpNear[i];
-                if (is_ring_part(part, a) || is_ring_part(part, b))
-                    continue;
                 Index3i t = mesh.GetTriangle(partProbe[part]);
                 if (box.Contains(mesh.GetVertex(t.b)) == false || box.Contains(mesh.GetVertex(t.c)) == false)
                     continue;       // (a part that is jumped over is completely in the box)
@@ -122,14 +140,6 @@ namespace g3
                 if (jump_encloses(t))
                     return true;
             }
-            return false;
-        }
-
-        bool is_ring_part(int part, int v)
-        {
-            foreach (int tid in mesh.VtxTrianglesFast(v))
-                if (partOfTri[tid] == part)
-                    return true;
             return false;
         }
 
@@ -173,12 +183,9 @@ namespace g3
         {
             for (int i = 0; i < tris.Count; ++i) {
                 Triangle3d T = tris[i];
-                if (T.V0 == p || T.V1 == p || T.V2 == p)
+                if (ShellNesting.IsOnTriangle(ref T.V0, ref T.V1, ref T.V2, ref p))
                     return false;
-                int crossing;
-                if (ShellNesting.RayCrossing(ref T.V0, ref T.V1, ref T.V2, ref p, out crossing))
-                    return false;
-                winding += sign * crossing;
+                winding += sign * ShellNesting.RayCrossing(ref T.V0, ref T.V1, ref T.V2, ref p);
             }
             return true;
         }

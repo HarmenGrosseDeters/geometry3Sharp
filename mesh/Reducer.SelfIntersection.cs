@@ -38,7 +38,7 @@ namespace g3
             List<Index3i> newIds = siNewIds;
             List<Triangle3d> newTris = siNewTris;
             newIds.Clear(); newTris.Clear();
-            bool allNew = a2 < 0;
+            bool allNew = true;
             foreach (int tid in gridRingTris) {
                 Index3i t = mesh.GetTriangle(tid);
                 bool hasA = t.a == a || t.b == a || t.c == a, hasB = t.a == b || t.b == b || t.c == b;
