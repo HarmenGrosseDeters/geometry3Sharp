@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Size control of the tet meshing (docs/design/TET_MESHING.md 17.12, stage P3, target T7): a uniform target edge length, a user size
+    /// Size control of the tet meshing (docs/design/TET_MESHING.md, stage P3, target T7): a uniform target edge length, a user size
     /// function and an automatic one graded with the distance to the boundary, as an extra bad-tet criterion of the refinement. Interior only:
     /// the boundary keeps the wrap's spacing. Every run has its own call budget as CancelF.
     /// </summary>
@@ -142,7 +142,7 @@ namespace geometry3Sharp.Tests
         // ---- T7: tet count within a factor 2 of volume / (0.12 h^3), uniform h; the dihedral floor and the targets report hold
         [Theory]
         [InlineData("box", 0.5), InlineData("box", 0.35), InlineData("sphere", 0.5), InlineData("sphere", 0.35)]
-        // h below the boundary spacing (alpha): coarser sizes are met by the wrap's own tets, which a size cannot coarsen (17.12)
+        // h below the boundary spacing (alpha): coarser sizes are met by the wrap's own tets, which a size cannot coarsen
         public void UniformSize_TetCountIsWithinAFactorTwoOfTheVolumeEstimate(string shape, double hOverAlpha)
         {
             DMesh3 input = TetMeshingStage2Tests.Input(shape);
@@ -372,7 +372,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void SizeAndAShapeRunaway_TheWorkBoundStillStopsIt()
         {
-            // radius-edge 1.0 does not end on the sphere (17.10); a size on top must not hide the shape trials from the bound
+            // radius-edge 1.0 does not end on the sphere; a size on top must not hide the shape trials from the bound
             double alpha = Diagonal(TetMeshingStage2Tests.Input("sphere")) / 12;
             MeshTetrahedralization tm = Make("sphere"); tm.MaxRadiusEdgeRatio = 1.0; tm.TargetEdgeLength = alpha;
             Go(tm);

@@ -12,9 +12,6 @@ to [archive](../archive/README.md) when the item is done or dropped.
 | [release-github.md](release-github.md) | what is missing for a GitHub release; proposal for supported, usable and experimental modules | — |
 | [release-notes-draft.md](release-notes-draft.md) | draft of the notes of the first GitHub release, with known limits | — |
 | [feature-groups.md](feature-groups.md) | all 28 module groups: improve now, later or leave (owner 2026-12-22), main defect, when it is done, owner (2026-12-22) | — |
-| [week-2026-12-15.md](week-2026-12-15.md) | week plan 2026-12-15 to 2026-12-21 from the 12 work-package plans: items with done-criterion and status, completion per package, owner decisions (replaces the draft of 2026-12-10) | — |
-| [open-work-plan-2026-12-12.md](open-work-plan-2026-12-12.md) | open work plan of 2026-12-12: all open issues and PRs ranked, week order, owner decisions | — |
-| [week-2026-12-08.md](week-2026-12-08.md) | week plan 2026-12-08 to 2026-12-13: lanes, queues, dependencies, open owner decisions | — |
 | [alphawrap-remove-cgal-wrap-and-second-ref.md](alphawrap-remove-cgal-wrap-and-second-ref.md) | remove `external/cgal_wrap.cpp` and evaluate a second alpha-wrap reference | #1260 |
 | [boolean-40-stages-1b-1c.md](boolean-40-stages-1b-1c.md) | Exact Boolean 4.0 stages 1b and 1c | #1254 |
 | [boolean-certifying-checker-stage-3.md](boolean-certifying-checker-stage-3.md) | certifying boolean checker stage 3, certified user mode, exact coplanar clip coordinates | #1256 |
@@ -30,8 +27,6 @@ to [archive](../archive/README.md) when the item is done or dropped.
 | [meshing2d-research-items.md](meshing2d-research-items.md) | 2D meshing research items (Terminator, matched shells, grading placement, Chew-2) | #1262 |
 | [platform-delete-merged-branches.md](platform-delete-merged-branches.md) | delete merged / superseded remote branches (owner action) | #1252 |
 | [platform-dotnet-11-migration.md](platform-dotnet-11-migration.md) | .NET 11 migration (CI leg + optional target evaluation) | #1271 |
-| [platform-narrowed-mutation-filters.md](platform-narrowed-mutation-filters.md) | narrowed mutation filters made in CI (retired 2026-12-07) | #1242 |
-| [platform-third-net48-shard.md](platform-third-net48-shard.md) | a third `net48` test shard in CI (done 2026-12-22) | #1272 |
 | [quad-stage-3b-follow-ups.md](quad-stage-3b-follow-ups.md) | quad remeshing stage 3B follow-ups (exact flow network, size-field flow, features, boundaries) | #1261 |
 | [repair-mesh-robust-repair-f2.md](repair-mesh-robust-repair-f2.md) | `MeshRobustRepair` F2 — prevent silent loss of small separable parts | #1257 |
 | [repair-rounding-cost-levers.md](repair-rounding-cost-levers.md) | rounding cost levers (hard problem 3 b-d, #837 lever 2) | #1258 |

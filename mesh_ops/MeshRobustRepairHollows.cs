@@ -67,6 +67,21 @@ namespace gs
             return count(judge(reading, given, result, parallel));
         }
 
+        /// <summary> does result fill a hollow space of the input that other does not fill? One that is thin (see Counts) in result does not count </summary>
+        public static bool FillsAnother(DMesh3 reading, DMesh3 given, DMesh3 result, DMesh3 other)
+        {
+            // (the shells are those of the reading, in the same order for both)
+            Shell[] byResult = judge(reading, given, result, true);
+            if (Array.Exists(byResult, s => s.Kind == Kinds.HollowFilled && s.Thin == false) == false)
+                return false;
+            Shell[] byOther = judge(reading, given, other, true);
+            for (int k = 0; k < byResult.Length; ++k)
+                if (byResult[k].Kind == Kinds.HollowFilled && byResult[k].Thin == false
+                    && (k >= byOther.Length || byOther[k].Kind != Kinds.HollowFilled || byOther[k].Thin))
+                    return true;
+            return false;
+        }
+
         static Counts count(Shell[] shells)
         {
             var counts = new Counts();
