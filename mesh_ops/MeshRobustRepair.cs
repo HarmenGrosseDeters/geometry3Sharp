@@ -1150,6 +1150,7 @@ namespace gs
             } finally {
                 ResolvesAsked = resolves.Asked;
                 ResolvesKept = resolves.Hits;
+                ResolveChecksKept = resolves.CheckedHits;
                 AsGivenRepeats = resolves.RepeatedResults;
                 resolves = null;
             }
@@ -1231,6 +1232,8 @@ namespace gs
         MeshRobustRepairResolves resolves;
         /// <summary> (tests, benchmarks) exact resolves the last Apply() asked for, and how many of them it had already computed </summary>
         internal int ResolvesAsked { get; private set; }
+        /// <summary> (tests) resolves of the last Apply() whose edits and checks were kept from before </summary>
+        internal int ResolveChecksKept { get; private set; }
         internal int ResolvesKept { get; private set; }
         /// <summary> (tests, benchmarks) refused results that accept_as_given() did not judge again, as it had judged the same mesh before </summary>
         internal int AsGivenRepeats { get; private set; }
@@ -4526,95 +4529,18 @@ namespace gs
                         ? "rounding not clean (StrictRounding)" : "resolve failed";
                     return null;
                 }
-                // slivers where intersection curves nearly meet: collapsed or flipped by the cleanup
-                // (only checks up to "degenerate triangles": avoids running InconsistentlyOrientedEdges and FindInvertedComponents
-                // here when the result is only tested for degenerate triangles and checked again after separation below)
-                string reason = not_clean_before_orientation(res);
-                // the safe rounding's count of intersections holds only for the mesh it returned
-                bool editedAfterRounding = false;
-                if (reason == "degenerate triangles") {
-                    editedAfterRounding = true;
-                    // (relative to the largest component, as the safe rounding, where the diagonal of all triangles would
-                    // collapse real surface: a small part far from the rest must not make every other triangle
-                    // degenerate; elsewhere relative to all triangles, as NotCleanReason, as before)
-                    double scale = relativeScale ? MeshRepairMetrics.LargestComponentDiagonal(res) : MeshRepairMetrics.TriangleBounds(res).DiagonalLength;
-                    // (how far the cleanups may move the surface: a fraction of the largest part)
-                    double moveScale = partShare < 1 ? partShare * MeshRepairMetrics.TriangleBounds(res).DiagonalLength : double.NaN;
-                    var cleanup = new MeshPostRepairCleanup(res) { ReferenceDiagonal = relativeScale ? scale : double.NaN, DisplacementDiagonal = moveScale, InvertedCache = applyCache?.Inverted };
-                    // (above the part's own limit only what NotCleanReason calls degenerate is edited: a needle of a thin plate has a real area)
-                    if (partShareRaised)
-                        cleanup.MaxAspectRatio = double.PositiveInfinity;
-                    cleanup.Apply();
-                    bool seedClean = applyCache != null && cleanup.LastUnitScale == 1 && cleanup.FlippedComponents == 0 && res.IsCompact;
-                    res = new DMesh3(res, true);
-                    if (seedClean)
-                        applyCache.Inverted.SeedEmpty(res);
-                    // the cleanup keeps slivers whose collapse would distort or fold a neighbour: collapsed anyway,
-                    // the self-intersections that can create are found below and resolved by the next round (so
-                    // only when they are checked)
-                    if (CheckSelfIntersections && not_clean_before_orientation(res) == "degenerate triangles"
-                        && collapse_slivers(res, 1e-4, 5, scale > 0 && scale < double.PositiveInfinity ? scale : MeshRepairMetrics.TriangleBounds(res).DiagonalLength, moveScale) > 0)
-                        res = new DMesh3(res, true);
-                }
-                // where solids touch (at a vertex or along an edge) Resolve gives manifold sheets with duplicated
-                // vertices, which touch: separate them minimally
-                var separated = new List<int>();
-                SeparateTouchingVertices(res, SeparateFraction, separated);
-                // (the separation can make new slivers and intersections: repaired again; without moves the safe
-                // rounding's counts hold, there were no touching vertices)
-                int si = -1;
-                if (SafeRounding) {
-                    var first = outcome.Rounding;
-                    int edits = 0;
-                    if (separated.Count == 0) {
-                        // (the cleanup and CollapseSlivers above can add intersections, and ScaleNotFinite / OutsideRange
-                        // skip the scan with RemainingIntersections == 0: then counted below by MeshRepairMetrics)
-                        if (editedAfterRounding == false && first.ScaleNotFinite == false && first.OutsideRange == false)
-                            si = first.RemainingIntersections;
-                    } else {
-                        // (all of the mesh: the edits at the former contacts, which the safe rounding must not
-                        // make, are possible now. When the first rounding certified 0 remaining intersections and no
-                        // post-rounding cleanup ran, SeparateTouchingVertices placed every vertex at a shared position
-                        // in separated, so any pair of triangles with no vertex in separated is untouched, shares no
-                        // coincident distinct vertices, and was already certified intersection-free by first)
-                        Func<int, bool> cleanUntouched = null;
-                        if (applyCache != null && editedAfterRounding == false && first.RemainingIntersections == 0
-                            && first.ScaleNotFinite == false && first.OutsideRange == false) {
-                            var isSeparated = new bool[res.MaxVertexID];
-                            foreach (int vid in separated)
-                                isSeparated[vid] = true;
-                            cleanUntouched = (v) => v < isSeparated.Length && isSeparated[v] == false;
-                        }
-                        var rounding = new MeshRoundingRepair(res) {
-                            MaxDisplacement = RoundingMaxDisplacement, UlpFactor = StrictRounding ? 0 : RoundingUlpFactor,
-                            AbsoluteTolerance = StrictRounding ? 0 : RoundingAbsoluteTolerance, MaxPairTests = RoundingMaxPairTests,
-                            PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
-                            CleanUntouchedVertexF = cleanUntouched
-                        };
-                        rounding.Apply();
-                        if (rounding.UsedLocalNonExactScan)
-                            ApplyCacheSeparatedLocalScans++;
-                        SeparatedRounding = rounding;
-                        edits = rounding.Collapses + rounding.Flips + rounding.Moves + rounding.Zips + rounding.VertexRemovals + rounding.RemovedTriangles;
-                        if (edits > 0)
-                            res = new DMesh3(res, true);
-                        if (rounding.ScaleNotFinite == false && rounding.OutsideRange == false)
-                            si = rounding.RemainingIntersections;
-                    }
-                    ExactRoundingEdits.Add(new Index2i(first.Collapses + first.Flips + first.Moves + first.Zips + first.VertexRemovals + first.RemovedTriangles, edits));
-                }
-                reason = not_clean_reason(res, false);
-                // (clean but for the degenerate area of NotCleanReason: the rest of the checks as for a clean one)
-                bool onlyScale = relativeScale && nonzero == false && reason == "degenerate triangles" && not_clean_reason_at_scale(res, applyCache?.Inverted) == "";
-                if (onlyScale)
-                    reason = "";
-                if (reason == "" && CheckSelfIntersections) {
-                    if (si < 0)
-                        si = MeshRepairMetrics.SelfIntersections(res);
-                    ExactResolveSelfIntersections.Add(si);
-                    if (si > 0)
-                        reason = "self-intersections";
-                }
+                // (the checks and the edits after the resolve are computed once per mesh too, #3554)
+                MeshRobustRepairResolves.Checked checkedResult = checked_resolve(outcome, relativeScale, nonzero);
+                res = checkedResult.Result;
+                string reason = checkedResult.Reason;
+                bool onlyScale = checkedResult.OnlyScale;
+                SeparatedRounding = checkedResult.Separated;
+                if (checkedResult.Rounded != null && ReferenceEquals(checkedResult.Rounded, ExactResolveRounding.Mesh) == false)
+                    ExactResolveRounding = ExactResolveRounding.WithMesh(checkedResult.Rounded);
+                if (checkedResult.Edits.HasValue)
+                    ExactRoundingEdits.Add(checkedResult.Edits.Value);
+                if (checkedResult.SelfIntersections >= 0)
+                    ExactResolveSelfIntersections.Add(checkedResult.SelfIntersections);
                 add_phase("exact.check", timer.ElapsedMilliseconds); timer.Restart();
                 if (reason == "self-intersections") {
                     // from rounding the new vertices (or the cleanup): tiny, resolved by the next round
@@ -4675,6 +4601,116 @@ namespace gs
                 return res;
             }
             return null;
+        }
+
+        // what follows a resolve: the cleanup of slivers, the separation of touching vertices, the rounding repair after it and the checks of the result. All of it
+        // depends on the resolve (its mesh and settings) and on the settings in the key alone, so it is kept with the resolves and computed once (#3554)
+        MeshRobustRepairResolves.Checked checked_resolve(MeshRobustRepairResolves.Outcome outcome, bool relativeScale, bool nonzero)
+        {
+            string key = outcome.Key == null ? null : MeshRobustRepairResolves.CheckedKey(outcome.Key, relativeScale, partShareRaised, partShare,
+                CheckSelfIntersections, SeparateFraction, applyCache != null);
+            if (key != null && resolves.TryChecked(key, out MeshRobustRepairResolves.Checked kept))
+                return kept;
+            var c = new MeshRobustRepairResolves.Checked { SelfIntersections = -1 };
+            DMesh3 res = outcome.Result;
+            // (the edits below are made in place where they can: in the rounding's mesh too, where that is the resolve's result)
+            DMesh3 rounded = outcome.Rounding != null && ReferenceEquals(outcome.Rounding.Mesh, res) ? res : null;
+            // slivers where intersection curves nearly meet: collapsed or flipped by the cleanup
+            // (only checks up to "degenerate triangles": avoids running InconsistentlyOrientedEdges and FindInvertedComponents
+            // here when the result is only tested for degenerate triangles and checked again after separation below)
+            string reason = not_clean_before_orientation(res);
+            // the safe rounding's count of intersections holds only for the mesh it returned
+            bool editedAfterRounding = false;
+            if (reason == "degenerate triangles") {
+                editedAfterRounding = true;
+                // (relative to the largest component, as the safe rounding, where the diagonal of all triangles would
+                // collapse real surface: a small part far from the rest must not make every other triangle
+                // degenerate; elsewhere relative to all triangles, as NotCleanReason, as before)
+                double scale = relativeScale ? MeshRepairMetrics.LargestComponentDiagonal(res) : MeshRepairMetrics.TriangleBounds(res).DiagonalLength;
+                // (how far the cleanups may move the surface: a fraction of the largest part)
+                double moveScale = partShare < 1 ? partShare * MeshRepairMetrics.TriangleBounds(res).DiagonalLength : double.NaN;
+                var cleanup = new MeshPostRepairCleanup(res) { ReferenceDiagonal = relativeScale ? scale : double.NaN, DisplacementDiagonal = moveScale, InvertedCache = applyCache?.Inverted };
+                // (above the part's own limit only what NotCleanReason calls degenerate is edited: a needle of a thin plate has a real area)
+                if (partShareRaised)
+                    cleanup.MaxAspectRatio = double.PositiveInfinity;
+                cleanup.Apply();
+                bool seedClean = applyCache != null && cleanup.LastUnitScale == 1 && cleanup.FlippedComponents == 0 && res.IsCompact;
+                res = new DMesh3(res, true);
+                if (seedClean)
+                    applyCache.Inverted.SeedEmpty(res);
+                // the cleanup keeps slivers whose collapse would distort or fold a neighbour: collapsed anyway,
+                // the self-intersections that can create are found below and resolved by the next round (so
+                // only when they are checked)
+                if (CheckSelfIntersections && not_clean_before_orientation(res) == "degenerate triangles"
+                    && collapse_slivers(res, 1e-4, 5, scale > 0 && scale < double.PositiveInfinity ? scale : MeshRepairMetrics.TriangleBounds(res).DiagonalLength, moveScale) > 0)
+                    res = new DMesh3(res, true);
+            }
+            // where solids touch (at a vertex or along an edge) Resolve gives manifold sheets with duplicated
+            // vertices, which touch: separate them minimally
+            var separated = new List<int>();
+            SeparateTouchingVertices(res, SeparateFraction, separated);
+            // (the separation can make new slivers and intersections: repaired again; without moves the safe
+            // rounding's counts hold, there were no touching vertices)
+            int si = -1;
+            if (SafeRounding) {
+                var first = outcome.Rounding;
+                int edits = 0;
+                if (separated.Count == 0) {
+                    // (the cleanup and CollapseSlivers above can add intersections, and ScaleNotFinite / OutsideRange
+                    // skip the scan with RemainingIntersections == 0: then counted below by MeshRepairMetrics)
+                    if (editedAfterRounding == false && first.ScaleNotFinite == false && first.OutsideRange == false)
+                        si = first.RemainingIntersections;
+                } else {
+                    // (all of the mesh: the edits at the former contacts, which the safe rounding must not
+                    // make, are possible now. When the first rounding certified 0 remaining intersections and no
+                    // post-rounding cleanup ran, SeparateTouchingVertices placed every vertex at a shared position
+                    // in separated, so any pair of triangles with no vertex in separated is untouched, shares no
+                    // coincident distinct vertices, and was already certified intersection-free by first)
+                    Func<int, bool> cleanUntouched = null;
+                    if (applyCache != null && editedAfterRounding == false && first.RemainingIntersections == 0
+                        && first.ScaleNotFinite == false && first.OutsideRange == false) {
+                        var isSeparated = new bool[res.MaxVertexID];
+                        foreach (int vid in separated)
+                            isSeparated[vid] = true;
+                        cleanUntouched = (v) => v < isSeparated.Length && isSeparated[v] == false;
+                    }
+                    var rounding = new MeshRoundingRepair(res) {
+                        MaxDisplacement = RoundingMaxDisplacement, UlpFactor = StrictRounding ? 0 : RoundingUlpFactor,
+                        AbsoluteTolerance = StrictRounding ? 0 : RoundingAbsoluteTolerance, MaxPairTests = RoundingMaxPairTests,
+                        PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
+                        CleanUntouchedVertexF = cleanUntouched
+                    };
+                    rounding.Apply();
+                    if (rounding.UsedLocalNonExactScan)
+                        ApplyCacheSeparatedLocalScans++;
+                    c.Separated = rounding;
+                    edits = rounding.Collapses + rounding.Flips + rounding.Moves + rounding.Zips + rounding.VertexRemovals + rounding.RemovedTriangles;
+                    if (edits > 0)
+                        res = new DMesh3(res, true);
+                    if (rounding.ScaleNotFinite == false && rounding.OutsideRange == false)
+                        si = rounding.RemainingIntersections;
+                }
+                c.Edits = new Index2i(first.Collapses + first.Flips + first.Moves + first.Zips + first.VertexRemovals + first.RemovedTriangles, edits);
+            }
+            reason = not_clean_reason(res, false);
+            // (clean but for the degenerate area of NotCleanReason: the rest of the checks as for a clean one)
+            bool onlyScale = relativeScale && nonzero == false && reason == "degenerate triangles" && not_clean_reason_at_scale(res, applyCache?.Inverted) == "";
+            if (onlyScale)
+                reason = "";
+            if (reason == "" && CheckSelfIntersections) {
+                if (si < 0)
+                    si = MeshRepairMetrics.SelfIntersections(res);
+                c.SelfIntersections = si;
+                if (si > 0)
+                    reason = "self-intersections";
+            }
+            c.Result = res;
+            c.Rounded = rounded;
+            c.Reason = reason;
+            c.OnlyScale = onlyScale;
+            if (key != null)
+                resolves.KeepChecked(key, c);
+            return c;
         }
 
         // the area of the working frame in the caller's units (the frame scales lengths by frameScale)

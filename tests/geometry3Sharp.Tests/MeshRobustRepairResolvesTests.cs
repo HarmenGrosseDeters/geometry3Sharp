@@ -93,7 +93,7 @@ namespace geometry3Sharp.Tests
             MeshRobustRepair r = Applied(input, true, with, rejectTopologyChange), old = Applied(input, false, without, rejectTopologyChange);
             Assert.Equal(name + without[0], name + with[0]);
             Assert.Equal(name + "\n" + Report(old), name + "\n" + Report(r));
-            Assert.Equal("False 0 0", old.SecondReadingSkipped + " " + old.ResolvesKept + " " + old.AsGivenRepeats);
+            Assert.Equal("False 0 0", old.SecondReadingSkipped + " " + old.ResolvesKept + " " + old.AsGivenRepeats + old.ResolveChecksKept.ToString().Replace("0", ""));
             return r;
         }
 
@@ -174,6 +174,22 @@ namespace geometry3Sharp.Tests
         public void WithTheTopologyCompared_NoRefusalIsReused()
         {
             Assert.Equal(0, AssertTheSame(Scene(17), "", true).AsGivenRepeats);
+        }
+
+        /// <summary>
+        /// the edits and checks after a resolve are made once per mesh (#3554): a kept outcome gives what making them again gives. Scenes where they edit
+        /// the resolve (4, 59), separate touching vertices (4, 57, 77) and where a refusal follows them (2, 26)
+        /// </summary>
+        [Theory]
+        [InlineData(2)]
+        [InlineData(4)]
+        [InlineData(26)]
+        [InlineData(57)]
+        [InlineData(59)]
+        [InlineData(77)]
+        public void TheChecksOfAKeptResolve_AreNotMadeAgain(int seed)
+        {
+            Assert.True(AssertTheSame(Scene(seed), "").ResolveChecksKept > 0);
         }
 
         // up to four boxes, some thin, open, inside out or crossing, sometimes a sheet; loose triangles, some stored twice, some the wrong way round

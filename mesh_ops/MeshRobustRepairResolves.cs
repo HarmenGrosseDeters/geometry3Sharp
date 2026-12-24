@@ -21,6 +21,23 @@ namespace gs
             public int UsedSelfPairs;
             /// <summary> Rounding.Mesh is Result, the same object </summary>
             public bool RoundingHoldsResult;
+            /// <summary> the key of the resolve (null: not one of the kept resolves) </summary>
+            public string Key;
+        }
+
+        /// <summary> what the edits and checks after a resolve give </summary>
+        internal struct Checked
+        {
+            public DMesh3 Result;
+            public string Reason;
+            public bool OnlyScale;
+            /// <summary> the rounding repair after the separation of touching vertices (null: none) </summary>
+            public MeshRoundingRepair Separated;
+            public Index2i? Edits;
+            /// <summary> self-intersecting triangle pairs of Result (-1: not counted) </summary>
+            public int SelfIntersections;
+            /// <summary> the mesh of the resolve's rounding after the edits (the edits are made in it where it is the resolve's result); null: unchanged by them </summary>
+            public DMesh3 Rounded;
         }
 
         /// <summary> what a refused resolve reports </summary>
@@ -33,6 +50,9 @@ namespace gs
         }
 
         readonly Dictionary<string, Outcome> kept = new Dictionary<string, Outcome>();
+        readonly Dictionary<string, Checked> checkedResults = new Dictionary<string, Checked>();
+        /// <summary> resolves whose edits and checks were there </summary>
+        internal int CheckedHits { get; private set; }
         /// <summary> resolves asked for, and those that were there </summary>
         internal int Asked { get; private set; }
         internal int Hits { get; private set; }
@@ -52,6 +72,7 @@ namespace gs
                 // (the rounding's mesh is the result, which the caller edits: the copy here, as for a resolve computed now)
                 if (o.RoundingHoldsResult)
                     o.Rounding = o.Rounding.WithMesh(o.Result);
+                o.Key = key;
                 return o;
             }
             o = Run(resolve);
@@ -59,6 +80,7 @@ namespace gs
             Outcome copy = o;
             copy.Result = o.Result == null ? null : new DMesh3(o.Result);
             kept[key] = copy;
+            o.Key = key;
             return o;
         }
 
@@ -66,6 +88,42 @@ namespace gs
         {
             DMesh3 result = resolve.Compute() ? resolve.Result : null;
             return new Outcome { Result = result, Status = resolve.Status, Rounding = resolve.Rounding, UsedSelfPairs = resolve.ArrangementUsedPrecomputedSelfPairs };
+        }
+
+        /// <summary> all that the edits and checks after a resolve depend on and that changes within an Apply(): the resolve (its Key) and the settings </summary>
+        internal static string CheckedKey(string resolve, bool largestScale, bool shareRaised, double share, bool selfIntersections, double separate, bool cache)
+        {
+            return resolve + (largestScale ? "r" : "") + (shareRaised ? "p" : "") + (selfIntersections ? "s" : "") + (cache ? "c" : "")
+                + BitConverter.DoubleToInt64Bits(share) + " " + BitConverter.DoubleToInt64Bits(separate);
+        }
+
+        /// <summary> a kept outcome of the edits and checks (its Result a copy, which the caller may change) </summary>
+        internal bool TryChecked(string key, out Checked c)
+        {
+            if (!checkedResults.TryGetValue(key, out c))
+                return false;
+            ++CheckedHits;
+            c = Copy(c);
+            return true;
+        }
+
+        internal void KeepChecked(string key, Checked c)
+        {
+            checkedResults[key] = Copy(c);
+        }
+
+        static Checked Copy(Checked c)
+        {
+            // (the three can be one object or several: their copies are too)
+            DMesh3 result = c.Result == null ? null : new DMesh3(c.Result);
+            DMesh3 rounded = c.Rounded == null ? null : ReferenceEquals(c.Rounded, c.Result) ? result : new DMesh3(c.Rounded);
+            if (c.Separated != null) {
+                DMesh3 m = c.Separated.Mesh;
+                c.Separated = c.Separated.WithMesh(ReferenceEquals(m, c.Result) ? result : ReferenceEquals(m, c.Rounded) ? rounded : new DMesh3(m));
+            }
+            c.Result = result;
+            c.Rounded = rounded;
+            return c;
         }
 
         /// <summary>
