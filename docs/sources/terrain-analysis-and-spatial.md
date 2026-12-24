@@ -414,3 +414,16 @@ Implemented from the published algorithm (no third-party code read or referenced
 | Part | Source |
 |---|---|
 | Canonical vertex-index diagonal rule subdividing triangular prisms into 3 conforming tetrahedra (`(min_bot, max_top)` per vertical quad face), preserving exact shared interfaces and pinch-outs | J. Dompierre, P. Labbé, M.-G. Vallet, R. Camarero, *How to Subdivide Pyramids, Prisms, and Hexahedra into Tetrahedra*, Proc. 8th International Meshing Roundtable, 1999, pp. 195–204 |
+
+---
+
+## Clean-room uncompressed LAS point-cloud reader (`LasReader`)
+
+Implemented from the official ASPRS LAS specifications without reading or copying external LAS/LAZ library code (specifically, `laszip.net`, which is LGPL-2.1, was never read).
+
+| Part | Source |
+|---|---|
+| LAS 1.5 public header (393 bytes), VLRs, EVLRs, point data record formats 6–10, OGC WKT CRS (`LASF_Projection`, record ID 2112), superseded VLR (`LASF_Spec`, record ID 7) | American Society for Photogrammetry and Remote Sensing (ASPRS), *LAS Specification 1.5 - R00* (<https://lasformat.org/latest/02.00_definition.html>, <https://github.com/ASPRSorg/LAS/releases>) |
+| Legacy LAS 1.0–1.4 public headers (227/235/375 bytes) and point data record formats 0–5 (3-bit return numbers, 5-bit classes, 3-bit flags, RGB offsets) | ASPRS, *LAS Specification 1.4 - R16* (<https://github.com/ASPRSorg/LAS/releases>) |
+| LAZ detection (`Compressed` status: high bit `0x80` on the point data record format byte and/or `laszip encoded` VLR record ID 22204) | Public LASzip header convention (confirmed on real LAZ files and via `laspy`, BSD-2-Clause, used strictly as an outside validation tool and not committed) |
+

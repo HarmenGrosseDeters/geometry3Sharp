@@ -1555,6 +1555,26 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void LasReaderExample_ReadsCloudAndFeedsClothSimulationFilter()
+        {
+            LasPointCloud fullCloud, groundOnlyCloud;
+            ClothSimulationFilter csf = LasReaderExample.ReadAndFilterGround(out fullCloud, out groundOnlyCloud);
+            Assert.NotNull(fullCloud);
+            Assert.NotNull(groundOnlyCloud);
+            Assert.Equal(130, fullCloud.Count);
+            Assert.Equal(121, groundOnlyCloud.Count);
+            Assert.Equal(130UL, groundOnlyCloud.TotalPointCount);
+            Assert.Equal(new Version(1, 4), fullCloud.Version);
+            Assert.Equal(6, fullCloud.PointFormat);
+            Assert.Contains("UTM zone 32N", fullCloud.CrsWkt);
+            Assert.NotNull(csf.IsGround);
+            for (int i = 0; i < 121; ++i)
+                Assert.True(csf.IsGround[i]);
+            for (int i = 121; i < csf.IsGround.Length; ++i)
+                Assert.False(csf.IsGround[i]);
+        }
+
+        [Fact]
         public void RemeshedUVTransferExample_UVsSurviveRemeshAndDecimation()
         {
             DMesh3 src = ScenarioInputs.HeightGridMesh(40, 2.0, (x, y) => 0.15 * Math.Sin(3 * x) * Math.Cos(2 * y));

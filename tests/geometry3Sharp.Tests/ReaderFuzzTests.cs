@@ -883,6 +883,104 @@ namespace geometry3Sharp.Tests
             Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
         }
 
+        // ---- uncompressed LAS point clouds (LasReader) ----
+
+        static string CheckLasFile(byte[] data)
+        {
+            LasReadResult r = default(LasReadResult);
+            LasReadResult rStream = default(LasReadResult);
+            LasReadResult rFilt = default(LasReadResult);
+            LasReadResult rFiltStream = default(LasReadResult);
+            var filterOpts = new LasReadOptions { Classes = new byte[] { 2, 6 } };
+            long allocated = 0;
+            Exception thrown = null;
+            bool finished = Timed.Finishes(() => {
+                try {
+#if NETCOREAPP
+                    long before = GC.GetAllocatedBytesForCurrentThread();
+#endif
+                    r = LasReader.Read(data);
+                    rStream = LasReader.Read(new LasReaderTests.ChunkedNonSeekableStream(data, 64));
+                    rFilt = LasReader.Read(data, filterOpts);
+                    rFiltStream = LasReader.Read(new LasReaderTests.ChunkedNonSeekableStream(data, 64), filterOpts);
+#if NETCOREAPP
+                    allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+#endif
+                } catch (Exception e) {
+                    thrown = e;
+                }
+            }, TimeBudget);
+            if (!finished) return "no result within " + TimeBudget.TotalSeconds + " s";
+            if (thrown != null) return "threw " + thrown.GetType().Name + ": " + thrown.Message;
+            if (allocated > 64L * 1024 * 1024 + 4000L * data.Length)
+                return $"allocated {allocated / (1024 * 1024)} MB for {data.Length} bytes ({r.Status})";
+            string uErr = CheckLasPair(r, rStream, "unfiltered");
+            if (uErr != "") return uErr;
+            string fErr = CheckLasPair(rFilt, rFiltStream, "filtered");
+            if (fErr != "") return fErr;
+            return "";
+        }
+
+        static string CheckLasPair(LasReadResult r, LasReadResult rStream, string label)
+        {
+            if (r.Status != rStream.Status)
+                return $"{label}: seekable status {r.Status} differs from non-seekable status {rStream.Status}";
+            if (r.Status == LasStatus.Ok) {
+                LasPointCloud c = r.Cloud;
+                LasPointCloud cs = rStream.Cloud;
+                if (c == null || cs == null || c.Points == null || c.Classification == null || c.Intensity == null
+                    || c.ReturnNumber == null || c.NumberOfReturns == null || c.ClassificationFlags == null)
+                    return label + ": Ok with null cloud or attribute array";
+                int n = c.Count;
+                if (c.Classification.Length != n || c.Intensity.Length != n || c.ReturnNumber.Length != n
+                    || c.NumberOfReturns.Length != n || c.ClassificationFlags.Length != n)
+                    return label + ": Ok with mismatched attribute array lengths";
+                if (c.Rgb != null && c.Rgb.Length != n)
+                    return label + ": Ok with mismatched RGB array length";
+                if (cs.Count != n || cs.CrsWkt != c.CrsWkt || cs.Bounds.Min != c.Bounds.Min || cs.Bounds.Max != c.Bounds.Max)
+                    return label + ": seekable and non-seekable cloud metadata differ";
+                if ((c.Rgb == null) != (cs.Rgb == null))
+                    return label + ": seekable and non-seekable RGB presence differs";
+                for (int i = 0; i < n; ++i) {
+                    Vector3d p = c.Points[i];
+                    if (double.IsNaN(p.x) || double.IsInfinity(p.x) || double.IsNaN(p.y) || double.IsInfinity(p.y)
+                        || double.IsNaN(p.z) || double.IsInfinity(p.z))
+                        return label + ": Ok with non-finite point coordinate";
+                    if (p != cs.Points[i] || c.Classification[i] != cs.Classification[i]
+                        || c.Intensity[i] != cs.Intensity[i] || c.ReturnNumber[i] != cs.ReturnNumber[i]
+                        || c.NumberOfReturns[i] != cs.NumberOfReturns[i] || c.ClassificationFlags[i] != cs.ClassificationFlags[i]
+                        || (c.Rgb != null && c.Rgb[i] != cs.Rgb[i]))
+                        return label + ": seekable and non-seekable point " + i + " differ";
+                }
+            } else if (r.Cloud != null || r.Message == null || rStream.Cloud != null || rStream.Message == null) {
+                return label + ": failure " + r.Status + " with a cloud or without a message";
+            }
+            return "";
+        }
+
+        [Theory]
+        [InlineData(0, 0)]
+        [InlineData(1, 1)]
+        [InlineData(2, 3)]
+        [InlineData(3, 5)]
+        [InlineData(4, 6)]
+        [InlineData(4, 7)]
+        [InlineData(5, 8)]
+        public void MutatedLasFiles_ReadSafely(byte versionMinor, byte pointFormat)
+        {
+            byte[] valid = LasReaderTests.BuildSampleLasForFuzz(versionMinor, pointFormat);
+            Assert.Equal("", CheckLasFile(valid));
+            var failures = new List<string>();
+            for (int seed = 0; seed < CasesPerFormat; ++seed) {
+                var rand = new Random(seed * 7919 + versionMinor * 131 + pointFormat * 31 + 409);
+                byte[] data = Mutate(valid, false, rand, out string what);
+                string failure = CheckLasFile(data);
+                if (failure != "") failures.Add($"las(1.{versionMinor},fmt={pointFormat}) seed {seed} ({what}): {failure}");
+                if (failure.StartsWith("no result")) break;
+            }
+            Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
+        }
+
 #if LIGNITE_NET10
         // ---- in-house binary glTF 2.0 loader (LigniteDesktop.MachineModelLoader.ParseGlb) ----
 
