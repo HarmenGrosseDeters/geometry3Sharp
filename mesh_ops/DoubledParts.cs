@@ -137,7 +137,7 @@ namespace gs
                             solid.Enclosed = enclosed;
                             found.Unclear |= evidence.Mixed(c);
                         } else
-                            found.Unclear |= evidence.Share[c] > UnclearShare;
+                            found.Unclear |= evidence.MayBeSolid(c);
                     }
                     var beside = new HashSet<Patch>();
                     for (int k = 0; k < body.Count; ++k)
@@ -370,7 +370,7 @@ namespace gs
             /// <summary> the share of the walls that speak for a solid </summary>
             public readonly double[] Share;
             readonly double[] walls, thrice, pairs, ofAll;
-            readonly bool[] inOne;
+            readonly bool[] inOne, few, fourfold;
 
             // with -1: a file that is inside out as a whole
             public Evidence(DoubledPartChambers chambers, List<Patch> body, List<Group> groups, List<Vector3d> points, int[] face, int with)
@@ -382,8 +382,13 @@ namespace gs
                 pairs = new double[n];
                 ofAll = new double[n];
                 inOne = new bool[n];
+                few = new bool[n];
+                fourfold = new bool[n];
                 var solid = new double[n];
                 var partitions = new List<Index2i>();
+                // (two hollow cells never have a wall between them that is there more than twice: at least on one side of such a wall is a solid. So it says nothing about the rooms around a chamber)
+                var single = new List<Index2i>();
+                var thin = new bool[n];
                 for (int k = 0; k < body.Count; ++k) {
                     int b = chambers.Behind[k], f = chambers.InFront[k];
                     if (b == f)
@@ -393,6 +398,11 @@ namespace gs
                         pairs[f] += body[k].Area;
                         if (chambers.IsSolid(b, Flat) && chambers.IsSolid(f, Flat)) {
                             partitions.Add(new Index2i(b, f));
+                            if (body[k].Triangles.Exists(i => groups[i].Copies.Count == 2)) {
+                                single.Add(new Index2i(b, f));
+                                thin[b] = thin[f] = true;
+                            } else
+                                fourfold[b] = fourfold[f] = true;
                             continue;
                         }
                     }
@@ -417,32 +427,32 @@ namespace gs
                 int[] all = new int[n], loose = new int[n];
                 for (int c = 0; c < n; ++c)
                     all[c] = loose[c] = c;
-                foreach (Index2i p in partitions) {
+                foreach (Index2i p in partitions)
                     all[root(all, p.a)] = root(all, p.b);
+                foreach (Index2i p in single)
                     if (walls[p.a] == 0 && walls[p.b] == 0)
                         loose[root(loose, p.a)] = root(loose, p.b);
-                }
                 double[] solidOfAll = new double[n], wallsOfAll = new double[n];
                 for (int c = 0; c < n; ++c)
                     if (chambers.IsSolid(c, Flat)) {
                         solidOfAll[root(all, c)] += solid[c];
                         wallsOfAll[root(all, c)] += walls[c];
                     }
-                // the rooms around such loose chambers: -1 none, -2 more than one
-                var around = new int[n];
-                for (int c = 0; c < n; ++c)
-                    around[c] = -1;
-                foreach (Index2i p in partitions)
+                // the rooms around such loose chambers
+                var around = new HashSet<int>[n];
+                foreach (Index2i p in single)
                     foreach (Index2i q in new[] { p, new Index2i(p.b, p.a) })
                         if (walls[q.a] == 0 && walls[q.b] > 0 && solid[q.b] <= 0.5 * walls[q.b]) {
                             int l = root(loose, q.a);
-                            around[l] = around[l] == -1 || around[l] == q.b ? q.b : -2;
+                            (around[l] ?? (around[l] = new HashSet<int>())).Add(q.b);
                         }
                 for (int c = 0; c < n; ++c) {
                     int l = root(all, c);
                     ofAll[c] = wallsOfAll[l] > 0 ? solidOfAll[l] / wallsOfAll[l] : 1;
                     // (hollow cells side by side have several others around them; what stands in one room is a solid)
-                    inOne[c] = walls[c] == 0 && around[root(loose, c)] >= 0;
+                    int rooms = around[root(loose, c)]?.Count ?? 0;
+                    inOne[c] = walls[c] == 0 && (rooms == 1 || (thin[c] == false && fourfold[c]));
+                    few[c] = walls[c] == 0 && rooms < 4;
                     Share[c] = walls[c] > 0 ? solid[c] / walls[c] : inOne[c] ? 1 : ofAll[c];
                 }
             }
@@ -451,6 +461,12 @@ namespace gs
 
             /// <summary> some of its walls are there with both sides </summary>
             public bool Doubled(int c) { return pairs[c] > 0 || thrice[c] > 0; }
+
+            /// <summary>
+            /// a chamber that is left empty may be a solid: some of its walls say so, or it has partitions only and one of them is there four times, or there are less than four rooms around it (a
+            /// hollow cell with flat walls has at least four others around it, a solid that goes through a wall without thickness has two)
+            /// </summary>
+            public bool MayBeSolid(int c) { return Share[c] > UnclearShare || (walls[c] == 0 && (few[c] || fourfold[c])); }
 
             /// <summary>
             /// a chamber that is read as a solid may be a room: some of its walls say so, or those of the chambers that hang together with it (hollow cells behind the skin of a body, whose outer
