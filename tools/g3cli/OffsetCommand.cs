@@ -208,7 +208,7 @@ namespace g3cli
             bool bandFinite = double.IsFinite(o.BandDeviation);
             if (!bandFinite)
                 warnings.Add("the band bound is not finite (a triangle bound was not finite): enclosure_claim none");
-            else if (o.UncertifiedTriangles > 0 || (!o.BandCertified && o.SurfaceComplete))
+            else if (o.UncertifiedTriangles > 0 || (!o.BandCertified && o.SurfaceComplete && o.SelfIntersectionFree))
             {
                 // name the options that bring most of these results within the band, as long as one is off
                 var options = new List<string>();
