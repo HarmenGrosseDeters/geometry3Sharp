@@ -610,8 +610,19 @@ namespace gs
                 solid = new DSubmesh3(Mesh, Mesh.TriangleIndices().Where(t => !filled.Contains(t)).ToArray()).SubMesh;
                 Fidelity.JudgeAgainst(Result, solid);
             }
-            // samples scatter (0.4 % at 5 %) and are wrong near triangles that are turned over, so they alone do not refuse a result: a closed input is measured exactly first
-            if (LimitOn(MaxVolumeError) && !(Fidelity.VolumeError <= MaxVolumeError) && Fidelity.VolumeBySamples && OpenEdges(solid, turned: true) == 0) {
+            // samples scatter (0.4 % at 5 %) and are wrong near triangles that are turned over, so they alone do not refuse a result: a closed input is measured exactly first.
+            // Near the limit more samples come first, as an exact boolean can take longer than the tets; it decides on a closed input that is still in doubt
+            bool over() { return !(Fidelity.VolumeError <= MaxVolumeError); }
+            if (!LimitOn(MaxVolumeError) || !Fidelity.VolumeBySamples || !(over() || Fidelity.VolumeInDoubt(MaxVolumeError))) return true;
+            bool closed = OpenEdges(solid, turned: true) == 0;
+            if (!closed || !over()) {
+                TetInputStructures structures = ReferenceEquals(solid, Mesh) ? shared : new TetInputStructures();
+                for (int times = 4; times <= TetMeshFidelity.MostSampleTimes && Fidelity.VolumeInDoubt(MaxVolumeError); times *= 4) {
+                    if (CancelF()) return false;
+                    Fidelity.SampleVolume(Result, solid, structures, times);
+                }
+            }
+            if (closed && (over() || Fidelity.VolumeInDoubt(MaxVolumeError))) {
                 var exact = new TetMeshFidelity();
                 if (!exact.MeasureVolumesExactly(Result, solid, cancel_or_null())) return false;
                 if (!double.IsNaN(exact.VolumeError)) Fidelity.TakeVolumes(exact);

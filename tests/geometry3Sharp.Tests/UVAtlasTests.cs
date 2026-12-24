@@ -205,6 +205,43 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(serial, atlas());
         }
 
+        // the first segmentation is computed beside the cone attempt (#3452): the atlas is the one of a serial run, bit for
+        // bit, whether the cones are rejected (the segmentation is used) or taken (it is abandoned)
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Atlas_SegmentationBesideTheCones_IsTheSerialOne(bool conesTaken)
+        {
+            DMesh3 mesh = conesTaken ? Cube(12) : GenusTwo(0.1);
+            if (!conesTaken) {
+                var r = new Random(7);
+                foreach (int v in mesh.VertexIndices().ToArray())
+                    mesh.SetVertex(v, mesh.GetVertex(v) + 0.02 * new Vector3d(r.NextDouble(), r.NextDouble(), r.NextDouble()));
+            }
+            int used = 0;
+            Func<string> atlas = () => {
+                var gen = new UVAtlasGenerator(mesh) { AheadFrom = 1, LocalFrom = 500, MaxCharts = 64 };
+                gen.Compute();                      // (the noisy shape stays over the limits: it is the status that is compared)
+                gen.Compute();                      // (and again on the same instance)
+                used = gen.AheadUsed;
+                Assert.Equal(conesTaken, gen.ConeAttempts[0].Accepted);
+                Assert.True(gen.Charts.Count > 0 && gen.UV != null, gen.Error);
+                var text = new System.Text.StringBuilder().Append(gen.Status).Append(' ').Append(gen.Charts.Count);
+                foreach (var uv in gen.UV)
+                    text.Append(' ').Append(BitConverter.DoubleToInt64Bits(uv.x)).Append(',').Append(BitConverter.DoubleToInt64Bits(uv.y));
+                return text.ToString();
+            };
+            string serial;
+            gParallel.SerialOnThisThread = true;
+            try { serial = atlas(); Assert.Equal(0, used); }
+            finally { gParallel.SerialOnThisThread = false; }
+            for (int k = 0; k < 2; ++k) {
+                Assert.Equal(serial, atlas());
+                if (Environment.ProcessorCount > 1)
+                    Assert.Equal(!conesTaken, used > 0);
+            }
+        }
+
         [Fact]
         public void Meshes_HaveTheExpectedTopology()
         {
