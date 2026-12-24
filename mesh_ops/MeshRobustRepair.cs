@@ -149,7 +149,9 @@ namespace gs
         /// Off by default (#3248): the volume of an open input depends on how its holes are closed, so the volume check can refuse the right exact result, and the solidify that
         /// follows loses walls thinner than its cells. With true the refused exact results are compared with the result of the solidify or the wrap, and the one that lacks least of the input
         /// replaces it if it lacks at most 1 %, or at most half as much, has no more new surface (caps of holes) and keeps the walls inside that the other keeps. Never one that lacks a
-        /// separate part or fills a hollow space, also not one whose wall has holes, where the other result has none; a hollow space behind a badly damaged wall thinner than about two cells of the grid can still be filled, and ResultLosses then has OpenSpaceFilled if it is large. ExactKeptOnLoss says that it happened; what the result still lacks is in LostSurfaceShare and ResultLosses. false: the result of the
+        /// separate part or fills a hollow space, also not one whose wall has holes, where the other result has none; a hollow space behind a badly damaged wall thinner than about two cells of the grid can still be filled, and ResultLosses then has OpenSpaceFilled if it is large.
+        /// An opening can also be closed in the wrong place (a sheet across half of a slot, a block through an open frame) without that mark: seen in 2 of 33 real models whose result changed, so look at the result where
+        /// ExactKeptOnLoss is true. ExactKeptOnLoss says that it happened; what the result still lacks is in LostSurfaceShare and ResultLosses. false: the result of the
         /// solidify or the wrap stays. Without effect with AcceptInputAsGiven false, RawInputReference or MinVolumeIoU &lt;= 0.
         /// </summary>
         public bool KeepExactOnLoss;
