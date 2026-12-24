@@ -35,13 +35,18 @@ middle and up from the floor, a third number only where the depth is not the mid
     LeftAnkle -0.047 0.07
     LeftToe -0.047 0.02 0.07
 
-`MarkedRig` makes the 17 bones, `HeatWeights` the skin weights. On twelve free figures the worst joint is 4.8 % of the height off.
-In a recorded walk 95 % of the vertices end within 3.4 % of the height of where the figure's own weights put them. Two figures
-keep a few vertices between the legs that follow the wrong leg (12 in all), and hips hidden by a coat are easy to mark too low. 4 of 5
-figures passed the fair test; the fifth failed on the depth of the neck, which the shoulders give since then. About 4 s per
-figure, most of it for the closed surface. Tables and limits: #3714.
+`MarkedRig` makes the 17 bones, `MarkedWeights` tells the library class `MeshSkinWeights` which of them form a limb, how wide the
+trunk is and which pieces are hair or sleeves. A figure takes 2 to 5 s, about half of it for the closed surface.
 
-A second fair test on ten figures of four makers was missed: 8 of 10 passed, but not one of every maker. On the figures' own joints
-the weights hold on all ten, so the misses come from the marks: an orc with one foot back, and a wrist hidden by a sleeve. Since then
-each side measures its own depth, a separate piece follows only the limbs whose bones run through it, no vertex follows two limbs and
-the hand bone reaches the fingertips. With that, 9 vertices of one figure follow the wrong limb, 180 of all ten before.
+Limits (#3714): joints within 3 % of the height in the median and 8 % at worst; no vertex with more than 0.2 on a limb its own weights do not
+name; in a recorded walk 95 % of the vertices within 4 % of the height of where the figure's own weights put them.
+
+| Fair test | Result |
+|---|---|
+| Five figures, 2026-12-24 | 4 passed; the fifth had its neck 21 % too far forward. The shoulders give that depth since then |
+| Ten figures of four makers, 2026-12-24 | Missed: 8 passed, but not one of every maker. An orc with one foot back failed the joints and the walk, a knight whose sleeves hide the wrists the joints; 180 vertices followed a wrong limb |
+
+What the second test led to: each side measures its own depth, the hand bone reaches the fingertips, and the weight rules now in
+`MeshSkinWeights`. With them the walk holds on all ten (worst 2.9 %), no vertex follows a wrong limb, and the knight's wrists stay the only miss.
+That is a result on known figures, not a fair test. With the figures' own joints instead of the marks the walk holds too (worst 2.8 %), and 7
+vertices of two figures follow a wrong limb.

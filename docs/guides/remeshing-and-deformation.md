@@ -1,6 +1,6 @@
 # Remeshing, Simplification, Smoothing, Deformation & Cutting
 
-This guide covers isotropic triangle remeshing (`Remesher`, `RemesherPro`), certified remeshing (`CertifiedRemesher`), QEM simplification (`Reducer`, `PartitionedReducer`, `MeshEnvelope`), quad-dominant and pure-quad remeshing (`QuadRemesher`), smoothing, handle-based deformation (`ArapMeshDeformer`, `BiharmonicMeshDeformer`), and plane cutting (`MeshPlaneCut`).
+This guide covers isotropic triangle remeshing (`Remesher`, `RemesherPro`), certified remeshing (`CertifiedRemesher`), QEM simplification (`Reducer`, `PartitionedReducer`, `MeshEnvelope`), quad-dominant and pure-quad remeshing (`QuadRemesher`), smoothing, handle-based deformation (`ArapMeshDeformer`, `BiharmonicMeshDeformer`), skin weights for bones (`MeshSkinWeights`), and plane cutting (`MeshPlaneCut`).
 
 ---
 
@@ -14,6 +14,7 @@ This guide covers isotropic triangle remeshing (`Remesher`, `RemesherPro`), cert
 | Quad-dominant & pure-quad remeshing | `gs.QuadRemesher`, `g3.DPolyMesh`, `g3.PolyMeshIO` | New `DPolyMesh` | [QuadRemeshExample.cs](../examples/QuadRemeshExample.cs) |
 | Surface smoothing | `g3.MeshIterativeSmooth`, `g3.LaplacianMeshSmoother` | In-place | [SmoothingExample.cs](../examples/SmoothingExample.cs) |
 | Handle-based deformation | `g3.ArapMeshDeformer`, `g3.BiharmonicMeshDeformer`, `g3.LaplacianMeshDeformer` | New (`ArapMeshDeformer`, `BiharmonicMeshDeformer`: `Compute(...).Mesh`) / in-place (`LaplacianMeshDeformer.SolveAndUpdateMesh`) | [DeformationExample.cs](../examples/DeformationExample.cs) |
+| Skin weights for given bones, bending by them | `g3.MeshSkinWeights` | New (`BoneIndex`, `Weight`; `Deform`: new mesh) | [SkinWeightsExample.cs](../examples/SkinWeightsExample.cs) |
 | Plane cut & cap | `g3.MeshPlaneCut` | In-place | [PlaneCutExample.cs](../examples/PlaneCutExample.cs) |
 | Plane cut of a solid into two closed solids | `gs.SolidPlaneCut` | New meshes | [SolidPlaneCutExample.cs](../examples/SolidPlaneCutExample.cs) |
 
@@ -308,6 +309,28 @@ Large bends and twists often do not finish within the default 200 iterations and
 `Options.VerifyContinuousPath` (default `false`; bit-identical when off) checks the linear vertex path with `MeshSweepCollision` (`MinSeparation == 0`, `ContinuousPathParallel = true`), catching tunneling missed by discrete checks (`PathIntersects` + `FirstContactTime`; `IterationLimit` is conservatively treated as contact, coordinates beyond `2^1000` return `NumericalRange`). With single-step `BacktrackToClean`, `FirstContactTime` stays `+infinity` because the returned pose is clean.
 
 `ComputePath` and `SolvePath` require `steps >= 1`, return `Status.StoppedAtContact` on intersecting input or blocked steps, and map `FirstContactTime` into `[HandleFraction, 1]` (an estimate from the failed trial sweep after backtracking, not a certified global lower bound).
+
+---
+
+## Skin Weights for Bones (`MeshSkinWeights`)
+
+- **Namespace & class:** `g3.MeshSkinWeights`
+- **Input / mutability:** A mesh and its bones as segments (`Segment3d`) with the joints inside the body. The mesh is not modified; it can be open, in many pieces and self-intersecting. Bones are not searched for or moved.
+- **Result:** Four bones per vertex id in `BoneIndex` (strongest first, -1 for unused) and their shares in `Weight` (sum 1), as game engines take them. `Compute()` returns false with a `ResultStatus` otherwise.
+- **Method:** Heat (Baran and Popović 2007): each point of a closed surface is warmed by the nearest bone it sees through the inside, and the heat spreads over the surface. That surface is a remeshed solid of the mesh with `SolidResolution` cells along the longest side (default 160). Set `ClosedMesh = mesh` if the mesh is closed, free of inner walls and finely enough divided around the joints.
+- **Example:** [SkinWeightsExample.cs](../examples/SkinWeightsExample.cs)
+
+Three settings carry what the segments alone do not say:
+
+| Setting | Meaning | Without it |
+|---|---|---|
+| `BoneGroups` | One number per bone: 0 for the trunk, one number per limb. No vertex follows two limbs, and a separate piece of the mesh follows only the limbs that run through it | Legs that touch pull each other, a hand pulls the robe it rests on |
+| `BoneAreas` | Triangles that stand for a bone besides its segment, eg the flat area between shoulders and hips for the trunk | The sides of a wide trunk follow the arms and legs |
+| `AllowedBones` | Which vertex may follow which bone | Long hair that lies on the shoulders follows the arms |
+
+`Deform(rotations, translations)` moves a copy of the mesh by one rigid motion per bone. `Blending.DualQuaternion` (default; Kavan et al. 2008) keeps the thickness of a joint, `Blending.Linear` is what most game engines do. On six free figures a forearm twisted by 120 degrees keeps 100 % of its thickness at the elbow with dual quaternions and 65 to 71 % with linear blending; an elbow bent by 130 degrees keeps 92 to 99 % and 76 to 82 % (mean distance of the shared vertices from the nearer bone).
+
+Limits: a gap or a limb thinner than a cell of the solid is not seen, so raise `SolidResolution` for small parts (time and memory grow with its square). A vertex buried where two parts touch can take the weights of the other part. `Deform` has no contact term: the inside of a sharp bend crosses itself. On ten figures from four makers, posed with their own bones over a recorded walk, 95 % of the vertices of each ended within 3 % of the figure's height of where its own weights put them ([#3714](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3714)).
 
 ---
 

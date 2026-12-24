@@ -79,6 +79,15 @@ Implemented from the papers; no libigl source (MPL), CSparse, CHOLMOD, or other 
 
 The parked certified-accuracy mode (not in this tree, branch `claude/biharmonic-certificate-parked`) also cited S. M. Rump, *Verification of Positive Definiteness*, BIT 46 (2006), and Diaconis / Stroock and Sinclair for path-congestion eigenvalue bounds; none of that is in the library.
 
+## Skin weights for bones (`MeshSkinWeights`)
+
+Implemented from the papers; no Pinocchio, libigl or other skinning code was read.
+
+| Part | Source |
+|---|---|
+| Heat equilibrium on the surface, warmed by the nearest visible bone as strongly as `1 / d^2` (section 4) | I. Baran, J. Popović, *Automatic Rigging and Animation of 3D Characters*, ACM Trans. Graph. 26(3), 2007, [doi:10.1145/1276377.1276467](https://doi.org/10.1145/1276377.1276467). The closed surface in place of the input mesh, bones at nearly the same distance warming together, bone areas, bone groups and the rules for separate pieces are own design |
+| `Blending.DualQuaternion`: normalized weighted sum of unit dual quaternions (equation 11), signs taken from the strongest bone (section 4.1) | L. Kavan, S. Collins, J. Žára, C. O'Sullivan, *Geometric Skinning with Approximate Dual Quaternion Blending*, ACM Trans. Graph. 27(4), 2008, [doi:10.1145/1409625.1409627](https://doi.org/10.1145/1409625.1409627). Scale and shear (section 4.2) are not implemented |
+
 ## Biharmonic hole filling (`BiharmonicHoleFill`)
 
 Implemented from the papers using the existing `RegionRemesher`, `SparseCholesky`, `TriangleBoxTree`, and `ExactTriangleIntersection`; no GPL or third-party code was read or ported.

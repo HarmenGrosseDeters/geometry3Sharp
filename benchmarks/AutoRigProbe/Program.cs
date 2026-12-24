@@ -22,7 +22,7 @@ class Program
         double h = input.CachedBounds.Depth;
 
         var clock = Stopwatch.StartNew();
-        var solid = new MeshWindingNumberSolidify(input) { Method = MeshWindingNumberSolidify.Methods.MarchingCubes, CellSize = h / 160 };
+        var solid = new MeshWindingNumberSolidify(input) { Method = MeshWindingNumberSolidify.Methods.MarchingCubes, CellSize = h / 160, ReduceTolerance = 0 };
         if (!solid.Compute()) { Console.WriteLine("solidify failed " + solid.ResultReason); return 1; }
         var body = solid.Result;
         if (args.Length > 2 && args[1] == "--marks") return Marked(args, input, body, clock);
@@ -64,9 +64,9 @@ class Program
         long solid = clock.ElapsedMilliseconds;
         double h = input.CachedBounds.Depth;
         var tree = new DMeshAABBTree3(body, true);
-        MeshNormals.QuickCompute(body);
         var rig = new MarkedRig(args[2], input.CachedBounds, tree);
-        var weights = HeatWeights.Carry(body, tree, HeatWeights.OnBody(body, tree, rig), input, rig);
+        var skin = MarkedWeights.Create(input, rig, body);
+        if (!skin.Compute()) { Console.WriteLine($"{Path.GetFileNameWithoutExtension(args[0])}: {skin.ResultStatus}"); return 1; }
         Console.WriteLine($"{Path.GetFileNameWithoutExtension(args[0])}: triangles {input.TriangleCount} -> {body.TriangleCount}, closed surface {solid} ms, total {clock.ElapsedMilliseconds} ms");
         if (args.Length > 3) {
             var errors = new List<(double E, string Text)>();
@@ -80,7 +80,11 @@ class Program
         if (args.Length > 4)
             using (var w = new BinaryWriter(File.Create(args[4]))) {
                 foreach (var b in rig.Bones) foreach (var p in new[] { b.P0, b.P1 }) { w.Write(p.x); w.Write(p.y); w.Write(p.z); }
-                foreach (int v in input.VertexIndices()) foreach (double x in weights[v]) w.Write(x);
+                foreach (int v in input.VertexIndices()) {
+                    var row = new double[rig.Bones.Length];
+                    for (int k = v * MeshSkinWeights.BonesPerVertex; k < (v + 1) * MeshSkinWeights.BonesPerVertex; k++) if (skin.BoneIndex[k] >= 0) row[skin.BoneIndex[k]] = skin.Weight[k];
+                    foreach (double x in row) w.Write(x);
+                }
             }
         return 0;
     }
