@@ -1135,10 +1135,8 @@ namespace gs
         // (MeshRobustRepairLoss). Only else the full reading runs, on a copy, and its result is taken if it is the better one
         bool apply_reported()
         {
-            DMesh3 lossInput = RepairLostSurface || ResolveLostParts || MeasureAddedSurface ? new DMesh3(Mesh) : null;
+            DMesh3 lossInput = RepairLostSurface || MeasureAddedSurface ? new DMesh3(Mesh) : null;
             bool ok = apply_keeping_resolves();
-            if (ok && ResolveLostParts)
-                resolve_lost_parts(lossInput);      // (a cancel ends the attempt only, as below)
             if (ok && RepairLostSurface)
                 repair_lost_surface(lossInput);     // (a cancel ends the attempts only: the first result is complete)
             if (MeasureAddedSurface && ResultPath != ResultPaths.None && CancelF() == false) {
@@ -1151,11 +1149,22 @@ namespace gs
         // (the attempts of RepairLostSurface run after it, each with its own resolves)
         bool apply_keeping_resolves()
         {
-            if (resolves != null || DisableApplyCacheOnThisThread)
+            if (resolves != null)
                 return apply_readings();
+            if (DisableApplyCacheOnThisThread) {
+                DMesh3 copy = ResolveLostParts ? new DMesh3(Mesh) : null;
+                bool done = apply_readings();
+                if (done && ResolveLostParts)
+                    resolve_lost_parts(copy);
+                return done;
+            }
             resolves = new MeshRobustRepairResolves();
             try {
-                return apply_readings();
+                DMesh3 given = ResolveLostParts ? new DMesh3(Mesh) : null;
+                bool ok = apply_readings();
+                if (ok && ResolveLostParts)
+                    resolve_lost_parts(given);      // (a cancel ends the attempt only: the first result is complete. Here, so that it finds the resolves of the first run)
+                return ok;
             } finally {
                 ResolvesAsked = resolves.Asked;
                 ResolvesKept = resolves.Hits;
