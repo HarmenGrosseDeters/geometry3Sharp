@@ -301,6 +301,23 @@ public class PreparationTests
         Assert.Equal(printable, row.PrintableHiddenGone);
     }
 
+    // the way in has two bends, so nothing of the chamber can be seen from outside; but it is open, and the skin keeps it
+    [Fact]
+    public void AChamberBehindABentOpeningMayNotBeFilled()
+    {
+        DMesh3 block = PrintPrep.Core.Canaries.CanaryGenerators.CreateBox(0, 0, 0, 60, 60, 60), file = block;
+        foreach (double[] b in new double[][] { [20, 20, 20, 40, 40, 40], [30, 30, 39, 31, 31, 57], [30, 30, 56, 50, 31, 57], [49, 30, 56, 50, 31, 61] })
+        {
+            var cut = new ExactMeshBoolean(file, PrintPrep.Core.Canaries.CanaryGenerators.CreateBox(b[0], b[1], b[2], b[3], b[4], b[5]), ExactMeshBoolean.Operations.Difference);
+            Assert.True(cut.Compute());
+            file = cut.Result;
+        }
+        PrintableCheck.Result r = PrintableCheck.Judge(file, block, mmPerUnit: 1);
+        Assert.Equal("shape_lost", r.Reason);
+        Assert.True(WrapCorrection.KeepsTheVisible(r));
+        Assert.False(WrapCorrection.OnlyHiddenIsGone(file, block, r, 1));
+    }
+
     [Fact]
     public void ALostSheetThatStandsOutOfThePartIsSeen()
     {

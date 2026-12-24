@@ -51,7 +51,7 @@ public static class PartPreparation
             if (asIs.Printable) return Repaired(file, part, "Printable without a correction.");
             if (FlatCap.IsAllThatIsWrong(file, part, asIs)) return Repaired(file, part, "One flat side, the bottom, was missing in the file. It was closed, so the part is solid.");
             if (WrapCorrection.OnlyHiddenIsGone(file, part, asIs, mmPerUnit: 1))
-                return Repaired(file, part, "Printable without a correction. Surface that was hidden inside the model is gone; nothing that can be seen from outside is missing.");
+                return Repaired(file, part, "Printable without a correction. Surface that was hidden inside the model is gone, and small spaces behind it may be filled. Nothing that can be seen from outside is missing.");
             problem = Explain(asIs.Reason);
             if (Thicken(file, part, asIs) is { Part: { } thick } t)
             {
