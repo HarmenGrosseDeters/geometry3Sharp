@@ -41,6 +41,77 @@ namespace geometry3Sharp.Tests
             Assert.True(separated > 1000 && joined > 1000, $"{separated} separated, {joined} joined");
         }
 
+        // #3130: the tree search that stops early says true only if a triangle is that near, and else gives the nearest distance.
+        [Fact]
+        public void FindTriangleWithin_AgreesWithAllTriangles()
+        {
+            var rnd = new Random(31);
+            DMesh3 mesh = MeshConvexDecompositionTests.BuildTorus(24, 12, 2.0, 0.6);
+            var tree = new DMeshAABBTree3(mesh, autoBuild: true);
+            int near = 0, far = 0;
+            for (int t = 0; t < 2000; ++t) {
+                Vector3d q = 6.0 * Cloud(rnd, 1, Vector3d.Zero)[0];
+                double min = mesh.TriangleIndices().Min(tid => MeshQueries.TriDistanceSqr(mesh, tid, q));
+                double stop = Math.Sqrt(min) * (t % 4 == 0 ? 1.0 : t % 4 == 1 ? 0.999 : t % 4 == 2 ? 1.5 : 0.5);
+                double limit = double.MaxValue;
+                bool within = tree.FindTriangleWithin(q, stop, ref limit, out int found);
+                Assert.Equal(Math.Sqrt(min) <= stop, within);
+                if (within) {
+                    near++;
+                    Assert.True(Math.Sqrt(MeshQueries.TriDistanceSqr(mesh, found, q)) <= stop);
+                } else {
+                    far++;
+                    Assert.Equal(min, limit);
+                    Assert.Equal(min, MeshQueries.TriDistanceSqr(mesh, found, q));
+                }
+                // (nothing below the limit passed in: it stays)
+                double half = 0.5 * min;
+                Assert.False(tree.FindTriangleWithin(q, 0.0, ref half, out int none));
+                Assert.Equal(DMesh3.InvalidID, none);
+                Assert.Equal(0.5 * min, half);
+            }
+            Assert.True(near > 500 && far > 500, $"{near} near, {far} far");
+        }
+
+        // #3130: the two-sided distance of a cut piece with its early stops is that of all triangles and all openings for every sample.
+        [Fact]
+        public void ProbeHausdorff_EqualsTheFullSearchOverAllSamples()
+        {
+            const int samples = 256;
+            var shapes = new[] {
+                MeshConvexDecompositionTests.BuildLBracket(), MeshConvexDecompositionTests.BuildSlottedToaster(),
+                MeshConvexDecompositionTests.BuildHollowOpenBox(), MeshConvexDecompositionTests.BuildTorus(24, 12, 2.0, 0.6)
+            };
+            int pieces = 0, secondDirection = 0, withOpenings = 0;
+            foreach (DMesh3 shape in shapes) {
+                MeshTransforms.Rotate(shape, Vector3d.Zero, new Quaterniond(new Vector3d(1, 2, 3).Normalized, 17));
+                var whole = MeshConvexDecomposition.ProbePiece.FromDMesh(shape);
+                for (int k = 0; k < 12; ++k) {
+                    Vector3d n = new Vector3d(Math.Cos(k), Math.Sin(2 * k), 0.3 * k - 1.5).Normalized;
+                    double offset = n.Dot(whole.Bounds.Center) + 0.05 * (k % 5 - 2);
+                    if (!MeshConvexDecomposition.SplitProbeMulti(whole, n, offset, out List<MeshConvexDecomposition.ProbePiece> parts))
+                        continue;
+                    foreach (var piece in parts) {
+                        ConvexHull3 hull = Hull(piece.Vertices);
+                        double one = MeshConvexDecomposition.ComputeProbeConcavity(piece, 1.0, samples, computeDir2: false, hullOverride: hull).BoundaryHausdorff;
+                        double expected = one;
+                        DMesh3 surface = piece.ToSurfaceDMesh();
+                        foreach (Vector3d q in MeshConvexDecomposition.SampleTrianglesDeterministic(hull.HullVertices, hull.HullTriangles, samples / 2)) {
+                            double d = surface.TriangleIndices().Min(tid => Math.Sqrt(MeshQueries.TriDistanceSqr(surface, tid, q)));
+                            foreach (var opening in piece.Openings)
+                                d = Math.Min(d, opening.DistanceToPoint(q));
+                            expected = Math.Max(expected, d);
+                        }
+                        Assert.Equal(expected, MeshConvexDecomposition.ComputeProbeConcavity(piece, 1.0, samples, hullOverride: hull).BoundaryHausdorff);
+                        pieces++;
+                        if (expected > one) secondDirection++;
+                        if (piece.Openings.Count > 0) withOpenings++;
+                    }
+                }
+            }
+            Assert.True(pieces > 40 && secondDirection > 10 && withOpenings > 40, $"{pieces} pieces, {secondDirection} second, {withOpenings} open");
+        }
+
         static ConvexHull3 Hull(IReadOnlyList<Vector3d> points)
         {
             var h = new ConvexHull3(points) { BuildMesh = false, MergeCoplanarFaces = true };
