@@ -189,6 +189,99 @@ namespace geometry3Sharp.Tests
             Assert.True(builder.Meshes[0].CheckValidity(true, FailMode.ReturnOnly));
         }
 
+        // a builder with a full center (vertex 0) and more rim vertices than triangles
+        static DMesh3Builder FullCenter(Vector3d center, bool attributes = false)
+        {
+            const int n = 32766, rim = 33000;
+            var builder = new DMesh3Builder();
+            builder.AppendNewMesh(attributes, attributes, attributes, true);
+            builder.AppendVertex(attributes ? new NewVertexInfo(center, new Vector3f(0, 0, 1), new Vector3f(0.1f, 0.2f, 0.3f), new Vector2f(0.4f, 0.5f)) : new NewVertexInfo(center));
+            for (int i = 0; i < rim; ++i)
+                builder.AppendVertex(Math.Cos(2 * Math.PI * i / rim), Math.Sin(2 * Math.PI * i / rim), 0);
+            for (int i = 0; i < n; ++i)
+                builder.AppendTriangle(0, i + 1, i + 2, 1);
+            Assert.Equal(0, builder.DoubledVertices);
+            return builder;
+        }
+
+        // the back side of a triangle at a doubled vertex is non-manifold as everywhere else, not welded to its front
+        [Theory] [InlineData(DMesh3Builder.AddTriangleFailBehaviors.DuplicateAllVertices)] [InlineData(DMesh3Builder.AddTriangleFailBehaviors.DiscardTriangle)]
+        public void DoubledVertex_BackSideIsNotWelded(DMesh3Builder.AddTriangleFailBehaviors behavior)
+        {
+            DMesh3Builder builder = FullCenter(Vector3d.Zero);
+            builder.NonManifoldTriBehavior = behavior;
+            DMesh3 mesh = builder.Meshes[0];
+            int front = builder.AppendTriangle(0, 32900, 32950), back = builder.AppendTriangle(0, 32950, 32900);
+            Assert.Equal(new Index3i(-1, -1, -1), mesh.GetTriNeighbourTris(front));
+            if (behavior == DMesh3Builder.AddTriangleFailBehaviors.DiscardTriangle)
+                Assert.Equal(DMesh3.NonManifoldID, back);
+            else
+                Assert.Equal(new Index3i(-1, -1, -1), mesh.GetTriNeighbourTris(back));
+        }
+
+        // a triangle at a full vertex whose far edge has two triangles gets its own vertices or is discarded: nothing is doubled for it
+        [Theory] [InlineData(DMesh3Builder.AddTriangleFailBehaviors.DuplicateAllVertices)] [InlineData(DMesh3Builder.AddTriangleFailBehaviors.DiscardTriangle)]
+        public void FullVertex_NonManifoldTriangleLeavesNoLooseDouble(DMesh3Builder.AddTriangleFailBehaviors behavior)
+        {
+            DMesh3Builder builder = FullCenter(Vector3d.Zero);
+            builder.NonManifoldTriBehavior = behavior;
+            DMesh3 mesh = builder.Meshes[0];
+            int up = builder.AppendVertex(0, 0, 1), down = builder.AppendVertex(0, 0, -1);
+            builder.AppendTriangle(32900, 32950, up);
+            builder.AppendTriangle(32950, 32900, down);
+            int vertices = mesh.VertexCount, triangles = mesh.TriangleCount;
+            builder.AppendTriangle(0, 32900, 32950);
+            int added = behavior == DMesh3Builder.AddTriangleFailBehaviors.DiscardTriangle ? 0 : 1;
+            Assert.Equal(triangles + added, mesh.TriangleCount);
+            Assert.Equal(vertices + 3 * added, mesh.VertexCount);
+            Assert.Equal(0, builder.DoubledVertices);
+        }
+
+        [Theory] [InlineData(0.0)] [InlineData(double.NaN)]
+        public void DoubledVertex_IsOneForAllItsTriangles_WithItsAttributes(double x)
+        {
+            DMesh3Builder builder = FullCenter(new Vector3d(x, 0, 0), true);
+            DMesh3 mesh = builder.Meshes[0];
+            for (int i = 0; i < 10; ++i)
+                Assert.Equal(7, mesh.GetTriangleGroup(builder.AppendTriangle(0, 32800 + i, 32801 + i, 7)));
+            Assert.Equal(1, builder.DoubledVertices);
+            int copy = mesh.MaxVertexID - 1;
+            Assert.Equal(new Vector3f(0, 0, 1), mesh.GetVertexNormal(copy));
+            Assert.Equal(new Vector3f(0.1f, 0.2f, 0.3f), mesh.GetVertexColor(copy));
+            Assert.Equal(new Vector2f(0.4f, 0.5f), mesh.GetVertexUV(copy));
+            // the next mesh of the builder has its own doubles
+            builder.AppendNewMesh(new DMesh3(mesh));
+            Assert.Equal(mesh.MaxTriangleID, builder.AppendTriangle(0, 32850, 32851, 7));
+            Assert.Equal(2, builder.DoubledVertices);
+        }
+
+        // two STL files into one builder: the second read reports its own doubled vertex, too
+        [Fact]
+        public void TwoStlFilesInOneBuilder_ReportEachTheirOwn()
+        {
+            string path = Path.GetTempFileName(), stl = Path.ChangeExtension(path, ".stl");
+            try {
+                DMesh3 fan = FullCenter(Vector3d.Zero).Meshes[0];
+                var text = new StringBuilder("solid fan\n");
+                // (the full fan, and three triangles more at its center)
+                foreach (Index3i t in fan.Triangles().Concat(new[] { new Index3i(0, 32800, 32801), new Index3i(0, 32802, 32803), new Index3i(0, 32804, 32805) })) {
+                    text.Append("facet normal 0 0 1\nouter loop\n");
+                    for (int j = 0; j < 3; ++j)
+                        text.Append(FormattableString.Invariant($"vertex {(float)(1000 * fan.GetVertex(t[j]).x):R} {(float)(1000 * fan.GetVertex(t[j]).y):R} 0\n"));
+                    text.Append("endloop\nendfacet\n");
+                }
+                File.WriteAllText(stl, text.Append("endsolid fan\n").ToString());
+                var builder = new DMesh3Builder();
+                for (int read = 1; read <= 2; ++read) {
+                    Assert.StartsWith("1 vertices were doubled", StandardMeshReader.ReadFile(stl, ReadOptions.Defaults, builder).message);
+                    Assert.Equal(read, builder.DoubledVertices);
+                }
+            } finally {
+                File.Delete(path);
+                File.Delete(stl);
+            }
+        }
+
         class StlHandler : MeshFormatReader
         {
             public STLReader.Strategy Strategy;

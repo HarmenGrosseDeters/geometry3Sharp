@@ -181,12 +181,24 @@ namespace g3
         // per mesh, the newest double of each vertex that is full. Only looked up, never iterated
         Dictionary<DMesh3, Dictionary<int, int>> doubles;
 
-        // v, or if v has no room for another triangle, its newest double; a new one if that is full, too
+        // v, or if v has no room for another triangle, its newest double; InvalidID if that is full, too, or there is none
         int with_room(DMesh3 mesh, int v)
         {
             // (a vertex counts one for itself and one per triangle)
             if (mesh.VerticesRefCounts.refCount(v) < short.MaxValue)
                 return v;
+            Dictionary<int, int> of_mesh;
+            int copy;
+            if (doubles == null || doubles.TryGetValue(mesh, out of_mesh) == false || of_mesh.TryGetValue(v, out copy) == false
+                    || mesh.IsVertex(copy) == false || mesh.VerticesRefCounts.refCount(copy) == short.MaxValue)
+                return DMesh3.InvalidID;
+            // (the mesh may have been edited since. Equals, not ==: a double of a non-finite position is one, too)
+            Vector3d p = mesh.GetVertex(v), q = mesh.GetVertex(copy);
+            return p.x.Equals(q.x) && p.y.Equals(q.y) && p.z.Equals(q.z) ? copy : DMesh3.InvalidID;
+        }
+
+        int append_double(DMesh3 mesh, int v)
+        {
             if (doubles == null)
                 doubles = new Dictionary<DMesh3, Dictionary<int, int>>();
             Dictionary<int, int> of_mesh;
@@ -194,13 +206,9 @@ namespace g3
                 of_mesh = new Dictionary<int, int>();
                 doubles.Add(mesh, of_mesh);
             }
-            int copy;
-            if (of_mesh.TryGetValue(v, out copy) && mesh.IsVertex(copy) && mesh.GetVertex(copy) == mesh.GetVertex(v)
-                    && mesh.VerticesRefCounts.refCount(copy) < short.MaxValue)
-                return copy;
             NewVertexInfo vinfo = new NewVertexInfo();
             mesh.GetVertex(v, ref vinfo, true, true, true);
-            copy = mesh.AppendVertex(vinfo);
+            int copy = mesh.AppendVertex(vinfo);
             of_mesh[v] = copy;
             ++DoubledVertices;
             return copy;
@@ -208,12 +216,21 @@ namespace g3
 
         int append_on_doubles(DMesh3 mesh, int i, int j, int k, int g)
         {
-            int tid = mesh.AppendTriangle(with_room(mesh, i), with_room(mesh, j), with_room(mesh, k), g);
-            if (tid == DMesh3.NonManifoldID) {
-                if (NonManifoldTriBehavior == AddTriangleFailBehaviors.DuplicateAllVertices)
-                    return append_detached_copy(mesh, i, j, k, g);
-                return tid;
+            var tri = new Index3i(with_room(mesh, i), with_room(mesh, j), with_room(mesh, k));
+            // non-manifold: an edge has two triangles, or the same triangle in the opposite orientation is there (on doubles, where
+            // FindTriangle does not see it). Asked before a vertex is doubled, else the double would stay without a triangle
+            bool nonmanifold = find_detached_copy(mesh, i, k, j) != DMesh3.InvalidID;
+            for (int n = 0; n < 3 && nonmanifold == false; ++n) {
+                int a = tri[n], b = tri[(n + 1) % 3];
+                int eid = a == DMesh3.InvalidID || b == DMesh3.InvalidID ? DMesh3.InvalidID : mesh.FindEdge(a, b);
+                nonmanifold = eid != DMesh3.InvalidID && mesh.IsBoundaryEdge(eid) == false;
             }
+            if (nonmanifold)
+                return NonManifoldTriBehavior == AddTriangleFailBehaviors.DuplicateAllVertices ? append_detached_copy(mesh, i, j, k, g) : DMesh3.NonManifoldID;
+            if (tri.a == DMesh3.InvalidID) tri.a = append_double(mesh, i);
+            if (tri.b == DMesh3.InvalidID) tri.b = append_double(mesh, j);
+            if (tri.c == DMesh3.InvalidID) tri.c = append_double(mesh, k);
+            int tid = mesh.AppendTriangle(tri, g);
             // (recorded like a copy with own vertices: a repeat of (i,j,k) is a duplicate)
             record_copy(mesh, i, j, k, tid);
             return tid;
