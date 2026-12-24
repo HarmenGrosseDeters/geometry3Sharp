@@ -184,6 +184,19 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Report_WithRepairOnRefusal_ReadsNothing_UnlessTheRepairDoes()
+        {
+            // no refusal: as given, so the doubled tool is nothing
+            SolidBooleanPipeline given = Run(Workpiece(), BothSides(Tool()), Ops.Union, Modes.Report, true);
+            AssertSolid(given, 64, 0);
+            Assert.False(Assert.Single(given.Report.DoubledInputs).ReadOneSide);
+            // a refusal for another reason: MeshRobustRepair reads the tool as a solid, and the result is marked
+            SolidBooleanPipeline repaired = Run(Without(Workpiece(), 0), BothSides(Tool()), Ops.Union, Modes.Report, true);
+            AssertSolid(repaired, 72, 1e-9);
+            Assert.True(repaired.Report.RepairVolumeNotConfirmed);
+        }
+
+        [Fact]
         public void Refuse_FailsWithItsOwnStatus_AlsoOnAReusedInstance()
         {
             var p = new SolidBooleanPipeline(Workpiece(), Tool(), Ops.Union) { DoubledPartsMode = Modes.Refuse };

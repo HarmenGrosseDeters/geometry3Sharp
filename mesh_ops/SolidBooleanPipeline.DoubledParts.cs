@@ -33,7 +33,7 @@ namespace gs
         /// <summary> what happens to an input with solid parts that are stored with both sides of every triangle </summary>
         public enum DoubledPartsModes
         {
-            /// <summary> the input is used as given. The two sides cancel, so the part is not there for the boolean; Report.DoubledInputs names the input </summary>
+            /// <summary> the input is used as given. The two sides cancel, so the part is not there for the boolean; Report.DoubledInputs names the input. With RepairOnRefusal a repair can still read it as a solid; the result is then marked </summary>
             Report = 0,
             /// <summary> Compute() fails with Status DoubledInput </summary>
             Refuse = 1,
