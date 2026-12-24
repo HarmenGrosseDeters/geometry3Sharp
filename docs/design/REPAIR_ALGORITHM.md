@@ -507,9 +507,10 @@ Two different lost-part checks exist and they have different semantics (winding 
 
 `apply_reported_inner`, `MeshRobustRepairLostBodies`; only for results of `Solidify` or `AlphaWrap`, before the hollow spaces are looked at. `FirstLost` joins components whose boxes meet to one part and asks only whether anything of the part is there, so it is silent about a body in the hollow of another one.
 
-1. *Judge.* A body is a closed outward component of the welded, oriented copy. Up to 200 random points (at least 20, else points just below its surface) that are solid in it and in the whole input are asked for in the result. More than 5 % missing: damaged.
-2. *Put back.* The body with the walls of the hollow spaces directly in it replaces the components of the result whose triangles are nearest to its triangles (at least 90 % of 64 samples). All damaged bodies at once, else in halves (at most 24 tries), each kept only if `NotCleanReason` with the self-intersection test is empty.
-3. *Mark.* A body that lacks more than half and does not fit is counted in `BodiesLost` and sets `Losses.Body`.
+1. *Judge.* A body is a closed outward component of the welded, oriented copy; one stored more than once with the same triangles counts once. Up to 200 random points (at least 20, else points just below its surface) that are solid in it and in the input are asked for in the result. More than 5 % missing: damaged.
+2. *Group.* Each triangle of the result belongs to the part of the input that is nearest. A component of the result has a part of a body if it holds more than 5 % of that body's area. Damaged bodies and all bodies in the same components go back together, so a sound body that the grid has joined to a damaged one is not lost with it. A group is refused if one of its bodies overlaps another solid, or if its components hold an open part (more than 5 % of the component or of that part).
+3. *Put back.* The bodies of a group, each with the walls of the hollow spaces directly in it, replace those components, and with them small pieces that are at least 90 % nearest to bodies that go back. A group that crosses a component that stays, or an earlier group, is left out. The whole mesh must then pass `NotCleanReason` with the self-intersection test: all groups at once, else in halves (at most 8 tries).
+4. *Mark.* A body that lacks more than half, also in the mesh with the others put back, and does not fit is counted in `BodiesLost` and sets `Losses.Body`.
 
 No guarantee that every loss is found: only closed components, the 1000 largest, by samples.
 

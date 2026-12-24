@@ -141,15 +141,192 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = OpenShell();
             var c = new Vector3d(-1.3, 0.9, -0.6);
-            MeshEditor.Append(m, Hollow(c, 1.6, 0.1));
+            MeshEditor.Append(m, Hollow(c, 1.6, 0.03));
             MeshEditor.Append(m, Hollow(c, 0.7, 0.08));
             var r = Repair(m);
             Assert.True(r.Apply());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
             AssertHollow(r.Mesh, c, 0.7, 0.08);
-            Assert.InRange(Winding(r.Mesh, c + new Vector3d(1.55, 0.02, 0.03)), 0.99, 1.01);
+            Assert.InRange(Winding(r.Mesh, c + new Vector3d(1.585, 0.02, 0.03)), 0.99, 1.01);
             Assert.InRange(Winding(r.Mesh, c + new Vector3d(1.1, 0.02, 0.03)), -0.01, 0.01);
             Assert.Equal(2, r.BodiesPutBack);
+        }
+
+        /// <summary>
+        /// the review of PR 3677: a box with thin walls on five sides and a sound cube in it, closer than a cell to its thick wall. The grid joins the two, and the cube must not go with
+        /// what is left of the box
+        /// </summary>
+        [Theory]
+        [InlineData(0.3, 0.02)]
+        [InlineData(0.3, 0.05)]
+        [InlineData(0.3, 0.1)]
+        [InlineData(0.3, 0.2)]
+        [InlineData(0.3, 0.4)]
+        [InlineData(0.5, 0.02)]
+        [InlineData(0.5, 0.05)]
+        [InlineData(0.5, 0.1)]
+        public void ASoundCubeBesideADamagedBody_Stays(double half, double gap)
+        {
+            DMesh3 m = Box(Vector3d.Zero, 5 * Vector3d.One, 10);
+            MeshEditor.Append(m, Box(new Vector3d(-0.175, 0, 0), new Vector3d(4.775, 4.95, 4.95), 10, true));
+            var c = new Vector3d(4.6 - gap - half, 0.3, 0.2);
+            MeshEditor.Append(m, Box(c, half * Vector3d.One, 3));
+            var r = Repair(m);
+            Assert.True(r.Apply());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
+            var tree = new DMeshAABBTree3(r.Mesh, true);
+            Assert.InRange(tree.WindingNumber(c + 0.01 * Vector3d.One), 0.99, 1.01);
+            Assert.InRange(tree.WindingNumber(new Vector3d(4.8, 0.3, 0.2)), 0.99, 1.01);
+            Assert.InRange(tree.WindingNumber(new Vector3d(-4.975, 0.3, 0.2)), 0.99, 1.01);
+            Assert.InRange(tree.WindingNumber(new Vector3d(-2, 0.3, 0.2)), -0.01, 0.01);
+            Assert.Equal(1, r.BodiesPutBack);
+            Assert.Equal(0, r.BodiesLost);
+        }
+
+        /// <summary> the same with an open part in the place of the cube: a cube without one triangle. The box cannot go back without it, so the cube stays, and the result says what it lacks </summary>
+        [Theory]
+        [InlineData(0.05)]
+        [InlineData(0.1)]
+        public void AnOpenPartBesideADamagedBody_IsNotLostWithIt(double gap)
+        {
+            DMesh3 m = Box(Vector3d.Zero, 5 * Vector3d.One, 10);
+            MeshEditor.Append(m, Box(new Vector3d(-0.175, 0, 0), new Vector3d(4.775, 4.95, 4.95), 10, true));
+            var c = new Vector3d(4.3 - gap, 0.3, 0.2);
+            DMesh3 open = Box(c, 0.3 * Vector3d.One, 4);
+            open.RemoveTriangle(open.TriangleIndices().First(t => open.GetTriCentroid(t).x < c.x - 0.29));
+            MeshEditor.Append(m, open);
+            var r = Repair(m);
+            Assert.True(r.Apply());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
+            Assert.InRange(Winding(r.Mesh, c + 0.01 * Vector3d.One), 0.99, 1.01);
+        }
+
+        /// <summary> a hollow body that the input stores twice is there once, with its hollow </summary>
+        [Fact]
+        public void ABodyStoredTwice_IsBackOnce_WithItsHollow()
+        {
+            DMesh3 m = OpenShell();
+            var c = new Vector3d(1.1, 0.7, 0.4);
+            MeshEditor.Append(m, Hollow(c, 0.8, 0.03));
+            MeshEditor.Append(m, Hollow(c, 0.8, 0.03));
+            var r = Repair(m);
+            Assert.True(r.Apply());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
+            AssertHollow(r.Mesh, c, 0.8, 0.03);
+            Assert.Equal(1, r.BodiesPutBack);
+            Assert.Equal(0, r.BodiesLost);
+        }
+
+        /// <summary> many thin hollow boxes at once: all go back </summary>
+        [Fact]
+        public void ManyThinBodies_AreBack()
+        {
+            DMesh3 m = OpenShell(), lost = OpenShellSolid();
+            for (int i = 0; i < 125; ++i)
+                MeshEditor.Append(m, Hollow(new Vector3d(-3 + 1.5 * (i % 5), -3 + 1.5 * (i / 5 % 5), -3 + 1.5 * (i / 25)), 0.6, 0.02));
+            DMesh3 with = MeshRobustRepairLostBodies.PutBack(m, lost, () => false, out int back, out int missing);
+            Assert.Equal((125, 0), (back, missing));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(with, true));
+            AssertHollow(with, new Vector3d(-3, 0, 3), 0.6, 0.02);
+        }
+
+        /// <summary> the result has joined the remains of a body to a piece of a much larger open surface: the piece is little of that surface, but much of what would go. It stays, and the body is marked </summary>
+        [Fact]
+        public void APieceOfALargeOpenPart_IsNotLostWithABody()
+        {
+            DMesh3 m = Hollow(Vector3d.Zero, 0.6, 0.02);
+            DMesh3 sheet = Box(new Vector3d(0, 0, -12), 10 * Vector3d.One, 10);
+            foreach (int t in sheet.TriangleIndices().ToArray())
+                if (sheet.GetTriCentroid(t).z < -2.01)
+                    sheet.RemoveTriangle(t);
+            // (its solid side towards the body: seen from the other side, the winding number does not say that the body is solid)
+            sheet.ReverseOrientation();
+            MeshEditor.Append(m, sheet);
+            DMesh3 column = Box(new Vector3d(0, 0, -1.3), new Vector3d(0.6, 0.6, 0.72), 6);
+            DMesh3 with = MeshRobustRepairLostBodies.PutBack(m, column, () => false, out int back, out int missing);
+            Assert.Equal((0, 1), (back, missing));
+            Assert.Null(with);
+        }
+
+        /// <summary> a small box inside the solid of a lost block: the block goes back, and the box is there with it, not a second time and not as missing </summary>
+        [Fact]
+        public void ABodyInTheSolidOfAnother_IsNotSolidTwice()
+        {
+            DMesh3 sound = Box(new Vector3d(9, 0, 0), Vector3d.One, 2), m = new DMesh3(sound);
+            MeshEditor.Append(m, Box(Vector3d.Zero, 2 * Vector3d.One, 4));
+            var c = new Vector3d(0.7, 0.1, 0.2);
+            MeshEditor.Append(m, Box(c, 0.5 * Vector3d.One, 2));
+            DMesh3 with = MeshRobustRepairLostBodies.PutBack(m, sound, () => false, out int back, out int missing);
+            Assert.Equal((1, 0), (back, missing));
+            Assert.InRange(Winding(with, c + 0.01 * Vector3d.One), 0.99, 1.01);
+            Assert.Equal(sound.TriangleCount + 4 * 4 * 12, with.TriangleCount);
+        }
+
+        /// <summary> a body in the space of an inward shell with nothing around it: the input has no solid there (winding number 0), so nothing is lost </summary>
+        [Fact]
+        public void WhatIsNotSolidInTheInput_IsNoLostBody()
+        {
+            DMesh3 sound = Box(new Vector3d(9, 0, 0), Vector3d.One, 2), m = new DMesh3(sound);
+            MeshEditor.Append(m, Box(Vector3d.Zero, 2 * Vector3d.One, 4, true));
+            MeshEditor.Append(m, Box(new Vector3d(0.3, 0.1, 0.2), 0.5 * Vector3d.One, 2));
+            DMesh3 with = MeshRobustRepairLostBodies.PutBack(m, sound, () => false, out int back, out int missing);
+            Assert.Equal((0, 0), (back, missing));
+            Assert.Null(with);
+        }
+
+        /// <summary>
+        /// 16 lost bodies, six of them crossed by a sound cube of the result (cubes) or by another lost body: those that fit are all back, whatever the others do. (Without a look at each crossing
+        /// first, the few tries with the whole mesh would leave out many that fit)
+        /// </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void BodiesThatCross_DoNotKeepTheOthersOut(bool cubes)
+        {
+            DMesh3 sound = Box(new Vector3d(30, 0, 0), Vector3d.One, 2), m = new DMesh3();
+            for (int i = 0; i < 16; ++i) {
+                var c = new Vector3d(3 * (i % 4), 3 * (i / 4), 0);
+                MeshEditor.Append(m, Hollow(c, 0.6, 0.02));
+                if (i % 3 == 1 || i == 15)
+                    MeshEditor.Append(cubes ? sound : m, cubes ? Box(c + new Vector3d(0.61, 0.07, 0.03), 0.1 * Vector3d.One, 1) : Hollow(c + new Vector3d(0.77, 0.73, 0.71), 0.6, 0.02));
+            }
+            MeshEditor.Append(m, sound);
+            DMesh3 with = MeshRobustRepairLostBodies.PutBack(m, sound, () => false, out int back, out int missing);
+            Assert.Equal(cubes ? (10, 6) : (16, 6), (back, missing));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(with, true));
+        }
+
+        /// <summary> four lost bodies, one with a face in the plane of a face of a sound cube: whether the mesh stays clean with it is seen only in the whole mesh, and the other three are back </summary>
+        [Fact]
+        public void ABodyThatTouchesAnother_DoesNotKeepTheOthersOut()
+        {
+            DMesh3 sound = Box(new Vector3d(30, 0, 0), Vector3d.One, 2), m = new DMesh3();
+            for (int i = 0; i < 4; ++i)
+                MeshEditor.Append(m, Hollow(new Vector3d(3 * i, 0, 0), 0.5, 0.0625));
+            MeshEditor.Append(sound, Box(new Vector3d(3.75, 0.0625, 0.03125), 0.25 * Vector3d.One, 1));
+            MeshEditor.Append(m, sound);
+            DMesh3 with = MeshRobustRepairLostBodies.PutBack(m, sound, () => false, out int back, out int missing);
+            Assert.Equal((3, 1), (back, missing));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(with, true));
+        }
+
+        /// <summary> more parts than are judged, all larger than the hollow of the lost body: it still goes back with its hollow </summary>
+        [Fact]
+        public void ABodyAmongManyParts_KeepsItsHollow()
+        {
+            var sound = new DMesh3();
+            DMesh3 box = Box(Vector3d.Zero, 0.3 * Vector3d.One, 1);
+            for (int i = 0; i <= MeshRobustRepairLostBodies.MaxBodies; ++i) {
+                var part = new DMesh3(box);
+                MeshTransforms.Translate(part, new Vector3d(i % 10, i / 10 % 10, i / 100));
+                MeshEditor.Append(sound, part);
+            }
+            var c = new Vector3d(-3, 0, 0);
+            var m = new DMesh3(sound);
+            MeshEditor.Append(m, Hollow(c, 0.6, 0.4));
+            DMesh3 with = MeshRobustRepairLostBodies.PutBack(m, sound, () => false, out int back, out int missing);
+            Assert.Equal((1, 0), (back, missing));
+            AssertHollow(with, c, 0.6, 0.4);
         }
 
         /// <summary> nothing is lost: the result is that of the grid, bit for bit </summary>

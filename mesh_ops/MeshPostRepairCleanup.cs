@@ -801,11 +801,20 @@ namespace gs
                             around += signs[j];
                     bool flag = inverted[i] ? around != 1 : (signs[i] > 0 && around == -1);
                     // (#3513) an inward shell around this one can be the wall of a hollow in a nearly closed open body, which no closed component shows: then it is no inverted
-                    // body, and the open body counts as one more outward shell around. (Asked at that wall, not at this shell: the hollow of a body near the opening is hardly enclosed.
-                    // It takes a flag back, and sets one only for the hollow of an inside-out body in that hollow: around is -2 there)
-                    if ((flag || signs[i] > 0 && around == -2) && nestedIn != null && nestedIn.Any(j => inverted[j] && openBodies.Encloses(closed[j], vols[j], volAreas[j].y))) {
-                        flag = inverted[i] ? around + 1 != 1 : around + 1 == -1;
-                        inOpenBody = true;
+                    // body, and each such open body counts as one more outward shell around. (Asked at those walls and at an inward shell itself; not at an outward one: a body near the
+                    // opening is hardly enclosed. It takes a flag back, and sets one only for the hollow of an inside-out body in that hollow: around is below -1 there)
+                    if ((flag || signs[i] > 0 && around < -1) && nestedIn != null) {
+                        var openAround = new HashSet<int>();
+                        foreach (int j in nestedIn)
+                            if (inverted[j])
+                                openAround.UnionWith(openBodies.Enclosing(closed[j], vols[j], volAreas[j].y));
+                        if (openAround.Count > 0) {
+                            if (inverted[i])
+                                openAround.UnionWith(openBodies.Enclosing(closed[i], vols[i], volAreas[i].y));
+                            around += openAround.Count;
+                            flag = inverted[i] ? around != 1 : around == -1;
+                            inOpenBody = true;
+                        }
                     }
                     if (flag == false)
                         continue;
@@ -1565,8 +1574,15 @@ namespace gs
             // or bowl around it (about 0.5 and below) does not. Only those whose box contains comp's are tested.
             public bool Encloses(int[] comp, double vol, double area, bool inverted = true, double minWinding = 0.75)
             {
+                return (Enclosing(comp, vol, area, inverted, minWinding).Count % 2) == 1;
+            }
+
+            // those that enclose it, by the same test
+            public List<int> Enclosing(int[] comp, double vol, double area, bool inverted = true, double minWinding = 0.75)
+            {
+                var enclosing = new List<int>();
                 if (open.Count == 0)
-                    return false;
+                    return enclosing;
                 if (boxes == null) {
                     boxes = new AxisAlignedBox3d[open.Count];
                     trees = new DMeshAABBTree3[open.Count];
@@ -1578,7 +1594,6 @@ namespace gs
                 var box = AxisAlignedBox3d.Empty;
                 foreach (int t in comp) box.Contain(mesh.GetTriBounds(t));
                 List<Vector3d> samples = null;
-                int n = 0;
                 for (int j = 0; j < open.Count; ++j) {
                     if (boxes[j].Contains(box) == false)
                         continue;
@@ -1587,9 +1602,10 @@ namespace gs
                     if (trees[j] == null)
                         trees[j] = new DMeshAABBTree3(new DSubmesh3(mesh, open[j]).SubMesh, true);
                     int votes = samples.Count(p => Math.Abs(trees[j].FastWindingNumber(p)) > minWinding);
-                    if (2 * votes > samples.Count) n++;
+                    if (2 * votes > samples.Count)
+                        enclosing.Add(j);
                 }
-                return (n % 2) == 1;
+                return enclosing;
             }
         }
 

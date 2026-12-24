@@ -97,6 +97,31 @@ namespace geometry3Sharp.Tests
                 Assert.Empty(MeshPostRepairCleanup.OrientationFlips(Invariance.Transformed(m, s), null));
         }
 
+        /// <summary> an open shell in the hollow of an open shell (the review of PR 3677): each of the two counts as an outward shell around what is in the inner one </summary>
+        [Theory]
+        [InlineData(0.5, false)]
+        [InlineData(1.5, false)]
+        [InlineData(4.5, false)]
+        [InlineData(0.5, true)]
+        [InlineData(1.5, true)]
+        [InlineData(4.5, true)]
+        public void ABodyInAnOpenShellInAnOpenShell_KeepsItsDirection(double radius, bool hollow)
+        {
+            DMesh3 m = OpenShell(radius), inner = OpenShell(1.5);
+            MeshTransforms.Scale(inner, 0.7);
+            MeshEditor.Append(m, inner);
+            int first = m.MaxTriangleID;
+            MeshEditor.Append(m, Box(Vector3d.Zero, 1.5, 4));
+            if (hollow)
+                MeshEditor.Append(m, Box(Vector3d.Zero, 1, 3, true));
+            Assert.Empty(MeshPostRepairCleanup.OrientationFlips(m, null));
+            foreach (int t in m.TriangleIndices().Where(t => t >= first).ToArray())
+                m.ReverseTriOrientation(t);
+            var flips = MeshPostRepairCleanup.OrientationFlips(m, null);
+            Assert.Equal(hollow ? 2 : 1, flips.Count);
+            Assert.True(flips.All(f => f.Min() >= first));
+        }
+
         /// <summary> a body in the hollow that is stored inside out, with its own hollow: these two are turned, not the wall around them </summary>
         [Theory]
         [InlineData(1.5)]
