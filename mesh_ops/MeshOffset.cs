@@ -1203,6 +1203,8 @@ namespace gs
             // (the first pass) the largest bound of a part of the triangle in work that stopped as failing: no other part with a bound up to it has to be split, since neither the
             // triangle's bound (the largest of its parts) nor its failing can change. Negative infinity: not used
             public double FailedDev = double.NegativeInfinity;
+            /// <summary> (the tightening) a sub-triangle whose bound is at most this cannot change the largest one: it is not split </summary>
+            public double Floor = double.NegativeInfinity;
             public ExtraCertCollector Collector;
             public bool HasEvalBudget;
             public long EvalsRemaining;
@@ -1254,7 +1256,7 @@ namespace gs
 
         // the edge of a block of NearbyTriangles, in mean edges of the surface (its size changes the time only, not the result). (tests) 0: the tree alone
         internal static double NearbyBlockEdges = 4;
-        // (tests) false: a failing triangle is split to the end all the same (the time only, not the result)
+        // (tests) false: a failing triangle is split to the end all the same, and tightened in parts that cannot matter (the time only, not the result)
         internal static bool StopFailed = true;
         // (tests) false: never the bounds of DMeshAABBTree3.UseDirectionBoundsIfTheyPay (they change the time only; the certificate's bounds can differ slightly on
         // extremely thin needles, and stay valid)
@@ -1429,7 +1431,11 @@ namespace gs
                 int n = Math.Min(batch, Math.Min(order.Count - pos, cap - pos));
                 double[] t = new double[n];
                 int start = pos;
+                // what enters the maximum anyway: the bounds of the certified triangles, of the first one beyond the cap, and those tightened so far. Splitting a sub-triangle
+                // with a bound below them changes nothing (a thousandth less: a part's computed bound can be slightly above that of the part it lies in)
+                double floor = StopFailed ? 0.999 * Math.Max(Math.Max(nonBad, tight), (cap < order.Count) ? dev[order[cap]] : 0) : double.NegativeInfinity;
                 Action<int, BandQueryState> tightenOne = (k, st) => {
+                    st.Floor = floor;
                     int ti = order[start + k];
                     Index3i tr = surface.GetTriangle(tris[ti]);
                     bool ignored;
@@ -1543,6 +1549,7 @@ namespace gs
             // own and the largest of its children's (both are proven upper bounds, so is the minimum). tighten >= 0: the levels left in that mode.
             double centre = Math.Max((ExactInterval.Of(sHi) - D).Hi, (D - ExactInterval.Of(sLo)).Hi);
             if (dev <= st.FailedDev && dev > tol) { ok = false; return dev; }
+            if (dev <= st.Floor) { ok = dev <= tol; return dev; }
             if (dev <= tol || depth == 0 || tighten == 0 || (tighten == -2 && !(centre <= tol))) {
                 ok = dev <= tol;
                 if (!ok && st.FailedDev >= 0) st.FailedDev = Math.Max(st.FailedDev, dev);

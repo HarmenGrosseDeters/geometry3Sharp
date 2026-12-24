@@ -64,6 +64,54 @@ namespace geometry3Sharp.Tests
 
         static long[] Bits(double[] x) => x.Select(BitConverter.DoubleToInt64Bits).ToArray();
 
+        // triangles over the unit box at z = 1 + 0.1 + an error, tilted a little: large ones with loose bounds, small ones with tight bounds
+        static DMesh3 FailingSoup(Random rnd, int large, int small)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < large + small; ++i) {
+                double size = i < large ? 0.1 + 0.25 * rnd.NextDouble() : 0.001 + 0.02 * rnd.NextDouble(), error = i < large ? 0.06 + 0.04 * rnd.NextDouble() : 0.06 + 0.1 * rnd.NextDouble();
+                double x = 0.05 + 0.5 * rnd.NextDouble(), y = 0.05 + 0.5 * rnd.NextDouble(), z = 1.1 + error, tilt = 0.1 * size;
+                m.AppendTriangle(m.AppendVertex(new Vector3d(x, y, z + tilt * rnd.NextDouble())), m.AppendVertex(new Vector3d(x + size, y, z + tilt * rnd.NextDouble())),
+                    m.AppendVertex(new Vector3d(x, y + size, z + tilt * rnd.NextDouble())));
+            }
+            return m;
+        }
+
+        // #3201: the tightening of the deviation leaves out the parts that cannot be the largest: more failing triangles than its limit (64 + 1/50), and fewer
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void Tightening_LeavesOutWhatCannotMatter_WithTheSameNumber(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 input = Invariance.Transformed(DegenerateFamilies.Box(Vector3d.Zero, Vector3d.One), s);
+            var tree = new DMeshAABBTree3(input, true);
+            var rnd = new Random(11);
+            long all = 0, less = 0;
+            int limited = 0;
+            for (int round = 0; round < 24; ++round) {
+                DMesh3 surface = Invariance.Transformed(FailingSoup(rnd, 5 + 8 * round, 3 * round), s);
+                Func<bool, bool, Tuple<double, int, long>> run = (leaveOut, parallel) => {
+                    try {
+                        MeshOffset.StopFailed = leaveOut;
+                        MeshOffset.BandEvaluationsForTests = 0;
+                        double dev = MeshOffset.band_deviation(input, tree, surface, 0.1 * s.Scale, 0.05 * s.Scale, 5, parallel, out int unc, null, 0, null, null);
+                        return Tuple.Create(dev, unc, MeshOffset.BandEvaluationsForTests);
+                    } finally { MeshOffset.StopFailed = true; }
+                };
+                var want = run(false, false);
+                Assert.Equal(surface.TriangleCount, want.Item2);
+                foreach (bool parallel in new[] { false, true }) {
+                    var got = run(true, parallel);
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(want.Item1), BitConverter.DoubleToInt64Bits(got.Item1));
+                    Assert.Equal(want.Item2, got.Item2);
+                    if (parallel || surface.TriangleCount <= 64 + surface.TriangleCount / 50) continue;
+                    limited++; all += want.Item3; less += got.Item3;
+                }
+            }
+            Assert.True(limited >= 10, $"{limited} above the limit");
+            Assert.True(less < 0.5 * all, $"{less} of {all} evaluations");
+        }
+
         // #3147: a part of a failing triangle whose bound is not above that of a part that failed already is not split. Every number stays, for less work
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
@@ -151,7 +199,13 @@ namespace geometry3Sharp.Tests
             foreach (double block in new[] { 4, 0.25 }) {
                 MeshOffset.NearbyAnswersForTests = 0;
                 MeshOffset.BandEvaluationsForTests = 0;
-                double[] got = Certify(input, tree, surface, 0.3, 0.1, false, block, out double dev, out int unc);
+                double[] got;
+                double dev;
+                int unc;
+                try {
+                    MeshOffset.StopFailed = false;      // (all of the tightening: many questions per block)
+                    got = Certify(input, tree, surface, 0.3, 0.1, false, block, out dev, out unc);
+                } finally { MeshOffset.StopFailed = true; }
                 double share = MeshOffset.NearbyAnswersForTests / (double)MeshOffset.BandEvaluationsForTests;
                 Assert.True(block == 4 ? share < 0.05 : share > 0.2, $"block {block}: {share}");
                 Assert.Equal(BitConverter.DoubleToInt64Bits(wantDev), BitConverter.DoubleToInt64Bits(dev));
