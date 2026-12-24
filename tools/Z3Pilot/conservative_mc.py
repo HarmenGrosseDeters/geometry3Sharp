@@ -82,8 +82,8 @@ def source_contracts():
 # Review tripwire, not a semantic check: these whole-file hashes only force a re-review when either file changes.
 # The link between find_iso and the FP model is a review obligation; updating the hashes after a change (eg one
 # that restores the endpoint nudge) keeps this pilot green. The semantic content is the table certificate.
-SOURCE_SHA = {'MarchingCubes': 'f67ab2db63a86be92860917e0a6395e0cea7c9567ce47eb15cf54a88b2e3feaa', 'MarchingCubesPro': 'deef80df55548587a13d9e32c352c06c7abb6539344d2f31dc35f89fdbacda3a'}
-METHOD_SHA = {'MarchingCubes': '46dc0c63f9101a7eb27d973c83e49f5678859f49dc80a42a37717aa95a534d50', 'MarchingCubesPro': '46dc0c63f9101a7eb27d973c83e49f5678859f49dc80a42a37717aa95a534d50'}  # Reviewed bodies.
+SOURCE_SHA = {'MarchingCubes': 'f67ab2db63a86be92860917e0a6395e0cea7c9567ce47eb15cf54a88b2e3feaa', 'MarchingCubesPro': '73c3ccf120476ae58f0861419ac03ee059693a7c867bf04ab6ab3311c7a703c4'}
+METHOD_SHA = {'MarchingCubes': '46dc0c63f9101a7eb27d973c83e49f5678859f49dc80a42a37717aa95a534d50', 'MarchingCubesPro': 'd8518302aa3c50c58a16164a4d0c849bc9f32468b0cb534413aeb912978a90d8'}  # Reviewed bodies.
 
 
 def triangles(row):
@@ -268,7 +268,7 @@ def relative_ratio_mutant(timeout_ms):
                 scope='independent-error envelope; not necessarily attainable binary64 inputs')
 
 
-def replay_binary64(name, fa, fb, level, a=0.0, b=1.0):
+def replay_binary64(name, fa, fb, level, a=0.0, b=1.0, quarter_on_overflow=False):
     """Independent Fraction replay of the source's separately rounded operations.
     This checks actual binary64 fixtures against the envelopes, not a whole mesh.
     """
@@ -276,6 +276,10 @@ def replay_binary64(name, fa, fb, level, a=0.0, b=1.0):
         raise ValueError('finite crossing operands required')
     n, d = Fraction(level)-Fraction(fa), Fraction(fb)-Fraction(fa)
     rn, rd = level-fa, fb-fa
+    # MarchingCubesPro takes the quarter of every operand where a difference overflows; the quotient is the same.
+    if quarter_on_overflow and (math.isinf(rn) or math.isinf(rd)):
+        rn, rd = 0.25*level - 0.25*fa, 0.25*fb - 0.25*fa
+        n, d = n/4, d/4
     if not math.isfinite(rn) or not math.isfinite(rd) or not rd > 0:
         raise ValueError('source rejects an overflowing difference')
     quotient = Fraction(rn)/Fraction(rd)
@@ -319,7 +323,13 @@ def binary64_replays():
     ]
     fixtures += [('field_scale_'+str(e), math.ldexp(2.0,e), math.ldexp(6.0,e), math.ldexp(3.0,e))
                  for e in (-1070, -1000, -500, 0, 500, 1000)]
-    return [replay_binary64(*fixture) for fixture in fixtures]
+    largest = math.nextafter(math.inf, 0.0)
+    overflowing = [('overflowing_gap', -largest, largest, 0.0),
+                   ('overflowing_gap_near_upper', -largest, largest, math.nextafter(largest, 0.0)),
+                   ('overflowing_gap_tiny_level', -largest, largest, tiny),
+                   ('overflowing_gap_unequal', -2.0**971, largest, 2.0**1000)]
+    return ([replay_binary64(*fixture) for fixture in fixtures]
+            + [replay_binary64(*fixture, quarter_on_overflow=True) for fixture in overflowing])
 
 
 def run(timeout_ms=DEFAULT_TIMEOUT_MS):
