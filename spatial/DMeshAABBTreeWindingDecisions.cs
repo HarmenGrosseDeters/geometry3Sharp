@@ -16,7 +16,7 @@ namespace g3
     public partial class DMeshAABBTree3
     {
         /// <summary> (tests) FastWindingFor and FastWindingFloat always take FastWindingNumber </summary>
-        [ThreadStatic] internal static bool WindingDecisionsOff;
+        public static volatile bool WindingDecisionsOff;
 
         /// <summary>
         /// a number that compares with t and -t (greater, less, equal) as FastWindingNumber(p) does, and with t2, -t2, t3 and -t3 where they are given. For comparisons only: its value can differ in the last digits

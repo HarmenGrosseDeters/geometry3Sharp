@@ -273,6 +273,21 @@ public static class Stage2Runner
         bool TimedOut() => totalSw.Elapsed.TotalSeconds > timeoutSec;
 
         // Upstream: Repair
+        // (measurement only: the same repair with and without the change, in turn on one machine: off, on, on, off)
+        foreach (bool off in new[] { true, false, false, true }) {
+            DMeshAABBTree3.WindingDecisionsOff = off;
+            GC.Collect();
+            var cpu = System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime;
+            RepairResult r = RepairPipeline.RepairForPrint(inputMesh);
+            double used = (System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime - cpu).TotalSeconds;
+            ulong hash = 14695981039346656037;
+            if (r.Mesh != null) {
+                foreach (int v in r.Mesh.VertexIndices()) { Vector3d q = r.Mesh.GetVertex(v); for (int k = 0; k < 3; ++k) hash = (hash ^ (ulong)BitConverter.DoubleToInt64Bits(q[k])) * 1099511628211; }
+                foreach (int t in r.Mesh.TriangleIndices()) { Index3i q = r.Mesh.GetTriangle(t); for (int k = 0; k < 3; ++k) hash = (hash ^ (ulong)q[k]) * 1099511628211; }
+            }
+            Console.WriteLine($"ab| {inputMesh.TriangleCount} {(off ? "off" : "on")} wall {r.ElapsedSeconds:F2} cpu {used:F2} {r.ResultPath} {r.Applied} hash {hash:x}");
+        }
+        DMeshAABBTree3.WindingDecisionsOff = false;
         RepairResult repair = RepairPipeline.RepairForPrint(inputMesh, TimedOut);
         rec.RepairSeconds = repair.ElapsedSeconds;
         rec.RepairPath = repair.ResultPath.ToString();
