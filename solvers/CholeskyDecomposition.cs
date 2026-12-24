@@ -159,7 +159,6 @@ namespace g3
             //    L[r, j] = (1.0 / L[j, j]) * (A[r, j] - row_dot);
             //    Interlocked.Increment(ref row_progress[r]);
             //};
-            //gParallel.ForEach(diag_itr(), elemF);
 
             return diagonal_is_positive();
 		}
@@ -174,36 +173,6 @@ namespace g3
             }
             return true;
         }
-
-
-        // up-to-the-right diagonal iteration throuh matrix indices (below or on diagonal)
-		IEnumerable<Vector2i> diag_itr()
-		{
-			int N = A.Rows;
-            // first we go down the rows, and from each (row,0) we go up-right
-            // (in cholesky context we skip (row,0) though, as it is already set)
-			for (int r = 2; r < N; r++) {
-				Vector2i rj = new Vector2i(r - 1, 1);
-				while (rj.y <= rj.x) {
-					yield return rj;
-					rj.x--; 
-					rj.y++;
-				}
-			}
-            // once we hit bottom of matrix, we walk along bottom row, going up/right
-            // at each element
-			for (int j = 1; j < N; j++) {
-				Vector2i rj = new Vector2i(N - 1, j);
-				while (rj.y <= rj.x) {
-					yield return rj;
-					rj.x--;
-					rj.y++;
-				}
-			}
-		}
-
-
-
 
 
         /// <summary>
