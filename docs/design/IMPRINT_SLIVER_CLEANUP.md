@@ -1,6 +1,6 @@
 # Imprint sliver cleanup at near contact (#1034)
 
-Status: design note and implementation, 2026-11-17. Issue #1034; evidence: `docs/research/IMPRINT_CORPUS_2026-11.md` (run 44017929170:
+Status: design note and implementation, 2026-11-17. Issue #1034; evidence: [docs/research/IMPRINT_CORPUS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/IMPRINT_CORPUS_2026-11.md) (run 44017929170:
 `exact_imprint` clean on 18 of 200 operations of `ulp-shift` and 8 of 200 of `ulp-shift-few`, every other one closed, carrying
 the curve, `NotCleanReason` "degenerate triangles").
 
