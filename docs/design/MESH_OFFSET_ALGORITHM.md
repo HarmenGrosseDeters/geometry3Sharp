@@ -55,7 +55,7 @@ Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `
 | Closed and manifold | Every `Success` result is closed and 2-manifold (checked, else `Failed`). |
 | `SelfIntersectionFree` | Decided exactly by the contouring stage; false if its repair could not remove every intersection or a degenerate triangle is left. True promises a clean solid as far as `MeshRobustRepair.NotCleanReason` checks. |
 | `BandDeviation` | A proven upper bound of `|sd(x) - d|` over every point of every result triangle (one-sided: result near surface). |
-| `BandCertified` | `BandDeviation <= tol` and `SurfaceComplete` (`MissingBound <= tol`). By default `tol` is half a cell, an owner decision (#2623). |
+| `BandCertified` | `BandDeviation <= tol`, `SurfaceComplete` (`MissingBound <= tol`) and `SelfIntersectionFree`. By default `tol` is half a cell, an owner decision (#2623). |
 | `UncertifiedTriangles` | The triangles whose own bound exceeds `tol` after the allowed splitting. |
 
 Not promised: triangle quality (a degenerate triangle is avoided, a `Success` result is not guaranteed free of them, M6); features narrower than about a cell (they can be lost or merged); exactness of any value (the band is a bound, not an equality). A far result is the near-origin result translated: the translation back rounds each coordinate once and `BandDeviation` includes it.
@@ -482,8 +482,9 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
       other diagonal, where triangles were moved apart), once more with the cells there, then from the beginning. The triangles are those of the round from the beginning
   - `MaxMissingRefineCells` limits the work: the finer cells of each round (of a repeated one: the added ones) and a sixteenth of the result's triangles, summed over the rounds.
       It is asked while the cells of a round are counted, before its contour. Over it: "work limit", and the result of the rounds before stays, as with "node limit".
-      A round after a kept one of twice the cell size is not even searched where 3 times the finer cells of that one are over the limit (the least growth seen is 4.3): the search
-      of a round that is then thrown away took 14 to 22 % of the time on three slow real models
+      A round after a kept one of twice the cell size is not searched where 3 times the finer cells of that one are over the limit, and a sample of every 16th of its cells says so
+      too (a surface has 4 times the cells at half the size, a thread thinner than a cell only 2 times). It is a forecast: the search of a round that is then thrown away took 14 to
+      22 % of the time on three slow real models
   an attempt of M6 that is not free with the finer cells also checks its contour without them (`unrepaired`). After two such attempts (or all) the first grid whose contour
     without finer cells is free is the result, bit for bit that with the option off (`RefineRejectReason` "self-intersecting"); else the first attempt
   CancelF during the repair or a later attempt: the last round that was kept, or a contour without finer cells that is free (`Success`, "cancelled"); `Cancelled` if there is no
@@ -527,7 +528,7 @@ compute_once():   # the last part of one attempt, after M5 (and the refine of M5
   result = s^-1 * result                                                                    # exact
   if recentred and SelfIntersectionFree:  SelfIntersectionFree = not HasSelfIntersections(result);  wayBackBroke = not SelfIntersectionFree
   if SelfIntersectionFree and HasDegenerateTriangles(result):  SelfIntersectionFree = false;  wayBackBroke = true
-  BandDeviation = dev * s^-1;   MissingBound = (cover bound + way-back term) * s^-1;   BandCertified = dev <= tol and cover bound + way-back term <= tol
+  BandDeviation = dev * s^-1;   MissingBound = (cover bound + way-back term) * s^-1;   BandCertified = dev <= tol and cover bound + way-back term <= tol and SelfIntersectionFree
   status = Success iff NonManifoldTriangles == 0, finite, closed and no bowtie vertex, else Failed;  return status == Success
 
 compute_attempts():   # the loop around compute_once (M0 to M6) with GridShifts[attempt]

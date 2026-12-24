@@ -14,8 +14,18 @@ reduced by hand. Three arms share one judge ([Judge.cs](Judge.cs)):
 Its finds still replay exactly from the log. All runs stop after a CPU time, so their length varies.
 
 **Wrong** means: `RoundingClean` is true and the result is open, or its exact union with itself is not the same signed
-surface. That includes inside-out slivers below the resolution of their coordinates, which `RoundingClean` documents as a
-limit: read the thickness before reporting a find.
+surface, or its volume differs from that of the unrounded result by more than the repair's displacement bound times the
+area. An exception or a time-out is a find too. The volume check is coarse: a lost part of less volume goes unnoticed.
+A result that is wrong only by inside-out parts thinner than one unit in the last place is logged as `sliver`, not as a
+find: `RoundingClean` documents that limit.
+
+## Nightly run
+
+The job `boolean-random` of `.github/workflows/nightly.yml` runs `nightly <seed> <cpu seconds> <log>`: the `random` arm with
+the run number as the seed, 10 CPU minutes. It is a report: finds are a warning in the run, listed in its summary, and the
+log (recipes, no geometry) is the artifact `boolean-random`. Replay them with `replay <log>` on the logged commit. The job
+fails only if the canary does: the scene of #3609 must come out right, and the judge must still refuse an inside-out box and
+a lost one.
 
 ```
 dotnet build -c Release

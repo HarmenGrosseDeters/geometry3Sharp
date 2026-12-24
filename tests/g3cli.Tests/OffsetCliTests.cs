@@ -216,6 +216,33 @@ namespace g3cli.Tests
             Assert.Equal(I(r["mesh"]["triangles"]), StandardMeshReader.ReadMesh(output).TriangleCount);
         }
 
+        // the warning about the distance asks for the distance, not for the certificate: a result that crosses itself is not certified either, and can be beyond the tolerance too
+        [Theory]
+        [InlineData(0, 0.05, false)] [InlineData(0, 0.0500001, true)] [InlineData(3, 0.2, true)] [InlineData(1, 0.05, true)]
+        public void MeshOffset_TheDistanceWarning_AsksForTheDistance(int uncertified, double deviation, bool warns)
+        {
+            Assert.Equal(warns, Commands.BeyondTheBand(uncertified, deviation, 0.05));
+        }
+
+        // far from the origin the rounding on the way back takes the bound over half a cell, with no triangle counted
+        [Fact]
+        public void MeshOffset_FarFromTheOrigin_WarnsOfTheDistance()
+        {
+            const double Far = 1L << 45;
+            var g = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)) };
+            g.Generate();
+            DMesh3 box = g.MakeDMesh();
+            MeshTransforms.Rotate(box, Vector3d.Zero, new Quaterniond(Vector3d.AxisZ, 20));
+            MeshTransforms.Translate(box, Far, 0, 0);
+            string input = m.Path_("mo_far.obj");
+            StandardMeshWriter.WriteMesh(input, box, new WriteOptions { RealPrecisionDigits = 17 });
+            var (exit, r) = Run("offset", input, m.Path_("mo_far_out.obj"), "--distance", "0.3", "--cell-size", "0.1", "--method", "mesh_offset", "--compact");
+            Assert.Equal(0, exit);
+            Assert.Equal(0, I(r["uncertified_triangles"]));
+            Assert.True(D(r["band_deviation"]) > 0.05);
+            Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("half a cell of the offset distance"));
+        }
+
         [Fact]
         public void MeshOffset_Inward_IsTheSharpSmallerCube()
         {

@@ -553,7 +553,11 @@ namespace geometry3Sharp.Tests
             Similarity s = Similarity.ByName(name);
             MeshOffset at1 = Run(m, -0.25, true, true, set: x => x.CellSize = 0.125);
             MeshOffset o = Run(Invariance.Transformed(m, s), -0.25 * s.Scale, true, true, set: x => x.CellSize = 0.125 * s.Scale);
-            Assert.True(o.SurfaceComplete && o.BandCertified, o.RefineRejectReason);
+            Assert.True(o.SurfaceComplete && o.BandDeviation <= 0.0625 * s.Scale, $"{o.RefineRejectReason} {o.SurfaceComplete} {o.BandDeviation}");
+            // (at 5e9 times its size from the origin the rounding on the way back makes triangles degenerate or cross: no certificate then)
+            Assert.Equal(o.SelfIntersectionFree, o.BandCertified);
+            Assert.Equal(o.SelfIntersectionFree, MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) == "");
+            Assert.True(o.SelfIntersectionFree || name == "rotated, scale 1e-3, utm", MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true));
             if (s == Similarity.Pow2Small || s == Similarity.Pow2Large) Assert.Equal("", Invariance.Difference(at1.Result, Invariance.MappedBack(o.Result, s)));
         }
 
@@ -1521,6 +1525,29 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshOffset.Status.Cancelled, o.ResultStatus);
             Assert.Null(o.Result);
             Assert.Equal(0, o.MissingPoints);
+        }
+
+        // CancelF that says yes once and no afterwards, at every stage of the repair: the run ends, no phase goes on from the unfinished one before
+        [Fact]
+        public void ACancelSeenOnce_EndsTheRun_InEveryPhaseOfTheRepair()
+        {
+            DMesh3 m = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 0.3)) }.Generate().MakeDMesh();
+            MeshEditor.Append(m, new TrivialBox3Generator { Box = new Box3d(new Vector3d(0, 0, 1), new Vector3d(1, 1, 0.3)) }.Generate().MakeDMesh());
+            int total = 0, before = 0;
+            var o = new MeshOffset(m, 0.33) { RefineMissingSurface = true, UseParallel = false };
+            o.CancelF = () => { ++total; if (!o.PhaseMilliseconds.ContainsKey("band")) before = total; return false; };
+            Assert.True(o.Compute());
+            Assert.True(total > before + 10, $"{total} {before}");
+            for (int i = 0; i < 12; ++i) {
+                int at = before + 1 + (int)((long)i * (total - before - 1) / 11), n = 0, late = 0;
+                Func<bool> once = () => { ++n; if (n > at) ++late; return n == at; };
+                o.CancelF = once;
+                bool ok = o.Compute();
+                Assert.Same(once, o.CancelF);
+                Assert.Equal(0, late);      // (not asked again after the yes)
+                if (ok) Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result) ?? "");
+                else Assert.Equal(MeshOffset.Status.Cancelled, o.ResultStatus);
+            }
         }
     }
 }

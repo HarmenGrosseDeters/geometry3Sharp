@@ -39,9 +39,10 @@ namespace gs
         internal long MissingRefineCells { get { return missingRefineCells; } }
         // cells of the finer grid that take the time of a round for each triangle of the result, whose mesh is copied, joined and checked
         const int TrianglesPerCell = 16;
-        // Cells half as large: a surface crosses about 4 times as many of them, 4.3 to 6.4 times in the rounds of 5 real models (a new round also has the cells of what was missing).
-        // A kept round with so many cells that 3 times as many are over the limit is the last one: the search for the cells of the next would only find that out
-        const int LeastGrowth = 3;
+        // Cells half as large: a surface crosses about 4 times as many of them (4.3 to 6.4 times in the rounds of 5 real models: a new round also has the cells of what was missing), but a
+        // thread thinner than the cells only 2 times. So a kept round with cells enough for 3 times as many to be over the limit is the last one only if a sample of its cells says
+        // so too, with a quarter to spare: the search for the cells of the next would only find that out. A forecast, not a proof; what is left is reported as at the limit
+        const int ExpectedGrowth = 3, ForecastSample = 16, LeastSample = 64;
         internal bool ForeseeWork = true;                       // (tests) false: always search
         internal int RoundsForeseen { get; private set; }       // rounds given up without a search
         bool over_work_limit(long cells) { return MaxMissingRefineCells > 0 && missingRefineCells + cells > MaxMissingRefineCells; }
@@ -550,7 +551,8 @@ namespace gs
         {
             nearby = null;
             if (ForeseeWork && previous != null && region != null && ReferenceEquals(region, previous.Cells) && F == 2 * previous.F
-                && over_work_limit(first.TriangleCount / TrianglesPerCell + LeastGrowth * (long)previous.FineCells.Count)) {
+                && over_work_limit(first.TriangleCount / TrianglesPerCell + ExpectedGrowth * (long)previous.FineCells.Count)
+                && over_work_limit(first.TriangleCount / TrianglesPerCell + 3 * sampled_fine_cells(previous.Cells, tree, fine_node_value(tree, nodeValue, origin, h, d, F), origin, h, Math.Abs(d), F) / 4)) {
                 RefineRejectReason = "work limit"; ++RoundsForeseen;
                 return null;
             }
@@ -683,6 +685,24 @@ namespace gs
             if (!(dev2 <= Math.Max(tol, dev))) { RefineRejectReason = "bound not lower"; rejectedUnc = unc2; rejectedDev = dev2; return null; }
             dev = dev2; unc = unc2; region = cells; free = dc.SelfIntersectionFree;
             return second;
+        }
+
+        // about how many finer cells the surface crosses in these cells, from every sixteenth of them (all of a few)
+        long sampled_fine_cells(List<Vector3i> cells, DMeshAABBTree3 tree, Func<Vector3i, double> fine, Vector3d origin, double h, double ad, int F)
+        {
+            int step = MathUtil.Clamp(cells.Count / LeastSample, 1, ForecastSample), n = (cells.Count + step - 1) / step;
+            long found = 0;
+            Action<int> one = (i) => {
+                if (CancelF()) return;
+                Vector3i c = cells[i * step];
+                var own = new List<Vector3i>();
+                long count = 0;
+                crossed_fine_cells(tree, fine, origin, h, ad, new Vector3i(F * c.x, F * c.y, F * c.z), F, F, own, ref count);
+                Interlocked.Add(ref found, own.Count);
+            };
+            if (UseParallel) gParallel.ForEach(Interval1i.Range(n), one);
+            else for (int i = 0; i < n; ++i) one(i);
+            return found * step;
         }
 
         // the part of list from there on, sorted into the sorted part before it

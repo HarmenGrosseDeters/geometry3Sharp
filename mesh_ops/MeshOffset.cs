@@ -26,7 +26,7 @@ namespace gs
     ///     and sd(c) is enclosed by range-guarded hardware-double certified bounds (MO-1..MO-4, CTB-1/CTB-2) falling back to
     ///     interval arithmetic (ExactInterval) outside the normal double range; triangles whose bound exceeds the tolerance are
     ///     split for the check (the result is not changed). BandCertified says BandDeviation &lt;= BandTolerance, and that the offset surface is all there:
-    ///     every point of it is within MissingBound &lt;= BandTolerance of the result (CheckMissingSurface; left out is the last bit of a tip, see MissingThinPoints).
+    ///     every point of it is within MissingBound &lt;= BandTolerance of the result (CheckMissingSurface; left out is the last bit of a tip, see MissingThinPoints), and that the result is SelfIntersectionFree.
     ///     The topology is measured, not proven (stage A2: the topology certificate);
     ///   - scale-free: the input is processed as a copy scaled by a power of two to an extent in [1, 2); grid and tolerances are
     ///     relative to |Distance|, so 2^k times the input and the distance gives 2^k times the result, bit for bit. At the ends
@@ -181,6 +181,7 @@ namespace gs
         /// of before #1802), so that a test can compare both paths in one process. Thread-local: other threads are not affected
         /// </summary>
         [ThreadStatic] internal static double RecentreExtentsForTests;
+        /// <summary> asked during Compute(), also from several threads at once. The first true ends the run; later answers do not count </summary>
         public Func<bool> CancelF = () => false;
 
         /// <summary> the offset surface (a new mesh), null unless Success or Failed </summary>
@@ -190,7 +191,7 @@ namespace gs
         public bool SelfIntersectionFree;
         /// <summary>
         /// Result and the offset surface are within BandTolerance of each other, proven both ways: BandDeviation &lt;= BandTolerance (Result is near the offset) and
-        /// SurfaceComplete (no part of the offset is missing in Result). If false on a Success, turn on RefineUncertified and FallbackToFinerCell (off by default; RefineMissingSurface is on)
+        /// SurfaceComplete (no part of the offset is missing in Result); and Result does not cross itself (SelfIntersectionFree). If false on a Success, turn on RefineUncertified and FallbackToFinerCell (off by default; RefineMissingSurface is on)
         /// </summary>
         public bool BandCertified;
         /// <summary> proven: |sd(x) - Distance| &lt;= BandDeviation for every point x of Result, in mesh units </summary>
@@ -281,6 +282,17 @@ namespace gs
         internal int RefineFineCells;
 
         public bool Compute()
+        {
+            // a yes of CancelF counts for the whole run, whatever it answers later: a phase that it ended leaves an unfinished state, and the next one must not go on from there
+            Func<bool> asked = CancelF;
+            bool yes = false;
+            Func<bool> kept = () => { if (!yes && asked()) yes = true; return yes; };
+            CancelF = kept;
+            try { return compute_all(); }
+            finally { if (CancelF == kept) CancelF = asked; }
+        }
+
+        bool compute_all()
         {
             FinerCellUsed = false; FinerCellTried = false; FinerCellStatus = Status.Success;
             CoarserCellUsed = false; CoarserCellTried = false; CoarserCellStatus = Status.Success;
@@ -821,6 +833,7 @@ namespace gs
             double[] coarseDev = RepairsMissing ? new double[result.MaxTriangleID] : null;
             double dev = band_deviation(mesh, tree, result, d, tol, MaxBandSplitDepth, UseParallel, out unc, coarseBad,
                 ExtraCertifyDepth, CancelF, coarseDev);
+            if (CancelF()) return fail(Status.Cancelled);
             LocalBase localBase = RepairsMissing && dcLast != null ? new LocalBase { Coarse = result, CoarseBad = coarseBad, CoarseDev = coarseDev, CoarseFree = SelfIntersectionFree, Cells = cellsLast, Contour = (part) => contourLast(hLast, nodeValueLast, 1, part), Reversed = dcLast.ResultReversed } : null;
             phase("band");
             List<Vector3i> region = null;
@@ -936,7 +949,7 @@ namespace gs
             BandDeviation = dev * sInv;
             UncertifiedTriangles = unc;
             bandWithin = dev <= tol;
-            BandCertified = bandWithin && SurfaceComplete;
+            BandCertified = bandWithin && SurfaceComplete && SelfIntersectionFree;     // (a mesh that crosses itself bounds no solid, so it is no certified offset)
             bool finite = result.VertexIndices().All(v => {
                 Vector3d p = result.GetVertex(v);
                 return MathUtil.IsFinite(p.x) && MathUtil.IsFinite(p.y) && MathUtil.IsFinite(p.z);
@@ -1238,10 +1251,13 @@ namespace gs
                 Index3i v = input.GetTriangle(t);
                 return finite_vertex(input.GetVertex(v.a)) && finite_vertex(input.GetVertex(v.b)) && finite_vertex(input.GetVertex(v.c));
             });
+            bool cancelled = false;
             double block = closed ? NearbyBlockEdges * mean_edge(surface, tris) : 0;
             var visitOrder = (block > 0) ? new DMeshAABBTree3.NearestOrder(tree) : null;
             Func<BandQueryState> newState = () => new BandQueryState(input, closed, (visitOrder != null) ? new NearbyTriangles(input, tree, visitOrder, block) : null);
             Action<int, BandQueryState> one = (ti, st) => {
+                if (cancelled) return;
+                if (cancelF != null && (ti & 15) == 0 && cancelF()) { cancelled = true; return; }      // (many triangles at a large distance take minutes)
                 Index3i t = surface.GetTriangle(tris[ti]);
                 Vector3d v0 = surface.GetVertex(t.a), v1 = surface.GetVertex(t.b), v2 = surface.GetVertex(t.c);
                 bool ok;
@@ -1257,6 +1273,10 @@ namespace gs
             } else {
                 var st = newState();
                 for (int i = 0; i < tris.Length; ++i) inOrder(i, st);
+            }
+            if (cancelled) {      // (not all triangles were measured: nothing is certified)
+                uncertified = tris.Length;
+                return double.PositiveInfinity;
             }
             Action keep = () => { if (perTriangle != null) for (int i = 0; i < tris.Length; ++i) perTriangle[tris[i]] = dev[i]; };
             keep();

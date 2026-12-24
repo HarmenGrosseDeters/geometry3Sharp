@@ -14,6 +14,8 @@ namespace geometry3Sharp.Tests
     ///   near:   the same with coordinates moved by 1 to a million units in the last place
     ///   size:   solids 2^-3 to 2^-40 of the size of others, at a vertex, on an edge or on a face of them; thin ones
     ///   hollow: grid solids of which one or more have a cavity, some with an island in it, cut and touched by the others
+    ///   thin:   one hollow solid squashed to 2^-20 to 2^-35 along an axis, with one or two grid solids (#3609). Not in Families:
+    ///           its walls are thinner than the rounding's bound, so only the check of a clean result fits it
     /// </summary>
     public static class BooleanManySolidsCases
     {
@@ -47,6 +49,15 @@ namespace geometry3Sharp.Tests
                     note = $"{solids.Length} grid solids, {hollows} hollow";
                     if (r.Next(3) == 0) solids = Sheared(r, solids);
                     return r.Next(4) == 0 ? Moved(r, solids) : solids;
+                }
+                case "thin": {
+                    DMesh3 hollow = Hollow(r);
+                    int axis = r.Next(3);
+                    double squash = Math.Pow(2, -r.Next(20, 36));
+                    var list = new List<DMesh3> { Map(hollow, v => { v[axis] *= squash; return v; }) };
+                    for (int i = r.Next(1, 3); i > 0; --i) list.Add(Lattice(r, 3));
+                    note = $"hollow squashed by {squash:G3} along axis {axis}, {list.Count - 1} grid solids";
+                    return list.ToArray();
                 }
             }
             throw new ArgumentException(family);

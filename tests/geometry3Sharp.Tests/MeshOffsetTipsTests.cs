@@ -253,7 +253,7 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // a round that is sure to be over the limit is left without the search for its cells, with the result that the search gives; one that fits is not left
+        // a round that is foreseen to be far over the limit is left without the search for its cells, with the result that the search gives; one that fits is not left
         [Fact]
         public void ARoundFarOverTheWorkLimit_IsLeftWithoutASearch_WithTheSameResult()
         {
@@ -278,6 +278,41 @@ namespace geometry3Sharp.Tests
                 left += foreseen;
             }
             Assert.InRange(left, 1, 7);
+        }
+
+        // rods a little thicker than 2 |d| leave threads thinner than the cells: half the cell size has only twice the cells there, not 4 times, and a round that fits is not given up
+        [Theory]
+        [InlineData(0.24, 3, 11, 3, 1)] [InlineData(0.15, 4, 4, 11, 2)] [InlineData(0.15, 2, 11, 8, 12)] [InlineData(0.24, 2, 4, 10, 5)]
+        public void ThinThreads_AreCompletedWithExactlyTheWorkTheyTake(double cells, double length, int y, int z, int zShort)
+        {
+            const double Cell = Ad / 4;
+            double t = 2 * Ad + cells * Cell;
+            Func<double, double, double, DMesh3> rod = (y0, z0, l) => new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(0, y0, z0, l, y0 + t, z0 + t)), NoSharedVertices = false }.Generate().MakeDMesh();
+            DMesh3 m = rod(0, 0, length);
+            MeshEditor.Append(m, rod(2 + y * Cell / 16, z * Cell / 16, length));
+            MeshEditor.Append(m, rod(4, zShort * Cell / 16, 1));
+            Func<long, bool, bool, MeshOffset> run = (limit, foresee, parallel) => {
+                var o = new MeshOffset(m, -Ad) { RefineMissingSurface = true, MaxMissingRefineCells = limit, ForeseeWork = foresee, UseParallel = parallel };
+                Assert.True(o.Compute(), o.ResultStatus.ToString());
+                return o;
+            };
+            MeshOffset all = run(20000, false, true);
+            Assert.True(all.SurfaceComplete && all.MissingRefineFactor >= 4);
+            foreach (bool parallel in new[] { true, false }) {
+                MeshOffset o = run(all.MissingRefineCells, true, parallel);
+                Assert.Equal((true, 0), (o.SurfaceComplete, o.RoundsForeseen));
+                Assert.Equal("", Invariance.Difference(all.Result, o.Result));
+            }
+        }
+
+        // of a round with more than 128 cells only some are searched for the forecast, and stand for all of them
+        [Fact]
+        public void TheForecast_CountsASampleForAllCells()
+        {
+            var o = new MeshOffset(TiltedLid(2.038823976432357, 1.5458526532844887, 0.11337797817465754, 0.008903901059601411, 158), -Ad)
+                { BandTolerance = 0.08 * Ad, MaxMissingRefineCells = 6000, RefineMissingSurface = true };
+            Assert.True(o.Compute(), o.ResultStatus.ToString());
+            Assert.Equal(("work limit", 2, 1), (o.RefineRejectReason, o.MissingRefineFactor, o.RoundsForeseen));
         }
 
         // the forecast asks a kept round: one that was rejected can have cells that the next one does not need (growth 3.3 on a real model), so that is searched
