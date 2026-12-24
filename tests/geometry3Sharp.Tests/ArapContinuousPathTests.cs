@@ -698,13 +698,35 @@ namespace geometry3Sharp.Tests
                 }
             }
 
-            // a minimum separation cannot be certified exactly: the conservative contact stands, and it is not an input error
-            var sep = new ArapMeshDeformer(mesh);
-            sep.Options.VerifyContinuousPath = true;
-            sep.ContinuousPathCcdOptions = new CcdOptions { MinSeparation = 1e-12 };
-            var blocked = sep.Compute(turned);
-            Assert.Equal(ArapMeshDeformer.Status.Success, blocked.Status);
-            Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.PathIntersects, blocked.SelfIntersections);
+            // a minimum separation cannot be certified exactly: the conservative contact stands, and it is not an input error. The
+            // parts stay about 1e-9 apart, so only the larger separation is violated (#3526: the smaller one was a false contact)
+            foreach (double ms in new[] { 1e-12, 2e-9 }) {
+                var sep = new ArapMeshDeformer(mesh);
+                sep.Options.VerifyContinuousPath = true;
+                sep.ContinuousPathCcdOptions = new CcdOptions { MinSeparation = ms };
+                var blocked = sep.Compute(turned);
+                Assert.Equal(ArapMeshDeformer.Status.Success, blocked.Status);
+                Assert.Equal(ms < 1e-9 ? ArapMeshDeformer.SelfIntersectionStatus.Clean : ArapMeshDeformer.SelfIntersectionStatus.PathIntersects, blocked.SelfIntersections);
+            }
+        }
+
+        // #3527: two triangles that cross at the start and are pulled apart: no pair of primitives has a first contact on the way, but
+        // the start is not clean, so the verdict is not Clean
+        [Fact]
+        public void CrossingInput_PulledApart_IsNotClean()
+        {
+            var m = new DMesh3();
+            m.AppendTriangle(m.AppendVertex(V(-4, -4, 0)), m.AppendVertex(V(4, -4, 0)), m.AppendVertex(V(0, 4, 0)));
+            m.AppendTriangle(m.AppendVertex(V(0, 0, -1)), m.AppendVertex(V(0.25, 0, 3)), m.AppendVertex(V(-0.25, 0.125, 3)));
+            var handles = new Dictionary<int, Vector3d>();
+            foreach (int v in m.VertexIndices()) handles[v] = m.GetVertex(v) + (v < 3 ? Vector3d.Zero : V(0, 0, 8));
+            var d = new ArapMeshDeformer(m);
+            d.Options.VerifyContinuousPath = true;
+            var res = d.Compute(handles);
+            Assert.Equal(ArapMeshDeformer.Status.Success, res.Status);
+            Assert.False(gs.MeshRepairMetrics.HasSelfIntersections(res.Mesh));
+            Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.InputIntersects, res.SelfIntersections);
+            Assert.Equal(0, res.FirstContactTime);
         }
 
         [Fact]

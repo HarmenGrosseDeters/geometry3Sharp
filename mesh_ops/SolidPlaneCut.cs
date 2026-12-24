@@ -12,12 +12,13 @@ namespace gs
     /// Each half is first cut with <see cref="MeshPlaneCut"/> and checked, also its volume against the volume of the input on that side of the plane.
     /// Where a check fails (a plane nearly in a face, through the corners of holes, crossing or nested shells) both are computed again with
     /// <see cref="SolidBooleanPipeline"/> against a box with one face in the plane. So hollow spaces stay hollow, and shells that cross or lie inside each other
-    /// facing the same way become one solid (nonzero rule) then; the halves add up to the volume of that solid, else to the signed volume of the input.
+    /// facing the same way become one solid (nonzero rule) only then (IsExact); the halves add up to the volume of that solid, else to the signed volume of the input.
     ///
     /// Triangle groups are kept (see CutGroupID). Vertex normals, colors and UVs are kept only while IsExact is false.
     ///
     /// Parts thinner than about 1e-6 of the diagonal of the bounds beside larger ones may be dropped or deformed (the plane beside a face); a layer
-    /// of less than 1e-10 whose walls, the parts of the input triangles there, are degenerate counts as empty. Refused are an
+    /// of less than 1e-10 may count as empty: it does where its walls, the parts of the input triangles there, are partly degenerate, and the other half
+    /// is then computed again only if its own checks fail. Refused are an
     /// input that is not closed, inconsistently oriented or has an inside-out component (also a hollow that breaks through the surface may count as one; repair it first, <see cref="MeshRobustRepair"/>,
     /// or use MeshPlaneCut, which cuts surfaces and checks only its caps), a solid with a mean thickness (twice the volume over the area) below 1e-8 of the diagonal or
     /// a thousand roundings of its coordinates, and a PlaneOrigin so far away that its rounding leaves the plane open. The exact way needs coordinates
@@ -74,7 +75,7 @@ namespace gs
         public HalfKind KeptKind { get; private set; }
         /// <summary> what Removed is </summary>
         public HalfKind RemovedKind { get; private set; }
-        /// <summary> the halves come from the exact boolean (always both, so that they add up also where it merged shells) </summary>
+        /// <summary> the halves come from the exact boolean (both, so that they add up also where it merged shells; false where one is empty and the other did not need it, nor a shell inside another that faces the same way) </summary>
         public bool IsExact { get; private set; }
         /// <summary> the triangle group of the cut faces in both halves, if Mesh has triangle groups (else -1): one that Mesh does not use. The other triangles keep theirs </summary>
         public int CutGroupID { get; private set; }
@@ -202,11 +203,20 @@ namespace gs
             }
 
             DMesh3 kept = null, removed = null;
+            bool keptVanishes = false;
             // (MeshPlaneCut takes every vertex within 16 roundings as on the plane)
             if (!SkipFastPath && 16 * rounding <= MaxFastMove * bounds.DiagonalLength && !misoriented) {
                 kept = fast_half(n, bounds);
-                if (kept != null && ComputeRemoved)
+                if (kept != null && ComputeRemoved) {
                     removed = fast_half(-n, bounds);
+                    // (nothing is left of the other half, so the fast one is not combined with one of the exact way)
+                    if (removed == null && vanishes(-n, bounds) && !has_nested_shell())
+                        removed = empty_half();
+                } else if (kept == null && (keptVanishes = vanishes(n, bounds)) && !has_nested_shell() && (removed = fast_half(-n, bounds)) != null) {
+                    kept = empty_half();
+                    if (!ComputeRemoved)
+                        removed = null;
+                }
             }
             if (kept != null && (removed != null || !ComputeRemoved)) {
                 KeptKind = kind_of(kept);
@@ -214,7 +224,7 @@ namespace gs
                     RemovedKind = kind_of(removed);
             } else {
                 HalfKind keptKind = HalfKind.Empty, removedKind = HalfKind.None;
-                bool keptVanishes = vanishes(n, bounds);
+                keptVanishes = keptVanishes || vanishes(n, bounds);
                 // (the other half is computed, also where it is not asked for: the exact way refuses a mesh that is inside-out)
                 if (keptVanishes && !ComputeRemoved && exact_half(-n, bounds, out _) == null)
                     return false;
@@ -337,7 +347,7 @@ namespace gs
             return has_volume_of_side(mesh, n, bounds) ? new DMesh3(mesh, true) : null;
         }
 
-        // in diagonals of the bounds: a part that reaches less far over the plane can vanish (vanishes)
+        // in diagonals of the bounds: a part that reaches less far over the plane can vanish (vanishes); in squared diagonals, the area of a wall of it along an edge as long as the diagonal
         const double MaxVanishingDepth = 1e-10;
         // in squared diagonals: the area below which a triangle is degenerate (NotCleanReason, ExactMeshBoolean.RoundingDegenerateArea)
         const double DegenerateArea = 1e-12;
@@ -354,7 +364,8 @@ namespace gs
         }
 
         // True if the part of the solid on the side n points away from is a layer without a meaning at this size: it reaches at most MaxVanishingDepth over
-        // the plane, and all that joins it to the plane is parts of input triangles that are degenerate. The fast way refuses it for these walls. The exact
+        // the plane, and each of its pieces is joined to the plane by parts of input triangles that are degenerate (beside them only by parts as narrow as
+        // the layer: along a long edge these are a little above the limit). The fast way refuses it for these walls. The exact
         // boolean took it apart edge by edge, for most of the time of the cut, and left nothing, a flat remainder that is clean but has another shape than
         // the layer, or a refusal (#3366). So it counts as empty at once. A flat roof that leaves the plane without such walls is not this case: it can be a solid, in both ways
         bool vanishes(Vector3d n, AxisAlignedBox3d bounds)
@@ -370,7 +381,7 @@ namespace gs
                 if (!(height[vid] >= -MaxVanishingDepth))
                     return false;
             }
-            var layer = new HashSet<int>();         // the triangles all over the plane, not yet reached from a wall
+            var layer = new HashSet<int>();         // the triangles over the plane, not yet reached from a degenerate wall
             var reached = new Stack<int>();
             foreach (int tid in Mesh.TriangleIndices()) {
                 Index3i t = Mesh.GetTriangle(tid);
@@ -381,9 +392,13 @@ namespace gs
                     layer.Add(tid);
                     continue;
                 }
-                if (!(area_below(tid, a, b, c, d) < DegenerateArea))
+                double area = area_below(tid, a, b, c, d);
+                if (!(area < MaxVanishingDepth))
                     return false;
-                reached.Push(tid);
+                if (area < DegenerateArea)
+                    reached.Push(tid);
+                else
+                    layer.Add(tid);
             }
             if (reached.Count == 0)
                 return false;
@@ -394,6 +409,13 @@ namespace gs
                         reached.Push(next[j]);
             }
             return UsedVanishing = layer.Count == 0 && has_volume_of_side(empty_half(), n, bounds, MaxExactMove, 1e-2);
+        }
+
+        // a shell lies inside another that faces the same way: the exact way merges them. (the mesh is not misoriented by the nonzero rule here, so what
+        // the parity rule would turn over is such a shell)
+        bool has_nested_shell()
+        {
+            return MeshPostRepairCleanup.FindInvertedComponents(Mesh).Count > 0;
         }
 
         // the area of the part of a triangle with negative heights a, b, c of its corners, in squared diagonals
