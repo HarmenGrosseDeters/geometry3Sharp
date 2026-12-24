@@ -289,7 +289,7 @@ of an imprint on a non-manifold target is manifold.
 
 When the two meshes touch within one ulp, the result is closed and carries the curve, but the rounding leaves near-degenerate slivers:
 `RoundingClean` is false and `NotCleanReason` reports degenerate triangles. In the imprint corpus run 2026-11
-([IMPRINT_CORPUS_2026-11.md](../research/IMPRINT_CORPUS_2026-11.md), run 44017929170) only 18 of 200 operations on class `ulp-shift` and 8 of 200
+([IMPRINT_CORPUS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/IMPRINT_CORPUS_2026-11.md), run 44017929170) only 18 of 200 operations on class `ulp-shift` and 8 of 200
 on `ulp-shift-few` were clean. The result is still usable as a closed mesh with the curve; code that needs a clean mesh must
 repair it afterwards (`MeshRobustRepair`). A sliver cleanup after the rounding is a later task: #1034.
 

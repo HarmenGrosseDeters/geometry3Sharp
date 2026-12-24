@@ -62,7 +62,7 @@ contain the hub. Merged levers, none of which changes the output or the pair-tes
 - Option A, the canonical order (#2407): a query from an added triangle with a hub corner tests its neighbours in ascending id, so the effort no longer depends on the search order.
 - O3b step 1 (#2412, follow-up #2415): the added triangles at a hub are answered by one query per evaluation; the run is identical, counts included; rounding at 7680 slices 5.38 to 3.12 s (-42 %).
 - **Decided (owner 2026-12-08):** O3b option (A); the O3b track is parked after step 1 (reopen only if fan caps beyond 7680 slices matter; the parked levers are worth about 0.6-0.8 s (step 1b) and about 0.8 s (step 2) at 7680 slices, recorded in the #2378 closing comment). The options note (PR #2378) is closed as superseded; what it held beyond that goes into the research note on the levers for inputs where the rounding stops at its budget.
-- Rounding at the budget (#1047, #1630; no new decision revokes the 2026-11-19 documented tail of #1047; the owner asked on 2026-12-08 for a lever comparison, analysis only): `BooleanComparison defect-clusters` (#2436) groups the defect triangles the rounding leaves into clusters (histogram of their vertex counts), to bound a joint labelling per cluster ([research note](../research/CLUSTER_ROUNDING_AS_LABELING_2026-12.md)). B2 runs it hosted on 42327, then writes the lever note; the lever is the owner's choice.
+- Rounding at the budget (#1047, #1630; no new decision revokes the 2026-11-19 documented tail of #1047; the owner asked on 2026-12-08 for a lever comparison, analysis only): `BooleanComparison defect-clusters` (#2436) groups the defect triangles the rounding leaves into clusters (histogram of their vertex counts), to bound a joint labelling per cluster ([research note](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/CLUSTER_ROUNDING_AS_LABELING_2026-12.md)). B2 runs it hosted on 42327, then writes the lever note; the lever is the owner's choice.
 
 **Boolean speed on the 20 s cases (#2409, status 2026-12-08).** Diagnosis of Thingi10K 55928 (about 412 s) and 1087141 (about 26 s) with ranked levers; the coordinator builds them one PR each, bit-identical (an output-changing lever is the owner's decision). Lever 3, skip `patch_winding` when no input mesh uses exact closed winding (#2420), is merged (9.6 s on 55928, measured with lever 3 alone; the code changed since in #2426 and #2449); lever 1, the strict same-patch carry (#2426), and lever 2, the strict early exit of the 20-ray retry (#2449), are merged; lever 4 (`#2471`, 2026-12-09) is merged and lever 5 was measured and dropped. The post-lever-4 measurement is 312 s on 55928 and 16.6 s on 1087141 (master `50d04c0e`); the owner granted 55928 a size exception of the 20 s rule on 2026-12-10, not a pieces budget ([qa/README.md](../qa/README.md), "Size exceptions"). The 412 s and 26 s above were measured before levers 1-4 (the code changed since in #2420, #2426, #2449 and #2471). #2371 (`boolean-thingi-1087141-union` +25-28 %) is closed (#2384, #2390, #2401). #1427 is closed (A1 for the rescaled path, #2387).
 
@@ -939,7 +939,7 @@ is the oracle of the boolean property campaigns and of a Nightly corpus; a certi
 Stage 3 (owner go 2026-11-22, option B of the spike note below): the embedding of the arrangement's pieces (C2) is checked
 in `BooleanCertificate`, test-only, exact signs only (no filter, no new error bound); components the rounding removed are
 listed, and a result with such parts is not reported as clean (owner 2026-11-22).
-Spike 2026-11-22 (owner go, [plan #1256](../plans/boolean-certifying-checker-stage-3.md)): [BOOLEAN_CERTIFIED_MODE_2026-11.md](../research/BOOLEAN_CERTIFIED_MODE_2026-11.md) measures a
+Spike 2026-11-22 (owner go, [plan #1256](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/boolean-certifying-checker-stage-3.md)): [BOOLEAN_CERTIFIED_MODE_2026-11.md](../research/BOOLEAN_CERTIFIED_MODE_2026-11.md) measures a
 C2a prototype (`benchmarks/BooleanComparison certify`: 0.4-8.5 times the boolean with a filter, 14-100 times with BigInteger; the
 whole checker as built 16-570 times), estimates a certified user mode at about 3-16 times the boolean (an extrapolation) for a narrow class, and finds
 the coplanar clip coordinates already exact in the boolean and in `IntrTriangle3Triangle3` (open only in the legacy
@@ -963,7 +963,7 @@ the input doubles while still needing our rounding for double output. The plane-
 question for the design analysis of Exact Boolean 4.0 (stage 0 merged as #1093; stage 1, the lazy `ExactMesh` expression,
 merged as #1107); later stages wait for a use case.
 Re-examined 2026-11-19 at the owner's request ("months are acceptable if quality does not drop"):
-[PLANE_BASED_KERNEL_STUDY_2026-11.md](../research/PLANE_BASED_KERNEL_STUDY_2026-11.md). **No-go** (owner
+[PLANE_BASED_KERNEL_STUDY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/PLANE_BASED_KERNEL_STUDY_2026-11.md). **No-go** (owner
 2026-11-19), both for a replacement kernel and for an on-grid hybrid. Under the quality bar the upper bound is −35 %
 (12 threads: 1.43x → 0.93x CGAL). The realistic gain is −17 to −26 %. 0 of 294 T6 booleans are on a short grid (10 of 190
 raw models fit 26 bits, counted per model). The rounding (20 %) and the self-join (19 %) stay under the quality bar.
@@ -1011,7 +1011,7 @@ lever 1 (#902) and closed as a no-go (#915), #789 closed by #934, #825 closed as
    memo of L2's exact sides, -7 to -14 % on 42327, bit-identical; 19.5 s median for the union, still above 20 s in one of 10
    processes); the further levers are not built under the speed stop ([plan #1253](../plans/boolean-speed-work-parked.md)); #1047 is dropped as a documented tail (owner 2026-11-19).
 4. Rounding: the `rebuild_tree` reuse is dropped (see [After 3.0](#after-30-owner-2026-11-16)); lever 2 of #837 parked for the
-   rotated-CAD class ([plan #1258](../plans/repair-rounding-cost-levers.md)).
+   rotated-CAD class ([plan #1258](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/repair-rounding-cost-levers.md)).
 5. Thread scaling beyond 4 cores (#858): answered and closed 2026-11-17 by the owner's 1 / 4 / 12-thread A/B of #962 (T6 closing
    report above). Levers 2 and 4 of #953 are merged (#962, 2026-11-16, 4 threads -6.9 % on T6;
    [perf/BOOLEAN_THREAD_SCALING.md](../perf/BOOLEAN_THREAD_SCALING.md) section 6); the levers left are past the 80 % point and dropped unless a caller needs them (see [After 3.0](#after-30-owner-2026-11-16)).
@@ -1022,12 +1022,12 @@ lever 1 (#902) and closed as a no-go (#915), #789 closed by #934, #825 closed as
    2026-11-15). Design note: [EXACT_IMPRINT.md](../design/EXACT_IMPRINT.md) (2026-11-16, merged as #979). Implemented as `ExactMeshImprint` in one PR (2026-11-16: the arrangement
    mask, the `MeshRoundingRepair` locks, the class, tests, the `ExactImprint` benchmark: about half the time of the boolean on closed sphere pairs); the
    deprecation decision for `MeshMeshCut` / `MeshBoolean` followed the imprint corpus run (run 44017929170,
-   [IMPRINT_CORPUS_2026-11.md](../research/IMPRINT_CORPUS_2026-11.md)): **decided, owner 2026-11-17, done (#1037, merged)**: both are `[Obsolete]` warnings (no error, no API break)
+   [IMPRINT_CORPUS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/IMPRINT_CORPUS_2026-11.md)): **decided, owner 2026-11-17, done (#1037, merged)**: both are `[Obsolete]` warnings (no error, no API break)
    pointing to `ExactMeshImprint` / `ExactMeshBoolean`. Known limit of the imprint at 1-ulp contact (slivers): #1034.
 8. Research: 3D snap rounding #721 is closed; the plateau variant stays a design (no-go, owner
    2026-11-15; Devillers et al. 2020 experiment parked, plan #1259; HP 1 study, plan #1278; spike of 2026-11-22 with measured upper bounds, leaning no build: [SNAP_ROUNDING_3D_GUARANTEE_2026-11.md](../research/SNAP_ROUNDING_3D_GUARANTEE_2026-11.md)). Draft: Thingi10K full-corpus harness #385.
-9. Not scheduled: S3 (sharing A's setup across the Bi; dropped), EMBER lever 2 (parked, owner 2026-11-16, [plan #1255](../plans/boolean-ember-lever-2.md)), certified user mode (option C of [plan #1256](../plans/boolean-certifying-checker-stage-3.md), spike note of 2026-11-22 above; stage 3 is built, exact coplanar clip coordinates: option D1), mesh-kernel ideas.
+9. Not scheduled: S3 (sharing A's setup across the Bi; dropped), EMBER lever 2 (parked, owner 2026-11-16, [plan #1255](../plans/boolean-ember-lever-2.md)), certified user mode (option C of [plan #1256](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/boolean-certifying-checker-stage-3.md), spike note of 2026-11-22 above; stage 3 is built, exact coplanar clip coordinates: option D1), mesh-kernel ideas.
    Exact Boolean 4.0 (exact output with provenance): stage 0, the design analysis, is merged (#1093); stage 1 (a lazy `ExactMesh` expression, one
-   exact pass) is option A, an opt-in API (owner 2026-11-17), merged as #1107; stages 1b and 1c are on hold ([plan #1254](../plans/boolean-40-stages-1b-1c.md)) and the materialized provenance stages are parked until
+   exact pass) is option A, an opt-in API (owner 2026-11-17), merged as #1107; stages 1b and 1c are on hold ([plan #1254](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/boolean-40-stages-1b-1c.md)) and the materialized provenance stages are parked until
    a concrete use case. Boolean result classes: #1104 and PR #1105 (owner 2026-11-17); an opt-in helper for exact boolean on triangle soups
    to a clean closed low-poly solid is merged (#1112).

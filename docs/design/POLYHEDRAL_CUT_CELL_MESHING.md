@@ -60,9 +60,9 @@ All external algorithms were studied from published papers only (canonical citat
 
 ---
 
-## 4. Objective Comparison Against Parked Tet P4(c) (`docs/plans/tet-p4c-input-conforming-cdt.md`)
+## 4. Objective Comparison Against Parked Tet P4(c) (`[docs/plans/tet-p4c-input-conforming-cdt.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/tet-p4c-input-conforming-cdt.md)`)
 
-In [`docs/plans/tet-p4c-input-conforming-cdt.md`](../plans/tet-p4c-input-conforming-cdt.md), exact input-conforming 3D CDT (P4(c)) was parked on 2026-11-22 with an estimated **3–4 months, Tier-L high risk** budget, to be revisited when multi-material assemblies require zero-offset conformal shared interfaces. `ExactMeshPartition` now supplies that multi-material trigger, making direct polyhedral cut-cell meshing an objective, lower-risk alternative worth co-evaluating alongside P4(c):
+In [`[docs/plans/tet-p4c-input-conforming-cdt.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/tet-p4c-input-conforming-cdt.md)`](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/tet-p4c-input-conforming-cdt.md), exact input-conforming 3D CDT (P4(c)) was parked on 2026-11-22 with an estimated **3–4 months, Tier-L high risk** budget, to be revisited when multi-material assemblies require zero-offset conformal shared interfaces. `ExactMeshPartition` now supplies that multi-material trigger, making direct polyhedral cut-cell meshing an objective, lower-risk alternative worth co-evaluating alongside P4(c):
 
 | Dimension | Parked Tet P4(c) (Exact 3D CDT) | `PolyhedralCutCellMesher` |
 |---|---|---|

@@ -170,7 +170,7 @@ Floating-Point Arithmetic and Fast Robust Geometric Predicates*, DCG 18(3), 1997
 ## Symbolic Taylor round-off bounds study (`benchmarks/SymbolicTaylorBoundsProbe`, research probe only)
 
 Implemented from the papers only in pure C# (no FPTaylor, Gappa, or external code read or ported). The study:
-[docs/research/SYMBOLIC_TAYLOR_ERROR_BOUNDS_2026-11.md](../research/SYMBOLIC_TAYLOR_ERROR_BOUNDS_2026-11.md).
+[docs/research/SYMBOLIC_TAYLOR_ERROR_BOUNDS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/SYMBOLIC_TAYLOR_ERROR_BOUNDS_2026-11.md).
 
 | Part | Source |
 |---|---|
@@ -288,4 +288,4 @@ Independent local verification tools and runtime-fetched datasets only; no libra
 
 ## .NET 11 compatibility
 
-- Microsoft, [.NET 11 Decimal and BigInteger floating-point conversion changes](https://learn.microsoft.com/en-us/dotnet/core/compatibility/core-libraries/11/decimal-biginteger-floating-point-conversions) and [.NET 11 Math.Round with digits changes](https://learn.microsoft.com/en-us/dotnet/core/compatibility/core-libraries/11/math-round-digits): runtime behavior investigated in `docs/research/DOTNET11_COMPATIBILITY_2026-12.md`.
+- Microsoft, [.NET 11 Decimal and BigInteger floating-point conversion changes](https://learn.microsoft.com/en-us/dotnet/core/compatibility/core-libraries/11/decimal-biginteger-floating-point-conversions) and [.NET 11 Math.Round with digits changes](https://learn.microsoft.com/en-us/dotnet/core/compatibility/core-libraries/11/math-round-digits): runtime behavior investigated in [docs/research/DOTNET11_COMPATIBILITY_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/DOTNET11_COMPATIBILITY_2026-12.md).

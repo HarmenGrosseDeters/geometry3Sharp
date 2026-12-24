@@ -1488,7 +1488,7 @@ python3 -m unittest discover -s tools/Z3Pilot -p test_bisector_sos.py -v
 ## Exact-boolean next-phase spike lemmas (`boolean_next_phase_spikes.py`)
 
 Pre-implementation real-arithmetic (`QF_NRA` / `QF_LRA`) lemmas supporting the four spikes recorded in
-[EXACT_BOOLEAN_SPIKES_2026-11.md](../../docs/research/EXACT_BOOLEAN_SPIKES_2026-11.md) (10 UNSAT + 23 SAT = 33
+[EXACT_BOOLEAN_SPIKES_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/EXACT_BOOLEAN_SPIKES_2026-11.md) (10 UNSAT + 23 SAT = 33
 obligations across four families; every constrained UNSAT obligation has a SAT non-vacuity check, and every UNSAT
 obligation has controlled SAT mutants). Executed automatically by `.github/workflows/z3-pilot.yml` via the fast-gate
 `test_*.py` loop (the workflow gate file itself is untouched; local JSON reports can be written via `--out` or
