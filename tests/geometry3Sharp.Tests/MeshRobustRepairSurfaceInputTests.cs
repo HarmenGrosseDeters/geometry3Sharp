@@ -439,6 +439,7 @@ namespace geometry3Sharp.Tests
             MeshRobustRepair off = Refused(TwoBoxes(), MeshRobustRepair.InputWraps.SurfaceFiles), on = Refused(TwoBoxes());
             Assert.False(off.Apply());
             Assert.NotEqual("", off.ResultReason);
+            Assert.NotEmpty(off.LostParts);
             Assert.Equal("", off.InputWrapReason);
             Assert.True(on.Apply());
             Assert.Equal("", on.ResultReason);
@@ -513,12 +514,13 @@ namespace geometry3Sharp.Tests
             MeshRobustRepair off = Failures(m, MeshRobustRepair.InputWraps.None), on = Failures(m), small = Failures(m);
             int asked = 0;
             on.CancelF = () => { System.Threading.Interlocked.Increment(ref asked); return false; };
-            off.MeasureLostArea = on.MeasureLostArea = true;
+            off.MeasureLostArea = on.MeasureLostArea = off.MeasureResultVolumeIoU = on.MeasureResultVolumeIoU = true;
             small.WrapMaxEstimatedTriangles = 1000;
             Assert.True(off.Apply() && on.Apply() && small.Apply());
             Assert.True(off.UsedExactResolve && !double.IsNaN(off.GenusBefore) && off.LostArea > 0.2);
             Assert.True(!on.UsedExactResolve && double.IsNaN(on.GenusBefore) && double.IsNaN(on.GenusAfter));
             Assert.InRange(on.LostArea, 0, 0.9 * off.LostArea);
+            Assert.True(!double.IsNaN(off.ResultVolumeIoU) && double.IsNaN(on.ResultVolumeIoU));
             Assert.InRange(on.AlphaWrapMinAngleDegrees, 0, 60);
             Assert.True(small.AlphaWrapCoarsening > 1 && small.AlphaWrapTriangles < on.AlphaWrapTriangles);
             bool replaced = false, refused = false;
