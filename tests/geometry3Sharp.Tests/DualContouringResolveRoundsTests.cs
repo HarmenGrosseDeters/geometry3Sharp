@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
     public class DualContouringResolveRoundsTests
     {
         // a turned plate about a cell thick, so that both sides share cells; within reach of its middle the surface points and normals are arbitrary, so that the contour folds there. The middle has finer cells if asked
-        static DualContouring Plate(int cells, double reach, bool finer, double maxMovedShare, double scale = 1)
+        static DualContouring Plate(int cells, double reach, bool finer, double maxMovedShare, double scale = 1, double jump = 4, int seed = 0)
         {
             Quaterniond turn = Quaterniond.AxisAngleD(new Vector3d(1, 1, 1).Normalized, 35), back = turn.Inverse();
             double cell = 2.0 / cells;
@@ -37,9 +37,9 @@ namespace geometry3Sharp.Tests
                     hp = crossing;
                     hn = turn * (q.z >= 0 ? Vector3d.AxisZ : -Vector3d.AxisZ);
                     if (p.Length < reach) {
-                        var rnd = new Random((int)Math.Round(1e6 * (p.x + 3 * p.y + 7 * p.z)));
+                        var rnd = new Random((int)Math.Round(1e6 * (p.x + 3 * p.y + 7 * p.z)) + seed);
                         Func<Vector3d> any = () => new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5);
-                        hp = crossing + 4 * scale * cell * any();
+                        hp = crossing + jump * scale * cell * any();
                         hn = any().Normalized;
                     }
                     return true;
@@ -69,9 +69,12 @@ namespace geometry3Sharp.Tests
         [InlineData(24, 0.45, true)]
         [InlineData(24, 0.6, true)]
         [InlineData(40, 0.25, true)]
-        public void SameAsWithATreeOfAllTrianglesInEveryRound(int cells, double reach, bool finer)
+        // (triangles moved in an earlier round, not in the last one, intersect again)
+        [InlineData(24, 0.35, false, 7, 51)]
+        [InlineData(24, 2.0, false, 4, 26)]
+        public void SameAsWithATreeOfAllTrianglesInEveryRound(int cells, double reach, bool finer, double jump = 4, int seed = 0)
         {
-            DualContouring now = Plate(cells, reach, finer, 0.1), kept = Plate(cells, reach, finer, 1), every = Plate(cells, reach, finer, 0);
+            DualContouring now = Plate(cells, reach, finer, 0.1, 1, jump, seed), kept = Plate(cells, reach, finer, 1, 1, jump, seed), every = Plate(cells, reach, finer, 0, 1, jump, seed);
             Assert.True(every.SelfIntersectionsFound > 0 && every.ResolveTreesOfAll > 2, every.SelfIntersectionsFound + " found, " + every.ResolveTreesOfAll + " trees");
             Assert.Equal(1, kept.ResolveTreesOfAll);
             foreach (DualContouring dc in new[] { now, kept }) {
