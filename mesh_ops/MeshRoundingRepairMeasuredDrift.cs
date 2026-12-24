@@ -225,8 +225,8 @@ namespace g3
             bool within = true;
             for (int i = 0; i < start.Count && within; ++i) {
                 start.Corners(i, out Vector3d a, out Vector3d b, out Vector3d c);
-                NearList lostHere = lost.Near(a, b, c);
-                if (lostHere.Count > 0)
+                NearPart lostHere = lost.Near(a, b, c);
+                if (lostHere.Any)
                     within = now.Distance(a, b, c, target, bound, lostHere, close, ref parts) <= bound;
             }
             MeasuredDriftStopped |= start.Stopped || now.Stopped;
@@ -304,8 +304,8 @@ namespace g3
             readonly List<double> radii = new List<double>();
             // per triangle its axes, with its interval on each widened by the radius (TriangleSeparatingAxes)
             readonly List<double[]> axes = new List<double[]>();
-            readonly double[] own = new double[TriangleSeparatingAxes.Stride];
-            AxisAlignedBox3d all = AxisAlignedBox3d.Empty;
+            // the boxes in a tree, built at the first question after an Add: a list of thousands was scanned for every triangle of the surface (#3697)
+            TriangleBoxTree tree;
 
             public int Count { get { return boxes.Count; } }
 
@@ -323,16 +323,11 @@ namespace g3
                     data[12 + 2 * k] = below(data[12 + 2 * k], wide);
                     data[13 + 2 * k] = -below(-data[13 + 2 * k], wide);
                 }
-                add(box, a, b, c, radius, data);
-            }
-
-            void add(AxisAlignedBox3d box, Vector3d a, Vector3d b, Vector3d c, double radius, double[] data)
-            {
                 boxes.Add(box);
-                all.Contain(box);
                 corners.Add(a); corners.Add(b); corners.Add(c);
                 radii.Add(radius);
                 axes.Add(data);
+                tree = null;
             }
 
             // the radius along axis k of data (no unit vector), rounded up
@@ -364,60 +359,104 @@ namespace g3
             }
 
             // can (a, b, c) have a point within the radius of one of the triangles
-            public bool Meets(Vector3d a, Vector3d b, Vector3d c) { return next(0, a, b, c, false) < boxes.Count; }
+            public bool Meets(Vector3d a, Vector3d b, Vector3d c) { return ask(a, b, c, false, null, 0); }
 
             // the same by the axes of the listed triangles alone. A triangle within r of a point that Meets with radius R always meets so with radius R + r: which
             // triangles are taken as the surface around the listed ones (with the other axes a point could be taken as near and the surface at it as far)
-            public bool MeetsWide(Vector3d a, Vector3d b, Vector3d c)
+            public bool MeetsWide(Vector3d a, Vector3d b, Vector3d c) { return ask(a, b, c, true, null, 0); }
+
+            // the triangles that (a, b, c) can have a point within the radius of: all that its parts can meet. Valid until the next Near of this list
+            public NearPart Near(Vector3d a, Vector3d b, Vector3d c)
             {
+                var part = new NearPart(this, ++parts, a, b, c);
+                axes_of(a, b, c, part.Axes);
+                if (known.Length < boxes.Count)
+                    known = new int[boxes.Count];
+                part.Any = Meets(a, b, c);
+                return part;
+            }
+            // per triangle the last part that was compared with it, negative where it is apart
+            int[] known = new int[0];
+            int parts;
+
+            // the question at hand: (qa, qb, qc) with its axes in own and its intervals there widened by more
+            Vector3d qa, qb, qc;
+            readonly double[] own = new double[TriangleSeparatingAxes.Stride];
+            static readonly double[] NoAxes = new double[TriangleSeparatingAxes.Stride];
+            bool wide, found;
+            double more;
+            NearPart part;
+            Func<int, bool> visit;
+
+            // is there a triangle that (a, b, c), wider by more, can be near; of: only those that this part can be near
+            internal bool ask(Vector3d a, Vector3d b, Vector3d c, bool wide, NearPart of, double more)
+            {
+                if (boxes.Count == 0)
+                    return false;
+                if (tree == null) {
+                    tree = new TriangleBoxTree(new List<AxisAlignedBox3d>(boxes));
+                    visit = goes_on;
+                }
                 var box = new AxisAlignedBox3d(a);
                 box.Contain(b); box.Contain(c);
-                if (all.Intersects(box))
-                    for (int i = 0; i < boxes.Count; ++i)
-                        if (boxes[i].Intersects(box) && TriangleSeparatingAxes.Apart(axes[i], 0, a, b, c) == false)
-                            return true;
+                if (more > 0) {
+                    more += 3.5527136788005009e-15 * (Math.Max(a.MaxAbs, Math.Max(b.MaxAbs, c.MaxAbs)) + more);
+                    box.Expand(more);
+                }
+                if (wide == false) {
+                    axes_of(a, b, c, own);
+                    if (more > 0)
+                        for (int k = 0; k < 4; ++k) {
+                            double w = widened(own, k, more);
+                            own[12 + 2 * k] = below(own[12 + 2 * k], w);
+                            own[13 + 2 * k] = -below(-own[13 + 2 * k], w);
+                        }
+                }
+                qa = a; qb = b; qc = c;
+                this.wide = wide; this.more = more; part = of;
+                found = false;
+                tree.QueryAgainstAxes(box, wide ? NoAxes : own, 0, visit);
+                return found;
+            }
+
+            // triangle i, whose box overlaps the one of the question: false where the question is answered
+            bool goes_on(int i)
+            {
+                if (more > 0 ? apart_along_listed(i) : TriangleSeparatingAxes.Apart(axes[i], 0, qa, qb, qc))
+                    return true;
+                if (part != null && of_part(i) == false)
+                    return true;
+                if (wide == false && apart_along(own, i))
+                    return true;
+                found = true;
                 return false;
             }
 
-            // the triangles that (a, b, c) can have a point within the radius of: all that its parts can meet
-            public NearList Near(Vector3d a, Vector3d b, Vector3d c)
+            bool of_part(int i)
             {
-                var list = new NearList();
-                for (int i = next(0, a, b, c, false); i < boxes.Count; i = next(i + 1, a, b, c, true))
-                    list.add(boxes[i], corners[3 * i], corners[3 * i + 1], corners[3 * i + 2], radii[i], axes[i]);
-                return list;
-            }
-
-            // the same triangles, with each radius larger by more
-            public NearList Widened(double more)
-            {
-                var list = new NearList();
-                for (int i = 0; i < boxes.Count; ++i)
-                    list.Add(corners[3 * i], corners[3 * i + 1], corners[3 * i + 2], radii[i] + more);
-                return list;
-            }
-
-            // the first triangle from i on that (a, b, c) can be near (Count: none); computed: own has the axes of (a, b, c)
-            int next(int i, Vector3d a, Vector3d b, Vector3d c, bool computed)
-            {
-                var box = new AxisAlignedBox3d(a);
-                box.Contain(b); box.Contain(c);
-                if (all.Intersects(box) == false)
-                    return boxes.Count;
-                for (; i < boxes.Count; ++i) {
-                    if (boxes[i].Intersects(box) == false || TriangleSeparatingAxes.Apart(axes[i], 0, a, b, c))
-                        continue;
-                    if (computed == false) {
-                        axes_of(a, b, c, own);
-                        computed = true;
-                    }
-                    if (apart_along_own(i) == false)
-                        return i;
+                if (Math.Abs(known[i]) != part.Id) {
+                    var box = new AxisAlignedBox3d(part.A);
+                    box.Contain(part.B); box.Contain(part.C);
+                    bool near = boxes[i].Intersects(box) && TriangleSeparatingAxes.Apart(axes[i], 0, part.A, part.B, part.C) == false && apart_along(part.Axes, i) == false;
+                    known[i] = near ? part.Id : -part.Id;
                 }
-                return boxes.Count;
+                return known[i] > 0;
             }
 
-            bool apart_along_own(int i)
+            // Apart along the axes of triangle i, with the question wider by more
+            bool apart_along_listed(int i)
+            {
+                double[] data = axes[i];
+                for (int k = 0; k < 4; ++k) {
+                    double lo, hi, w = widened(data, k, more);
+                    TriangleSeparatingAxes.Interval(data[3 * k], data[3 * k + 1], data[3 * k + 2], qa, qb, qc, out lo, out hi);
+                    if (below(lo, w) > data[13 + 2 * k] || data[12 + 2 * k] > -below(-hi, w))
+                        return true;
+                }
+                return false;
+            }
+
+            bool apart_along(double[] own, int i)
             {
                 for (int k = 0; k < 4; ++k) {
                     double lo, hi, wide = widened(own, k, radii[i]);
@@ -427,6 +466,29 @@ namespace g3
                 }
                 return false;
             }
+        }
+
+        // the triangles of a list that one triangle can be near (NearList.Near)
+        internal sealed class NearPart
+        {
+            readonly NearList list;
+            internal readonly int Id;
+            internal readonly Vector3d A, B, C;
+            internal readonly double[] Axes = new double[TriangleSeparatingAxes.Stride];
+            // are there any
+            public bool Any;
+            // all radii are larger by this (a needle measured as its longest side)
+            public double Wider;
+
+            internal NearPart(NearList list, int id, Vector3d a, Vector3d b, Vector3d c)
+            {
+                this.list = list;
+                Id = id;
+                A = a; B = b; C = c;
+            }
+
+            // can (a, b, c), a part of the triangle, have a point within the radius of one of them
+            public bool Meets(Vector3d a, Vector3d b, Vector3d c) { return list.ask(a, b, c, false, this, Wider); }
         }
 
         // the triangles of a surface near the defects, and an upper bound of the distance of every point of a triangle from them
@@ -477,15 +539,15 @@ namespace g3
             // the distance itself; close: a quarter of the way to its double or to limit), or the parts run out. So the largest bound left is
             // an upper bound at any time. only: parts whose box meets none of these boxes are left out (distance 0). close: per
             // triangle of the surface (by id) the largest distance of a part that it is the near triangle of
-            public double Distance(Vector3d a, Vector3d b, Vector3d c, double target, double limit, NearList only, Dictionary<int, double> close, ref long parts)
+            public double Distance(Vector3d a, Vector3d b, Vector3d c, double target, double limit, NearPart only, Dictionary<int, double> close, ref long parts)
             {
                 heap.Clear();
                 int made = 0;
                 double least = 0;
                 needle = as_segment(ref a, ref b, ref c, target);
                 // (a point of the needle can be nearer to a listed triangle than its longest edge, by the height)
-                if (needle > 0 && only != null)
-                    only = only.Widened(needle);
+                if (only != null)
+                    only.Wider = needle;
                 push(a, b, c, only, 0, ref made, ref least);
                 double enough = target;
                 for (; ; ) {
@@ -619,7 +681,7 @@ namespace g3
                 }
             }
 
-            void push(Vector3d a, Vector3d b, Vector3d c, NearList only, int depth, ref int made, ref double least)
+            void push(Vector3d a, Vector3d b, Vector3d c, NearPart only, int depth, ref int made, ref double least)
             {
                 var part = new Part { A = a, B = b, C = c, Far = 0, Near = -1, Mid = -1, Made = made++, Depth = depth };
                 if (only == null || only.Meets(a, b, c)) {

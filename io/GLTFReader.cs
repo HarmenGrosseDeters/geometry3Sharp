@@ -16,7 +16,10 @@ namespace g3
     /// the primitive index is stored as face group. The glTF mesh name is stored as "name" metadata if the
     /// builder supports it. Reads POSITION, NORMAL, COLOR_0 (RGB) and TEXCOORD_0, including sparse and
     /// normalized-integer accessors. Triangle lists, strips and fans are read; point and line primitives are skipped.
-    /// Materials, textures, skins and animations are ignored. Coordinates are not converted
+    /// Materials, textures and animations are ignored. A mesh with a skin is read as its joints place it in the file (its rest
+    /// pose: each vertex by the weighted joint transforms times their inverse bind matrices; the mesh node's own transform does
+    /// not count), unless ApplyNodeTransforms is false. A morph target with a weight, GPU instancing and a mesh that only another
+    /// scene shows would change what is read: <see cref="warningEvent"/> says so, as for a skin that cannot be applied. Coordinates are not converted
     /// (glTF is Y-up, in meters). Draco and meshopt compression are not supported (FormatNotSupportedError).
     /// Buffers can be the GLB BIN chunk, base64 data URIs, or external files loaded through ResolveUri.
     /// Errors are returned as an <see cref="IOReadResult"/> code, exceptions are caught.
@@ -34,7 +37,7 @@ namespace g3
         public Func<string, byte[]> ResolveUri = null;
 
         /// <summary>
-        /// If true (default), node transforms are applied to the vertices
+        /// If true (default), node transforms are applied to the vertices, and a skinned mesh is placed by its joints
         /// </summary>
         public bool ApplyNodeTransforms = true;
 
@@ -82,6 +85,7 @@ namespace g3
             public Vector3f[] Normals, Colors;
             public Vector2f[] UVs;
             public List<Index3i> Triangles;
+            public Dictionary<string, object> Attributes;     // for JOINTS_n and WEIGHTS_n
         }
 
 
@@ -150,14 +154,15 @@ namespace g3
 
             // collect (mesh, transform) instances
             List<KeyValuePair<int, Affine3d>> instances = new List<KeyValuePair<int, Affine3d>>();
+            bool[] visited = new bool[nodes.Count];     // the nodes of the scene that is read
+            List<int> instanceNodes = new List<int>();     // the node of each instance (none without nodes)
             if (scenes.Count > 0) {
                 int sceneIndex = get_int(root, "scene", 0);
                 if (sceneIndex < 0 || sceneIndex >= scenes.Count)
                     return new IOReadResult(IOCode.FileParsingError, "glTF default scene index is invalid");
                 Dictionary<string, object> scene = scenes[sceneIndex] as Dictionary<string, object>;
-                bool[] visited = new bool[nodes.Count];
                 foreach (object n in get_list(scene, "nodes"))
-                    collect_instances(nodes, to_int(n), Affine3d.Identity, instances, visited, 0);
+                    collect_instances(nodes, to_int(n), Affine3d.Identity, instances, instanceNodes, visited, 0);
             } else if (nodes.Count > 0) {
                 // no scene: use all root nodes
                 bool[] isChild = new bool[nodes.Count];
@@ -165,10 +170,9 @@ namespace g3
                     foreach (object c in get_list(n as Dictionary<string, object>, "children"))
                         if (to_int(c) >= 0 && to_int(c) < nodes.Count)
                             isChild[to_int(c)] = true;
-                bool[] visited = new bool[nodes.Count];
                 for (int i = 0; i < nodes.Count; ++i)
                     if (isChild[i] == false)
-                        collect_instances(nodes, i, Affine3d.Identity, instances, visited, 0);
+                        collect_instances(nodes, i, Affine3d.Identity, instances, instanceNodes, visited, 0);
             } else {
                 for (int i = 0; i < meshes.Count; ++i)
                     instances.Add(new KeyValuePair<int, Affine3d>(i, Affine3d.Identity));
@@ -177,7 +181,11 @@ namespace g3
             // every instance is read and checked before the first mesh is appended: a failure leaves nothing in the builder (it kept
             // the meshes before the failing instance, and a half-built one for a non-finite position, #1786)
             Dictionary<int, List<Primitive>> cache = new Dictionary<int, List<Primitive>>();
-            foreach (var instance in instances) {
+            var placed = new List<KeyValuePair<List<Primitive>, Affine3d>>(instances.Count);
+            var skins = new SkinPose(this, nodes);
+            int nUnposed = 0;
+            for (int ii = 0; ii < instances.Count; ++ii) {
+                var instance = instances[ii];
                 int mi = instance.Key;
                 if (mi < 0 || mi >= meshes.Count)
                     return new IOReadResult(IOCode.FileParsingError, "glTF node references invalid mesh " + mi);
@@ -191,6 +199,18 @@ namespace g3
                     cache[mi] = prims;
                 }
                 Affine3d xform = ApplyNodeTransforms ? instance.Value : Affine3d.Identity;
+                if (ApplyNodeTransforms && instanceNodes.Count > 0) {
+                    Dictionary<string, object> node = nodes[instanceNodes[ii]] as Dictionary<string, object>;
+                    if (node.ContainsKey("skin")) {
+                        List<Primitive> posed = skins.Apply(prims, node["skin"]);
+                        if (posed != null) {
+                            prims = posed;
+                            xform = Affine3d.Identity;
+                        } else
+                            nUnposed++;
+                    }
+                }
+                placed.Add(new KeyValuePair<List<Primitive>, Affine3d>(prims, xform));
                 foreach (Primitive p in prims)
                     foreach (Vector3d q in p.Positions) {
                         Vector3d pos = xform.TransformPoint(q);
@@ -208,12 +228,69 @@ namespace g3
                     emit_warning("glTF file requires the extension " + name + ", which is not read: geometry may be missing or misplaced");
             }
 
-            foreach (var instance in instances)
-                append_mesh(cache[instance.Key], ApplyNodeTransforms ? instance.Value : Affine3d.Identity,
-                    get_string(meshes[instance.Key] as Dictionary<string, object>, "name", null), builder);
+            if (nUnposed > 0)
+                emit_warning(string.Format("{0} glTF mesh(es) have a skin that cannot be applied: size and place may be wrong", nUnposed));
+            warn_unread_content(nodes, meshes, visited, instances);
+
+            for (int ii = 0; ii < instances.Count; ++ii)
+                append_mesh(placed[ii].Key, placed[ii].Value,
+                    get_string(meshes[instances[ii].Key] as Dictionary<string, object>, "name", null), builder);
             return IOReadResult.Ok;
         }
 
+
+
+        // content that changes where the triangles of the file are, or how many it shows, and that is not read (#3723)
+        void warn_unread_content(List<object> nodes, List<object> meshes, bool[] visited, List<KeyValuePair<int, Affine3d>> instances)
+        {
+            int nMorphed = 0, nInstanced = 0;
+            var shown = new HashSet<int>();
+            foreach (var instance in instances)
+                shown.Add(instance.Key);
+            var elsewhere = new HashSet<int>();     // meshes of nodes that the scene does not show
+            for (int i = 0; i < nodes.Count; ++i) {
+                Dictionary<string, object> node = nodes[i] as Dictionary<string, object>;
+                // (a node that is not shown was never read: a bad number there is no error)
+                int mi = node != null && node.TryGetValue("mesh", out object m) && m is double dm && dm >= 0 && dm < meshes.Count ? to_int(m) : -1;
+                if (mi < 0 || mi >= meshes.Count)
+                    continue;
+                if (visited[i] == false) {
+                    if (shown.Contains(mi) == false)
+                        elsewhere.Add(mi);
+                    continue;
+                }
+                if (has_morph_weight(node, meshes[mi] as Dictionary<string, object>))
+                    nMorphed++;
+                Dictionary<string, object> extensions = get_obj(node, "extensions");
+                if (extensions != null && extensions.ContainsKey("EXT_mesh_gpu_instancing"))
+                    nInstanced++;
+            }
+            if (nMorphed > 0)
+                emit_warning(string.Format("{0} glTF mesh(es) with morph target weights are read without them: the shape may be wrong", nMorphed));
+            if (nInstanced > 0)
+                emit_warning(string.Format("{0} glTF node(s) with EXT_mesh_gpu_instancing are read as one instance, without its transforms", nInstanced));
+            if (elsewhere.Count > 0 && instances.Count > 0)
+                emit_warning(string.Format("{0} glTF mesh(es) are not in the default scene and are not read", elsewhere.Count));
+        }
+
+        // true if the mesh has morph targets and a weight that is not 0 (the node's weights replace the mesh's)
+        static bool has_morph_weight(Dictionary<string, object> node, Dictionary<string, object> mesh)
+        {
+            if (mesh == null)
+                return false;
+            bool bTargets = false;
+            foreach (object p in get_list(mesh, "primitives"))
+                bTargets |= get_list(p as Dictionary<string, object>, "targets").Count > 0;
+            if (bTargets == false)
+                return false;
+            List<object> weights = get_list(node, "weights");
+            if (weights.Count == 0)
+                weights = get_list(mesh, "weights");
+            foreach (object w in weights)
+                if (w is double d && d != 0)
+                    return true;
+            return false;
+        }
 
 
         static byte[] read_all(Stream stream)
@@ -293,7 +370,8 @@ namespace g3
         // The spec requires the node hierarchy to be disjoint strict trees, so each node is visited at most once.
         // A node reached twice (shared child or cycle) is an error: otherwise a few hundred bytes of nodes with
         // two references to the next node each would expand to 2^depth instances.
-        void collect_instances(List<object> nodes, int ni, Affine3d parent, List<KeyValuePair<int, Affine3d>> instances, bool[] visited, int depth)
+        void collect_instances(List<object> nodes, int ni, Affine3d parent, List<KeyValuePair<int, Affine3d>> instances,
+            List<int> instanceNodes, bool[] visited, int depth)
         {
             if (ni < 0 || ni >= nodes.Count || depth > 256)
                 throw new FormatException("glTF node hierarchy is invalid");
@@ -303,10 +381,12 @@ namespace g3
             Dictionary<string, object> node = nodes[ni] as Dictionary<string, object>;
             Affine3d xform = parent * node_matrix(node);
             int mesh = get_int(node, "mesh", -1);
-            if (mesh >= 0)
+            if (mesh >= 0) {
                 instances.Add(new KeyValuePair<int, Affine3d>(mesh, xform));
+                instanceNodes.Add(ni);
+            }
             foreach (object c in get_list(node, "children"))
-                collect_instances(nodes, to_int(c), xform, instances, visited, depth + 1);
+                collect_instances(nodes, to_int(c), xform, instances, instanceNodes, visited, depth + 1);
         }
 
 
@@ -357,6 +437,7 @@ namespace g3
                     throw new FormatException("primitive has no POSITION attribute");
 
                 Primitive prim = new Primitive();
+                prim.Attributes = attribs;
                 double[] pos = read_accessor(to_int(attribs["POSITION"]), 3);
                 prim.Positions = new Vector3d[pos.Length / 3];
                 for (int i = 0; i < prim.Positions.Length; ++i)
@@ -606,6 +687,154 @@ namespace g3
 
         static bool is_index_type(int componentType) { return componentType == 5121 || componentType == 5123 || componentType == 5125; }
 
+        // inverse transpose of the linear part without an absolute determinant limit (scale^3 fell below it for a
+        // node scale of about 2e-3, #1827): the cofactor matrix is the inverse transpose times the determinant
+        static Matrix3d normal_matrix(Matrix3d linear)
+        {
+            double lmax = Math.Max(Math.Max(Math.Abs(linear.Row0.MaxAbs), Math.Abs(linear.Row1.MaxAbs)), Math.Abs(linear.Row2.MaxAbs));
+            if (lmax > 0 && !double.IsInfinity(lmax) && !double.IsNaN(lmax)) {
+                Vector3d r0 = linear.Row0 / lmax, r1 = linear.Row1 / lmax, r2 = linear.Row2 / lmax;
+                double det = r0.Dot(r1.Cross(r2));      // dimensionless: the limit is relative to the size of the matrix
+                if (Math.Abs(det) > MathUtil.ZeroTolerance) {
+                    double sign = det < 0 ? -1 : 1;
+                    return new Matrix3d(sign * r1.Cross(r2), sign * r2.Cross(r0), sign * r0.Cross(r1), true);
+                }
+            }
+            return Matrix3d.Identity;
+        }
+
+
+        // The rest pose of skinned meshes (glTF 2.0 3.7.3): vertex = sum over its joints of weight * joint node's global
+        // transform * inverse bind matrix * stored vertex, the weights taken as shares of their sum (#3723).
+        class SkinPose
+        {
+            readonly GLTFReader reader;
+            readonly List<object> nodes;
+            int[] parent;
+            Affine3d?[] global;
+            readonly Dictionary<int, Affine3d[]> skins = new Dictionary<int, Affine3d[]>();
+
+            public SkinPose(GLTFReader reader, List<object> nodes)
+            {
+                this.reader = reader;
+                this.nodes = nodes;
+            }
+
+            // the primitives in world coordinates, or null if the skin cannot be applied to all of them (missing or bad data)
+            public List<Primitive> Apply(List<Primitive> prims, object skin)
+            {
+                try {
+                    Affine3d[] joints = joint_matrices(to_int(skin));      // (a bad number is a skin that cannot be applied)
+                    var result = new List<Primitive>(prims.Count);
+                    foreach (Primitive p in prims)
+                        result.Add(pose(p, joints));
+                    return result;
+                } catch (Exception) {
+                    return null;
+                }
+            }
+
+            Primitive pose(Primitive p, Affine3d[] joints)
+            {
+                int nv = p.Positions.Length;
+                var sum = new double[nv];
+                var linear0 = new Vector3d[nv];
+                var linear1 = new Vector3d[nv];
+                var linear2 = new Vector3d[nv];
+                var shift = new Vector3d[nv];
+                for (int set = 0; set == 0 || p.Attributes.ContainsKey("JOINTS_" + set); ++set) {
+                    double[] j = reader.read_accessor(to_int(p.Attributes["JOINTS_" + set]), 4);
+                    double[] w = reader.read_accessor(to_int(p.Attributes["WEIGHTS_" + set]), 4);
+                    if (j.Length != 4 * nv || w.Length != 4 * nv)
+                        throw new FormatException("joints or weights do not match the vertices");
+                    for (int i = 0; i < 4 * nv; ++i) {
+                        double weight = w[i];
+                        if (weight == 0)
+                            continue;
+                        Affine3d m = joints[(int)j[i]];
+                        int v = i / 4;
+                        sum[v] += weight;
+                        linear0[v] += weight * m.Linear.Row0;
+                        linear1[v] += weight * m.Linear.Row1;
+                        linear2[v] += weight * m.Linear.Row2;
+                        shift[v] += weight * m.T;
+                    }
+                }
+
+                var posed = new Primitive() {
+                    Positions = new Vector3d[nv], Normals = p.Normals != null ? new Vector3f[nv] : null,
+                    Colors = p.Colors, UVs = p.UVs, Triangles = new List<Index3i>(p.Triangles.Count)
+                };
+                var mirrored = new bool[nv];
+                for (int v = 0; v < nv; ++v) {
+                    if (!(sum[v] > 0))
+                        throw new FormatException("a vertex has no joint weight");
+                    var linear = new Matrix3d(linear0[v] / sum[v], linear1[v] / sum[v], linear2[v] / sum[v], true);
+                    Vector3d pos = linear * p.Positions[v] + shift[v] / sum[v];
+                    if (!pos.IsFinite)
+                        throw new FormatException("a posed vertex is not finite");
+                    posed.Positions[v] = pos;
+                    mirrored[v] = linear.Determinant < 0;
+                    if (p.Normals != null)
+                        posed.Normals[v] = (Vector3f)(normal_matrix(linear) * (Vector3d)p.Normals[v]).Normalized;
+                }
+                foreach (Index3i t in p.Triangles)      // (a mirroring joint turns its triangles round, as a mirroring node does)
+                    posed.Triangles.Add(t.a >= 0 && t.a < nv && mirrored[t.a] ? new Index3i(t.a, t.c, t.b) : t);
+                return posed;
+            }
+
+            Affine3d[] joint_matrices(int skin)
+            {
+                Affine3d[] result;
+                if (skins.TryGetValue(skin, out result))
+                    return result ?? throw new FormatException("the skin cannot be applied");
+                skins[skin] = null;     // (until it is complete: a bad skin is tried once, not once per mesh node)
+                Dictionary<string, object> s = get_list(reader.root, "skins")[skin] as Dictionary<string, object>;
+                List<object> joints = get_list(s, "joints");
+                double[] bind = null;
+                if (s.ContainsKey("inverseBindMatrices")) {
+                    bind = reader.read_accessor(to_int(s["inverseBindMatrices"]), 16);
+                    if (bind.Length < 16 * joints.Count)
+                        throw new FormatException("fewer inverse bind matrices than joints");
+                }
+                result = new Affine3d[joints.Count];
+                var m = new double[16];
+                for (int k = 0; k < result.Length; ++k) {
+                    result[k] = node_global(to_int(joints[k]), 0);
+                    if (bind != null) {
+                        Array.Copy(bind, 16 * k, m, 0, 16);
+                        result[k] = result[k] * Affine3d.FromColumnMajor(m);
+                    }
+                }
+                skins[skin] = result;
+                return result;
+            }
+
+            Affine3d node_global(int ni, int depth)
+            {
+                if (parent == null) {
+                    parent = new int[nodes.Count];
+                    global = new Affine3d?[nodes.Count];
+                    for (int i = 0; i < parent.Length; ++i)
+                        parent[i] = -1;
+                    for (int i = 0; i < nodes.Count; ++i)
+                        foreach (object c in get_list(nodes[i] as Dictionary<string, object>, "children")) {
+                            int child = to_int(c);
+                            if (child >= 0 && child < parent.Length)
+                                parent[child] = i;
+                        }
+                }
+                if (depth > 256)
+                    throw new FormatException("glTF node hierarchy is invalid");
+                if (global[ni] == null) {
+                    Affine3d local = node_matrix(nodes[ni] as Dictionary<string, object>);
+                    global[ni] = parent[ni] < 0 ? local : node_global(parent[ni], depth + 1) * local;
+                }
+                return global[ni].Value;
+            }
+        }
+
+
         void append_mesh(List<Primitive> prims, Affine3d xform, string name, IMeshBuilder builder)
         {
             bool bNormals = false, bColors = false, bUVs = false;
@@ -619,20 +848,9 @@ namespace g3
             if (name != null && builder.SupportsMetaData)
                 builder.AppendMetaData("name", name);
 
-            Matrix3d normalXform = Matrix3d.Identity;
             Matrix3d linear = xform.Linear;
             bool bFlip = linear.Determinant < 0;
-            // inverse transpose of the linear part without an absolute determinant limit (scale^3 fell below it for a
-            // node scale of about 2e-3, #1827): the cofactor matrix is the inverse transpose times the determinant
-            double lmax = Math.Max(Math.Max(Math.Abs(linear.Row0.MaxAbs), Math.Abs(linear.Row1.MaxAbs)), Math.Abs(linear.Row2.MaxAbs));
-            if (lmax > 0 && !double.IsInfinity(lmax) && !double.IsNaN(lmax)) {
-                Vector3d r0 = linear.Row0 / lmax, r1 = linear.Row1 / lmax, r2 = linear.Row2 / lmax;
-                double det = r0.Dot(r1.Cross(r2));      // dimensionless: the limit is relative to the size of the matrix
-                if (Math.Abs(det) > MathUtil.ZeroTolerance) {
-                    double sign = det < 0 ? -1 : 1;
-                    normalXform = new Matrix3d(sign * r1.Cross(r2), sign * r2.Cross(r0), sign * r0.Cross(r1), true);
-                }
-            }
+            Matrix3d normalXform = normal_matrix(linear);
 
             int nInvalid = 0;
             for (int pi = 0; pi < prims.Count; ++pi) {

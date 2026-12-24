@@ -64,6 +64,39 @@ namespace geometry3Sharp.Tests
 
         static long[] Bits(double[] x) => x.Select(BitConverter.DoubleToInt64Bits).ToArray();
 
+        // #3147: a part of a failing triangle whose bound is not above that of a part that failed already is not split. Every number stays, for less work
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void FailingTriangles_StopEarly_WithTheSameNumbers(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 plain = Input(), input = Invariance.Transformed(plain, s), surface = Invariance.Transformed(Inward(plain, 0.03), s);
+            var tree = new DMeshAABBTree3(input, true);
+            const double tol = 0.01;
+            foreach (int extra in new[] { 0, 1 }) {
+                Func<bool, bool, Tuple<double, int, List<int>, double[], long>> run = (stop, parallel) => {
+                    try {
+                        MeshOffset.StopFailed = stop;
+                        var bad = new List<int>();
+                        var per = new double[surface.MaxTriangleID];
+                        MeshOffset.BandEvaluationsForTests = 0;
+                        double dev = MeshOffset.band_deviation(input, tree, surface, -0.03 * s.Scale, tol * s.Scale, 4, parallel, out int unc, bad, extra, null, per);
+                        return Tuple.Create(dev, unc, bad, per, MeshOffset.BandEvaluationsForTests);
+                    } finally { MeshOffset.StopFailed = true; }
+                };
+                var want = run(false, extra != 0);
+                Assert.True(want.Item2 > 20, $"{want.Item2} failing");
+                foreach (bool parallel in extra == 0 ? new[] { false, true } : new[] { true }) {
+                    var got = run(true, parallel);
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(want.Item1), BitConverter.DoubleToInt64Bits(got.Item1));
+                    Assert.Equal(want.Item2, got.Item2);
+                    Assert.Equal(want.Item3, got.Item3);
+                    Assert.Equal(Bits(want.Item4), Bits(got.Item4));
+                    if (!parallel && extra == 0) Assert.True(got.Item5 < 0.95 * want.Item5, $"{got.Item5} of {want.Item5} evaluations");
+                }
+            }
+        }
+
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
         public void Certificate_IsThatOfTheTree(string frame)
