@@ -13,7 +13,8 @@ namespace gs
     ///   - degenerate triangles (collapse needles onto a corner or the end that keeps the volume, bounded by MaxCollapseDisplacement and by the
     ///     volume guard below; flip caps and non-collapsible needles only when the new diagonal's midpoint stays within MaxCollapseDisplacement
     ///     of the old triangle pair and the flip fits in the same per-component volume budget)
-    ///   - folded edges (flip, only if it reduces the local fold count; the sharp edge of a thin wedge or gap is no fold and stays)
+    ///   - folded edges (flip, only if it reduces the local fold count and unfolds the surface; the sharp edge of a thin wedge or gap stays,
+    ///     but a thin zigzag whose middle layer is one triangle counts as a turned triangle)
     ///   - bowtie vertices
     ///   - inside-out closed components that are not cavities of another component
     /// Self-intersections are not handled, and holes are not filled (it does not close a mesh).
@@ -268,7 +269,7 @@ namespace gs
                     continue;
                 if (Mesh.GetTriNormal(et.a).Dot(Mesh.GetTriNormal(et.b)) >= foldCos)
                     continue;
-                if (is_sharp_edge(et.a, et.b) == false && try_flip(eid, false))
+                if (try_flip(eid, false))
                     nFixed++;
             }
             FixedFolds += nFixed;
@@ -331,6 +332,11 @@ namespace gs
             }
 
             int foldsBefore = local_folds(et.a, et.b);
+            // (a fold with something between its triangles is flipped only if that unfolds the surface)
+            bool bMustUnfold = bOldDegenerate == false && is_flat_fold(eid) == false;
+            if (bMustUnfold && has_second_fold(eid, et.a, et.b) == false)
+                return false;
+            double turnBefore = total_turn(et.a, et.b);
             DMesh3.EdgeFlipInfo info;
             if (Mesh.FlipEdge(eid, out info) != MeshResult.Ok)
                 return false;
@@ -338,7 +344,8 @@ namespace gs
             // folds on the five affected edges (degenerate fixes may keep the count)
             bool bFacingAgainst = oldN.Length > 0 && (Mesh.GetTriNormal(info.t0).Dot(oldN) < 0 || Mesh.GetTriNormal(info.t1).Dot(oldN) < 0);
             int foldsAfter = local_folds(info.t0, info.t1);
-            if (bFacingAgainst || foldsAfter > foldsBefore || (!bOldDegenerate && foldsAfter == foldsBefore)) {
+            if (bFacingAgainst || foldsAfter > foldsBefore || (!bOldDegenerate && foldsAfter == foldsBefore)
+                || (bMustUnfold && turnBefore - total_turn(info.t0, info.t1) < MinUnfolded)) {
                 Mesh.FlipEdge(info.eID, out info);
                 return false;
             }
@@ -352,44 +359,60 @@ namespace gs
         }
 
 
-        // Is the fold between triangles t0 and t1 the sharp edge of a thin wedge (or of a thin gap), and no fault of the surface? Where a triangle is turned over, the
-        // surface runs forth, back and forth again: it is folded against its other neighbours too, and the folds bend both ways. Along the edge of a wedge they all
-        // bend the same way, and a flip there cuts the wedge off and leaves a small wall. A fold flatter than sqrt(areaEps) bends neither way
-        bool is_sharp_edge(int t0, int t1)
+        // Where a triangle is turned over, the surface runs forth, back and forth again: two folds, each turned by almost 2 in total_turn, and the flip of one makes both vanish. At the sharp
+        // edge of a thin wedge (or of a thin gap) a flip cuts the wedge off, and one of the two is missing (#3658, #3724):
+        //   - along a face the flip leaves a small wall at right angles to both sides, so the sum falls by about 2, even if another thin gap lies beside the edge
+        //   - across a corner (a thin slit into the edge of a box) the sum can fall by 5, for the tip and four right angles, but there is no second fold
+        // A limit: a real thin zigzag whose middle layer is one triangle has the shape of a turned triangle and is unfolded
+        const double MinUnfolded = 2.5;
+        // the second fold is turned by more than 136 degrees: a slit into the edge of a box whose walls lean by 45 degrees has edges turned by 135 (cos -0.707)
+        const double SecondFoldCos = -0.72;
+
+        // is another edge of triangles t0 and t1 turned far, too?
+        bool has_second_fold(int eid, int t0, int t1)
         {
-            int bends = 0;
-            Index3i e0 = Mesh.GetTriEdges(t0), e1 = Mesh.GetTriEdges(t1);
-            for (int j = 0; j < 6; ++j) {
-                int eid = j < 3 ? e0[j] : e1[j - 3];
-                if (is_fold(eid, 0) == false)       // (turned by more than 90 degrees: the second fold can be a blunter one)
-                    continue;
-                int bend = fold_bend(eid);
-                if (bend == 0 || bends * bend < 0)
-                    return false;
-                bends = bend;
+            foreach (int e in edges_of(t0, t1)) {
+                if (e != eid && is_fold(e, SecondFoldCos))
+                    return true;
             }
-            return true;
+            return false;
         }
 
-        // 1: the triangles of the edge enclose material (a wedge), -1: they enclose a gap, 0: flat, no nearer to one than to the other
-        int fold_bend(int eid)
+        // how much the surface turns at the edges of triangles t0 and t1: the sum of 1 - cos (0: flat, 1: a right angle, 2: folded back on itself)
+        double total_turn(int t0, int t1)
+        {
+            double turn = 0;
+            foreach (int eid in edges_of(t0, t1)) {
+                Index2i et = Mesh.GetEdgeT(eid);
+                if (is_fold(eid, 2))        // (any angle, both triangles with an area)
+                    turn += 1 - Mesh.GetTriNormal(et.a).Dot(Mesh.GetTriNormal(et.b));
+            }
+            return turn;
+        }
+
+        // do the two triangles of the edge lie on each other within sqrt(areaEps)? Then they enclose nothing, neither material nor a gap
+        bool is_flat_fold(int eid)
         {
             Index2i et = Mesh.GetEdgeT(eid), ov = Mesh.GetEdgeOpposingV(eid);
             Vector3d p = Mesh.GetVertex(Mesh.GetEdgeV(eid).a);
             // (the height of each opposite corner over the plane of the other triangle: the smaller one counts)
             double h0 = Mesh.GetTriNormal(et.a).Dot(Mesh.GetVertex(ov.b) - p), h1 = Mesh.GetTriNormal(et.b).Dot(Mesh.GetVertex(ov.a) - p);
-            double h = Math.Abs(h0) < Math.Abs(h1) ? h0 : h1;
-            return Math.Abs(h) <= Math.Sqrt(areaEps) ? 0 : h < 0 ? 1 : -1;
+            return Math.Min(Math.Abs(h0), Math.Abs(h1)) <= Math.Sqrt(areaEps);
+        }
+
+        HashSet<int> edges_of(int t0, int t1)
+        {
+            var edges = new HashSet<int>();
+            Index3i e0 = Mesh.GetTriEdges(t0), e1 = Mesh.GetTriEdges(t1);
+            for (int j = 0; j < 3; ++j) { edges.Add(e0[j]); edges.Add(e1[j]); }
+            return edges;
         }
 
         // number of folded edges among the edges of triangles t0 and t1
         int local_folds(int t0, int t1)
         {
-            var edges = new HashSet<int>();
-            Index3i e0 = Mesh.GetTriEdges(t0), e1 = Mesh.GetTriEdges(t1);
-            for (int j = 0; j < 3; ++j) { edges.Add(e0[j]); edges.Add(e1[j]); }
             int n = 0;
-            foreach (int eid in edges) {
+            foreach (int eid in edges_of(t0, t1)) {
                 if (is_fold(eid, foldCos))
                     n++;
             }
