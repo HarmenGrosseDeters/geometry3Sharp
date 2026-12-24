@@ -347,6 +347,16 @@ band_deviation(mesh, tree, result, d, tol, depth):
 
 The numbers are those of the tree bit for bit. For several triangles at exactly the same distance (above an edge or a corner) `DMeshAABBTree3.NearestOrder` names the one the search visits first. The result triangles are taken in groups of 4 x 4 x 4 blocks, so a list is made about once. Measured on 11 real models (4-core cloud machine): 1.2 to 3.5 times faster (107 to 30 s on the largest, 8.0 M triangles), no different bit in any triangle's bound. A list of more than 384 triangles (the distance is large against the input's triangles) is no faster than the tree, and the tree is asked there: on wavy balls and gridded boxes with such inputs the certificate takes 0.9 to 1.2 times as long as with the tree alone.
 
+**Bounds in ten more directions** (`DMeshAABBTreeDirections.cs`, #3147). A long thin triangle that runs diagonally has a nearly empty axis-parallel box, so on a mesh of
+many of them a search tests hundreds of boxes and triangles that are far away. The tree then also keeps, for each box and triangle, the smallest and largest value along the six face
+diagonals and four space diagonals of a cube, and leaves out what is farther along one of them. Compared with a margin above the rounding of the values and of the squared distances, so
+the nearest triangle and the side of a point are those of the search without them, bit for bit. In the walk for the lower bound the margin is 0.1 %: the bound computed for a needle can
+lie some 1e-4 below its distance, and leaving the needle out would give another number. That margin is measured, not proven: for extremely thin
+needles the certificate can differ slightly (0.014 % of 2.9 million bounds on needles made for it), nearly always tighter, and it stays valid.
+
+On ordinary meshes the comparisons cost more than they save (up to 1.9 times the time per question). `Compute()` therefore counts, at 256 points at the offset distance, the boxes and
+triangles that a search visits, and uses the bounds only from 100 visits on and if they halve them. They help only where the triangles run near one of the directions.
+
 Counts: on real data each output triangle costs exactly 5 evaluations at first sight (the top always fails the first level and splits once into 4); one nearest-triangle query per evaluation; the queries are about a third of the phase CPU, the rest is interval arithmetic (#2724 probes). The phase runs at 3.9 of 4 cores (run 49678809570, core counts) [run].
 
 **The bound of one (sub-)triangle** (`triangle_deviation`; the corners are barycentric triples `l0, l1, l2` of `(v0, v1, v2)`, exact dyadic numbers):
@@ -368,6 +378,8 @@ else recurse on the 4 children (midpoints (l0+l1)/2 etc., 3 corner and 1 middle)
 `bary_radius_upper` returns `LengthUpper(c, v)` (CTB-1) at an original corner; else `sqrt(|c - q|^2) * (1 + 1e-15) + 5e-16 * e`, `q` the rounded point and `e` the sum of the absolute values of its nine products, where `1e-140 < e < 1e140` and `|c - q|^2 < 1e290`; else the interval box of the exact point.
 
 **The first pass** runs every result triangle with `depth = MaxBandSplitDepth` and `tighten = -2`. A triangle fails (is "uncertified") if it does not reach `dev <= tol` everywhere. If none fails, `BandDeviation` is the largest `dev`.
+
+Once a part of the triangle has stopped as failing with the bound `b`, a part with `tol < dev <= b` is not split any more (#3147): the triangle fails in any case, and its number is the largest of its parts, which is at least `b`. All numbers and the list of failing triangles are the same as with the full split (`FailingTriangles_StopEarly_WithTheSameNumbers`).
 
 **Extra certification depth** (opt-in `ExtraCertifyDepth`, default 0; `extra = min(ExtraCertifyDepth, 12 - MaxBandSplitDepth)`, none if `MaxBandSplitDepth >= 12`): only if at most `64 + tris/50` triangles fail. Serially, in the order of `dev` descending (ties by index), a failing triangle is run again, its depth-0 leaves with `centre <= tol` are collected (any other failing leaf, or more than 8192, drops the triangle) and each is split `extra` more levels. All leaves within `tol` certifies the triangle; for a triangle that was not dropped and whose leaves were all done within the budget, the smaller (tighter) upper bound is kept. One `band_deviation` call spends at most 524,288 evaluations here; cancel stops it.
 
@@ -449,6 +461,8 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
          missing  if y itself is a point of the offset surface and farther than tol from the result
          else split; at r <= h/128 (h/1024 where y is within tol) it stays open. A patch of r <= h/16 not farther than one known to be missing is left open too
   work limit: a block that has used 1024 patches for each of its first ones (about one is usual) splits only down to r <= h/16 from there on; cancelling is read every 1024 patches
+              the whole search: its blocks run in up to 64 turns; once 32 million patches, and one for each first one, are used, the blocks of the turns that follow split only down to h/16 too
+              (#3147: 700 million patches and 16 minutes on a mesh of needles, most of them on long rims just at the tolerance). Counted between the turns, so the same for every number of threads
   needle (its normal moves a point at |d| by more than h/2048): no face patches, its edges sweep the full circle, r grows by its height
   MissingBound = max(tol, distance of the missing and open centres + r)      (sd and the distance to the result are 1-Lipschitz)
   for F = 2, 4, 8 (from the factor of RefineUncertified on) while MissingBound > tol:

@@ -60,6 +60,9 @@ namespace gs
                 return file > 0 && !(Share >= file) ? file : Share;
             }
 
+            /// <summary> all points taken, those of a first set that decided nothing included </summary>
+            internal int Sampled;
+
             /// <summary>
             /// whether the points say anything: an error was seen, or enough points are in the solid to exclude one above maxShare. Not where the solid is empty or so thin that
             /// it got too few of them
@@ -83,9 +86,10 @@ namespace gs
             /// <summary> the parts of the inputs as given that the result lost: a solid that is missing, or a hollow space that is filled, however small it is (see LostPartsOf) </summary>
             public int LostParts;
 
-            /// <summary> null if it was cancelled. shareOnly: does not look for lost parts. stopIfWrong: nor where the clear points show an error (ClearlyExceeds). untilClear: goes on until those decide, unless the most samples would not be enough </summary>
+            /// <summary> null if it was cancelled. shareOnly: does not look for lost parts. stopIfWrong: nor where the clear points show an error (ClearlyExceeds). untilClear: goes on until those decide, unless the most samples would not be enough. refine: once
+            /// more with points only where the solid can be (Cells), where those of the whole region leave open whether the error is above maxShare </summary>
             public static ResultCheck Run(List<DMesh3> given, ExactMeshBoolean.Operations op, DMesh3 result, double maxShare, CancellationToken cancel, bool serial = false, bool stopIfWrong = false, bool untilClear = false, bool shareOnly = false,
-                int fastTerms = WindingNumber.FastTerms)
+                int fastTerms = WindingNumber.FastTerms, bool refine = false)
             {
                 var check = new ResultCheck();
                 var inputs = new List<Func<Vector3d, bool>>();
@@ -121,19 +125,56 @@ namespace gs
                     AddBoxes(result, boxes);
                 if (boxes.Count == 0)
                     return check;
-                Func<Vector3d, bool> resultInside = Inside(new WindingNumber(result, fastTerms));
+                var resultWinding = new WindingNumber(result, fastTerms);
+                Func<Vector3d, bool> resultInside = Inside(resultWinding);
                 Func<Vector3d, bool> expected = p => Expected(inputs, op, p);
                 var region = new MeshRepairMetrics.SampleRegion(boxes, true);
+                if (!check.Sample(region.Next, given.Count, op, expected, resultInside, fileWindings, contradicts, maxShare, untilClear, cancel, serial, refine))
+                    return null;
+                // (with FirstSamples points or more in the solid the share is known well: it is near the limit, and more points say the same)
+                if (refine && check.LeavesOpen(maxShare) && check.Solid + check.Wrong < FirstSamples) {
+                    var bodies = new List<Cells.Body>();
+                    for (int i = 0; i < read.Count; ++i) {
+                        WindingNumber w = windings[i], file = fileWindings[i];
+                        bodies.Add(new Cells.Body { Mesh = read[i], At = p => Cells.KindOf(w.At(p, true), file == w ? 0 : file.At(p, true)) });
+                    }
+                    bodies.Add(new Cells.Body { Mesh = result, At = p => Cells.KindOf(resultWinding.At(p, true), 0) });
+                    Cells cells = Cells.Of(bodies, op, boxes, cancel, serial);
+                    if (cells == null)
+                        return null;
+                    if (cells.Corners.Count == 0)
+                        check.NothingByBoxes = check.Solid + check.Wrong == 0;
+                    else {
+                        // (all counts anew: each set of points is spread evenly over a region that holds the whole solid)
+                        check = new ResultCheck { Sampled = check.Sampled };
+                        if (!check.Sample(cells.Next, given.Count, op, expected, resultInside, fileWindings, contradicts, maxShare, untilClear, cancel, serial))
+                            return null;
+                    }
+                }
+                if (shareOnly || stopIfWrong && check.ClearlyExceeds(maxShare))
+                    return check;
+                check.LostParts = LostPartsOf(read, windings, inputs, op, resultInside, cancel, serial);
+                return check.LostParts < 0 ? null : check;
+            }
+
+            // neither an error above maxShare nor that there is none is shown yet
+            bool LeavesOpen(double maxShare) { return !NothingByBoxes && !FileExceeds(maxShare) && Lower() <= maxShare && Upper() > maxShare; }
+
+            // counts points of next until they decide. false for a cancel
+            bool Sample(Func<Random, Vector3d> next, int inputCount, ExactMeshBoolean.Operations op, Func<Vector3d, bool> expected, Func<Vector3d, bool> resultInside, List<WindingNumber> fileWindings,
+                bool contradicts, double maxShare, bool untilClear, CancellationToken cancel, bool serial, bool giveUp = false)
+            {
+                ResultCheck check = this;
                 var rnd = new Random(1);
                 for (int done = 0, count = FirstSamples; done < MaxSamples; done += count, count = done) {
                     if (cancel.IsCancellationRequested)
-                        return null;
+                        return false;
                     var pts = new Vector3d[count];
                     for (int k = 0; k < count; ++k)
-                        pts[k] = region.Next(rnd);
+                        pts[k] = next(rnd);
                     var cls = new byte[count];
                     gParallel.BlockStartEnd(0, count - 1, (start, end) => {
-                        var file = new double[given.Count];
+                        var file = new double[inputCount];
                         for (int k = start; k <= end; ++k) {
                             bool clear = true, negative = false;
                             for (int i = 0; i < file.Length; ++i) {
@@ -146,6 +187,7 @@ namespace gs
                             cls[k] |= (byte)((resultInside(pts[k]) ? 2 : 0) | (clear ? 4 : 0) | (byFile ? 8 : 0) | (negative ? 16 : 0));
                         }
                     }, 256, serial);
+                    check.Sampled += count;
                     foreach (byte c in cls) {
                         check.Solid += c & 1;
                         check.Wrong += (c & 3) == 1 || (c & 3) == 2 ? 1 : 0;
@@ -164,6 +206,9 @@ namespace gs
                             check.FileWrong += byFile != inResult ? 1 : 0;
                         }
                     }
+                    // (giveUp: so few in the solid that even all points could not exclude an error above maxShare. The cells find the solid)
+                    if (giveUp && done == 0 && (check.Solid + check.Wrong) * (double)(MaxSamples / count) * maxShare < Z * Z)
+                        break;
                     if (untilClear && !check.ClearlyExceeds(maxShare) && Bound(check.ClearSolid, check.ClearWrong, 1) > maxShare
                         && (check.ClearWrong > 0 || Bound(check.ClearSolid * (MaxSamples / (done + count)), 0, 1) <= maxShare))
                         continue;
@@ -171,10 +216,7 @@ namespace gs
                     if (check.Solid + check.Wrong > 0 && (check.Lower() > maxShare || check.Upper() <= maxShare && (!contradicts || 3 * check.FileClear < check.FileAny || check.FileExceeds(maxShare) || Bound(check.FileSolid, check.FileWrong, 1) <= maxShare)))
                         break;
                 }
-                if (shareOnly || stopIfWrong && check.ClearlyExceeds(maxShare))
-                    return check;
-                check.LostParts = LostPartsOf(read, windings, inputs, op, resultInside, cancel, serial);
-                return check.LostParts < 0 ? null : check;
+                return true;
             }
 
             // near an open boundary, and at an open sheet, nobody can say whether a point is inside
@@ -423,7 +465,8 @@ namespace gs
                                 odd.Add(k);
                         }
                     }
-                    double size = g.Box.DiagonalLength;
+                    double size = g.Size = g.Box.DiagonalLength;
+                    g.Flat = isFlat(m, part, size);
                     g.Box.Expand(0.01 * size);
                     g.Reach = g.Box;
                     if (g.Triangles < 4)
@@ -438,10 +481,55 @@ namespace gs
                     foreach (Group g in open)
                         if (g.Triangles >= 4)
                             groups.Add(new Group { Box = g.Box, Triangles = g.Triangles, Parts = g.Parts });
-                foreach (Group g in Merged(open, MaxBoxTests))
+                List<Group> merged = Merged(open, MaxBoxTests);
+                foreach (Group g in merged)
                     if (g.Triangles >= 4 && !(singles && g.Parts.Count == 1))
                         groups.Add(g);
+                List<Group> flat = singles ? open.FindAll(g => g.Triangles >= 4 && g.Flat) : new List<Group>();
+                if (flat.Count > 1) {
+                    // (once more the flat ones alone, looking farther: the walls of a box with gaps between them, also beside a larger body. Beside the groups above, not in their place: in a
+                    // larger group a lost part shows less)
+                    foreach (Group g in flat)
+                        g.Reach.Expand(LooseReach * g.Size);
+                    var known = new HashSet<(List<int>, int)>(merged.ConvertAll(g => (first(g), g.Parts.Count)));
+                    foreach (Group g in Merged(flat, MaxBoxTests))
+                        if (g.Parts.Count > 1 && !known.Contains((first(g), g.Parts.Count)))
+                            groups.Add(g);
+                }
                 return groups;
+            }
+
+            // the part of a group that comes first in the file (the parts of a mesh share no triangle)
+            static List<int> first(Group g)
+            {
+                List<int> f = g.Parts[0];
+                foreach (List<int> p in g.Parts)
+                    if (p[0] < f[0])
+                        f = p;
+                return f;
+            }
+
+            // all corners within FlatShare of the size from the plane of the largest triangle
+            const double FlatShare = 0.01;
+            static bool isFlat(DMesh3 m, List<int> part, double size)
+            {
+                int largest = part[0];
+                double area = -1;
+                foreach (int t in part) {
+                    double a = m.GetTriArea(t);
+                    if (a > area) {
+                        area = a;
+                        largest = t;
+                    }
+                }
+                Vector3d o = m.GetTriCentroid(largest), n = m.GetTriNormal(largest);
+                foreach (int t in part) {
+                    Index3i v = m.GetTriangle(t);
+                    for (int k = 0; k < 3; ++k)
+                        if (!(Math.Abs((m.GetVertex(v[k]) - o).Dot(n)) <= FlatShare * size))
+                            return false;
+                }
+                return true;
             }
 
             internal sealed class Group
@@ -449,7 +537,29 @@ namespace gs
                 public AxisAlignedBox3d Box, Reach;      // (Reach: meets others; Box: gets the samples)
                 public int Triangles;
                 public bool Closed;                      // (by position)
+                public bool Flat;                        // (one part: a plane sheet, which encloses nothing by itself)
+                public double Size;                      // (one part: the diagonal of its box)
                 public List<List<int>> Parts = new List<List<int>>();
+                /// <summary> the groups that this one took in, while groups are being merged </summary>
+                public List<Group> Joined;
+
+                // the parts of all groups in it: its own first, then those of each group in turn. Once at the end, because a group can grow by one part at a time, a hundred thousand times
+                public void TakeJoined()
+                {
+                    if (Joined == null)
+                        return;
+                    var parts = new List<List<int>>();
+                    var left = new Stack<Group>();
+                    left.Push(this);
+                    while (left.Count > 0) {
+                        Group g = left.Pop();
+                        parts.AddRange(g.Parts);
+                        for (int i = (g.Joined == null ? 0 : g.Joined.Count) - 1; i >= 0; --i)
+                            left.Push(g.Joined[i]);
+                    }
+                    Parts = parts;
+                    Joined = null;
+                }
             }
 
             // the boxes that meet joined into one. After maxTests tests the rest is taken as one group
@@ -481,7 +591,7 @@ namespace gs
                             g.Box.Contain(h.Box);
                             g.Reach.Contain(h.Reach);
                             g.Triangles += h.Triangles;
-                            g.Parts.AddRange(h.Parts);
+                            (g.Joined = g.Joined ?? new List<Group>()).Add(h);
                         } else if (h.Reach.Max.x < next.Reach.Min.x)
                             done.Add(h);
                         else
@@ -491,6 +601,8 @@ namespace gs
                     active.Add(g);
                 }
                 done.AddRange(active);
+                foreach (Group g in done)
+                    g.TakeJoined();
                 return done;
             }
 

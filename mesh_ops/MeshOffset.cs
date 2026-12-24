@@ -543,6 +543,7 @@ namespace gs
             if (CancelF()) return fail(Status.Cancelled);
 
             var tree = new DMeshAABBTree3(mesh, true);
+            UsedThinTriangleBounds = ThinTriangleBounds && tree.UseDirectionBoundsIfTheyPay(d);
             phase("setup");
             if (CancelF()) return fail(Status.Cancelled);
 
@@ -1179,6 +1180,10 @@ namespace gs
             public Vector3d C;
             public double ULo, ULoSq;
             public readonly DMeshAABBTree3.TreeTraversal Trav;
+            public readonly Func<double> Reach;
+            // (the first pass) the largest bound of a part of the triangle in work that stopped as failing: no other part with a bound up to it has to be split, since neither the
+            // triangle's bound (the largest of its parts) nor its failing can change. Negative infinity: not used
+            public double FailedDev = double.NegativeInfinity;
             public ExtraCertCollector Collector;
             public bool HasEvalBudget;
             public long EvalsRemaining;
@@ -1196,6 +1201,7 @@ namespace gs
                 Nearby = nearby;
                 ShareSigns = shareSigns;
                 Mesh = mesh;
+                Reach = () => ULoSq;
                 Trav = new DMeshAABBTree3.TreeTraversal {
                     NextBoxDF = (box, depth) => box_lower_sq(box, C) <= ULoSq,
                     NextTriangleF = (t) => {
@@ -1229,6 +1235,12 @@ namespace gs
 
         // the edge of a block of NearbyTriangles, in mean edges of the surface (its size changes the time only, not the result). (tests) 0: the tree alone
         internal static double NearbyBlockEdges = 4;
+        // (tests) false: a failing triangle is split to the end all the same (the time only, not the result)
+        internal static bool StopFailed = true;
+        // (tests) false: never the bounds of DMeshAABBTree3.UseDirectionBoundsIfTheyPay (they change the time only; the certificate's bounds can differ slightly on
+        // extremely thin needles, and stay valid)
+        internal bool ThinTriangleBounds = true;
+        internal bool UsedThinTriangleBounds;
 
         // the edge of the equilateral triangle with the mean area of the surface's triangles (0 or not finite: no blocks)
         static double mean_edge(DMesh3 surface, int[] tris)
@@ -1261,6 +1273,7 @@ namespace gs
                 Index3i t = surface.GetTriangle(tris[ti]);
                 Vector3d v0 = surface.GetVertex(t.a), v1 = surface.GetVertex(t.b), v2 = surface.GetVertex(t.c);
                 bool ok;
+                st.FailedDev = StopFailed ? 0 : double.NegativeInfinity;
                 dev[ti] = triangle_deviation(st, tree, v0, v1, v2, new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1),
                     d, tol, maxDepth, default(SignWitness), -2, out ok);
                 bad[ti] = !ok;
@@ -1509,8 +1522,10 @@ namespace gs
             // band_deviation runs lazily) splits it TightenDepth more levels, within the depth limit, for the number only: its bound is the smaller of its
             // own and the largest of its children's (both are proven upper bounds, so is the minimum). tighten >= 0: the levels left in that mode.
             double centre = Math.Max((ExactInterval.Of(sHi) - D).Hi, (D - ExactInterval.Of(sLo)).Hi);
+            if (dev <= st.FailedDev && dev > tol) { ok = false; return dev; }
             if (dev <= tol || depth == 0 || tighten == 0 || (tighten == -2 && !(centre <= tol))) {
                 ok = dev <= tol;
+                if (!ok && st.FailedDev >= 0) st.FailedDev = Math.Max(st.FailedDev, dev);
                 if (st.Collector != null) {
                     if (ok) {
                         if (dev > st.Collector.MaxCertDev) st.Collector.MaxCertDev = dev;
@@ -1575,7 +1590,8 @@ namespace gs
                 st.C = c;
                 st.ULo = uHi;
                 st.ULoSq = ExactInterval.Up(uHi * uHi);
-                tree.DoTraversal(st.Trav);
+                if (tree.HasDirectionBounds) tree.DoTraversalNear(st.Trav, c, st.Reach);
+                else tree.DoTraversal(st.Trav);
                 uLo = st.ULo;
             }
             uLoOut = uLo;

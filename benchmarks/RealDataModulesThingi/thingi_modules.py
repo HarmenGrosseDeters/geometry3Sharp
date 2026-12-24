@@ -19,8 +19,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SEED = 20261212
 DEFAULT_MODULES = ("geodesic", "arap", "biharmonic", "holefill", "tpms")   # (the default of plan; the second set is asked for by name)
-MODULES = DEFAULT_MODULES + ("remesh", "remesh_ext", "reduce_ext", "contour", "slice2d", "repair", "alphawrap_frame", "sweep", "sweep_planes", "convex")   # (repair: the scanned-sets workflow, scanned_sets.py)
-MODULE_CAP = {"geodesic": 200000, "arap": 60000, "biharmonic": 60000, "holefill": 100000, "tpms": 30000, "remesh": 150000, "remesh_ext": 150000, "reduce_ext": 150000, "contour": 60000, "slice2d": 200000, "repair": 200000, "alphawrap_frame": 20000, "sweep": 15000, "sweep_planes": 15000, "convex": 15000}
+MODULES = DEFAULT_MODULES + ("remesh", "remesh_ext", "reduce_ext", "contour", "slice2d", "repair", "alphawrap_frame", "sweep", "sweep_planes", "convex", "reduce_parts", "exact2d")   # (repair: the scanned-sets workflow, scanned_sets.py)
+MODULE_CAP = {"geodesic": 200000, "arap": 60000, "biharmonic": 60000, "holefill": 100000, "tpms": 30000, "remesh": 150000, "remesh_ext": 150000, "reduce_ext": 150000, "contour": 60000, "slice2d": 200000, "repair": 200000, "alphawrap_frame": 20000, "sweep": 15000, "sweep_planes": 15000, "convex": 15000, "reduce_parts": 400000, "exact2d": 250000}
 DEFAULT_MAX_TRIS = 60000
 
 def seeded(ids, seed):
@@ -99,9 +99,41 @@ def load_rows(paths):
 def case_env(module):
     """the remesh module is a timing measurement: without tiered compilation the first run of a process is not slower than the later ones (it ran the first mode at tier 0, run 49140476691)"""
     env = dict(os.environ)
-    if module in ("remesh", "remesh_ext", "reduce_ext"):
+    if module in ("remesh", "remesh_ext", "reduce_ext", "reduce_parts"):
         env["DOTNET_TieredCompilation"] = "0"
     return env
+
+def exact2d(model, case_id, budget, timeout):
+    """module exact2d: benchmarks/RealData2DBenchmark (2D triangulation and polygons against its own exact oracles) on one model.
+    Its canary and its oracle self-test run first, once per process; a failure makes every row of the shard a defect."""
+    proj = os.path.join(HERE, "..", "RealData2DBenchmark")
+    dll = os.path.join(proj, "bin", "Release", "net10.0", "RealData2DBenchmark.dll")
+    if not exact2d.checked:
+        def passes(command):
+            try:
+                return subprocess.run(command, capture_output=True, timeout=600).returncode == 0
+            except subprocess.TimeoutExpired:
+                return False
+        if not passes(["dotnet", "build", proj, "-c", "Release", "-f", "net10.0"]):
+            exact2d.checked = ["build"]
+        else:
+            exact2d.checked = [c for c in ("canary", "selftest") if not passes(["dotnet", dll, c])] or ["ok"]
+    if exact2d.checked != ["ok"]:
+        return {"verdict": "defects", "defects": {"canary": 1}, "checks": exact2d.checked}
+    p = subprocess.run(["dotnet", dll, "run", model, case_id, "rating", str(budget)], capture_output=True, text=True, timeout=timeout)
+    lines = [l for l in p.stdout.splitlines() if l.startswith("{")]
+    if p.returncode != 0 or not lines:
+        return {"verdict": "process failed", "error": re.sub(r"/\S+", "<path>", (p.stderr or ""))[-200:]}
+    r = json.loads(lines[-1])
+    row = {k: r.get(k) for k in ("load_status", "total_cases", "total_ok", "total_empty", "total_refused", "total_defect", "total_exception", "total_timeout", "over_20s", "pow2_checked", "pow2_failed", "total_ms", "timed_out_budget")}
+    row["failures"] = r.get("notable_failures", [])[:8]
+    row["checks"] = exact2d.checked
+    defects = {n: r[k] for n, k in (("oracle", "total_defect"), ("exception", "total_exception"), ("scale", "pow2_failed")) if r.get(k)}
+    row["defects"] = defects
+    row["verdict"] = "load-failed" if r.get("load_status") != "ok" else "defects" if defects else "timeout" if r.get("total_timeout") or r.get("timed_out_budget") else "refused" if r.get("total_refused") else "ok"
+    return row
+
+exact2d.checked = None
 
 def run(cases, d, out, timeout, budget, tool, deadline_s=0):
     done = {r["case"] for r in load_rows([out])} if os.path.exists(out) else set()
@@ -112,6 +144,13 @@ def run(cases, d, out, timeout, budget, tool, deadline_s=0):
         t0 = time.time()
         if deadline_s and t0 - start > deadline_s:      # (the job has a time limit: the cases left are reported as not run, not lost with the job)
             got = [{"verdict": "not run", "error": "shard deadline"}]
+        elif c["module"] == "exact2d":
+            try:
+                got = [exact2d(mesh_path(d, c["id"]), str(c["id"]), budget, timeout)]
+            except subprocess.TimeoutExpired:
+                got = [{"verdict": "timeout", "timeout_s": timeout}]
+            except FileNotFoundError:
+                got = [{"verdict": "load-failed", "error": "model file missing"}]
         else:
             try:
                 p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["module"], str(budget)], capture_output=True, text=True, timeout=timeout, env=case_env(c["module"]))
@@ -163,6 +202,8 @@ METRICS = {
     "convex": [r"convex_ms", r"hulls"],
     "sweep_planes": [r"sweep_ms", r"tris_out", r"vol_ratio", r"contacts"],
     "sweep": [r"sweep_ms", r"tris_out", r"vol_ratio", r"cancelled_pairs", r"contacts"],
+    "exact2d": [r"total_cases", r"total_refused", r"total_timeout", r"over_20s", r"pow2_checked", r"total_ms"],
+    "reduce_parts": [r"parts", r"nested", r"runs", r"wrong_old", r"wrong_new", r"changed", r"jumps_refused", r"time_factor", r"old_ms", r"new_ms"],
 }
 
 def summary(paths):
@@ -228,7 +269,10 @@ def summary(paths):
                 print("| subset | cases | ok | max contacts | pure_touch | crossings=0 | oracle mismatches |")
                 print("|---|---:|---:|---:|---:|---:|---:|")
                 print(f"| contacts > 0 | {len(c_rows)} | {ok_c} | {max_c} | {pure_c} | {cr_zero}/{cr_chk} | {mis_c}/{chk_c} |\n")
-    return 0
+    wrong = [r for r in rs if "canary" in (r.get("defects") or {})]
+    if wrong:
+        print(f"**The run is invalid: a canary was wrong in {len(wrong)} of {len(rs)} rows.**")
+    return 1 if wrong else 0
 
 def main():
     ap = argparse.ArgumentParser()

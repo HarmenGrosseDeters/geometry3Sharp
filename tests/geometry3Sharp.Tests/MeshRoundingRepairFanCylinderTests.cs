@@ -87,7 +87,8 @@ namespace geometry3Sharp.Tests
                 if (n == 2000) {
                     Assert.Equal("4624742B694F78868C88A02CA2E6D7E2", MeshRoundingRepairPartnerListsTests.Hash(b.Result));
                     Assert.Equal(4000L, b.Rounding.Evaluations);
-                    Assert.Equal(107902L, b.Rounding.ExactPairTests);
+                    // (#2764: the pairs that are proven apart get no exact test)
+                    Assert.Equal(107902L, b.Rounding.ExactPairTests + b.Rounding.FarPairs);
                 }
             }
             // (4 times the size: about 4 times the visits; the scan of the wide ones is 16 times)
@@ -129,11 +130,17 @@ namespace geometry3Sharp.Tests
             DMesh3[] m = FanCylZ(n);
             var b = new ExactMeshBoolean(m[0], m[1], (ExactMeshBoolean.Operations)Enum.Parse(typeof(ExactMeshBoolean.Operations), op));
             MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = noEarlyExit;
-            try { Assert.True(b.Compute(), b.Error); } finally { MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = false; }
+            MeshRoundingRepair.NoFarPairsOnThisThread = true; // (#2764: master's exact tests; without it the same edits with fewer, below)
+            try { Assert.True(b.Compute(), b.Error); } finally { MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = MeshRoundingRepair.NoFarPairsOnThisThread = false; }
             Assert.False(b.Rounding.EvaluationLimitReached);
             Assert.Equal(hash, MeshRoundingRepairPartnerListsTests.Hash(b.Result));
             Assert.Equal(evaluations, b.Rounding.Evaluations);
             Assert.Equal(exactTests, b.Rounding.ExactPairTests);
+            MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = noEarlyExit;
+            try { Assert.True(b.Compute(), b.Error); } finally { MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = false; }
+            Assert.Equal(hash, MeshRoundingRepairPartnerListsTests.Hash(b.Result));
+            Assert.Equal(evaluations, b.Rounding.Evaluations);
+            Assert.Equal(exactTests, b.Rounding.ExactPairTests + b.Rounding.FarPairs);
         }
     }
 }
