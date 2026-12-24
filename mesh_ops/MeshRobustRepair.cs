@@ -1162,15 +1162,30 @@ namespace gs
 
         bool apply_readings()
         {
-            SecondReadingSkipped = false;
+            SecondReadingSkipped = GridSavedByReading = false;
             readings = null;
+            choice = null;
             if (FullReading || plainReadingOnly || MinVolumeIoU <= 0)
                 return apply_one_reading();
             DMesh3 given = new DMesh3(Mesh), worked = Mesh;
             bool repeats = MeshRobustRepairRepeats.HasRepeats(given);
             var compared = readings = new Readings() { Differ = DisableApplyCacheOnThisThread };
-            bool ok = apply_one_reading();
-            readings = null;
+            Func<bool> cancel = CancelF;
+            ReadingChoice chosen = ChooseReadingFirst ? new ReadingChoice() { Given = given, Repeats = repeats } : null;
+            if (chosen != null) {
+                choice = chosen;
+                CancelF = () => chosen.Stopped || cancel();
+            }
+            bool ok;
+            try {
+                ok = apply_one_reading();
+            } finally {
+                CancelF = cancel;
+                choice = null;
+                readings = null;
+            }
+            if (chosen != null && chosen.Stopped)
+                return take_second_reading(chosen.Other);
             if ((repeats || inputTouching) == false)
                 return ok;
             // (KeepExactOnLoss: which reading runs and stands is decided by the results of the fallbacks, as without it: an exact result that passed all checks in the other reading is the better one)
@@ -1183,6 +1198,11 @@ namespace gs
             }
             if (loss <= MeshRobustRepairLoss.MaxShare)
                 return ok;
+            // (ChooseReadingFirst: the second reading left the grid to this one, and its solid is the same)
+            if (ok && chosen != null && chosen.Other == null && Math.Abs(chosen.Wrong - chosen.WrongOfOther) < SameSolid) {
+                GridSavedByReading = true;
+                return ok;
+            }
             // (a file that is inside out as a whole is read as its mirror image in storage: the reading keeps the direction of the input, and one that runs inward throughout says less)
             bool inward = MeshRobustRepairLoss.RunsInward(given);
             // (the same mesh in both readings: the second repair would repeat the first one, and it is not better than itself. Only the check that is made in the full reading alone is left)
@@ -1192,17 +1212,8 @@ namespace gs
                 SecondReadingSkipped = true;
                 return ok;
             }
-            DMesh3 outward = new DMesh3(given);
-            if (inward)
-                outward.ReverseOrientation();
-            MeshRobustRepair c = cluster_instance(outward);
-            c.MeasureResultVolumeIoU = MeasureResultVolumeIoU;
-            c.MeasureLostArea = MeasureLostArea;
-            c.MarkLostSurface = MarkLostSurface;
-            c.MeasureAddedSurface = MeasureAddedSurface;
-            c.RepairLostSurface = RepairLostSurface;     // (its attempts run once, on the reading that is taken)
-            c.FullReading = true;
-            bool again = c.apply_one_reading();
+            MeshRobustRepair c = chosen?.Other ?? second_reading(given, out _);
+            bool again = chosen?.Other != null ? chosen.OtherOk : c.apply_one_reading();
             Func<Vector3d, bool> solidBefore = MeshRobustRepairLoss.HasToBeSolid(ok, replacedResult ?? Mesh);
             double lossAgain = again ? c.loss_before(given, solidBefore) : double.PositiveInfinity;
             if (CancelF()) {
@@ -1940,6 +1951,7 @@ namespace gs
             c.inputSolidOf = null;
             c.applyCache = null;
             c.reset_apply_state();
+            c.choice = null;
             return c;
         }
 
@@ -2696,7 +2708,7 @@ namespace gs
                 return true;
             if (CancelF())
                 return false;
-            if (stopBeforeSolidify)
+            if (stopBeforeSolidify || leaves_grid_to_other(reference))
                 return false;
             bool solidified = false;
             if (SkipSolidifyForTests) {
