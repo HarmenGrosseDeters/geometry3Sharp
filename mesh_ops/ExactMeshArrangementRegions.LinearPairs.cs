@@ -565,6 +565,10 @@ namespace g3
                             return;
                         commit_self_leaf(idA, idB);
                     } else {
+                        if (drop_corner_contact(idA, idB)) {
+                            cornerContactPairs++;
+                            return;
+                        }
                         if (separated(Triangles[idA], Triangles[idB]))
                             return;
                         pairs.Add(((long)idA << 32) | (uint)idB);
@@ -867,6 +871,7 @@ namespace g3
                     // Defensive fallback: if any required lazy CoplanarTrapMap exceeds DefaultMaxSeedAttempts (4),
                     // clear partial Stage 5 pairs and fall back deterministically to the legacy pair search.
                     pairs.Clear();
+                    cornerContactPairs = 0;
                     selfCount = 0;
                     extraNeeded = null;
                     extraPoints = null;

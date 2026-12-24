@@ -24,9 +24,12 @@ namespace geometry3Sharp.Tests
         static void JointStageAlone() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = MeshRoundingRepair.NoCornerRemovalOnThisThread = true; }
         public void Dispose() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = MeshRoundingRepair.NoCornerRemovalOnThisThread = false; }
 
+        // one round of the position search and a measured drift that runs out of parts: a defect stays (with the parts the measurement needs, none does, #2764)
+        static void OneRound(MeshRoundingRepair r) { r.MaxSearchRounds = 1; r.MeasuredPartsPerRound = 1; }
+
         // the inputs: name, mesh, settings of the repair (all with SharedPositionsTouch)
         static readonly Dictionary<string, Func<(DMesh3 mesh, Action<MeshRoundingRepair> setup)>> Inputs = new Dictionary<string, Func<(DMesh3, Action<MeshRoundingRepair>)>> {
-            ["cluster one round"] = () => (Raw(SafeRoundingDegenerateInputTests.Make(Family.Cluster, 20, 3, 8)), r => r.MaxSearchRounds = 1),
+            ["cluster one round"] = () => (Raw(SafeRoundingDegenerateInputTests.Make(Family.Cluster, 20, 3, 8)), r => OneRound(r)),
             ["cluster search only"] = () => (Raw(SafeRoundingDegenerateInputTests.Make(Family.Cluster, 20, 3, 8)), r => r.SearchWithoutPasses = true),
             ["collinear budget"] = () => (SafeRoundingDegenerateInputTests.Make(Family.Collinear, 0, 1, 9), r => { r.SearchWithoutPasses = true; r.MaxPairTests = 300; }),
             ["collinear bound 0"] = () => (SafeRoundingDegenerateInputTests.Make(Family.Collinear, 0, 1, 9), r => { r.MaxDisplacement = 0; r.UlpFactor = 0; }),
@@ -440,7 +443,8 @@ namespace geometry3Sharp.Tests
             string first = r.Diagnostics.Summary();
             DMesh3 copy = new DMesh3(m);
             r.Apply();
-            var fresh = new MeshRoundingRepair(copy) { SharedPositionsTouch = true, CollectDiagnostics = true, MaxSearchRounds = 1 };
+            var fresh = new MeshRoundingRepair(copy) { SharedPositionsTouch = true, CollectDiagnostics = true };
+            OneRound(fresh);
             fresh.Apply();
             Assert.Equal(fresh.Diagnostics.Summary(), r.Diagnostics.Summary());
             Assert.Equal(fresh.Diagnostics.Lines(), r.Diagnostics.Lines());

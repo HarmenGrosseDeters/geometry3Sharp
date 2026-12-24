@@ -276,21 +276,34 @@ namespace g3
                 var rng = new SplitMix((ulong)attempt);
                 double reach = 1e-7 * solidBox.DiagonalLength;
                 // moving two seeds by m moves the cut between them by about m * (their distance from the solid) / (their
-                // distance from each other). Where that factor is large the seeds move less, and all cells are shifted together
+                // distance from each other). Where that factor is large the seeds move less, and all cells are shifted together.
+                // Nearly repeated seeds hold back only themselves: holding back every seed for them left all cells as
+                // degenerate as before (#3586)
                 double factor = 1;
+                var own = new double[Seeds.Count];
+                for (int i = 0; i < own.Length; ++i)
+                    own[i] = 1;
+                bool shifted = false;
                 for (int i = 0; i < Seeds.Count; ++i) {
                     double fromSolid = Seeds[i].Distance(solidBox.Center) + solidBox.DiagonalLength;
-                    for (int j = 0; j < i; ++j)
-                        factor = Math.Min(factor, 20 * Seeds[i].Distance(Seeds[j]) / (fromSolid + Seeds[j].Distance(solidBox.Center)));
+                    for (int j = 0; j < i; ++j) {
+                        double f = 20 * Seeds[i].Distance(Seeds[j]) / (fromSolid + Seeds[j].Distance(solidBox.Center));
+                        if (f < 1)
+                            shifted = true;
+                        if (f < 1e-3) {
+                            own[i] = Math.Min(own[i], f);
+                            own[j] = Math.Min(own[j], f);
+                        } else {
+                            factor = Math.Min(factor, f);
+                        }
+                    }
                 }
-                if (factor < 1) {
+                if (shifted)
                     cellShift = reach * new Vector3d(2 * rng.NextDouble() - 1, 2 * rng.NextDouble() - 1, 2 * rng.NextDouble() - 1);
-                    reach *= factor;
-                }
                 var moved = new Vector3d[Seeds.Count];
                 for (int i = 0; i < moved.Length; ++i) {
                     var d = new Vector3d(2 * rng.NextDouble() - 1, 2 * rng.NextDouble() - 1, 2 * rng.NextDouble() - 1);
-                    moved[i] = Seeds[i] + reach * d;
+                    moved[i] = Seeds[i] + reach * Math.Min(factor, own[i]) * d;
                     allBox.Contain(moved[i]);
                 }
                 seeds = moved;

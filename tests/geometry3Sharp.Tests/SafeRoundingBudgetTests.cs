@@ -145,14 +145,14 @@ namespace geometry3Sharp.Tests
             Assert.True(exact >= 3);
         }
 
-        /// <summary> the ceiling: with a growth of at most 2 (6000, below the 7113 needed) the repair stops again, at that budget </summary>
+        /// <summary> the ceiling: with a growth of at most 1.2 (3600, below what it needs; 6000 of 7113 before #2764) the repair stops again, at that budget </summary>
         [Fact]
         public void Ceiling_StopsTheGrowth()
         {
             var ab = NearlyCoincidentSpheres();
-            var u = new ExactMeshBoolean(ab[0], ab[1], Ops.Union) { RoundingMaxPairTests = Budget, RoundingPairTestsDefectScale = Scale, RoundingPairTestsMaxGrowth = 2 };
+            var u = new ExactMeshBoolean(ab[0], ab[1], Ops.Union) { RoundingMaxPairTests = Budget, RoundingPairTestsDefectScale = Scale, RoundingPairTestsMaxGrowth = 1.2 };
             Assert.True(u.Compute());
-            Assert.Equal(2 * Budget, u.Rounding.PairBudget);
+            Assert.Equal(3600, u.Rounding.PairBudget);
             Assert.True(u.Rounding.StoppedByPairTests);
             Assert.False(u.RoundingClean);
         }

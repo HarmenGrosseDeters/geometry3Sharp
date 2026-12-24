@@ -25,7 +25,7 @@ Decided by the owner on 2026-12-22. The list covers all 28 module groups of the 
 | Remesher | now (moved up by the owner, 2026-12-22) | 57 % of 3,129 models clean by default, 97.5 % guarded (2026-12-14, before PR #2994) | the thread registers a stronger one before it starts; at least: the guide shows the guarded mode first | "Make Remesher and Reducer results clean" |
 | Reducer | now (moved up by the owner, 2026-12-22) | guarded (`PreventSelfIntersections`): 0 of 548 models not clean at both ratios since PR #3174; without the guard about 120 of 548 at a tenth of the triangles | the thread registers a stronger one before it starts; at least: the guide names the guarded mode as the safe one | "Make Remesher and Reducer results clean" |
 | Convex decomposition | now (owner 2026-12-22) | 600 random models on runners (2026-12-24, PR #3639): 596 succeed, all 150 unused ones, no wrong result, 17 above 20 s; the first 150 before the package (PR #3401): 115 | the 4 refusals and the 17 above 20 s | #3130 |
-| Plane cut with caps | now (moved up by the owner, 2026-12-22) | `SolidPlaneCut`: 0 of 5,140 cuts of 257 closed real models wrong, 0.8 % refused (models up to 100,000 triangles, 80 % difficult planes); slow for a plane just beside a large face. `MeshPlaneCut`: 370 of 3,400 cuts of clean models wrong without notice | the rate is shown (done); the slow case is fixed or explained; what `MeshPlaneCut` still misses is refused or documented | "Make plane cuts right on real models", #3366 |
+| Plane cut with caps | now (moved up by the owner, 2026-12-22) | `SolidPlaneCut`: 0 of 5,140 cuts of 257 closed real models wrong, 0.8 % refused (models up to 100,000 triangles, 80 % difficult planes); a plane just beside a large face takes 0.1 to 1.3 s (before: 2.4 to 5.9 s). `MeshPlaneCut`: 370 of 3,400 cuts of clean models are not right, `CutDefects` marks all of them | the rate is shown (done); the slow case is fixed or explained (done); what `MeshPlaneCut` gets wrong is refused or marked (done) | "Make plane cuts right on real models", #3366 |
 | Sweep along a line, Minkowski sum | later, finished 2026-12-23 | small samples, not a rate: sweeps clean in 234 of 234 cases on 40 random models, Minkowski sums in 40 of 40 on 20 random models (at most 15,000 triangles; convex tools with 12 and 20 triangles) | done: runs of 20 random models instead of the 100 planned, because no case failed; one operand of a Minkowski sum must be convex, very large sums are refused | PRs #3386, #3400, #3471, #3504; #3128 (rotation stays an experiment) |
 | Spatial queries, convex hull, collision | later | no rate of their own | one comparison with brute force on real models | no owner yet |
 | 2D triangulation and polygons | leave | none known: 0 defects in 20,796 calls | done | bug fixes only |
@@ -37,6 +37,66 @@ Decided by the owner on 2026-12-22. The list covers all 28 module groups of the 
 | Hex untangler | leave | 14 of 90 after projection to the surface | stopped by the owner on 2026-12-21 until someone needs it | #3092 |
 | Point cloud to surface | leave | tested on one laser scan tile | stays an experiment until someone needs it | none |
 | Partition, tolerance band, polyhedral cells, certified remesher, contour loft, primitive fit, passage wrap | leave | no rate on real data | stay experiments until someone needs them | none |
+
+## Robustness and speed per group (2026-12-24)
+
+A second view beside the decisions above; it changes none of them. **Factor** is time today over achievable time ([rule](../qa/benchmark-rules.md#how-fast-should-it-be-time-against-expected-time)); "unknown" means there is no estimate. **Passed** means passed on real models with no known silent error. It is not yet "robust": that also needs an independent search for silent errors, see "Which groups are robust" below, whose findings came after this table. Booleans are outside the speed phase (owner, 2026-12-23).
+
+| Group | Robustness | Factor | Speed source |
+|---|---|---|---|
+| Exact boolean | Limits: #3379 (thin hollow #3609 fixed) | 5 to 6, parked | [audit](../perf/RUNTIME_FACTOR_AUDIT_2026-12.md), 12-21 |
+| `SolidBooleanPipeline` | Limits: 2.9 % no answer on known web pairs, which the cures were made on (#1786) | its long times are the repair's | run 51443829667 |
+| `MeshRobustRepair` | Not yet on web models. Printable after repair alone: 41.0 % of 300 web, 93.2 % of 9,997 Thingi10K; after PrintPrep's corrections 66.7 % and 98.65 % (ae3f7981, #3248) | 2 to 7 | 10 slow web pairs, cloud machine, before #3625 |
+| `MeshAutoRepair` | No rate | unknown, under 0.5 s | 10 models, pilot |
+| Tetrahedra | Not yet: 88 of 100 (12-23) | about 4; 5 with `SurfaceTolerance` (estimate) | run 51366309297 |
+| Alpha wrap | Not yet: thin skin (#3494); the gap leak is fixed (#3274) | below 2 | audit, 12-21 |
+| Hole filling | Limits: 4 of 163 holes lose volume; closed by the owner (12-24) | unknown, slowest hole 1.4 s | #2749 |
+| `MeshMiteredOffset` | Limits: 1.44 % of offsets failed in the night run, before #3655 and #3660 | 15 (5 to 34), thin parts | #2363, #1806 |
+| `QuadRemesher` | Not yet (251 of 850 clean before the second try) | 12 to 36, opt-in path, old | audit, 12-21 |
+| `MeshOffset` | Limits: missing thin sheets and self-crossing results are no longer certified (#3620, #3678) | 2 to 3; 6 to 9 on very thin sheets | #3201, before 12-24 speed work |
+| Exact geodesics | Limits: a few runs still unfinished | about 1.4 on terrain | audit, 12-21 |
+| Terrain | No rate for slopes and basins | unknown | - |
+| Readers and writers | Limits: one import check | 2 to 4 | #3657 |
+| Remesher | Not yet by default; guarded 97.5 % clean (12-14) | 3 on mine terrain | #2229 |
+| Reducer (guarded) | Passed: 0 of 548 not clean; open finding #3698 | 6.5 to 8.4 (goal dropped) | audit, 12-21 |
+| Convex decomposition | Passed: 150 of 150 random | 1 or less in the median against CoACD; up to 6 on slow cases | #3130 |
+| Plane cut with caps | `SolidPlaneCut` passed: 0 wrong in 5,300 cuts; `MeshPlaneCut` marks in #3645; open finding #3699 | 5 in one case, cured by #3649 | #3366 |
+| Sweep, Minkowski sum | Passed, small samples | about 2 (sweep) | #3085 |
+| Spatial queries, hull, collision | No rate | queries 2 to 3; hull 4 to 6 on real models (#3627 draft) | #3369 |
+| 2D triangulation and polygons | Passed: 0 defects in 20,796 calls; open finding #3696 | about 3 | audit, #3441 |
+| Winding numbers | Passed: 600 models | 2.5 to 3, cold caches | #3369 |
+| Deformation | Not yet: 56 % of one-step ARAP motions cross themselves | unknown | - |
+| TPMS lattices | Limits: 17.5 % refused | unknown | - |
+| Heat geodesics | Approximate, documented | unknown | - |
+| UV atlas | Limits: distortion limit missed on some models | 20 to 30 on the largest | #3452, before #3648 and #3671 |
+| Hex untangler | Experiment: 14 of 90 | unknown, parked | - |
+| Point cloud to surface | Experiment: a very thin sparse wall goes unnoticed (documented) | about 2.4 | #3412 |
+| Partition, tolerance band, cells, loft, fit, wraps | Experiment | unknown | - |
+
+### Which groups are robust (2026-12-24)
+
+**Robust** means passed on real models that were not used to build it, and a dedicated search for silently wrong results, by someone other than the author and with its own inputs, left none open. Code reviews do not count, even with their own inputs: most look mainly at the changed code.
+
+| Group | Verdict | Evidence so far | What is missing or limited |
+|---|---|---|---|
+| `SolidBooleanPipeline` | Not yet: final run on unseen web pairs running | known web pairs, which the cures were made on: 2.9 % no answer (50 new web pairs: 12.3 % of 81 operations); 19 % of right answers carry a mark, target 10 % (#1786) | the result on the 210 reserved web pairs (run 51552100484) |
+| `MeshRobustRepair` | Not yet | 41.0 % of 300 web models printable after repair alone, 93.2 % of 9,997 Thingi10K (#3248) | open findings where a damaged result counts as clean (#3654, #3513, #3413) or a success (#3494); slow on large web pairs |
+| Winding numbers | Robust | brute force on 10 models and random soups (#3369); 600 models (WindingAgreementThingi) | on self-intersecting models the fast number can pick the other side of 0.5: clear mismatches only within 1e-5 diagonals of the surface, farther out up to 0.029 % of points per class (one class 0.29 %) |
+| Plane cut with caps (`SolidPlaneCut`) | Passed with an open finding (labels only) | 0 wrong on 265 closed models and no wrong shape in the dedicated search, 12,000 generated cuts and 400 on 10 real models (#3366) | cut faces can carry the outer surface's group when a corner layer lies a hair beside the plane (#3699); files up to 100,000 triangles |
+| Convex decomposition | Robust | 150 of 150 models not used before (#3639); dedicated search: 1,502 generated successes and 10 real models, then 4 of 5 larger ones (up to 80,474 triangles), no wrong result (#3555) | robust is not solving everything: 213 of 303 runs with a corner limit (`MaxVerticesPerHull`) and `PreventHullOverlap` refuse, honestly; 4 refusals and 17 above 20 s in 600 models; the model of 124,874 triangles was cancelled after 490 s |
+| Sweep, Minkowski sum | Robust | 40 and 20 real models (#3085, #3077); dedicated search: 5,244 generated sweeps and 4,010 sums, then sweeps and sums on 10 small and 5 larger real models, no wrong result (#3555) | small real sample; on the larger models 29 of 36 sums refuse at the default work limit (the 4 re-run with raised limits, one per model, were right); one Minkowski operand must be convex |
+| Reducer (guarded) | Passed with an open finding | 0 of 548 not clean (#3174); dedicated search, 4,948 generated and 567 real reductions, none torn, self-crossing or beyond `MaxDeviation` (#2229) | a small hollow space or part can jump to the other side of the surface, nearly always at strong reduction (#3698, fix in draft PR 3705); the 548 models are not shown to be held out |
+| 2D triangulation and polygons | Passed with an open finding (colours only; fix in PR 3703) | bug hunt (#3358, findings fixed); metamorphic hunt 2; dedicated search of `Arrangement2d`: places, edges and groups right in 6,000 cases (#3555) | a split vertex gets the middle colour of its edge (#3696); the 2D audit models were also the ones the modules were fixed on; the dedicated search had no real models and covers `Arrangement2d` only |
+
+Of the other groups marked "Limits", none qualifies now. The exact boolean had its own hunt (#1786) and its wrong shapes are fixed or reported as not clean (#3379, still open; inside-out input giving a wrong solid with `Success` is documented), but triangle groups and provenance can be those of the wrong input (#3699). The others lack a dedicated search, an unseen sample, or have an open finding.
+
+Order of the speed phase, by gap and by how often the slow case occurs:
+
+1. `MeshRobustRepair`: in 88 of 196 repaired web pairs the repair takes more than 20 s. In the slow pairs 97 % of the time is repair.
+2. `MeshMiteredOffset` on thin parts: the largest gap on a default path of a group in "now".
+3. `MeshOffset`, above all on very thin sheets.
+4. Tets and quads.
+5. Remesher on terrain, the plane-cut case, the convex hull.
 
 ## Order inside "now"
 

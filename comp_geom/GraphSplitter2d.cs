@@ -222,21 +222,23 @@ namespace g3
 
                 if (vi == -1) {
                     DGraph2.EdgeSplitInfo split;
+                    Index2i ends = Graph.GetEdgeV(hits[i].hit_eid);
                     var result = Graph.SplitEdge(hits[i].hit_eid, out split);
                     if (result != MeshResult.Ok)
                         throw new Exception("GraphSplitter2d.Split: first edge split failed!");
                     vi = split.vNew;
-                    Graph.SetVertex(vi, hits[i].hit_pos);
+                    Graph.SetSplitVertex(vi, hits[i].hit_pos, ends);
                     edge_hit tmp = hits[i]; tmp.hit_vid = vi; hits[i] = tmp;
                 }
 
                 if ( vj == -1) {
                     DGraph2.EdgeSplitInfo split;
+                    Index2i ends = Graph.GetEdgeV(hits[j].hit_eid);
                     var result = Graph.SplitEdge(hits[j].hit_eid, out split);
                     if (result != MeshResult.Ok)
                         throw new Exception("GraphSplitter2d.Split: second edge split failed!");
                     vj = split.vNew;
-                    Graph.SetVertex(vj, hits[j].hit_pos);
+                    Graph.SetSplitVertex(vj, hits[j].hit_pos, ends);
                     edge_hit tmp = hits[j]; tmp.hit_vid = vj; hits[j] = tmp;
                 }
 
