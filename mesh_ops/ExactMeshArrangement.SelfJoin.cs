@@ -14,7 +14,7 @@ namespace g3
         [ThreadStatic] static double[] candidateAxesBuf;
 
         [MethodImpl(JitHints.Optimize)]
-        int candidates(int ma, int ka, int mb, AxisAlignedBox3d box, TriangleBoxTree tree, List<int> hits, bool useTighterBv, ref List<long> found)
+        int candidates(int ma, int ka, int mb, AxisAlignedBox3d box, TriangleBoxTree tree, List<int> hits, bool useTighterBv, ref List<long> found, ref long cornerPairs)
         {
             InputTriangle T = Triangles[MeshTriangles[ma][ka]];
             if (T.Degenerate || Culled[MeshTriangles[ma][ka]])
@@ -38,6 +38,9 @@ namespace g3
                 if (ma == mb) {
                     if (touch_only(T, U))
                         continue;
+                } else if (drop_corner_contact(MeshTriangles[ma][ka], MeshTriangles[mb][kb])) {
+                    cornerPairs++;
+                    continue;
                 } else if (separated(T, U))
                     continue;
                 if (ma == mb)

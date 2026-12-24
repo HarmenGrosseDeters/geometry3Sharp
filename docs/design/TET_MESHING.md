@@ -1471,4 +1471,23 @@ On by default since the owner decision of 2026-12-08 (`RescueCompoundPasses = 4`
     - **Bit-identical rows: `538 / 540`** (`498 / 500` sample + `40 / 40` subset, `0/0/0` compound work, identical `Counts`), **`0` rows worse**, **`0` invalid**, **`0` rows slower `> 10%` where compound ran**. `>= 10°` pass rate: `487 / 491 -> 489 / 491` (`sample500`), `38 / 39 -> 38 / 39` (`subset40`).
     - **Total time:** `sample500` `290.78 s -> 289.84 s` (`-0.32%`, median `-0.15%`), `subset40` `29.69 s -> 30.33 s` (`+2.17%`; `Success` rows `17.35 s -> 16.88 s`, `-2.72%`, median `-1.71%`), combined `540` rows `320.47 s -> 320.17 s` (`-0.09%`). See [benchmarks/TetMeshBenchmark/README.md](../../benchmarks/TetMeshBenchmark/README.md).
 
+### 17.22 Better angles on the finished tets, `FinalDihedralDegrees` (opt-in, default `0`, #2964, 2026-12-24)
 
+A larger `SliverDihedralDegrees` works on the refinement and on every finer try, also on those that are thrown away. On 100 random models a target of 15 degrees took 28.5 % more processor time, reached it on 77 of 91 successes, and left two models slightly worse than 10 degrees did.
+
+- **Method:** the target of 10 degrees stays for everything up to the result. The result alone goes through the improver once more (`TetMeshImprover`, the same operations), now towards `FinalDihedralDegrees`. The limits on the input are checked again; if one is missed or the smallest angle is smaller, the tets before stay.
+- **Not where 10 degrees were missed:** a first version ran there too. One model took 94 of 114 extra seconds on tets that three or four corners on the surface hold, and gained little.
+- **Radius-edge ratio:** it gets worse, because the improver works for the dihedral angles only. Over 1,114 runs on generated solids the tets above the ratio of 2 rose by 29 % (306,311 to 395,013).
+- **Surface:** each of the two improvements may move a boundary vertex by `BoundarySlideFactor` offsets, counted from where it starts, so both together by twice that. The result is checked against the input again.
+- **Volume:** Measured with exact booleans, the volume error of six models moves by at most 0.004 percentage points. The number in `Fidelity` can move by more, because it is sampled for most inputs.
+
+Ten random Thingi10K models with the default settings, 15 degrees, one machine, both settings in turn:
+
+| | off | 15 degrees |
+|---|---|---|
+| models with success | 9 | the same 9 |
+| used | | 8 (one missed 10 degrees before) |
+| tets below 15 degrees on those 8 | 31,232 | 0 |
+| angle that 99 % of the tets exceed | 11.1 to 11.5 | 15.7 to 15.9 |
+| tets, sum of the successes | 763,922 | 754,506 (-1.2 %) |
+| processor time, sum of the successes | 121.7 s | 133.8 s (+9.9 %) |

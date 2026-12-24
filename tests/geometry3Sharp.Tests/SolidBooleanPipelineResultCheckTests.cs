@@ -128,17 +128,22 @@ namespace geometry3Sharp.Tests
             Assert.False(c.Exceeds(0.01));
         }
 
-        // nothing measured in the pipeline: the volume of the repair decides. The tool lies in a corner of the box of the sphere and outside the sphere, so the Intersection is empty
+        // nothing measured in the pipeline: the volume of the repair decides. The tool is a smaller sphere along the diagonal, 1e-9 beside the corner of the first: the Intersection is empty,
+        // and no point and no cell of the check can tell. A little farther away the cells show that it is empty, whatever the repair did
         [Theory]
-        [InlineData(true)] [InlineData(false)]
-        public void Pipeline_NothingMeasured_TheVolumeOfTheRepairDecides(bool right)
+        [InlineData(true, 1e-9)] [InlineData(false, 1e-9)] [InlineData(true, .02)] [InlineData(false, .02)]
+        public void Pipeline_NothingMeasured_TheVolumeOfTheRepairDecides(bool right, double gap)
         {
-            var p = new SolidBooleanPipeline(WithAFlip(Sphere(8, 0)), Box(.25, .25, .25, .35, .35, .35), Ops.Intersection) { RepairOnRefusal = true,
-                RobustRepairSetupForTests = r => { r.PassThroughCleanParts = false; r.MinVolumeIoU = 0; if (r.Mesh.TriangleCount > 12) r.RepairF = m => right ? Sphere(8, 0) : Box(-.2, -.2, -.2, .2, .2, .2); } };
+            DMesh3 tool = Sphere(10, 0);
+            int tools = tool.TriangleCount;
+            MeshTransforms.Scale(tool, 2 / 3.0);
+            MeshTransforms.Translate(tool, (.5 / Math.Sqrt(3) + gap) * new Vector3d(1, 1, 1));
+            var p = new SolidBooleanPipeline(WithAFlip(Sphere(8, 0)), tool, Ops.Intersection) { RepairOnRefusal = true,
+                RobustRepairSetupForTests = r => { r.PassThroughCleanParts = false; r.MinVolumeIoU = 0; if (r.Mesh.TriangleCount != tools) r.RepairF = m => right ? Sphere(8, 0) : Box(-.1, -.1, -.1, .1, .1, .1); } };
             Assert.True(p.Compute(), p.Error);
             Assert.Equal(0, p.Result.TriangleCount);
-            Assert.True(double.IsNaN(p.Report.RepairResultError));
-            Assert.Equal(!right, p.Report.RepairVolumeNotConfirmed);
+            Assert.Equal(gap < .01 ? double.NaN : 0, p.Report.RepairResultError);
+            Assert.Equal(!right && gap < .01, p.Report.RepairVolumeNotConfirmed);
         }
 
         // the triangles of a file without shared vertices (jitter: and with corners that do not match)

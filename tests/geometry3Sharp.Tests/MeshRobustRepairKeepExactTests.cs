@@ -94,6 +94,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(n == 2 && seed == 5 ? MeshRobustRepair.Losses.OpenSpaceFilled : MeshRobustRepair.Losses.None, on.ResultLosses);
         }
 
+        // off by default: the result of the solidify stays, bit for bit, where the option would replace it
+        [Fact]
+        public void Default_IsOff()
+        {
+            DMesh3 torn = Torn(Box(Vector3d.Zero, 1, 3), 0.3, 3);
+            var r = new MeshRobustRepair(new DMesh3(torn)) { SolidifyResolution = 48, WrapRelativeAlpha = 20 };
+            Assert.False(r.KeepExactOnLoss);
+            Assert.True(r.Apply());
+            Assert.False(r.ExactKeptOnLoss);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, r.ResultPath);
+            Assert.Equal(Bits(Repair(torn, false).Mesh), Bits(r.Mesh));
+            Assert.True(Repair(torn).ExactKeptOnLoss);
+        }
+
         // where the step before the grid closes the input, the option asks nothing
         [Fact]
         public void ClosedCube_IsTheSameWithTheOptionOff()
@@ -178,7 +192,7 @@ namespace geometry3Sharp.Tests
         [InlineData(false)]
         public void DamagedShape_WhoseGridResultLacksAPart(bool completed)
         {
-            var r = new MeshRobustRepair(DamagedShapes(291, out _)) { SolidifyResolution = 48, WrapRelativeAlpha = 20, NoCompletion = completed == false };
+            var r = new MeshRobustRepair(DamagedShapes(291, out _)) { KeepExactOnLoss = true, SolidifyResolution = 48, WrapRelativeAlpha = 20, NoCompletion = completed == false };
             Assert.Equal(completed, r.Apply());
             Assert.Equal(completed, r.LostPartsPutBack > 0);
             Assert.False(r.ExactKeptOnLoss);
@@ -189,7 +203,7 @@ namespace geometry3Sharp.Tests
         public void DamagedShape_ThatStaysRefused(int seed)
         {
             DMesh3 input = DamagedShapes(seed, out _);
-            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 48, WrapRelativeAlpha = 20 };
+            var r = new MeshRobustRepair(new DMesh3(input)) { KeepExactOnLoss = true, SolidifyResolution = 48, WrapRelativeAlpha = 20 };
             Assert.False(r.Apply());
             Assert.NotEqual("", r.ResultReason);
             Assert.False(r.ExactKeptOnLoss);
@@ -310,6 +324,11 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(open, openTurned);
                 Assert.True(open > 0.4, times + ": " + open);
             }
+            // a part that is inside out (-1, each triangle once) is a solid, not an open space
+            DMesh3 insideOut = Box(at, 1);
+            insideOut.ReverseOrientation();
+            Assert.Equal(0, MeshRobustRepairLoss.OpenSpace(Joined(large, insideOut), filled, large, 0.1, out double inPart));
+            Assert.Equal(0, inPart);
             // nothing where the fallback fills it as well, and nothing within a quarter of the tolerance of the surface: a wall that the grid lost
             MeshRobustRepairLoss.OpenSpace(hollow, filled, filled, 0.1, out largest);
             Assert.Equal(0, largest);
@@ -324,7 +343,7 @@ namespace geometry3Sharp.Tests
                 DMesh3 far = Box(new Vector3d(1000, 0, 0), 1);
                 return Joined(Torn(Box(Vector3d.Zero, 1), 0.3, seed), Torn(far, 0.3, 3));
             };
-            var r = new MeshRobustRepair(two(5)) { SolidifyResolution = 48, WrapRelativeAlpha = 20 };
+            var r = new MeshRobustRepair(two(5)) { KeepExactOnLoss = true, SolidifyResolution = 48, WrapRelativeAlpha = 20 };
             foreach (int seed in new[] { 5, 3 }) {
                 r.Mesh = two(seed);
                 Assert.True(r.Apply(), r.ResultReason);
@@ -340,7 +359,7 @@ namespace geometry3Sharp.Tests
         [InlineData(407, false)]
         public void HollowCells_FilledWithoutARule_AreMarked(int seed, bool marked)
         {
-            var r = new MeshRobustRepair(HollowCells(seed, out _, out _)) { SolidifyResolution = seed % 2 == 0 ? 32 : 48 };
+            var r = new MeshRobustRepair(HollowCells(seed, out _, out _)) { KeepExactOnLoss = true, SolidifyResolution = seed % 2 == 0 ? 32 : 48 };
             if (seed % 2 != 0)
                 r.WrapRelativeAlpha = 20;
             Assert.True(r.Apply(), r.ResultReason);
@@ -366,7 +385,7 @@ namespace geometry3Sharp.Tests
             bool[,,] solid;
             Matrix3d frame;
             DMesh3 input = HollowCells(seed, out solid, out frame);
-            var r = new MeshRobustRepair(input) { SolidifyResolution = seed % 2 == 0 ? 32 : 48 };
+            var r = new MeshRobustRepair(input) { KeepExactOnLoss = true, SolidifyResolution = seed % 2 == 0 ? 32 : 48 };
             if (seed % 2 != 0)
                 r.WrapRelativeAlpha = 20;
             Assert.True(r.Apply(), r.ResultReason);
@@ -452,7 +471,7 @@ namespace geometry3Sharp.Tests
         }
         static MeshRobustRepair RepairAt32(DMesh3 input, int resolution = 32)
         {
-            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = resolution, WrapRelativeAlpha = 20 };
+            var r = new MeshRobustRepair(new DMesh3(input)) { KeepExactOnLoss = true, SolidifyResolution = resolution, WrapRelativeAlpha = 20 };
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
             return r;

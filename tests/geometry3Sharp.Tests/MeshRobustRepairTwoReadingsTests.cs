@@ -50,10 +50,9 @@ namespace geometry3Sharp.Tests
             return soup;
         }
         static DMesh3 TouchingBoxes() => Joined(Box(Vector3d.Zero, 2), Box(new Vector3d(4, 0, 0), 2));
-        // (plainOnly: what the first reading gives by itself, so without the exact result that KeepExactOnLoss puts in its place)
         static MeshRobustRepair Repaired(DMesh3 input, bool plainOnly = false)
         {
-            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, plainReadingOnly = plainOnly, KeepExactOnLoss = plainOnly == false };
+            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, plainReadingOnly = plainOnly };
             r.Apply();
             return r;
         }
@@ -148,7 +147,7 @@ namespace geometry3Sharp.Tests
             double share = rnd.NextDouble() * 0.3;
             var kind = all.TriangleIndices().ToDictionary(t => t, t => rnd.NextDouble() < share ? 1 : rnd.Next(12) == 0 ? 2 : 0);
             DMesh3 input = Soup(all, seed + 1, twice: t => kind[t] == 2, turned: t => kind[t] == 1);
-            var r = new MeshRobustRepair(new DMesh3(input)) { FullReading = true, SolidifyResolution = 32, KeepExactOnLoss = false };
+            var r = new MeshRobustRepair(new DMesh3(input)) { FullReading = true, SolidifyResolution = 32 };
             Assert.True(r.Apply(), r.ResultReason);
             Assert.True(MeshRobustRepairPatches.LacksInsideOut(MeshRobustRepair.OrientedReference(input, true), r.Mesh, 0.01));
             Assert.InRange(MeshRobustRepairLoss.Solid(input, r.Mesh), 0, 0.01);

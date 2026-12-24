@@ -31,6 +31,7 @@ namespace geometry3Sharp.Tests
         static Run Union(DMesh3[] m, bool legacy = false, long budget = 5000000, bool check = false, bool logs = true)
         {
             MeshRoundingRepair.LegacyEffortOnThisThread = legacy;
+            MeshRoundingRepair.NoFarPairsOnThisThread = true; // (#2764: test for test as the reference, which has no such filter; MeshRoundingRepairFarPairsTests has the runs with it)
             MeshRoundingRepair.CheckOnThisThread = check;
             var tests = logs ? new List<long>() : null;
             var efforts = logs ? new List<long>() : null;
@@ -55,6 +56,7 @@ namespace geometry3Sharp.Tests
                 return r;
             } finally {
                 MeshRoundingRepair.LegacyEffortOnThisThread = false;
+                MeshRoundingRepair.NoFarPairsOnThisThread = false;
                 MeshRoundingRepair.CheckOnThisThread = false;
                 MeshRoundingRepair.TestLogOnThisThread = null;
                 MeshRoundingRepair.EffortLogOnThisThread = null;
@@ -166,6 +168,7 @@ namespace geometry3Sharp.Tests
                     queries[k] = r.HubIndexQueries;
                 } finally {
                     MeshRoundingRepair.LegacyEffortOnThisThread = false;
+                    MeshRoundingRepair.NoFarPairsOnThisThread = false;
                     MeshRoundingRepair.DirtyTreeLogOnThisThread = null;
                 }
             }
@@ -554,6 +557,7 @@ namespace geometry3Sharp.Tests
         static Run Boolean(DMesh3 a, DMesh3 b, Ops operation, bool legacy)
         {
             MeshRoundingRepair.LegacyEffortOnThisThread = legacy;
+            MeshRoundingRepair.NoFarPairsOnThisThread = true; // (#2764: test for test as the reference, which has no such filter; MeshRoundingRepairFarPairsTests has the runs with it)
             MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = true; // (#2500: the difference's doomed components would end the repair before its tests)
             MeshRoundingRepair.NoBlockersOnThisThread = true;
             var tests = new List<long>();
@@ -571,6 +575,7 @@ namespace geometry3Sharp.Tests
                 MeshRoundingRepair.NoBlockersOnThisThread = false;
                 MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = false;
                 MeshRoundingRepair.LegacyEffortOnThisThread = false;
+                MeshRoundingRepair.NoFarPairsOnThisThread = false;
                 MeshRoundingRepair.TestLogOnThisThread = null;
                 MeshRoundingRepair.EffortLogOnThisThread = null;
                 MeshRoundingRepair.DirtyTreeLogOnThisThread = null;

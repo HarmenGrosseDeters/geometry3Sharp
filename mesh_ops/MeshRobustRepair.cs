@@ -146,13 +146,13 @@ namespace gs
         /// </summary>
         public bool AcceptInputAsGiven = true;
         /// <summary>
-        /// On by default (#3248): the volume of an open input depends on how its holes are closed, so the volume check can refuse the right exact result, and the solidify that
-        /// follows loses walls thinner than its cells. Therefore the refused exact results are compared with the result of the solidify or the wrap, and the one that lacks least of the input
+        /// Off by default (#3248): the volume of an open input depends on how its holes are closed, so the volume check can refuse the right exact result, and the solidify that
+        /// follows loses walls thinner than its cells. With true the refused exact results are compared with the result of the solidify or the wrap, and the one that lacks least of the input
         /// replaces it if it lacks at most 1 %, or at most half as much, has no more new surface (caps of holes) and keeps the walls inside that the other keeps. Never one that lacks a
         /// separate part or fills a hollow space, also not one whose wall has holes, where the other result has none; a hollow space behind a badly damaged wall thinner than about two cells of the grid can still be filled, and ResultLosses then has OpenSpaceFilled if it is large. ExactKeptOnLoss says that it happened; what the result still lacks is in LostSurfaceShare and ResultLosses. false: the result of the
         /// solidify or the wrap stays. Without effect with AcceptInputAsGiven false, RawInputReference or MinVolumeIoU &lt;= 0.
         /// </summary>
-        public bool KeepExactOnLoss = true;
+        public bool KeepExactOnLoss;
         /// <summary> the result is an exact one that the volume check had refused, as it lacks less of the input than that of the solidify or the wrap (KeepExactOnLoss); for a union of clusters: that of one of them </summary>
         public bool ExactKeptOnLoss { get; private set; }
         /// <summary> the result agrees with the input as given only, not with the library's reading of it (AcceptInputAsGiven); for a union of clusters: that of one of them does </summary>
@@ -555,12 +555,15 @@ namespace gs
             /// that an alpha wrap closes (only for a result that RepairLostSurface took; LostSurfaceShare does not include it)
             /// </summary>
             NarrowSpace = 32,
-            // (64: the surface without thickness that a wrap thickened, #3248)
+            /// <summary> a closed body of the input is gone (more than half of its solid) and could not be put back (BodiesLost), however small it is </summary>
+            Body = 64,
             /// <summary>
             /// space that the input leaves open may be filled: more than OpenSpaceMarkShare of the result's solid lies where the input's winding number decides nothing (between -1/2 and 1/2), away from its surface, and the
             /// result of the solidify or the wrap was empty there. Usually an opening that the exact result closes in another way, sometimes a hollow space with a badly damaged wall (only with ExactKeptOnLoss)
             /// </summary>
-            OpenSpaceFilled = 128
+            OpenSpaceFilled = 128,
+            /// <summary> the file is mostly surfaces without thickness, and the result is a solid around them (only with WrapSurfaceInputs; see UsedSurfaceThickness) </summary>
+            ThickenedSurface = 256
         }
         /// <summary> KeepExactOnLoss: the share of the result's solid above which ResultLosses has OpenSpaceFilled </summary>
         public const double OpenSpaceMarkShare = 0.1;
@@ -1075,6 +1078,7 @@ namespace gs
             LostArea *= s * s;
             LostOutsideArea *= s * s;
             LostAreaMaxDistance *= s;
+            UsedSurfaceThickness *= s;
             var done = new HashSet<DMesh3>();
             Action<DMesh3> back = (m) => {
                 if (m != null && done.Add(m))
@@ -1160,7 +1164,27 @@ namespace gs
             }
         }
 
+        // An input whose only fault is triangles stored more than once is repaired without the copies (#3654): welded, they take the edges of their real neighbours, a square of the surface falls out
+        // and comes back with its other diagonal. Dropped from a copy: where the input stays in Mesh, it stays as given
         bool apply_readings()
+        {
+            DMesh3 given = Mesh;
+            if (FullReading || plainReadingOnly || KeepRepeatsForTests || MeshRobustRepairRepeats.HasRepeats(given) == false)
+                return apply_two_readings();
+            var reduced = new DMesh3(given);
+            int dropped = MeshRobustRepairRepeats.DropMistakes(reduced);
+            if (dropped == 0)
+                return apply_two_readings();
+            Mesh = reduced;
+            int stamp = reduced.ShapeTimestamp;
+            bool ok = apply_two_readings();
+            if (ok == false && (CancelF() || (ReferenceEquals(Mesh, reduced) && reduced.ShapeTimestamp == stamp)))
+                Mesh = given;
+            RepeatedTrianglesDropped += dropped;
+            return ok;
+        }
+
+        bool apply_two_readings()
         {
             SecondReadingSkipped = GridSavedByReading = false;
             readings = null;
@@ -1338,6 +1362,9 @@ namespace gs
         /// <summary> (tests, benchmarks) result_loss without MeshRobustRepairLoss.Layer, as before </summary>
         internal bool LayersCountAsLost;
 
+        /// <summary> (tests, benchmarks) the copies of repeated triangles stay for the readings, as before #3654 </summary>
+        internal bool KeepRepeatsForTests;
+
         bool apply_one_reading()
         {
             applyCache = DisableApplyCacheOnThisThread ? null : new RepairApplyCache();
@@ -1415,12 +1442,22 @@ namespace gs
             if (nested > 0 && nestedUnion != null)
                 applyCache?.StoreOrientedCopy(givenWelded ?? Mesh, nestedUnion);
             end_phase("pre_nesting_refs");
+            if (completing != null)
+                ResultLosses = Losses.None;         // (those of the refused result: the completed one is measured again)
             bool ok = completing != null ? take_refused() : apply_checked();
             // (#2432) the time after the stages' last phase, then the final checks, each a phase of its own when it runs
             end_phase("rest");
             if (ok == false && parts != null)
                 skipped = "not reached";
             LostPartCheckSkipped = skipped;
+            // (#3513) bodies that the grid is too coarse for are put back, before the hollow spaces: a body that is back can have one of its own that was gone with it
+            if (ok && (UsedSolidify || UsedAlphaWrap) && MinVolumeIoU > 0 && NoBodiesPutBack == false && (givenWelded ?? partsInput) != null) {
+                Mesh = MeshRobustRepairLostBodies.PutBack(oriented_copy(givenWelded ?? partsInput), Mesh, CancelF, out int back, out int missing) ?? Mesh;
+                BodiesPutBack += back;          // (with those of the clusters: the union is measured again, and finds them there)
+                BodiesLost = missing;
+                ok = CancelF() == false;
+                end_phase("bodies");
+            }
             MeshRobustRepairHollows.Counts? hollowCounts = null;
             // (#3248) the walls of the hollow spaces that the result fills are put back, before the check for lost parts, which asks for pieces of them too
             if (ok && hollowReading != null && NoHollowsPutBack == false) {
@@ -1524,6 +1561,8 @@ namespace gs
                 mark_lost_surface(lostAreaInput, Mesh);      // (a cancel ends the mark only: the result is complete, and its success does not depend on the note)
                 end_phase("lost_surface");
             }
+            if (BodiesLost > 0)
+                ResultLosses |= Losses.Body;
             if (ok == false && parts != null && ResultPath != ResultPaths.None && CancelF() == false) {
                 name_lost_parts(parts, partsInput, partKind);
                 end_phase("lost_parts");
@@ -1555,7 +1594,10 @@ namespace gs
                 LostTriangleIds = new List<int>();
             LostSurfaceShare = LostOpenSurfaceShare = AddedSurfaceShare = double.NaN;
             LostSurfaceAttempt = LostSurfaceAttempts.None;
+            SurfaceInputSolidShare = double.NaN;
+            UsedSurfaceThickness = 0;
             ResultLosses = Losses.None;
+            BodiesPutBack = BodiesLost = 0;
             LostParts = new LostPart[0];
             LostPartsSearched = false;
         }
@@ -1768,6 +1810,7 @@ namespace gs
             ClusterStop = ClusterStops.None;
             ClusterWork = 0;
             clusterStageTerm = 0;
+            BodiesPutBack = 0;
             // (ClusterCountedWork is kept: it bounds the clusters of the whole Apply(), also across the pass-through's fallback; reset per Apply())
             coreInput = null;
             bool ok = apply_checked_whole_once();
@@ -1940,6 +1983,7 @@ namespace gs
             c.MarkLostSurface = false;
             c.RepairLostSurface = false;
             c.MeasureAddedSurface = false;
+            c.WrapSurfaceInputs = false;
             c.LostTriangleIds = new List<int>();
             c.ExactResolveSelfIntersections = new List<int>();
             c.ExactRoundingEdits = new List<Index2i>();
@@ -2040,6 +2084,7 @@ namespace gs
                 ExactKeptOnLoss |= c.ExactKeptOnLoss;
                 filledOpenSpace |= c.filledOpenSpace;
                 ResolvedOpenInput |= c.ResolvedOpenInput;
+                BodiesPutBack += c.BodiesPutBack;
                 if (c.WrapMissingVolumeShare > worstShare || double.IsNaN(worstShare))
                     worstShare = c.WrapMissingVolumeShare;
             }
@@ -3310,6 +3355,15 @@ namespace gs
         internal bool HollowsAskedTwice { get; private set; }
         /// <summary> ResultReason of an Apply() that is false because its result, left in Mesh, fills a hollow space of the input (RefuseFilledHollows) </summary>
         public const string HollowFilled = "a hollow space of the input is filled";
+        /// <summary>
+        /// closed bodies of the input that the last Apply()'s Solidify or wrap had lost or left with holes, eg one with walls thinner than a cell of the grid, and that were put back into its result as the
+        /// input has them, with their hollow spaces (#3513)
+        /// </summary>
+        public int BodiesPutBack { get; private set; }
+        /// <summary> such bodies that could not be put back, as they are not clean or cross the result, and of which more than half is missing in Mesh (Losses.Body) </summary>
+        public int BodiesLost { get; private set; }
+        /// <summary> (tests, benchmarks: an A/B in one build) damaged bodies are neither looked for nor put back </summary>
+        internal bool NoBodiesPutBack;
         /// <summary> walls of hollow spaces of the input that the last Apply()'s repair had filled were put back into its result </summary>
         public bool HollowSpacesPutBack { get; private set; }
         /// <summary>

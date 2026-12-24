@@ -65,8 +65,8 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(240, 5000000)]
         [InlineData(480, 5000000)]
-        [InlineData(240, 24000)]   // (#2478 lever 2: was 30000; the run counts about 28k now, 38k before)
-        [InlineData(240, 20000)]
+        [InlineData(240, 17000)]   // (#2764: was 24000; #2478 lever 2: was 30000)
+        [InlineData(240, 14000)]
         public void ShiftedCylinderUnion_AReversedSearchOrder_GivesTheSameEffortAndMesh(int n, long budget)
         {
             DMesh3[] m = MeshRoundingRepairPartnerListsTests.ShiftedCylinder(n);
@@ -200,7 +200,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3[] m = MeshRoundingRepairPartnerListsTests.ShiftedCylinder(n);
             List<Index2i> plain = HubTests(m, false, budget), reversed = HubTests(m, true, budget);
-            Assert.True(plain.Count > 1000, $"{plain.Count} tests in hub queries");
+            Assert.True(plain.Count > 800, $"{plain.Count} tests in hub queries");
             for (int k = 1; k < plain.Count; ++k)
                 if (plain[k].a == plain[k - 1].a)
                     Assert.True(plain[k].b > plain[k - 1].b, $"query {plain[k].a}: {plain[k - 1].b} before {plain[k].b}");
