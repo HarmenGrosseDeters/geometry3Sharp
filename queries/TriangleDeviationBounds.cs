@@ -648,7 +648,7 @@ namespace g3
         }
 
         // does the triangle t have the edge a -> b in its order?
-        static bool traverses(Index3i t, int a, int b)
+        internal static bool traverses(Index3i t, int a, int b)
         {
             return (t.a == a && t.b == b) || (t.b == a && t.c == b) || (t.c == a && t.a == b);
         }
@@ -979,6 +979,58 @@ namespace g3
                 open = next.ToArray();
             }
             return !failed;
+        }
+
+        // the flat regions of Target for CoveredByFlatRegion (null: none), see PrepareFlatRegions
+        FlatRegions flat;
+        double flatEps = -1;
+        /// <summary> the flat regions of Target found for several users of the same mesh; used where their eps is the one asked for </summary>
+        internal Lazy<FlatRegions> SharedFlatRegions = null;
+        /// <summary> (tests) triangles that a flat region certified </summary>
+        internal long FlatCertified;
+
+        /// <summary>
+        /// finds the flat regions of Target (FlatRegions, #3738) for CoveredByFlatRegion with this eps, once per eps; false if there are none.
+        /// Not thread-safe
+        /// </summary>
+        internal bool PrepareFlatRegions(double eps)
+        {
+            if (flatEps == eps)
+                return flat != null;
+            flat = SharedFlatRegions != null && SharedFlatRegions.Value.Eps == eps ? SharedFlatRegions.Value : FlatRegions.For(Target, eps);
+            flatEps = eps;
+            if (flat.Count == 0) flat = null;       // (flatEps says that they were looked for)
+            return flat != null;
+        }
+
+        /// <summary>
+        /// (after PrepareFlatRegions(eps) answered true) is the triangle (a, b, c) over a flat region of Target and shown by it to be within
+        /// eps? The work is that of the border edges of the region near the triangle, not of all target triangles below it as in IsWithin.
+        /// Yes only where IsWithin with maxDepth says yes too, so asking here first changes no answer: a triangle that is within eps, but too
+        /// large for maxDepth levels to show it, is left to IsWithin. False says nothing
+        /// </summary>
+        internal bool CoveredByFlatRegion(DMeshAABBTree3 spatial, Vector3d a, Vector3d b, Vector3d c, double eps, int maxDepth, QueryCache cache)
+        {
+            double rest = subdivision_rest(a, b, c, maxDepth);
+            if (!(rest < eps))
+                return false;
+            double d; int near;
+            if (query(spatial, (a + b + c) / 3, eps, out d, out near, cache) > eps)
+                return false;
+            if (!flat.Covers(a, b, c, near, eps, rest))
+                return false;
+            System.Threading.Interlocked.Increment(ref FlatCertified);
+            return true;
+        }
+
+        // the distance that IsWithin with maxDepth levels needs beyond the largest distance d of a point of the triangle, to surely say yes: its
+        // smallest pieces are the triangle scaled by 2^-maxDepth, and UpperBound of a piece is at most d + the smaller of its middle side
+        // (from the corner between the two shorter ones) and its covering radius (the rounding of d: FlatRegions.Covers)
+        static double subdivision_rest(Vector3d a, Vector3d b, Vector3d c, int maxDepth)
+        {
+            double e01 = a.Distance(b), e12 = b.Distance(c), e20 = c.Distance(a);
+            double corner = Math.Min(Math.Max(e01, e20), Math.Min(Math.Max(e01, e12), Math.Max(e12, e20)));
+            return Math.Min(corner, covering_radius(e01, e12, e20)) / (1L << Math.Max(0, Math.Min(62, maxDepth)));
         }
 
         long parallelHandoffs;
