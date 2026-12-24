@@ -684,7 +684,7 @@ namespace gs
         /// "solidify", "solidify." + the phases of MeshWindingNumberSolidify, "solidify.check" (cleanness of
         /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap), "solidify.finish" (post-processing a solidify that was
         /// stopped on self-intersections, if the wrap failed) and "clusters" (per-cluster repair in apply_checked_whole, #1930, when it runs). After the stages (#2432): "rest" (from the stages' last phase to their end),
-        /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "result_iou" (ResultVolumeIoU), "nesting" (the check of
+        /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "completion" (SolidifyResolved, LostPartsPutBack: the final checks once more with that step), "result_iou" (ResultVolumeIoU), "nesting" (the check of
         /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea) and "lost_surface" (MarkLostSurface) when they run, and "frame" (the result scaled back from the
         /// working frame). One timer runs through them all: every name without a dot, and "solidify.check", "solidify.finish" and the
         /// "wrap." names, follow each other, so with the time from Apply()'s start to its first phase counted in that phase they add up to
@@ -794,7 +794,7 @@ namespace gs
             // (a tiny extent far from the origin).
             double s = RepairF == null && NoWorkingFrame == false && Mesh.TriangleCount > 0 && repair_settings_allow_frame() ? MeshRepairMetrics.unit_scale_for_mesh(Mesh, false, 0, 0) : 1;
             if (s == 1)
-                return apply_reported();
+                return apply_or_complete();
             frameScale = s;
             double roundingAbsolute = RoundingAbsoluteTolerance;
             DMesh3 callersMesh = Mesh;
@@ -802,7 +802,7 @@ namespace gs
             RoundingAbsoluteTolerance = roundingAbsolute * s;
             bool ok = false;
             try {
-                ok = apply_reported();
+                ok = apply_or_complete();
             } finally {
                 RoundingAbsoluteTolerance = roundingAbsolute;
                 map_back(1 / s, callersMesh);
@@ -1128,20 +1128,6 @@ namespace gs
         // (MeshRobustRepairLoss). Only else the full reading runs, on a copy, and its result is taken if it is the better one
         bool apply_reported()
         {
-            DMesh3 lossInput = RepairLostSurface || MeasureAddedSurface ? new DMesh3(Mesh) : null;
-            bool ok = apply_keeping_resolves();
-            if (ok && RepairLostSurface)
-                repair_lost_surface(lossInput);     // (a cancel ends the attempts only: the first result is complete)
-            if (MeasureAddedSurface && ResultPath != ResultPaths.None && CancelF() == false) {
-                AddedSurfaceShare = added_surface_share(lossInput, Mesh, AddedSurfaceTolerance * MeshRepairMetrics.TriangleBounds(lossInput).DiagonalLength);
-                end_phase("added_surface");
-            }
-            return ok;
-        }
-
-        // (the attempts of RepairLostSurface run after it, each with its own resolves)
-        bool apply_keeping_resolves()
-        {
             if (resolves != null || DisableApplyCacheOnThisThread)
                 return apply_readings();
             resolves = new MeshRobustRepairResolves();
@@ -1206,6 +1192,7 @@ namespace gs
                 : ok && c.lacksInsideOut && MeshRobustRepairLoss.RefusalStands(MeshRobustRepairLoss.Solid(given, Mesh, true, false));
             foreach (var kv in c.PhaseMilliseconds)
                 add_phase("full_" + kv.Key, kv.Value);
+            secondRefused = again ? null : c;
             if (take == false) {
                 RetryCountedWork += c.counted_work();
                 return ok;
@@ -1371,7 +1358,7 @@ namespace gs
             if (nested > 0 && nestedUnion != null)
                 applyCache?.StoreOrientedCopy(givenWelded ?? Mesh, nestedUnion);
             end_phase("pre_nesting_refs");
-            bool ok = apply_checked();
+            bool ok = completing != null ? take_refused() : apply_checked();
             // (#2432) the time after the stages' last phase, then the final checks, each a phase of its own when it runs
             end_phase("rest");
             if (ok == false && parts != null)
@@ -1380,7 +1367,7 @@ namespace gs
             MeshRobustRepairHollows.Counts? hollowCounts = null;
             // (#3248) the walls of the hollow spaces that the result fills are put back, before the check for lost parts, which asks for pieces of them too
             if (ok && hollowReading != null && NoHollowsPutBack == false) {
-                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF, out MeshRobustRepairHollows.Counts before);
+                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF, out MeshRobustRepairHollows.Counts before, RepairsAWall);
                 if (withWalls == null)
                     hollowCounts = before;      // (the same result: not asked again)
                 HollowSpacesPutBack = withWalls != null;
@@ -1388,6 +1375,11 @@ namespace gs
                 // (a cancel during the step is a cancel: false, as in every stage; the result stays in Mesh)
                 ok = CancelF() == false;
                 end_phase("hollows");
+            }
+            if (ok && completing != null) {
+                if (parts != null)
+                    put_back_lost_parts(parts, partsInput, partKind);
+                ok = CancelF() == false && (farPartInput == null || final_lost_part(farPartInput, Mesh) == false);
             }
             MeshRobustRepairLostParts.Part lost = ok ? MeshRobustRepairLostParts.FirstLost(parts, Mesh) : null;
             // (the wall of a gap at rounding level is no lost part: such a gap is counted, not refused. The reading does not have it where the weld has joined its two sides)
@@ -2224,8 +2216,9 @@ namespace gs
         void reset_outputs()
         {
             WrapAlphaEscalation = 1;
+            UsedSolidify = SolidifyResolved = false;
+            LostPartsPutBack = 0;
             WrapMissingVolumeShare = double.NaN;
-            UsedSolidify = false;
             ResultReason = "not repaired";
             UsedInput = false;
             AcceptedAsGiven = false;
@@ -2439,7 +2432,7 @@ namespace gs
             // open pieces that are no separate parts: its tolerances stay relative to the whole)
             farParts = disparity && BypassEarlyLostPartChecks == false && input.IsClosed() && few_parts(input);
             if (MinVolumeIoU > 0 && disparity)
-                lostPartInput = input;
+                farPartInput = lostPartInput = input;
             // the share of the scene's diagonal that its largest part has (1: one part): the lengths by which the cleanups may move or remove surface
             // are fractions of the part, not of the empty space between parts
             double wholeDiagonal = MeshRepairMetrics.TriangleBounds(input).DiagonalLength, partDiagonal = MeshRepairMetrics.LargestPartDiagonal(input);
@@ -2676,6 +2669,7 @@ namespace gs
             string guardSkipped = "no volume checks";
             MeshRobustRepairSolidifyGuard.Input solidifyParts = MinVolumeIoU > 0 ? MeshRobustRepairSolidifyGuard.Parts(solidifyFrom, out guardSkipped) : null;
             PartGuardSkipped = guardSkipped;
+            guardParts = solidifyParts;
             bool solidifyCoarse = solidified && solidify_too_coarse(solidifyParts);
             end_phase("solidify.check");
             if (SolidifyReason != "" && AlphaWrapFallback) {
@@ -3234,8 +3228,10 @@ namespace gs
         /// false: reported only (HollowSpacesFilled), eg where only the outside counts
         /// </summary>
         public bool RefuseFilledHollows = true;
-        /// <summary> (tests, benchmarks: an A/B in one build) the walls are not put back </summary>
+        /// <summary> the walls are not put back (the repair of a wall inside a wall; tests, benchmarks: an A/B in one build) </summary>
         internal bool NoHollowsPutBack;
+        /// <summary> the input is the wall of a hollow space of another repair: the repairs of the walls in it put back none, so that the chain ends (#3248) </summary>
+        internal bool RepairsAWall;
         /// <summary> (tests) the check of the hollow spaces, up to half of the time of a repair with 1000 inner shells, did not take over what the put back had found </summary>
         internal bool HollowsAskedTwice { get; private set; }
         /// <summary> ResultReason of an Apply() that is false because its result, left in Mesh, fills a hollow space of the input (RefuseFilledHollows) </summary>
@@ -4870,7 +4866,9 @@ namespace gs
             long windingSize = winding.UseDirectSum ? winding.TriangleCount : winding.BoundaryCount;
             bool faceFirst = flat.Count * windingSize >= 16L * input.TriangleCount;
             DMeshAABBTree3 tree = null;
-            var windingAt = faceFirst ? new Dictionary<(long, long, long), double>() : null;
+            // (with that many queries the two caches of the fast sum pay: 538 s to 10 s on a file of 181,000 loose triangles. Its answers are those of the full sum)
+            var solidWinding = new SolidBooleanPipeline.ResultCheck.WindingNumber(solidTree, faceFirst ? SolidBooleanPipeline.ResultCheck.WindingNumber.FastTerms : int.MaxValue);
+            var windingAt = faceFirst ? new Dictionary<(long, long, long), int>() : null;
             List<int> leaveOut = null;
             foreach (int c in flat) {
                 int[] tris = comps.Components[c].Indices;
@@ -4878,10 +4876,10 @@ namespace gs
                     tree = tree ?? new DMeshAABBTree3(input, true);
                     if (bounds_other_components(input, tris, c, componentOf, tree))
                         continue;
-                    if (crosses_solid(input, tris, solidTree, windingAt) == false)
+                    if (crosses_solid(input, tris, solidWinding, windingAt) == false)
                         continue;
                 } else {
-                    if (crosses_solid(input, tris, solidTree, null) == false)
+                    if (crosses_solid(input, tris, solidWinding, null) == false)
                         continue;
                     tree = tree ?? new DMeshAABBTree3(input, true);
                     if (bounds_other_components(input, tris, c, componentOf, tree))
@@ -4901,9 +4899,9 @@ namespace gs
         // the face-of-a-solid condition)
         [ThreadStatic] internal static long WindingQueriesOfFlatSheets;
 
-        // whether the component tris has a vertex inside the solid of solidTree (winding number above 0.75) and one outside (below 0.25); the
-        // winding numbers are kept in windingAt by position, if given
-        static bool crosses_solid(DMesh3 input, int[] tris, DMeshAABBTree3 solidTree, Dictionary<(long, long, long), double> windingAt)
+        // whether the component tris has a vertex inside solid (winding number above 0.75) and one outside (below 0.25); the
+        // side of a position is kept in windingAt, if given
+        static bool crosses_solid(DMesh3 input, int[] tris, SolidBooleanPipeline.ResultCheck.WindingNumber solid, Dictionary<(long, long, long), int> windingAt)
         {
             bool inside = false, outside = false;
             var seen = new HashSet<int>();
@@ -4915,15 +4913,15 @@ namespace gs
                     Vector3d p = input.GetVertex(tv[k]);
                     // (by the bits of the coordinates: -0 and +0 are two positions here; no cache: each position is queried)
                     var key = (BitConverter.DoubleToInt64Bits(p.x), BitConverter.DoubleToInt64Bits(p.y), BitConverter.DoubleToInt64Bits(p.z));
-                    double w;
-                    if (windingAt == null || windingAt.TryGetValue(key, out w) == false) {
+                    int side;
+                    if (windingAt == null || windingAt.TryGetValue(key, out side) == false) {
                         ++WindingQueriesOfFlatSheets;
-                        w = solidTree.WindingNumber(p);
+                        side = solid.Side(p, 0.25, 0.75);
                         if (windingAt != null)
-                            windingAt[key] = w;
+                            windingAt[key] = side;
                     }
-                    inside |= w > 0.75;
-                    outside |= w < 0.25;
+                    inside |= side > 0;
+                    outside |= side < 0;
                     if (inside && outside)
                         return true;
                 }
@@ -5043,7 +5041,8 @@ namespace gs
             comps.FindConnectedT();
             var b = new CapBuffers();
             var plans = new List<CapPlan>();
-            DMeshAABBTree3 solidTree = null, meshTree = null;
+            SolidBooleanPipeline.ResultCheck.WindingNumber solidWinding = null;
+            DMeshAABBTree3 meshTree = null;
             int[] componentOf = null;
             bool[] openComponent = null;
             for (int c = 0; c < comps.Count; ++c) {
@@ -5051,7 +5050,7 @@ namespace gs
                 if (CappedZeroVolume(mesh, tris, b) || BoundaryLoops(mesh, tris, b) == false || only_triangle_loops(b))
                     continue;
                 // (only a sheet that crosses the solid of the closed components: the resolve unions its cap with them)
-                if (solidTree == null) {
+                if (solidWinding == null) {
                     var solid = new DMesh3();
                     var map = new Dictionary<int, int>();
                     Func<int, int> id = v => {
@@ -5067,9 +5066,10 @@ namespace gs
                             }
                     if (solid.TriangleCount == 0)
                         return 0;
-                    solidTree = new DMeshAABBTree3(solid, true);
+                    // (closed parts: one ray for each query)
+                    solidWinding = new SolidBooleanPipeline.ResultCheck.WindingNumber(solid, int.MaxValue);
                 }
-                if (crosses_solid(mesh, tris, solidTree, null) == false)
+                if (crosses_solid(mesh, tris, solidWinding, null) == false)
                     continue;
                 // (a boundary vertex on another open component: a patch of a solid stored apart (two hemispheres, a tube and its end disks),
                 // which the repair stage's weld and crack repair join; the cap would close it on its own)

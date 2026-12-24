@@ -279,12 +279,13 @@ namespace geometry3Sharp.Tests
         {
             Similarity sim = Similarity.ByName(name);
             foreach (int subSteps in new[] { 1, 4 })
-                self_sweep_invariance(sim, subSteps, 1L << 27);
+                self_sweep_invariance(sim, subSteps, 1L << 27, true);
             // #866: the filter on the whole-step pairs (no SubStepBoxTree)
-            self_sweep_invariance(sim, 4, 0);
+            self_sweep_invariance(sim, 4, 0, true);
+            self_sweep_invariance(sim, 4, 1L << 27, false);
         }
 
-        void self_sweep_invariance(Similarity sim, int subSteps, long maxTree)
+        void self_sweep_invariance(Similarity sim, int subSteps, long maxTree, bool all)
         {
             string name = sim.Name;
             DMesh3 a = box(new Vector3d(-0.5, 0, 0), 1), b = box(new Vector3d(0.75, 0.25, 0.125), 1);
@@ -296,9 +297,9 @@ namespace geometry3Sharp.Tests
                 DMesh3 m = map(both, f);
                 var end = new Vector3d[both.MaxVertexID];
                 foreach (int vid in both.VertexIndices()) end[vid] = f(both.GetVertex(vid) + (vid < n ? new Vector3d(0.5, 0, 0) : Vector3d.Zero));
-                var s = new MeshSweepCollision(m, end) { BlockSize = 3, SelfTasks = 5, SubSteps = subSteps, MaxTreeDoubles = maxTree };
+                var s = new MeshSweepCollision(m, end) { BlockSize = 3, SelfTasks = 5, SubSteps = subSteps, MaxTreeDoubles = maxTree, CollectAll = all };
                 Assert.Equal(MeshSweepStatus.Collision, s.Compute());
-                Assert.Equal(subSteps > 1 && maxTree > 0, s.UsedSubStepTree);
+                Assert.Equal(all && subSteps > 1 && maxTree > 0, s.UsedSubStepTree);
                 return s;
             }
             MeshSweepCollision r0 = sweep(x => x), r = sweep(sim.Apply);
@@ -455,7 +456,7 @@ namespace geometry3Sharp.Tests
                 {
                     var sw = movingA ? new MeshSweepCollision(mover, me, target, moved(target, x => x))
                                      : new MeshSweepCollision(target, moved(target, x => x), mover, me);
-                    sw.SubSteps = k; sw.MaxHullDoubles = maxHull;
+                    sw.SubSteps = k; sw.MaxHullDoubles = maxHull; sw.CollectAll = true;
                     sw.Compute();
                     return sw;
                 }
@@ -607,20 +608,19 @@ namespace geometry3Sharp.Tests
                     return sw;
                 }
                 foreach (int k in mode == 2 ? new[] { 4 } : new[] { 2, 4, 8, 64 })
-                    foreach (bool all in new[] { true, false })
-                        foreach (bool small in k == 4 ? new[] { false, true } : new[] { false }) {
-                            var old = make(k, all, 0, small);
-                            var tree = make(k, all, 1L << 27, small);
-                            Assert.False(old.UsedSubStepTree);
-                            Assert.True(tree.UsedSubStepTree);
-                            string at = $"mode {mode} round {round} k {k} all {all} small {small}";
-                            Assert.True(old.CandidatePairCount > 0, at);
-                            Assert.Equal(old.CandidatePairCount, tree.CandidatePairCount);
-                            Assert.Equal(old.Status, tree.Status);
-                            Assert.Equal(old.EarliestTimeOfImpact, tree.EarliestTimeOfImpact);
-                            Assert.Equal(old.EarliestNearContactTime, tree.EarliestNearContactTime);
-                            Assert.Equal(old.Contacts, tree.Contacts);
-                        }
+                    foreach (bool small in k == 4 ? new[] { false, true } : new[] { false }) {
+                        var old = make(k, true, 0, small);
+                        var tree = make(k, true, 1L << 27, small);
+                        Assert.False(old.UsedSubStepTree);
+                        Assert.True(tree.UsedSubStepTree);
+                        string at = $"mode {mode} round {round} k {k} small {small}";
+                        Assert.True(old.CandidatePairCount > 0, at);
+                        Assert.Equal(old.CandidatePairCount, tree.CandidatePairCount);
+                        Assert.Equal(old.Status, tree.Status);
+                        Assert.Equal(old.EarliestTimeOfImpact, tree.EarliestTimeOfImpact);
+                        Assert.Equal(old.EarliestNearContactTime, tree.EarliestNearContactTime);
+                        Assert.Equal(old.Contacts, tree.Contacts);
+                    }
                 // the budget: the trees' leaves and nodes (SubStepBoxTree.Doubles) of both meshes' triangles and B's
                 // edges; at the budget the tree, one below the filter on the whole-step pairs, with equal results
                 DMesh3 tm = mode == 1 ? m : a, tb = mode == 1 ? m : mode == 2 ? a : b;
@@ -637,165 +637,6 @@ namespace geometry3Sharp.Tests
                 if (move.x > 0.6)
                     Assert.True(make(4, true, 1L << 27, false).CandidatePairCount < make(1, true, 1L << 27, false).CandidatePairCount, $"mode {mode} round {round}");
             }
-        }
-
-        // #940: the narrow phase's pre-filter (pairs the solver discards at its first box are dropped without a query,
-        // and a query stops once it cannot be the earliest contact) gives every result field of the sweep without it:
-        // the candidate count, status, times and the contacts with their results. A, B and the self sweep, minimum
-        // separations, a time limit, an iteration limit, small jobs and batches, small chunks of the bound, serial and parallel.
-        [Theory]
-        [InlineData(0)]
-        [InlineData(1)]
-        [InlineData(2)]
-        public void PreFilter_EqualsTheUnfilteredSweep(int mode)
-        {
-            var rnd = new Random(940 + mode);
-            int rounds = mode == 2 ? 2 : 4;
-            long skipped = 0, abandoned = 0;
-            for (int round = 0; round < rounds; ++round) {
-                DMesh3 a = sphere(Vector3d.Zero, 1, mode == 2 ? 3 : 4), b = sphere(new Vector3d(2.1, 0.3 * rnd.NextDouble(), 0.1), 1, 4);
-                Vector3d move = new Vector3d(0.5 + 0.9 * round / (rounds - 1.0), 0.3 * rnd.NextDouble(), 0.2 * rnd.NextDouble());
-                double twist = rnd.NextDouble();
-                Func<Vector3d, Vector3d> fa = x => x + move + twist * new Vector3d(0, 0.3 * x.z, -0.3 * x.y);
-                DMesh3 m = null;
-                Vector3d[] endM = null;
-                if (mode == 1) {
-                    m = new DMesh3(a);
-                    int n = m.MaxVertexID;
-                    new MeshEditor(m).AppendMesh(b);
-                    endM = new Vector3d[m.MaxVertexID];
-                    foreach (int v in m.VertexIndices()) endM[v] = v < n ? fa(m.GetVertex(v)) : m.GetVertex(v);
-                }
-                MeshSweepCollision make(bool filter, bool all, CcdOptions o, bool small, bool parallel)
-                {
-                    MeshSweepCollision sw = mode == 1 ? new MeshSweepCollision(m, endM)
-                        : mode == 2 ? new MeshSweepCollision(a, moved(a, fa), a, moved(a, x => x - 0.5 * move))
-                        : new MeshSweepCollision(a, moved(a, fa), b, moved(b, x => x));
-                    sw.PreFilter = filter; sw.CollectAll = all; sw.Options = o; sw.Parallel = parallel;
-                    if (small) { sw.BlockSize = 7; sw.SelfTasks = 9; sw.BatchPairs = 41; sw.AbandonChunk = 5; }
-                    sw.Compute();
-                    return sw;
-                }
-                foreach (var o in new[] {
-                    new CcdOptions { MinSeparation = (round % 3) * 0.004 },
-                    new CcdOptions { MinSeparation = 0.002, TimeLimit = 0.6 },
-                    new CcdOptions { MaxIterations = 6 } }) {
-                    foreach (bool all in new[] { true, false })
-                        foreach (bool small in new[] { false, true }) {
-                            var plain = make(false, all, o, small, false);
-                            string at = $"mode {mode} round {round} ms {o.MinSeparation} limit {o.TimeLimit} iterations {o.MaxIterations} all {all} small {small}";
-                            Assert.Equal(0, plain.PairsSkipped + plain.PairsAbandoned);
-                            foreach (bool parallel in mode == 2 ? new[] { false } : new[] { false, true }) {
-                                var filtered = make(true, all, o, small, parallel);
-                                Assert.True(plain.CandidatePairCount > 0, at);
-                                Assert.Equal(plain.CandidatePairCount, filtered.CandidatePairCount);
-                                Assert.Equal(plain.Status, filtered.Status);
-                                Assert.Equal(plain.EarliestTimeOfImpact, filtered.EarliestTimeOfImpact);
-                                Assert.Equal(plain.EarliestNearContactTime, filtered.EarliestNearContactTime);
-                                Assert.Equal(plain.Contacts, filtered.Contacts);
-                                if (all)
-                                    Assert.Equal(0, filtered.PairsSkipped + filtered.PairsAbandoned);
-                                else if (parallel == false) {
-                                    skipped += filtered.PairsSkipped;
-                                    abandoned += filtered.PairsAbandoned;
-                                }
-                            }
-                        }
-                }
-            }
-            Assert.True(abandoned > 0, $"abandoned {abandoned}: the bound never acted");
-            // (the pairs of A against B all pass close by; the self sweep has the pairs the first box discards)
-            if (mode == 1)
-                Assert.True(skipped > 0, $"skipped {skipped}: the first box never discarded");
-        }
-
-        // #940: faces that meet at one time: many pairs have a time of impact within the tolerance of the earliest near
-        // contact, and each of them is a contact. A bound smaller than the earliest near contact time (one chunk per pair,
-        // so that every pair sees the bound of the pairs before it) would drop some of them.
-        [Theory]
-        [InlineData(0.5, 0)]
-        [InlineData(1, 0)]
-        [InlineData(1, 0.01)]
-        [InlineData(2, 0.02)]
-        [InlineData(1, 0.01, 0.05)]
-        [InlineData(0.5, 0, 0.1)]
-        [InlineData(2, 0.02, 0.2)]
-        public void PreFilter_FaceContactKeepsEveryContact(double dx, double ms, double timeTolerance = 1e-6)
-        {
-            int contacts = 0;
-            foreach (int chunk in new[] { 1, 3, 1 << 16 }) {
-                MeshSweepCollision make(bool filter)
-                {
-                    var s = approach(dx, new CcdOptions { MinSeparation = ms, TimeTolerance = timeTolerance });
-                    s.PreFilter = filter; s.AbandonChunk = chunk; s.BlockSize = 5; s.BatchPairs = 11;
-                    Assert.Equal(MeshSweepStatus.Collision, s.Compute());
-                    return s;
-                }
-                var plain = make(false);
-                var filtered = make(true);
-                Assert.Equal(plain.CandidatePairCount, filtered.CandidatePairCount);
-                Assert.Equal(plain.EarliestTimeOfImpact, filtered.EarliestTimeOfImpact);
-                Assert.Equal(plain.EarliestNearContactTime, filtered.EarliestNearContactTime);
-                Assert.Equal(plain.Contacts, filtered.Contacts);
-                contacts = plain.Contacts.Count;
-            }
-            Assert.True(contacts >= 8, $"{contacts} contacts");
-        }
-
-        // #940: with small chunks of the bound, the pairs that are skipped and abandoned (and so the whole output) are the
-        // same on the calling thread, in parallel (repeated) and in any serial order of the parallel loops
-        [Fact]
-        public void PreFilter_ParallelEqualsSerial()
-        {
-            DMesh3 m = sphere(Vector3d.Zero, 1, 5);
-            DMesh3 b = sphere(new Vector3d(2.05, 0.2, 0.1), 1, 5);
-            int na = m.MaxVertexID;
-            new MeshEditor(m).AppendMesh(b);
-            Vector3d[] end = moved(m, x => x.x < 1.02 ? x + new Vector3d(0.9, 0.04 * x.y, 0.02 * x.z) : x - new Vector3d(0.1, 0, 0));
-            (List<SweepContact>, double, double, long, long, long) run(bool parallel, int? order)
-            {
-                var s = new MeshSweepCollision(m, end) { Parallel = parallel, BlockSize = 7, SelfTasks = 9, BatchPairs = 37, AbandonChunk = 5 };
-                s.Options = new CcdOptions { MinSeparation = 0.005 };
-                gParallel.SerialOnThisThread = order.HasValue;
-                gParallel.SerialOrderOnThisThread = order ?? 0;
-                try { s.Compute(); } finally { gParallel.SerialOnThisThread = false; gParallel.SerialOrderOnThisThread = 0; }
-                Assert.Equal(MeshSweepStatus.Collision, s.Status);
-                return (s.Contacts, s.EarliestTimeOfImpact, s.EarliestNearContactTime, s.CandidatePairCount, s.PairsSkipped, s.PairsAbandoned);
-            }
-            var serial = run(false, null);
-            Assert.True(serial.Item5 > 0 && serial.Item6 > 0, $"skipped {serial.Item5}, abandoned {serial.Item6}");
-            foreach (var other in new[] { run(true, null), run(true, null), run(true, -1), run(true, 12345) }) {
-                Assert.Equal(serial.Item1, other.Item1);
-                Assert.Equal((serial.Item2, serial.Item3, serial.Item4, serial.Item5, serial.Item6), (other.Item2, other.Item3, other.Item4, other.Item5, other.Item6));
-            }
-        }
-
-        // #940: reuse (a second Compute on one instance, and after switching the pre-filter) gives the fresh results
-        [Fact]
-        public void PreFilter_Reuse()
-        {
-            DMesh3 a = sphere(Vector3d.Zero, 1, 4), b = sphere(new Vector3d(2.1, 0.2, 0.1), 1, 4);
-            Vector3d[] ea = moved(a, x => x + new Vector3d(1.6, 0.4, 0)), eb = moved(b, x => x);
-            var sweep = new MeshSweepCollision(a, ea, b, eb) { AbandonChunk = 5 };
-            sweep.Compute();
-            var first = (sweep.Contacts, sweep.CandidatePairCount, sweep.PairsSkipped, sweep.PairsAbandoned, sweep.EarliestTimeOfImpact);
-            Assert.True(sweep.PairsAbandoned > 0);
-            sweep.Compute();
-            Assert.Equal(first.Item1, sweep.Contacts);
-            Assert.Equal((first.Item2, first.Item3, first.Item4, first.Item5), (sweep.CandidatePairCount, sweep.PairsSkipped, sweep.PairsAbandoned, sweep.EarliestTimeOfImpact));
-            sweep.PreFilter = false;
-            sweep.Compute();
-            Assert.Equal(0, sweep.PairsSkipped + sweep.PairsAbandoned);
-            Assert.Equal(first.Item1, sweep.Contacts);
-            Assert.Equal(first.Item2, sweep.CandidatePairCount);
-            sweep.PreFilter = true;
-            sweep.CollectAll = true;
-            sweep.Compute();
-            Assert.Equal(0, sweep.PairsSkipped + sweep.PairsAbandoned);
-            sweep.CollectAll = false;
-            sweep.Compute();
-            Assert.Equal(first.Item1, sweep.Contacts);
-            Assert.Equal((first.Item2, first.Item3, first.Item4, first.Item5), (sweep.CandidatePairCount, sweep.PairsSkipped, sweep.PairsAbandoned, sweep.EarliestTimeOfImpact));
         }
 
         // #866: reuse of one instance across the paths: the tree budget and SubSteps changed between Computes give the

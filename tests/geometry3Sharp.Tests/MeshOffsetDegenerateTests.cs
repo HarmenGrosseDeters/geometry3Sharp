@@ -132,6 +132,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshOffset.Status.Success, single.ResultStatus);
             Assert.Contains("degenerate", MeshRobustRepair.NotCleanReason(single.Result));
             Assert.False(single.SelfIntersectionFree, "the flag promises a clean solid");
+            Assert.False(single.BandCertified, "nor is it certified");
 
             var retried = new MeshOffset(new DMesh3(input), d) { RelativeCellSize = 0.5, UseAreaFloor = false };
             retried.Compute();

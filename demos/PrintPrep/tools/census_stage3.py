@@ -69,7 +69,9 @@ def by_skin(r, keys=WRAPPED + HIDDEN):
 
 
 def in_c(r, flat_side, skins=WRAPPED + HIDDEN):
-    return any(r.get(k) for k in CORRECTED) or by_skin(r, skins) or bool(flat_side and r.get("printable_flat_cap"))
+    # (a repaired part that lacks only hidden surface: no pass by the rule before 2026-12-22, like such a skin)
+    hidden_gone = skins != WRAPPED and r.get("printable_hidden_gone")
+    return any(r.get(k) for k in CORRECTED) or by_skin(r, skins) or bool(hidden_gone) or bool(flat_side and r.get("printable_flat_cap"))
 
 
 def solids_lines(records, missing, rate):
