@@ -174,18 +174,19 @@ static class Program
                     ok = p.Compute(); result = p.Result; status = p.Status + " " + p.Report.ResultKind;
                     o["clean"] = p.Report.Clean || p.Report.OnlyContacts || p.Report.ResultKind == SolidBooleanResultKind.EmptyExact;
                     if (path == "pipeline_refusal") {
-                        o["check_ms"] = 0.0;
                         o["not_confirmed"] = p.Report.RepairVolumeNotConfirmed;
                         o["repaired"] = p.Report.RepairedInputs.Select(r => "AB"[r.Index] + " " + r.RepairPath + " iou " + r.VolumeIoU.ToString("G4") + " " + r.TrianglesBefore + ">" + r.TrianglesAfter + " v " + r.VolumeBefore.ToString("G5") + ">" + r.VolumeAfter.ToString("G5") + " a " + r.AreaBefore.ToString("G5") + ">" + r.AreaAfter.ToString("G5")).ToArray();
                         var step = p.Report.Route.LastOrDefault(r => r.Name == "RepairOnRefusal");
                         if (step != null) { o["step"] = step.Reason.Split(':')[0]; if (!ok) { string sf = NoCoordinates(step.Change); o["step_failed"] = sf.Length > 300 ? sf.Substring(0, 300) : sf; } }
                         o["steps"] = p.Report.Route.Select(r => r.Name);
+                        o["doubled"] = p.Report.DoubledInputs.Select(d => "AB"[d.Index] + " parts " + d.Parts + " open " + d.OpenParts + " nested " + d.NestedParts + " triangles " + d.Triangles + " v " + d.Volume.ToString("G4"));
                         o["lost_parts"] = p.Report.RepairLostParts;
                         o["open_lost"] = p.Report.RepairedInputs.Select(r => r.OpenPartsLost).ToArray();
                         o["result_error"] = p.Report.RepairResultError is double re && double.IsFinite(re) ? Math.Round(re, 5) : null;
                         // (registration on #1786, U2: a refusal names the input and the reason)
                         if (!ok) { string er = NoCoordinates(p.Error ?? ""); o["error"] = er.Length > 200 ? er.Substring(0, 200) : er; }
                         o["repair_ms"] = p.Report.RepairMilliseconds;
+                        o["check_ms"] = sw.ElapsedMilliseconds - p.Report.RepairMilliseconds - p.Report.BooleanMilliseconds;     // (an upper bound: all but repair and boolean)
                     }
                 } else {
                     var b = new ExactMeshBoolean(A, B, op);
