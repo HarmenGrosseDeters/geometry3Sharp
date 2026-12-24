@@ -155,6 +155,34 @@ namespace geometry3Sharp.Tests
         }
 
         // the tree follows its mesh and its settings
+        [Theory]
+        [InlineData("box")]
+        [InlineData("damaged")]
+        [InlineData("many")]
+        public void ADifference_ComparesAsWithTheWindingNumber(string shape)
+        {
+            DMesh3 m = Shape(shape);
+            DMeshAABBTree3 tree = Asked(m, 1.5);
+            var rnd = new Random(5);
+            foreach (Vector3d p in Points(m, 1200, 11)) {
+                double w = tree.FastWindingNumber(p);
+                // a difference on a threshold, next to it on either side, and anywhere
+                foreach (double less in new[] { w - 0.25, w - 0.75, BitIncrement(w - 0.75), -BitIncrement(-(w - 0.25)), 2 * rnd.NextDouble() - 1, 0 })
+                    foreach (double t in new[] { 0.25, w }) {
+                        double q = tree.FastWindingBetween(p, 0.75, t, less);
+                        foreach (double at in new[] { 0.75, t }) {
+                            Assert.Equal(w.CompareTo(at), q.CompareTo(at));
+                            Assert.Equal((w - less).CompareTo(at), (q - less).CompareTo(at));
+                        }
+                    }
+            }
+        }
+        static double BitIncrement(double x)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            return x == 0 ? double.Epsilon : BitConverter.Int64BitsToDouble(x > 0 ? bits + 1 : bits - 1);
+        }
+
         [Fact]
         public void AfterAChange_TheNewMeshAndSettingsCount()
         {

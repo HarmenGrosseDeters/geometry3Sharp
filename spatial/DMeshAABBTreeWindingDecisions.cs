@@ -32,6 +32,21 @@ namespace g3
             return FastWindingNumber(p);
         }
 
+        /// <summary>
+        /// a number that compares with t and t2 as FastWindingNumber(p) does, and that minus less compares with them as FastWindingNumber(p) - less does. For comparisons only
+        /// </summary>
+        internal double FastWindingBetween(Vector3d p, double t, double t2, double less)
+        {
+#if NET8_0_OR_GREATER
+            double w = decided_winding(ref p, out double error);
+            // (the difference is rounded, by less than 1e-15 of its terms)
+            error += 1e-15 * (Math.Abs(w) + Math.Abs(less) + 1);
+            if (error < double.PositiveInfinity && Math.Abs(w - t) > error && Math.Abs(w - t2) > error && Math.Abs(w - less - t) > error && Math.Abs(w - less - t2) > error)
+                return w;
+#endif
+            return FastWindingNumber(p);
+        }
+
         /// <summary> (float)FastWindingNumber(p), bit for bit </summary>
         internal float FastWindingFloat(Vector3d p)
         {
