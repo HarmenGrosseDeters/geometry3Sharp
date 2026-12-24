@@ -485,6 +485,30 @@ namespace gs
         /// </summary>
         public DMesh3 Reduce(DMesh3 m, double maxError)
         {
+            DMesh3 reduced = reduce_once(m, maxError);
+            if (UseLocalizedReplay == false || CancelF() || parts_moved(m, reduced, Configure) == false)
+                return reduced;
+            // (issue 3698: with the replay the slabs are only tested for crossings at their end. A small part that the surface jumped over, or crossed and
+            // left again, is then on its other side: once more with every collapse checked)
+            UseLocalizedReplay = false;
+            try {
+                PartRedos++;
+                return reduce_once(m, maxError);
+            } finally {
+                UseLocalizedReplay = true;
+            }
+        }
+
+        /// <summary> (tests) reductions done again (Reduce) or given up (RetrySlabs) because the localized replay left a part on another side of the surface </summary>
+        internal int PartRedos;
+
+        bool parts_moved(DMesh3 before, DMesh3 after, Action<Reducer> config)
+        {
+            return config_prevents_si(config) && ShellNesting.Of(after).SameCountsAs(ShellNesting.Of(before)) == false;
+        }
+
+        DMesh3 reduce_once(DMesh3 m, double maxError)
+        {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             m = new DMesh3(m, true);
             // Reducer.MaxDeviation from the mesh given, for every region and the last pass: by default each Reducer would
@@ -708,11 +732,22 @@ namespace gs
         /// Localized retry (#2226 B2): re-reduces only the Round-0 slabs marked in badSlabs (sub-partitioning each bad
         /// slab in parallel across cores when few slabs failed), reuses Pass-1 Round-1 shifted submeshes strictly
         /// outside the dirty region when snap1 is available, and localizes the serial last pass to the padded bad
-        /// region. Returns null if a shifted round cannot keep slabs apart (caller falls back to full-mesh Reduce).
+        /// region. Returns null if a shifted round cannot keep slabs apart, or if the localized replay left a part on another side of the surface
+        /// (caller falls back to full-mesh Reduce).
         /// Deterministic: independent of MaxThreads (MaxThreads == 1 equals parallel bit for bit).
         /// </summary>
         internal DMesh3 RetrySlabs(Round0Snapshot snap, Round0Snapshot snap1, bool[] badSlabs, AxisAlignedBox3d badBox,
             double pad, Action<Reducer> retryConfigure, Action<Reducer> cleanConfigure, bool pinCleanInLastPass = false)
+        {
+            DMesh3 reduced = retry_slabs_once(snap, snap1, badSlabs, badBox, pad, retryConfigure, cleanConfigure, pinCleanInLastPass);
+            if (reduced == null || UseLocalizedReplay == false || parts_moved(snap.Input, reduced, retryConfigure) == false)
+                return reduced;
+            PartRedos++;
+            return null;
+        }
+
+        DMesh3 retry_slabs_once(Round0Snapshot snap, Round0Snapshot snap1, bool[] badSlabs, AxisAlignedBox3d badBox,
+            double pad, Action<Reducer> retryConfigure, Action<Reducer> cleanConfigure, bool pinCleanInLastPass)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             if (!(pad >= 0)) pad = 0;
