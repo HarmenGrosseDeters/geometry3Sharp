@@ -574,6 +574,159 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
         }
 
+        static DMesh3 GridBox(Vector3d c, double half, int cells, bool inward = false)
+        {
+            DMesh3 m = new GridBox3Generator() { Box = new Box3d(c, half * Vector3d.One), EdgeVertices = cells + 1, NoSharedVertices = false }.Generate().MakeDMesh();
+            if ((Volume(m) < 0) != inward)
+                m.ReverseOrientation();
+            return m;
+        }
+        static DMesh3 UprightSheet(double x0, double x1, double y, double z0, double z1)
+        {
+            var m = new DMesh3();
+            int a = m.AppendVertex(new Vector3d(x0, y, z0)), b = m.AppendVertex(new Vector3d(x1, y, z0)), c = m.AppendVertex(new Vector3d(x1, y, z1)), d = m.AppendVertex(new Vector3d(x0, y, z1));
+            m.AppendTriangle(a, b, c);
+            m.AppendTriangle(a, c, d);
+            return m;
+        }
+        static DMesh3 Without(DMesh3 m, Func<int, bool> gone)
+        {
+            foreach (int t in m.TriangleIndices().Where(gone).ToList())
+                m.RemoveTriangle(t);
+            return new DMesh3(m, true);
+        }
+
+        // files whose repair fills hollow spaces, removes thin components, takes an attempt of RepairLostSurface or goes cluster by cluster, and is replaced by the wrap
+        static MeshRobustRepair Replaced(string what, MeshRobustRepair.InputWraps wraps)
+        {
+            DMesh3 m;
+            MeshRobustRepair r;
+            switch (what) {
+                case "hollows":
+                    // (a small hollow and a gap at rounding level, both below the cells)
+                    DMesh3 gap = Box(Vector3d.Zero, new Vector3d(2, 2, 0.45e-4));
+                    if (Volume(gap) < 0)
+                        gap.ReverseOrientation();
+                    MeshTransforms.Rotate(gap, Vector3d.Zero, new Quaterniond(new Vector3d(1, 2, 0.5).Normalized, 40));
+                    gap.ReverseOrientation();
+                    m = Plus(Plus(GridBox(Vector3d.Zero, 5, 3), GridBox(new Vector3d(-3.5, 0, 0), 0.05, 2, true)), Plus(gap, GridBox(new Vector3d(4.9, 0, 0), 1, 2)));
+                    r = Failures(m, wraps);
+                    r.ExactResolve = false;
+                    r.SolidifyResolution = 48;
+                    r.NoHollowsPutBack = true;
+                    return r;
+                case "thin components":
+                    DMesh3 back = UprightSheet(1.7, 2.2, 0, 0, 0.5);
+                    back.ReverseOrientation();
+                    return Failures(Plus(Plus(MeshRobustRepairLostSurfaceTests.BlockWithSheet(), UprightSheet(1.7, 2.2, 0, 0, 0.5)), back), wraps);
+                case "attempt":
+                    // (the attempt gives the plate back, not the sheet)
+                    DMesh3 a = Box(new Vector3d(0.385, 0.845, 0.575), new Vector3d(0.335, 0.335, 0.575)), b = Box(new Vector3d(1.675, 0.405, 0.41), new Vector3d(0.355, 0.355, 0.41));
+                    m = Plus(Without(a, t => a.GetTriNormal(t).z < -0.9), Without(b, t => b.GetTriNormal(t).x > 0.9 || b.GetTriNormal(t).y > 0.9));
+                    r = Failures(Plus(Plus(m, Box(new Vector3d(0.02, 0.37, 0.4125), new Vector3d(1.02, 0.37, 0.0025))), UprightSheet(-1, 0, 1, 0.6, 1.2)), wraps);
+                    r.RepairLostSurface = true;
+                    r.SolidifyResolution = 48;
+                    r.WrapRelativeAlpha = 40;
+                    r.WrapRelativeOffset = 400;
+                    return r;
+                default:
+                    // (each plate with a column and a sheet that the grid loses)
+                    m = MeshRobustRepairFarPartSolidifyTests.PlateScene(2);
+                    AxisAlignedBox3d box = m.GetBounds();
+                    foreach (double x in new[] { 0.0, 40.0 }) {
+                        MeshEditor.Append(m, Box(new Vector3d(x, box.Center.y, 7), new Vector3d(1, 1, 7)));
+                        MeshEditor.Append(m, UprightSheet(x + 0.5, x + 3, box.Center.y, 10, 13));
+                    }
+                    r = Failures(m, wraps);
+                    r.ExactResolve = r.AlphaWrapFallback = false;
+                    r.SolidifyResolution = 16;
+                    return r;
+            }
+        }
+
+        static string Value(System.Reflection.MemberInfo f, MeshRobustRepair r)
+        {
+            object v = f is System.Reflection.FieldInfo field ? field.GetValue(r) : ((System.Reflection.PropertyInfo)f).GetValue(r);
+            return v is System.Collections.ICollection list ? list.Count + " entries" : Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        // every public output that the replaced repair has set is as in an instance that never ran, but for those of the wrap and those that tell of the way there
+        [Theory]
+        [InlineData("hollows", "HollowSpacesFilled ThinHollowSpacesFilled")]
+        [InlineData("thin components", "ThinComponentsRemoved ThinComponentsArea")]
+        [InlineData("attempt", "LostSurfaceAttempt")]
+        [InlineData("clusters", "Clusters ClusterCount UnclearShellsFilled")]
+        public void NoOutputOfAReplacedRepair_Stays(string what, string set)
+        {
+            MeshRobustRepair off = Replaced(what, MeshRobustRepair.InputWraps.None), on = Replaced(what, MeshRobustRepair.InputWraps.SurfaceFilesAndFailures), fresh = Replaced(what, MeshRobustRepair.InputWraps.None);
+            bool wrapped = false;
+            System.Threading.Tasks.Parallel.Invoke(() => off.Apply(), () => wrapped = on.Apply());
+            Assert.True(wrapped, on.ResultReason);
+            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses);
+            Assert.NotEqual(MeshRobustRepair.InputWrapSurfaceFile, on.InputWrapReason);        // (wrapped after the repair)
+            var ofTheWay = new HashSet<string> { "WrapInput", "PhaseMilliseconds", "FallbackReason", "RepairVolumeIoU", "Solidify", "SolidifyReason", "ComponentsFlippedByNesting", "ExactResolveRounding", "ExactResolveReason", "ExactResolveRoundsUsed",
+                "ExactResolveSelfIntersections", "ExactRoundingEdits", "ResultPath", "ResultLosses", "LostSurfaceShare", "LostOpenSurfaceShare" };
+            var left = new List<string>();
+            var changed = new HashSet<string>();
+            var flags = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance;
+            foreach (System.Reflection.MemberInfo f in typeof(MeshRobustRepair).GetFields(flags).Cast<System.Reflection.MemberInfo>().Concat(typeof(MeshRobustRepair).GetProperties(flags))) {
+                if (Value(f, off) == Value(f, fresh))
+                    continue;
+                changed.Add(f.Name);
+                if (Value(f, on) != Value(f, fresh) && ofTheWay.Contains(f.Name) == false)
+                    left.Add(f.Name + " " + Value(f, off) + " " + Value(f, on));
+            }
+            Assert.All(set.Split(' '), name => Assert.Contains(name, changed));
+            Assert.Equal("", string.Join(", ", left));
+        }
+
+        // a thin body that crosses the result cannot be put back: no surface is lost that counts, but the body is
+        [Fact]
+        public void ALostBodyAlone_IsReplacedByTheWrap()
+        {
+            DMesh3 shell = GridBox(Vector3d.Zero, 5, 20);
+            shell = Plus(Without(shell, t => shell.GetTriCentroid(t).z > 4.99 && shell.GetTriCentroid(t).xy.LengthSquared < 2.25), GridBox(Vector3d.Zero, 4.2, 10, true));
+            DMesh3 m = Plus(shell, Box(new Vector3d(3.8, 1.03, 1.07), new Vector3d(0.5, 0.4, 0.002)));
+            MeshRobustRepair off = Failures(m, MeshRobustRepair.InputWraps.None), on = Failures(m);
+            foreach (MeshRobustRepair r in new[] { off, on }) {
+                r.RepairF = x => new DMesh3();
+                r.ExactResolve = false;
+                r.SolidifyResolution = 48;
+                Assert.True(r.Apply(), r.ResultReason);
+            }
+            Assert.Equal(MeshRobustRepair.Losses.Body, off.ResultLosses);
+            Assert.Equal(MeshRobustRepair.InputWrapLostSurface, on.InputWrapReason);
+            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
+            Assert.True(new DMeshAABBTree3(on.Mesh, true).WindingNumber(new Vector3d(3.5, 1.03, 1.07)) > 0.5, "the plate is there");
+        }
+
+        // the second reading runs in a copy, which has to measure the loss as well
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ALossOfTheSecondReading_IsReplaced_AlsoWithoutTheMark(bool mark)
+        {
+            DMesh3 box = GridBox(Vector3d.Zero, 2, 3), m = new DMesh3(box);
+            foreach (int tid in box.TriangleIndices().Where(t => t % 3 == 2)) {
+                Index3i t = box.GetTriangle(tid);
+                m.AppendTriangle(m.AppendVertex(box.GetVertex(t.a)), m.AppendVertex(box.GetVertex(t.c)), m.AppendVertex(box.GetVertex(t.b)));
+            }
+            int a = m.AppendVertex(new Vector3d(4, -2, 0)), b = m.AppendVertex(new Vector3d(8, -2, 1.2)), c = m.AppendVertex(new Vector3d(8, 2, 0.4)), d = m.AppendVertex(new Vector3d(4, 2, 0.8));
+            m.AppendTriangle(a, b, c);
+            m.AppendTriangle(a, c, d);
+            MeshRobustRepair off = Failures(m, MeshRobustRepair.InputWraps.None), on = Failures(m);
+            off.MarkLostSurface = on.MarkLostSurface = mark;
+            Assert.True(off.Apply() && on.Apply());
+            Assert.True(off.UsedFullReading);
+            Assert.Equal(mark ? MeshRobustRepair.Losses.OpenSurface : MeshRobustRepair.Losses.None, off.ResultLosses);
+            Assert.Equal(MeshRobustRepair.InputWrapLostSurface, on.InputWrapReason);
+            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
+            Assert.Equal(mark, on.MarkLostSurface);      // (as the caller set it)
+            Assert.Equal(mark, off.MarkLostSurface);
+        }
+
         [Fact]
         public void PartsFarApart_StayRefused()
         {

@@ -24,7 +24,7 @@ namespace gs
         /// why the wrap was taken: do not take the result for the solid of the file, eg for its volume or in an exact boolean.
         /// A repair that ends clean and unmarked stays, bit for bit, as does the outcome where the wrap is not clean, or where the parts lie so far apart that alpha, a share of the whole scene, is
         /// large against them. A cancelled repair is not wrapped.
-        /// Of the settings of the alpha wrap fallback only SimplifyAlphaWrap, WrapMaxThreads and the budget (WrapMaxEstimatedTriangles) apply. Filled hollow spaces are not counted (HollowSpacesFilled 0), and
+        /// Of the settings of the alpha wrap fallback only SimplifyAlphaWrap, WrapMaxThreads and the budget (WrapMaxEstimatedTriangles) apply (a budget can make the wrap coarser than the check of small parts far apart assumes). Filled hollow spaces are not counted (HollowSpacesFilled 0), and
         /// ResultVolumeIoU is NaN. Time of the wrap (4 cores): 4 to 15 s on web files of 455,000 to 870,000
         /// triangles, up to 23 s on a busy machine; the simplification takes 3 to 9 s more.
         /// </summary>
@@ -118,6 +118,8 @@ namespace gs
             // (what describes the replaced repair and is not in take_attempt)
             AcceptedAsGiven = ResolvedOpenInput = HollowSpacesPutBack = TopologyChanged = false;
             HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = 0;
+            ThinComponentsRemoved = 0;
+            ThinComponentsArea = 0;
             GenusBefore = GenusAfter = double.NaN;
             Clusters = NoClusters;
             ClusterStop = ClusterStops.None;

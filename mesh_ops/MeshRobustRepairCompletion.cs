@@ -48,6 +48,7 @@ namespace gs
             secondRefused = null;
             bool completes = NoCompletion == false && MinVolumeIoU > 0, ok;
             InputWraps wrapInput = WrapInput;
+            bool markLostSurface = MarkLostSurface;
             inputWrapFailed = false;
             DMesh3 given = completes || RepairLostSurface || MeasureAddedSurface || wrapInput == InputWraps.SurfaceFilesAndFailures ? new DMesh3(Mesh) : null;
             // (before any repair. A finished wrap is complete, as after the attempts below)
@@ -64,6 +65,7 @@ namespace gs
             }
             // (a result taken over from another instance brings that one's fields, where the option is off)
             WrapInput = wrapInput;
+            MarkLostSurface = markLostSurface;
             SurfaceInputSolidShare = solidShare;
             // (of the result that stands, completed or not. The attempts of RepairLostSurface have resolves of their own; a cancel ends the attempts only: the first result is complete)
             if (ok && wrapped == false && RepairLostSurface)
