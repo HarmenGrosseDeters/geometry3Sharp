@@ -55,43 +55,53 @@ namespace gs
         {
             lock (entries) {
                 entries.Clear();
-                oneSides.Clear();
+                readings.Clear();
             }
         }
 
-        // the copies with one side of doubled parts (SolidBooleanPipeline.DoubledPartsMode): the entries above are found by the mesh, so the copy has to be the same one in every run
-        sealed class OneSide
+        // how a run reads an input before the boolean (SolidBooleanPipeline.DoubledPartsMode, TurnedInputs): the entries above are found by the mesh, so a copy has to be the same one in every run
+        sealed class Reading
         {
-            public DMesh3 Input, Copy;
+            public DMesh3 Input, Copy;      // (Copy null: the input is used as given)
             public int Timestamp, CopyTimestamp;
-            public SolidBooleanDoubledInput Found;
+            public bool Turn, OneSide;
+            public SolidBooleanDoubledInput Doubled;
+            public SolidBooleanTurnedInput Turned;
         }
 
-        readonly List<OneSide> oneSides = new List<OneSide>();
+        readonly List<Reading> readings = new List<Reading>();
 
-        internal SolidBooleanDoubledInput FindOneSide(DMesh3 mesh, out DMesh3 copy)
+        internal bool FindReading(DMesh3 mesh, bool turn, bool oneSide, out DMesh3 copy, out SolidBooleanDoubledInput doubled, out SolidBooleanTurnedInput turned)
         {
             lock (entries) {
-                OneSide e = oneSides.Find(x => ReferenceEquals(x.Input, mesh) && x.Timestamp == mesh.Timestamp && x.CopyTimestamp == x.Copy.Timestamp);
+                Reading e = readings.Find(x => ReferenceEquals(x.Input, mesh) && x.Timestamp == mesh.Timestamp && x.Turn == turn && x.OneSide == oneSide && (x.Copy == null || x.CopyTimestamp == x.Copy.Timestamp));
                 copy = e?.Copy;
-                return e == null ? null : clone(e.Found);
+                doubled = clone(e?.Doubled);
+                turned = clone(e?.Turned);
+                return e != null;
             }
         }
 
-        internal void AddOneSide(DMesh3 mesh, DMesh3 copy, SolidBooleanDoubledInput found)
+        internal void AddReading(DMesh3 mesh, bool turn, bool oneSide, DMesh3 copy, SolidBooleanDoubledInput doubled, SolidBooleanTurnedInput turned)
         {
             lock (entries) {
-                oneSides.RemoveAll(x => ReferenceEquals(x.Input, mesh));
-                oneSides.Add(new OneSide { Input = mesh, Timestamp = mesh.Timestamp, Copy = copy, CopyTimestamp = copy.Timestamp, Found = clone(found) });
-                if (oneSides.Count > Capacity)
-                    oneSides.RemoveAt(0);
+                readings.RemoveAll(x => ReferenceEquals(x.Input, mesh));
+                readings.Add(new Reading { Input = mesh, Timestamp = mesh.Timestamp, Copy = copy, CopyTimestamp = copy == null ? 0 : copy.Timestamp, Turn = turn, OneSide = oneSide,
+                    Doubled = clone(doubled), Turned = clone(turned) });
+                if (readings.Count > Capacity)
+                    readings.RemoveAt(0);
             }
         }
 
         // (a report belongs to its run)
         static SolidBooleanDoubledInput clone(SolidBooleanDoubledInput d)
         {
-            return new SolidBooleanDoubledInput { Index = d.Index, Parts = d.Parts, OpenParts = d.OpenParts, NestedParts = d.NestedParts, Triangles = d.Triangles, Volume = d.Volume, ReadOneSide = d.ReadOneSide };
+            return d == null ? null : new SolidBooleanDoubledInput { Index = d.Index, Parts = d.Parts, OpenParts = d.OpenParts, NestedParts = d.NestedParts, Triangles = d.Triangles, Volume = d.Volume, ReadOneSide = d.ReadOneSide };
+        }
+
+        static SolidBooleanTurnedInput clone(SolidBooleanTurnedInput u)
+        {
+            return u == null ? null : new SolidBooleanTurnedInput { Index = u.Index, Parts = u.Parts, Triangles = u.Triangles, Volume = u.Volume };
         }
 
         internal Entry Find(DMesh3 mesh)

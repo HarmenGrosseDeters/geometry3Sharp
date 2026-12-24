@@ -675,6 +675,17 @@ It flags self-overlapping or inside-out inputs, **not wrong results**: the resul
 - **Unchanged:** inputs that pass `IsWindingClosed`, Union and Intersection, and an open first input with closed tools.
 - **Cost of a refusal:** the sheet attempt is one more arrangement of the inputs before the run without the route; its time is part of `Report.BooleanMilliseconds`.
 
+### Solids Stored With Both Sides (`DoubledPartsMode`)
+
+Files made for renderers that draw front faces only store a surface twice: every triangle once for each side, with the same corners. The winding numbers of the two sides add up to 0, so such a solid is **empty for a boolean**: it is missing from a Union, and an Intersection with it is empty (#3729).
+
+- **How to see it:** `Report.DoubledInputs` lists the inputs with such parts in every mode, with the number of parts and triangles and the volume that is not seen. `Diagnose()` fills it too.
+- **`Report` (default):** the input is used as given, so the parts are nothing. `Refuse`: the call fails with the status `DoubledInput`. `ReadOneSide`: the run uses a copy with the side that faces out of each part. The caller's mesh is not changed, and triangle ids stay valid.
+- **With `RepairOnRefusal`** the default mode acts as `ReadOneSide`. The step `ReadOneSide` in `Report.Route` says so.
+- **What counts as such a part:** triangles with the same corner positions, as often one way as the other, that make a closed surface or one with a small opening (`OpenShare` up to 0.45). A leaf seen from both sides, a flat sheet and the face where two solids touch enclose nothing and stay. One side of a part with an opening is an open input afterwards: refused, or repaired.
+- **A part inside another one** can be a solid or the wall of a hollow space; the file does not say. It is read as a solid, and `NestedParts` counts it.
+- **Other operations** (`ExactMeshBoolean`, `SolidPlaneCut`, `MeshOffset`, `ExactMeshMinkowskiSum`, `SolidFracture`) do not look for such parts. `MeshRobustRepair` reads them as solids.
+
 ### Defective Solids: Repair Only on a Refusal (`RepairOnRefusal`)
 
 `RepairOnRefusal` (opt-in, default `false`; #1786) is for inputs that are meant to be solids but may have holes, flipped or doubled triangles or wrong orientation, eg downloaded meshes. The pipeline runs on the inputs as given. Only if it refuses, the inputs are repaired on copies with `MeshRobustRepair` and the pipeline runs once more.
@@ -690,6 +701,7 @@ if (pipeline.Compute() && pipeline.Report.RepairedInputs.Count > 0)
 - **What it answers:** `OpenInput`, `InconsistentOrientation`, `InsideOutInput`, `RoundingNotClean`, and an open first input under a sheet. Not a cancelled run, a spent budget, invalid or thin inputs, or a failed `Verification`.
 - **A result with a defect:** where a call succeeds but `Report.ResultKind` is `SolidNotClean` (eg a sliver that the rounding turned inside out), it is done once more with repaired inputs. The new result is taken only if it is clean and not marked; otherwise the first one stays.
 - **What it reports:** the step `RepairOnRefusal` in `Report.Route` holds the first refusal and what was done; `Report.RepairedInputs` holds the stage that gave each copy (`RepairPath`) and its volume, area and triangle count before and after. `Solidify` and `AlphaWrap` remesh the whole surface.
+- **Inside-out parts:** a closed part that is inside out beside others that are not, eg a mirrored copy of a foot under a body, is turned on a copy before the first run (step `TurnParts`, `Report.TurnedInputs`). As given, a boolean loses such a part, and the space where it overlaps the body. The wall of a hollow space stays. A file that is inside out as a whole is left to the repair. Not with `AllowInsideOutInputs` or `Orientation = ByNesting`.
 - **Inner shells:** `RepairedInputs[i].UnclearShellsFilled` counts shells inside the solid that run the same way as it, eg the wall of a hollow space with the wrong orientation. They are taken for solid and set no mark. `HollowSpacesPutBack` says that the repair had filled a hollow space and its wall was put back.
 - **Loose sheets:** open parts beside the solid that enclose nothing, eg a flat leaf, add nothing to a boolean of solids. Where the repair refuses a copy only because such sheets are missing in it (`LostFarOpenPart`), the copy is used and the result is always marked. `RepairedInputs[i].OpenPartsLost` counts them, `OpenPartsLostAreaShare` is their share of the input's area. The repair is still refused if a lost part is a hollow space, or if the input has solid beside a lost part, eg in a box stored as separate walls or in a deep bowl.
 - **Several operations on the same inputs:** set the same `SolidBooleanRepairCache` as `RepairOnRefusalCache` on each pipeline, so every input is repaired once. The results are the same. The cache compares the mesh object and its `Timestamp`; call `Clear()` after a change through the raw buffers.
