@@ -23,6 +23,8 @@ namespace gs
             public double VolumeIoU;
             public int UnclearShellsFilled;
             public bool HollowSpacesPutBack;
+            public int OpenPartsLost;
+            public double OpenPartsLostAreaShare;
             public string Refused;
 
             public Entry(DMesh3 input)

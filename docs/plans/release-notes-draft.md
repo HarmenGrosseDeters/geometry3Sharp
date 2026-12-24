@@ -61,7 +61,9 @@ Cases where the library reports success and the result can be wrong:
   listed in `ResultLosses` ([#3413](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3413)).
 - `MeshRobustRepair` can end in the alpha wrap with only a thin skin around the surface and most of the solid missing.
   `RefuseWrapMissingVolume` (off by default) refuses such a result ([#3494](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3494)).
-- `MeshRobustRepair` can turn an edge of the surface where a triangle is stored twice ([#3654](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3654)), and can cut off the edge
+- `MeshRobustRepair` can lose a body that lies in a hollow space and still report success, at times without a note in
+  `ResultLosses` ([#3513](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3513)).
+- `MeshRobustRepair` can turn an edge of the surface where a triangle is stored twice ([#3654](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3654), also `MeshAutoRepair`), and can cut off the edge
   of a thin wedge ([#3658](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3658)), and report a clean result.
 - `MeshAutoRepair` on its own can drop almost the whole surface of a cracked file and return `true`, when the cracks are just
   wider than the welding distance. `SolidBooleanPipeline` with `InputRepair` checks for this ([#3414](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3414)).
