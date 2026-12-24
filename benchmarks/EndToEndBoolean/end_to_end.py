@@ -243,7 +243,7 @@ def one_side(V, F):
             if (abs(w) > 0.7).mean() * (hi - lo).prod() < 0.5 * abs(own_volume(V, H)) or not (abs(w) > 0.7).any(): continue      # (its volume is really there: a leaf that bends has a volume by the sum only)
             if w[abs(w) > 0.7].mean() < 0: H = H[:, ::-1]
             q = q[abs(w) > 0.7]
-        if len(q) and (abs(winding(V, F, q)) > 0.5).mean() > 0.5: continue      # (solid in the file as given: the walls between solids that touch, pair 135)
+        if len(q) and (abs(winding(V, F, q)) > 0.5).mean() > 0.98: continue      # (solid in the file as given: the walls between solids that touch, pair 135)
         drop[np.isin(inv, inv[own])] = True; extra.append(H)
     return (V, np.vstack([F[~drop]] + extra)) if extra else (V, F)
 
