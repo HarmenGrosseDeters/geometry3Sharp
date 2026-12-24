@@ -67,6 +67,21 @@ namespace gs
             return count(judge(reading, given, result, parallel));
         }
 
+        /// <summary> does result fill a hollow space of the input that other does not fill? One that is thin (see Counts) in result does not count </summary>
+        public static bool FillsAnother(DMesh3 reading, DMesh3 given, DMesh3 result, DMesh3 other)
+        {
+            // (the shells are those of the reading, in the same order for both)
+            Shell[] byResult = judge(reading, given, result, true);
+            if (Array.Exists(byResult, s => s.Kind == Kinds.HollowFilled && s.Thin == false) == false)
+                return false;
+            Shell[] byOther = judge(reading, given, other, true);
+            for (int k = 0; k < byResult.Length; ++k)
+                if (byResult[k].Kind == Kinds.HollowFilled && byResult[k].Thin == false
+                    && (k >= byOther.Length || byOther[k].Kind != Kinds.HollowFilled || byOther[k].Thin))
+                    return true;
+            return false;
+        }
+
         static Counts count(Shell[] shells)
         {
             var counts = new Counts();
@@ -739,7 +754,7 @@ namespace gs
             // its holes are closed is a guess, and the result is asked again whether the space is empty)
             // (it puts back the walls in the wall, but the repairs of those put back none: with its loose pieces a wall can be the whole input again, and each repair would
             // start the next one without an end, #3248)
-            var repair = new MeshRobustRepair(part) { AlphaWrapFallback = false, SolidifyResolution = 48, MinVolumeIoU = 0.9, CancelF = cancelF, RepairsAWall = true, NoHollowsPutBack = ofAWall };
+            var repair = new MeshRobustRepair(part) { AlphaWrapFallback = false, SolidifyResolution = 48, MinVolumeIoU = 0.9, CancelF = cancelF, RepairsAWall = true, ResolveLostParts = false, NoHollowsPutBack = ofAWall };
             return part.TriangleCount > 0 && repair.Apply() ? repair.Mesh : null;
         }
 
@@ -848,7 +863,7 @@ namespace gs
             var opened = new DMesh3(inner);
             open_faces(opened, result);
             // (two walls of a group are never in each other: put_back finds that not clean. So the hollow space of a body in the space is in hollows, or is cut out after this one)
-            var cut = new ExactMeshBoolean(new[] { result, opened, joined(bodies), joined(hollows) }, w => (w[0] > 0 && w[1] <= 0) || w[2] > w[3]) { SafeRounding = true };
+            var cut = new ExactMeshBoolean(new[] { result, opened, joined(bodies), joined(hollows) }, w => (w[0] > 0 && w[1] <= 0) || w[2] > w[3]) { ReadOneSide = false, SafeRounding = true };
             return cut.Compute() && cut.Result.TriangleCount > 0 && MeshRobustRepair.NotCleanReason(cut.Result, checkSelfIntersections) == "" ? cut.Result : null;
         }
 

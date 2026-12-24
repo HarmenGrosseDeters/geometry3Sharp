@@ -7,8 +7,8 @@ Audience: a geometry programmer who does not know the code. This text explains t
 to go wrong. It does not replace the code and it does not replace [MITERED_OFFSET_STRATEGY.md](MITERED_OFFSET_STRATEGY.md),
 which holds the corpus measurements and the ranked causes; this text is the map.
 
-It follows the format of [BOOLEAN_ALGORITHM.md](BOOLEAN_ALGORITHM.md) (phases with contract, invariants, algorithm, failure modes,
-decisions) and its **Names** lines, which `tools/check_docs.py` checks against the library sources. Phases are named by the function
+It is organised in phases, each with contract, invariants, algorithm, failure modes and
+decisions, and **Names** lines, which `tools/check_docs.py` checks against the library sources. Phases are named by the function
 that does the work; there are no line numbers. Issue numbers refer to the repository's issue tracker; "run" means a measurement
 quoted in that issue.
 
@@ -377,7 +377,7 @@ MeshRoundingRepair.Apply: local verified edits (contraction, flip, zip, move, ve
 if clean: done
 if SafeRounding, RepairRetryOrders > 0 and 1..5 degenerate triangles left (no intersection, contact, effort limit, scale flag, outside-range flag):
     for variant in 1..min(3, RoundingRetryOrders): repair the saved copy of the result mesh from before the first repair with another edit order (`OrderVariant & 1`: largest bad triangle first, `OrderVariant & 2`: other collapse direction first); first clean result wins
-in the last run (after a refusal, conflict search on), with RepairRetryOrders = 0: the same three orders for 1..20 degenerate triangles left, each with every stage of the repair (`RoundingLastOrders`, #2764)
+in the last run (after a refusal, conflict search on), with RepairRetryOrders = 0: the same three orders for 1..20 degenerate triangles left, each with every stage of the repair, side by side on several threads; the clean one with the smallest number wins, whichever ends first (`RoundingLastOrders`, `MeshRoundingRepair.FirstClean`, #2764, #3697)
 if refused with RoundingNotClean and d < SmallOffsetLimit (1e-4 of the diagonal): compute_runs runs the whole offset once more with rounding_degenerate_area = min(1e-12, 1e-4 (dWork / diagInput)^2)
 ```
 

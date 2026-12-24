@@ -97,7 +97,7 @@ namespace g3
         /// </summary>
         internal static int Segment(DMesh3 mesh, IList<int> tris, double maxNormalAngleDeg, int maxCharts, double compactness,
             int lloydIterations, int minCharts, out int[] labels, out double maxAngleDeg, State from, int saveAt, out State saved,
-            int localFrom = LocalFrom)
+            int localFrom = LocalFrom, Func<bool> abandon = null)
         {
             saved = null;
             int n = tris.Count;
@@ -169,6 +169,8 @@ namespace g3
             List<int> near = null;
             int lastFull = 0;
             while (true) {
+                if (abandon != null && abandon())
+                    break;      // (the result is not wanted any more: it is incomplete)
                 if (near != null) {
                     ++LocalPasses;
                     regions.Regrow(near, seeds, pN, pC, nbr, labels, cost, work, nrm, cen, area, minArea, sliverArea);

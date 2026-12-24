@@ -47,10 +47,14 @@ namespace gs
             farPartInput = null;
             secondRefused = null;
             bool completes = NoCompletion == false && MinVolumeIoU > 0, ok;
-            DMesh3 given = completes || RepairLostSurface || MeasureAddedSurface ? new DMesh3(Mesh) : null;
+            InputWraps wrapInput = WrapInput;
+            bool measureFilled = MeasureFilledSpace;
+            bool markLostSurface = MarkLostSurface;
+            inputWrapFailed = false;
+            DMesh3 given = completes || RepairLostSurface || MeasureAddedSurface || MeasureFilledSpace || wrapInput == InputWraps.SurfaceFilesAndFailures || wrapInput == InputWraps.GridFilledSpaces ? new DMesh3(Mesh) : null;
             // (before any repair. A finished wrap is complete, as after the attempts below)
-            bool wrapSurfaces = WrapSurfaceInputs, wrapped = wrapSurfaces && wrap_surface_input();
-            if (wrapSurfaces && wrapped == false && CancelF())
+            bool wrapped = (wrapInput == InputWraps.SurfaceFiles || wrapInput == InputWraps.SurfaceFilesAndFailures) && wrap_surface_input();
+            if (wrapInput != InputWraps.None && wrapped == false && CancelF())
                 return false;
             double solidShare = SurfaceInputSolidShare;
             try {
@@ -61,14 +65,26 @@ namespace gs
                 secondRefused = null;
             }
             // (a result taken over from another instance brings that one's fields, where the option is off)
-            WrapSurfaceInputs = wrapSurfaces;
+            WrapInput = wrapInput;
+            MarkLostSurface = markLostSurface;
+            MeasureFilledSpace = measureFilled;
             SurfaceInputSolidShare = solidShare;
             // (of the result that stands, completed or not. The attempts of RepairLostSurface have resolves of their own; a cancel ends the attempts only: the first result is complete)
             if (ok && wrapped == false && RepairLostSurface)
                 repair_lost_surface(given);
+            if (wrapped == false && wrapInput == InputWraps.SurfaceFilesAndFailures && wrap_failed_input(given, ok))
+                ok = true;
+            double filledShare = double.NaN;
+            if (ok && wrapped == false && (wrapInput == InputWraps.SurfaceFilesAndFailures || wrapInput == InputWraps.GridFilledSpaces))
+                wrap_filled_space(given, out filledShare);
+            if (ExactKeptOnLoss && filledOpenSpace)
+                ResultLosses |= Losses.OpenSpaceFilled;
             if (MeasureAddedSurface && ResultPath != ResultPaths.None && CancelF() == false) {
                 AddedSurfaceShare = added_surface_share(given, Mesh, AddedSurfaceTolerance * MeshRepairMetrics.TriangleBounds(given).DiagonalLength);
                 end_phase("added_surface");
+            }
+            if (measureFilled && ResultPath != ResultPaths.None && CancelF() == false) {
+                FilledSpaceShare = double.IsNaN(filledShare) ? filled_space_share(given, Mesh) : filledShare;
             }
             return ok;
         }
@@ -186,7 +202,7 @@ namespace gs
         {
             if (CancelF() || (ExactResolveMaxPairs > 0 && MeshRepairMetrics.SelfIntersectionPairsAtMost(m, ExactResolveMaxPairs).Count > ExactResolveMaxPairs))
                 return null;
-            var resolve = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+            var resolve = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                 SafeRounding = SafeRounding, RoundingMaxDisplacement = RoundingMaxDisplacement, RoundingUlpFactor = RoundingUlpFactor,
                 RoundingAbsoluteTolerance = RoundingAbsoluteTolerance, StrictRounding = StrictRounding,
                 RoundingMaxPairTests = RoundingMaxPairTests, RoundingPairTestsDefectScale = RoundingPairTestsDefectScale,

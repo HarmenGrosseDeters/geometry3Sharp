@@ -110,7 +110,7 @@ namespace geometry3Sharp.Tests
             DMesh3 a = BothSides(Workpiece()), b = Tool();
             foreach (Ops op in AllOps) {
                 SolidBooleanPipeline p = Run(a, b, op, Modes.Report);
-                var raw = new ExactMeshBoolean(a, b, op);
+                var raw = new ExactMeshBoolean(a, b, op) { ReadOneSide = false };
                 Assert.True(raw.Compute());
                 Assert.Equal(PS.Success, p.Status);
                 AssertSameMesh(raw.Result, p.Result);
@@ -184,13 +184,16 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void SolidPlaneCut_UsesTheMeshAsGiven()
+        public void Report_WithRepairOnRefusal_ReadsNothing_UnlessTheRepairDoes()
         {
-            // its checks compare with the mesh as given, where the doubled box is nothing
-            var cut = new SolidPlaneCut(Join(Workpiece(), BothSides(Box(10, 0, 0, 12, 1, 4))), new Vector3d(0, 0, 2), Vector3d.AxisZ) { SkipFastPath = true };
-            Assert.True(cut.Compute(), cut.Status + ": " + cut.Error);
-            Assert.Equal(32, Invariance.Volume(cut.Kept), 9);
-            Assert.Equal(32, Invariance.Volume(cut.Removed), 9);
+            // no refusal: as given, so the doubled tool is nothing
+            SolidBooleanPipeline given = Run(Workpiece(), BothSides(Tool()), Ops.Union, Modes.Report, true);
+            AssertSolid(given, 64, 0);
+            Assert.False(Assert.Single(given.Report.DoubledInputs).ReadOneSide);
+            // a refusal for another reason: MeshRobustRepair reads the tool as a solid, and the result is marked
+            SolidBooleanPipeline repaired = Run(Without(Workpiece(), 0), BothSides(Tool()), Ops.Union, Modes.Report, true);
+            AssertSolid(repaired, 72, 1e-9);
+            Assert.True(repaired.Report.RepairVolumeNotConfirmed);
         }
 
         [Fact]

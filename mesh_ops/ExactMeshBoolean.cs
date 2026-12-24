@@ -332,6 +332,14 @@ namespace g3
         /// the inputs are MeshA and MeshB. Mesh i is entry i of the winding number vector of WindingPredicate.
         /// </summary>
         public List<DMesh3> Meshes;
+        /// <summary>
+        /// solid parts that an input stores with both sides of every triangle (files made for renderers have them, #3729) cancel to nothing in the winding number. true (default): the operation uses a
+        /// copy with the side that faces out of each such part, as gs.SolidBooleanPipeline.DoubledPartsMode does. Triangles keep their ids. false: the inputs as given, eg for meshes of which the
+        /// caller knows that opposite triangles have to cancel. Sheets (Roles) are always used as given
+        /// </summary>
+        public bool ReadOneSide = true;
+        /// <summary> the inputs with parts that are stored with both sides, or null if there are none or ReadOneSide is false. With UnclearSides look at the result: it was a guess what is solid there </summary>
+        public IReadOnlyList<gs.SolidBooleanDoubledInput> DoubledInputs { get; private set; }
         /// <summary> the operation computed by Compute() (unless WindingPredicate is set) </summary>
         public Operations Operation;
         /// <summary>
@@ -598,6 +606,8 @@ namespace g3
         public bool? RoundingConflictSearch = null;
         // for tests (#2641): >= 0 sets MaxPasses of the first repair (a handicap, so that the first run ends with defects and the retry runs)
         internal int FirstRepairMaxPassesForTests = -1, RetryMaxPassesForTests = -1, RetryRunsForTests;
+        // (tests) the other orders of the last run that make no pass, one bit per number: so that a later one is the first clean one (#3697)
+        internal int LastOrdersWithoutPassForTests;
         internal double FirstRepairMaxDisplacementForTests = -1, RetryMaxDisplacementForTests = -1;
         // for tests (#2978): the orders of the retries as they ran, negative for a run with the conflict search; and the orders (bits 1..3) whose run without it counts as
         // one that left a crossing
@@ -989,16 +999,19 @@ namespace g3
                 throw new ArgumentException("status must have a slot per body", nameof(status));
             var results = new DMesh3[bodies.Count];
             var errors = new Exception[bodies.Count];
-            PreparedInput first = a == null ? null : prepare_input(a);
+            // (read once, as the booleans read it; one with ReadOneSide off prepares a doubled a itself)
+            gs.DoubledPartsReading reading = a == null ? null : new gs.DoubledPartsReading(a, true);
+            PreparedInput first = a == null ? null : prepare_input(reading.Mesh);
             Action<int> one = (i) => {
                 try {
-                    var b = new ExactMeshBoolean(a, bodies[i], op) { PreparedFirst = first };
+                    var b = new ExactMeshBoolean(a, bodies[i], op) { PreparedFirst = first, FirstReading = reading };
                     configure?.Invoke(b);
                     b.SkipMeshOutput = false;
                     b.Compute();
                     // (not kept on an instance that configure may have kept: a later Compute after a changed a must not
                     // use this preparation)
                     b.PreparedFirst = null;
+                    b.FirstReading = null;
                     results[i] = b.Result;
                     if (status != null)
                         status[i] = b.Status;
@@ -1193,6 +1206,35 @@ namespace g3
                 PreserveTriangleGroups = PreserveTriangleGroups, TriangleWeights = TriangleWeights };
         }
 
+        // the other edit orders of the last run (RoundingLastOrders), side by side (#3697): each repairs its own copy of the exact result, and the first clean one in the order of
+        // their numbers is taken. None clean: Rounding and Result stay
+        void last_orders(DMesh3 beforeRepair, int orders)
+        {
+            MeshRoundingRepair failed = Rounding;
+            Func<int, MeshRoundingRepair> make = (k) => {
+                MeshRoundingRepair r = retry_repair(new DMesh3(beforeRepair, false, MeshComponents.VertexNormals), failed, k + 1, failed.ConflictSearch);
+                r.JointSampleLong = true;
+                if (RetryMaxPassesForTests >= 0)
+                    r.MaxPasses = RetryMaxPassesForTests;
+                if ((LastOrdersWithoutPassForTests >> (k + 1) & 1) != 0)
+                    r.MaxPasses = 0;
+                if (RetryMaxDisplacementForTests >= 0)
+                    r.MaxDisplacement = RetryMaxDisplacementForTests;
+                return r;
+            };
+            int index;
+            MeshRoundingRepair clean = MeshRoundingRepair.FirstClean(orders, make, Cancellation, out index);
+            for (int k = 1; k <= Math.Min(orders, index + 1); ++k) {
+                ++RetryRunsForTests;
+                RetryOrdersForTests.Add(k);
+            }
+            if (clean == null)
+                return;
+            Rounding = clean;
+            Result = clean.Mesh;
+            Counts["rounding_retries"] = index + 1;
+        }
+
         // #2641: a repair of the exact result before rounding with the settings of an earlier one and another edit order
         // a refusal the retry may try again: only 1 to 5 degenerate triangles are left, nothing intersects, no false contact, the effort limit was not hit
         internal static bool retry_eligible(MeshRoundingRepair r, int mostDegenerate = 5)
@@ -1314,6 +1356,7 @@ namespace g3
             TracedMismatchMargins = null;
             antipodalExact.Clear();
             OpenBoundarySegments = null;
+            DoubledInputs = null;
             List<DMesh3> inputs = Meshes ?? new List<DMesh3>() { MeshA, MeshB };
             if (inputs.Count == 0)
                 return fail(BooleanStatus.InvalidInput, "no input meshes");
@@ -1357,6 +1400,8 @@ namespace g3
                     if (inputs[0].IsTriangle(t) && TriangleWeights[t] < 1)
                         return fail(BooleanStatus.InvalidInput, "a triangle weight is below 1");
             }
+            if (ReadOneSide && TriangleWeights == null)
+                inputs = read_one_side(inputs, sheet);
             // inconsistently oriented inputs (flipped triangles, as from broken files) are oriented consistently per
             // component first, on copies: their winding numbers are not meaningful otherwise (the generalized
             // winding number jumps the wrong way across a flipped triangle, so next to it the inside reads as outside)
@@ -1670,10 +1715,12 @@ namespace g3
                 Rounding.Apply();
                 // (the orders run without the conflict search first, #2978: a call that one of them answers keeps its result. Only if all of them fail, those that left a crossing
                 // or a contact, the only runs that the search can change, run once more with it)
-                int orders = beforeRepair != null ? Math.Min(3, last ? RoundingLastOrders : RoundingRetryOrders) : 0;
+                if (last && retry_eligible(Rounding, LastOrdersMostDegenerate) && Cancellation.IsCancellationRequested == false)
+                    last_orders(beforeRepair, Math.Min(3, RoundingLastOrders));
+                int orders = beforeRepair != null && last == false ? Math.Min(3, RoundingRetryOrders) : 0;
                 bool search = Rounding.ConflictSearch;
                 var conflictLeft = new bool[orders + 1];
-                for (int run = 1; run <= (search && last == false ? 2 * orders : orders) && retry_eligible(Rounding, last ? LastOrdersMostDegenerate : 5) && Cancellation.IsCancellationRequested == false; ++run) {
+                for (int run = 1; run <= (search ? 2 * orders : orders) && retry_eligible(Rounding) && Cancellation.IsCancellationRequested == false; ++run) {
                     bool again = run > orders;
                     int variant = again ? run - orders : run;
                     if (again && conflictLeft[variant] == false)
@@ -1681,8 +1728,7 @@ namespace g3
                     DMesh3 keepFailed = Result;
                     MeshRoundingRepair failed = Rounding;
                     Result = new DMesh3(beforeRepair, false, MeshComponents.VertexNormals);
-                    Rounding = retry_repair(Result, failed, variant, again || (last && search));
-                    Rounding.JointSampleLong = last;
+                    Rounding = retry_repair(Result, failed, variant, again);
                     ++RetryRunsForTests;
                     if (RetryMaxPassesForTests >= 0)
                         Rounding.MaxPasses = RetryMaxPassesForTests;

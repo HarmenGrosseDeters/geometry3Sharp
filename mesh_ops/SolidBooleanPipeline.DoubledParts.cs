@@ -52,7 +52,7 @@ namespace gs
         /// <summary> what happens to an input with solid parts that are stored with both sides of every triangle </summary>
         public enum DoubledPartsModes
         {
-            /// <summary> the input is used as given. The two sides cancel, so the part is not there for the boolean; Report.DoubledInputs names the input </summary>
+            /// <summary> the input is used as given. The two sides cancel, so the part is not there for the boolean; Report.DoubledInputs names the input. With RepairOnRefusal a repair can still read it as a solid; the result is then marked </summary>
             Report = 0,
             /// <summary> Compute() fails with Status DoubledInput </summary>
             Refuse = 1,
@@ -84,7 +84,7 @@ namespace gs
                 if (!cached) {
                     DoubledParts parts = DoubledParts.Find(given[i], DoubledMaxOpenShare);
                     if (parts != null)
-                        d = entryOf(i, parts, oneSide && parts.Any);
+                        d = DoubledEntry(i, parts, oneSide && parts.Any);
                     if (d != null && d.ReadOneSide)
                         copy = parts.OneSide(given[i]);
                     if (turn) {
@@ -192,7 +192,7 @@ namespace gs
             return fail(PipelineStatus.DoubledInput, doubledError(found), total);
         }
 
-        static SolidBooleanDoubledInput entryOf(int i, DoubledParts parts, bool oneSide)
+        internal static SolidBooleanDoubledInput DoubledEntry(int i, DoubledParts parts, bool oneSide)
         {
             return new SolidBooleanDoubledInput { Index = i, Parts = parts.Parts, OpenParts = parts.Open, NestedParts = parts.Nested, UnclearSides = parts.Unclear, Triangles = parts.Drop.Count, Volume = parts.Volume, ReadOneSide = oneSide };
         }

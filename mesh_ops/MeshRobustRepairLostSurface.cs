@@ -30,7 +30,7 @@ namespace gs
         /// <summary> RepairLostSurface: the attempt that gave the result in Mesh </summary>
         public LostSurfaceAttempts LostSurfaceAttempt { get; private set; }
 
-        bool marks_lost_surface { get { return MarkLostSurface || RepairLostSurface; } }
+        bool marks_lost_surface { get { return MarkLostSurface || RepairLostSurface || WrapInput == InputWraps.SurfaceFilesAndFailures; } }
         // an attempt of RepairLostSurface: the stages up to the exact resolve only
         bool stopBeforeSolidify;
         // surface that the first result has right may lie this many alphas from the attempt's (a wrap rounds inner corners by up to one)
@@ -56,6 +56,55 @@ namespace gs
                 return Improves(today) && (best == null || Sum < best.Value.Sum);
             }
             const double MaxWorse = 0.01;
+        }
+
+        // the attempt of ResolveLostParts: an accepted exact result that lost surface is compared with the resolve by the nonzero rule, as with ResolveOpenInputs
+        bool resolvesLostParts;
+
+        // after a successful apply_reported, in the working frame. given, the input of that run, is used up
+        void resolve_lost_parts(DMesh3 given)
+        {
+            if ((ResultLosses & Losses.OuterSurface) == 0 || ResultPath != ResultPaths.ExactResolve || ResolveOpenInputs || MinVolumeIoU <= 0 || CancelF())
+                return;
+            end_phase("loss");      // (what the first run has not booked, eg its second reading)
+            // (the first result is that of the input without mistaken copies of triangles, apply_readings, and was measured against it)
+            int dropped = FullReading || plainReadingOnly || KeepRepeatsForTests ? 0 : MeshRobustRepairRepeats.DropMistakes(given);
+            MeshRobustRepair c = cluster_instance(new DMesh3(given));
+            // (the reading of the result that it is to replace, and not the other one after it)
+            c.FullReading = FullReading || UsedFullReading;
+            c.plainReadingOnly = c.FullReading == false;
+            c.resolvesLostParts = true;
+            c.phase_timer.Start();
+            bool ok = c.apply_reported();
+            c.UsedFullReading = UsedFullReading;
+            c.RepeatedTrianglesDropped += dropped;
+            if (ok && c.ResolvedOpenInput && CancelF() == false) {
+                c.mark_lost_surface(given, c.Mesh);
+                // (resolve_with_more_surface has asked nearly the same of the share; here it is that of the whole report. Lost surface alone does not see a hollow that is filled)
+                if (CancelF() == false && c.LostSurfaceShare <= 0.5 * LostSurfaceShare
+                        && MeshRobustRepairPartSigns.FillsAHollowOfATurnedLobe(given, c.Mesh, CancelF) == false && CancelF() == false) {
+                    take_attempt(c);
+                    ResolvedOpenInput = true;
+                    ExactResolveReason = c.ExactResolveReason;
+                    ExactResolveRounding = c.ExactResolveRounding;
+                    SeparatedRounding = c.SeparatedRounding;
+                    ExactResolveRoundsUsed = c.ExactResolveRoundsUsed;
+                    ExactResolveSelfIntersections = c.ExactResolveSelfIntersections;
+                    ExactRoundingEdits = c.ExactRoundingEdits;
+                    TopologyChanged = c.TopologyChanged;
+                    GenusBefore = c.GenusBefore;
+                    GenusAfter = c.GenusAfter;
+                    HollowSpacesPutBack = c.HollowSpacesPutBack;
+                    RepairVolumeIoU = c.RepairVolumeIoU;
+                    if (MeasureResultVolumeIoU)
+                        ResultVolumeIoU = final_volume_iou(OrientedReference(given) ?? given, Mesh);
+                    if (MeasureLostArea) {
+                        LostTriangleIds.Clear();
+                        measure_lost_area(given, Mesh);
+                    }
+                }
+            }
+            end_phase("lost_parts_resolve");
         }
 
         // after a success of apply_reported or its completion, in the working frame. false if cancelled
@@ -170,6 +219,8 @@ namespace gs
             SolidifyResolved = c.SolidifyResolved;
             LostPartsPutBack = c.LostPartsPutBack;
             UsedExactResolve = c.UsedExactResolve;
+            ExactKeptOnLoss = c.ExactKeptOnLoss;
+            filledOpenSpace = c.filledOpenSpace;
             UsedAlphaWrap = c.UsedAlphaWrap;
             AlphaWrap = c.AlphaWrap;
             WrapReason = c.WrapReason;
@@ -222,7 +273,7 @@ namespace gs
         // the lost-area report the other way round: the share of the result's surface that is far from the input. NaN if cancelled
         double added_surface_share(DMesh3 given, DMesh3 result, double tolerance)
         {
-            var added = MeshRobustRepairLostArea.Measure(result, given, tolerance, true, CancelF, outsideArea: false);
+            var added = MeshRobustRepairLostArea.Measure(result, given, tolerance, true, CancelF, outsideArea: false, farthest: false);
             if (added == null)
                 return double.NaN;
             return added.InputArea > 0 ? added.LostArea / added.InputArea : 0;

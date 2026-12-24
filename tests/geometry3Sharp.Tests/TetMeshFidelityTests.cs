@@ -674,6 +674,169 @@ namespace geometry3Sharp.Tests
             Assert.Equal(32, turned); return m;
         }
 
+        // two bars that cross: closed, but its volume comes from samples. The coarse wrap is 10.6 % off (exactly), the samples say 10.1 %
+        static DMesh3 CrossedBars(double half = 0.52, bool open = false)
+        {
+            DMesh3 m = Box(new Vector3d(0.5, 0.15, 0.15)); MeshEditor.Append(m, Box(new Vector3d(0.15, half, 0.155)));
+            if (open) m.RemoveTriangle(0);
+            return m;
+        }
+        static MeshTetrahedralization RunCrossedBars(DMesh3 m, double limit, Action<MeshTetrahedralization> set = null) =>
+            Run(m, limit, t => { t.RelativeAlpha = 15; t.RelativeOffset = 300; t.Improve = false; t.FidelityRetries = 0; set?.Invoke(t); });
+
+        [Fact]
+        public void SamplesJustBelowTheLimit_DoNotAcceptAWrongMesh()
+        {
+            DMesh3 m = CrossedBars(); const double limit = 0.1035;
+            var samples = RunCrossedBars(m, 0.2);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, samples.Status);
+            Assert.True(samples.Fidelity.VolumeBySamples); Assert.Equal(TetMeshFidelity.VolumeSamples, samples.Fidelity.SamplesTaken);          // far below the limit: no more work
+            Assert.InRange(samples.Fidelity.VolumeError, 0.09, limit - 1e-3);
+
+            var t = RunCrossedBars(m, limit);
+            Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, t.Status);
+            Assert.False(t.Fidelity.VolumeBySamples);
+            Assert.True(t.Fidelity.VolumeError > limit + 1e-3, $"{t.Fidelity.VolumeError}");
+        }
+
+        [Fact]
+        public void SamplesNearTheLimit_ARightMeshStaysASuccess()
+        {
+            DMesh3 m = CrossedBars(); const double limit = 0.11;
+            var t = RunCrossedBars(m, limit); var far = RunCrossedBars(m, 0.2);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, t.Status);
+            Assert.False(t.Fidelity.VolumeBySamples);
+            Assert.InRange(t.Fidelity.VolumeError, 0.105, limit);
+            Assert.Equal(far.Result.Vertices, t.Result.Vertices); Assert.Equal(far.Result.Tets, t.Result.Tets);
+            t.Compute(); Assert.Equal(MeshTetrahedralization.TetStatus.Success, t.Status); Assert.False(t.Fidelity.VolumeBySamples);       // reuse
+        }
+
+        [Fact]
+        public void SamplesNearTheLimit_MoreOfThemDecideWithoutAnExactBoolean()
+        {
+            var t = RunCrossedBars(CrossedBars(), 0.12);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, t.Status); Assert.True(t.Fidelity.VolumeBySamples);
+            Assert.InRange(t.Fidelity.SamplesTaken, 4 * TetMeshFidelity.VolumeSamples, 16 * TetMeshFidelity.VolumeSamples);
+            Assert.InRange(t.Fidelity.VolumeError, 0.103, 0.108);       // (exactly 0.1056; the first 4,000 samples say 0.1013)
+        }
+
+        // above the limit no sample decides on a closed input (turned triangles mislead all of them): 0.1044 by the first samples, 0.0947 exactly
+        [Fact]
+        public void SamplesAboveTheLimit_AClosedInputIsMeasuredExactlyAtOnce()
+        {
+            var t = RunCrossedBars(CrossedBars(0.5), 0.1035);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, t.Status); Assert.False(t.Fidelity.VolumeBySamples); Assert.InRange(t.Fidelity.VolumeError, 0.094, 0.0955);
+        }
+
+        // an open input cannot be measured exactly: the best estimate decides, in both directions (the first 4,000 samples say 0.2098 and 0.2142, a million 0.2140 and 0.2109)
+        [Theory]
+        [InlineData(0.5, 0.212, false)]
+        [InlineData(0.52, 0.2125, true)]
+        public void SamplesNearTheLimit_OpenInput(double half, double limit, bool follows)
+        {
+            DMesh3 m = CrossedBars(half, open: true); double first = RunCrossedBars(m, 0.9).Fidelity.VolumeError;
+            Assert.Equal(!follows, first <= limit);
+            var t = RunCrossedBars(m, limit);
+            Assert.Equal(follows ? MeshTetrahedralization.TetStatus.Success : MeshTetrahedralization.TetStatus.InputNotFollowed, t.Status);
+            Assert.True(t.Fidelity.VolumeBySamples); Assert.Equal(16 * TetMeshFidelity.VolumeSamples, t.Fidelity.SamplesTaken); Assert.Equal(follows, t.Fidelity.VolumeError <= limit);
+        }
+
+        // a turned box without one triangle, and tets that lack a share of it at one end
+        static (TetMesh3 Tets, DMesh3 Input) OpenBoxWithoutAnEnd(double l, double w, double h, double gone, Quaterniond turn)
+        {
+            DMesh3 grid(Box3d b, int n)
+            {
+                DMesh3 g = new GridBox3Generator { Box = b, EdgeVertices = n }.Generate().MakeDMesh(); new MergeCoincidentEdges(g).Apply(); g = new DMesh3(g, true);
+                foreach (int v in g.VertexIndices()) g.SetVertex(v, turn * g.GetVertex(v));
+                return g;
+            }
+            DMesh3 input = grid(new Box3d(Vector3d.Zero, new Vector3d(l, w, h)), 25), kept = grid(new Box3d(new Vector3d(-l * gone, 0, 0), new Vector3d(l * (1 - gone), w * (1 - 1e-9), h * (1 - 1e-9))), 2);
+            input.RemoveTriangle(3, true, false);
+            return (Run(kept, 0, t => t.KeepInputSurface = true).Result, input);
+        }
+
+        // a turned box without one triangle, and tets that lack an end of it (4.5 %): the points of the first set lie in planes along the cut and say 5.7 to 5.9 %, and so do more points of the same kind
+        [Theory]
+        [InlineData(25, true)]
+        [InlineData(324, true)]
+        [InlineData(623, true)]
+        [InlineData(2659, false)]           // (the first 4,000 mixed points inside are 1.2 points off, the first 100,000 in the box 0.8: all of them are needed)
+        public void SamplesNearTheLimit_MissingVolumeOfATurnedOpenBox(int seed, bool alongThePlanes)
+        {
+            var r = new Random(seed); double l = 1 + r.NextDouble(), w = 0.3 + 0.5 * r.NextDouble(), h = 0.3 + 0.5 * r.NextDouble();
+            double gone = 0.05 + (r.Next(2) == 0 ? 1 : -1) * (0.002 + 0.006 * r.NextDouble());
+            var turn = new Quaterniond(new Vector3d(r.NextDouble(), r.NextDouble(), 1).Normalized, 360 * r.NextDouble());
+            (TetMesh3 tets, DMesh3 input) = OpenBoxWithoutAnEnd(l, w, h, gone, turn);
+
+            var shared = new TetInputStructures(); TetMeshFidelity f = TetMeshFidelity.Measure(tets, input, shared); f.Judge(tets, input, shared);
+            if (alongThePlanes) Assert.InRange(f.VolumeError - gone, 0.01, 0.02);
+            Assert.True(f.VolumeInDoubt(0.05));
+            foreach (int times in new[] { 4, 16 }) {
+                f.SampleVolume(tets, input, shared, times);
+                Assert.InRange(f.VolumeError - gone, -TetMeshFidelity.SampleScatter(gone, f.SamplesTaken), TetMeshFidelity.SampleScatter(gone, f.SamplesTaken));
+            }
+            if (alongThePlanes) Assert.False(f.VolumeError > 0.05);
+        }
+
+        // a thin plate across its box: of 16,000 points for the missing volume 2,396 are inside, and they say 4.0 % where 4.7 % are missing. Only the points inside count for the scatter
+        [Fact]
+        public void SamplesNearTheLimit_ThinOpenPlate()
+        {
+            var r = new Random(2); double l = 1 + r.NextDouble(), w = 0.3 + 0.5 * r.NextDouble(), h = 0.004 + 0.02 * r.NextDouble();
+            double gone = 0.05 + (r.Next(2) == 0 ? 1 : -1) * (0.002 + 0.012 * r.NextDouble());
+            var turn = new Quaterniond(new Vector3d(r.NextDouble(), r.NextDouble(), 0.3).Normalized, 360 * r.NextDouble());
+            (TetMesh3 tets, DMesh3 input) = OpenBoxWithoutAnEnd(l, w, h, gone, turn);
+
+            var shared = new TetInputStructures(); TetMeshFidelity f = TetMeshFidelity.Measure(tets, input, shared); f.Judge(tets, input, shared);
+            Assert.InRange(f.SamplesSeen, 500, 700); Assert.True(f.VolumeInDoubt(0.05));
+            f.SampleVolume(tets, input, shared, 4);
+            Assert.InRange(f.SamplesSeen, 2000, 3000); Assert.Equal(16000, f.SamplesTaken);
+            Assert.True(Math.Abs(f.VolumeError - 0.05) > TetMeshFidelity.SampleScatter(f.VolumeError, f.SamplesTaken)); Assert.True(f.VolumeInDoubt(0.05));
+            var copy = new TetMeshFidelity(); copy.TakeVolumes(f); Assert.Equal(f.SamplesSeen, copy.SamplesSeen);
+            Assert.InRange(f.VolumeError - gone, -TetMeshFidelity.SampleScatter(gone, f.SamplesSeen), 0);
+        }
+
+        [Fact]
+        public void Sample_OfTheLargerSetsHasIndependentCoordinates()
+        {
+            var seen = new System.Collections.Generic.HashSet<double>(); Vector3d sum = Vector3d.Zero; const int n = 10000;
+            for (int i = 0; i < n; ++i) {
+                Vector3d p = TetMeshFidelity.sample(i, 4); Assert.Equal(p, TetMeshFidelity.sample(i, 16)); sum += p;
+                for (int k = 0; k < 3; ++k) { Assert.InRange(p[k], 0, 1 - 1e-16); Assert.True(seen.Add(p[k])); }
+            }
+            for (int k = 0; k < 3; ++k) Assert.InRange(sum[k] / n, 0.488, 0.512);        // (four standard errors)
+        }
+
+        [Fact]
+        public void SamplesNearTheLimit_CancelBeforeMoreOfThem()
+        {
+            MeshTetrahedralization op = null;
+            var t = RunCrossedBars(CrossedBars(), 0.12, x => { op = x; x.CancelF = () => op.Fidelity != null && !double.IsNaN(op.Fidelity.VolumeError); });
+            Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, t.Status); Assert.Equal(TetMeshFidelity.VolumeSamples, t.Fidelity.SamplesTaken); Assert.NotNull(t.Result);
+        }
+
+        [Fact]
+        public void SamplesNearTheLimit_InEveryFrame()
+        {
+            DMesh3 m = CrossedBars(); const double limit = 0.1035; double first = double.NaN;
+            foreach (Similarity s in Similarity.All()) {
+                var t = RunCrossedBars(Invariance.Transformed(m, s), limit); if (double.IsNaN(first)) first = t.Fidelity.VolumeError;
+                Assert.False(t.Fidelity.VolumeBySamples, s.ToString()); Assert.InRange(t.Fidelity.VolumeError, 0.09, 0.12);
+                Assert.Equal(t.Fidelity.VolumeError <= limit ? MeshTetrahedralization.TetStatus.Success : MeshTetrahedralization.TetStatus.InputNotFollowed, t.Status);
+                if (s.IsExact) { Assert.Equal(first, t.Fidelity.VolumeError); Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, t.Status); }
+            }
+        }
+
+        [Theory]
+        [InlineData(0, 0)]
+        [InlineData(0.05, 0.014849)]
+        [InlineData(0.5, 0.067082)]
+        [InlineData(3, 0.126491)]
+        public void SampleScatter_IsFourStandardErrors(double share, double want)
+        {
+            Assert.Equal(want, TetMeshFidelity.SampleScatter(share, 4000), 6); Assert.InRange(TetMeshFidelity.SampleScatter(share, 64000) - want / 4, -1e-6, 1e-6);
+        }
+
         [Fact]
         public void TurnedTriangles_DoNotRefuseARightMesh()
         {

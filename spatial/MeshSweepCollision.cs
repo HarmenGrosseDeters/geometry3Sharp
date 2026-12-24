@@ -206,6 +206,11 @@ namespace g3
         }
 
 
+        /// <summary> tests and benchmarks: false prepares both meshes completely </summary>
+        internal bool LeaveOutFar = true;
+        /// <summary> tests: the vertices, edges and triangles of both meshes that the last Compute put into the trees of moving boxes </summary>
+        internal int PreparedPrimitives;
+
         /// <summary> run the sweep; may be called again (after changing Options or the end positions) </summary>
         public MeshSweepStatus Compute()
         {
@@ -213,6 +218,7 @@ namespace g3
             CandidatePairs = 0;
             CandidatePairCount = 0;
             PairsAbandoned = 0;
+            PreparedPrimitives = 0;
             PrepareSeconds = PairsSeconds = CandidateSeconds = 0;
             EarliestTimeOfImpact = double.PositiveInfinity;
             EarliestNearContactTime = double.PositiveInfinity;
@@ -225,7 +231,11 @@ namespace g3
                 || SubSteps < 1 || SubSteps > 64 || (SubSteps & (SubSteps - 1)) != 0
                 || (ExactCertification && Options.MinSeparation != 0.0) || (SolidParts && self))
                 return Status;
-            if (finite(meshA, endA) == false || (self == false && finite(meshB, endB) == false))
+            AxisAlignedBox3d boundsA, boundsB;
+            if (step_bounds(meshA, endA, out boundsA) == false)
+                return Status;
+            if (self) boundsB = boundsA;
+            else if (step_bounds(meshB, endB, out boundsB) == false)
                 return Status;
             if (SolidParts && (is_closed_and_oriented(meshA) == false || is_closed_and_oriented(meshB) == false))
                 return Status;
@@ -234,12 +244,28 @@ namespace g3
             // vertex and a triangle or of two edges
             long s0 = System.Diagnostics.Stopwatch.GetTimestamp();
             bool ordered = CollectAll == false;
-            MovingParts partsA = moving_parts(meshA, endA, ordered, Parallel), partsB = self ? partsA : moving_parts(meshB, endB, ordered, Parallel);
+            // half the minimum separation, rounded up (0.5 ms underflows to 0 for ms = 2^-1074)
+            double half = Options.MinSeparation > 0 ? ExactInterval.Up(0.5 * Options.MinSeparation) : 0;
+            // (the smaller mesh as far as it meets the other's bounds, then the larger as far as it meets what is left)
+            MovingParts partsA, partsB;
+            if (self)
+                partsA = partsB = moving_parts(meshA, endA, ordered, null, half, Parallel);
+            else if (LeaveOutFar == false) {
+                partsA = moving_parts(meshA, endA, ordered, null, half, Parallel);
+                partsB = moving_parts(meshB, endB, ordered, null, half, Parallel);
+            } else if (meshA.TriangleCount <= meshB.TriangleCount) {
+                partsA = moving_parts(meshA, endA, ordered, boundsB, half, Parallel);
+                partsB = moving_parts(meshB, endB, ordered, step_bounds(partsA), half, Parallel);
+            } else {
+                partsB = moving_parts(meshB, endB, ordered, boundsA, half, Parallel);
+                partsA = moving_parts(meshA, endA, ordered, step_bounds(partsB), half, Parallel);
+            }
+            PreparedPrimitives = primitives(partsA) + (self ? 0 : primitives(partsB));
             List<SweepContact> atStart = edges_through_triangles(partsA, partsB, Parallel);
             long s1 = System.Diagnostics.Stopwatch.GetTimestamp();
             PrepareSeconds = (s1 - s0) / (double)System.Diagnostics.Stopwatch.Frequency;
             if (ordered) {
-                compute_time_ordered(partsA, partsB, atStart, Parallel);
+                compute_time_ordered(partsA, partsB, search_pad(boundsA, boundsB), half, atStart, Parallel);
                 PairsSeconds = (System.Diagnostics.Stopwatch.GetTimestamp() - s1) / (double)System.Diagnostics.Stopwatch.Frequency;
             } else {
                 partsA = partsB = null;
@@ -466,20 +492,6 @@ namespace g3
             else if (EarliestNearContactTime < double.PositiveInfinity) Status = MeshSweepStatus.Collision;
             else Status = MeshSweepStatus.NoCollision;
             return Status;
-        }
-
-        // the start and end positions of the mesh's vertices are finite and within the solver's range (a NaN box would
-        // drop its pairs silently)
-        static bool finite(DMesh3 m, Vector3d[] end)
-        {
-            foreach (int vid in m.VertexIndices()) {
-                Vector3d p = m.GetVertex(vid), q = end[vid];
-                double r = CcdSolver.InputRange;
-                if ((Math.Abs(p.x) <= r && Math.Abs(p.y) <= r && Math.Abs(p.z) <= r
-                     && Math.Abs(q.x) <= r && Math.Abs(q.y) <= r && Math.Abs(q.z) <= r) == false)
-                    return false;
-            }
-            return true;
         }
 
         static int compare(SweepContact x, SweepContact y)
