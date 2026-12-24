@@ -3126,7 +3126,8 @@ namespace gs
             foreach (int t in m.TriangleIndices()) {
                 m.GetTriVertices(t, ref a, ref b, ref c);
                 double size = Math.Max(a.MaxAbs, Math.Max(b.MaxAbs, c.MaxAbs)), longest = Math.Max((b - a).Length, Math.Max((c - b).Length, (a - c).Length));
-                if ((b - a).Cross(c - a).Length > NoAreaUlps * MathUtil.Epsilon * size * longest)
+                // (divided first: the square of the product overflows from about 2^280. Three equal corners give NaN: no area)
+                if (((b - a) / longest).Cross(c - a).Length > NoAreaUlps * MathUtil.Epsilon * size)
                     return false;
             }
             return true;

@@ -73,6 +73,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal(refused, r.ResultReason == MeshRobustRepair.NoArea);
         }
 
+        // at every scale of the supported range (the square of an area overflows from about 2^280)
+        [Theory]
+        [InlineData(-190)] [InlineData(300)] [InlineData(380)]
+        public void AtExtremeScales_TheAnswerIsTheSame(int power)
+        {
+            DMesh3 line = Invariance.Transformed(Lines("two triangles"), Similarity.ByName("rotated")), strip = new DMesh3();
+            strip.AppendTriangle(strip.AppendVertex(new Vector3d(1, 2, 0)), strip.AppendVertex(new Vector3d(3, 2, 0)), strip.AppendVertex(new Vector3d(2, 2, 1e-3)));
+            foreach (DMesh3 m in new[] { line, strip }) {
+                MeshTransforms.Scale(m, Math.Pow(2, power));
+                var r = new MeshRobustRepair(m) { WrapRelativeAlpha = 30, WrapRelativeOffset = 300 };
+                r.Apply();
+                Assert.Equal(m == line, r.ResultReason == MeshRobustRepair.NoArea);
+            }
+        }
+
         [Fact]
         public void FlatTrianglesBesideASolid_ChangeNothing()
         {
