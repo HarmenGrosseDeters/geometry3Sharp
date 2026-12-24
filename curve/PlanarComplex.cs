@@ -427,10 +427,19 @@ namespace g3
 
             /// <summary>
             /// Loops that lie inside an outer loop but could not be added to it as a hole, because they cross or touch another of its
-            /// holes (never with AllowOverlappingHoles). They are part of no polygon, so Area still includes the region they would cut
-            /// out: if this list is not empty, Polygons does not describe the input.
+            /// holes (or, also with AllowOverlappingHoles, because the outer loop has signed area 0). They are part of no polygon, so
+            /// Area still includes the region they would cut out: if this list is not empty, Polygons does not describe the input.
             /// </summary>
             public List<Element> DroppedHoles = new List<Element>();
+
+            /// <summary>
+            /// Only with TrustOrientations: loops that run the other way round than an outer loop, so are meant as its holes, but
+            /// became outer loops of their own because they cross or touch it, or lie inside more than one outer loop. They are the
+            /// outer loop of a polygon (see PolygonsSources), so their region is not cut out and is counted again in Area.
+            /// Without TrustOrientations a loop on the ring of another cannot be told from a second solid and is not listed; in
+            /// neither mode is a hole inside a hole (it is cut twice).
+            /// </summary>
+            public List<Element> HolesAsSolids = new List<Element>();
 
             public AxisAlignedBox2d Bounds {
                 get {
@@ -786,15 +795,46 @@ namespace g3
 
 
 
+            List<Element> holesAsSolids = bUseOrient ? holes_as_solids(validLoops, polygons, polySolidsInfo) : new List<Element>();
+
             return new SolidRegionInfo() {
                 Polygons = polysolids,
                 PolygonsSources = polySolidsInfo,
                 DroppedHoles = droppedHoles,
+                HolesAsSolids = holesAsSolids,
                 Solids = (bWantCurveSolids) ? solids : null
             };
 		}
 
 
+
+
+
+        // the outer loops that run the other way round than a larger outer loop which contains, crosses or touches them
+        static List<Element> holes_as_solids(List<SmoothLoopElement> loops, Polygon2d[] polygons, List<GeneralSolid> solids)
+        {
+            var result = new List<Element>();
+            for (int i = 0; i < solids.Count; ++i) {
+                var inner = (SmoothLoopElement)solids[i].Outer;
+                Polygon2d p = polygons[inner.ID];
+                double area = Math.Abs(p.SignedArea);
+                for (int j = 0; j < solids.Count; ++j) {
+                    var outer = (SmoothLoopElement)solids[j].Outer;
+                    if (i == j || outer.polygon.IsClockwise == inner.polygon.IsClockwise)
+                        continue;
+                    Polygon2d q = polygons[outer.ID];
+                    double outerArea = Math.Abs(q.SignedArea);
+                    // (of two loops of the same area, the later one is taken as the hole)
+                    if (area > outerArea || (area == outerArea && i < j))
+                        continue;
+                    if (q.Contains(p) || q.Intersects(p)) {
+                        result.Add(inner);
+                        break;
+                    }
+                }
+            }
+            return result;
+        }
 
 
 

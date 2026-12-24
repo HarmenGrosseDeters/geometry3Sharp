@@ -55,10 +55,60 @@ namespace geometry3Sharp.Tests
             Assert.Empty(r.DroppedHoles);
         }
 
+        // loops that run the other way round than the 10 x 10 outer square but cannot be its holes
+        static Vector2d[][] MisplacedHole(string kind)
+        {
+            var outer = Square(0, 0, 10);
+            Vector2d[] Back(Vector2d[] loop) => loop.Reverse().ToArray();
+            switch (kind) {
+                case "edge": return new[] { outer, Back(Square(0, 3, 4)) };
+                case "vertex": return new[] { outer, Back(new[] { new Vector2d(0, 5), new Vector2d(4, 3), new Vector2d(4, 7) }) };
+                case "half outside": return new[] { outer, Back(Square(8, 3, 4)) };
+                case "the ring itself": return new[] { outer, Back(outer) };
+                case "two nested outers": return new[] { outer, Square(1, 1, 8), Back(Square(3, 3, 2)) };
+                case "two crossing outers": return new[] { outer, Square(5, 0, 10), Back(Square(7, 3, 2)) };
+                default: throw new System.ArgumentException(kind);
+            }
+        }
+
+        public static IEnumerable<object[]> Misplaced() =>
+            from kind in new[] { "edge", "vertex", "half outside", "the ring itself", "two nested outers", "two crossing outers" }
+            from s in Similarity.All2D()
+            select new object[] { kind, s.Name };
+
+        [Theory]
+        [MemberData(nameof(Misplaced))]
+        public void HoleThatBecomesASolid_IsReported(string kind, string frame)
+        {
+            Similarity s = Similarity.All2D().Single(x => x.Name == frame);
+            var complex = new PlanarComplex();
+            var elements = new List<PlanarComplex.Element>();
+            foreach (Vector2d[] loop in MisplacedHole(kind))
+                elements.Add(complex.Add(new Polygon2d(loop.Select(p => { Vector3d q = s.Apply(new Vector3d(p.x, p.y, 0)); return new Vector2d(q.x, q.y); }))));
+            var r = complex.FindSolidRegions(PlanarComplex.FindSolidsOptions.SortPolygons);
+            Assert.Same(elements[elements.Count - 1], Assert.Single(r.HolesAsSolids));
+            Assert.Empty(r.DroppedHoles);
+        }
+
+        [Fact]
+        public void IslandsAndSeparateSolids_AreNotReported()
+        {
+            var complex = new PlanarComplex();
+            complex.Add(new Polygon2d(Square(0, 0, 10)));
+            complex.Add(new Polygon2d(Square(1, 1, 8).Reverse()));
+            complex.Add(new Polygon2d(Square(2, 2, 3)));                  // an island in the hole
+            complex.Add(new Polygon2d(Square(20, 0, 3).Reverse()));       // clear of all others
+            var r = complex.FindSolidRegions(PlanarComplex.FindSolidsOptions.SortPolygons);
+            Assert.Equal(3, r.Polygons.Count);
+            Assert.Empty(r.HolesAsSolids);
+            Assert.Empty(r.DroppedHoles);
+        }
+
         [Theory]
         [InlineData(3, 1)]
         [InlineData(6, 0)]
-        public void PlanarHoleFiller_CountsTheHolesItLeavesOpen(double at, int dropped)
+        [InlineData(8, 1)]       // half outside the outer loop: it becomes a solid of its own
+        public void PlanarHoleFiller_CountsTheHolesItDoesNotCutOut(double at, int dropped)
         {
             var mesh = new DMesh3();
             EdgeLoop Ring(Vector2d[] loop)

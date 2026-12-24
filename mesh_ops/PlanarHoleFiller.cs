@@ -59,8 +59,9 @@ namespace g3
         /// <summary> number of polygons whose fill boundary could not be fully merged with the hole loop </summary>
         public int FailedMerges = 0;
         /// <summary>
-        /// number of hole loops that cross or touch another hole and were left out of the fill: the fill covers their area and they
-        /// stay open, although Fill() can return true
+        /// number of hole loops that are not cut out of the fill, because they cross or touch another hole or the outer loop, or
+        /// lie inside more than one outer loop: the fill covers their area (SolidRegionInfo.DroppedHoles and HolesAsSolids),
+        /// although Fill() can return true
         /// </summary>
         public int DroppedHoleLoops = 0;
 
@@ -162,7 +163,7 @@ namespace g3
             // sort into separate 2d solids
             PlanarComplex.SolidRegionInfo solids =
                 complex.FindSolidRegions(PlanarComplex.FindSolidsOptions.SortPolygons);
-            DroppedHoleLoops = solids.DroppedHoles.Count;
+            DroppedHoleLoops = solids.DroppedHoles.Count + solids.HolesAsSolids.Count;
 
             // fill each 2d solid
             List<Index2i> failed_inserts = new List<Index2i>();
