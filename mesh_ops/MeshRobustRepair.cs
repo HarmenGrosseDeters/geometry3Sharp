@@ -4870,7 +4870,9 @@ namespace gs
             long windingSize = winding.UseDirectSum ? winding.TriangleCount : winding.BoundaryCount;
             bool faceFirst = flat.Count * windingSize >= 16L * input.TriangleCount;
             DMeshAABBTree3 tree = null;
-            var windingAt = faceFirst ? new Dictionary<(long, long, long), double>() : null;
+            // (with that many queries the two caches of the fast sum pay: 538 s to 10 s on a file of 181,000 loose triangles. Its answers are those of the full sum)
+            var solidWinding = new SolidBooleanPipeline.ResultCheck.WindingNumber(solidTree, faceFirst ? SolidBooleanPipeline.ResultCheck.WindingNumber.FastTerms : int.MaxValue);
+            var windingAt = faceFirst ? new Dictionary<(long, long, long), int>() : null;
             List<int> leaveOut = null;
             foreach (int c in flat) {
                 int[] tris = comps.Components[c].Indices;
@@ -4878,10 +4880,10 @@ namespace gs
                     tree = tree ?? new DMeshAABBTree3(input, true);
                     if (bounds_other_components(input, tris, c, componentOf, tree))
                         continue;
-                    if (crosses_solid(input, tris, solidTree, windingAt) == false)
+                    if (crosses_solid(input, tris, solidWinding, windingAt) == false)
                         continue;
                 } else {
-                    if (crosses_solid(input, tris, solidTree, null) == false)
+                    if (crosses_solid(input, tris, solidWinding, null) == false)
                         continue;
                     tree = tree ?? new DMeshAABBTree3(input, true);
                     if (bounds_other_components(input, tris, c, componentOf, tree))
@@ -4901,9 +4903,9 @@ namespace gs
         // the face-of-a-solid condition)
         [ThreadStatic] internal static long WindingQueriesOfFlatSheets;
 
-        // whether the component tris has a vertex inside the solid of solidTree (winding number above 0.75) and one outside (below 0.25); the
-        // winding numbers are kept in windingAt by position, if given
-        static bool crosses_solid(DMesh3 input, int[] tris, DMeshAABBTree3 solidTree, Dictionary<(long, long, long), double> windingAt)
+        // whether the component tris has a vertex inside solid (winding number above 0.75) and one outside (below 0.25); the
+        // side of a position is kept in windingAt, if given
+        static bool crosses_solid(DMesh3 input, int[] tris, SolidBooleanPipeline.ResultCheck.WindingNumber solid, Dictionary<(long, long, long), int> windingAt)
         {
             bool inside = false, outside = false;
             var seen = new HashSet<int>();
@@ -4915,15 +4917,15 @@ namespace gs
                     Vector3d p = input.GetVertex(tv[k]);
                     // (by the bits of the coordinates: -0 and +0 are two positions here; no cache: each position is queried)
                     var key = (BitConverter.DoubleToInt64Bits(p.x), BitConverter.DoubleToInt64Bits(p.y), BitConverter.DoubleToInt64Bits(p.z));
-                    double w;
-                    if (windingAt == null || windingAt.TryGetValue(key, out w) == false) {
+                    int side;
+                    if (windingAt == null || windingAt.TryGetValue(key, out side) == false) {
                         ++WindingQueriesOfFlatSheets;
-                        w = solidTree.WindingNumber(p);
+                        side = solid.Side(p, 0.25, 0.75);
                         if (windingAt != null)
-                            windingAt[key] = w;
+                            windingAt[key] = side;
                     }
-                    inside |= w > 0.75;
-                    outside |= w < 0.25;
+                    inside |= side > 0;
+                    outside |= side < 0;
                     if (inside && outside)
                         return true;
                 }
@@ -5043,7 +5045,8 @@ namespace gs
             comps.FindConnectedT();
             var b = new CapBuffers();
             var plans = new List<CapPlan>();
-            DMeshAABBTree3 solidTree = null, meshTree = null;
+            SolidBooleanPipeline.ResultCheck.WindingNumber solidWinding = null;
+            DMeshAABBTree3 meshTree = null;
             int[] componentOf = null;
             bool[] openComponent = null;
             for (int c = 0; c < comps.Count; ++c) {
@@ -5051,7 +5054,7 @@ namespace gs
                 if (CappedZeroVolume(mesh, tris, b) || BoundaryLoops(mesh, tris, b) == false || only_triangle_loops(b))
                     continue;
                 // (only a sheet that crosses the solid of the closed components: the resolve unions its cap with them)
-                if (solidTree == null) {
+                if (solidWinding == null) {
                     var solid = new DMesh3();
                     var map = new Dictionary<int, int>();
                     Func<int, int> id = v => {
@@ -5067,9 +5070,10 @@ namespace gs
                             }
                     if (solid.TriangleCount == 0)
                         return 0;
-                    solidTree = new DMeshAABBTree3(solid, true);
+                    // (closed parts: one ray for each query)
+                    solidWinding = new SolidBooleanPipeline.ResultCheck.WindingNumber(solid, int.MaxValue);
                 }
-                if (crosses_solid(mesh, tris, solidTree, null) == false)
+                if (crosses_solid(mesh, tris, solidWinding, null) == false)
                     continue;
                 // (a boundary vertex on another open component: a patch of a solid stored apart (two hemispheres, a tube and its end disks),
                 // which the repair stage's weld and crack repair join; the cap would close it on its own)
