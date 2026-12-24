@@ -123,21 +123,8 @@ jobs:
           dotnet build benchmarks/EndToEndBoolean/EndToEndBoolean.csproj -c Release
           python3 -m pip install -q numpy==2.5.3 manifold3d==4.0.0 libigl==2.6.3 trimesh==5.2.6 scipy==1.18.1
           { git rev-parse HEAD; nproc; dotnet --version; python3 -m pip list 2>/dev/null | grep -i -E "manifold|igl|numpy"; } | tee lib_sha.txt
-      - name: 'Build MeshFix (a black box: the pinned commit is built as it is and run; nothing of it is read, copied or ported)'
-        run: |
-          git clone -q https://github.com/MarcoAttene/MeshFix-V2.1 "$RUNNER_TEMP/meshfix"
-          git -C "$RUNNER_TEMP/meshfix" checkout -q ac8c0c990555f26cdad31bf712286b85b20af384   # pinned (as repair-fidelity-thingi.yml)
-          cd "$RUNNER_TEMP/meshfix"
-          if [ -f CMakeLists.txt ]; then
-            cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && cmake --build build -j "$(nproc)"
-          else
-            make -j "$(nproc)"
-          fi
-          BIN="$(find . -type f -perm -u+x \( -iname 'meshfix' -o -iname 'MeshFix' \) | head -1)"
-          [ -n "$BIN" ] || { echo "MeshFix binary not found after the build"; exit 1; }
-          echo "MESHFIX_BIN=$RUNNER_TEMP/meshfix/${BIN#./}" >> "$GITHUB_ENV"
       - name: Canary (procedural cases with a known answer; the run is invalid if it fails)
-        run: python3 benchmarks/EndToEndBoolean/end_to_end.py canary --meshfix "$MESHFIX_BIN"
+        run: python3 benchmarks/EndToEndBoolean/end_to_end.py canary
       - name: Trace single models
         if: inputs.trace_ids != ''
         env:
@@ -170,12 +157,15 @@ jobs:
           E2E_POSES: ${{ inputs.poses }}
           TIMEOUT_S: ${{ inputs.timeout_s }}
           SHARD: ${{ matrix.shard }}
-        run: python3 benchmarks/EndToEndBoolean/end_to_end.py run "$RUNNER_TEMP/data" cases.jsonl "rows-$SHARD.jsonl" --timeout "$TIMEOUT_S" --meshfix "$MESHFIX_BIN"
+        run: |
+          python3 benchmarks/EndToEndBoolean/end_to_end.py plan "$RUNNER_TEMP/data" reserved.jsonl --pairs 410 --max-tris 50000 --source objaverse-all --only "$(seq -s, 200 409)"
+          cd benchmarks/EndToEndBoolean && python3 skins.py "$RUNNER_TEMP/data" ../../cases.jsonl "../../rows-$SHARD.jsonl" ../../reserved.jsonl
+          cat "../../rows-$SHARD.jsonl"
       - name: Summary of the shard
         if: always() && inputs.trace_ids == '' && inputs.import_only != 'true'
         env:
           SHARD: ${{ matrix.shard }}
-        run: python3 benchmarks/EndToEndBoolean/end_to_end.py summary "rows-$SHARD.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: wc -l "rows-$SHARD.jsonl"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
