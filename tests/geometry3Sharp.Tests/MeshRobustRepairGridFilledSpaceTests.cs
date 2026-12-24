@@ -38,20 +38,29 @@ namespace geometry3Sharp.Tests
         public void AFilledAttic_IsReplacedByTheWrap(MeshRobustRepair.InputWraps wraps)
         {
             MeshRobustRepair on = Grid(Attic(), wraps);
-            for (int run = 0; run < 2; ++run) {
-                // (the second time on the same instance, with the number)
-                on.Mesh = Attic();
-                on.MeasureFilledSpace = run == 1;
-                Assert.True(on.Apply(), on.ResultReason);
-                Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, on.ResultPath);
-                Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, on.InputWrapReason);
-                Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses);
-                Assert.Equal(run == 0 ? double.NaN : 0, on.FilledSpaceShare);
-                Assert.Equal(wraps, on.WrapInput);
-                Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
-                Assert.False(Solid(on.Mesh, 4, 3, 4.5), "the attic is open");
-                Assert.True(Solid(on.Mesh, 1.15, 3, 1.5), "the wall is there");
-            }
+            Assert.True(on.Apply(), on.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, on.ResultPath);
+            Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, on.InputWrapReason);
+            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses);
+            Assert.Equal(double.NaN, on.FilledSpaceShare);
+            Assert.Equal(wraps, on.WrapInput);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
+            Assert.False(Solid(on.Mesh, 4, 3, 4.5), "the attic is open");
+            Assert.True(Solid(on.Mesh, 1.15, 3, 1.5), "the wall is there");
+        }
+
+        [Fact]
+        public void TwiceOnOneInstance_TheSameWrap_WithTheNumberToo()
+        {
+            MeshRobustRepair on = Grid(Attic(), MeshRobustRepair.InputWraps.GridFilledSpaces);
+            Assert.True(on.Apply(), on.ResultReason);
+            DMesh3 first = on.Mesh;
+            on.Mesh = Attic();
+            on.MeasureFilledSpace = true;
+            Assert.True(on.Apply(), on.ResultReason);
+            Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, on.InputWrapReason);
+            Assert.Equal(0, on.FilledSpaceShare);
+            Assert.Equal("", Invariance.Difference(first, on.Mesh));
         }
 
         // the default, without any setting of the caller

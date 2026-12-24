@@ -35,7 +35,7 @@ namespace gs
             // (each writes only its own entries)
             gParallel.ForEach(Interval1i.Range(middles.Length), (k) => {
                 Vector3d d = (k & 1) == 0 ? normals[k / 2] : -normals[k / 2], p = points[k / 2];
-                // (a degenerate triangle, or one too small for the normal, has none)
+                // (a triangle without a normal, eg one of zero area, has no side to look at, and a ray must have a direction)
                 if (!(d.LengthSquared > 0.5))
                     return;
                 double width = hit(input, p + 1e-5 * diagonal * d, d), d2;
