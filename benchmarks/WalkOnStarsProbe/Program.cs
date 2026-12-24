@@ -33,6 +33,7 @@ namespace WalkOnStarsProbe
                 }
                 case "raw-file": RawFile(args[1], args[2]); return 0;
                 case "wos": WalkOnSpheres(args[1], walks, threads, args.Contains("sources")); return 0;
+                case "openings": Openings.Run(); return 0;
                 case "model": Model(args[1], walks, threads); return 0;
                 default: Console.Error.WriteLine("known [walks] | model <file> [walks]"); return 1;
             }

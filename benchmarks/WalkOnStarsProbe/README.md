@@ -93,3 +93,30 @@ gives 0.39 % and on a tet surface 2.0 % (500 walks).
 A face seen edge-on has to count as seen in the silhouette test (equation 22 of the paper has `<= 0`); with a strict `<` a
 walk on the sphere took steps that reach behind it (rms 0.38 % instead of 0.10 % at 32,000 walks). Zombie shows 0.37 % on
 the same case with its default settings; why was not checked.
+
+## Repair: opening or crack? (2026-12-24)
+
+Run `dotnet run -c Release -- openings` (about 9 minutes, 4 cores). Question: do walks tell a room with a window from a solid
+with a crack or a missing face better than the winding number? Registered on issue 3768. All walls reflect, a sphere of radius 3
+absorbs, 20 inside points, 100 walks each. Cube of side 1, opening `a x a`: **room** = walls of thickness 0.05, closed;
+**missing** = one-layer box without that square; **crack** = one-layer box with a slit of the same area (width 0.01 up to a = 0.1).
+
+Median steps until a walk escapes:
+
+| a | room | missing | crack | winding number: room / missing / crack |
+|---|---|---|---|---|
+| 0.4 | 206 | 254 | 289 | 0.00 / 0.98 / 0.98 |
+| 0.2 | 356 | 311 | 360 | 0.00 / 0.99 / 0.99 |
+| 0.1 | 750 | 364 | 420 | 0.00 / 1.00 / 1.00 |
+| 0.05 | 1896 | 506 | 538 | 0.00 / 1.00 / 1.00 |
+
+Verdict: **no**, stopped on the built pairs, no real models. A walk escapes through any opening sooner or later; the step count
+follows the opening's size and the wall's thickness, and missing and crack stay within 15 % of each other. The room differs from
+the other two in which side its faces show, which the winding number (and the side a plain walk on spheres hits first: front
+100 % against back 96 to 100 %) already reads. Rays that hit nothing: 0 to 2.5 %, alike for all three.
+
+Trap: the first run built each quad with its own vertices. Every edge then counted as a silhouette, and walks took 3 to 20 times
+more steps. Join vertices and leave no T-junctions before reading step counts.
+
+Weak points: one seed, one shape family; a statistic of where walks leave was not tried (it would locate the opening, which the
+mesh's boundary loops already give).
