@@ -263,6 +263,7 @@ public static class Stage2Runner
         rec.RepairSeconds = repair.ElapsedSeconds;
         rec.RepairPath = repair.ResultPath.ToString();
         rec.HollowSpacesFilled = repair.HollowSpacesFilled;
+        rec.ExactKeptOnLoss = repair.ExactKeptOnLoss;
         if (repair.Filled.Count > 0) rec.HollowVolumeFilled = repair.Filled.Sum(s => s.Volume);
         rec.RepairReason = Short(repair.ResultReason);
         rec.RepairNotClean = Short(repair.NotCleanReason);

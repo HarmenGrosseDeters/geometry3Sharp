@@ -333,6 +333,10 @@ public sealed class Stage2Record
     [JsonPropertyName("hollow_spaces_filled")]
     public int? HollowSpacesFilled { get; set; }
 
+    /// <summary>The part is an exact result that the repair kept because the grid's lacks more (MeshRobustRepair.ExactKeptOnLoss).</summary>
+    [JsonPropertyName("exact_kept_on_loss")]
+    public bool? ExactKeptOnLoss { get; set; }
+
     [JsonPropertyName("hollow_volume_filled")]
     public double? HollowVolumeFilled { get; set; }
 

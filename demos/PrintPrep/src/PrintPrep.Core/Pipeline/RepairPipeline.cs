@@ -31,6 +31,7 @@ public sealed record RepairResult(
 {
     /// <summary>Hollow spaces of the file that are solid in the part: the number by the library, and each with its volume and place (RepairForPrint).</summary>
     public int HollowSpacesFilled { get; init; }
+    public bool ExactKeptOnLoss { get; init; }
     public IReadOnlyList<FilledHollows.Space> Filled { get; init; } = [];
 }
 
@@ -132,6 +133,7 @@ public static class RepairPipeline
                 null)
             {
                 HollowSpacesFilled = repair.HollowSpacesFilled,
+                ExactKeptOnLoss = repair.ExactKeptOnLoss,
                 Filled = filled
             };
         }
