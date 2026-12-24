@@ -36,8 +36,9 @@ namespace gs
                 return 0.5 * sum;
             }
 
-            // Distance from a 3D point q to the planar opening polygon K (or its boundary edges if outside K).
-            public double DistanceToPoint(Vector3d q)
+            // Distance from a 3D point q to the planar opening polygon K (or its boundary edges if outside K). A result at or below
+            // <enough> can be any distance that is at or below it: the caller only asks whether the point is that near.
+            public double DistanceToPoint(Vector3d q, double enough = -1.0)
             {
                 if (Segments.Count == 0)
                     return double.PositiveInfinity;
@@ -48,7 +49,6 @@ namespace gs
 
                 // Even-odd / winding ray cast along +U in (BasisU, BasisV)
                 int winding = 0;
-                double minSegDistSq = double.PositiveInfinity;
                 for (int i = 0; i < Segments.Count; ++i) {
                     Vector3d a = Segments[i].A;
                     Vector3d b = Segments[i].B;
@@ -62,14 +62,21 @@ namespace gs
                         if (bv <= qv && ((bu - au) * (qv - av) - (qu - au) * (bv - av)) < 0.0)
                             winding--;
                     }
-
-                    double dSq = PointToSegmentDistSq(q, a, b);
-                    if (dSq < minSegDistSq)
-                        minSegDistSq = dSq;
                 }
 
                 if (winding != 0)
                     return Math.Abs(signedDist);
+
+                // (the edges only for a point outside the polygon: most hull samples over an opening are inside it)
+                double minSegDistSq = double.PositiveInfinity;
+                for (int i = 0; i < Segments.Count; ++i) {
+                    double dSq = PointToSegmentDistSq(q, Segments[i].A, Segments[i].B);
+                    if (dSq < minSegDistSq) {
+                        minSegDistSq = dSq;
+                        if (Math.Sqrt(dSq) <= enough)
+                            break;
+                    }
+                }
                 return Math.Sqrt(minSegDistSq);
             }
         }
@@ -790,17 +797,26 @@ namespace gs
                     var tree = new DMeshAABBTree3(surf, autoBuild: true);
                     int hSamples = Math.Max(64, sampleCount / 2);
                     var hPts = SampleTrianglesDeterministic(hull.HullVertices, hull.HullTriangles, hSamples);
+                    // Only a sample farther than the worst so far counts: stop at the first triangle or opening within hb
+                    // (early break, Taha and Hanbury 2015). Neighbouring samples mostly have the same nearest triangle.
+                    int lastTid = DMesh3.InvalidID;
                     for (int i = 0; i < hPts.Count; ++i) {
                         Vector3d q = hPts[i];
+                        if (lastTid != DMesh3.InvalidID && Math.Sqrt(Math.Max(0.0, MeshQueries.TriDistanceSqr(surf, lastTid, q))) <= hb)
+                            continue;
                         double dist = double.PositiveInfinity;
                         for (int oi = 0; oi < piece.Openings.Count && dist > hb; ++oi)
-                            dist = Math.Min(dist, piece.Openings[oi].DistanceToPoint(q));
+                            dist = Math.Min(dist, piece.Openings[oi].DistanceToPoint(q, hb));
                         if (dist <= hb)
                             continue;
-                        int nearTid = tree.FindNearestTriangle(q, out double bestSq);
-                        if (nearTid >= 0)
-                            dist = Math.Min(dist, Math.Sqrt(Math.Max(0.0, bestSq)));
-                        if (dist < double.PositiveInfinity && dist > hb) {
+                        // (the margin: every triangle nearer than the openings, after rounding too)
+                        double nearestSqr = dist < double.MaxValue ? dist * dist * (1.0 + 1e-12) + double.Epsilon : double.MaxValue;
+                        bool within = tree.FindTriangleWithin(q, hb, ref nearestSqr, out int nearTid);
+                        if (nearTid != DMesh3.InvalidID) {
+                            lastTid = nearTid;
+                            dist = Math.Min(dist, Math.Sqrt(Math.Max(0.0, nearestSqr)));
+                        }
+                        if (!within && dist < double.PositiveInfinity && dist > hb) {
                             hb = dist;
                             if (hb > maxCutoff)
                                 return new ProbeConcavityResult(Math.Max(hb, weightedRv), hb, rv, hVol, pVol);
@@ -835,7 +851,7 @@ namespace gs
         }
 
         // Deterministic area-stratified sampling with R2 low-discrepancy sequence (no shared RNG).
-        static List<Vector3d> SampleTrianglesDeterministic(
+        internal static List<Vector3d> SampleTrianglesDeterministic(
             IReadOnlyList<Vector3d> verts,
             IReadOnlyList<Index3i> tris,
             int targetSamples,

@@ -79,6 +79,15 @@ Implemented from the papers; no libigl source (MPL), CSparse, CHOLMOD, or other 
 
 The parked certified-accuracy mode (not in this tree, branch `claude/biharmonic-certificate-parked`) also cited S. M. Rump, *Verification of Positive Definiteness*, BIT 46 (2006), and Diaconis / Stroock and Sinclair for path-congestion eigenvalue bounds; none of that is in the library.
 
+## Skin weights for bones (`MeshSkinWeights`)
+
+Implemented from the papers; no Pinocchio, libigl or other skinning code was read.
+
+| Part | Source |
+|---|---|
+| Heat equilibrium on the surface, warmed by the nearest visible bone as strongly as `1 / d^2` (section 4) | I. Baran, J. Popović, *Automatic Rigging and Animation of 3D Characters*, ACM Trans. Graph. 26(3), 2007, [doi:10.1145/1276377.1276467](https://doi.org/10.1145/1276377.1276467). The closed surface in place of the input mesh, bones at nearly the same distance warming together, bone areas, bone groups and the rules for separate pieces are own design |
+| `Blending.DualQuaternion`: normalized weighted sum of unit dual quaternions (equation 11), signs taken from the strongest bone (section 4.1) | L. Kavan, S. Collins, J. Žára, C. O'Sullivan, *Geometric Skinning with Approximate Dual Quaternion Blending*, ACM Trans. Graph. 27(4), 2008, [doi:10.1145/1409625.1409627](https://doi.org/10.1145/1409625.1409627). Scale and shear (section 4.2) are not implemented |
+
 ## Biharmonic hole filling (`BiharmonicHoleFill`)
 
 Implemented from the papers using the existing `RegionRemesher`, `SparseCholesky`, `TriangleBoxTree`, and `ExactTriangleIntersection`; no GPL or third-party code was read or ported.
@@ -680,3 +689,10 @@ Implemented from published papers only; **no external code read or ported**. Reu
 | Component | Source |
 |---|---|
 | Co3Ne prototype (`Co3Ne.cs`): tangent-disk Voronoi cells, triangles voted by their vertices, manifold extraction | D. Boltcheva, B. Lévy, *Surface reconstruction by computing restricted Voronoi cells in parallel*, Computer-Aided Design 90, 2017; ported in outline from geogram `src/lib/geogram/points/co3ne.cpp` (BSD-3, Inria; notice in the file) |
+
+## Figure joints from the surface (`benchmarks/AutoRigProbe`, spike, issue [#3714](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3714))
+
+| Component | Source |
+|---|---|
+| Centre lines from level curves of the surface distance from each end | F. Lazarus, A. Verroust, *Level set diagrams of polyhedral objects*, Solid Modeling 1999 (idea; no code) |
+| Body segment lengths as shares of the height | R. Drillis, R. Contini, *Body segment parameters*, 1966 |

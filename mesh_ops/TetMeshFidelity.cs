@@ -27,7 +27,7 @@ namespace gs
         /// <summary>
         /// the volume error for a limit (MeshTetrahedralization.MaxVolumeError), 0.05 for 5 %: the volume of the tets outside the input plus the volume of the input without
         /// tets, over the volume of the input. |VolumeDrift| where that is the same (closed, consistently oriented, one component that does not cross itself), else from
-        /// ExcessVolume and MissingVolume, which exact booleans measure before samples refuse a closed input. NaN until Judge ran (Compute() calls it with a limit only: it costs a winding number tree)
+        /// ExcessVolume and MissingVolume, which exact booleans measure for a closed input before samples refuse it. Near the limit more samples are taken first, and exact booleans measure a closed input if these do not decide. NaN until Judge ran (Compute() calls it with a limit only: it costs a winding number tree)
         /// </summary>
         public double VolumeError { get; private set; } = double.NaN;
         /// <summary>
@@ -37,6 +37,28 @@ namespace gs
         /// </summary>
         public double ExcessVolume { get; private set; } = double.NaN;
         internal const int VolumeSamples = 4000;
+        // how far a volume error from samples can be off: four standard errors of outside over inside, counted at samples points (missing volume over the whole scatters less)
+        internal static double SampleScatter(double error, int samples) { double e = Math.Min(Math.Max(error, 0), 1); return 4 * (1 + e) * Math.Sqrt(e / samples); }
+        // is a volume error from samples so near the limit that they do not tell on which side it is
+        internal bool VolumeInDoubt(double limit) { return VolumeBySamples && Math.Abs(VolumeError - limit) <= SampleScatter(VolumeError, samples_seen); }
+        // samples_seen: those that measure; for missing volume the points inside, which are few in a part that fills little of its box (a thin plate across it)
+        int samples = VolumeSamples, samples_seen = VolumeSamples;
+        internal int SamplesTaken { get { return samples; } }
+        internal int SamplesSeen { get { return samples_seen; } }
+        internal const int MostSampleTimes = 16;
+        // ExcessVolume, MissingVolume and VolumeError again with more samples, times VolumeSamples; result and input as given to Judge
+        internal void SampleVolume(TetMesh3 result, DMesh3 input, TetInputStructures shared, int times)
+        {
+            samples = samples_seen = times * VolumeSamples; ExcessVolume = excess_volume(result, input, shared, times);
+            if (MissingVolume > 0) {
+                var parts = new MeshConnectedComponents(input); parts.FindConnectedT();
+                double within = VolumeInside(result, ExcessVolume), gone = missing_volume(result.ToSurfaceMesh(), input, parts, within, shared, times, out int seen);
+                if (gone > 0) samples_seen = Math.Min(samples, Math.Max(seen, 1));
+                MissingVolume = gone > 0 ? gone / (within + gone) : gone;
+                if (!double.IsNaN(SampledInputVolume)) SampledInputVolume = within + gone;
+            }
+            VolumeError = ExcessVolume * (1 - MissingVolume) + MissingVolume;
+        }
         /// <summary>
         /// the share of the input's volume (winding number at least 1/2) that no tet covers: a wrap that goes through an opening leaves a thin shell of the part behind it.
         /// Sampled in the boxes of the open parts; 0 for a closed input whose tets have no less than its signed volume (a wrap cannot enter it). NaN if not measured, or if parts that fill very little of their boxes could hide more than 1 % of the solid
@@ -120,11 +142,13 @@ namespace gs
             if (input == null) throw new ArgumentNullException(nameof(input));
             var parts = new MeshConnectedComponents(input); parts.FindConnectedT();
             DMesh3 boundary = result.ToSurfaceMesh();
-            ExcessVolume = excess_volume(result, input, shared);
+            samples = samples_seen = VolumeSamples; ExcessVolume = excess_volume(result, input, shared, 1);
             double within = VolumeInside(result, ExcessVolume), drift = Math.Abs(VolumeDrift);
             bool closed = input.IsClosed();
             // (a wrap covers a closed input, so there the samples are needed only for other tets, or where a part crosses itself: the signed volume is above the solid)
-            double gone = closed && !(VolumeDrift < -0.015) ? 0 : missing_volume(boundary, input, parts, within, shared);
+            int seen = 0;
+            double gone = closed && !(VolumeDrift < -0.015) ? 0 : missing_volume(boundary, input, parts, within, shared, 1, out seen);
+            if (gone > 0) samples_seen = Math.Min(samples, Math.Max(seen, 1));
             MissingVolume = gone > 0 ? gone / (within + gone) : gone;
             VolumeError = ExcessVolume * (1 - MissingVolume) + MissingVolume; VolumeBySamples = true;
             SampledInputVolume = closed ? double.NaN : within + gone;
@@ -192,7 +216,7 @@ namespace gs
         }
         const int CancelPollMilliseconds = 20;
 
-        internal void TakeVolumes(TetMeshFidelity f) { VolumeError = f.VolumeError; ExcessVolume = f.ExcessVolume; MissingVolume = f.MissingVolume; SampledInputVolume = f.SampledInputVolume; VolumeBySamples = f.VolumeBySamples; }
+        internal void TakeVolumes(TetMeshFidelity f) { VolumeError = f.VolumeError; ExcessVolume = f.ExcessVolume; MissingVolume = f.MissingVolume; SampledInputVolume = f.SampledInputVolume; VolumeBySamples = f.VolumeBySamples; samples = f.samples; samples_seen = f.samples_seen; }
 
         // Judge against another solid than the input (FillEnclosedCavities: the input without its cavities)
         internal void JudgeAgainst(TetMesh3 result, DMesh3 solid)
@@ -275,18 +299,18 @@ namespace gs
         }
 
         // systematic samples in the volume of the tets (equal steps of the running volume), the place in the tet by a low-discrepancy sequence: no random numbers, no threads
-        static double excess_volume(TetMesh3 m, DMesh3 input, TetInputStructures shared)
+        static double excess_volume(TetMesh3 m, DMesh3 input, TetInputStructures shared, int times)
         {
             if (m.Tets.Count == 0 || input.TriangleCount == 0) return double.NaN;
             DMeshAABBTree3 tree = shared.Tree(input);
-            double total = 0, sum = 0; int next = 0, outside = 0;
+            double total = 0, sum = 0; int next = 0, outside = 0, count = times * VolumeSamples;
             foreach (Index4i t in m.Tets) total += volume6(m, t);
             if (!(total > 0)) return double.NaN;
             foreach (Index4i t in m.Tets) {
                 sum += volume6(m, t);
-                for (; next < VolumeSamples && (next + 0.5) * total <= sum * VolumeSamples; ++next) {
-                    // three numbers in [0, 1) (steps: powers of the inverse of the root of x^4 = x + 1), sorted: the gaps are uniform barycentric coordinates
-                    double x = fraction(0.5 + 0.8191725133961645 * next), y = fraction(0.5 + 0.6710436067037893 * next), z = fraction(0.5 + 0.5497004779019703 * next);
+                for (; next < count && (next + 0.5) * total <= sum * count; ++next) {
+                    // three numbers in [0, 1), sorted: the gaps are uniform barycentric coordinates
+                    Vector3d s = sample(next, times); double x = s.x, y = s.y, z = s.z;
                     double lo = Math.Min(x, Math.Min(y, z)), hi = Math.Max(x, Math.Max(y, z)), mid = Math.Max(Math.Min(x, y), Math.Min(Math.Max(x, y), z));
                     Vector3d p = m.Vertices[t.a] * lo + m.Vertices[t.b] * (mid - lo) + m.Vertices[t.c] * (hi - mid) + m.Vertices[t.d] * (1 - hi);
                     if (Math.Abs(tree.FastWindingNumber(p)) < 0.5) ++outside;
@@ -295,13 +319,29 @@ namespace gs
             return outside / Math.Max(1.0, next - outside);
         }
         static double fraction(double x) { return x - Math.Floor(x); }
+        // point n in the unit cube. The first set is a low-discrepancy sequence (steps: powers of the inverse of the root of x^4 = x + 1): mostly closer than random points, but it lies in planes, and
+        // for a thin layer along them more of its points give the same wrong share (1.4 points off at 5 %, with 4,000 as with 16,000). So the larger sets are mixed bits of n, which scatter as SampleScatter says
+        internal static Vector3d sample(int n, int times)
+        {
+            if (times == 1) return new Vector3d(fraction(0.5 + 0.8191725133961645 * n), fraction(0.5 + 0.6710436067037893 * n), fraction(0.5 + 0.5497004779019703 * n));
+            return new Vector3d(mixed(3 * (ulong)n + 1), mixed(3 * (ulong)n + 2), mixed(3 * (ulong)n + 3));
+        }
+        // SplitMix64 (Steele, Lea, Flood 2014), to [0, 1)
+        static double mixed(ulong i)
+        {
+            unchecked {
+                ulong z = i * 0x9E3779B97F4A7C15UL;
+                z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL; z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL; z ^= z >> 31;
+                return (z >> 11) * (1.0 / (1UL << 53));
+            }
+        }
 
-        // low-discrepancy points in the boxes of the open parts, as many as their share of the volume; boxes that overlap count once. NaN = the points cannot tell: with no missing
+        // points in the boxes of the open parts, as many as their share of the volume; boxes that overlap count once. NaN = the points cannot tell: with no missing
         // point found in a box the missing volume there is, with 95 % certainty, below that of three points, and that is more than MissingUnseen of the solid (parts that fill
         // very little of their boxes)
-        static double missing_volume(DMesh3 boundary, DMesh3 input, MeshConnectedComponents parts, double within, TetInputStructures shared)
+        static double missing_volume(DMesh3 boundary, DMesh3 input, MeshConnectedComponents parts, double within, TetInputStructures shared, int times, out int all_inside)
         {
-            if (boundary.TriangleCount == 0 || input.TriangleCount == 0) return double.NaN;
+            all_inside = 0; if (boundary.TriangleCount == 0 || input.TriangleCount == 0) return double.NaN;
             var boxes = new List<AxisAlignedBox3d>(); bool all = input.IsClosed();
             foreach (MeshConnectedComponents.Component part in parts) {
                 bool open = all; AxisAlignedBox3d b = AxisAlignedBox3d.Empty;
@@ -316,16 +356,16 @@ namespace gs
             for (int k = 0; k < order.Count; ++k) if (k < count) sum += boxes[order[k]].Volume; else unseen += boxes[order[k]].Volume;
             var over = new List<AxisAlignedBox3d>();
             for (int k = 0; k < count; ++k) {
-                AxisAlignedBox3d b = boxes[order[k]]; int inside = 0, gone = 0, n = 0, seen = 0, most = Math.Max(MissingLeast, (int)(MissingSamples * (b.Volume / sum)));
+                AxisAlignedBox3d b = boxes[order[k]]; int inside = 0, gone = 0, n = 0, seen = 0, most = Math.Max(MissingLeast, (int)(times * MissingSamples * (b.Volume / sum)));
                 over.Clear(); for (int j = 0; j < k; ++j) if (boxes[order[j]].Intersects(b)) over.Add(boxes[order[j]]);
-                for (; n < most && inside < MissingInside; ++n) {
-                    var p = new Vector3d(b.Min.x + b.Width * fraction(0.5 + 0.8191725133961645 * n), b.Min.y + b.Height * fraction(0.5 + 0.6710436067037893 * n), b.Min.z + b.Depth * fraction(0.5 + 0.5497004779019703 * n));
+                for (; n < most && inside < times * MissingInside; ++n) {
+                    Vector3d s = sample(n, times); var p = new Vector3d(b.Min.x + b.Width * s.x, b.Min.y + b.Height * s.y, b.Min.z + b.Depth * s.z);
                     bool before = false; for (int j = 0; j < over.Count && !before; ++j) before = over[j].Contains(p);
                     if (before) continue;
                     ++seen; if (Math.Abs(tree.FastWindingNumber(p)) < 0.5) continue;
                     ++inside; if (Math.Abs(tets.FastWindingNumber(p)) < 0.5) ++gone;
                 }
-                missing += b.Volume * gone / n;
+                missing += b.Volume * gone / n; all_inside += inside;
                 if (gone == 0 && seen > 0) step = Math.Max(step, b.Volume / n);
             }
             return unseen + 3 * step > MissingUnseen * (within + missing) ? double.NaN : missing;
