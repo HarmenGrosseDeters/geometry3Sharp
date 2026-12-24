@@ -100,6 +100,8 @@ distance of every vertex (only the window); that the surface is the exact offset
 - In: `Mesh` (never modified), `Mode`, `Distance`, `MiterLimit` (1 to 1e4, default 4), `SafeRounding` (default true), `MaxPieces` (default 0: no limit), `SimplifyFlatRegions` (default true), `OutwardOctreeDrop` (default false), `RepairRetryOrders` (default 0).
 - Out: work vertices and triangles in the frame, `dWork`, the scale exponent and the origin; or a failure status with `Result = null`.
 - `Compute()` is `compute_runs` around `compute_once`: run 1 is the default; runs 2 and 3 need `SafeRounding`; run 2 (`smallOffsetFallback`) only if run 1 was refused with `RoundingNotClean` and `d` is below `SmallOffsetLimit` (1e-4 of the diagonal); run 3 (`acceptThinRun`, #2642, #2654) only if the refusal was by removed slivers alone. An `Inward` `Empty` from run 3 is turned back into the refusal. `Cancelled` ends the ladder at once.
+- After those runs a last one with the rounding's conflict search follows (`conflictRun`, #2978, #3194, #2641), on the input of run 1.
+- Runs 2 and 3 and the conflict run change only the rounding (P4), not the exact result, which takes most of the time. So a run keeps the exact results of its booleans (`run_boolean`, #1806), and a boolean of a further run with the same operands is only rounded again (`ExactMeshBoolean.ComputeFrom`). The operands, the cover, the work mesh, `dWork` and the settings before the rounding are compared, coordinates bit for bit: what the run is meant to change does not count. All outputs and counters are those of a run that computes its booleans; nothing is kept after `Compute`.
 - Public settings not listed above: `CanonicalInputOrderEnabled` (default true) and `Cancellation`.
 
 **Invariants after the phase**
@@ -122,7 +124,7 @@ compute_once():
   verify and unscale (P6)
 ```
 
-**Names**: `Compute`, `compute_runs`, `compute_once`, `canonicalize_input_order`, `scale_vec`.
+**Names**: `Compute`, `compute_runs`, `compute_once`, `run_boolean`, `ComputeFrom`, `canonicalize_input_order`, `scale_vec`.
 
 **Failure modes**
 
