@@ -199,6 +199,7 @@ namespace g3cli
             c.Params.Add(new Param("min_volume_iou", ParamType.Number, "robust: minimum volume IoU of the repair with the input before falling back (0 = no check)") { Default = 0.99 });
             c.Params.Add(new Param("exact_resolve", ParamType.Boolean, "robust: before the solidify, resolve the self-intersections exactly (ExactMeshBoolean.Resolve)") { Default = true });
             c.Params.Add(new Param("exact_resolve_max_pairs", ParamType.Integer, "robust: skip the exact resolve for meshes with more self-intersecting triangle pairs than this (0 = no limit)") { Default = 200000 });
+            c.Params.Add(new Param("exact_resolve_max_pieces", ParamType.Integer, "robust: above exact_resolve_max_pairs, try the exact resolve after all if its arrangement has at most this many pieces, eg 2000000 (MeshRobustRepair.ExactResolveMaxPieces; can take minutes and several GB; 0 = not tried)") { Default = 0 });
             c.Params.Add(new Param("safe_rounding", ParamType.Boolean, "robust: the exact resolve repairs the self-intersections and slivers that rounding leaves (MeshRobustRepair.SafeRounding); " +
                 "false: the cleanup collapses slivers and the resolve is repeated") { Default = true });
             c.Params.Add(new Param("alpha_wrap", ParamType.Boolean, "robust: last resort, alpha wrap the mesh if the solidify fails or is not clean (MeshRobustRepair.AlphaWrapFallback)") { Default = true });
@@ -252,6 +253,8 @@ namespace g3cli
                     var rounding = RoundingTolerances(args);
                     if (args.Integer("exact_resolve_max_pairs") < 0)
                         throw new CommandException(ResultCodes.InvalidArguments, "'exact_resolve_max_pairs' must be >= 0");
+                    if (args.Integer("exact_resolve_max_pieces") < 0)
+                        throw new CommandException(ResultCodes.InvalidArguments, "'exact_resolve_max_pieces' must be >= 0");
                     if (args.Bool("check_lost_components") && args.Number("min_volume_iou") <= 0)
                         throw new CommandException(ResultCodes.InvalidArguments, "'check_lost_components' needs min_volume_iou > 0");
                     int resolveRounds = args.Integer("exact_resolve_rounds");
@@ -282,6 +285,7 @@ namespace g3cli
                         CheckSelfIntersections = true,        // (the repair's own check; --self-intersections=false only skips the count in the reported metrics, #1834)
                         ExactResolve = args.Bool("exact_resolve"),
                         ExactResolveMaxPairs = args.Integer("exact_resolve_max_pairs"),
+                        ExactResolveMaxPieces = args.Integer("exact_resolve_max_pieces"),
                         SafeRounding = args.Bool("safe_rounding"),
                         AlphaWrapFallback = args.Bool("alpha_wrap"),
                         SimplifyAlphaWrap = args.Bool("simplify_alpha_wrap"),
@@ -347,6 +351,7 @@ namespace g3cli
                     // the options as the library used them (for the options added to the command later, so a script can tell)
                     o["robust_options"] = new JsonObject() {
                         ["exact_resolve_rounds"] = repair.ExactResolveRounds,
+                        ["exact_resolve_max_pieces"] = repair.ExactResolveMaxPieces,
                         ["wrap_relative_alpha"] = repair.WrapRelativeAlpha,
                         ["wrap_relative_offset"] = repair.WrapRelativeOffset,
                         ["alpha_wrap_quality_pass"] = repair.AlphaWrapQualityPass,
