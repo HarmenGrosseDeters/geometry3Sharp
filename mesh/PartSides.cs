@@ -7,7 +7,7 @@ namespace g3
     /// The separate parts of a mesh that is being simplified or remeshed, to see before an edge collapse whether it would jump over one of them (Reducer and
     /// Remesher with PreventSelfIntersections, #3698, #3708). The owner reports every change of the mesh.
     /// </summary>
-    internal sealed class PartSides
+    internal sealed partial class PartSides
     {
         // A collapse can jump over a whole part of the mesh (a small hollow space, a small separate solid), which is
         // then on the other side of the surface, and no triangle crosses another one.
