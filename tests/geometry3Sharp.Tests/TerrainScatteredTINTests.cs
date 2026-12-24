@@ -11,143 +11,72 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Tests for <see cref="TerrainScatteredTIN"/> (issue #2973): scattered-point terrain TIN with
-    /// guaranteed vertical height error verified by an independent exact point-in-triangle oracle.
+    /// guaranteed vertical height error verified by an independent exact plane-normal oracle.
     /// </summary>
     public class TerrainScatteredTINTests
     {
         const double E0 = 324300.0, N0 = 5642300.0; // UTM 32N frame
 
-        // ---------------------------------------------------------------- independent exact oracle
+        static int Clamp(int v, int lo, int hi) => v < lo ? lo : v > hi ? hi : v;
 
-        /// <summary>
-        /// Independent exact check of a height-field mesh against raw input points:
-        /// checks CCW orientation in XY, zero XY overlap (via TerrainVolumeDifference),
-        /// locates every point with exact Orient2d, and computes exact vertical error via BigInteger.
-        /// </summary>
-        static (double maxErr, int outside, int flipped, int worstIdx) VerifyIndependent(
-            DMesh3 mesh, IReadOnlyList<Vector3d> pts, bool checkOverlaps = true)
+        // ---------------------------------------------------------------- independent exact oracle (plane-normal form)
+
+        static (BigInteger m, int e) Dec(double v)
         {
-            Assert.NotNull(mesh);
-            Assert.True(mesh.TriangleCount > 0);
-            int flipped = 0;
-            foreach (int t in mesh.TriangleIndices()) {
-                Index3i tri = mesh.GetTriangle(t);
-                Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
-                Assert.True(a.IsFinite && b.IsFinite && c.IsFinite);
-                int o = ExactPredicates.Orient2d(new Vector2d(a.x, a.y), new Vector2d(b.x, b.y), new Vector2d(c.x, c.y));
-                if (o <= 0) flipped++;
-            }
-            if (checkOverlaps) {
-                var overlaps = TerrainVolumeDifference.XYOverlapPairs(mesh);
-                Assert.Empty(overlaps);
-            }
-
-            // Spatial bin index over mesh triangles (independent of TerrainScatteredTIN).
-            double minX = double.MaxValue, maxX = double.MinValue, minY = double.MaxValue, maxY = double.MinValue;
-            foreach (int v in mesh.VertexIndices()) {
-                Vector3d p = mesh.GetVertex(v);
-                if (p.x < minX) minX = p.x;
-                if (p.x > maxX) maxX = p.x;
-                if (p.y < minY) minY = p.y;
-                if (p.y > maxY) maxY = p.y;
-            }
-            double span = Math.Max(maxX - minX, maxY - minY);
-            if (!(span > 0)) span = 1;
-            int grid = Math.Max(1, Math.Min(64, (int)Math.Sqrt(mesh.TriangleCount)));
-            double cell = span / grid;
-            var bins = new List<int>[grid * grid];
-            foreach (int t in mesh.TriangleIndices()) {
-                Index3i tri = mesh.GetTriangle(t);
-                Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
-                int i0 = Math.Clamp((int)Math.Floor((Math.Min(a.x, Math.Min(b.x, c.x)) - minX) / cell), 0, grid - 1);
-                int i1 = Math.Clamp((int)Math.Floor((Math.Max(a.x, Math.Max(b.x, c.x)) - minX) / cell), 0, grid - 1);
-                int j0 = Math.Clamp((int)Math.Floor((Math.Min(a.y, Math.Min(b.y, c.y)) - minY) / cell), 0, grid - 1);
-                int j1 = Math.Clamp((int)Math.Floor((Math.Max(a.y, Math.Max(b.y, c.y)) - minY) / cell), 0, grid - 1);
-                for (int j = j0; j <= j1; ++j)
-                    for (int i = i0; i <= i1; ++i) {
-                        int k = i + grid * j;
-                        if (bins[k] == null) bins[k] = new List<int>();
-                        bins[k].Add(t);
-                    }
-            }
-
-            double maxErr = 0;
-            int outside = 0, worstIdx = -1;
-            for (int idx = 0; idx < pts.Count; ++idx) {
-                Vector3d p = pts[idx];
-                var p2 = new Vector2d(p.x, p.y);
-                int bi = Math.Clamp((int)Math.Floor((p.x - minX) / cell), 0, grid - 1);
-                int bj = Math.Clamp((int)Math.Floor((p.y - minY) / cell), 0, grid - 1);
-                int found = -1;
-                var list = bins[bi + grid * bj];
-                if (list != null) {
-                    foreach (int t in list) {
-                        Index3i tri = mesh.GetTriangle(t);
-                        Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
-                        if (ExactPredicates.Orient2d(new Vector2d(a.x, a.y), new Vector2d(b.x, b.y), p2) >= 0
-                            && ExactPredicates.Orient2d(new Vector2d(b.x, b.y), new Vector2d(c.x, c.y), p2) >= 0
-                            && ExactPredicates.Orient2d(new Vector2d(c.x, c.y), new Vector2d(a.x, a.y), p2) >= 0) {
-                            found = t;
-                            break;
-                        }
-                    }
-                }
-                if (found < 0) {
-                    // Fallback linear scan for points on bin borders.
-                    foreach (int t in mesh.TriangleIndices()) {
-                        Index3i tri = mesh.GetTriangle(t);
-                        Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
-                        if (ExactPredicates.Orient2d(new Vector2d(a.x, a.y), new Vector2d(b.x, b.y), p2) >= 0
-                            && ExactPredicates.Orient2d(new Vector2d(b.x, b.y), new Vector2d(c.x, c.y), p2) >= 0
-                            && ExactPredicates.Orient2d(new Vector2d(c.x, c.y), new Vector2d(a.x, a.y), p2) >= 0) {
-                            found = t;
-                            break;
-                        }
-                    }
-                }
-                if (found < 0) { outside++; continue; }
-                Index3i ftri = mesh.GetTriangle(found);
-                double e = ExactVerticalError(
-                    mesh.GetVertex(ftri.a), mesh.GetVertex(ftri.b), mesh.GetVertex(ftri.c), p);
-                if (e > maxErr) { maxErr = e; worstIdx = idx; }
-            }
-            return (maxErr, outside, flipped, worstIdx);
+            long bits = BitConverter.DoubleToInt64Bits(v);
+            bool neg = bits < 0;
+            int re = (int)((bits >> 52) & 0x7FFL);
+            long f = bits & ((1L << 52) - 1);
+            if (re == 0) return f == 0 ? (BigInteger.Zero, 0) : (new BigInteger(neg ? -f : f), -1074);
+            long m = (1L << 52) | f;
+            return (new BigInteger(neg ? -m : m), re - 1023 - 52);
         }
 
-        static double ExactVerticalError(Vector3d a, Vector3d b, Vector3d c, Vector3d p)
+        static void ExactPlaneNormal(Vector3d a, Vector3d b, Vector3d c, Vector3d p,
+            out BigInteger absDot, out BigInteger absNz, out int ez)
         {
-            static (BigInteger m, int e) Dec(double v)
-            {
-                long bits = BitConverter.DoubleToInt64Bits(v);
-                bool neg = bits < 0;
-                int re = (int)((bits >> 52) & 0x7FFL);
-                long f = bits & ((1L << 52) - 1);
-                if (re == 0) return f == 0 ? (BigInteger.Zero, 0) : (new BigInteger(neg ? -f : f), -1074);
-                long m = (1L << 52) | f;
-                return (new BigInteger(neg ? -m : m), re - 1023 - 52);
-            }
             var (ax, eax) = Dec(a.x); var (ay, eay) = Dec(a.y); var (az, eaz) = Dec(a.z);
             var (bx, ebx) = Dec(b.x); var (by, eby) = Dec(b.y); var (bz, ebz) = Dec(b.z);
             var (cx, ecx) = Dec(c.x); var (cy, ecy) = Dec(c.y); var (cz, ecz) = Dec(c.z);
             var (px, epx) = Dec(p.x); var (py, epy) = Dec(p.y); var (pz, epz) = Dec(p.z);
             int ex = new[] { (ax, eax), (ay, eay), (bx, ebx), (by, eby), (cx, ecx), (cy, ecy), (px, epx), (py, epy) }
                 .Where(t => !t.Item1.IsZero).Select(t => t.Item2).DefaultIfEmpty(0).Min();
-            int ez = new[] { (az, eaz), (bz, ebz), (cz, ecz), (pz, epz) }
+            ez = new[] { (az, eaz), (bz, ebz), (cz, ecz), (pz, epz) }
                 .Where(t => !t.Item1.IsZero).Select(t => t.Item2).DefaultIfEmpty(0).Min();
             BigInteger S(BigInteger m, int e, int t) => m.IsZero ? BigInteger.Zero : (m << (e - t));
-            BigInteger AX = S(ax, eax, ex), AY = S(ay, eay, ex), BX = S(bx, ebx, ex), BY = S(by, eby, ex);
-            BigInteger CX = S(cx, ecx, ex), CY = S(cy, ecy, ex), PX = S(px, epx, ex), PY = S(py, epy, ex);
-            BigInteger det = (BX - AX) * (CY - AY) - (BY - AY) * (CX - AX);
-            BigInteger w0 = (BX - PX) * (CY - PY) - (BY - PY) * (CX - PX);
-            BigInteger w1 = (CX - PX) * (AY - PY) - (CY - PY) * (AX - PX);
-            BigInteger w2 = det - w0 - w1;
-            BigInteger num = (w0 * S(az, eaz, ez) + w1 * S(bz, ebz, ez) + w2 * S(cz, ecz, ez)) - det * S(pz, epz, ez);
-            if (num.IsZero || det.IsZero) return 0;
-            // Convert exact ratio |num| / |det| * 2^ez to nearest double.
-            BigInteger an = BigInteger.Abs(num), ad = BigInteger.Abs(det);
+            BigInteger ux = S(bx, ebx, ex) - S(ax, eax, ex), uy = S(by, eby, ex) - S(ay, eay, ex), uz = S(bz, ebz, ez) - S(az, eaz, ez);
+            BigInteger vx = S(cx, ecx, ex) - S(ax, eax, ex), vy = S(cy, ecy, ex) - S(ay, eay, ex), vz = S(cz, ecz, ez) - S(az, eaz, ez);
+            BigInteger nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+            BigInteger dx = S(px, epx, ex) - S(ax, eax, ex), dy = S(py, epy, ex) - S(ay, eay, ex), dz = S(pz, epz, ez) - S(az, eaz, ez);
+            absDot = BigInteger.Abs(dx * nx + dy * ny + dz * nz);
+            absNz = BigInteger.Abs(nz);
+        }
+
+        // Exact inequality |(p - a) . n| > eps * |n.z| (zero division, zero formula sharing with library barycentrics).
+        static bool ExactExceedsNormal(Vector3d a, Vector3d b, Vector3d c, Vector3d p, double eps)
+        {
+            ExactPlaneNormal(a, b, c, p, out BigInteger lhs, out BigInteger absNz, out int ez);
+            if (lhs.IsZero || absNz.IsZero) return false;
+            var (em, ee) = Dec(eps);
+            if (em.IsZero) return true;
+            BigInteger rhs = em * absNz;
+            if (ez > ee) lhs <<= (ez - ee);
+            else if (ee > ez) rhs <<= (ee - ez);
+            return lhs > rhs;
+        }
+
+        // Rounded-up double upper bound of exact vertical distance |(p - a) . n| / |n.z|.
+        static double ExactVerticalErrorNormal(Vector3d a, Vector3d b, Vector3d c, Vector3d p)
+        {
+            ExactPlaneNormal(a, b, c, p, out BigInteger an, out BigInteger ad, out int ez);
+            if (an.IsZero || ad.IsZero) return 0;
             int shift = ez;
-            int extra = 56 - (BitLen(an) - BitLen(ad));
-            BigInteger q = extra >= 0 ? (an << extra) / ad : an / (ad << -extra);
+            int extra = 52 - (BitLen(an) - BitLen(ad));
+            if (shift - extra < -1074) extra = shift + 1074;
+            BigInteger q;
+            if (extra >= 0) { q = BigInteger.DivRem(an << extra, ad, out BigInteger r); if (!r.IsZero) q += 1; }
+            else { q = BigInteger.DivRem(an, ad << -extra, out BigInteger r); if (!r.IsZero) q += 1; }
+            if (BitLen(q) > 53) { bool odd = !q.IsEven; q >>= 1; if (odd) q += 1; extra -= 1; }
             return ExactPoint3.ScaleB((double)q, shift - extra);
         }
 
@@ -164,6 +93,101 @@ namespace geometry3Sharp.Tests
             while (b != 0) { bits++; b >>= 1; }
             return bits;
 #endif
+        }
+
+        /// <summary>
+        /// Independent exact check of a height-field mesh against raw input points:
+        /// checks CCW orientation in XY, zero XY overlap (via TerrainVolumeDifference),
+        /// locates every point with exact Orient2d, and computes exact vertical error via plane normal.
+        /// </summary>
+        static (double maxErr, int outside, int flipped, int violations, int worstIdx) VerifyIndependent(
+            DMesh3 mesh, IReadOnlyList<Vector3d> pts, double? checkEps = null, bool checkOverlaps = true)
+        {
+            Assert.NotNull(mesh);
+            Assert.True(mesh.TriangleCount > 0);
+            int flipped = 0;
+            foreach (int t in mesh.TriangleIndices()) {
+                Index3i tri = mesh.GetTriangle(t);
+                Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
+                Assert.True(a.IsFinite && b.IsFinite && c.IsFinite);
+                if (ExactPredicates.Orient2d(new Vector2d(a.x, a.y), new Vector2d(b.x, b.y), new Vector2d(c.x, c.y)) <= 0)
+                    flipped++;
+            }
+            if (checkOverlaps)
+                Assert.Empty(TerrainVolumeDifference.XYOverlapPairs(mesh));
+
+            double minX = double.MaxValue, maxX = double.MinValue, minY = double.MaxValue, maxY = double.MinValue;
+            foreach (int v in mesh.VertexIndices()) {
+                Vector3d p = mesh.GetVertex(v);
+                if (p.x < minX) minX = p.x;
+                if (p.x > maxX) maxX = p.x;
+                if (p.y < minY) minY = p.y;
+                if (p.y > maxY) maxY = p.y;
+            }
+            double span = Math.Max(maxX - minX, maxY - minY);
+            if (!(span > 0)) span = 1;
+            int grid = Math.Max(1, Math.Min(64, (int)Math.Sqrt(mesh.TriangleCount)));
+            double cell = span / grid;
+            var bins = new List<int>[grid * grid];
+            foreach (int t in mesh.TriangleIndices()) {
+                Index3i tri = mesh.GetTriangle(t);
+                Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
+                int i0 = Clamp((int)Math.Floor((Math.Min(a.x, Math.Min(b.x, c.x)) - minX) / cell), 0, grid - 1);
+                int i1 = Clamp((int)Math.Floor((Math.Max(a.x, Math.Max(b.x, c.x)) - minX) / cell), 0, grid - 1);
+                int j0 = Clamp((int)Math.Floor((Math.Min(a.y, Math.Min(b.y, c.y)) - minY) / cell), 0, grid - 1);
+                int j1 = Clamp((int)Math.Floor((Math.Max(a.y, Math.Max(b.y, c.y)) - minY) / cell), 0, grid - 1);
+                for (int j = j0; j <= j1; ++j)
+                    for (int i = i0; i <= i1; ++i) {
+                        int k = i + grid * j;
+                        if (bins[k] == null) bins[k] = new List<int>();
+                        bins[k].Add(t);
+                    }
+            }
+
+            double maxErr = 0;
+            int outside = 0, violations = 0, worstIdx = -1;
+            for (int idx = 0; idx < pts.Count; ++idx) {
+                Vector3d p = pts[idx];
+                var p2 = new Vector2d(p.x, p.y);
+                int found = -1;
+                if (cell > 0 && !double.IsInfinity(cell)) {
+                    int bi = Clamp((int)Math.Floor((p.x - minX) / cell), 0, grid - 1);
+                    int bj = Clamp((int)Math.Floor((p.y - minY) / cell), 0, grid - 1);
+                    var list = bins[bi + grid * bj];
+                    if (list != null) {
+                        foreach (int t in list) {
+                            Index3i tri = mesh.GetTriangle(t);
+                            Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
+                            if (ExactPredicates.Orient2d(new Vector2d(a.x, a.y), new Vector2d(b.x, b.y), p2) >= 0
+                                && ExactPredicates.Orient2d(new Vector2d(b.x, b.y), new Vector2d(c.x, c.y), p2) >= 0
+                                && ExactPredicates.Orient2d(new Vector2d(c.x, c.y), new Vector2d(a.x, a.y), p2) >= 0) {
+                                found = t;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (found < 0) {
+                    foreach (int t in mesh.TriangleIndices()) {
+                        Index3i tri = mesh.GetTriangle(t);
+                        Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
+                        if (ExactPredicates.Orient2d(new Vector2d(a.x, a.y), new Vector2d(b.x, b.y), p2) >= 0
+                            && ExactPredicates.Orient2d(new Vector2d(b.x, b.y), new Vector2d(c.x, c.y), p2) >= 0
+                            && ExactPredicates.Orient2d(new Vector2d(c.x, c.y), new Vector2d(a.x, a.y), p2) >= 0) {
+                            found = t;
+                            break;
+                        }
+                    }
+                }
+                if (found < 0) { outside++; continue; }
+                Index3i ftri = mesh.GetTriangle(found);
+                Vector3d va = mesh.GetVertex(ftri.a), vb = mesh.GetVertex(ftri.b), vc = mesh.GetVertex(ftri.c);
+                double e = ExactVerticalErrorNormal(va, vb, vc, p);
+                if (e > maxErr) { maxErr = e; worstIdx = idx; }
+                if (checkEps.HasValue && ExactExceedsNormal(va, vb, vc, p, checkEps.Value))
+                    violations++;
+            }
+            return (maxErr, outside, flipped, violations, worstIdx);
         }
 
         static List<Vector3d> BenchedPitScan(double x0, double y0, double size, double cell, double noiseM, int seed)
@@ -210,9 +234,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(4, tin.HullVertexCount);
             Assert.Equal(0, tin.InsertedInteriorCount);
             Assert.Equal(2, tin.Result.TriangleCount);
-            var (maxErr, outside, flipped, _) = VerifyIndependent(tin.Result, pts);
+            var (maxErr, outside, flipped, violations, _) = VerifyIndependent(tin.Result, pts, 1e-6);
             Assert.Equal(0, outside);
             Assert.Equal(0, flipped);
+            Assert.Equal(0, violations);
             Assert.True(maxErr <= 1e-12, $"plane error {maxErr}");
             Assert.True(tin.AchievedError >= maxErr);
         }
@@ -235,12 +260,12 @@ namespace geometry3Sharp.Tests
             var tin = new TerrainScatteredTIN(pts) { MaxError = 0.1 };
             Assert.True(tin.Compute(), tin.Message);
             Assert.True(tin.MaxErrorMet);
-            var (maxErr, outside, flipped, worstIdx) = VerifyIndependent(tin.Result, pts);
+            var (maxErr, outside, flipped, violations, worstIdx) = VerifyIndependent(tin.Result, pts, 0.1);
             Assert.Equal(0, outside);
             Assert.Equal(0, flipped);
+            Assert.Equal(0, violations);
             Assert.True(maxErr <= 0.1, $"maxErr={maxErr} at idx={worstIdx}");
             Assert.True(tin.AchievedError >= maxErr && tin.AchievedError <= 0.1 + tin.RoundingMargin + 1e-15);
-            // At least half of the inserted interior vertices lie near the crease |0.6x + 0.8y - 60| < 5.
             int nearCrease = 0;
             foreach (int v in tin.Result.VertexIndices()) {
                 Vector3d p = tin.Result.GetVertex(v);
@@ -264,11 +289,11 @@ namespace geometry3Sharp.Tests
             var tin = new TerrainScatteredTIN(pts) { MaxError = 0.01 };
             Assert.True(tin.Compute(), tin.Message);
             Assert.Equal(4, tin.HullVertexCount);
-            // Inserting (5,0,10) raises the plane over (5,5,0) to z=5, so (5,5,0) is also inserted.
             Assert.Equal(2, tin.InsertedInteriorCount);
-            var (maxErr, outside, flipped, _) = VerifyIndependent(tin.Result, pts);
+            var (maxErr, outside, flipped, violations, _) = VerifyIndependent(tin.Result, pts, 0.01);
             Assert.Equal(0, outside);
             Assert.Equal(0, flipped);
+            Assert.Equal(0, violations);
             Assert.Equal(0, maxErr);
         }
 
@@ -280,9 +305,10 @@ namespace geometry3Sharp.Tests
             Assert.True(tin.Compute(), tin.Message);
             Assert.True(tin.MaxErrorMet);
             Assert.Equal(0, tin.DuplicateCount);
-            var (maxErr, outside, flipped, worstIdx) = VerifyIndependent(tin.Result, scan);
+            var (maxErr, outside, flipped, violations, worstIdx) = VerifyIndependent(tin.Result, scan, 0.2);
             Assert.Equal(0, outside);
             Assert.Equal(0, flipped);
+            Assert.Equal(0, violations);
             Assert.True(maxErr <= 0.2, $"independent maxErr={maxErr} at idx={worstIdx}");
             Assert.True(tin.AchievedError >= maxErr, $"AchievedError {tin.AchievedError} < exact {maxErr}");
             Assert.True(tin.AchievedError <= 0.2 + 1e-9, $"AchievedError {tin.AchievedError} too high");
@@ -302,38 +328,108 @@ namespace geometry3Sharp.Tests
             Assert.True(tin.Compute(), tin.Message);
             Assert.True(tin.MaxErrorMet);
             Assert.Equal(pts.Count, tin.Result.VertexCount);
-            var (maxErr, outside, flipped, _) = VerifyIndependent(tin.Result, pts);
+            var (maxErr, outside, flipped, violations, _) = VerifyIndependent(tin.Result, pts, 0);
             Assert.Equal(0, outside);
             Assert.Equal(0, flipped);
+            Assert.Equal(0, violations);
             Assert.Equal(0, maxErr);
         }
 
         [Fact]
-        public void ExactBoundaryThreshold_UsesExactBigIntegerCheck_OnSliverInUtm()
+        public void ExactBoundaryThreshold_TiltedTriangle_UsesExactBigIntegerCheck()
         {
-            // Narrow triangle in UTM frame with height difference matching MaxError exactly (or +1 ULP).
-            var pts = new List<Vector3d> {
-                new Vector3d(E0, N0, 100.0),
-                new Vector3d(E0 + 100.0, N0, 100.0),
-                new Vector3d(E0 + 50.0, N0 + 1e-6, 100.0),
-                new Vector3d(E0 + 50.0, N0 + 100.0, 100.0),
-                // Point at z = 100.25 -> must NOT be inserted for MaxError = 0.25
-                new Vector3d(E0 + 50.0, N0 + 0.5e-6, 100.25),
-            };
-            var tinExact = new TerrainScatteredTIN(pts) { MaxError = 0.25 };
-            Assert.True(tinExact.Compute(), tinExact.Message);
-            Assert.Equal(0, tinExact.InsertedInteriorCount);
+            // Tilted triangle in UTM coordinates where exact height at (E0+1, N0+1) is 100 + 2/3,
+            // which is strictly irrational in binary64. Choose pz = 101 so exact error is 1/3.
+            // With MaxError = exact upper double vs lower double of |z_TIN - pz|, ExactExceeds decides cleanly.
+            var a = new Vector3d(E0, N0, 100.0);
+            var b = new Vector3d(E0 + 3.0, N0, 101.0);
+            var c = new Vector3d(E0, N0 + 3.0, 101.0);
+            var p = new Vector3d(E0 + 1.0, N0 + 1.0, 101.0); // exact plane z = 100 + 2/3, exact error = 1/3
+            var pts = new List<Vector3d> { a, b, c, p };
 
-            // Slightly smaller tolerance -> witness point MUST be inserted; neighbour (E0+50, N0+1e-6) stays <= MaxError.
-            double tightEps = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(0.25) - 1);
-            var tinTight = new TerrainScatteredTIN(pts) { MaxError = tightEps };
-            Assert.True(tinTight.Compute(), tinTight.Message);
-            Assert.Equal(1, tinTight.InsertedInteriorCount);
-            Assert.Contains(tinTight.Result.Vertices(), v => v.x == E0 + 50.0 && v.y == N0 + 0.5e-6 && v.z == 100.25);
-            var (maxErr, outside, flipped, _) = VerifyIndependent(tinTight.Result, pts);
+            double eps = 1.0 / 3.0; // nearest double to 1/3 is 6004799503160661 * 2^-54 < 1/3
+            Assert.True(ExactExceedsNormal(a, b, c, p, eps), "nearest double to 1/3 is strictly below exact 1/3");
+            var tinBelow = new TerrainScatteredTIN(pts) { MaxError = eps };
+            Assert.True(tinBelow.Compute(), tinBelow.Message);
+            Assert.Equal(1, tinBelow.InsertedInteriorCount);
+
+            double epsAbove = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(eps) + 1);
+            Assert.False(ExactExceedsNormal(a, b, c, p, epsAbove), "next double above 1/3 is strictly above exact 1/3");
+            var tinAbove = new TerrainScatteredTIN(pts) { MaxError = epsAbove };
+            Assert.True(tinAbove.Compute(), tinAbove.Message);
+            Assert.Equal(0, tinAbove.InsertedInteriorCount);
+            var (_, _, flipped, violations, _) = VerifyIndependent(tinAbove.Result, pts, epsAbove);
+            Assert.Equal(0, flipped);
+            Assert.Equal(0, violations);
+        }
+
+        [Fact]
+        public void ExactBoundaryThreshold_OnExactSliver_InsertsWhenDoubleRoundsDown()
+        {
+            // Very flat sliver with large z difference in UTM frame: exact error equals 10.0 * (1/3) vs nearest double.
+            double zOff = 1e-12;
+            var a = new Vector3d(E0, N0, 100.0);
+            var b = new Vector3d(E0 + 100.0, N0, 100.0 + 3.0);
+            var c = new Vector3d(E0 + 50.0, N0 + 1e-9, 100.0);
+            // Midpoint of a-b is (E0+50, N0, 101.5); shift slightly inside by 0.5e-9 -> near edge a-b.
+            var p = new Vector3d(E0 + 50.0, N0 + 0.25e-9, 101.5 + zOff);
+            var pts = new List<Vector3d> { a, b, c, p };
+            double exactErr = ExactVerticalErrorNormal(a, b, c, p);
+            double epsTight = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(exactErr) - 2);
+            var tin = new TerrainScatteredTIN(pts) { MaxError = epsTight };
+            Assert.True(tin.Compute(), tin.Message);
+            var (_, outside, flipped, violations, _) = VerifyIndependent(tin.Result, pts, epsTight);
             Assert.Equal(0, outside);
             Assert.Equal(0, flipped);
-            Assert.True(maxErr <= tightEps, $"maxErr={maxErr} > {tightEps}");
+            Assert.Equal(0, violations);
+            Assert.Equal(1, tin.InsertedInteriorCount);
+        }
+
+        [Fact]
+        public void SubnormalAndMixedExponent_PreservesExactBound()
+        {
+            // 1. Small normal XY (~1e-158) whose cross-product terms are subnormal (~1e-316).
+            double s = 1e-158;
+            var ptsSmall = new List<Vector3d> {
+                new Vector3d(0, 0, 0),
+                new Vector3d(s, 0, 0),
+                new Vector3d(s, s, 0),
+                new Vector3d(0, s, 0),
+                new Vector3d(0.5 * s, 0.5 * s, 1e-312), // subnormal z error
+            };
+            var tinZero = new TerrainScatteredTIN(ptsSmall) { MaxError = 0 };
+            Assert.True(tinZero.Compute(), tinZero.Message);
+            Assert.Equal(1, tinZero.InsertedInteriorCount);
+            var (maxErr0, out0, flip0, viol0, _) = VerifyIndependent(tinZero.Result, ptsSmall, 0, checkOverlaps: false);
+            Assert.Equal(0, out0);
+            Assert.Equal(0, flip0);
+            Assert.Equal(0, viol0);
+            Assert.Equal(0, maxErr0);
+
+            // Subnormal MaxError strictly below 1e-312 must insert the point; strictly above must omit it.
+            var tinSubBelow = new TerrainScatteredTIN(ptsSmall) { MaxError = 5e-313 };
+            Assert.True(tinSubBelow.Compute(), tinSubBelow.Message);
+            Assert.Equal(1, tinSubBelow.InsertedInteriorCount);
+
+            var tinSubAbove = new TerrainScatteredTIN(ptsSmall) { MaxError = 2e-312 };
+            Assert.True(tinSubAbove.Compute(), tinSubAbove.Message);
+            Assert.Equal(0, tinSubAbove.InsertedInteriorCount);
+
+            // 2. Mixed exponent inside [0, 1] with a tiny sliver near the origin.
+            var ptsMixed = new List<Vector3d> {
+                new Vector3d(0, 0, 0),
+                new Vector3d(1, 0, 0),
+                new Vector3d(0, 1, 0),
+                new Vector3d(1e-158, 1e-158, 1e-160),
+                new Vector3d(0.5e-158, 0.5e-158, 0),
+            };
+            var tinMixed = new TerrainScatteredTIN(ptsMixed) { MaxError = 0 };
+            Assert.True(tinMixed.Compute(), tinMixed.Message);
+            var (mErr, mOut, mFlip, mViol, _) = VerifyIndependent(tinMixed.Result, ptsMixed, 0, checkOverlaps: false);
+            Assert.Equal(0, mOut);
+            Assert.Equal(0, mFlip);
+            Assert.Equal(0, mViol);
+            Assert.Equal(0, mErr);
         }
 
         [Theory]
@@ -350,16 +446,32 @@ namespace geometry3Sharp.Tests
                 new Vector3d(0, 10, 0),
                 new Vector3d(5.0, 5.0, 10.0),
                 new Vector3d(5.0, 5.0, 14.0),
-                new Vector3d(-0.0, -0.0, 0.0), // signed-zero duplicate of (0,0)
+                new Vector3d(-0.0, -0.0, 0.0),
             };
             var tin = new TerrainScatteredTIN(pts) { MaxError = 0.1, DuplicateMode = mode };
             Assert.True(tin.Compute(), tin.Message);
             Assert.Equal(2, tin.DuplicateCount);
             Assert.Equal(4.0, tin.MaxDuplicateSpread);
-            // Vertex at (5,5) has the chosen representative height.
             Vector3d centerV = tin.Result.Vertices().First(v => v.x == 5.0 && v.y == 5.0);
             Assert.Equal(expectedZ, centerV.z);
-            Assert.True(tin.RawAchievedError >= expectedRawErr - 1e-12, $"raw {tin.RawAchievedError} vs {expectedRawErr}");
+            Assert.True(tin.RawAchievedError >= expectedRawErr, $"raw {tin.RawAchievedError} vs {expectedRawErr}");
+        }
+
+        [Fact]
+        public void DuplicateXY_Mean_IsInputOrderIndependent_BitForBit()
+        {
+            var ptsA = new List<Vector3d> {
+                new Vector3d(0, 0, 0), new Vector3d(10, 0, 0), new Vector3d(10, 10, 0), new Vector3d(0, 10, 0),
+                new Vector3d(5, 5, 1.0), new Vector3d(5, 5, 1.0 + 1e-15), new Vector3d(5, 5, 1.0 + 3e-15), new Vector3d(5, 5, 2.0)
+            };
+            var ptsB = new List<Vector3d>(ptsA);
+            ptsB.Reverse();
+            var tinA = new TerrainScatteredTIN(ptsA) { MaxError = 0.1, DuplicateMode = DuplicateHeightMode.Mean };
+            var tinB = new TerrainScatteredTIN(ptsB) { MaxError = 0.1, DuplicateMode = DuplicateHeightMode.Mean };
+            Assert.True(tinA.Compute() && tinB.Compute());
+            Assert.Equal(tinA.Result.VertexCount, tinB.Result.VertexCount);
+            for (int v = 0; v < tinA.Result.VertexCount; ++v)
+                Assert.Equal(tinA.Result.GetVertex(v), tinB.Result.GetVertex(v));
         }
 
         [Fact]
@@ -383,20 +495,18 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void InvalidInputs_MaxVertices_AndCancellation_ReportHonestStatus()
         {
-            Assert.Equal(TerrainScatteredTINStatus.InvalidInput,
-                InvokeStatus(new TerrainScatteredTIN(null)));
-            Assert.Equal(TerrainScatteredTINStatus.InvalidInput,
-                InvokeStatus(new TerrainScatteredTIN(new List<Vector3d>()) { MaxError = -1 }));
-            Assert.Equal(TerrainScatteredTINStatus.InvalidInput,
-                InvokeStatus(new TerrainScatteredTIN(new List<Vector3d>()) { MaxError = double.NaN }));
-            Assert.Equal(TerrainScatteredTINStatus.InvalidInput,
-                InvokeStatus(new TerrainScatteredTIN(new List<Vector3d>()) { MaxVertices = 2 }));
-            Assert.Equal(TerrainScatteredTINStatus.TooFewPoints,
-                InvokeStatus(new TerrainScatteredTIN(new List<Vector3d> { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0) })));
-            Assert.Equal(TerrainScatteredTINStatus.CollinearPoints,
-                InvokeStatus(new TerrainScatteredTIN(new List<Vector3d> {
-                    new Vector3d(0, 0, 0), new Vector3d(1, 1, 0), new Vector3d(2, 2, 5)
-                })));
+            Assert.Equal(TerrainScatteredTINStatus.InvalidInput, InvokeStatus(new TerrainScatteredTIN(null)));
+            Assert.Equal(TerrainScatteredTINStatus.InvalidInput, InvokeStatus(new TerrainScatteredTIN(new List<Vector3d>()) { MaxError = -1 }));
+            Assert.Equal(TerrainScatteredTINStatus.InvalidInput, InvokeStatus(new TerrainScatteredTIN(new List<Vector3d>()) { MaxError = double.NaN }));
+            Assert.Equal(TerrainScatteredTINStatus.InvalidInput, InvokeStatus(new TerrainScatteredTIN(new List<Vector3d>()) { MaxError = double.PositiveInfinity }));
+            Assert.Equal(TerrainScatteredTINStatus.InvalidInput, InvokeStatus(new TerrainScatteredTIN(new List<Vector3d>()) { MaxVertices = 2 }));
+            Assert.Equal(TerrainScatteredTINStatus.InvalidInput, InvokeStatus(new TerrainScatteredTIN(new List<Vector3d>()) { DuplicateMode = (DuplicateHeightMode)99 }));
+            Assert.Equal(TerrainScatteredTINStatus.TooFewPoints, InvokeStatus(new TerrainScatteredTIN(new List<Vector3d> { new Vector3d(double.NaN, 0, 0), new Vector3d(0, double.NaN, 0), new Vector3d(1e80, 0, 0) })));
+            Assert.Equal(TerrainScatteredTINStatus.TooFewPoints, InvokeStatus(new TerrainScatteredTIN(new List<Vector3d> { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0) })));
+            Assert.Equal(TerrainScatteredTINStatus.TooFewPoints, InvokeStatus(new TerrainScatteredTIN(new List<Vector3d> { new Vector3d(0, 0, 0), new Vector3d(0, 0, 5), new Vector3d(1, 0, 0), new Vector3d(1, 0, 2) })));
+            Assert.Equal(TerrainScatteredTINStatus.CollinearPoints, InvokeStatus(new TerrainScatteredTIN(new List<Vector3d> {
+                new Vector3d(0, 0, 0), new Vector3d(1, 1, 0), new Vector3d(2, 2, 5)
+            })));
 
             var scan = BenchedPitScan(0, 0, 128, 4, 0.05, 3);
             var capped = new TerrainScatteredTIN(scan) { MaxError = 0.01, MaxVertices = 60 };
@@ -414,11 +524,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal(belowHull.HullVertexCount, belowHull.Result.VertexCount);
             Assert.Contains("HullVertexCount", belowHull.Message);
 
+            // When error is already <= MaxError, hull alone succeeds even if MaxVertices < HullVertexCount.
+            var belowHullOk = new TerrainScatteredTIN(scan) { MaxError = 1000.0, MaxVertices = 5 };
+            Assert.True(belowHullOk.Compute(), belowHullOk.Message);
+            Assert.Equal(TerrainScatteredTINStatus.Ok, belowHullOk.Status);
+            Assert.True(belowHullOk.MaxErrorMet);
+
+            // Null CancelF behaves as non-cancelling.
+            var noCancel = new TerrainScatteredTIN(scan) { MaxError = 0.2, CancelF = null };
+            Assert.True(noCancel.Compute(), noCancel.Message);
+
+            // Cancellation followed by reuse on the same instance succeeds cleanly.
             int checks = 0;
-            var cancelled = new TerrainScatteredTIN(scan) { MaxError = 0.05, CancelF = () => ++checks > 5 };
-            Assert.False(cancelled.Compute());
-            Assert.Equal(TerrainScatteredTINStatus.Cancelled, cancelled.Status);
-            Assert.Null(cancelled.Result);
+            var reusable = new TerrainScatteredTIN(scan) { MaxError = 0.05, CancelF = () => ++checks > 5 };
+            Assert.False(reusable.Compute());
+            Assert.Equal(TerrainScatteredTINStatus.Cancelled, reusable.Status);
+            Assert.Null(reusable.Result);
+            reusable.CancelF = null;
+            Assert.True(reusable.Compute(), reusable.Message);
+            Assert.Equal(TerrainScatteredTINStatus.Ok, reusable.Status);
+            Assert.True(reusable.MaxErrorMet);
         }
 
         static TerrainScatteredTINStatus InvokeStatus(TerrainScatteredTIN tin)
@@ -429,13 +554,13 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void PowerOfTwoScaling_IsBitIdentical()
+        public void PowerOfTwoScaling_IsBitIdentical_AcrossWideExponents()
         {
             var pts = BenchedPitScan(E0, N0, 128, 4, 0.05, 11);
             var baseTin = new TerrainScatteredTIN(pts) { MaxError = 0.25 };
             Assert.True(baseTin.Compute(), baseTin.Message);
 
-            foreach (int k in new[] { -5, 1, 7 }) {
+            foreach (int k in new[] { -50, -5, 1, 7, 50 }) {
                 double s = Math.Pow(2, k);
                 var scaledPts = pts.Select(p => new Vector3d(p.x * s, p.y * s, p.z * s)).ToList();
                 var scaledTin = new TerrainScatteredTIN(scaledPts) { MaxError = 0.25 * s };
@@ -447,7 +572,6 @@ namespace geometry3Sharp.Tests
 
                 var bTris = baseTin.Result.Triangles().ToList();
                 var sTris = scaledTin.Result.Triangles().ToList();
-                Assert.Equal(bTris.Count, sTris.Count);
                 for (int i = 0; i < bTris.Count; ++i)
                     Assert.Equal(bTris[i], sTris[i]);
                 for (int v = 0; v < baseTin.Result.VertexCount; ++v) {
@@ -470,30 +594,29 @@ namespace geometry3Sharp.Tests
             var utm = new TerrainScatteredTIN(utmPts) { MaxError = 0.2 };
             Assert.True(utm.Compute(), utm.Message);
             Assert.Equal(local.HullVertexCount, utm.HullVertexCount);
-            var (uErr, uOut, uFlip, _) = VerifyIndependent(utm.Result, utmPts);
+            var (_, uOut, uFlip, uViol, _) = VerifyIndependent(utm.Result, utmPts, 0.2);
             Assert.Equal(0, uOut);
             Assert.Equal(0, uFlip);
-            Assert.True(uErr <= 0.2, $"utm maxErr={uErr}");
+            Assert.Equal(0, uViol);
 
-            // Rotations (0, 90, 180, 270, 37 deg) and X reflection.
             double[] angles = { Math.PI / 2, Math.PI, 3 * Math.PI / 2, 37.0 * Math.PI / 180.0 };
             foreach (double ang in angles) {
                 double cs = Math.Cos(ang), sn = Math.Sin(ang);
                 var rot = scan.Select(p => new Vector3d(cs * p.x - sn * p.y, sn * p.x + cs * p.y, p.z)).ToList();
                 var rTin = new TerrainScatteredTIN(rot) { MaxError = 0.2 };
                 Assert.True(rTin.Compute(), rTin.Message);
-                var (rErr, rOut, rFlip, _) = VerifyIndependent(rTin.Result, rot);
+                var (_, rOut, rFlip, rViol, _) = VerifyIndependent(rTin.Result, rot, 0.2);
                 Assert.Equal(0, rOut);
                 Assert.Equal(0, rFlip);
-                Assert.True(rErr <= 0.2, $"rot {ang} maxErr={rErr}");
+                Assert.Equal(0, rViol);
             }
             var refl = scan.Select(p => new Vector3d(-p.x, p.y, p.z)).ToList();
             var fTin = new TerrainScatteredTIN(refl) { MaxError = 0.2 };
             Assert.True(fTin.Compute(), fTin.Message);
-            var (fErr, fOut, fFlip, _) = VerifyIndependent(fTin.Result, refl);
+            var (_, fOut, fFlip, fViol, _) = VerifyIndependent(fTin.Result, refl, 0.2);
             Assert.Equal(0, fOut);
             Assert.Equal(0, fFlip);
-            Assert.True(fErr <= 0.2, $"refl maxErr={fErr}");
+            Assert.Equal(0, fViol);
         }
 
         [Fact]
@@ -502,32 +625,30 @@ namespace geometry3Sharp.Tests
             var scan = BenchedPitScan(E0, N0, 128, 4, 0.05, 5);
             var tin = new TerrainScatteredTIN(scan) { MaxError = 0.2 };
             Assert.True(tin.Compute(), tin.Message);
-            int vt1 = tin.Result.VertexCount, tr1 = tin.Result.TriangleCount;
+            var freshVerts = tin.Result.Vertices().ToList();
+            var freshTris = tin.Result.Triangles().ToList();
             double e1 = tin.AchievedError;
 
-            // Compute twice on the same instance with different MaxError, then back to 0.2.
             tin.MaxError = 0.5;
             Assert.True(tin.Compute(), tin.Message);
-            Assert.True(tin.Result.VertexCount < vt1);
+            Assert.True(tin.Result.VertexCount < freshVerts.Count);
             tin.MaxError = 0.2;
             Assert.True(tin.Compute(), tin.Message);
-            Assert.Equal(vt1, tin.Result.VertexCount);
-            Assert.Equal(tr1, tin.Result.TriangleCount);
+            Assert.Equal(freshVerts, tin.Result.Vertices().ToList());
+            Assert.Equal(freshTris, tin.Result.Triangles().ToList());
             Assert.Equal(e1, tin.AchievedError);
 
-            // Failure clears stale Result.
             tin.MaxError = -1;
             Assert.False(tin.Compute());
             Assert.Null(tin.Result);
             Assert.False(tin.MaxErrorMet);
 
-            // Shuffled input gives identical counts and error.
             var rnd = new Random(77);
             var shuffled = scan.OrderBy(_ => rnd.Next()).ToList();
             var tin2 = new TerrainScatteredTIN(shuffled) { MaxError = 0.2 };
             Assert.True(tin2.Compute(), tin2.Message);
-            Assert.Equal(vt1, tin2.Result.VertexCount);
-            Assert.Equal(tr1, tin2.Result.TriangleCount);
+            Assert.Equal(freshVerts, tin2.Result.Vertices().ToList());
+            Assert.Equal(freshTris, tin2.Result.Triangles().ToList());
             Assert.Equal(e1, tin2.AchievedError);
         }
     }

@@ -12,6 +12,7 @@ This guide covers height grids (DGM/DTM) and error-certified TIN generation (`He
 - **Guarantees & limits:**
   - `HeightGrid.BuildMesh` builds the full 2-triangles-per-cell grid TIN.
   - `TerrainGridTin` produces a drastically lighter TIN with a **certified exact vertical error**: the exact maximum distance between the TIN and the grid surface is at most `Epsilon` (reported in `SurfaceError`, including output world-coordinate rounding).
+  - For raw scattered `(x, y, z)` points without grid snapping, `gs.TerrainScatteredTIN` builds an exact 2D Delaunay TIN with a guaranteed vertical height error (`MaxError`) against the input points ([design note](../design/TERRAIN_SCATTERED_TIN.md), #2973).
   - Breaklines (`TerrainBreakline`) are preserved as edge chains using either grid heights or surveyed input `z` heights (`TerrainBreaklineHeights`, `BreaklineError`); no-data cells are omitted.
 - **CLI:** `g3cli dgm`, `g3cli dgm_tin` ([g3cli README](../../tools/g3cli/README.md)).
 - **Further reading:** [TERRAIN_DGM_TO_TIN.md](../design/TERRAIN_DGM_TO_TIN.md)

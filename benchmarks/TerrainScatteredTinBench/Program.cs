@@ -209,6 +209,18 @@ class Program
                     }
                 }
             }
+            if (found < 0) {
+                foreach (int t in mesh.TriangleIndices()) {
+                    Index3i tri = mesh.GetTriangle(t);
+                    Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
+                    if (ExactPredicates.Orient2d(new Vector2d(a.x, a.y), new Vector2d(b.x, b.y), p2) >= 0
+                        && ExactPredicates.Orient2d(new Vector2d(b.x, b.y), new Vector2d(c.x, c.y), p2) >= 0
+                        && ExactPredicates.Orient2d(new Vector2d(c.x, c.y), new Vector2d(a.x, a.y), p2) >= 0) {
+                        found = t;
+                        break;
+                    }
+                }
+            }
             if (found < 0) { miss++; continue; }
             Index3i ft = mesh.GetTriangle(found);
             Vector3d va = mesh.GetVertex(ft.a), vb = mesh.GetVertex(ft.b), vc = mesh.GetVertex(ft.c);
@@ -218,18 +230,55 @@ class Program
             double w2 = det - w0 - w1;
             double z = va.z + (w1 * (vb.z - va.z) + w2 * (vc.z - va.z)) / det;
             double e = Math.Abs(z - p.z);
-            if (exactCheckOnNear && e > eps - 1e-6 && e < eps + 1e-4) {
+            bool viol = e > eps;
+            if (exactCheckOnNear && e > eps - 1e-5 && e < eps + 1e-5) {
+                viol = ExactExceedsNormal(va, vb, vc, p, eps);
                 e = ExactVerticalError(va, vb, vc, p);
             }
             errs.Add(e);
             if (e > max) max = e;
-            if (e > eps) violations++;
+            if (viol) violations++;
             sumsq += e * e;
         }
         errs.Sort();
         double p99 = errs.Count > 0 ? errs[Math.Min(errs.Count - 1, (int)(errs.Count * 0.99))] : double.NaN;
         double rmse = errs.Count > 0 ? Math.Sqrt(sumsq / errs.Count) : double.NaN;
         return (p99, max, rmse, miss, flipped, violations);
+    }
+
+    static bool ExactExceedsNormal(Vector3d a, Vector3d b, Vector3d c, Vector3d p, double eps)
+    {
+        static (BigInteger m, int e) Dec(double v)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(v);
+            bool neg = bits < 0;
+            int re = (int)((bits >> 52) & 0x7FFL);
+            long f = bits & ((1L << 52) - 1);
+            if (re == 0) return f == 0 ? (BigInteger.Zero, 0) : (new BigInteger(neg ? -f : f), -1074);
+            long m = (1L << 52) | f;
+            return (new BigInteger(neg ? -m : m), re - 1023 - 52);
+        }
+        var (ax, eax) = Dec(a.x); var (ay, eay) = Dec(a.y); var (az, eaz) = Dec(a.z);
+        var (bx, ebx) = Dec(b.x); var (by, eby) = Dec(b.y); var (bz, ebz) = Dec(b.z);
+        var (cx, ecx) = Dec(c.x); var (cy, ecy) = Dec(c.y); var (cz, ecz) = Dec(c.z);
+        var (px, epx) = Dec(p.x); var (py, epy) = Dec(p.y); var (pz, epz) = Dec(p.z);
+        int ex = new[] { (ax, eax), (ay, eay), (bx, ebx), (by, eby), (cx, ecx), (cy, ecy), (px, epx), (py, epy) }
+            .Where(t => !t.Item1.IsZero).Select(t => t.Item2).DefaultIfEmpty(0).Min();
+        int ez = new[] { (az, eaz), (bz, ebz), (cz, ecz), (pz, epz) }
+            .Where(t => !t.Item1.IsZero).Select(t => t.Item2).DefaultIfEmpty(0).Min();
+        BigInteger S(BigInteger m, int e, int t) => m.IsZero ? BigInteger.Zero : (m << (e - t));
+        BigInteger ux = S(bx, ebx, ex) - S(ax, eax, ex), uy = S(by, eby, ex) - S(ay, eay, ex), uz = S(bz, ebz, ez) - S(az, eaz, ez);
+        BigInteger vx = S(cx, ecx, ex) - S(ax, eax, ex), vy = S(cy, ecy, ex) - S(ay, eay, ex), vz = S(cz, ecz, ez) - S(az, eaz, ez);
+        BigInteger nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        BigInteger dx = S(px, epx, ex) - S(ax, eax, ex), dy = S(py, epy, ex) - S(ay, eay, ex), dz = S(pz, epz, ez) - S(az, eaz, ez);
+        BigInteger lhs = BigInteger.Abs(dx * nx + dy * ny + dz * nz);
+        if (lhs.IsZero) return false;
+        var (em, ee) = Dec(eps);
+        BigInteger rhs = em * BigInteger.Abs(nz);
+        if (rhs.IsZero) return true;
+        int eL = 2 * ex + ez, eR = ee + 2 * ex;
+        if (eL > eR) lhs <<= (eL - eR); else if (eR > eL) rhs <<= (eR - eL);
+        return lhs > rhs;
     }
 
     static double ExactVerticalError(Vector3d a, Vector3d b, Vector3d c, Vector3d p)
@@ -253,17 +302,16 @@ class Program
         int ez = new[] { (az, eaz), (bz, ebz), (cz, ecz), (pz, epz) }
             .Where(t => !t.Item1.IsZero).Select(t => t.Item2).DefaultIfEmpty(0).Min();
         BigInteger S(BigInteger m, int e, int t) => m.IsZero ? BigInteger.Zero : (m << (e - t));
-        BigInteger AX = S(ax, eax, ex), AY = S(ay, eay, ex), BX = S(bx, ebx, ex), BY = S(by, eby, ex);
-        BigInteger CX = S(cx, ecx, ex), CY = S(cy, ecy, ex), PX = S(px, epx, ex), PY = S(py, epy, ex);
-        BigInteger det = (BX - AX) * (CY - AY) - (BY - AY) * (CX - AX);
-        BigInteger w0 = (BX - PX) * (CY - PY) - (BY - PY) * (CX - PX);
-        BigInteger w1 = (CX - PX) * (AY - PY) - (CY - PY) * (AX - PX);
-        BigInteger w2 = det - w0 - w1;
-        BigInteger num = (w0 * S(az, eaz, ez) + w1 * S(bz, ebz, ez) + w2 * S(cz, ecz, ez)) - det * S(pz, epz, ez);
-        if (num.IsZero || det.IsZero) return 0;
-        BigInteger an = BigInteger.Abs(num), ad = BigInteger.Abs(det);
-        int extra = 56 - ((int)an.GetBitLength() - (int)ad.GetBitLength());
-        BigInteger q = extra >= 0 ? (an << extra) / ad : an / (ad << -extra);
+        BigInteger ux = S(bx, ebx, ex) - S(ax, eax, ex), uy = S(by, eby, ex) - S(ay, eay, ex), uz = S(bz, ebz, ez) - S(az, eaz, ez);
+        BigInteger vx = S(cx, ecx, ex) - S(ax, eax, ex), vy = S(cy, ecy, ex) - S(ay, eay, ex), vz = S(cz, ecz, ez) - S(az, eaz, ez);
+        BigInteger nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        BigInteger dx = S(px, epx, ex) - S(ax, eax, ex), dy = S(py, epy, ex) - S(ay, eay, ex), dz = S(pz, epz, ez) - S(az, eaz, ez);
+        BigInteger num = BigInteger.Abs(dx * nx + dy * ny + dz * nz), ad = BigInteger.Abs(nz);
+        if (num.IsZero || ad.IsZero) return 0;
+        int extra = 52 - ((int)num.GetBitLength() - (int)ad.GetBitLength());
+        BigInteger q;
+        if (extra >= 0) { q = BigInteger.DivRem(num << extra, ad, out BigInteger r); if (!r.IsZero) q += 1; }
+        else { q = BigInteger.DivRem(num, ad << -extra, out BigInteger r); if (!r.IsZero) q += 1; }
         return ExactPoint3.ScaleB((double)q, ez - extra);
     }
 
@@ -284,13 +332,13 @@ class Program
         sw.Restart();
         var grMean = new TerrainGreedyTIN(gMean.Z, nx, ny, gMean.X0, gMean.Y0, cell) { MaxError = eps, RemoveVertices = true };
         grMean.Compute();
-        ReportRow($"mean+greedy({eps})", grMean.Result, tMean + sw.Elapsed.TotalSeconds, scan, eps, x0, y0, cell, false);
+        ReportRow($"mean+greedy({eps})", grMean.Result, tMean + sw.Elapsed.TotalSeconds, scan, eps, x0, y0, cell, true);
 
         if (runGridTin) {
             sw.Restart();
             var gtMean = new TerrainGridTin { Grid = gMean, Epsilon = eps };
             gtMean.Compute();
-            ReportRow($"mean+gridtin({eps})", gtMean.Result, tMean + sw.Elapsed.TotalSeconds, scan, eps, x0, y0, cell, false);
+            ReportRow($"mean+gridtin({eps})", gtMean.Result, tMean + sw.Elapsed.TotalSeconds, scan, eps, x0, y0, cell, true);
         }
 
         sw.Restart();
@@ -300,20 +348,20 @@ class Program
         sw.Restart();
         var grPl = new TerrainGreedyTIN(gPl.Z, nx, ny, gPl.X0, gPl.Y0, cell) { MaxError = eps, RemoveVertices = true };
         grPl.Compute();
-        ReportRow($"plane(1.5)+greedy({eps})", grPl.Result, tPl + sw.Elapsed.TotalSeconds, scan, eps, x0, y0, cell, false);
+        ReportRow($"plane(1.5)+greedy({eps})", grPl.Result, tPl + sw.Elapsed.TotalSeconds, scan, eps, x0, y0, cell, true);
 
         if (runGridTin) {
             sw.Restart();
             var gtPl = new TerrainGridTin { Grid = gPl, Epsilon = eps };
             gtPl.Compute();
-            ReportRow($"plane(1.5)+gridtin({eps})", gtPl.Result, tPl + sw.Elapsed.TotalSeconds, scan, eps, x0, y0, cell, false);
+            ReportRow($"plane(1.5)+gridtin({eps})", gtPl.Result, tPl + sw.Elapsed.TotalSeconds, scan, eps, x0, y0, cell, true);
         }
 
         sw.Restart();
         var dcInput = scan as IList<Vector3d> ?? scan.ToList();
         var dc = new TerrainDualContouring(dcInput) { CellSize = cell, Tolerance = 0.15 };
         dc.Compute();
-        ReportRow("dualcontour(tol=0.15)", dc.Result, sw.Elapsed.TotalSeconds, scan, eps, x0, y0, cell, false);
+        ReportRow("dualcontour(tol=0.15)", dc.Result, sw.Elapsed.TotalSeconds, scan, eps, x0, y0, cell, true);
 
         sw.Restart();
         var st = new TerrainScatteredTIN(scan) { MaxError = eps };
@@ -349,7 +397,7 @@ class Program
             double minX = pts.Min(p => p.x), maxX = pts.Max(p => p.x), minY = pts.Min(p => p.y), maxY = pts.Max(p => p.y);
             int nx = (int)Math.Ceiling((maxX - minX) / cell) + 1;
             int ny = (int)Math.Ceiling((maxY - minY) / cell) + 1;
-            RunSuite(Path.GetFileName(xyzPath), pts, minX, minY, nx, ny, cell, eps, nx * ny <= 250000);
+            RunSuite(Path.GetFileName(xyzPath), pts, minX, minY, nx, ny, cell, eps, (long)nx * ny <= 250000);
             return;
         }
 

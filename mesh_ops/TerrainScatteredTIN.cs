@@ -61,7 +61,7 @@ namespace gs
     {
         public IReadOnlyList<Vector3d> Points;
 
-        /// <summary> Maximum allowed vertical distance |z_TIN(x, y) - z| from every unique input point (0 = exact interpolation of all unique points). </summary>
+        /// <summary> Maximum allowed vertical distance |z_TIN(x, y) - z| from every unique input point (0 = exact height interpolation of all unique points; coplanar/collinear points with zero error are omitted). </summary>
         public double MaxError = 0.1;
 
         /// <summary> Optional cap on total output vertices (stops early with <see cref="TerrainScatteredTINStatus.VertexLimitReached"/> if error remains above MaxError; strict convex-hull corners are always kept to preserve coverage). </summary>
@@ -98,6 +98,8 @@ namespace gs
         public int InsertedInteriorCount { get; private set; }
 
         const double UnitRoundoff = 1.1102230246251565e-16; // 2^-53
+        // Floor above which 64 * UnitRoundoff * x remains a normal IEEE 754 binary64 value (min normal ~ 2.225e-308).
+        const double SubnormalSafeFloor = 1e-290;
 
         public TerrainScatteredTIN()
         {
@@ -117,6 +119,11 @@ namespace gs
                 return Fail(TerrainScatteredTINStatus.InvalidInput, "MaxError must be finite and non-negative");
             if (MaxVertices < 3)
                 return Fail(TerrainScatteredTINStatus.InvalidInput, "MaxVertices must be at least 3");
+            if (DuplicateMode != DuplicateHeightMode.Mean && DuplicateMode != DuplicateHeightMode.First
+                && DuplicateMode != DuplicateHeightMode.Min && DuplicateMode != DuplicateHeightMode.Max)
+                return Fail(TerrainScatteredTINStatus.InvalidInput, "Unknown DuplicateMode: " + DuplicateMode);
+
+            Func<bool> cancel = CancelF ?? (() => false);
 
             // 1. Filter finite points within ExactPredicates / DelaunayMesh2 coordinate range.
             int rawCount = Points.Count;
@@ -125,7 +132,7 @@ namespace gs
             int skipped = 0;
             double limit = DelaunayMesh2.CoordinateLimit;
             for (int i = 0; i < rawCount; ++i) {
-                if ((i & 65535) == 0 && CancelF())
+                if ((i & 65535) == 0 && cancel())
                     return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
                 Vector3d p = Points[i];
                 double x = p.x, y = p.y, z = p.z;
@@ -143,7 +150,7 @@ namespace gs
 
             // 2. Deterministic lexicographic sort by (x, y, inputIndex) and exact (x, y) deduplication.
             Array.Sort(filtered, 0, fc, RawPointComparer.Instance);
-            if (CancelF())
+            if (cancel())
                 return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
 
             var ux = new double[fc];
@@ -151,6 +158,7 @@ namespace gs
             var uz = new double[fc];
             var uHalfSpread = new double[fc];
             var uInputIdx = new int[fc];
+            double[] groupZ = null;
             int un = 0;
             int dups = 0;
             double maxSpread = 0;
@@ -167,22 +175,32 @@ namespace gs
                 double zRep = z0;
                 if (gLen > 1) {
                     dups += gLen - 1;
-                    double deltaSum = 0;
                     for (int k = gStart + 1; k < gEnd; ++k) {
                         double zk = filtered[k].Z;
                         if (zk < zMin) zMin = zk;
                         if (zk > zMax) zMax = zk;
-                        deltaSum += zk - z0;
                     }
+                    double zBound = Math.Max(Math.Abs(zMin), Math.Abs(zMax));
+                    double spreadSlack = zBound < SubnormalSafeFloor ? 0.0 : 4.0 * UnitRoundoff * zBound;
                     double spread = zMax - zMin;
                     if (spread > maxSpread) maxSpread = spread;
                     switch (DuplicateMode) {
-                        case DuplicateHeightMode.Mean: zRep = z0 + deltaSum / gLen; break;
+                        case DuplicateHeightMode.Mean: {
+                            // Sort heights for input-order-independent summation, anchored at zMin.
+                            if (groupZ == null || groupZ.Length < gLen) groupZ = new double[Math.Max(gLen, 16)];
+                            for (int k = 0; k < gLen; ++k) groupZ[k] = filtered[gStart + k].Z;
+                            Array.Sort(groupZ, 0, gLen);
+                            double deltaSum = 0;
+                            for (int k = 1; k < gLen; ++k) deltaSum += groupZ[k] - zMin;
+                            zRep = zMin + deltaSum / gLen;
+                            break;
+                        }
                         case DuplicateHeightMode.First: zRep = z0; break;
                         case DuplicateHeightMode.Min: zRep = zMin; break;
                         case DuplicateHeightMode.Max: zRep = zMax; break;
                     }
-                    uHalfSpread[un] = Math.Max(Math.Abs(zMax - zRep), Math.Abs(zRep - zMin));
+                    double hs = Math.Max(Math.Abs(zMax - zRep), Math.Abs(zRep - zMin));
+                    uHalfSpread[un] = hs > 0 ? hs + spreadSlack : 0.0;
                 }
                 ux[un] = gx;
                 uy[un] = gy;
@@ -202,7 +220,7 @@ namespace gs
             if (hull.Length < 3)
                 return Fail(TerrainScatteredTINStatus.CollinearPoints, "all unique points are collinear");
             HullVertexCount = hull.Length;
-            if (CancelF())
+            if (cancel())
                 return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
 
             // 4. Seed DelaunayKernel2 with the strict convex hull corners.
@@ -249,7 +267,7 @@ namespace gs
             int[] kV = kernel.V;
             Vector2d[] kPts = kernel.Pts;
             for (int u = 0; u < un; ++u) {
-                if ((u & 16383) == 0 && CancelF())
+                if ((u & 16383) == 0 && cancel())
                     return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
                 if (isSeed[u]) continue;
                 double px = ux[u], py = uy[u];
@@ -271,6 +289,8 @@ namespace gs
             // Compute initial triangle errors and push violating triangles to heap.
             var heap = new MaxHeap();
             for (int t = 0; t < kernel.TriangleSlots; ++t) {
+                if ((t & 4095) == 0 && cancel())
+                    return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
                 if (kernel.IsGhost(t)) continue;
                 state.EvaluateTriangle(t, heap);
             }
@@ -283,7 +303,7 @@ namespace gs
             var uniqueDirty = new List<int>(32);
 
             while (heap.Count > 0) {
-                if (CancelF())
+                if (cancel())
                     return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
                 heap.Peek(out double err, out int t, out int ver, out int cand);
                 if (t < 0 || t >= kernel.TriangleSlots || ver != state.Version[t] || kernel.IsGhost(t)) {
@@ -357,20 +377,27 @@ namespace gs
                 kV = kernel.V;
                 kPts = kernel.Pts;
                 int nd = uniqueDirty.Count;
+                bool useWalk = nd > 64;
+                int walkHint = nd > 0 ? uniqueDirty[0] : -1;
                 for (int i = 0; i < collected.Count; ++i) {
                     int p = collected[i];
                     double qx = ux[p], qy = uy[p];
-                    int target = state.AssignToDirty(uniqueDirty, nd, qx, qy);
+                    int target = useWalk ? -1 : state.AssignToDirty(uniqueDirty, nd, qx, qy);
                     if (target < 0) {
-                        // Exact fallback (should be unreachable because the union of dirty slots is invariant).
-                        target = kernel.LocatePointFrom(qx, qy, uniqueDirty[0], out int existing);
+                        // Walk fallback for large cavities (avoids O(nd * collected)) or exact boundary recovery.
+                        int triHit = kernel.LocatePointFrom(qx, qy, walkHint, out int existing);
                         if (existing >= 0) continue;
-                        if (kernel.IsGhost(target)) {
-                            target = FindContainingRealTriangle(kernel, qx, qy);
-                            if (target < 0)
+                        if (kernel.IsGhost(triHit)) {
+                            triHit = FindContainingRealTriangle(kernel, qx, qy);
+                            if (triHit < 0)
                                 return Fail(TerrainScatteredTINStatus.TriangulationFailed, "lost point during redistribution");
                         }
-                        state.AddPointAndEvaluate(target, p, heap);
+                        walkHint = triHit;
+                        if (state.DirtyStamp[triHit] == stamp) {
+                            state.AddPointAndEvaluateCached(state.CacheSlotOfTri[triHit], p);
+                        } else {
+                            state.AddPointAndEvaluate(triHit, p, heap);
+                        }
                         continue;
                     }
                     state.AddPointAndEvaluateCached(target, p);
@@ -396,6 +423,8 @@ namespace gs
                 if (u >= 0 && uHalfSpread[u] > maxRawUpperErr) maxRawUpperErr = uHalfSpread[u];
             }
             for (int t = 0; t < kernel.TriangleSlots; ++t) {
+                if ((t & 4095) == 0 && cancel())
+                    return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
                 if (kernel.IsGhost(t)) continue;
                 int p = state.Head[t];
                 while (p >= 0) {
@@ -403,7 +432,9 @@ namespace gs
                     double ub = errD + margin;
                     if (ub > maxUpperErr) maxUpperErr = ub;
                     if (margin > maxMargin) maxMargin = margin;
-                    double rawUb = ub + uHalfSpread[p];
+                    double hs = uHalfSpread[p];
+                    double rawUb = hs > 0 ? ub + hs : ub;
+                    if (hs > 0 && rawUb >= SubnormalSafeFloor) rawUb += 2.0 * UnitRoundoff * rawUb;
                     if (rawUb > maxRawUpperErr) maxRawUpperErr = rawUb;
                     p = state.Next[p];
                 }
@@ -590,7 +621,7 @@ namespace gs
                 public bool ExactFallbackOnly;
             }
             TriCache[] cache = new TriCache[32];
-            int[] cacheSlotOfTri = new int[0];
+            public int[] CacheSlotOfTri = new int[0];
 
             public RefineState(DelaunayKernel2 kernel, double[] ux, double[] uy, double[] uz, int[] uInputIdx, int[] kToU, double maxError)
             {
@@ -634,11 +665,11 @@ namespace gs
                 Array.Resize(ref BestExceeds, cap);
                 Array.Resize(ref Version, cap);
                 Array.Resize(ref DirtyStamp, cap);
-                Array.Resize(ref cacheSlotOfTri, cap);
+                Array.Resize(ref CacheSlotOfTri, cap);
                 for (int i = old; i < cap; ++i) {
                     Head[i] = -1;
                     BestPt[i] = -1;
-                    cacheSlotOfTri[i] = -1;
+                    CacheSlotOfTri[i] = -1;
                 }
             }
 
@@ -710,13 +741,16 @@ namespace gs
                     }
                     return false;
                 }
-                if (err > BestErr[t] || (err == BestErr[t] && uInputIdx[p] < uInputIdx[BestPt[t]])) {
+                if (err > BestErr[t] || (err == BestErr[t] && p < BestPt[t])) {
                     BestPt[t] = p;
                     BestErr[t] = err;
                     return true;
                 }
                 return false;
             }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            static bool IsFinite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
 
             public void PrepareDirtyCache(List<int> uniqueDirty)
             {
@@ -725,7 +759,7 @@ namespace gs
                 int[] kV = kernel.V;
                 for (int i = 0; i < nd; ++i) {
                     int t = uniqueDirty[i];
-                    cacheSlotOfTri[t] = i;
+                    CacheSlotOfTri[t] = i;
                     int ua = KToU[kV[3 * t]], ub = KToU[kV[3 * t + 1]], uc = KToU[kV[3 * t + 2]];
                     double ax = ux[ua], ay = uy[ua], az = uz[ua];
                     double bx = ux[ub], by = uy[ub], bz = uz[ub];
@@ -737,13 +771,18 @@ namespace gs
                     double eLenX = Math.Abs(ax) + Math.Abs(bx) + Math.Abs(cx);
                     double eLenY = Math.Abs(ay) + Math.Abs(by) + Math.Abs(cy);
                     double detErr = 16.0 * UnitRoundoff * (detScale + eLenX * (Math.Abs(bay) + Math.Abs(cay)) + eLenY * (Math.Abs(bax) + Math.Abs(cax)));
-                    bool exactOnly = !(det > 2.0 * detErr);
+                    bool exactOnly = !IsFinite(det) || !IsFinite(detScale) || !IsFinite(detErr)
+                        || !(detScale >= SubnormalSafeFloor) || !(det > 2.0 * detErr);
                     double invDet = exactOnly ? 0 : 1.0 / det;
                     double zb = bz - az, zc = cz - az;
                     double gx = exactOnly ? 0 : (zb * cay - zc * bay) * invDet;
                     double gy = exactOnly ? 0 : (zc * bax - zb * cax) * invDet;
                     double zMag = Math.Max(Math.Abs(az), Math.Max(Math.Abs(bz), Math.Abs(cz)));
                     double slope = exactOnly ? 0 : Math.Abs(gx) + Math.Abs(gy);
+                    if (!exactOnly && (!IsFinite(invDet) || !IsFinite(gx) || !IsFinite(gy) || !IsFinite(slope))) {
+                        exactOnly = true;
+                        gx = gy = slope = 0;
+                    }
                     cache[i] = new TriCache {
                         T = t,
                         Ax = ax, Ay = ay, Az = az,
@@ -769,20 +808,26 @@ namespace gs
                 for (int i = 0; i < nd; ++i) {
                     ref TriCache c = ref cache[i];
                     if (px < c.MinX || px > c.MaxX || py < c.MinY || py > c.MaxY) continue;
-                    // Fast double orientation filter before exact Orient2d.
+                    // Fast double orientation filter with subnormal-safe floor before exact Orient2d.
                     double o0a = c.Bax * (py - c.Ay), o0b = c.Bay * (px - c.Ax);
+                    double s0 = Math.Abs(o0a) + Math.Abs(o0b);
                     double o0 = o0a - o0b;
-                    double e0 = 16.0 * UnitRoundoff * (Math.Abs(o0a) + Math.Abs(o0b));
-                    if (o0 < -e0) continue;
+                    double e0 = 16.0 * UnitRoundoff * s0;
+                    bool f0 = IsFinite(s0) && s0 >= SubnormalSafeFloor;
+                    if (f0 && o0 < -e0) continue;
                     double o1a = (c.Cx - c.Bx) * (py - c.By), o1b = (c.Cy - c.By) * (px - c.Bx);
+                    double s1 = Math.Abs(o1a) + Math.Abs(o1b);
                     double o1 = o1a - o1b;
-                    double e1 = 16.0 * UnitRoundoff * (Math.Abs(o1a) + Math.Abs(o1b));
-                    if (o1 < -e1) continue;
+                    double e1 = 16.0 * UnitRoundoff * s1;
+                    bool f1 = IsFinite(s1) && s1 >= SubnormalSafeFloor;
+                    if (f1 && o1 < -e1) continue;
                     double o2a = -c.Cax * (py - c.Cy), o2b = -c.Cay * (px - c.Cx);
+                    double s2 = Math.Abs(o2a) + Math.Abs(o2b);
                     double o2 = o2a - o2b;
-                    double e2 = 16.0 * UnitRoundoff * (Math.Abs(o2a) + Math.Abs(o2b));
-                    if (o2 < -e2) continue;
-                    if (o0 > e0 && o1 > e1 && o2 > e2) return i;
+                    double e2 = 16.0 * UnitRoundoff * s2;
+                    bool f2 = IsFinite(s2) && s2 >= SubnormalSafeFloor;
+                    if (f2 && o2 < -e2) continue;
+                    if (f0 && f1 && f2 && o0 > e0 && o1 > e1 && o2 > e2) return i;
                     if (ContainsClosed(kPts, kV, c.T, px, py)) return i;
                 }
                 return -1;
@@ -808,8 +853,8 @@ namespace gs
                     double cond = c.DetScale / c.Det;
                     // Conservative Higham bound covering coordinate subtraction, det inversion, gradient, and evaluation.
                     margin = 64.0 * UnitRoundoff * (zAll + c.SlopeBound * xySpan + c.ZMag * cond + c.SlopeBound * xyAbs * cond);
-                    if (margin > 1e-2 * zAll && maxError > 0) {
-                        // Sliver triangle in large coords: use barycentric form (tighter, no gx/gy amplification).
+                    if (!IsFinite(zEst) || !IsFinite(err) || !IsFinite(margin)
+                        || zAll < SubnormalSafeFloor || (maxError == 0 && margin > 0) || margin > 1e-2 * zAll) {
                         EvalError(t, p, out err, out margin);
                     }
                 }
@@ -839,21 +884,31 @@ namespace gs
                 double coordErr = 8.0 * UnitRoundoff * (Math.Max(Math.Abs(ax), Math.Max(Math.Abs(bx), Math.Abs(cx))) + Math.Max(Math.Abs(ay), Math.Max(Math.Abs(by), Math.Abs(cy))));
                 double detErr = 16.0 * UnitRoundoff * (detTerm + coordErr * (Math.Abs(bx - ax) + Math.Abs(by - ay) + Math.Abs(cx - ax) + Math.Abs(cy - ay)));
 
-                if (!(det > 2.0 * detErr)) {
-                    // Exact BigInteger fallback for extreme slivers.
+                if (zScale == 0) {
+                    err = 0;
+                    margin = 0;
+                    return;
+                }
+                if (!IsFinite(det) || !IsFinite(detTerm) || !IsFinite(wMag) || !IsFinite(detErr)
+                    || detTerm < SubnormalSafeFloor || zScale < SubnormalSafeFloor || !(det > 2.0 * detErr)) {
                     double exact = ExactVerticalErrorDouble(ax, ay, az, bx, by, bz, cx, cy, cz, px, py, pz);
                     err = exact;
-                    margin = 4.0 * UnitRoundoff * Math.Max(zScale, exact);
+                    double scale = Math.Max(zScale, exact);
+                    margin = scale < SubnormalSafeFloor ? 0.0 : 4.0 * UnitRoundoff * scale;
                     return;
                 }
                 double u = w1 / det;
                 double v = w2 / det;
                 double zEst = az + (u * (bz - az) + v * (cz - az));
                 err = Math.Abs(zEst - pz);
-                // Account for rounding in u, v, and zEst.
                 double wRel = (wMag + detTerm) / det;
                 margin = 64.0 * UnitRoundoff * (zScale * (1.0 + wRel) + (Math.Abs(w0 * az) + Math.Abs(w1 * bz) + Math.Abs(w2 * cz)) / det);
-                if (double.IsNaN(margin) || double.IsInfinity(margin)) margin = zScale;
+                if (!IsFinite(zEst) || !IsFinite(err) || !IsFinite(margin)) {
+                    double exact = ExactVerticalErrorDouble(ax, ay, az, bx, by, bz, cx, cy, cz, px, py, pz);
+                    err = exact;
+                    double scale = Math.Max(zScale, exact);
+                    margin = scale < SubnormalSafeFloor ? 0.0 : 4.0 * UnitRoundoff * scale;
+                }
             }
 
             public bool ExceedsMaxError(int t, int p)
@@ -865,10 +920,11 @@ namespace gs
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             bool CheckExceeds(int t, int p, double err, double margin)
             {
-                // Fast sound filter:
-                if (err + margin <= maxError) return false;
-                if (err - margin > maxError) return true;
-                // Boundary interval straddles MaxError: decide |z_TIN(p) - pz| > MaxError exactly!
+                // Fast sound filter (never trust when margin is 0 or non-finite; subnormal values go straight to ExactExceeds).
+                if (IsFinite(err) && IsFinite(margin) && margin > 0) {
+                    if (err + margin <= maxError) return false;
+                    if (err - margin > maxError) return true;
+                }
                 int[] kV = kernel.V;
                 int ua = KToU[kV[3 * t]], ub = KToU[kV[3 * t + 1]], uc = KToU[kV[3 * t + 2]];
                 return ExactExceeds(
@@ -879,6 +935,7 @@ namespace gs
             }
         }
 
+        // Returns a sound upper-bound double >= |z_TIN(p) - pz| (handles normal and subnormal ranges without rounding down).
         static double ExactVerticalErrorDouble(
             double ax, double ay, double az,
             double bx, double by, double bz,
@@ -892,8 +949,11 @@ namespace gs
             if (anum.IsZero) return 0;
             BigInteger adet = BigInteger.Abs(det);
             int shift = eNum - eDet;
-            int blNum = BitLength(anum), blDet = BitLength(adet);
-            int extra = 60 - (blNum - blDet);
+            long blNum = ExactPoint3.BitLength(anum), blDet = ExactPoint3.BitLength(adet);
+            // Keep quotient <= 53 bits so (double)q is exact, and never shift below binary64's subnormal exponent -1074.
+            int extra = (int)(52 - (blNum - blDet));
+            if (shift - extra < -1074)
+                extra = shift + 1074;
             BigInteger q;
             if (extra >= 0) {
                 BigInteger scaled = anum << extra;
@@ -905,6 +965,13 @@ namespace gs
                 q = BigInteger.DivRem(anum, sdet, out BigInteger rem);
                 if (!rem.IsZero) q += 1;
                 shift -= extra;
+            }
+            // If rounding q up pushed it to 54 bits, shift one bit safely (rounding up).
+            if (ExactPoint3.BitLength(q) > 53) {
+                bool odd = !q.IsEven;
+                q >>= 1;
+                if (odd) q += 1;
+                shift += 1;
             }
             return ExactPoint3.ScaleB((double)q, shift);
         }
@@ -1001,21 +1068,6 @@ namespace gs
             long m = (1L << 52) | frac;
             exponent = rawExp - 1023 - 52;
             mantissa = new BigInteger(neg ? -m : m);
-        }
-
-        static int BitLength(BigInteger v)
-        {
-#if NETCOREAPP3_0_OR_GREATER || NET5_0_OR_GREATER
-            return (int)v.GetBitLength();
-#else
-            byte[] bytes = v.ToByteArray();
-            int top = bytes.Length - 1;
-            while (top > 0 && bytes[top] == 0) top--;
-            int b = bytes[top];
-            int bits = top * 8;
-            while (b != 0) { bits++; b >>= 1; }
-            return bits;
-#endif
         }
 
         // Binary max-heap keyed by (error, version, tri, cand).
