@@ -103,6 +103,26 @@ class TestRunAutoRepair(unittest.TestCase):
             "wrong_shape",
         )
 
+    def test_verdict_fail_closed_on_malformed_types(self):
+        drv = {"apply_ok": True}
+        for bk in ("in_si_capped", "out_si_capped", "out_all_finite", "out_valid_indices", "wn_iou_valid"):
+            for bad in (None, 0, 1, "false"):
+                j = _clean_judge_rec(**{bk: bad})
+                verdict, detail = ra.classify_autorepair_verdict(drv, j)
+                self.assertEqual(verdict, "not_judged", f"{bk}={bad!r} was not fail-closed")
+                self.assertIn(bk, detail)
+        for ik in (
+            "in_n_tris", "in_exact_si_pairs", "out_n_tris", "out_dup_vert_tris",
+            "out_boundary_edges", "out_nonmanifold_edges", "out_bowtie_verts",
+            "out_inconsistent_edges", "out_dup_tris", "out_degen_tris",
+            "out_outer_inverted_components", "out_exact_si_pairs",
+        ):
+            for bad in (None, True, False, -1, "0", 1.5):
+                j = _clean_judge_rec(**{ik: bad})
+                verdict, detail = ra.classify_autorepair_verdict(drv, j)
+                self.assertEqual(verdict, "not_judged", f"{ik}={bad!r} was not fail-closed")
+                self.assertIn(ik, detail)
+
     def test_resume_provenance_refuses_mismatch(self):
         prov = {
             "library_commit": "abc123",
@@ -113,17 +133,19 @@ class TestRunAutoRepair(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as td:
             p = os.path.join(td, "rows.jsonl")
-            row = {"idx": 0, "mode": "default"}
+            row = {"idx": 0, "split": "main", "mode": "default"}
             row.update(prov)
             with open(p, "w", encoding="utf-8") as f:
                 f.write(json.dumps(row) + "\n")
-            done = ra._load_existing_rows(p, prov)
+            done = ra._load_existing_rows(p, prov, expected_split="main")
             self.assertEqual(done, {(0, "default")})
+            with self.assertRaises(RuntimeError):
+                ra._load_existing_rows(p, prov, expected_split="stress")
             for key in prov:
                 bad_prov = dict(prov)
                 bad_prov[key] = "different"
                 with self.assertRaises(RuntimeError):
-                    ra._load_existing_rows(p, bad_prov)
+                    ra._load_existing_rows(p, bad_prov, expected_split="main")
 
     def test_help_formatting_and_timeout_base_exception(self):
         help_text = ra.build_parser().format_help()

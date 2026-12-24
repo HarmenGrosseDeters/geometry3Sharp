@@ -228,6 +228,8 @@ static class Program
                 throw new InvalidDataException("Unsupported G3AR version: " + version);
             int nv = br.ReadInt32();
             int nt = br.ReadInt32();
+            if (nv < 0 || nt < 0)
+                throw new InvalidDataException($"Negative G3AR counts: nv={nv}, nt={nt}");
             var mesh = new DMesh3();
             for (int i = 0; i < nv; ++i) {
                 double x = br.ReadDouble();

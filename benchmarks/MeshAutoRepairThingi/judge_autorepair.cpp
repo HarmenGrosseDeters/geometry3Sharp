@@ -510,6 +510,10 @@ bool seg3d_tri3d_intersect_closed(const Vec3& p, const Vec3& q,
 
 // Exact improper triangle-triangle intersection test for mesh triangles (by vertex indices).
 bool tri_tri_improper_intersect(const Mesh& M, const Tri& t1, const Tri& t2) {
+    if (t1.a == t1.b || t1.b == t1.c || t1.c == t1.a ||
+        t2.a == t2.b || t2.b == t2.c || t2.c == t2.a) {
+        return false; // duplicate-vertex triangles are rejected separately via duplicate_vertex_tris
+    }
     int v1[3] = {t1.a, t1.b, t1.c};
     int v2[3] = {t2.a, t2.b, t2.c};
     int s1[3], s2[3], nshared = 0;
@@ -1400,6 +1404,21 @@ static int run_selftest() {
     if (ri.outer_inverted_components != 1) {
         std::fprintf(stderr, "inverted cube check failed: outer_inv=%d\n", ri.outer_inverted_components);
         return 19;
+    }
+
+    // 6. Duplicate-vertex triangles must never trigger OOB in tri_tri_improper_intersect or analyze_mesh
+    Mesh dup_v;
+    dup_v.V = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    dup_v.F = {{0, 0, 1}, {0, 0, 2}, {0, 2, 3}};
+    if (tri_tri_improper_intersect(dup_v, dup_v.F[0], dup_v.F[1]) ||
+        tri_tri_improper_intersect(dup_v, dup_v.F[0], dup_v.F[2])) {
+        std::fprintf(stderr, "duplicate-vertex tri_tri_improper_intersect guard failed\n");
+        return 20;
+    }
+    MeshReport rd = analyze_mesh(dup_v);
+    if (rd.duplicate_vertex_tris != 2) {
+        std::fprintf(stderr, "duplicate-vertex analyze_mesh check failed: %d\n", rd.duplicate_vertex_tris);
+        return 21;
     }
 
     std::printf("{\"selftest_ok\":true}\n");

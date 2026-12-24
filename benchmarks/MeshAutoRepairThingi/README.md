@@ -32,7 +32,7 @@ No mesh files, geometry, or local paths are committed.
   - Directed BVH point-to-triangle Hausdorff distance (vertices + 7 barycentric samples/tri): `hd_in_to_out_rel <= 0.02` (catches erosion, lost parts, and filled cavities) and `hd_out_to_in_rel <= max(0.02, 0.55 * in_max_bdr_comp_diag / in_diag)` (catches wild/ballooned fills while allowing flat fills across genuine input holes).
   - Exact solid-angle generalized winding number IoU (`wn_iou`, Van Oosterom & Strackee 1983 / Jacobson et al. 2013) over `1,024` deterministic SplitMix64 points (`512` uniform in union box + `512` near-surface offsets, `|w_in| > 0.5` vs `w_out > 0.5`): `wn_iou >= 0.90` whenever the input has `<= 5%` inconsistent edges and `>= 20` interior samples.
 - **Verdict priority (all failures stay in denominator, `not_judged` is its own class):**
-  `timeout` (`60 s` driver limit) > `crash` > `not_judged` (load/judge failure, missing key, capped SI, `120 s` judge limit) > `refused` (`Apply() == false`) > `wrong_empty` > `open_unrepaired` (`out_boundary_edges > 0`) > `wrong_topology` > `wrong_degenerate` > `wrong_self_intersection` > `wrong_shape` > `right`.
+  `timeout` (`60 s` driver limit) > `crash` > `not_judged` (load/judge failure, `120 s` judge limit, missing or malformed judge key, empty input) > `refused` (`Apply() == false`) > `wrong_empty` > `open_unrepaired` (`out_boundary_edges > 0`) > `wrong_topology` > `wrong_degenerate` > `not_judged` (exact SI capped) > `wrong_self_intersection` > `not_judged` (non-finite shape metrics) > `wrong_shape` > `right`.
 
 ## Provenance
 
@@ -43,6 +43,8 @@ All pilot (`30` rows), unseen `main` (`300` rows), and `stress` (`60` rows) meas
 - `driver_sha256`: `3fff671ddebbd2bb159458cdaa20639d317e7d04a5c7a95c658dc77fb4e2aa86`
 - `judge_cpp_sha256`: `31db946c58f63b940c957724cfaa8e98bc6fe9e1e5a95666cfaafe17f88137e1`
 - `library_dll_sha256`: `1e191e50b99d8f992606561271004944d79bfbf4a0c084e07906968397c0e69e`
+
+A subsequent post-review hardening commit guards duplicate-vertex triangles in `tri_tri_improper_intersect`, enforces strict bool/int type checks in `classify_autorepair_verdict`, checks negative counts in `ReadG3ar`, and tracks judge-phase wall-clock timeouts and resume splits; none of the `390` recorded `b7548c83` rows triggered any of those paths (`0` duplicate-vertex triangles, `0` malformed judge records, `0` timeouts), so no rerun is needed.
 
 ## Selfcheck, Canary & Mutants
 

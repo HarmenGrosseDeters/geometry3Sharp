@@ -286,6 +286,10 @@ def _is_finite_number(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
+def _is_nonneg_int(v):
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
 def classify_autorepair_verdict(
     driver_rec,
     judge_rec,
@@ -310,19 +314,38 @@ def classify_autorepair_verdict(
         if k not in judge_rec:
             return "not_judged", f"missing_judge_key:{k}"
 
-    if not isinstance(judge_rec["in_n_tris"], int) or judge_rec["in_n_tris"] <= 0:
+    for bk in ("in_si_capped", "out_si_capped", "out_all_finite", "out_valid_indices", "wn_iou_valid"):
+        if not isinstance(judge_rec[bk], bool):
+            return "not_judged", f"invalid_bool_key:{bk}"
+
+    for ik in (
+        "in_n_tris",
+        "in_exact_si_pairs",
+        "out_n_tris",
+        "out_dup_vert_tris",
+        "out_boundary_edges",
+        "out_nonmanifold_edges",
+        "out_bowtie_verts",
+        "out_inconsistent_edges",
+        "out_dup_tris",
+        "out_degen_tris",
+        "out_outer_inverted_components",
+        "out_exact_si_pairs",
+    ):
+        if not _is_nonneg_int(judge_rec[ik]):
+            return "not_judged", f"invalid_int_key:{ik}"
+
+    if judge_rec["in_n_tris"] <= 0:
         return "not_judged", "empty_input"
-    if not isinstance(judge_rec["out_n_tris"], int) or judge_rec["out_n_tris"] < 0:
-        return "not_judged", "invalid_out_n_tris"
 
     if not driver_rec["apply_ok"]:
         return "refused", "apply_returned_false"
     if judge_rec["out_n_tris"] == 0:
         return "wrong_empty", "output_zero_triangles"
 
-    if not isinstance(judge_rec["out_all_finite"], bool) or not judge_rec["out_all_finite"]:
+    if not judge_rec["out_all_finite"]:
         return "wrong_topology", "non_finite_coordinates"
-    if not isinstance(judge_rec["out_valid_indices"], bool) or not judge_rec["out_valid_indices"]:
+    if not judge_rec["out_valid_indices"]:
         return "wrong_topology", "invalid_indices"
     if judge_rec["out_dup_vert_tris"] > 0:
         return "wrong_topology", "duplicate_vertex_triangle"
@@ -370,10 +393,7 @@ def classify_autorepair_verdict(
     if hd_out_rel > out_tol:
         return "wrong_shape", f"hd_out_to_in_rel={hd_out_rel:.4f}>{out_tol:.4f}"
 
-    wn_valid = judge_rec["wn_iou_valid"]
-    if not isinstance(wn_valid, bool):
-        return "not_judged", "invalid_wn_iou_valid"
-    if wn_valid:
+    if judge_rec["wn_iou_valid"]:
         wn_iou = judge_rec["wn_iou"]
         if not _is_finite_number(wn_iou):
             return "not_judged", "non_finite_wn_iou"
@@ -719,7 +739,7 @@ def cmd_fetch(args):
     return 0
 
 
-def _load_existing_rows(out_path, current_prov):
+def _load_existing_rows(out_path, current_prov, expected_split=None):
     done = set()
     if not os.path.exists(out_path):
         return done
@@ -729,6 +749,11 @@ def _load_existing_rows(out_path, current_prov):
             if not line:
                 continue
             row = json.loads(line)
+            if expected_split is not None and row.get("split") != expected_split:
+                raise RuntimeError(
+                    f"Split mismatch on resume in {out_path} line {lineno}: "
+                    f"file={row.get('split')} != current={expected_split}."
+                )
             for k in ("library_commit", "harness_sha256", "driver_sha256", "judge_cpp_sha256", "library_dll_sha256"):
                 if row.get(k) != current_prov.get(k):
                     raise RuntimeError(
@@ -763,7 +788,7 @@ def cmd_run(args):
 
     out_path = args.out
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-    done = _load_existing_rows(out_path, prov) if args.resume else set()
+    done = _load_existing_rows(out_path, prov, expected_split=args.split) if args.resume else set()
     if not args.resume and os.path.exists(out_path):
         os.remove(out_path)
 
@@ -817,6 +842,7 @@ def cmd_run(args):
 
                 if not load_failed:
                     old_handler = None
+                    in_judge_phase = False
                     case_budget = int(math.ceil(driver_to + judge_to + 15.0))
                     try:
                         if hasattr(signal, "SIGALRM"):
@@ -828,6 +854,7 @@ def cmd_run(args):
                         if derr:
                             err_msg = derr
                         if not dto and not dcr:
+                            in_judge_phase = True
                             if not os.path.exists(out_g3ar):
                                 jfail = True
                                 err_msg = "missing_out_g3ar"
@@ -839,8 +866,12 @@ def cmd_run(args):
                                     jfail = True
                                     err_msg = "judge_timeout" if jto else (jerr or "judge_failed")
                     except _CaseTimeout:
-                        dto = True
-                        err_msg = "wall_clock_case_timeout"
+                        if in_judge_phase:
+                            jfail = True
+                            err_msg = "wall_clock_judge_timeout"
+                        else:
+                            dto = True
+                            err_msg = "wall_clock_case_timeout"
                     finally:
                         if hasattr(signal, "SIGALRM"):
                             signal.alarm(0)
@@ -1023,7 +1054,7 @@ def build_parser():
     p_fetch.add_argument("--splits", default="pilot,main,stress")
     p_fetch.add_argument("--cache-dirs", nargs="*", default=[])
 
-    sub.add_parser("selfcheck", help="Run C++ predicate selftest, 3/3 canary, and 14 planted judge checks.")
+    sub.add_parser("selfcheck", help="Run C++ predicate selftest, 3/3 canary, and 15 planted judge checks.")
 
     p_run = sub.add_parser("run", help="Run MeshAutoRepair benchmark on a planned split.")
     p_run.add_argument("--data-dir", required=True)
