@@ -502,9 +502,10 @@ namespace g3cli.Tests
         [Fact]
         public void Repair_EveryResultReasonOfMeshRobustRepair_HasACode()
         {
-            // the next new reason constant must get a code in Commands.ReasonCode (the TargetLimit* texts are values of AlphaWrapTargetLimit, not of ResultReason)
+            // the next new reason constant must get a code in Commands.ReasonCode (the TargetLimit* texts are values of AlphaWrapTargetLimit and the two InputWrap* texts of InputWrapReason, not of ResultReason)
             var reasons = typeof(MeshRobustRepair).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly)
-                .Where(f => f.IsLiteral && f.FieldType == typeof(string) && !f.Name.StartsWith("TargetLimit")).ToList();
+                .Where(f => f.IsLiteral && f.FieldType == typeof(string) && !f.Name.StartsWith("TargetLimit")
+                    && f.Name != nameof(MeshRobustRepair.InputWrapSurfaceFile) && f.Name != nameof(MeshRobustRepair.InputWrapLostSurface)).ToList();
             Assert.True(reasons.Count >= 9, reasons.Count + " reason constants");
             foreach (var f in reasons)
                 Assert.True(Commands.ReasonCode((string)f.GetRawConstantValue()) != null, "MeshRobustRepair." + f.Name + " has no code in Commands.ReasonCode");
