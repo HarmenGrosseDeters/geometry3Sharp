@@ -37,6 +37,19 @@ namespace g3
         internal int MaxResolveRounds = 10;
         /// <summary> (tests) the last resolve built a tree of its mesh </summary>
         internal bool ResolveBuiltTree;
+        /// <summary> (tests) how many trees of all triangles the last resolve built </summary>
+        internal int ResolveTreesOfAll;
+        /// <summary> the share of the triangles at moved vertices above which the resolve builds the tree of all triangles again </summary>
+        internal double MaxMovedShare = 0.1;
+
+        // the vertices that the resolve under way has moved, not yet written to Mesh
+        Dictionary<int, Vector3d> resolveMoved;
+        // where the resolve under way has v (the fallback positions depend on those of the neighbours)
+        Vector3d resolve_position(int v)
+        {
+            Vector3d q;
+            return resolveMoved.TryGetValue(v, out q) ? q : Mesh.GetVertex(v);
+        }
 
         // returns the time spent in the diagnostics (ms)
         long resolve_self_intersections(Func<int, Vector3d> fallback, Func<int, Vector3d> lastResort)
@@ -53,6 +66,21 @@ namespace g3
             // of a MeshOffset run with millions of triangles (#3201)
             var tree = (candidates.Count > 0 || Diagnostics != null) ? new DMeshAABBTree3(Mesh, true) : null;
             ResolveBuiltTree = tree != null;
+            ResolveTreesOfAll = tree != null ? 1 : 0;
+            // the moved vertices, written to Mesh at the end: until then the tree above stays right for all other triangles, and only the triangles at moved vertices get a new one.
+            // (A tree of all triangles in every round took most of the time of this search on contours with a million triangles, where a few dozen vertices move, #2429)
+            var moved = resolveMoved = new Dictionary<int, Vector3d>();
+            var movedTris = new HashSet<int>();
+            int[] movedIDs = null;
+            DMeshAABBTree3 movedTree = null;
+            Func<int, Vector3d> position = resolve_position;
+            Action write_moved = () => {
+                foreach (var kv in moved)
+                    Mesh.SetVertex(kv.Key, kv.Value);
+                moved.Clear();
+                movedTris.Clear();
+                movedTree = null;
+            };
             var moves = new Dictionary<int, int>();
             for (int round = 0; round < MaxResolveRounds; ++round) {
                 var moving = new HashSet<int>();
@@ -63,20 +91,26 @@ namespace g3
                 gParallel.ForIndex(cand.Length, (k) => {
                     int ta = cand[k];
                     Index3i ia = Mesh.GetTriangle(ta);
-                    Triangle3d A = new Triangle3d(Mesh.GetVertex(ia.a), Mesh.GetVertex(ia.b), Mesh.GetVertex(ia.c));
+                    Triangle3d A = new Triangle3d(position(ia.a), position(ia.b), position(ia.c));
                     if (ExactTriangleIntersection.IsDegenerate(ref A)) return;
                     AxisAlignedBox3d box = new AxisAlignedBox3d(A.V0); box.Contain(A.V1); box.Contain(A.V2);
                     var hits = new List<int>();
+                    Action<int> test = (tb) => {
+                        if (tb == ta || (tb < ta && candidates.Contains(tb))) return;
+                        Index3i ib = Mesh.GetTriangle(tb);
+                        Triangle3d B = new Triangle3d(position(ib.a), position(ib.b), position(ib.c));
+                        if (ExactTriangleIntersection.IsDegenerate(ref B) == false && ExactTriangleIntersection.IntersectsBeyondShared(ia, ref A, ib, ref B))
+                            hits.Add(tb);
+                    };
                     tree.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
                         NextBoxDF = (b, depth) => b.Intersects(box),
-                        NextTriangleF = (tb) => {
-                            if (tb == ta || (tb < ta && candidates.Contains(tb))) return;
-                            Index3i ib = Mesh.GetTriangle(tb);
-                            Triangle3d B = new Triangle3d(Mesh.GetVertex(ib.a), Mesh.GetVertex(ib.b), Mesh.GetVertex(ib.c));
-                            if (ExactTriangleIntersection.IsDegenerate(ref B) == false && ExactTriangleIntersection.IntersectsBeyondShared(ia, ref A, ib, ref B))
-                                hits.Add(tb);
-                        }
+                        NextTriangleF = (tb) => { if (movedTris.Contains(tb) == false) test(tb); }
                     });
+                    if (movedTree != null)
+                        movedTree.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
+                            NextBoxDF = (b, depth) => b.Intersects(box),
+                            NextTriangleF = (k2) => { test(movedIDs[k2]); }
+                        });
                     if (hits.Count > 0) {
                         lock (lockObj) {
                             pairs += hits.Count;
@@ -127,6 +161,7 @@ namespace g3
                 }
                 SelfIntersectionsLeft = pairs;
                 if (pairs == 0) {
+                    write_moved();
                     SelfIntersectionFree = true;
                     return diagnosticMs;
                 }
@@ -135,18 +170,33 @@ namespace g3
                     int n;
                     moves.TryGetValue(v, out n);
                     moves[v] = n + 1;
-                    Vector3d p = Mesh.GetVertex(v);
+                    Vector3d p = position(v);
                     targets.Add(new KeyValuePair<int, Vector3d>(v,
                         (n < 4) ? Vector3d.Lerp(p, fallback(v), 0.5) : (n < 6) ? fallback(v) : lastResort(v)));
                 }
                 foreach (var kv in targets)
-                    Mesh.SetVertex(kv.Key, kv.Value);
-                tree = new DMeshAABBTree3(Mesh, true);
+                    moved[kv.Key] = kv.Value;
                 candidates.Clear();
                 foreach (int v in moving)
                     foreach (int tt in Mesh.VtxTrianglesItr(v))
                         candidates.Add(tt);
+                movedTris.UnionWith(candidates);
+                if (movedTris.Count > MaxMovedShare * Mesh.TriangleCount) {
+                    write_moved();
+                    tree = new DMeshAABBTree3(Mesh, true);
+                    ++ResolveTreesOfAll;
+                    continue;
+                }
+                movedIDs = new int[movedTris.Count];
+                movedTris.CopyTo(movedIDs);
+                var part = new DMesh3();
+                foreach (int tt in movedIDs) {
+                    Index3i it = Mesh.GetTriangle(tt);
+                    part.AppendTriangle(part.AppendVertex(position(it.a)), part.AppendVertex(position(it.b)), part.AppendVertex(position(it.c)));
+                }
+                movedTree = new DMeshAABBTree3(part, true);
             }
+            write_moved();
             return diagnosticMs;
         }
     }
