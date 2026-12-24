@@ -87,6 +87,12 @@ class PrintableSectionTests(unittest.TestCase):
         self.assertIn("no reference for it can be trusted: 3\n", text)
         self.assertIn("A, printable as a solid part: 1 / 7", text)
 
+    def test_a_repaired_part_that_lacks_only_hidden_surface_is_in_c_but_not_by_the_rule_before(self):
+        r = {"printable": False, "not_printable_reason": "shape_lost", "printable_hidden_gone": True}
+        self.assertTrue(census.in_c(r, False))
+        self.assertFalse(census.in_c(r, False, census.WRAPPED))
+        self.assertFalse(census.in_c({**r, "printable_hidden_gone": False}, True))
+
     def test_web_files_that_are_no_solids_are_counted_apart(self):
         web = lambda i, ok, share: row(i, ok, "" if ok else "too_thin", stratum="web-by", solid_share=share)
         text = census.printable_section([web(1, True, 1.0), web(2, False, 0.5), web(3, True, 0.49), web(4, False, 0.0), web(5, False, None)], ["6"])
