@@ -5,7 +5,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> The parameter MaxTrialInsertionsPerWrapVertex of the refinement's work bound (docs/design/TET_MESHING.md section 17.10, #1138). </summary>
+    /// <summary> The parameter MaxTrialInsertionsPerWrapVertex of the refinement's work bound (docs/design/TET_MESHING.md, #1138). </summary>
     public class TetRefinementWorkBoundParameterTests
     {
         static MeshTetrahedralization Make(string shape, double alpha, double rho) => TetRefinementWorkBoundTests.Make(shape, alpha, rho);
