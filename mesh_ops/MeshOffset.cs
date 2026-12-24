@@ -240,7 +240,7 @@ namespace gs
         public int RefineFlaggedCells;
         /// <summary> with RefineUncertified: the rounds kept in the result (0, 1: half the cell, 2: a quarter, 3: an eighth, around the cells still uncertified) </summary>
         public int RefineRounds;
-        /// <summary> with RefineUncertified: why the last round's result was not kept (empty if it was kept or no round ran): "not closed or non-manifold", "self-intersecting", "degenerate triangle", "bound not lower"; with RefineMissingSurface also "node limit", "not less missing" </summary>
+        /// <summary> with RefineUncertified: why the last round's result was not kept (empty if it was kept or no round ran): "not closed or non-manifold", "self-intersecting", "degenerate triangle", "bound not lower"; with RefineMissingSurface also "node limit", "work limit", "not less missing" </summary>
         public string RefineRejectReason = "";
         /// <summary> the cell size used, in mesh units </summary>
         public double UsedCellSize;
@@ -303,7 +303,7 @@ namespace gs
                 CellSize = 0, RelativeCellSize = 0.5, BandTolerance = BandTolerance, MaxBandSplitDepth = MaxBandSplitDepth, ExtraCertifyDepth = ExtraCertifyDepth,
                 MaxGridNodes = MaxGridNodes, MaxStoredNodes = MaxStoredNodes, MaxStoredNodesForRetry = MaxStoredNodesForRetry, MaxCellRefinements = MaxCellRefinements,
                 MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF,
-                RefineUncertified = RefineUncertified, CheckMissingSurface = CheckMissingSurface, RefineMissingSurface = RefineMissingSurface };
+                RefineUncertified = RefineUncertified, CheckMissingSurface = CheckMissingSurface, RefineMissingSurface = RefineMissingSurface, MaxMissingRefineCells = MaxMissingRefineCells };
             CoarserCellTried = true;
             bool okc = o.Compute();
             CoarserCellStatus = o.ResultStatus;
@@ -326,7 +326,7 @@ namespace gs
             var o = new MeshOffset(new DMesh3(Mesh), Distance) {
                 CellSize = CellSize > 0 ? 0.5 * CellSize : 0, RelativeCellSize = 0.5 * RelativeCellSize, BandTolerance = tol, MaxBandSplitDepth = MaxBandSplitDepth, ExtraCertifyDepth = ExtraCertifyDepth,
                 MaxGridNodes = MaxGridNodes, MaxStoredNodes = MaxStoredNodes, MaxStoredNodesForRetry = MaxStoredNodesForRetry, MaxCellRefinements = MaxCellRefinements,
-                MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF, CheckMissingSurface = CheckMissingSurface, RefineMissingSurface = RefineMissingSurface };
+                MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF, CheckMissingSurface = CheckMissingSurface, RefineMissingSurface = RefineMissingSurface, MaxMissingRefineCells = MaxMissingRefineCells };
             FinerCellTried = true;
             bool okf = o.Compute();
             FinerCellStatus = o.ResultStatus;
@@ -855,7 +855,7 @@ namespace gs
                 if (CancelF()) return fail(Status.Cancelled);
                 phase("missing");
                 beforeCover = cover;
-                bool repairing = false;
+                bool repairing = false; missingRefineCells = 0;
                 if (RepairsMissing && !suppressRefine && !suppressMissing && dcLast != null && NonManifoldTriangles == 0) {
                     repairing = cover.Bound > near;
                     var badCells = new List<Vector3i>();
@@ -869,7 +869,7 @@ namespace gs
                         DMesh3 refined = refine_missing(dcLast, localBase, nodeValueLast, originLast, hLast, tree, mesh, result, cover.Missing.Concat(cover.Open).ToList(), badCells, d, tol, F, ref region2, ref dev2, ref unc2, ref free2, out nearby, round, last);
                         last = round;
                         if (refined == null) {
-                            if (RefineRejectReason == "node limit") break;
+                            if (at_limit(RefineRejectReason)) break;
                             // (a few triangles, mostly at the border of the finer cells, are not certified: the same round once more with their cells among the finer ones)
                             if (RefineRejectReason == "bound not lower" && again.Add(badCells, F, rejectedUnc, rejectedDev)) F /= 2;
                             continue;
@@ -880,7 +880,7 @@ namespace gs
                         result = refined; cover = left; region = region2; dev = dev2; unc = unc2;
                         SelfIntersectionFree = free2; MissingRefineFactor = F; RefineRejectReason = ""; if (F == FinestRound) finest = round;
                     }
-                    if (cover.Bound > near && RefineRejectReason != "node limit" && !CancelF())
+                    if (cover.Bound > near && !at_limit(RefineRejectReason) && !CancelF())
                         refine_tips(dcLast, localBase, finest, nodeValueLast, originLast, hLast, contourLast, tree, mesh, d, tol, near, ref result, ref cover, region, ref dev, ref unc);
                     phase("refinemissing");
                 }

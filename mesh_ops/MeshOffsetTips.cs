@@ -148,7 +148,7 @@ namespace gs
                 tips2 = tips; dev2 = dev; unc2 = unc;
                 DMesh3 refined = refine_missing(null, fromFinest, values, origin, h1, tree, input, coarse, missing, badCells, d, tol, F, ref tips2, ref dev2, ref unc2, ref free2, out nearby, round);
                 if (refined == null) {
-                    if (RefineRejectReason == "node limit") break;
+                    if (at_limit(RefineRejectReason)) break;
                     if (RefineRejectReason == "bound not lower" && again.Add(badCells, F, rejectedUnc, rejectedDev)) F /= 2;
                     continue;
                 }

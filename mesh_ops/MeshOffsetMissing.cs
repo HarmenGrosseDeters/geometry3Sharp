@@ -28,6 +28,18 @@ namespace gs
         /// false without it, and takes 2 to 3 times the time there in total. Needs CheckMissingSurface: without it nothing is repaired. A part can still stay missing (thinner than the finest cells, or too large for the limit on their number): see SurfaceComplete.
         /// </summary>
         public bool RefineMissingSurface = true;
+        /// <summary>
+        /// Limit on the work of RefineMissingSurface, in contoured cells: the finer cells that hold a part of the surface, over all rounds, and a share of the result's size for each
+        /// round. A round that would exceed it is not contoured: the result is that of the rounds before, with what is still missing reported (SurfaceComplete) and RefineRejectReason
+        /// "work limit". The default takes about 10 s on a 4-core machine. It counts work, not time, so the same input gives the same result everywhere. 0 or less: no limit
+        /// </summary>
+        public long MaxMissingRefineCells = 300000;
+        long missingRefineCells;      // spent, of the grid in work
+        internal long MissingRefineCells { get { return missingRefineCells; } }
+        // cells of the finer grid that take the time of a round for each triangle of the result, whose mesh is copied, joined and checked
+        const int TrianglesPerCell = 16;
+        bool over_work_limit(long cells) { return MaxMissingRefineCells > 0 && missingRefineCells + cells > MaxMissingRefineCells; }
+        static bool at_limit(string reason) { return reason == "node limit" || reason == "work limit"; }
         bool RepairsMissing { get { return CheckMissingSurface && RefineMissingSurface; } }
         /// <summary> with CheckMissingSurface: the patches tested (0: not tested) </summary>
         public int OffsetPointsChecked { get; private set; }
@@ -557,6 +569,7 @@ namespace gs
             long evaluations = 0;
             if (redo) fineCells.AddRange(previous.FineCells);
             int knownFine = redo ? fineCells.Count : 0;
+            long perRound = first.TriangleCount / TrianglesPerCell;
             for (int from = round.FineCells != null ? cells.Count : known; from < cells.Count; ) {
                 if (CancelF()) return null;
                 int start = from, n = Math.Min(cells.Count - from, 4096);
@@ -578,6 +591,7 @@ namespace gs
                 else for (int i = 0; i < n; ++i) one(i);
                 // (time: the evaluations; memory: about 2 KB for each cell of the contour, against 430 bytes for a stored node of the first grid)
                 if (evaluations > 8.0 * MaxStoredNodes || fineCells.Count > (round.Limit > 0 ? round.Limit : MaxStoredNodes / 4)) { RefineRejectReason = "node limit"; return null; }
+                if (over_work_limit(perRound + fineCells.Count - knownFine)) { RefineRejectReason = "work limit"; return null; }
                 for (int i = 0; i < n; ++i) {
                     if (found[i] == null) continue;
                     fineCells.AddRange(found[i]);
@@ -611,6 +625,8 @@ namespace gs
             var bad = new List<Vector3d>();
             RefineRejectReason = "";
             round.F = F;
+            if (over_work_limit(perRound + fineCells.Count - knownFine)) { RefineRejectReason = "work limit"; return null; }
+            missingRefineCells += perRound + fineCells.Count - knownFine;
             DMesh3 joined = null;
             bool free2 = local != null && local.CoarseFree;
             if (redo && local != null) {
@@ -622,7 +638,11 @@ namespace gs
                     if (CancelF()) return null;
                 }
                 if (joined != null) { free2 = true; ++ReusedRounds; }
-                else { RefineRejectReason = ""; bad.Clear(); dev2 = 0; unc2 = 0; }      // (the parts do not fit, or a triangle is flat: as without the round before)
+                else {      // (the parts do not fit, or a triangle is flat: as without the round before)
+                    RefineRejectReason = ""; bad.Clear(); dev2 = 0; unc2 = 0;
+                    if (over_work_limit(knownFine)) { RefineRejectReason = "work limit"; return null; }
+                    missingRefineCells += knownFine;
+                }
             }
             if (joined == null) joined = refine_local(local, origin, h, tree, input, first, cells, cells, fineCells, fine, d, tol, F, ref dev2, ref unc2, bad, out nearby, round);
             if (CancelF() || RefineRejectReason != "") return null;
@@ -634,6 +654,9 @@ namespace gs
                 return joined;
             }
             if (dc == null) { RefineRejectReason = "seam"; return null; }      // (the finest cells: only as a part)
+            long whole = first.TriangleCount / 2;      // (the contour of the whole grid)
+            if (over_work_limit(whole)) { RefineRejectReason = "work limit"; return null; }
+            missingRefineCells += whole;
             dc.SetRefinement(F, cells, fineCells, fine);
             dc.Generate();
             DMesh3 second = dc.Mesh;
