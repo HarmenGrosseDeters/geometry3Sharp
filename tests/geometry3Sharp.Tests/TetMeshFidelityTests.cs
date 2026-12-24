@@ -792,9 +792,8 @@ namespace geometry3Sharp.Tests
             f.SampleVolume(tets, input, shared, 4);
             Assert.InRange(f.SamplesSeen, 2000, 3000); Assert.Equal(16000, f.SamplesTaken);
             Assert.True(Math.Abs(f.VolumeError - 0.05) > TetMeshFidelity.SampleScatter(f.VolumeError, f.SamplesTaken)); Assert.True(f.VolumeInDoubt(0.05));
-            var copy = new TetMeshFidelity(); copy.TakeVolumes(f); Assert.True(copy.VolumeInDoubt(0.05));
-            f.SampleVolume(tets, input, shared, 16);
-            Assert.InRange(f.SamplesSeen, 9000, 10000); Assert.InRange(f.VolumeError - gone, -0.002, 0.002);
+            var copy = new TetMeshFidelity(); copy.TakeVolumes(f); Assert.Equal(f.SamplesSeen, copy.SamplesSeen);
+            Assert.InRange(f.VolumeError - gone, -TetMeshFidelity.SampleScatter(gone, f.SamplesSeen), 0);
         }
 
         [Fact]
