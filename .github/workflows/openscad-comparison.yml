@@ -10,7 +10,7 @@ on:
     inputs:
       question:
         description: 'Required: the question, the decision it changes and the stop rule (or #3138)'
-        default: '#3138'
+        default: ''
       full_reason:
         description: 'Required for >8 models (or all 50): why the 5-model pilot cannot settle the question'
         default: ''
@@ -53,6 +53,27 @@ jobs:
       contents: read
       actions: read
     steps:
+      - name: Validate inputs
+        env:
+          FN: ${{ inputs.fn }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+          MODELS: ${{ inputs.models }}
+          LIB_REF: ${{ inputs.library_ref }}
+          IDS: ${{ inputs.ids }}
+        run: |
+          python3 -I - <<'PY'
+          import os, re
+          for name, lo, hi in (("FN", 3, 256), ("TIMEOUT_S", 10, 180), ("MODELS", 0, 50)):
+              v = os.environ[name]
+              if not re.fullmatch(r"[0-9]+", v) or not lo <= int(v) <= hi:
+                  raise SystemExit(f"input {name}={v!r} outside {lo}..{hi}")
+          lib_ref = os.environ["LIB_REF"]
+          if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", lib_ref) or ".." in lib_ref:
+              raise SystemExit(f"invalid library_ref={lib_ref!r}")
+          ids = os.environ["IDS"]
+          if ids and not [x.strip() for x in ids.replace(" ", ",").split(",") if x.strip()]:
+              raise SystemExit("ids contains no valid model IDs")
+          PY
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
@@ -85,27 +106,6 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Validate inputs
-        env:
-          FN: ${{ inputs.fn }}
-          TIMEOUT_S: ${{ inputs.timeout_s }}
-          MODELS: ${{ inputs.models }}
-          LIB_REF: ${{ inputs.library_ref }}
-          IDS: ${{ inputs.ids }}
-        run: |
-          python3 -I - <<'PY'
-          import os, re
-          for name, lo, hi in (("FN", 3, 256), ("TIMEOUT_S", 10, 180), ("MODELS", 0, 50)):
-              v = os.environ[name]
-              if not re.fullmatch(r"[0-9]+", v) or not lo <= int(v) <= hi:
-                  raise SystemExit(f"input {name}={v!r} outside {lo}..{hi}")
-          lib_ref = os.environ["LIB_REF"]
-          if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", lib_ref) or ".." in lib_ref:
-              raise SystemExit(f"invalid library_ref={lib_ref!r}")
-          ids = os.environ["IDS"]
-          if ids and not [x.strip() for x in ids.replace(" ", ",").split(",") if x.strip()]:
-              raise SystemExit("ids contains no valid model IDs")
-          PY
       - name: Install OpenSCAD 2026.11-RC1 AppImage (black box, SHA256 pinned)
         run: |
           set -euo pipefail

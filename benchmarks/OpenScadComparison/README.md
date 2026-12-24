@@ -49,4 +49,6 @@ python3 benchmarks/OpenScadComparison/run_comparison.py \
 
 On GitHub Actions, run `.github/workflows/openscad-comparison.yml` manually (`workflow_dispatch`, guarded by `tools/dispatch_guard.py`; pilot first, then all 50 with `full_reason`). OpenSCAD 2026.11-RC1 runs as a SHA256-pinned black-box AppImage on `ubuntu-latest`.
 
+Note: per-model leaf primitive exports share one `--timeout` budget (stopping at the first failed leaf), so a model with many leaves can end with `leaf_export_timeout`.
+
 Unit tests: `python3 -m unittest discover -s benchmarks/OpenScadComparison -p 'test_run_comparison.py' -v`.

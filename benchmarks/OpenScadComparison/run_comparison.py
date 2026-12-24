@@ -35,6 +35,11 @@ SUPPORTED_LEAVES = {"cube", "cylinder", "sphere", "polyhedron", "import", "mesh"
 IDENT_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 MAX_CSG_BYTES = 16 * 1024 * 1024  # Matches Program.MaxCsgFileBytes
 MAX_CSG_DEPTH = 512               # Matches CsgParser.MaxDepth
+MAX_FN = 4096                     # Matches CsgEvaluator.MaxFn
+MAX_INCLUDE_SCAN_FILES = 64
+REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+SHA40_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 # Pinned library aliases whose repos and commit SHAs already appear in manifest_50.csv.
 PINNED_LIB_ALIASES = {
@@ -42,7 +47,7 @@ PINNED_LIB_ALIASES = {
     "BOSL2": ("BelfrySCAD/BOSL2", "e3d33174a6c971cccd78fd3d7913c18387b89a43"),
     "Round-Anything-1.0.4": ("Irev-Dev/Round-Anything", "061fef7c429628808e847696bb345a9b0ec6e279"),
 }
-INC_RE = re.compile(r'(?:^|;)\s*(?:include|use)\s*<([^>]+)>', re.M)
+INC_RE = re.compile(r"\b(?:include|use)\s*<([^>]+)>")
 COMMENT_OR_STR_RE = re.compile(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/', re.S)
 
 
@@ -61,6 +66,33 @@ def is_finite_nonneg(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0.0
 
 
+def has_nonempty_file(path: pathlib.Path) -> bool:
+    return path.exists() and path.is_file() and path.stat().st_size > 0
+
+
+def resolve_under_base(base: pathlib.Path, rel_path: str) -> pathlib.Path:
+    base_res = base.resolve()
+    cand = (base_res / rel_path).resolve()
+    if cand == base_res or base_res not in cand.parents:
+        raise ValueError(f"path escapes base directory: {rel_path!r}")
+    return cand
+
+
+def validate_model_id(mid: str) -> str:
+    if not mid or mid in (".", "..") or not MODEL_ID_RE.fullmatch(mid):
+        raise ValueError(f"invalid model id: {mid!r}")
+    return mid
+
+
+def validate_cli_args(fn: int, timeout_s: int, max_models: int):
+    if not (3 <= fn <= MAX_FN):
+        raise ValueError(f"--fn must be in 3..{MAX_FN}, got {fn}")
+    if timeout_s <= 0:
+        raise ValueError(f"--timeout must be > 0, got {timeout_s}")
+    if max_models < 0:
+        raise ValueError(f"--max-models must be >= 0, got {max_models}")
+
+
 def expand_sanitize_roots(roots) -> list:
     expanded = []
     seen = set()
@@ -77,10 +109,16 @@ def expand_sanitize_roots(roots) -> list:
     return expanded
 
 
+def strip_echo_lines(text: str) -> str:
+    if not text:
+        return ""
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("ECHO:"))
+
+
 def sanitize_text(text: str, roots=(), max_len: int = 400) -> str:
     if not text:
         return ""
-    out = text
+    out = strip_echo_lines(text)
     for label, norm in expand_sanitize_roots(roots):
         out = out.replace(norm, label)
     home = os.environ.get("HOME", "")
@@ -91,6 +129,11 @@ def sanitize_text(text: str, roots=(), max_len: int = 400) -> str:
     if len(out) > max_len:
         out = out[:max_len - 3] + "..."
     return out
+
+
+def md_cell(v) -> str:
+    s = str(v) if v is not None else "—"
+    return s.replace("\r", " ").replace("\n", " ").replace("|", "\\|")
 
 
 def select_rows(rows: list, ids_arg: str = "", max_models: int = 0) -> list:
@@ -120,9 +163,41 @@ def build_leaf_openscad_args(openscad_fn: int, loff: pathlib.Path, lscad: pathli
 
 
 def find_includes(scad_text: str) -> list:
-    # Strip // and /* ... */ comments while keeping double-quoted string literals intact.
-    stripped = COMMENT_OR_STR_RE.sub(lambda m: m.group(1) if m.group(1) is not None else "", scad_text)
+    # Strip // and /* ... */ comments and empty out double-quoted strings so string contents never match.
+    stripped = COMMENT_OR_STR_RE.sub(lambda m: '""' if m.group(1) is not None else " ", scad_text)
     return INC_RE.findall(stripped)
+
+
+def scan_transitive_includes(entry_scad: pathlib.Path, search_roots: list) -> list:
+    found = []
+    seen_inc = set()
+    visited_files = set()
+    stack = [entry_scad.resolve()]
+    while stack and len(visited_files) < MAX_INCLUDE_SCAN_FILES:
+        cur = stack.pop()
+        if cur in visited_files or not cur.is_file():
+            continue
+        visited_files.add(cur)
+        try:
+            txt = cur.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for inc in find_includes(txt):
+            if inc not in seen_inc:
+                seen_inc.add(inc)
+                found.append(inc)
+            top = inc.split("/", 1)[0]
+            if top in PINNED_LIB_ALIASES:
+                continue
+            for base in [cur.parent, *search_roots]:
+                try:
+                    cand = resolve_under_base(base, inc)
+                except ValueError:
+                    continue
+                if cand.is_file() and cand not in visited_files:
+                    stack.append(cand)
+                    break
+    return found
 
 
 def extract_leaf_calls_from_csg(csg_text: str):
@@ -229,6 +304,8 @@ def extract_leaf_calls_from_csg(csg_text: str):
                 children = parse_stmts(stop_brace=True, depth=depth + 1)
             elif i < n and csg_text[i] == ";":
                 i += 1
+            else:
+                raise ValueError(f"expected ';' or '{{' after '{name}(...)' in .csg near offset {i}")
             nodes.append((mod, name, args_src, is_block, children))
         return nodes
 
@@ -303,6 +380,8 @@ def run_dotnet(cmd: list, timeout_s: float, sanitize_roots=()):
 
 
 def fetch_github_scad(repo: str, sha: str, path: str, dst: pathlib.Path, timeout_s: int = 30) -> bool:
+    if not REPO_RE.fullmatch(repo) or not SHA40_RE.fullmatch(sha):
+        return False
     qpath = urllib.parse.quote(path, safe="/")
     try:
         r = subprocess.run(
@@ -312,12 +391,12 @@ def fetch_github_scad(repo: str, sha: str, path: str, dst: pathlib.Path, timeout
         if r.returncode != 0:
             return False
         obj = json.loads(r.stdout)
-        if obj.get("encoding") != "base64":
+        if not isinstance(obj, dict) or obj.get("encoding") != "base64":
             return False
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_bytes(base64.b64decode(obj["content"]))
         return True
-    except (subprocess.TimeoutExpired, ValueError, KeyError, OSError):
+    except (subprocess.TimeoutExpired, ValueError, KeyError, AttributeError, OSError):
         return False
 
 
@@ -328,6 +407,10 @@ def repo_cache_key(repo: str, sha: str) -> str:
 
 
 def ensure_repo_checkout(repo: str, sha: str, cache_dir: pathlib.Path) -> pathlib.Path:
+    if not REPO_RE.fullmatch(repo):
+        raise ValueError(f"invalid repository name: {repo!r}")
+    if not SHA40_RE.fullmatch(sha):
+        raise ValueError(f"invalid commit SHA (expected 40 hex chars): {sha!r}")
     dst = cache_dir / repo_cache_key(repo, sha)
     marker = dst / ".g3_checked_out"
     if marker.exists() and marker.read_text(encoding="utf-8").strip() == sha:
@@ -344,18 +427,36 @@ def ensure_repo_checkout(repo: str, sha: str, cache_dir: pathlib.Path) -> pathli
     r = subprocess.run(["git", "-C", str(dst), "fetch", "-q", "--depth", "1", "origin", sha], capture_output=True, text=True, timeout=120)
     if r.returncode != 0:
         raise RuntimeError(f"git fetch failed for {repo}@{sha[:12]}: {r.stderr.strip()[:200]}")
-    subprocess.run(["git", "-C", str(dst), "checkout", "-q", "--detach", "FETCH_HEAD"], check=True, capture_output=True, text=True)
+    subprocess.run(["git", "-C", str(dst), "checkout", "-q", "--force", "--detach", "FETCH_HEAD"], check=True, capture_output=True, text=True)
+    head = subprocess.run(["git", "-C", str(dst), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    if head.lower() != sha.lower():
+        raise RuntimeError(f"checked out HEAD {head} != expected {sha} for {repo}")
     marker.write_text(sha + "\n", encoding="utf-8")
     return dst
 
 
-def build_openscad_env(scad_text: str, repo_root: pathlib.Path, cache_dir: pathlib.Path, lib_dir: pathlib.Path) -> dict:
+def base_openscad_env(repo_root: pathlib.Path) -> tuple:
     paths = [str(repo_root)]
     libs_sub = repo_root / "libraries"
     if libs_sub.is_dir():
         paths.append(str(libs_sub))
+    env = dict(os.environ)
+    existing = env.get("OPENSCADPATH", "")
+    if existing:
+        paths.append(existing)
+    env["OPENSCADPATH"] = os.pathsep.join(paths)
+    return env, [pathlib.Path(p) for p in paths if os.path.isdir(p)]
+
+
+def build_openscad_env(entry_scad: pathlib.Path, repo_root: pathlib.Path, cache_dir: pathlib.Path, lib_dir: pathlib.Path) -> dict:
+    paths = [str(repo_root)]
+    search_roots = [repo_root]
+    libs_sub = repo_root / "libraries"
+    if libs_sub.is_dir():
+        paths.append(str(libs_sub))
+        search_roots.append(libs_sub)
     need_alias_dir = False
-    for inc in find_includes(scad_text):
+    for inc in scan_transitive_includes(entry_scad, search_roots):
         top = inc.split("/", 1)[0]
         if top in PINNED_LIB_ALIASES:
             repo, sha = PINNED_LIB_ALIASES[top]
@@ -385,9 +486,45 @@ def run_canary_check(dll: str, timeout_s: int, sanitize_roots=()):
         "canary_returncode": rc,
         "canary_wall_ms": wall_ms,
         "canary_error": err or (None if passed else "canary_failed"),
-        "canary_summary": sanitize_text(stdout.strip(), sanitize_roots, max_len=4000) if not passed else stdout.strip(),
+        "canary_summary": sanitize_text(stdout.strip(), sanitize_roots, max_len=4000) if not passed else "\n".join(
+            sanitize_text(line, sanitize_roots, max_len=500) for line in stdout.strip().splitlines()
+        ),
         "canary_stderr": stderr,
     }
+
+
+def export_leaves_with_budget(
+    openscad_bin: str,
+    leaves: list,
+    leaf_dir: pathlib.Path,
+    openscad_fn: int,
+    timeout_s: float,
+    scad_cwd: str,
+    scad_env: dict,
+    sanitize_roots=(),
+) -> tuple:
+    """Export leaves sequentially under one total budget; stop immediately on first failure."""
+    leaf_dir.mkdir(exist_ok=True)
+    missing_leaves = []
+    leaf_export_ms = 0
+    leaf_deadline = time.monotonic() + timeout_s
+    for li, (lname, snippet) in enumerate(leaves):
+        remaining = leaf_deadline - time.monotonic()
+        if remaining <= 0:
+            missing_leaves.append({"index": li, "name": lname, "error": "leaf_budget_timeout", "stderr": ""})
+            break
+        lscad = leaf_dir / f"leaf_{li}.scad"
+        loff = leaf_dir / f"leaf_{li}.off"
+        lscad.write_text(f"{snippet}\n", encoding="utf-8")
+        ok_leaf, dt_leaf, _, err_leaf, stderr_leaf = run_openscad(
+            openscad_bin, build_leaf_openscad_args(openscad_fn, loff, lscad),
+            min(timeout_s, remaining), cwd=scad_cwd, env=scad_env, sanitize_roots=sanitize_roots,
+        )
+        leaf_export_ms += dt_leaf
+        if not ok_leaf or not has_nonempty_file(loff):
+            missing_leaves.append({"index": li, "name": lname, "error": err_leaf or "export_failed", "stderr": stderr_leaf[:200]})
+            break
+    return missing_leaves, leaf_export_ms
 
 
 def ratio_or_none(num, den):
@@ -402,16 +539,28 @@ def compute_summary(results: list) -> dict:
         st = r.get("g3_status") or r.get("status") or "unknown"
         status_counts[st] = status_counts.get(st, 0) + 1
 
-    ok_rows = [r for r in results if r.get("g3_status") == "ok"]
+    # Hypothesis 1 covers EVERY supported model (everything except unsupported and empty).
+    # Any g3 failure, timeout, cancel, parse_error, or export failure stays in the denominator as not clean.
+    supported_rows = [r for r in results if (r.get("g3_status") or r.get("status")) not in ("unsupported", "empty")]
+    supported_count = len(supported_rows)
+    ok_rows = [r for r in supported_rows if r.get("g3_status") == "ok"]
     m_cmp_rows = [r for r in ok_rows if r.get("manifold_ok")]
-    g3_clean_ok = sum(1 for r in ok_rows if r.get("g3_clean") is True)
-    m_clean = sum(1 for r in m_cmp_rows if r.get("manifold_clean") is True)
     c_cmp_rows = [r for r in ok_rows if r.get("cgal_ok")]
-    c_clean = sum(1 for r in c_cmp_rows if r.get("cgal_clean") is True)
+
+    g3_clean_count = sum(1 for r in supported_rows if r.get("g3_status") == "ok" and r.get("g3_clean") is True)
+    m_clean_count = sum(1 for r in supported_rows if r.get("manifold_ok") is True and r.get("manifold_clean") is True)
+    c_clean_count = sum(1 for r in supported_rows if r.get("cgal_ok") is True and r.get("cgal_clean") is True)
+    m_solved_g3_failed = sum(1 for r in supported_rows if r.get("manifold_ok") is True and r.get("g3_status") != "ok")
+    c_solved_g3_failed = sum(1 for r in supported_rows if r.get("cgal_ok") is True and r.get("g3_status") != "ok")
+    ref_solved_g3_failed = sum(
+        1 for r in supported_rows
+        if (r.get("manifold_ok") is True or r.get("cgal_ok") is True) and r.get("g3_status") != "ok"
+    )
 
     vol_diffs = [r["manifold_vol_rel_diff"] for r in m_cmp_rows if is_finite_nonneg(r.get("manifold_vol_rel_diff"))]
     vol_pass = sum(1 for v in vol_diffs if v <= 1e-6)
     h_uppers = [r["manifold_hausdorff_upper"] for r in m_cmp_rows if is_finite_nonneg(r.get("manifold_hausdorff_upper"))]
+    h_converged = sum(1 for r in m_cmp_rows if r.get("manifold_hausdorff_converged") is True)
     eval_ratios = [r["time_ratio_eval"] for r in m_cmp_rows if is_finite_nonneg(r.get("time_ratio_eval"))]
     wall_ratios = [r["time_ratio_wall"] for r in m_cmp_rows if is_finite_nonneg(r.get("time_ratio_wall"))]
     slow_eval = sum(1 for x in eval_ratios if x > 4.0)
@@ -422,7 +571,7 @@ def compute_summary(results: list) -> dict:
     for r in results:
         st = r.get("g3_status") or r.get("status") or "unknown"
         model_failed = st not in ("ok", "unsupported", "empty")
-        for k in ("csg_ms", "leaf_export_ms", "g3_wall_ms", "manifold_ms", "cgal_ms"):
+        for k in ("csg_ms", "leaf_export_ms", "g3_wall_ms", "manifold_ms", "cgal_ms", "cgal_compare_ms"):
             v = r.get(k)
             if is_finite_nonneg(v):
                 total_ms += v
@@ -432,21 +581,29 @@ def compute_summary(results: list) -> dict:
                     wasted_ms += v
                 elif k == "cgal_ms" and r.get("cgal_ok") is False:
                     wasted_ms += v
+                elif k == "cgal_compare_ms" and r.get("cgal_compare_err"):
+                    wasted_ms += v
     wasted_pct = round(100.0 * wasted_ms / total_ms, 1) if total_ms > 0 else 0.0
 
     return {
         "total": len(results),
         "status_counts": dict(sorted(status_counts.items())),
+        "supported_count": supported_count,
         "ok_count": len(ok_rows),
         "m_cmp_count": len(m_cmp_rows),
         "c_cmp_count": len(c_cmp_rows),
-        "g3_clean_ok": g3_clean_ok,
-        "manifold_clean": m_clean,
-        "cgal_clean": c_clean,
+        "g3_clean_count": g3_clean_count,
+        "manifold_clean": m_clean_count,
+        "cgal_clean": c_clean_count,
+        "m_solved_g3_failed": m_solved_g3_failed,
+        "c_solved_g3_failed": c_solved_g3_failed,
+        "ref_solved_g3_failed": ref_solved_g3_failed,
         "vol_compared": len(vol_diffs),
         "vol_pass_1e6": vol_pass,
         "vol_median": statistics.median(vol_diffs) if vol_diffs else None,
         "vol_max": max(vol_diffs) if vol_diffs else None,
+        "h_compared": len(h_uppers),
+        "h_converged": h_converged,
         "h_median": statistics.median(h_uppers) if h_uppers else None,
         "h_max": max(h_uppers) if h_uppers else None,
         "eval_ratio_median": statistics.median(eval_ratios) if eval_ratios else None,
@@ -482,9 +639,9 @@ def write_markdown(out_md: str, sha: str, scad_ver: str, fn: int, timeout_s: int
         f"- **Shared `$fn`:** `{fn}`, **timeout:** `{timeout_s} s`",
         f"- **Canary:** **{canary_status}** (`{canary.get('canary_wall_ms')} ms` wall)",
         f"- **Models:** `{s['total']}` — statuses: " + (", ".join(f"`{k}={v}`" for k, v in s["status_counts"].items()) or "none"),
-        f"- **Clean (among `ok`):** g3 `{s['g3_clean_ok']}/{s['ok_count']}`, Manifold `{s['manifold_clean']}/{s['m_cmp_count']}`, CGAL `{s['cgal_clean']}/{s['c_cmp_count']}`",
-        f"- **Volume rel diff vs Manifold:** `<= 1e-6`: `{s['vol_pass_1e6']}/{s['vol_compared']}`, median `{fmt_num(s['vol_median'], '.3e')}`, max `{fmt_num(s['vol_max'], '.3e')}`",
-        f"- **Hausdorff upper vs Manifold:** median `{fmt_num(s['h_median'], '.3e')}`, max `{fmt_num(s['h_max'], '.3e')}`",
+        f"- **Clean (over all supported models, excl. `unsupported`/`empty`):** g3 `{s['g3_clean_count']}/{s['supported_count']}`, Manifold `{s['manifold_clean']}/{s['supported_count']}`, CGAL `{s['cgal_clean']}/{s['supported_count']}` (g3 `ok`: `{s['ok_count']}`, ref solved & g3 failed: `{s['ref_solved_g3_failed']}` [M:`{s['m_solved_g3_failed']}`, C:`{s['c_solved_g3_failed']}`])",
+        f"- **Volume rel diff vs Manifold (among g3 `ok` & M `ok`):** `<= 1e-6`: `{s['vol_pass_1e6']}/{s['vol_compared']}`, median `{fmt_num(s['vol_median'], '.3e')}`, max `{fmt_num(s['vol_max'], '.3e')}`",
+        f"- **Hausdorff upper vs Manifold:** `{s['h_compared']}/{s['m_cmp_count']}` bounded (`{s['h_converged']}` converged), median `{fmt_num(s['h_median'], '.3e')}`, max `{fmt_num(s['h_max'], '.3e')}`",
         f"- **Time ratio vs Manifold (`> 4x`):** eval median `{fmt_num(s['eval_ratio_median'], '.2f')}x` (max `{fmt_num(s['eval_ratio_max'], '.2f')}x`, `>4x`: `{s['eval_slow_gt4x']}`); wall median `{fmt_num(s['wall_ratio_median'], '.2f')}x` (max `{fmt_num(s['wall_ratio_max'], '.2f')}x`, `>4x`: `{s['wall_slow_gt4x']}`)",
         f"- **Time without a result (Rule 10):** `{s['wasted_ms']} / {s['total_ms']} ms` (`{s['wasted_pct']}%`)",
         "- **Timing boundaries:** `M ms` / `C ms` measure full OpenSCAD subprocess wall time (startup, `.scad` parse, evaluate, `.off` write); `g3 eval ms` measures in-process `Evaluate()` (including `leaf_i.off` reads, excluding `.NET` startup, `.csg` parse, and output/compare); `g3 wall ms` measures full `dotnet` subprocess wall time.",
@@ -501,11 +658,11 @@ def write_markdown(out_md: str, sha: str, scad_ver: str, fn: int, timeout_s: int
     for r in results:
         unsup = ",".join(f"{k}:{v}" for k, v in (r.get("unsupported_counts") or {}).items()) or "—"
         lines.append(
-            f"| {r['id']} | {r.get('license','')} | {r.get('stratum','')} | {r.get('g3_status', r.get('status',''))} | "
+            f"| {md_cell(r['id'])} | {md_cell(r.get('license',''))} | {md_cell(r.get('stratum',''))} | {md_cell(r.get('g3_status', r.get('status','')))} | "
             f"{fmt_num(r.get('g3_clean'))} | {fmt_num(r.get('manifold_clean'))} | {fmt_num(r.get('cgal_clean'))} | "
             f"{fmt_num(r.get('manifold_vol_rel_diff'), '.3e')} | {fmt_num(r.get('manifold_hausdorff_upper'), '.3e')} | "
             f"{fmt_num(r.get('manifold_hausdorff_converged'))} | {fmt_num(r.get('g3_ms'))} | {fmt_num(r.get('g3_wall_ms'))} | "
-            f"{fmt_num(r.get('manifold_ms'))} | {fmt_num(r.get('cgal_ms'))} | {fmt_num(r.get('time_ratio_eval'), '.2f')} | {unsup} |"
+            f"{fmt_num(r.get('manifold_ms'))} | {fmt_num(r.get('cgal_ms'))} | {fmt_num(r.get('time_ratio_eval'), '.2f')} | {md_cell(unsup)} |"
         )
     pathlib.Path(out_md).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -533,18 +690,23 @@ def load_existing_jsonl(out_jsonl: str):
     return canary, results
 
 
-def validate_resume_state(canary: dict, prev_results: list, sha: str, scad_ver: str, fn: int, timeout_s: int):
+def validate_resume_state(canary: dict, prev_results: list, sha: str, scad_ver: str, fn: int, timeout_s: int, skip_cgal: bool = False):
     checks = (
         ("git_sha", sha),
         ("openscad_version", scad_ver),
         ("fn", fn),
         ("timeout_s", timeout_s),
+        ("skip_cgal", skip_cgal),
     )
+    if prev_results and canary is None:
+        raise ValueError("Cannot --resume from a JSONL that has model rows but no canary record.")
     if canary is not None:
         if not canary.get("canary_ok"):
             raise ValueError("Cannot --resume from a JSONL whose canary failed; rerun without --resume.")
         for key, expected in checks:
-            if key in canary and canary[key] != expected:
+            if key not in canary:
+                raise ValueError(f"--resume canary missing required metadata key {key!r}")
+            if canary[key] != expected:
                 raise ValueError(f"--resume metadata mismatch for {key}: existing={canary[key]!r}, current={expected!r}")
     seen_ids = set()
     for r in prev_results:
@@ -554,17 +716,10 @@ def validate_resume_state(canary: dict, prev_results: list, sha: str, scad_ver: 
                 raise ValueError(f"--resume JSONL contains duplicate model id {rid!r}")
             seen_ids.add(rid)
         for key, expected in checks:
-            if key in r and r[key] != expected:
+            if key not in r:
+                raise ValueError(f"--resume row {rid} missing required metadata key {key!r}")
+            if r[key] != expected:
                 raise ValueError(f"--resume row {rid} mismatch for {key}: existing={r[key]!r}, current={expected!r}")
-
-
-def write_outputs(out_jsonl: str, out_md: str, sha: str, scad_ver: str, fn: int, timeout_s: int, canary: dict, results: list):
-    meta = {"git_sha": sha, "openscad_version": scad_ver, "fn": fn, "timeout_s": timeout_s}
-    with open(out_jsonl, "w", encoding="utf-8") as f:
-        f.write(json.dumps({**meta, **canary}) + "\n")
-        for r in results:
-            f.write(json.dumps({**meta, **r}) + "\n")
-    write_markdown(out_md, sha, scad_ver, fn, timeout_s, canary, results)
 
 
 def main():
@@ -584,30 +739,40 @@ def main():
     ap.add_argument("--skip-cgal", action="store_true")
     args = ap.parse_args()
 
+    validate_cli_args(args.fn, args.timeout, args.max_models)
+
     repo_root = pathlib.Path(__file__).resolve().parents[2]
     sha = get_git_sha(repo_root)
     scad_ver = get_openscad_version(args.openscad)
 
-    all_rows = list(csv.DictReader(open(args.manifest, newline="", encoding="utf-8")))
+    with open(args.manifest, newline="", encoding="utf-8") as mf:
+        all_rows = list(csv.DictReader(mf))
     rows = select_rows(all_rows, args.ids, args.max_models)
 
-    meta = {"git_sha": sha, "openscad_version": scad_ver, "fn": args.fn, "timeout_s": args.timeout}
+    meta = {
+        "git_sha": sha,
+        "openscad_version": scad_ver,
+        "fn": args.fn,
+        "timeout_s": args.timeout,
+        "skip_cgal": bool(args.skip_cgal),
+    }
     results = []
     done_ids = set()
     canary = None
     if args.resume:
         canary, prev = load_existing_jsonl(args.out_jsonl)
-        validate_resume_state(canary, prev, sha, scad_ver, args.fn, args.timeout)
+        validate_resume_state(canary, prev, sha, scad_ver, args.fn, args.timeout, bool(args.skip_cgal))
         results.extend(prev)
         done_ids = {r.get("id") for r in prev if r.get("id")}
 
     sanitize_roots = [("<repo>", repo_root)]
 
+    pathlib.Path(args.out_jsonl).parent.mkdir(parents=True, exist_ok=True)
+    pathlib.Path(args.out_md).parent.mkdir(parents=True, exist_ok=True)
+
     if canary is None:
         canary = run_canary_check(args.dll, args.timeout + 15, sanitize_roots)
         print(f"[canary] ok={canary['canary_ok']} rc={canary['canary_returncode']} ({canary['canary_wall_ms']}ms)", flush=True)
-        pathlib.Path(args.out_jsonl).parent.mkdir(parents=True, exist_ok=True)
-        pathlib.Path(args.out_md).parent.mkdir(parents=True, exist_ok=True)
         with open(args.out_jsonl, "w", encoding="utf-8") as f:
             f.write(json.dumps({**meta, **canary}) + "\n")
         write_markdown(args.out_md, sha, scad_ver, args.fn, args.timeout, canary, results)
@@ -620,7 +785,10 @@ def main():
         cache_dir = pathlib.Path(args.repo_cache).resolve() if args.repo_cache else (tmp_dir / "repos")
         cache_dir.mkdir(parents=True, exist_ok=True)
         lib_dir = tmp_dir / "openscad_libs"
+        scad_dir_abs = pathlib.Path(args.scad_dir).resolve() if args.scad_dir else None
         sanitize_roots = [("<tmp>", tmp_dir), ("<cache>", cache_dir), ("<repo>", repo_root)]
+        if scad_dir_abs is not None:
+            sanitize_roots.append(("<scad_dir>", scad_dir_abs))
 
         def record_and_flush(rec: dict):
             results.append(rec)
@@ -628,7 +796,7 @@ def main():
             write_markdown(args.out_md, sha, scad_ver, args.fn, args.timeout, canary, results)
 
         for idx, row in enumerate(rows, 1):
-            mid = row.get("id") or f"model_{idx:02d}"
+            mid = validate_model_id(row.get("id") or f"model_{idx:02d}")
             if mid in done_ids:
                 print(f"[{idx:02d}/{len(rows)}] {mid}: skipped (already in --out-jsonl)", flush=True)
                 continue
@@ -643,24 +811,35 @@ def main():
             }
             scad_env = dict(os.environ)
 
-            if args.scad_dir and row.get("local_path"):
-                src = pathlib.Path(args.scad_dir) / row["local_path"]
+            if scad_dir_abs is not None and row.get("local_path"):
+                try:
+                    src = resolve_under_base(scad_dir_abs, row["local_path"])
+                except ValueError as ex:
+                    rec["g3_status"] = "missing_input"
+                    rec["fetch_err"] = sanitize_text(str(ex), sanitize_roots)
+                    record_and_flush(rec)
+                    continue
                 if not src.exists():
                     rec["g3_status"] = "missing_input"
                     record_and_flush(rec)
                     continue
                 scad_file = src
                 scad_cwd = str(src.parent)
+                try:
+                    scad_env = build_openscad_env(scad_file, scad_dir_abs, cache_dir, lib_dir)
+                except Exception as ex:
+                    scad_env, _ = base_openscad_env(scad_dir_abs)
+                    rec["include_env_err"] = sanitize_text(str(ex), sanitize_roots)
             else:
+                checked_out = None
+                scad_file = None
                 try:
                     checked_out = ensure_repo_checkout(row["repo"], row["commit_sha"], cache_dir)
-                    scad_file = checked_out / row["path"]
+                    scad_file = resolve_under_base(checked_out, row["path"])
                     if not scad_file.exists():
                         rec["g3_status"] = "missing_input"
                         record_and_flush(rec)
                         continue
-                    scad_text = scad_file.read_text(encoding="utf-8", errors="replace")
-                    scad_env = build_openscad_env(scad_text, checked_out, cache_dir, lib_dir)
                     scad_cwd = str(scad_file.parent)
                 except Exception as ex:
                     fallback = work / "model.scad"
@@ -670,8 +849,14 @@ def main():
                         record_and_flush(rec)
                         print(f"[{idx:02d}/{len(rows)}] {mid}: fetch_failed", flush=True)
                         continue
-                    scad_file = fallback
+                    scad_file = fallback.resolve()
                     scad_cwd = str(work)
+                else:
+                    try:
+                        scad_env = build_openscad_env(scad_file, checked_out, cache_dir, lib_dir)
+                    except Exception as ex:
+                        scad_env, _ = base_openscad_env(checked_out)
+                        rec["include_env_err"] = sanitize_text(str(ex), sanitize_roots)
 
             csg_file = work / "model.csg"
             ok_csg, t_csg, rc_csg, err_csg, stderr_csg = run_openscad(
@@ -679,7 +864,23 @@ def main():
                 args.timeout, cwd=scad_cwd, env=scad_env, sanitize_roots=sanitize_roots,
             )
             rec["csg_ms"] = t_csg
-            if not ok_csg or not csg_file.exists():
+            if not ok_csg or not has_nonempty_file(csg_file):
+                if ok_csg and not csg_file.exists():
+                    rec["g3_status"] = "csg_export_failed"
+                    rec["csg_rc"] = rc_csg
+                    rec["openscad_stderr"] = stderr_csg
+                    record_and_flush(rec)
+                    print(f"[{idx:02d}/{len(rows)}] {mid}: csg_export_failed (no output file)", flush=True)
+                    continue
+                if ok_csg and csg_file.exists() and csg_file.stat().st_size == 0:
+                    rec["csg_bytes"] = 0
+                    rec["g3_status"] = "empty"
+                    rec["g3_message"] = "OpenSCAD exported empty .csg (library-only or no top-level geometry)"
+                    if stderr_csg:
+                        rec["openscad_stderr"] = stderr_csg
+                    record_and_flush(rec)
+                    print(f"[{idx:02d}/{len(rows)}] {mid}: empty (.csg 0 bytes)", flush=True)
+                    continue
                 rec["g3_status"] = f"csg_export_{err_csg or 'failed'}"
                 rec["csg_rc"] = rc_csg
                 rec["openscad_stderr"] = stderr_csg
@@ -703,7 +904,7 @@ def main():
                 rec["g3_status"] = "empty"
                 rec["g3_message"] = "OpenSCAD exported empty .csg (library-only or no top-level geometry)"
                 record_and_flush(rec)
-                print(f"[{idx:02d}/{len(rows)}] {mid}: empty (.csg 0 bytes)", flush=True)
+                print(f"[{idx:02d}/{len(rows)}] {mid}: empty (.csg whitespace only)", flush=True)
                 continue
 
             try:
@@ -742,27 +943,10 @@ def main():
                 print(f"[{idx:02d}/{len(rows)}] {mid}: {rec['g3_status']} {rec['unsupported_counts']}", flush=True)
                 continue
 
-            # Export every leaf primitive via OpenSCAD with identical -D $fn=... under one total budget.
             leaf_dir = work / "leaves"
-            leaf_dir.mkdir(exist_ok=True)
-            missing_leaves = []
-            leaf_export_ms = 0
-            leaf_deadline = time.monotonic() + args.timeout
-            for li, (lname, snippet) in enumerate(leaves):
-                remaining = leaf_deadline - time.monotonic()
-                if remaining <= 0:
-                    missing_leaves.append({"index": li, "name": lname, "error": "leaf_budget_timeout", "stderr": ""})
-                    break
-                lscad = leaf_dir / f"leaf_{li}.scad"
-                loff = leaf_dir / f"leaf_{li}.off"
-                lscad.write_text(f"{snippet}\n", encoding="utf-8")
-                ok_leaf, dt_leaf, _, err_leaf, stderr_leaf = run_openscad(
-                    args.openscad, build_leaf_openscad_args(args.fn, loff, lscad),
-                    min(args.timeout, remaining), cwd=scad_cwd, env=scad_env, sanitize_roots=sanitize_roots,
-                )
-                leaf_export_ms += dt_leaf
-                if not ok_leaf or not loff.exists() or loff.stat().st_size == 0:
-                    missing_leaves.append({"index": li, "name": lname, "error": err_leaf or "export_failed", "stderr": stderr_leaf[:200]})
+            missing_leaves, leaf_export_ms = export_leaves_with_budget(
+                args.openscad, leaves, leaf_dir, args.fn, args.timeout, scad_cwd, scad_env, sanitize_roots
+            )
             rec["leaf_export_ms"] = leaf_export_ms
             rec["missing_leaves"] = len(missing_leaves)
             if missing_leaves:
@@ -778,6 +962,9 @@ def main():
                 args.openscad, ["--backend=Manifold", "-D", f"$fn={args.fn}", "-o", str(ref_m), str(scad_file)],
                 args.timeout, cwd=scad_cwd, env=scad_env, sanitize_roots=sanitize_roots,
             )
+            if ok_m and not has_nonempty_file(ref_m):
+                ok_m = False
+                err_m = err_m or "empty_output"
             rec["manifold_ok"] = ok_m
             rec["manifold_ms"] = t_m
             rec["manifold_err"] = err_m
@@ -791,6 +978,9 @@ def main():
                     args.openscad, ["--backend=CGAL", "-D", f"$fn={args.fn}", "-o", str(ref_c), str(scad_file)],
                     args.timeout, cwd=scad_cwd, env=scad_env, sanitize_roots=sanitize_roots,
                 )
+                if ok_c and not has_nonempty_file(ref_c):
+                    ok_c = False
+                    err_c = err_c or "empty_output"
                 rec["cgal_ok"] = ok_c
                 rec["cgal_ms"] = t_c
                 rec["cgal_err"] = err_c
@@ -804,7 +994,7 @@ def main():
             ]
             g3_mesh = work / "g3.g3mesh"
             eval_cmd += ["--output", str(g3_mesh)]
-            if ok_m and ref_m.exists():
+            if ok_m and has_nonempty_file(ref_m):
                 eval_cmd += ["--compare", str(ref_m)]
 
             _, stdout, g3_wall_ms, err_eval, g3_stderr = run_dotnet(eval_cmd, args.timeout + 15, sanitize_roots)
@@ -848,8 +1038,9 @@ def main():
             rec["time_ratio_eval"] = ratio_or_none(rec.get("g3_ms"), rec.get("manifold_ms")) if ok_m else None
             rec["time_ratio_wall"] = ratio_or_none(rec.get("g3_wall_ms"), rec.get("manifold_ms")) if ok_m else None
 
-            if not args.skip_cgal and ok_c and ref_c.exists() and g3_mesh.exists():
-                _, cp_out, _, err_cp, _ = run_dotnet(["dotnet", args.dll, "--compare", str(g3_mesh), str(ref_c)], args.timeout + 15, sanitize_roots)
+            if not args.skip_cgal and ok_c and has_nonempty_file(ref_c) and has_nonempty_file(g3_mesh):
+                _, cp_out, cp_ms, err_cp, _ = run_dotnet(["dotnet", args.dll, "--compare", str(g3_mesh), str(ref_c)], args.timeout + 15, sanitize_roots)
+                rec["cgal_compare_ms"] = cp_ms
                 if err_cp == "timeout":
                     rec["cgal_compare_err"] = "timeout"
                 else:
@@ -873,6 +1064,9 @@ def main():
                 f"ratio={rec.get('time_ratio_eval')} unsup={rec.get('unsupported_counts')}",
                 flush=True,
             )
+
+    # Always write Markdown at the end (covers all-done --resume runs where every loop iteration skipped).
+    write_markdown(args.out_md, sha, scad_ver, args.fn, args.timeout, canary, results)
 
 
 if __name__ == "__main__":
