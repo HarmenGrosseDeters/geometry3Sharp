@@ -50,9 +50,9 @@ namespace geometry3Sharp.Tests
             return soup;
         }
         static DMesh3 TouchingBoxes() => Joined(Box(Vector3d.Zero, 2), Box(new Vector3d(4, 0, 0), 2));
-        static MeshRobustRepair Repaired(DMesh3 input, bool plainOnly = false)
+        static MeshRobustRepair Repaired(DMesh3 input, bool plainOnly = false, bool closedRims = true)
         {
-            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, plainReadingOnly = plainOnly };
+            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, plainReadingOnly = plainOnly, NoClosedRimsForTests = closedRims == false };
             r.Apply();
             return r;
         }
@@ -190,12 +190,14 @@ namespace geometry3Sharp.Tests
             Assert.DoesNotContain("loss", r.PhaseMilliseconds.Keys);
         }
 
-        // one of two touching boxes inside out: the plain reading returns one box of the two with Apply() true. The full one does not find it either, but says so
+        // one of two touching boxes inside out: the plain reading returns one box of the two with Apply() true. The full one does not find it either, but says so; the last attempt has both
         [Fact]
         public void WhenHalfIsLost_AndTheFullReadingRefuses_TheResultIsRefused()
         {
             DMesh3 input = Soup(Joined(Box(Vector3d.Zero, 2), Reversed(Box(new Vector3d(4, 0, 0), 2))), 1);
-            MeshRobustRepair plain = Repaired(input, true), r = Repaired(input);
+            MeshRobustRepair plain = Repaired(input, true), r = Repaired(input, closedRims: false), last = Repaired(input);
+            Assert.True(last.UsedClosedRims);
+            AssertRight(last, 128);
             Assert.Equal("", plain.ResultReason);
             Assert.InRange(Invariance.Volume(plain.Mesh), 40, 70);
             Assert.Equal(MeshRobustRepair.InsideOutPartLost, r.ResultReason);
@@ -211,7 +213,9 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 lost = Soup(Joined(Box(new Vector3d(0, 20, 0), 2), Reversed(Box(new Vector3d(4, 20, 0), 2))), 1);
             DMesh3 input = Joined(Soup(TouchingBoxes(), 0, turned: t => t % 25 == 5), lost);
-            MeshRobustRepair plain = Repaired(input, true), r = Repaired(input);
+            MeshRobustRepair plain = Repaired(input, true), r = Repaired(input, closedRims: false), last = Repaired(input);
+            Assert.True(last.UsedClosedRims);
+            AssertRight(last, 256);
             Assert.Contains(MeshRobustRepair.InsideOutPartLost, r.ResultReason);
             Assert.True(r.UsedFullReading);
             Assert.InRange(Invariance.Volume(plain.Mesh), 170, 180);
@@ -290,7 +294,8 @@ namespace geometry3Sharp.Tests
             int count = 0, last = calls;
             var at = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, CancelF = () => System.Threading.Interlocked.Increment(ref count) >= last };
             Assert.False(at.Apply(), count + " of " + calls);
-            Assert.Equal(calls, count);
+            // (the last attempt asks once more before it starts)
+            Assert.InRange(count, calls, calls + 1);
         }
 
         // ---- MeshRobustRepairLoss ----

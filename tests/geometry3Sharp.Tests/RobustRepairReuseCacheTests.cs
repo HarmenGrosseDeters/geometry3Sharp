@@ -569,6 +569,7 @@ namespace geometry3Sharp.Tests
             MeshRobustRepair.DisableApplyCacheOnThisThread = false;
             try {
                 var r = new MeshRobustRepair(new DMesh3(input)) {
+                    NoClosedRimsForTests = true,
                     AfterApplyCoreTestHook = (m) => {
                         // Translate the repaired mesh completely off the input so lost_part MUST re-run and reject it.
                         foreach (int vid in m.VertexIndices())

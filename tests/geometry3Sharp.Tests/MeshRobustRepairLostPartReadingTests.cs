@@ -132,7 +132,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Hollow(2.5, reversed);
             MeshEditor.Append(input, Box(20, 0, 1, true));
             var r = new MeshRobustRepair(input) {
-                NoLostPartCheck = true, NoClusterRepair = true,
+                NoClosedRimsForTests = true, NoLostPartCheck = true, NoClusterRepair = true,
                 AfterApplyCoreTestHook = (m) => {
                     double x = 0.7 * m.GetBounds().Max.x;       // (the working frame is scaled)
                     foreach (int t in m.TriangleIndices().ToArray())
