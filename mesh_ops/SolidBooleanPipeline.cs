@@ -383,7 +383,7 @@ namespace gs
         /// <summary>
         /// with RepairOnRefusal: the result was made from repaired copies and differs from the operation on the inputs as given (RepairResultError, SolidBooleanPipeline.RepairOnRefusalMaxResultError) or lost a part of them (RepairLostParts),
         /// or an input was open so wide that nobody can know the missing part (RepairOnRefusalMarkOpenShare), or the step
-        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces) or the result with its copy may differ from the operation on the inputs as given: look at the result. Not a refusal
+        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or a side of a part stored with both sides is a guess (SolidBooleanDoubledInput.UnclearSides), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces) or the result with its copy may differ from the operation on the inputs as given: look at the result. Not a refusal
         /// </summary>
         public bool RepairVolumeNotConfirmed;
         /// <summary>
@@ -1656,7 +1656,7 @@ namespace gs
 
             // 6. Solids stored with both sides of every triangle (DoubledPartsMode)
             Report.DoubledInputs = findDoubled();
-            if (DoubledPartsMode == DoubledPartsModes.Refuse && Report.DoubledInputs.Count > 0) {
+            if (DoubledPartsMode == DoubledPartsModes.Refuse && Report.DoubledInputs.Exists(d => d.Parts > 0)) {
                 fail(PipelineStatus.DoubledInput, doubledError(Report.DoubledInputs), total);
                 Report.ResultKind = SolidBooleanResultKind.None;
                 populateRemediations();

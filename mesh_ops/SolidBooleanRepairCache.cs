@@ -96,7 +96,7 @@ namespace gs
         // (a report belongs to its run)
         static SolidBooleanDoubledInput clone(SolidBooleanDoubledInput d)
         {
-            return d == null ? null : new SolidBooleanDoubledInput { Index = d.Index, Parts = d.Parts, OpenParts = d.OpenParts, NestedParts = d.NestedParts, Triangles = d.Triangles, Volume = d.Volume, ReadOneSide = d.ReadOneSide };
+            return d == null ? null : new SolidBooleanDoubledInput { Index = d.Index, Parts = d.Parts, OpenParts = d.OpenParts, NestedParts = d.NestedParts, UnclearSides = d.UnclearSides, Triangles = d.Triangles, Volume = d.Volume, ReadOneSide = d.ReadOneSide };
         }
 
         static SolidBooleanTurnedInput clone(SolidBooleanTurnedInput u)
