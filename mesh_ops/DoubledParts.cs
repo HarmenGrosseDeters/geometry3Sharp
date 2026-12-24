@@ -369,7 +369,7 @@ namespace gs
         {
             /// <summary> the share of the walls that speak for a solid </summary>
             public readonly double[] Share;
-            readonly double[] walls, thrice, pairs, ofAll;
+            readonly double[] walls, doubled, thrice, pairs, ofAll;
             readonly bool[] inOne, few, fourfold;
 
             // with -1: a file that is inside out as a whole
@@ -378,6 +378,7 @@ namespace gs
                 int n = chambers.Count;
                 Share = new double[n];
                 walls = new double[n];
+                doubled = new double[n];
                 thrice = new double[n];
                 pairs = new double[n];
                 ofAll = new double[n];
@@ -414,6 +415,8 @@ namespace gs
                             thrice[b] += area;
                             thrice[f] += area;
                         }
+                        doubled[b] += both ? area : 0;
+                        doubled[f] += both ? area : 0;
                         // (behind: on the side that the face of the patch looks away from)
                         int net = groups[i].Net * face[i] * with;
                         solid[b] += both || net > 0 ? area : 0;
@@ -459,8 +462,11 @@ namespace gs
 
             static int root(int[] of, int c) { while (of[c] != c) c = of[c] = of[of[c]]; return c; }
 
-            /// <summary> some of its walls are there with both sides </summary>
-            public bool Doubled(int c) { return pairs[c] > 0 || thrice[c] > 0; }
+            /// <summary>
+            /// some of its walls are there with both sides, or all of them are partitions. (Two solids that are stored once and touch have a common wall with both sides too. Inside an inside-out part
+            /// they are empty in the file as given, but they have no other wall like that)
+            /// </summary>
+            public bool Doubled(int c) { return doubled[c] > 0 || walls[c] == 0; }
 
             /// <summary>
             /// a chamber that is left empty may be a solid: some of its walls say so, or it has partitions only and one of them is there four times, or there are less than four rooms around it (a

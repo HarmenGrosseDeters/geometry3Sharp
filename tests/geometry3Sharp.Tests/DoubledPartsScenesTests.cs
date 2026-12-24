@@ -202,6 +202,15 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TouchingSolidsStoredOnce_InAnInsideOutPart_AreNotDoubled()
+        {
+            // the common wall of two cubes is there with both sides, and the file as given is empty in them (1 - 1), but nothing is stored with both sides. A large body says which way is out
+            DMesh3 file = new Scene(Block(20, 30)).Put(Set(1, 1, 1), false).Put(Set(2, 1, 1), false).File();
+            new MeshEditor(file).AppendMesh(Surface(Block(0, 4), true));
+            Assert.Null(DoubledParts.Find(file, 0.45));
+        }
+
+        [Fact]
         public void ARoomWithSheetsOnItsWalls_IsMarked()
         {
             // a hollow cell beside another one. Four of its other walls have a sheet with both sides on them, like the walls of a solid in it, and one has none, which speaks for a room
