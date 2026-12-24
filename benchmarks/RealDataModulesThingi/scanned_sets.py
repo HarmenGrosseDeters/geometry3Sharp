@@ -76,7 +76,7 @@ def plan(out, dataset, modules, count, meta_shard, min_faces, max_faces, shard, 
     cases = []
     if dataset == "objaverse":
         recheck = os.path.join(os.path.dirname(os.path.abspath(__file__)), "recheck_ids.txt")      # (this measuring branch only: the files of the recheck)
-        if ids is None and os.path.exists(recheck):
+        if not ids and os.path.exists(recheck):
             ids = open(recheck).read().split()
         if meta is None:
             meta, paths = objaverse_source(meta_shard)
