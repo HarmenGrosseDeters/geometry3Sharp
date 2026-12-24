@@ -65,12 +65,12 @@ namespace gs
                 groups[gi] = g;
             }
             // (the volume of the triangles that do not cancel, over one point of them)
-            double rest = 0;
+            double given = 0;
             int first = groups.FindIndex(g => g.Net != 0);
             foreach (Group g in groups)
                 if (g.Net != 0) {
                     Vector3d o = points[groups[first].Corners.a];
-                    rest += g.Net * (points[g.Corners.a] - o).Dot((points[g.Corners.b] - o).Cross(points[g.Corners.c] - o)) / 6;
+                    given += g.Net * (points[g.Corners.a] - o).Dot((points[g.Corners.b] - o).Cross(points[g.Corners.c] - o)) / 6;
                 }
             groups.RemoveAll(g => g.Net != 0);
             if (groups.Count == 0)
@@ -92,27 +92,36 @@ namespace gs
                 if (face[s] == 0)
                     patches.Add(PatchFrom(s, groups, edges, points, face));
 
-            // a patch with an opening of its own can still be a wall of a solid: bodies with fins fall into patches at the edges of the fins. So the opening of all the
-            // patches that hang together counts too
             var found = new DoubledParts();
             var solids = new List<Patch>();
             foreach (List<Patch> body in Bodies(patches, groups, edges)) {
-                bool whole = body.Count > 1 && body.Exists(p => p.Closed == false) && OpenShare(groups, points, body) <= maxOpenShare;
+                var rest = new List<Patch>();
                 foreach (Patch p in body) {
-                    if (p.Oriented && !(Math.Abs(p.Volume) > Flat * p.Area * Math.Sqrt(p.Area)))
-                        continue;
-                    if (p.Closed == false && whole == false && !(OpenShare(groups, points, new List<Patch> { p }) <= maxOpenShare))
-                        continue;
-                    solids.Add(p);
-                    found.Parts++;
-                    found.Open += p.Closed ? 0 : 1;
-                    found.NotOriented += p.Oriented ? 0 : 1;
-                    found.Volume += Math.Abs(p.Volume);
-                    found.Area += p.Area;
+                    if (p.Oriented && p.Closed == false)
+                        rest.Add(p);
+                    else if (p.Oriented == false || Math.Abs(p.Volume) > Flat * p.Area * Math.Sqrt(p.Area))
+                        solids.Add(p);
+                }
+                // a patch that is open by itself can be one wall of a solid: fins on the edges of a box part its faces. So all the open patches that hang together are looked at
+                // first, then each by itself
+                if (rest.Count > 1 && OpenShare(groups, points, rest) <= maxOpenShare) {
+                    MeasureTogether(rest, groups, points, face);
+                    solids.AddRange(rest);
+                } else {
+                    foreach (Patch p in rest)
+                        if (Math.Abs(p.Volume) > Flat * p.Area * Math.Sqrt(p.Area) && OpenShare(groups, points, new List<Patch> { p }) <= maxOpenShare)
+                            solids.Add(p);
                 }
             }
+            foreach (Patch p in solids) {
+                found.Parts++;
+                found.Open += p.Closed ? 0 : 1;
+                found.NotOriented += p.Oriented ? 0 : 1;
+                found.Volume += Math.Abs(p.Volume);
+                found.Area += p.Area;
+            }
             // (a file whose other parts are inside out as a whole keeps its parts alike: a part that faces the other way inside them would be a hollow space)
-            int with = rest < -found.Volume ? -1 : 1;
+            int with = given < -found.Volume ? -1 : 1;
             foreach (Patch p in solids) {
                 int side = p.Volume > 0 ? with : -with;
                 foreach (int i in p.Triangles) {
@@ -197,6 +206,27 @@ namespace gs
                 patch.Area += (b - a).Cross(c - a).Length / 2;
             }
             return patch;
+        }
+
+        // the volumes of patches that make a surface together, over the middle of all their corners: a flat one has none by itself
+        static void MeasureTogether(List<Patch> patches, List<Group> groups, List<Vector3d> points, int[] face)
+        {
+            Vector3d at = Vector3d.Zero;
+            int n = 0;
+            foreach (Patch p in patches)
+                foreach (int i in p.Triangles) {
+                    Index3i t = groups[i].Corners;
+                    at += (points[t.a] + points[t.b] + points[t.c]) / 3;
+                    n++;
+                }
+            at /= n;
+            foreach (Patch p in patches) {
+                p.Volume = 0;
+                foreach (int i in p.Triangles) {
+                    Index3i t = groups[i].Corners;
+                    p.Volume += face[i] * (points[t.a] - at).Dot((points[t.b] - at).Cross(points[t.c] - at)) / 6;
+                }
+            }
         }
 
         // the patches that hang together over the edges of more than two triangles
