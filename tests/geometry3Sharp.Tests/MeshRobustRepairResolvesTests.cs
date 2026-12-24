@@ -153,6 +153,15 @@ namespace geometry3Sharp.Tests
             Assert.False(r.SecondReadingSkipped);
         }
 
+        /// <summary> copies bit for bit the same that face the same way are dropped in the first reading too, so the second one is the same mesh </summary>
+        [Fact]
+        public void TheSameReading_AfterDroppedRepeats_IsNotRepairedAgain()
+        {
+            MeshRobustRepair r = AssertTheSame(Soup(Crossing(), 5, 0), "");
+            Assert.True(r.RepeatedTrianglesDropped > 0);
+            Assert.True(r.SecondReadingSkipped);
+        }
+
         /// <summary> both readings are the same mesh, but the check for bodies that are inside out is made in the second one only: it still refuses </summary>
         [Fact]
         public void TheSameReading_WithALostBody_IsStillRefused()
