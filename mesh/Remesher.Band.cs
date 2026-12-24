@@ -23,8 +23,15 @@ namespace g3 {
         /// the Reducer's: a triangle on a flat face costs a few border edges of the face instead of all reference triangles below it
         /// </summary>
         internal bool DeviationFlatRegions = true;
+        /// <summary>
+        /// (tests, benchmarks) the MaxDeviation check looks once at the reference triangles below a new triangle where it can, instead of splitting it
+        /// (TriangleDeviationBounds.OneLook); the answers are the same. Read when the reference is set
+        /// </summary>
+        internal bool DeviationOneLook = true;
         /// <summary> (tests) triangles that a flat region certified </summary>
         internal long DeviationFlatCertified => deviationBounds == null ? 0 : deviationBounds.FlatCertified;
+        /// <summary> (tests) pieces that one look certified </summary>
+        internal long DeviationLookCertified => deviationBounds == null ? 0 : deviationBounds.LookCertified;
         // has the reference flat regions for the current MaxDeviation (ensure_deviation_reference)?
         bool deviationFlat;
 
@@ -33,9 +40,11 @@ namespace g3 {
             if (deviationReference == null) deviationReference = new DMesh3(mesh);
             if (deviationTree == null) {
                 deviationTree = new DMeshAABBTree3(deviationReference, true);
-                deviationBounds = new TriangleDeviationBounds(deviationReference);
+                deviationBounds = new TriangleDeviationBounds(deviationReference) { PatchTouchingEdges = true };
+                if (DeviationOneLook) deviationBounds.UseOneLook();
             }
             deviationFlat = DeviationFlatRegions && deviationBounds.PrepareFlatRegions(MaxDeviation);
+            deviationBounds.FlatFirst = deviationFlat;
         }
 
         // MaxDeviation: is every triangle within the band of the reference?
@@ -55,7 +64,7 @@ namespace g3 {
         // the corners was measured and dropped: 3 % hits on the 20 Thingi10K meshes, slower than certifying again)
         bool triangle_within_band(Vector3d a, Vector3d b, Vector3d c)
         {
-            return (deviationFlat && deviationBounds.CoveredByFlatRegion(deviationTree, a, b, c, MaxDeviation, BandDepth, null))
+            return (deviationFlat && !deviationBounds.OneLook && deviationBounds.CoveredByFlatRegion(deviationTree, a, b, c, MaxDeviation, BandDepth, null))
                 || deviationBounds.IsWithin(deviationTree, a, b, c, MaxDeviation, BandDepth);
         }
 
