@@ -33,7 +33,7 @@ namespace gs
         /// round. A round that would exceed it is not contoured: the result is that of the rounds before, with what is still missing reported (SurfaceComplete) and RefineRejectReason
         /// "work limit". The default takes about 10 s on a 4-core machine. It counts work, not time, so the same input gives the same result everywhere. 0 or less: no limit
         /// </summary>
-        public long MaxMissingRefineCells = 300000;
+        public long MaxMissingRefineCells = 0;
         long missingRefineCells;      // spent, of the grid in work
         internal long MissingRefineCells { get { return missingRefineCells; } }
         // cells of the finer grid that take the time of a round for each triangle of the result, whose mesh is copied, joined and checked
