@@ -97,7 +97,7 @@ namespace geometry3Sharp.Tests
 
         // no point of the solid of any operation, or of its result, lies outside the cells, and they are close to it
         [Theory]
-        [InlineData(-0.1)] [InlineData(-0.6)]
+        [InlineData(-0.1)] [InlineData(-0.6)] [InlineData(-1.6)]    // (the last: most of the first input lies in the tool of the Difference)
         public void TheCells_HoldTheWholeSolid(double gap)
         {
             DMesh3 a = Ball(Vector3d.Zero), b = Other(gap), extra = Ball(new Vector3d(-0.5, 1.2, 0.3), 0.1);
@@ -105,7 +105,7 @@ namespace geometry3Sharp.Tests
                 var w = new Check.WindingNumber(m);
                 return new Check.Cells.Body { Mesh = m, Inside = p => Math.Abs(w.At(p)) >= 0.5, Clear = p => true };
             };
-            var region = new List<AxisAlignedBox3d> { a.CachedBounds, b.CachedBounds };
+            var region = new List<AxisAlignedBox3d> { a.CachedBounds, b.CachedBounds, extra.CachedBounds };
             var bodies = new List<Check.Cells.Body> { body(a), body(b), body(extra) };
             foreach (Ops op in new[] { Ops.Union, Ops.Intersection, Ops.Difference }) {
                 Check.Cells cells = Check.Cells.Of(bodies, op, region, CancellationToken.None, false);
@@ -128,6 +128,22 @@ namespace geometry3Sharp.Tests
                 Assert.All(extra.Vertices(), v => Assert.True(Held(cells, v), "result"));
                 double volume = Invariance.Volume(solid) + Invariance.Volume(extra), size = cells.Size;
                 Assert.InRange(cells.Corners.Count * size * size * size, volume, 3 * volume);
+            }
+        }
+
+        // what nobody can say of an open input stays in: the second ball is held also where the first one's winding number is not clear and reads as outside
+        [Fact]
+        public void TheCells_KeepWhatIsNotClear()
+        {
+            DMesh3 a = Ball(Vector3d.Zero), b = Other(-0.1);
+            Func<DMesh3, bool, Check.Cells.Body> body = (m, clear) => {
+                var w = new Check.WindingNumber(m);
+                return new Check.Cells.Body { Mesh = m, Inside = p => Math.Abs(w.At(p)) >= 0.5, Clear = p => clear };
+            };
+            var region = new List<AxisAlignedBox3d> { a.CachedBounds, b.CachedBounds };
+            foreach (bool clear in new[] { true, false }) {
+                Check.Cells cells = Check.Cells.Of(new List<Check.Cells.Body> { body(a, clear), body(b, true), body(new DMesh3(), true) }, Ops.Intersection, region, CancellationToken.None, false);
+                Assert.Equal(!clear, Held(cells, b.CachedBounds.Center));
             }
         }
         static bool Held(Check.Cells cells, Vector3d p)
