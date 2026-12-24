@@ -1380,7 +1380,7 @@ namespace gs
             MeshRobustRepairHollows.Counts? hollowCounts = null;
             // (#3248) the walls of the hollow spaces that the result fills are put back, before the check for lost parts, which asks for pieces of them too
             if (ok && hollowReading != null && NoHollowsPutBack == false) {
-                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF, out MeshRobustRepairHollows.Counts before);
+                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF, out MeshRobustRepairHollows.Counts before, RepairsAWall);
                 if (withWalls == null)
                     hollowCounts = before;      // (the same result: not asked again)
                 HollowSpacesPutBack = withWalls != null;
@@ -3234,8 +3234,10 @@ namespace gs
         /// false: reported only (HollowSpacesFilled), eg where only the outside counts
         /// </summary>
         public bool RefuseFilledHollows = true;
-        /// <summary> (tests, benchmarks: an A/B in one build) the walls are not put back </summary>
+        /// <summary> the walls are not put back (the repair of a wall inside a wall; tests, benchmarks: an A/B in one build) </summary>
         internal bool NoHollowsPutBack;
+        /// <summary> the input is the wall of a hollow space of another repair: the repairs of the walls in it put back none, so that the chain ends (#3248) </summary>
+        internal bool RepairsAWall;
         /// <summary> (tests) the check of the hollow spaces, up to half of the time of a repair with 1000 inner shells, did not take over what the put back had found </summary>
         internal bool HollowsAskedTwice { get; private set; }
         /// <summary> ResultReason of an Apply() that is false because its result, left in Mesh, fills a hollow space of the input (RefuseFilledHollows) </summary>
