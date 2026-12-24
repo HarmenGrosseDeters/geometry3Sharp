@@ -183,6 +183,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [CONTOURING_BLOCK_CERTIFICATE.md](CONTOURING_BLOCK_CERTIFICATE.md) | Proof step: class S on box-shaped blocks (Theorem 8), the cell shape of the smooth certificate (Lemma 7.1), what a lattice or marching-tetrahedra certificate still needs |
 | [DC_ADAPTIVE_SIMPLIFICATION.md](DC_ADAPTIVE_SIMPLIFICATION.md) | Adaptive octree simplification for `DualContouring` |
 | [DC_INTERSECTION_FREE.md](DC_INTERSECTION_FREE.md) | Intersection-free dual contouring (face-vertex fans) |
+| [FAST_WINDING_DECISIONS.md](FAST_WINDING_DECISIONS.md) | Comparisons and stored floats of `FastWindingNumber` from a sum with one arc tangent, same outcome bit for bit: method, full turns, error bound (`#2429`) |
 | [FWN_OPEN_PROPAGATION_BOUND.md](FWN_OPEN_PROPAGATION_BOUND.md) | Certified order-3 / order-4 `FastWindingNumber` error bound (`B_signed3_split2`) and open-mesh sign propagation in `WindingNumberOctree` (`#2427`, PR #2712) |
 | [MESH_OFFSET.md](MESH_OFFSET.md) | Certified mesh offsetting (`MeshOffset`) |
 | [MESH_OFFSET_NARROW_BAND.md](MESH_OFFSET_NARROW_BAND.md) | Sparse band by hierarchical Lipschitz pruning for `MeshOffset` (#2624) |
