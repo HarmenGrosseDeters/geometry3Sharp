@@ -79,7 +79,7 @@ A second view beside the decisions above; it changes none of them. **Factor** is
 
 | Group | Verdict | Evidence so far | What is missing or limited |
 |---|---|---|---|
-| `SolidBooleanPipeline` | Not yet: final run on unseen web pairs running | known web pairs, which the cures were made on: 2.9 % no answer; 19 % of right answers carry a mark, target 10 % (#1786) | the result on the 210 reserved web pairs (run 51552100484) |
+| `SolidBooleanPipeline` | Not yet: final run on unseen web pairs running | known web pairs, which the cures were made on: 2.9 % no answer (50 new web pairs: 12.3 % of 81 operations); 19 % of right answers carry a mark, target 10 % (#1786) | the result on the 210 reserved web pairs (run 51552100484) |
 | `MeshRobustRepair` | Not yet | 41.0 % of 300 web models printable after repair alone, 93.2 % of 9,997 Thingi10K (#3248) | open findings where a damaged result counts as clean (#3654, #3513, #3413) or a success (#3494); slow on large web pairs |
 | Winding numbers | Robust | brute force on 10 models and random soups (#3369); 600 models (WindingAgreementThingi) | on self-intersecting models the fast number can pick the other side of 0.5: clear mismatches only within 1e-5 diagonals of the surface, farther out up to 0.029 % of points per class (one class 0.29 %) |
 | Plane cut with caps (`SolidPlaneCut`) | Passed with an open finding (labels only) | 0 wrong on 265 closed models and no wrong shape in the dedicated search, 12,000 generated cuts and 400 on 10 real models (#3366) | cut faces can carry the outer surface's group when a corner layer lies a hair beside the plane (#3699); files up to 100,000 triangles |
