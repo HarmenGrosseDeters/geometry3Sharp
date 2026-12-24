@@ -73,22 +73,16 @@ namespace gs
                     // (the rounding of a sum of up to millions of terms is far below 1e-9)
                     if (Fast && TryFast(p, (v, b) => Math.Abs(v - low) > b + 1e-9 && Math.Abs(v - high) > b + 1e-9, out double w, out _))
                         return SideOf(w, low, high);
-                    ExactWindingCache cache = tree.GetExactWindingCache();
-                    if (cache.UseDirectSum) {
+                    // (once, as At: the certified boundary sum of ExactWindingCache.EvaluateAbove would need two questions, and saved nothing where many edges are open)
+                    if (tree.GetExactWindingCache().UseDirectSum)
                         ++FullSumsOfSide;
-                        return SideOf(Exact(p), low, high);
-                    }
-                    // (a whole boundary at once where it is far away, with a proven margin. w < low is "not above the number before low")
-                    return cache.EvaluateAbove(p, high) ? 1 : cache.EvaluateAbove(p, Below(low)) ? 0 : -1;
+                    return SideOf(Exact(p), low, high);
                 }
 
                 // test hook: how often Side() took a term for every triangle on this thread
                 [ThreadStatic] internal static long FullSumsOfSide;
 
                 static int SideOf(double w, double low, double high) { return w > high ? 1 : w < low ? -1 : 0; }
-
-                // the double before x > 0 (Math.BitDecrement is missing on net48)
-                static double Below(double x) { return BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) - 1); }
 
                 // the fast sum, if its bound leaves no doubt by decided (value, bound)
                 bool TryFast(Vector3d p, Func<double, double, bool> decided, out double w, out double bound)
