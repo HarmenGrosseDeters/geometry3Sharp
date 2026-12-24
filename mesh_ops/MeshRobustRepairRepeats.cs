@@ -88,7 +88,8 @@ namespace gs
         // Solids that share a face have its triangles twice as well, facing the same way, and each needs its own. Along an edge of closed surfaces as many triangles run
         // one way as the other, and copies stored by mistake break that at the border of the area they cover. So the repeated triangles are split into areas at the
         // edges where the count is not balanced, and each area loses as many of its copies as leave the count along its border closest to balance, the fewest if several
-        // do (a closed body stored twice stays: the file may count it twice). Again until no area loses any: with the copies of its neighbours an area can look needed
+        // do. An area of more than half of its surface stays: that is a whole body
+        // or sheet stored more than once, perhaps with a hole in one of the copies, and the file may count it so. Again until no area loses any: with the copies of its neighbours an area can look needed
         static void KeepNeeded(DMesh3 mesh, int[] pos, List<Group> groups)
         {
             // for every edge the triangles that run it from the smaller id to the larger one, minus those that run it the other way
@@ -136,6 +137,27 @@ namespace gs
                     left[i].RemoveAll(fewer.Contains);
                     groups[i] = g;
                 }
+            // surface[i]: the connected surface of group i (over equal edges); size: its number of groups
+            var surface = new int[groups.Count];
+            var size = new int[groups.Count];
+            int root(int i) {
+                while (surface[i] != i)
+                    i = surface[i] = surface[surface[i]];
+                return i;
+            }
+            var on_edge = new Dictionary<Index2i, int>();
+            for (int i = 0; i < groups.Count; ++i) {
+                surface[i] = i;
+                for (int j = 0; j < 3; ++j) {
+                    Index2i e = Edge(groups[i].Corners, j);
+                    if (on_edge.TryGetValue(e, out int o))
+                        surface[root(o)] = root(i);
+                    else
+                        on_edge[e] = i;
+                }
+            }
+            for (int i = 0; i < groups.Count; ++i)
+                ++size[root(i)];
             var edges = new Dictionary<Index2i, List<int>>();
             var area = new List<int>();
             for (bool again = true; again; ) {
@@ -170,6 +192,8 @@ namespace gs
                                         area.Add(o);
                                     }
                     }
+                    if (2 * area.Count > size[root(s)])
+                        continue;
                     // (change: how much closer to balance the edges of the area are with n copies less)
                     var without = new Dictionary<Index2i, int>();
                     int best = 0;

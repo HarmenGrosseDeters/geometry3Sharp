@@ -133,6 +133,10 @@ namespace geometry3Sharp.Tests
             sheet.AppendTriangle(a, b, c);
             sheet.AppendTriangle(a, c, d);
             var m = new DMesh3(sheet);
+            // (more of the sheet, stored once)
+            int[] far = { m.AppendVertex(new Vector3d(2, 0, 0)), m.AppendVertex(new Vector3d(2, 1, 0)) };
+            m.AppendTriangle(b, far[0], far[1]);
+            m.AppendTriangle(b, far[1], c);
             foreach (int t in sheet.TriangleIndices()) {
                 Index3i v = sheet.GetTriangle(t);
                 foreach (bool turned in new[] { true, false, false }) {
@@ -140,9 +144,9 @@ namespace geometry3Sharp.Tests
                     m.AppendTriangle(turned ? y : x, turned ? x : y, z);
                 }
             }
-            Assert.Equal(8, m.TriangleCount);
+            Assert.Equal(10, m.TriangleCount);
             Assert.Equal(4, MeshRobustRepairRepeats.Drop(m, true));
-            Assert.Equal(4, m.TriangleCount);
+            Assert.Equal(6, m.TriangleCount);
             Assert.Equal(0, MeshRobustRepairRepeats.Drop(m, true));
         }
 
@@ -197,13 +201,13 @@ namespace geometry3Sharp.Tests
             Assert.Equal(boxes.TriangleCount + turned * copied.Count, m.TriangleCount);
         }
 
-        /// <summary> nearly all triangles stored twice, some three times and some once: the copies next to a triangle with one more look needed until that one is gone </summary>
+        /// <summary> an area stored twice, some of it three times and some once: the copies next to a triangle with one more look needed until that one is gone </summary>
         [Fact]
-        public void NearlyAllStoredTwice_SomeThreeTimes_OneOfEachIsLeft()
+        public void AnAreaStoredTwice_SomeOfItThreeTimes_OneOfEachIsLeft()
         {
             DMesh3 box = BoxesWithOneCommonFace(6, -1), m = new DMesh3(box);
             var rnd = new Random(3);
-            foreach (int t in box.TriangleIndices())
+            foreach (int t in box.TriangleIndices().Where(t => box.GetTriCentroid(t).z == 1 || box.GetTriCentroid(t).x == 1))
                 for (int k = rnd.Next(100) < 8 ? 0 : rnd.Next(5) == 0 ? 2 : 1; k > 0; --k)
                     m.AppendTriangle(m.AppendVertex(box.GetTriVertex(t, 0)), m.AppendVertex(box.GetTriVertex(t, 1)), m.AppendVertex(box.GetTriVertex(t, 2)));
             int extra = m.TriangleCount - box.TriangleCount;
@@ -211,16 +215,35 @@ namespace geometry3Sharp.Tests
             Assert.Equal(box.TriangleCount, m.TriangleCount);
         }
 
+        /// <summary> a body that is stored twice as a whole stays twice, also if one of the two has a hole: a hollow space in it depends on how often the body counts </summary>
+        [Theory]
+        [InlineData(0)]
+        [InlineData(5)]
+        public void ABodyStoredTwice_StaysTwice(int missing)
+        {
+            DMesh3 box = BoxesWithOneCommonFace(3, -1), m = new DMesh3(box), other = new DMesh3(box);
+            foreach (int t in other.TriangleIndices().Take(missing).ToArray())
+                other.RemoveTriangle(t);
+            MeshEditor.Append(m, other);
+            Assert.Equal(0, MeshRobustRepairRepeats.Drop(m, true));
+            Assert.Equal(2 * box.TriangleCount - missing, m.TriangleCount);
+        }
+
         /// <summary> the caller's mesh stays as given where the repair refuses it </summary>
         [Fact]
         public void ARefusedInput_KeepsItsCopies()
         {
+            // a strip of four triangles, and the first one again
             var m = new DMesh3();
-            for (int k = 0; k < 2; ++k)
-                m.AppendTriangle(m.AppendVertex(new Vector3d(0, 0, 0)), m.AppendVertex(new Vector3d(1, 0, 0)), m.AppendVertex(new Vector3d(0, 1, 0)));
+            for (int k = 0; k < 6; ++k)
+                m.AppendVertex(new Vector3d(k / 2, k % 2, 0));
+            for (int k = 0; k < 4; ++k)
+                m.AppendTriangle(k % 2 == 0 ? k : k + 1, k % 2 == 0 ? k + 2 : k, k % 2 == 0 ? k + 1 : k + 2);
+            m.AppendTriangle(m.AppendVertex(m.GetTriVertex(0, 0)), m.AppendVertex(m.GetTriVertex(0, 1)), m.AppendVertex(m.GetTriVertex(0, 2)));
+            Assert.Equal(1, MeshRobustRepairRepeats.Drop(new DMesh3(m), true));
             var repair = new MeshRobustRepair(m) { SkipSolidifyForTests = true, AlphaWrapFallback = false };
             Assert.False(repair.Apply());
-            Assert.Equal(2, m.TriangleCount);
+            Assert.Equal(5, m.TriangleCount);
         }
     }
 }
