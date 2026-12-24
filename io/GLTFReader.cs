@@ -16,7 +16,8 @@ namespace g3
     /// the primitive index is stored as face group. The glTF mesh name is stored as "name" metadata if the
     /// builder supports it. Reads POSITION, NORMAL, COLOR_0 (RGB) and TEXCOORD_0, including sparse and
     /// normalized-integer accessors. Triangle lists, strips and fans are read; point and line primitives are skipped.
-    /// Materials, textures, skins and animations are ignored. Coordinates are not converted
+    /// Materials, textures, skins and animations are ignored. A skin, a morph target with a weight, GPU instancing and a mesh
+    /// that only another scene shows would change what is read: <see cref="warningEvent"/> says so. Coordinates are not converted
     /// (glTF is Y-up, in meters). Draco and meshopt compression are not supported (FormatNotSupportedError).
     /// Buffers can be the GLB BIN chunk, base64 data URIs, or external files loaded through ResolveUri.
     /// Errors are returned as an <see cref="IOReadResult"/> code, exceptions are caught.
@@ -150,12 +151,12 @@ namespace g3
 
             // collect (mesh, transform) instances
             List<KeyValuePair<int, Affine3d>> instances = new List<KeyValuePair<int, Affine3d>>();
+            bool[] visited = new bool[nodes.Count];     // the nodes of the scene that is read
             if (scenes.Count > 0) {
                 int sceneIndex = get_int(root, "scene", 0);
                 if (sceneIndex < 0 || sceneIndex >= scenes.Count)
                     return new IOReadResult(IOCode.FileParsingError, "glTF default scene index is invalid");
                 Dictionary<string, object> scene = scenes[sceneIndex] as Dictionary<string, object>;
-                bool[] visited = new bool[nodes.Count];
                 foreach (object n in get_list(scene, "nodes"))
                     collect_instances(nodes, to_int(n), Affine3d.Identity, instances, visited, 0);
             } else if (nodes.Count > 0) {
@@ -165,7 +166,6 @@ namespace g3
                     foreach (object c in get_list(n as Dictionary<string, object>, "children"))
                         if (to_int(c) >= 0 && to_int(c) < nodes.Count)
                             isChild[to_int(c)] = true;
-                bool[] visited = new bool[nodes.Count];
                 for (int i = 0; i < nodes.Count; ++i)
                     if (isChild[i] == false)
                         collect_instances(nodes, i, Affine3d.Identity, instances, visited, 0);
@@ -208,12 +208,71 @@ namespace g3
                     emit_warning("glTF file requires the extension " + name + ", which is not read: geometry may be missing or misplaced");
             }
 
+            warn_unread_content(nodes, meshes, visited, instances);
+
             foreach (var instance in instances)
                 append_mesh(cache[instance.Key], ApplyNodeTransforms ? instance.Value : Affine3d.Identity,
                     get_string(meshes[instance.Key] as Dictionary<string, object>, "name", null), builder);
             return IOReadResult.Ok;
         }
 
+
+
+        // content that changes where the triangles of the file are, or how many it shows, and that is not read (#3723)
+        void warn_unread_content(List<object> nodes, List<object> meshes, bool[] visited, List<KeyValuePair<int, Affine3d>> instances)
+        {
+            int nSkinned = 0, nMorphed = 0, nInstanced = 0;
+            var shown = new HashSet<int>();
+            foreach (var instance in instances)
+                shown.Add(instance.Key);
+            var elsewhere = new HashSet<int>();     // meshes of nodes that the scene does not show
+            for (int i = 0; i < nodes.Count; ++i) {
+                Dictionary<string, object> node = nodes[i] as Dictionary<string, object>;
+                int mi = node != null ? get_int(node, "mesh", -1) : -1;
+                if (mi < 0 || mi >= meshes.Count)
+                    continue;
+                if (visited[i] == false) {
+                    if (shown.Contains(mi) == false)
+                        elsewhere.Add(mi);
+                    continue;
+                }
+                // (without node transforms the mesh is asked for as stored, not as placed)
+                if (ApplyNodeTransforms && node.ContainsKey("skin"))
+                    nSkinned++;
+                if (has_morph_weight(node, meshes[mi] as Dictionary<string, object>))
+                    nMorphed++;
+                Dictionary<string, object> extensions = get_obj(node, "extensions");
+                if (extensions != null && extensions.ContainsKey("EXT_mesh_gpu_instancing"))
+                    nInstanced++;
+            }
+            if (nSkinned > 0)
+                emit_warning(string.Format("{0} glTF mesh(es) with a skin are read without their joints: size and place may be wrong", nSkinned));
+            if (nMorphed > 0)
+                emit_warning(string.Format("{0} glTF mesh(es) with morph target weights are read without them: the shape may be wrong", nMorphed));
+            if (nInstanced > 0)
+                emit_warning(string.Format("{0} glTF node(s) with EXT_mesh_gpu_instancing are read as one instance, without its transforms", nInstanced));
+            if (elsewhere.Count > 0 && instances.Count > 0)
+                emit_warning(string.Format("{0} glTF mesh(es) are not in the default scene and are not read", elsewhere.Count));
+        }
+
+        // true if the mesh has morph targets and a weight that is not 0 (the node's weights replace the mesh's)
+        static bool has_morph_weight(Dictionary<string, object> node, Dictionary<string, object> mesh)
+        {
+            if (mesh == null)
+                return false;
+            bool bTargets = false;
+            foreach (object p in get_list(mesh, "primitives"))
+                bTargets |= get_list(p as Dictionary<string, object>, "targets").Count > 0;
+            if (bTargets == false)
+                return false;
+            List<object> weights = get_list(node, "weights");
+            if (weights.Count == 0)
+                weights = get_list(mesh, "weights");
+            foreach (object w in weights)
+                if (w is double d && d != 0)
+                    return true;
+            return false;
+        }
 
 
         static byte[] read_all(Stream stream)
