@@ -89,7 +89,8 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [ALPHA_WRAP_PAPER_NOTES.md](ALPHA_WRAP_PAPER_NOTES.md) | Paper notes on Portaneri et al. (2022) alpha wrapping |
 | [ALPHA_WRAP_MANIFOLD_QUALITY.md](ALPHA_WRAP_MANIFOLD_QUALITY.md) | Quality-aware manifold step for `MeshAlphaWrap` |
 | [ALPHA_WRAP_QUALITY.md](ALPHA_WRAP_QUALITY.md) | Alpha wrap quality pass (stage 7b) |
-| [REPAIR_ALGORITHM.md](REPAIR_ALGORITHM.md) | Algorithm of the robust repair pipeline R0-R9 incl. the alpha wrap: contracts, invariants, failure modes, open problems |
+| [REPAIR_ALGORITHM.md](REPAIR_ALGORITHM.md) | How `MeshRobustRepair` works: idea, steps, guarantees, limits, measured rates |
+| [REPAIR_NOTES.md](REPAIR_NOTES.md) | Repair: traps and dead ends for maintainers |
 | [ALPHA_WRAP_ROUNDS.md](ALPHA_WRAP_ROUNDS.md) | Round-based parallel carving determinism and guarantees |
 | [ALPHA_WRAP_BUDGET_CORRECTION.md](ALPHA_WRAP_BUDGET_CORRECTION.md) | Raw-size budget of the alpha wrap: correcting the estimate with the real count (draft, #2430) |
 | [ALPHA_WRAP_FEATURE_VALIDITY.md](ALPHA_WRAP_FEATURE_VALIDITY.md) | Validity theorem and proof for the sharp-feature pass (`AlphaWrapFeaturePass`): checked moves, splits and flips keep the wrap closed, manifold, intersection-free and enclosing |
