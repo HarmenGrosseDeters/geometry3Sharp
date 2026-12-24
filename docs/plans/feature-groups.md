@@ -46,7 +46,7 @@ A second view beside the decisions above; it changes none of them. **Factor** is
 |---|---|---|---|
 | Exact boolean | Limits: #3379 (thin hollow #3609 fixed) | 5 to 6, parked | [audit](../perf/RUNTIME_FACTOR_AUDIT_2026-12.md), 12-21 |
 | `SolidBooleanPipeline` | Limits: 2.9 % no answer on known web pairs, which the cures were made on (#1786) | its long times are the repair's | run 51443829667 |
-| `MeshRobustRepair` | Not yet on web models: 66.7 % of 300 printable after correction, Thingi10K 98.65 % of 9,997 (#3248, both mostly lost or closed surface, time or thickness) | 2 to 7 | 10 slow web pairs, cloud machine, before #3625 |
+| `MeshRobustRepair` | Not yet on web models. Printable after repair alone: 41.0 % of 300 web, 93.2 % of 9,997 Thingi10K; after PrintPrep's corrections 66.7 % and 98.65 % (ae3f7981, #3248) | 2 to 7 | 10 slow web pairs, cloud machine, before #3625 |
 | `MeshAutoRepair` | No rate | unknown, under 0.5 s | 10 models, pilot |
 | Tetrahedra | Not yet: 88 of 100 (12-23) | about 4; 5 with `SurfaceTolerance` (estimate) | run 51366309297 |
 | Alpha wrap | Not yet: thin skin (#3494); the gap leak is fixed (#3274) | below 2 | audit, 12-21 |
