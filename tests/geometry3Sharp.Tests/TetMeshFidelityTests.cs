@@ -687,12 +687,12 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = CrossedBars(); const double limit = 0.1035;
             var samples = RunCrossedBars(m, 0.2);
-            Assert.Equal(TetStatus.Success, samples.Status);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, samples.Status);
             Assert.True(samples.Fidelity.VolumeBySamples);          // far below the limit: no exact boolean
             Assert.InRange(samples.Fidelity.VolumeError, 0.09, limit - 1e-3);
 
             var t = RunCrossedBars(m, limit);
-            Assert.Equal(TetStatus.InputNotFollowed, t.Status);
+            Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, t.Status);
             Assert.False(t.Fidelity.VolumeBySamples);
             Assert.True(t.Fidelity.VolumeError > limit + 1e-3, $"{t.Fidelity.VolumeError}");
         }
@@ -702,20 +702,22 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = CrossedBars(); const double limit = 0.11;
             var t = RunCrossedBars(m, limit); var far = RunCrossedBars(m, 0.2);
-            Assert.Equal(TetStatus.Success, t.Status);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, t.Status);
             Assert.False(t.Fidelity.VolumeBySamples);
             Assert.InRange(t.Fidelity.VolumeError, 0.105, limit);
             Assert.Equal(far.Result.Vertices, t.Result.Vertices); Assert.Equal(far.Result.Tets, t.Result.Tets);
-            t.Compute(); Assert.Equal(TetStatus.Success, t.Status); Assert.False(t.Fidelity.VolumeBySamples);       // reuse
+            t.Compute(); Assert.Equal(MeshTetrahedralization.TetStatus.Success, t.Status); Assert.False(t.Fidelity.VolumeBySamples);       // reuse
         }
 
         [Fact]
-        public void SamplesNearTheLimit_AtEveryScale()
+        public void SamplesNearTheLimit_InEveryFrame()
         {
-            DMesh3 m = CrossedBars(); double want = RunCrossedBars(m, 0.1035).Fidelity.VolumeError;
-            foreach (int k in new[] { -10, 10 }) {
-                var c = new DMesh3(m); MeshTransforms.Scale(c, Math.Pow(2, k)); var t = RunCrossedBars(c, 0.1035);
-                Assert.Equal(TetStatus.InputNotFollowed, t.Status); Assert.Equal(want, t.Fidelity.VolumeError);
+            DMesh3 m = CrossedBars(); const double limit = 0.1035; double first = double.NaN;
+            foreach (Similarity s in Similarity.All()) {
+                var t = RunCrossedBars(Invariance.Transformed(m, s), limit); if (double.IsNaN(first)) first = t.Fidelity.VolumeError;
+                Assert.False(t.Fidelity.VolumeBySamples, s.ToString()); Assert.InRange(t.Fidelity.VolumeError, 0.09, 0.12);
+                Assert.Equal(t.Fidelity.VolumeError <= limit ? MeshTetrahedralization.TetStatus.Success : MeshTetrahedralization.TetStatus.InputNotFollowed, t.Status);
+                if (s.IsExact) { Assert.Equal(first, t.Fidelity.VolumeError); Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, t.Status); }
             }
         }
 
