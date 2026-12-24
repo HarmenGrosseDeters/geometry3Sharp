@@ -34,6 +34,8 @@ namespace gs
 
         // a part whose volume is less than this share of area^1.5 is flat: the two sides of one sheet
         const double Flat = 1e-9;
+        // from this share of its walls stored with both sides on, a closed space that is empty in the file may be a solid
+        const double UnclearShare = 0.1;
 
         /// <summary> null if the mesh has no two triangles with the same corners, which is so for almost every mesh </summary>
         public static DoubledParts Find(DMesh3 mesh, double maxOpenShare)
@@ -125,12 +127,12 @@ namespace gs
                         }
                         if (cancelling == 0 || IsEmpty(solid, groups, points, given_at.Value) == false)
                             continue;
-                        // (the rest of the walls belongs to solids that are stored once and touch this one. Where that is most of the wall, it can as well be a room between solids, or a hollow
-                        // space with a partition that is seen from both sides: the file does not say)
-                        if (chambers.Area[c] - cancelling <= maxOpenShare * cancelling) {
+                        // (the rest of the walls belongs to solids that are stored once and touch this one. A flat lid over a pocket is never more than half of the walls around it. Below that it
+                        // can be a pocket with a lid, or a hollow space with a partition that is seen from both sides: the file does not say, and where such walls are next to nothing it is a room)
+                        if (cancelling > 0.5 * chambers.Area[c]) {
                             solids.Add(solid);
                             solid.Enclosed = enclosed;
-                        } else
+                        } else if (cancelling > UnclearShare * chambers.Area[c])
                             found.Unclear = true;
                     }
                     var beside = new HashSet<Patch>();
@@ -149,8 +151,12 @@ namespace gs
                 }
                 // a patch that is open by itself can be one wall of a solid with an opening. So all the open patches that hang together are looked at first, then each by itself
                 if (rest.Count > 1 && OpenShare(groups, points, rest) <= maxOpenShare) {
-                    MeasureTogether(rest, groups, points, face);
-                    read.AddRange(rest);
+                    double volume = MeasureTogether(rest, groups, points, face), area = 0;
+                    foreach (Patch p in rest)
+                        area += p.Area;
+                    // (two flat sheets with the same outline have no opening, and hold nothing)
+                    if (volume > Flat * area * Math.Sqrt(area))
+                        read.AddRange(rest);
                 } else {
                     foreach (Patch p in rest)
                         if (Math.Abs(p.Volume) > Flat * p.Area * Math.Sqrt(p.Area) && OpenShare(groups, points, new List<Patch> { p }) <= maxOpenShare)
@@ -186,6 +192,11 @@ namespace gs
             for (int i = 0; i < groups.Count; ++i) {
                 if (behind[i] == 0)
                     continue;
+                // (a wall that is there once and faces out of the part is right as it is, unless another solid is behind it)
+                if (groups[i].Net * behind[i] * with > 0) {
+                    found.Unclear |= Math.Abs(given_at.Value.At(Beside(groups[i].Corners, points, behind[i]))) > 0.5;
+                    continue;
+                }
                 int net = groups[i].Net + behind[i] * with, left = Math.Abs(net);
                 foreach (int copy in groups[i].Copies) {
                     if (left > 0 && (copy >= 0) == (net > 0))
@@ -193,8 +204,6 @@ namespace gs
                     else
                         found.Drop.Add(copy >= 0 ? copy : ~copy);
                 }
-                // (more copies of one side than the file has: parts that contradict each other)
-                found.Unclear |= left > 0;
             }
             found.Drop.Sort();
             found.Nested = CountNested(groups, points, face, solids);
@@ -278,7 +287,7 @@ namespace gs
         }
 
         // the volumes of patches that make a surface together, over the middle of all their corners: a flat one has none by itself
-        static void MeasureTogether(List<Patch> patches, List<Group> groups, List<Vector3d> points, int[] face)
+        static double MeasureTogether(List<Patch> patches, List<Group> groups, List<Vector3d> points, int[] face)
         {
             Vector3d at = Vector3d.Zero;
             int n = 0;
@@ -289,13 +298,16 @@ namespace gs
                     n++;
                 }
             at /= n;
+            double sum = 0;
             foreach (Patch p in patches) {
                 p.Volume = 0;
                 foreach (int i in p.Triangles) {
                     Index3i t = groups[i].Corners;
                     p.Volume += face[i] * (points[t.a] - at).Dot((points[t.b] - at).Cross(points[t.c] - at)) / 6;
                 }
+                sum += Math.Abs(p.Volume);
             }
+            return sum;
         }
 
         // the chambers between the patches of a body, null if the order of the triangles around an edge is not clear or a patch has no two sides
@@ -339,6 +351,14 @@ namespace gs
             return chambers;
         }
 
+        // a point close to the middle of a triangle, on the side of its normal (side 1) or on the other one (-1)
+        static Vector3d Beside(Index3i t, List<Vector3d> points, int side)
+        {
+            Vector3d normal = (points[t.b] - points[t.a]).Cross(points[t.c] - points[t.a]), p = (points[t.a] + points[t.b] + points[t.c]) / 3;
+            double twice = normal.Length;
+            return twice > 0 ? p + normal * (side * 1e-4 / Math.Sqrt(twice)) : p;
+        }
+
         // is the part missing from the file as given? Its two sides cancel, but other surfaces of the file can go around it: then it is solid (or a hollow space of the winding number 0, which a
         // boolean cannot see). By points just behind some of its triangles
         static bool IsEmpty(Patch part, List<Group> groups, List<Vector3d> points, SolidBooleanPipeline.ResultCheck.WindingNumber given)
@@ -348,12 +368,8 @@ namespace gs
             int n = Math.Min(Most, walls.Count), solid = 0;
             for (int k = 0; k < n; ++k) {
                 Index3i t = groups[walls[(int)((long)k * walls.Count / n)]].Corners;
-                Vector3d normal = (points[t.b] - points[t.a]).Cross(points[t.c] - points[t.a]);
-                double twice = normal.Length;
-                Vector3d p = (points[t.a] + points[t.b] + points[t.c]) / 3;
-                if (twice > 0)
-                    p += normal * (1e-4 / Math.Sqrt(twice));        // (either side will do: the two copies between them cancel)
-                if (Math.Abs(given.At(p)) > 0.5)
+                // (either side will do: the two copies between them cancel)
+                if (Math.Abs(given.At(Beside(t, points, 1))) > 0.5)
                     solid++;
             }
             return 2 * solid <= n;
@@ -400,7 +416,7 @@ namespace gs
             return SolidBooleanPipeline.OpenShare(m);
         }
 
-        // the parts of which a corner lies inside another, larger part. A count for the report: nothing is decided by it
+        // the parts that begin inside another, larger part. A count for the report: nothing is decided by it
         static int CountNested(List<Group> groups, List<Vector3d> points, int[] face, List<Patch> parts)
         {
             for (int i = 0; i < parts.Count; ++i) {
@@ -418,8 +434,9 @@ namespace gs
                     nested++;
                     continue;
                 }
-                Index3i first = groups[parts[i].Triangles[0]].Corners;
-                Vector3d q = (points[first.a] + points[first.b] + points[first.c]) / 3;
+                // (just inside of the part: its walls can be walls of the other one)
+                int own = parts[i].Triangles[0];
+                Vector3d q = Beside(groups[own].Corners, points, -parts[i].Turn[0] * face[own]);
                 for (int j = 0; j < parts.Count; ++j) {
                     if (j == i || !(parts[j].Volume > parts[i].Volume) || parts[j].Box.Contains(parts[i].Box) == false)
                         continue;
