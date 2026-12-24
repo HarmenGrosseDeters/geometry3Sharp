@@ -720,6 +720,14 @@ namespace geometry3Sharp.Tests
             Assert.InRange(t.Fidelity.VolumeError, 0.103, 0.108);       // (exactly 0.1056; the first 4,000 samples say 0.1013)
         }
 
+        // above the limit no sample decides on a closed input (turned triangles mislead all of them): 0.1044 by the first samples, 0.0947 exactly
+        [Fact]
+        public void SamplesAboveTheLimit_AClosedInputIsMeasuredExactlyAtOnce()
+        {
+            var t = RunCrossedBars(CrossedBars(0.5), 0.1035);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, t.Status); Assert.False(t.Fidelity.VolumeBySamples); Assert.InRange(t.Fidelity.VolumeError, 0.094, 0.0955);
+        }
+
         // an open input cannot be measured exactly: the best estimate decides, in both directions (the first 4,000 samples say 0.2098 and 0.2142, a million 0.2140 and 0.2109)
         [Theory]
         [InlineData(0.5, 0.212, false)]
