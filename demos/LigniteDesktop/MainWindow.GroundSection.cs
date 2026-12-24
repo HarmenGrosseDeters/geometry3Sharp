@@ -84,7 +84,7 @@ namespace LigniteDesktop
         {
             var pos = new List<Vector3>(); var col = new List<Vector3>(); var idx = new List<uint>();
             foreach (var face in section.Faces) {
-                var color = face.Class == 4 ? new Vector3(0.62f, 0.50f, 0.40f) : GeologySurfaces.ClassColor(face.Class);   // 4: dumped
+                var color = face.Class == 4 ? new Vector3(0.78f, 0.40f, 0.22f) : GeologySurfaces.ClassColor(face.Class);   // 4: fill, a colour no layer has
                 foreach (int t in face.Mesh.TriangleIndices()) {
                     var tri = face.Mesh.GetTriangle(t);
                     foreach (int v in new[] { tri.a, tri.b, tri.c }) {

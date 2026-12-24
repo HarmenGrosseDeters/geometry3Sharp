@@ -11,7 +11,7 @@ namespace LigniteDesktop
     {
         public sealed class Face
         {
-            /// <summary> material class, see <see cref="DgmTileStore.ClassNames"/>; 4 also covers everything dumped above the original ground </summary>
+            /// <summary> material class, see <see cref="DgmTileStore.ClassNames"/>; 4 also covers all fill, above the old ground and in dug holes </summary>
             public int Class;
             public DMesh3 Mesh;
         }
@@ -35,7 +35,8 @@ namespace LigniteDesktop
         /// Cuts the ground open along the vertical plane through <paramref name="a"/> and <paramref name="b"/>, from the terrain down to
         /// <paramref name="depthM"/> below the reference horizon. The ground next to the line is built as closed solids, one per layer (samples at most
         /// <paramref name="stepM"/> metres apart along the line, closer where the ground bends, <paramref name="halfWidthM"/> to both sides), and each is cut with <see cref="SolidPlaneCut"/>; the cut faces are the result.
-        /// Ground above <paramref name="original"/> (the terrain as loaded, may be null) is dumped material.
+        /// Everything above the ground that was never moved
+        /// (<see cref="DgmTileStore.SampleUnmovedHeight"/> with <paramref name="original"/>, the terrain as loaded, may be null) is fill: dumped or filled back.
         /// </summary>
         public static GroundSection Compute(DgmTileStore store, DgmTileStore original, Vector2 a, Vector2 b, double stepM = 5.0, double depthM = 480.0, double halfWidthM = 0.5)
         {
@@ -64,7 +65,7 @@ namespace LigniteDesktop
                     double x = a.X + ux * s + vx * off, y = a.Y + uy * s + vy * off;
                     double ground = store.SampleHeight(x, y);
                     double floor = Math.Min(store.LocalHorizonZRef(x, y) - depthM, ground - 10.0);
-                    double o = original != null ? Math.Clamp(original.SampleHeight(x, y), floor, ground) : ground;
+                    double o = Math.Clamp(store.SampleUnmovedHeight(x, y, original), floor, ground);
                     var v = new double[levels];
                     v[0] = floor; v[1] = ground; v[2] = o;
                     for (int k = 0; k < bands; ++k) {
@@ -135,7 +136,7 @@ namespace LigniteDesktop
             for (int i = 0; i <= n; ++i) {
                 double x = ax + ux * s[i], y = ay + uy * s[i];
                 ground[i] = store.SampleHeight(x, y);
-                old[i] = original != null ? original.SampleHeight(x, y) : ground[i];
+                old[i] = store.SampleUnmovedHeight(x, y, original);
             }
             var keep = new bool[n + 1];
             keep[0] = keep[n] = true;
