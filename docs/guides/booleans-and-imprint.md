@@ -675,6 +675,17 @@ It flags self-overlapping or inside-out inputs, **not wrong results**: the resul
 - **Unchanged:** inputs that pass `IsWindingClosed`, Union and Intersection, and an open first input with closed tools.
 - **Cost of a refusal:** the sheet attempt is one more arrangement of the inputs before the run without the route; its time is part of `Report.BooleanMilliseconds`.
 
+### Solids Stored With Both Sides (`DoubledPartsMode`)
+
+Files made for renderers that draw front faces only store a surface twice: every triangle once for each side, with the same corners. The winding numbers of the two sides add up to 0, so such a solid is **empty for a boolean**: it is missing from a Union, and an Intersection with it is empty (#3729).
+
+- **How to see it:** `Report.DoubledInputs` lists the inputs with such parts in every mode, with the number of parts and triangles and the volume that is not seen. `Diagnose()` fills it too.
+- **`Report` (default):** the input is used as given, so the parts are nothing. `Refuse`: the call fails with the status `DoubledInput`. `ReadOneSide`: the run uses a copy with the side that faces out of each part. The caller's mesh is not changed, and triangle ids stay valid.
+- **With `RepairOnRefusal`** the default mode acts as `ReadOneSide`. The step `ReadOneSide` in `Report.Route` says so.
+- **What counts as such a part:** triangles with the same corner positions, as often one way as the other, that make a closed surface or one with a small opening (`OpenShare` up to 0.45). A leaf seen from both sides, a flat sheet and the face where two solids touch enclose nothing and stay. One side of a part with an opening is an open input afterwards: refused, or repaired.
+- **A part inside another one** can be a solid or the wall of a hollow space; the file does not say. It is read as a solid, and `NestedParts` counts it.
+- **Other operations** (`ExactMeshBoolean`, `SolidPlaneCut`, `MeshOffset`, `ExactMeshMinkowskiSum`, `SolidFracture`) do not look for such parts. `MeshRobustRepair` reads them as solids.
+
 ### Defective Solids: Repair Only on a Refusal (`RepairOnRefusal`)
 
 `RepairOnRefusal` (opt-in, default `false`; #1786) is for inputs that are meant to be solids but may have holes, flipped or doubled triangles or wrong orientation, eg downloaded meshes. The pipeline runs on the inputs as given. Only if it refuses, the inputs are repaired on copies with `MeshRobustRepair` and the pipeline runs once more.
