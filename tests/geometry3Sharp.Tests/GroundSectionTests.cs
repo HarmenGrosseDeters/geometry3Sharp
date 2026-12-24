@@ -139,6 +139,26 @@ namespace geometry3Sharp.Tests
             Assert.DoesNotContain(GroundSection.Compute(store, null, a, b, Step, Depth).Faces, f => f.Class == 4);
         }
 
+        /// <summary> rough ground around a horizon: the piece above it pinches out along one diagonal of a cell and not the other, which must not open its solid </summary>
+        [Fact]
+        public void RoughGroundAcrossAHorizon_NoPieceIsRefused()
+        {
+            var random = new Random(11);
+            var raw = new float[DgmTileStore.TileSize * DgmTileStore.TileSize];
+            for (int i = 0; i < raw.Length; ++i) raw[i] = (float)(100.0 + 2.0 * random.NextDouble() - 1.0);
+            var store = DgmTileStore.FromRasterTiles(1, 1, new[] { raw }, 0, 0, "rough");
+            Vector2 a = new Vector2(100, 500), b = new Vector2(400, 500);
+            store.GeologyHorizonShiftM = 100.0 + 12.0 - store.LocalHorizonZRef(250, 500);   // the 12 m horizon at the ground, mid line
+            var section = GroundSection.Compute(store, null, a, b, 1.0, Depth, 1.0);
+            Assert.True(section.Refused == 0, $"{section.Refused} pieces refused: {section.Error}");
+            double expected = 0;
+            for (int i = 0; i < 3000; ++i) {
+                double x = a.X + (i + 0.5) * 0.1;
+                expected += (store.SampleHeight(x, 500) - (store.LocalHorizonZRef(x, 500) - Depth)) * 0.1;
+            }
+            Assert.InRange(Area(section) / expected, 0.999, 1.001);
+        }
+
         [Fact]
         public void SectionOfNothing_IsEmpty()
         {

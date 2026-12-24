@@ -26,10 +26,12 @@ namespace LigniteDesktop
                     for (double y = 12.5; y < _store.HeightMetres; y += 25)
                         for (double x = 12.5; x < _store.WidthMetres; x += 25) {
                             double z = _store.SampleHeight(x, y);
-                            if (z < best) { best = z; bestX = x; bestY = y; }
+                            // gaps in the loaded data are filled with the lowest height (ZMin + 30): they are not the pit floor
+                            if (z < best && z > _store.ZMin + 30.05) { best = z; bestX = x; bestY = y; }
                         }
                 }
-                SectionSlider.Value = 100.0 * (alongY ? bestX / _store.WidthMetres : bestY / _store.HeightMetres);
+                double position = best < double.MaxValue ? 100.0 * (alongY ? bestX / _store.WidthMetres : bestY / _store.HeightMetres) : SectionSlider.Value;
+                if (position != SectionSlider.Value) { SectionSlider.Value = position; return; }   // the slider cuts
             }
             Section_Changed(null, null);
         }
@@ -61,6 +63,7 @@ namespace LigniteDesktop
                     if (section.Refused > 0) StatusText.Text = $"Cut face incomplete: {section.Refused} pieces refused ({section.Error})";
                 }
             } catch (Exception ex) {
+                Viewport.ClearGroundCut();
                 StatusText.Text = "Cutting the ground open failed: " + ex.Message;
             } finally {
                 _cutRunning = false;
@@ -71,7 +74,9 @@ namespace LigniteDesktop
         /// <summary> per frame: new terrain, or digging and dumping since the last cut (then at most every 2 s) </summary>
         void RefreshGroundCut()
         {
-            if (!CutOpen || _store == null || _cutRunning) return;
+            if (!CutOpen || _store == null) return;
+            if (_cutStore != null && !ReferenceEquals(_cutStore, _store)) Viewport.ClearGroundCut();   // the face of the old terrain
+            if (_cutRunning) return;
             if (!ReferenceEquals(_cutStore, _store) || _store.TotalTileWriteGen != _cutGen && DateTime.UtcNow - _cutAt > TimeSpan.FromSeconds(2))
                 UpdateGroundCut();
         }

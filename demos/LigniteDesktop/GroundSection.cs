@@ -117,8 +117,14 @@ namespace LigniteDesktop
             bool Pinched(int q) => top[q] == bottom[q];
             for (int i = 0; i + 1 < n; ++i) {
                 int q00 = i, q10 = i + 1, q01 = n + i, q11 = n + i + 1;
-                if (!(Pinched(q00) && Pinched(q10) && Pinched(q11))) { Tri(top[q00], top[q10], top[q11]); Tri(bottom[q00], bottom[q11], bottom[q10]); }
-                if (!(Pinched(q00) && Pinched(q11) && Pinched(q01))) { Tri(top[q00], top[q11], top[q01]); Tri(bottom[q00], bottom[q01], bottom[q11]); }
+                if (Pinched(q00) && Pinched(q11) && !Pinched(q10) && !Pinched(q01)) {
+                    // top and bottom would both run along the pinched diagonal q00-q11 (four triangles on one edge): take the other one
+                    Tri(top[q00], top[q10], top[q01]); Tri(bottom[q00], bottom[q01], bottom[q10]);
+                    Tri(top[q10], top[q11], top[q01]); Tri(bottom[q10], bottom[q01], bottom[q11]);
+                } else {
+                    if (!(Pinched(q00) && Pinched(q10) && Pinched(q11))) { Tri(top[q00], top[q10], top[q11]); Tri(bottom[q00], bottom[q11], bottom[q10]); }
+                    if (!(Pinched(q00) && Pinched(q11) && Pinched(q01))) { Tri(top[q00], top[q11], top[q01]); Tri(bottom[q00], bottom[q01], bottom[q11]); }
+                }
                 // side walls of the two rows
                 Tri(top[q00], bottom[q00], bottom[q10]); Tri(top[q00], bottom[q10], top[q10]);
                 Tri(top[q01], top[q11], bottom[q11]); Tri(top[q01], bottom[q11], bottom[q01]);
