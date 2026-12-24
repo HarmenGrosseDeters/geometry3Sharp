@@ -61,6 +61,30 @@ namespace gs
             return true;
         }
 
+        /// <summary>
+        /// The other components are loose triangles that enclose nothing: the check for lost parts asks for none of them (parts of fewer than MeshRobustRepairLostParts.MinTriangles triangles,
+        /// else it would refuse the result without them), and none bounds a solid. A body stored as separate triangles with cracks between them is one: its winding number is near 1 on the inner
+        /// side of its triangles
+        /// </summary>
+        public static bool AreLooseTriangles(DMesh3 rest)
+        {
+            if (rest.TriangleCount < MeshRobustRepairLostParts.MinTriangles)
+                return true;        // (too few for a solid; one stored twice has the winding number of one)
+            string skipped;
+            if (MeshRobustRepairLostParts.Parts(rest, out skipped) != null || skipped == "one part")
+                return false;
+            var tree = new DMeshAABBTree3(rest, true);
+            foreach (int t in rest.TriangleIndices()) {
+                Vector3d n = rest.GetTriNormal(t), c = rest.GetTriCentroid(t);
+                double step = 1e-4 * Math.Sqrt(rest.GetTriArea(t));
+                if (n.LengthSquared > 0.5 && step > 0 && (Math.Abs(tree.FastWindingNumber(c + step * n)) > SolidWinding || Math.Abs(tree.FastWindingNumber(c - step * n)) > SolidWinding))
+                    return false;
+            }
+            return true;
+        }
+        // (beside a single triangle it is 1/2)
+        const double SolidWinding = 0.75;
+
         // closed boxes: touching boxes meet (AxisAlignedBox3d.Intersects is strict)
         static bool Meets(AxisAlignedBox3d a, AxisAlignedBox3d b)
         {

@@ -333,6 +333,21 @@ namespace g3cli.Tests
             Assert.True(B(off["mesh"]["clean"]));
         }
 
+        // a loose triangle beside a clean cube is left out, and said so (#3824)
+        [Fact]
+        public void Repair_ALooseTriangle_IsLeftOutWithAWarning()
+        {
+            DMesh3 mesh = TestMeshes.CubeMesh(Vector3d.Zero);
+            mesh.AppendTriangle(mesh.AppendVertex(new Vector3d(5, 0, 0)), mesh.AppendVertex(new Vector3d(6, 0, 0)), mesh.AppendVertex(new Vector3d(5, 1, 0)));
+            string input = m.Path_("cube_and_triangle.obj");
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, mesh, WriteOptions.Defaults).code);
+            var (exit, r) = Run("repair", input, m.Path_("cube_and_triangle_out.obj"), "--compact");
+            Assert.Equal(0, exit);
+            Assert.Equal(12, I(r["mesh"]["triangles"]));
+            Assert.Equal(1, I(r["loose_triangles_left_out"]));
+            Assert.Contains("loose triangle", r["warnings"].ToJsonString());
+        }
+
         // a clean single part is returned as it is (#1337); a set 'tolerance' asks for a change of a clean mesh, the repair runs
         [Fact]
         public void Repair_CleanSinglePart_PassesThrough_UnlessToleranceIsSet()
