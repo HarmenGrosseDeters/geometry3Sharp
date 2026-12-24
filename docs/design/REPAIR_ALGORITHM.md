@@ -48,7 +48,7 @@ A success can still be turned into a refusal:
 
 After a grid or wrap result, small bodies that the grid lost are put back where the mesh stays clean. If the whole scene fails and it falls into 2 to 64 far-apart groups, each group is repaired by itself and the results are joined.
 
-**Around the ladder.** A refused solidify result that only crosses itself in a few places, or a refused result that only misses separate solid parts, is completed and checked again. Options, off by default: `WrapSurfaceInputs` wraps a file that is mostly surfaces without thickness as it is, with a small added thickness; `RepairLostSurface` tries again where a success lost surface.
+**Around the ladder.** A refused solidify result that only crosses itself in a few places, or a refused result that only misses separate solid parts, is completed and checked again. Options, off by default: `WrapSurfaceInputs` wraps a file that is mostly surfaces without thickness as it is, with a small added thickness; `RepairLostSurface` tries again where a success lost surface; `KeepExactOnLoss` keeps an exact result that only the volume check refused, if it lacks clearly less of the surface than the grid or wrap result (at most 1 % of it, or at most half as much).
 
 ## What is guaranteed and what is not
 

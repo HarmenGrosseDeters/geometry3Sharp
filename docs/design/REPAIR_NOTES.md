@@ -1,6 +1,6 @@
 # Repair: maintainer notes
 
-Traps and dead ends that the code does not show, for [REPAIR_ALGORITHM.md](REPAIR_ALGORITHM.md). Last checked at commit `0771d22c` (2026-12-24). The measurements are older.
+Traps and dead ends that the code does not show, for [REPAIR_ALGORITHM.md](REPAIR_ALGORITHM.md). Last checked at commit `f30fc4b1` (2026-12-24). The measurements are older.
 
 ## Traps
 
@@ -11,6 +11,12 @@ Traps and dead ends that the code does not show, for [REPAIR_ALGORITHM.md](REPAI
 - **Wrap size estimate:** it overshoots the real size 1.35 to 6.85 times with no stable ratio; do not calibrate it (the two-pass budget measures a pilot instead).
 - **Far-apart parts** make the global degenerate-area threshold swallow real triangles; several code paths exist only for this.
 - **Stored-twice sheets:** the winding number alone takes the gap below a sheet stored twice for a solid.
+
+## Why `KeepExactOnLoss` has so many conditions
+
+- A hollow space whose wall has large holes would be filled. The limit on extra surface hidden inside the solid prevents it: without it 14 of 500 random damaged shapes got worse, with it none (45 of 48 changed ones better).
+- Small parts and loops that run backwards need checks of their own, because shares over the whole model do not show them.
+- Above 10 % of open space filled, the result is marked (`OpenSpaceFilled`), not refused: refusing would cost two to three better results for each worse one it stops.
 
 ## Dead ends and parked ideas
 
