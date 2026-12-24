@@ -13,6 +13,7 @@ This guide covers height grids (DGM/DTM) and error-certified TIN generation (`He
   - `HeightGrid.BuildMesh` builds the full 2-triangles-per-cell grid TIN.
   - `TerrainGridTin` produces a drastically lighter TIN with a **certified exact vertical error**: the exact maximum distance between the TIN and the grid surface is at most `Epsilon` (reported in `SurfaceError`, including output world-coordinate rounding).
   - Breaklines (`TerrainBreakline`) are preserved as edge chains using either grid heights or surveyed input `z` heights (`TerrainBreaklineHeights`, `BreaklineError`); no-data cells are omitted.
+- **Height at (x, y) on a TIN:** build a `g3.TriangleQuadtree2d` from its triangles and call `TryGetHeight`; `QueryHeights` returns every surface above the point ([semantics](analysis-and-queries.md#2d-loose-quadtrees-loosequadtree2d--adapters)).
 - **CLI:** `g3cli dgm`, `g3cli dgm_tin` ([g3cli README](../../tools/g3cli/README.md)).
 - **Further reading:** [TERRAIN_DGM_TO_TIN.md](../design/TERRAIN_DGM_TO_TIN.md)
 
