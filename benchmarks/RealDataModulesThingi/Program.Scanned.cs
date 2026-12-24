@@ -30,12 +30,6 @@ static partial class Program
         }
         var repair = new MeshRobustRepair(new DMesh3(mesh));
         var sw = Stopwatch.StartNew();
-        if (mesh.TriangleCount != 24) {     // probe of #3654: only files that store triangles twice, facing the same way
-            var copy = new DMesh3(mesh);
-            int same = MeshRobustRepair.ProbeSameWay(copy);
-            row["same_way_copies"] = same;
-            if (same == 0) { refused = "no copies"; skipped = true; return; }
-        }
         bool ok = repair.Apply();
         double s = sw.Elapsed.TotalSeconds;
         row["apply"] = ok; row["apply_s"] = s;
@@ -50,12 +44,27 @@ static partial class Program
         row["dropped"] = repair.RepeatedTrianglesDropped; row["second_reading"] = repair.UsedFullReading; row["losses"] = repair.ResultLosses.ToString(); row["lost_share"] = repair.LostSurfaceShare;
         row["mb"] = Process.GetCurrentProcess().PeakWorkingSet64 >> 20;
         if (result != null) { row["hash"] = HashOf(result); ShapeJudge.Run(mesh, result, row); }
+        int copies = MeshRobustRepair.ProbeSameWay(new DMesh3(mesh)), sharp = MeshPostRepairCleanup.ProbeSharp;
+        row["same_way_copies"] = copies; row["sharp"] = sharp;
+        if (copies + sharp > 0) {       // (else both are the same) before: copies kept, sharp edges flipped; then each fix alone
+            Before("before", mesh, true, true);
+            if (copies > 0 && sharp > 0) { Before("only_copies_fix", mesh, false, true); Before("only_sharp_fix", mesh, true, false); }
+        }
         if (s > 20) Defect("apply_over_20s", s);
         if (!ok) { refused = string.IsNullOrEmpty(repair.ResultReason) ? "apply false" : repair.ResultReason; return; }
         if (result == null || result.TriangleCount == 0) { Defect("result_empty", 1); return; }
         string notClean = MeshRobustRepair.NotCleanReason(result, true);
         if (!string.IsNullOrEmpty(notClean)) { row["not_clean"] = Head(notClean); Defect("apply_true_not_clean", 1); }
         row["vol_out"] = MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex).x;
+    }
+
+    static void Before(string name, DMesh3 mesh, bool keepCopies, bool flipSharp)
+    {
+        MeshRobustRepair.KeepRepeatsForTests = keepCopies; MeshPostRepairCleanup.ProbeFlipSharp = flipSharp;
+        var r = new MeshRobustRepair(new DMesh3(mesh)); var o = new Dictionary<string, object>();
+        o["apply"] = r.Apply(); o["path"] = r.ResultPath.ToString(); o["reason"] = Head(r.ResultReason); o["losses"] = r.ResultLosses.ToString(); o["lost_share"] = r.LostSurfaceShare; o["hash"] = HashOf(r.Mesh);
+        ShapeJudge.Run(mesh, r.Mesh, o);
+        foreach (var kv in o) row[name + "." + kv.Key] = kv.Value;
     }
 
     static string HashOf(DMesh3 m)

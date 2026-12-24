@@ -56,7 +56,7 @@ static partial class Program
                 case "reduce_ext": ReduceExt(mesh, diag, seed); break;
                 case "contour": Contour(mesh, diag, seed); break;
                 case "slice2d": Slice2d(mesh, diag, seed); break;
-                case "repair": case "repair_pieces": MeshRobustRepair.KeepRepeatsForTests = module == "repair"; RepairModule(mesh, diag, seed); break;
+                case "repair": case "repair_pieces":  RepairModule(mesh, diag, seed); break;
                 case "alphawrap_frame": AlphaFrame(mesh, diag, seed); break;
                 case "sweep": case "sweep_planes": Sweep(mesh, diag, seed, id); break;
                 case "convex": Convex(mesh); break;

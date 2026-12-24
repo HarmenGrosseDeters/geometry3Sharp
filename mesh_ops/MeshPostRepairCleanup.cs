@@ -268,7 +268,7 @@ namespace gs
                     continue;
                 if (Mesh.GetTriNormal(et.a).Dot(Mesh.GetTriNormal(et.b)) >= foldCos)
                     continue;
-                if (is_sharp_edge(et.a, et.b) == false && try_flip(eid, false))
+                if (probe_sharp(et) == false && try_flip(eid, false))
                     nFixed++;
             }
             FixedFolds += nFixed;
@@ -355,6 +355,8 @@ namespace gs
         // Is the fold between triangles t0 and t1 the sharp edge of a thin wedge (or of a thin gap), and no fault of the surface? Where a triangle is turned over, the
         // surface runs forth, back and forth again: it is folded against its other neighbours too, and the folds bend both ways. Along the edge of a wedge they all
         // bend the same way, and a flip there cuts the wedge off and leaves a small wall. A fold flatter than sqrt(areaEps) bends neither way
+        public static bool ProbeFlipSharp; public static int ProbeSharp;    // (probe only)
+        bool probe_sharp(Index2i et) { if (is_sharp_edge(et.a, et.b) == false) return false; System.Threading.Interlocked.Increment(ref ProbeSharp); return ProbeFlipSharp == false; }
         bool is_sharp_edge(int t0, int t1)
         {
             int bends = 0;
