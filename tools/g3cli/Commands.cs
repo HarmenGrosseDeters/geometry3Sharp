@@ -242,7 +242,8 @@ namespace g3cli
                 if (args.String("method") == "auto") {
                     var repair = new MeshAutoRepair(new DMesh3(mesh));
                     configure(repair);
-                    if (repair.Apply() == false)
+                    // (false also where nothing is left, which the check below says)
+                    if (repair.Apply() == false && repair.Mesh.TriangleCount > 0)
                         throw new CommandException(ResultCodes.OperationFailed, "MeshAutoRepair failed");
                     result = repair.Mesh;
                 } else {
