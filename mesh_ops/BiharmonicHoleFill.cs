@@ -396,6 +396,18 @@ namespace gs
                 }
             }
 
+            // no success with a triangle below the degenerate area of NotCleanReason (#3789): the check above knows only the hole's
+            // own frame. The triangulation of LiepaHoleFill without one, or refuse
+            if (CheckFill && HoleFillDegenerate.Any(Mesh, addedTris.ToArray())) {
+                rollback(addedTris, addedVerts);
+                LiepaHoleFill liepa = new LiepaHoleFill(Mesh, FillLoop);
+                if (liepa.Apply() == false)
+                    return fail("the fill has a degenerate triangle, and no triangulation of the loop replaces it: " + liepa.FailureReason);
+                FillTriangles = liepa.FillTriangles;
+                FillVertices = new int[0];
+                return true;
+            }
+
             FillTriangles = addedTris.ToArray();
             FillVertices = addedVerts.ToArray();
             return true;

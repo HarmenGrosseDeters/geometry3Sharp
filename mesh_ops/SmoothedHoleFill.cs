@@ -198,6 +198,10 @@ namespace gs
                 }
                 AttemptCount = inside.AttemptCount;
                 insideDeclined = true;
+                // no triangulation of the loop without a degenerate triangle (#3789): remeshing the surroundings is no way to fill
+                // such a hole, and with an edge length far below the triangles around it can take millions of triangles
+                if (inside.noCleanTriangulation)
+                    return false;
             }
             Dictionary<int, Vector3f> savedNormals = (guarded && Mesh.HasVertexNormals) ? save_normals_near(useLoop) : null;
             // the unconstrained fill remeshes triangles of the input around the hole, which undo_fill cannot bring back (#1830):
@@ -216,18 +220,27 @@ namespace gs
             // the same lengths again from the triangulation of LiepaHoleFill, then that triangulation as it is (#2749)
             int attempts = !guarded ? 1 : startFromLiepa ? 2 * lengths.Count + 1 : lengths.Count;
             liepaTriangles = null;
-            for (int attempt = 0; attempt < attempts; ++attempt) {
+            noCleanTriangulation = false;
+            var order = new List<int>(attempts);
+            for (int k = 0; k < attempts; ++k) order.Add(k);
+            for (int next = 0; next < order.Count; ++next) {
+                int attempt = order[next];
                 ++AttemptCount;
                 FillTriangles = new int[0];
                 FillVertices = new int[0];
                 bool fromLiepa = attempt >= lengths.Count;
                 int fill_result;
                 if (attempt == 2 * lengths.Count)
-                    fill_result = fill_liepa(useLoop) ? 1 : 0;
+                    fill_result = fill_liepa(useLoop, ConstrainToHoleInterior) ? 1 : 0;
                 else
                     fill_result = fill_once(useLoop, lengths[attempt % lengths.Count], fromLiepa);
-                if (fill_result == 0 && fromLiepa)
-                    break;      // (no such triangulation, for no length: the hole is open again)
+                if (fill_result == 0 && fromLiepa) {
+                    // (no such triangulation, for no length: the hole is open again; the bare one taken early may only have
+                    // found none without a degenerate triangle, so the other lengths still run)
+                    if (attempt == 2 * lengths.Count && next + 1 < order.Count)
+                        continue;
+                    break;
+                }
                 if (fill_result == 0) {
                     if (snapshot != null)
                         RestoreIncomplete = !snapshot.Restore(useLoop, FillTriangles);
@@ -237,7 +250,7 @@ namespace gs
                 }
                 if (fill_result < 0) {
                     // a 3-vertex loop: the one triangle, which no attempt can change; judged as the others are (constrained mode only: #2657)
-                    if (ConstrainToHoleInterior && OffsetDistance <= 0 && fill_cuts_mesh(FillTriangles)) {
+                    if (ConstrainToHoleInterior && OffsetDistance <= 0 && (fill_cuts_mesh(FillTriangles) || HoleFillDegenerate.Any(Mesh, FillTriangles))) {
                         foreach (int tid in FillTriangles)
                             if (Mesh.IsTriangle(tid))
                                 Mesh.RemoveTriangle(tid, true, false);
@@ -249,7 +262,15 @@ namespace gs
                     return true;
                 }
                 bool sound = (guarded && mendSlivers) ? mend_and_check(FillTriangles) : FillIsSound(Mesh, FillTriangles);
-                if (sound && (declineSlivers == false || HasSliver(Mesh, FillTriangles) == false)) {
+                // the fill inside the hole has no triangle below the degenerate area of NotCleanReason (#3789)
+                bool degenerate = guarded && sound && HoleFillDegenerate.Any(Mesh, FillTriangles);
+                if (degenerate) {
+                    // the bare triangulation without such a triangle next: the other lengths change little about it, and on a
+                    // narrow hole their remeshing can make hundreds of thousands of triangles
+                    int bare = order.IndexOf(2 * lengths.Count, next + 1);
+                    if (bare > next + 1) { order.RemoveAt(bare); order.Insert(next + 1, 2 * lengths.Count); }
+                }
+                if (sound && !degenerate && (declineSlivers == false || HasSliver(Mesh, FillTriangles) == false)) {
                     if (snapshot != null) {
                         double change = guard_change();
                         if (!double.IsNaN(change)) VolumeChange = change;
@@ -289,6 +310,9 @@ namespace gs
             FillVertices = new int[0];
             return false;
         }
+
+        // Apply() with ConstrainToHoleInterior: every triangulation of the loop has a triangle below the degenerate area
+        bool noCleanTriangulation;
 
         // the fill inside the hole was tried first and is not possible: no second try from the guard or the fallback
         bool insideDeclined;
@@ -753,7 +777,7 @@ namespace gs
         List<Index3i> liepaTriangles;       // (of the hole of this Apply(): made once, it is the same for every attempt)
 
         // fill the hole with the triangulation of LiepaHoleFill; it is not checked here but after the attempt, like every other fill
-        bool fill_liepa(EdgeLoop useLoop)
+        bool fill_liepa(EdgeLoop useLoop, bool avoidDegenerate = false)
         {
             if (liepaTriangles == null) {
                 LiepaHoleFill liepa = new LiepaHoleFill(Mesh, useLoop) { CheckFill = false };
@@ -768,6 +792,19 @@ namespace gs
                 for (int i = 0; i < FillTriangles.Length; ++i)
                     FillTriangles[i] = Mesh.AppendTriangle(liepaTriangles[i], gid);     // (the hole is as it was when the first call added them)
             }
+            if (avoidDegenerate == false || HoleFillDegenerate.Any(Mesh, FillTriangles) == false)
+                return true;
+            // as the bare fill, the best triangulation without a degenerate triangle (#3789)
+            foreach (int tid in FillTriangles)
+                if (Mesh.IsTriangle(tid))
+                    Mesh.RemoveTriangle(tid, false, false);
+            LiepaHoleFill clean = new LiepaHoleFill(Mesh, useLoop) { CheckFill = false, AvoidDegenerate = true };
+            if (clean.Apply() == false) {
+                noCleanTriangulation |= clean.FailureReason == LiepaHoleFill.NoCleanTriangulation;
+                FillTriangles = new int[0];
+                return false;
+            }
+            FillTriangles = clean.FillTriangles;
             return true;
         }
 

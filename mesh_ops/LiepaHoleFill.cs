@@ -79,6 +79,12 @@ namespace gs
          *  Outputs
          */
 
+        internal const string NoCleanTriangulation = "every triangulation of the loop has a degenerate triangle";
+        // MeshAutoRepair: any triangulation, it cleans up later
+        internal bool AllowDegenerate;
+        // avoid degenerate triangles also with CheckFill off (the last attempt of SmoothedHoleFill, which checks the fill itself)
+        internal bool AvoidDegenerate;
+
         /// <summary> the new triangles (ids in Mesh) after a successful Apply(), otherwise empty </summary>
         public int[] FillTriangles = new int[0];
         /// <summary> the largest dihedral angle of the chosen triangulation in radians, including the loop edges (NaN before Apply()) </summary>
@@ -96,10 +102,27 @@ namespace gs
         /// <summary>
         /// Fill the hole. Afterwards the loop edges are interior edges and FillTriangles holds the new triangles.
         /// </summary>
+        /// <remarks>With CheckFill, no new triangle has an area below the degenerate area of MeshRobustRepair.NotCleanReason
+        /// (1e-12 of the squared diagonal of the mesh): where the best triangulation has one, the best one without is taken,
+        /// and Apply() is false where every triangulation has one.</remarks>
         /// <returns>false if the loop is not a simple, boundary-oriented boundary loop, too long, has no valid
         /// triangulation, the triangles could not be added, or the check failed (existing triangles and vertices are
         /// then unchanged); true otherwise</returns>
         public bool Apply()
+        {
+            if (AllowDegenerate || (CheckFill == false && AvoidDegenerate == false))
+                return apply(false);
+            // the triangulation as always; only where it has a degenerate triangle, again without such triangles
+            // (so a fill that had none is what it was)
+            if (apply(false) == false)
+                return false;
+            if (HoleFillDegenerate.Any(Mesh, FillTriangles) == false)
+                return true;
+            remove(new List<int>(FillTriangles));
+            return apply(true);
+        }
+
+        bool apply(bool avoidDegenerate)
         {
             FillTriangles = new int[0];
             FailureReason = "";
@@ -168,7 +191,8 @@ namespace gs
 
             OldTriangleGrid old = AvoidMeshIntersections ? OldTriangleGrid.TryBuild(Mesh, V) : null;
             OldTriangleGrid gridUsed = old;
-            bool skippedCandidate = false;
+            bool skippedCandidate = false, skippedDegenerate = false;
+            HoleFillDegenerate degenerate = avoidDegenerate ? HoleFillDegenerate.Of(Mesh) : default(HoleFillDegenerate);
 
             for (int d = 2; d < n; ++d) {
                 for (int i = 0; i + d < n; ++i) {
@@ -202,6 +226,10 @@ namespace gs
                         // edge) that rounding decides its normal: collinear loop vertices are skipped in every frame
                         if (!(len2 > ThinTolerance * ThinTolerance * emax * emax) || double.IsInfinity(len2) || double.IsInfinity(emax))
                             continue;
+                        if (avoidDegenerate && degenerate.Below(Mesh.GetVertex(V[i]), Mesh.GetVertex(V[j]), Mesh.GetVertex(V[m]))) {
+                            skippedDegenerate = true;
+                            continue;
+                        }
                         double len = Math.Sqrt(len2);
                         double areaScaled = 0.5 * len;
                         double shape = emax / areaScaled;
@@ -238,7 +266,8 @@ namespace gs
             if (gridUsed != null) AvoidanceWork = gridUsed.Work;
             int top = 0 * n + (n - 1);
             if (choice[top] < 0)
-                return fail(skippedCandidate ? "the fill intersects the mesh or folds over the loop" : "no valid triangulation of the loop");
+                return fail(skippedCandidate ? "the fill intersects the mesh or folds over the loop" :
+                    skippedDegenerate ? NoCleanTriangulation : "no valid triangulation of the loop");
 
             // collect the triangles of the optimum
             List<Index3i> tris = new List<Index3i>(n - 2);

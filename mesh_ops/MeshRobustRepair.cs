@@ -6137,7 +6137,7 @@ namespace gs
         // s * (p - q), exact for a power of two s unless subnormal: the difference first (it cannot overflow where the
         // scaled coordinates would, a tiny extent far from the origin), or, where the difference overflows (an extent
         // above 2^1024), the difference of the scaled coordinates
-        static Vector3d scaled_difference(Vector3d p, Vector3d q, double s)
+        internal static Vector3d scaled_difference(Vector3d p, Vector3d q, double s)
         {
             Vector3d d = p - q;
             if (Math.Abs(d.x) <= double.MaxValue && Math.Abs(d.y) <= double.MaxValue && Math.Abs(d.z) <= double.MaxValue)

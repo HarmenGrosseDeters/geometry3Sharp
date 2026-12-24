@@ -501,7 +501,7 @@ namespace gs
 					filled = filler.Fill();
 				} else if ( loop.VertexCount == 4 ) {
 					if (HoleFillMode == HoleFillModes.Liepa)
-						filled = new LiepaHoleFill(Mesh, loop).Apply();
+						filled = new LiepaHoleFill(Mesh, loop) { AllowDegenerate = true }.Apply();   // (unchanged behaviour, #3789)
 					if (filled == false) {
 						MinimalHoleFill filler = new MinimalHoleFill(Mesh, loop) { CheckFill = false };   // (unchanged behaviour, #2657)
 						filled = filler.Apply();
@@ -541,7 +541,7 @@ namespace gs
                 if (HoleFillMode == HoleFillModes.Smoothed && loop.VertexCount > 4)
                     filled = smoothed_fill(loop);
                 else if (HoleFillMode == HoleFillModes.Liepa && loop.VertexCount >= 4)
-                    filled = new LiepaHoleFill(Mesh, loop).Apply();
+                    filled = new LiepaHoleFill(Mesh, loop) { AllowDegenerate = true }.Apply();   // (unchanged behaviour, #3789)
                 if (filled == false) {
                     MinimalHoleFill filler = new MinimalHoleFill(Mesh, loop) { CheckFill = false };   // (unchanged behaviour, #2657)
                     filled = filler.Apply();
