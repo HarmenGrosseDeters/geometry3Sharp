@@ -22,10 +22,32 @@ namespace g3
         public HashSet<int> InsertedPolygonEdges;
         public MeshFaceSelection InteriorTriangles;
 
+        // Vertices closer than the insertion's merge distance (1e-6 of the ring's size) become one mesh vertex.
+        static void require_ring(Polygon2d polygon, string ring)
+        {
+            AxisAlignedBox2d bounds = polygon.VertexCount > 0 ? polygon.GetBounds() : AxisAlignedBox2d.Zero;
+            double size = bounds.MaxDim > 0 && !double.IsInfinity(bounds.MaxDim) ? bounds.MaxDim : 1;
+            double merge = 100 * MathUtil.ZeroTolerance * size;
+            var different = new List<Vector2d>(3);
+            for (int i = 0; i < polygon.VertexCount && different.Count < 3; ++i) {
+                Vector2d v = polygon[i];
+                if (different.TrueForAll(w => v.Distance(w) > merge))
+                    different.Add(v);
+            }
+            if (different.Count < 3)
+                throw new Exception("MeshInsertPolygon: " + ring + " has fewer than three different vertices");
+        }
+
         public bool Insert()
         {
+            // before the mesh is touched
+            require_ring(Polygon.Outer, "the outer ring");
+            for (int hi = 0; hi < Polygon.Holes.Count; ++hi)
+                require_ring(Polygon.Holes[hi], "hole " + hi);
+
             OuterInsert = new MeshInsertUVPolyCurve(Mesh, Polygon.Outer);
-            Util.gDevAssert(OuterInsert.Validate() == ValidationStatus.Ok);
+            // (a repeated vertex reports NearDenegerateInputGeometry, and Apply() takes it)
+            Util.gDevAssert(OuterInsert.Validate() != ValidationStatus.NearDegenerateMeshEdges);
             bool outerApplyOK = OuterInsert.Apply();
             if (outerApplyOK == false || OuterInsert.Loops.Count == 0)
                 return false;
@@ -35,7 +57,7 @@ namespace g3
             HoleInserts = new List<MeshInsertUVPolyCurve>(Polygon.Holes.Count);
             for (int hi = 0; hi < Polygon.Holes.Count; ++hi) {
                 MeshInsertUVPolyCurve insert = new MeshInsertUVPolyCurve(Mesh, Polygon.Holes[hi]);
-                Util.gDevAssert(insert.Validate() == ValidationStatus.Ok);
+                Util.gDevAssert(insert.Validate() != ValidationStatus.NearDegenerateMeshEdges);
                 insert.Apply();
                 if (SimplifyInsertion)
                     insert.Simplify();

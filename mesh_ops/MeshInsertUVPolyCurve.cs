@@ -230,7 +230,9 @@ namespace g3
                     int vid = insert_corner_from_bary(i, contain_tid, bary, 0.01, 100 * spatialEpsilon, normalizationEpsilon, out is_existing_v);
                     if (vid >= 0) {
                         CurveVertices[i] = vid;
-                        if (is_existing_v)
+                        // a ring's repeated vertex is no vertex the mesh had before, and must not count as one
+                        bool repeats = IsLoop && ((i > 0 && vid == CurveVertices[i - 1]) || (i == Curve.VertexCount - 1 && vid == CurveVertices[0]));
+                        if (is_existing_v && !repeats)
                             MeshVertsOnCurve.Add(vid);
                         inserted = true;
                     } 
@@ -384,6 +386,11 @@ namespace g3
 
                 int i0_vid = CurveVertices[i0];
                 int i1_vid = CurveVertices[i1];
+
+                // A ring's vertex repeated in a row (or first == last) leaves a segment of length zero. It has no direction,
+                // so every mesh vertex would count as on it and every edge as cut.
+                if (IsLoop && i0_vid == i1_vid)
+                    continue;
 
                 // If these vertices are already connected by an edge, we can just continue.
                 int existing_edge = Mesh.FindEdge(i0_vid, i1_vid);
