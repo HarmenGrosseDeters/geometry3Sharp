@@ -280,8 +280,8 @@ namespace g3 {
                     return false;
             }
             gridChangedTris.Clear(); gridNewIds.Clear(); gridNewTris.Clear();
-            foreach (int tid in mesh.VtxTrianglesItr(a)) gridChangedTris.Add(tid);
-            foreach (int tid in mesh.VtxTrianglesItr(b)) gridChangedTris.Add(tid);
+            foreach (int tid in mesh.VtxTrianglesFast(a)) gridChangedTris.Add(tid);
+            foreach (int tid in mesh.VtxTrianglesFast(b)) gridChangedTris.Add(tid);
             foreach (int tid in gridChangedTris) {
                 Index3i t = mesh.GetTriangle(tid);
                 bool hasA = t.a == a || t.b == a || t.c == a, hasB = t.a == b || t.b == b || t.c == b;
@@ -364,7 +364,7 @@ namespace g3 {
             if (mesh.GetVertex(vNew) == vMid)
                 return;     // the new triangles lie in the old ones
             gridChangedTris.Clear(); gridNewIds.Clear(); gridNewTris.Clear();
-            foreach (int tid in mesh.VtxTrianglesItr(vNew)) {
+            foreach (int tid in mesh.VtxTrianglesFast(vNew)) {
                 gridChangedTris.Add(tid);
                 Index3i t = mesh.GetTriangle(tid);
                 add_new_triangle(t, mesh.GetVertex(t.a), mesh.GetVertex(t.b), mesh.GetVertex(t.c));
@@ -432,7 +432,7 @@ namespace g3 {
             }
             ensure_triangle_grid();     // after the first reverts: the later rounds use it
             foreach (int vid in revert)
-                foreach (int tid in mesh.VtxTrianglesItr(vid))
+                foreach (int tid in mesh.VtxTrianglesFast(vid))
                     dirty.Add(tid);
             while (dirty.Count > 0) {
                 revert.Clear();
@@ -479,7 +479,7 @@ namespace g3 {
                 }
                 foreach (int vid in revert) {
                     update_triangle_grid_around(vid);
-                    foreach (int tid in mesh.VtxTrianglesItr(vid))
+                    foreach (int tid in mesh.VtxTrianglesFast(vid))
                         dirty.Add(tid);
                 }
             }

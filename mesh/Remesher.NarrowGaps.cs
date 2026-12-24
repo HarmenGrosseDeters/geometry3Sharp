@@ -332,9 +332,14 @@ namespace g3
                 if (t.a == other || t.b == other || t.c == other)
                     continue;
                 Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
-                Vector3d before = by_largest_component((b - a).Cross(c - a));
+                Vector3d before = (b - a).Cross(c - a);
                 if (t.a == v) a = p; else if (t.b == v) b = p; else c = p;
-                Vector3d after = by_largest_component((b - a).Cross(c - a));
+                Vector3d after = (b - a).Cross(c - a);
+                // (clearly below the bound, without a square root)
+                double dot = before.Dot(after), l2 = before.LengthSquared * after.LengthSquared;
+                if (dot > 0 && l2 > 1e-200 && l2 < 1e200 && dot * dot > 0.8831 * l2)
+                    continue;
+                before = by_largest_component(before); after = by_largest_component(after);
                 if (before.Dot(after) < CosMaxCollapseTurn * before.Length * after.Length)
                     return true;
             }

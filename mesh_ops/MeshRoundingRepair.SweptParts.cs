@@ -430,13 +430,14 @@ namespace g3
         // the removed and the added triangles have the same border, by position (not so for an edit at the rim of an open sheet: nothing is enclosed there)
         bool swept_space_is_bounded()
         {
-            var edges = new Dictionary<KeyValuePair<Vector3d, Vector3d>, int>();
+            // (a tuple: the default hash of a KeyValuePair reads its first position only, and all edges at it would collide)
+            var edges = new Dictionary<(Vector3d, Vector3d), int>();
             void count(Vector3d a, Vector3d b, int sign)
             {
                 int c = compare_positions(a, b);
                 if (c == 0)
                     return;
-                var k = c < 0 ? new KeyValuePair<Vector3d, Vector3d>(a, b) : new KeyValuePair<Vector3d, Vector3d>(b, a);
+                var k = c < 0 ? (a, b) : (b, a);
                 int n;
                 edges.TryGetValue(k, out n);
                 edges[k] = n + (c < 0 ? sign : -sign);
