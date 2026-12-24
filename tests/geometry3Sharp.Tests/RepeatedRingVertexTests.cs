@@ -133,6 +133,23 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // The rules for repeats let these finish with a wrong area (before them they stopped with an error): the repeated
+        // corner of the first outer ring loses 4% of the area, the near-repeat in the second almost all of it.
+        [Fact]
+        public void RepeatThatGivesAWrongArea_IsRefused()
+        {
+            Vector2d[] exact = Ring(1.7462299097078962, 103.5207345190089, -48.25377009029211, 58.52073451900889,
+                55.49622990970789, -6.47926548099111, 55.49622990970789, -6.47926548099111);
+            Vector2d[] hole = Ring(44.673932008285895, 29.37845910753083, 58.41876696231324, 37.09542084472081,
+                43.65136385264748, 45.21041271522985, 37.84820268746134, 43.21142457531326);
+            Vector2d[] near = Ring(-5.979667998432394, 2.1149337207565995, -4.009574373503805, -3.316975935051798,
+                -2.6357504220808705, -6.584768722477987, 6.526110233105505, -4.131795444396926, 5.523522147049842, 1.855584001382284,
+                2.4264225371613515, 5.760465534104731, 2.425423112048941, 5.760431630643495, -0.3690891796246678, 6.105865595181971,
+                -5.979858237461382, 2.113951982954613);
+            Assert.Contains("do not cover the area", Assert.Throws<Exception>(() => Mesh(exact, hole)).Message);
+            Assert.Contains("do not cover the area", Assert.Throws<Exception>(() => Mesh(near, Ring(2, 0))).Message);
+        }
+
         static readonly Vector2d[][] Degenerate = {
             Ring(), Ring(1, 1), Ring(1, 1, 1, 1, 1, 1), Ring(1, 1, 2, 2), Ring(1, 1, 2, 2, 1, 1), Ring(1, 1, 1, 1, 2, 2, 2, 2)
         };

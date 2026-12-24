@@ -198,6 +198,7 @@ namespace g3
             };
 
             CurveVertices = new int[Curve.VertexCount];
+            UsedRepeatRule = false;
             for ( int i = 0; i < Curve.VertexCount; ++i ) {
                 Vector2d vInsert = Curve[i];
                 bool inserted = false;
@@ -232,6 +233,7 @@ namespace g3
                         CurveVertices[i] = vid;
                         // a ring's repeated vertex is no vertex the mesh had before, and must not count as one
                         bool repeats = IsLoop && i > 0 && (vid == CurveVertices[i - 1] || (i == Curve.VertexCount - 1 && vid == CurveVertices[0]));
+                        UsedRepeatRule |= repeats;
                         if (is_existing_v && !repeats)
                             MeshVertsOnCurve.Add(vid);
                         inserted = true;
@@ -342,6 +344,11 @@ namespace g3
         
 
 
+        /// <summary>
+        /// True if the last insertion met a repeated or merged vertex of the curve, so that the result needs a check
+        /// </summary>
+        internal bool UsedRepeatRule;
+
         public virtual bool Apply()
 		{
             HashSet<int> OnCurveVerts = new HashSet<int>();     // original vertices that were epsilon-coincident w/ curve vertices
@@ -389,8 +396,10 @@ namespace g3
 
                 // A ring's vertex repeated in a row (or first == last) leaves a segment of length zero. It has no direction,
                 // so every mesh vertex would count as on it and every edge as cut.
-                if (IsLoop && i0_vid == i1_vid)
+                if (IsLoop && i0_vid == i1_vid) {
+                    UsedRepeatRule = true;
                     continue;
+                }
 
                 // If these vertices are already connected by an edge, we can just continue.
                 int existing_edge = Mesh.FindEdge(i0_vid, i1_vid);
@@ -464,12 +473,19 @@ namespace g3
                     // need that to catch the edges we split in the poke?
                     // (an end of the segment is on it by definition, also where a near-repeat snapped to a vertex up to the
                     // merge distance away, beyond the end of the segment as given)
+                    bool in_segment(int v) {
+                        if (OnCurveVerts.Contains(v) || Math.Abs(seg.Project(PointF(v))) < (seg.Extent + segmentEpsilon))
+                            return true;
+                        bool is_end = v == i0_vid || v == i1_vid;
+                        UsedRepeatRule |= is_end;
+                        return is_end;
+                    }
                     bool eva_in_segment = false;
                     if ( eva_sign == 0 ) 
-                        eva_in_segment = ev.a == i0_vid || ev.a == i1_vid || OnCurveVerts.Contains(ev.a) || Math.Abs(seg.Project(PointF(ev.a))) < (seg.Extent + segmentEpsilon);
+                        eva_in_segment = in_segment(ev.a);
                     bool evb_in_segment = false;
                     if (evb_sign == 0)
-                        evb_in_segment = ev.b == i0_vid || ev.b == i1_vid || OnCurveVerts.Contains(ev.b) || Math.Abs(seg.Project(PointF(ev.b))) < (seg.Extent + segmentEpsilon);
+                        evb_in_segment = in_segment(ev.b);
 
                     // If one or both vertices are on-segment, we have special case.
                     // If just one vertex is on the segment, we can skip this edge.

@@ -111,7 +111,50 @@ namespace g3
             InteriorTriangles = new MeshFaceSelection(Mesh);
             InteriorTriangles.FloodFill(seed_tri, null, (eid) => { return InsertedPolygonEdges.Contains(eid) == false; });
 
+            // The rules for repeated vertices let insertions finish that stopped with an error before them, and some of
+            // those come out wrong. Such a result is checked, so that the caller gets an error and not a wrong mesh.
+            if (used_repeat_rule() && encloses_polygon_area() == false)
+                throw new Exception("MeshInsertPolygon: the triangles do not cover the area of the polygon");
+
             return true;
+        }
+
+
+        bool used_repeat_rule()
+        {
+            if (OuterInsert.UsedRepeatRule)
+                return true;
+            for (int hi = 0; hi < HoleInserts.Count; ++hi) {
+                if (HoleInserts[hi].UsedRepeatRule || is_ring(Polygon.Holes[hi]) == false)
+                    return true;
+            }
+            return false;
+        }
+
+
+        // The area of InteriorTriangles is the outer ring's less the holes', within 1e-4 of the outer ring's.
+        bool encloses_polygon_area()
+        {
+            double outer = unsigned_area(Polygon.Outer);
+            double expected = outer;
+            for (int hi = 0; hi < Polygon.Holes.Count; ++hi) {
+                if (is_ring(Polygon.Holes[hi]))
+                    expected -= unsigned_area(Polygon.Holes[hi]);
+            }
+            double area = 0;
+            foreach (int tid in InteriorTriangles)
+                area += Mesh.GetTriArea(tid);
+            // written so that a NaN does not pass
+            return Math.Abs(area - expected) <= 1e-4 * outer;
+        }
+
+        // (relative to the first vertex: Polygon2d.SignedArea loses the digits of a small ring far from the origin)
+        static double unsigned_area(Polygon2d ring)
+        {
+            double doubled = 0;
+            for (int i = 1; i + 1 < ring.VertexCount; ++i)
+                doubled += (ring[i] - ring[0]).Cross(ring[i + 1] - ring[0]);
+            return 0.5 * Math.Abs(doubled);
         }
 
     }
