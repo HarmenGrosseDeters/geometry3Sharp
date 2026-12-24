@@ -108,6 +108,7 @@ namespace gs
                     continue;
                 DoubledPartChambers chambers = body.Count > 1 ? ChambersOf(body, groups, edges, points, face) : null;
                 if (chambers != null) {
+                    double[] sided = SidedShares(chambers, body, groups, points, face, given < 0 ? -1 : 1, out double[] ofAll);
                     for (int c = 0; c < chambers.Count; ++c) {
                         if (chambers.IsSolid(c, Flat) == false)
                             continue;
@@ -128,11 +129,14 @@ namespace gs
                         if (cancelling == 0 || IsEmpty(solid, groups, points, given_at.Value) == false)
                             continue;
                         // (the rest of the walls belongs to solids that are stored once and touch this one. A flat lid over a pocket is never more than half of the walls around it. Below that it
-                        // can be a pocket with a lid, or a hollow space with a partition that is seen from both sides: the file does not say, and where such walls are next to nothing it is a room)
-                        if (cancelling > 0.5 * chambers.Area[c]) {
+                        // can be a pocket with a lid: the file does not say, and where such walls are next to nothing it is a room. Partitions between closed spaces say nothing, because the walls
+                        // that hollow cells share have both sides too: so the walls at the outside of them have to say the same)
+                        if (cancelling > 0.5 * chambers.Area[c] && sided[c] > 0.5) {
                             solids.Add(solid);
                             solid.Enclosed = enclosed;
-                        } else if (cancelling > UnclearShare * chambers.Area[c])
+                            // (solids side by side, or hollow cells behind the skin of a body, whose outer walls cancel with the skin: the same triangles)
+                            found.Unclear |= ofAll[c] < 1 - 1e-9;
+                        } else if (cancelling > UnclearShare * chambers.Area[c] && sided[c] > UnclearShare)
                             found.Unclear = true;
                     }
                     var beside = new HashSet<Patch>();
@@ -349,6 +353,56 @@ namespace gs
                 chambers.Add(k, volume, body[k].Area);
             }
             return chambers;
+        }
+
+        // for each chamber: the share of its walls that speak for a solid: they are there with both sides, or once and face out of it (with -1: into it, in a file that is inside out as a whole).
+        // Without the partitions between two chambers. A wall that a solid stored once shares with one with both sides counts as such (it is there three times). A chamber with partitions only has
+        // the share of all the chambers that hang together with it over partitions (ofAll)
+        static double[] SidedShares(DoubledPartChambers chambers, List<Patch> body, List<Group> groups, List<Vector3d> points, int[] face, int with, out double[] ofAll)
+        {
+            int n = chambers.Count;
+            var next = new int[n];
+            for (int c = 0; c < n; ++c)
+                next[c] = c;
+            int root(int c) { while (next[c] != c) c = next[c] = next[next[c]]; return c; }
+            double[] both = new double[n], walls = new double[n], bothOfAll = new double[n], wallsOfAll = new double[n];
+            for (int k = 0; k < body.Count; ++k) {
+                int b = chambers.Behind[k], f = chambers.InFront[k];
+                if (b == f)
+                    continue;
+                bool solidB = chambers.IsSolid(b, Flat), solidF = chambers.IsSolid(f, Flat);
+                if (solidB && solidF && Cancels(body[k], groups)) {
+                    next[root(b)] = root(f);
+                    continue;
+                }
+                double all = 0, sidedB = 0, sidedF = 0;
+                foreach (int i in body[k].Triangles) {
+                    Index3i t = groups[i].Corners;
+                    double area = (points[t.b] - points[t.a]).Cross(points[t.c] - points[t.a]).Length / 2;
+                    all += area;
+                    bool sided = groups[i].Copies.Exists(x => x >= 0) && groups[i].Copies.Exists(x => x < 0);
+                    // (behind: on the side that the face of the patch looks away from)
+                    int net = groups[i].Net * face[i] * with;
+                    sidedB += sided || net > 0 ? area : 0;
+                    sidedF += sided || net < 0 ? area : 0;
+                }
+                both[b] += sidedB;
+                both[f] += sidedF;
+                walls[b] += all;
+                walls[f] += all;
+            }
+            for (int c = 0; c < n; ++c)
+                if (chambers.IsSolid(c, Flat)) {
+                    bothOfAll[root(c)] += both[c];
+                    wallsOfAll[root(c)] += walls[c];
+                }
+            var share = new double[n];
+            ofAll = new double[n];
+            for (int c = 0; c < n; ++c) {
+                ofAll[c] = wallsOfAll[root(c)] > 0 ? bothOfAll[root(c)] / wallsOfAll[root(c)] : 1;
+                share[c] = walls[c] > 0 ? both[c] / walls[c] : ofAll[c];
+            }
+            return share;
         }
 
         // a point close to the middle of a triangle, on the side of its normal (side 1) or on the other one (-1)
