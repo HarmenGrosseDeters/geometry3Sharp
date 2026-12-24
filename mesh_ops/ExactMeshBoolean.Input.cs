@@ -377,6 +377,9 @@ namespace g3
                     triangleOf[arr.Triangles[ti].Tid] = ti;
                 if (seen == null)
                     seen = new bool[arr.PointCount];
+                // (#3775) the triangles of cancelled groups that share one ray, and the winding number that ray found
+                int[] patch = p.ComponentStart.Length - 1 >= CancelledPatchMinComponents && NoCancelledPatches == false ? cancelled_patches(m) : null;
+                Dictionary<int, int> patchChi = patch == null ? null : new Dictionary<int, int>();
                 for (int c = 0; c + 1 < p.ComponentStart.Length; ++c) {
                     if (Cancellation.IsCancellationRequested)
                         return count;
@@ -384,14 +387,19 @@ namespace g3
                     if (chosen < 0)
                         continue;
                     int chi;
-                    try {
-                        CountRayObserverForTests?.Invoke(chosen);
-                        chi = front_of_triangle(m, chosen);
-                    } catch (InvalidOperationException) {
-                        // (no ray found in 200 attempts: the report must not fail the boolean, but it must not hide the component
-                        // either; InsideOutUndecided)
-                        InsideOutUndecided++;
-                        continue;
+                    int shared = patch == null ? -1 : patch[chosen];
+                    if (shared < 0 || patchChi.TryGetValue(shared, out chi) == false) {
+                        try {
+                            CountRayObserverForTests?.Invoke(chosen);
+                            chi = front_of_triangle(m, chosen);
+                        } catch (InvalidOperationException) {
+                            // (no ray found in 200 attempts: the report must not fail the boolean, but it must not hide the component
+                            // either; InsideOutUndecided)
+                            InsideOutUndecided++;
+                            continue;
+                        }
+                        if (shared >= 0)
+                            patchChi[shared] = chi;
                     }
                     if (chi < 0 && (chi & 1) != 0) {
                         count++;
@@ -400,6 +408,105 @@ namespace g3
                 }
             }
             return count;
+        }
+
+        // below this number of components each casts its own ray: finding the groups costs more than it saves
+        internal const int CancelledPatchMinComponents = 32;
+        // for tests: count_inside_out casts a ray for every component, as before #3775
+        internal bool NoCancelledPatches;
+
+        // Per triangle of arr: the patch of mesh m it lies in, or -1; null if the mesh has none (#3775). A group is the
+        // triangles of the mesh with the same three corners; it is cancelled where their signed weights add up to 0, so that
+        // it adds nothing to any winding number off its own triangle. R, the other triangles with an area, is then closed and
+        // has the winding numbers of the mesh. A cancelled group is free if every triangle of R is proven to have no point of it
+        // (its box, or a separating axis: TriangleSeparatingAxes). Free groups with a common corner are one patch: the way from
+        // centroid to corner to centroid stays on their two triangles,
+        // away from R, so the winding number is the same all along it and one ray answers for every triangle of the patch
+        // (front_crossings skips every triangle whose plane holds the ray's start, so the group itself is not counted)
+        [MethodImpl(JitHints.Optimize)]
+        int[] cancelled_patches(int m)
+        {
+            List<int> tris = arr.MeshTriangles[m];
+            var group = new Dictionary<Index3i, int>(tris.Count);
+            var keys = new List<Index3i>();
+            var net = new List<long>();
+            var groupOf = new int[tris.Count];
+            for (int k = 0; k < tris.Count; ++k) {
+                ExactMeshArrangement.InputTriangle u = arr.Triangles[tris[k]];
+                groupOf[k] = -1;
+                if (u.Degenerate)
+                    continue;
+                Index3i c = u.Corners;
+                int a = arr.Canonical(c.a), b = arr.Canonical(c.b), d = arr.Canonical(c.c), sign = 1, t;
+                if (a > b) { t = a; a = b; b = t; sign = -sign; }
+                if (b > d) { t = b; b = d; d = t; sign = -sign; }
+                if (a > b) { t = a; a = b; b = t; sign = -sign; }
+                var key = new Index3i(a, b, d);
+                if (group.TryGetValue(key, out int g) == false) {
+                    group.Add(key, g = net.Count);
+                    keys.Add(key);
+                    net.Add(0);
+                }
+                net[g] += sign * arr.WeightOf(tris[k]);
+                groupOf[k] = g;
+            }
+            var free = new bool[net.Count];
+            bool any = false;
+            for (int g = 0; g < free.Length; ++g)
+                any |= free[g] = net[g] == 0;
+            if (any == false)
+                return null;
+            // a triangle of R takes freedom from every group that it is not proven apart from (the box first, then a separating axis)
+            var hits = new List<int>();
+            double[] axes = new double[TriangleSeparatingAxes.Stride], axesOfHit = new double[TriangleSeparatingAxes.Stride];
+            TriangleBoxTree tree = arr.Trees[m];
+            for (int k = 0; k < tris.Count; ++k) {
+                if (groupOf[k] < 0 || net[groupOf[k]] == 0)
+                    continue;
+                hits.Clear();
+                tree.Query(arr.InputBox(tris[k]), hits);
+                ExactMeshArrangement.InputTriangle r = arr.Triangles[tris[k]];
+                TriangleSeparatingAxes.Compute(r.V0, r.V1, r.V2, axes, 0);
+                foreach (int h in hits) {
+                    int g = groupOf[h];
+                    if (g < 0 || free[g] == false)
+                        continue;
+                    ExactMeshArrangement.InputTriangle u = arr.Triangles[tris[h]];
+                    if (TriangleSeparatingAxes.Apart(axes, 0, u.V0, u.V1, u.V2))
+                        continue;
+                    TriangleSeparatingAxes.Compute(u.V0, u.V1, u.V2, axesOfHit, 0);
+                    free[g] = TriangleSeparatingAxes.Apart(axesOfHit, 0, r.V0, r.V1, r.V2);
+                }
+            }
+            // union of the free groups over their corners
+            var parent = new int[net.Count];
+            for (int g = 0; g < parent.Length; ++g)
+                parent[g] = g;
+            var atPoint = new Dictionary<int, int>();
+            for (int g = 0; g < keys.Count; ++g) {
+                if (free[g] == false)
+                    continue;
+                for (int j = 0; j < 3; ++j) {
+                    if (atPoint.TryGetValue(keys[g][j], out int other))
+                        parent[find_patch(parent, g)] = find_patch(parent, other);
+                    else
+                        atPoint.Add(keys[g][j], g);
+                }
+            }
+            var patch = new int[arr.Triangles.Count];
+            for (int i = 0; i < patch.Length; ++i)
+                patch[i] = -1;
+            for (int k = 0; k < tris.Count; ++k)
+                if (groupOf[k] >= 0 && free[groupOf[k]])
+                    patch[tris[k]] = find_patch(parent, groupOf[k]);
+            return patch;
+        }
+
+        static int find_patch(int[] parent, int g)
+        {
+            while (parent[g] != g)
+                g = parent[g] = parent[parent[g]];
+            return g;
         }
 
         // the triangle of component c of a prepared input that count_inside_out reads (an index into arr.Triangles), or -1 if
