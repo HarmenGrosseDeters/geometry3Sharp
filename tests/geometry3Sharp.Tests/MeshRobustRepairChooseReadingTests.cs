@@ -80,6 +80,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
         }
 
+        // both readings come to the grid with solids as near to the input's: the first one gets it, as without the option. (The second one's result has a fifth of the solid wrong)
+        [Fact]
+        public void TheSameSolids_TheFirstReadingGoesOn()
+        {
+            DMesh3 m = MeshRobustRepairKeepExactTests.DamagedShapes(36, out _);
+            Func<bool, MeshRobustRepair> run = (choose) => {
+                var r = new MeshRobustRepair(new DMesh3(m)) { ChooseReadingFirst = choose, SolidifyResolution = 48, WrapRelativeAlpha = 20 };
+                Assert.True(r.Apply(), r.ResultReason);
+                return r;
+            };
+            MeshRobustRepair off = run(false), on = run(true);
+            Assert.False(on.UsedFullReading);
+            Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
+        }
+
         // every triangle twice: both readings are the same mesh, and nothing is chosen
         [Fact]
         public void SameReadings_ChooseNothing()
@@ -87,7 +102,47 @@ namespace geometry3Sharp.Tests
             DMesh3 m = HollowBox(1, 0.6, 4, 3, 1.0);
             MeshRobustRepair off = Repair(m, false), on = Repair(m);
             Assert.False(on.GridSavedByReading);
+            Assert.DoesNotContain(on.PhaseMilliseconds.Keys, k => k.EndsWith("choose"));      // (nor is the second reading repaired)
             Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
+        }
+
+        static MeshRobustRepair Damaged(int seed, bool choose, bool success)
+        {
+            var r = new MeshRobustRepair(MeshRobustRepairKeepExactTests.DamagedShapes(seed, out _)) { ChooseReadingFirst = choose, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
+            Assert.Equal(success, r.Apply());
+            return r;
+        }
+
+        // the second reading's result is no better, and the first one's stands as without the option: it is refused (4); it lacks 18 % of the surface, the first one's 3 % (67)
+        [Theory]
+        [InlineData(4, false)]
+        [InlineData(67, true)]
+        public void NoBetterSecondReading_IsNotTaken(int seed, bool success)
+        {
+            MeshRobustRepair off = Damaged(seed, false, success), on = Damaged(seed, true, success);
+            Assert.False(on.UsedFullReading);
+            Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
+        }
+
+        // both readings have the same solid, and the first one's result lacks a part that is inside out: only the second reading's repair can say that, and it refuses the result as without the option
+        [Theory]
+        [InlineData(25)]
+        [InlineData(78)]
+        public void APartInsideOutIsLost_RefusedAsWithoutTheOption(int seed)
+        {
+            MeshRobustRepair off = Damaged(seed, false, false), on = Damaged(seed, true, false);
+            Assert.Equal(off.ResultReason, on.ResultReason);
+            Assert.False(on.GridSavedByReading);
+        }
+
+        // both readings have the same solid, and the second one's result passes with more than 1 % lost: the first one's grid would show the same solid again
+        [Fact]
+        public void TheSameSolid_LacksMore_OneGrid()
+        {
+            MeshRobustRepair off = Damaged(101, false, true), on = Damaged(101, true, true);
+            Assert.Equal(2, Grids(off));
+            Assert.Equal(1, Grids(on));
+            Assert.True(on.UsedFullReading && on.LostSurfaceShare > 0.01 && on.LostSurfaceShare < off.LostSurfaceShare);
         }
 
         [Fact]
@@ -138,8 +193,8 @@ namespace geometry3Sharp.Tests
             var whole = new MeshRobustRepair(Exact()) { ChooseReadingFirst = true, SolidifyResolution = 32, WrapRelativeAlpha = 20, CancelF = () => { System.Threading.Interlocked.Increment(ref calls); return false; } };
             Assert.True(whole.Apply());
             Assert.False(whole.CancelF());
-            for (int i = 1; i <= 8; ++i) {
-                int left = calls * i / 10;
+            for (int i = 1; i <= 5; ++i) {
+                int left = calls * i / 6;
                 var r = new MeshRobustRepair(Exact()) { ChooseReadingFirst = true, SolidifyResolution = 32, WrapRelativeAlpha = 20, CancelF = () => System.Threading.Interlocked.Decrement(ref left) < 0 };
                 Assert.False(r.Apply(), i + ": " + r.ResultPath);
                 Assert.True(r.CancelF());

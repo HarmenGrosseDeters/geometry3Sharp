@@ -1222,8 +1222,8 @@ namespace gs
             }
             if (loss <= MeshRobustRepairLoss.MaxShare)
                 return ok;
-            // (ChooseReadingFirst: the second reading left the grid to this one, and its solid is the same)
-            if (ok && chosen != null && chosen.Other == null && Math.Abs(chosen.Wrong - chosen.WrongOfOther) < SameSolid) {
+            // (ChooseReadingFirst: the second reading left the grid to this one, and its solid is the same. A result that lacks a part that is inside out needs the second reading, which can refuse it)
+            if (ok && chosen != null && chosen.Other == null && Math.Abs(chosen.Wrong - chosen.WrongOfOther) < SameSolid && lacks_inside_out(worked) == false) {
                 GridSavedByReading = true;
                 return ok;
             }

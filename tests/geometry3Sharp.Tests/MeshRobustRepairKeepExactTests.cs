@@ -477,7 +477,7 @@ namespace geometry3Sharp.Tests
             return r;
         }
 
-        static DMesh3 DamagedShapes(int seed, out List<(DMesh3 outer, DMesh3 hollow)> shapes)
+        internal static DMesh3 DamagedShapes(int seed, out List<(DMesh3 outer, DMesh3 hollow)> shapes)
         {
             var r = new Random(seed);
             var input = new DMesh3();
