@@ -27,6 +27,24 @@ Moving two seeds by `m` moves their cut by about `m` times their distance from t
 
 9 of the 10 models pass all registered checks in both seed modes: rounding clean, every piece closed and `NotCleanReason` empty, volumes adding up within `1e-9` relative, every inner triangle reversed in another piece, no overlap between neighbours. One model misses the volume bound (`6e-9` relative) and has outer triangles up to `2.5e-6` of the diagonal off the input surface: coupled rounding moved vertices, within the partition's bound of `1e-5`. All its other checks pass.
 
+## Rough break faces (#3739)
+
+The pieces are cut with flat faces first, so the cut is the same as without roughness. Then the break faces, the
+triangles that another piece has turned over, are split at their longest edges and moved by a value noise of the
+position. Positions decide everything, so both pieces at a face stay alike.
+
+- A vertex inside the solid moves at most half its distance from the surface, so it cannot cross it.
+- A vertex on the surface moves only if its surface triangles lie in one plane, and only within that plane.
+- Where faces of a piece cross, or a surface triangle turns over, their vertices move half as far, and after four
+  rounds not at all. The flat pieces are clean, so this ends with clean pieces.
+
+Tried first and dropped: moving the cell faces before the partition. It fits as well, but the many small triangles
+leave slivers, and rounding them moved cut points up to 3e-6 of the diagonal off the surface (1e-8 for flat faces).
+
+Measured with `benchmarks/SolidFractureRough` (8 and 20 seeds): all 20 rough runs on generated solids and 36 rough runs on
+9 Thingi10K models succeed; volume within 3e-10, outer surface as with flat faces; at most 1.1 s. Thin models stay
+almost flat, because of the first rule.
+
 ## Limits and open points
 
 - The inner faces are flat. Rough fracture surfaces (noise on the inner faces) are not done.
