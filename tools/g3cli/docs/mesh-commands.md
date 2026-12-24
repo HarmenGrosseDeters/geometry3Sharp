@@ -40,6 +40,7 @@ g3cli repair scan.obj scan_fixed.stl --rounding-max-displacement 1e-6
 - `exact_resolve_rounding` and `separated_rounding`: SafeRounding counts for the two exact-stage rounding passes.
 - `genus_before` / `genus_after`: warns when exact resolve alters component genus.
 - `hollow_spaces_put_back`, `hollow_spaces_filled`, `thin_hollow_spaces_filled`, `unclear_shells_filled`: hollow spaces of the input whose walls were put back, those still filled, how many of these are gaps at rounding level (up to 1/100,000 of the body around them, no refusal), and filled inner shells that run the same way as the solid around them (the input does not say which they are).
+- `solidify_resolved`, `lost_parts_put_back`: what completed a result that would have been refused: crossings of the grid contour resolved exactly, and how many missing solids of the input were repaired by themselves and put back.
 - `result_volume_iou` (with `--measure-result-iou`), `robust_options`, `exact_resolve_rounds_used`, `passed_through_triangles`, `used_alpha_wrap`, `alpha_wrap_simplified`, `wrap_reason`, `alpha_wrap_quality_improved`, `alpha_wrap_target` / `alpha_wrap_target_reached` / `alpha_wrap_target_limit`, `alpha_wrap_min_angle` / `alpha_wrap_max_angle` / `alpha_wrap_share_above_170`, `used_input`, `result_reason`, `phase_milliseconds`.
 
 ---
