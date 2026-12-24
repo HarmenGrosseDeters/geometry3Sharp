@@ -84,6 +84,7 @@ namespace g3
                 LastCheck = check;
                 bool bounded = check.Run(sources, limit - mmp.Work, cancel);
                 SecondWork += check.Work;
+                if (bounded && checking) NoteProof(check, frame);
                 if (bounded && Accept(check, frame)) return PolyhedralGeodesicStatus.Ok;
                 if (bounded && checking && !FirstRunAgrees(check, frame)) { ClearResults(); FirstRunReplaced = true; return PolyhedralGeodesicStatus.DegenerateTriangles; }
             }
