@@ -115,6 +115,14 @@ namespace geometry3Sharp.Tests
             Assert.True(off.Apply());
             Assert.True(off.LostOutsideShare > 0.1);
             Assert.True(Math.Abs(off.ResultVolumeIoU - r.ResultVolumeIoU) > 0.1, off.ResultVolumeIoU + " " + r.ResultVolumeIoU);
+            // of the resolve that gave the new result, as where the nonzero rule is asked for from the start
+            MeshRobustRepair open = new MeshRobustRepair(ClosedEight(1.5)) { ResolveOpenInputs = true };
+            Assert.True(open.Apply() && open.ResolvedOpenInput);
+            foreach (var (expected, actual) in new (object, object)[] {
+                (open.ExactResolveRoundsUsed, r.ExactResolveRoundsUsed), (open.ExactResolveSelfIntersections, r.ExactResolveSelfIntersections), (open.ExactRoundingEdits, r.ExactRoundingEdits),
+                (open.TopologyChanged, r.TopologyChanged), (open.GenusBefore, r.GenusBefore), (open.GenusAfter, r.GenusAfter), (open.HollowSpacesPutBack, r.HollowSpacesPutBack) })
+                Assert.Equal(expected, actual);
+            Assert.NotEqual(off.ExactRoundingEdits, r.ExactRoundingEdits);
         }
 
         /// <summary> only open surface is lacking: such a file does not say what is solid there, and on real files the second resolve got some of them slightly wrong. The result stays </summary>
@@ -189,6 +197,71 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(off.ResultLosses, on.ResultLosses);
                 Assert.Equal("", Invariance.Difference(off.Mesh, on.Mesh));
             }
+        }
+
+        /// <summary>
+        /// a hollow in the lobe that runs the other way round, its wall turned along with that lobe: empty in the file, and in the marked result. The nonzero rule would fill it (its wall has the
+        /// winding number of a body by itself). A box that crosses the lobe and reaches into the hollow hides that from the other checks; the marked result stays
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AHollowInTheHalfThatIsInsideOut_IsNotFilled(bool crossed)
+        {
+            DMesh3 input = EightWithAHollow(crossed);
+            Assert.InRange(Winding(input, InHollow), -0.01, 0.01);
+            MeshRobustRepair off = Repair(input, false), on = Repair(input, true);
+            Assert.True(off.Apply() && on.Apply());
+            Assert.InRange(Winding(off.Mesh, InHollow), -0.01, 0.01);
+            Assert.InRange(Winding(on.Mesh, InHollow), -0.01, 0.01);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh, true));
+        }
+        static readonly Vector3d InHollow = new Vector3d(-1.2, 1.1, 0.05);
+        static DMesh3 EightWithAHollow(bool crossed)
+        {
+            DMesh3 m = ClosedEight(1.5);
+            MeshEditor.Append(m, new TrivialBox3Generator() { Box = new Box3d(new Vector3d(-1.2, 1.4, 0.05), new Vector3d(0.3, 0.5, 0.25)) }.Generate().MakeDMesh());
+            if (crossed)
+                MeshEditor.Append(m, new TrivialBox3Generator() { Box = new Box3d(new Vector3d(-1.1, 2.6, 0.7), new Vector3d(1.3, 1.1, 1.3)) }.Generate().MakeDMesh());
+            return m;
+        }
+
+        /// <summary> the same choice in every frame: the marked result, with its hollow and its mark </summary>
+        [Fact]
+        public void InEveryFrame_TheHollowIsNotFilled()
+        {
+            DMesh3 input = EightWithAHollow(true), first = null;
+            foreach (Similarity sim in Similarity.All()) {
+                MeshRobustRepair r = Repair(Invariance.Transformed(input, sim), true);
+                Assert.True(r.Apply(), sim.Name);
+                Assert.False(r.ResolvedOpenInput, sim.Name);
+                Assert.True(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.OuterSurface), sim.Name + " " + r.ResultLosses);
+                DMesh3 back = Invariance.MappedBack(r.Mesh, sim);
+                Assert.InRange(Winding(back, InHollow), -0.01, 0.01);
+                if (sim.IsExact) {
+                    first = first ?? back;
+                    Assert.Equal("", Invariance.Difference(first, back));
+                }
+            }
+        }
+
+        /// <summary>
+        /// off means off in the repairs inside the repair too: the wall of a hollow space that is put back can be the whole file again, and its repair had the default. (A small box with a hollow
+        /// in it crosses the end of the eight.)
+        /// </summary>
+        [Fact]
+        public void Off_ReachesTheRepairOfAWall()
+        {
+            DMesh3 input = ClosedEight(1.5);
+            var c = new Vector3d(1.5, 3, 0.05);
+            MeshEditor.Append(input, new TrivialBox3Generator() { Box = new Box3d(c, 0.25 * Vector3d.One) }.Generate().MakeDMesh());
+            DMesh3 hollow = new TrivialBox3Generator() { Box = new Box3d(c, 0.15 * Vector3d.One) }.Generate().MakeDMesh();
+            hollow.ReverseOrientation();
+            MeshEditor.Append(input, hollow);
+            MeshRobustRepair off = Repair(input, false);
+            Assert.True(off.Apply());
+            Assert.True((off.ResultLosses & MeshRobustRepair.Losses.OuterSurface) != 0, off.ResultPath + " " + off.ResultLosses);
+            Assert.InRange(Winding(off.Mesh, InSmall), -0.01, 0.01);
         }
     }
 }
