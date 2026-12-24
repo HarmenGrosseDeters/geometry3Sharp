@@ -74,5 +74,38 @@ namespace geometry3Sharp.Tests
             Assert.Equal((0, 0), (cells, perInput));
             Assert.Equal(3, rays);      // (the box, the doubled sphere once, the second input)
         }
+
+        // on a wall, the two sides of a doubled triangle do not have the same winding number: no shared ray, not even for the pair
+        [Fact]
+        public void DoubledTrianglesOnAWallAreAskedOneByOne()
+        {
+            DMesh3 a = Box(new Vector3d(-1, -1, -1), new Vector3d(1, 1, 1), true), skin = new GridBox3Generator() {
+                Box = new Box3d(Vector3d.Zero, new Vector3d(1, 0.5, 0.5)), EdgeVertices = 4, NoSharedVertices = false }.Generate().MakeDMesh();
+            MeshEditor.Append(a, skin);
+            MeshEditor.Append(a, Reversed(skin));
+            SameCounts(a);
+        }
+
+        // a wall stored twice the same way round is no cancelled group: +1 outside of it, 1 - 2 = -1 in it
+        [Fact]
+        public void AWallStoredTwiceTheSameWayStillSeparates()
+        {
+            DMesh3 a = Box(new Vector3d(-2, -2, -2), new Vector3d(2, 2, 2), false);
+            MeshEditor.Append(a, Box(new Vector3d(-1, -1, -1), new Vector3d(1, 1, 1), true));
+            MeshEditor.Append(a, Box(new Vector3d(-1, -1, -1), new Vector3d(1, 1, 1), true));
+            MeshEditor.Append(a, BothSides(0.4, new Vector3d(1, 0.1, 0.2)));
+            SameCounts(a);
+        }
+
+        static DMesh3 Reversed(DMesh3 m) { m = new DMesh3(m); m.ReverseOrientation(); return m; }
+
+        static void SameCounts(DMesh3 a)
+        {
+            DMesh3 b = Box(new Vector3d(8, 0, 0), new Vector3d(9, 1, 1), false);
+            var each = Count(a, b, false);
+            var shared = Count(a, b, true);
+            Assert.True(each.cells > 0 && each.cells < each.rays - 1);
+            Assert.Equal((each.cells, each.perInput), (shared.cells, shared.perInput));
+        }
     }
 }

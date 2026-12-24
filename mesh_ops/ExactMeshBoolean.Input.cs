@@ -457,9 +457,19 @@ namespace g3
             if (any == false)
                 return null;
             // a triangle of R takes freedom from every group that it is not proven apart from (the box first, then a separating axis)
+            // (a tree of the cancelled triangles alone: in that of the mesh each triangle of R would also meet its box neighbours in R,
+            // quadratic for long triangles on tilted faces)
             var hits = new List<int>();
+            var cancelled = new List<int>();
+            var boxes = new List<AxisAlignedBox3d>();
+            for (int k = 0; k < tris.Count; ++k) {
+                if (groupOf[k] >= 0 && net[groupOf[k]] == 0) {
+                    cancelled.Add(k);
+                    boxes.Add(arr.InputBox(tris[k]));
+                }
+            }
             double[] axes = new double[TriangleSeparatingAxes.Stride], axesOfHit = new double[TriangleSeparatingAxes.Stride];
-            TriangleBoxTree tree = arr.Trees[m];
+            var tree = new TriangleBoxTree(boxes);
             for (int k = 0; k < tris.Count; ++k) {
                 if (groupOf[k] < 0 || net[groupOf[k]] == 0)
                     continue;
@@ -467,9 +477,9 @@ namespace g3
                 tree.Query(arr.InputBox(tris[k]), hits);
                 ExactMeshArrangement.InputTriangle r = arr.Triangles[tris[k]];
                 TriangleSeparatingAxes.Compute(r.V0, r.V1, r.V2, axes, 0);
-                foreach (int h in hits) {
-                    int g = groupOf[h];
-                    if (g < 0 || free[g] == false)
+                foreach (int i in hits) {
+                    int h = cancelled[i], g = groupOf[h];
+                    if (free[g] == false)
                         continue;
                     ExactMeshArrangement.InputTriangle u = arr.Triangles[tris[h]];
                     if (TriangleSeparatingAxes.Apart(axes, 0, u.V0, u.V1, u.V2))
