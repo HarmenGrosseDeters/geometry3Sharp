@@ -18,13 +18,33 @@ namespace g3 {
             deviationTree = null; deviationBounds = null;
         }
 
+        /// <summary>
+        /// (tests, benchmarks) the MaxDeviation check first asks the flat regions of the reference (TriangleDeviationBounds.PrepareFlatRegions), as
+        /// the Reducer's: a triangle on a flat face costs a few border edges of the face instead of all reference triangles below it
+        /// </summary>
+        internal bool DeviationFlatRegions = true;
+        /// <summary>
+        /// (tests, benchmarks) the MaxDeviation check looks once at the reference triangles below a new triangle where it can, instead of splitting it
+        /// (TriangleDeviationBounds.OneLook); the answers are the same. Read when the reference is set
+        /// </summary>
+        internal bool DeviationOneLook = true;
+        /// <summary> (tests) triangles that a flat region certified </summary>
+        internal long DeviationFlatCertified => deviationBounds == null ? 0 : deviationBounds.FlatCertified;
+        /// <summary> (tests) pieces that one look certified </summary>
+        internal long DeviationLookCertified => deviationBounds == null ? 0 : deviationBounds.LookCertified;
+        // has the reference flat regions for the current MaxDeviation (ensure_deviation_reference)?
+        bool deviationFlat;
+
         void ensure_deviation_reference()
         {
             if (deviationReference == null) deviationReference = new DMesh3(mesh);
             if (deviationTree == null) {
                 deviationTree = new DMeshAABBTree3(deviationReference, true);
-                deviationBounds = new TriangleDeviationBounds(deviationReference);
+                deviationBounds = new TriangleDeviationBounds(deviationReference) { PatchTouchingEdges = true };
+                if (DeviationOneLook) deviationBounds.UseOneLook();
             }
+            deviationFlat = DeviationFlatRegions && deviationBounds.PrepareFlatRegions(MaxDeviation);
+            deviationBounds.FlatFirst = deviationFlat;
         }
 
         // MaxDeviation: is every triangle within the band of the reference?
@@ -37,11 +57,15 @@ namespace g3 {
             return true;
         }
 
+        // levels of subdivision of IsWithin
+        const int BandDepth = 10;
+
         // MaxDeviation: IsWithin of one triangle (thread-safe: the buffered moves test in parallel). (A cache of the answers by
         // the corners was measured and dropped: 3 % hits on the 20 Thingi10K meshes, slower than certifying again)
         bool triangle_within_band(Vector3d a, Vector3d b, Vector3d c)
         {
-            return deviationBounds.IsWithin(deviationTree, a, b, c, MaxDeviation);
+            return (deviationFlat && !deviationBounds.OneLook && deviationBounds.CoveredByFlatRegion(deviationTree, a, b, c, MaxDeviation, BandDepth, null))
+                || deviationBounds.IsWithin(deviationTree, a, b, c, MaxDeviation, BandDepth);
         }
 
         List<Triangle3d> bandTrisList;
@@ -53,7 +77,7 @@ namespace g3 {
             bandTris.Clear();
             var seen = new HashSet<int>();
             foreach (int v in new[] { a, b })
-                foreach (int tid in mesh.VtxTrianglesItr(v)) {
+                foreach (int tid in mesh.VtxTrianglesFast(v)) {
                     if (!seen.Add(tid)) continue;
                     Index3i t = mesh.GetTriangle(tid);
                     bool hasA = t.a == a || t.b == a || t.c == a, hasB = t.a == b || t.b == b || t.c == b;
@@ -82,7 +106,7 @@ namespace g3 {
             if (mesh.GetVertex(vNew) == vMid)
                 return;
             bandTris.Clear();
-            foreach (int tid in mesh.VtxTrianglesItr(vNew)) {
+            foreach (int tid in mesh.VtxTrianglesFast(vNew)) {
                 Index3i t = mesh.GetTriangle(tid);
                 bandTris.Add(new Triangle3d(mesh.GetVertex(t.a), mesh.GetVertex(t.b), mesh.GetVertex(t.c)));
             }
@@ -112,7 +136,7 @@ namespace g3 {
             var dirty = new IdBitSet(mesh.MaxTriangleID);
             foreach (int vid in mesh.VertexIndices())
                 if (vModifiedV[vid])
-                    foreach (int tid in mesh.VtxTrianglesItr(vid))
+                    foreach (int tid in mesh.VtxTrianglesFast(vid))
                         dirty.Add(tid);
             Vector3d pos(int v) { return vModifiedV[v] ? vBufferV[v] : mesh.GetVertex(v); }
             bool first = true;
@@ -146,7 +170,7 @@ namespace g3 {
                     OnVertexMoveRejected(vid);
                 }
                 foreach (int vid in revert)
-                    foreach (int tid in mesh.VtxTrianglesItr(vid))
+                    foreach (int tid in mesh.VtxTrianglesFast(vid))
                         dirty.Add(tid);
             }
             return reverted;

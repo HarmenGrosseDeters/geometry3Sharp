@@ -68,8 +68,15 @@ def by_skin(r, keys=WRAPPED + HIDDEN):
     return any(r.get(k) and solid(k) for k in keys)
 
 
+def by_open_shell(r):
+    """A skin that is refused only because it is no solid, and the file is open there (OpenShell.cs)."""
+    return any(r.get(k) and (r.get(("scaled_" if "scaled" in k else "") + "wrapped_open_shell") or {}).get("verdict") == "kept" for k in WRAPPED + HIDDEN)
+
+
 def in_c(r, flat_side, skins=WRAPPED + HIDDEN):
-    return any(r.get(k) for k in CORRECTED) or by_skin(r, skins) or bool(flat_side and r.get("printable_flat_cap"))
+    # (a repaired part that lacks only hidden surface: no pass by the rule before 2026-12-22, like such a skin)
+    hidden_gone = skins != WRAPPED and r.get("printable_hidden_gone")
+    return any(r.get(k) for k in CORRECTED) or by_skin(r, skins) or bool(hidden_gone) or bool(flat_side and r.get("printable_flat_cap"))
 
 
 def solids_lines(records, missing, rate):
@@ -102,6 +109,8 @@ def printable_section(records, missing):
            *([f"- C3, printable with a closed skin of 0.21 mm around the raw file (a part below 100 mm also at 100 mm): {rate(sum(1 for r in counted if r.get('printable') or by_skin(r, WRAPPED)), n)}",
               f"- **C, printable after scaling, thickening or the skin; surface hidden inside does not count as lost (looked at from 2,048 directions): {rate(sum(in_c(r, False) for r in counted), n)}**",
               f"- **C, and a flat missing bottom may be closed (a change of the rule on 2026-12-23, no progress of the code): {rate(sum(in_c(r, True) for r in counted), n)}**",
+              *([f"- Open files that would print as thin-walled shells (no solids, not in C): {sum(not in_c(r, True) and by_open_shell(r) for r in counted)}; C with them: {rate(sum(in_c(r, True) or by_open_shell(r) for r in counted), n)}"]
+                if any(r.get(k) for r in counted for k in ("wrapped_open_shell", "scaled_wrapped_open_shell")) else []),
               f"- C by the rule before 2026-12-22 (hidden surface counts as lost), for comparison with older numbers: {rate(sum(in_c(r, False, WRAPPED) for r in counted), n)}",
               f"- Not in C because the skin leaves the solid empty, or no reference for it can be trusted: {sum(1 for r in counted if not in_c(r, False) and any(r.get(k) for k in WRAPPED + HIDDEN))}",
               f"- Not in C, but in it if 64 directions decided what is hidden: {sum(1 for r in counted if not any(r.get(k) for k in CORRECTED + WRAPPED + HIDDEN) and any(r.get(k) for k in ('wrapped_visible_kept', 'scaled_wrapped_visible_kept')))}",

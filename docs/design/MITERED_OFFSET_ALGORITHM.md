@@ -7,8 +7,8 @@ Audience: a geometry programmer who does not know the code. This text explains t
 to go wrong. It does not replace the code and it does not replace [MITERED_OFFSET_STRATEGY.md](MITERED_OFFSET_STRATEGY.md),
 which holds the corpus measurements and the ranked causes; this text is the map.
 
-It follows the format of [BOOLEAN_ALGORITHM.md](BOOLEAN_ALGORITHM.md) (phases with contract, invariants, algorithm, failure modes,
-decisions) and its **Names** lines, which `tools/check_docs.py` checks against the library sources. Phases are named by the function
+It is organised in phases, each with contract, invariants, algorithm, failure modes and
+decisions, and **Names** lines, which `tools/check_docs.py` checks against the library sources. Phases are named by the function
 that does the work; there are no line numbers. Issue numbers refer to the repository's issue tracker; "run" means a measurement
 quoted in that issue.
 
@@ -127,7 +127,7 @@ compute_once():
 **Failure modes**
 
 - A distance below the part's limit with `SafeRounding`: the repair cannot keep the slivers under the degenerate area (#2145); documented limits are 1e-9 of the diagonal for axis-aligned boxes, 3e-6 to 2e-5 for acute parts and general rotations ([doc] `docs/guides/contouring-and-offsets.md`).
-- The result depends on the frame (rotation, mirror) even after the canonical order: 59 of 270 comparable cases on 80 Thingi10K models change class over 5 rotations and a mirror, against 49 for the file order ([run] runs 49732335734 and 49989407225, #2764 comment 7804811908; the runs differ by PR 2923, which confounds the budget part). The causes are P4 (rounding repair is chaotic in its edit order) and the budget of the repair (#2763).
+- The result depends on the frame (rotation, mirror) even after the canonical order: 59 of 270 comparable cases on 80 Thingi10K models change class over 5 rotations and a mirror, against 49 for the file order ([run] runs 49732335734 and 49989407225, #2764 comment 7804811908; the runs differ by PR 2923, which confounds the budget part). The causes are P4 (rounding repair is chaotic in its edit order) and the budget of the repair (#2763). Two causes in the repair of long thin triangles that lie askew to the axes are removed (2026-12-24): exact tests of pairs that are far apart used up its effort limit ([ROUNDING_EFFORT_CHARGE.md](ROUNDING_EFFORT_CHARGE.md)), and the measured drift gave up ([SAFE_ROUNDING_D1_DRIFT.md](SAFE_ROUNDING_D1_DRIFT.md) section 9). On 280 offsets of 10 models in 7 frames each 5 are still refused, all of hubs with long needles in stacks of nearly coinciding layers; before, 47 of 299 comparable results had changed with the frame (own machine, #2764 has the registration).
 
 **Decisions and dropped ideas**
 
@@ -214,7 +214,7 @@ non-manifold edges: one wedge per material sector under pi (Outward), per interi
 corners:     per (vertex, umbrella) with at least two convex edges: strictly convex Tier-1 vertices -> Voronoi-cone cell with exact end-cap matching (C1, falls back to legacy);
              other corners -> emit_vertex_corner_clipped (clipped by the planes of the incident faces, back stop plane, bevel cap)
              a corner at a blade (an edge whose miter is longer than MiterLimit) is cut at the miter limit instead of dropped (#2062, MITERED_BLADE_JOINS.md)
-             exactly one convex edge and a face that is off its offset plane -> append_flat_vertex_cells (#2363, below)
+             one convex edge, or only two offset planes, and a face that is off its offset plane -> append_flat_vertex_cells (#2363, below)
 octree drop: buried prisms, wedges and corners were skipped where the octree proves them dead; the filler cuboids are emitted after the corners.
              Two fallbacks re-run the whole phase without the drop: OctreeFellBackThinRim (a rim corner was lost) and, Outward only,
              OctreeFellBackNoBenefit (fewer than OctreeMinDropsPerFiller = 10 drops per filler box)
@@ -227,7 +227,8 @@ octree drop: buried prisms, wedges and corners were skipped where the octree pro
 - They are added only at a closed umbrella where some `|n . e| > 1e-12`. All their points are at most `(1 + 1e-6) d` from `v` (a shifted plane: as far as its prisms), so they stay in the ball around `v` that the offset contains anyway.
 - An open sheet (`DoubleSided`) ends flat at its rim, so near the rim the offset does not contain that ball. A vertex with a rim nearer than `1.002 d` gets no cells; a hole there is still refused.
 - The exact orientation of each cell is tested, not `is_strictly_positive_polyhedron`: the rounded centroid of so thin a cell can lie outside it.
-- Tests: `MeshMiteredOffsetNarrowFanTests`, `MeshMiteredOffsetFlatVertexCellTests`.
+- A vertex on a straight crease of two planes (real model 42882) has two convex edges but no corner polyhedron, because that needs three planes. The same hole stayed between the ends of the two wedges. The polygon then has the wedge points of both edges. They are used up to the farther of the two corners at the edge, which a shifted plane puts a few `1e-6 d` farther out than `d`.
+- Tests: `MeshMiteredOffsetNarrowFanTests`, `MeshMiteredOffsetFlatVertexCellTests`, `MeshMiteredOffsetFlatCreaseTests`.
 
 **Where a region of bisector-cap cells ends** (`find_mixed_border_verts`, #2363). The cell of a face ends at the bisector planes to its neighbours around a vertex, and behind such a plane the neighbour's cell goes on. At the border of the region the neighbour can be an ordinary face, whose prism ends at its own edges.
 
@@ -267,6 +268,7 @@ A corner of an open sheet can have the same long flat tip and still end inside t
 - `rim_plane_across`: if the edge across is a rim, the plane flush with it. It is refused where a vertex of the umbrella lies beyond it (a reflex rim).
 - `cut_tips`: vertices farther out than the natural miter of the corner (`natural_miter`: 1 / cos of the smallest cone around the face normals, `sqrt(2)` at a right-angled edge, `sqrt(3)` at a cube corner, 1 at a saddle; the wedges are separate pieces and keep their own reach) are cut at that distance. The other planes see only the faces next to the umbrella: a tip along an almost flat, narrow strip runs on past them (4.6 `d` on a real model). A corner that is unbounded before this cut stays rejected, except where a rim plane was refused, since no plane holds it there.
 - `DoubleSided`, a ridge that splits into a narrow fan at a vertex (#2363, real model 120790): the tip runs along the ridge up to the box, and without the corner a slit down to the vertex stays open. Where the face normals have a strict cone (`hasBackStop`) this corner is cut at the natural miter too, as in the other two modes. An open rim of the same connected sheet within that reach ends it flush first (`clip_at_near_rims`, also rims beyond the umbrella), else it would stand out past the end of the sheet by up to `d`; left out there, a slit stayed that the distance check does not see next to a rim. The rim of another sheet close by does not cut, and a rim whose plane has the vertex on its outer side (the far side of a hole) does not either: both would leave a slit. Tests: `MeshMiteredOffsetSplitRidgeTests`.
+- All modes, a flat tip of middle length (#2363, real models 442388, 1312953, 472049): between two nearly opposite edges the tip can end after the envelope `sqrt(3) * MiterLimit` and before the box check of step 5 (at `8 d` for `MiterLimit` 4 and below), and the cap of step 3 cuts only along its own axis. Such an offset was refused, or it was reported as a success with a vertex up to 5 % outside of the envelope. Step 7 measures the distance of the corner to the faces around the vertex and cuts what lies beyond the envelope, `MiterLimit * d` from its nearest point, until nothing does. A corner that is long but runs along a ridge keeps its length. Tests: `MeshMiteredOffsetLongTipTests`.
 - `wall_plane_across`: if the edge across is a valley from this side, the offset plane of that face on its other side; else the tip runs through a thin wall. It clips after the box check, since it must not make an unbounded corner acceptable.
 
 The distance check allows about 7 `d` at the default miter limit and does not see such a spike. Reference for a closed solid: the volume of the shell is that of the outward offset minus that of the inward one.
@@ -375,6 +377,7 @@ MeshRoundingRepair.Apply: local verified edits (contraction, flip, zip, move, ve
 if clean: done
 if SafeRounding, RepairRetryOrders > 0 and 1..5 degenerate triangles left (no intersection, contact, effort limit, scale flag, outside-range flag):
     for variant in 1..min(3, RoundingRetryOrders): repair the saved copy of the result mesh from before the first repair with another edit order (`OrderVariant & 1`: largest bad triangle first, `OrderVariant & 2`: other collapse direction first); first clean result wins
+in the last run (after a refusal, conflict search on), with RepairRetryOrders = 0: the same three orders for 1..20 degenerate triangles left, each with every stage of the repair, side by side on several threads; the clean one with the smallest number wins, whichever ends first (`RoundingLastOrders`, `MeshRoundingRepair.FirstClean`, #2764, #3697)
 if refused with RoundingNotClean and d < SmallOffsetLimit (1e-4 of the diagonal): compute_runs runs the whole offset once more with rounding_degenerate_area = min(1e-12, 1e-4 (dWork / diagInput)^2)
 ```
 

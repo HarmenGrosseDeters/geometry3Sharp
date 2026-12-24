@@ -206,6 +206,20 @@ namespace g3
 
         public bool Compute()
         {
+            // Large components are segmented by local growing (#3452), which is faster but can need more charts for the
+            // same limits. Where that does not give Success, everything is computed again with the whole mesh grown for
+            // every chart: only successful atlases differ from that way.
+            int localPasses = MeshChartSegmentation.LocalPasses;
+            if (compute(LocalFrom))
+                return true;
+            return MeshChartSegmentation.LocalPasses != localPasses && compute(int.MaxValue);
+        }
+
+        /// <summary> components of this many triangles or more are segmented by local growing (tests lower it) </summary>
+        internal int LocalFrom = MeshChartSegmentation.LocalFrom;
+
+        bool compute(int localFrom)
+        {
             Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null;
             ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = CollapsedTriangleCount = FloatRoundingDefects = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
             Charts = new List<ChartInfo>(); ConeAttempts = new List<ConeAttempt>();
@@ -253,7 +267,9 @@ namespace g3
                 List<int> comp = components[ci];
                 int budget = Math.Max(1, MaxCharts - firstPassCharts - (components.Count - ci - 1));
                 if (Method == Methods.SingleChart) {
-                    Chart c = flattenDisc(comp);
+                    string cutError;
+                    Chart c = flattenDisc(comp, out cutError);
+                    if (cutError != null) Error = cutError;
                     if (c == null)
                         return fail(UVAtlasStatus.Failed, Error);
                     if (!c.Injective) c = makeInjective(comp, c);
@@ -263,41 +279,99 @@ namespace g3
                     firstPassCharts++;
                     continue;
                 }
-                if (Method == Methods.Cones || Method == Methods.Auto) {
-                    var attempt = new ConeAttempt { Triangles = comp.Count };
-                    var coneWatch = System.Diagnostics.Stopwatch.StartNew();
-                    Chart c = flattenCones(comp, attempt);
-                    attempt.Milliseconds = coneWatch.Elapsed.TotalMilliseconds;
-                    ConeAttempts.Add(attempt);
-                    if (c != null) { attempt.Injective = c.Injective; attempt.WithinLimits = c.Info.WithinLimits; }
-                    if (c != null && c.Injective && (Method == Methods.Cones || c.Info.WithinLimits)) {
-                        attempt.Accepted = true;
-                        charts.Add(c);
-                        ConeComponents++;
-                        ConeCount += c.Info.Cones;
-                        firstPassCharts++;
-                        continue;
+                // the cone attempt of a large closed or open surface takes long, also where it is rejected: the segmentation
+                // that the charts then start with is computed beside it, and abandoned where the cones are taken (#3452)
+                using (SegmentAhead ahead = Method == Methods.Auto && comp.Count >= AheadFrom && Environment.ProcessorCount > 1
+                    && !gParallel.SerialOnThisThread ? new SegmentAhead(this, comp, budget, localFrom) : null) {
+                    if (Method == Methods.Cones || Method == Methods.Auto) {
+                        var attempt = new ConeAttempt { Triangles = comp.Count };
+                        var coneWatch = System.Diagnostics.Stopwatch.StartNew();
+                        Chart c = flattenCones(comp, attempt);
+                        attempt.Milliseconds = coneWatch.Elapsed.TotalMilliseconds;
+                        ConeAttempts.Add(attempt);
+                        if (c != null) { attempt.Injective = c.Injective; attempt.WithinLimits = c.Info.WithinLimits; }
+                        if (c != null && c.Injective && (Method == Methods.Cones || c.Info.WithinLimits)) {
+                            attempt.Accepted = true;
+                            charts.Add(c);
+                            ConeComponents++;
+                            ConeCount += c.Info.Cones;
+                            firstPassCharts++;
+                            continue;
+                        }
                     }
+                    int used;
+                    if (!flattenCharts(comp, budget, localFrom, ahead, out used))
+                        return fail(UVAtlasStatus.Failed, Error);
+                    firstPassCharts += used;
                 }
-                int used;
-                if (!flattenCharts(comp, budget, out used))
-                    return fail(UVAtlasStatus.Failed, Error);
-                firstPassCharts += used;
             }
             assemble();
             return Status == UVAtlasStatus.Success;
         }
 
 
+        /// <summary> components of this many triangles or more are segmented beside their cone attempt (tests lower it) </summary>
+        internal int AheadFrom = MeshChartSegmentation.LocalFrom;
+        /// <summary> for tests: the segmentations computed beside a cone attempt that the charts then used </summary>
+        internal int AheadUsed;
+        /// <summary> for tests: runs on the second thread before its segmentation </summary>
+        internal Action AheadStarted;
+
+        // the first segmentation of a component's charts, on another thread: a function of the mesh (only read) and its
+        // arguments, so the result is that of the call it replaces, whatever the threads do
+        sealed class SegmentAhead : IDisposable
+        {
+            readonly UVAtlasGenerator gen;
+            readonly System.Threading.Tasks.Task task;
+            volatile bool abandoned;
+            int[] labels;
+            MeshChartSegmentation.State saved;
+            int count, localPasses;
+
+            internal SegmentAhead(UVAtlasGenerator gen, List<int> comp, int budget, int localFrom)
+            {
+                this.gen = gen;
+                task = System.Threading.Tasks.Task.Factory.StartNew(() => {
+                    gen.AheadStarted?.Invoke();
+                    int before = MeshChartSegmentation.LocalPasses;
+                    count = gen.firstSegmentation(comp, budget, localFrom, () => abandoned, out labels, out saved);
+                    localPasses = MeshChartSegmentation.LocalPasses - before;
+                }, System.Threading.CancellationToken.None, System.Threading.Tasks.TaskCreationOptions.LongRunning,
+                    System.Threading.Tasks.TaskScheduler.Default);
+            }
+
+            internal int Take(out int[] labels, out MeshChartSegmentation.State saved)
+            {
+                task.GetAwaiter().GetResult();      // (an exception as the call itself would throw it)
+                // Compute asks the calling thread's count whether local growing was used
+                MeshChartSegmentation.LocalPasses += localPasses;
+                gen.AheadUsed++;
+                labels = this.labels;
+                saved = this.saved;
+                return count;
+            }
+
+            // where the charts were not asked for, their segmentation ends after its current pass; its errors do not matter
+            public void Dispose()
+            {
+                abandoned = true;
+                try { task.Wait(); }
+                catch (AggregateException) { }
+                task.Dispose();
+            }
+        }
+
         // a second pass is run only if at most this share of the component's surface is over the limits after the first
         const double SecondPassShare = 0.25;
 
         // the charts of a component; used: the number of charts of the first pass
-        bool flattenCharts(List<int> comp, int budget, out int used)
+        bool flattenCharts(List<int> comp, int budget, int localFrom, SegmentAhead ahead, out int used)
         {
             // the segmentation of the second pass is the first one stopped at half: it is resumed from there
             MeshChartSegmentation.State half0 = null;
-            List<Chart> result = splitCharts(comp, budget, budget, false, null, budget - budget / 2, out half0);
+            int[] labels;
+            int n = ahead != null ? ahead.Take(out labels, out half0) : firstSegmentation(comp, budget, localFrom, null, out labels, out half0);
+            List<Chart> result = splitCharts(comp, budget, false, n, labels);
             used = 0;
             if (result == null)
                 return false;
@@ -308,7 +382,10 @@ namespace g3
             if (over > 0 && used >= budget && budget > 1 && over <= SecondPassShare * areaOf(comp)) {
                 string error = Error;
                 MeshChartSegmentation.State unused;
-                List<Chart> half = splitCharts(comp, budget, budget - budget / 2, true, half0, 0, out unused);
+                double maxAngle;
+                int m = MeshChartSegmentation.Segment(work, comp, MaxNormalAngle, budget - budget / 2, 0.1, 4, 1, out labels, out maxAngle,
+                    half0, 0, out unused, localFrom);
+                List<Chart> half = splitCharts(comp, budget, true, m, labels);
                 if (half != null && areaOverLimits(half) < over)
                     result = half;
                 Error = error;
@@ -317,15 +394,19 @@ namespace g3
             return true;
         }
 
-        // segmentation into at most firstCharts charts, each flattened; then charts over the limits split while there
-        // are fewer than budget, the worst first or breadth first. null if a chart has no injective flattening
-        List<Chart> splitCharts(List<int> comp, int budget, int firstCharts, bool worstFirst,
-            MeshChartSegmentation.State from, int saveAt, out MeshChartSegmentation.State saved)
+        // the segmentation that a component's charts start with (the second pass is resumed from the state saved at half)
+        int firstSegmentation(List<int> comp, int budget, int localFrom, Func<bool> abandon, out int[] labels,
+            out MeshChartSegmentation.State half)
         {
-            int[] labels;
             double maxAngle;
-            int n = MeshChartSegmentation.Segment(work, comp, MaxNormalAngle, firstCharts, 0.1, 4, 1, out labels, out maxAngle,
-                from, saveAt, out saved);
+            return MeshChartSegmentation.Segment(work, comp, MaxNormalAngle, budget, 0.1, 4, 1, out labels, out maxAngle,
+                null, budget - budget / 2, out half, localFrom, abandon);
+        }
+
+        // the n charts of a segmentation, each flattened; then charts over the limits split while there are fewer than
+        // budget, the worst first or breadth first. null if a chart has no injective flattening
+        List<Chart> splitCharts(List<int> comp, int budget, bool worstFirst, int n, int[] labels)
+        {
             var regions = new List<int>[n];
             for (int k = 0; k < n; ++k) regions[k] = new List<int>();
             for (int i = 0; i < comp.Count; ++i) regions[labels[i]].Add(comp[i]);
@@ -336,20 +417,18 @@ namespace g3
             // (-priority, place in the tree, index into leaves) of the charts over the limits
             var open = new SortedSet<(double Key, string Path, int Index)>(Comparer<(double Key, string Path, int Index)>.Create(
                 (x, y) => x.Key != y.Key ? x.Key.CompareTo(y.Key) : compareInTree(x.Path, y.Path)));
-            Action<List<int>, string, int> flatten = (region, path, at) => {
-                Chart c = flattenDisc(region);
-                // BFF is conformal; where it folds (eg at sliver triangles) the flip-free SLIM may be good enough
-                if (c != null && !c.Injective) {
-                    Chart s = slim(c);
-                    if (s != null && s.Info.WithinLimits) c = s;
-                }
+            Action<List<int>, Chart, string, int> add = (region, c, path, at) => {
                 if (at == leaves.Count) leaves.Add((region, c, path)); else leaves[at] = (region, c, path);
                 if (c == null || !c.Info.WithinLimits)
                     open.Add((worstFirst ? -splitPriority(region, c) : 0, path, at));
             };
+            var initial = new List<List<int>>(n);
             foreach (var r in regions)
                 if (r.Count > 0)
-                    flatten(r, leaves.Count.ToString("D10", System.Globalization.CultureInfo.InvariantCulture), leaves.Count);
+                    initial.Add(r);
+            Chart[] flat = flattenAll(initial);
+            for (int k = 0; k < flat.Length; ++k)
+                add(initial[k], flat[k], k.ToString("D10", System.Globalization.CultureInfo.InvariantCulture), k);
 
             while (open.Count > 0 && leaves.Count < budget) {
                 var next = open.Min;
@@ -362,8 +441,9 @@ namespace g3
                     continue;
                 var a = new List<int>(); var b = new List<int>();
                 for (int i = 0; i < region.Count; ++i) (split[i] == 0 ? a : b).Add(region[i]);
-                flatten(a, next.Path + "0", next.Index);
-                flatten(b, next.Path + "1", leaves.Count);
+                Chart[] halves = flattenAll(new List<List<int>> { a, b });
+                add(a, halves[0], next.Path + "0", next.Index);
+                add(b, halves[1], next.Path + "1", leaves.Count);
             }
 
             // by number of splits, then by place in the tree: the order does not depend on which chart was split first
@@ -440,14 +520,36 @@ namespace g3
             return sub;
         }
 
-        // cut the region into a disc, flatten with BFF (LSCM if BFF fails)
-        Chart flattenDisc(IList<int> tris)
+        // the regions flattened side by side (each on its own copy of the triangles; the mesh is only read). The charts,
+        // and Error where a cut fails, are those of one region after the other
+        Chart[] flattenAll(List<List<int>> regions)
         {
+            var result = new Chart[regions.Count];
+            var errors = new string[regions.Count];
+            gParallel.ForRange(regions.Count, k => {
+                Chart c = flattenDisc(regions[k], out errors[k]);
+                // BFF is conformal; where it folds (eg at sliver triangles) the flip-free SLIM may be good enough
+                if (c != null && !c.Injective) {
+                    Chart s = slim(c);
+                    if (s != null && s.Info.WithinLimits) c = s;
+                }
+                result[k] = c;
+            });
+            foreach (string error in errors)
+                if (error != null)
+                    Error = error;
+            return result;
+        }
+
+        // cut the region into a disc, flatten with BFF (LSCM if BFF fails)
+        Chart flattenDisc(IList<int> tris, out string error)
+        {
+            error = null;
             int[] subToWorkV, subToWorkT;
             DMesh3 sub = extract(tris, out subToWorkV, out subToWorkT);
             var cut = new MeshDiscCut(sub) { FeatureWeight = FeatureWeight };
             if (!cut.Compute()) {
-                Error = "cutting a chart into a disc failed: " + cut.Error;
+                error = "cutting a chart into a disc failed: " + cut.Error;
                 return null;
             }
             DMesh3 disc = cut.CutMesh;

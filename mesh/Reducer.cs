@@ -151,7 +151,9 @@ namespace g3
         /// If set, a collapse is only done if its new triangles intersect no other triangle (exact test,
         /// ExactTriangleIntersection.IntersectsBeyondShared, against a grid of the current triangles), so
         /// the reduction cannot push the surface through nearby parts of itself (thin walls, narrow gaps).
-        /// Folds are prevented by the usual flip check. Also rejects a 6-to-4 closed-shell collapse that would invert or flatten the shell (#3069). Costs about 2-3x the reduction time.
+        /// Folds are prevented by the usual flip check. Also rejects a 6-to-4 closed-shell collapse that would invert or flatten the shell (#3069).
+        /// A collapse is also refused if a separate part of the mesh (a small hollow space, a loose shell) would lie on the other side of
+        /// the surface after it, which leaves no intersection (#3698; parts that already cross the surface are not judged). Costs about 2-3x the reduction time.
         /// </summary>
         public bool PreventSelfIntersections = false;
 
@@ -258,6 +260,13 @@ namespace g3
         /// tolerance of 1e-4 of its size) was refused although it lies within the tolerance. False: the check as before
         /// </summary>
         internal bool DeviationPatchBound = true;
+        /// <summary>
+        /// (tests, benchmarks) the MaxDeviation check first asks the flat regions of the reference (TriangleDeviationBounds.PrepareFlatRegions):
+        /// a new triangle on a flat face costs a few border edges of the face instead of all reference triangles below it (#3738)
+        /// </summary>
+        internal bool DeviationFlatRegions = true;
+        /// <summary> (tests) new triangles that a flat region certified </summary>
+        internal long DeviationFlatCertified => deviationBounds == null ? 0 : deviationBounds.FlatCertified;
         /// <summary> subdivision depth for the MaxDeviation check; deeper certifies more collapses </summary>
         public int MaxDeviationDepth = 10;
         /// <summary> (internal) the MaxDeviation check of a collapse splits the triangles it certifies across threads (the answer is the same) </summary>

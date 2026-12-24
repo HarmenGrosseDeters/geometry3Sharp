@@ -9,7 +9,10 @@ namespace g3
     {
         /// <summary> Compute has not run (the zero value, so that an uncomputed sweep proves nothing) </summary>
         NotComputed,
-        /// <summary> proven: no two primitives come closer than MinSeparation in [0, TimeLimit] </summary>
+        /// <summary>
+        /// proven: no two primitives come closer than MinSeparation in [0, TimeLimit], and the surfaces do not cross at the
+        /// start. A part wholly inside the other's solid touches nothing: see SolidParts
+        /// </summary>
         NoCollision,
         /// <summary> some pair may touch: EarliestTimeOfImpact is a lower bound of the first contact, EarliestNearContactTime a time of a near contact </summary>
         Collision,
@@ -31,7 +34,11 @@ namespace g3
         /// <summary> First is a vertex, Second a triangle </summary>
         VertexTriangle,
         /// <summary> First and Second are edges </summary>
-        EdgeEdge
+        EdgeEdge,
+        /// <summary> First is an edge that passes through the inside of the triangle Second at t = 0: the meshes start overlapping </summary>
+        EdgeTriangle,
+        /// <summary> First is a vertex of a connected part that starts wholly inside the other mesh's solid (SolidParts); Second is -1 </summary>
+        VertexInSolid
     }
 
     /// <summary> The result of one primitive pair of a sweep </summary>
@@ -41,7 +48,7 @@ namespace g3
         public SweepContactKind Kind;
         /// <summary> vertex or edge id (in the mesh given by FirstOfMeshA) </summary>
         public int First;
-        /// <summary> triangle or edge id, in the other mesh (in the same mesh for a self sweep) </summary>
+        /// <summary> triangle or edge id, in the other mesh (in the same mesh for a self sweep); -1 for VertexInSolid </summary>
         public int Second;
         /// <summary> true if First is a primitive of mesh A (always for a self sweep) </summary>
         public bool FirstOfMeshA;
@@ -58,7 +65,15 @@ namespace g3
     /// (ContinuousCollision). A self sweep (one mesh) skips the pairs that share a vertex; A against B tests every
     /// vertex of each against the triangles of the other and every edge pair.
     ///
-    /// Broad phase: the box of each primitive's start and end positions (the primitive stays in it under linear
+    /// Start position: these pairs find where separate surfaces first meet, not that they cross from the start. So the edges
+    /// that pass through a triangle at t = 0 are found first, exactly (SweepContactKind.EdgeTriangle), and the meshes then collide at time 0.
+    /// A part that starts wholly inside the other's solid touches nothing; SolidParts reports it too.
+    ///
+    /// First contact (CollectAll = false): trees of boxes that move with their primitives, searched in the order of the time
+    /// at which two boxes first meet, up to the earliest near contact (docs/design/CCD.md 10.15). The result depends only on
+    /// the input, not on the schedule.
+    ///
+    /// All candidates (CollectAll = true): the box of each primitive's start and end positions (the primitive stays in it under linear
     /// motion), widened by half the minimum separation with outward rounding, in a closed, unpadded box tree (no
     /// overlapping pair is missed); a pair of overlapping boxes is kept if the boxes of its primitives also overlap in
     /// some sub-step (SubSteps). The tree nodes also hold the sub-step boxes, so the search drops a pair of nodes once
@@ -70,7 +85,7 @@ namespace g3
     /// job order and sorted, so the result does not depend on the thread schedule, and the memory is that of a batch, of
     /// the kept pairs and of the sub-step hulls ((SubSteps + 1) * 48 bytes per vertex).
     /// </summary>
-    public class MeshSweepCollision
+    public partial class MeshSweepCollision
     {
         readonly DMesh3 meshA, meshB;
         Vector3d[] endA, endB;
@@ -105,12 +120,25 @@ namespace g3
         /// false Contacts can hold pairs that SubSteps = 1 leaves out (those up to the later EarliestNearContactTime): the
         /// subset holds for the candidates and per-pair results. SubSteps = 1 gives the behaviour before this option.
         /// Memory: (SubSteps + 1) * 48 bytes per vertex; above 1 GB the filter is skipped (the candidates of SubSteps = 1).
+        /// Used with CollectAll = true only: the search for the first contact (CollectAll = false) follows the motion without
+        /// dividing the step.
         /// </summary>
         public int SubSteps = 4;
         /// <summary> run the whole sweep (boxes, tree queries, pair queries) on all cores (the result equals the serial one) </summary>
         public bool Parallel = true;
-        /// <summary> false: Contacts holds the pairs that may give the first contact; true: every candidate pair </summary>
+        /// <summary>
+        /// false: Contacts holds the pairs that may give the first contact, and the search ends at that contact; true: every
+        /// candidate pair of the whole step (the number of pairs, and so the time, can grow with the product of the triangle
+        /// counts for a motion of many times the meshes' size). Both also hold the edges that pass through a triangle at t = 0
+        /// </summary>
         public bool CollectAll = false;
+        /// <summary>
+        /// true: the meshes bound solids, and a connected part that starts wholly inside the other's solid, without touching
+        /// its surface, is a collision at time 0 too (SweepContactKind.VertexInSolid; a part in a cavity is outside). Both
+        /// meshes must be closed and consistently oriented, else <see cref="MeshSweepStatus.InvalidInput"/>, as for a self sweep.
+        /// Default false: surfaces only
+        /// </summary>
+        public bool SolidParts = false;
         /// <summary>
         /// When true (requires <c>Options.MinSeparation == 0</c>, else <see cref="MeshSweepStatus.InvalidInput"/>),
         /// every surviving Stage-1 candidate pair is certified by <see cref="ExactContinuousCollision"/> to eliminate all
@@ -136,12 +164,13 @@ namespace g3
         /// <summary>
         /// CollectAll false: the pairs with Collision or IterationLimit whose TimeOfImpact is at most
         /// EarliestNearContactTime (each may be the first contact); true: every candidate pair. Sorted by
-        /// (TimeOfImpact, Kind, FirstOfMeshA descending, First, Second).
+        /// (TimeOfImpact, Kind, FirstOfMeshA descending, First, Second). A start position in which the surfaces cross has
+        /// contacts of the kind EdgeTriangle with the times 0.
         /// When <see cref="ExactCertification"/> is true, CollectAll false keeps only exact earliest Collision
         /// contacts (no IterationLimit), sorted by (ExactTime, Kind, FirstOfMeshA descending, First, Second).
         /// </summary>
         public List<SweepContact> Contacts = new List<SweepContact>();
-        /// <summary> the number of pairs the broad phase passed to the narrow phase </summary>
+        /// <summary> the number of pairs the broad phase passed to the narrow phase (the pairs tested at the start position are not counted) </summary>
         public int CandidatePairs;
         /// <summary> the number of candidate pairs as a long (CandidatePairs saturates at int.MaxValue) </summary>
         public long CandidatePairCount;
@@ -177,13 +206,19 @@ namespace g3
         }
 
 
+        /// <summary> tests and benchmarks: false prepares both meshes completely </summary>
+        internal bool LeaveOutFar = true;
+        /// <summary> tests: the vertices, edges and triangles of both meshes that the last Compute put into the trees of moving boxes </summary>
+        internal int PreparedPrimitives;
+
         /// <summary> run the sweep; may be called again (after changing Options or the end positions) </summary>
         public MeshSweepStatus Compute()
         {
             Contacts = new List<SweepContact>();
             CandidatePairs = 0;
             CandidatePairCount = 0;
-            PairsSkipped = PairsAbandoned = 0;
+            PairsAbandoned = 0;
+            PreparedPrimitives = 0;
             PrepareSeconds = PairsSeconds = CandidateSeconds = 0;
             EarliestTimeOfImpact = double.PositiveInfinity;
             EarliestNearContactTime = double.PositiveInfinity;
@@ -194,11 +229,80 @@ namespace g3
                 || endA.Length < meshA.MaxVertexID || endB.Length < meshB.MaxVertexID
                 || BlockSize < 1 || BlockSize > (1 << 20) || SelfTasks < 1 || BatchPairs < 1
                 || SubSteps < 1 || SubSteps > 64 || (SubSteps & (SubSteps - 1)) != 0
-                || (ExactCertification && Options.MinSeparation != 0.0))
+                || (ExactCertification && Options.MinSeparation != 0.0) || (SolidParts && self))
                 return Status;
-            if (finite(meshA, endA) == false || (self == false && finite(meshB, endB) == false))
+            AxisAlignedBox3d boundsA, boundsB;
+            if (step_bounds(meshA, endA, out boundsA) == false)
+                return Status;
+            if (self) boundsB = boundsA;
+            else if (step_bounds(meshB, endB, out boundsB) == false)
+                return Status;
+            if (SolidParts && (is_closed_and_oriented(meshA) == false || is_closed_and_oriented(meshB) == false))
                 return Status;
 
+            // the start position first: a crossing there is an edge through a triangle, which is no first contact of a
+            // vertex and a triangle or of two edges
+            long s0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            bool ordered = CollectAll == false;
+            // half the minimum separation, rounded up (0.5 ms underflows to 0 for ms = 2^-1074)
+            double half = Options.MinSeparation > 0 ? ExactInterval.Up(0.5 * Options.MinSeparation) : 0;
+            // (the smaller mesh as far as it meets the other's bounds, then the larger as far as it meets what is left)
+            MovingParts partsA, partsB;
+            if (self)
+                partsA = partsB = moving_parts(meshA, endA, ordered, null, half, Parallel);
+            else if (LeaveOutFar == false) {
+                partsA = moving_parts(meshA, endA, ordered, null, half, Parallel);
+                partsB = moving_parts(meshB, endB, ordered, null, half, Parallel);
+            } else if (meshA.TriangleCount <= meshB.TriangleCount) {
+                partsA = moving_parts(meshA, endA, ordered, boundsB, half, Parallel);
+                partsB = moving_parts(meshB, endB, ordered, step_bounds(partsA), half, Parallel);
+            } else {
+                partsB = moving_parts(meshB, endB, ordered, boundsA, half, Parallel);
+                partsA = moving_parts(meshA, endA, ordered, step_bounds(partsB), half, Parallel);
+            }
+            PreparedPrimitives = primitives(partsA) + (self ? 0 : primitives(partsB));
+            List<SweepContact> atStart = edges_through_triangles(partsA, partsB, Parallel);
+            long s1 = System.Diagnostics.Stopwatch.GetTimestamp();
+            PrepareSeconds = (s1 - s0) / (double)System.Diagnostics.Stopwatch.Frequency;
+            if (ordered) {
+                compute_time_ordered(partsA, partsB, search_pad(boundsA, boundsB), half, atStart, Parallel);
+                PairsSeconds = (System.Diagnostics.Stopwatch.GetTimestamp() - s1) / (double)System.Diagnostics.Stopwatch.Frequency;
+            } else {
+                partsA = partsB = null;
+                compute_all_candidates();
+                add_start_contacts(atStart);
+            }
+            // nothing touches at t = 0: a part can still be wholly inside the other's solid
+            if (SolidParts && Status != MeshSweepStatus.InvalidInput && EarliestTimeOfImpact > 0) {
+                var inside = new List<SweepContact>();
+                parts_in_solid(meshA, meshB, true, inside);
+                parts_in_solid(meshB, meshA, false, inside);
+                add_start_contacts(inside);
+            }
+            return Status;
+        }
+
+        // contacts of the start position that the pair queries do not see: the times are 0, and without CollectAll the pairs
+        // that may touch at 0 remain
+        void add_start_contacts(List<SweepContact> atStart)
+        {
+            if (atStart.Count == 0 || Status == MeshSweepStatus.InvalidInput)
+                return;
+            if (CollectAll == false)
+                Contacts.RemoveAll(c => ExactCertification ? c.ExactTime.CompareTo(ExactCcdTime.Zero) != 0 : c.Result.TimeOfImpact > 0);
+            Contacts.AddRange(atStart);
+            if (ExactCertification) {
+                Contacts.Sort(compareExact);
+                ExactEarliestTimeOfImpact = ExactCcdTime.Zero;
+            } else
+                Contacts.Sort(compare);
+            EarliestTimeOfImpact = EarliestNearContactTime = 0;
+            Status = MeshSweepStatus.Collision;
+        }
+
+        // the search over the candidates of the whole step (CollectAll)
+        MeshSweepStatus compute_all_candidates()
+        {
             // half the minimum separation, rounded up (0.5 ms underflows to 0 for ms = 2^-1074)
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             double half = Options.MinSeparation > 0 ? ExactInterval.Up(0.5 * Options.MinSeparation) : 0;
@@ -250,9 +354,6 @@ namespace g3
             var outputs = new JobOutput[jobs.Count];
             try {
                 var jobPairs = new List<PairRef>[jobs.Count];
-                double bound = double.PositiveInfinity;
-                var jobSkipped = new long[jobs.Count];
-                long abandoned = 0;
                 // the batch's pairs and results, grown once and reused (no new large arrays per batch)
                 var flat = new PairRef[0];
                 var results = new CcdResult[0];
@@ -278,37 +379,21 @@ namespace g3
                     CcdResult[] res = results;
                     ExactCcdTime[] et = exactTimes;
                     Action<int, CcdSolver> solve = (k, solver) => {
-                        solver.AbandonAfter = PreFilter && CollectAll == false ? bound : double.PositiveInfinity;
                         ExactCcdTime exactTime = ExactCcdTime.NoContact;
                         res[k] = exactCert ? solve_pair_exact(f[k], solver, out exactTime) : solve_pair(f[k], solver);
                         if (exactCert) et[k] = exactTime;
-                        if (solver.Abandoned) System.Threading.Interlocked.Increment(ref abandoned);
                     };
-                    // in fixed chunks: the bound of a chunk is the smallest near contact time of the chunks before it
-                    // (it depends only on the input), so every pair that is not abandoned has its own result.
-                    // With exactCert, NearContactTime == exact.TimeHi >= t*, so the bound remains sound.
-                    int chunk = Math.Max(1, AbandonChunk);
-                    for (long c0l = 0; c0l < total; c0l += chunk) {
-                        int c0 = (int)c0l;
-                        int c1 = (int)Math.Min(total, c0l + chunk);
-                        int cs = c0;
-                        if (parallel && c1 - c0 > 1)
-                            gParallel.ForRange(c1 - c0, () => new_solver(), (k, solver) => solve(cs + k, solver));
-                        else {
-                            var solver = new_solver();
-                            for (int k = c0; k < c1; ++k)
-                                solve(k, solver);
-                        }
-                        if (CollectAll == false)
-                            for (int k = c0; k < c1; ++k)
-                                if (res[k].Status == CcdStatus.Collision)
-                                    bound = Math.Min(bound, res[k].NearContactTime);
+                    if (parallel && total > 1)
+                        gParallel.ForRange(total, () => new CcdSolver(), solve);
+                    else {
+                        var solver = new CcdSolver();
+                        for (int k = 0; k < total; ++k)
+                            solve(k, solver);
                     }
                     // (3) the results recorded per job, in order
                     at = 0;
                     for (int jj = a; jj < b; ++jj) {
                         var o = new JobOutput();
-                        o.Candidates = jobSkipped[jj];
                         int n = jobPairs[jj].Count;
                         for (int k = at; k < at + n; ++k)
                             record(o, f[k], res[k], exactCert ? et[k] : ExactCcdTime.NoContact);
@@ -323,9 +408,9 @@ namespace g3
                     // (1) the candidates of a group of jobs, in parallel over its jobs
                     int ng = Math.Min(BatchJobs, jobs.Count - g0);
                     long c0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                    Action<int, Worker> collect = (jj, w) => { jobPairs[g0 + jj] = job_candidates(jobs[g0 + jj], vertsA, vertsB, edgesA, selfTasks, triA, triB, edgB, half, w);
-                        if (PreFilter && CollectAll == false)
-                            jobSkipped[g0 + jj] = drop_root_discarded(jobPairs[g0 + jj], w); };
+                    Action<int, Worker> collect = (jj, w) => {
+                        jobPairs[g0 + jj] = job_candidates(jobs[g0 + jj], vertsA, vertsB, edgesA, selfTasks, triA, triB, edgB, half, w);
+                    };
                     if (parallel && ng > 1)
                         gParallel.ForRange(ng, () => new Worker(), collect);
                     else {
@@ -345,14 +430,11 @@ namespace g3
                     }
                 }
                 flush(pending, jobs.Count);
-                PairsAbandoned = abandoned;
-                PairsSkipped = 0;
-                foreach (long n in jobSkipped) PairsSkipped += n;
             } finally {
                 hullsA = hullsB = null;
             }
             long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
-            PrepareSeconds = (t1 - t0) / (double)System.Diagnostics.Stopwatch.Frequency;
+            PrepareSeconds += (t1 - t0) / (double)System.Diagnostics.Stopwatch.Frequency;
             PairsSeconds = (t2 - t1) / (double)System.Diagnostics.Stopwatch.Frequency;
 
             // reduce serially in job order (min of times: exact, independent of the order); a time limit below 1 bounds
@@ -410,20 +492,6 @@ namespace g3
             else if (EarliestNearContactTime < double.PositiveInfinity) Status = MeshSweepStatus.Collision;
             else Status = MeshSweepStatus.NoCollision;
             return Status;
-        }
-
-        // the start and end positions of the mesh's vertices are finite and within the solver's range (a NaN box would
-        // drop its pairs silently)
-        static bool finite(DMesh3 m, Vector3d[] end)
-        {
-            foreach (int vid in m.VertexIndices()) {
-                Vector3d p = m.GetVertex(vid), q = end[vid];
-                double r = CcdSolver.InputRange;
-                if ((Math.Abs(p.x) <= r && Math.Abs(p.y) <= r && Math.Abs(p.z) <= r
-                     && Math.Abs(q.x) <= r && Math.Abs(q.y) <= r && Math.Abs(q.z) <= r) == false)
-                    return false;
-            }
-            return true;
         }
 
         static int compare(SweepContact x, SweepContact y)
@@ -497,7 +565,6 @@ namespace g3
             public readonly List<Index2i> Pairs = new List<Index2i>();
             public int[] Stack;                  // SubStepBoxTree.Query's stacks
             public ulong[] Masks;
-            public CcdSolver Solver;             // the pre-filter's
         }
 
         // the swept boxes of a mesh's triangles or edges, their tree, and the ids by box index
@@ -728,17 +795,11 @@ namespace g3
             public int First, Second;
         }
 
-        /// <summary> tests: false switches the pre-filter of the narrow phase off: the pairs whose first box the solver
-        /// discards are queried like any other, and no pair is abandoned (the results are the same either way) </summary>
-        internal bool PreFilter = true;
+        /// <summary> tests and benchmarks: the candidate pairs whose query stopped at the bound of the earliest near contact (CollectAll false; none of them is a contact) </summary>
+        internal long PairsAbandoned;
 
-        /// <summary> tests and benchmarks: the candidate pairs the pre-filter dropped before a query (the solver discards their first box) and those whose query stopped at the bound (no pair of either kind is a contact) </summary>
-        internal long PairsSkipped, PairsAbandoned;
-
-        /// <summary> the number of candidate pairs per fixed chunk of a batch after which the bound of the abandoned pairs is updated </summary>
+        /// <summary> CollectAll false: the number of candidate pairs per fixed chunk after which that bound is updated </summary>
         internal int AbandonChunk = 1 << 16;
-
-        CcdSolver new_solver() { return new CcdSolver { RootShortcut = PreFilter }; }
 
         // the pair's points into the solver
         void set_pair(PairRef p, CcdSolver solver)
@@ -800,26 +861,6 @@ namespace g3
                 r.NearContactTime = double.PositiveInfinity;
             }
             return r;
-        }
-
-        // Drops from the job's pairs those that the solver discards at its first box (CollectAll false: a pair that is not
-        // a contact has no output but its count); returns how many.
-        int drop_root_discarded(List<PairRef> pairs, Worker w)
-        {
-            if (w.Solver == null)
-                w.Solver = new_solver();
-            CcdSolver solver = w.Solver;
-            int kept = 0;
-            for (int k = 0; k < pairs.Count; ++k) {
-                PairRef p = pairs[k];
-                set_pair(p, solver);
-                if (solver.RootDiscards(p.Kind == SweepContactKind.VertexTriangle, Options))
-                    continue;
-                pairs[kept++] = p;
-            }
-            int dropped = pairs.Count - kept;
-            pairs.RemoveRange(kept, dropped);
-            return dropped;
         }
 
         // record a solved pair in its job's output

@@ -1,0 +1,190 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// #3201: the band certificate answers most of its distance queries from lists of the triangles near a block of space (NearbyTriangles in
+    /// MeshOffsetNearby.cs) instead of the tree. The numbers must be those of the tree, bit for bit.
+    /// </summary>
+    [Collection("MeshOffset nearby lists")]     // (the tests set the static NearbyBlockEdges; it changes no result, so other classes may run meanwhile)
+    public class MeshOffsetNearbyTests
+    {
+        static DMesh3 Mesh(MeshGenerator gen) => new DMesh3(gen.Generate().MakeDMesh(), true);
+
+        static DMesh3 Box(Vector3d min, Vector3d max, int n)
+        {
+            var gen = new GridBox3Generator { Box = new Box3d(new AxisAlignedBox3d(min, max)), EdgeVertices = n, NoSharedVertices = false };
+            return Mesh(gen);
+        }
+
+        // two thin plates close to each other, one of 12 long triangles and one finely meshed, and a rough ball: ties at edges and corners, several parts near a point
+        static DMesh3 Input()
+        {
+            DMesh3 m = Box(new Vector3d(-1.5, -1, -0.05), new Vector3d(1.5, 1, 0.05), 2);
+            MeshEditor.Append(m, Box(new Vector3d(-1, -1, 0.4), new Vector3d(1, 0.5, 0.5), 9));
+            var ball = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 8, NoSharedVertices = false };
+            DMesh3 b = Mesh(ball);
+            var rand = new Random(3);
+            foreach (int v in b.VertexIndices()) b.SetVertex(v, (0.5 + 0.03 * rand.NextDouble()) * b.GetVertex(v) + new Vector3d(0.3, 0.2, 1.3));
+            MeshEditor.Append(m, b);
+            Assert.True(m.IsClosed());
+            return m;
+        }
+
+        // the offset by 0.2 (certified nearly everywhere), and the input with its vertices pushed in (off by more than the tolerance in places)
+        static readonly Lazy<DMesh3> Outward = new Lazy<DMesh3>(() => {
+            var offset = new MeshOffset(Input(), 0.2) { RelativeCellSize = 0.5, RefineMissingSurface = false };
+            Assert.True(offset.Compute(), offset.ResultStatus.ToString());
+            return offset.Result;
+        });
+        static DMesh3 Inward(DMesh3 m, double by)
+        {
+            DMesh3 r = new DMesh3(m);
+            var normals = new MeshNormals(m);
+            normals.Compute();
+            foreach (int v in m.VertexIndices()) r.SetVertex(v, m.GetVertex(v) - by * normals.Normals[v]);
+            return r;
+        }
+
+        static double[] Certify(DMesh3 input, DMeshAABBTree3 tree, DMesh3 surface, double d, double tol, bool parallel, double block, out double dev, out int unc)
+        {
+            double before = MeshOffset.NearbyBlockEdges;
+            try {
+                MeshOffset.NearbyBlockEdges = block;
+                double[] per = new double[surface.MaxTriangleID];
+                dev = MeshOffset.band_deviation(input, tree, surface, d, tol, 6, parallel, out unc, null, 0, null, per);
+                return per;
+            } finally { MeshOffset.NearbyBlockEdges = before; }
+        }
+
+        static long[] Bits(double[] x) => x.Select(BitConverter.DoubleToInt64Bits).ToArray();
+
+        // #3147: a part of a failing triangle whose bound is not above that of a part that failed already is not split. Every number stays, for less work
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void FailingTriangles_StopEarly_WithTheSameNumbers(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 plain = Input(), input = Invariance.Transformed(plain, s), surface = Invariance.Transformed(Inward(plain, 0.03), s);
+            var tree = new DMeshAABBTree3(input, true);
+            const double tol = 0.01;
+            foreach (int extra in new[] { 0, 1 }) {
+                Func<bool, bool, Tuple<double, int, List<int>, double[], long>> run = (stop, parallel) => {
+                    try {
+                        MeshOffset.StopFailed = stop;
+                        var bad = new List<int>();
+                        var per = new double[surface.MaxTriangleID];
+                        MeshOffset.BandEvaluationsForTests = 0;
+                        double dev = MeshOffset.band_deviation(input, tree, surface, -0.03 * s.Scale, tol * s.Scale, 4, parallel, out int unc, bad, extra, null, per);
+                        return Tuple.Create(dev, unc, bad, per, MeshOffset.BandEvaluationsForTests);
+                    } finally { MeshOffset.StopFailed = true; }
+                };
+                var want = run(false, extra != 0);
+                Assert.True(want.Item2 > 20, $"{want.Item2} failing");
+                foreach (bool parallel in extra == 0 ? new[] { false, true } : new[] { true }) {
+                    var got = run(true, parallel);
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(want.Item1), BitConverter.DoubleToInt64Bits(got.Item1));
+                    Assert.Equal(want.Item2, got.Item2);
+                    Assert.Equal(want.Item3, got.Item3);
+                    Assert.Equal(Bits(want.Item4), Bits(got.Item4));
+                    if (!parallel && extra == 0) Assert.True(got.Item5 < 0.95 * want.Item5, $"{got.Item5} of {want.Item5} evaluations");
+                }
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void Certificate_IsThatOfTheTree(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 plain = Input();
+            foreach (double d0 in new[] { 0.2, -0.03 }) {
+                DMesh3 input = Invariance.Transformed(plain, s), surface = Invariance.Transformed((d0 > 0) ? Outward.Value : Inward(plain, -d0), s);
+                double d = d0 * s.Scale, tol = 0.05 * s.Scale;
+                var tree = new DMeshAABBTree3(input, true);
+                double[] want = Certify(input, tree, surface, d, tol, false, 0, out double wantDev, out int wantUnc);
+                foreach (double block in new[] { 4.0, 20 }) {
+                    MeshOffset.NearbyAnswersForTests = 0;
+                    MeshOffset.BandEvaluationsForTests = 0;
+                    double[] got = Certify(input, tree, surface, d, tol, false, block, out double dev, out int unc);
+                    if (block == 4 && d0 > 0)     // (the lists are used: most points are answered by them, the rest is near the fine plate, where they would be too long)
+                        Assert.True(MeshOffset.NearbyAnswersForTests > 0.5 * MeshOffset.BandEvaluationsForTests, $"{MeshOffset.NearbyAnswersForTests} of {MeshOffset.BandEvaluationsForTests}");
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(wantDev), BitConverter.DoubleToInt64Bits(dev));
+                    Assert.Equal(wantUnc, unc);
+                    Assert.Equal(Bits(want), Bits(got));
+                }
+                double[] par = Certify(input, tree, surface, d, tol, true, 4, out double parDev, out int parUnc);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(wantDev), BitConverter.DoubleToInt64Bits(parDev));
+                Assert.Equal(wantUnc, parUnc);
+                Assert.Equal(Bits(want), Bits(par));
+            }
+        }
+
+        /// <summary> a surface far from the input, or of a few triangles much larger than it: lists do not pay or cannot be made, the numbers stay </summary>
+        [Fact]
+        public void Certificate_IsThatOfTheTree_WhereListsDoNotHelp()
+        {
+            DMesh3 input = Input();
+            var tree = new DMeshAABBTree3(input, true);
+            foreach (DMesh3 surface in new[] { Box(new Vector3d(-40, -40, -40), new Vector3d(40, 40, 40), 6), Box(new Vector3d(-3, -3, -3), new Vector3d(3, 3, 3), 2) }) {
+                double[] want = Certify(input, tree, surface, 1, 0.2, false, 0, out double wantDev, out int wantUnc);
+                double[] got = Certify(input, tree, surface, 1, 0.2, false, 4, out double dev, out int unc);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(wantDev), BitConverter.DoubleToInt64Bits(dev));
+                Assert.Equal(wantUnc, unc);
+                Assert.Equal(Bits(want), Bits(got));
+            }
+        }
+
+        /// <summary> a distance much larger than the input's triangles: a list would hold more of them (here 400 to 1000) than it pays for (the certificate took up to four times as long as with
+        /// the tree alone), so the tree is asked. With small blocks the lists are short again and answer. The numbers stay </summary>
+        [Fact]
+        public void Certificate_WhereListsAreLong_AsksTheTree()
+        {
+            DMesh3 input = Box(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1), 12), surface = Box(new Vector3d(-0.3, -0.3, -0.3), new Vector3d(1.3, 1.3, 1.3), 12);
+            var tree = new DMeshAABBTree3(input, true);
+            double[] want = Certify(input, tree, surface, 0.3, 0.1, false, 0, out double wantDev, out int wantUnc);
+            foreach (double block in new[] { 4, 0.25 }) {
+                MeshOffset.NearbyAnswersForTests = 0;
+                MeshOffset.BandEvaluationsForTests = 0;
+                double[] got = Certify(input, tree, surface, 0.3, 0.1, false, block, out double dev, out int unc);
+                double share = MeshOffset.NearbyAnswersForTests / (double)MeshOffset.BandEvaluationsForTests;
+                Assert.True(block == 4 ? share < 0.05 : share > 0.2, $"block {block}: {share}");
+                Assert.Equal(BitConverter.DoubleToInt64Bits(wantDev), BitConverter.DoubleToInt64Bits(dev));
+                Assert.Equal(wantUnc, unc);
+                Assert.Equal(Bits(want), Bits(got));
+            }
+        }
+
+        [Fact]
+        public void NearestOrder_NamesTheTriangleTheSearchReturns()
+        {
+            DMesh3 m = Input();
+            var tree = new DMeshAABBTree3(m, true);
+            var order = new DMeshAABBTree3.NearestOrder(tree);
+            Assert.True(order.Valid);
+            var rand = new Random(5);
+            int ties = 0;
+            // points straight above edges and corners of the plates: several triangles at exactly the same distance
+            for (int k = 0; k < 8000; ++k) {
+                double x = 0.25 * rand.Next(-7, 8), y = 0.1875 * rand.Next(-6, 6), z = 0.25 * rand.Next(-4, 6);
+                if (k % 2 == 0) x += rand.NextDouble();
+                var p = new Vector3d(x, y, z);
+                int found = tree.FindNearestTriangle(p, out double dsq);
+                if (!(dsq > 0)) continue;
+                List<int> nearest = m.TriangleIndices().Where(t => MeshQueries.TriDistanceSqr(m, t, p) == dsq).ToList();
+                if (nearest.Any(t => !(order.BoxDistanceSqr(t, p) + 1e-11 < dsq))) continue;    // (the search may pass them over)
+                int first = nearest[0];
+                foreach (int t in nearest) if (order.Before(t, first, p)) first = t;
+                Assert.Equal(found, first);
+                foreach (int t in nearest) if (t != first) Assert.True(order.Before(first, t, p) && !order.Before(t, first, p));
+                if (nearest.Count > 1) ties++;
+            }
+            Assert.True(ties > 250, $"{ties} ties");
+        }
+    }
+}

@@ -42,7 +42,7 @@ namespace g3
     /// a scaling by 2^k is exact only for normal numbers. Non-finite coordinates are outside.
     /// 
     /// </summary>
-    public class DMeshAABBTree3 : ISpatial
+    public partial class DMeshAABBTree3 : ISpatial
     {
         protected DMesh3 mesh;
         protected int mesh_timestamp;
@@ -135,6 +135,7 @@ namespace g3
                 build_top_down(false);
             else if (eStrategy == BuildStrategy.Default)
                 build_top_down(false);
+            DropDirectionBounds();
             mesh_timestamp = mesh.ShapeTimestamp;
             exact_winding_cache_timestamp = -1;
             exact_winding_cache = null;
@@ -169,6 +170,7 @@ namespace g3
                 throw new Exception("DMeshAABBTree3.FindNearestTriangle: mesh has been modified since tree construction");
 
             double fNearestSqr = (fMaxDist < double.MaxValue) ? fMaxDist * fMaxDist : double.MaxValue;
+            if (boxBounds != null) return find_nearest_bounded(p, ref fNearestSqr);
             int tNearID = DMesh3.InvalidID;
             find_nearest_tri(root_index, p, ref fNearestSqr, ref tNearID);
             return tNearID;
@@ -184,10 +186,61 @@ namespace g3
                 throw new Exception("DMeshAABBTree3.FindNearestTriangle: mesh has been modified since tree construction");
 
             fNearestDistSqr = (fMaxDist < double.MaxValue) ? fMaxDist * fMaxDist : double.MaxValue;
+            if (boxBounds != null) return find_nearest_bounded(p, ref fNearestDistSqr);
             int tNearID = DMesh3.InvalidID;
             find_nearest_tri(root_index, p, ref fNearestDistSqr, ref tNearID);
             return tNearID;
         }
+        /// <summary>
+        /// (internal, convex decomposition, #3130) FindNearestTriangle that stops at the first triangle within stopDistance of p: true
+        /// if there is one, then tID is one of them. Else false, and nearestSqr is the squared distance of the nearest triangle below
+        /// the value passed in (which stays if there is none). TriangleFilterF is not asked
+        /// </summary>
+        internal bool FindTriangleWithin(Vector3d p, double stopDistance, ref double nearestSqr, out int tID)
+        {
+            if (mesh_timestamp != mesh.ShapeTimestamp)
+                throw new Exception("DMeshAABBTree3.FindTriangleWithin: mesh has been modified since tree construction");
+            tID = DMesh3.InvalidID;
+            return mesh.TriangleCount > 0 && find_tri_within(root_index, p, stopDistance, ref nearestSqr, ref tID);
+        }
+        // the traversal of find_nearest_tri
+        bool find_tri_within(int iBox, Vector3d p, double stopDistance, ref double nearestSqr, ref int tID)
+        {
+            int idx = box_to_index[iBox];
+            if (idx < triangles_end) {
+                int num_tris = index_list[idx];
+                for (int i = 1; i <= num_tris; ++i) {
+                    int ti = index_list[idx + i];
+                    double dSqr = MeshQueries.TriDistanceSqr(mesh, ti, p);
+                    if (dSqr < nearestSqr) {
+                        nearestSqr = dSqr;
+                        tID = ti;
+                        if (Math.Sqrt(Math.Max(0.0, dSqr)) <= stopDistance)
+                            return true;
+                    }
+                }
+                return false;
+            }
+            int iChild1 = index_list[idx];
+            if (iChild1 < 0) {
+                iChild1 = (-iChild1) - 1;
+                return box_distance_sqr(iChild1, p) <= nearestSqr && find_tri_within(iChild1, p, stopDistance, ref nearestSqr, ref tID);
+            }
+            iChild1 = iChild1 - 1;
+            int iChild2 = index_list[idx + 1] - 1;
+            double d1 = box_distance_sqr(iChild1, p), d2 = box_distance_sqr(iChild2, p);
+            int first = (d1 < d2) ? iChild1 : iChild2, second = (d1 < d2) ? iChild2 : iChild1;
+            double df = (d1 < d2) ? d1 : d2, ds = (d1 < d2) ? d2 : d1;
+            if (df < nearestSqr) {
+                if (find_tri_within(first, p, stopDistance, ref nearestSqr, ref tID))
+                    return true;
+                if (ds < nearestSqr)
+                    return find_tri_within(second, p, stopDistance, ref nearestSqr, ref tID);
+            }
+            return false;
+        }
+
+
         /// <summary>
         /// (internal, MeshHausdorffDistance, #873) the triangle nearest to p, comparing the distances as |p - c| to the closest point c
         /// (DistPoint3Triangle3) instead of the square root of the squared-distance form, which cancels near the surface to about
@@ -295,6 +348,78 @@ namespace g3
         }
 
 
+
+        /// <summary>
+        /// (internal, the band certificate of MeshOffset, #3201) which of several triangles FindNearestTriangle visits first. A caller that has all
+        /// triangles near a point at hand can so name the triangle that FindNearestTriangle returns, without the search.
+        /// Made for the tree as it is; queries are thread safe
+        /// </summary>
+        internal sealed class NearestOrder
+        {
+            readonly DMeshAABBTree3 tree;
+            readonly int[] parent, depth;           // per box
+            readonly int[] leaf, position;          // per triangle: its box, its place in the box's list
+
+            /// <summary> false: the tree has a box with two parents (some bottom-up trees), or it is not up to date. Do not ask then </summary>
+            public readonly bool Valid;
+
+            public NearestOrder(DMeshAABBTree3 tree)
+            {
+                this.tree = tree;
+                if (tree.mesh_timestamp != tree.mesh.ShapeTimestamp || tree.mesh.TriangleCount == 0) return;
+                int n = tree.box_centers.Length;
+                parent = new int[n];
+                depth = new int[n];
+                leaf = new int[tree.mesh.MaxTriangleID];
+                position = new int[leaf.Length];
+                for (int i = 0; i < n; ++i) depth[i] = -1;
+                for (int i = 0; i < leaf.Length; ++i) leaf[i] = -1;
+                var stack = new Stack<int>();
+                stack.Push(tree.root_index);
+                parent[tree.root_index] = -1;
+                depth[tree.root_index] = 0;
+                while (stack.Count > 0) {
+                    int box = stack.Pop(), idx = tree.box_to_index[box];
+                    if (idx < tree.triangles_end) {
+                        for (int i = 1; i <= tree.index_list[idx]; ++i) {
+                            int t = tree.index_list[idx + i];
+                            if (leaf[t] >= 0) return;
+                            leaf[t] = box;
+                            position[t] = i;
+                        }
+                        continue;
+                    }
+                    int i0 = tree.index_list[idx];
+                    int children = (i0 < 0) ? 1 : 2;
+                    for (int k = 0; k < children; ++k) {
+                        int child = (i0 < 0) ? -i0 - 1 : tree.index_list[idx + k] - 1;
+                        if (depth[child] >= 0) return;
+                        depth[child] = depth[box] + 1;
+                        parent[child] = box;
+                        stack.Push(child);
+                    }
+                }
+                Valid = true;
+            }
+
+            /// <summary> the squared distance from p to the box of triangle t, as the search computes it; the boxes above it are at most as far, up to
+            /// a few units in the last place of the coordinates. The search visits t if all of them are nearer than the nearest triangle </summary>
+            public double BoxDistanceSqr(int t, Vector3d p) { return tree.box_distance_sqr(leaf[t], p); }
+
+            /// <summary> true if the search for p comes to triangle a before triangle b (it visits both) </summary>
+            public bool Before(int a, int b, Vector3d p)
+            {
+                int x = leaf[a], y = leaf[b];
+                if (x == y) return position[a] < position[b];
+                int fx = x, fy = y;         // the children of the common box through which the two are reached
+                while (depth[x] > depth[y]) { fx = x; x = parent[x]; }
+                while (depth[y] > depth[x]) { fy = y; y = parent[y]; }
+                while (x != y) { fx = x; fy = y; x = parent[x]; y = parent[y]; }
+                double dx = tree.box_distance_sqr(fx, p), dy = tree.box_distance_sqr(fy, p);
+                if (dx != dy) return dx < dy;
+                return fx != tree.index_list[tree.box_to_index[x]] - 1;     // (equally far: find_nearest_tri takes the second child)
+            }
+        }
 
         /// <summary>
         /// Find the vertex closest to p, strictly closer than fMaxDist, or return DMesh3.InvalidID.
@@ -1176,6 +1301,10 @@ namespace g3
                 throw new Exception("DMeshAABBTree3.IsInside: mesh has been modified since tree construction");
             Ray3d ray = new Ray3d(origin, direction, true);
             Vector3d lineDirection = ExactRayTriangle.LineDirection(ray.Origin, ray.Direction);
+            if (boxBounds != null) {
+                var bounded = new DirectionRay(this, origin, lineDirection);
+                return count_crossings_bounded(root_index, ref ray, ref lineDirection, ref bounded);
+            }
             return find_all_hit_triangles(root_index, null, ref ray, ref lineDirection, double.MaxValue, true);
         }
 

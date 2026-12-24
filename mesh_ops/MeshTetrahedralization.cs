@@ -10,7 +10,7 @@ using g3.CoreMathPort;
 namespace gs
 {
     /// <summary>
-    /// Tetrahedral mesh of any input (docs/design/TET_MESHING.md section 14, stage 1): the alpha wrap (MeshAlphaWrap), whose inside
+    /// Tetrahedral mesh of any input (docs/design/TET_MESHING.md, stage 1): the alpha wrap (MeshAlphaWrap), whose inside
     /// cells are already a valid tet mesh of the wrap surface, refined inside by Delaunay refinement (Shewchuk, "Tetrahedral mesh
     /// generation by Delaunay refinement", SoCG 1998; Cheng, Dey, Shewchuk, "Delaunay Mesh Generation", 2012): a bad inside tet
     /// (radius-edge ratio above MaxRadiusEdgeRatio, or circumradius above MaxCircumradius) gets its circumcentre.
@@ -22,8 +22,8 @@ namespace gs
     /// surface after 2-2 flips of peeled boundary slivers: the same vertices (all the wrap's), still closed, 2-manifold and
     /// intersection-free, touching no input triangle (exact), moved inwards by at most the heights of the peeled slivers.
     /// Stage 2 (Improve, the default; TetMeshImprover) then flips and smooths; with BoundarySlideFactor > 0 it also moves boundary
-    /// vertices, each by at most BoundarySlideFactor offsets from its wrap position (cumulative), every move checked exactly: all
-    /// tets stay positive, the boundary stays free of self-intersections and the input strictly inside it (TET_MESHING.md 15).
+    /// vertices, each by at most BoundarySlideFactor offsets from its wrap position (cumulative; with FinalDihedralDegrees as far again), every move checked exactly: all
+    /// tets stay positive, the boundary stays free of self-intersections and the input strictly inside it (TET_MESHING.md).
     /// Every tet is exactly positively oriented (Delaunay3). The price: a bad tet whose circumcentre lies beyond the surface, or
     /// whose cavity would reach it, stays (counted in unrefined_bad_tets); the surface's own quality bounds those tets.
     ///
@@ -32,7 +32,7 @@ namespace gs
     /// finite whatever the input's angles; tets whose point the floor refuses are counted (refused_floor, unrefined_bad_tets).
     ///
     /// The refinement has a work bound (MaxTrialInsertionsPerWrapVertex): below a radius-edge bound of 2 termination is not proven, and near 1 it does
-    /// not end in practice; the run then stops with status PointLimitReached and Targets says what was reached (TET_MESHING.md 17.10).
+    /// not end in practice; the run then stops with status PointLimitReached and Targets says what was reached (TET_MESHING.md).
     ///
     /// Enclosed cavities (#2081): the wrap sees the outer surface only, so a hollow solid (a closed inward shell inside an outward one) would be
     /// filled; such an input is refused with TetStatus.CavityInput (Error names the components) unless FillEnclosedCavities is true. Meshing the
@@ -47,33 +47,33 @@ namespace gs
     {
         public DMesh3 Mesh;
         /// <summary> the wrap's parameters (MeshAlphaWrap.RelativeAlpha / RelativeOffset: the bounding box diagonal over alpha / offset).
-        /// The default alpha is diagonal / 40, finer than the wrap's own default of / 20 (docs/design/TET_MESHING.md section 17.8, 500-mesh
+        /// The default alpha is diagonal / 40, finer than the wrap's own default of / 20 (docs/design/TET_MESHING.md; 500-mesh
         /// Thingi10K sample: every tet >= 10 degrees on 494 instead of 461 meshes, the input-to-boundary distance 0.77x, 1.3x the time, 1.7x the
-        /// tets). Larger values follow the input more closely at more tets (17.2). </summary>
+        /// tets). Larger values follow the input more closely at more tets. </summary>
         public double RelativeAlpha = 40, RelativeOffset = 600;
         /// <summary> the wrap does not enter a space through a gap of the input narrower than its ball (MeshAlphaWrap.GuardNarrowPassages; default true, false: the wraps of before) </summary>
         public bool WrapGuardNarrowPassages = true;
         /// <summary>
-        /// Surface fidelity target, absolute, in the input's units (docs/design/TET_MESHING.md section 17.13); 0, a negative value, NaN or infinity = off
+        /// Surface fidelity target, absolute, in the input's units (docs/design/TET_MESHING.md); 0, a negative value, NaN or infinity = off
         /// (the default: the uniform alpha, the output as before bit for bit). With a value above 0 the wrap is refined only where the input is farther
         /// than this from the wrap's boundary: the wrap at RelativeAlpha measures the distance of area-weighted input samples to its boundary
-        /// (concave detail and thin gaps are bridged there, and that is where the distance is, 17.2), and the next wrap uses a local alpha
+        /// (concave detail and thin gaps are bridged there, and that is where the distance is), and the next wrap uses a local alpha
         /// (MeshAlphaWrap.AlphaField) of alpha * MaxSurfaceDeviation / distance, between alpha / 4 and alpha, graded with a slope of 0.25. One
         /// pass costs one more wrap, and the tets stay below those of a uniform alpha with the same deviation (on 39 Thingi10K meshes about 0.6x
-        /// the tets of the uniform alpha / 80 for its maximum distance, 17.13). The distance cannot go below about 2 offsets (the offset surface
+        /// the tets of the uniform alpha / 80 for its maximum distance). The distance cannot go below about 2 offsets (the offset surface
         /// is the least distance of the wrap): the tolerance is raised to that, and the alpha floor of alpha / 4 bounds what is reachable;
         /// Counts["local_alpha_fine_samples"] says how many samples got a finer alpha. The wrap's surface angle refinement (SurfaceMinAngleDegrees) is not used
-        /// with it (the short edges it adds where alpha changes cost the dihedral floor, 17.13). Only for an input with triangles; without,
+        /// with it (the short edges it adds where alpha changes cost the dihedral floor). Only for an input with triangles; without,
         /// the option does nothing. Combines with every other option; the local alpha is for the wrap's boundary, the tets inside follow it.
         /// </summary>
         public double MaxSurfaceDeviation = 0;
         /// <summary>
         /// the passes of the local alpha (MaxSurfaceDeviation), 1 to 3 (other values count as 1): every pass measures the distance of the wrap before it and refines
-        /// its alpha where it is still above the tolerance, at one more wrap. Two passes reach about 0.87x the maximum distance of one at 1.1x the tets (17.13)
+        /// its alpha where it is still above the tolerance, at one more wrap. Two passes reach about 0.87x the maximum distance of one at 1.1x the tets
         /// </summary>
         public int LocalAlphaPasses = 1;
         /// <summary>
-        /// Sharp creases in the boundary (docs/design/TET_MESHING.md 17.14, P4(b), S1-F); 0, a negative value, NaN or infinity = off (the default: the
+        /// Sharp creases in the boundary (docs/design/TET_MESHING.md, P4(b), S1-F); 0, a negative value, NaN or infinity = off (the default: the
         /// boundary is the alpha wrap's rounded surface, S1-R, the output as before bit for bit). With a value above 0 (30 is suggested) the wrap's
         /// surface gets the sharp-feature pass (vertices onto the offset surface's planes and creases, edges split and flipped along input edges whose
         /// faces turn by more than this many degrees), is made Delaunay conforming (surface edge flips, then Steiner points on missing edges and
@@ -96,7 +96,7 @@ namespace gs
         /// <summary> size bound: tets whose circumradius is larger than this are refined; 0, a negative value, NaN or +infinity = none (the mesh is graded by the surface) </summary>
         public double MaxCircumradius = 0;
         /// <summary>
-        /// size control, interior only (docs/design/TET_MESHING.md 17.12): a uniform target edge length h (absolute, in the input's units);
+        /// size control, interior only (docs/design/TET_MESHING.md): a uniform target edge length h (absolute, in the input's units);
         /// 0, a negative value, NaN or infinity = off. A tet is refined while its circumradius exceeds 0.75 h (h at the
         /// tet's centroid), so the mean edge is about h and the mesh has about volume / (0.12 h^3) tets. Combines with SizeFunction and GradingFactor (the smallest size at a point wins).
         /// The boundary keeps the wrap's spacing (RelativeAlpha): tets at the fixed surface are not refined below its triangles
@@ -116,7 +116,7 @@ namespace gs
         /// </summary>
         public double GradingFactor = 0;
         /// <summary>
-        /// size control, automatic (docs/design/TET_MESHING.md 17.18, Persson 2006): targets edge length CurvatureSizingFactor / k_max(v)
+        /// size control, automatic (docs/design/TET_MESHING.md, Persson 2006): targets edge length CurvatureSizingFactor / k_max(v)
         /// at each valid vertex v of the wrap's surface (k_max = max(|K1|, |K2|) from MeshPrincipalCurvature with 1 smoothing round),
         /// graded into the interior by a 3D Lipschitz field with slope GradingFactor (or 0.5 when GradingFactor &lt;= 0, NaN or infinite),
         /// and clamped below by MinSizeFactor * UsedAlpha. Note that setting GradingFactor also enables surface-distance grading
@@ -127,7 +127,7 @@ namespace gs
         internal const int CurvatureSmoothingRounds = 1;
         internal const double DefaultCurvatureGrading = 0.5;
         /// <summary>
-        /// size control, opt-in (docs/design/TET_MESHING.md 17.19): target tetrahedral element count (0 or negative = off, default 0).
+        /// size control, opt-in (docs/design/TET_MESHING.md): target tetrahedral element count (0 or negative = off, default 0).
         /// Estimates the uniform target edge length h from the empirical volume relation N = 1.43 * V / (0.12 * h^3) (17.12, fitted on
         /// box, sphere, cylinder and standard torus) and adjusts the wrap's effective RelativeAlpha into [min(2, maxRA), maxRA] where
         /// maxRA = min(200, RelativeOffset / 4) so h sits near 0.5 * alpha without mutating caller options. Acts as a global scale s of
@@ -165,7 +165,7 @@ namespace gs
         public bool BoundaryFollowsSize = false;
         /// <summary> the wrap's local alpha per unit of wanted size h with BoundaryFollowsSize (calibrated on the four procedural shapes of the research note) </summary>
         internal const double BoundaryAlphaPerSize = 0.6;
-        /// <summary> size control: sizes below this many alpha (UsedAlpha) are clamped and counted (a cost guard, 17.12); 0, a negative value or NaN = 0.25 </summary>
+        /// <summary> size control: sizes below this many alpha (UsedAlpha) are clamped and counted (a cost guard); 0, a negative value or NaN = 0.25 </summary>
         public double MinSizeFactor = 0.25;
         /// <summary> size control: the tets of the refinement (before stage 2) at whose centroid SizeFunction gave an invalid value (NaN, not positive or infinite): the function applied no size there (other size options still do). 0 if no size option is set; reset by Compute() </summary>
         public long InvalidSizeSamples;
@@ -196,7 +196,7 @@ namespace gs
         /// </summary>
         public bool Improve = true;
         /// <summary>
-        /// stage 2 (TET_MESHING.md section 16): edge splits for tets the flips and smoothing leave below SliverDihedralDegrees. An
+        /// stage 2 (TET_MESHING.md): edge splits for tets the flips and smoothing leave below SliverDihedralDegrees. An
         /// edge of the tet is split at its midpoint (a boundary edge in place, so the boundary's two triangles become four in their
         /// planes, up to the midpoint's rounding, checked exactly), the new vertex is smoothed, and the split is undone unless the
         /// smallest dihedral angle of the tets around it then strictly increases (Klingner and Shewchuk 2007's insertion with roll-back)
@@ -226,13 +226,13 @@ namespace gs
         /// <summary> stage 2: passes over the bad tets, at most (the improvement stops earlier when a pass changes nothing) </summary>
         public int ImprovePasses = 50;
         /// <summary>
-        /// stage 2 (TET_MESHING.md section 17): if tets below SliverDihedralDegrees are left after ImprovePasses, up to this many more
+        /// stage 2 (TET_MESHING.md): if tets below SliverDihedralDegrees are left after ImprovePasses, up to this many more
         /// passes with smoothing also along the active-set direction (Freitag, Jones, Plassmann 1995); a mesh that reached the target
         /// is not changed by it. 0: none
         /// </summary>
         public int RescuePasses = 150;
         /// <summary>
-        /// stage 2 (TET_MESHING.md section 17.21): rescue-only transactional compound passes after standard rescue
+        /// stage 2 (TET_MESHING.md): rescue-only transactional compound passes after standard rescue
         /// (Klingner and Shewchuk 2007, sec. 4.2-4.3). On by default (4), guarded by RescueCompoundMaxBadTets (default 4):
         /// if tets below SliverDihedralDegrees (or failing MaxDihedralDegrees when active) remain after ImprovePasses and
         /// RescuePasses (also runs when RescuePasses is 0), their count does not exceed RescueCompoundMaxBadTets (when
@@ -247,7 +247,7 @@ namespace gs
         /// </summary>
         public int RescueCompoundPasses = 4;
         /// <summary>
-        /// stage 2 (TET_MESHING.md section 17.21): maximum number of bad tets remaining after ImprovePasses and RescuePasses
+        /// stage 2 (TET_MESHING.md): maximum number of bad tets remaining after ImprovePasses and RescuePasses
         /// for which RescueCompoundPasses runs (default 4). When more than this many tets remain below SliverDihedralDegrees
         /// (or failing MaxDihedralDegrees when active), compound rescue is skipped with zero compound work (bit-identical to
         /// RescueCompoundPasses = 0); above 4 bad tets compound rescue stays opt-in by raising this cap or setting it to 0 or
@@ -261,29 +261,30 @@ namespace gs
         /// raised the worst smallest dihedral by 0.1 degrees. Counted, never wall-clock, so the result is deterministic and the same for every 2^k scale.
         /// 0 or less: off (the default; the result is bit for bit as without the option). A time/quality trade: it leaves the tets below the target that
         /// were still being worked off (a 10 x 10 x 0.1 plate at floor 30: 10 takes the improver from 130 to 48 s at the same worst angle and 6 % more tets below
-        /// the floor; Thingi10K meshes at floor 20 to 30: 1 to 36 % more; small inputs barely gain and can lose 0.01 degrees of the worst angle; TET_MESHING.md 17.17),
+        /// the floor; Thingi10K meshes at floor 20 to 30: 1 to 36 % more; small inputs barely gain and can lose 0.01 degrees of the worst angle; TET_MESHING.md),
         /// so it is not the default: use it for slow plate-like inputs where the time matters more than the last slivers. The pass that judges is counted in Counts["improve_passes"] and does not run its operations; Counts["improve_stall_stop"] counts the phases it ended (only then the key exists).
         /// </summary>
         public int StallStopPasses = 0;
         /// <summary>
-        /// stage 2: an opt-in work cap over all improvement operations (TET_MESHING.md 17.16): at most this many visits of a bad tet (each tries edge
+        /// stage 2: an opt-in work cap over all improvement operations (TET_MESHING.md): at most this many visits of a bad tet (each tries edge
         /// and face removal, contraction, split, smoothing and boundary moves on it) per vertex of the stage-1 mesh, main and rescue passes together.
         /// Counted, never wall-clock, so the result is deterministic and the same for every 2^k scale. When spent the improvement ends (the worst tets are
         /// visited first in each pass) and Counts["improve_work_cap_reached"] = 1 says so (only then the key exists); the run does not fail.
         /// 0, a negative value, NaN or infinity: no cap (the default; the result is bit for bit as before the option). A time/quality trade: it saves time
-        /// where the improvement does not converge and leaves more tets below SliverDihedralDegrees there; see TET_MESHING.md 17.16 for the measured effect of 5 and the other levels.
+        /// where the improvement does not converge and leaves more tets below SliverDihedralDegrees there; the measured effect of 5 and the other levels is in benchmarks/TetMeshBenchmark/README.md, "Work cap".
         /// </summary>
         public double MaxImproveVisitsPerVertex = 0;
-        /// <summary> (diagnosis, docs/design/TET_MESHING.md section 16) after stage 2, classify the tets left below the target: "diag_*" counts and DiagnosticLines </summary>
+        /// <summary> (diagnosis, docs/design/TET_MESHING.md) after stage 2, classify the tets left below the target: "diag_*" counts and DiagnosticLines </summary>
         internal bool DiagnoseImprovement = false;
         internal List<string> DiagnosticLines;
         /// <summary>
         /// stage 2: boundary vertices may move by at most this many offsets from their place on the wrap (each move checked exactly:
         /// no input triangle in the swept region, no boundary self-intersection, all tets positive); 0 = the boundary is fixed.
-        /// The result's boundary then lies within this band around the wrap surface, and strictly around the input.
+        /// The result's boundary then lies within this band around the wrap surface, and strictly around the input. A band around the surface after peeling:
+        /// where PeelBoundarySlivers moved it inwards, single points can be further from the wrap by the height of the peeled slivers (measured: 29 mm for a band of 19 mm, #3204).
         /// </summary>
         public double BoundarySlideFactor = 0.5;
-        /// <summary> stage 2: boundary moves only in the tangent plane of the vertex's boundary fan (TET_MESHING.md 15: 39 of 40 instead of 40 of 40 on the subset) </summary>
+        /// <summary> stage 2: boundary moves only in the tangent plane of the vertex's boundary fan (measured: 39 of 40 instead of 40 of 40 on the subset) </summary>
         public bool BoundaryMovesTangentOnly = false;
         /// <summary>
         /// the floor in units of the wrap's vertex separation min(Offset, Alpha - Offset). Not checked (#1786): NaN, 0 or a negative value
@@ -294,7 +295,7 @@ namespace gs
         /// <summary> stop (status PointLimitReached, result still valid) after this many inserted points </summary>
         public int MaxSteinerPoints = 2000000;
         /// <summary>
-        /// work bound of the refinement (docs/design/TET_MESHING.md section 17.10): stop (status PointLimitReached, result still valid, the
+        /// work bound of the refinement (docs/design/TET_MESHING.md): stop (status PointLimitReached, result still valid, the
         /// count "work_limit_reached" = 1) after this many trial insertions (the count "trial_insertions", the refinement's unit of work,
         /// kept points and undone ones) per vertex of the wrap, plus 2000. Delaunay refinement is proven to end only for a radius-edge
         /// bound above 2; below about 1.3 it can cascade without end (measured: 370 to 1400 trial insertions per wrap vertex within 25 s and rising,
@@ -304,7 +305,10 @@ namespace gs
         /// bound (MaxCircumradius positive and finite: the point count then follows the volume, not the wrap); 0, a negative value or NaN turns it off. Targets says what was reached.
         /// </summary>
         public double MaxTrialInsertionsPerWrapVertex = 48;
-        public Func<bool> CancelF = () => false;
+        public Func<bool> CancelF = NeverCancel;
+        static readonly Func<bool> NeverCancel = () => false;
+        // null if the caller set none: then the exact booleans need no second thread
+        Func<bool> cancel_or_null() { return CancelF == NeverCancel ? null : CancelF; }
 
         public enum TetStatus
         {
@@ -350,11 +354,12 @@ namespace gs
         /// </summary>
         public bool RequireSameTopology = true;
         /// <summary>
-        /// the finer tries if the result misses MaxVolumeError, MaxRelativeDistance or RequireSameTopology, 0 to 2 (default 2): RelativeAlpha times 2.5 and RelativeOffset times 4, then times 5 and 25/3 (from the
-        /// defaults 100 / 2400 and 200 / 5000), about 6 and 23 times the tets. Counts["fidelity_retries"] says how many ran; the options themselves are not changed.
+        /// the finer tries if the result misses MaxVolumeError, MaxRelativeDistance or RequireSameTopology, 0 to 3 (default 3): RelativeAlpha times 2.5 and RelativeOffset times 4, then times 5 and 25/3 (from the
+        /// defaults 100 / 2400 and 200 / 5000), about 6 and 23 times the tets. The third is for thin
+        /// walls: the size of the second with a finer offset, and it runs only if the volume alone is missed and most of the error comes from the offset. Counts["fidelity_retries"] says how many ran; the options themselves are not changed.
         /// Not used with TargetTetCount (which sets the size itself) or for an input that encloses next to nothing (a sheet)
         /// </summary>
-        public int FidelityRetries = 2;
+        public int FidelityRetries = 3;
 
         public TetStatus Status;
         /// <summary> the reason of a refusal (CavityInput: which component encloses which); null otherwise </summary>
@@ -373,7 +378,7 @@ namespace gs
         public MeshAlphaWrap Wrap;
         public TetMesh3 Result;
         /// <summary>
-        /// the quality targets checked on Result (TET_MESHING.md section 17.3, P5(a)): the minimum dihedral angle target is
+        /// the quality targets checked on Result (TET_MESHING.md, P5(a)): the minimum dihedral angle target is
         /// SliverDihedralDegrees (0 = off), the radius-edge target MaxRadiusEdgeRatio. Counts and flags are measured on the output
         /// (TetMeshQuality.CheckTargets), not assumed from the method: stage 1 leaves tets whose circumcentre lies beyond the fixed
         /// surface (unrefined_bad_tets) and stage 2 is hill climbing, so the flags can be false. null if Compute() gave no Result.
@@ -402,7 +407,7 @@ namespace gs
         {
             double ra = targetAlphaOverride > 0 ? targetAlphaOverride : RelativeAlpha;
             return new MeshAlphaWrap(Mesh) { RelativeAlpha = ra, RelativeOffset = RelativeOffset, CancelF = CancelF, MaxThreads = MaxThreads, GuardNarrowPassages = WrapGuardNarrowPassages,
-                RefineMinAngleDegrees = surfaceAngle, AlphaField = alphaField, CenterInput = false };
+                RefineMinAngleDegrees = surfaceAngle, AlphaField = alphaField, CenterInput = false, Shared = shared };
         }
 
         const int DeviationSamples = 20000;
@@ -558,11 +563,21 @@ namespace gs
 
         /// <summary>
         /// Runs the pipeline. With a local alpha (MaxSurfaceDeviation, or BoundaryFollowsSize when its wrap was refined), if the result misses the dihedral target (Targets.MinDihedralMet is false: the size jumps of
-        /// the local alpha can cost the floor on a few meshes, 17.13), (and Improve is on: the target is about the improved mesh) it runs once more with half the gradation slope (0.125, a smoother field) and keeps
+        /// the local alpha can cost the floor on a few meshes), (and Improve is on: the target is about the improved mesh) it runs once more with half the gradation slope (0.125, a smoother field) and keeps
         /// the result that meets the target, else the one with the larger smallest dihedral angle (Counts["local_alpha_retry"] = 1, and "local_alpha_retry_kept" = 1 if the
         /// second was kept); the target is checked on the output as ever, so a miss is reported in Targets, never silent.
         /// </summary>
         public bool Compute()
+        {
+            shared = new TetInputStructures { Keep = KeepInputStructures };
+            try { return ComputeWithFallback(); }
+            finally { InputStructuresBuilt = shared.Built; shared = null; }
+        }
+        // (of the input, for one Compute(): the finer tries and the checks ask for the same ones)
+        TetInputStructures shared;
+        internal bool KeepInputStructures = true; internal int InputStructuresBuilt;       // (tests)
+
+        bool ComputeWithFallback()
         {
             SurfaceToleranceRefusal = null;
             if (KeepInputSurface || !LimitOn(SurfaceTolerance)) return ComputeJudged();
@@ -574,23 +589,123 @@ namespace gs
         }
         bool ComputeJudged()
         {
-            Fidelity = null;
-            bool ok = ComputeCanonical();
-            if (Result != null && Mesh != null)
-                Fidelity = TetMeshFidelity.Measure(Result, Mesh);
-            if (Fidelity == null || Mesh.TriangleCount == 0 || !(LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || RequireSameTopology))
-                return ok;
-            Judge();
-            return ok && FollowInput();        // (PointLimitReached keeps its status; Fidelity has the numbers)
+            far = SkipFarTries ? FarTries.Of(this) : null; FarTriesSkipped = FarTriesSampled = FarTriesMadeUp = 0;
+            try {
+                bool ok = ComputeFollowing();
+                if (far != null) { FarTriesSkipped = far.Skipped; FarTriesSampled = far.Sampled; }
+                if (far == null || far.Skipped == 0) return ok;
+                if (ok || far.LastIsBest(this)) return ok;
+                // another try could be the one that is returned: the skipped ones are made up for, from their wraps, and the choice is made among all
+                FarTriesMadeUp = far.Skipped; far.MakeUp = true;
+                return ComputeFollowing();
+            }
+            finally { far = null; }
         }
-        // (cavities that are to be filled are no error; KeepInputSurface never fills them)
-        void Judge()
+        bool ComputeFollowing()
+        {
+            Fidelity = null; triesMissed = 0;
+            bool ok = ComputeTry(0);
+            if (far != null && far.Has(0) && !far.MakeUp) return FollowInput() && ImproveFinalAngle();
+            if (Result != null && Mesh != null)
+                Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared);
+            if (Fidelity == null || Mesh.TriangleCount == 0) return ok;
+            if (!LimitsOnTheInput) return ok && ImproveFinalAngle();
+            if (!Judge()) { Status = TetStatus.Cancelled; return false; }       // (Result stays, as in a finer try)
+            return ok && FollowInput() && ImproveFinalAngle();        // (PointLimitReached keeps its status; Fidelity has the numbers)
+        }
+        // ComputeCanonical for the given try (0 = the first); a try that is certainly too far off (FarTries) gives false and no Result
+        bool ComputeTry(int number)
+        {
+            if (far == null) return ComputeCanonical();
+            far.Number = number;
+            return ComputeCanonical();
+        }
+        // Tries whose wrap alone proves that they miss MaxVolumeError are not meshed and not measured. The wrap encloses the input, whose edges are used equally often in both directions (TetMeshFidelity.LargestVolume). The volume of the solid (where the winding number is not 0) is at
+        // most the integral of the winding number's size, and that at most the sum of the parts' own volumes, taken positive, if no part winds both ways. So the wrap's volume over that sum is a lower
+        // bound of 1 + the error. The tets are smaller than the wrap by the peeled slivers (#2964, 100 models: 0.1 points at errors below 10 %, 2 points at 80 %; more at coarser sizes), hence the margin
+        // and the largest limit. The last wrap size is always meshed and judged, so the bound decides no refusal and no success.
+        // A part that winds both ways (twisted through itself) makes the bound too high. Only a part that crosses itself can; for such an input, or one whose vertices are doubled, samples of a wrap say
+        // how much too high it can be, for the finer tries too, and a try is skipped only if it is above the limit even so
+        internal bool SkipFarTries = true; internal int FarTriesSkipped, FarTriesSampled, FarTriesMadeUp;       // (tests)
+        FarTries far; int triesMissed;
+        // by how much the solid can be larger than the volume a wrap's error is relative to, if the samples of the wrap give excess with that scatter
+        internal static double LargerThan(double error, double excess, double scatter) { return excess > scatter ? Math.Max(0, (1 + error) / (1 + excess - scatter) - 1) : double.PositiveInfinity; }
+        internal double FarTriesFromAlpha = 40, FarTriesFromOffset = 600;       // (tests: coarser)
+        sealed class FarTries
+        {
+            const double Loss = 0.1, MostError = 10, MostLimit = 0.2;
+            readonly MeshAlphaWrap[] wraps = new MeshAlphaWrap[2]; readonly double largest, above; readonly int tries; double least = double.PositiveInfinity, doubt = double.PositiveInfinity; DMesh3 solid;
+            public int Number, Skipped, Sampled; public bool MakeUp; public bool? Crosses; public readonly Attempt[] Finished = new Attempt[4];
+            FarTries(double largest, double limit, int tries) { this.largest = largest; above = limit + Math.Max(0.01, limit / 5); this.tries = tries; }
+
+            // null: no try is skipped. With a cancel function none is, as a cancelled run keeps the best try before; nor with options that change the wrap or the size after it
+            public static FarTries Of(MeshTetrahedralization m)
+            {
+                bool on(double x) { return x > 0 && !double.IsInfinity(x); }
+                if (m.CancelF != NeverCancel || m.KeepInputSurface || m.TargetTetCount > 0 || m.FidelityRetries <= 0 || !LimitOn(m.MaxVolumeError) || m.Mesh == null || m.Mesh.TriangleCount == 0) return null;
+                if (on(m.CreaseAngleDegrees) || on(m.MaxSurfaceDeviation) || on(m.MaxCircumradius) || on(m.TargetEdgeLength) || on(m.CurvatureSizingFactor) || m.SizeFunction != null) return null;
+                // (the margin is measured for usual limits and sizes)
+                if (m.MaxVolumeError > MostLimit || !(m.RelativeAlpha >= m.FarTriesFromAlpha && m.RelativeOffset >= m.FarTriesFromOffset)) return null;
+                double largest = TetMeshFidelity.LargestVolume(m.Mesh);
+                return largest > 0 && !double.IsInfinity(largest) ? new FarTries(largest, m.MaxVolumeError, m.FidelityRetries) : null;
+            }
+            public bool Has(int number) { return number < wraps.Length && wraps[number] != null; }
+            public MeshAlphaWrap Ready { get { return Has(Number) ? wraps[Number] : null; } }
+            public bool Skip(MeshAlphaWrap wrap, MeshTetrahedralization m)
+            {
+                DMesh3 input = m.Mesh;
+                if (MakeUp || Number >= Math.Min(wraps.Length, tries)) return false;
+                double error = Math.Abs(TetMeshFidelity.SignedVolume(wrap.Result)) / largest - 1;
+                // (far above every limit it is a sheet, which gets no finer try)
+                if (!(error > above && error < MostError)) return false;
+                bool certain() { return (1 + error) / (1 + doubt) - 1 > above; }
+                if (Crosses == null && input.IsClosed()) { Crosses = MeshRepairMetrics.HasSelfIntersections(input); if (Crosses == false) doubt = 0; }       // (asked by the last check too)
+                if (!certain()) {
+                    (double excess, double scatter) = TetMeshFidelity.SampledExcess(wrap.ExtractTetMesh(), solid = solid ?? m.SolidToFollow(), ReferenceEquals(solid, input) ? m.shared : new TetInputStructures()); ++Sampled;
+                    doubt = Math.Min(doubt, LargerThan(error, excess, scatter));
+                    if (!certain()) return false;
+                }
+                wraps[Number] = wrap; ++Skipped; least = Math.Min(least, error);
+                return true;
+            }
+            // a refused result that misses one limit only (each skipped try misses one at least) and has a smaller error than every skipped try is the best of all
+            public bool LastIsBest(MeshTetrahedralization m) { return m.Result != null && m.Fidelity != null && m.triesMissed == 1 && m.Fidelity.VolumeError < (1 - Loss) * least; }
+        }
+
+        // the input, or a copy without the cavities that are to be filled
+        DMesh3 SolidToFollow()
         {
             List<(int[] Cavity, int[] Encloser)> cavities = FillEnclosedCavities && !KeepInputSurface ? MeshPostRepairCleanup.FindEnclosedCavities(Mesh) : null;
-            if (cavities == null || cavities.Count == 0) { Fidelity.Judge(Result, Mesh); return; }
+            if (cavities == null || cavities.Count == 0) return Mesh;
             var filled = new HashSet<int>(); foreach (var c in cavities) filled.UnionWith(c.Cavity);
-            Fidelity.JudgeAgainst(Result, new DSubmesh3(Mesh, Mesh.TriangleIndices().Where(t => !filled.Contains(t)).ToArray()).SubMesh);
+            return new DSubmesh3(Mesh, Mesh.TriangleIndices().Where(t => !filled.Contains(t)).ToArray()).SubMesh;
         }
+        // (cavities that are to be filled are no error; KeepInputSurface never fills them)
+        // false: cancelled during the exact volumes (Fidelity then has the numbers of the samples)
+        bool Judge()
+        {
+            DMesh3 solid = SolidToFollow();
+            if (ReferenceEquals(solid, Mesh)) Fidelity.Judge(Result, Mesh, shared); else Fidelity.JudgeAgainst(Result, solid);
+            // samples scatter (0.4 % at 5 %) and are wrong near triangles that are turned over, so they alone do not refuse a result: a closed input is measured exactly first.
+            // Near the limit more samples come first, as an exact boolean can take longer than the tets; it decides on a closed input that is still in doubt
+            bool over() { return !(Fidelity.VolumeError <= MaxVolumeError); }
+            if (!LimitOn(MaxVolumeError) || !Fidelity.VolumeBySamples || !(over() || Fidelity.VolumeInDoubt(MaxVolumeError))) return true;
+            bool closed = OpenEdges(solid, turned: true) == 0;
+            if (!closed || !over()) {
+                TetInputStructures structures = ReferenceEquals(solid, Mesh) ? shared : new TetInputStructures();
+                for (int times = 4; times <= TetMeshFidelity.MostSampleTimes && Fidelity.VolumeInDoubt(MaxVolumeError); times *= 4) {
+                    if (CancelF()) return false;
+                    Fidelity.SampleVolume(Result, solid, structures, times);
+                }
+            }
+            if (closed && (over() || Fidelity.VolumeInDoubt(MaxVolumeError))) {
+                var exact = new TetMeshFidelity();
+                if (!exact.MeasureVolumesExactly(Result, solid, cancel_or_null())) return false;
+                if (!double.IsNaN(exact.VolumeError)) Fidelity.TakeVolumes(exact);
+            }
+            return true;
+        }
+        bool LimitsOnTheInput { get { return LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || RequireSameTopology; } }
         static bool LimitOn(double limit) { return limit > 0 && !double.IsInfinity(limit); }
 
         // what the result misses of the limits, in words
@@ -622,30 +737,41 @@ namespace gs
         {
             double alpha = RelativeAlpha, offset = RelativeOffset;
             // (an input that encloses nothing, eg a sheet, has no volume a finer wrap could match; KeepInputSurface has no wrap, it would only repeat the run)
-            int tries = KeepInputSurface || TargetTetCount > 0 || Fidelity.ExcessVolume > 50 ? 0 : Math.Min(2, FidelityRetries), ran = 0;
-            var best = new Attempt(this); List<string> misses = Misses(Fidelity);
-            double solid = Fidelity.SampledInputVolume;             // (NaN for a closed input: no wrap enters it)
+            int tries = KeepInputSurface || TargetTetCount > 0 || (Fidelity != null && Fidelity.ExcessVolume > 50) ? 0 : Math.Min(3, FidelityRetries), ran = 0;
+            // (null: the tries so far were skipped, FarTries)
+            Attempt best = Fidelity == null ? null : new Attempt(this); List<string> misses = Fidelity == null ? null : Misses(Fidelity);
+            double solid = Fidelity == null ? double.NaN : Fidelity.SampledInputVolume;             // (NaN for a closed input: no wrap enters it)
             finerTryStopped = null; firstAlpha = UsedAlpha;
             try {
-                while (misses.Count > 0 && ran < tries) {
+                while ((best == null || misses.Count > 0) && ran < tries) {
+                    if (ran == 2 && best == null) break;
+                    double finer = ran == 2 ? FinerOffset(best, misses.Count) : 1;
+                    if (!(finer >= 1)) break;                           // (a finer offset does not help)
                     ++ran;
-                    RelativeAlpha = alpha * (ran == 1 ? 2.5 : 5); RelativeOffset = offset * (ran == 1 ? 4 : 25.0 / 3);
-                    Fidelity = null;
-                    // (asked in the first run of the try only: ComputeWithLocalRetry may run it again with a smoother alpha, and stopped there the first run would be lost)
-                    bool asked = false; stopFinerTry = w => { if (asked) return null; asked = true; return StopFinerTry(w, solid); };
-                    bool ok = ComputeCanonical();
-                    if (Status == TetStatus.Cancelled) { best.Restore(this); Status = TetStatus.Cancelled; Counts["fidelity_retries"] = ran; return false; }
-                    if (finerTryStopped != null) break;
-                    if (!ok || Result == null) continue;                // (the finer wrap or refinement did not finish: the results before count)
-                    Fidelity = TetMeshFidelity.Measure(Result, Mesh); Fidelity.InputCrosses = best.Fidelity.InputCrosses;
-                    Judge();
+                    RelativeAlpha = alpha * (ran == 1 ? 2.5 : 5); RelativeOffset = offset * (ran == 1 ? 4 : 25.0 / 3) * finer;
+                    if (far != null && far.Finished[ran] != null) far.Finished[ran].Restore(this);       // (made up for: this one was meshed before)
+                    else {
+                        Fidelity = null;
+                        // (asked in the first run of the try only: ComputeWithLocalRetry may run it again with a smoother alpha, and stopped there the first run would be lost)
+                        bool asked = false; stopFinerTry = w => { if (asked) return null; asked = true; return StopFinerTry(w, solid); };
+                        bool ok = ComputeTry(ran);
+                        bool cancelled() { best.Restore(this); Status = TetStatus.Cancelled; Counts["fidelity_retries"] = ran; return false; }
+                        if (Status == TetStatus.Cancelled) return cancelled();
+                        if (finerTryStopped != null) break;
+                        if (!ok || Result == null) continue;                // (the finer wrap or refinement did not finish: the results before count)
+                        Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared); Fidelity.InputCrosses = best == null ? far?.Crosses : best.Fidelity.InputCrosses;
+                        if (!Judge()) return cancelled();
+                        if (far != null) far.Finished[ran] = new Attempt(this);
+                    }
                     List<string> now = Misses(Fidelity);
                     // the best try misses the fewest limits, then has the smallest volume error; the first of equals (fewer tets)
-                    if (Better(now.Count, Fidelity.VolumeError, misses.Count, best.Fidelity.VolumeError)) { best = new Attempt(this); misses = now; }
+                    // (the third try is there for the volume alone: one that misses another limit instead, eg by a false handle, does not take the place of the second)
+                    if (best == null || !MissesAnother(ran, now.Count, Fidelity.VolumeError, MaxVolumeError) && Better(now.Count, Fidelity.VolumeError, misses.Count, best.Fidelity.VolumeError)) { best = new Attempt(this) { Ran = ran }; misses = now; }
                 }
             }
             finally { RelativeAlpha = alpha; RelativeOffset = offset; stopFinerTry = null; firstAlpha = 0; }
-            best.Restore(this);
+            if (best == null) { Result = null; return false; }          // (ComputeJudged makes up for the skipped tries)
+            best.Restore(this); triesMissed = misses.Count;
             if (ran > 0) Counts["fidelity_retries"] = ran;
             if (misses.Count == 0) return true;
             Status = TetStatus.InputNotFollowed;
@@ -653,12 +779,29 @@ namespace gs
             return false;
         }
 
+        // how much finer the offset must be for a volume within the limit, with the alpha of the second try; NaN if that cannot help. The wrap lies the offset outside the surface, which
+        // adds offset * area / volume to the error; the rest comes from alpha (filled corners and gaps) and stays. (Measured on #2964: at one alpha the error is linear in the offset)
+        double FinerOffset(Attempt second, int misses)
+        {
+            if (misses != 1 || !LimitOn(MaxVolumeError) || second.Fidelity.VolumeError <= MaxVolumeError || second.Ran != 2) return double.NaN;
+            DMesh3 boundary = second.Result.ToSurfaceMesh(); Vector2d va = MeshMeasurements.VolumeArea(boundary, boundary.TriangleIndices(), boundary.GetVertex);
+            return FinerOffset(second.Fidelity.VolumeError, second.Offset * va.y / (Math.Abs(va.x) / (1 + second.Fidelity.VolumeError)), MaxVolumeError);
+        }
+        // error: of the try, byOffset: its part that comes from the offset. Aims at 90 % of the limit, for the scatter of both numbers; at most 20 times finer
+        internal static double FinerOffset(double error, double byOffset, double limit)
+        {
+            double left = Math.Max(0, error - byOffset), finer = byOffset / (0.9 * limit - left);
+            return left <= 0.8 * limit && finer <= 20 ? finer : double.NaN;
+        }
+
+        internal static bool MissesAnother(int ran, int misses, double error, double limit) { return ran == 3 && misses > 0 && error <= limit; }
         internal static bool Better(int misses, double error, int bestMisses, double bestError) { return misses < bestMisses || (misses == bestMisses && error < bestError); }
 
         // everything a finished run leaves, to keep the best of several
         sealed class Attempt
         {
-            public readonly TetMeshFidelity Fidelity;
+            public readonly TetMeshFidelity Fidelity; public TetTargetReport Targets { get { return targets; } }
+            public int Ran; public TetMesh3 Result { get { return result; } } public double Offset { get { return offset; } }
             readonly TetMesh3 result; readonly TetTargetReport targets; readonly MeshAlphaWrap wrap; readonly MeshAlphaWrap.WrapStatus wrapStatus; readonly TetStatus status;
             readonly Dictionary<string, long> counts; readonly double alpha, offset, floor; readonly string error; readonly long invalidSizes; readonly List<string> diagnostics;
             public Attempt(MeshTetrahedralization m)
@@ -980,10 +1123,10 @@ namespace gs
             Counts = new Dictionary<string, long>();
             LastWorkStats = default;
             bool local = MaxSurfaceDeviation > 0 && !double.IsInfinity(MaxSurfaceDeviation) && Mesh != null && Mesh.TriangleCount > 0;
-            // (the surface angle refinement adds short edges where alpha changes: not with a local alpha, section 17.13)
+            // (the surface angle refinement adds short edges where alpha changes: not with a local alpha)
             double surfaceAngle = local ? 0 : SurfaceMinAngleDegrees;
-            MeshAlphaWrap wrap = MakeWrap(null, surfaceAngle);
-            bool ok = wrap.Compute();
+            MeshAlphaWrap ready = far?.Ready, wrap = ready ?? MakeWrap(null, surfaceAngle);
+            bool ok = ready != null || wrap.Compute();
             Wrap = wrap;
             WrapStatus = wrap.Status;
             if (!ok || wrap.Status != MeshAlphaWrap.WrapStatus.Success) {
@@ -1015,6 +1158,7 @@ namespace gs
             UsedAlpha = wrap.UsedAlpha; UsedOffset = wrap.UsedOffset;
             UsedFloor = MinFeatureFactor * Math.Min(UsedOffset, UsedAlpha - UsedOffset);
             if (stopFinerTry != null && (finerTryStopped = stopFinerTry(wrap.Result)) != null) { Status = TetStatus.WrapFailed; return false; }     // (FollowInput keeps the try before)
+            if (far != null && far.Skip(wrap, this)) { Status = TetStatus.WrapFailed; return false; }
             Delaunay3 dt = null;
             bool creaseOn = CreaseAngleDegrees > 0 && !double.IsInfinity(CreaseAngleDegrees) && Mesh != null && Mesh.TriangleCount > 0;
             if (creaseOn) {
@@ -1034,7 +1178,7 @@ namespace gs
             double workLimit = MaxTrialInsertionsPerWrapVertex > 0 && !sizeBound ? MaxTrialInsertionsPerWrapVertex * dt.VertexCount + 2000 : double.PositiveInfinity;
             var r = new Refiner(dt, UsedFloor, MaxRadiusEdgeRatio, effMaxCircumradius, SliverDihedralDegrees, firstAlpha > 0 ? Math.Min(MaxSteinerPoints, MaxFinerPoints) : MaxSteinerPoints, CancelF) {
                 TrialLimit = workLimit,
-                Input = PeelBoundarySlivers ? Mesh : null,
+                Input = PeelBoundarySlivers ? Mesh : null, Shared = shared,
                 UseFastPreview = UseFastRefiner,
                 MaxThreads = MaxThreads };
             if (BuildSizeField(wrap, out SizeField field)) {
@@ -1059,22 +1203,7 @@ namespace gs
             foreach (var kv in creaseCounts) Counts[kv.Key] = kv.Value;
             if (r.WorkLimitHit) Counts["work_limit_reached"] = 1;                  // only then: the default path's counts do not change
             if (Improve && SliverDihedralDegrees > 0) {
-                var imp = new TetMeshImprover(Result) { TargetDegrees = SliverDihedralDegrees, CancelF = CancelF };
-                if (TetMeshImprover.ObjectiveActive(MaxDihedralDegrees)) { imp.MaxDihedralDegrees = MaxDihedralDegrees; imp.MaxDihedralGuard = MaxDihedralGuard; imp.MaxDihedralStaged = MaxDihedralStaged; }
-                if (BoundarySlideFactor > 0 && Mesh.TriangleCount > 0) {
-                    imp.InputTree = new DMeshAABBTree3(Mesh, true);
-                    imp.BoundarySlideLimit = BoundarySlideFactor * UsedOffset;
-                    imp.TangentOnly = BoundaryMovesTangentOnly;
-                }
-                imp.MaxPasses = ImprovePasses;
-                imp.RescuePasses = RescuePasses;
-                imp.RescueCompoundPasses = RescueCompoundPasses;
-                imp.RescueCompoundMaxBadTets = RescueCompoundMaxBadTets;
-                imp.StallStopPasses = StallStopPasses;
-                imp.Contraction = ContractEdges;
-                imp.Insertion = SplitEdges;
-                if (MaxImproveVisitsPerVertex > 0 && !double.IsInfinity(MaxImproveVisitsPerVertex))
-                    imp.MaxVisits = (long)Math.Min(Math.Ceiling(MaxImproveVisitsPerVertex * Result.Vertices.Count), long.MaxValue / 2);
+                TetMeshImprover imp = Improver(SliverDihedralDegrees);
                 imp.Run();
                 if (DiagnoseImprovement) { imp.Diagnose(); DiagnosticLines = imp.DiagnosticLines; }
                 Result = imp.Result();
@@ -1083,6 +1212,28 @@ namespace gs
             }
             Targets = TetMeshQuality.CheckTargets(Result, SliverDihedralDegrees, MaxRadiusEdgeRatio);
             return st == TetStatus.Success;
+        }
+
+        // the improvement of Result with the options of this instance, towards target
+        TetMeshImprover Improver(double target)
+        {
+            var imp = new TetMeshImprover(Result) { TargetDegrees = target, CancelF = CancelF };
+            if (TetMeshImprover.ObjectiveActive(MaxDihedralDegrees)) { imp.MaxDihedralDegrees = MaxDihedralDegrees; imp.MaxDihedralGuard = MaxDihedralGuard; imp.MaxDihedralStaged = MaxDihedralStaged; }
+            if (BoundarySlideFactor > 0 && Mesh.TriangleCount > 0) {
+                imp.InputTree = shared.Tree(Mesh);
+                imp.BoundarySlideLimit = BoundarySlideFactor * UsedOffset;
+                imp.TangentOnly = BoundaryMovesTangentOnly;
+            }
+            imp.MaxPasses = ImprovePasses;
+            imp.RescuePasses = RescuePasses;
+            imp.RescueCompoundPasses = RescueCompoundPasses;
+            imp.RescueCompoundMaxBadTets = RescueCompoundMaxBadTets;
+            imp.StallStopPasses = StallStopPasses;
+            imp.Contraction = ContractEdges;
+            imp.Insertion = SplitEdges;
+            if (MaxImproveVisitsPerVertex > 0 && !double.IsInfinity(MaxImproveVisitsPerVertex))
+                imp.MaxVisits = (long)Math.Min(Math.Ceiling(MaxImproveVisitsPerVertex * Result.Vertices.Count), long.MaxValue / 2);
+            return imp;
         }
 
         /// <summary> (tests/diagnostics) fast read-only DFS preview + branch-and-bound + parallel ring evaluation; false runs the legacy Insert/UndoLastInsert path </summary>
@@ -1240,7 +1391,7 @@ namespace gs
             long sizeSplits;
             bool sizeCause;
             // a tet is too large if its circumradius exceeds 0.75 h. The regular tet of edge h has circumradius 0.612 h, but the refined tets are not regular:
-            // measured (17.12) the mean edge of the result is 0.81 h with 0.612 and about h with 0.75, which gives the count volume / (0.12 h^3) within a factor 1.5
+            // measured: the mean edge of the result is 0.81 h with 0.612 and about h with 0.75, which gives the count volume / (0.12 h^3) within a factor 1.5
             const double RegularCircumradius = 0.75;
 
             internal bool UseFastPreview = true;
@@ -2042,6 +2193,7 @@ namespace gs
             /// <summary> (peeling) the input the surface must keep enclosing; null = no peeling </summary>
             internal DMesh3 Input;
             DMeshAABBTree3 inputTree;
+            public TetInputStructures Shared;
 
             /// <summary> (tests) TryPeel of cell c: true if it was moved outside </summary>
             internal bool TryPeel(int c) { return try_peel(c); }
@@ -2085,7 +2237,7 @@ namespace gs
                     }
                 }
                 Index4i t = dt.GetCell(c);
-                if (Input.TriangleCount > 0 && inputTree == null) inputTree = new DMeshAABBTree3(Input, true);
+                if (Input.TriangleCount > 0 && inputTree == null) inputTree = Shared != null ? Shared.Tree(Input) : new DMeshAABBTree3(Input, true);
                 if (inputTree != null && TetTouchesMesh(inputTree, dt.GetVertex(t.a), dt.GetVertex(t.b), dt.GetVertex(t.c), dt.GetVertex(t.d))) {
                     inc("peel_refused_input");
                     return false;

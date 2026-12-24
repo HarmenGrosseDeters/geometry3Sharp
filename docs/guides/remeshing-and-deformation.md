@@ -1,6 +1,6 @@
 # Remeshing, Simplification, Smoothing, Deformation & Cutting
 
-This guide covers isotropic triangle remeshing (`Remesher`, `RemesherPro`), certified remeshing (`CertifiedRemesher`), QEM simplification (`Reducer`, `PartitionedReducer`, `MeshEnvelope`), quad-dominant and pure-quad remeshing (`QuadRemesher`), smoothing, handle-based deformation (`ArapMeshDeformer`, `BiharmonicMeshDeformer`), and plane cutting (`MeshPlaneCut`).
+This guide covers isotropic triangle remeshing (`Remesher`, `RemesherPro`), certified remeshing (`CertifiedRemesher`), QEM simplification (`Reducer`, `PartitionedReducer`, `MeshEnvelope`), quad-dominant and pure-quad remeshing (`QuadRemesher`), smoothing, handle-based deformation (`ArapMeshDeformer`, `BiharmonicMeshDeformer`), skin weights for bones (`MeshSkinWeights`), and plane cutting (`MeshPlaneCut`).
 
 ---
 
@@ -14,6 +14,7 @@ This guide covers isotropic triangle remeshing (`Remesher`, `RemesherPro`), cert
 | Quad-dominant & pure-quad remeshing | `gs.QuadRemesher`, `g3.DPolyMesh`, `g3.PolyMeshIO` | New `DPolyMesh` | [QuadRemeshExample.cs](../examples/QuadRemeshExample.cs) |
 | Surface smoothing | `g3.MeshIterativeSmooth`, `g3.LaplacianMeshSmoother` | In-place | [SmoothingExample.cs](../examples/SmoothingExample.cs) |
 | Handle-based deformation | `g3.ArapMeshDeformer`, `g3.BiharmonicMeshDeformer`, `g3.LaplacianMeshDeformer` | New (`ArapMeshDeformer`, `BiharmonicMeshDeformer`: `Compute(...).Mesh`) / in-place (`LaplacianMeshDeformer.SolveAndUpdateMesh`) | [DeformationExample.cs](../examples/DeformationExample.cs) |
+| Skin weights for given bones, bending by them | `g3.MeshSkinWeights` | New (`BoneIndex`, `Weight`; `Deform`: new mesh) | [SkinWeightsExample.cs](../examples/SkinWeightsExample.cs) |
 | Plane cut & cap | `g3.MeshPlaneCut` | In-place | [PlaneCutExample.cs](../examples/PlaneCutExample.cs) |
 | Plane cut of a solid into two closed solids | `gs.SolidPlaneCut` | New meshes | [SolidPlaneCutExample.cs](../examples/SolidPlaneCutExample.cs) |
 
@@ -260,7 +261,7 @@ bool inside = envelope.Status == EnvelopeStatus.Ready
   - A first result with degenerate faces but no fold gives way only to a nearer one (except with `Refuse`).
   - If none is clean, `RefuseFolded` takes the nearer run without folds in place of a folded first result; otherwise, or if pure quads would be lost, the first result stays.
   - With a given `Field` or `Frames` there is no second try: a folded result is refused.
-  - On 417 Thingi10K models, 53 of 111 unclean results become clean. An unclean result costs up to two more runs (median 7 s in place of 3.5 s at 4 % of the diagonal, up to 58 s at 2 %); `RetryNotClean = false` saves them.
+  - On 417 Thingi10K models, 53 of 111 unclean results become clean. An unclean result costs up to five more runs: two finer ones, and all three again without `RemeshedCopyKeepsWalls`. With `Parallel` (default) they run side by side and share their common steps, with the same result: 23 to 104 s on three such models of 1,600 to 226,730 triangles at 2 % of the diagonal (4 cores), about three times one run. If the first finer run is clean, the others were in vain (processor time, not waiting time). `RetryNotClean = false` saves them all.
 - **`PolyRemeshCheck`:** the same check for any polygon remeshing (input mesh, result, edge length); it names the faces that each test flags. Limits: walls that pass through each other without a fold are not found (count self-intersections for that); narrow pleats next to a step can be missed, and a wall that leans by more than about 30 degrees over its foot can be flagged.
 - **Known limit and fallback (#2338, #2339):** The extraction links the lattice points of the position field (Jakob et al. 2015) without an embedded-graph guarantee, so on a coarse closed input that needs the refined retry, another valid tie-break of the same flat faces can decide between closed and open. Where a closed input's result still does not close up, a fallback fills its holes: each hole (the loop of a dropped face) is split into faces of at most `MaxFaceSides` sides, a folded hole is merged with a neighbouring face first, and a face that `DPolyMesh.ToDMesh3` cannot triangulate is split.
 - **Fallback checks:** The fallback's result is used only if it is closed as polygons and as triangles, manifold, of the input's Euler characteristic and component count, every new face faces the input surface, its area is at most 1.1 of the input's and it covers at least `MinOpenCoverage`; otherwise the result is `NoFaces` with the reason. It does not split holes above 48 sides or fill more than 64 holes, and does not run after a successful `PureQuads` repair. A result that closes without the fallback is never changed. On the sweep of #2353 it closes 77 of 292 refused runs.
@@ -311,6 +312,39 @@ Large bends and twists often do not finish within the default 200 iterations and
 
 ---
 
+## Skin Weights for Bones (`MeshSkinWeights`)
+
+- **Namespace & class:** `g3.MeshSkinWeights`
+- **Input / mutability:** A mesh and its bones as segments (`Segment3d`) with the joints inside the body. The mesh is not modified; it can be open, in many pieces and self-intersecting. Bones are not searched for or moved.
+- **Result:** Four bones per vertex id in `BoneIndex` (strongest first, -1 for unused) and their shares in `Weight` (sum 1), as game engines take them. `Compute()` returns false with a `ResultStatus` otherwise.
+- **Method:** Heat (Baran and Popović 2007): each point of a closed surface is warmed by the nearest bone it sees through the inside, and the heat spreads over the surface. That surface is a remeshed solid of the mesh with `SolidResolution` cells along the longest side (default 160). Set `ClosedMesh = mesh` if the mesh is closed, free of inner walls and finely enough divided around the joints.
+- **Example:** [SkinWeightsExample.cs](../examples/SkinWeightsExample.cs)
+
+Three settings carry what the segments alone do not say:
+
+| Setting | Meaning | Without it |
+|---|---|---|
+| `BoneGroups` | One number per bone: 0 for the trunk, one number per limb. No vertex follows two limbs, and a separate piece of the mesh follows only the limbs that run through it | Legs that touch pull each other, a hand pulls the robe it rests on |
+| `BoneAreas` | Triangles that stand for a bone besides its segment, eg the flat area between shoulders and hips for the trunk | The sides of a wide trunk follow the arms and legs |
+| `AllowedBones` | Which vertex may follow which bone | Long hair that lies on the shoulders follows the arms |
+
+`Deform(rotations, translations)` moves a copy of the mesh by one rigid motion per bone. `Blending.DualQuaternion` (default; Kavan et al. 2008) keeps the thickness of a joint, `Blending.Linear` is what most game engines do. On six free figures a forearm twisted by 120 degrees keeps 100 % of its thickness at the elbow with dual quaternions and 65 to 71 % with linear blending; an elbow bent by 130 degrees keeps 92 to 99 % and 76 to 82 % (mean distance of the shared vertices from the nearer bone).
+
+**Experimental:** the class may change. The weights can put a vertex on the wrong limb without saying so; look at the bent mesh. Known cases and what to do:
+
+| Case | What happens | What to do |
+|---|---|---|
+| Limbs that touch (inner thighs) | A vertex on the line of contact can follow the other limb | Set `BoneGroups`; a few vertices on that line can still go to the wrong side. `AllowedBones` decides them |
+| Held or worn objects (sword, bag) | No bone runs through a sword, so its tip follows the body part it comes near | Keep the object a separate piece and allow it only the bone that holds it (`AllowedBones`) |
+| Loose plates (armour, thigh plates) | A plate beside another limb can follow that limb | The same: `AllowedBones` with the bone the plate is fixed to |
+| A large body around thin limbs | The body near the limbs follows them | `AllowedBones` with the trunk bones for the body |
+| Gaps and limbs thinner than a cell of the solid | They are not seen | Raise `SolidResolution` (time and memory grow with its square) |
+| Two parts buried in each other | A hidden vertex can take the weights of the other part | Mostly invisible; otherwise `AllowedBones` |
+
+`Deform` has no contact term: the inside of a sharp bend crosses itself. Measured on 20 figures from six makers, posed over a recorded walk with their own bones: on 18 of them 95 % of the vertices end within 4 % of the figure's height of where its own weights put them. The other two are a fruit with thin limbs (13 %) and a robot in a fighting pose (4.3 %). Six of the 20 have some vertices on a wrong limb ([#3714](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3714)).
+
+---
+
 ## Plane Cutting (`MeshPlaneCut`)
 
 - **Namespace & class:** `g3.MeshPlaneCut`
@@ -318,8 +352,9 @@ Large bends and twists often do not finish within the default 200 iterations and
 - **Guarantees & limits:** Uses a scale-relative collapse tolerance (`RelativeDegenerateEdgeTol = 1e-6 * diagonal` when `DegenerateEdgeTol` is at its default) and avoids overflow up to `2^1020`, keeping cuts scale-invariant. `FillHoles()` optionally caps the closed `CutLoops` (see Caps); open `CutSpans` are not filled.
 - **Caps (`FillHoles`):** A loop gets a `SimpleHoleFiller` cap (one triangle for 3 vertices, else a fan around a new centroid vertex) where the fan cannot cross itself. Nested loops (torus, tube) and loops that are not star-shaped are triangulated in the plane, without new vertices; a section that crosses itself still gets fans.
 - **Bad caps:** `FillHoles()` returns `false` and sets `CapNotClean` when a cap is degenerate or crosses the mesh or another cap (e.g. nested shells that face the same way). The caps stay in the mesh. Caps that only touch other parts do not count.
-- **Not checked:** the rest of the result, so a mesh can be not clean although `Cut()` and `FillHoles()` return `true`. On clean real solids, with mostly difficult planes, that was 1 cut in 9. In a sample, most of these had only nearly degenerate wall triangles, from a plane a tiny distance beside a vertex or a face, in a closed mesh of the right volume. The rest crossed themselves, touched at a vertex or had a degenerate cap triangle.
-- **Which one to use:** `SolidPlaneCut` for closed solids that go on to a boolean, offset or tet mesher; `MeshPlaneCut` for open meshes, for edits in place, or where tiny triangles do no harm. To check a capped result, call `MeshRobustRepair.NotCleanReason` (an open mesh is always "not closed" there).
+- **Marked defects (`CutDefects`):** `FillHoles()` can return `true` for a half that is not clean at the cut. `CutDefects` says why, with the flags of `MeshRobustRepair.FindDefects`: `DegenerateTriangles` (mostly from a plane a tiny distance beside a vertex or a face; on real solids with mostly difficult planes the common case), `Bowties` (two sheets meet in one vertex on the plane), `SelfIntersections` (a cap crosses or touches a triangle, or collapsing a very short cut edge moved a wall into another one).
+- **Not reported:** defects that the input already has, and open `CutSpans`. For a clean closed input, where `FillHoles()` returns `true`, `CutDefects == None` says the same as `MeshRobustRepair.NotCleanReason(mesh) == ""`, up to the rounding of the new cut points and inside-out crumbs below about 1e-8 of the size; the full check costs about as much as the cut.
+- **Which one to use:** `SolidPlaneCut` for closed solids that go on to a boolean, offset or tet mesher; `MeshPlaneCut` for open meshes, for edits in place, or where tiny triangles do no harm.
 - **Example:** [PlaneCutExample.cs](../examples/PlaneCutExample.cs)
 
 ### Cutting a solid (`SolidPlaneCut`)
@@ -329,7 +364,7 @@ Large bends and twists often do not finish within the default 200 iterations and
 - **Output:** `Kept` and `Removed`, both new compact meshes; `ComputeRemoved = false` leaves out the second. `KeptKind` / `RemovedKind` say `Empty`, `Solid`, or `SolidWithContacts` (the half touches itself in the plane, at points or along edges).
 - **Guarantees:** `Compute()` returns `true` only when each half passed the checks of `MeshRobustRepair.NotCleanReason` (closed, manifold, no degenerate triangles, no crossings), contacts of the exact half excepted. Hollow spaces stay hollow.
 - **Method:** The halves of `MeshPlaneCut` are checked, their volume too. If one fails, both come from the exact boolean against a half space (`IsExact`). Then shells that cross, or lie inside each other facing the same way, become one solid.
-- **Limits:** Parts thinner than about 1e-6 of the diagonal beside larger ones (a plane just beside a face) may be dropped or deformed, and such a cut can also be refused. A layer below 1e-10 of the diagonal whose walls (the parts of the input triangles there) are degenerate counts as `Empty`. The exact way needs coordinates between about 2^-200 and 2^200.
+- **Limits:** Parts thinner than about 1e-6 of the diagonal beside larger ones (a plane just beside a face) may be dropped or deformed, and such a cut can also be refused. A layer below 1e-10 of the diagonal, as beside a large face, usually counts as `Empty`: where its walls (the parts of the input triangles there) are partly degenerate. Then the other half needs the exact way only if its own checks fail or a shell lies inside another that faces the same way. The exact way needs coordinates between about 2^-200 and 2^200.
 - **Too thin or too far:** `Failed` also for a solid with a mean thickness (twice the volume over the area) below 1e-8 of the diagonal, or below a thousand roundings of its coordinates. `InvalidInput` also for a `PlaneOrigin` so far away that its rounding leaves the plane open; give a point near the mesh.
 - **Refusals:** `Status` and `Error` say why: `InvalidInput`, `OpenInput`, `InconsistentOrientation` (also an inside-out component that is no hollow; a hollow that breaks through the surface may count as one), or `Failed`. Repair the mesh first with `MeshRobustRepair`.
 - **Many planes:** `SolidPlaneCut.CutEach(mesh, origins, normals)` cuts one mesh with each plane on its own (in parallel from as many planes as cores) and returns one object per plane with its `Status`. The results are those of single cuts, bit for bit. Single objects are also safe on several threads: one object per plane, the mesh shared and unchanged.

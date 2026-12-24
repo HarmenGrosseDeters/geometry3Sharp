@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
@@ -152,7 +152,7 @@ namespace geometry3Sharp.Tests
             var f = Run(box, RotatedGrid(nx, ny, nz, 0.9 / Math.Max(nz, 3), a, b), 0);
             CheckPieces(box, f);
             CheckNearestSeed(f);
-            Assert.False(f.EdgesStopped);
+            Assert.False(f.Joined);
         }
 
         [Theory]
@@ -359,6 +359,8 @@ namespace geometry3Sharp.Tests
         // a cut through the tip of a cavity makes Compute() move the seeds; seeds near each other, or far away and side by
         // side, must not turn that small move into a cut in another place
         [Theory]
+        [InlineData(1e-2, 0)]    // a factor between 1e-3 and 1: one factor for all seeds
+        [InlineData(1e-3, 0)]
         [InlineData(1e-6, 0)]
         [InlineData(1e-9, 0)]
         [InlineData(1e-15, 0)]
@@ -423,40 +425,98 @@ namespace geometry3Sharp.Tests
             Assert.Equal(27, f.Pieces.Count);
         }
 
-        // all cells meet on the circle's axis and their edges lie on each other: seen before the split (#3586)
+        // all cells meet on the circle's axis: the faces there are slivers and edges lie on each other (#3586). The split of
+        // the cell surfaces as computed took up to 100 s or could not be rounded
+        [Theory]
+        [InlineData(12, 0, 0.0, 0.3)]
+        [InlineData(24, 1, 0.0, 0.3)]
+        [InlineData(16, 2, 0.0, 0.3)]
+        [InlineData(24, 1, 1e-10, 0.3)]
+        [InlineData(24, 1, 0.0, 2)]
+        [InlineData(24, 1, 0.0, 30)]
+        public void SeedsOnACircle_ArePartitionedAsGiven(int n, int tilt, double noise, double radius)
+        {
+            var u = new Vector3d(1, .3 * tilt, .2 * tilt).Normalized;
+            var w = u.UnitCross(new Vector3d(0, .1, 1));
+            var random = new Random(7);
+            var seeds = Enumerable.Range(0, n).Select(i =>
+                radius * (Math.Cos(2 * Math.PI * i / n) * u + Math.Sin(2 * Math.PI * i / n) * w)
+                + noise * new Vector3d(random.NextDouble() - .5, random.NextDouble() - .5, random.NextDouble() - .5)).ToList();
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            var f = Run(box, seeds);
+            CheckPieces(box, f);
+            CheckNearestSeed(f);
+            Assert.True(f.Joined);
+            Assert.False(f.SeedsMoved);
+            Assert.Equal(n, f.Pieces.Count);
+            // ordinary seeds keep the cells as computed, also on the same instance
+            Assert.False(Run(box, SolidFracture.RandomSeeds(box, 200, 1)).Joined);
+        }
+
+        // joined cells that touch a cavity's tip: the seeds are moved, and moved seeds keep their cells as computed. Only
+        // where that fails too are the moved cells joined
+        [Theory]
+        [InlineData(9, -1, 2, 1, false)]
+        [InlineData(11, -2, 4, 5, true)]
+        public void SeedsOnACircle_ThroughTheTipOfACavity_AreMoved(int n, double x, double y, double z, bool joined)
+        {
+            DMesh3 solid = Box(Vector3d.Zero, 0.5);
+            var hole = new DMesh3();
+            foreach (Vector3d v in new[] { new Vector3d(.2, 0, 0), new Vector3d(0, 0, 0), new Vector3d(.1, .1, 0),
+                new Vector3d(.1, -.1, 0), new Vector3d(.1, 0, .1), new Vector3d(.1, 0, -.1) })
+                hole.AppendVertex(v);
+            foreach (var t in new[] { new Index3i(2, 0, 4), new Index3i(1, 2, 4), new Index3i(3, 1, 4), new Index3i(0, 3, 4),
+                new Index3i(0, 2, 5), new Index3i(2, 1, 5), new Index3i(1, 3, 5), new Index3i(3, 0, 5) })
+                hole.AppendTriangle(t);
+            MeshEditor.Append(solid, hole);
+            Vector3d axis = new Vector3d(x, y, z).Normalized, u = axis.UnitCross(new Vector3d(0, .1, 1)), w = axis.Cross(u);
+            var seeds = Enumerable.Range(0, n).Select(i =>
+                .3 * (Math.Cos(2 * Math.PI * i / n) * u + Math.Sin(2 * Math.PI * i / n) * w)).ToList();
+            var f = Run(solid, seeds, 0);
+            CheckPieces(solid, f, 1e-5, 1e-5);
+            Assert.True(f.SeedsMoved);
+            Assert.Equal(joined, f.Joined);
+            Assert.Equal(n, f.Pieces.Count);
+        }
+
+        // with a little more noise some corners stay just beyond the reach: the slivers have a width, and joining only
+        // part of them left the split running for minutes. The seeds are moved instead
         [Fact]
-        public void SeedsOnATiltedCircle_AreMovedAtOnce()
+        public void SeedsNearACircle_WithSliversThatHaveAWidth_AreMoved()
         {
             var u = new Vector3d(1, 0, 0);
             var w = u.UnitCross(new Vector3d(0, .1, 1));
-            var seeds = Enumerable.Range(0, 12).Select(i =>
-                .3 * (Math.Cos(Math.PI * i / 6) * u + Math.Sin(Math.PI * i / 6) * w)).ToList();
+            var random = new Random(7);
+            var seeds = Enumerable.Range(0, 24).Select(i =>
+                .3 * (Math.Cos(Math.PI * i / 12) * u + Math.Sin(Math.PI * i / 12) * w)
+                + 1e-8 * new Vector3d(random.NextDouble() - .5, random.NextDouble() - .5, random.NextDouble() - .5)).ToList();
             DMesh3 box = Box(Vector3d.Zero, 0.5);
             var f = Run(box, seeds);
             CheckPieces(box, f, 1e-5, 1e-5);
-            // without this the speed-up could be lost unseen: the split of the seeds as given also succeeds, only slowly
-            Assert.True(f.EdgesStopped);
+            Assert.False(f.JoinedAsGiven);
             Assert.True(f.SeedsMoved);
-            Assert.Equal(12, f.Pieces.Count);
-            // ordinary seeds are split as given, also on the same instance
-            Assert.False(Run(box, SolidFracture.RandomSeeds(box, 200, 1)).EdgesStopped);
+            Assert.Equal(24, f.Pieces.Count);
         }
 
-        // Nightly: the check is the run, about 80 s of rounding on the slivers (#3586). On this circle both moved attempts
-        // fail, so the given seeds are split after all; without that fallback the result is PartitionFailed.
-        [Fact]
-        [Trait("Category", "Nightly")]
-        public void SeedsOnATiltedCircle_WhereNoMoveHelps_AreSplitAsGiven()
+        // a seed almost on one of a circle's seeds: only these two are held back when the seeds are moved. With all seeds
+        // held back the moved cells were the cells as given, shifted, and both retries ran for a minute and failed (#3586)
+        [Theory]
+        [InlineData(7e-12)]
+        [InlineData(1e-9)]
+        public void ANearlyRepeatedSeedOnACircle_DoesNotHoldTheOthersBack(double gap)
         {
-            var u = new Vector3d(1, .3, .2).Normalized;
+            var u = new Vector3d(1, 0, 0);
             var w = u.UnitCross(new Vector3d(0, .1, 1));
             var seeds = Enumerable.Range(0, 24).Select(i =>
                 .3 * (Math.Cos(Math.PI * i / 12) * u + Math.Sin(Math.PI * i / 12) * w)).ToList();
+            var random = new Random(1);
+            seeds.Add(seeds[random.Next(24)]
+                + gap * new Vector3d(random.NextDouble() - .5, random.NextDouble() - .5, random.NextDouble() - .5).Normalized);
             DMesh3 box = Box(Vector3d.Zero, 0.5);
             var f = Run(box, seeds);
             CheckPieces(box, f, 1e-5, 1e-5);
-            Assert.False(f.SeedsMoved);
-            Assert.Equal(24, f.Pieces.Count);
+            Assert.True(f.SeedsMoved);
+            Assert.Equal(25, f.Pieces.Count);
         }
 
         [Fact]
@@ -578,6 +638,163 @@ namespace geometry3Sharp.Tests
             f = Run(open, new[] { Vector3d.Zero });
             Assert.Equal(SolidFractureStatus.OpenInput, f.Status);
             Assert.Empty(f.Pieces);
+        }
+
+        // ---- rough break faces (#3739) ----
+
+        static SolidFracture Rough(DMesh3 solid, IReadOnlyList<Vector3d> seeds, double roughness = 0.04, double size = 0.4, int seed = 0)
+        {
+            var f = new SolidFracture(solid, seeds) { Roughness = roughness, RoughnessSize = size, RoughnessSeed = seed };
+            f.Compute();
+            return f;
+        }
+
+        static double InnerArea(SolidFracture f)
+        {
+            double area = 0;
+            foreach (var p in f.Pieces) {
+                foreach (int tid in p.Mesh.TriangleIndices()) {
+                    if (p.Mesh.GetTriangleGroup(tid) == f.InteriorGroup)
+                        area += p.Mesh.GetTriArea(tid);
+                }
+            }
+            return area;
+        }
+
+        // no piece reaches out of the solid
+        static void CheckInside(DMesh3 solid, SolidFracture f)
+        {
+            var tree = new DMeshAABBTree3(solid, true);
+            double diag = solid.GetBounds().DiagonalLength;
+            foreach (var p in f.Pieces) {
+                foreach (Vector3d q in p.Mesh.Vertices())
+                    Assert.True(tree.WindingNumber(q) > 0.5 || Math.Sqrt(NearestSqr(tree, q)) <= 1e-7 * diag, $"{q} is outside");
+            }
+        }
+
+        // a box with a hollow, and a thin plate
+        static DMesh3 RoughSolid(int kind)
+        {
+            if (kind == 2) {
+                var plate = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(.5, .5, .02)) };
+                return plate.Generate().MakeDMesh();
+            }
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            if (kind == 1) {
+                DMesh3 hollow = Box(Vector3d.Zero, 0.2);
+                hollow.ReverseOrientation();
+                MeshEditor.Append(box, hollow);
+            }
+            return box;
+        }
+
+        [Theory]
+        [InlineData(0, 0.04)]
+        [InlineData(1, 0.04)]
+        [InlineData(2, 0.04)]
+        [InlineData(0, 0.3)]     // far too rough: faces that would cross stay flatter
+        [InlineData(1, 0.3)]
+        [InlineData(2, 1.0)]     // a thin plate: no vertex goes past the other side
+        public void RoughFaces_FitAndKeepTheSurface(int kind, double roughness)
+        {
+            DMesh3 solid = RoughSolid(kind);
+            var seeds = SolidFracture.RandomSeeds(solid, 8, 3);
+            SolidFracture flat = Run(solid, seeds), f = Rough(solid, seeds, roughness);
+            CheckPieces(solid, f);
+            CheckInside(solid, f);
+            Assert.Equal(flat.Pieces.Count, f.Pieces.Count);
+            Assert.True(InnerArea(f) > (kind == 0 ? 1.05 : 1.001) * InnerArea(flat), InnerArea(f) / InnerArea(flat) + " times the flat area");
+        }
+
+        // the outline of a break on a flat side of the solid is not straight
+        [Fact]
+        public void RoughFaces_JagTheOutlineOnAFlatSide()
+        {
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            var f = Rough(box, new[] { new Vector3d(-.25, 0, 0), new Vector3d(.25, 0, 0) });
+            CheckPieces(box, f);
+            Assert.Contains(f.Pieces[0].Mesh.Vertices(), q => Math.Abs(q.z - .5) < 1e-12 && Math.Abs(q.x) > 1e-3 && Math.Abs(q.x) < .3);
+        }
+
+        // a hollow just behind a break face belongs to one piece: the rough face of the other one must not reach into it
+        [Fact]
+        public void RoughFaces_DoNotReachIntoAHollowBehindThem()
+        {
+            DMesh3 solid = Box(Vector3d.Zero, 0.5);
+            DMesh3 hollow = Box(new Vector3d(0.011, 0, 0), 0.01);
+            hollow.ReverseOrientation();
+            MeshEditor.Append(solid, hollow);
+            var f = Rough(solid, new[] { new Vector3d(-.25, 0, 0), new Vector3d(.25, 0, 0) }, 0.04);
+            CheckPieces(solid, f);
+            CheckInside(solid, f);
+        }
+
+        // a pore smaller than a triangle of the rough face: the face must not jump over it (review of #3747)
+        [Theory]
+        [InlineData(0.001, 0.2, 1.05)]
+        [InlineData(0.001, 0.2, 2)]
+        [InlineData(0.001, 0.2, 4)]
+        [InlineData(0.004, 1.0, 2)]
+        public void RoughFaces_DoNotJumpOverAPore(double radius, double size, double radii)
+        {
+            for (int place = 0; place < 10; ++place) {
+                DMesh3 solid = Box(Vector3d.Zero, 0.5);
+                var pore = new Sphere3Generator_NormalizedCube { Radius = radius, EdgeVertices = 4 }.Generate().MakeDMesh();
+                if (Volume(pore) > 0)
+                    pore.ReverseOrientation();
+                MeshTransforms.Translate(pore, new Vector3d(radii * radius, -.4 + .083 * place, .35 - .071 * place));
+                MeshEditor.Append(solid, pore);
+                var f = Rough(solid, new[] { new Vector3d(-.25, 0, 0), new Vector3d(.25, 0, 0) }, 0.03, size);
+                Assert.True(f.Status == SolidFractureStatus.Success, place + ": " + f.Error);
+                CheckPieces(solid, f);
+                CheckInside(solid, f);
+            }
+        }
+
+        [Fact]
+        public void RoughFaces_AreTheSameAgainAndChangeWithTheSeed()
+        {
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            var seeds = SolidFracture.RandomSeeds(box, 8, 3);
+            var f = Rough(box, seeds);
+            var first = Positions(f);
+            f.Compute();
+            Assert.Equal(first, Positions(f));
+            Assert.NotEqual(first, Positions(Rough(box, seeds, seed: 1)));
+        }
+
+        [Fact]
+        public void RoughFaces_AreInvariant()
+        {
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            var seeds = SolidFracture.RandomSeeds(box, 8, 3);
+            var expected = Positions(Rough(box, seeds));
+            foreach (Similarity t in Similarity.All()) {
+                var moved = new DMesh3(box);
+                foreach (int v in moved.VertexIndices())
+                    moved.SetVertex(v, t.Apply(moved.GetVertex(v)));
+                var f = Rough(moved, seeds.Select(t.Apply).ToList());
+                Assert.True(f.Status == SolidFractureStatus.Success, t + " " + f.Error);
+                if (t.IsExact) {
+                    Assert.Equal(expected, Positions(f).Select(t.Inverse).ToList());
+                } else {
+                    // the noise is fixed to the axes, so a turned solid gets other bumps; the fit does not depend on them
+                    double volume = f.Pieces.Sum(p => p.Volume) / Math.Pow(t.Scale, 3);
+                    Assert.True(Math.Abs(volume - 1) < 1e-5, t + " volume " + volume);
+                }
+            }
+        }
+
+        [Theory]
+        [InlineData(-1, 0.2)]
+        [InlineData(2, 0.2)]
+        [InlineData(double.NaN, 0.2)]
+        [InlineData(0.05, 0)]
+        [InlineData(0.05, double.PositiveInfinity)]
+        public void RoughFaces_RefuseBadSettings(double roughness, double size)
+        {
+            var f = Rough(Box(Vector3d.Zero, 0.5), new[] { new Vector3d(.1, 0, 0) }, roughness, size);
+            Assert.Equal(SolidFractureStatus.InvalidInput, f.Status);
         }
 
         static List<Vector3d> Positions(SolidFracture f) =>

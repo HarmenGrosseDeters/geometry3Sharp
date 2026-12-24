@@ -21,9 +21,10 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
+        // (RefineUncertified alone: RefineMissingSurface, on by default, would bring back what is missing at the tilted corners)
         static MeshOffset Run(DMesh3 m, double d, bool refine, bool parallel = true, double tolOverD = TolOverD)
         {
-            var o = new MeshOffset(m, d) { RefineUncertified = refine, UseParallel = parallel, BandTolerance = tolOverD * Math.Abs(d) };
+            var o = new MeshOffset(m, d) { RefineMissingSurface = false, RefineUncertified = refine, UseParallel = parallel, BandTolerance = tolOverD * Math.Abs(d) };
             o.Compute();
             return o;
         }
@@ -100,7 +101,7 @@ namespace geometry3Sharp.Tests
         [Trait("Category", "Slow")]   // about 6 s: the 0.02 d tolerance flags 1162 cells over two rounds
         public void TiltedCube_ARejectedRound_KeepsTheRoundBefore_AndTheSnapshotRestoresItsReason()
         {
-            var c = new MeshOffset(TiltedCube(), D) { RefineUncertified = true, UseParallel = true, BandTolerance = 0.02 * Math.Abs(D), ForceRetryForTests = true };
+            var c = new MeshOffset(TiltedCube(), D) { RefineMissingSurface = false, RefineUncertified = true, UseParallel = true, BandTolerance = 0.02 * Math.Abs(D), ForceRetryForTests = true };
             Assert.True(c.Compute());
             Assert.Equal(4, c.Attempts);
             Assert.Equal(2, c.RefineRounds);
@@ -124,6 +125,78 @@ namespace geometry3Sharp.Tests
             Assert.Equal("self-intersecting", o.RefineRejectReason);
             Assert.True(o.SelfIntersectionFree);
             Assert.False(o.BandCertified);
+        }
+
+        // #3147: a round contours and certifies only the cells around the refined ones. The triangles are those of the contour of the whole grid, in every round, only their order differs
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ARoundOnAPartOfTheGrid_IsTheOneOnTheWholeGrid(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            // (the ball is certified: with it the cells around the refined ones are less than half of all)
+            DMesh3 m = Invariance.Transformed(CubeBesideABall(), s);
+            const double tolOverD = 0.08;
+            Func<bool, bool, MeshOffset> make = (part, parallel) => {
+                var o = new MeshOffset(m, D * s.Scale) { RefineMissingSurface = false, CheckMissingSurface = false, RefineUncertified = true, UseParallel = parallel,
+                    BandTolerance = tolOverD * Math.Abs(D) * s.Scale, LocalRefinement = part };
+                Assert.True(o.Compute());
+                return o;
+            };
+            MeshOffset whole = make(false, true), one = make(true, true), serial = make(true, false);
+            Assert.Equal(0, whole.LocalRounds);
+            // (rotated: certified without a round. Rotated and far away: the round is rejected, "bound not lower", on the part as on the whole grid)
+            bool kept = !frame.StartsWith("rotated", StringComparison.Ordinal);
+            Assert.Equal(kept, whole.RefineRounds > 0);
+            Assert.Equal(whole.RefineRounds, one.RefineRounds);
+            Assert.Equal(kept ? one.RefineRounds : (frame == "rotated") ? 0 : 1, one.LocalRounds);
+            Assert.Equal(MeshOffsetMissingSurfaceTests.TriangleSet(whole.Result), MeshOffsetMissingSurfaceTests.TriangleSet(one.Result));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(whole.BandDeviation), BitConverter.DoubleToInt64Bits(one.BandDeviation));
+            Assert.Equal((whole.UncertifiedTriangles, whole.RefinedCells, whole.RefineFlaggedCells, whole.RefineFineCells, whole.SelfIntersectionFree, whole.RefineRejectReason),
+                (one.UncertifiedTriangles, one.RefinedCells, one.RefineFlaggedCells, one.RefineFineCells, one.SelfIntersectionFree, one.RefineRejectReason));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(one.Result, checkSelfIntersections: true) ?? "");
+            Assert.True(one.Result.IsSameMesh(serial.Result, true));
+            DMesh3 first = one.Result;
+            Assert.True(one.Compute());
+            Assert.True(one.Result.IsSameMesh(first, true));
+            Assert.Equal(serial.LocalRounds, one.LocalRounds);
+        }
+
+        static DMesh3 CubeBesideABall()
+        {
+            DMesh3 m = TiltedCube(), ball = new Sphere3Generator_NormalizedCube() { Radius = 1.7, EdgeVertices = 16 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(ball, 6, 0, 0);
+            new MeshEditor(m).AppendMesh(ball);
+            return m;
+        }
+
+        // the extra levels run only where few triangles fail in all, which a part of the surface does not tell: the whole grid
+        [Fact]
+        public void WithExtraCertifyDepth_ARoundIsOnTheWholeGrid()
+        {
+            DMesh3 m = CubeBesideABall();
+            Func<int, bool, MeshOffset> make = (extra, part) => {
+                var o = new MeshOffset(m, D) { RefineMissingSurface = false, CheckMissingSurface = false, RefineUncertified = true, BandTolerance = 0.08 * Math.Abs(D),
+                    ExtraCertifyDepth = extra, LocalRefinement = part };
+                Assert.True(o.Compute());
+                return o;
+            };
+            Assert.True(make(0, true).LocalRounds > 0);       // (the shape is one on which a part is enough)
+            MeshOffset one = make(1, true);
+            Assert.True(one.RefineRounds > 0);
+            Assert.Equal(0, one.LocalRounds);
+            Assert.True(one.Result.IsSameMesh(make(1, false).Result, true));
+        }
+
+        // a first contour that may cross itself: a part of the grid checks only its own triangles, so its result would be called free of crossings
+        [Fact]
+        public void AFirstContourThatMayCrossItself_IsNotRefinedOnAPart()
+        {
+            var o = new MeshOffset(CubeBesideABall(), D) { RefineMissingSurface = false, CheckMissingSurface = false, RefineUncertified = true, BandTolerance = 0.08 * Math.Abs(D) };
+            o.CancelF = () => { DualContouring.SkipResolveForTests = !o.PhaseMilliseconds.ContainsKey("band"); return false; };
+            DualContouring.SkipResolveForTests = true;
+            try { Assert.True(o.Compute()); } finally { DualContouring.SkipResolveForTests = false; }
+            Assert.True(o.RefineFlaggedCells > 0);
+            Assert.Equal(0, o.LocalRounds);
         }
 
         [Fact]

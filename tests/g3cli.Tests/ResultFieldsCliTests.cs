@@ -208,6 +208,28 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void LossWarning_CountsLostBodies()
+        {
+            // a hollow cube, and in its hollow a plate far thinner than a cell that crosses itself (a vertex of its top pushed through its bottom): it cannot be put back
+            DMesh3 a = TestMeshes.CubeMesh(Vector3d.Zero), wall = TestMeshes.CubeMesh(Vector3d.Zero);
+            MeshTransforms.Scale(wall, 0.8);
+            wall.ReverseOrientation();
+            new MeshEditor(a).AppendMesh(wall);
+            DMesh3 plate = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(0.2, 0.2, 0.002)), EdgeVertices = 5, NoSharedVertices = false }.Generate().MakeDMesh();
+            if (MeshMeasurements.VolumeArea(plate, plate.TriangleIndices(), plate.GetVertex).x < 0)
+                plate.ReverseOrientation();
+            int v = plate.VertexIndices().Where(i => plate.GetVertex(i).z > 0).OrderBy(i => plate.GetVertex(i).LengthSquared).First();
+            plate.SetVertex(v, plate.GetVertex(v) - new Vector3d(0, 0, 0.01));
+            new MeshEditor(a).AppendMesh(plate);
+            var repair = new MeshRobustRepair(a) { RepairF = x => new DMesh3(), ExactResolve = false, SolidifyResolution = 48 };
+            Assert.True(repair.Apply(), repair.ResultReason);
+            var o = new JsonObject();
+            Commands.AddLosses(o, repair);
+            Assert.Contains("body", o["result_losses"].AsArray().Select(S));
+            Assert.StartsWith("the repair lost 1 closed body of the input", Commands.LossWarning(repair));
+        }
+
+        [Fact]
         public void Repair_ResultCodes_AreNullForOrdinaryRepairs()
         {
             var (exit, r) = Run("repair", m.Overlapping, m.Path_("rep.stl"), "--compact");
@@ -451,6 +473,8 @@ namespace g3cli.Tests
             Assert.Equal(1, (int)r["hollow_spaces_filled"]);
             Assert.Equal(0, (int)r["thin_hollow_spaces_filled"]);
             Assert.Equal(0, (int)r["unclear_shells_filled"]);
+            Assert.Equal(0, (int)r["lost_parts_put_back"]);
+            Assert.False((bool)r["solidify_resolved"]);
             Assert.False((bool)r["hollow_spaces_put_back"]);
         }
 
@@ -493,9 +517,10 @@ namespace g3cli.Tests
         [Fact]
         public void Repair_EveryResultReasonOfMeshRobustRepair_HasACode()
         {
-            // the next new reason constant must get a code in Commands.ReasonCode (the TargetLimit* texts are values of AlphaWrapTargetLimit, not of ResultReason)
+            // the next new reason constant must get a code in Commands.ReasonCode (the TargetLimit* texts are values of AlphaWrapTargetLimit and the InputWrap* texts of InputWrapReason, not of ResultReason)
             var reasons = typeof(MeshRobustRepair).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly)
-                .Where(f => f.IsLiteral && f.FieldType == typeof(string) && !f.Name.StartsWith("TargetLimit")).ToList();
+                .Where(f => f.IsLiteral && f.FieldType == typeof(string) && !f.Name.StartsWith("TargetLimit")
+                    && f.Name != nameof(MeshRobustRepair.InputWrapSurfaceFile) && f.Name != nameof(MeshRobustRepair.InputWrapLostSurface) && f.Name != nameof(MeshRobustRepair.InputWrapFilledSpace)).ToList();
             Assert.True(reasons.Count >= 9, reasons.Count + " reason constants");
             foreach (var f in reasons)
                 Assert.True(Commands.ReasonCode((string)f.GetRawConstantValue()) != null, "MeshRobustRepair." + f.Name + " has no code in Commands.ReasonCode");

@@ -274,6 +274,18 @@ papers and documentation only; no external implementation code was read or run.
 | [Van Oosterom and Strackee, 1983](https://doi.org/10.1109/TBME.1983.325207) | Solid angle of a plane triangle for occupancy samples. |
 | [ABC, Koch et al., CVPR 2019](https://doi.org/10.1109/CVPR.2019.00983), [per-file STEP mirror](https://concept-collection.github.io/abc-step-1000/) | Six STEP solids fetched on GitHub-hosted runners. The model copyright remains with the original creators. Only scalar/result rows leave the job. CadQuery and Open Cascade are external numerical references. |
 
+## File writers & 3MF import benchmark (`benchmarks/FileWritersAnd3mfImport`, `#3423`)
+
+Independent local verification tools and runtime-fetched datasets only; no library dependency is added, no external code is read or ported, and no mesh or `.3mf` files are committed.
+
+| Source | License and use |
+|---|---|
+| `trimesh` 5.2.6 (https://github.com/mikedh/trimesh) | MIT; independent Python mesh reader for all 9 written formats (`process=False`, `float64`) and fallback 3MF reader |
+| `lib3mf` 2.5.0 (https://github.com/3MFConsortium/lib3mf) | BSD-2-Clause; independent 3MF Core Specification reference reader and written-`.3mf` conformance check |
+| `numpy` 2.5.5, `scipy` 1.18.1, `lxml` 6.2.1, `networkx` 3.7 | BSD-3-Clause; local Python judge runtime dependencies |
+| Thingi10K (`Thingi10K/Thingi10K` on Hugging Face) | Individual per-model licenses; fetched locally at runtime via `benchmarks/BooleanComparison/data/thingi_pairs.py`, only dataset IDs recorded |
+| Pinned public `.3mf` repositories listed in `run_group_a.py` (`THREEMF_GITHUB_SOURCES`, `THREEMF_HF_SOURCES`) | BSD-2-Clause (`3MFConsortium/3mf-samples`, `3MFConsortium/lib3mf`, `HPInc/go3mf`, `sscargal/lib3mf-rs`), MIT (`SamiSalah221/3mf-to-glb`, `sevagjb/PrintView3D`, `DVOpenLabs/snapmaker-studio`, `mrdoob/three.js`, `mikedh/trimesh`, `bdlucas1/diff3d`, `cavoco/Preview3MF`, `akshaymaloo/filament`), and CC-BY-4.0 (`luotao969/ai3dmesh-3d-printable-stl-3mf-samples`); fetched locally at runtime from pinned commit SHAs, nothing committed |
+
 ## .NET 11 compatibility
 
 - Microsoft, [.NET 11 Decimal and BigInteger floating-point conversion changes](https://learn.microsoft.com/en-us/dotnet/core/compatibility/core-libraries/11/decimal-biginteger-floating-point-conversions) and [.NET 11 Math.Round with digits changes](https://learn.microsoft.com/en-us/dotnet/core/compatibility/core-libraries/11/math-round-digits): runtime behavior investigated in `docs/research/DOTNET11_COMPATIBILITY_2026-12.md`.

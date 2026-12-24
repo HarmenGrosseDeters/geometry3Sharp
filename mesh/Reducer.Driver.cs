@@ -23,6 +23,7 @@ namespace g3
             begin_setup();
             ensure_deviation_reference();
             ensure_triangle_grid();
+            ensure_parts();
             ensure_obstacle_deg_cache();
             Precompute();
             ensure_reference_normals();
@@ -188,6 +189,7 @@ namespace g3
             double min_sqr = MinEdgeLength * MinEdgeLength;
             ensure_deviation_reference();
             ensure_triangle_grid();
+            ensure_parts();
             ensure_obstacle_deg_cache();
 
             // we don't collapse on the boundary
@@ -286,12 +288,13 @@ namespace g3
 
         /// <summary>
         /// (internal) the MaxDeviation reference as a built tree, only read, so several Reducers share it (the slabs of a
-        /// PartitionedReduction and its last pass all measure from the same original mesh); the tree's mesh must not change
+        /// PartitionedReduction and its last pass all measure from the same original mesh); the tree's mesh must not change. flatRegions:
+        /// FlatRegions.For(its mesh, MaxDeviation), found on first use (null: each Reducer finds its own)
         /// </summary>
-        internal void SetDeviationReference(DMeshAABBTree3 reference)
+        internal void SetDeviationReference(DMeshAABBTree3 reference, Lazy<FlatRegions> flatRegions = null)
         {
             deviationTarget = reference;
-            deviationBounds = new TriangleDeviationBounds(reference.Mesh) { PatchBound = DeviationPatchBound, PatchTouchingEdges = DeviationPatchBound, PatchMinTargetSize = DeviationPatchBound ? 1 : 0 };
+            deviationBounds = new TriangleDeviationBounds(reference.Mesh) { PatchBound = DeviationPatchBound, PatchTouchingEdges = DeviationPatchBound, PatchMinTargetSize = DeviationPatchBound ? 1 : 0, SharedFlatRegions = flatRegions };
         }
 
         // current triangles by grid cell, for PreventSelfIntersections

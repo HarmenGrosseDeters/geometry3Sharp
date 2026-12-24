@@ -301,8 +301,8 @@ namespace geometry3Sharp.Tests
             // R1; with the crossing boxes kept outward, scene 4, 7 did; with the drift charged to the apex of an edit,
             // which repairs more slivers there, scene 22, 9 does; with the position search the rounding leaves no sliver
             // in any of 3200 scenes, so its effort budget is cut here: it stops early and leaves them; 10000 since #2380 (b2), which counts less per evaluation: the
-            // scenario holds from 6000 to 12000)
-            var r = new MeshRobustRepair(NearlyCoincidentBoxes(22, 9)) { RepairF = (m) => new DMesh3(m), AlphaWrapFallback = false, RoundingMaxPairTests = 10000 };
+            // scenario holds from 6000 to 12000; 5500 since #2764, it holds at 5000 and 6000)
+            var r = new MeshRobustRepair(NearlyCoincidentBoxes(22, 9)) { RepairF = (m) => new DMesh3(m), AlphaWrapFallback = false, RoundingMaxPairTests = 5500 };
             Assert.True(r.Apply());
             // the scenario: resolved exactly, after a round whose cleaned result had intersections (if a later change
             // to the resolve or the rounding no longer gives it, this test must be given a new scene)
@@ -831,7 +831,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Volume(big) + Volume(small), Volume(r.Mesh), 6);
             // without the check (the default): accepted by the volume check as before, but the final lost-part check reports the
             // separate small sphere (F1, 2026-11-17: no Apply() true without a part); MinVolumeIoU = 0 turns off all volume checks
-            var off = new MeshRobustRepair(new DMesh3(input)) { RepairF = (m) => new DMesh3(big) };
+            var off = new MeshRobustRepair(new DMesh3(input)) { RepairF = (m) => new DMesh3(big), NoCompletion = true };
             Assert.False(off.Apply());
             Assert.Equal(MeshRobustRepair.LostSeparatePart, off.ResultReason);
             Assert.Equal("", off.FallbackReason);
@@ -849,7 +849,7 @@ namespace geometry3Sharp.Tests
             DMesh3 withSpeck = new DMesh3(big);
             MeshEditor.Append(withSpeck, Box(3, 0, 0, 3.0001, 0.0001, 0.0001));
             Assert.Equal(0, MeshRepairMetrics.LostComponents(withSpeck, big));
-            var r = new MeshRobustRepair(new DMesh3(withSpeck)) { RepairF = (m) => new DMesh3(big), CheckLostComponents = true };
+            var r = new MeshRobustRepair(new DMesh3(withSpeck)) { RepairF = (m) => new DMesh3(big), CheckLostComponents = true, NoCompletion = true };
             // (the volume and LostComponents checks accept it; the final lost-part check judges the speck against its own size and
             // reports it: F1, 2026-11-17, the owner's rule of 2026-11-10, no silent loss of a part)
             Assert.False(r.Apply());

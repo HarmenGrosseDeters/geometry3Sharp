@@ -664,8 +664,8 @@ component with at most 64 triangles that have a defect (a component that a shell
 1. The region: the triangles R at the vertices within 4 bounds of a defect's corner whose bound is not 0, and the ghosts G at these vertices.
 2. S0 is the surface at the start (the snapshot of the first edit), S the surface now, both of this component. For every t in R:
    c(t) = the smaller of its old bound and the measured sup over t of the distance to S0.
-3. For every part of S0 whose box meets the box of a replaced record (its anchors' triangle widened by its carried bound): the measured sup of its
-   distance to S; the triangle of S it is close to gets c = max(c, that distance). A triangle outside R that is hit gets max(its own bound, that
+3. For every part of S0 that can have a point within the carried bound of a replaced record's anchors' triangle (`NearList`: no separating axis of the
+   two triangles leaves a wider gap): the measured sup of its distance to S; the triangle of S it is close to gets c = max(c, that distance). A triangle outside R that is hit gets max(its own bound, that
    distance) and its corners now as anchors.
 4. If every c is at most the bound: the triangles get their corners now as anchors and c as carried bound, and G is dropped. Else nothing changes.
 5. The passes, the position search and the joint search run again.
@@ -677,7 +677,7 @@ S0 is within c of the anchors' triangle of some triangle or ghost.
   such a value too: carried bound plus the largest distance of a corner from its anchor). Step 3 only raises c.
 - (I2): let p be a point of S0 and r a record that vouched for it. If r is not replaced, nothing changes. If r is a triangle outside R that got new
   anchors in step 3, p is within its old bound of the triangle now, and c is at least that. If r is in R or G, p is within the carried bound of the
-  anchors' triangle of r, so p lies in the widened box, its part was measured, and the near triangle's c is at least the distance of p from it.
+  anchors' triangle of r, so no axis separates p from it by more, its part was measured, and the near triangle's c is at least the distance of p from it.
 - A later edit starts from the invariant, so the induction of section 3 goes on, and the Hausdorff distance between the result and S0 is at most
   the bound, as before. The bound is not changed and no threshold is loosened.
 
@@ -686,9 +686,24 @@ three corners of a part from *one* triangle of the other surface bounds the dist
 split until it is at most a quarter of the bound, or close to the largest distance found at a corner of a part (where the surface did move, no
 split gets below that; the flat triangles next to such a corner then get up to a quarter more than the corner's distance, never more than
 the bound), or the parts run out (4096 per triangle, 65536 per round); what is left unsplit keeps its larger
-value, so the result is an upper bound at any time. The split is on an edge of which one end is within the target of the near triangle, at the last
+value, so the result is an upper bound at any time. A part is cut along a side of the triangle at its middle that a corner of the part lies beyond
+(`cut_along`); where there is none, the split is on an edge of which one end is within the target of the near triangle, at the last
 point within it (a bisection), so that a part is cut along the sides of the triangles it overlaps; at every third depth, and where there is no such
 edge, in the middle of the longest edge. With halving alone the refused cube-sphere needs about 100,000 parts, with this rule 200 to 300.
+
+**Long thin triangles (#2764).** Until 2026-12-24 step 3 compared boxes, and a part was only halved or split on its own edges. In a turned solid the boxes of
+the thin triangles that an offset leaves hold nearly the whole surface, and a large triangle of S0 lies over many thin ones of S with no corner near most
+of them, so it was halved down to the width of the bound: one such triangle used up its 4096 parts, and the whole component kept its used-up
+records (rounds 0 in all four turned offsets that were replayed; the surface had moved by about 1e-9 of the bound). With the separating axes and the cuts
+along the sides, the largest of them takes 5,171 parts instead of 1.3 million, whatever the bound. Which triangles of the other surface are taken into the tree
+uses the axes of the records alone (`MeetsWide`): with those of the taken triangle too, a point could count as near a record while the surface at it is left
+out. A needle lower than 2^-20 of the target is measured as its longest side, with its height added. The radii of the lost records are widened by that height for it, so that a tip near a record is measured where its longest side is not. A round that ends at its limit but leaves
+fewer defects is followed by the next one, each with its own budget.
+
+**The list of records is a tree (#3697).** A turned solid leaves thousands of records, and every triangle of the surface and every part of it scanned them
+all. `NearList` keeps their boxes in a `TriangleBoxTree` and stops at the first record that is near. A part asks only the records that its whole triangle
+is near (`NearPart`), as before, so every answer, and so every repair, is the same. It saves 2 to 7 of 30 s in the slowest repair known; most of the rest is
+the edits themselves.
 
 **What it does not promise.** A vertex can now travel farther than the bound along the surface (at most one bound per round and record); the
 Hausdorff distance is what is bounded, as the class comment has always said. S0 is measured within the component, so a surface that moved onto

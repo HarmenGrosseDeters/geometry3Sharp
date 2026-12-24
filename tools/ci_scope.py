@@ -92,6 +92,7 @@ SHARED = (
     "demos/LigniteDesktop/SurfaceTextures.cs",   # compiled into the tests (LigniteSurfaceTexturesTests)
     "demos/LigniteDesktop/ConveyorNetwork.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/DgmGeoTiffImport.cs",   # compiled into the tests (DgmGeoTiffImportTests)
+    "demos/LigniteDesktop/GroundSection.cs",   # compiled into the tests (GroundSectionTests)
     "demos/LigniteDesktop/DgmTileStore.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/ExactDigWorld.cs",   # compiled into the tests (ExactDigTests, MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/CutBlockPlan.cs",   # compiled into the tests (CutBlockPlanTests)
@@ -127,6 +128,7 @@ SHARED = (
     "demos/LigniteDesktop/SimulationWorker.cs",   # compiled into the tests (ConveyorSpreaderTests)
     "demos/LigniteDesktop/SpreaderAgent.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/TerrainPlanner.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
+    "demos/LigniteDesktop/TerrainRouteGrid.cs",   # compiled into the tests (LigniteDriveRouteTests)
     "demos/G3Demos/Demos/ComplexShapes.cs",
     "demos/G3Demos/Demos/CorridorDemo.cs",                      # CorridorDemoTests (the road corridor demo)
     "tools/analyzers/",

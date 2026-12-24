@@ -118,6 +118,7 @@ namespace g3 {
 			// if edge length is too short, we want to collapse it
 			bool bTriedCollapse = false;
 			if ( bCanCollapse ) {
+                bool nearTested = false;        // (collapse_stays_near for the collapse as it is chosen now)
 
                 int iKeep = b, iCollapse = a;
                 Vector3d vNewPos = (vA + vB) * 0.5;
@@ -131,34 +132,38 @@ namespace g3 {
                 } else if (KeepNarrowGaps) {
                     vNewPos = vB;
                     // a vertex on a knife edge stays: the one beside it goes instead. (Most collapses fail in both directions, which costs less to see than the edge)
-                    if (collapse_stays_near(a, b, ref vB, maxEdgeLen) == false && collapse_stays_near(b, a, ref vA, maxEdgeLen) == false)
+                    nearTested = collapse_stays_near(a, b, ref vB, maxEdgeLen);
+                    if (nearTested == false && collapse_stays_near(b, a, ref vA, maxEdgeLen) == false)
                         goto abort_collapse;
                     if (GapRulesAtBends && on_knife_edge(mesh, a) && on_knife_edge(mesh, b) == false) {
                         iKeep = a; iCollapse = b;
-                        vNewPos = vA;
+                        vNewPos = vA; nearTested = false;
                     }
                 } else
                     vNewPos = get_projected_collapse_position(iKeep, vNewPos);
 
-                if (collapse_stays_near(iCollapse, iKeep, ref vNewPos, maxEdgeLen) == false)
+                if (nearTested == false && collapse_stays_near(iCollapse, iKeep, ref vNewPos, maxEdgeLen) == false)
                     goto abort_collapse;
 
                 // a collapse must not create a flat triangle (eg two vertices of a straight feature curve joined
                 // over a third one on it)
+                // (it reads the triangles around the edge once, for the tests after it too)
                 if ((PreventNormalFlips || MinTriangleQuality > 0) && collapse_creates_flat(a, b, ref vNewPos, t0, t1))
                     goto abort_collapse;
 
                 // if new position would flip normal of one of the existing triangles
                 // either one-ring, don't allow it
                 if (PreventNormalFlips || MinTriangleQuality > 0) {
-                    if (collapse_creates_flip_or_invalid(a, b, ref vNewPos, t0, t1) || collapse_creates_flip_or_invalid(b, a, ref vNewPos, t0, t1)) {
+                    bool withLimits = MinCollapseTriangleQuality > 0 || MinCollapseTriangleArea > 0;
+                    if (withLimits ? collapse_creates_flip_or_invalid(a, b, ref vNewPos, t0, t1) || collapse_creates_flip_or_invalid(b, a, ref vNewPos, t0, t1)
+                                   : collapse_flips_in_ring(a, b, ref vNewPos, t0, t1)) {
                         goto abort_collapse;
                     }
                 }
 
                 // ... or would turn one away from the surface around the edge (the test above compares a triangle
                 // only with itself, so turns add up over operations, issue #1441)
-                if ((PreventNormalFlips || MinTriangleQuality > 0) && collapse_turns_from_ring(a, b, ref vNewPos, t0, t1))
+                if ((PreventNormalFlips || MinTriangleQuality > 0) && collapse_turns_from_ring(a, b, ref vNewPos, t0, t1, true))
                     goto abort_collapse;
 
                 if (MinTriangleQuality > 0 && collapse_creates_feature_fold(a, b, iKeep, vNewPos, t0, t1))
@@ -166,6 +171,12 @@ namespace g3 {
 
                 if (PreventSelfIntersections && collapse_creates_intersection(a, b, iKeep, vNewPos)) {
                     SelfIntersectionsRejected++;
+                    goto abort_collapse;
+                }
+
+                // ... or would leave a separate part of the mesh on the other side of the surface, without a crossing (issue #3708)
+                if (PreventSelfIntersections && parts != null && parts.CollapseJumps(a, b, vNewPos, newRingBoxValid ? newRingBox : (AxisAlignedBox3d?)null)) {
+                    PartJumpsRefused++;
                     goto abort_collapse;
                 }
 
@@ -190,7 +201,7 @@ namespace g3 {
                     if (PartOfVertex != null && iCollapse < PartOfVertex.Length)
                         PartOfVertex[iCollapse] = -1;      // (the id can come back as any other vertex)
                     if (PreventSelfIntersections)
-                        update_triangle_grid_after_collapse(iKeep);
+                        update_triangle_grid_after_collapse(iKeep, t0, t1);
                     if (constraints != null) {
                         constraints.ClearEdgeConstraint(edgeID);
                         constraints.ClearEdgeConstraint(collapseInfo.eRemoved0);
@@ -264,6 +275,11 @@ namespace g3 {
 
                 if (bTryFlip && PreventSelfIntersections && flip_creates_intersection(a, b, c, d, t0, t1)) {
                     SelfIntersectionsRejected++;
+                    bTryFlip = false;
+                }
+
+                if (bTryFlip && PreventSelfIntersections && parts != null && parts.FlipJumps(a, b, c, d)) {
+                    PartJumpsRefused++;
                     bTryFlip = false;
                 }
 
@@ -405,7 +421,7 @@ namespace g3 {
 
         bool ring_has_flat_triangle(int vID)
         {
-            foreach (int tid in mesh.VtxTrianglesItr(vID)) {
+            foreach (int tid in mesh.VtxTrianglesFast(vID)) {
                 Index3i t = mesh.GetTriangle(tid);
                 Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
                 if (TriangleQuality(ref a, ref b, ref c) < DegenerateFlipQuality)

@@ -177,6 +177,90 @@ namespace geometry3Sharp.Tests
 
         // ---- seams ----
 
+        // the charts are flattened side by side (#3452): the atlas is the one of a serial run, bit for bit, also over
+        // repeated runs
+        [Fact]
+        public void Atlas_ParallelFlattening_IsTheSerialOne()
+        {
+            var mesh = GenusTwo(0.2);
+            var r = new Random(7);
+            foreach (int v in mesh.VertexIndices())
+                mesh.SetVertex(v, mesh.GetVertex(v) + 0.04 * new Vector3d(r.NextDouble(), r.NextDouble(), r.NextDouble()));
+            Func<string> atlas = () => {
+                var gen = new UVAtlasGenerator(mesh) { MaxCharts = 200 };
+                gen.Compute();
+                var text = new System.Text.StringBuilder().Append(gen.Status).Append(' ').Append(gen.Error);
+                foreach (var c in gen.Charts)
+                    text.Append(' ').Append(c.Method).Append(c.Triangles);
+                foreach (var uv in gen.UV)
+                    text.Append(' ').Append(BitConverter.DoubleToInt64Bits(uv.x)).Append(',').Append(BitConverter.DoubleToInt64Bits(uv.y));
+                return text.ToString();
+            };
+            string serial;
+            gParallel.SerialOnThisThread = true;
+            try { serial = atlas(); }
+            finally { gParallel.SerialOnThisThread = false; }
+            Assert.Contains("slim", serial);
+            for (int k = 0; k < 3; ++k)
+                Assert.Equal(serial, atlas());
+        }
+
+        // the first segmentation is computed beside the cone attempt (#3452): the atlas is the one of a serial run, bit for
+        // bit, whether the cones are taken (the segmentation is abandoned) or rejected (it is used), with a successful atlas
+        // of local growing and with one over the limits, which is computed again without
+        [Theory]
+        [InlineData(true, 64)]
+        [InlineData(false, 48)]
+        [InlineData(false, 1024)]
+        public void Atlas_SegmentationBesideTheCones_IsTheSerialOne(bool conesTaken, int maxCharts)
+        {
+            DMesh3 mesh = conesTaken ? Cube(12) : NoisyGenusTwo();
+            int used = 0;
+            Func<string> atlas = () => {
+                var gen = new UVAtlasGenerator(mesh) { AheadFrom = 1, LocalFrom = 500, MaxCharts = maxCharts };
+                gen.Compute();
+                gen.Compute();                      // (and again on the same instance)
+                used = gen.AheadUsed;
+                Assert.Equal(conesTaken, gen.ConeAttempts[0].Accepted);
+                Assert.True(gen.Charts.Count > 0 && gen.UV != null, gen.Error);
+                Assert.Equal(conesTaken || maxCharts > 48, gen.Status == UVAtlasStatus.Success);
+                var text = new System.Text.StringBuilder().Append(gen.Status).Append(' ').Append(gen.Error);
+                foreach (var c in gen.Charts)
+                    text.Append(' ').Append(c.Triangles).Append('/').Append(c.Method).Append('/').Append(c.Cones).Append(c.WithinLimits);
+                foreach (var c in gen.ConeAttempts)
+                    text.Append(' ').Append(c.Triangles).Append(',').Append(c.Cones).Append(',').Append(c.Accepted).Append(c.StoppedEarly);
+                foreach (var uv in gen.UV)
+                    text.Append(' ').Append(BitConverter.DoubleToInt64Bits(uv.x)).Append(',').Append(BitConverter.DoubleToInt64Bits(uv.y));
+                return text.ToString();
+            };
+            string serial;
+            gParallel.SerialOnThisThread = true;
+            try { serial = atlas(); Assert.Equal(0, used); }
+            finally { gParallel.SerialOnThisThread = false; }
+            Assert.Equal(serial, atlas());
+            if (Environment.ProcessorCount > 1)
+                Assert.Equal(!conesTaken, used > 0);
+        }
+
+        // an error on the second thread reaches the caller as the segmentation's own, not wrapped
+        [Fact]
+        public void Atlas_SegmentationBesideTheCones_ThrowsAsTheSerialOne()
+        {
+            if (Environment.ProcessorCount < 2)
+                return;
+            var gen = new UVAtlasGenerator(NoisyGenusTwo()) { AheadFrom = 1, AheadStarted = () => throw new InvalidOperationException("beside") };
+            Assert.Equal("beside", Assert.Throws<InvalidOperationException>(() => gen.Compute()).Message);
+        }
+
+        static DMesh3 NoisyGenusTwo()
+        {
+            DMesh3 mesh = GenusTwo(0.16);
+            var r = new Random(7);
+            foreach (int v in mesh.VertexIndices().ToArray())
+                mesh.SetVertex(v, mesh.GetVertex(v) + 0.02 * new Vector3d(r.NextDouble(), r.NextDouble(), r.NextDouble()));
+            return mesh;
+        }
+
         [Fact]
         public void Meshes_HaveTheExpectedTopology()
         {
@@ -632,6 +716,91 @@ namespace geometry3Sharp.Tests
             Assert.True(few.Compute());
             Assert.Equal(5, few.ChartCount);
             Assert.True(few.MaxAngle > 1);
+        }
+
+        // #3452: the second chart was seeded at the worst triangle, and no split was made where that was the first seed:
+        // the only triangle that is no sliver (area below 5% of the mean), or a central one that also deviates most.
+        // Such a chart over the distortion limits then stayed over them
+        [Fact]
+        public void Segmentation_SplitInTwo_WhereTheWorstTriangleIsTheSeed()
+        {
+            var sliver = new DMesh3();
+            sliver.AppendVertex(new Vector3d(0, 0, 0)); sliver.AppendVertex(new Vector3d(1, 0, 0));
+            sliver.AppendVertex(new Vector3d(0, 1, 0)); sliver.AppendVertex(new Vector3d(0.505, 0.505, 0.008));
+            sliver.AppendVertex(new Vector3d(0.5, -0.012, 0.008));
+            sliver.AppendTriangle(0, 1, 2);
+            sliver.AppendTriangle(2, 1, 3);
+            sliver.AppendTriangle(1, 0, 4);
+            AssertSplitsInTwo(sliver, new List<int>(sliver.TriangleIndices()));
+            // one triangle cannot be split
+            Assert.Equal(1, MeshChartSegmentation.SplitInTwo(sliver, new List<int> { 0 }, 0.1, out _));
+
+            // every connected region grown in small random patches: the contract is two connected charts
+            var random = new Random(5);
+            for (int round = 0; round < 400; ++round) {
+                var mesh = new DMesh3();
+                double height = round % 2 == 0 ? 1e-7 : 0.5;
+                for (int j = 0; j <= 5; ++j)
+                    for (int i = 0; i <= 5; ++i)
+                        mesh.AppendVertex(new Vector3d(i + 0.9 * random.NextDouble(), j + 0.9 * random.NextDouble(), height * random.NextDouble()));
+                for (int j = 0; j < 5; ++j)
+                    for (int i = 0; i < 5; ++i) {
+                        int a = j * 6 + i;
+                        mesh.AppendTriangle(a, a + 1, a + 7);
+                        mesh.AppendTriangle(a, a + 7, a + 6);
+                    }
+                var region = new List<int> { random.Next(mesh.TriangleCount) };
+                for (int size = 2 + random.Next(12); region.Count < size; ) {
+                    int t = mesh.GetTriNeighbourTris(region[random.Next(region.Count)])[random.Next(3)];
+                    if (t != DMesh3.InvalidID && !region.Contains(t)) region.Add(t);
+                }
+                AssertSplitsInTwo(mesh, region);
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void Segmentation_SplitInTwo_ForcedSplit_UnderSimilarity(string name)
+        {
+            // a flat patch of one large triangle and slivers around it, where only the farthest triangle can be the
+            // second seed
+            var mesh = new DMesh3();
+            mesh.AppendVertex(new Vector3d(0, 0, 0)); mesh.AppendVertex(new Vector3d(1, 0, 0)); mesh.AppendVertex(new Vector3d(0, 1, 0));
+            mesh.AppendVertex(new Vector3d(0.51, 0.51, 0)); mesh.AppendVertex(new Vector3d(0.6, 0.62, 0));
+            mesh.AppendTriangle(0, 1, 2);
+            mesh.AppendTriangle(2, 1, 3);
+            mesh.AppendTriangle(2, 3, 4);
+            Similarity s = Similarity.ByName(name);
+            var moved = new DMesh3(mesh);
+            foreach (int v in moved.VertexIndices())
+                moved.SetVertex(v, s.Apply(moved.GetVertex(v)));
+            var region = new List<int>(moved.TriangleIndices());
+            AssertSplitsInTwo(moved, region);
+            if (s.IsExact) {
+                MeshChartSegmentation.SplitInTwo(mesh, region, 0.1, out int[] here);
+                MeshChartSegmentation.SplitInTwo(moved, region, 0.1, out int[] there);
+                Assert.Equal(here, there);
+            }
+        }
+
+        static void AssertSplitsInTwo(DMesh3 mesh, List<int> region)
+        {
+            Assert.Equal(2, MeshChartSegmentation.SplitInTwo(mesh, region, 0.1, out int[] labels));
+            for (int chart = 0; chart < 2; ++chart) {
+                var part = new HashSet<int>();
+                for (int k = 0; k < region.Count; ++k)
+                    if (labels[k] == chart) part.Add(region[k]);
+                Assert.NotEmpty(part);
+                var stack = new Stack<int>();
+                var seen = new HashSet<int>();
+                stack.Push(part.First()); seen.Add(part.First());
+                while (stack.Count > 0) {
+                    Index3i nb = mesh.GetTriNeighbourTris(stack.Pop());
+                    for (int j = 0; j < 3; ++j)
+                        if (part.Contains(nb[j]) && seen.Add(nb[j])) stack.Push(nb[j]);
+                }
+                Assert.Equal(part.Count, seen.Count);
+            }
         }
 
         [Fact]

@@ -65,7 +65,7 @@ namespace geometry3Sharp.Tests
                 Assert.False(first.Proven);
                 var g = new PolyhedralGeodesicDistance(m);
                 Assert.Equal(Ok, g.Compute(new[] { s }));
-                if (st == Ok) { Assert.False(g.Proven); Assert.Equal(first.Distance, g.Distance); Assert.Equal(first.MaxErrorBound, g.MaxErrorBound); continue; }
+                if (st == Ok) { Assert.False(g.Proven); Assert.Equal(first.Distance, g.Distance); Assert.InRange(g.MaxErrorBound, 0, first.MaxErrorBound); continue; }       // (the check can show a smaller error, #3626)
                 ++second;
                 AssertProven(g, m, v => (flat[v] - flat[s]).Length, $"source {s}");
                 Assert.All(m.VertexIndices(), v => Assert.Equal(s, g.NearestSource[v]));
@@ -440,6 +440,30 @@ namespace geometry3Sharp.Tests
             Assert.All(c.Distance, d => Assert.True(double.IsNaN(d))); Assert.False(c.Proven);
             c = Forced(m); bool once = false; c.BeforeCheck = _ => once = true; c.CancelRequested = () => { bool now = once; once = false; return now; };     // (true once only, in the check)
             Assert.Equal(PolyhedralGeodesicStatus.Cancelled, c.Compute(new[] { 0 }));
+        }
+
+        // a flat elliptic cylinder: n corners on each rim, one face cut into a fan from one corner, the other into a zigzag, so that all triangles are long and thin
+        static DMesh3 ThinTriangleCylinder(int n)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < 2 * n; ++i) { double a = 2 * Math.PI * (i % n) / n; m.AppendVertex(new Vector3d(CoreMath.Cos(a), 0.05 * CoreMath.Sin(a), i < n ? 0 : 3)); }
+            for (int i = 0; i < n; ++i) { int j = (i + 1) % n; m.AppendTriangle(i, j, n + j); m.AppendTriangle(i, n + j, n + i); }
+            for (int i = 1; i < n - 1; ++i) m.AppendTriangle(n, n + i, n + i + 1);
+            for (int lo = 0, hi = n - 1; hi - lo > 1;) if (((lo + hi) & 1) == (n & 1)) { m.AppendTriangle(lo, hi, hi - 1); --hi; } else { m.AppendTriangle(lo, hi, lo + 1); ++lo; }
+            Assert.True(m.IsClosed()); Assert.True(m.CheckValidity(true, FailMode.ReturnOnly)); return m;
+        }
+
+        // #2659: a small mesh whose second attempt needs far more than 8000 steps per vertex. The old least limit of one million left it without an answer
+        [Fact]
+        public void SmallMeshOfThinTriangles_IsAnsweredWithinTheLeastWork()
+        {
+            DMesh3 m = ThinTriangleCylinder(500); var g = Forced(m);
+            Assert.Equal(Ok, g.Compute(new[] { 1 })); Assert.True(g.Proven);
+            Assert.InRange(g.SecondWork, 8000L * m.VertexCount + 1, 50000000);
+            Assert.InRange(g.MaxErrorBound, 0, 1e-6 * 3.7);
+            Assert.All(m.VertexIndices(), v => Assert.InRange(g.Distance[v], m.GetVertex(v).Distance(m.GetVertex(1)) * (1 - 1e-12) - g.MaxErrorBound, 10));
+            Assert.InRange(g.Distance[501], 3 * (1 - 1e-6), 3 * (1 + 1e-6));                  // (straight up the wall)
+            var old = Forced(m); old.SecondWorkLeast = 1000000; Assert.Equal(Stopped, old.Compute(new[] { 1 })); Assert.False(old.Proven);
         }
 
         // MaxWindows bounds the second attempt too: 32 steps for each window

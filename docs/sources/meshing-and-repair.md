@@ -79,6 +79,15 @@ Implemented from the papers; no libigl source (MPL), CSparse, CHOLMOD, or other 
 
 The parked certified-accuracy mode (not in this tree, branch `claude/biharmonic-certificate-parked`) also cited S. M. Rump, *Verification of Positive Definiteness*, BIT 46 (2006), and Diaconis / Stroock and Sinclair for path-congestion eigenvalue bounds; none of that is in the library.
 
+## Skin weights for bones (`MeshSkinWeights`)
+
+Implemented from the papers; no Pinocchio, libigl or other skinning code was read.
+
+| Part | Source |
+|---|---|
+| Heat equilibrium on the surface, warmed by the nearest visible bone as strongly as `1 / d^2` (section 4) | I. Baran, J. Popović, *Automatic Rigging and Animation of 3D Characters*, ACM Trans. Graph. 26(3), 2007, [doi:10.1145/1276377.1276467](https://doi.org/10.1145/1276377.1276467). The closed surface in place of the input mesh, bones at nearly the same distance warming together, bone areas, bone groups and the rules for separate pieces are own design |
+| `Blending.DualQuaternion`: normalized weighted sum of unit dual quaternions (equation 11), signs taken from the strongest bone (section 4.1) | L. Kavan, S. Collins, J. Žára, C. O'Sullivan, *Geometric Skinning with Approximate Dual Quaternion Blending*, ACM Trans. Graph. 27(4), 2008, [doi:10.1145/1409625.1409627](https://doi.org/10.1145/1409625.1409627). Scale and shear (section 4.2) are not implemented |
+
 ## Biharmonic hole filling (`BiharmonicHoleFill`)
 
 Implemented from the papers using the existing `RegionRemesher`, `SparseCholesky`, `TriangleBoxTree`, and `ExactTriangleIntersection`; no GPL or third-party code was read or ported.
@@ -446,6 +455,7 @@ details recalled from memory there are checked before the implementation cites t
 | Exact polytope Minkowski sums (the test oracle's idea; CGAL is GPL and not read) | P. Hachenberger, *Exact Minkowski sums of polyhedra and exact and efficient decomposition of polyhedra into convex pieces*, Algorithmica 55, 2009, doi:10.1007/s00453-008-9219-6 |
 | Proof that an inset is empty (`MeshOffset.no_point_deeper_than`, #3201): search on cubes, the bound of the depth by a convex combination of distances from triangles | own construction ([MESH_OFFSET_ALGORITHM.md](../design/MESH_OFFSET_ALGORITHM.md), M1); branch and bound with a Lipschitz constant and the convexity of the distance from a convex set are textbook facts; no code read |
 | Band certificate (`MeshOffset.CertifyBand`): the 1-Lipschitz bound of the signed distance over a triangle, the distance enclosed by interval arithmetic (an explicit point of the nearest triangle above, the support bound w . (c - x) / \|w\| below), splits by dyadic barycentric coordinates | own construction (design note section 10); the interval rule of `ExactInterval` (one ulp per operation); dual contouring as in its own entry (Ju et al. 2002, Schaefer et al. 2007) |
+| Bounds of tree boxes and triangles along ten more directions (`DMeshAABBTree3.BuildDirectionBounds`, #3147) | own code; the idea of bounds along fixed directions is known as k-DOPs (J. T. Klosowski et al., *Efficient collision detection using bounding volume hierarchies of k-DOPs*, IEEE TVCG 4(1), 1998; named for the term, paper not read, no code read) |
 | Thread scaling of the boolean and the rounding, lever list (`docs/perf/BOOLEAN_THREAD_SCALING.md`, analysis only) | Prior-art check, abstracts and search snippets only, no code read: V. Rokos, G. J. Gorman, P. H. J. Kelly, *A thread-parallel algorithm for anisotropic mesh adaptation*, arXiv 1308.2480 (independent sets by colouring, deferred commits); *PaMO: Parallel Mesh Optimization for Intersection-Free Low-Poly Modeling on the GPU*, arXiv 2509.05595, 2025 (independent regions, intersection check, undo); M. T. Goodrich, J. Hershberger, T. Tanenbaum, output-sensitive snap rounding, SoCG 1997 (no parallel snap rounding paper found); EMBER (above) for the parallel design. Amdahl's law for the bounds. No code taken over |
 | Plane-based (EMBER-style) kernel study (`docs/research/PLANE_BASED_KERNEL_STUDY_2026-11.md`, analysis only) | Papers only, no code read: J. Nehring-Wirxel, P. Trettner, L. Kobbelt, *Fast exact booleans for iterated CSG using octree-embedded BSPs*, CAD 135, 2021, arXiv 2103.02486 (read in HTML, sections 1-5: fixed-width 128-256-bit plane arithmetic, quantized input, no floating-point filters, Table 1 cycle counts); P. Trettner, J. Nehring-Wirxel, L. Kobbelt, *EMBER*, ACM TOG 41(4), 2022 (not reachable; numbers from EXACT_BOOLEAN_30_PRESTUDY.md) |
 
@@ -674,3 +684,15 @@ Implemented from published papers only; **no external code read or ported**. Reu
 | 3D regularized barrier untangling (`mesh_ops/VolumetricMeshUntangler.cs`) | V. Garanzha, I. Kaporin, L. Kudryavtseva, F. Protais, N. Ray, D. Sokolov, *Foldover-free maps in 50 lines of code*, ACM TOG 40(4), 2021 (paper only; own implementation with exact `ExactPredicates.Orient3d` certification) |
 | Hexahedral 9-subtet Scaled Jacobian & validity oracle (`mesh_ops/HexMeshQuality.cs`) | C. Stimpson, C. Ernst, P. Knupp, P. Pébay, D. Thompson, *The Verdict Geometric Quality Library*, Sandia Report SAND2007-1751, 2007 (metric definitions only; own code) |
 
+## Interpolating point cloud reconstruction (`benchmarks/PointCloudInterpolatingBenchmark`, prototype only)
+
+| Component | Source |
+|---|---|
+| Co3Ne prototype (`Co3Ne.cs`): tangent-disk Voronoi cells, triangles voted by their vertices, manifold extraction | D. Boltcheva, B. Lévy, *Surface reconstruction by computing restricted Voronoi cells in parallel*, Computer-Aided Design 90, 2017; ported in outline from geogram `src/lib/geogram/points/co3ne.cpp` (BSD-3, Inria; notice in the file) |
+
+## Figure joints from the surface (`benchmarks/AutoRigProbe`, spike, issue [#3714](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3714))
+
+| Component | Source |
+|---|---|
+| Centre lines from level curves of the surface distance from each end | F. Lazarus, A. Verroust, *Level set diagrams of polyhedral objects*, Solid Modeling 1999 (idea; no code) |
+| Body segment lengths as shares of the height | R. Drillis, R. Contini, *Body segment parameters*, 1966 |

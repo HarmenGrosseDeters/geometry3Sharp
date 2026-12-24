@@ -23,6 +23,14 @@ One caveat: the batch answers an added triangle whose azimuth range is wide, whi
 the filtered neighbours counted at 1/16), so for such a triangle in a batched edit the charge depends on the structure. No tested
 input has one.
 
+**Pairs that are apart (#2764).** The box of a long thin triangle that lies askew to the axes is as large as the triangle is long, so in a turned
+solid an edit there has thousands of box neighbours that are nowhere near it. Before the exact test a separating axis of one of the two triangles
+(`TriangleSeparatingAxes`, the proven filter of the full pair search) is looked for: such a pair has no common point, gets no exact test and is
+charged as a box neighbour, 1/16 (`FarPairs` counts them). The decisions are those of the exact test, so an `Apply` that ends before its limit
+makes the same edits. In turned mitered offsets 90 % of the exact tests were such pairs, and the repair ended at `MaxPairTests` although the
+limit was ample for the same solid along the axes; a turned row of pipes took 34 times the effort of the straight one, now 3 times. The same
+filter runs in the joint sample (there such a pair is charged as a test, so that the sample ends where it did, except in the last run of a refused offset, where it is charged as a neighbour and the sample goes on for longer: two of 280 offsets need that) and in the crossings of a joint move.
+
 The hub index and the batch list a hub's star by a search in sorted azimuth ranges. The neighbours they keep do not show that work:
 before lever B it was not charged at all (the "uncharged index scans" of #2509), so its time was bounded by the structure, not by the
 budget. A charge by what the structure visits would move with every change of the structure (class 16). The vertex-star size of the

@@ -22,6 +22,9 @@ namespace g3
         // proposals (section 9.5); more vertices do not raise that share
         internal int JointSampleTries = 8192, JointSampleFirstTries = 512;
         internal long JointSampleBudget = 50000;
+        // a pair that a separating axis proves apart is charged as a test here (#2764): the sample ends at the same proposal as with every test made. With this it is charged
+        // as a box neighbour, as in the edits, and the sample goes on for longer (2.3 times the pairs on noisy sheets): the last run of a refused offset only
+        internal bool JointSampleLong = false;
         internal const int JointSampleVertices = 8;
         internal const int JointSamplePairTestsDivisor = 4;
 
@@ -108,6 +111,7 @@ namespace g3
         bool sample_crossings(int most)
         {
             sampleCross.Clear();
+            farOf = -1;
             foreach (int r in sampleTris) {
                 Index3i t = Mesh.GetTriangle(r);
                 Triangle3d T = sample_triangle(t);
@@ -130,6 +134,12 @@ namespace g3
                     // (within a proposal too: the pairs of a hub's triangles grow with their square)
                     if (pairTests >= samplePairTestsEnd)
                         return false;
+                    if (far_apart(r, ref T, ref U)) {
+                        enumeratedNeighbours += JointSampleLong ? 1 : NeighbourWeight;
+                        if (check && TriangleTriangleFilter.IntersectsBeyondShared(ct, ref T, sample_canonical(u), ref U))
+                            throw new InvalidOperationException("MeshRoundingRepair check: a separating axis for two triangles that intersect");
+                        continue;
+                    }
                     ExactPairTests++;
                     if (TriangleTriangleFilter.IntersectsBeyondShared(ct, ref T, sample_canonical(u), ref U) == false)
                         continue;

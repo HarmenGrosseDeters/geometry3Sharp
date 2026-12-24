@@ -158,6 +158,17 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void FinalMinDihedral_ImprovesTheFinishedTets()
+        {
+            var (exit, r) = Run(new[] { "tetmesh", m.Cube, m.Path_("t_final.mesh"), "--final-min-dihedral", "15" }.Concat(Fast).ToArray());
+            Assert.Equal(0, exit); Assert.Equal("success", S(r["tet_status"])); Assert.Equal(1, I(r["steps"]["final_angle"]));
+            Assert.True(D(r["targets"]["worst_min_dihedral_degrees"]) >= 15); Assert.Equal(10, D(r["targets"]["min_dihedral_degrees"]));
+            foreach (string wrong in new[] { "-1", "71" }) {
+                (exit, r) = Run("tetmesh", m.Cube, m.Path_("t_final2.mesh"), "--final-min-dihedral", wrong); AssertError(exit, r, ResultCodes.InvalidArguments);
+            }
+        }
+
+        [Fact]
         public void Targets_FollowTheOptions()
         {
             var (e1, off) = Run(new[] { "tetmesh", m.Cube, m.Path_("t_off.mesh"), "--min-dihedral", "0", "--max-radius-edge", "1000" }.Concat(Fast).ToArray());
@@ -302,7 +313,7 @@ namespace g3cli.Tests
             JsonNode a = r["arguments"];
             Assert.True(B(a["input"]["required"]) && B(a["output"]["required"]));
             Assert.Equal(new[] { "auto", "medit", "msh41", "msh22", "vtk" }, a["format"]["enum"].AsArray().Select(x => S(x)).ToArray());
-            foreach (string name in new[] { "relative_alpha", "relative_offset", "min_dihedral", "max_radius_edge", "max_circumradius", "target_edge_length", "grading_factor", "curvature_sizing_factor", "target_tet_count", "boundary_follows_size", "max_steiner_points", "improve", "markers", "deviation", "self_intersections" })
+            foreach (string name in new[] { "relative_alpha", "relative_offset", "min_dihedral", "final_min_dihedral", "max_radius_edge", "max_circumradius", "target_edge_length", "grading_factor", "curvature_sizing_factor", "target_tet_count", "boundary_follows_size", "max_steiner_points", "improve", "markers", "deviation", "self_intersections" })
                 Assert.NotNull(a[name]);
             Assert.Equal("boolean", S(a["markers"]["type"]));
             Assert.Equal("boolean", S(a["boundary_follows_size"]["type"]));
@@ -321,8 +332,11 @@ namespace g3cli.Tests
             Assert.Equal(0, exit); Assert.Equal("success", S(r["tet_status"])); Assert.True(D(r["fidelity"]["volume_drift"]) > 0.1); Assert.Equal(D(r["fidelity"]["volume_drift"]), D(r["fidelity"]["volume_error"]));
             Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("do not follow the input"));
             // the default: finer tries, and if they do not reach 5 % the best one with a status and a warning
-            (exit, r) = Run("tetmesh", plate, output, "--compact", "--relative-alpha", "5", "--relative-offset", "20");
+            (exit, r) = Run("tetmesh", plate, output, "--compact", "--relative-alpha", "5", "--relative-offset", "8");
             Assert.Equal(0, exit); Assert.Equal("input_not_followed", S(r["tet_status"])); Assert.True(File.Exists(output)); Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("do not follow the input"));
+            // the third try makes the offset as fine as needed, at most 20 times
+            (exit, r) = Run("tetmesh", plate, output, "--compact", "--relative-alpha", "5", "--relative-offset", "20");
+            Assert.Equal(0, exit); Assert.Equal("success", S(r["tet_status"])); Assert.Equal(3, I(r["steps"]["fidelity_retries"]));
             (exit, r) = Run("tetmesh", plate, output, "--compact");
             Assert.Equal(0, exit); Assert.Equal("success", S(r["tet_status"])); Assert.True(D(r["fidelity"]["volume_drift"]) <= 0.05);
             Assert.Equal(1, I(r["steps"]["fidelity_retries"])); Assert.DoesNotContain(r["warnings"].AsArray(), w => S(w).Contains("do not follow"));

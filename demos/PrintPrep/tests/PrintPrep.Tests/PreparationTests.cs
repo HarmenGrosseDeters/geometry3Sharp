@@ -164,14 +164,16 @@ public class PreparationTests
         Assert.Equal(Size(r.Part!).x, r.SizeMm, 9);
     }
 
-    // Slow: 6 s, the repair, a skin and the search for what is visible of one part; a smaller part misses the shape limits and is tried at 100 mm too
+    // Slow: 6 s, the repair and the search for what is visible of one part
     [Fact]
     [Trait("Category", "Slow")]
     public void SurfaceHiddenInsideMayGo_AndTheMessageSaysSo()
     {
         PartPreparation.Result r = PartPreparation.Prepare(Towers());
         IsGoodPart(r);
-        Assert.Contains("hidden inside is gone", r.Message);
+        Assert.StartsWith("Printable without a correction. Surface that was hidden inside the model is gone", r.Message);   // (the repaired part itself, no skin needed)
+        Assert.EndsWith("What was hidden inside is gone: hollow spaces and inner surfaces are filled.", PartPreparation.Wrapped(new WrapCorrection.Result(new DMesh3(), "shape_lost", true, true)));
+        Assert.DoesNotContain("hidden", PartPreparation.Wrapped(new WrapCorrection.Result(new DMesh3(), "", true, true)));
     }
 
     [Fact]
@@ -283,6 +285,77 @@ public class PreparationTests
         Assert.Equal("kept", LostVolume.Measure(file, repaired!).Verdict);
     }
 
+    // Surface hidden inside does not count for a print (decision on #3248), and that holds for the repaired part as for the skin
+    [Theory]
+    [InlineData(20, true)]
+    [InlineData(39, false)]   // a thin shell in its place: nothing that can be seen is missing, but the solid is
+    public void ARepairedPartThatLacksOnlyHiddenSurfaceIsPrintable(double hollow, bool printable)
+    {
+        (DMesh3 file, DMesh3 repaired) = (SheetInAHollow(-8, 8), Hollow(hollow));
+        PrintableCheck.Result r = PrintableCheck.Judge(file, repaired, mmPerUnit: 1);
+        Assert.Equal("shape_lost", r.Reason);
+        Assert.False(WrapCorrection.OnlyHiddenIsGone(file, repaired, r with { ThinArea = 0.06 }, 1));
+        Assert.False(WrapCorrection.OnlyHiddenIsGone(file, repaired, r with { Reason = "not_clean" }, 1));
+        Stage2Record row = new();
+        Stage2Runner.AllThatIsWrong(row, file, repaired, r);
+        Assert.Equal(printable, row.PrintableHiddenGone);
+    }
+
+    // the sheet stands 0.6 mm from the wall of the hollow space: within 1 % of the diagonal, but not within 0.4 mm
+    [Fact]
+    public void LostHiddenDetailIsJudgedLikeLostShape()
+    {
+        DMesh3 file = SheetInAHollow(-8, 8, off: 9.4), repaired = Hollow(20);
+        PrintableCheck.Result r = PrintableCheck.Judge(file, repaired, mmPerUnit: 1);
+        Assert.Equal("detail_lost", r.Reason);
+        Assert.True(WrapCorrection.OnlyHiddenIsGone(file, repaired, r, 1));
+    }
+
+    // the way in has two bends, so nothing of the chamber can be seen from outside; but it is open, and the skin keeps it
+    [Fact]
+    public void AChamberBehindABentOpeningMayNotBeFilled()
+    {
+        DMesh3 block = PrintPrep.Core.Canaries.CanaryGenerators.CreateBox(0, 0, 0, 60, 60, 60), file = block;
+        foreach (double[] b in new double[][] { [20, 20, 20, 40, 40, 40], [30, 30, 39, 31, 31, 57], [30, 30, 56, 50, 31, 57], [49, 30, 56, 50, 31, 61] })
+        {
+            var cut = new ExactMeshBoolean(file, PrintPrep.Core.Canaries.CanaryGenerators.CreateBox(b[0], b[1], b[2], b[3], b[4], b[5]), ExactMeshBoolean.Operations.Difference);
+            Assert.True(cut.Compute());
+            file = cut.Result;
+        }
+        PrintableCheck.Result r = PrintableCheck.Judge(file, block, mmPerUnit: 1);
+        Assert.Equal("shape_lost", r.Reason);
+        Assert.True(WrapCorrection.KeepsTheVisible(r));
+        Assert.False(WrapCorrection.OnlyHiddenIsGone(file, block, r, 1));
+    }
+
+    [Fact]
+    public void ALostSheetThatStandsOutOfThePartIsSeen()
+    {
+        DMesh3 file = SheetInAHollow(-8, 32), repaired = Hollow(20);
+        Assert.False(WrapCorrection.OnlyHiddenIsGone(file, repaired, PrintableCheck.Judge(file, repaired, mmPerUnit: 1), 1));
+    }
+
+    // a cube with a closed cubic hollow space
+    private static DMesh3 Hollow(double side)
+    {
+        DMesh3 cube = Box(40, 40, 40), inner = Box(side, side, side);
+        MeshTransforms.Translate(inner, cube.GetBounds().Center - inner.GetBounds().Center);
+        inner.ReverseOrientation();
+        MeshEditor.Append(cube, inner);
+        return cube;
+    }
+
+    // an upright sheet in it, off its middle by so much
+    private static DMesh3 SheetInAHollow(double low, double high, double off = 0)
+    {
+        DMesh3 file = Hollow(20);
+        Vector3d c = file.GetBounds().Center;
+        int[] v = [.. new[] { (-8.0, low), (8, low), (8, high), (-8, high) }.Select(q => file.AppendVertex(c + new Vector3d(q.Item1, off, q.Item2)))];
+        file.AppendTriangle(v[0], v[1], v[2]);
+        file.AppendTriangle(v[0], v[2], v[3]);
+        return file;
+    }
+
     [Fact]
     public void AZigzagInThePlaneIsNoFlatSide()
     {
@@ -310,7 +383,7 @@ public class PreparationTests
     [InlineData(5, "not clear whether")]
     public void AnOpenBoxWithASlantedRimIsRefusedAndNotLeftHollow(double height, string message)
     {
-        PartPreparation.Result r = PartPreparation.Prepare(OpenBoxWithASlantedRim(height), 20);   // (a size, so that no other one is tried)
+        PartPreparation.Result r = PartPreparation.Prepare(OpenBoxWithASlantedRim(height), 20, openShells: false);   // (a size, so that no other one is tried)
         Assert.False(r.Printable, r.Message);
         Assert.Null(r.Part);
         Assert.Contains(message, r.Message);
@@ -404,6 +477,29 @@ public class PreparationTests
     {
         var (output, error) = (new StringWriter(), new StringWriter());
         return (PrepareCommand.Run(args, output, error), output.ToString(), error.ToString());
+    }
+
+    // Slow (5 to 10 s): the repair, a skin and the look for closed bodies
+    [Theory]
+    [Trait("Category", "Slow")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Command_MakesAShellOfAnOpenFileAndSaysSoUnlessToldNotTo(bool shells)
+    {
+        string dir = Directory.CreateTempSubdirectory().FullName, model = Path.Combine(dir, "a.obj"), part = Path.Combine(dir, "b.3mf");
+        try
+        {
+            DMesh3 room = Box(14, 14, 14);   // open at a side, so that no bottom can be closed
+            foreach (int t in room.TriangleIndices().Where(t => room.GetTriNormal(t).x > 0.9).ToList()) room.RemoveTriangle(t);
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteFile(model, [new WriteMesh(room)], WriteOptions.Defaults).code);
+            Assert.Equal(2, Run(model, "--no-shells", "--out", part, "--no-shells").Code);
+            string[] args = [model, "--out", part, "--size", "14"];   // (a size, so that no other one is tried)
+            (int code, string output, string error) = Run(shells ? args : [.. args, "--no-shells"]);
+            Assert.Equal(shells ? 0 : 1, code);
+            Assert.Contains(shells ? "thin-walled shells" : "Not printable", shells ? output : error);
+            Assert.Equal(shells, File.Exists(part));
+        }
+        finally { Directory.Delete(dir, true); }
     }
 
     [Fact]
