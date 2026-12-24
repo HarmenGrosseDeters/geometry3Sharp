@@ -111,14 +111,36 @@ class HoleFillUnitTests(unittest.TestCase):
             v, _ = hf.classify_holefill_verdict("liepa", self._base_driver(), self._base_judge(**kw))
             self.assertEqual(v, "wrong_topology", f"failed for {kw}")
 
-        # SmoothedHoleFill with SurroundingsRemeshed=True MAY alter surroundings; with False MUST NOT
-        self.assertEqual(
-            hf.classify_holefill_verdict("smoothed", self._base_driver(surroundings_remeshed=False),
-                                         self._base_judge(missing_holed_tris=2))[0],
-            "wrong_topology",
-        )
+        # MinimalHoleFill, LiepaHoleFill, SmoothedHoleFill(RF), BiharmonicHoleFill MUST NOT alter surroundings
+        for fl_keep in ("minimal", "liepa", "smoothed_rf", "biharmonic"):
+            self.assertEqual(
+                hf.classify_holefill_verdict(fl_keep, self._base_driver(surroundings_remeshed=False),
+                                             self._base_judge(missing_holed_tris=1))[0],
+                "wrong_topology",
+                f"{fl_keep} must reject missing_holed_tris > 0",
+            )
+            self.assertEqual(
+                hf.classify_holefill_verdict(fl_keep, self._base_driver(surroundings_remeshed=True),
+                                             self._base_judge(missing_holed_tris=1))[0],
+                "wrong_topology",
+                f"{fl_keep} must reject missing_holed_tris > 0 even if surroundings_remeshed=True",
+            )
+
+        # SmoothedHoleFill and AutoHoleFill MAY alter surroundings only when SurroundingsRemeshed=True
+        for fl_opt, used in (("smoothed", ""), ("auto", "minimal"), ("auto", "liepa"), ("auto", "smoothed")):
+            self.assertEqual(
+                hf.classify_holefill_verdict(fl_opt, self._base_driver(surroundings_remeshed=False, used_fill=used),
+                                             self._base_judge(missing_holed_tris=2))[0],
+                "wrong_topology",
+                f"{fl_opt} (used={used}) must reject missing_holed_tris > 0 when surroundings_remeshed=False",
+            )
         self.assertEqual(
             hf.classify_holefill_verdict("smoothed", self._base_driver(surroundings_remeshed=True),
+                                         self._base_judge(missing_holed_tris=2))[0],
+            "right",
+        )
+        self.assertEqual(
+            hf.classify_holefill_verdict("auto", self._base_driver(surroundings_remeshed=True, used_fill="smoothed"),
                                          self._base_judge(missing_holed_tris=2))[0],
             "right",
         )
@@ -274,6 +296,72 @@ class HoleFillUnitTests(unittest.TestCase):
                 f.write("raw_meshes/100026.stl\n200001\traw_meshes/200001.obj\n")
             fmap = hf._load_raw_file_map(tsv)
             self.assertEqual(fmap, {"100026": "raw_meshes/100026.stl", "200001": "raw_meshes/200001.obj"})
+
+    def test_thingi_tree_pagination_and_count_guard(self):
+        # _parse_next_link handles RFC 5988 headers with single or multiple relations
+        self.assertEqual(
+            hf._parse_next_link('<https://example.test/p2?cursor=abc>; rel="next"'),
+            "https://example.test/p2?cursor=abc",
+        )
+        self.assertEqual(
+            hf._parse_next_link('<https://example.test/p1>; rel="prev", <https://example.test/p3>; rel="next"'),
+            "https://example.test/p3",
+        )
+        self.assertIsNone(hf._parse_next_link('<https://example.test/p1>; rel="prev"'))
+        self.assertIsNone(hf._parse_next_link(None))
+
+        class _FakeResp:
+            def __init__(self, payload, link=None):
+                self._payload = json.dumps(payload).encode("utf-8")
+                self.headers = {"Link": link} if link else {}
+
+            def read(self):
+                return self._payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        pages = {
+            "https://example.test/p1": _FakeResp(
+                [{"path": "raw_meshes/10.stl"}, {"path": "raw_meshes/20.obj"}],
+                '<https://example.test/p2>; rel="next"',
+            ),
+            "https://example.test/p2": _FakeResp(
+                [{"path": "raw_meshes/30.stl"}, {"path": "raw_meshes/README.txt"}],
+                None,
+            ),
+        }
+
+        def fake_urlopen(req, timeout=60):
+            return pages[req.full_url]
+
+        with mock.patch.object(hf.urllib.request, "urlopen", side_effect=fake_urlopen):
+            fmap = hf._fetch_thingi_raw_files("https://example.test/p1", expected_count=3)
+            self.assertEqual(fmap, {"10": "raw_meshes/10.stl", "20": "raw_meshes/20.obj", "30": "raw_meshes/30.stl"})
+            # Must fail if total entry count does not match expected_count
+            with self.assertRaises(RuntimeError):
+                hf._fetch_thingi_raw_files("https://example.test/p1", expected_count=4)
+
+        # Pagination cycle must fail closed
+        cycle_resp = lambda req, timeout=60: _FakeResp(
+            [{"path": "raw_meshes/10.stl"}], '<https://example.test/p1>; rel="next"'
+        )
+        with mock.patch.object(hf.urllib.request, "urlopen", side_effect=cycle_resp):
+            with self.assertRaises(RuntimeError):
+                hf._fetch_thingi_raw_files("https://example.test/p1", expected_count=2)
+
+        # cmd_plan must fail if cached raw_files.tsv is truncated (< 10,000 entries)
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "geometry_data.csv"), "w", encoding="utf-8") as f:
+                f.write("file_id,num_faces\n10,500\n")
+            with open(os.path.join(tmp, "raw_files.tsv"), "w", encoding="utf-8") as f:
+                f.write("10\traw_meshes/10.stl\n")
+            ns = hf.build_parser().parse_args(["plan", "--data-dir", tmp])
+            with self.assertRaises(RuntimeError):
+                hf.cmd_plan(ns)
 
     @unittest.skipUnless(
         os.path.exists(hf.JUDGE_BIN) and os.path.exists(hf.DRIVER_DLL),

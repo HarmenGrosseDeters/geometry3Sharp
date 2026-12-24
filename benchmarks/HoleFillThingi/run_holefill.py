@@ -34,6 +34,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -69,6 +70,7 @@ MAX_UNPROVOKED_SEAM_DEG = 175.0
 THINGI_META_URL = "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/metadata/geometry_data.csv"
 THINGI_TREE_API = "https://huggingface.co/api/datasets/Thingi10K/Thingi10K/tree/main/raw_meshes"
 THINGI_RAW_BASE = "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/"
+EXPECTED_THINGI_RAW_FILES = 10000
 
 # Thingi10K IDs referenced in tests/ or earlier development benchmarks (excluded from unseen splits)
 DEV_EXCLUDED_IDS = frozenset({
@@ -659,12 +661,11 @@ def classify_holefill_verdict(filler, driver_res, judge_res, expect_closed=True,
     if vals["out_bowtie_vertices"] > vals["holed_bowtie_vertices"]:
         return ("wrong_topology", f"introduced bowtie vertices ({vals['out_bowtie_vertices']})")
 
-    # Surroundings-unchanged contract check
+    # Surroundings-unchanged contract check (all fillers keep non-hole triangles unaltered unless SurroundingsRemeshed == true)
     missing_holed = vals["missing_holed_tris"]
     must_keep_surroundings = (
-        filler in ("liepa", "smoothed_rf", "biharmonic")
-        or (filler == "smoothed" and not surroundings_remeshed)
-        or (filler == "auto" and used_fill in ("liepa", "smoothed") and not surroundings_remeshed)
+        filler in ("minimal", "liepa", "smoothed_rf", "biharmonic")
+        or (filler in ("smoothed", "auto") and not surroundings_remeshed)
     )
     if must_keep_surroundings and missing_holed > 0:
         return ("wrong_topology", f"modified {missing_holed} non-hole triangles outside contract")
@@ -1010,6 +1011,54 @@ def _download_file(url, dst_path):
     os.replace(tmp_path, dst_path)
 
 
+def _parse_next_link(link_header):
+    """Extract the URL for rel="next" from an HTTP Link header, or return None."""
+    if not link_header:
+        return None
+    for part in str(link_header).split(","):
+        m_url = re.search(r"<([^>]+)>", part)
+        m_rel = re.search(r';\s*rel=(?:"([^"]+)"|([^;\s,]+))', part, flags=re.IGNORECASE)
+        if m_url and m_rel:
+            rel = (m_rel.group(1) or m_rel.group(2) or "").strip().lower()
+            if rel == "next":
+                return m_url.group(1).strip()
+    return None
+
+
+def _fetch_thingi_raw_files(start_url=THINGI_TREE_API, expected_count=EXPECTED_THINGI_RAW_FILES, max_pages=50):
+    """Fetch the complete paginated Thingi10K raw_meshes listing, failing if count != expected_count."""
+    url = start_url
+    seen_urls = set()
+    fmap = {}
+    pages = 0
+    while url:
+        if url in seen_urls:
+            raise RuntimeError(f"Pagination cycle detected while fetching Thingi10K tree API: {url}")
+        if pages >= max_pages:
+            raise RuntimeError(f"Exceeded max_pages={max_pages} while fetching Thingi10K tree API")
+        seen_urls.add(url)
+        pages += 1
+        req = urllib.request.Request(url, headers={"User-Agent": "geometry3Sharp-bench/1.0"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            link_hdr = resp.headers.get("Link")
+            entries = json.loads(resp.read().decode("utf-8"))
+        if not isinstance(entries, list):
+            raise RuntimeError(f"Unexpected Thingi10K tree API payload type on page {pages}: {type(entries).__name__}")
+        for e in entries:
+            p = e.get("path", "") if isinstance(e, dict) else ""
+            base = os.path.basename(p)
+            fid = os.path.splitext(base)[0]
+            if fid.isdigit():
+                fmap[fid] = p
+        next_rel = _parse_next_link(link_hdr)
+        url = urllib.parse.urljoin(url, next_rel) if next_rel else None
+    if len(fmap) != expected_count:
+        raise RuntimeError(
+            f"Expected {expected_count} Thingi10K raw_meshes entries across {pages} page(s), got {len(fmap)}"
+        )
+    return fmap
+
+
 def _ensure_metadata(data_dir, cache_dir=None):
     os.makedirs(data_dir, exist_ok=True)
     meta_csv = os.path.join(data_dir, "geometry_data.csv")
@@ -1024,17 +1073,13 @@ def _ensure_metadata(data_dir, cache_dir=None):
         if cache_dir and os.path.exists(os.path.join(cache_dir, "raw_files.tsv")):
             os.symlink(os.path.abspath(os.path.join(cache_dir, "raw_files.tsv")), raw_tsv)
         else:
-            print("Fetching Thingi10K raw_meshes file listing ...")
-            req = urllib.request.Request(THINGI_TREE_API, headers={"User-Agent": "geometry3Sharp-bench/1.0"})
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                entries = json.loads(resp.read().decode("utf-8"))
-            with open(raw_tsv, "w", encoding="utf-8") as f:
-                for e in entries:
-                    p = e.get("path", "")
-                    base = os.path.basename(p)
-                    fid = os.path.splitext(base)[0]
-                    if fid.isdigit():
-                        f.write(f"{fid}\t{p}\n")
+            print("Fetching paginated Thingi10K raw_meshes file listing ...")
+            fmap = _fetch_thingi_raw_files(THINGI_TREE_API, expected_count=EXPECTED_THINGI_RAW_FILES)
+            tmp_tsv = raw_tsv + ".tmp"
+            with open(tmp_tsv, "w", encoding="utf-8") as f:
+                for fid in sorted(fmap.keys(), key=int):
+                    f.write(f"{fid}\t{fmap[fid]}\n")
+            os.replace(tmp_tsv, raw_tsv)
     return meta_csv, raw_tsv
 
 
@@ -1066,6 +1111,11 @@ def _safe_int(val, default=-1):
 def cmd_plan(args):
     meta_csv, raw_tsv = _ensure_metadata(args.data_dir, cache_dir=args.cache_dir)
     fmap = _load_raw_file_map(raw_tsv)
+    if len(fmap) != EXPECTED_THINGI_RAW_FILES:
+        raise RuntimeError(
+            f"Incomplete raw_files.tsv: expected {EXPECTED_THINGI_RAW_FILES} entries, got {len(fmap)}. "
+            "Remove raw_files.tsv and re-run plan."
+        )
 
     elig_main = []
     elig_nat = []

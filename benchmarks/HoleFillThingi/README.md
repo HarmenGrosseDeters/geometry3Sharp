@@ -46,7 +46,9 @@ The judge shares zero code with `geometry3Sharp` and uses zero GPL/LGPL librarie
 
 ## 3. Provenance & Sample
 
-All pilot (`10` models, `idx 0..9`), unseen `main` (`100` models, `idx 10..109`), and `natural_stress` (`20` models, `idx 110..129`) rows ran on one clean committed tree (`0b1bbb0e`, `dirty = false`, single verified provenance tuple across every JSONL log). A subsequent review-hardening commit updated `run_holefill.py` and `judge_holefill.cpp` (`--help` `%`-escaping, zero-denominator guards in `point_tri_dist2`, resume mixed-provenance refusal, and fail-closed missing-key checks), which changes `harness_sha256` and `judge_cpp_sha256` on `HEAD` without affecting any recorded `0b1bbb0e` outcome (no measured mesh had zero-length edges in `R`/`P`, every JSON key was emitted, and all logs ran on single commit `0b1bbb0e`), so no rerun was needed:
+All pilot (`10` models, `idx 0..9`), unseen `main` (`100` models, `idx 10..109`), and `natural_stress` (`20` models, `idx 110..129`) rows ran on one clean committed tree (`0b1bbb0e`, `dirty = false`, single verified provenance tuple across every JSONL log). The complete per-hole result rows (dataset IDs, verdicts, provenance hashes, timings, and scalar metrics — zero geometry and zero local paths) are published in [`results/`](results/) (`holefill_pilot.jsonl`, `holefill_main.jsonl`, `holefill_natural_stress.jsonl`) so every table below can be recounted directly.
+
+Two post-measurement hardening commits updated `run_holefill.py` and `judge_holefill.cpp` (`--help` `%`-escaping, zero-denominator guards in `point_tri_dist2`, resume mixed-provenance refusal, fail-closed missing-key checks, paginated `Link` header fetching in `_ensure_metadata` with a strict `10,000`-entry check, and including `minimal` / `auto` in `must_keep_surroundings`). These changes update `harness_sha256` and `judge_cpp_sha256` on `HEAD` without changing any of the `780` recorded `0b1bbb0e` verdicts (`0/780` `right` rows had `missing_holed_tris > 0`, no measured mesh had zero-length edges in `R`/`P`, every JSON key was emitted, and `plan` from a clean empty folder produces the byte-identical `models_plan.csv`), so no rerun was needed:
 
 | Field | Value |
 |---|---|
@@ -56,15 +58,20 @@ All pilot (`10` models, `idx 0..9`), unseen `main` (`100` models, `idx 10..109`)
 | `driver_sha256` (`Program.cs`) | `902c1ce5624e51bab45d8e1e370de50ded25fd0f6b3b5662623e4e1eed66c6e8` |
 | `judge_cpp_sha256` (`judge_holefill.cpp`) | `780918467727b916049c4155ebb75884f93549d835840470e64b2da3485066f3` |
 | `library_dll_sha256` (`geometry3Sharp.dll`) | `1e191e50b99d8f992606561271004944d79bfbf4a0c084e07906968397c0e69e` |
-| Seed & pools | `SEED_HOLEFILL = 2026122401`, `DEV_EXCLUDED_IDS` excluded; `main` from `3,474` clean closed single-component Thingi10K models (`200..30,000` faces, `0` SI, `0` degen); `natural_stress` from `83` manifold oriented `0`-SI models with `num_boundary_edges >= 3` (`50..30,000` faces) |
+| Seed & pools | `SEED_HOLEFILL = 2026122401`, `DEV_EXCLUDED_IDS` excluded; `main` from `3,470` clean closed single-component Thingi10K models (`200..30,000` faces, `0` SI, `0` degen); `natural_stress` from `83` manifold oriented `0`-SI models with `num_boundary_edges >= 3` (`50..30,000` faces) |
 | Face counts | Pilot: 10 models (`506..18,628`, med `3,227`) · Main: 100 models (`208..27,392`, med `2,227`) · Natural stress: 20 models (`165..21,361`, med `2,833`) |
 | Enforced time limits | `60 s` per filler, `120 s` per judge invocation, `300 s` per model |
+| Published per-row logs | `benchmarks/HoleFillThingi/results/holefill_pilot.jsonl` (`60` rows), `holefill_main.jsonl` (`600` rows), `holefill_natural_stress.jsonl` (`120` rows) |
 
 ---
 
 ## 4. Commands
 
 ```bash
+# Recount all published tables directly from the committed per-hole rows
+python3 benchmarks/HoleFillThingi/run_holefill.py summary \
+    --data-dir benchmarks/HoleFillThingi/results --splits pilot main natural_stress
+
 # Build C# driver and independent C++17 exact judge
 dotnet build benchmarks/HoleFillThingi/HoleFillThingi.csproj -c Release -v minimal
 g++ -O3 -std=c++17 -Wall -Wextra -Werror \
@@ -75,7 +82,7 @@ g++ -O3 -std=c++17 -Wall -Wextra -Werror \
 python3 -W default -m unittest benchmarks/HoleFillThingi/test_run_holefill.py -v
 python3 benchmarks/HoleFillThingi/run_holefill.py selfcheck
 
-# Plan, fetch (outside repo), run, and summarize
+# Plan from a clean empty folder, fetch (outside repo), run, and summarize
 python3 benchmarks/HoleFillThingi/run_holefill.py plan    --data-dir <data_dir>
 python3 benchmarks/HoleFillThingi/run_holefill.py fetch   --data-dir <data_dir> --split main
 python3 benchmarks/HoleFillThingi/run_holefill.py run     --data-dir <data_dir> --split main
@@ -109,6 +116,7 @@ Zero models dropped (`0` timeouts, `0` crashes, `0` `not_judged`, `0%` wasted ti
   - `smoothed` `SurroundingsRemeshed`: `0/93`.
   - `smoothed_rf` `RefinedAndFaired`: `40/93` (improving median `hd_hole` from `0.0397` to `0.0275` over plain `smoothed`).
 - **Shape metrics across `right` fills:** `0` slivers (`alt < 1e-6 * lmax`) across all 6 fillers; `biharmonic` achieved the best shape fidelity when it succeeded (`med hd_hole = 0.0117`, `med vol_delta_hole = 0.0003`, `area_ratio ∈ [0.45, 1.10]`), followed by `minimal` (`0.0155`), `smoothed_rf` (`0.0275`), `liepa` / `auto` (`0.0317`), and `smoothed` (`0.0397`).
+- **Shape gate strictness (`hd_hole <= 0.50`):** The `hd_hole <= 0.50` threshold (relative to the hole loop diagonal) is a coarse outlier filter rather than a tight surface-accuracy bar — for example, a flat cap across a hemisphere would pass — and `natural_stress` holes have no ground-truth surface, so shape there is judged only by the unprovoked seam-fold check (`<= 175°`). On `main`, **`63/458` (`13.8%`)** of `right` fills have `hd_hole > 0.10` (`minimal` `4/44` [`9.1%`], `liepa` `12/93` [`12.9%`], `smoothed` `17/93` [`18.3%`], `smoothed_rf` `12/93` [`12.9%`], `biharmonic` `4/42` [`9.5%`], `auto` `14/93` [`15.1%`]), `9/458` (`2.0%`) exceed `0.20`, and the largest `hd_hole` among `right` fills is `0.3373`.
 - **Slowest calls (`main`):** `idx=14` (`215990`, `loop=274`) `smoothed_rf` `12,806 ms` / `smoothed` `12,269 ms`; `idx=74` (`76755`, `loop=132`) `auto` `4,991 ms` (refused); `idx=98` (`135674`, `loop=130`) `smoothed` `4,537 ms`; `idx=80` (`1382601`, `loop=151`) `auto` `4,305 ms` (refused).
 
 ---
@@ -130,10 +138,10 @@ Of the 20 models whose Thingi10K metadata reported `num_boundary_edges >= 3`, `1
 
 ## 7. Causes, Hand-Traced Defects & Filed Issues
 
-1. **Degenerate fill triangles returned with `Apply() == true` (`#3789`, genuine library defect):**
-   - **`natural_stress` `idx=116` (Thingi10K `53241`, `d_model = 51.60`, `1e-12 * diag^2 = 2.663e-9`):** 4-vertex narrow slit (`waist = 4.0e-6`, `length = 0.125`). Five fillers (`minimal`, `liepa`, `smoothed_rf`, `biharmonic`, `auto`) returned `Apply() == true` picking the short diagonal, producing two degenerate triangles (`2.08e-9` and `5.68e-10`) that fail `MeshRobustRepair.NotCleanReason`, while `smoothed` spent `7,688 ms` on this 4-vertex slit before refusing.
+1. **Degenerate fill triangles returned with `Apply() == true` (`#3789`, library quality weakness):**
+   - **`natural_stress` `idx=116` (Thingi10K `53241`, `d_model = 51.60`, `1e-12 * diag^2 = 2.663e-9`):** 4-vertex narrow slit (`waist = 4.0e-6`, `length = 0.125`). Five fillers (`minimal`, `liepa`, `smoothed_rf`, `biharmonic`, `auto`) returned `Apply() == true` picking the short diagonal, producing two degenerate triangles (`2.08e-9` and `5.68e-10`) that fail `MeshRobustRepair.NotCleanReason` even though the alternate diagonal yields clean areas `4.02e-8` and `4.13e-8`, while `smoothed` spent `7,688 ms` on this 4-vertex slit before refusing.
    - **`pilot` `idx=2` (Thingi10K `55963`, `d_model = 147.03`, `1e-12 * diag^2 = 2.162e-8`):** `LiepaHoleFill` (and `AutoHoleFill` via `LiepaHoleFill`) accepted a collinear straight-edge needle triangle (`area = 2.194e-9`, `altitude / max_edge = 6.17e-8 > ThinTolerance = 1e-8`).
-   - Filed as [#3789](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3789) with an 18-triangle procedural C# reproducer where all six fillers return `Apply() == true` and `NotCleanReason == "degenerate triangles"`.
+   - Filed as [#3789](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3789) with a standalone 18-triangle procedural C# reproducer that has a clean diagonal on its 4 loop vertices yet receives a degenerate diagonal today.
 2. **Missing protrusion cap (`main` `idx=43`, Thingi10K `472150`, inherent hole-filling limit):**
    - The seeded 100-triangle hole removed an entire protruding finger of bounding-box diagonal `11.12 = 2.48 * D_hole` connected by a narrow neck (`D_hole = 4.48`). All 6 fillers produced clean, smooth, intersection-free caps across the neck (`hd_hole = 1.83–1.89`, `area_ratio = 0.16–0.17`); no surface-only hole filler can reconstruct a missing 2.5× protrusion. Kept in the denominator as `wrong_shape` per pre-registration.
 3. **Clean refusals on curved/thin-walled holes (`6/100` for `liepa`/`smoothed`/`auto`, `55/100` for `minimal`, `57/100` for `biharmonic`):**
@@ -149,5 +157,5 @@ Pilot ran on the same commit `0b1bbb0e` (`57.4 s` total, `0` timeouts/crashes/`n
 
 ## 9. Weakest Point
 
-1. **In the library:** All six hole fillers can return `Apply() == true` with degenerate triangles (`area <= 1e-12 * diag^2`, failing `NotCleanReason`) on narrow slits and straight-edge stretches (`#3789`), and `BiharmonicHoleFill` refuses `57/100` real holes (vs `6/100` for `LiepaHoleFill`) despite having the best shape accuracy (`med hd_hole = 0.0117`) when it succeeds.
-2. **In the measurement:** `11/20` `natural_stress` models had their metadata-reported open STL seams welded closed by `StandardMeshReader.ReadMergedMesh`, leaving only `9` genuinely open natural-hole models; `main` tested single punched disk holes (`<= 350` tris) on clean closed models up to `30,000` faces (not multi-hole meshes, bowties, or `> 30k`-face meshes).
+1. **In the library:** All six hole fillers can return `Apply() == true` with degenerate triangles (`area <= 1e-12 * diag^2`, failing `NotCleanReason`) on narrow slits even when a clean diagonal exists (`#3789`), and `BiharmonicHoleFill` refuses `57/100` real holes (vs `6/100` for `LiepaHoleFill`) despite having the best shape accuracy (`med hd_hole = 0.0117`) when it succeeds.
+2. **In the measurement:** `hd_hole <= 0.50` is a loose shape gate (`13.8%` of `right` fills on `main` exceed `0.10`, and `natural_stress` has no ground-truth surface so only seam folds are judged); `11/20` `natural_stress` models had their metadata-reported open STL seams welded closed by `StandardMeshReader.ReadMergedMesh`, leaving only `9` genuinely open natural-hole models; `main` tested single punched disk holes (`<= 350` tris) on clean closed models up to `30,000` faces (not multi-hole meshes, bowties, or `> 30k`-face meshes).
