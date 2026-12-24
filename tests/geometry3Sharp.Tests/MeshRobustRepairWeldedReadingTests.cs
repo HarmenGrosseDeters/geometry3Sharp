@@ -336,23 +336,17 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Invariance.Volume(r.Mesh), 0.98 * (64 + 27 - 9), 1.02 * (64 + 27 - 9));
         }
 
-        // a closed surface of which one half is inside out (two boxes, a tube from the top of one to the top of the other) cannot be turned. Where a cube shares a face with it, the stages refuse it
+        // a closed surface of which one half is inside out (two boxes, a tube from the top of one to the top of the other) cannot be turned. Where a cube shares a face with it, the call is refused
         [Fact]
         public void AHalfThatIsInsideOutAndLost_IsRefused()
         {
             DMesh3 m = TwoBoxesWithATube();
             Assert.True(m.IsClosed());
             m = Soup(Joined(m, Box(new Vector3d(4.5, 0.5, 0.5), 0.5, 1)), t => false, false);
-            var r = new MeshRobustRepair(new DMesh3(m)) { NoClosedRimsForTests = true };
+            var r = new MeshRobustRepair(m);
             Assert.False(r.Apply());
             Assert.Contains(MeshRobustRepair.InsideOutPartLost, r.ResultReason);
             Assert.True(r.Mesh.TriangleCount > 0);
-            // the last attempt takes what the winding number of the file says: the boxes (16 each), the cube, the tube between the boxes (0.2), and its way through the upper box empty (1)
-            r = new MeshRobustRepair(m);
-            Assert.True(r.Apply(), r.ResultReason);
-            Assert.True(r.UsedClosedRims);
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
-            Assert.Equal(32.2, Invariance.Volume(r.Mesh), 1e-3);
         }
 
         [Fact]

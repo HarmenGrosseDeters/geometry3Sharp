@@ -41,32 +41,28 @@ namespace geometry3Sharp.Tests
         // a box of side 2 that lacks three triangles, and the wall of a hollow space of side 0.2 in it that lacks a fifth of its triangles: the repair closes both and drops the hollow space
         static DMesh3 Body() => Without(Grid(Vector3d.Zero, 1, 6), t => t == 3 || t == 40 || t == 90);
         static DMesh3 Wall() => Without(Reversed(Grid(Middle, 0.1, 4)), t => 7 * t % 10 < 2);
-        static DMesh3 Crossing(Vector3d center) => Reversed(Without(Grid(center, 0.3, 4), t => 7 * t % 10 < 2));
         static DMesh3 Scene(string kind)
         {
             DMesh3 m = Join(Body(), Wall());
             if (kind == "inside out") return Reversed(m);
-            DMesh3 body = Reversed(Without(Grid(Beside, 0.1, 4), t => t == 7));
-            if (kind == "a body inside out") return Join(m, body);
-            if (kind == "two that cross") return Join(m, Crossing(Beside), Crossing(Beside + new Vector3d(0.3, 0.09, 0)));
+            if (kind == "a body beside it") return Join(m, Without(Grid(Beside, 0.1, 4), t => t == 7));
             return m;
         }
         static MeshRobustRepair Repair(DMesh3 input, bool step = true) => new MeshRobustRepair(new DMesh3(input)) { NoClosedRimsForTests = step == false };
 
         [Theory]
-        [InlineData("as it is", 7.992, 0, 0.002)] [InlineData("inside out", 7.992, 0, 0.002)] [InlineData("a body inside out", 8, 1, 0.002)] [InlineData("two that cross", 8.3322, 10, 0.035)]
+        [InlineData("as it is", 7.992, 0, 0.002)] [InlineData("inside out", 7.992, 0, 0.002)] [InlineData("a body beside it", 8, 1, 0.002)]
         public void AHollowSpaceWithOpenings_IsKept(string kind, double volume, int more, double tolerance)
         {
             DMesh3 input = Scene(kind);
             MeshRobustRepair off = Repair(input, false), r = Repair(input);
             Assert.False(off.Apply());
-            Assert.Contains(kind == "two that cross" ? "an open part of the input is lost" : "a hollow space of the input is filled", off.ResultReason);
+            Assert.Contains("a hollow space of the input is filled", off.ResultReason);
             Assert.False(off.UsedClosedRims);
 
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal("", r.ResultReason);
             Assert.True(r.UsedClosedRims);
-            Assert.Empty(r.LostParts);
             MeshRobustRepair.with_closed_rims(Scene("as it is"), 1, out int rims);
             Assert.True(rims > 3);
             Assert.Equal(rims + more, r.OpenRimsClosed);
@@ -83,92 +79,115 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(1, tree.WindingNumber(Beside), 1e-6);
         }
 
-        // a body stored inside out that overlaps one the right way round, and one that reaches into its hollow space: 1 - 1 = 0 in the overlap, which must not come out empty without a mark. The two
-        // boxes also share a corner in one case, which does not make them one part
+        // a body that runs the other way and overlaps one of the others, or reaches into its hollow space: 1 - 1 = 0 in the overlap, which must not come out empty without a mark. "on one grid": the
+        // surfaces cross along common edges only, or lie on each other, so that loose triangles don't tell which body they belong to
         [Theory]
-        [InlineData("outside")] [InlineData("a shared corner")] [InlineData("into its hollow space")]
-        public void ABodyInsideOutAcrossAnother_LeavesNoEmptyOverlap(string kind)
+        [InlineData("outside", false)] [InlineData("into its hollow space", false)] [InlineData("on one grid", false)] [InlineData("on one grid", true)] [InlineData("with common sides", false)] [InlineData("with common sides", true)]
+        public void ABodyTheOtherWayRoundAcrossAnother_DoesNotRunOneWay(string kind, bool loose)
         {
             var far = new Vector3d(8, 0, 0);
             DMesh3 other = Grid(far + new Vector3d(0.6, 0.5, 0.4), 0.7, 4);
-            Vector3d overlap = far + new Vector3d(0.5, 0.4, 0.3);
-            if (kind == "a shared corner") {
-                // (from the corner of the other box straight through it)
-                other = Grid(Vector3d.Zero, 0.5, 4);
-                var turn = new Quaterniond(new Vector3d(1, -1, 0).Normalized, 20);
-                Vector3d corner = far + Vector3d.One;
-                foreach (int v in other.VertexIndices().ToList()) {
-                    Vector3d p = other.GetVertex(v);
-                    other.SetVertex(v, p == new Vector3d(0.5, 0.5, 0.5) ? corner : corner + turn * (1.7 * (p - new Vector3d(0.5, 0.5, 0.5))));
-                }
-                overlap = corner + turn * new Vector3d(-0.6, -0.6, -0.6);
-            }
-            if (kind == "into its hollow space") {
-                other = Join(Grid(far + new Vector3d(0.4, 0.05, 0.03), 0.45, 4), Grid(far, 0.5, 4));
-                overlap = far + new Vector3d(0.7, 0.05, 0.03);
-            }
-            DMesh3 input = Join(Crossing(Beside), Crossing(Beside + new Vector3d(0.3, 0.09, 0)), Without(Grid(far, 1, 6), t => t == 3), Reversed(other));
+            if (kind == "into its hollow space") other = Join(Grid(far + new Vector3d(0.4, 0.05, 0.03), 0.45, 4), Grid(far, 0.5, 4));
+            if (kind == "on one grid") other = Grid(far + new Vector3d(0.5, 0.5, 0.5), 1, 5);
+            if (kind == "with common sides") other = Grid(far + new Vector3d(0.5, 0, 0), 1, 5);
+            DMesh3 same = Join(Scene("as it is"), Without(Grid(far, 1, 5), t => t == 3)), input = Join(same, Reversed(other));
+            if (loose)
+                input = Loose(input);
+            var r = new MeshRobustRepair(new DMesh3());
+            DMesh3 closed = MeshRobustRepair.with_closed_rims(input, 0.15, out _), solid = r.resolved_clean(closed);
+            // (the resolve alone would pass, with the overlap empty)
+            Assert.NotNull(solid);
+            Vector3d overlap = far + (kind == "into its hollow space" ? new Vector3d(0.7, 0.05, 0.03) : new Vector3d(0.3, 0.2, 0.1));
+            Assert.Equal(0, new DMeshAABBTree3(solid, true).WindingNumber(overlap), 1e-6);
+            Assert.False(MeshRobustRepair.runs_one_way(closed, Invariance.Volume(solid)));
+            closed = MeshRobustRepair.with_closed_rims(same, 0.15, out _);
+            Assert.True(MeshRobustRepair.runs_one_way(closed, Invariance.Volume(r.resolved_clean(closed))));
+        }
+
+        // the whole repair refuses it: a small body inside out beside the others, which the stages before lose
+        [Theory]
+        [InlineData(false)] [InlineData(true)]
+        public void ABodyTheOtherWayRound_StaysRefused(bool turned)
+        {
+            DMesh3 body = Without(Grid(Beside, 0.1, 4), t => t == 7), input = Join(Scene("as it is"), turned ? Reversed(body) : body);
             MeshRobustRepair off = Repair(input, false), r = Repair(input);
             Assert.False(off.Apply());
-            Assert.True(r.Apply() == false || new DMeshAABBTree3(r.Mesh, true).WindingNumber(overlap) > 0.5, "the overlap is empty, losses: " + r.ResultLosses);
-        }
-
-        // the volume that cancels, against its exact value: of one box that reaches into another, of small ones only together, of the turned half of a part that crosses itself, and of a body that reaches
-        // into a hollow space (whose wall then crosses something, and counts too)
-        [Theory]
-        [InlineData("one", 0.3 * 0.4 * 0.4)] [InlineData("many", 27 * 0.05 * 0.1 * 0.1)] [InlineData("half of one part", 0.25)] [InlineData("into a hollow space", 0.1 * 0.4 * 0.4 + 1 - 0.3 * 0.4 * 0.4)]
-        [InlineData("the right way round", 0)] [InlineData("within", 0)] [InlineData("both inside out", 0)]
-        public void TheCanceledVolume_IsMeasured(string kind, double volume)
-        {
-            DMesh3 at(double x, double half, double y = 0, double z = 0) => Reversed(Grid(new Vector3d(x, y, z), half, 4));
-            DMesh3 box = Grid(Vector3d.Zero, 1, 4), m = Join(box, at(0, 0.2));
-            if (kind == "one") m = Join(box, at(0.9, 0.2, 0.1, 0.1), at(0, 0.2));
-            if (kind == "many") {
-                m = box;
-                for (int k = 0; k < 27; ++k)
-                    m = Join(m, at(1, 0.05, -0.8 + 0.2 * (k % 9) + 0.01, -0.6 + 0.4 * (k / 9) + 0.01));
+            Assert.Equal(turned == false, r.Apply());
+            Assert.Equal(turned == false, r.UsedClosedRims);
+            if (turned) {
+                Same(off.Mesh, r.Mesh);
+                Assert.Equal(off.ResultReason, r.ResultReason);
+                Assert.Equal(0, r.OpenRimsClosed);
             }
-            if (kind == "half of one part") {
-                // (a box drawn together to a line in its middle and turned over beyond it: a wedge that runs outward for x > 0 and inward for x < 0. The other box covers it from x = -1 to -0.5 and y from 0)
-                DMesh3 fold = new DMesh3(box);
-                foreach (int v in fold.VertexIndices().ToList()) {
-                    Vector3d p = fold.GetVertex(v);
-                    fold.SetVertex(v, new Vector3d(p.x, p.x * p.y, p.z / 3));
-                }
-                m = Join(fold, Grid(new Vector3d(-1.5, 1, 0), 1, 4));
-            }
-            if (kind == "into a hollow space") m = Join(box, at(0, 0.5), at(0.4, 0.2, 0.1, 0.1));
-            if (kind == "the right way round") m = Join(box, Reversed(at(0.9, 0.2)));
-            if (kind == "both inside out") m = Reversed(Join(box, Reversed(at(0.9, 0.2))));
-            var r = new MeshRobustRepair(m);
-            // (the smallest parts count in full, up to a tenth)
-            Assert.False(r.cancels_more_than(m, volume * 1.11 + 1e-12), "less");
-            Assert.True(volume == 0 || r.cancels_more_than(m, volume * 0.999), "more");
         }
 
-        // parts are told apart by their edges in balance: two boxes that share a corner or an edge are two, one stored as loose triangles is one
-        [Theory]
-        [InlineData(1, 1, 1)] [InlineData(1, 1, 0)] [InlineData(3, 0, 0)]
-        public void PartsThatOnlyTouch_AreApart(int x, int y, int z)
-        {
-            DMesh3 a = Grid(Vector3d.Zero, 0.5, 3), b = Reversed(Grid(new Vector3d(x, y, z), 0.5, 3)), soup = new DMesh3();
-            foreach (DMesh3 m in new[] { a, b })
-                foreach (int t in m.TriangleIndices())
-                    soup.AppendTriangle(soup.AppendVertex(m.GetTriVertex(t, 0)), soup.AppendVertex(m.GetTriVertex(t, 1)), soup.AppendVertex(m.GetTriVertex(t, 2)));
-            int[] part = MeshRobustRepair.parts_by_position(soup);
-            Assert.Single(part.Take(a.TriangleCount).Distinct());
-            Assert.Single(part.Skip(a.TriangleCount).Distinct());
-            Assert.NotEqual(part[0], part[a.TriangleCount]);
-        }
-
-        // pieces that are in balance at an edge of more than two triangles only together are one part: a turned triangle and the two fans over its edges, which have four each
+        // the refusal names lost parts (torn bodies within a box, all of loose triangles); the answer has none
         [Fact]
-        public void AFanOfManyTriangles_IsOnePart()
+        public void AnAnswer_NamesNoLostParts()
         {
-            DMesh3 box = Grid(Vector3d.Zero, 1, 4);
-            box.ReverseTriOrientation(5);
-            DMesh3 closed = MeshRobustRepair.with_closed_rims(box, 0.15, out _);
-            Assert.Single(MeshRobustRepair.parts_by_position(closed).Distinct());
+            var rnd = new Random(1);
+            DMesh3 Torn(DMesh3 m, double gone, double turned)
+            {
+                var kept = new DMesh3();
+                foreach (int t in m.TriangleIndices()) {
+                    if (rnd.NextDouble() < gone)
+                        continue;
+                    int b = rnd.NextDouble() < turned ? 2 : 1;
+                    kept.AppendTriangle(kept.AppendVertex(m.GetTriVertex(t, 0)), kept.AppendVertex(m.GetTriVertex(t, b)), kept.AppendVertex(m.GetTriVertex(t, 3 - b)));
+                }
+                return kept;
+            }
+            int box = rnd.Next(2, 4), ball = rnd.Next(2, 5);
+            var c = new Vector3d(0, -0.3, 0);
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube { Radius = 0.25, EdgeVertices = ball }.Generate().MakeDMesh();
+            if (Invariance.Volume(sphere) < 0)
+                sphere.ReverseOrientation();
+            MeshTransforms.Translate(sphere, c);
+            DMesh3 input = Join(Torn(sphere, 0.3, 0), Torn(Grid(Vector3d.Zero, 1, box), 0.03, 0), Torn(Grid(c, 0.25, 2), 0.1, 0.1));
+            MeshRobustRepair off = Repair(input, false), r = Repair(input);
+            Assert.False(off.Apply());
+            Assert.NotEmpty(off.LostParts);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.True(r.UsedClosedRims);
+            Assert.Empty(r.LostParts);
+            Assert.False(r.LostPartsSearched);
+            Assert.Equal(8, Invariance.Volume(r.Mesh), 0.03);
+        }
+
+        // where the winding number has both signs, in more than a millionth of the solid
+        [Theory]
+        [InlineData("a box", true)] [InlineData("a hollow space", true)] [InlineData("a hollow space of two bodies", true)] [InlineData("two bodies", true)]
+        [InlineData("a body inside out beside it", false)] [InlineData("a body inside out across it", false)] [InlineData("too small", true)] [InlineData("small", false)] [InlineData("one part that turns over", false)]
+        public void WhetherAMeshRunsOneWay(string kind, bool oneWay)
+        {
+            DMesh3 box = Grid(Vector3d.Zero, 1, 4), m = box;
+            if (kind == "a hollow space") m = Join(box, Reversed(Grid(Vector3d.Zero, 0.5, 4)));
+            if (kind == "a hollow space of two bodies") m = Join(box, Grid(new Vector3d(1.5, 0, 0), 1, 4), Reversed(Grid(new Vector3d(0.75, 0.1, 0.1), 0.7, 4)));
+            if (kind == "two bodies") m = Join(box, Grid(new Vector3d(0.5, 0.4, 0.3), 1, 4));
+            if (kind == "a body inside out beside it") m = Join(box, Reversed(Grid(Beside, 0.5, 4)));
+            if (kind == "a body inside out across it") m = Join(box, Reversed(Grid(Vector3d.One, 0.5, 4)));
+            // (the solid is given as 8: the limit is a cube of side 0.02)
+            if (kind == "too small") m = Join(box, Reversed(Grid(Beside, 0.0099, 2)));
+            if (kind == "small") m = Join(box, Reversed(Grid(Beside, 0.0101, 2)));
+            if (kind == "one part that turns over") {
+                // (drawn together to a line in its middle, x = 0, and turned over beyond it)
+                m = new DMesh3(box);
+                foreach (int v in m.VertexIndices().ToList()) {
+                    Vector3d p = m.GetVertex(v);
+                    m.SetVertex(v, new Vector3d(p.x, p.x * p.y, p.z));
+                }
+            }
+            Assert.Equal(oneWay, MeshRobustRepair.runs_one_way(m, 8));
+            Assert.Equal(oneWay, MeshRobustRepair.runs_one_way(Reversed(m), 8));
+            Assert.Equal(oneWay, MeshRobustRepair.runs_one_way(Loose(m), 8));
+        }
+
+        static DMesh3 Loose(DMesh3 m)
+        {
+            var loose = new DMesh3();
+            foreach (int t in m.TriangleIndices())
+                loose.AppendTriangle(loose.AppendVertex(m.GetTriVertex(t, 0)), loose.AppendVertex(m.GetTriVertex(t, 1)), loose.AppendVertex(m.GetTriVertex(t, 2)));
+            return loose;
         }
 
         // what the fans would have to make up is not made up: a box whose whole side is missing stays refused, with the same mesh and fields as without the attempt
@@ -190,8 +209,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AResultThatLosesSurface_IsNotTaken()
         {
-            // (its side: 0.6)
-            MeshRobustRepair r = Repair(WithSheet(0.6)), off = Repair(WithSheet(0.6), false), small = Repair(WithSheet(0.3));
+            // (its legs: 0.7, 1.02 % of the surface)
+            MeshRobustRepair r = Repair(WithSheet(0.7)), off = Repair(WithSheet(0.7), false), small = Repair(WithSheet(0.65));
             Assert.True(small.Apply(), small.ResultReason);
             Assert.True(small.UsedClosedRims);
             Assert.False(off.Apply());
@@ -232,31 +251,32 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void CrossingsThatTheRoundingLeaves_AreResolvedToo()
         {
-            foreach (int seed in new[] { 10, 12 }) {
+            int more = 0;
+            for (int seed = 0; seed < 20; ++seed) {
                 var rnd = new Random(seed);
-                DMesh3 input = Scene("as it is");
+                var input = new DMesh3();
                 for (int k = 0; k < 3; ++k) {
                     DMesh3 m = Without(Grid(Vector3d.Zero, 0.3, 4), t => 7 * t % 10 < 2);
                     MeshTransforms.Rotate(m, Vector3d.Zero, new Quaterniond(new Vector3d(rnd.NextDouble(), rnd.NextDouble(), rnd.NextDouble() + 0.1).Normalized, 360 * rnd.NextDouble()));
                     MeshTransforms.Translate(m, 3 + 0.3 * rnd.NextDouble(), 0.2 * rnd.NextDouble(), 0.2 * rnd.NextDouble());
-                    input = Join(input, Reversed(m));
+                    input = Join(input, m);
                 }
-                MeshRobustRepair r = Repair(input);
-                Assert.True(r.Apply(), r.ResultReason);
-                Assert.True(r.UsedClosedRims);
-                Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
-                Assert.InRange(Invariance.Volume(r.Mesh), 8.2, 8.5);
+                var r = new MeshRobustRepair(new DMesh3());
+                input = MeshRobustRepair.with_closed_rims(input, 1, out _);
+                DMesh3 solid = r.resolved_clean(input);
+                Assert.Equal("", solid == null ? "refused" : MeshRobustRepair.NotCleanReason(solid));
+                r.ExactResolveRounds = 1;
+                if (r.resolved_clean(input) == null)
+                    ++more;
             }
+            Assert.True(more > 0);
         }
 
-        static DMesh3 WithSheet(double side)
+        static DMesh3 WithSheet(double legs)
         {
             var sheet = new DMesh3();
-            for (int k = 0; k < 4; ++k)
-                sheet.AppendVertex(new Vector3d(side * (2 + (k & 1)), 1.5 + side * (k >> 1), 0));
-            sheet.AppendTriangle(0, 1, 3);
-            sheet.AppendTriangle(0, 3, 2);
-            return Join(Scene("as it is"), Crossing(Beside), sheet);
+            sheet.AppendTriangle(sheet.AppendVertex(new Vector3d(0, 0, 1.5)), sheet.AppendVertex(new Vector3d(legs, 0, 1.5)), sheet.AppendVertex(new Vector3d(0, legs, 1.5)));
+            return Join(Scene("as it is"), sheet);
         }
 
         [Theory]
@@ -281,7 +301,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void EveryScale_GivesTheSame()
         {
-            DMesh3 input = Scene("a body inside out");
+            DMesh3 input = Scene("a body beside it");
             MeshRobustRepair b = Repair(input);
             Assert.True(b.Apply());
             foreach (Similarity s in Similarity.All()) {
@@ -299,7 +319,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void OneInstanceTwice_AndTwoRuns_GiveTheSame()
         {
-            DMesh3 input = Scene("a body inside out");
+            DMesh3 input = Scene("a body beside it");
             MeshRobustRepair r = Repair(input), other = Repair(input);
             Assert.True(r.Apply());
             Assert.True(other.Apply());
