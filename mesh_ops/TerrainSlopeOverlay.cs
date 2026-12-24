@@ -82,8 +82,20 @@ namespace gs
         /// <summary> the kind of a boundary edge of A (KindToe, KindLateral, KindOther), 0 for an interior edge </summary>
         public int BoundaryKind(int ea) { int k; return aBoundaryKind.TryGetValue(ea, out k) ? k : 0; }
 
-        public SlopeTerrainOverlay(DMesh3 slope, DMesh3 terrain, bool fill, Dictionary<int, int> slopeBoundaryKind, Func<bool> cancel)
+        /// <summary> the terrain counts this much lower (fill: higher) than it is for what is cut (filled): see TerrainSlopeDesign, the toe band </summary>
+        public readonly double Band;
+
+        // a terrain vertex as the signs see it (XY as it is; the geometry takes the terrain as it is)
+        Vector3d terrain_vertex(int v)
         {
+            Vector3d p = B.GetVertex(v);
+            if (Band != 0) p.z -= dir * Band;
+            return p;
+        }
+
+        public SlopeTerrainOverlay(DMesh3 slope, DMesh3 terrain, bool fill, Dictionary<int, int> slopeBoundaryKind, Func<bool> cancel, double band = 0)
+        {
+            Band = band;
             A = slope; B = terrain; dir = fill ? -1 : 1;
             aBoundaryKind = slopeBoundaryKind;
             this.cancel = cancel;
@@ -267,7 +279,7 @@ namespace gs
                 foreach (int hi in hits) {
                     int tb = bTris[hi];
                     int[] bv = bTriV[tb], be = bTriE[tb];
-                    for (int j = 0; j < 3; ++j) bp[j] = B.GetVertex(bv[j]);
+                    for (int j = 0; j < 3; ++j) bp[j] = terrain_vertex(bv[j]);
                     bool any = false;
                     for (int i = 0; i < 3; ++i) {
                         vInB[i] = OrientBBA(bp[0].xy, bp[1].xy, ap[i].xy) > 0 && OrientBBA(bp[1].xy, bp[2].xy, ap[i].xy) > 0
@@ -421,7 +433,7 @@ namespace gs
         sbyte sign_x(int ea, int eb)
         {
             Index2i va = A.GetEdgeV(ea), vb = B.GetEdgeV(eb);
-            return SignX(A.GetVertex(va.a), A.GetVertex(va.b), B.GetVertex(vb.a), B.GetVertex(vb.b), dir);
+            return SignX(A.GetVertex(va.a), A.GetVertex(va.b), terrain_vertex(vb.a), terrain_vertex(vb.b), dir);
         }
 
         // ---------------------------------------------------------------- catch lines
@@ -752,7 +764,8 @@ namespace gs
             double zsP, ztP, zsQ, ztQ;
             Heights(oe.P, out zsP, out ztP);
             Heights(oe.Q, out zsQ, out ztQ);
-            double dP = forced(dir * (zsP - ztP), Sign[oe.P]), dQ = forced(dir * (zsQ - ztQ), Sign[oe.Q]);
+            // (the signs are those of the terrain lowered by Band, so is the difference that is 0 at the catch point)
+            double dP = forced(dir * (zsP - ztP) + Band, Sign[oe.P]), dQ = forced(dir * (zsQ - ztQ) + Band, Sign[oe.Q]);
             double t = clamp01(dP / (dP - dQ));
             Vector2d p = VertexXY(oe.P), q = VertexXY(oe.Q);
             r = new Vector3d(p.x + t * (q.x - p.x), p.y + t * (q.y - p.y), zsP + t * (zsQ - zsP));
