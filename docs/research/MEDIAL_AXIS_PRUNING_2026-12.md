@@ -2,7 +2,7 @@
 
 Status: Research Track 3, Steps 1–3 (Rounds 1–3 in PR [#2786](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/2786); Round 4 real physical scan evaluation, 2026-12-17). Covers primary-paper synthesis across 8 domains, Z3 local configuration proofs ([`medial_pruning_flow.py`](../../tools/Z3Pilot/medial_pruning_flow.py), `42` obligations: `11 UNSAT / 31 SAT`), standalone Step 3 spikes ([`MedialAxisPruningSpike`](../../benchmarks/MedialAxisPruningSpike/README.md)), and Z3 frame-tie side search ([`frame_tie_search.py`](../../tools/Z3Pilot/frame_tie_search.py), `16` obligations: `4 UNSAT / 12 SAT`). Zero library code changed; tracked in [issue #2782](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2782) with blind [GX counter-review](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/2786#issuecomment-7742863428). Final Round 4 verdict: **stopped, cause understood: coverage+gap-guarded carried-flow (`CarriedFlowGuarded`) eliminates thin-wall collapse (`0/30` GSO-30, `0/50` Thingi50), preserves homology (`0.0%` vs `RawVoronoi`), passes real-scan remesh stability (`0.0%` med drift), and clears the `<= 3x` runtime bar on real GSO scans (`2.96x` med, max `8.94 s`), but fails matched-coverage branch reduction against the fine `0.5x`-step `LengthPrune` oracle on real physical scans (`gm = 1.270 [1.049, 1.600]`, multi-branch `1.272 [0.917, 1.861]`; unguarded `0.749 [0.538, 1.014]` with `3/30` collapses) and noisy Thingi50 (`gm = 1.040 [0.958, 1.128]`) due to smooth real-scan geometry and the coverage-vs-pruning trade-off.**
 
-This report expands and verifies from full primary papers the initial 2026-12-12 sketch in [ROBUST_MEDIAL_AXIS_PRUNING_2026-12.md](ROBUST_MEDIAL_AXIS_PRUNING_2026-12.md), documents two Z3 refutations of that note, and evaluates the pre-registered kill rules on 10 procedural canaries, `30` real physical 3D scans (Google Scanned Objects, CC-BY 4.0), and `50` closed manifold Thingi10K meshes before any library design work.
+This report expands and verifies from full primary papers the initial 2026-12-12 sketch in `ROBUST_MEDIAL_AXIS_PRUNING_2026-12` (removed, last at commit `f30fc4b172`), documents two Z3 refutations of that note, and evaluates the pre-registered kill rules on 10 procedural canaries, `30` real physical 3D scans (Google Scanned Objects, CC-BY 4.0), and `50` closed manifold Thingi10K meshes before any library design work.
 
 ## 1. Existing `geometry3Sharp` Context
 
@@ -91,7 +91,7 @@ Seven papers referenced across the literature are explicitly disclosed here as *
 
 **Hypothesis (`#2782`):** Judge each simple skeleton branch/cell $e$ by bottom-up **Kirchhoff accumulated exclusive carried volume / flow** ($Q(e) = v_{\text{excl}}(e) + \sum_{c} Q(c)$) divided by accumulated footprint surface area ($A_{\text{acc}}(e) = a_{\text{foot}}(e) + \sum_{c} A_{\text{acc}}(c)$), keeping $d_{\text{excl}}(e) = Q(e)/A_{\text{acc}}(e)$ above the calibrated noise bound $\delta/2$ with a simple-leaf cycle guard—rather than branch length, separation angle, or circumradius.
 
-### 5.1 Two Refutations of the 2026-12-12 Desk Note (`ROBUST_MEDIAL_AXIS_PRUNING_2026-12.md`)
+### 5.1 Two Refutations of the 2026-12-12 Desk Note (`ROBUST_MEDIAL_AXIS_PRUNING_2026-12`)
 
 Running Z3 exact real-arithmetic models (`tools/Z3Pilot/medial_pruning_flow.py`) exposed two structural errors in the earlier informal carried-depth note:
 
