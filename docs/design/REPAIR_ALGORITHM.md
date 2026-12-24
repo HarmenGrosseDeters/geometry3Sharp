@@ -313,6 +313,7 @@ solidify(mesh):
   FinishHoles (hole fill of the grid, checked exactly); if StopIfSelfIntersecting and the contour is not free: stop here, Result = raw contour
   PostProcess: cleanup (MeshPostRepairCleanup + RemoveSplinters), then reduce: one quadric Reducer over the whole mesh with
      localized self-intersection replay (UseLocalizedReplay; the 8 slabs belong to the wrap's simplify, R6.8)       # cleanup, reduce
+     (a crossing afterwards: the recorded collapses are applied again except near it, and only there the reduction goes on with every collapse checked: Reducer.ReplayLog)
   MeshWindingNumberSolidify checks HasSelfIntersections                                                      # selfint
   (the retry at half the cell is off in the repair: RetryOnSelfIntersections = false; the repair stops on a self-intersecting contour,
    StopIfSelfIntersecting, and finishes it with Solidify.FinishPostProcess only if the wrap fails or is rejected)
