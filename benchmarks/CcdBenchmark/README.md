@@ -7,12 +7,16 @@ dotnet run --project benchmarks/CcdBenchmark -c Release -- synthetic
 benchmarks/CcdBenchmark/fetch_sample.sh /tmp/ccdsample          # outside the repository, about 216 MB
 dotnet run --project benchmarks/CcdBenchmark -c Release -- sample /tmp/ccdsample [minSeparation]
 dotnet run --project benchmarks/CcdBenchmark -c Release -- sweep /tmp/ccdsample [minSeparation]
+dotnet run --project benchmarks/CcdBenchmark -c Release -- passing [edgeVertices ...]
 ```
 
 `sweep`: the self sweep of each sample scene's two frames (`frames/*.ply`, also fetched by `fetch_sample.sh`), serial and
 parallel, with the time of the preparation and of the pair search and solve (`G3_SWEEP_SCENES`, `G3_SWEEP_BLOCK`,
 `G3_SWEEP_TASKS` select scenes and job sizes for experiments, `G3_SWEEP_SUBSTEPS` the sub-steps, `G3_SWEEP_TREE_DOUBLES`
-the budget of the sub-step box tree, 0 for the filter on the whole-step pairs; `candidates_ms` is the candidate search).
+the budget of the sub-step box tree, 0 for the filter on the whole-step pairs; `candidates_ms` is the candidate search). Since
+2026-12-24 the settings act only with `G3_SWEEP_ALL=1` (every pair, `CollectAll`).
+
+`passing`: two spheres on a way of 50 diameters, one case that meets at 0.48 and one that passes (exit code 1 on another answer).
 
 `synthetic`: the stage-1 probe's queries (CCD.md 7.1) through the library, on the filter and the interval path, and sphere
 sweeps (A moving into B) with and without a minimum separation. `sample`: the Apache-2.0 sample of the ToI dataset
@@ -269,3 +273,43 @@ Adversarial close-root and real-data worst-case queries:
 | `deep_close_roots` | synthetic (`~2^-1747.5` sep) | `Collision` (`0 .. 5E-324`) | 3.316 ms (median of 3) | iterative Sturm stack |
 | `n-body-simulation/18ee` | ToI sample (41,036 EE vs `mma_bool`, review) | 0 FP / 0 FN (cons: 1 FP on `q7669`) | 177 ms (max query) | ~1 FP in 41k at ~4-9x cost |
 
+## First contact in the order of time (2026-12-24, CCD.md 10.14 to 10.16, #3526, #3527, #3528)
+
+Machine: 4-core cloud container, .NET 10. Before: master `2728be75`. After: the start position is tested exactly, and with
+`CollectAll = false` the pairs are searched in the order in which their moving boxes meet.
+
+`passing` (best of up to 4 runs; way of 50 diameters):
+
+| triangles each | case | candidates before | after | parallel before | after |
+|---|---|---|---|---|---|
+| 1,452 | hit | 2,154,264 | 112 | 495 ms | 9 ms |
+| 1,452 | miss | 870,223 | 166 | 198 ms | 8 ms |
+| 11,532 | hit | | 448 | 53 s (#3528) | 40 ms |
+| 11,532 | miss | | 0 | | 19 ms |
+| 108,300 | hit | | 951 | | 139 ms |
+
+Three pairs of Thingi10K models (4,900 to 13,340 triangles each), the ones of #3528 with a way of 50 diameters and a short one:
+
+| way | before | after |
+|---|---|---|
+| 50 diameters, hit | 27 s, and two runs stopped at 60 s | 0.04, 0.06 and 0.2 s |
+| 0.8 diameters, hit | 5.4 to 49 s | 0.04 to 0.15 s |
+| overlapping start | wrong answer (#3527) | 0.04 to 0.8 s |
+
+How fast it should be: the pairs that matter are few, so a sweep has to build trees over 2 x 12,000 triangles and as many edges
+(about 0.03 s on this machine) and walk them once: 0.05 to 0.1 s. Measured 0.04 to 0.2 s, a factor of 1 to 2; the overlapping start
+with 0.8 s has 1.6 million overlapping pairs of long thin triangles.
+
+`sweep` (ToI sample, self sweeps, total time):
+
+| scene | triangles | serial before | after | parallel before | after | result |
+|---|---|---|---|---|---|---|
+| armadillo-rollers | 24,242 | 1,078 ms | 368 ms | 467 ms | 271 ms | same |
+| cloth-ball | 92,230 | 3,059 ms | 1,898 ms | 1,327 ms | 887 ms | crosses itself at the start (62,655 crossings), before: 7e-6 |
+| cloth-funnel | 18,484 | 149 ms | 160 ms | 81 ms | 94 ms | crosses itself at the start (285), before: 0.045 |
+| n-body-simulation | 146,480 | 3,289 ms | 1,387 ms | 1,466 ms | 576 ms | 0 as before, with 4,316 crossings |
+| puffer-ball | 1,064,216 | 23.5 to 24.9 s (10.12) | 9.6 s | 7.6 s | 3.8 s | same |
+| rod-twist | 79,864 | 2,071 ms | 2,077 ms | 927 ms | 946 ms | same |
+
+(cloth-funnel in five alternating runs: no difference beyond the noise.) The crossings of all scenes but puffer-ball were confirmed by an
+independent integer test of every edge against every triangle. "Same" means the same times, contacts and iteration counts, bit for bit.
