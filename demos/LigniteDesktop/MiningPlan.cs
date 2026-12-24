@@ -234,6 +234,7 @@ namespace LigniteDesktop
             ["SubsurfaceCheck"] = ("Seam surfaces below the terrain (x-ray view)", "Flöz-Horizonte unter Gelände (Röntgenansicht)"),
             ["SectionCheck"] = ("Vertical section through the deposit", "Vertikalschnitt durch die Lagerstätte"),
             ["SectionYCheck"] = ("Section runs north-south (otherwise west-east)", "Schnitt Nord–Süd (sonst West–Ost)"),
+            ["CutOpenCheck"] = ("Cut the ground open at the section line", "Gelände an der Schnittlinie aufschneiden"),
             ["StatusReady"] = ("Ready. Load the terrain first.", "Bereit. Zuerst das Gelände laden."),
 
             ["PlansExpander"] = ("Plans (save & load)", "Pläne (Speichern & Laden)"),
