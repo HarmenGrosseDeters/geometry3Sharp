@@ -90,9 +90,11 @@ namespace gs
         /// result unchanged (the same three corners) are not sampled, as nothing of them is lost (they are missing in Samples and MaxDistance). In a closed result the
         /// distance is then asked for the samples outside its solid only: far inside, that is by far the slowest query, and nothing there counts as lost outside. So
         /// LostArea, LostTriangles and MaxDistance are those of the outside there. outsideArea false: without LostOutsideArea (0), whose winding numbers take
-        /// minutes where the result is a file of many loose triangles; not with classify
+        /// minutes where the result is a file of many loose triangles; not with classify. farthest false: without MaxDistance (0), so that no distance is searched farther than the
+        /// tolerance (with classify: than moved, if that is more), and the winding numbers are asked for the lost samples only. The areas are the same bit for bit, but LostArea and
+        /// LostTriangles are those of all samples with classify too. Many times faster where the result is large or the surface lies deep in its solid
         /// </summary>
-        public static Report Measure(DMesh3 input, DMesh3 result, double tolerance, bool parallel = true, Func<bool> cancel = null, bool classify = false, double moved = 0, bool outsideArea = true)
+        public static Report Measure(DMesh3 input, DMesh3 result, double tolerance, bool parallel = true, Func<bool> cancel = null, bool classify = false, double moved = 0, bool outsideArea = true, bool farthest = true)
         {
             if (double.IsNaN(tolerance) || tolerance < 0)
                 throw new ArgumentOutOfRangeException("tolerance", "the tolerance of the lost-area report must be a number of at least 0");
@@ -122,7 +124,9 @@ namespace gs
                 return report;
             DMeshAABBTree3 tree = result.TriangleCount > 0 ? new DMeshAABBTree3(result, true) : null;
             var options = new BatchOptions() { Parallel = parallel };
-            bool outsideFirst = classify && tree != null && result.IsClosed();
+            if (farthest == false && tree != null)
+                options.MaxDistance = search_limit(Math.Max(tolerance, classify ? moved : 0), input, result);
+            bool outsideFirst = farthest && classify && tree != null && result.IsClosed();
             double lost = 0, lostOutside = 0, maxDist = 0;
             var lostPoints = new List<Vector3d>();
             var gone = classify ? new List<GoneSample>() : null;
@@ -218,8 +222,19 @@ namespace gs
             report.LostOutsideArea = lostOutside;
             if (gone != null && gone.Count > 0 && sort_gone(report, input, tree, gone, tolerance, moved, parallel, cancel) == false)
                 return null;
-            report.MaxDistance = maxDist;
+            report.MaxDistance = farthest ? maxDist : 0;
             return report;
+        }
+
+        // The distance up to which the nearest triangle is searched so that every comparison of the distance with limit comes out as without one. The search compares squared distances, whose rounding
+        // error is that of the squared coordinate differences (|p - v|^2 cancels), some 2^-50 of the square of the extent: a distance of limit may read as sqrt(limit^2 + 2^-50 extent^2). The
+        // compared distance is that to the closest point, whose coordinates are rounded
+        static double search_limit(double limit, DMesh3 input, DMesh3 result)
+        {
+            AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(input);
+            box.Contain(MeshRepairMetrics.TriangleBounds(result));
+            double extent = box.DiagonalLength, near = limit + 16 * Ulp(Math.Max(box.Min.MaxAbs, box.Max.MaxAbs)), far = Math.Sqrt(near * near * (1 + 1e-6) + 1e-12 * extent * extent);
+            return far > limit && far < double.MaxValue ? far : double.MaxValue;
         }
 
         // for each point: outside the solid of the tree's mesh, by its winding number (the same flags for any thread count)
