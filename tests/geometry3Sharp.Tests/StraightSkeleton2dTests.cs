@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using g3;
 using Xunit;
@@ -2421,6 +2422,196 @@ namespace geometry3Sharp.Tests
             BigInteger even = mid >> 1;
             if (!even.IsEven) even += 1;
             Assert.Equal(ExactPoint3.ScaleB((double)even, -53), r);
+        }
+
+        // =========================================================================
+        // #3594: several exact nodes closer together than doubles resolve
+        // =========================================================================
+
+        static readonly Dictionary<string, (double Slope, double[] Xy)> RoundingCases = new Dictionary<string, (double, double[])> {
+            // a rectangle with a point halfway along one side, typed in decimals
+            ["midside"] = (1.0, new double[] { 0, 0.1, 1, 0.1, 1, 0.2, 1, 0.3, 0, 0.3 }),
+            ["notch"] = (1.0, new double[] { 1, 0, 2, 2, 3, 0, 3, 5, 2, 3.5, 1.002, 4.997 }),
+            // very flat: needs joined nodes and, for the roof mesh, slivers that are true geometry
+            ["flat"] = (1.0, new double[] { -8, 6.000000000000001E-05, -12, 9E-05, -22, 4E-05, -14, -2E-05, -17, -6.000000000000001E-05,
+                -8, -0.00019, -2, 0.00014000000000000001 }),
+            // a chapel nave with a round end computed with sine and cosine
+            ["apse"] = (1.35, new double[] { -4.96, -2.96, 3.021064399613983, -2.96, 4.482822094432806, -2.568323206143317,
+                5.568323206143316, -1.4828220944328065, 5.965644188865613, -3.8077870446943896E-17, 5.568323206143317, 1.482822094432806,
+                4.482822094432806, 2.568323206143317, 3.021064399613983, 2.96, -4.96, 2.96 }),
+            // a star whose skeleton is valid as rounded, but whose roof mesh is not
+            ["star"] = (1.0, new double[] { 1, 0, 0.5644645364795682, 0.2718317939855164, 0.6234898018587336, 0.7818314824680298, 0.1394112275322875, 0.6108004967273837, -0.22252093395631434, 0.9749279121818236, -0.39062157921759066, 0.48982396737402867, -0.900968867902419, 0.43388373911755823, -0.6265083695885298, 7.672514694556201E-17, -0.9009688679024191, -0.433883739117558, -0.3906215792175908, -0.48982396737402856, -0.2225209339563146, -0.9749279121818236, 0.1394112275322868, -0.6108004967273839, 0.6234898018587334, -0.7818314824680299, 0.5644645364795683, -0.271831793985516 }),
+            // a tilted grid shape far from the origin whose joined arcs fall by an ulp until the next join
+            ["farGrid"] = (0.7, new double[] { 100001.28000778415, -300000.70104085095, 100000.63003802602, -300000.6979417615, 100000.92284104139, -300000.1176515884, 100000.42294326372, -300000.53307005536, 100000.27424005326, -299999.90033184254, 100000.15832198196, -300000.5398889483, 99999.6376924305, -300000.1507679376, 99999.95999341941, -300000.7152078045, 99999.31104588024, -300000.7517780415, 99999.92075771469, -300000.97699298273, 99999.44714195361, -300001.42214284703, 100000.05897369006, -300001.20275228866, 99999.98229978536, -300001.8481912115, 100000.30996855457, -300001.28685043403, 100000.66611307839, -300001.8305703702, 100000.55629902161, -300001.1899369619, 100001.17861799314, -300001.3775253105, 100000.68270432799, -300000.9573587631 }),
+            // every start corner of the mirrored outline needs the same node of a joined group
+            ["mirrored"] = (0.7, new double[] { 100000.78571548383, -300003.08267736254, 100001.75592952559, -300003.3249266415, 100001.51368024661, -300004.29514068324, 100001.27143096764, -300005.265354725, 100002.2416450094, -300005.507604004, 100003.21185905117, -300005.749853283, 100004.18207309293, -300005.9921025619, 100004.42432237191, -300005.02188852016, 100004.66657165089, -300004.0516744784, 100004.90882092985, -300003.08146043663, 100003.93860688808, -300002.8392111577, 100002.96839284632, -300002.5969618787, 100003.2106421253, -300001.62674783694, 100003.45289140427, -300000.6565337952, 100002.48267736251, -300000.4142845162, 100002.72492664147, -299999.4440704744, 100003.69514068324, -299999.6863197534, 100003.93738996222, -299998.71610571165, 100004.17963924119, -299997.7458916699, 100003.20942519943, -299997.5036423909, 100002.23921115766, -299997.26139311196, 100001.99696187869, -299998.2316071537, 100001.02674783692, -299997.9893578747, 100000.78449855794, -299998.9595719165, 100000.54224927898, -299999.92978595826, 99999.57203523722, -299999.68753667927, 99999.32978595824, -300000.65775072103, 99999.08753667926, -300001.6279647628, 100000.05775072103, -300001.8702140418, 99999.81550144206, -300002.84042808355 }),
+            // the highest node of a joined group would leave an arc running downwards
+            ["fallingArcs"] = (0.7, new double[] { 0, 0, -1, -0.0001, 1, -0.00030000000000000003, 4, 0, 2, 0.0002, 3, 0.00030000000000000003, 0, 0.0006000000000000001, -2, 0.0004, -1, 0.00030000000000000003, -2, 0.0002 }),
+            // a chain of short arcs must not move a node off a face plane
+            ["longGroup"] = (0.7, new double[] { 1, 0, 0.3914717228510375, 0.08935086614901865, 0.9009688679024191, 0.4338837391175581, 0.3139359470547802, 0.25035556358978245, 0.6234898018587336, 0.7818314824680298, 0.17422130677260067, 0.3617742712520982, 0.22252093395631445, 0.9749279121818236, 2.458718159342289E-17, 0.40153914762266874, -0.22252093395631434, 0.9749279121818236, -0.17422130677260064, 0.3617742712520982, -0.6234898018587335, 0.7818314824680299, -0.31393594705478, 0.2503555635897826, -0.900968867902419, 0.43388373911755823, -0.39147172285103754, 0.08935086614901852, -1, 1.2246467991473532E-16, -0.39147172285103754, -0.08935086614901842, -0.9009688679024191, -0.433883739117558, -0.31393594705478006, -0.2503555635897826, -0.6234898018587337, -0.7818314824680297, -0.17422130677260073, -0.36177427125209816, -0.2225209339563146, -0.9749279121818236, -7.376154478026867E-17, -0.40153914762266874, 0.22252093395631334, -0.9749279121818238, 0.1742213067726006, -0.36177427125209827, 0.6234898018587334, -0.7818314824680299, 0.3139359470547801, -0.25035556358978256, 0.9009688679024194, -0.4338837391175575, 0.39147172285103743, -0.08935086614901874 }),
+            // the roof mesh needs some edges contracted and keeps the slivers that cannot be
+            ["sliverStar"] = (1.0, new double[] { 0.9081662057844506, 0.41860977374050273, 0.356417404498815, 0.3855276215746241, 0.3461686728717669, 0.9381722922375184, -0.020584031896117017, 0.5246343592041586, -0.41860977374050284, 0.9081662057844506, -0.38552762157462417, 0.3564174044988149, -0.9381722922375185, 0.3461686728717667, -0.5246343592041586, -0.0205840318961171, -0.9081662057844506, -0.4186097737405028, -0.3564174044988149, -0.3855276215746241, -0.34616867287176717, -0.9381722922375183, 0.020584031896116604, -0.5246343592041587, 0.4186097737405023, -0.9081662057844508, 0.3855276215746241, -0.356417404498815, 0.9381722922375183, -0.3461686728717672, 0.5246343592041587, 0.02058403189611657 }),
+            // nodes several ulps apart
+            ["wideStar"] = (1.0, new double[] { 1, 0, 0.3511331933602857, 0.16909683374314985, 0.6234898018587336, 0.7818314824680298, 0.08672273694817212, 0.37995713647406126, -0.22252093395631434, 0.9749279121818236, -0.2429917092073599, 0.3047019657268986, -0.900968867902419, 0.43388373911755823, -0.38972844220219577, 4.772796892796033E-17, -0.9009688679024191, -0.433883739117558, -0.24299170920736, -0.30470196572689856, -0.2225209339563146, -0.9749279121818236, 0.08672273694817169, -0.3799571364740613, 0.6234898018587334, -0.7818314824680299, 0.3511331933602858, -0.1690968337431496 }),
+        };
+
+        static GeneralPolygon2d RoundingCase(string name, int start, bool mirror)
+        {
+            double[] xy = RoundingCases[name].Xy;
+            int n = xy.Length / 2;
+            var p = new Vector2d[n];
+            for (int k = 0; k < n; ++k) {
+                int i = mirror ? (start - k + 2 * n) % n : (start + k) % n;
+                p[k] = new Vector2d(mirror ? -xy[2 * i] : xy[2 * i], xy[2 * i + 1]);
+            }
+            return new GeneralPolygon2d(new Polygon2d(p));
+        }
+
+        [Theory]
+        [InlineData("midside")]
+        [InlineData("notch")]
+        [InlineData("flat")]
+        [InlineData("apse")]
+        [InlineData("star")]
+        [InlineData("farGrid")]
+        [InlineData("mirrored")]
+        [InlineData("fallingArcs")]
+        [InlineData("longGroup")]
+        [InlineData("sliverStar")]
+        [InlineData("wideStar")]
+        public void Issue3594_NodesCloserThanDoubles_EveryStartCornerAndMirrored(string name)
+        {
+            double slope = RoundingCases[name].Slope;
+            int n = RoundingCases[name].Xy.Length / 2;
+            foreach (bool mirror in new[] { false, true }) {
+                for (int start = 0; start < n; ++start) {
+                    GeneralPolygon2d poly = RoundingCase(name, start, mirror);
+                    PolygonRoofResult r = PolygonRoofGenerator.GenerateFullRoof(poly, slope);
+                    Assert.True(r.Ok, $"start {start} mirror {mirror}: {r.FailureReason}");
+                    StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeRoof(poly, r, PolygonRoofMode.FullRoof, 0.0, slope);
+                    Assert.True(v.Passed, $"start {start} mirror {mirror}: {v.Summary()}");
+                }
+            }
+            StraightSkeletonJudge.Verdict pow2 = StraightSkeletonJudge.JudgeScalePow2BitIdentical(
+                RoundingCase(name, 0, false), PolygonRoofMode.FullRoof, 0.0, slope, new[] { -40, 40 });
+            Assert.True(pow2.Passed, pow2.Summary());
+        }
+
+        [Theory]
+        [InlineData("midside")]
+        [InlineData("apse")]
+        public void Issue3594_Invariance_SimilarityAll2D(string name)
+        {
+            GeneralPolygon2d basePoly = RoundingCase(name, 0, false);
+            PolygonRoofResult baseRoof = PolygonRoofGenerator.GenerateFullRoof(basePoly);
+            Assert.True(baseRoof.Ok, baseRoof.FailureReason);
+            foreach (Similarity s in Similarity.All2D()) {
+                GeneralPolygon2d tp = TransformPolygon2d(basePoly, s);
+                PolygonRoofResult r = PolygonRoofGenerator.GenerateFullRoof(tp);
+                Assert.True(r.Ok, $"{s.Name}: {r.FailureReason}");
+                StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeRoof(tp, r, PolygonRoofMode.FullRoof);
+                Assert.True(v.Passed, $"{s.Name}: {v.Summary()}");
+                if (s.IsExact && s != Similarity.Identity) {
+                    var pv = new StraightSkeletonJudge.Verdict();
+                    StraightSkeletonJudge.CompareRoofBitIdentical(pv, baseRoof, r, (int)Math.Round(Math.Log(s.Scale, 2.0)));
+                    Assert.True(pv.Passed, $"{s.Name}: {pv.Summary()}");
+                }
+            }
+        }
+
+        static GeneralPolygon2d Rings(int start, params double[][] rings)
+        {
+            Polygon2d Ring(double[] xy)
+            {
+                int n = xy.Length / 2;
+                return new Polygon2d(Enumerable.Range(0, n).Select(k => new Vector2d(xy[2 * ((start + k) % n)], xy[2 * ((start + k) % n) + 1])).ToArray());
+            }
+            var poly = new GeneralPolygon2d(Ring(rings[0]));
+            for (int i = 1; i < rings.Length; ++i) poly.AddHole(Ring(rings[i]), false, false);
+            return poly;
+        }
+
+        // a round bay on a straight wall: valid as rounded, and refused if its close nodes were joined all the same
+        [Fact]
+        public void Issue3594_NodesOfAValidResult_AreNotJoined()
+        {
+            var bay = new double[] { -13.31, -5.35, 0, -5.35, 0, -2.82, 2.4421916386721167, -1.41, 2.442191638672117, 1.4099999999999995,
+                1.726751986797768E-16, 2.82, 0, 5.35, -13.31, 5.35 };
+            for (int start = 0; start < 8; ++start) {
+                GeneralPolygon2d poly = Rings(start, bay);
+                PolygonRoofResult r = PolygonRoofGenerator.GenerateFullRoof(poly, 1.35);
+                Assert.True(r.Ok, $"start {start}: {r.FailureReason}");
+                StraightSkeleton2dResult joined = StraightSkeleton2d.Compute(poly, new StraightSkeleton2dOptions { JoinRoundedNodes = true });
+                Assert.True(joined.Ok, joined.FailureReason);
+                Assert.True(joined.Nodes.Count < r.Skeleton.Nodes.Count, "the case has no close nodes");
+            }
+        }
+
+        // the last pass, which keeps slivers, runs only where the earlier ones fail: this roof keeps all its vertices
+        [Fact]
+        public void Issue3594_AValidRoof_IsNotContracted()
+        {
+            GeneralPolygon2d poly = Rings(0, new double[] { -12.295162925119303, -6.550200674431003, -4.890201160633193, -10.164635798554645,
+                1.942472359431698, -5.55896835851905, 1.3701841150104754, 2.6611342056401903, -6.03477764947563, 6.275569329763833,
+                -12.867451169540535, 1.669901889728226 });
+            PolygonRoofResult r = PolygonRoofGenerator.GenerateFullRoof(poly);
+            Assert.True(r.Ok, r.FailureReason);
+            Assert.Equal(10, r.Mesh.VertexCount);
+        }
+
+        // a flat top whose outline has two corners a few ulps apart: the joined node must appear once in the loop
+        [Fact]
+        public void Issue3594_Bevel_JoinedNodesOfTheFlatTop()
+        {
+            var plan = new double[] { 0, 0, 8.371227550392554, -1.222353999277083, 8.608185063254778, 0.40043715706379013, 10.09244526722509,
+                0.18370772456785356, 10.439212359218589, 2.5585240509203513, 8.954952155248277, 2.7752534834162876, 9.3306165049079,
+                5.34797117029816, 0.9593889545153463, 6.570325169575243 };
+            const double width = 1.9448071109699114, slope = 0.01;
+            for (int start = 0; start < 8; ++start) {
+                GeneralPolygon2d poly = Rings(start, plan);
+                PolygonRoofResult r = PolygonRoofGenerator.GenerateBevel(poly, width, slope);
+                Assert.True(r.Ok, $"start {start}: {r.FailureReason}");
+                StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeRoof(poly, r, PolygonRoofMode.Bevel, width, slope);
+                Assert.True(v.Passed, $"start {start}: {v.Summary()}");
+            }
+        }
+
+        // a triangular house with a triangular courtyard: a join may not leave an arc that falls towards the joined node, and the
+        // reported maximum is the height of a node that is still there
+        [Fact]
+        public void Issue3594_Courtyard_ArcsRiseAndMaximumIsANode()
+        {
+            var outer = new double[] { 2.044131972046183, 1.054288613643619, -1.9351067083591424, 1.2431259096581668, -0.10902526368704087, -2.2974145233017853 };
+            var court = new double[] { -0.08532411940724938, -1.7979765834535713, -1.5144313369767202, 0.9728811466890002, 1.5997554563839693, 0.8250954367645713 };
+            for (int start = 0; start < 3; ++start) {
+                GeneralPolygon2d poly = Rings(start, outer, court);
+                PolygonRoofResult r = PolygonRoofGenerator.GenerateFullRoof(poly);
+                Assert.True(r.Ok, $"start {start}: {r.FailureReason}");
+                StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeRoof(poly, r, PolygonRoofMode.FullRoof);
+                Assert.True(v.Passed, $"start {start}: {v.Summary()}");
+                Assert.Equal(r.Skeleton.Nodes.Max(n => n.Time), r.Skeleton.MaxSkeletonTime);
+            }
+        }
+
+        [Fact]
+        public void Issue3594_ApseOverhangs_AllSucceed()
+        {
+            // the round end of the nave at 101 wall offsets, 1 mm apart
+            var refused = new List<int>();
+            for (int mm = 0; mm <= 100; ++mm) {
+                double r = 2.96 + mm * 0.001;
+                var p = new List<Vector2d> { new Vector2d(-4.96, -r) };
+                for (int k = 0; k <= 6; ++k) {
+                    double a = Math.PI * (k - 3) / 6.0;
+                    p.Add(new Vector2d(3.0 + r * Math.Cos(a), r * Math.Sin(a)));
+                }
+                p.Add(new Vector2d(-4.96, r));
+                var poly = new GeneralPolygon2d(new Polygon2d(p.ToArray()));
+                PolygonRoofResult roof = PolygonRoofGenerator.GenerateFullRoof(poly);
+                if (!roof.Ok || !StraightSkeletonJudge.JudgeRoof(poly, roof, PolygonRoofMode.FullRoof).Passed)
+                    refused.Add(mm);
+            }
+            Assert.Empty(refused);
         }
     }
 }
