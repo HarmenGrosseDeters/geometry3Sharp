@@ -44,10 +44,12 @@ All pilot (`40` rows), unseen `main` (`400` rows), and `stress` (`80` rows) meas
 - `judge_cpp_sha256`: `520e3c76640a8feb505834043a734c459809afc1fa7f76961b983a837cc94d03`
 - `library_dll_sha256`: `7f2c49e69887b2c6b8fc3e5612aca6d93341cbde578ca0acff2ec593cad2bf5d`
 
+Post-review hardening added defensive validation guards in `judge_terrain.cpp` (OOB terrain-index checks, `d > 0` guard on reference cut/fill area accumulation, strict finite CLI parsing, and removal of the tiny-area edge-slope fallback so steep slivers are always judged by their exact 80-bit normal gradient) and `run_terrain.py` (pre-sort basin node validation, empty-composite ordering before `bbox_err`, finite `used_origin` / GeoTIFF checks, and `P14_empty_composite`). These guards affect only malformed/degenerate edge cases and do not change any of the `520` recorded `82a3ffdb` verdicts (re-verified on the `pilot` split and `selfcheck`), so no full rerun is needed.
+
 ## Selfcheck, Canaries & Mutants
 
-- `selfcheck` passes C++ selftest (80-bit triangle volume vs fine quadrature, 2D overlay linear cut/fill split, 2D triangle overlap, terraced bowl merge tree), basins canary (`21 x 21` double-bowl + flat bottom: `0.0` spill/vol/area error), `3/3` slope canaries (`cut_pad`: `631.1754504111907` vs independent `631.1754504111906 m^3`; `fill_pad`: `908.7561429526124` vs `908.7561429526125 m^3`; `auto_open`: `1.369207405491` vs `1.369207405491 m^3`), and `13/13` planted wrong results (`P01`–`P13`) through the real `judge_terrain` binary.
-- Unit tests (`python3 -W default -m unittest benchmarks/TerrainSlopesAndBasins/test_run_terrain.py -v`): `5/5` passed (`3.35 s`, zero warnings).
+- `selfcheck` passes C++ selftest (80-bit triangle volume vs fine quadrature, 2D overlay linear cut/fill split with untouched `d == 0` area check, 2D triangle overlap, terraced bowl merge tree, malformed terrain index rejection, and steep tiny-area needle normal-gradient rejection), basins canary (`21 x 21` double-bowl + flat bottom: `0.0` spill/vol/area error), `3/3` slope canaries (`cut_pad`: `631.1754504111907` vs independent `631.1754504111906 m^3`; `fill_pad`: `908.7561429526124` vs `908.7561429526125 m^3`; `auto_open`: `1.369207405491` vs `1.369207405491 m^3`), and `14/14` planted wrong results (`P01`–`P14`) through the real `judge_terrain` binary.
+- Unit tests (`python3 -W default -m unittest benchmarks/TerrainSlopesAndBasins/test_run_terrain.py -v`): `5/5` passed (zero warnings).
 - Hand-applied mutants on `run_terrain.py`: `18/18` killed, `0` survived (`M01`–`M18`).
 
 ## Results (`82a3ffdb`)

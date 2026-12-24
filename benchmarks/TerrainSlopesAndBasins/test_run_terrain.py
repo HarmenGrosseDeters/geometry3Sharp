@@ -114,13 +114,13 @@ def _clean_slope_judge(**overrides):
 
 
 class TestRunTerrain(unittest.TestCase):
-    def test_selfcheck_canaries_and_13_planted(self):
+    def test_selfcheck_canaries_and_14_planted(self):
         res = rt.run_selfcheck()
         self.assertTrue(res["selftest_ok"])
         self.assertEqual(res["basins_canary"]["verdict"], "right")
         for scen in rt.SLOPE_SCENARIOS:
             self.assertEqual(res["slopes_canary"][scen]["verdict"], "right")
-        self.assertEqual(res["planted_count"], 13)
+        self.assertEqual(res["planted_count"], 14)
 
     def test_basins_verdict_fail_closed_missing_and_malformed(self):
         drv = _clean_basins_drv()
@@ -147,6 +147,23 @@ class TestRunTerrain(unittest.TestCase):
             for bad in (None, True, -1, "0"):
                 v, _, _ = rt.classify_basins_verdict(drv, _clean_basins_judge(**{ik: bad}))
                 self.assertEqual(v, "not_judged")
+        for bad_cap in (None, float("nan"), float("inf"), "50.0", True):
+            v, _, _ = rt.classify_basins_verdict(drv, _clean_basins_judge(ref_total_closed_leaf_capacity=bad_cap))
+            self.assertEqual(v, "not_judged")
+        # Malformed closed node elements must fail-closed to not_judged before sorting
+        bad_nodes = [
+            "not_a_dict",
+            {},
+            dict(_clean_basins_drv()["closed_nodes"][0], min_height=None),
+            dict(_clean_basins_drv()["closed_nodes"][0], capacity=float("nan")),
+            dict(_clean_basins_drv()["closed_nodes"][0], is_leaf="false"),
+            dict(_clean_basins_drv()["closed_nodes"][0], is_leaf=1),
+        ]
+        for bn in bad_nodes:
+            v_drv, _, _ = rt.classify_basins_verdict(_clean_basins_drv(closed_nodes=[bn]), _clean_basins_judge())
+            self.assertEqual(v_drv, "not_judged", f"malformed driver node {bn!r} did not fail closed")
+            v_ref, _, _ = rt.classify_basins_verdict(drv, _clean_basins_judge(ref_closed_nodes=[bn]))
+            self.assertEqual(v_ref, "not_judged", f"malformed judge node {bn!r} did not fail closed")
 
     def test_slope_verdict_fail_closed_missing_and_malformed(self):
         drv = _clean_slope_drv()
@@ -156,6 +173,7 @@ class TestRunTerrain(unittest.TestCase):
         self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(), patch_failed=True), ("not_judged", "patch_load_failed", {}))
         self.assertEqual(rt.classify_slope_verdict(_clean_slope_drv(status="NoDaylight", is_complete=False), _clean_slope_judge())[0], "refused")
         self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(overlay_area_rel_err=0.05))[0], "not_judged")
+        self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(comp_n_tris=0, bbox_err=None))[0], "wrong_shape")
         self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(inverted_comp_tris=1))[0], "wrong_shape")
         self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(xy_overlap_pairs=1))[0], "wrong_shape")
         self.assertEqual(rt.classify_slope_verdict(_clean_slope_drv(used_toe_lowering=0.1), _clean_slope_judge(), tolerance=0.05)[0], "wrong_toe_or_catch")

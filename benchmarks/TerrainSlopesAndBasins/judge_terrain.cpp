@@ -332,8 +332,10 @@ static void split_and_integrate_linear(const std::vector<PolyPt>& poly,
             if (area <= 0.0L) continue;
             long double d_avg = (p0.d + p[i].d + p[i + 1].d) / 3.0L;
             long double contrib = sign * area * d_avg;
-            if (contrib > 0.0L) vol_acc += contrib;
-            area_acc += area;
+            if (contrib > 0.0L) {
+                vol_acc += contrib;
+                area_acc += area;
+            }
         }
     };
 
@@ -458,6 +460,10 @@ static RefBasinsResult compute_ref_basins(const TinMesh& M) {
     int nt = static_cast<int>(M.F.size());
     std::vector<char> used(nv, 0);
     for (const Tri& t : M.F) {
+        if (t.a < 0 || t.a >= nv || t.b < 0 || t.b >= nv || t.c < 0 || t.c >= nv) {
+            res.all_finite = false;
+            return res;
+        }
         used[t.a] = used[t.b] = used[t.c] = 1;
     }
     for (int v = 0; v < nv; ++v) {
@@ -749,12 +755,21 @@ static int run_slope_judge(const std::string& tin_path,
         }
     };
 
+    bool terr_fin = true, terr_idx = true;
+    int terr_dup_v = 0;
+    check_mesh_basic(Terr, terr_fin, terr_idx, terr_dup_v);
+    if (!terr_fin || !terr_idx || terr_dup_v > 0 || Terr.F.empty()) {
+        std::fprintf(stderr, "invalid input terrain mesh (fin=%d idx=%d dup=%d tris=%zu)\n",
+                     terr_fin ? 1 : 0, terr_idx ? 1 : 0, terr_dup_v, Terr.F.size());
+        return 3;
+    }
+
     bool reg_fin = true, reg_idx = true, comp_fin = true, comp_idx = true;
     int reg_dup_v = 0, comp_dup_v = 0;
     check_mesh_basic(Reg, reg_fin, reg_idx, reg_dup_v);
     check_mesh_basic(Comp, comp_fin, comp_idx, comp_dup_v);
 
-    // 1. Slope angle check on SlopeRegion
+    // 1. Slope angle check on SlopeRegion using exact normal gradient (valid for all nz > 0)
     long double spec_s = 1.0L / static_cast<long double>(slope_ratio);
     int inverted_slope_tris = 0;
     int steep_slope_tris = 0;
@@ -777,22 +792,12 @@ static int run_slope_judge(const std::string& tin_path,
                 inverted_slope_tris++;
                 continue;
             }
-            long double area2d = 0.5L * nz;
-            long double s_tri = 0.0L;
-            if (area2d > 1e-12L) {
-                s_tri = std::hypot(nx, ny) / nz;
-            } else {
-                // On tiny-area needle triangles, check exact max edge slope
-                const Vec3* vs[3] = {&a, &b, &c};
-                for (int e = 0; e < 3; ++e) {
-                    long double dx = static_cast<long double>(vs[(e + 1) % 3]->x) - vs[e]->x;
-                    long double dy = static_cast<long double>(vs[(e + 1) % 3]->y) - vs[e]->y;
-                    long double dz = std::fabs(static_cast<long double>(vs[(e + 1) % 3]->z) - vs[e]->z);
-                    long double horiz = std::hypot(dx, dy);
-                    if (horiz > 1e-14L) s_tri = std::max(s_tri, dz / horiz);
-                }
-            }
+            long double s_tri = std::hypot(nx, ny) / nz;
             long double ratio = s_tri / spec_s;
+            if (!std::isfinite(ratio)) {
+                steep_slope_tris++;
+                continue;
+            }
             if (ratio > max_slope_ratio_vs_spec) max_slope_ratio_vs_spec = ratio;
             if (ratio > 1.0L + 1e-5L) steep_slope_tris++;
         }
@@ -885,7 +890,9 @@ static int run_slope_judge(const std::string& tin_path,
                 const Vec3& t1 = Terr.V[tt.b];
                 const Vec3& t2 = Terr.V[tt.c];
                 Vec2L at[3] = {{t0.x, t0.y}, {t1.x, t1.y}, {t2.x, t2.y}};
-                if (orient2d_ld(at[0], at[1], at[2]) < 0.0L) std::swap(at[1], at[2]);
+                long double area2_t = orient2d_ld(at[0], at[1], at[2]);
+                if (std::fabs(area2_t) <= 1e-24L) return;
+                if (area2_t < 0.0L) std::swap(at[1], at[2]);
                 auto inter = intersect_ccw_tris_2d(ac, at);
                 long double parea = poly2d_area(inter);
                 if (parea <= 1e-16L) return;
@@ -1022,8 +1029,46 @@ static int run_selftest() {
         return 13;
     }
 
+    // 5. Verify untouched d == 0 polygon contributes 0 volume AND 0 cut/fill area
+    std::vector<PolyPt> zero_sq = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
+    long double zfv = 0, zcv = 0, zfa = 0, zca = 0;
+    split_and_integrate_linear(zero_sq, zfv, zcv, zfa, zca);
+    if (zfv != 0.0L || zcv != 0.0L || zfa != 0.0L || zca != 0.0L) {
+        std::fprintf(stderr, "zero-diff area selftest failed: fa=%.9Lf ca=%.9Lf\n", zfa, zca);
+        return 14;
+    }
+
+    // 6. Verify out-of-range triangle indices fail safely in compute_ref_basins
+    TinMesh bad_idx;
+    bad_idx.V = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+    bad_idx.F = {{0, 1, 99}};
+    RefBasinsResult rbad = compute_ref_basins(bad_idx);
+    if (rbad.all_finite) {
+        std::fprintf(stderr, "oob basin index selftest failed\n");
+        return 15;
+    }
+
+    // 7. Verify steep tiny-area needle has exact normal gradient >> spec (never silently flat)
+    {
+        Vec3 a0{0.0, 0.0, 0.0}, b0{1.0, 0.0, 0.0}, c0{0.5, 1e-13, 1e-3};
+        long double ux = static_cast<long double>(b0.x) - a0.x, uy = static_cast<long double>(b0.y) - a0.y, uz = static_cast<long double>(b0.z) - a0.z;
+        long double vx = static_cast<long double>(c0.x) - a0.x, vy = static_cast<long double>(c0.y) - a0.y, vz = static_cast<long double>(c0.z) - a0.z;
+        long double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        if (!(nz > 0.0L) || !(std::hypot(nx, ny) / nz > 1e6L)) {
+            std::fprintf(stderr, "steep tiny-area needle selftest failed\n");
+            return 16;
+        }
+    }
+
     std::printf("{\"selftest_ok\":true}\n");
     return 0;
+}
+
+static bool parse_strict_double(const char* s, double& out) {
+    if (!s || *s == '\0') return false;
+    char* end = nullptr;
+    out = std::strtod(s, &end);
+    return end != s && *end == '\0' && std::isfinite(out);
 }
 
 } // namespace
@@ -1066,9 +1111,12 @@ int main(int argc, char** argv) {
     }
     if (cmd == "slope") {
         if (argc != 9) return 2;
-        double ox = std::strtod(argv[6], nullptr);
-        double oy = std::strtod(argv[7], nullptr);
-        double sr = std::strtod(argv[8], nullptr);
+        double ox = 0.0, oy = 0.0, sr = 0.0;
+        if (!parse_strict_double(argv[6], ox) || !parse_strict_double(argv[7], oy) ||
+            !parse_strict_double(argv[8], sr) || !(sr > 0.0)) {
+            std::fprintf(stderr, "invalid slope CLI numeric arguments\n");
+            return 2;
+        }
         return run_slope_judge(argv[2], argv[3], argv[4], argv[5], ox, oy, sr);
     }
     return 2;

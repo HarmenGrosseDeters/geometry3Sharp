@@ -236,12 +236,18 @@ def load_geotiff_patch(tif_path, patch_cells=PATCH_CELLS, quantize_step=0.0):
     from PIL import Image
 
     with Image.open(tif_path) as im:
+        if im.mode != "F":
+            return None, f"unexpected_geotiff_mode:{im.mode}"
         w, h = im.size
         scale = im.tag_v2.get(33550)
         tie = im.tag_v2.get(33922)
         if not scale or not tie or len(scale) < 2 or len(tie) < 5:
             return None, "missing_geotiff_tags"
         sx, sy = float(scale[0]), float(scale[1])
+        if not (math.isfinite(sx) and math.isfinite(sy) and sx > 0.0 and sy > 0.0 and abs(sx - sy) <= 1e-9):
+            return None, f"invalid_geotiff_scale:{sx},{sy}"
+        if any(not math.isfinite(float(tie[k])) for k in range(5)) or tuple(float(tie[k]) for k in range(3)) != (0.0, 0.0, 0.0):
+            return None, "unsupported_geotiff_tiepoint"
         # Tiepoint (0,0,0) -> (origin_x, origin_y_north, 0); GeoTIFF rows run north -> south
         ox = float(tie[3])
         oy_north = float(tie[4])
@@ -491,6 +497,23 @@ def plan_cases(data_dir, seed=SEED_TERRAIN):
     return out_path, len(names), len(cases)
 
 
+BASIN_NODE_NUM_FIELDS = ("min_height", "level", "spill_level", "capacity", "area_spill", "vol_half", "area_half")
+
+
+def _validate_basin_nodes(nodes, label):
+    if not isinstance(nodes, list):
+        return f"invalid_{label}_closed_nodes"
+    for nd in nodes:
+        if not isinstance(nd, dict):
+            return f"invalid_{label}_node_type"
+        if not isinstance(nd.get("is_leaf"), bool):
+            return f"invalid_{label}_node_is_leaf"
+        for fld in BASIN_NODE_NUM_FIELDS:
+            if not _is_finite_number(nd.get(fld)):
+                return f"non_finite_{label}_node_field:{fld}"
+    return None
+
+
 def _node_sort_key(nd):
     return (
         1 if nd["is_leaf"] else 0,
@@ -498,6 +521,9 @@ def _node_sort_key(nd):
         round(float(nd["level"]), 12),
         round(float(nd["spill_level"]), 12),
         round(float(nd["capacity"]), 9),
+        round(float(nd["area_spill"]), 9),
+        round(float(nd["vol_half"]), 9),
+        round(float(nd["area_half"]), 9),
     )
 
 
@@ -528,8 +554,11 @@ def classify_basins_verdict(
     for ik in ("ref_leaf_count", "n_flats_gt1", "max_flat_size", "ref_closed_node_count", "ref_closed_leaf_count"):
         if not _is_nonneg_int(judge_rec[ik]):
             return "not_judged", f"invalid_int_key:{ik}", {}
-    if not isinstance(judge_rec["ref_closed_nodes"], list):
-        return "not_judged", "invalid_ref_closed_nodes", {}
+    if not _is_finite_number(judge_rec["ref_total_closed_leaf_capacity"]):
+        return "not_judged", "non_finite_judge_key:ref_total_closed_leaf_capacity", {}
+    ref_nodes_err = _validate_basin_nodes(judge_rec["ref_closed_nodes"], "ref")
+    if ref_nodes_err is not None:
+        return "not_judged", ref_nodes_err, {}
 
     if not driver_rec["ok"]:
         return "refused", f"status={driver_rec.get('status')}:{driver_rec.get('message', '')[:80]}", {}
@@ -537,8 +566,9 @@ def classify_basins_verdict(
     for dk in ("leaf_count", "closed_node_count", "closed_leaf_count"):
         if dk not in driver_rec or not _is_nonneg_int(driver_rec[dk]):
             return "not_judged", f"invalid_driver_int:{dk}", {}
-    if not isinstance(driver_rec.get("closed_nodes"), list):
-        return "not_judged", "invalid_driver_closed_nodes", {}
+    drv_nodes_err = _validate_basin_nodes(driver_rec.get("closed_nodes"), "driver")
+    if drv_nodes_err is not None:
+        return "not_judged", drv_nodes_err, {}
 
     if not judge_rec["all_finite"]:
         return "wrong_basins", "non_finite_input_accepted", {}
@@ -565,9 +595,6 @@ def classify_basins_verdict(
     max_vol_rel_err = 0.0
     max_area_rel_err = 0.0
     for dn, rn in zip(drv_sorted, ref_sorted):
-        for fld in ("min_height", "level", "spill_level", "capacity", "area_spill", "vol_half", "area_half"):
-            if not _is_finite_number(dn.get(fld)) or not _is_finite_number(rn.get(fld)):
-                return "not_judged", f"non_finite_basin_field:{fld}", {}
         if dn["is_leaf"] != rn["is_leaf"]:
             return "wrong_basins", "node_is_leaf_mismatch", {}
         h_err = max(
@@ -643,7 +670,7 @@ def classify_slope_verdict(
         if not _is_nonneg_int(judge_rec[ik]):
             return "not_judged", f"invalid_int_key:{ik}", {}
 
-    # 1. Basic finiteness & index validity on exported meshes (must precede derived float checks so NaN vertices classify as wrong_shape!)
+    # 1. Basic finiteness, index validity, and non-empty composite (must precede derived float checks so NaN vertices and empty composites classify as wrong_shape!)
     if (
         not judge_rec["reg_all_finite"]
         or not judge_rec["reg_valid_indices"]
@@ -653,6 +680,8 @@ def classify_slope_verdict(
         or judge_rec["comp_dup_vert_tris"] > 0
     ):
         return "wrong_shape", "non_finite_or_invalid_mesh", {}
+    if judge_rec["comp_n_tris"] == 0:
+        return "wrong_shape", "empty_composite", {}
 
     for fk in (
         "max_slope_ratio_vs_spec", "max_catch_terrain_err", "terr_area2d", "comp_area2d",
@@ -666,8 +695,6 @@ def classify_slope_verdict(
         if not _is_finite_number(driver_rec.get(dfk)):
             return "not_judged", f"non_finite_driver_key:{dfk}", {}
 
-    if judge_rec["comp_n_tris"] == 0:
-        return "wrong_shape", "empty_composite", {}
     if judge_rec["inverted_comp_tris"] > 0:
         return "wrong_shape", f"inverted_comp_tris={judge_rec['inverted_comp_tris']}", {}
     if judge_rec["xy_overlap_pairs"] > 0:
@@ -868,7 +895,7 @@ def run_selfcheck():
                 "max_catch_err": jrec["max_catch_terrain_err"],
             }
 
-        # 4. 13 Planted Wrong Results through real judge_terrain + classify_*_verdict
+        # 4. 14 Planted Wrong Results through real judge_terrain + classify_*_verdict
         planted_results = []
 
         def check_planted_basins(name, mut_drv, expected):
@@ -893,7 +920,7 @@ def run_selfcheck():
         b5 = json.loads(json.dumps(drv_b)); b5["closed_nodes"][0]["area_spill"] *= 1.05
         check_planted_basins("P05_wrong_basin_area", b5, "wrong_basins")
 
-        # P06-P13: Slopes planted errors (modifying real exported G3TB/catch files and running judge_terrain!)
+        # P06-P14: Slopes planted errors (modifying real exported G3TB/catch files and running judge_terrain!)
         tin_p, reg_p, comp_p, catch_p, base_drec, base_spec = saved_cut_files
         rv0, rt0, rg0 = read_g3tb(reg_p)
         cv0, ct0, _ = read_g3tb(comp_p)
@@ -963,6 +990,11 @@ def run_selfcheck():
         p_comp_nan = os.path.join(td, "p13_comp.g3tb")
         write_g3tb(p_comp_nan, cv_nan, ct0)
         check_planted_slope("P13_nan_coord_composite", reg_p, p_comp_nan, catch_p, base_drec, "wrong_shape")
+
+        # P14: Empty Composite mesh (0 triangles -> bbox_err is null in judge_terrain, must still classify as wrong_shape)
+        p_comp_empty = os.path.join(td, "p14_comp.g3tb")
+        write_g3tb(p_comp_empty, [], [])
+        check_planted_slope("P14_empty_composite", reg_p, p_comp_empty, catch_p, base_drec, "wrong_shape")
 
     return {
         "selftest_ok": True,
@@ -1125,6 +1157,7 @@ def cmd_run(args):
                 verdict = "not_judged"
                 detail = ""
                 extra_diag = {}
+                slope_tol = 0.05
 
                 if patch is not None:
                     old_handler = None
@@ -1137,6 +1170,8 @@ def cmd_run(args):
 
                         if mode == "basins":
                             out_bjson = os.path.join(td, f"basins_{idx}.json")
+                            if os.path.exists(out_bjson):
+                                os.remove(out_bjson)
                             d_short, d_wall_ms, dto, dcr, derr = _run_subprocess_json(
                                 ["dotnet", DRIVER_DLL, "basins", tin_path, out_bjson], driver_to
                             )
@@ -1144,19 +1179,25 @@ def cmd_run(args):
                                 err_msg = derr
                             if not dto and not dcr:
                                 if os.path.exists(out_bjson):
-                                    with open(out_bjson, "r", encoding="utf-8") as bf:
-                                        drec = json.load(bf)
+                                    try:
+                                        with open(out_bjson, "r", encoding="utf-8") as bf:
+                                            drec = json.load(bf)
+                                    except (OSError, json.JSONDecodeError) as exc:
+                                        dcr = True
+                                        err_msg = f"bad_basins_json:{exc}"
                                 else:
                                     drec = d_short
-                                in_judge_phase = True
-                                jrec, j_wall_ms, jto, jcr, jerr = _run_subprocess_json(
-                                    [JUDGE_BIN, "basins", tin_path], judge_to
-                                )
-                                if jto or jcr or not jrec:
-                                    jfail = True
-                                    err_msg = "judge_timeout" if jto else (jerr or "judge_failed")
+                                if not dcr:
+                                    in_judge_phase = True
+                                    jrec, j_wall_ms, jto, jcr, jerr = _run_subprocess_json(
+                                        [JUDGE_BIN, "basins", tin_path], judge_to
+                                    )
+                                    if jto or jcr or not jrec:
+                                        jfail = True
+                                        err_msg = "judge_timeout" if jto else (jerr or "judge_failed")
                         else:
                             spec = build_slope_spec(patch, mode, local_frame=c.get("local_frame", True))
+                            slope_tol = spec["tolerance"]
                             spec_p = os.path.join(td, f"spec_{idx}_{mode}.json")
                             reg_p = os.path.join(td, f"reg_{idx}_{mode}.g3tb")
                             comp_p = os.path.join(td, f"comp_{idx}_{mode}.g3tb")
@@ -1176,11 +1217,14 @@ def cmd_run(args):
                                 if not (os.path.exists(reg_p) and os.path.exists(comp_p) and os.path.exists(catch_p)):
                                     jfail = True
                                     err_msg = "missing_slope_outputs"
+                                elif not (_is_finite_number(drec.get("used_origin_x")) and _is_finite_number(drec.get("used_origin_y"))):
+                                    jfail = True
+                                    err_msg = "non_finite_used_origin"
                                 else:
                                     jrec, j_wall_ms, jto, jcr, jerr = _run_subprocess_json(
                                         [
                                             JUDGE_BIN, "slope", tin_path, reg_p, comp_p, catch_p,
-                                            repr(drec["used_origin_x"]), repr(drec["used_origin_y"]), repr(spec["slope_ratio"]),
+                                            repr(float(drec["used_origin_x"])), repr(float(drec["used_origin_y"])), repr(spec["slope_ratio"]),
                                         ],
                                         judge_to,
                                     )
@@ -1206,7 +1250,7 @@ def cmd_run(args):
                     )
                 else:
                     verdict, detail, extra_diag = classify_slope_verdict(
-                        drec, jrec, tolerance=0.05, timed_out=dto, crashed=dcr, patch_failed=(patch is None), judge_failed=jfail
+                        drec, jrec, tolerance=slope_tol, timed_out=dto, crashed=dcr, patch_failed=(patch is None), judge_failed=jfail
                     )
 
                 # Store compact summary row (omit huge closed_nodes array in JSONL rows)
@@ -1356,7 +1400,7 @@ def build_parser():
     p_fetch.add_argument("--data-dir", required=True)
     p_fetch.add_argument("--splits", default="pilot,main,stress")
 
-    sub.add_parser("selfcheck", help="Run C++ selftest, basins + 3/3 slope canaries, and 13 planted judge checks.")
+    sub.add_parser("selfcheck", help="Run C++ selftest, basins + 3/3 slope canaries, and 14 planted judge checks.")
 
     p_run = sub.add_parser("run", help="Run terrain basins & slopes benchmark on a planned split.")
     p_run.add_argument("--data-dir", required=True)
