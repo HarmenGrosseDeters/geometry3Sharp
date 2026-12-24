@@ -101,7 +101,7 @@ namespace gs
 
         static SolidBooleanTurnedInput clone(SolidBooleanTurnedInput u)
         {
-            return u == null ? null : new SolidBooleanTurnedInput { Index = u.Index, Parts = u.Parts, Triangles = u.Triangles, Volume = u.Volume };
+            return u == null ? null : new SolidBooleanTurnedInput { Index = u.Index, Parts = u.Parts, UnclearParts = u.UnclearParts, PartsBetween = u.PartsBetween, Triangles = u.Triangles, Volume = u.Volume };
         }
 
         internal Entry Find(DMesh3 mesh)

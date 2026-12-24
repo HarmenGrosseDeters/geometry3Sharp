@@ -30,7 +30,8 @@ namespace gs
 
     /// <summary>
     /// with RepairOnRefusal: an input with closed parts that are inside out while the file as a whole is not, eg a mirrored copy of a part. A boolean would lose them, so the run uses a copy with
-    /// these parts turned. The wall of a hollow space runs that way too, but lies in the solid around it, and stays
+    /// these parts turned. The wall of a hollow space runs that way too, but lies in the solid around it, and stays. Where a file has a part that may be either, nothing in it is turned: a refusal
+    /// repairs the file, and a result that is not checked against the repair, or has such a part that lies partly in the others, is marked (SolidBooleanReport.RepairVolumeNotConfirmed)
     /// </summary>
     public sealed class SolidBooleanTurnedInput
     {
@@ -38,6 +39,10 @@ namespace gs
         public int Index;
         /// <summary> how many parts were turned, and their triangles </summary>
         public int Parts, Triangles;
+        /// <summary> closed inside-out parts that may be solids or walls of hollow spaces, eg one that comes out of the body, or two walls that lie over each other. With one of them Parts is 0 </summary>
+        public int UnclearParts;
+        // (of these, those that are partly in the solid of the other parts: no check after the boolean can tell what they are)
+        internal int PartsBetween;
         /// <summary> the volume they enclose, each by itself </summary>
         public double Volume;
     }
@@ -82,8 +87,10 @@ namespace gs
                         d = entryOf(i, parts, oneSide && parts.Any);
                     if (d != null && d.ReadOneSide)
                         copy = parts.OneSide(given[i]);
-                    if (turn && FindFirstNonFiniteVertex(given[i]) < 0) {
-                        List<List<int>> inward = TurnedParts.Find(copy ?? given[i], out double volume);
+                    if (turn) {
+                        List<List<int>> inward = TurnedParts.Find(copy ?? given[i], out double volume, out int unclear, out int between);
+                        if (unclear > 0)
+                            u = new SolidBooleanTurnedInput { UnclearParts = unclear, PartsBetween = between };
                         if (inward != null) {
                             u = new SolidBooleanTurnedInput { Parts = inward.Count, Volume = volume };
                             foreach (List<int> part in inward)
@@ -157,12 +164,14 @@ namespace gs
             Report.DoubledInputs = found;
             Report.TurnedInputs = turned;
             Report.RepairVolumeNotConfirmed |= done && oneSide && found.Exists(d => d.UnclearSides);
+            // (where the input was repaired, the checks of the repaired copy have compared the result with the file, except for a part that may be either)
+            Report.RepairVolumeNotConfirmed |= done && turned.Exists(u => u.PartsBetween > 0 || (u.UnclearParts > 0 && !Report.RepairedInputs.Exists(r => r.Index == u.Index)));
             if (read != null) {
                 var steps = new List<SolidBooleanRouteStep>();
                 foreach (SolidBooleanDoubledInput d in found.FindAll(x => x.ReadOneSide))
                     steps.Add(new SolidBooleanRouteStep { Name = "ReadOneSide", Input = d.Index, Reason = "input " + d.Index + " has " + doubledText(d),
                         Change = "the run uses a copy with the side that faces out of the part" });
-                foreach (SolidBooleanTurnedInput u in turned)
+                foreach (SolidBooleanTurnedInput u in turned.FindAll(x => x.Parts > 0))
                     steps.Add(new SolidBooleanRouteStep { Name = "TurnParts", Input = u.Index, Reason = "input " + u.Index + " has " + u.Parts + " closed part(s) that are inside out beside others that are not (" + u.Triangles + " triangles)",
                         Change = "the run uses a copy with these parts turned" });
                 countAsGiven(found);

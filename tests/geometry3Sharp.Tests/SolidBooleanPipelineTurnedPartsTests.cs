@@ -257,6 +257,137 @@ namespace geometry3Sharp.Tests
             Assert.Empty(p.Report.TurnedInputs);
         }
 
+        // the volume of a file: its union with a box far away
+        static void AssertVolume(double volume, bool marked, DMesh3 file, bool turned = false)
+        {
+            SolidBooleanPipeline p = Run(file, Box(50, 50, 50, 51, 51, 51), Ops.Union, true);
+            AssertSolid(p, volume + 1, 1e-6);
+            Assert.Equal(marked, p.Report.RepairVolumeNotConfirmed);
+            Assert.Equal(turned, p.Report.TurnedInputs.Exists(u => u.Parts > 0));
+        }
+
+        [Fact]
+        public void HollowSpaces_WhoseWallsLieOverEachOther_StayHollow()
+        {
+            // 1 - 1 - 1 = -1 between two walls that face inward, as in a solid that is inside out
+            DMesh3 body = Box(0, 0, 0, 4, 4, 4), wall = Reversed(Box(1, 1, 1, 3, 3, 3));
+            AssertVolume(56, true, Join(body, wall, wall));
+            AssertVolume(57, true, Join(body, wall, wall, Reversed(Box(6, 0, 0, 7, 1, 1))));
+            AssertVolume(54.4, true, Join(body, Reversed(Box(0.5, 0.5, 0.5, 2.5, 2.5, 2.5)), Reversed(Box(0.5, 0.5, 0.9, 2.5, 2.5, 2.9))));
+            // stored at two sizes: the repair fills it, and says so
+            AssertVolume(64, true, Join(body, wall, Reversed(Box(1.01, 1.01, 1.01, 2.99, 2.99, 2.99))));
+            // (the two walls have the same corners, so they are one part)
+            Assert.Null(Turned.Find(Join(body, wall, wall), out _, out int unclear, out int between));
+            Assert.Equal((1, 0), (unclear, between));
+        }
+
+        [Fact]
+        public void APartThatIsMostlyInTheBody_MayBeEither_AndIsMarked()
+        {
+            // 1.5 of its 2.5 are in the body: the end of a rod, or a hollow space that is open to the side. The boolean takes it for one that cancels (nothing outside, a dent in the body)
+            DMesh3 body = Box(0, 0, 0, 4, 4, 4), deep = Reversed(Box(2.5, 1, 1, 5, 2, 2));
+            AssertVolume(64 - 1.5, true, Join(body, deep));
+            SolidBooleanPipeline p = Run(Join(body, deep), Box(50, 50, 50, 51, 51, 51), Ops.Union, true);
+            SolidBooleanTurnedInput u = Assert.Single(p.Report.TurnedInputs);
+            Assert.Equal((0, 0, 1, 0), (u.Index, u.Parts, u.UnclearParts, u.Triangles));
+            Assert.DoesNotContain("TurnParts", p.Report.Route.Select(s => s.Name));
+            // another one that is clear stays as well: turned, it would take away the reason to repair the file, and the first one would be lost
+            Assert.Null(Turned.Find(Join(body, deep, Reversed(Box(6, 0, 0, 7, 1, 1))), out _, out int unclear, out int between));
+            Assert.Equal((1, 1), (unclear, between));
+            // the mark also comes from the cache, and not without the option
+            var cached = new SolidBooleanPipeline(Join(body, deep), Box(50, 50, 50, 51, 51, 51), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalCache = new SolidBooleanRepairCache() };
+            for (int round = 0; round < 2; ++round) {
+                cached.Compute();
+                Assert.True(cached.Report.RepairVolumeNotConfirmed);
+            }
+            Assert.False(Run(Join(body, deep), Box(50, 50, 50, 51, 51, 51), Ops.Union, false).Report.RepairVolumeNotConfirmed);
+        }
+
+        [Fact]
+        public void ASolidInAHollowSpace_AndAnInsideOutHollowPart_AreLeftToTheRepair()
+        {
+            DMesh3 body = Box(0, 0, 0, 4, 4, 4), wall = Reversed(Box(1, 1, 1, 3, 3, 3));
+            AssertVolume(57, false, Join(body, wall, Box(1.5, 1.5, 1.5, 2.5, 2.5, 2.5)));
+            // inside out itself: the file is refused and repaired, and the checks after that find the solid
+            AssertVolume(57, false, Join(body, wall, Reversed(Box(1.5, 1.5, 1.5, 2.5, 2.5, 2.5))));
+            DMesh3 shell = Reversed(Join(Box(6, 0, 0, 9, 3, 3), Reversed(Box(7, 1, 1, 8, 2, 2))));
+            Assert.Null(Turned.Find(Join(body, shell), out _, out int unclear, out int between));
+            Assert.Equal((1, 1), (unclear, between));
+            AssertVolume(64 + 26, true, Join(body, shell));
+            var cached = new SolidBooleanPipeline(Join(body, shell), Box(50, 50, 50, 51, 51, 51), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalCache = new SolidBooleanRepairCache() };
+            for (int round = 0; round < 2; ++round) {
+                cached.Compute();
+                Assert.NotEmpty(cached.Report.RepairedInputs);
+                Assert.True(cached.Report.RepairVolumeNotConfirmed);
+            }
+        }
+
+        [Fact]
+        public void APartOverTheOpeningOfAnother_IsTurned()
+        {
+            // the open box gives the points in it a part of a winding number, so theirs is between -0.9 and -0.5
+            DMesh3 open = Box(0, 0, 0, 4, 4, 4);
+            foreach (int t in open.TriangleIndices().ToArray())
+                if (open.GetTriNormal(t).z > 0.5)
+                    open.RemoveTriangle(t, false, false);
+            Assert.Single(Turned.Find(Join(open, Reversed(Box(1.5, 1.5, 4.1, 2.5, 2.5, 4.3))), out double volume));
+            Assert.Equal(0.2, volume, 9);
+        }
+
+        [Fact]
+        public void APartInOneWithBothSides_IsLookedAtInTheCopy()
+        {
+            // as given, the doubled box is nothing, and the part in front of it would be clear. In the copy 1.5 of its 2.5 are in the box
+            DMesh3 box = Box(6, 0, 0, 10, 4, 4);
+            DMesh3 file = Join(Box(0, 0, 0, 4, 4, 4), box, Reversed(box), Reversed(Box(8.5, 1, 1, 11, 2, 2)));
+            Assert.NotNull(Turned.Find(file, out _));
+            SolidBooleanPipeline p = Run(file, Box(50, 50, 50, 51, 51, 51), Ops.Union, true);
+            Assert.Equal(new[] { "ReadOneSide" }, p.Report.Route.Select(s => s.Name));
+            Assert.Equal((0, 1), (p.Report.TurnedInputs[0].Parts, p.Report.TurnedInputs[0].UnclearParts));
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+            // one without a volume in a part does not keep it from being turned
+            DMesh3 core = Box(7, 1, 1, 8, 2, 2);
+            foreach (Similarity s in Similarity.All())
+                Assert.Single(Turned.Find(Invariance.Transformed(Join(Box(0, 0, 0, 4, 4, 4), Reversed(Box(6, 0, 0, 9, 3, 3)), core, Reversed(core)), s), out _));
+        }
+
+        [Fact]
+        public void ACornerThatIsNotFinite_IsAnOrdinaryRefusal()
+        {
+            DMesh3 file = BodyWithFoot(true);
+            file.SetVertex(0, new Vector3d(double.NaN, 0, 0));
+            SolidBooleanPipeline p = Run(file, Tool(), Ops.Union, true), off = Run(file, Tool(), Ops.Union, false);
+            Assert.NotEqual(PS.Success, p.Status);
+            Assert.Equal(off.Status, p.Status);
+            Assert.Empty(p.Report.TurnedInputs);
+        }
+
+        [Fact]
+        public void AnUnclearPart_IsMarked_AlsoWhereTheBooleanDoesNotRefuse()
+        {
+            // two hollow spaces that cross. The triangles by which the boolean counts inside-out parts are not where they do, so it does not refuse, and no repair compares the result
+            DMesh3 file = Join(Box(0, 0, 0, 4, 4, 4), Reversed(Box(0.75, 1, 0.5, 2, 2, 2)), Reversed(Box(1, 0.75, 0.75, 1.75, 1.75, 1.5)));
+            var p = new SolidBooleanPipeline(file, Box(50, 50, 50, 51, 51, 51), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalCache = new SolidBooleanRepairCache() };
+            for (int round = 0; round < 2; ++round) {
+                p.Compute();
+                AssertSolid(p, 64 - 1.875 - 0.5625 + 0.421875 + 1, 1e-12);
+                Assert.Empty(p.Report.RepairedInputs);
+                Assert.Equal((0, 2), (Assert.Single(p.Report.TurnedInputs).Parts, p.Report.TurnedInputs[0].UnclearParts));
+                Assert.True(p.Report.RepairVolumeNotConfirmed);
+            }
+        }
+
+        [Fact]
+        public void AnOpenPartThatIsInsideOut_KeepsTheOneOverIt_AndAllOthers()
+        {
+            // turned, the closed one would cancel the open one where they overlap
+            DMesh3 open = Reversed(Box(6, 0, 0, 9, 3, 3));
+            open.RemoveTriangle(0);
+            DMesh3 a = Join(Box(0, 0, 0, 4, 4, 4), open, Reversed(Box(6.5, 0.5, 0.5, 9.5, 1, 1)), Reversed(Box(20, 0, 0, 21, 1, 1)));
+            Assert.Null(Turned.Find(a, out _, out int unclear, out _));
+            Assert.Equal(1, unclear);
+        }
+
         [Fact]
         public void EveryFrame_TurnsTheSamePart()
         {

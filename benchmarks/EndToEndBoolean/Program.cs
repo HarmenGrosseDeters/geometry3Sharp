@@ -92,9 +92,11 @@ static class Program
         if (d != null)
             foreach (string f in new[] { "Parts", "Open", "Nested", "Unclear", "Volume" })
                 text += f + " " + (D.GetField(f, all)?.GetValue(d) ?? D.GetProperty(f, all)?.GetValue(d)) + " ";
-        var args = new object[] { d == null ? m : D.GetMethod("OneSide", all).Invoke(d, new object[] { m }), 0.0 };
-        if (T.GetMethod("Find", all).Invoke(null, args) is List<List<int>> t)
+        var args = new object[] { d == null ? m : D.GetMethod("OneSide", all).Invoke(d, new object[] { m }), 0.0, 0, 0 };
+        if (T.GetMethods(all).First(x => x.Name == "Find" && x.GetParameters().Length == 4).Invoke(null, args) is List<List<int>> t)
             text += "turned " + t.Count + " triangles " + t.Sum(x => x.Count) + " volume " + ((double)args[1]).ToString("G4") + " ";
+        if ((int)args[2] > 0)
+            text += "blocked " + args[2] + " between " + args[3] + " ";
         return text + watch.ElapsedMilliseconds + " ms";
     }
 
@@ -200,7 +202,7 @@ static class Program
                         if (step != null) { o["step"] = step.Reason.Split(':')[0]; if (!ok) { string sf = NoCoordinates(step.Change); o["step_failed"] = sf.Length > 300 ? sf.Substring(0, 300) : sf; } }
                         o["steps"] = p.Report.Route.Select(r => r.Name);
                         o["doubled"] = p.Report.DoubledInputs.Select(d => "AB"[d.Index] + " parts " + d.Parts + " open " + d.OpenParts + " nested " + d.NestedParts + " triangles " + d.Triangles + " v " + d.Volume.ToString("G4") + (d.UnclearSides ? " unclear" : ""));
-                        o["turned"] = p.Report.TurnedInputs.Select(d => "AB"[d.Index] + " parts " + d.Parts + " triangles " + d.Triangles + " v " + d.Volume.ToString("G4"));
+                        o["turned"] = p.Report.TurnedInputs.Select(d => "AB"[d.Index] + " parts " + d.Parts + " blocked " + d.UnclearParts + " triangles " + d.Triangles + " v " + d.Volume.ToString("G4"));
                         o["lost_parts"] = p.Report.RepairLostParts;
                         o["open_lost"] = p.Report.RepairedInputs.Select(r => r.OpenPartsLost).ToArray();
                         o["result_error"] = p.Report.RepairResultError is double re && double.IsFinite(re) ? Math.Round(re, 5) : null;
