@@ -65,6 +65,8 @@ namespace g3
 
         /// <summary>
         /// Vertices within this distance are considered "the same" by welding strategies.
+        /// Left at its default (1e-6), AutoBestResult does not let it collapse triangles of a small mesh: where the weld
+        /// would, it welds with 1e-6 of the largest box side instead (#3721).
         /// </summary>
         public double WeldTolerance = MathUtil.ZeroTolerancef;
 
@@ -439,6 +441,14 @@ namespace g3
             int fastWeldMesh_bdryCount;
             if (check_for_cracks(fastWeldMesh, out fastWeldMesh_bdryCount, WeldTolerance)) {
                 DMesh3 tolWeldMesh = BuildMesh_TolerantWeld(solid, WeldTolerance);
+                // The default 1e-6 is a length. On a small mesh it can be longer than the edges: the weld then collapses
+                // triangles and would win by its smaller boundary count (#3721). Weld such a mesh relative to its size.
+                // A tolerance that the caller set is used as it is. A weld that collapsed only slivers (one edge below the
+                // tolerance, the others long) is right: it closes the cracks beside them too.
+                double relativeTol = 1e-6 * fastWeldMesh.CachedBounds.MaxDim;
+                if (WeldTolerance == MathUtil.ZeroTolerancef && relativeTol < WeldTolerance
+                    && tolWeldMesh.TriangleCount < fastWeldMesh.TriangleCount && collapsed_only_slivers(fastWeldMesh) == false)
+                    tolWeldMesh = BuildMesh_TolerantWeld(solid, relativeTol);
                 int tolWeldMesh_bdryCount = count_boundary_edges(tolWeldMesh);
 
                 if (tolWeldMesh_bdryCount < fastWeldMesh_bdryCount)
@@ -630,15 +640,39 @@ namespace g3
             return num_bins;
         }
 
+        // of the triangles that the last weld collapsed: the shortest longest edge, and the summed area
+        double collapsedMinLongestEdge = 0, collapsedArea = 0;
+
+        // whether the last weld collapsed no triangle that is small in every direction, and next to no area
+        bool collapsed_only_slivers(DMesh3 mesh)
+        {
+            double area = 0;
+            foreach (int tid in mesh.TriangleIndices())
+                area += mesh.GetTriArea(tid);
+            return collapsedMinLongestEdge > 10 * WeldTolerance && collapsedArea < 1e-3 * area;
+        }
+
         void append_mapped_triangles(STLSolid solid, DMesh3Builder builder, int[] mapV)
         {
+            collapsedMinLongestEdge = double.MaxValue;
+            collapsedArea = 0;
+            DVectorArray3d dv = double_vertices(solid);
             int nTris = solid.Vertices.Count / 3;
             for (int ti = 0; ti < nTris; ++ti) {
                 int a = mapV[3 * ti];
                 int b = mapV[3 * ti + 1];
                 int c = mapV[3 * ti + 2];
-                if (a == b || a == c || b == c)     // don't try to add degenerate triangles
+                if (a == b || a == c || b == c) {   // don't try to add degenerate triangles
+                    Vector3d va = dv != null ? dv[3 * ti] : (Vector3d)solid.Vertices[3 * ti];
+                    Vector3d vb = dv != null ? dv[3 * ti + 1] : (Vector3d)solid.Vertices[3 * ti + 1];
+                    Vector3d vc = dv != null ? dv[3 * ti + 2] : (Vector3d)solid.Vertices[3 * ti + 2];
+                    if (va != vb && va != vc && vb != vc) {
+                        double longest = Math.Max(va.Distance(vb), Math.Max(vb.Distance(vc), vc.Distance(va)));
+                        collapsedMinLongestEdge = Math.Min(collapsedMinLongestEdge, longest);
+                        collapsedArea += MathUtil.Area(va, vb, vc);
+                    }
                     continue;
+                }
                 builder.AppendTriangle(a, b, c);
             }
         }
