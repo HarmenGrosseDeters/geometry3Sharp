@@ -1,0 +1,205 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// DoubledParts (#3729) in random scenes of unit cells: a body with hollow spaces, and solids in and outside it that are stored once or with both sides and touch each other and the walls at
+    /// faces, edges and corners. The cells say what is solid. A reading is right, or marked (Unclear), never wrong in silence
+    /// </summary>
+    public class DoubledPartsScenesTests
+    {
+        static readonly Vector3i[] Axes = { new Vector3i(1, 0, 0), new Vector3i(0, 1, 0), new Vector3i(0, 0, 1) };
+
+        // the surface of a set of cells, each square with the same diagonal from both sides
+        static DMesh3 Surface(HashSet<Vector3i> cells, bool inward = false)
+        {
+            var m = new DMesh3();
+            foreach (Vector3i c in cells)
+                for (int axis = 0; axis < 3; ++axis)
+                    foreach (int s in new[] { 0, 1 }) {
+                        if (cells.Contains(c + (2 * s - 1) * Axes[axis]))
+                            continue;
+                        Vector3i o = c + s * Axes[axis], u = Axes[(axis + 1) % 3], v = Axes[(axis + 2) % 3];
+                        int[] q = new[] { o, o + u, o + u + v, o + v }.Select(p => m.AppendVertex(new Vector3d(p.x, p.y, p.z))).ToArray();
+                        if ((s == 1) != inward) {
+                            m.AppendTriangle(q[0], q[1], q[2]);
+                            m.AppendTriangle(q[0], q[2], q[3]);
+                        } else {
+                            m.AppendTriangle(q[0], q[2], q[1]);
+                            m.AppendTriangle(q[0], q[3], q[2]);
+                        }
+                    }
+            return m;
+        }
+
+        static HashSet<Vector3i> Block(int from, int to)
+        {
+            int[] r = Enumerable.Range(from, to - from).ToArray();
+            return new HashSet<Vector3i>(from x in r from y in r from z in r select new Vector3i(x, y, z));
+        }
+
+        sealed class Scene
+        {
+            public readonly HashSet<Vector3i> Solid;
+            readonly List<DMesh3> parts = new List<DMesh3>();
+            public Scene(HashSet<Vector3i> body) { Solid = new HashSet<Vector3i>(body); parts.Add(Surface(body)); }
+            public Scene Hollow(HashSet<Vector3i> cells) { Solid.ExceptWith(cells); parts.Add(Surface(cells, true)); return this; }
+            public Scene Put(HashSet<Vector3i> cells, bool bothSides)
+            {
+                Solid.UnionWith(cells);
+                parts.Add(Surface(cells));
+                if (bothSides)
+                    parts.Add(Surface(cells, true));
+                return this;
+            }
+
+            public DMesh3 File(Random order = null)
+            {
+                var m = new DMesh3();
+                foreach (DMesh3 p in order == null ? parts : parts.OrderBy(_ => order.Next()).ToList())
+                    new MeshEditor(m).AppendMesh(p);
+                return m;
+            }
+
+            // the cells where the reading is not what the scene says
+            public int Wrong(DMesh3 file, DoubledParts d)
+            {
+                var winding = new SolidBooleanPipeline.ResultCheck.WindingNumber(new DMesh3(d == null ? file : d.OneSide(file)));
+                AxisAlignedBox3d box = file.GetBounds();
+                int wrong = 0;
+                for (int x = (int)box.Min.x; x < box.Max.x; ++x)
+                    for (int y = (int)box.Min.y; y < box.Max.y; ++y)
+                        for (int z = (int)box.Min.z; z < box.Max.z; ++z)
+                            if (Math.Abs(winding.At(new Vector3d(x + 0.5, y + 0.5, z + 0.5))) > 0.5 != Solid.Contains(new Vector3i(x, y, z)))
+                                wrong++;
+                return wrong;
+            }
+        }
+
+        static HashSet<Vector3i> Set(params int[] xyz) => new HashSet<Vector3i>(Enumerable.Range(0, xyz.Length / 3).Select(i => new Vector3i(xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2])));
+
+        // every one of these is read right, and only those that fill their space need a mark (a body that is stored three times has the same triangles)
+        public static IEnumerable<object[]> Fixed => new[] {
+            "one edge on the inner edge of an L-shaped space", "an edge of a plain post", "loose", "on the floor", "two on the floor, one on the other", "two that touch at a corner", "between two walls",
+            "a block of 27 cubes on the edge of a post", "it fills the space", "it fills the space, beside another one at an edge"
+        }.Select(n => new object[] { n });
+
+        [Theory]
+        [MemberData(nameof(Fixed))]
+        public void ASolidInAHollowSpace_IsRead(string name)
+        {
+            HashSet<Vector3i> room = Block(0, 4), body = Block(-1, 5);
+            var s = new Scene(body);
+            switch (name) {
+                case "one edge on the inner edge of an L-shaped space":
+                    room.RemoveWhere(c => c.x < 2 && c.y < 2);
+                    s.Hollow(room).Put(Set(2, 2, 1), true);
+                    break;
+                case "an edge of a plain post": s.Hollow(room).Put(Set(1, 1, 0, 1, 1, 1, 1, 1, 2, 1, 1, 3), false).Put(Set(2, 2, 1), true); break;
+                case "loose": s.Hollow(room).Put(Set(1, 1, 1), true); break;
+                case "on the floor": s.Hollow(room).Put(Set(1, 1, 0), true); break;
+                case "two on the floor, one on the other": s.Hollow(room).Put(Set(1, 1, 0), true).Put(Set(1, 1, 1), true); break;
+                case "two that touch at a corner": s.Hollow(room).Put(Set(1, 1, 1), true).Put(Set(2, 2, 2), true); break;
+                case "between two walls": s.Hollow(room).Put(Set(0, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1, 1), true); break;
+                case "a block of 27 cubes on the edge of a post":
+                    // (the cube in the middle has cubes around it only)
+                    s = new Scene(Block(-1, 6)).Hollow(Block(0, 5)).Put(Set(0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0, 4), false);
+                    foreach (Vector3i c in Block(1, 4))
+                        s.Put(Set(c.x, c.y, c.z), true);
+                    break;
+                case "it fills the space, beside another one at an edge": s.Hollow(Set(2, 2, 1)).Hollow(Set(1, 1, 1)).Put(Set(1, 1, 1), true); break;
+                default: s.Hollow(Set(1, 1, 1)).Put(Set(1, 1, 1), true); break;
+            }
+            foreach (bool insideOut in new[] { false, true }) {
+                DMesh3 file = s.File();
+                if (insideOut)
+                    file.ReverseOrientation();
+                DoubledParts d = DoubledParts.Find(file, 0.45);
+                Assert.Equal(0, s.Wrong(file, d));
+                Assert.Equal(name.StartsWith("it fills"), d.Unclear);
+                if (insideOut)
+                    continue;
+                var far = Surface(Set(20, 0, 0));
+                foreach (bool repair in new[] { false, true }) {
+                    var p = new SolidBooleanPipeline(file, far, ExactMeshBoolean.Operations.Union) { DoubledPartsMode = SolidBooleanPipeline.DoubledPartsModes.ReadOneSide, RepairOnRefusal = repair };
+                    Assert.True(p.Compute(), p.Status + ": " + p.Error);
+                    Assert.Equal(s.Solid.Count + 1, Invariance.Volume(p.Result), 9);
+                    Assert.True(p.Result.IsClosed() && (p.Report.Clean || p.Report.OnlyContacts), p.Report.NotCleanReason);
+                    Assert.Equal(d.Unclear, p.Report.RepairVolumeNotConfirmed);
+                }
+            }
+        }
+
+        [Fact]
+        public void ARoomWithSheetsOnItsWalls_IsMarked()
+        {
+            // a hollow cell beside another one. Four of its other walls have a sheet with both sides on them, like the walls of a solid in it, and one has none, which speaks for a room
+            Scene s = new Scene(Block(-1, 4)).Hollow(Set(1, 1, 1)).Hollow(Set(2, 1, 1));
+            DMesh3 file = s.File(), cell = Surface(Set(1, 1, 1)), back = Surface(Set(1, 1, 1), true);
+            foreach (DMesh3 side in new[] { cell, back }) {
+                foreach (int t in side.TriangleIndices().ToArray())
+                    if (Math.Abs(side.GetTriCentroid(t).x - 2) < 1e-9 || Math.Abs(side.GetTriCentroid(t).z - 1) < 1e-9)
+                        side.RemoveTriangle(t);
+                Assert.Equal(8, side.TriangleCount);
+                new MeshEditor(file).AppendMesh(side);
+            }
+            Assert.True(DoubledParts.Find(file, 0.45).Unclear);
+        }
+
+        // solids in a hollow space or two; several hollow spaces side by side; solids outside; both
+        [Theory]
+        [InlineData(1, false, 85)] [InlineData(2, false, 60)] [InlineData(0, true, 100)] [InlineData(2, true, 60)]
+        public void RandomScenes_AreRight_OrMarked(int spaces, bool outside, int rightWithoutMark)
+        {
+            var random = new Random(3742 + spaces);
+            // a walk from cell to cell over faces, or also over edges and corners
+            HashSet<Vector3i> Walk(HashSet<Vector3i> free, int length, bool faces)
+            {
+                var got = new HashSet<Vector3i>();
+                if (free.Count == 0)
+                    return got;
+                Vector3i c = free.OrderBy(q => q.x).ThenBy(q => q.y).ThenBy(q => q.z).ElementAt(random.Next(free.Count));
+                got.Add(c);
+                for (int i = 0; i < length; ++i) {
+                    var step = new Vector3i(random.Next(3) - 1, random.Next(3) - 1, random.Next(3) - 1);
+                    if ((faces == false || Math.Abs(step.x) + Math.Abs(step.y) + Math.Abs(step.z) == 1) && free.Contains(c + step))
+                        got.Add(c = c + step);
+                }
+                free.ExceptWith(got);
+                return got;
+            }
+            int right = 0, wrong = 0;
+            for (int i = 0; i < 100; ++i) {
+                int n = 3 + i % 3;
+                HashSet<Vector3i> free = Block(0, n), around = Block(n + 1, n + 4);
+                around.UnionWith(Block(0, n).Where(c => c.x < 2).Select(c => new Vector3i(c.x + n + 1, c.y, c.z)));
+                var s = new Scene(Block(-1, n + 1));
+                for (int h = 0; h < (spaces == 2 ? 2 + random.Next(4) : spaces); ++h) {
+                    HashSet<Vector3i> room = Walk(free, 4 + random.Next(40), true);
+                    if (room.Count == 0)
+                        continue;
+                    s.Hollow(room);
+                    for (int k = random.Next(4); k > 0 && room.Count > 0; --k)
+                        s.Put(Walk(room, random.Next(6), i % 2 == 0), random.Next(3) > 0);
+                }
+                for (int k = outside ? 1 + random.Next(4) : 0; k > 0; --k)
+                    s.Put(Walk(around, random.Next(8), false), random.Next(3) > 0);
+                DMesh3 file = s.File(random);
+                if (i % 4 == 3)
+                    file.ReverseOrientation();
+                DoubledParts d = DoubledParts.Find(file, 0.45);
+                bool isWrong = s.Wrong(file, d) > 0, marked = d != null && d.Unclear;
+                Assert.True(isWrong == false || marked, "scene " + i + " is wrong without a mark");
+                right += isWrong || marked ? 0 : 1;
+                wrong += isWrong ? 1 : 0;
+            }
+            Assert.InRange(wrong, 0, 2);
+            Assert.True(right >= rightWithoutMark, right + " right without a mark");
+        }
+    }
+}
