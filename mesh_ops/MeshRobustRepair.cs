@@ -1216,14 +1216,14 @@ namespace gs
                 take = MeshRobustRepairLoss.IsBetter(ok, loss, c.result_loss(given, solidBefore));
             // (only the first one did, and the second one is a fallback's: is it better than the kept one, not only than what that replaced?)
             // The loss does not see a hollow space that the kept one filled, where the first fallback's result was no better. Then much more of the input's surface lies inside of its solid, or it has solid
-            // where the input decides nothing and the second result has none: more of it than it has less loss
+            // where the input decides nothing and the second result has none
             if (take && again && replacedResult != null && c.replacedResult == null && (c.UsedSolidify || c.UsedAlphaWrap)) {
                 double tol = lost_area_tolerance(given, stage_term(c.UsedAlphaWrap ? ResultPaths.AlphaWrap : ResultPaths.Solidify));
-                double kept = result_loss(given), open = 0;
-                take = MeshRobustRepairLoss.IsBetter(ok, kept, lossAgain) || far_surface(given, Mesh, tol) > far_surface(given, c.Mesh, tol) + MeshRobustRepairLoss.MaxShare;
+                double open = 0;
+                take = MeshRobustRepairLoss.IsBetter(ok, result_loss(given), lossAgain) || far_surface(given, Mesh, tol) > far_surface(given, c.Mesh, tol) + MeshRobustRepairLoss.MaxShare;
                 if (take == false)
                     MeshRobustRepairLoss.OpenSpace(given, Mesh, c.Mesh, tol, out open);
-                take |= open > MeshRobustRepairLoss.MaxOpen && lossAgain - kept < open;
+                take |= open > MeshRobustRepairLoss.MaxOpen;
             }
             foreach (var kv in c.PhaseMilliseconds)
                 add_phase("full_" + kv.Key, kv.Value);
@@ -3542,10 +3542,9 @@ namespace gs
             // (ResultPath is set at the end of Apply(). Both by the tolerance of the fallback, whose surface lies off the input by a cell)
             double stage = stage_term(UsedAlphaWrap ? ResultPaths.AlphaWrap : ResultPaths.Solidify), tol = lost_area_tolerance(input, stage);
             Func<Vector3d, bool> nested = MeshRobustRepairLoss.HasToBeSolid(true, fallback);
-            double loss = MeshRobustRepairLoss.Share(input, fallback, tol, CancelF, true, nested, near_layer(input));
             // (a fallback without a part of the input is refused by Apply() at the end, and stays so: what the exact result lacks would pass there)
             if (CancelF() == false && misses_a_part(input, fallback) == false) {
-                AsGivenCandidate best = best_refused(input, fallback, nested, Math.Max(MeshRobustRepairLoss.MaxShare, 0.5 * loss), far_surface(input, fallback, tol), Math.Max(MeshRobustRepairLoss.MaxShare, far_surface(fallback, input, tol)), tol);
+                AsGivenCandidate best = best_refused(input, fallback, nested, far_surface(input, fallback, tol), Math.Max(MeshRobustRepairLoss.MaxShare, far_surface(fallback, input, tol)), tol);
                 if (best != null) {
                     filledOpenSpace = MeshRobustRepairLoss.OpenSpace(input, best.Result, fallback, tol, out _) > OpenSpaceMarkShare;
                     put_refused(best);
@@ -3560,11 +3559,11 @@ namespace gs
         {
             return LayersCountAsLost ? 0 : MeshRobustRepairLoss.Layer * MeshRepairMetrics.LargestPartDiagonal(input);
         }
-        // the refused result that lacks least of the input, at most the share most; null if there is none. Farther than tolOff from the other mesh: at most the share mostNew of its surface, and of the
+        // the refused result that lacks least of the input, at most MaxShare or half as much as the fallback; null if there is none. Farther than tolOff from the other mesh: at most the share mostNew of its surface, and of the
         // input's, inside of the solid too, inner + InnerShare
-        AsGivenCandidate best_refused(DMesh3 input, DMesh3 fallback, Func<Vector3d, bool> nested, double most, double inner, double mostNew, double tolOff)
+        AsGivenCandidate best_refused(DMesh3 input, DMesh3 fallback, Func<Vector3d, bool> nested, double inner, double mostNew, double tolOff)
         {
-            double tol = lost_area_tolerance(input, 0), layer = near_layer(input), bestLoss = double.PositiveInfinity;
+            double tol = lost_area_tolerance(input, 0), layer = near_layer(input), bestLoss = double.PositiveInfinity, lossOfFallback = double.NaN;
             AsGivenCandidate best = null;
             List<MeshRobustRepairLostParts.Part> parts = null;
             var judged = new List<DMesh3>();
@@ -3578,7 +3577,16 @@ namespace gs
                 if (far_surface(c.Result, input, tolOff) > mostNew || far_surface(input, c.Result, tolOff) > inner + InnerShare)
                     continue;
                 double loss = MeshRobustRepairLoss.Share(input, c.Result, tol, CancelF, true, nested, layer);
-                if (loss > most || loss >= bestLoss || MeshRobustRepairLoss.FillsEmpty(input, c.Result, fallback, tolOff) || MeshRobustRepairLoss.EmptiesAPart(input, c.Result, fallback))
+                if (loss >= bestLoss)
+                    continue;
+                // (the fallback's only where it is needed: its mesh is the largest one)
+                if (loss > MeshRobustRepairLoss.MaxShare) {
+                    if (double.IsNaN(lossOfFallback))
+                        lossOfFallback = MeshRobustRepairLoss.Share(input, fallback, tolOff, CancelF, true, nested, layer);
+                    if (loss > 0.5 * lossOfFallback)
+                        continue;
+                }
+                if (MeshRobustRepairLoss.FillsEmpty(input, c.Result, fallback, tolOff) || MeshRobustRepairLoss.EmptiesAPart(input, c.Result, fallback))
                     continue;
                 if (c.From != null && RejectTopologyChange && topology_changed(c.From, c.Result))
                     continue;

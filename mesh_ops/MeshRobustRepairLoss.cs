@@ -205,10 +205,12 @@ namespace gs
             return false;
         }
 
-        /// <summary> KeepExactOnLoss: the share of OpenSpace up to which it does not count against a kept result (made-up shapes: at most 0.04 in a better result, from 0.07 on with a filled hollow space) </summary>
+        /// <summary> KeepExactOnLoss: the share of OpenSpace up to which it does not count against a kept result (made-up shapes: from 0.055 on with a filled hollow space, but up to 0.13 in 4 of some 180 better results) </summary>
         internal const double MaxOpen = 0.05;
+        // (in a hollow space whose wall is stored twice for the most part, beside a part that is inside out, the winding number is some -0.6 to -0.8)
+        const double OpenFrom = -0.9, OpenTo = 0.5;
         /// <summary>
-        /// KeepExactOnLoss: the solid of the result that fallback does not have, where the winding number of the input decides nothing (between -1/2 and 1/2) and its surface is not near (as in FillsEmpty): a hollow space with a badly
+        /// KeepExactOnLoss: the solid of the result that fallback does not have, where the winding number of the input decides nothing (OpenFrom to OpenTo, signed so that a solid has a positive one) and its surface is not near (as in FillsEmpty): a hollow space with a badly
         /// damaged wall, or an opening closed another way. The share of the result's solid, and the largest share of one of its parts
         /// </summary>
         internal static double OpenSpace(DMesh3 given, DMesh3 result, DMesh3 fallback, double tolerance, out double largest)
@@ -220,7 +222,7 @@ namespace gs
             List<AxisAlignedBox3d> parts = part_bounds(result);
             if (parts.Count > 1)
                 boxes.AddRange(parts);
-            double whole = 0;
+            double whole = 0, sign = RunsInward(given) ? -1 : 1;
             largest = 0;
             for (int k = 0; k < boxes.Count; ++k) {
                 Vector3d[] p = points_in(boxes[k], k == 0 ? Points / 4 : PartPoints, 1 + k);
@@ -228,8 +230,10 @@ namespace gs
                 var open = new bool[p.Length];
                 gParallel.ForEach(Interval1i.Range(p.Length), (i) => {
                     solid[i] = inResult(p[i]);
-                    open[i] = solid[i] && inFallback(p[i]) == false && Math.Abs(tree.FastWindingNumber(p[i])) < 0.5
-                        && (tolerance > 0 == false || tree.FindNearestTriangle(p[i], WallShare * tolerance) == DMesh3.InvalidID);
+                    if (solid[i] == false || inFallback(p[i]))
+                        return;
+                    double w = sign * tree.FastWindingNumber(p[i]);
+                    open[i] = w > OpenFrom && w < OpenTo && (tolerance > 0 == false || tree.FindNearestTriangle(p[i], WallShare * tolerance) == DMesh3.InvalidID);
                 });
                 int n = solid.Count(b => b), o = open.Count(b => b);
                 double share = o >= MinPoints ? o / (double)n : 0;

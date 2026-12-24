@@ -158,7 +158,7 @@ namespace geometry3Sharp.Tests
         [InlineData(126, 0.84)]     // a part that is inside out, with holes: not taken for a hollow space
         [InlineData(435, 0.80)]
         [InlineData(124, 0.99)]     // the first reading keeps an exact result, and the second one's is that of the grid: better than what the kept one replaced, but worse than it
-        [InlineData(172, 0.84)]
+        [InlineData(172, 0.80)]     // (0.84 with the kept one: 6 % of its solid lies where the input decides nothing, which here is right and in a hollow space whose wall is stored twice is not)
         [InlineData(319, 0.96)]     // the exact result has more surface that is not the input's than the grid's result, and would be the worse one (0.91, 0.93)
         [InlineData(77, 0.96)]
         public void DamagedShape_IsAsGoodAsWithoutTheOption(int seed, double minIoU)
@@ -237,11 +237,30 @@ namespace geometry3Sharp.Tests
         // a hollow box and a larger box that is inside out over its corner, both with holes: the exact result of the first reading fills the hollow space (winding number -0.3 to -0.5, but the file runs inward as a
         // whole), and the good grid result of the second reading lacks hardly more surface. It was filled, without a mark
         [Theory]
-        [InlineData(1, 0.04)]
-        [InlineData(8, 0.05)]
-        [InlineData(10, 0.05)]     // (the second reading lacks 1.2 % of the surface, the kept one 0.9 %)
-        [InlineData(33, 0.06)]
-        public void HollowBox_WithAnInsideOutBoxOverItsCorner_StaysHollow(int seed, double mostWrong)
+        [InlineData(1, 0.35, 0.04)]
+        [InlineData(8, 0.35, 0.05)]
+        [InlineData(10, 0.35, 0.05)]     // (the second reading lacks 1.2 % of the surface, the kept one 0.9 %)
+        [InlineData(33, 0.35, 0.06)]
+        // most of the wall stored twice: -0.6 to -0.8 in the hollow space
+        [InlineData(11, 0.7, 0.02)]
+        [InlineData(40, 0.7, 0.05)]
+        [InlineData(62, 0.7, 0.04)]
+        public void HollowBox_WithAnInsideOutBoxOverItsCorner_StaysHollow(int seed, double twice, double mostWrong)
+        {
+            MeshRobustRepair r = RepairAt32(CornerBoxes(seed, twice, out Func<Vector3d, bool> solid, out DMesh3 bounds));
+            double wrong = Wrong(r.Mesh, solid, bounds);
+            Assert.True(wrong <= mostWrong, wrong.ToString());
+        }
+        // both readings keep an exact result that fills the hollow space: the space is named
+        [Fact]
+        public void HollowBox_WithAnInsideOutBoxOverItsCorner_FilledInBothReadings_IsMarked()
+        {
+            MeshRobustRepair r = RepairAt32(CornerBoxes(66, 0.7, out Func<Vector3d, bool> solid, out DMesh3 bounds));
+            Assert.True(r.ExactKeptOnLoss);
+            Assert.True(Wrong(r.Mesh, solid, bounds) > 0.1);
+            Assert.True((r.ResultLosses & MeshRobustRepair.Losses.OpenSpaceFilled) != 0);
+        }
+        static DMesh3 CornerBoxes(int seed, double share, out Func<Vector3d, bool> solid, out DMesh3 bounds)
         {
             var rnd = new Random(seed);
             int n = 2 + seed % 3;
@@ -255,13 +274,63 @@ namespace geometry3Sharp.Tests
                 }
             };
             add(Box(Vector3d.Zero, 1, n), 0.2, 0, false);
-            add(Box(Vector3d.Zero, inner, n), 0.2, 0.35, true);
+            add(Box(Vector3d.Zero, inner, n), 0.2, share, true);
             add(Box(new Vector3d(1.5, 1.5, 1.5), 1.2, n), 0.1, 0, true);
-            MeshRobustRepair r = RepairAt32(m);
             Func<Vector3d, double, double, bool> within = (p, c, half) => (p - c * Vector3d.One).Abs.Max < half;
-            var bounds = Joined(Box(Vector3d.Zero, 1), Box(new Vector3d(1.5, 1.5, 1.5), 1.2));
-            double wrong = Wrong(r.Mesh, p => (within(p, 0, 1) && within(p, 0, inner) == false) || within(p, 1.5, 1.2), bounds);
-            Assert.True(wrong <= mostWrong, wrong.ToString());
+            bounds = Joined(Box(Vector3d.Zero, 1), Box(new Vector3d(1.5, 1.5, 1.5), 1.2));
+            solid = p => (within(p, 0, 1) && within(p, 0, inner) == false) || within(p, 1.5, 1.2);
+            return m;
+        }
+        // the measure itself: a small box with a hollow space beside a large body
+        [Fact]
+        public void OpenSpace_IsWhatTheResultFillsAndTheFallbackLeaves()
+        {
+            Vector3d at = new Vector3d(20, 0, 0);
+            DMesh3 large = Box(Vector3d.Zero, 10), wall = Box(at, 0.8);
+            wall.ReverseOrientation();
+            DMesh3 filled = Joined(large, Box(at, 1)), hollow = Joined(large, Box(at, 1), wall);
+            // half of the small box is hollow: hardly anything of the whole, but half of that part
+            double whole = MeshRobustRepairLoss.OpenSpace(hollow, filled, hollow, 0.1, out double largest);
+            Assert.True(whole < 0.01, whole.ToString());
+            Assert.InRange(largest, 0.4, 0.6);
+            // the same bits in both directions of the input
+            var turned = new DMesh3(hollow);
+            turned.ReverseOrientation();
+            Assert.Equal(whole, MeshRobustRepairLoss.OpenSpace(turned, filled, hollow, 0.1, out double largestTurned));
+            Assert.Equal(largest, largestTurned);
+            // -0.7 there (most of the wall twice), and +0.7 with the input turned: open. At -1 it is a part that is inside out
+            foreach (double times in new[] { 0.7, 1.0 }) {
+                DMesh3 twice = Joined(large, Box(at, 1), wall), more = Box(at, 0.8, 10);
+                more.ReverseOrientation();
+                MeshEditor.Append(twice, times < 1 ? Torn(more, 1 - times, 3) : more);
+                MeshRobustRepairLoss.OpenSpace(twice, filled, hollow, 0.1, out double open);
+                twice.ReverseOrientation();
+                MeshRobustRepairLoss.OpenSpace(twice, filled, hollow, 0.1, out double openTurned);
+                Assert.Equal(open, openTurned);
+                Assert.True(times < 1 ? open > 0.4 : open < 0.1, times + ": " + open);
+            }
+            // nothing where the fallback fills it as well, and nothing within a quarter of the tolerance of the surface: a wall that the grid lost
+            MeshRobustRepairLoss.OpenSpace(hollow, filled, filled, 0.1, out largest);
+            Assert.Equal(0, largest);
+            MeshRobustRepairLoss.OpenSpace(hollow, filled, hollow, 4, out largest);
+            Assert.Equal(0, largest);
+        }
+        // bodies far apart are repaired one by one: the mark of one is that of the whole, and it does not stay on the instance
+        [Fact]
+        public void OpenSpaceFilled_InOneOfTwoBodies_AndNotLeftOver()
+        {
+            Func<int, DMesh3> two = seed => {
+                DMesh3 far = Box(new Vector3d(1000, 0, 0), 1);
+                return Joined(Torn(Box(Vector3d.Zero, 1), 0.3, seed), Torn(far, 0.3, 3));
+            };
+            var r = new MeshRobustRepair(two(5)) { SolidifyResolution = 48, WrapRelativeAlpha = 20 };
+            foreach (int seed in new[] { 5, 3 }) {
+                r.Mesh = two(seed);
+                Assert.True(r.Apply(), r.ResultReason);
+                Assert.Equal(2, r.ClusterCount);
+                Assert.True(r.ExactKeptOnLoss);
+                Assert.Equal(seed == 5 ? MeshRobustRepair.Losses.OpenSpaceFilled : MeshRobustRepair.Losses.None, r.ResultLosses);
+            }
         }
         // what no rule sees: a wall one cell thick, thinner than the tolerance of the grid's result, with positive winding numbers behind it. The filled space is named (and in 407, a right result, is not)
         [Theory]
