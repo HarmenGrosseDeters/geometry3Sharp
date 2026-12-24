@@ -26,6 +26,7 @@ public sealed class MarkedRig
     public MarkedRig(string path, AxisAlignedBox3d box, DMeshAABBTree3 body)
     {
         double h = box.Depth, middle = 0;
+        bool neckGiven = false;
         foreach (string line in File.ReadAllLines(path)) {
             var f = line.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
             if (f.Length == 0 || f[0].StartsWith("#")) continue;
@@ -34,7 +35,10 @@ public sealed class MarkedRig
             var p = new Vector3d(box.Center.x + x[0] * h, 0, box.Min.z + x[1] * h);
             p.y = x.Length > 2 ? box.Center.y + x[2] * h : Depth(body, p, box);
             Joints[f[0]] = p;
+            if (f[0] == "NeckBase") neckGiven = x.Length > 2;
         }
+        // chin, collar and hood hide the depth of the neck; the shoulders show it
+        if (!neckGiven) { var p = Joints["NeckBase"]; p.y = Joints["LeftShoulder"].y; Joints["NeckBase"] = p; }
         foreach (string left in Joints.Keys.Where(k => k.StartsWith("Left")).ToList()) {
             string right = "Right" + left.Substring(4);
             if (!Joints.ContainsKey(right)) { var p = Joints[left]; Joints[right] = new Vector3d(2 * middle - p.x, p.y, p.z); }
