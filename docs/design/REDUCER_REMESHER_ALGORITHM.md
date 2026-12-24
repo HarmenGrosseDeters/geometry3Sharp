@@ -2,7 +2,7 @@
 
 `Reducer` makes a triangle mesh smaller. `Remesher` makes its triangles more even. Both change the mesh by small local steps, and both can be told not to let the surface cross itself. This note explains how each works, what each step promises, where it can go wrong, and which decisions were taken. It follows the format of the [boolean algorithm](BOOLEAN_ALGORITHM.md) note.
 
-**Terms.** A *collapse* merges the two ends of an edge into one vertex and removes the triangles beside the edge. A *flip* replaces the edge between two triangles by the other diagonal. A *split* puts a new vertex in the middle of an edge. *SI* means self-intersection. A mesh is *clean* when `MeshRobustRepair.NotCleanReason` finds nothing: closed, consistently oriented, manifold, no degenerate triangle, no SI.
+**Terms.** A *collapse* merges the two ends of an edge into one vertex and removes the triangles beside the edge. A *flip* replaces the edge between two triangles by the other diagonal. A *split* puts a new vertex in the middle of an edge. *SI* means self-intersection. A mesh is *clean* when `MeshRobustRepair.NotCleanReason` finds nothing: closed, consistently oriented, manifold, no degenerate triangle, no part inside out, no SI.
 
 ## 0. Overview
 
@@ -116,7 +116,7 @@ Three defaults keep the output usable:
 - `MinComponentVolumeRelative` (1e-9): a closed part with almost no volume is left untouched, because a collapse could turn it inside out.
 - `PreventFoldOver` (on): triangles may not fold back against the input's normals.
 
-`MinCollapseTriangleQuality` is off by default. The valence limit (`SelfIntersectionValenceLimit`, 64) stops the guard from becoming slow around vertices with very many triangles.
+`MinCollapseTriangleQuality` is off by default. An internal valence limit (`SelfIntersectionValenceLimit`, 64) stops the guard from becoming slow around vertices with very many triangles.
 
 **Names**: `Reducer.CollapseEdge`, `can_collapse_constraints`, `collapse_creates_flip_invalid_or_fold`, `collapse_inverts_closed_shell_to_tet`, `collapse_within_deviation`, `collapse_blocked_by_valence`, `collapse_creates_intersection`, `MinCollapseTriangleAreaRelative`, `MinComponentVolumeRelative`, `MinCollapseTriangleQuality`, `PreventFoldOver`.
 
@@ -155,7 +155,7 @@ The quadrics are added up, not recomputed from the current planes; this is the u
 
 With a projection target, `Reproject` moves the vertices back onto it at the end. It is not guarded against self-intersection and not covered by `MaxDeviation`.
 
-Variants: `FastCollapsePass` (edges in id order, no queue, no boundary collapses, several rounds), `PartitionedReducer` (opt-in, reduces slabs in parallel) and `ReduceToMaxQuadricErrorWithLocalizedReplay` (internal, replays a collapse log inside a region).
+Variants: `FastCollapsePass` (edges in id order, no queue, no boundary collapses, one round unless more are asked for), `PartitionedReducer` (opt-in, reduces slabs in parallel) and `ReduceToMaxQuadricErrorWithLocalizedReplay` (internal, replays a collapse log inside a region).
 
 **Names**: `FastCollapsePass`, `PartitionedReducer`, `ReduceToMaxQuadricErrorWithLocalizedReplay`, `Reproject`.
 
@@ -175,11 +175,11 @@ Each has its own guards: with `MinTriangleQuality` above 0 (default 0.2) no oper
 
 **Separate sweeps** (`SeparateSweeps`, default on). The pass goes over all edges three times: splits only, then collapses only, then flips only. A collapse that would leave an edge longer than the upper bound is refused. In a single walk such a collapse cuts across thin walls and the edge is split again later, which was the source of most crossings on long thin models.
 
-**Keeping narrow gaps** (`KeepNarrowGaps`, default on) adds four rules: a collapse moves onto one of its ends and not to the midpoint; a collapse may not turn a neighbouring triangle by more than 20 degrees; a flip may not turn by more than 30 degrees; and smoothing moves vertices only along the surface.
+**Keeping narrow gaps** (`KeepNarrowGaps`, default on) changes three things: a collapse moves onto one of its ends and not to the midpoint; a collapse may not turn a neighbouring triangle by more than 20 degrees; and smoothing moves vertices only along the surface. It also has rules at sharp bends: a flip may not turn a triangle by more than 30 degrees; at a knife edge (two sides meeting at less than about 26 degrees) a collapse keeps the edge's vertex and smoothing leaves it in place; and a vertex on a crease (a bend of 45 degrees or more) moves only along it.
 
 Two further rules need separate sweeps and the quality bound. An edge beside a longer edge that may not be split is not split if that would give a flat triangle. And a move may not turn a flat triangle against its neighbours.
 
-`SeparateSweeps` and `KeepNarrowGaps` are off in `RegionRemesher`, `EdgeLoopRemesher` and `RemesherPro`. The quad mesher first makes its remeshed copy with both (without the rules at sharp bends) and falls back to a copy without (`RemeshedCopyKeepsWalls`).
+`SeparateSweeps` and `KeepNarrowGaps` are off in `RegionRemesher`, `EdgeLoopRemesher` and `RemesherPro`. The quad mesher first makes its remeshed copy with both (without these rules at sharp bends) and falls back to a copy without (`RemeshedCopyKeepsWalls`).
 
 **Names**: `Remesher.BasicRemeshPass`, `ProcessEdge`, `collapse_creates_flat`, `collapse_stays_near`, `collapse_turns_from_ring`, `collapse_creates_feature_fold`, `flip_inverts_normals`, `flip_turns_from_ring`, `flip_creates_degenerate`, `flip_improves_poor`, `flip_turns_triangle`, `has_flat_neighbour`, `split_flattens_at_fixed_edge`, `split_creates_intersection_counted`, `update_after_split`, `ApplySafePreset`, `DegenerateFlipQuality`, `MinTriangleQuality`, `PreventCoincidentSplits`.
 
@@ -222,7 +222,9 @@ If the result has degenerate triangles that the input did not have, the whole ru
 
 A *checked pass* runs the pass without the guard, then tests the whole mesh exactly. If there are crossings, it restores the mesh and repeats the pass with the guard only near them, widening the region each time; after five such tries the guard applies everywhere.
 
-The end test finds every crossing that is left, but not a passage that leaves none. Two kinds are detected: a closed part that turned inside out, and a closed part that is now on another side of a closed part (`ShellNesting`). Not detected: two parts side by side that swap places, or an open sheet that passes through something.
+The end test of a checked pass finds every crossing that is left, but not a passage that leaves none. There it detects a closed part that turned inside out, and a closed part that is now on another side of a closed part (`ShellNesting`). Not detected: two parts side by side that swap places, or an open sheet that passes through something. The `ShellNesting` comparison protects only the `GuardedRerun` result: an `Unguarded` result is kept as soon as it has no crossing, and `GuardedRegionRerun` checks crossings and distance, not nesting. (The inside-out check of section 10 runs in all of them.)
+
+An overload of `GuardedRemesh.Run` with `redoCollapsedParts` remeshes again, with shorter edges, where a closed part collapsed.
 
 **Names**: `GuardedRemesh`, `GuardedRemeshStatus`, `GuardWork`, `DefaultMaxRerunWork`, `RegionRerun`, `CheckedPasses`, `GuardRegion`, `ShellNesting`, `SelfIntersectionsRejected`.
 
@@ -232,7 +234,7 @@ The end test finds every crossing that is left, but not a passage that leaves no
 
 1. **Speed.** The reference tool meshoptimizer (MIT, used only as an outside program in a benchmark) reduces several times faster. Tuning the Reducer's loop can save perhaps a third; more needs another algorithm, which would change the output.
 2. **Remesher slivers** at crease junctions (section 9, [REMESHER_CREASE_SLIVERS.md](REMESHER_CREASE_SLIVERS.md)).
-3. **Passages without a crossing** that the checks above do not see (section 11).
+3. **Passages without a crossing** that the checks above do not see, including a closed part that ends on another side of another in an `Unguarded` or `GuardedRegionRerun` result (section 11).
 
 ## 13. Tests
 
