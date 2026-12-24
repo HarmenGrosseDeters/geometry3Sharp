@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Unit tests for benchmarks/MeshAutoRepairThingi/run_autorepair.py (pure Python stdlib)."""
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import run_autorepair as ra
+
+
+def _clean_judge_rec(**overrides):
+    rec = {
+        "in_n_tris": 191,
+        "in_diag": 1.7320508,
+        "in_max_bdr_comp_diag": 0.0,
+        "in_exact_si_pairs": 0,
+        "in_si_capped": False,
+        "out_n_tris": 192,
+        "out_all_finite": True,
+        "out_valid_indices": True,
+        "out_dup_vert_tris": 0,
+        "out_boundary_edges": 0,
+        "out_nonmanifold_edges": 0,
+        "out_bowtie_verts": 0,
+        "out_inconsistent_edges": 0,
+        "out_dup_tris": 0,
+        "out_degen_tris": 0,
+        "out_outer_inverted_components": 0,
+        "out_exact_si_pairs": 0,
+        "out_si_capped": False,
+        "hd_in_to_out_rel": 1e-6,
+        "hd_out_to_in_rel": 1e-6,
+        "hd_sym_rel": 1e-6,
+        "wn_iou_valid": True,
+        "wn_iou": 0.995,
+    }
+    rec.update(overrides)
+    return rec
+
+
+class TestRunAutoRepair(unittest.TestCase):
+    def test_selfcheck_canary_and_15_planted(self):
+        res = ra.run_selfcheck()
+        self.assertTrue(res["selftest_ok"])
+        self.assertEqual(res["planted_count"], 15)
+        for mode in ra.MODES:
+            self.assertEqual(res["canary"][mode]["verdict"], "right")
+
+    def test_verdict_fail_closed_on_every_missing_key(self):
+        drv = {"apply_ok": True}
+        for key in ra.REQUIRED_JUDGE_KEYS:
+            j = _clean_judge_rec()
+            del j[key]
+            verdict, detail = ra.classify_autorepair_verdict(drv, j)
+            self.assertEqual(verdict, "not_judged", f"missing key {key} was not fail-closed")
+            self.assertIn(key, detail)
+
+    def test_verdict_priority_and_thresholds(self):
+        drv = {"apply_ok": True}
+        self.assertEqual(ra.classify_autorepair_verdict(drv, _clean_judge_rec())[0], "right")
+        # Pre-existing SIs preserved (out_si <= in_si) stay right under MeshAutoRepair contract
+        self.assertEqual(
+            ra.classify_autorepair_verdict(drv, _clean_judge_rec(in_exact_si_pairs=5, out_exact_si_pairs=5))[0],
+            "right",
+        )
+        # Newly introduced SIs fail as wrong_self_intersection
+        self.assertEqual(
+            ra.classify_autorepair_verdict(drv, _clean_judge_rec(in_exact_si_pairs=5, out_exact_si_pairs=6))[0],
+            "wrong_self_intersection",
+        )
+        # Capped SIs fail closed to not_judged
+        self.assertEqual(
+            ra.classify_autorepair_verdict(drv, _clean_judge_rec(out_si_capped=True))[0],
+            "not_judged",
+        )
+        # Timeout / crash / load / refused / empty / open / topo / degen / shape
+        self.assertEqual(ra.classify_autorepair_verdict(None, None, timed_out=True)[0], "timeout")
+        self.assertEqual(ra.classify_autorepair_verdict(None, None, crashed=True)[0], "crash")
+        self.assertEqual(ra.classify_autorepair_verdict(drv, _clean_judge_rec(), load_failed=True), ("not_judged", "load_failed"))
+        self.assertEqual(ra.classify_autorepair_verdict({"apply_ok": False}, _clean_judge_rec())[0], "refused")
+        self.assertEqual(ra.classify_autorepair_verdict(drv, _clean_judge_rec(out_n_tris=0))[0], "wrong_empty")
+        self.assertEqual(ra.classify_autorepair_verdict(drv, _clean_judge_rec(out_boundary_edges=3))[0], "open_unrepaired")
+        self.assertEqual(ra.classify_autorepair_verdict(drv, _clean_judge_rec(out_bowtie_verts=1))[0], "wrong_topology")
+        self.assertEqual(ra.classify_autorepair_verdict(drv, _clean_judge_rec(out_outer_inverted_components=1))[0], "wrong_topology")
+        self.assertEqual(ra.classify_autorepair_verdict(drv, _clean_judge_rec(out_degen_tris=1))[0], "wrong_degenerate")
+        self.assertEqual(ra.classify_autorepair_verdict(drv, _clean_judge_rec(hd_in_to_out_rel=0.025))[0], "wrong_shape")
+        self.assertEqual(ra.classify_autorepair_verdict(drv, _clean_judge_rec(hd_out_to_in_rel=0.025))[0], "wrong_shape")
+        self.assertEqual(ra.classify_autorepair_verdict(drv, _clean_judge_rec(wn_iou=0.85))[0], "wrong_shape")
+        # Open input allows fill up to 0.55 * hole_diag / in_diag, but rejects beyond
+        self.assertEqual(
+            ra.classify_autorepair_verdict(
+                drv, _clean_judge_rec(in_max_bdr_comp_diag=0.5, in_diag=1.0, hd_out_to_in_rel=0.20)
+            )[0],
+            "right",
+        )
+        self.assertEqual(
+            ra.classify_autorepair_verdict(
+                drv, _clean_judge_rec(in_max_bdr_comp_diag=0.5, in_diag=1.0, hd_out_to_in_rel=0.35)
+            )[0],
+            "wrong_shape",
+        )
+
+    def test_resume_provenance_refuses_mismatch(self):
+        prov = {
+            "library_commit": "abc123",
+            "harness_sha256": "h1",
+            "driver_sha256": "d1",
+            "judge_cpp_sha256": "j1",
+            "library_dll_sha256": "l1",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "rows.jsonl")
+            row = {"idx": 0, "mode": "default"}
+            row.update(prov)
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(json.dumps(row) + "\n")
+            done = ra._load_existing_rows(p, prov)
+            self.assertEqual(done, {(0, "default")})
+            for key in prov:
+                bad_prov = dict(prov)
+                bad_prov[key] = "different"
+                with self.assertRaises(RuntimeError):
+                    ra._load_existing_rows(p, bad_prov)
+
+    def test_help_formatting_and_timeout_base_exception(self):
+        help_text = ra.build_parser().format_help()
+        self.assertIn("95%", help_text)
+        self.assertFalse(issubclass(ra._CaseTimeout, Exception))
+        self.assertTrue(issubclass(ra._CaseTimeout, BaseException))
+
+    def test_raw_file_map_1col_and_2col_and_shuffle_determinism(self):
+        with tempfile.TemporaryDirectory() as td:
+            tsv1 = os.path.join(td, "one.tsv")
+            with open(tsv1, "w", encoding="utf-8") as f:
+                f.write("raw_meshes/100026.stl\nraw_meshes/200001.obj\n")
+            self.assertEqual(
+                ra._load_raw_file_map(tsv1),
+                {"100026": "raw_meshes/100026.stl", "200001": "raw_meshes/200001.obj"},
+            )
+            tsv2 = os.path.join(td, "two.tsv")
+            with open(tsv2, "w", encoding="utf-8") as f:
+                f.write("raw_meshes/100026.stl\t12345\nraw_meshes/200001.obj\t67890\n")
+            self.assertEqual(
+                ra._load_raw_file_map(tsv2),
+                {"100026": "raw_meshes/100026.stl", "200001": "raw_meshes/200001.obj"},
+            )
+        seq = list(range(50))
+        self.assertEqual(ra.deterministic_shuffle(seq, 42), ra.deterministic_shuffle(seq, 42))
+        self.assertNotEqual(ra.deterministic_shuffle(seq, 42), ra.deterministic_shuffle(seq, 43))
+        lo, hi = ra.wilson_ci(50, 100)
+        self.assertAlmostEqual(lo, 0.4038, places=3)
+        self.assertAlmostEqual(hi, 0.5962, places=3)
+
+
+if __name__ == "__main__":
+    unittest.main()
