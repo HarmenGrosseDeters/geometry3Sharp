@@ -43,6 +43,26 @@ public class CompareTests
         Assert.Equal("", CompareCommand.Judge(hollow, RepairPipeline.Repair(hollow).Mesh!).Reason);    // a tool that keeps the hollow space
     }
 
+    // `prepare` makes a thin-walled shell of it. The other tools are not asked for one, so the comparison counts none
+    // Slow (5 to 10 s): the repair and a skin of a part over 100 mm
+    [Fact]
+    [Trait("Category", "Slow")]
+    public void Command_CountsNoThinWalledShell()
+    {
+        string folder = Directory.CreateTempSubdirectory().FullName, model = Path.Combine(folder, "a.obj"), result = Path.Combine(folder, "r.obj");
+        try
+        {
+            DMesh3 room = Box(0, 0, 0, 101, 5, 5);   // open at a side, so that no bottom can be closed; too long for a try at another size
+            foreach (int t in room.TriangleIndices().Where(t => room.GetTriNormal(t).y > 0.9).ToList()) room.RemoveTriangle(t);
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteFile(model, [new WriteMesh(room)], WriteOptions.Defaults).code);
+            var output = new StringWriter();
+            Assert.Equal(0, CompareCommand.Run(["run", "prepare", model, result], output, TextWriter.Null));
+            Assert.False(JsonDocument.Parse(output.ToString()).RootElement.GetProperty("ok").GetBoolean(), output.ToString());
+            Assert.False(File.Exists(result));
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
     [Fact]
     public void Command_WritesEveryDigitAndRunsOurWays()
     {

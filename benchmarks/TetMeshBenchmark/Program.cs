@@ -101,14 +101,14 @@ static class Program
                 var tm = new MeshTetrahedralization(kv.Value) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = ra, RelativeOffset = ro };
                 if (args.Length > 4) tm.MaxSteinerPoints = int.Parse(args[4], Inv);
                 if (args.Length > 5) tm.SurfaceMinAngleDegrees = double.Parse(args[5], Inv);
-                // A/B switches of stage 2 (TET_MESHING.md section 16), from the environment: G3_TET_DIAG=1 (diagnosis lines on stderr),
+                // A/B switches of stage 2 (TET_MESHING.md), from the environment: G3_TET_DIAG=1 (diagnosis lines on stderr),
                 // G3_TET_SPLIT=0, G3_TET_CONTRACT=0, G3_TET_PASSES=<n>, G3_TET_RESCUE=<n>, G3_TET_FLOOR=<degrees> (SliverDihedralDegrees)
                 tm.DiagnoseImprovement = Environment.GetEnvironmentVariable("G3_TET_DIAG") == "1";
                 if (Environment.GetEnvironmentVariable("G3_TET_SPLIT") == "0") tm.SplitEdges = false;
                 if (Environment.GetEnvironmentVariable("G3_TET_CONTRACT") == "0") tm.ContractEdges = false;
                 if (Environment.GetEnvironmentVariable("G3_TET_PASSES") is string ps) tm.ImprovePasses = int.Parse(ps, Inv);
                 if (Environment.GetEnvironmentVariable("G3_TET_RESCUE") is string rp) tm.RescuePasses = int.Parse(rp, Inv);
-                // local alpha (TET_MESHING.md 17.13): G3_TET_DEV=<x> sets MaxSurfaceDeviation = diagonal / x, G3_TET_LOCALPASSES=<n> LocalAlphaPasses
+                // local alpha (TET_MESHING.md): G3_TET_DEV=<x> sets MaxSurfaceDeviation = diagonal / x, G3_TET_LOCALPASSES=<n> LocalAlphaPasses
                 if (Environment.GetEnvironmentVariable("G3_TET_DEV") is string dv) tm.MaxSurfaceDeviation = kv.Value.CachedBounds.DiagonalLength / double.Parse(dv, Inv);
                 if (Environment.GetEnvironmentVariable("G3_TET_LOCALPASSES") is string lp) tm.LocalAlphaPasses = int.Parse(lp, Inv);
                 if (Environment.GetEnvironmentVariable("G3_TET_FLOOR") is string fl) tm.SliverDihedralDegrees = double.Parse(fl, Inv);
@@ -122,7 +122,7 @@ static class Program
                 Console.WriteLine(TetFiles.Evaluate(kv.Key, tm.Result, kv.Value, totalS.ToString("G4", Inv), "1") + "," + tm.Status + "," +
                     wrapS.ToString("G4", Inv) + "," + refineS.ToString("G4", Inv) + "," + (refineS * 1e6 / Math.Max(1, tm.Result.Tets.Count)).ToString("G4", Inv) + "," + counts);
             }
-        } else if (mode == "size") {            // size [relativeAlpha] [relativeOffset]: tet count and time against the target edge length h and the grading factor (TET_MESHING.md 17.12)
+        } else if (mode == "size") {            // size [relativeAlpha] [relativeOffset]: tet count and time against the target edge length h and the grading factor (TET_MESHING.md)
             double ra = args.Length > 1 ? double.Parse(args[1], Inv) : 12, ro = args.Length > 2 ? double.Parse(args[2], Inv) : 600;
             Console.WriteLine("shape,option,value,tets,uniform_estimate,tets_over_estimate,seconds,status,min_dihedral,radius_edge_met,unrefined_bad_tets,size_clamped_tets");
             foreach (var kv in Procedural().Where(k => k.Key == "sphere n=16" || k.Key == "box 1x0.5x0.25" || k.Key == "cylinder" || k.Key == "torus")) {
