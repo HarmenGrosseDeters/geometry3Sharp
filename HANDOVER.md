@@ -867,3 +867,45 @@ Promised by their threads, in the order their preconditions are likely to be met
 - Two PRs green alone can be red together (3361 and 3398); a later batch must not show success over a red run (R1223-3, owner).
 - A handover entry is due at every merge batch; this one was missing for a day (R1222-1, R1219-1).
 - The parallel mode ends 2026-12-24; then the week plan's thread and review caps apply again. Open PRs need an owner and a next step before that.
+
+## 2026-12-24 (Berlin 07:20): since 12-23 07:15
+
+Written by the merge thread. The list for this morning: https://claude.ai/artifact/8PP5jSHfkVdrvccqBjihJh
+
+### Owner decisions, 12-23 after 07:15 and 12-24 (Berlin; card answers quoted)
+- 08:27 work on UV atlas and point clouds goes on; repair and boolean pipeline first. 08:49 card "Just these two" (PRs 3453, 3504), not a standing yes.
+- 09:13 card: PR 3431 accepted (15 more refusals instead of 5 wrong answers). 09:18 "ja, ob jetzt 99 oder 98 prozent ist egal": the PrintPrep 99 % goal is dropped.
+- 09:51 "All nine, when green". 10:59 "These nine, once". 11:57 "These six, once". 13:21 "These eight, once".
+- 12:06 card: PR 3401 new convex default, one missed bar. 12:27 card: PR 3516 narrow gap fix stays the default. 12:28 card: geodesic stated errors above 1e-4 get proven or refused.
+- 12:53 "ja zu fragen": CI additions PRs 3547, 3548. 13:08 "ok": local repair experiment and silent-error search started. 13:21 card: PR 3436 second reading on by default.
+- 13:35 card: PR 3557 stays as built. 14:17 "ja": PR 3560. 14:30 to 15:32 "break a solid into fitting pieces" first, then the fragment puzzle; evolutionary test models confirmed.
+- 14:33 and 14:34 "These two, once", "Yes, both". 15:57 "All five" (3564, 3567, 3580, 3581, 3582). 16:04 lignite working face at Fs 1.15.
+- 16:04 to 18:08: cylinder and cone fits, final answer: doubtful fits succeed, are marked and return both shapes.
+- 15:28 to 17:21: cards "All five", "Both", "All four", "Merge it", "All three" for the queue; PR 3568 any SDK 10 or 11; PR 3508 tets with tolerance as an option.
+- 17:09 the lignite ego mode rests, probably rewritten in Godot later.
+- 18:25 card "Both" (3571, 3538). 18:34 effort goes into tets and repair of web models; quads and hex paused, point clouds narrowly.
+- 18:47 "Both" (3562, 3534). 19:54 "A: Merge it" (3604). 20:31 "All five". 21:12 "A: Run twice, keep closer". 21:41 "All four". 22:13 "All three" (3597, 3545, 3624). 22:37 "Merge it" (3576). 23:14 "All three" (3604, 3610, 3613). 23:15 "Merge it" (3622), "Both" (3620, 3633). 23:35 "Both" (3629, 3634), "Yes, fill and name each one" (3617).
+- 12-24 00:11: work on ALL issues, bugs first; then performance faults in core features; booleans only gross faults (confirms 12-23 18:36).
+
+### Merged since 12-23 07:11 Berlin (121 PRs, GitHub search)
+#3393 #3396 #3397 #3400 #3401 #3404 #3431 #3434 #3436 #3437 #3442-#3445 #3453 #3456 #3457 #3461 #3467 #3471 #3478 #3481-#3483 #3486 #3488-#3491 #3493 #3495 #3496 #3498 #3500-#3506 #3508-#3510 #3515-#3525 #3531 #3534-#3537 #3539 #3542-#3548 #3550-#3552 #3556-#3562 #3564 #3566-#3568 #3571-#3578 #3580-#3582 #3587 #3590 #3592 #3593 #3597 #3599 #3601 #3604 and later ones of the search. Master at this entry: 2728be75; nothing merged after the last approval.
+
+### Issues closed since then (42), with the evidence
+- By a merged PR: #3609 (3618), #3563 (3552, 3580), #3554 (3436, 3608; not planned), #3549 (3521), #3540 (3557), #3529 (3534, 3616; rest a documented limit), #3507 (3501, 3517; re-run), #3492 (3524, 3550), #3465 (3467; documented limit), #3463 (3481, 3567), #3454 (3535), #3451 (3575, 3613), #3446 (3404), #3441 (3556, 3575), #3435 (3443), #3430 (3486, 3490), #3429 (3498), #3414 (3431; both real sets met), #3412 (3422; re-run), #3402 (3434; 250 models), #3387 (3416, 3453), #3384 (3427), #3376 (3416, by another method), #3346 (3597), #3338 (3543), #3146 (3200), #3085 (3504), #3077 (3400, 3471), #2979 (re-run), #2978 (3456, joint sample).
+- By a re-run or measurement, comment on the issue: #3532 and #3533 (full Nightly on fd34404c9: 2,643 passed, none failed), #2959, #2818, #2787, #2708, #2655 (run 51463743517), #2062, #1630, #1462.
+- Stopped: #3598 (kill rule fired; not planned). #3133 (result PARTIAL recorded).
+
+### Waiting for the owner
+- One-yes set (31 PRs), own cards (3538+3602+3670, 3625, 3639, 3646, 3647, 3659, 3673), CI change 3497 alone, close candidates 3595, 3585+3591, 3383, 3362, 3605: see the list above.
+- 3093 stays on hold.
+
+### Registered bars missed (a card must say so first)
+- 3625: its stop rule fired (one unmarked wrong answer on 50 new pairs, 0.02 % of the solid; the same on master).
+- 3639: one of its own bars missed.
+- 3646: 10.8 % more computing time over 100 models, bar 10 %.
+- 3673: registered "dropped if it loses a success"; 85 refusals gained, 8 successes lost.
+
+### Lessons and watch items
+- Combined checks: PR 3656 (16 PRs) green; PR 3685 (29 PRs): linux shard failed once on a timing ratio (Diagnose_DisjointTriangleSoup, 40.8x against 40x; code under test unchanged, passes locally).
+- After earlier merges 3664, 3662 and 3653 need master merged in and a new full-ci.
+- Wrong successes #3513, #3654, #3658 were missing from the release notes (docs PR under way).
