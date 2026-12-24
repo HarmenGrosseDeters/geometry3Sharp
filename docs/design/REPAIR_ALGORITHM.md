@@ -546,7 +546,7 @@ Guarantee: a kept wall leaves the mesh closed, clean and free of self-intersecti
 
 ### 7.2 Around the stages: completion, lost surface, surfaces without thickness, extra reports
 
-`apply_or_complete` (`MeshRobustRepairCompletion.cs`) wraps the stages and checks above. All options named here are properties of `MeshRobustRepair`.
+`apply_or_complete` (`MeshRobustRepairCompletion.cs`) wraps the stages and checks above. All options named here are public fields of `MeshRobustRepair`.
 
 1. *Surfaces without thickness* (`WrapSurfaceInputs`, off by default), before any repair. An open input of which less than half of the visible surface bounds a solid (`SurfaceInputSolidShare`) is wrapped as it is (alpha 1 %, offset 0.25 % of the diagonal). The result has `Losses.ThickenedSurface`. If the wrap is not clean, or the sheets lie so far apart that the thickness would bury them, the repair goes on as usual.
 2. *Completion of a refused result* (#1786; needs `MinVolumeIoU` above 0). Only for two refusals: a solidify result whose one defect is self-intersections (resolved exactly, the volume changing by at most 1 %, `SolidifyResolved`), and lost separate parts (solid ones are repaired by themselves and put back, `LostPartsPutBack`). The completed mesh goes through the final checks again. If they refuse it, the first refusal stands; the one exception is a more complete mesh that lacks only a loose sheet. A completed result that still lacks more than 5 % of the solid is refused.
