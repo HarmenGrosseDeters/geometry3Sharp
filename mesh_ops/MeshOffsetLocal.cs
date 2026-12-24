@@ -94,11 +94,10 @@ namespace gs
             var map = new int[coarse.MaxVertexID];
             for (int v = 0; v < map.Length; ++v) map[v] = -1;
             var seam = new Dictionary<Vector3d, int>();
-            var twins = new Dictionary<Vector3d, List<int>>();      // (several vertices of the seam at one position: two sheets that touch)
             var stayed = new List<int>();      // (the triangle of the coarse contour for each kept one, whose ID is its place here)
             foreach (int t in coarse.TriangleIndices()) {
                 Index3i v = coarse.GetTriangle(t);
-                if (dropped(v)) { for (int k = 0; k < 3; ++k) if (!drop[v[k]]) add_seam(coarse.GetVertex(v[k]), v[k], seam, twins); continue; }
+                if (dropped(v)) { for (int k = 0; k < 3; ++k) if (!drop[v[k]]) seam[coarse.GetVertex(v[k])] = v[k]; continue; }
                 for (int k = 0; k < 3; ++k) if (map[v[k]] < 0) map[v[k]] = result.AppendVertex(coarse.GetVertex(v[k]));
                 if (result.AppendTriangle(map[v.a], map[v.b], map[v.c]) < 0) return null;
                 stayed.Add(t);
@@ -117,9 +116,7 @@ namespace gs
                     if (id < 0) {
                         Vector3d p = fresh.GetVertex(v[k]);
                         int o;
-                        List<int> all;
-                        if (seam.TryGetValue(p, out o) && twins.TryGetValue(p, out all)) o = same_neighbours(fresh, v[k], coarse, all);
-                        if (seam.ContainsKey(p) && map[o] >= 0) id = map[o];
+                        if (seam.TryGetValue(p, out o) && map[o] >= 0) id = map[o];
                         else id = result.AppendVertex(p);
                         freshMap[v[k]] = id;
                     }
@@ -205,30 +202,6 @@ namespace gs
             }
             ++LocalRounds;
             return result;
-        }
-
-        static void add_seam(Vector3d p, int v, Dictionary<Vector3d, int> seam, Dictionary<Vector3d, List<int>> twins)
-        {
-            int o;
-            if (!seam.TryGetValue(p, out o)) { seam[p] = v; return; }
-            if (o == v) return;
-            List<int> all;
-            if (!twins.TryGetValue(p, out all)) twins[p] = all = new List<int> { o };
-            if (!all.Contains(v)) all.Add(v);
-        }
-
-        // the vertex of coarse among those at the position of v whose neighbours lie where those of v do
-        static int same_neighbours(DMesh3 fresh, int v, DMesh3 coarse, List<int> among)
-        {
-            var at = new HashSet<Vector3d>();
-            foreach (int w in fresh.VtxVerticesItr(v)) at.Add(fresh.GetVertex(w));
-            int best = among[0], most = -1;
-            foreach (int c in among) {
-                int n = 0;
-                foreach (int w in coarse.VtxVerticesItr(c)) if (at.Contains(coarse.GetVertex(w))) ++n;
-                if (n > most) { most = n; best = c; }
-            }
-            return best;
         }
     }
 }
