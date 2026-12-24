@@ -249,23 +249,32 @@ namespace geometry3Sharp.Tests
         public void ABoxWithTwoFinsOnEveryEdge_IsReadAsAWhole()
         {
             // every edge of the box has four triangles, so each face is a patch of its own: flat and open
-            DMesh3 body = Workpiece(), all = new DMesh3(body);
-            Vector3d middle = new Vector3d(2, 2, 2);
-            foreach (int e in body.EdgeIndices()) {
-                Index2i ev = body.GetEdgeV(e);
-                Vector3d p = body.GetVertex(ev.a), q = body.GetVertex(ev.b), c = (p + q) / 2;
-                if ((p - q).Length < 5)
-                    foreach (double h in new[] { 0.1, 0.2 })
-                        all.AppendTriangle(all.AppendVertex(p), all.AppendVertex(q), all.AppendVertex(c + (c - middle).Normalized * h));
+            // (sameWay: the two fins of an edge lie in one plane, one on the other, so their order around the edge is not clear. Then the faces are read together, and marked)
+            foreach (bool sameWay in new[] { false, true }) {
+                DMesh3 body = Workpiece(), all = new DMesh3(body);
+                Vector3d middle = new Vector3d(2, 2, 2);
+                foreach (int e in body.EdgeIndices()) {
+                    Index2i ev = body.GetEdgeV(e);
+                    Vector3d p = body.GetVertex(ev.a), q = body.GetVertex(ev.b), c = (p + q) / 2;
+                    if ((p - q).Length < 5)
+                        foreach (double h in new[] { 0.1, 0.2 })
+                            all.AppendTriangle(all.AppendVertex(p), all.AppendVertex(q), all.AppendVertex(c + (c - middle).Normalized * h + (sameWay || h < 0.15 ? Vector3d.Zero : (q - p).Cross(c - middle).Normalized * 0.1)));
+                }
+                Assert.Equal(36, all.TriangleCount);
+                DMesh3 a = BothSides(all);
+                DoubledParts d = DoubledParts.Find(a, 0.45);
+                Assert.Equal((0, sameWay), (d.NotOriented, d.Unclear));
+                if (sameWay) {
+                    Assert.InRange(MeshWindingAt(d.OneSide(a), middle), 0.9, 1.1);
+                    continue;
+                }
+                Assert.Equal((1, 0), (d.Parts, d.Open));
+                Assert.Equal(64, d.Volume, 9);
+                // the fins keep both sides and are nothing
+                DMesh3 one = d.OneSide(a);
+                Assert.Equal(12 + 2 * 24, one.TriangleCount);
+                Assert.Equal(1, MeshWindingAt(one, middle), 9);
             }
-            Assert.Equal(36, all.TriangleCount);
-            DMesh3 a = BothSides(all);
-            DoubledParts d = DoubledParts.Find(a, 0.45);
-            Assert.Equal(0, d.NotOriented);
-            Assert.InRange(d.Volume, 63.999, 72);
-            DMesh3 one = d.OneSide(a);
-            Assert.Equal(36, one.TriangleCount);
-            Assert.InRange(MeshWindingAt(one, middle), 0.9, 1.1);
         }
 
         static double MeshWindingAt(DMesh3 m, Vector3d p)
@@ -326,6 +335,152 @@ namespace geometry3Sharp.Tests
             AssertSolid(changed, 4, 0);
             cache.Clear();
             Assert.Equal(0, cache.Count);
+        }
+
+        // the surface of a set of unit cells; a common face of two sets has the same triangles in both
+        static DMesh3 Cells(IEnumerable<Vector3i> cells)
+        {
+            var set = new HashSet<Vector3i>(cells);
+            var m = new DMesh3();
+            var ids = new Dictionary<Vector3i, int>();
+            int V(Vector3i p) => ids.TryGetValue(p, out int i) ? i : ids[p] = m.AppendVertex(new Vector3d(p.x, p.y, p.z));
+            Vector3i Unit(int k) => new Vector3i(k % 3 == 0 ? 1 : 0, k % 3 == 1 ? 1 : 0, k % 3 == 2 ? 1 : 0);
+            foreach (Vector3i c in set)
+                for (int axis = 0; axis < 3; ++axis)
+                    foreach (int side in new[] { 0, 1 }) {
+                        Vector3i n = Unit(axis), u = Unit(axis + 1), v = Unit(axis + 2);
+                        if (set.Contains(side == 1 ? c + n : c - n))
+                            continue;
+                        Vector3i p = side == 1 ? c + n : c;
+                        int a = V(p), b = V(p + u), d = V(p + u + v), e = V(p + v);
+                        foreach (Index3i t in new[] { new Index3i(a, b, d), new Index3i(a, d, e) }) {
+                            Index3i q = side == 1 ? t : new Index3i(t.a, t.c, t.b);
+                            if (m.AppendTriangle(q) < 0)      // (cells that share an edge only)
+                                m.AppendTriangle(m.AppendVertex(m.GetVertex(q.a)), m.AppendVertex(m.GetVertex(q.b)), m.AppendVertex(m.GetVertex(q.c)));
+                        }
+                    }
+            return m;
+        }
+
+        static IEnumerable<Vector3i> Block(int x, int y, int z)
+            => from i in Enumerable.Range(0, x) from j in Enumerable.Range(0, y) from k in Enumerable.Range(0, z) select new Vector3i(i, j, k);
+
+        [Fact]
+        public void ASolidThatFillsItsHole_IsNotDoubled()
+        {
+            // the wall of the hole and the side of the bolt cancel, and they have to: a through hole, a blind one, and a closed hollow space
+            foreach (Func<Vector3i, bool> hole in new Func<Vector3i, bool>[] { c => Ring(c.x) && Ring(c.y), c => Ring(c.x) && Ring(c.y) && c.z > 1, c => Ring(c.x) && Ring(c.y) && Ring(c.z) }) {
+                DMesh3 file = Join(Cells(Block(5, 5, 5).Where(c => !hole(c))), Cells(Block(5, 5, 5).Where(hole)));
+                Assert.True(MeshRobustRepairRepeats.HasEqualKeys(file));
+                Assert.Null(DoubledParts.Find(file, 0.45));
+                foreach (Modes mode in new[] { Modes.Report, Modes.Refuse, Modes.ReadOneSide }) {
+                    SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, mode);
+                    AssertSolid(p, 126, 0);
+                    Assert.Empty(p.Report.DoubledInputs);
+                }
+                Assert.Empty(Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.Report, true).Report.RepairedInputs);
+                // the same file with everything stored with both sides is empty as given, and read
+                AssertSolid(Run(BothSides(file), Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide), 126, 0);
+            }
+            bool Ring(int i) => i >= 1 && i <= 3;
+        }
+
+        [Fact]
+        public void SolidsThatTouch_AreOneBody()
+        {
+            // two or three solids that fill a block, each stored with both sides: the walls between them have to go. The first three are those of the review of PR 3742
+            var fillings = new List<int[]> { new[] { 0, 1, 1, 0, 0, 1, 1, 1 }, new[] { 0, 1, 0, 1, 0, 0, 1, 0 }, new[] { 1, 0, 0, 0, 0, 0, 0, 1 } };
+            var random = new Random(3742);
+            for (int i = 0; i < 40; ++i)
+                fillings.Add(Enumerable.Range(0, i < 20 ? 8 : 27).Select(_ => random.Next(i % 2 + 2)).ToArray());
+            foreach (int[] owner in fillings) {
+                int size = owner.Length == 8 ? 2 : 3, k = 0;
+                var cells = Block(size, size, size).Select(c => (Cell: c, Owner: owner[k++])).ToArray();
+                DMesh3 file = BothSides(Join(cells.GroupBy(c => c.Owner).Select(g => Cells(g.Select(c => c.Cell))).ToArray()));
+                DoubledParts d = DoubledParts.Find(file, 0.45);
+                Assert.Equal((0, 0, false), (d.Open, d.NotOriented, d.Unclear));
+                Assert.Equal(size * size * size, d.Volume, 9);
+                AssertSolid(Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide), size * size * size + 1, 0);
+            }
+        }
+
+        [Fact]
+        public void AnOpenBodyWithWallsThatMeet_IsMarked()
+        {
+            // two chambers with a wall between them; one has no lid, or both
+            DMesh3 two = Cells(Block(1, 1, 1)), second = Cells(new[] { new Vector3i(1, 0, 0) });
+            DMesh3 Lidless(DMesh3 m) => Without(m, m.TriangleIndices().Where(t => m.GetTriNormal(t).z > 0.5).ToArray());
+            DMesh3 a = Lidless(two), b = Lidless(second);
+            b = Without(b, b.TriangleIndices().Where(t => b.GetTriNormal(t).x < -0.5).ToArray());
+            DMesh3 file = BothSides(Join(a, b));
+            DoubledParts d = DoubledParts.Find(file, 0.45);
+            Assert.True(d.Unclear && d.Open > 0);
+            SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.Report, true);
+            Assert.True(p.Report.DoubledInputs[0].UnclearSides);
+            Assert.Equal((PS.Success, true), (p.Status, p.Report.RepairVolumeNotConfirmed));
+            var cache = new SolidBooleanRepairCache();
+            for (int i = 0; i < 2; ++i) {
+                var q = new SolidBooleanPipeline(file, Box(10, 0, 0, 11, 1, 1), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalCache = cache };
+                Assert.True(q.Compute());
+                Assert.True(q.Report.RepairVolumeNotConfirmed);
+            }
+            // with one lid the closed chamber is a solid by itself
+            DMesh3 closed = Without(second, second.TriangleIndices().Where(t => second.GetTriNormal(t).x < -0.5).ToArray());
+            DoubledParts one = DoubledParts.Find(BothSides(Join(a, closed)), 0.45);
+            Assert.Equal(1, one.Parts - one.Open);
+        }
+
+        [Fact]
+        public void ADoubledSolidThatTouchesPlainOnes_IsNotLostInSilence()
+        {
+            // side by side with a plain cube: the common face is stored three times. The two are one body then
+            DMesh3 plain = Cells(new[] { new Vector3i(1, 0, 0) }), beside = Join(BothSides(Cells(Block(1, 1, 1))), plain);
+            AssertSolid(Run(beside, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide), 3, 0);
+            // solids that fill a block, some with both sides, some plain, some cells left out. Right, or marked, or named as a part shut in between others (it can be a hollow space)
+            var random = new Random(7);
+            int right = 0;
+            for (int i = 0; i < 60; ++i) {
+                int size = i % 2 + 2, parts = i % 3 + 2;
+                var both = Enumerable.Range(0, parts).Select(_ => random.Next(2) == 0).ToArray();
+                var cells = Block(size, size, size).Select(c => (Cell: c, Owner: random.Next(parts + 1))).Where(c => c.Owner < parts).ToArray();
+                DMesh3 file = Join(cells.GroupBy(c => c.Owner).Select(g => Cells(g.Select(c => c.Cell))).Select((m, k) => both[k] ? BothSides(m) : m).ToArray());
+                SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.Report, true);
+                Assert.Equal(PS.Success, p.Status);
+                if (Math.Abs(Invariance.Volume(p.Result) - cells.Length - 1) < 1e-9)
+                    right++;
+                else
+                    Assert.True(p.Report.RepairVolumeNotConfirmed || p.Report.DoubledInputs.Any(d => d.NestedParts > 0), "case " + i + ": volume " + Invariance.Volume(p.Result) + ", right " + (cells.Length + 1));
+            }
+            Assert.InRange(right, 20, 60);
+        }
+
+        [Fact]
+        public void AHollowSpaceWithAPartition_StaysHollow_AndIsNamed()
+        {
+            // a plain body with a hollow space of 2 x 1 x 1, and a partition with both sides in the middle of it
+            DMesh3 body = Cells(Block(4, 3, 3).Where(c => !(c.y == 1 && c.z == 1 && (c.x == 1 || c.x == 2))));
+            DMesh3 wall = Cells(new[] { new Vector3i(1, 1, 1) });
+            wall = Without(wall, wall.TriangleIndices().Where(t => wall.GetTriNormal(t).x < 0.5).ToArray());
+            Assert.Equal(2, wall.TriangleCount);
+            DMesh3 file = Join(body, BothSides(wall));
+            foreach (Modes mode in new[] { Modes.Report, Modes.Refuse, Modes.ReadOneSide }) {
+                SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, mode);
+                AssertSolid(p, 34 + 1, 0);
+                SolidBooleanDoubledInput d = Assert.Single(p.Report.DoubledInputs);
+                Assert.Equal((0, true, false), (d.Parts, d.UnclearSides, d.ReadOneSide));
+                Assert.Equal(mode == Modes.ReadOneSide, p.Report.RepairVolumeNotConfirmed);
+                Assert.Empty(p.Report.Route);
+            }
+            Assert.True(new SolidBooleanPipeline(file, Tool(), Ops.Union) { DoubledPartsMode = Modes.Refuse }.Diagnose());
+        }
+
+        [Fact]
+        public void TrianglesStoredTwiceTheSameWay_AreNotDoubled()
+        {
+            DMesh3 twice = Join(Tool(), Tool());
+            Assert.True(MeshRobustRepairRepeats.HasEqualKeys(twice));
+            Assert.Null(DoubledParts.Find(twice, 0.45));
+            Assert.Null(DoubledParts.Find(Join(BothSides(Tool()), Tool()), 0.45));
         }
 
         [Fact]

@@ -10,8 +10,9 @@ namespace gs
     /// renderers that show front faces only have them. One copy of the triangles, the one that faces out of the part, is the solid (the one that faces in, where the rest of the file is inside out as a whole).
     ///
     /// A part is a set of such triangles connected over edges. It is read only if one copy of it encloses a volume: it is closed, or has a small opening.
-    /// A leaf seen from both sides and the face where two solids touch enclose nothing in either reading and stay as they are. Parts that meet in an edge of more than two
-    /// triangles are read each by itself. One side of a part with an opening, or of one that cannot be oriented, is an ordinary defective input afterwards: refused or repaired as such.
+    /// A leaf seen from both sides and the face where two solids touch enclose nothing in either reading and stay as they are, and so does a part that is solid in the file as given: a bolt
+    /// that fills its hole cancels with the wall of the hole. Where walls meet in an edge of more than two triangles, their order around the edge gives the chambers between them
+    /// (DoubledPartChambers): a wall between two filled chambers keeps both sides. One side of a part with an opening, or of one that cannot be oriented, is an ordinary defective input afterwards: refused or repaired as such.
     /// </summary>
     internal sealed class DoubledParts
     {
@@ -21,8 +22,13 @@ namespace gs
         public List<int> Drop = new List<int>();
         /// <summary> volume that the parts enclose (each by itself), and the area of one copy of them </summary>
         public double Volume, Area;
-        /// <summary> of Parts: those that lie inside another one. The file does not say whether such a part is a solid or the wall of a hollow space </summary>
+        /// <summary> of Parts: those that lie inside another one, or are shut in between others. The file does not say whether such a part is a solid or the wall of a hollow space </summary>
         public int Nested;
+        /// <summary>
+        /// a part with an opening was read whose walls meet in edges of more than two triangles: the side of each wall is a guess then. Or a space whose walls are stored with both sides
+        /// in part only, less than a part needs, was left empty: it may be a solid
+        /// </summary>
+        public bool Unclear;
 
         public bool Any { get { return Parts > 0; } }
 
@@ -72,8 +78,7 @@ namespace gs
                     Vector3d o = points[groups[first].Corners.a];
                     given += g.Net * (points[g.Corners.a] - o).Dot((points[g.Corners.b] - o).Cross(points[g.Corners.c] - o)) / 6;
                 }
-            groups.RemoveAll(g => g.Net != 0);
-            if (groups.Count == 0)
+            if (groups.Exists(g => g.Net == 0) == false)
                 return null;
 
             var edges = new Dictionary<Index2i, List<int>>();
@@ -85,7 +90,7 @@ namespace gs
                     on.Add(i);
                 }
 
-            // the patches: connected over the edges of two triangles only, so solids that share an edge are parts of their own
+            // the patches: connected over the edges of two triangles only, both of them cancelling or both not, so solids that share an edge are parts of their own
             var patches = new List<Patch>();
             var face = new int[groups.Count];       // 1: the even copy, -1: the odd one, 0: not seen
             for (int s = 0; s < groups.Count; ++s)
@@ -93,50 +98,107 @@ namespace gs
                     patches.Add(PatchFrom(s, groups, edges, points, face));
 
             var found = new DoubledParts();
+            var given_at = new Lazy<SolidBooleanPipeline.ResultCheck.WindingNumber>(() => new SolidBooleanPipeline.ResultCheck.WindingNumber(new DMesh3(mesh)));
             var solids = new List<Patch>();
             foreach (List<Patch> body in Bodies(patches, groups, edges)) {
+                List<Patch> open = body.FindAll(p => Cancels(p, groups));
+                if (open.Count == 0)
+                    continue;
+                DoubledPartChambers chambers = body.Count > 1 ? ChambersOf(body, groups, edges, points, face) : null;
+                if (chambers != null) {
+                    for (int c = 0; c < chambers.Count; ++c) {
+                        if (chambers.IsSolid(c, Flat) == false)
+                            continue;
+                        double cancelling = 0;
+                        bool enclosed = true;
+                        var solid = new Patch { Triangles = new List<int>(), Closed = true, Volume = chambers.Volume[c], Area = chambers.Area[c], Turn = new List<int>() };
+                        for (int k = 0; k < body.Count; ++k) {
+                            int side = (chambers.Behind[k] == c ? 1 : 0) - (chambers.InFront[k] == c ? 1 : 0);
+                            if (side == 0)
+                                continue;
+                            cancelling += Cancels(body[k], groups) ? body[k].Area : 0;
+                            enclosed &= chambers.IsSolid(side > 0 ? chambers.InFront[k] : chambers.Behind[k], Flat);
+                            foreach (int i in body[k].Triangles) {
+                                solid.Triangles.Add(i);
+                                solid.Turn.Add(side);
+                            }
+                        }
+                        if (cancelling == 0 || IsEmpty(solid, groups, points, given_at.Value) == false)
+                            continue;
+                        // (the rest of the walls belongs to solids that are stored once and touch this one. Where that is most of the wall, it can as well be a room between solids, or a hollow
+                        // space with a partition that is seen from both sides: the file does not say)
+                        if (chambers.Area[c] - cancelling <= maxOpenShare * cancelling) {
+                            solids.Add(solid);
+                            solid.Enclosed = enclosed;
+                        } else
+                            found.Unclear = true;
+                    }
+                    var beside = new HashSet<Patch>();
+                    for (int k = 0; k < body.Count; ++k)
+                        if (chambers.IsSolid(chambers.Behind[k], Flat) || chambers.IsSolid(chambers.InFront[k], Flat))
+                            beside.Add(body[k]);
+                    open.RemoveAll(beside.Contains);
+                }
                 var rest = new List<Patch>();
-                foreach (Patch p in body) {
+                var read = new List<Patch>();
+                foreach (Patch p in open) {
                     if (p.Oriented && p.Closed == false)
                         rest.Add(p);
                     else if (p.Oriented == false || Math.Abs(p.Volume) > Flat * p.Area * Math.Sqrt(p.Area))
-                        solids.Add(p);
+                        read.Add(p);
                 }
-                // a patch that is open by itself can be one wall of a solid: fins on the edges of a box part its faces. So all the open patches that hang together are looked at
-                // first, then each by itself
+                // a patch that is open by itself can be one wall of a solid with an opening. So all the open patches that hang together are looked at first, then each by itself
                 if (rest.Count > 1 && OpenShare(groups, points, rest) <= maxOpenShare) {
                     MeasureTogether(rest, groups, points, face);
-                    solids.AddRange(rest);
+                    read.AddRange(rest);
                 } else {
                     foreach (Patch p in rest)
                         if (Math.Abs(p.Volume) > Flat * p.Area * Math.Sqrt(p.Area) && OpenShare(groups, points, new List<Patch> { p }) <= maxOpenShare)
-                            solids.Add(p);
+                            read.Add(p);
+                }
+                foreach (Patch p in read) {
+                    int side = p.Volume > 0 ? 1 : -1;
+                    p.Turn = new List<int>(p.Triangles.Count);
+                    foreach (int i in p.Triangles)
+                        p.Turn.Add(side);
+                    p.Volume = Math.Abs(p.Volume);
+                    if (IsEmpty(p, groups, points, given_at.Value) == false)
+                        continue;
+                    solids.Add(p);
+                    found.Unclear |= body.Count > 1 && (p.Closed == false || p.Oriented == false);
                 }
             }
             foreach (Patch p in solids) {
                 found.Parts++;
                 found.Open += p.Closed ? 0 : 1;
                 found.NotOriented += p.Oriented ? 0 : 1;
-                found.Volume += Math.Abs(p.Volume);
+                found.Volume += p.Volume;
                 found.Area += p.Area;
             }
             // (a file whose other parts are inside out as a whole keeps its parts alike: a part that faces the other way inside them would be a hollow space)
             int with = given < -found.Volume ? -1 : 1;
-            foreach (Patch p in solids) {
-                int side = p.Volume > 0 ? with : -with;
-                foreach (int i in p.Triangles) {
-                    bool kept = false;
-                    foreach (int copy in groups[i].Copies) {
-                        bool takes = kept == false && (copy >= 0) == (face[i] * side > 0);
-                        kept |= takes;
-                        if (takes == false)
-                            found.Drop.Add(copy >= 0 ? copy : ~copy);
-                    }
+            // how many solids lie behind the even copy of a triangle, less those in front of it. By so much the winding number has to rise behind it: a wall between two of them stays as it is, and
+            // the wall between one and a solid that is stored once goes
+            var behind = new int[groups.Count];
+            foreach (Patch p in solids)
+                for (int k = 0; k < p.Triangles.Count; ++k)
+                    behind[p.Triangles[k]] += p.Turn[k] * face[p.Triangles[k]];
+            for (int i = 0; i < groups.Count; ++i) {
+                if (behind[i] == 0)
+                    continue;
+                int net = groups[i].Net + behind[i] * with, left = Math.Abs(net);
+                foreach (int copy in groups[i].Copies) {
+                    if (left > 0 && (copy >= 0) == (net > 0))
+                        left--;
+                    else
+                        found.Drop.Add(copy >= 0 ? copy : ~copy);
                 }
+                // (more copies of one side than the file has: parts that contradict each other)
+                found.Unclear |= left > 0;
             }
             found.Drop.Sort();
             found.Nested = CountNested(groups, points, face, solids);
-            return found.Any ? found : null;
+            return found.Any || found.Unclear ? found : null;
         }
 
         /// <summary> a copy of the mesh with one side of every part that was read. The triangles that stay keep their ids </summary>
@@ -158,10 +220,17 @@ namespace gs
         sealed class Patch
         {
             public List<int> Triangles;
+            public List<int> Turn;          // for each of Triangles, once the part is read: 1 if the face that was given to it (face) looks out of the part, -1 if it looks in
             public bool Oriented = true, Closed;
+            public bool Enclosed;           // other parts are on the far side of all its walls
             public double Volume, Area;
             public AxisAlignedBox3d Box;
         }
+
+        static bool Cancels(Patch p, List<Group> groups) { return groups[p.Triangles[0]].Net == 0; }
+
+        // whether a surface goes on over an edge with these triangles
+        static bool GoesOn(List<int> on, List<Group> groups) { return on.Count == 2 && (groups[on[0]].Net == 0) == (groups[on[1]].Net == 0); }
 
         // the patch of group s, oriented from there on (face)
         static Patch PatchFrom(int s, List<Group> groups, Dictionary<Index2i, List<int>> edges, List<Vector3d> points, int[] face)
@@ -175,7 +244,7 @@ namespace gs
                     Index2i e = MeshRobustRepairRepeats.Edge(groups[part[k]].Corners, j);
                     int runs = Along(groups[part[k]].Corners, e) ? face[part[k]] : -face[part[k]];
                     List<int> on = edges[e];
-                    if (on.Count != 2) {
+                    if (GoesOn(on, groups) == false) {
                         open.TryGetValue(e, out int sum);
                         open[e] = sum + runs;
                         continue;
@@ -229,7 +298,68 @@ namespace gs
             }
         }
 
-        // the patches that hang together over the edges of more than two triangles
+        // the chambers between the patches of a body, null if the order of the triangles around an edge is not clear or a patch has no two sides
+        static DoubledPartChambers ChambersOf(List<Patch> body, List<Group> groups, Dictionary<Index2i, List<int>> edges, List<Vector3d> points, int[] face)
+        {
+            var of = new Dictionary<int, int>();
+            var chambers = new DoubledPartChambers(body.Count);
+            for (int k = 0; k < body.Count; ++k) {
+                if (body[k].Oriented == false)
+                    return null;
+                foreach (int t in body[k].Triangles)
+                    of[t] = k;
+            }
+            var seen = new HashSet<Index2i>();
+            var around = new List<DoubledPartChambers.Wall>();
+            foreach (Patch p in body)
+                foreach (int t in p.Triangles)
+                    for (int j = 0; j < 3; ++j) {
+                        Index2i e = MeshRobustRepairRepeats.Edge(groups[t].Corners, j);
+                        List<int> on = edges[e];
+                        if (GoesOn(on, groups) || seen.Add(e) == false)
+                            continue;
+                        around.Clear();
+                        foreach (int o in on) {
+                            Index3i q = groups[o].Corners;
+                            int third = q.a != e.a && q.a != e.b ? q.a : q.b != e.a && q.b != e.b ? q.b : q.c;
+                            around.Add(new DoubledPartChambers.Wall { Patch = of[o], Third = points[third], Along = Along(q, e) == face[o] > 0 });
+                        }
+                        if (chambers.Join(points[e.a], points[e.b], around) == false)
+                            return null;
+                    }
+            Vector3d at = points[groups[body[0].Triangles[0]].Corners.a];
+            for (int k = 0; k < body.Count; ++k) {
+                double volume = 0;
+                foreach (int i in body[k].Triangles) {
+                    Index3i t = groups[i].Corners;
+                    volume += face[i] * (points[t.a] - at).Dot((points[t.b] - at).Cross(points[t.c] - at)) / 6;
+                }
+                chambers.Add(k, volume, body[k].Area);
+            }
+            return chambers;
+        }
+
+        // is the part missing from the file as given? Its two sides cancel, but other surfaces of the file can go around it: then it is solid (or a hollow space of the winding number 0, which a
+        // boolean cannot see). By points just behind some of its triangles
+        static bool IsEmpty(Patch part, List<Group> groups, List<Vector3d> points, SolidBooleanPipeline.ResultCheck.WindingNumber given)
+        {
+            const int Most = 8;
+            List<int> walls = part.Triangles.FindAll(i => groups[i].Net == 0);
+            int n = Math.Min(Most, walls.Count), solid = 0;
+            for (int k = 0; k < n; ++k) {
+                Index3i t = groups[walls[(int)((long)k * walls.Count / n)]].Corners;
+                Vector3d normal = (points[t.b] - points[t.a]).Cross(points[t.c] - points[t.a]);
+                double twice = normal.Length;
+                Vector3d p = (points[t.a] + points[t.b] + points[t.c]) / 3;
+                if (twice > 0)
+                    p += normal * (1e-4 / Math.Sqrt(twice));        // (either side will do: the two copies between them cancel)
+                if (Math.Abs(given.At(p)) > 0.5)
+                    solid++;
+            }
+            return 2 * solid <= n;
+        }
+
+        // the patches that hang together over the edges where they end
         static List<List<Patch>> Bodies(List<Patch> patches, List<Group> groups, Dictionary<Index2i, List<int>> edges)
         {
             var of = new int[groups.Count];
@@ -284,15 +414,20 @@ namespace gs
             }
             int nested = 0;
             for (int i = 0; i < parts.Count; ++i) {
+                if (parts[i].Enclosed) {
+                    nested++;
+                    continue;
+                }
                 Index3i first = groups[parts[i].Triangles[0]].Corners;
                 Vector3d q = (points[first.a] + points[first.b] + points[first.c]) / 3;
                 for (int j = 0; j < parts.Count; ++j) {
-                    if (j == i || !(Math.Abs(parts[j].Volume) > Math.Abs(parts[i].Volume)) || parts[j].Box.Contains(parts[i].Box) == false)
+                    if (j == i || !(parts[j].Volume > parts[i].Volume) || parts[j].Box.Contains(parts[i].Box) == false)
                         continue;
                     double w = 0;
-                    foreach (int k in parts[j].Triangles) {
+                    for (int m = 0; m < parts[j].Triangles.Count; ++m) {
+                        int k = parts[j].Triangles[m];
                         Index3i t = groups[k].Corners;
-                        w += face[k] * MathUtil.TriSolidAngle(points[t.a], points[t.b], points[t.c], ref q);
+                        w += parts[j].Turn[m] * face[k] * MathUtil.TriSolidAngle(points[t.a], points[t.b], points[t.c], ref q);
                     }
                     if (Math.Abs(w) > 2 * Math.PI) {
                         nested++;

@@ -91,7 +91,7 @@ namespace gs
         // (a report belongs to its run)
         static SolidBooleanDoubledInput clone(SolidBooleanDoubledInput d)
         {
-            return new SolidBooleanDoubledInput { Index = d.Index, Parts = d.Parts, OpenParts = d.OpenParts, NestedParts = d.NestedParts, Triangles = d.Triangles, Volume = d.Volume, ReadOneSide = d.ReadOneSide };
+            return new SolidBooleanDoubledInput { Index = d.Index, Parts = d.Parts, OpenParts = d.OpenParts, NestedParts = d.NestedParts, UnclearSides = d.UnclearSides, Triangles = d.Triangles, Volume = d.Volume, ReadOneSide = d.ReadOneSide };
         }
 
         internal Entry Find(DMesh3 mesh)

@@ -12,8 +12,14 @@ namespace gs
         public int Index;
         /// <summary> the parts (triangles connected over edges), and those of them that have a small opening (SolidBooleanPipeline.OpenShare up to 0.45) </summary>
         public int Parts, OpenParts;
-        /// <summary> parts inside another one: the file does not say whether they are solids or the walls of hollow spaces. Read as solids </summary>
+        /// <summary> parts inside another one, or shut in between others: the file does not say whether they are solids or the walls of hollow spaces. Read as solids </summary>
         public int NestedParts;
+        /// <summary>
+        /// a part with an opening consists of walls that meet in edges of more than two triangles, so it is a guess which side of a wall faces out; or a closed space between touching solids has walls
+        /// with both sides, but too few of them to take it for a solid, so it is left empty (also with Parts 0). A result with it is marked where one side is read
+        /// (SolidBooleanReport.RepairVolumeNotConfirmed)
+        /// </summary>
+        public bool UnclearSides;
         /// <summary> triangles that belong to the second side of the parts </summary>
         public int Triangles;
         /// <summary> the volume that the parts enclose, each by itself, which the winding number of the input as given does not see </summary>
@@ -60,20 +66,20 @@ namespace gs
                     DoubledParts parts = DoubledParts.Find(given[i], DoubledMaxOpenShare);
                     if (parts == null)
                         continue;
-                    d = entryOf(i, parts, oneSide);
-                    if (oneSide) {
+                    d = entryOf(i, parts, oneSide && parts.Any);
+                    if (d.ReadOneSide) {
                         copy = parts.OneSide(given[i]);
                         RepairOnRefusalCache?.AddOneSide(given[i], copy, d);
                     }
                 }
                 d.Index = i;
                 found.Add(d);
-                if (oneSide) {
+                if (d.ReadOneSide) {
                     read = read ?? new List<DMesh3>(given);
                     read[i] = copy;
                 }
             }
-            bool refuse = found.Count > 0 && DoubledPartsMode == DoubledPartsModes.Refuse;
+            bool refuse = found.Exists(d => d.Parts > 0) && DoubledPartsMode == DoubledPartsModes.Refuse;
             bool done;
             try {
                 if (read != null)
@@ -83,9 +89,10 @@ namespace gs
                 Inputs = given;
             }
             Report.DoubledInputs = found;
+            Report.RepairVolumeNotConfirmed |= done && oneSide && found.Exists(d => d.UnclearSides);
             if (read != null) {
                 var steps = new List<SolidBooleanRouteStep>();
-                foreach (SolidBooleanDoubledInput d in found) {
+                foreach (SolidBooleanDoubledInput d in found.FindAll(x => x.ReadOneSide)) {
                     steps.Add(new SolidBooleanRouteStep { Name = "ReadOneSide", Input = d.Index, Reason = "input " + d.Index + " has " + doubledText(d),
                         Change = "the run uses a copy with the side that faces out of the part" });
                     if (Report.InputTriangles != null && d.Index < Report.InputTriangles.Length)
@@ -122,7 +129,7 @@ namespace gs
 
         static SolidBooleanDoubledInput entryOf(int i, DoubledParts parts, bool oneSide)
         {
-            return new SolidBooleanDoubledInput { Index = i, Parts = parts.Parts, OpenParts = parts.Open, NestedParts = parts.Nested, Triangles = parts.Drop.Count, Volume = parts.Volume, ReadOneSide = oneSide };
+            return new SolidBooleanDoubledInput { Index = i, Parts = parts.Parts, OpenParts = parts.Open, NestedParts = parts.Nested, UnclearSides = parts.Unclear, Triangles = parts.Drop.Count, Volume = parts.Volume, ReadOneSide = oneSide };
         }
 
         static string doubledError(List<SolidBooleanDoubledInput> found)
