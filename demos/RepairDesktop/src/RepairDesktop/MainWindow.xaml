@@ -1,0 +1,153 @@
+<Window x:Class="RepairDesktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:RepairDesktop"
+        Title="geometry3Sharp — Mesh Repair Demo (G4)"
+        Width="1360" Height="860" MinWidth="960" MinHeight="640"
+        AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop"
+        Background="#1E2228" Foreground="#E6EAF0">
+    <Grid Margin="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="240" />
+        </Grid.RowDefinitions>
+
+        <!-- Top Toolbar -->
+        <Border Grid.Row="0" Background="#262B33" CornerRadius="4" Padding="10,8" Margin="0,0,0,6">
+            <DockPanel LastChildFill="False">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <Button x:Name="OpenButton" Content="Open..." Click="OnOpenClick" />
+                    <TextBlock x:Name="FileLabel" Text="Drop STL, OBJ, or 3MF file anywhere on this window"
+                               Margin="12,0,18,0" VerticalAlignment="Center" Foreground="#B8C2D0" FontWeight="SemiBold" />
+                    <TextBlock Text="Mode:" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="#98A4B3" />
+                    <RadioButton x:Name="ModeRobust" Content="MeshRobustRepair" IsChecked="True"
+                                 VerticalAlignment="Center" Margin="0,0,10,0" Foreground="#E6EAF0" />
+                    <RadioButton x:Name="ModePrintPrep" Content="PrintPrep"
+                                 VerticalAlignment="Center" Margin="0,0,14,0" Foreground="#E6EAF0" />
+                    <CheckBox x:Name="MeasureVolumeCheck" Content="Volume IoU" IsChecked="True"
+                              VerticalAlignment="Center" Margin="0,0,10,0" Foreground="#E6EAF0" />
+                    <CheckBox x:Name="MeasureLostAreaCheck" Content="Mark lost tris" IsChecked="True"
+                              VerticalAlignment="Center" Foreground="#E6EAF0" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <Button x:Name="RepairButton" Content="Repair" Click="OnRepairClick" IsEnabled="False" FontWeight="SemiBold" />
+                    <Button x:Name="CancelButton" Content="Cancel" Click="OnCancelClick" IsEnabled="False" />
+                    <Button x:Name="SaveButton" Content="Save 3MF..." Click="OnSaveClick" IsEnabled="False" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Live Stage / Progress Bar (window stays usable while running) -->
+        <Border Grid.Row="1" Background="#262B33" CornerRadius="4" Padding="10,6" Margin="0,0,0,6">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="220" />
+                    <ColumnDefinition Width="90" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="StageLabel" Text="Ready. Drop an STL, OBJ, or 3MF file to inspect and repair."
+                           VerticalAlignment="Center" Foreground="#C8D2DF" TextTrimming="CharacterEllipsis" />
+                <ProgressBar x:Name="ProgressBar" Grid.Column="1" Height="12" Margin="12,0"
+                             IsIndeterminate="False" Minimum="0" Maximum="100" Value="0" />
+                <TextBlock x:Name="ElapsedLabel" Grid.Column="2" Text="0.0 s"
+                           HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#98A4B3" />
+            </Grid>
+        </Border>
+
+        <!-- Verdict Banner (never green for refused or marked results) -->
+        <Border x:Name="VerdictBanner" Grid.Row="2" Background="#303640" CornerRadius="4" Padding="12,8" Margin="0,0,0,6">
+            <DockPanel>
+                <TextBlock x:Name="VerdictBadge" DockPanel.Dock="Left" Text="IDLE"
+                           FontWeight="Bold" FontSize="13" Margin="0,0,12,0" VerticalAlignment="Center" />
+                <TextBlock x:Name="VerdictText" Text="No model loaded."
+                           VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#E6EAF0" />
+            </DockPanel>
+        </Border>
+
+        <!-- Before / After 3D Viewports -->
+        <Grid Grid.Row="3" Margin="0,0,0,6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Background="#262B33" CornerRadius="4" Padding="6">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="2,0,2,4">
+                        <TextBlock Text="BEFORE (input)" FontWeight="SemiBold" Foreground="#C8D2DF" />
+                        <TextBlock x:Name="BeforeOverlayNote" DockPanel.Dock="Right" Text="" Foreground="#98A4B3" FontSize="11" />
+                    </DockPanel>
+                    <local:MeshViewport x:Name="BeforeViewport" />
+                </DockPanel>
+            </Border>
+
+            <Border Grid.Column="2" Background="#262B33" CornerRadius="4" Padding="6">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="2,0,2,4">
+                        <TextBlock Text="AFTER (result)" FontWeight="SemiBold" Foreground="#C8D2DF" />
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <TextBlock x:Name="AfterOverlayNote" Text="" Foreground="#98A4B3" FontSize="11" Margin="0,0,10,0" VerticalAlignment="Center" />
+                            <CheckBox x:Name="SyncCameraCheck" Content="Sync camera" IsChecked="True"
+                                      Foreground="#B8C2D0" FontSize="11" Margin="0,0,8,0" />
+                            <Button Content="Reset view" Click="OnResetViewClick" Padding="6,1" MinWidth="60" FontSize="11" />
+                        </StackPanel>
+                    </DockPanel>
+                    <local:MeshViewport x:Name="AfterViewport" />
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- Bottom Report & Defect Legend -->
+        <Border Grid.Row="4" Background="#262B33" CornerRadius="4" Padding="10,8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.25*" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="1.1*" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="1*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Column 0: Before vs After Metrics -->
+                <DockPanel Grid.Column="0">
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
+                        <TextBlock Text="DEFECTS &amp; VOLUME" FontWeight="Bold" FontSize="11" Foreground="#98A4B3" Margin="0,0,12,0" />
+                        <CheckBox x:Name="ToggleOpen" Content="Open" IsChecked="True" Click="OnOverlayToggle" Foreground="#F06060" FontSize="11" Margin="0,0,6,0" />
+                        <CheckBox x:Name="ToggleCrossings" Content="Crossings" IsChecked="True" Click="OnOverlayToggle" Foreground="#E060E0" FontSize="11" Margin="0,0,6,0" />
+                        <CheckBox x:Name="ToggleInsideOut" Content="Inside-out" IsChecked="True" Click="OnOverlayToggle" Foreground="#F09840" FontSize="11" Margin="0,0,6,0" />
+                        <CheckBox x:Name="ToggleLost" Content="Lost" IsChecked="True" Click="OnOverlayToggle" Foreground="#F5C830" FontSize="11" />
+                    </StackPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <TextBox x:Name="MetricsBox" IsReadOnly="True" BorderThickness="0"
+                                 Background="#1C2026" Foreground="#DCE3EC" FontFamily="Consolas" FontSize="12"
+                                 Padding="8" TextWrapping="NoWrap" VerticalAlignment="Stretch" />
+                    </ScrollViewer>
+                </DockPanel>
+
+                <!-- Column 2: Refusals, Marks & Reasons -->
+                <DockPanel Grid.Column="2">
+                    <TextBlock DockPanel.Dock="Top" Text="REFUSALS, LOSSES &amp; MARKS" FontWeight="Bold" FontSize="11" Foreground="#98A4B3" Margin="0,0,0,6" />
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <TextBox x:Name="ReasonsBox" IsReadOnly="True" BorderThickness="0"
+                                 Background="#1C2026" Foreground="#DCE3EC" FontFamily="Consolas" FontSize="12"
+                                 Padding="8" TextWrapping="Wrap" VerticalAlignment="Stretch" />
+                    </ScrollViewer>
+                </DockPanel>
+
+                <!-- Column 4: Phase Timings & Log -->
+                <DockPanel Grid.Column="4">
+                    <TextBlock DockPanel.Dock="Top" Text="PHASES &amp; NOTES" FontWeight="Bold" FontSize="11" Foreground="#98A4B3" Margin="0,0,0,6" />
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <TextBox x:Name="PhasesBox" IsReadOnly="True" BorderThickness="0"
+                                 Background="#1C2026" Foreground="#DCE3EC" FontFamily="Consolas" FontSize="12"
+                                 Padding="8" TextWrapping="Wrap" VerticalAlignment="Stretch" />
+                    </ScrollViewer>
+                </DockPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
