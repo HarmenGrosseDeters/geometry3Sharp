@@ -79,7 +79,7 @@ namespace g3 {
         }
 
         /// <summary>
-        /// status: the volume of the closed components after the passes so far, divided by that before the first one (cavities count negative; #3454). A by-product of
+        /// status: the volume of the closed components after the passes so far, divided by that before the first one (cavities count negative). A by-product of
         /// RejectInvertingPasses, so it takes no extra time. Passes that were undone and changes of the mesh by the caller between two passes do not count, a
         /// cancelled pass is not measured. NaN before the first pass (or if CheckedPasses took every pass back), without a closed component that has a volume, if the volumes of the components cancel (opposite orientations), and with RejectInvertingPasses off.
         /// It is one number for the whole mesh: a small part that is lost beside a large one hardly changes it (RemeshLoss and GuardedRemesh compare each part).

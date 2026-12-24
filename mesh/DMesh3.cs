@@ -309,7 +309,7 @@ namespace g3
         /// <summary>
         /// Copy IMesh into this mesh. Currently always compacts.
         /// [TODO] if we get dense hint, we could be smarter w/ vertex map, etc
-        /// A triangle that would give a vertex more than 32,766 triangles (its count is a short, #1684) is not appended: AppendTriangle refuses it, and this copy,
+        /// A triangle that would give a vertex more than 32,766 triangles (its count is a short) is not appended: AppendTriangle refuses it, and this copy,
         /// like the other loops that append triangles one by one, does not report that (the result then has fewer triangles than the source).
         /// </summary>
         public CompactInfo Copy(IMesh copy, MeshHints hints, bool bNormals = true, bool bColors = true, bool bUVs = true)
@@ -1189,7 +1189,7 @@ namespace g3
         /// <summary>
         /// A vertex count is a short (the count of RefCountVector, part of the 1.0.324 API: 1 for the vertex and 1 for each triangle at it), so a vertex has
         /// at most 32,766 triangles. True if the count of vertex vid can take <paramref name="add"/> more without passing short.MaxValue (it would wrap, and the vertex
-        /// would no longer be one: #1684). The operations that add triangles to a vertex check it before they change anything and refuse (MeshResult
+        /// would no longer be one). The operations that add triangles to a vertex check it before they change anything and refuse (MeshResult
         /// Failed_HitValenceLimit, InvalidID from AppendTriangle).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1283,7 +1283,7 @@ namespace g3
 
 
         /// <summary>
-        /// Insert triangle at given index, assuming it is unused. Returns Failed_HitValenceLimit if a vertex would get more than 32,766 triangles (its count is a short, #1684): the mesh is then unchanged.
+        /// Insert triangle at given index, assuming it is unused. Returns Failed_HitValenceLimit if a vertex would get more than 32,766 triangles (its count is a short): the mesh is then unchanged.
         ///
         /// If bUnsafe, we use fast id allocation that does not update free list.
         /// You should only be using this between BeginUnsafeTrianglesInsert() / EndUnsafeTrianglesInsert() calls
@@ -2522,7 +2522,7 @@ namespace g3
         /// assumes that we have initialized vertices, triangles, and edges buffers,
         /// and edges refcounts. Discards old derived topology and rebuilds vertex and tri refcounts,
         /// triangle edges and vertex edges. Vertices that were live stay live, also without edges.
-        /// Throws InvalidOperationException, before it changes anything, if a vertex would get more than 32,766 triangles (its count is a short, #1684).
+        /// Throws InvalidOperationException, before it changes anything, if a vertex would get more than 32,766 triangles (its count is a short).
         /// </summary>
         public void RebuildFromEdgeRefcounts()
         {

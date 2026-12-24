@@ -7,7 +7,7 @@ namespace g3
 {
     /// <summary>
     /// Four BigInteger operands of a plane side (the plane A, B, C, D of a triangle, or the point X, Y, Z, W of a piece
-    /// centroid) loaded into sign-magnitude limbs once (#1047): ExactLimbSigns.PlaneSide loads its eight operands on every
+    /// centroid) loaded into sign-magnitude limbs once: ExactLimbSigns.PlaneSide loads its eight operands on every
     /// call (limbs_of and load, about two thirds of the call's time on nearly coincident layers), and the same plane meets many
     /// centroids and the same centroid many planes. The limbs are those that ExactLimbSigns.PlaneSide would load, each value
     /// at the same width (limbs_of), and PreparedLimbs.PlaneSide runs the same FixedArith operations in the same order on them,
@@ -91,7 +91,7 @@ namespace g3
 
         /// <summary>
         /// Exact unreduced centroid (a.X w_b w_c + b.X w_a w_c + c.X w_a w_b, ..., 3 w_a w_b w_c) of three fixed-width
-        /// points (each with W &gt; 0) directly into PreparedLimbs on stack limbs (#1047): bit-identical integers to
+        /// points (each with W &gt; 0) directly into PreparedLimbs on stack limbs: bit-identical integers to
         /// centroid_point(ot, false), allocating no BigIntegers on .NET. Returns null if any point has W &lt;= 0.
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
