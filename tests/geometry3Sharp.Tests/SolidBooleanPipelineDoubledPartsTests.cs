@@ -389,6 +389,22 @@ namespace geometry3Sharp.Tests
             bool Ring(int i) => i >= 1 && i <= 3;
         }
 
+        [Theory]
+        [InlineData(0.3)]
+        [InlineData(0.8)]
+        [InlineData(0.97)]
+        public void APartThatLooksOutOfAnotherSolid_IsRead(double inside)
+        {
+            // a plain box [0, 3]^3 and a doubled one of 2 x 1 x 1, of which this share lies in it
+            double x = 3 - 2 * inside;
+            DMesh3 file = Join(Box(0, 0, 0, 3, 3, 3), BothSides(Box(x, 1, 1, x + 2, 2, 2)));
+            foreach (bool repair in new[] { false, true }) {
+                SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, repair ? Modes.Report : Modes.ReadOneSide, repair);
+                AssertSolid(p, 27 + 2 * (1 - inside) + 1, 1e-9);
+                Assert.Equal(1, p.Report.DoubledInputs[0].Parts);
+            }
+        }
+
         [Fact]
         public void SolidsThatTouch_AreOneBody()
         {
