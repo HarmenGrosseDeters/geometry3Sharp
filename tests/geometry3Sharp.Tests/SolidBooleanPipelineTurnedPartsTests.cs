@@ -303,6 +303,51 @@ namespace geometry3Sharp.Tests
             Assert.False(Run(Join(body, deep), Box(50, 50, 50, 51, 51, 51), Ops.Union, false).Report.RepairVolumeNotConfirmed);
         }
 
+        [Theory]
+        [InlineData(0.93)] [InlineData(0.97)] [InlineData(0.99)]
+        public void APartWithAShortEndOutside_IsMarked_AndTheOthersAreTurned(double share)
+        {
+            // a rod of 3 with this share in the body: the points in it do not find the end, and the boolean loses it with a dent in the body
+            DMesh3 body = Box(0, 0, 0, 4, 4, 4), rod = Reversed(Box(4 - 3 * share, 1.5, 1.5, 7 - 3 * share, 2.5, 2.5));
+            AssertVolume(64 - 3 * share, true, Join(body, rod));
+            AssertVolume(64 - 3 * share + 1, true, Join(body, rod, Reversed(Box(10, 0, 0, 11, 1, 1))), true);
+            Turned.Find(Join(body, rod), out _, out int unclear, out int between);
+            Assert.Equal((1, 1), (unclear, between));
+            foreach (Similarity s in Similarity.All()) {
+                Turned.Find(Invariance.Transformed(Join(body, rod), s), out _, out unclear, out between);
+                Assert.Equal((1, 1), (unclear, between));
+            }
+            // wholly in the body: a hollow space
+            AssertVolume(64 - 3, false, Join(body, Reversed(Box(0.5, 1.5, 1.5, 3.5, 2.5, 2.5))));
+            // also a thin one close to the skin (a step into it can end outside of the body)
+            Turned.Find(Join(body, Reversed(Box(1, 1, 3.9998, 3, 3, 3.9999))), out _, out unclear, out _);
+            Assert.Equal(0, unclear);
+        }
+
+        [Fact]
+        public void AnUnclearPart_NotInTheOthers_InARepairedFile_IsNotMarked()
+        {
+            // an open part that is inside out, and a closed one over it (one would cancel the other), away from the body: the file is refused as open and repaired
+            DMesh3 a = Join(Box(0, 0, 0, 4, 4, 4), Reversed(Box(6, 0, 0, 9, 3, 3)), Box(7, 1, 1, 7.2, 1.2, 1.2));
+            Assert.Null(Turned.Find(a, out _, out int unclear, out int between));
+            Assert.Equal((1, 0), (unclear, between));
+            SolidBooleanPipeline p = Run(a, Box(50, 50, 50, 51, 51, 51), Ops.Union, true);
+            Assert.Equal(PS.Success, p.Status);
+            Assert.NotEmpty(p.Report.RepairedInputs);
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        [Fact]
+        public void APlateWithoutAPointBetweenItsSides_IsUnclear()
+        {
+            // a plate as thick as the distance of two numbers at its place: no point lies between its two sides
+            DMesh3 sliver = Reversed(Box(1e6, 0, 0, 1e6 + 1, 1, 1e-8));
+            MeshTransforms.Translate(sliver, new Vector3d(0, 0, 1e8));
+            DMesh3 file = Join(Box(0, 0, 0, 4, 4, 4), sliver);
+            Turned.Find(file, out _, out int unclear, out int _);
+            Assert.Equal(1, unclear);
+        }
+
         [Fact]
         public void ASolidInAHollowSpace_AndAnInsideOutHollowPart_AreLeftToTheRepair()
         {
