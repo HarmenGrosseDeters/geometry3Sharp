@@ -113,7 +113,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(clean.TriangleCount, r.Mesh.TriangleCount);
             Assert.True(Vertices(clean).SetEquals(Vertices(r.Mesh)));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
-            var reported = new MeshRobustRepair(Union(clean, WithHole(Sphere(8, 0.5, 5)))) { SolidifyResolution = 32 };
+            var reported = new MeshRobustRepair(Union(clean, WithHole(Sphere(8, 0.5, 5)))) { SolidifyResolution = 32, NoCompletion = true };
             reported.PassThroughTestHook = r.PassThroughTestHook;
             Assert.False(reported.Apply());
             Assert.Equal(MeshRobustRepair.LostFarOpenPart, reported.ResultReason);
