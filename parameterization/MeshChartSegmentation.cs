@@ -163,8 +163,14 @@ namespace g3
             maxAngleDeg = 0;
             bool final = from != null;      // a saved state is at its chart limit: only the converging is left
             var work = new GrowWork(n, n >= BucketQueueFrom);
+            // large meshes: a new chart regrows only the split chart and its neighbours (local, #3452)
+            LocalGrowth regions = n >= LocalFrom ? new LocalGrowth(n) : null;
+            List<int> near = null;
+            int lastFull = 0;
             while (true) {
-                for (int iter = 0; iter < (final ? Math.Max(1, lloydIterations) : 1); ++iter) {
+                if (near != null)
+                    regions.Regrow(near, seeds, pN, pC, nbr, labels, cost, work, nrm, cen, area, minArea, sliverArea);
+                else for (int iter = 0; iter < (final ? Math.Max(1, lloydIterations) : 1); ++iter) {
                     grow(seeds, nbr, labels, cost, work);
                     // update the proxies, then the seeds (triangle of least cost in each chart)
                     int K = seeds.Count;
@@ -186,12 +192,18 @@ namespace g3
                         if (c < bestCost[labels[t]]) { bestCost[labels[t]] = c; seeds[labels[t]] = t; }
                     }
                 }
-                grow(seeds, nbr, labels, cost, work);
+                if (near == null) {
+                    grow(seeds, nbr, labels, cost, work);
+                    lastFull = seeds.Count;
+                    if (regions != null) regions.Stale = true;
+                }
 
                 // worst triangle: largest normal deviation (ties, eg in a flat chart: farthest from the seed);
                 // slivers (eg from marching cubes) have arbitrary normals and do not count
                 // (and are never seeds: a chart seeded at a cap keeps a zero normal and stays a single cap)
                 int worst = -1; double worstAngle = -1, worstDist = -1;
+                if (near != null)
+                    regions.Worst(out worst, out worstAngle, out worstDist);
                 for (int pass = 0; pass < 2 && worst < 0; ++pass)
                     for (int t = 0; t < n; ++t) {
                         if (pass == 0 && area[t] < sliverArea) continue;
@@ -212,6 +224,7 @@ namespace g3
                 bool canAdd = seeds.Count < maxCharts && (forced || !seeds.Contains(worst)) && !(seeds.Count >= minCharts && worstAngle < 1e-6);
                 if (!needMore || !canAdd) {
                     if (final) break;
+                    near = null;
                     final = true;     // converge, then check again
                     continue;
                 }
@@ -226,10 +239,128 @@ namespace g3
                             if (dist > far && !seeds.Contains(t)) { far = dist; worst = t; }
                         }
                 }
+                near = null;
+                if (regions != null && worstAngle >= 1e-3 && seeds.Count >= LocalCharts && 4 * (seeds.Count + 1) < 5 * lastFull)
+                    near = regions.Around(labels[worst], seeds, nbr, labels, nrm, cen, area, sliverArea);
                 seeds.Add(worst);
                 pN.Add(nrm[worst]); pC.Add(cen[worst]);
             }
             return seeds.Count;
+        }
+
+        // from this many triangles and charts on, a new chart regrows only the charts around the one it splits; all
+        // charts are regrown when their number has grown by a quarter, and in the final converging
+        internal const int LocalFrom = 50000, LocalCharts = 16;
+
+        // the triangles and the worst triangle of each chart, kept up to date over local passes
+        sealed class LocalGrowth
+        {
+            internal bool Stale = true;
+            readonly List<List<int>> members = new List<List<int>>();
+            readonly List<int> worstTri = new List<int>();
+            readonly List<double> worstAngle = new List<double>(), worstDist = new List<double>();
+            readonly int[] released;
+
+            internal LocalGrowth(int n) { released = new int[n]; }
+
+            // the charts to regrow when chart c is split: c, its neighbours and the new one
+            internal List<int> Around(int c, List<int> seeds, int[][] nbr, int[] labels, Vector3d[] nrm, Vector3d[] cen, double[] area, double sliverArea)
+            {
+                if (Stale) {
+                    members.Clear(); worstTri.Clear(); worstAngle.Clear(); worstDist.Clear();
+                    for (int k = 0; k < seeds.Count; ++k) add();
+                    for (int t = 0; t < labels.Length; ++t) members[labels[t]].Add(t);
+                    rescan = true;
+                    Stale = false;
+                }
+                var set = new HashSet<int> { c };
+                foreach (int t in members[c])
+                    foreach (int m in nbr[t]) set.Add(labels[m]);
+                var near = new List<int>(set);
+                near.Sort();
+                near.Add(seeds.Count);
+                add();
+                return near;
+            }
+
+            bool rescan;
+
+            void add() { members.Add(new List<int>()); worstTri.Add(-1); worstAngle.Add(-1); worstDist.Add(-1); }
+
+            internal void Regrow(List<int> near, List<int> seeds, List<Vector3d> pN, List<Vector3d> pC, int[][] nbr, int[] labels,
+                Func<int, int, double> cost, GrowWork work, Vector3d[] nrm, Vector3d[] cen, double[] area, double minArea, double sliverArea)
+            {
+                int count = 0;
+                foreach (int k in near) {
+                    foreach (int t in members[k]) released[count++] = t;
+                    members[k].Clear();
+                }
+                flood(count, near, seeds, nbr, labels, cost, work);
+                var sumN = new Vector3d[seeds.Count]; var sumC = new Vector3d[seeds.Count]; var sumA = new double[seeds.Count];
+                for (int i = 0; i < count; ++i) {
+                    int t = released[i], k = labels[t];
+                    double w = Math.Max(area[t], minArea);
+                    sumN[k] += w * nrm[t]; sumC[k] += w * cen[t]; sumA[k] += w;
+                }
+                foreach (int k in near) {
+                    double l = sumN[k].Length;
+                    pN[k] = l > 0 ? sumN[k] / l : pN[k];
+                    pC[k] = sumC[k] / sumA[k];
+                }
+                var best = new double[seeds.Count];
+                foreach (int k in near) best[k] = double.PositiveInfinity;
+                for (int i = 0; i < count; ++i) {
+                    int t = released[i], k = labels[t];
+                    double c = cost(t, k) / Math.Max(area[t], minArea);
+                    if (c < best[k]) { best[k] = c; seeds[k] = t; }
+                }
+                flood(count, near, seeds, nbr, labels, cost, work);
+                for (int i = 0; i < count; ++i) members[labels[released[i]]].Add(released[i]);
+                if (rescan) {
+                    rescan = false;
+                    for (int k = 0; k < seeds.Count; ++k) scan(k, seeds, pN, nrm, cen, area, sliverArea);
+                } else
+                    foreach (int k in near) scan(k, seeds, pN, nrm, cen, area, sliverArea);
+            }
+
+            void flood(int count, List<int> near, List<int> seeds, int[][] nbr, int[] labels, Func<int, int, double> cost, GrowWork work)
+            {
+                for (int i = 0; i < count; ++i) { labels[released[i]] = -1; work.Chart[released[i]] = -1; }
+                foreach (int k in near) labels[seeds[k]] = k;
+                foreach (int k in near)
+                    foreach (int m in nbr[seeds[k]])
+                        if (labels[m] < 0) push(work, cost(m, k), m, k);
+                double c; int t0, k0;
+                while (work.Queue.Pop(out c, out t0, out k0)) {
+                    if (labels[t0] >= 0) continue;
+                    labels[t0] = k0;
+                    foreach (int m in nbr[t0])
+                        if (labels[m] < 0 && work.Chart[m] != k0) push(work, cost(m, k0), m, k0);
+                }
+            }
+
+            void scan(int k, List<int> seeds, List<Vector3d> pN, Vector3d[] nrm, Vector3d[] cen, double[] area, double sliverArea)
+            {
+                worstTri[k] = -1; worstAngle[k] = -1; worstDist[k] = -1;
+                foreach (int t in members[k]) {
+                    if (area[t] < sliverArea) continue;
+                    double ang = nrm[t].LengthSquared > 0 ? Vector3d.AngleD(nrm[t], pN[k]) : 0;
+                    if (!MathUtil.IsFinite(ang)) ang = 0;
+                    double dist = (cen[t] - cen[seeds[k]]).LengthSquared;
+                    if (ang > worstAngle[k] + 1e-9 || (Math.Abs(ang - worstAngle[k]) <= 1e-9 && dist > worstDist[k])) {
+                        worstTri[k] = t; worstAngle[k] = ang; worstDist[k] = dist;
+                    }
+                }
+            }
+
+            internal void Worst(out int worst, out double angle, out double distance)
+            {
+                worst = -1; angle = -1; distance = -1;
+                for (int k = 0; k < worstTri.Count; ++k)
+                    if (worstAngle[k] > angle + 1e-9 || (Math.Abs(worstAngle[k] - angle) <= 1e-9 && worstDist[k] > distance)) {
+                        worst = worstTri[k]; angle = worstAngle[k]; distance = worstDist[k];
+                    }
+            }
         }
 
         // flood from the seeds in order of cost; each triangle joins the chart that reaches it first
