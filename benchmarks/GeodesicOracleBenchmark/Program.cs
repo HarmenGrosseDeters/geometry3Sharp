@@ -1,11 +1,11 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 // Width of the certified geodesic enclosure of ExactMeshGeodesicDistance (internal) on procedural grids, its time and
-// window count (#1058, docs/design/GEODESICS.md sections 6b, 6d). No mesh files. Set G3_FLAT_EMITS=1 for the S1 behaviour
+// window count (#1058, docs/design/GEODESICS_PROOFS.md A.5, A.6). No mesh files. Set G3_FLAT_EMITS=1 for the S1 behaviour
 // (flat vertices emit) to compare with A7'.
-//   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- reach      the reach meshes of GEODESICS.md 6b
+//   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- reach      the reach meshes
 //   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- sweep      domes and saddles over a curvature sweep
 //   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- path 101,201   TracePath of the public class: the exact paths to about 2000 vertices (time, points, length against distance)
-//   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- poly 101,201,317   the public PolyhedralGeodesicDistance (docs/design/GEODESICS.md 6e): time, windows, memory; no oracle
+//   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- poly 101,201,317   the public PolyhedralGeodesicDistance (docs/design/GEODESICS.md): time, windows, memory; no oracle
 //   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- thin-strip   540 procedural runs and a result digest
 //   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- agree 81,101   the saddle against the oracle, the check of the Nightly test (#2234)
 using System;
@@ -45,7 +45,7 @@ static class Program
     static double Terrain(double x, double y) => 3 * Math.Sin(x / 7 + 1) * Math.Sin(y / 5) + 0.8 * Math.Sin(x * 1.3) * Math.Cos(y * 1.1);
     static readonly double RidgeSlope = Math.Tan(75 * Math.PI / 180);
     static double Ridge(double x) => RidgeSlope * Math.Max(0, 2.5 - Math.Abs(x));
-    // slope 4: the vertices of the slope planes and of the folds are exactly flat in doubles (A7', GEODESICS.md 6d)
+    // slope 4: the vertices of the slope planes and of the folds are exactly flat in doubles (A7', GEODESICS_PROOFS.md A.6)
     static double Ridge4(double x) => 4 * Math.Max(0, 2.5 - Math.Abs(x));
 
     // one Compute: status, seconds, windows and the largest (Upper - Lower) / Lower over the vertices other than the source
