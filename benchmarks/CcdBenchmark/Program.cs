@@ -1,5 +1,6 @@
 // Benchmark of ContinuousCollision and MeshSweepCollision (docs/design/CCD.md).
 //   dotnet run -c Release -- synthetic            random and near-contact queries (filter vs interval path), sphere sweeps
+//   dotnet run -c Release -- blade                a blade of 16 triangles against a sphere of 192 to 9,408, one short step
 //   dotnet run -c Release -- passing              two spheres that pass or meet on a way of 50 diameters (first contact)
 //   dotnet run -c Release -- sample <dir> [ms]    the Apache-2.0 sample of the ToI dataset, fetched by fetch_sample.sh
 //                                                 (false negatives, false positives, time per query against the ground truth)
@@ -18,9 +19,10 @@ static class Program
         if (args.Length >= 1 && args[0] == "synthetic") { Synthetic(); return 0; }
         if (args.Length >= 1 && args[0] == "exact") { Exact(); return 0; }
         if (args.Length >= 1 && args[0] == "passing") return Passing(args.Skip(1).Select(int.Parse).ToArray());
+        if (args.Length >= 1 && args[0] == "blade") return Blade();
         if (args.Length >= 2 && args[0] == "sweep") return Sweep(args[1], args.Length >= 3 ? double.Parse(args[2], CultureInfo.InvariantCulture) : 0);
         if (args.Length >= 2 && args[0] == "sample") return Sample(args[1], args.Length >= 3 ? double.Parse(args[2], CultureInfo.InvariantCulture) : 0);
-        Console.Error.WriteLine("usage: synthetic | exact | passing [edgeVertices ..] | sample <dir> [minSeparation] | sweep <dir> [minSeparation]");
+        Console.Error.WriteLine("usage: synthetic | exact | passing [edgeVertices ..] | blade | sample <dir> [minSeparation] | sweep <dir> [minSeparation]");
         return 2;
     }
 
@@ -277,6 +279,46 @@ static class Program
                     ok &= hit ? s.Status == MeshSweepStatus.Collision && Math.Abs(s.EarliestTimeOfImpact - 0.48) < 0.002 : s.Status == MeshSweepStatus.NoCollision;
                     Console.WriteLine(FormattableString.Invariant($"{a.TriangleCount},{(hit ? "hit" : "miss")},{(parallel ? "parallel" : "serial")},{s.CandidatePairCount},{best:F1},{s.Status},{s.EarliestTimeOfImpact:R}"));
                 }
+        if (ok == false) Console.Error.WriteLine("wrong answer");
+        return ok ? 0 : 1;
+    }
+
+    // a small sweeper against a large part (#3756): the median of single calls, each with a new object, after a warm-up
+    static int Blade()
+    {
+        Console.WriteLine("part_triangles,case,total_us,prepare_us,pairs_us,candidate_pairs,kb_per_call,status,earliest_toi");
+        bool ok = true;
+        foreach (double x in new[] { 0, 0.24 })
+            foreach (int ev in new[] { 5, 8, 15, 29 }) {
+                var blade = new DMesh3();
+                for (int i = 0; i <= 8; ++i) {
+                    blade.AppendVertex(V(x - 0.025, -0.3, 0.9 * i / 8 - 0.45));
+                    blade.AppendVertex(V(x + 0.025, -0.3, 0.9 * i / 8 - 0.45));
+                }
+                for (int i = 0; i < 8; ++i) {
+                    blade.AppendTriangle(2 * i, 2 * i + 1, 2 * i + 3);
+                    blade.AppendTriangle(2 * i, 2 * i + 3, 2 * i + 2);
+                }
+                DMesh3 part = new Sphere3Generator_NormalizedCube() { Radius = 0.2, EdgeVertices = ev }.Generate().MakeDMesh();
+                Vector3d[] endA = blade.Vertices().Select(p => p + V(0, 0.25, 0)).ToArray(), endB = part.Vertices().ToArray();
+                const int calls = 1000;
+                double[] total = new double[calls], prepare = new double[calls], pairs = new double[calls];
+                MeshSweepCollision s = null;
+                long bytes = 0;
+                for (int k = -2000; k < calls; ++k) {
+                    long b0 = GC.GetAllocatedBytesForCurrentThread(), t0 = Stopwatch.GetTimestamp();
+                    s = new MeshSweepCollision(blade, endA, part, endB) { Parallel = false };
+                    s.Compute();
+                    double us = (Stopwatch.GetTimestamp() - t0) * 1e6 / Stopwatch.Frequency;
+                    if (k < 0) continue;
+                    bytes = GC.GetAllocatedBytesForCurrentThread() - b0;
+                    total[k] = us; prepare[k] = 1e6 * s.PrepareSeconds; pairs[k] = 1e6 * s.PairsSeconds;
+                }
+                foreach (double[] t in new[] { total, prepare, pairs }) Array.Sort(t);
+                bool hit = x == 0;
+                ok &= hit ? s.Status == MeshSweepStatus.Collision && s.EarliestTimeOfImpact >= 0.399 && s.EarliestTimeOfImpact < 0.41 : s.Status == MeshSweepStatus.NoCollision;
+                Console.WriteLine(FormattableString.Invariant($"{part.TriangleCount},{(hit ? "hit" : "miss")},{total[calls / 2]:F0},{prepare[calls / 2]:F0},{pairs[calls / 2]:F0},{s.CandidatePairCount},{bytes / 1024},{s.Status},{s.EarliestTimeOfImpact:R}"));
+            }
         if (ok == false) Console.Error.WriteLine("wrong answer");
         return ok ? 0 : 1;
     }
