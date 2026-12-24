@@ -543,6 +543,20 @@ Guarantee: a kept wall leaves the mesh closed, clean and free of self-intersecti
 
 ---
 
+### 7.2 The last attempt: small openings closed first
+
+`MeshRobustRepairClosedRims.cs` (#1786). It runs only when the repair, both readings and the completion have been refused.
+
+*Why it is needed.* For a file with small openings and crossings, the exact resolve of the repaired copy is often right, but the volume check compares it with the file as given, whose winding number is not whole near an opening. It
+refuses, and the grid and the wrap after it lose what is thinner than a cell: thin walls, small hollow spaces.
+
+1. *Rims.* Edges are matched by position. An edge that runs `n` times more often one way than the other needs `n` triangles; the edges that hang together at their corners are one rim.
+2. *Fans.* Each edge of a rim gets its triangles to the mean of the rim's corners. After that every edge is in balance, whatever the shape of the rim, so every winding number is a whole number. The attempt ends if the fans have more than `RimMaxAreaShare` = 0.15 of the area of the surface.
+3. *Resolve.* One exact resolve of the closed mesh, solid where the winding number is not 0. With "greater than 0", small bodies stored inside out vanished without a mark. Turning such parts one by one was tried and dropped: a large part that overlaps many others has no majority that decides its side. Parts thinner than the rounding are dropped then (`DropThinComponents`): a flat sheet with a fan in its plane would else pass as kept. Later rounds resolve what the rounding left.
+4. *Checks.* The solid takes the place of the exact result in one reading of the file as given, so all checks of this section run. `MeshRobustRepairLoss.Share` must be at most `MaxShare` = 0.01. Else all fields and the mesh go back to those of the refusal.
+
+*What it does not do.* Loose sheets enclose nothing and vanish, so a file with more than 1 % of them stays refused. A fan over a rim that is not flat, eg around the corner of a box, cuts the corner off.
+
 ## 8. R2 Cluster split
 
 - `apply_clusters`: if the whole scene fails and the input splits into 2 to 64 clusters (padded boxes, 1e-3 of the diagonals), each cluster is repaired in the scene's working frame and the results are joined. Abort (`ClusterStop`): a cluster fails, overlaps another cluster's box, makes degenerate triangles in the scene, makes an unclean union, or exceeds the work cap.

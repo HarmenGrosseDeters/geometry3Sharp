@@ -54,7 +54,7 @@ namespace gs
                 return false;
             double solidShare = SurfaceInputSolidShare;
             try {
-                ok = wrapped || apply_reported() || (completes && completed(given));
+                ok = wrapped || apply_reported() || (completes && (completed(given) || closed_rims(given)));
             } finally {
                 guardParts = null;
                 farPartInput = null;
@@ -182,7 +182,8 @@ namespace gs
         }
 
         // one exact resolve; its rounding can leave crossings again. null if there are too many of them, if it fails, or for a cancel
-        DMesh3 resolved(DMesh3 m)
+        // (nonzero: solid where the winding number is not 0, not only where it is positive)
+        DMesh3 resolved(DMesh3 m, bool nonzero = false)
         {
             if (CancelF() || (ExactResolveMaxPairs > 0 && MeshRepairMetrics.SelfIntersectionPairsAtMost(m, ExactResolveMaxPairs).Count > ExactResolveMaxPairs))
                 return null;
@@ -192,6 +193,8 @@ namespace gs
                 RoundingMaxPairTests = RoundingMaxPairTests, RoundingPairTestsDefectScale = RoundingPairTestsDefectScale,
                 RoundingPairTestsMaxGrowth = RoundingPairTestsMaxGrowth, RoundingConflictSearch = false, AllowOpenMeshes = true
             };
+            if (nonzero)
+                resolve.WindingPredicate = (w) => w[0] != 0;
             if (resolve.Compute() == false || resolve.Result.TriangleCount == 0)
                 return null;
             // (sheets that only touch have vertices at the same place after the resolve: moved apart, as after the exact resolve of the input)

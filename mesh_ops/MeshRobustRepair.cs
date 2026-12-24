@@ -2263,7 +2263,8 @@ namespace gs
         {
             WrapAlphaEscalation = 1;
             UsedSolidify = SolidifyResolved = false;
-            LostPartsPutBack = 0;
+            LostPartsPutBack = OpenRimsClosed = 0;
+            UsedClosedRims = false;
             WrapMissingVolumeShare = double.NaN;
             ResultReason = "not repaired";
             UsedInput = false;

@@ -169,6 +169,7 @@ namespace gs
             UsedSolidify = c.UsedSolidify;
             SolidifyResolved = c.SolidifyResolved;
             LostPartsPutBack = c.LostPartsPutBack;
+            OpenRimsClosed = c.OpenRimsClosed; UsedClosedRims = c.UsedClosedRims;
             UsedExactResolve = c.UsedExactResolve;
             UsedAlphaWrap = c.UsedAlphaWrap;
             AlphaWrap = c.AlphaWrap;
