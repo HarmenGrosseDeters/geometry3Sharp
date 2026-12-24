@@ -55,35 +55,38 @@ Docs-only changes (only `*.md` files) run `python3 tools/check_docs.py` locally 
 `GeneratedPredicatesTests` checks against the generator, runs CI and the generator tests; `docs/design/DETERMINISM_PROOF.md`,
 whose stage 0 ledger `DeterminismScopeAnalyzerTests` checks against `DeterministicApis.txt`, runs CI and those tests; and so does all
 other Markdown that a test or the tier rule reads (`tools/ci_scope.py` `CI_MARKDOWN`: the `.md` entries of `SHARED`, eg
-`docs/OPERATIONS.md`, and `docs/guides/**`). A change to existing library code, including code in `docs/examples`, runs
-the full list if it touches exact code (the files listed in `.editorconfig`: `math/Exact*`, `math/AdaptivePredicates.cs`,
-`mesh_ops/ExactMesh*` and the exact files they call) or adds or changes a parallel path (`gParallel`, `Parallel.*`, tasks or
-threads); any other library change runs the shorter check: the builds of all targets (net10.0, netstandard2.0, the net48
-test projects), `dotnet pack` (API validation), the tests of the changed areas (`tools/ci_scope.py --quick` selection, `Slow`
-included, `Nightly` excluded) and the builds of the benchmarks whose code changed (net48 with `-p:BenchNet48=true` or
-`-p:OS=Windows_NT`), and `full-ci` runs the rest (owner 2026-12-07). A lane whose PR fails in `full-ci` on something the
-shorter check would have caught counts as overloaded (AGENT_WORKFLOW.md section 8); after two such rounds within a week it
-runs the full list for every PR for the next week. A change to tools, tests or new files only runs the filtered tests of the changed areas, the builds of
-all targets (net10.0, netstandard2.0, the net48 test projects) and `dotnet pack` (API validation); GitHub CI runs the
-rest. One PR per feature, as clean commits, not stacked sub-step PRs; hand-applied mutants for exact
+`docs/OPERATIONS.md`, and `docs/guides/**`). Before any other push, run the tests of the changed classes and of the classes that call them, not the whole suite
+(owner 2026-12-24). This is the only rule on which tests to run before a push; other files point here. `tools/ci_scope.py`
+works out the selection (run it on the committed branch; the `[ -n ]` guard matters, an empty filter runs everything):
+
+```
+f=$(git diff --name-only origin/master...HEAD | python3 tools/ci_scope.py --quick | sed -n 's/^filter=//p' | sed 's/Category!=Slow&//')
+[ -n "$f" ] && dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --filter "$f"
+```
+
+Add by name a calling class it missed (it follows callers one level, and not for a type that many files use). A change to
+`tools/g3cli`, an add-on or a tool also runs the tests of that project or tool. Also run `python3 tools/check_docs.py`, the
+builds of all targets (net10.0, netstandard2.0, the net48 test projects), `dotnet pack` (API validation) and the builds of
+the benchmarks whose code changed (net48 with `-p:BenchNet48=true` or `-p:OS=Windows_NT`). The complete suite runs in
+`full-ci` or the merge batch, never by hand for a PR; that holds for exact code and parallel paths too. A lane whose PR
+fails in `full-ci` on something these checks would have caught counts as overloaded (AGENT_WORKFLOW.md section 8).
+
+One PR per feature, as clean commits, not stacked sub-step PRs; hand-applied mutants for exact
 code (no mutation tool: Stryker was retired 2026-12-07, below); an upper-bound check before any performance spike; and before designing an
 optimization or algorithm, a search of the library for existing building blocks and a literature check
 ([AGENT_WORKFLOW.md](docs/AGENT_WORKFLOW.md) sections 2, 3 and 8); and a short prior-art check before options go to the owner
 or when a finding hits a fundamental limit (section 2).
 
-Run the steps of `.github/workflows/ci.yml` locally:
+The other checks, as in `.github/workflows/ci.yml` (packs and package smoke tests only if packaging changed):
 
 ```
-dotnet test tests/geometry3Sharp.Tests -c Release
-dotnet test tests/g3cli.Tests -c Release
 dotnet pack geometry3Sharp_netstandard.csproj -c Release -o <dir> -p:Version=1.0.0-ci.1
 dotnet run --project tests/PackageSmokeTest -c Release -p:G3PackageVersion=1.0.0-ci.1 -p:G3PackageSource=<dir> -- <dir>/geometry3Sharp.Robust.1.0.0-ci.1.nupkg
 dotnet build tests/geometry3Sharp.Tests -c Release -f net48 -p:TestNet48=true
-dotnet test tests/geometry3Sharp.Clipper2.Tests -c Release
 dotnet pack addons/geometry3Sharp.Clipper2/geometry3Sharp.Clipper2.csproj -c Release -o <dir> -p:Version=1.0.0-ci.1
 dotnet run --project tests/Clipper2PackageSmokeTest -c Release -p:G3PackageVersion=1.0.0-ci.1 -p:G3PackageSource=<dir> -- <dir>/geometry3Sharp.Clipper2.1.0.0-ci.1.nupkg
 dotnet build tests/geometry3Sharp.Clipper2.Tests -c Release -f net48 -p:TestNet48=true
-dotnet build benchmarks/<each>/<each>.csproj -c Release
+dotnet build benchmarks/<changed>/<changed>.csproj -c Release
 dotnet build tools/PredicateCompiler -c Release
 ```
 
@@ -115,8 +118,7 @@ after the local checks; collect review fixes into one push; do not push while th
 it showed.
 
 Draft PRs and spikes: before a push, build the library for all targets (net10.0, netstandard2.0) and the net48 test
-project, and run the tests of the changed areas (`dotnet test --filter ...`). Before the PR is marked ready for review it
-runs the check its change needs (the full list or the shorter check, "Before every push" above); on GitHub the full matrix
+project, and run the affected tests ("Before every push" above). On GitHub the full matrix
 runs only with the label `full-ci` (below; a draft has no CI). Do not start `ci.yml` by hand instead of the local check; the
 coordinator sets `full-ci`.
 
