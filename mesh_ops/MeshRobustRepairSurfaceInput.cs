@@ -13,7 +13,7 @@ namespace gs
             None,
             /// <summary> files that are mostly surfaces without thickness (a stage set, a room, a scanned terrain; see SurfaceInputSolidShare), before any repair </summary>
             SurfaceFiles,
-            /// <summary> these, and every file that the repair refuses, or whose result has lost surface (ResultLosses), after the repair </summary>
+            /// <summary> these, and every file that the repair refuses, or whose result has lost surface or a body (OuterSurface, OpenSurface or Body in ResultLosses, measured for this also without MarkLostSurface), after the repair </summary>
             SurfaceFilesAndFailures
         }
         /// <summary>
@@ -24,6 +24,8 @@ namespace gs
         /// why the wrap was taken: do not take the result for the solid of the file, eg for its volume or in an exact boolean.
         /// A repair that ends clean and unmarked stays, bit for bit, as does the outcome where the wrap is not clean, or where the parts lie so far apart that alpha, a share of the whole scene, is
         /// large against them. A cancelled repair is not wrapped.
+        /// Of the settings of the alpha wrap fallback only SimplifyAlphaWrap, WrapMaxThreads and the budget (WrapMaxEstimatedTriangles) apply. Filled hollow spaces are not counted (HollowSpacesFilled 0), and
+        /// ResultVolumeIoU is NaN. Time (wrap and simplification, 4 cores): 11 to 14 s on typical web files of 1,000 to 400,000 triangles, up to 85 s; it goes with area / alpha^2, not with the triangles.
         /// </summary>
         public InputWraps WrapInput = InputWraps.None;
         /// <summary> WrapInput: why the result is a wrap of the file as given: InputWrapSurfaceFile, InputWrapLostSurface, or the ResultReason of the refused repair. "" if it is none </summary>
@@ -44,6 +46,8 @@ namespace gs
         /// <summary> WrapInput: how far the result lies outside the surfaces of the input, in its units (the offset of the wrap; around a single sheet up to 1.5 times as far at some spots, and where surfaces meet or lie close, and the wrap bridges the corner or the gap, up to about 4 times); 0 if the result is no such wrap </summary>
         public double UsedSurfaceThickness { get; private set; }
 
+        bool inputWrapFailed;
+
         // WrapInput, in the working frame, before any repair: true with the wrap in Mesh. false: not such a file, no clean wrap, or cancelled
         bool wrap_surface_input()
         {
@@ -55,8 +59,10 @@ namespace gs
             if (!(share < SurfaceInputMaxSolidShare) || CancelF())
                 return false;
             MeshRobustRepair wrap = wrap_as_given(given);
-            if (wrap == null)
+            if (wrap == null) {
+                inputWrapFailed = true;     // (the same wrap again after the repair would end the same)
                 return false;
+            }
             take_input_wrap(wrap, given, InputWrapSurfaceFile);
             return true;
         }
@@ -64,7 +70,8 @@ namespace gs
         // WrapInput = SurfaceFilesAndFailures, after the repair and the attempts of RepairLostSurface: true with the wrap in Mesh, else nothing has changed
         bool wrap_failed_input(DMesh3 given, bool repaired)
         {
-            if ((repaired && ResultLosses == Losses.None) || given.TriangleCount == 0 || CancelF())
+            // (NarrowSpace alone is no lost surface, and a wrap would not open it)
+            if ((repaired && (ResultLosses & (Losses.OuterSurface | Losses.OpenSurface | Losses.Body)) == 0) || given.TriangleCount == 0 || inputWrapFailed || CancelF())
                 return false;
             MeshRobustRepair wrap = wrap_as_given(given);
             if (wrap == null)
@@ -80,7 +87,8 @@ namespace gs
             // (small parts far apart: alpha and the thickness, shares of the whole scene, would bury them)
             if (!((SurfaceWrapAlpha + SurfaceWrapOffset) * diagonal <= WrapMaxResolutionShare * MeshRepairMetrics.LargestPartDiagonal(given)))
                 return null;
-            var wrap = new MeshAlphaWrap(given) { Alpha = SurfaceWrapAlpha * diagonal, Offset = SurfaceWrapOffset * diagonal, CancelF = CancelF, MaxThreads = WrapMaxThreads };
+            var wrap = new MeshAlphaWrap(given) { Alpha = SurfaceWrapAlpha * diagonal, Offset = SurfaceWrapOffset * diagonal, CancelF = CancelF, MaxThreads = WrapMaxThreads,
+                MaxEstimatedTriangles = WrapMaxEstimatedTriangles, MaxAlphaCoarsening = WrapMaxAlphaCoarsening, TwoPassBudget = WrapTwoPassBudget };
             wrap.Compute();
             end_phase("surface.wrap");
             if (CancelF() || wrap.Status != MeshAlphaWrap.WrapStatus.Success || wrap.Result == null || wrap.Result.TriangleCount == 0)
@@ -97,12 +105,19 @@ namespace gs
             c.ResultReason = "";
             c.ResultPath = ResultPaths.AlphaWrap;
             c.UsedAlphaWrap = true;
+            angle_stats(result, out c.AlphaWrapMinAngleDegrees, out c.AlphaWrapMaxAngleDegrees, out c.AlphaWrapShareAbove170);
             return c;
         }
 
         void take_input_wrap(MeshRobustRepair wrap, DMesh3 given, string reason)
         {
             take_attempt(wrap);
+            // (what describes the replaced repair and is not in take_attempt)
+            AcceptedAsGiven = ResolvedOpenInput = HollowSpacesPutBack = TopologyChanged = false;
+            HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = 0;
+            GenusBefore = GenusAfter = double.NaN;
+            Clusters = NoClusters;
+            ClusterStop = ClusterStops.None;
             LostSurfaceAttempt = LostSurfaceAttempts.None;
             LostParts = new LostPart[0];
             LostPartsSearched = false;
@@ -113,7 +128,9 @@ namespace gs
                 mark_lost_surface(given, Mesh);
             ResultLosses |= Losses.ThickenedSurface;
             if (MeasureLostArea) {
-                LostTriangleIds.Clear();
+                // (NaN if cancelled: the result is complete without)
+                UsedLostAreaTolerance = LostArea = LostAreaShare = LostAreaMaxDistance = LostOutsideArea = LostOutsideShare = double.NaN;
+                LostTriangleIds = new List<int>();
                 measure_lost_area(given, Mesh);
             }
             end_phase("surface.reports");

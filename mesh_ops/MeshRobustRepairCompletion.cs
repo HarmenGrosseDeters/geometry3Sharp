@@ -48,6 +48,7 @@ namespace gs
             secondRefused = null;
             bool completes = NoCompletion == false && MinVolumeIoU > 0, ok;
             InputWraps wrapInput = WrapInput;
+            inputWrapFailed = false;
             DMesh3 given = completes || RepairLostSurface || MeasureAddedSurface || wrapInput == InputWraps.SurfaceFilesAndFailures ? new DMesh3(Mesh) : null;
             // (before any repair. A finished wrap is complete, as after the attempts below)
             bool wrapped = wrapInput != InputWraps.None && wrap_surface_input();

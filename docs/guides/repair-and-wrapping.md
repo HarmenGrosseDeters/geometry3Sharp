@@ -234,12 +234,13 @@ About a quarter of web models are no solids but surfaces without thickness: stag
 | Setting | Wrapped |
 |---|---|
 | `SurfaceFiles` | open files where less than half of the visible surface bounds a solid (`SurfaceInputSolidShare`), before any repair, also where the normal repair would close the file exactly |
-| `SurfaceFilesAndFailures` | these, and every file that the repair refuses, or whose result has lost surface (`ResultLosses`), after the repair |
+| `SurfaceFilesAndFailures` | these, and every file that the repair refuses, or whose result has lost surface or a body (`ResultLosses`), after the repair |
 
 - **The result is marked:** `ResultLosses` has `ThickenedSurface`, and `InputWrapReason` says why the wrap was taken; for a refused repair it is the reason of the refusal. Do not take the result for the original solid, eg for its volume or in an exact boolean.
 - **It adds thickness.** The result reaches about 0.033 % of the diagonal beyond the surfaces on every side (`UsedSurfaceThickness`, in the units of the input), more where surfaces meet or lie close. A single sheet becomes a plate of about twice that: 0.07 mm on a model of 100 mm, too thin to print.
 - **It closes openings and gaps** up to about 0.7 % of the diagonal (twice alpha, which is a radius), eg between the bars of a railing. Separate parts closer than that become one part, and edges are slightly rounded.
 - **It encloses.** A room or hollow without an opening wider than that becomes solid. A body with a wider gap in its skin can become hollow. No mark says so.
+- **Time:** 11 to 14 s on typical web files, up to 85 s on the largest measured (455,000 triangles). It goes with the surface area, not with the number of triangles.
 - **What stays as it is:** a repair that ends clean and unmarked stays bit for bit. So does the outcome where the wrap is not clean, or where the parts lie far apart (the largest part is under about 7 % of the scene's diagonal). A cancelled repair is not wrapped.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairSurfaces`).
 

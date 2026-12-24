@@ -75,6 +75,7 @@ namespace geometry3Sharp.Tests
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
             Assert.True(r.Mesh.IsClosed());
+            Assert.Equal(on, r.WrapInput != MeshRobustRepair.InputWraps.None);      // (as the caller set it)
             return r;
         }
 
@@ -458,6 +459,84 @@ namespace geometry3Sharp.Tests
             on.Mesh = TwoBoxes();
             Assert.True(on.Apply());
             Assert.Equal(bits, Bits(on.Mesh));
+        }
+
+        // the measure of the lost surface runs for the option, also where the caller does not ask for the mark
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void AReplacedLossyRepair_IsTheSameInEveryFrame_WithoutTheMark(string frame)
+        {
+            Similarity f = Similarity.ByName(frame);
+            DMesh3 m = MeshRobustRepairLostSurfaceTests.BlockWithSheet(), moved = Moved(m, f);
+            MeshRobustRepair r = Failures(m), q = Failures(moved);
+            r.MarkLostSurface = q.MarkLostSurface = false;
+            Assert.True(r.Apply() && q.Apply(), q.ResultReason);
+            Assert.Equal(MeshRobustRepair.InputWrapLostSurface, q.InputWrapReason);
+            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, q.ResultLosses);
+            Assert.Equal(0.0025, q.UsedSurfaceThickness / moved.GetBounds().DiagonalLength, 6);
+            Assert.InRange(Volume(q.Mesh) / (f.Scale * f.Scale * f.Scale) / Volume(r.Mesh), 0.98, 1.02);
+            if (f == Similarity.Pow2Small || f == Similarity.Pow2Large) {
+                Assert.Equal(Bits(r.Mesh, f.Scale), Bits(q.Mesh));
+                Assert.Equal(r.UsedSurfaceThickness * f.Scale, q.UsedSurfaceThickness);
+            }
+        }
+
+        // filled narrow space is no lost surface: the result that RepairLostSurface took stays, with its mark
+        [Fact]
+        public void NarrowSpaceAlone_IsNotWrapped()
+        {
+            DMesh3 m = MeshRobustRepairLostSurfaceTests.BlockWithSheet();
+            foreach (double y in new[] { 0.508, 0.516 }) {
+                int a = m.AppendVertex(new Vector3d(0.9, y, 1)), b = m.AppendVertex(new Vector3d(1.5, y, 1)), c = m.AppendVertex(new Vector3d(1.5, y, 0)), d = m.AppendVertex(new Vector3d(0.9, y, 0));
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+            }
+            MeshRobustRepair off = Failures(m, MeshRobustRepair.InputWraps.None), on = Failures(m);
+            foreach (MeshRobustRepair r in new[] { off, on }) {
+                r.RepairLostSurface = true;
+                r.WrapRelativeAlpha = 80;
+                r.WrapRelativeOffset = 1200;
+                Assert.True(r.Apply());
+            }
+            Assert.Equal(MeshRobustRepair.Losses.NarrowSpace, off.ResultLosses);
+            Assert.Equal(MeshRobustRepair.Losses.NarrowSpace, on.ResultLosses);
+            Assert.Equal(off.LostSurfaceAttempt, on.LostSurfaceAttempt);
+            Assert.Equal("", on.InputWrapReason);
+            Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
+        }
+
+        // nothing of the replaced repair stays in the outputs, also where a yes ends the last report
+        [Fact]
+        public void TheOutputs_AreThoseOfTheWrap()
+        {
+            DMesh3 m = MeshRobustRepairLostSurfaceTests.BlockWithSheet();
+            MeshRobustRepair off = Failures(m, MeshRobustRepair.InputWraps.None), on = Failures(m), small = Failures(m);
+            int asked = 0;
+            on.CancelF = () => { System.Threading.Interlocked.Increment(ref asked); return false; };
+            off.MeasureLostArea = on.MeasureLostArea = true;
+            small.WrapMaxEstimatedTriangles = 1000;
+            Assert.True(off.Apply() && on.Apply() && small.Apply());
+            Assert.True(off.UsedExactResolve && !double.IsNaN(off.GenusBefore) && off.LostArea > 0.2);
+            Assert.True(!on.UsedExactResolve && double.IsNaN(on.GenusBefore) && double.IsNaN(on.GenusAfter));
+            Assert.InRange(on.LostArea, 0, 0.9 * off.LostArea);
+            Assert.InRange(on.AlphaWrapMinAngleDegrees, 0, 60);
+            Assert.True(small.AlphaWrapCoarsening > 1 && small.AlphaWrapTriangles < on.AlphaWrapTriangles);
+            bool replaced = false, refused = false;
+            foreach (int back in new[] { 0, 1, 2, 3, 30 }) {
+                int calls = 0;
+                MeshRobustRepair r = Failures(m);
+                r.MeasureLostArea = true;
+                r.CancelF = () => System.Threading.Interlocked.Increment(ref calls) >= asked - back;
+                r.Apply();
+                Assert.Equal(r.InputWrapReason != "", Thickened(r));
+                if (Thickened(r)) {
+                    replaced = true;
+                    Assert.True(double.IsNaN(r.LostArea) || r.LostArea == on.LostArea);
+                    Assert.Equal(double.IsNaN(r.LostArea), double.IsNaN(r.UsedLostAreaTolerance));
+                } else
+                    refused = true;
+            }
+            Assert.True(replaced && refused);
         }
 
         [Fact]
