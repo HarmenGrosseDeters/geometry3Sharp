@@ -37,9 +37,11 @@ namespace geometry3Sharp.Tests
             return new List<Vector3d> { a, b, c, a + g, c + g, d };
         }
 
-        static DMesh3 Read(List<Vector3d> soup, bool binary, double? weldTolerance = null)
+        static DMesh3 Read(List<Vector3d> soup, bool binary, double? weldTolerance = null, List<string> warnings = null)
         {
             var reader = new STLReader();
+            if (warnings != null)
+                reader.warningEvent += (m, o) => warnings.Add(m);
             if (weldTolerance.HasValue)
                 reader.WeldTolerance = weldTolerance.Value;
             var builder = new DMesh3Builder();
@@ -214,6 +216,121 @@ namespace geometry3Sharp.Tests
             var p = new Vector3d(0.6, 0, 0);
             soup.AddRange(new[] { p, p + new Vector3d(8e-7, 0, 0), p + new Vector3d(0, 8e-7, 0) });
             Assert.Equal(3, Read(soup, false).TriangleCount);
+        }
+
+        // #3737: a part below the weld tolerance beside a large cracked face vanished without a warning
+        static List<Vector3d> SquareAndTinyTetrahedron()
+        {
+            List<Vector3d> soup = CrackedSquare(Vector3d.Zero, 5, 5e-7);
+            Vector3d p = new Vector3d(-1, 0, 0), x = p + new Vector3d(8e-7, 0, 0), y = p + new Vector3d(0, 8e-7, 0), z = p + new Vector3d(0, 0, 8e-7);
+            soup.AddRange(new[] { p, y, x, p, x, z, p, z, y, x, y, z });
+            return soup;
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void TinyPartOfALargeModel_IsKept(bool binary)
+        {
+            var warnings = new List<string>();
+            List<Vector3d> soup = SquareAndTinyTetrahedron();
+            DMesh3 read = Read(soup, binary, null, warnings);
+            Assert.Equal(6, read.TriangleCount);
+            Assert.Equal(4, read.BoundaryEdgeIndices().Count());       // the square is welded, the tetrahedron closed
+            Assert.Empty(warnings);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void TinyPart_Invariance(string name)
+        {
+            Similarity sim = Similarity.All().First(s => s.Name == name);
+            Assert.Equal(6, Read(SquareAndTinyTetrahedron().Select(sim.Apply).ToList(), false).TriangleCount);
+        }
+
+        // two slivers in a row, only the first of which touches the square: one part, which touches what stays
+        [Fact]
+        public void SliversInARowFromWhatStays_AreDropped()
+        {
+            List<Vector3d> soup = CrackedSquare(Vector3d.Zero, 100, 5e-7);
+            soup.AddRange(new[] { Vector3d.Zero, new Vector3d(5e-7, 0, 0), new Vector3d(0, -1, 0),
+                new Vector3d(0, -1, 0), new Vector3d(5e-7, -1, 0), new Vector3d(0, -2, 0) });
+            var warnings = new List<string>();
+            Assert.Equal(2, Read(soup, false, null, warnings).TriangleCount);
+            Assert.Contains("dropped 2 triangles", Assert.Single(warnings));
+        }
+
+        // a sliver in a crack is dropped as before (the model closes), and the drop is told
+        [Fact]
+        public void SliverBesideWhatStays_IsDroppedWithAWarning()
+        {
+            List<Vector3d> soup = CrackedSquare(Vector3d.Zero, 100, 5e-7);
+            soup.AddRange(new[] { Vector3d.Zero, new Vector3d(5e-7, 0, 0), new Vector3d(0, -1, 0) });
+            var warnings = new List<string>();
+            DMesh3 read = Read(soup, false, null, warnings);
+            Assert.Equal(2, read.TriangleCount);
+            Assert.Contains("dropped 1 triangles", Assert.Single(warnings));
+        }
+
+        // a loose sliver beside a closed box: the weld drops it as before, else the box would not read as closed
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void LooseSliverBesideAClosedModel_StaysClosed(bool needle)
+        {
+            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, 5 * Vector3d.One) }.Generate().MakeDMesh();
+            var soup = new List<Vector3d>();
+            foreach (Index3i t in box.Triangles())
+                soup.AddRange(new[] { box.GetVertex(t.a), box.GetVertex(t.b), box.GetVertex(t.c) });
+            var p = new Vector3d(0, 0, 20);      // (at x = 0 binary floats keep the 5e-7)
+            soup.AddRange(new[] { p, p + new Vector3d(5e-7, 0, 0), p + new Vector3d(0, needle ? 1 : 5e-7, 0) });
+            var warnings = new List<string>();
+            DMesh3 read = Read(soup, false, null, warnings);
+            Assert.Equal(12, read.TriangleCount);
+            Assert.True(read.IsClosed());
+            Assert.Contains("dropped 1 triangles", Assert.Single(warnings));
+        }
+
+        // a sliver and its back side close each other, but hold no space: dropped as before
+        [Fact]
+        public void LooseDoubledSliver_IsNotPutBack()
+        {
+            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, 5 * Vector3d.One) }.Generate().MakeDMesh();
+            var soup = new List<Vector3d>();
+            foreach (Index3i t in box.Triangles())
+                soup.AddRange(new[] { box.GetVertex(t.a), box.GetVertex(t.b), box.GetVertex(t.c) });
+            var p = new Vector3d(0, 0, 20);      // (at x = 0 binary floats keep the 5e-7)
+            Vector3d q = p + new Vector3d(5e-7, 0, 0), r = p + new Vector3d(0, 1, 0);
+            soup.AddRange(new[] { p, q, r, p, r, q });
+            var warnings = new List<string>();
+            DMesh3 read = Read(soup, false, null, warnings);
+            Assert.Equal(12, read.TriangleCount);
+            Assert.Contains("dropped 2 triangles", Assert.Single(warnings));
+        }
+
+        // a loose strip of two slivers has four corners but is open: dropped as before
+        [Fact]
+        public void LooseStripOfSlivers_IsNotPutBack()
+        {
+            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, 5 * Vector3d.One) }.Generate().MakeDMesh();
+            var soup = new List<Vector3d>();
+            foreach (Index3i t in box.Triangles())
+                soup.AddRange(new[] { box.GetVertex(t.a), box.GetVertex(t.b), box.GetVertex(t.c) });
+            var p = new Vector3d(0, 0, 20);
+            Vector3d q = p + new Vector3d(5e-7, 0, 0), r = p + new Vector3d(0, 1, 0), s = p + new Vector3d(5e-7, 1, 0);
+            soup.AddRange(new[] { p, q, r, q, s, r });
+            DMesh3 read = Read(soup, false, null, new List<string>());
+            Assert.Equal(12, read.TriangleCount);
+            Assert.True(read.IsClosed());
+        }
+
+        // a tolerance that the caller set is used as it is, also to drop small parts
+        [Fact]
+        public void TinyPart_CallersTolerance_IsDroppedWithAWarning()
+        {
+            var warnings = new List<string>();
+            Assert.Equal(2, Read(SquareAndTinyTetrahedron(), false, 1e-5, warnings).TriangleCount);
+            Assert.Contains("dropped 4 triangles", Assert.Single(warnings));
         }
     }
 }
