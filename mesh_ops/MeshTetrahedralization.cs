@@ -22,7 +22,7 @@ namespace gs
     /// surface after 2-2 flips of peeled boundary slivers: the same vertices (all the wrap's), still closed, 2-manifold and
     /// intersection-free, touching no input triangle (exact), moved inwards by at most the heights of the peeled slivers.
     /// Stage 2 (Improve, the default; TetMeshImprover) then flips and smooths; with BoundarySlideFactor > 0 it also moves boundary
-    /// vertices, each by at most BoundarySlideFactor offsets from its wrap position (cumulative), every move checked exactly: all
+    /// vertices, each by at most BoundarySlideFactor offsets from its wrap position (cumulative; with FinalDihedralDegrees as far again), every move checked exactly: all
     /// tets stay positive, the boundary stays free of self-intersections and the input strictly inside it (TET_MESHING.md 15).
     /// Every tet is exactly positively oriented (Delaunay3). The price: a bad tet whose circumcentre lies beyond the surface, or
     /// whose cavity would reach it, stays (counted in unrefined_bad_tets); the surface's own quality bounds those tets.
@@ -593,10 +593,10 @@ namespace gs
             bool ok = ComputeCanonical();
             if (Result != null && Mesh != null)
                 Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared);
-            if (Fidelity == null || Mesh.TriangleCount == 0 || !(LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || RequireSameTopology))
-                return ok;
+            if (Fidelity == null || Mesh.TriangleCount == 0) return ok;
+            if (!LimitsOnTheInput) return ok && ImproveFinalAngle();
             if (!Judge()) { Status = TetStatus.Cancelled; return false; }       // (Result stays, as in a finer try)
-            return ok && FollowInput();        // (PointLimitReached keeps its status; Fidelity has the numbers)
+            return ok && FollowInput() && ImproveFinalAngle();        // (PointLimitReached keeps its status; Fidelity has the numbers)
         }
         // (cavities that are to be filled are no error; KeepInputSurface never fills them)
         // false: cancelled during the exact volumes (Fidelity then has the numbers of the samples)
@@ -618,6 +618,7 @@ namespace gs
             }
             return true;
         }
+        bool LimitsOnTheInput { get { return LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || RequireSameTopology; } }
         static bool LimitOn(double limit) { return limit > 0 && !double.IsInfinity(limit); }
 
         // what the result misses of the limits, in words
@@ -705,7 +706,7 @@ namespace gs
         // everything a finished run leaves, to keep the best of several
         sealed class Attempt
         {
-            public readonly TetMeshFidelity Fidelity;
+            public readonly TetMeshFidelity Fidelity; public TetTargetReport Targets { get { return targets; } }
             public int Ran; public TetMesh3 Result { get { return result; } } public double Offset { get { return offset; } }
             readonly TetMesh3 result; readonly TetTargetReport targets; readonly MeshAlphaWrap wrap; readonly MeshAlphaWrap.WrapStatus wrapStatus; readonly TetStatus status;
             readonly Dictionary<string, long> counts; readonly double alpha, offset, floor; readonly string error; readonly long invalidSizes; readonly List<string> diagnostics;
@@ -1107,22 +1108,7 @@ namespace gs
             foreach (var kv in creaseCounts) Counts[kv.Key] = kv.Value;
             if (r.WorkLimitHit) Counts["work_limit_reached"] = 1;                  // only then: the default path's counts do not change
             if (Improve && SliverDihedralDegrees > 0) {
-                var imp = new TetMeshImprover(Result) { TargetDegrees = SliverDihedralDegrees, CancelF = CancelF };
-                if (TetMeshImprover.ObjectiveActive(MaxDihedralDegrees)) { imp.MaxDihedralDegrees = MaxDihedralDegrees; imp.MaxDihedralGuard = MaxDihedralGuard; imp.MaxDihedralStaged = MaxDihedralStaged; }
-                if (BoundarySlideFactor > 0 && Mesh.TriangleCount > 0) {
-                    imp.InputTree = shared.Tree(Mesh);
-                    imp.BoundarySlideLimit = BoundarySlideFactor * UsedOffset;
-                    imp.TangentOnly = BoundaryMovesTangentOnly;
-                }
-                imp.MaxPasses = ImprovePasses;
-                imp.RescuePasses = RescuePasses;
-                imp.RescueCompoundPasses = RescueCompoundPasses;
-                imp.RescueCompoundMaxBadTets = RescueCompoundMaxBadTets;
-                imp.StallStopPasses = StallStopPasses;
-                imp.Contraction = ContractEdges;
-                imp.Insertion = SplitEdges;
-                if (MaxImproveVisitsPerVertex > 0 && !double.IsInfinity(MaxImproveVisitsPerVertex))
-                    imp.MaxVisits = (long)Math.Min(Math.Ceiling(MaxImproveVisitsPerVertex * Result.Vertices.Count), long.MaxValue / 2);
+                TetMeshImprover imp = Improver(SliverDihedralDegrees);
                 imp.Run();
                 if (DiagnoseImprovement) { imp.Diagnose(); DiagnosticLines = imp.DiagnosticLines; }
                 Result = imp.Result();
@@ -1131,6 +1117,28 @@ namespace gs
             }
             Targets = TetMeshQuality.CheckTargets(Result, SliverDihedralDegrees, MaxRadiusEdgeRatio);
             return st == TetStatus.Success;
+        }
+
+        // the improvement of Result with the options of this instance, towards target
+        TetMeshImprover Improver(double target)
+        {
+            var imp = new TetMeshImprover(Result) { TargetDegrees = target, CancelF = CancelF };
+            if (TetMeshImprover.ObjectiveActive(MaxDihedralDegrees)) { imp.MaxDihedralDegrees = MaxDihedralDegrees; imp.MaxDihedralGuard = MaxDihedralGuard; imp.MaxDihedralStaged = MaxDihedralStaged; }
+            if (BoundarySlideFactor > 0 && Mesh.TriangleCount > 0) {
+                imp.InputTree = shared.Tree(Mesh);
+                imp.BoundarySlideLimit = BoundarySlideFactor * UsedOffset;
+                imp.TangentOnly = BoundaryMovesTangentOnly;
+            }
+            imp.MaxPasses = ImprovePasses;
+            imp.RescuePasses = RescuePasses;
+            imp.RescueCompoundPasses = RescueCompoundPasses;
+            imp.RescueCompoundMaxBadTets = RescueCompoundMaxBadTets;
+            imp.StallStopPasses = StallStopPasses;
+            imp.Contraction = ContractEdges;
+            imp.Insertion = SplitEdges;
+            if (MaxImproveVisitsPerVertex > 0 && !double.IsInfinity(MaxImproveVisitsPerVertex))
+                imp.MaxVisits = (long)Math.Min(Math.Ceiling(MaxImproveVisitsPerVertex * Result.Vertices.Count), long.MaxValue / 2);
+            return imp;
         }
 
         /// <summary> (tests/diagnostics) fast read-only DFS preview + branch-and-bound + parallel ring evaluation; false runs the legacy Insert/UndoLastInsert path </summary>
