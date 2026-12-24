@@ -30,7 +30,7 @@ namespace gs
         /// <summary> RepairLostSurface: the attempt that gave the result in Mesh </summary>
         public LostSurfaceAttempts LostSurfaceAttempt { get; private set; }
 
-        bool marks_lost_surface { get { return MarkLostSurface || RepairLostSurface; } }
+        bool marks_lost_surface { get { return MarkLostSurface || RepairLostSurface || WrapInput == InputWraps.SurfaceFilesAndFailures; } }
         // an attempt of RepairLostSurface: the stages up to the exact resolve only
         bool stopBeforeSolidify;
         // surface that the first result has right may lie this many alphas from the attempt's (a wrap rounds inner corners by up to one)
@@ -219,6 +219,8 @@ namespace gs
             SolidifyResolved = c.SolidifyResolved;
             LostPartsPutBack = c.LostPartsPutBack;
             UsedExactResolve = c.UsedExactResolve;
+            ExactKeptOnLoss = c.ExactKeptOnLoss;
+            filledOpenSpace = c.filledOpenSpace;
             UsedAlphaWrap = c.UsedAlphaWrap;
             AlphaWrap = c.AlphaWrap;
             WrapReason = c.WrapReason;
@@ -271,7 +273,7 @@ namespace gs
         // the lost-area report the other way round: the share of the result's surface that is far from the input. NaN if cancelled
         double added_surface_share(DMesh3 given, DMesh3 result, double tolerance)
         {
-            var added = MeshRobustRepairLostArea.Measure(result, given, tolerance, true, CancelF, outsideArea: false);
+            var added = MeshRobustRepairLostArea.Measure(result, given, tolerance, true, CancelF, outsideArea: false, farthest: false);
             if (added == null)
                 return double.NaN;
             return added.InputArea > 0 ? added.LostArea / added.InputArea : 0;

@@ -1,6 +1,6 @@
 # Robust medial axis pruning on noisy meshes (literature study)
 
-Status: literature only (2026-12-12, research track 3 of [the open-work plan](../plans/open-work-plan-2026-12-12.md)). No code, no runs. Claims marked *hypothesis* are untested; links not marked "checked" were cited from memory of the papers and need a check before they are quoted elsewhere.
+Status: literature only (2026-12-12, research track 3 of [the open-work plan](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/plans/open-work-plan-2026-12-12.md)). No code, no runs. Claims marked *hypothesis* are untested; links not marked "checked" were cited from memory of the papers and need a check before they are quoted elsewhere.
 
 ## Question
 

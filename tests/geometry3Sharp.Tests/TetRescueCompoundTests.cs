@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Rescue-only transactional compound passes (MeshTetrahedralization.RescueCompoundPasses, default 4, guarded by
-    /// RescueCompoundMaxBadTets, default 4; Klingner and Shewchuk 2007, sec. 4.2-4.3; issue #2362, TET_MESHING.md section 17.21).
+    /// RescueCompoundMaxBadTets, default 4; Klingner and Shewchuk 2007, sec. 4.2-4.3; issue #2362, TET_MESHING.md).
     /// Covers: default/off-value bit-identity (including negative when bad tets remain), zero work when standard rescue already
     /// reaches the target, exact guard boundary (4 vs 5 bad tets, plus opt-in 0/-1 above 4 and public MeshTetrahedralization
     /// tests on both sides of the guard), exact full rollback when no compound step improves (including hidden-state check via
