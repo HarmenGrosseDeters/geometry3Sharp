@@ -45,6 +45,17 @@ namespace g3
             return (float)FastWindingNumber(p);
         }
 
+        /// <summary> (tests) the fast sum at p, and the bound of its distance from FastWindingNumber(p); infinite where it is not computed (always on targets without it) </summary>
+        internal double FastWindingSumForTests(Vector3d p, out double error)
+        {
+#if NET8_0_OR_GREATER
+            return decided_winding(ref p, out error);
+#else
+            error = double.PositiveInfinity;
+            return 0;
+#endif
+        }
+
 #if NET8_0_OR_GREATER
         // the boxes in the order of the traversal (a box, then the boxes below it), and the triangles of the leaves in the same order, so that neighbouring leaves fill the vectors together
         sealed class WindingRuns
@@ -165,7 +176,7 @@ namespace g3
                     var corners = new double[9][];
                     for (int k = 0; k < 9; ++k)
                         corners[k] = new double[triangles_end + 3];
-                    add_winding_run(root_index, true, 0, runs, nodes, fars, corners, ref triangles);
+                    add_winding_run(root_index, 0, runs, nodes, fars, corners, ref triangles);
                     for (int k = 0; k < 9; ++k)
                         Array.Resize(ref corners[k], triangles + 3);
                     runs.Corners = corners;
@@ -177,13 +188,13 @@ namespace g3
             }
         }
 
-        void add_winding_run(int iBox, bool isRoot, int additions, WindingRuns runs, List<Node> nodes, List<Far> fars, double[][] corners, ref int triangles)
+        void add_winding_run(int iBox, int additions, WindingRuns runs, List<Node> nodes, List<Far> fars, double[][] corners, ref int triangles)
         {
             int me = nodes.Count;
             FWFlatBox flat = fast_winding_flat[iBox];
             var n = new Node { CX = flat.CX, CY = flat.CY, CZ = flat.CZ, Low = double.PositiveInfinity, High = double.PositiveInfinity, Start = -1, End = -1, Box = iBox };
             var f = new Far { MinX = flat.MinX, MinY = flat.MinY, MinZ = flat.MinZ, MaxX = flat.MaxX, MaxY = flat.MaxY, MaxZ = flat.MaxZ };
-            if (flat.Cached && isRoot == false) {       // (FastWindingNumber never asks for the expansion of the root)
+            if (flat.Cached) {       // (never the root)
                 double near = FWNBeta * flat.R, reach = near + 3.552713678800501e-15 * 9 * runs.MaxCoordinate;
                 n.Low = near * near * (1 - 1e-12);
                 n.High = Math.Max(reach * reach * (1 + 1e-12), SmallestDistance);
@@ -212,10 +223,10 @@ namespace g3
                 n.End = triangles;
                 runs.Additions = Math.Max(runs.Additions, additions + list[idx]);
             } else if (list[idx] < 0) {
-                add_winding_run(-list[idx] - 1, false, additions + 1, runs, nodes, fars, corners, ref triangles);
+                add_winding_run(-list[idx] - 1, additions + 1, runs, nodes, fars, corners, ref triangles);
             } else {
-                add_winding_run(list[idx] - 1, false, additions + 2, runs, nodes, fars, corners, ref triangles);
-                add_winding_run(list[idx + 1] - 1, false, additions + 2, runs, nodes, fars, corners, ref triangles);
+                add_winding_run(list[idx] - 1, additions + 2, runs, nodes, fars, corners, ref triangles);
+                add_winding_run(list[idx + 1] - 1, additions + 2, runs, nodes, fars, corners, ref triangles);
             }
             n.Skip = nodes.Count;
             nodes[me] = n;
