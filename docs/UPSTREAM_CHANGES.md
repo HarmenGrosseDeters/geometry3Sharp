@@ -536,6 +536,8 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 - `MeshRobustRepair` (fork-only; #3248): the repair of an open wall of a hollow space puts back the walls in that wall, but no longer those further in. That could start repairs in repairs without an end, until the memory ran out.
 - `MeshRobustRepair` (fork-only; #3248): opt-in `MeasureAddedSurface` (default `false`) reports the share of the result's area that is far from the input. No output changes.
   - New public: `MeasureAddedSurface`, `AddedSurfaceShare`, `AddedSurfaceTolerance` (0.005 of the diagonal).
+- `MeshRobustRepair` (fork-only; #3733): opt-in `MeasureFilledSpace` (default `false`) reports the share of the input's area whose large open space the result has filled. No output changes.
+  - New public: `MeasureFilledSpace`, `FilledSpaceShare`.
 - `MeshRobustRepair` (fork-only; #3248): opt-in `WrapSurfaceInputs` (default `false`) wraps a file that is mostly surfaces without thickness as it is, before any repair. The result has added thickness (about 0.25 % of the diagonal on every side), openings and gaps up to about 2 % of the diagonal close, and it has the new mark `Losses.ThickenedSurface`. No output changes while it is off.
   - New public: `WrapSurfaceInputs`, `SurfaceInputSolidShare`, `UsedSurfaceThickness`, `Losses.ThickenedSurface`, and the constants `SurfaceInputMaxSolidShare` (0.5), `SurfaceWrapAlpha` (0.01), `SurfaceWrapOffset` (0.0025).
 - `MeshRobustRepair` (fork-only; #3654): an input whose only fault is triangles stored more than once, facing the same way, is repaired without the copies. Before, they could make a square of the surface come back with its other diagonal, reported as clean. Any other input gives the same result as before.

@@ -1,0 +1,170 @@
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// MeshRobustRepair.MeasureFilledSpace (#3733): large open space of the input that the result has filled through an opening that was no hole in the surface
+    /// </summary>
+    public class MeshRobustRepairFilledSpaceTests
+    {
+        static DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1)
+        {
+            DMesh3 m = new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(x0, y0, z0, x1, y1, z1)), NoSharedVertices = false }.Generate().MakeDMesh();
+            if (Invariance.Volume(m) < 0)
+                m.ReverseOrientation();
+            return m;
+        }
+
+        static DMesh3 WithoutBottom(DMesh3 m, double z)
+        {
+            m = new DMesh3(m);
+            foreach (int t in m.TriangleIndices().Where(t => m.GetTriNormal(t).z < -0.9 && m.GetTriCentroid(t).z < z + 1e-9).ToList())
+                m.RemoveTriangle(t);
+            return new DMesh3(m, true);
+        }
+
+        static DMesh3 Join(params DMesh3[] parts)
+        {
+            var m = new DMesh3();
+            foreach (DMesh3 p in parts)
+                MeshEditor.Append(m, p);
+            return m;
+        }
+
+        static DMesh3 Boolean(DMesh3 a, DMesh3 b, ExactMeshBoolean.Operations operation)
+        {
+            var op = new ExactMeshBoolean(a, b, operation);
+            Assert.True(op.Compute());
+            return op.Result;
+        }
+        static DMesh3 Minus(DMesh3 a, DMesh3 b) => Boolean(a, b, ExactMeshBoolean.Operations.Difference);
+        static DMesh3 Plus(DMesh3 a, DMesh3 b) => Boolean(a, b, ExactMeshBoolean.Operations.Union);
+
+        static double Share(DMesh3 given, DMesh3 result) => MeshRobustRepairFilledOpenings.Share(given, result, null);
+
+        // a room with thick walls and a door
+        static DMesh3 Room() => Minus(Minus(Box(0, 0, 0, 6, 5, 4), Box(.3, .3, .3, 5.7, 4.7, 3.7)), Box(-1, 2, .3, .5, 3, 2.5));
+        static DMesh3 Cup() => Minus(Box(0, 0, 0, 4, 4, 5), Box(.2, .2, .2, 3.8, 3.8, 6));
+        // a roof of single sheets, open below, on thick walls that stand inside its edge: the way in lies between the walls
+        static DMesh3 Attic() => Join(WithoutBottom(Box(0, 0, 3, 8, 6, 5), 3), Minus(Box(1, 1, 0, 7, 5, 3.2), Box(1.3, 1.3, -1, 6.7, 4.7, 4)));
+        static DMesh3 FilledAttic() => Plus(Box(0, 0, 3, 8, 6, 5), Minus(Box(1, 1, 0, 7, 5, 3.2), Box(1.3, 1.3, -1, 6.7, 4.7, 4)));
+
+        [Theory]
+        [InlineData("room filled", 0.005, 0.05)]
+        [InlineData("door closed", 0.003, 0.02)]
+        [InlineData("cup with a lid", 0.003, 0.02)]
+        [InlineData("cup filled", 0.1, 0.5)]
+        [InlineData("attic filled", 0.02, 0.6)]
+        [InlineData("cup as it is", 0, 0)]
+        [InlineData("room as it is", 0, 0)]
+        [InlineData("box without bottom closed", 0, 0)]
+        [InlineData("overlapping parts united", 0, 0)]
+        public void FilledSpace_IsSeen_AndAClosedHoleIsNot(string kind, double low, double high)
+        {
+            DMesh3 box = Box(0, 0, 0, 4, 3, 2), bar = Box(1, 1, 1, 6, 2, 5), given, result;
+            switch (kind) {
+                case "room filled": given = Room(); result = Box(0, 0, 0, 6, 5, 4); break;
+                case "door closed": given = Room(); result = Minus(Box(0, 0, 0, 6, 5, 4), Box(.3, .3, .3, 5.7, 4.7, 3.7)); break;
+                case "cup with a lid": given = Cup(); result = Plus(Cup(), Box(0, 0, 4.9, 4, 4, 5)); break;
+                case "cup filled": given = Cup(); result = Box(0, 0, 0, 4, 4, 5); break;
+                case "attic filled": given = Attic(); result = FilledAttic(); break;
+                case "cup as it is": given = result = Cup(); break;
+                case "room as it is": given = result = Room(); break;
+                case "box without bottom closed": given = WithoutBottom(box, 0); result = box; break;
+                default: given = Join(box, bar); result = Plus(box, bar); break;
+            }
+            Assert.InRange(Share(given, result), low, high);
+            // (the triangles of the input may be turned any way, stored twice, or share no corners)
+            DMesh3 turned = new DMesh3(given);
+            turned.ReverseOrientation();
+            Assert.InRange(Share(turned, result), low, high);
+            Assert.InRange(Share(Soup(given, true), result), low, high);
+        }
+
+        static DMesh3 Soup(DMesh3 m, bool twice)
+        {
+            var s = new DMesh3();
+            foreach (int t in m.TriangleIndices())
+                for (int k = 0; k < (twice ? 2 : 1); ++k)
+                    s.AppendTriangle(s.AppendVertex(m.GetTriVertex(t, 0)), s.AppendVertex(m.GetTriVertex(t, 1)), s.AppendVertex(m.GetTriVertex(t, 2)));
+            return s;
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void TheShare_IsTheSameInEveryFrame(string frame)
+        {
+            Similarity sim = Similarity.ByName(frame);
+            DMesh3 given = Cup(), result = Plus(Cup(), Box(0, 0, 4.9, 4, 4, 5));
+            double share = Share(Invariance.Transformed(given, sim), Invariance.Transformed(result, sim));
+            Assert.InRange(share, 0.003, 0.02);
+            if (sim.IsExact)
+                Assert.Equal(Share(given, result), share);
+        }
+
+        // in parallel, again, and one after the other in another order
+        [Theory]
+        [InlineData(0)] [InlineData(-1)] [InlineData(17)]
+        public void TheShare_IsTheSameInEveryRun(int order)
+        {
+            DMesh3 given = Cup(), result = Plus(Cup(), Box(0, 0, 4.9, 4, 4, 5));
+            double parallel = Share(given, result);
+            Assert.Equal(parallel, Share(given, result));
+            gParallel.SerialOnThisThread = true;
+            try {
+                gParallel.SerialOrderOnThisThread = order;
+                Assert.Equal(parallel, Share(given, result));
+            } finally {
+                gParallel.SerialOrderOnThisThread = 0;
+                gParallel.SerialOnThisThread = false;
+            }
+        }
+
+        // through Apply(): the repair itself fills the attic. The option changes no result, and is asked anew in every run
+        [Fact]
+        public void Apply_ReportsTheFilledAttic_AndChangesNothing()
+        {
+            var plain = new MeshRobustRepair(Attic()) { RepairF = m => FilledAttic(), MinVolumeIoU = 0 };
+            var r = new MeshRobustRepair(Attic()) { RepairF = m => FilledAttic(), MinVolumeIoU = 0, MeasureFilledSpace = true };
+            Assert.Equal(plain.Apply(), r.Apply());
+            Assert.True(double.IsNaN(plain.FilledSpaceShare));
+            Assert.InRange(r.FilledSpaceShare, 0.02, 0.6);
+            Assert.Equal("", Invariance.Difference(plain.Mesh, r.Mesh));
+            Assert.Equal(plain.ResultLosses, r.ResultLosses);
+            Assert.Equal(plain.ResultReason, r.ResultReason);
+            // (again on the result: nothing is left to fill)
+            r.RepairF = null;
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(0.0, r.FilledSpaceShare);
+            Assert.True(r.MeasureFilledSpace);
+            r.MeasureFilledSpace = false;
+            Assert.True(r.Apply());
+            Assert.True(double.IsNaN(r.FilledSpaceShare));
+        }
+
+        // a wrap of the file as given comes from another instance: the option stays on, and the number is that of the wrap
+        [Fact]
+        public void AResultFromAnotherInstance_IsMeasuredToo()
+        {
+            var sheet = new DMesh3();       // (two walls that meet, without thickness)
+            foreach (Vector3d v in new[] { new Vector3d(0, 0, 0), new Vector3d(4, 0, 0), new Vector3d(4, 0, 3), new Vector3d(0, 0, 3), new Vector3d(4, 5, 0), new Vector3d(4, 5, 3) })
+                sheet.AppendVertex(v);
+            foreach (Index3i t in new[] { new Index3i(0, 1, 2), new Index3i(0, 2, 3), new Index3i(1, 4, 5), new Index3i(1, 5, 2) })
+                sheet.AppendTriangle(t);
+            var r = new MeshRobustRepair(sheet) { WrapSurfaceInputs = true, MeasureFilledSpace = true };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
+            Assert.True(r.MeasureFilledSpace);
+            Assert.Equal(0.0, r.FilledSpaceShare);
+        }
+
+        [Fact]
+        public void ACancel_GivesNoNumber()
+        {
+            Assert.True(double.IsNaN(MeshRobustRepairFilledOpenings.Share(Cup(), Box(0, 0, 0, 4, 4, 5), () => true)));
+        }
+    }
+}
