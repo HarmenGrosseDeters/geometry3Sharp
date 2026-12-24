@@ -400,7 +400,7 @@ BandDeviation = max(largest dev of the passing triangles, tight, unprocessed);  
 **Known failure modes**
 
 - #2623 (open): 89 of 443 Successes (20 %; 514 non-empty cases, 15 % of all 600 cases) of the first 100 models were uncertified, mostly Inward; 98 of 505 Successes in the next run (run 49585998543, #2624 comment 7744266175). The sampled worst points show no single feature class (#2623 comment 7633142268); on the 12 leftover cases 9 faces, 3 edges, 0 vertices (comment 7796033225). Sampled true errors are up to 0.165 d and the bound is tight within about a third (#2623), so the results are right to within a cell, not wrong; the certificate says "not within half a cell".
-- #2191 (closed 2026-12-24): an acute convex edge used to lose its tip in a closing (offset then inset), which the one-sided certificate does not see. The repair of missing surface (`RefineMissingSurface`, on by default, #3538 and #3670) brings the tips back to 0.10 to 0.21 d of the corner on the five shapes that lost them; what stays is below half a cell, within what the certificate promises.
+- #2191 (open): an acute convex edge loses its tip in a closing (offset then inset); the certificate is one-sided and does not see it.
 
 **Decisions and dropped ideas**
 
@@ -570,7 +570,7 @@ compute_attempts():   # the loop around compute_once (M0 to M6) with GridShifts[
 - **Dropped in review of the narrow band** (PR 2679, not owner decisions): the 8^3 blocks and the geometric per-level cap ([MESH_OFFSET_NARROW_BAND.md](MESH_OFFSET_NARROW_BAND.md) section 8).
 - **Further certificate classes** in the code, not part of M4: `ContouringTopologyCertificate` (design: `CONTOURING_TOPOLOGY.md`, #749 and #779; #2665 tracks its unclean results) and `ContouringSmoothCertificate`. Vertex projection (P3 probes 1 to 3, [MESH_OFFSET_CREASE_BAND.md](MESH_OFFSET_CREASE_BAND.md), the P3 probe comments of #2623) was tested and parked.
 - The halved-versus-original tolerance discovery of step 1 is in run 49813639220.
-- **Acute edges** (#2191, [MESH_OFFSET_ACUTE_EDGES.md](MESH_OFFSET_ACUTE_EDGES.md), the design study): the plain grid loses an acute tip by about `h / (2 tan theta)`; the repair of missing surface refines there (see the failure mode above).
+- **Acute edges** (#2191, [MESH_OFFSET_ACUTE_EDGES.md](MESH_OFFSET_ACUTE_EDGES.md)): design only, no owner decision; the grid loses an acute tip by about `h / (2 tan theta)`.
 
 ---
 

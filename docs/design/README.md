@@ -103,6 +103,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [BOUNDED_SIMPLIFICATION.md](BOUNDED_SIMPLIFICATION.md) | Simplification with certified two-sided Hausdorff bounds |
 | [ENVELOPE.md](ENVELOPE.md) | Polyhedral envelope containment (`MeshEnvelope`) |
 | [REDUCER_REMESHER_ALGORITHM.md](REDUCER_REMESHER_ALGORITHM.md) | Reducer and Remesher algorithms by phase: contracts, pseudocode, SI guard, pitfalls, decisions |
+| [REDUCER_REMESHER_NOTES.md](REDUCER_REMESHER_NOTES.md) | Reducer and Remesher: dead ends and traps for maintainers |
 | [REDUCER_REMESHER_20.md](REDUCER_REMESHER_20.md) | Reducer / Remesher 2.0 baseline and target proposal |
 | [REDUCER_SPECULATIVE_CERTIFICATION.md](REDUCER_SPECULATIVE_CERTIFICATION.md) | Speculative parallel `MaxDeviation` certification study (closed) |
 | [PARTITIONED_REDUCTION_HANDOVER.md](PARTITIONED_REDUCTION_HANDOVER.md) | Historical handover for `PartitionedReducer` |
