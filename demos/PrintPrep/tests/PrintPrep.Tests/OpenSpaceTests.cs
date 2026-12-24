@@ -188,11 +188,11 @@ public class OpenSpaceTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Prepare_MakesAShellOnlyWhenAsked(bool openShells)
+    public void Prepare_MakesAShellUnlessToldNotTo(bool openShells)
     {
         // open at a side, so that no bottom can be closed
         DMesh3 room = Box(Vector3d.Zero, 7 * Vector3d.One, 4, (c, n) => n.x > 0.9);
-        PartPreparation.Result r = PartPreparation.Prepare(room, openShells: openShells);
+        PartPreparation.Result r = openShells ? PartPreparation.Prepare(room) : PartPreparation.Prepare(room, openShells: false);
         Assert.Equal((openShells, openShells), (r.Printable, r.Message.Contains("thin-walled shell")));
         if (!openShells) return;
         Assert.True(PrintPrep.Core.Oracles.MeshCleanlinessOracle.Check(r.Part!).Clean);
@@ -204,7 +204,7 @@ public class OpenSpaceTests
     {
         DMesh3 file = Shape("plate below a sheet");
         MeshTransforms.Scale(file, 0.5);
-        PartPreparation.Result r = PartPreparation.Prepare(file, openShells: true);
+        PartPreparation.Result r = PartPreparation.Prepare(file);
         Assert.True(!r.Printable || Math.Abs(MeshMeasurements.VolumeArea(r.Part!, r.Part!.TriangleIndices(), r.Part!.GetVertex).x) > 1200, r.Message);
     }
 
