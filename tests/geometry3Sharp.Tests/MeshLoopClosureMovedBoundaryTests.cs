@@ -41,7 +41,7 @@ namespace geometry3Sharp.Tests
         // the remesh of this wall took 15 s before its result was thrown away
         [Theory]
         [InlineData(1e-7, 1000)]
-        [InlineData(100, 100)]
+        [InlineData(100, 1000)]
         public void ShortTube_StraightClosureWithoutTheRemesh(double rz, double depth)
         {
             DMesh3 reference = null;
@@ -82,6 +82,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshLoopClosure.UnusedLength.RemeshRejected, close.TargetEdgeLenUnused);
             Assert.True(Closure(straight, 5, 1, Similarity.Identity).CloseStraight());
             Assert.Equal("", Invariance.Difference(straight, m));
+        }
+
+        // a wall vertex that only lies where the corner of another part is may move: the remesh is accepted as before
+        [Theory]
+        [InlineData(6, 1)]
+        [InlineData(-9, 1)]
+        [InlineData(-9, 0)]
+        public void OtherPartTouchesTheWall_RemeshKept(double y, double targetEdgeLen)
+        {
+            const int around = 24, rows = 12;
+            DMesh3 m = Tube(4, 4, Similarity.Identity, around, rows);
+            int a = m.AppendVertex(m.GetVertex(6 * around));
+            int b = m.AppendVertex(new Vector3d(7, y, 1)), c = m.AppendVertex(new Vector3d(7, y, -1));
+            m.AppendTriangle(a, b, c);
+            MeshLoopClosure close = Closure(m, 3, targetEdgeLen, Similarity.Identity);
+            Assert.True(close.Close());
+            Assert.Equal(MeshLoopClosure.UnusedLength.None, close.TargetEdgeLenUnused);
+            Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
         }
 
         // the other end is moved and the straight closure gives nothing: Close gives up at once, and Close_Flat

@@ -274,7 +274,8 @@ namespace g3
         }
 
         // Whether a boundary other than the loop to close is already gone, or will be moved by the smoothing after the
-        // remesh: only vertices outside the remeshed region, which the passes do not touch
+        // remesh: only boundary vertices outside the remeshed region, which the passes do not touch. A vertex that only
+        // lies in the same place as one may move
         bool moves_other_boundary(DSubmesh3 region, DMesh3 before)
         {
             HashSet<int> closed = new HashSet<int>(InitialBorderLoop.Edges);
@@ -294,7 +295,7 @@ namespace g3
             foreach (int vid in Mesh.VertexIndices()) {
                 Vector3d v = Mesh.GetVertex(vid);
                 missing.Remove(v);
-                if (positions.Contains(v) && !region.BaseSubmeshV[vid])
+                if (positions.Contains(v) && !region.BaseSubmeshV[vid] && Mesh.IsBoundaryVertex(vid))
                     outside.Add(vid);
             }
             if (missing.Count > 0)
@@ -304,7 +305,7 @@ namespace g3
 
             DMesh3 smoothed = new DMesh3(Mesh);
             smooth_region(smoothed, region.BaseBorderV, 3);
-            double eps = tolerance(before);     // farther than a later round could bring it back
+            double eps = tolerance(before);     // above rounding; a rim the smoothing moves goes much farther, so uncritical
             foreach (int vid in outside) {
                 if (smoothed.GetVertex(vid).Distance(Mesh.GetVertex(vid)) > eps)
                     return true;
