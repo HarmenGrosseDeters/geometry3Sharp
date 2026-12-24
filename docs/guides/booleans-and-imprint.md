@@ -9,7 +9,7 @@ This guide covers exact mesh booleans (`ExactMeshBoolean`), lazy boolean chains 
 | Goal | Use | Output & key properties |
 |---|---|---|
 | Exact union, intersection, difference, XOR, or n-ary winding predicate on meshes | `g3.ExactMeshBoolean` | New `DMesh3` in `Result`; exact arrangement, `SafeRounding` on by default |
-| Resolve self-intersections, nested shells, and duplicate faces in one mesh | `ExactMeshBoolean.Resolve(mesh)` | New `DMesh3`, rarely with defects left that it does not report (check `MeshRobustRepair.NotCleanReason`); reorients inconsistent components by area majority |
+| Resolve self-intersections, nested shells, and duplicate faces in one mesh | `ExactMeshBoolean.Resolve(mesh)` | New `DMesh3`, rarely with defects left: `Resolve(mesh, out run)` tells (`run.RoundingClean`, `run.Error`), `MeshRobustRepair.NotCleanReason` also finds an open or empty one; reorients inconsistent components by area majority |
 | Chain several booleans with a single final rounding pass | `g3.ExactMesh` | Lazy expression evaluated in one exact n-ary pass (`Round`, `ToBoolean`) |
 | Exact boolean of closed triangle soups → small clean solid without manual pre-repair | `gs.SolidBooleanPipeline` | Closed solid + `SolidBooleanReport` (boolean + guarded `Reducer` pass) |
 | One body against many (`A ∩ Bi` or `A − Bi` per body) | `ExactMeshBoolean.IntersectEach` / `DifferenceEach` | Parallel per-body array; bit-identical to individual runs |
