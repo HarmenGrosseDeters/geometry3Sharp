@@ -84,7 +84,7 @@ public static class WrapCorrection
 
     /// <summary>The same for a repaired part, which also has to be as solid as the file, and no more than that (the inside of a chamber behind a bent opening cannot be seen, but it is open): such a part prints as it is (decision on #3248: hidden surface does not count for a print).</summary>
     public static bool OnlyHiddenIsGone(DMesh3 input, DMesh3 repaired, PrintableCheck.Result r, double mmPerUnit) =>
-        r.Reason is "shape_lost" or "detail_lost" && OnlyHiddenIsLost(input, repaired, r, mmPerUnit) && LostVolume.Measure(input, repaired).Verdict == "kept"
+        r.Reason is "shape_lost" or "detail_lost" && OnlyHiddenIsLost(input, repaired, r, mmPerUnit) && LostVolume.Measure(input, repaired, verdictOnly: true).Verdict == "kept"
         && !FilledHollows.TooMuch(input, repaired, outward: true);
 
     /// <summary>What is visible of the input is there within the shape limits, and every limit but the shape limits themselves holds.</summary>

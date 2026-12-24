@@ -37,7 +37,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { source }));
             var second = new PolyhedralGeodesicDistance(m) { MaxWindows = 1, WorkFollowsMaxWindows = false }; Assert.Equal(PolyhedralGeodesicStatus.Ok, second.Compute(new[] { source })); Assert.True(second.Proven);
             foreach (int v in m.VertexIndices()) Assert.True(Math.Abs(g.Distance[v] - second.Distance[v]) <= g.MaxErrorBound + second.MaxErrorBound, $"vertex {v}: {g.Distance[v]:R}, proven {second.Distance[v]:R}, stated error {g.MaxErrorBound}");
-            Assert.True(g.MaxErrorBound <= 2e-6 * m.CachedBounds.MaxDim, $"stated error {g.MaxErrorBound}");
+            // (with what rejected windows took with them, #3626; before that at most 2e-6)
+            Assert.True(g.MaxErrorBound <= 1e-5 * m.CachedBounds.MaxDim, $"stated error {g.MaxErrorBound}");
         }
     }
 }

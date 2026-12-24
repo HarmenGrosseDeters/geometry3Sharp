@@ -101,6 +101,31 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        /// <summary>
+        /// triangles that the file stores twice by mistake (#3654) are left out in the second repair as in the first one: the same result as without them, in both halves of the body
+        /// </summary>
+        [Fact]
+        public void CopiesOfTriangles_AreLeftOutInTheSecondRepairToo()
+        {
+            DMesh3 input = ClosedEight(1.5), copies = new DMesh3(input);
+            foreach (int t in new[] { 0, 2 * Sections + 1, 4 * Sections - 6 }) {
+                Index3i v = input.GetTriangle(t);
+                copies.AppendTriangle(copies.AppendVertex(input.GetVertex(v.a)), copies.AppendVertex(input.GetVertex(v.b)), copies.AppendVertex(input.GetVertex(v.c)));
+            }
+            MeshRobustRepair plain = Repair(input, true), r = Repair(copies, true), off = Repair(copies, false);
+            Assert.True(plain.Apply() && off.Apply());
+            Assert.Equal(3, off.RepeatedTrianglesDropped);
+            Assert.True(off.ResultLosses.HasFlag(MeshRobustRepair.Losses.OuterSurface), off.ResultPath + " " + off.ResultLosses);
+            for (int run = 0; run < 2; ++run) {
+                r.Mesh = new DMesh3(copies);
+                Assert.True(r.Apply());
+                AssertBothHalves(r);
+                Assert.Equal(3, r.RepeatedTrianglesDropped);
+                Assert.Equal(off.UsedFullReading, r.UsedFullReading);
+                Assert.Equal("", Invariance.Difference(new DMesh3(plain.Mesh, true), new DMesh3(r.Mesh, true)));
+            }
+        }
+
         /// <summary> the measures of the result are those of the mesh that is returned </summary>
         [Fact]
         public void TheReport_IsThatOfTheNewResult()

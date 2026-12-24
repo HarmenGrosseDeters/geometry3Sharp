@@ -112,6 +112,10 @@ When repair ends in the alpha wrap, `AlphaWrapSharpFeatures = true` (off by defa
   - Shells whose surfaces meet or overlap: a shell of the same orientation that crosses another's wall stands alone (two overlapping parts). A shell of the other orientation encloses it, as a cavity (an inward shell in an outward body, an outward shell in an inside-out body), if more than half of its surface by area lies inside, unless that holds both ways (then neither encloses the other and each stands alone). The box of the frame does not matter.
   - Limits of that rule: a flagged shell that touches, dents or crosses the wall of a container keeps its orientation, so an outward cavity that touches the wall of an inside-out body is reversed with the body and its scene is not the mirror of the inward one. Identical outward and inward shells with a small shell inside (the same part modelled twice) are refused, as before. Points on a wall can be decided differently in a rotated frame.
 - **Nesting limits:** Where the shells of an input disagree with their own nesting (a cavity modelled with outward orientation and below half of the volume) the repair returns the solid, not the void; reverse such a shell explicitly. On unwelded soups, per-component orientation follows the larger patch, so a mostly-reversed cavity can trigger `NestingAmbiguous`.
+- **Small bodies that the grid loses (`BodiesPutBack`, `BodiesLost`):** `Solidify` and the alpha wrap see nothing thinner than about a cell, so a small body with thin walls in the hollow of another part, or between other parts, can lose walls or vanish. After these stages `Apply()` samples points in the solid of each closed body of the input (the 1000 largest).
+  - A body of which the result lacks more than 5 % goes back as the input has it, with its own hollow spaces, in the place of what the grid had left of it. Bodies that the grid has joined to it go back with it. The result keeps this only if it stays clean and closed.
+  - `BodiesLost` counts the bodies of which more than half is missing and that could not go back, eg one that crosses itself. They also set `Losses.Body` in `ResultLosses`; `Apply()` still returns `true`.
+  - Limits: open parts and thin walls of a larger connected part are not covered (see `ResultLosses`), and `MinVolumeIoU = 0` switches the step off with the other loss checks.
 - **Hollow spaces (`HollowSpacesPutBack`, `RefuseFilledHollows`, default `true`):** A hollow space is a shell inside the solid that runs against it, closed or with holes, read from the input as given and from its welded, oriented copy. After the stages, `Apply()` checks at sampled points whether the result fills one.
   - The wall of a filled space goes back into the result as the input has it: a clean closed wall unchanged, another one repaired on its own. The bodies of the input inside the space go back too. The result keeps this only if it stays clean and closed, otherwise the walls are tried in smaller groups (at most 128 tries). A solid part of the input that goes through the wall, eg a pillar from floor to ceiling, stays in the space.
   - A try that loses a body in the space is not taken, also if the body is stored twice, with two sides, crosses another one or has a thin wall. In doubt the space stays filled, and is refused.
@@ -224,6 +228,18 @@ A result that was taken can carry a third flag, `NarrowSpace`: gaps of the input
 - **Limits:** a wrap has many more triangles (about 10,000 to 200,000) and rounds edges by its offset. A closed room behind single sheets, eg windows, is filled by a wrap, so there the first result stays. A part that is inside out and overlaps another part reads as a hollow; that also keeps the first result.
 - **Cost:** one to three times the time of the repair again, only for the marked results.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairKeepingWalls`).
+
+### Files that are mostly surface (`WrapSurfaceInputs`)
+
+About a quarter of web models are no solids but surfaces without thickness: stage sets, rooms, scans of terrain. No repair can restore a solid that was never there; the grid fallback keeps a few places and loses the rest. `WrapSurfaceInputs = true` (off by default) wraps such a file as it is, before any repair.
+
+- **It adds thickness.** The result is a closed solid that reaches about 0.25 % of the diagonal beyond the surfaces on every side (`UsedSurfaceThickness`, in the units of the input), up to 1.5 times that at some spots of a sheet, and up to about 4 times where surfaces meet or lie close. A sheet becomes a plate of about twice that, with slightly rough edges.
+- **It closes openings and gaps** up to about 2 % of the diagonal (twice `SurfaceWrapAlpha`, which is a radius). Separate parts closer than that become one part.
+- **The result is marked:** `ResultLosses` has `ThickenedSurface`. Do not take it for the original solid, eg for its volume or in an exact boolean.
+- **Which files:** open ones where less than half of the visible surface bounds a solid (`SurfaceInputSolidShare`). Beside such surface the winding number is at least 3/4 on one side and at most 1/4 on the other; at an open sheet it is about 1/2 on both. Every other file is repaired as without the option, bit for bit. A surface file that the normal repair would close exactly is wrapped too: the choice is made before any repair.
+- **It encloses.** A room, or a hollow without an opening wider than about 2 % of the diagonal, becomes solid: a room of 10 m is filled through a door slot of 20 cm. A shell that is open at the bottom, eg a scanned vase, stays a shell with a thicker wall and is not filled.
+- **Not for sheets far apart:** where the thickness is large against the largest part (less than a quarter of the scene's diagonal), or where the wrap is not clean, the normal repair runs.
+- **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairSurfaces`).
 
 ---
 

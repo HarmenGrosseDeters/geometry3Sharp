@@ -61,12 +61,14 @@ namespace gs
         // the attempt of ResolveLostParts: an accepted exact result that lost surface is compared with the resolve by the nonzero rule, as with ResolveOpenInputs
         bool resolvesLostParts;
 
-        // after a successful apply_reported, in the working frame
+        // after a successful apply_reported, in the working frame. given, the input of that run, is used up
         void resolve_lost_parts(DMesh3 given)
         {
             if ((ResultLosses & Losses.OuterSurface) == 0 || ResultPath != ResultPaths.ExactResolve || ResolveOpenInputs || MinVolumeIoU <= 0 || CancelF())
                 return;
             end_phase("loss");      // (what the first run has not booked, eg its second reading)
+            // (the first result is that of the input without mistaken copies of triangles, apply_readings, and was measured against it)
+            int dropped = FullReading || plainReadingOnly || KeepRepeatsForTests ? 0 : MeshRobustRepairRepeats.DropMistakes(given);
             MeshRobustRepair c = cluster_instance(new DMesh3(given));
             // (the reading of the result that it is to replace, and not the other one after it)
             c.FullReading = FullReading || UsedFullReading;
@@ -75,6 +77,7 @@ namespace gs
             c.phase_timer.Start();
             bool ok = c.apply_reported();
             c.UsedFullReading = UsedFullReading;
+            c.RepeatedTrianglesDropped += dropped;
             if (ok && c.ResolvedOpenInput && CancelF() == false) {
                 c.mark_lost_surface(given, c.Mesh);
                 // (resolve_with_more_surface has asked nearly the same of the share; here it is that of the whole report. Lost surface alone does not see a hollow that is filled)
@@ -242,6 +245,8 @@ namespace gs
             LostSurfaceShare = c.LostSurfaceShare;
             LostOpenSurfaceShare = c.LostOpenSurfaceShare;
             ResultLosses = c.ResultLosses;
+            BodiesPutBack = c.BodiesPutBack;
+            BodiesLost = c.BodiesLost;
         }
 
         // false if cancelled

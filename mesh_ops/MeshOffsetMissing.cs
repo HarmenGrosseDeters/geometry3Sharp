@@ -16,17 +16,38 @@ namespace gs
         /// <summary>
         /// Proves that the offset surface is near the result (BandDeviation is the other direction) and sets MissingBound, SurfaceComplete, MissingPoints and
         /// MissingDistance. The offset surface is covered by small patches at |Distance| over the input's faces, edges and vertices, each of them proven near the result,
-        /// proven to hold no offset surface, or found missing. Off: less time, the same mesh, but BandCertified stays false, as a missing part would go unseen.
+        /// proven to hold no offset surface, or found missing. Off: less time, but nothing is repaired (RefineMissingSurface needs it) and BandCertified stays false, as a
+        /// missing part would go unseen.
         /// </summary>
         public bool CheckMissingSurface = true;
         /// <summary>
-        /// Opt-in (default false): where the check finds missing surface, the cells around it are contoured again at half, a quarter and an eighth of the cell, and what is
+        /// Default true: where the check finds missing surface, the cells around it are contoured again at half, a quarter and an eighth of the cell, and what is
         /// missing then (the thin edge of a wedge) at down to a sixty-fourth of it. A
         /// result is kept only if it is closed and manifold, no worse in SelfIntersectionFree and degenerate triangles, its BandDeviation is within the tolerance or
-        /// no larger than before, and MissingBound is lower (or as high with less missing). Implies CheckMissingSurface. Changes the output only where it is on and SurfaceComplete is false
-        /// without it. A part can still stay missing (thinner than the finest cells, or too large for the limit on their number): see SurfaceComplete.
+        /// no larger than before, and MissingBound is lower (or as high with less missing). Changes the output only where SurfaceComplete is
+        /// false without it, and takes 2 to 3 times the time there in total, limited by MaxMissingRefineCells. Needs CheckMissingSurface: without it nothing is repaired. A part can still stay missing (thinner than the finest cells, or over a limit on their number): see SurfaceComplete.
         /// </summary>
-        public bool RefineMissingSurface = false;
+        public bool RefineMissingSurface = true;
+        /// <summary>
+        /// Limit on the work of RefineMissingSurface, in contoured cells: the finer cells that hold a part of the surface, over all rounds, and a share of the result's size for each
+        /// round. A round that would exceed it is not contoured: the result is that of the rounds before, with what is still missing reported (SurfaceComplete) and RefineRejectReason
+        /// "work limit". The default takes about 10 s on a 4-core machine. It counts work, not time, so the same input gives the same result everywhere.
+        /// It counts from 0 again for each grid that Compute() tries (another grid shift far from the origin, FallbackToFinerCell, AllowCoarserCell). 0 or less: no limit
+        /// </summary>
+        public long MaxMissingRefineCells = 300000;
+        long missingRefineCells;      // spent, of the grid in work
+        internal long MissingRefineCells { get { return missingRefineCells; } }
+        // cells of the finer grid that take the time of a round for each triangle of the result, whose mesh is copied, joined and checked
+        const int TrianglesPerCell = 16;
+        // Cells half as large: a surface crosses about 4 times as many of them (4.3 to 6.4 times in the rounds of 5 real models: a new round also has the cells of what was missing), but a
+        // thread thinner than the cells only 2 times. So a kept round with cells enough for 3 times as many to be over the limit is the last one only if a sample of its cells says
+        // so too, with a quarter to spare: the search for the cells of the next would only find that out. A forecast, not a proof; what is left is reported as at the limit
+        const int ExpectedGrowth = 3, ForecastSample = 16, LeastSample = 64;
+        internal bool ForeseeWork = true;                       // (tests) false: always search
+        internal int RoundsForeseen { get; private set; }       // rounds given up without a search
+        bool over_work_limit(long cells) { return MaxMissingRefineCells > 0 && missingRefineCells + cells > MaxMissingRefineCells; }
+        static bool at_limit(string reason) { return reason == "node limit" || reason == "work limit"; }
+        bool RepairsMissing { get { return CheckMissingSurface && RefineMissingSurface; } }
         /// <summary> with CheckMissingSurface: the patches tested (0: not tested) </summary>
         public int OffsetPointsChecked { get; private set; }
         /// <summary> with CheckMissingSurface: points of the offset surface farther than the band tolerance from Result, some per cell; above 0, a part of the offset surface is missing in Result </summary>
@@ -466,34 +487,75 @@ namespace gs
         }
 
         // the cells of the triangles that were not certified in a rejected round, with the 26 around each: they join the finer ones when it is repeated
-        sealed class RejectedCells
+        internal sealed class RejectedCells
         {
             const int MaxRepeats = 3;
+            internal const int MaxWayCells = 1 << 20;       // (the way of about 1,000 cells through a grid of 300: beyond it the way ends early)
+            int wayFrom, wayCount;
             readonly HashSet<long> keys = new HashSet<long>(EdgeKeyComparer.Instance);
-            readonly List<Vector3i> all = new List<Vector3i>();
-            int factor, repeats;
-            // adds bad, and gives all of the cells back in it; true: some are new, so that the round at the factor F is worth repeating
-            public bool Add(List<Vector3i> bad, int F)
+            readonly List<Vector3i> all = new List<Vector3i>(), last = new List<Vector3i>();
+            readonly Vector3i end;
+            int factor, repeats, uncertified; double deviation; bool followed;
+            // end: the last cells that hold a part of the contour
+            public RejectedCells(Vector3i end) { this.end = end; }
+
+            // adds bad, and gives all of the cells back in it; true: some are new, so that the round at the factor F is worth repeating. unc and dev: the uncertified triangles and
+            // the deviation of the rejected round. Both the same as before: the border of the finer cells only moved along a straight edge or a thin part that looks the same
+            // everywhere, and would do so at each repeat. Then once the cells along that way up to its end, and no more repeats if that is no better
+            public bool Add(List<Vector3i> bad, int F, int unc, double dev)
             {
-                if (F != factor) { factor = F; repeats = 0; }
+                if (F != factor) { factor = F; repeats = 0; followed = false; wayCount = 0; }
+                bool same = repeats > 0 && unc == uncertified && Math.Abs(dev - deviation) <= 1e-6 * dev && bad.Count == last.Count, stop = same && followed;
+                uncertified = unc; deviation = dev;
+                if (stop) {     // (the way was no help: without its cells, the rounds at the finer factors have more of the limit on their number)
+                    for (int i = wayFrom; i < wayFrom + wayCount; ++i) keys.Remove(pack(all[i].x, all[i].y, all[i].z));
+                    all.RemoveRange(wayFrom, wayCount);
+                    wayCount = 0;
+                }
                 int before = all.Count;
-                foreach (Vector3i c in bad)
-                    for (int q = 0; q < 27; ++q) {
-                        var o = new Vector3i(c.x - 1 + q % 3, c.y - 1 + (q / 3) % 3, c.z - 1 + q / 9);
-                        if (o.x >= 0 && o.y >= 0 && o.z >= 0 && keys.Add(pack(o.x, o.y, o.z))) all.Add(o);
+                foreach (Vector3i c in bad) around(c);
+                if (same && !stop) {
+                    wayFrom = all.Count;
+                    for (int i = 0; i < bad.Count && all.Count - wayFrom < MaxWayCells; ++i) {
+                        Vector3i way = bad[i] - last[i];
+                        int m = Math.Max(Math.Abs(way.x), Math.Max(Math.Abs(way.y), Math.Abs(way.z)));
+                        if (m == 0) continue;
+                        var c = bad[i];
+                        for (int t = 1; c.x >= 0 && c.y >= 0 && c.z >= 0 && c.x <= end.x && c.y <= end.y && c.z <= end.z && all.Count - wayFrom < MaxWayCells; ++t) {
+                            c = new Vector3i(bad[i].x + (int)Math.Round((double)t * way.x / m), bad[i].y + (int)Math.Round((double)t * way.y / m), bad[i].z + (int)Math.Round((double)t * way.z / m));
+                            around(c);
+                        }
                     }
-                bad.Clear();
-                bad.AddRange(all);
-                return all.Count > before && ++repeats <= MaxRepeats;
+                    wayCount = all.Count - wayFrom;
+                    followed = true;
+                }
+                last.Clear(); last.AddRange(bad);
+                bad.Clear(); bad.AddRange(all);
+                return all.Count > before && ++repeats <= MaxRepeats && !stop;
+            }
+            void around(Vector3i c)
+            {
+                for (int q = 0; q < 27; ++q) {
+                    var o = new Vector3i(c.x - 1 + q % 3, c.y - 1 + (q / 3) % 3, c.z - 1 + q / 9);
+                    if (o.x >= 0 && o.y >= 0 && o.z >= 0 && keys.Add(pack(o.x, o.y, o.z))) all.Add(o);
+                }
             }
         }
+        int rejectedUnc; double rejectedDev;      // of the last round rejected as "bound not lower"
 
         // One contour with the cells around the missing points (and those of prior) at h / F; null: rejected. The region grows through every coarse face that the
-        // finer surface crosses where the coarse grid sees no crossing, so that the transition to the coarse cells joins the same surface on both sides
+        // finer surface crosses where the coarse grid sees no crossing, so that the transition to the coarse cells joins the same surface on both sides.
+        // previous: a round at the same factor on the same grid whose cells are all among those of this one (kept or rejected): only what the new cells change is contoured
         DMesh3 refine_missing(DualContouring dc, LocalBase local, Func<Vector3i, double> nodeValue, Vector3d origin, double h, DMeshAABBTree3 tree, DMesh3 input, DMesh3 first,
-            List<Vector3d> missing, List<Vector3i> badCells, double d, double tol, int F, ref List<Vector3i> region, ref double dev, ref int unc, ref bool free, out Func<Vector3d, bool> nearby, MissingRound round)
+            List<Vector3d> missing, List<Vector3i> badCells, double d, double tol, int F, ref List<Vector3i> region, ref double dev, ref int unc, ref bool free, out Func<Vector3d, bool> nearby, MissingRound round, MissingRound previous = null)
         {
             nearby = null;
+            if (ForeseeWork && previous != null && region != null && ReferenceEquals(region, previous.Cells) && F == 2 * previous.F
+                && over_work_limit(first.TriangleCount / TrianglesPerCell + ExpectedGrowth * (long)previous.FineCells.Count)
+                && over_work_limit(first.TriangleCount / TrianglesPerCell + 3 * sampled_fine_cells(previous.Cells, tree, fine_node_value(tree, nodeValue, origin, h, d, F), origin, h, Math.Abs(d), F) / 4)) {
+                RefineRejectReason = "work limit"; ++RoundsForeseen;
+                return null;
+            }
             double ad = Math.Abs(d), hf = h / F;
             int log2F = log2(F);
             Func<Vector3i, double> fine = fine_node_value(tree, nodeValue, origin, h, d, F);
@@ -503,6 +565,9 @@ namespace gs
                 if (i < 0 || j < 0 || l < 0) return;
                 if (keys.Add(pack(i, j, l))) cells.Add(new Vector3i(i, j, l));
             };
+            bool repeated = previous != null && previous.Mesh != null && previous.F == F, redo = repeated && ReuseRounds;
+            if (repeated) foreach (Vector3i c in previous.Cells) add(c.x, c.y, c.z);
+            int known = redo ? cells.Count : 0;
             if (region != null) foreach (Vector3i c in region) add(c.x, c.y, c.z);
             foreach (Vector3d y in missing) {
                 Vector3i c = cell_at(y, origin, h);
@@ -515,7 +580,10 @@ namespace gs
             if (round.OnlyCells && cells.Count > LargeGap && !worthwhile(round, cells, missing, tree, fine, origin, h, ad, F)) return null;
             // the cells in layers: each layer in parallel, its finds and the cells it adds in the order of its cells (cells grows)
             long evaluations = 0;
-            for (int from = round.FineCells != null ? cells.Count : 0; from < cells.Count; ) {
+            if (redo) fineCells.AddRange(previous.FineCells);
+            int knownFine = redo ? fineCells.Count : 0;
+            long perRound = first.TriangleCount / TrianglesPerCell;
+            for (int from = round.FineCells != null ? cells.Count : known; from < cells.Count; ) {
                 if (CancelF()) return null;
                 int start = from, n = Math.Min(cells.Count - from, 4096);
                 from += n;
@@ -536,6 +604,7 @@ namespace gs
                 else for (int i = 0; i < n; ++i) one(i);
                 // (time: the evaluations; memory: about 2 KB for each cell of the contour, against 430 bytes for a stored node of the first grid)
                 if (evaluations > 8.0 * MaxStoredNodes || fineCells.Count > (round.Limit > 0 ? round.Limit : MaxStoredNodes / 4)) { RefineRejectReason = "node limit"; return null; }
+                if (over_work_limit(perRound + fineCells.Count - knownFine)) { RefineRejectReason = "work limit"; return null; }
                 for (int i = 0; i < n; ++i) {
                     if (found[i] == null) continue;
                     fineCells.AddRange(found[i]);
@@ -550,9 +619,9 @@ namespace gs
             round.Cells = cells; round.FineCells = fineCells; round.Fine = fine;
             if (round.OnlyCells) return null;
             // no fine cell crossed at any missing point: still too coarse for the part, and the contour would be the one before
+            bool any = round.Always || redo;
             var crossed = new HashSet<long>(EdgeKeyComparer.Instance);
-            foreach (Vector3i c in fineCells) crossed.Add(pack(c.x, c.y, c.z));
-            bool any = round.Always;
+            if (!any) foreach (Vector3i c in fineCells) crossed.Add(pack(c.x, c.y, c.z));
             for (int i = 0; i < missing.Count && !any; ++i) {
                 Vector3d y = missing[i];
                 int fi = (int)Math.Floor((y.x - origin.x) / hf), fj = (int)Math.Floor((y.y - origin.y) / hf), fl = (int)Math.Floor((y.z - origin.z) / hf);
@@ -563,19 +632,44 @@ namespace gs
             }
             if (!any) return null;
             Comparison<Vector3i> order = (a, b) => a.z != b.z ? a.z.CompareTo(b.z) : (a.y != b.y ? a.y.CompareTo(b.y) : a.x.CompareTo(b.x));
-            cells.Sort(order); fineCells.Sort(order);
+            List<Vector3i> newCells = redo ? cells.GetRange(known, cells.Count - known) : null;
+            sort_from(cells, known, order); sort_from(fineCells, knownFine, order);
             int unc2 = 0; double dev2 = 0;
             var bad = new List<Vector3d>();
             RefineRejectReason = "";
-            DMesh3 joined = refine_local(local, origin, h, tree, input, first, cells, fineCells, fine, d, tol, F, ref dev2, ref unc2, bad, out nearby, round);
+            round.F = F;
+            if (over_work_limit(perRound + fineCells.Count - knownFine)) { RefineRejectReason = "work limit"; return null; }
+            missingRefineCells += perRound + fineCells.Count - knownFine;
+            DMesh3 joined = null;
+            bool free2 = local != null && local.CoarseFree;
+            if (redo && local != null) {
+                var from = new LocalBase { Coarse = previous.Mesh, CoarseBad = previous.Bad, CoarseDev = previous.Dev, CoarseFree = previous.Free, Previous = previous, Cells = local.Cells, Contour = local.Contour, Reversed = local.Reversed };
+                for (int attempt = 0; attempt < 2 && joined == null && (attempt == 0 || from.Misfit.Count > 0); ++attempt) {
+                    foreach (Vector3i c in from.Misfit) if (c.x >= 0 && c.y >= 0 && c.z >= 0) newCells.Add(c);
+                    RefineRejectReason = ""; bad.Clear(); dev2 = 0; unc2 = 0;
+                    joined = refine_local(from, origin, h, tree, input, first, newCells, cells, fineCells, fine, d, tol, F, ref dev2, ref unc2, bad, out nearby, round);
+                    if (CancelF()) return null;
+                }
+                if (joined != null) { free2 = true; ++ReusedRounds; }
+                else {      // (the parts do not fit, or a triangle is flat: as without the round before)
+                    RefineRejectReason = ""; bad.Clear(); dev2 = 0; unc2 = 0;
+                    if (over_work_limit(knownFine)) { RefineRejectReason = "work limit"; return null; }
+                    missingRefineCells += knownFine;
+                }
+            }
+            if (joined == null) joined = refine_local(local, origin, h, tree, input, first, cells, cells, fineCells, fine, d, tol, F, ref dev2, ref unc2, bad, out nearby, round);
             if (CancelF() || RefineRejectReason != "") return null;
             if (joined != null) {
+                round.Mesh = joined; round.Free = free2; round.Nearby = nearby;
                 next_cells(bad, origin, h, badCells);
-                if (!(dev2 <= Math.Max(tol, dev))) { RefineRejectReason = "bound not lower"; return null; }
-                dev = dev2; unc = unc2; region = cells; free = local.CoarseFree;
+                if (!(dev2 <= Math.Max(tol, dev))) { RefineRejectReason = "bound not lower"; rejectedUnc = unc2; rejectedDev = dev2; return null; }
+                dev = dev2; unc = unc2; region = cells; free = free2;
                 return joined;
             }
             if (dc == null) { RefineRejectReason = "seam"; return null; }      // (the finest cells: only as a part)
+            long whole = first.TriangleCount / 2;      // (the contour of the whole grid)
+            if (over_work_limit(whole)) { RefineRejectReason = "work limit"; return null; }
+            missingRefineCells += whole;
             dc.SetRefinement(F, cells, fineCells, fine);
             dc.Generate();
             DMesh3 second = dc.Mesh;
@@ -585,12 +679,41 @@ namespace gs
             if (reject != "") { RefineRejectReason = reject; return null; }
             var badTids = new List<int>();
             dev2 = band_deviation(input, tree, second, d, tol, MaxBandSplitDepth, UseParallel, out unc2, badTids, ExtraCertifyDepth, CancelF, round.Dev = new double[second.MaxTriangleID]);
-            round.Bad = badTids;
+            round.Bad = badTids; round.Mesh = second; round.Free = dc.SelfIntersectionFree;
             add_corners(second, badTids, bad);
             next_cells(bad, origin, h, badCells);
-            if (!(dev2 <= Math.Max(tol, dev))) { RefineRejectReason = "bound not lower"; return null; }
+            if (!(dev2 <= Math.Max(tol, dev))) { RefineRejectReason = "bound not lower"; rejectedUnc = unc2; rejectedDev = dev2; return null; }
             dev = dev2; unc = unc2; region = cells; free = dc.SelfIntersectionFree;
             return second;
+        }
+
+        // about how many finer cells the surface crosses in these cells, from every sixteenth of them (all of a few)
+        long sampled_fine_cells(List<Vector3i> cells, DMeshAABBTree3 tree, Func<Vector3i, double> fine, Vector3d origin, double h, double ad, int F)
+        {
+            int step = MathUtil.Clamp(cells.Count / LeastSample, 1, ForecastSample), n = (cells.Count + step - 1) / step;
+            long found = 0;
+            Action<int> one = (i) => {
+                if (CancelF()) return;
+                Vector3i c = cells[i * step];
+                var own = new List<Vector3i>();
+                long count = 0;
+                crossed_fine_cells(tree, fine, origin, h, ad, new Vector3i(F * c.x, F * c.y, F * c.z), F, F, own, ref count);
+                Interlocked.Add(ref found, own.Count);
+            };
+            if (UseParallel) gParallel.ForEach(Interval1i.Range(n), one);
+            else for (int i = 0; i < n; ++i) one(i);
+            return found * step;
+        }
+
+        // the part of list from there on, sorted into the sorted part before it
+        static void sort_from(List<Vector3i> list, int from, Comparison<Vector3i> order)
+        {
+            if (from == 0) { list.Sort(order); return; }
+            if (from == list.Count) return;
+            List<Vector3i> added = list.GetRange(from, list.Count - from);
+            added.Sort(order);
+            for (int i = from - 1, j = added.Count - 1, to = list.Count - 1; j >= 0; --to)
+                list[to] = i >= 0 && order(list[i], added[j]) > 0 ? list[i--] : added[j--];
         }
 
         // A flat triangle (below twice the area that NotCleanReason calls degenerate) with a short edge: one or two in a million of the finest ones, and small groups at the edge of a
