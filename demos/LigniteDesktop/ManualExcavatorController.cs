@@ -211,8 +211,11 @@ namespace LigniteDesktop
         long _lastProcessedCutSeq;
         long _overhangRefusalSeq;
         string _stickyWheelHint = "";
-        /// <summary> why a swept cutter could not be built in the current cut step ("" if none failed) </summary>
+        /// <summary> why a swept cutter could not be built; shown for <see cref="CutterFailureShownS"/> of real time ("" if none) </summary>
         string _cutterFailure = "";
+        string _cutterFailureUnit = "";
+        float _cutterFailureLeftS;
+        internal const float CutterFailureShownS = 5f;
 
         /// <summary>
         /// Simulation-thread half of the decoupled 60 Hz Ego architecture:
@@ -294,7 +297,10 @@ namespace LigniteDesktop
             float overhangAnchor = unit.BoomSlew;
             string simRefusal = "";
             bool cutAny = false;
-            _cutterFailure = "";
+            // a failed cutter stays on screen: steps follow each other faster than anyone can read, and a later step must not take the error down
+            _cutterFailureLeftS -= realDt;
+            if (_cutterFailureLeftS <= 0f || _cutterFailureUnit != unit.Id)
+                _cutterFailure = "";
 
             if (isDown) {
                 simRefusal = "blocked: machine down";
@@ -335,10 +341,7 @@ namespace LigniteDesktop
                         runStart = runEnd;
                     }
 
-                    if (_cutterFailure.Length > 0) {
-                        simRefusal = _cutterFailure;
-                        _stickyWheelHint = simRefusal;
-                    } else if (refusedOverhang) {
+                    if (refusedOverhang) {
                         simRefusal = "blocked: face above reach / overhang (raise boom ↑ or reverse slew)";
                         _stickyWheelHint = simRefusal;
                     } else if (cutAny) {
@@ -353,6 +356,9 @@ namespace LigniteDesktop
                         unit.SyncPoseFromEgoHandoff(store, latestPose);
                 }
             }
+
+            if (_cutterFailure.Length > 0)
+                simRefusal = _cutterFailure;
 
             bool wheelFeedBusy = !reallyFun && metered && net.WheelFeedBankM3(unit.Id) > 1e-9;
             bool beltFull = !reallyFun && (wheelFeedBlockedByHopper || (unit.InterlocksEnabled && net != null && !net.CanAcceptCut(unit.Id)));
@@ -725,6 +731,8 @@ namespace LigniteDesktop
                 totalAttempted++;
                 totalRefused++;
                 _cutterFailure = "cut failed: " + ex.Message;
+                _cutterFailureUnit = unit.Id;
+                _cutterFailureLeftS = CutterFailureShownS;
                 return;
             }
             if (cutter == null || cutter.TriangleCount < 4) return;
