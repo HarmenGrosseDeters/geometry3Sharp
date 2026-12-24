@@ -27,7 +27,8 @@ The numbers of a run, registered on #3248 before the first run (`Checks/Printabl
   (`Checks/LostVolume.cs`): `hollow` if more than 5 % of the solid is empty and that is more than 5 % of the part, `unclear` if that is so only with points of which one measure says inside and the other not. A closed hollow space of the file is none. `prepare` refuses both.
 - **An open file as a thin-walled shell** (`wrapped_open_shell`, `scaled_wrapped_open_shell`, `Checks/OpenShell.cs`; option `--open-shells` of `prepare`, off by default; #3248, 2026-12-24): a scan without a bottom
   or a room without a wall encloses no solid, so its skin may leave the inside empty. A body that is closed but for a hole has to be solid. Each body of the file is judged for itself: it is open if at least 7 % of all directions lead outside from its inside. A plate thinner than about 1 mm in a large part can slip through and keep a gap of about 0.5 mm inside.
-  A place of an open body from which less than 0.3 % of all directions lead outside counts as closed too, so a box with a small hole inside an open body has to be solid.
+  Two more checks find a closed body inside an open one. A connected piece of the surface whose holes, closed by lids, are less than 7 % of it has to be solid (`Checks/HoledBodies.cs`).
+  And a place counts as closed if less than 0.3 % of all directions lead outside, from it and from its surroundings; under a shelf in an open body the surroundings are bright.
   At most 0.1 % of the part may be empty in all of these. A neck parts two bodies, so the head of an open figure has to be solid (`Checks/OpenSpace.cs`).
   The report gives these files as a number of their own; they are not in C.
 - **A repair may fill small hollow spaces inside** (PrintPrep alone, #3248, 2026-12-23): the library refuses such a result. PrintPrep takes it (`Checks/FilledHollows.cs`) if the space is closed all around, at most 0.1 % of the
