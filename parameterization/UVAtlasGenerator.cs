@@ -253,7 +253,9 @@ namespace g3
                 List<int> comp = components[ci];
                 int budget = Math.Max(1, MaxCharts - firstPassCharts - (components.Count - ci - 1));
                 if (Method == Methods.SingleChart) {
-                    Chart c = flattenDisc(comp);
+                    string cutError;
+                    Chart c = flattenDisc(comp, out cutError);
+                    if (cutError != null) Error = cutError;
                     if (c == null)
                         return fail(UVAtlasStatus.Failed, Error);
                     if (!c.Injective) c = makeInjective(comp, c);
@@ -336,20 +338,18 @@ namespace g3
             // (-priority, place in the tree, index into leaves) of the charts over the limits
             var open = new SortedSet<(double Key, string Path, int Index)>(Comparer<(double Key, string Path, int Index)>.Create(
                 (x, y) => x.Key != y.Key ? x.Key.CompareTo(y.Key) : compareInTree(x.Path, y.Path)));
-            Action<List<int>, string, int> flatten = (region, path, at) => {
-                Chart c = flattenDisc(region);
-                // BFF is conformal; where it folds (eg at sliver triangles) the flip-free SLIM may be good enough
-                if (c != null && !c.Injective) {
-                    Chart s = slim(c);
-                    if (s != null && s.Info.WithinLimits) c = s;
-                }
+            Action<List<int>, Chart, string, int> add = (region, c, path, at) => {
                 if (at == leaves.Count) leaves.Add((region, c, path)); else leaves[at] = (region, c, path);
                 if (c == null || !c.Info.WithinLimits)
                     open.Add((worstFirst ? -splitPriority(region, c) : 0, path, at));
             };
+            var initial = new List<List<int>>(n);
             foreach (var r in regions)
                 if (r.Count > 0)
-                    flatten(r, leaves.Count.ToString("D10", System.Globalization.CultureInfo.InvariantCulture), leaves.Count);
+                    initial.Add(r);
+            Chart[] flat = flattenAll(initial);
+            for (int k = 0; k < flat.Length; ++k)
+                add(initial[k], flat[k], k.ToString("D10", System.Globalization.CultureInfo.InvariantCulture), k);
 
             while (open.Count > 0 && leaves.Count < budget) {
                 var next = open.Min;
@@ -362,8 +362,9 @@ namespace g3
                     continue;
                 var a = new List<int>(); var b = new List<int>();
                 for (int i = 0; i < region.Count; ++i) (split[i] == 0 ? a : b).Add(region[i]);
-                flatten(a, next.Path + "0", next.Index);
-                flatten(b, next.Path + "1", leaves.Count);
+                Chart[] halves = flattenAll(new List<List<int>> { a, b });
+                add(a, halves[0], next.Path + "0", next.Index);
+                add(b, halves[1], next.Path + "1", leaves.Count);
             }
 
             // by number of splits, then by place in the tree: the order does not depend on which chart was split first
@@ -440,14 +441,36 @@ namespace g3
             return sub;
         }
 
-        // cut the region into a disc, flatten with BFF (LSCM if BFF fails)
-        Chart flattenDisc(IList<int> tris)
+        // the regions flattened side by side (each on its own copy of the triangles; the mesh is only read). The charts,
+        // and Error where a cut fails, are those of one region after the other
+        Chart[] flattenAll(List<List<int>> regions)
         {
+            var result = new Chart[regions.Count];
+            var errors = new string[regions.Count];
+            gParallel.ForRange(regions.Count, k => {
+                Chart c = flattenDisc(regions[k], out errors[k]);
+                // BFF is conformal; where it folds (eg at sliver triangles) the flip-free SLIM may be good enough
+                if (c != null && !c.Injective) {
+                    Chart s = slim(c);
+                    if (s != null && s.Info.WithinLimits) c = s;
+                }
+                result[k] = c;
+            });
+            foreach (string error in errors)
+                if (error != null)
+                    Error = error;
+            return result;
+        }
+
+        // cut the region into a disc, flatten with BFF (LSCM if BFF fails)
+        Chart flattenDisc(IList<int> tris, out string error)
+        {
+            error = null;
             int[] subToWorkV, subToWorkT;
             DMesh3 sub = extract(tris, out subToWorkV, out subToWorkT);
             var cut = new MeshDiscCut(sub) { FeatureWeight = FeatureWeight };
             if (!cut.Compute()) {
-                Error = "cutting a chart into a disc failed: " + cut.Error;
+                error = "cutting a chart into a disc failed: " + cut.Error;
                 return null;
             }
             DMesh3 disc = cut.CutMesh;

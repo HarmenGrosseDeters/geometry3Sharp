@@ -65,7 +65,9 @@ namespace g3
         // triangles do not run through it equally often in both directions)
         List<ContactEdge> contact_edges()
         {
-            var at = new Dictionary<KeyValuePair<Vector3d, Vector3d>, ContactEdge>();
+            // (a tuple, not a KeyValuePair: the default hash of a KeyValuePair of two points reads the first one only, so all edges at
+            // one point shared a hash and a point with thousands of edges made this quadratic)
+            var at = new Dictionary<(Vector3d, Vector3d), ContactEdge>();
             foreach (KeyValuePair<Vector3d, List<int>> e in atPosition) {
                 if (e.Value.Count < 2)
                     continue;
@@ -77,10 +79,10 @@ namespace g3
                         bool smaller = compare_positions(e.Key, q) < 0;
                         if (q == e.Key || (smaller == false && atPosition[q].Count > 1))
                             continue;
-                        var k = smaller ? new KeyValuePair<Vector3d, Vector3d>(e.Key, q) : new KeyValuePair<Vector3d, Vector3d>(q, e.Key);
+                        var k = smaller ? (e.Key, q) : (q, e.Key);
                         ContactEdge c;
                         if (at.TryGetValue(k, out c) == false)
-                            at[k] = c = new ContactEdge() { A = k.Key, B = k.Value };
+                            at[k] = c = new ContactEdge() { A = k.Item1, B = k.Item2 };
                         Index2i et = Mesh.GetEdgeT(eid);
                         c.Tris.Add(et.a);
                         if (et.b != DMesh3.InvalidID)
