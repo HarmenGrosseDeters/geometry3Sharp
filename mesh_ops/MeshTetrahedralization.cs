@@ -305,7 +305,10 @@ namespace gs
         /// bound (MaxCircumradius positive and finite: the point count then follows the volume, not the wrap); 0, a negative value or NaN turns it off. Targets says what was reached.
         /// </summary>
         public double MaxTrialInsertionsPerWrapVertex = 48;
-        public Func<bool> CancelF = () => false;
+        public Func<bool> CancelF = NeverCancel;
+        static readonly Func<bool> NeverCancel = () => false;
+        // null if the caller set none: then the exact booleans need no second thread
+        Func<bool> cancel_or_null() { return CancelF == NeverCancel ? null : CancelF; }
 
         public enum TetStatus
         {
@@ -582,16 +585,28 @@ namespace gs
                 Fidelity = TetMeshFidelity.Measure(Result, Mesh);
             if (Fidelity == null || Mesh.TriangleCount == 0 || !(LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || RequireSameTopology))
                 return ok;
-            Judge();
+            if (!Judge()) { Status = TetStatus.Cancelled; return false; }       // (Result stays, as in a finer try)
             return ok && FollowInput();        // (PointLimitReached keeps its status; Fidelity has the numbers)
         }
         // (cavities that are to be filled are no error; KeepInputSurface never fills them)
-        void Judge()
+        // false: cancelled during the exact volumes (Fidelity then has the numbers of the samples)
+        bool Judge()
         {
             List<(int[] Cavity, int[] Encloser)> cavities = FillEnclosedCavities && !KeepInputSurface ? MeshPostRepairCleanup.FindEnclosedCavities(Mesh) : null;
-            if (cavities == null || cavities.Count == 0) { Fidelity.Judge(Result, Mesh); return; }
-            var filled = new HashSet<int>(); foreach (var c in cavities) filled.UnionWith(c.Cavity);
-            Fidelity.JudgeAgainst(Result, new DSubmesh3(Mesh, Mesh.TriangleIndices().Where(t => !filled.Contains(t)).ToArray()).SubMesh);
+            DMesh3 solid = Mesh;
+            if (cavities == null || cavities.Count == 0) Fidelity.Judge(Result, Mesh);
+            else {
+                var filled = new HashSet<int>(); foreach (var c in cavities) filled.UnionWith(c.Cavity);
+                solid = new DSubmesh3(Mesh, Mesh.TriangleIndices().Where(t => !filled.Contains(t)).ToArray()).SubMesh;
+                Fidelity.JudgeAgainst(Result, solid);
+            }
+            // samples scatter (0.4 % at 5 %) and are wrong near triangles that are turned over, so they alone do not refuse a result: a closed input is measured exactly first
+            if (LimitOn(MaxVolumeError) && !(Fidelity.VolumeError <= MaxVolumeError) && Fidelity.VolumeBySamples && OpenEdges(solid, turned: true) == 0) {
+                var exact = new TetMeshFidelity();
+                if (!exact.MeasureVolumesExactly(Result, solid, cancel_or_null())) return false;
+                if (!double.IsNaN(exact.VolumeError)) Fidelity.TakeVolumes(exact);
+            }
+            return true;
         }
         static bool LimitOn(double limit) { return limit > 0 && !double.IsInfinity(limit); }
 
@@ -638,11 +653,12 @@ namespace gs
                     // (asked in the first run of the try only: ComputeWithLocalRetry may run it again with a smoother alpha, and stopped there the first run would be lost)
                     bool asked = false; stopFinerTry = w => { if (asked) return null; asked = true; return StopFinerTry(w, solid); };
                     bool ok = ComputeCanonical();
-                    if (Status == TetStatus.Cancelled) { best.Restore(this); Status = TetStatus.Cancelled; Counts["fidelity_retries"] = ran; return false; }
+                    bool cancelled() { best.Restore(this); Status = TetStatus.Cancelled; Counts["fidelity_retries"] = ran; return false; }
+                    if (Status == TetStatus.Cancelled) return cancelled();
                     if (finerTryStopped != null) break;
                     if (!ok || Result == null) continue;                // (the finer wrap or refinement did not finish: the results before count)
                     Fidelity = TetMeshFidelity.Measure(Result, Mesh); Fidelity.InputCrosses = best.Fidelity.InputCrosses;
-                    Judge();
+                    if (!Judge()) return cancelled();
                     List<string> now = Misses(Fidelity);
                     // the best try misses the fewest limits, then has the smallest volume error; the first of equals (fewer tets)
                     // (the third try is there for the volume alone: one that misses another limit instead, eg by a false handle, does not take the place of the second)
