@@ -176,6 +176,11 @@ namespace geometry3Sharp.Tests
                 AssertSame(bounds, queries, $"scene {scene}");
                 finite += queries.Count(q => q.value < double.MaxValue);
                 infinite += queries.Count(q => !(q.value < double.MaxValue));
+                // (with a limit: the same value up to it, no other finite value below it)
+                foreach (var q in queries) {
+                    double low = bounds.patch_bound(q.a, q.b, q.c, q.near.a, q.near.b, q.near.c, 0.9 * q.value), at = bounds.patch_bound(q.a, q.b, q.c, q.near.a, q.near.b, q.near.c, q.value);
+                    Assert.True(at.Equals(q.value) && (low.Equals(q.value) || double.IsPositiveInfinity(low)), $"scene {scene}: {q.value} {at} {low}");
+                }
                 bounds.PatchTouchingEdges = false;
                 touching += queries.Count(q => q.value < double.MaxValue && !(bounds.patch_bound(q.a, q.b, q.c, q.near.a, q.near.b, q.near.c) < double.MaxValue));
             }

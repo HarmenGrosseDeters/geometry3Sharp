@@ -308,8 +308,8 @@ namespace g3
         //     nearest to x and z the point of Target above y: d(x, Target) <= |x - y| + |h(z)| <= 2 g shape + hmax
         //     (hmax is taken over the clip with all of Q', which contains E).
         // S grows from the corners' nearest triangles over shared edges, at most MaxPatchTriangles. +Infinity if
-        // the coverage cannot be shown.
-        internal double patch_bound(Vector3d p0, Vector3d p1, Vector3d p2, int n0, int n1, int n2)
+        // the coverage cannot be shown, and also as soon as a height is above limit.
+        internal double patch_bound(Vector3d p0, Vector3d p1, Vector3d p2, int n0, int n1, int n2, double limit = double.PositiveInfinity)
         {
             Vector3d e1 = p1 - p0, e2 = p2 - p0;
             Vector3d nrm = e1.Cross(e2);
@@ -379,6 +379,8 @@ namespace g3
                         hmax = Math.Max(hmax, Math.Abs(w.Tmp[k].z));
                     hasHeight |= n > 0;
                 }
+                if (hmax > limit)
+                    return double.PositiveInfinity;
                 if (!centroidCovered && edge_side(ta.xy, tb.xy, centroid) >= 0 && edge_side(tb.xy, tc.xy, centroid) >= 0 && edge_side(tc.xy, ta.xy, centroid) >= 0)
                     centroidCovered = true;
                 Index3i nb = Target.GetTriNeighbourTris(tid);
@@ -1033,6 +1035,10 @@ namespace g3
             if (query(spatial, a, eps, out root.D0, out root.N0, cache, true) > eps) return false;
             if (query(spatial, b, eps, out root.D1, out root.N1, cache, true) > eps) return false;
             if (query(spatial, c, eps, out root.D2, out root.N2, cache, true) > eps) return false;
+            // (only a triangle with a corner nearest to a flat region: a search of the tree less for the others)
+            if (OneLook && FlatFirst && (flat.RegionOf(root.N0) != null || flat.RegionOf(root.N1) != null || flat.RegionOf(root.N2) != null)
+                && CoveredByFlatRegion(spatial, a, b, c, eps, maxDepth, cache))
+                return true;
             stack.Push(root);
             if (!parallel)
                 return walk(spatial, stack, eps, maxDepth, cache, int.MaxValue, null);
@@ -1125,6 +1131,54 @@ namespace g3
         // the pieces a task walks in one round of the parallel walk
         internal const int ParallelRoundPieces = 128;
 
+        /// <summary>
+        /// IsWithin looks once at the target triangles below a piece (patch_bound) before it tries the bounds that lead to a split, and asks the flat regions
+        /// first (FlatFirst). The answers are those of the plain walk without PatchBound: a look accepts only what that walk surely accepts too
+        /// (subdivision_rest). For triangles larger than Target's, nearly all accepted: the Remesher's MaxDeviation (#3755)
+        /// </summary>
+        internal bool OneLook { get; private set; }
+        /// <summary> switches OneLook on, for Target as it is now. Not thread-safe </summary>
+        internal void UseOneLook()
+        {
+            OneLook = true;
+            AxisAlignedBox3d box = Target.GetBounds();
+            double farthest = Math.Max(box.Min.Abs.Max, box.Max.Abs.Max);
+            measuredRounding = box.DiagonalLength / (1 << 25) + 8 * MathUtil.Epsilon * farthest;
+        }
+        /// <summary> (with OneLook) IsWithin asks the flat regions first; PrepareFlatRegions(eps) must have answered true </summary>
+        internal bool FlatFirst = false;
+        /// <summary> (tests) pieces that one look certified </summary>
+        internal long LookCertified;
+        // a piece of a radius below this many eps is not looked at: its parts are soon small enough without it (measured, 4 of 0.5 to 8)
+        const double OneLookMinRadius = 4;
+        // the rounding of a measured distance, as in FlatRegions.Covers (2^-25 of the target's extent), and that of the corners the plain walk
+        // halves its way to (a few steps of the largest coordinate; both set by UseOneLook)
+        double measuredRounding;
+
+        // is the piece shown to be within eps, as by UpperBound(..) <= eps without PatchBound, or by one look? levels: those left below the piece
+        bool one_look(ref Item t, double eps, int levels)
+        {
+            double dmax = Math.Max(t.D0, Math.Max(t.D1, t.D2));
+            if (t.N0 == t.N1 && t.N1 == t.N2)
+                return dmax <= eps;
+            // (the bounds of UpperBound, the cheap ones first)
+            double e01 = t.P0.Distance(t.P1), e12 = t.P1.Distance(t.P2), e20 = t.P2.Distance(t.P0), radius = covering_radius(e01, e12, e20);
+            if (Math.Min(t.D0 + Math.Max(e01, e20), Math.Min(t.D1 + Math.Max(e01, e12), t.D2 + Math.Max(e12, e20))) <= eps || dmax + radius <= eps)
+                return true;
+            if (radius > OneLookMinRadius * eps && corner_triangle_size(t.N0, t.N1, t.N2) >= eps) {
+                double limit = 0.999 * eps - measuredRounding - subdivision_rest(t.P0, t.P1, t.P2, levels);
+                if (limit > 0 && patch_bound(t.P0, t.P1, t.P2, t.N0, t.N1, t.N2, limit) <= limit) {
+                    System.Threading.Interlocked.Increment(ref LookCertified);
+                    return true;
+                }
+            }
+            Corners corners = new Corners() { P0 = t.P0, P1 = t.P1, P2 = t.P2, D0 = t.D0, D1 = t.D1, D2 = t.D2, N0 = t.N0, N1 = t.N1, N2 = t.N2 };
+            List<int> cand = new List<int>(3) { t.N0 };
+            if (t.N1 != t.N0) cand.Add(t.N1);
+            if (t.N2 != t.N0 && t.N2 != t.N1) cand.Add(t.N2);
+            return polygon_bound(new List<Vector3d>(3) { t.P0, t.P1, t.P2 }, cand, 0, ref corners, eps) <= eps;
+        }
+
         // the loop of IsWithin: pops pieces until the stack is empty (true), a piece fails (false), or maxPieces pieces were taken (true,
         // the rest stays on the stack); stop(): another thread's walk has failed (the answer is then false anyway, what is returned is not used)
         bool walk(DMeshAABBTree3 spatial, Stack<Item> stack, double eps, int maxDepth, QueryCache cache, int maxPieces, Func<bool> stop)
@@ -1135,7 +1189,7 @@ namespace g3
                     return true;
                 ++taken;
                 Item t = stack.Pop();
-                if (UpperBound(t.P0, t.P1, t.P2, t.D0, t.D1, t.D2, t.N0, t.N1, t.N2, eps) <= eps)
+                if (OneLook ? one_look(ref t, eps, maxDepth - t.Depth) : UpperBound(t.P0, t.P1, t.P2, t.D0, t.D1, t.D2, t.N0, t.N1, t.N2, eps) <= eps)
                     continue;
                 if (t.Depth >= maxDepth)
                     return false;
