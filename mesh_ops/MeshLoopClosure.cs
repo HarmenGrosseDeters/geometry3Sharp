@@ -131,6 +131,19 @@ namespace g3
                 return true;
             }
 
+            // The remesh above can already have moved another boundary, eg the other end of a short tube. Then
+            // IsAcceptable refuses whatever the remesh of the wall gives, which can take very long: take the straight
+            // closure at once if it is clean, else go on as if it had not been tried
+            if (lost_boundary_vertex(before)) {
+                DMesh3 cleaned = new DMesh3(Mesh);
+                Mesh.Copy(before);
+                if (CloseStraight()) {
+                    note_unused(UnusedLength.RemeshRejected);
+                    return true;
+                }
+                Mesh.Copy(cleaned);
+            }
+
             // find new border loop. try to find new loop containing edges from loop we refined in cleanup_boundary,
             // if that fails just use largest loop.
             MeshBoundaryLoops loops = new MeshBoundaryLoops(Mesh);
@@ -246,6 +259,26 @@ namespace g3
         }
 
 
+
+        // true when a vertex position of a boundary other than the loop to close is nowhere in the mesh any more
+        bool lost_boundary_vertex(DMesh3 before)
+        {
+            HashSet<int> closed = new HashSet<int>(InitialBorderLoop.Edges);
+            HashSet<Vector3d> positions = null;
+            foreach (int eid in before.BoundaryEdgeIndices()) {
+                if (closed.Contains(eid))
+                    continue;
+                if (positions == null) {
+                    positions = new HashSet<Vector3d>();
+                    foreach (int vid in Mesh.VertexIndices())
+                        positions.Add(Mesh.GetVertex(vid));
+                }
+                Index2i ev = before.GetEdgeV(eid);
+                if (!positions.Contains(before.GetVertex(ev.a)) || !positions.Contains(before.GetVertex(ev.b)))
+                    return true;
+            }
+            return false;
+        }
 
         void note_unused(UnusedLength why)
         {
