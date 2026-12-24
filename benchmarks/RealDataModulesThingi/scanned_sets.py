@@ -75,6 +75,9 @@ def plan(out, dataset, modules, count, meta_shard, min_faces, max_faces, shard, 
     """the cases of this shard; meta/paths/names are only injected by the tests (no network)"""
     cases = []
     if dataset == "objaverse":
+        recheck = os.path.join(os.path.dirname(os.path.abspath(__file__)), "recheck_ids.txt")      # (this measuring branch only: the registered files, #3838)
+        if not ids and os.path.exists(recheck):
+            ids = open(recheck).read().split()
         if meta is None:
             meta, paths = objaverse_source(meta_shard)
         sel = select_objaverse(meta, paths, min_faces, max_faces)

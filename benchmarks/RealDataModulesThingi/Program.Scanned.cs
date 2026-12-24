@@ -37,6 +37,8 @@ static partial class Program
         row["exact_reason"] = Head(repair.ExactResolveReason);
         row["used_input"] = repair.UsedInput;
         row["repair_iou"] = repair.RepairVolumeIoU;
+        row["losses"] = repair.ResultLosses.ToString(); row["thick"] = double.IsNaN(repair.ThickenedSurfaceShare) ? -1 : repair.ThickenedSurfaceShare; row["closed_in"] = mesh.IsClosed(); row["clusters"] = repair.ClusterCount;
+        if (ok && repair.Mesh != null && repair.Mesh.TriangleCount > 0) { var pl = Plates(mesh, repair.Mesh); row["plate"] = pl.plate; row["plate_no_solid"] = pl.noSolid; }     // (#3838, this branch only)
         foreach (var kv in repair.PhaseMilliseconds) row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
         DMesh3 result = repair.Mesh;
         row["tris_out"] = result?.TriangleCount ?? 0;
@@ -46,5 +48,25 @@ static partial class Program
         string notClean = MeshRobustRepair.NotCleanReason(result, true);
         if (!string.IsNullOrEmpty(notClean)) { row["not_clean"] = Head(notClean); Defect("apply_true_not_clean", 1); }
         row["vol_out"] = MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex).x;
+    }
+
+    // (#3838, this branch only) the share of the result's area that is plate thinner than 1 % of the diagonal, and of that the part whose middle lies in no solid of the input: a measure that looks from the result
+    static (double plate, double noSolid) Plates(DMesh3 given, DMesh3 result)
+    {
+        var made = new DMeshAABBTree3(result, true); var from = new DMeshAABBTree3(given, true); double diag = given.CachedBounds.DiagonalLength, all = 0, plate = 0, none = 0;
+        int stride = Math.Max(1, result.TriangleCount / 20000), k = 0;
+        from.FastWindingNumber(given.CachedBounds.Center);
+        foreach (int t in result.TriangleIndices()) {
+            if (k++ % stride != 0) continue;
+            double a = result.GetTriArea(t); all += a; Vector3d n = result.GetTriNormal(t), c = result.GetTriCentroid(t);
+            if (n.LengthSquared < 0.5) continue;
+            var ray = new Ray3d(c - 1e-7 * diag * n, -n, true); int h = made.FindNearestHitTriangle(ray);
+            if (h == DMesh3.InvalidID) continue;
+            double d = MeshQueries.TriangleIntersection(result, h, ray).RayParameter;
+            if (d > 0.01 * diag) continue;
+            plate += a;
+            if (Math.Max(Math.Abs(from.FastWindingNumber(c - 0.4 * d * n)), Math.Abs(from.FastWindingNumber(c - 0.6 * d * n))) < 0.75) none += a;
+        }
+        return all > 0 ? (plate / all, none / all) : (0, 0);
     }
 }
