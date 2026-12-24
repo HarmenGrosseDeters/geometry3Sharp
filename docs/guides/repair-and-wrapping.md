@@ -239,16 +239,23 @@ A result that was taken can carry a third flag, `NarrowSpace`: gaps of the input
 - **Cost:** one to three times the time of the repair again, only for the marked results.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairKeepingWalls`).
 
-### Files that are mostly surface (`WrapSurfaceInputs`)
+### A solid around the file where no repair works (`WrapInput`)
 
-About a quarter of web models are no solids but surfaces without thickness: stage sets, rooms, scans of terrain. No repair can restore a solid that was never there; the grid fallback keeps a few places and loses the rest. `WrapSurfaceInputs = true` (off by default) wraps such a file as it is, before any repair.
+About a quarter of web models are no solids but surfaces without thickness: stage sets, rooms, scans of terrain. No repair can restore a solid that was never there; the grid fallback keeps a few places and loses the rest. Other files have openings too wide for any repair. `WrapInput` (default `None`) takes the alpha wrap of the file as it is instead:
 
-- **It adds thickness.** The result is a closed solid that reaches about 0.25 % of the diagonal beyond the surfaces on every side (`UsedSurfaceThickness`, in the units of the input), up to 1.5 times that at some spots of a sheet, and up to about 4 times where surfaces meet or lie close. A sheet becomes a plate of about twice that, with slightly rough edges.
-- **It closes openings and gaps** up to about 2 % of the diagonal (twice `SurfaceWrapAlpha`, which is a radius). Separate parts closer than that become one part.
-- **The result is marked:** `ResultLosses` has `ThickenedSurface`. Do not take it for the original solid, eg for its volume or in an exact boolean.
-- **Which files:** open ones where less than half of the visible surface bounds a solid (`SurfaceInputSolidShare`). Beside such surface the winding number is at least 3/4 on one side and at most 1/4 on the other; at an open sheet it is about 1/2 on both. Every other file is repaired as without the option, bit for bit. A surface file that the normal repair would close exactly is wrapped too: the choice is made before any repair.
-- **It encloses.** A room, or a hollow without an opening wider than about 2 % of the diagonal, becomes solid: a room of 10 m is filled through a door slot of 20 cm. A shell that is open at the bottom, eg a scanned vase, stays a shell with a thicker wall and is not filled.
-- **Not for sheets far apart:** where the thickness is large against the largest part (less than a quarter of the scene's diagonal), or where the wrap is not clean, the normal repair runs.
+| Setting | Wrapped |
+|---|---|
+| `SurfaceFiles` | open files where less than half of the visible surface bounds a solid (`SurfaceInputSolidShare`), before any repair, also where the normal repair would close the file exactly |
+| `SurfaceFilesAndFailures` | these, and every file that the repair refuses, or whose result has lost surface or a body (`ResultLosses`), or filled a large space as below, after the repair |
+| `GridFilledSpaces` | only files where the grid step (`Solidify`) filled a large open space: `FilledSpaceShare` above 0.001 (`FilledSpaceLimit`) |
+
+- **The result is marked:** `ResultLosses` has `ThickenedSurface`, and `InputWrapReason` says why the wrap was taken; for a refused repair it is the reason of the refusal. Do not take the result for the original solid, eg for its volume or in an exact boolean.
+- **It adds thickness.** The result reaches about 0.033 % of the diagonal beyond the surfaces on every side (`UsedSurfaceThickness`, in the units of the input), more where surfaces meet or lie close. A single sheet becomes a plate of about twice that: 0.07 mm on a model of 100 mm, too thin to print.
+- **It closes openings and gaps** up to about 0.7 % of the diagonal (twice alpha, which is a radius), eg between the bars of a railing. Separate parts closer than that become one part, and edges are slightly rounded.
+- **It encloses.** A room or hollow without an opening wider than that becomes solid. A body with a wider gap in its skin can become hollow. No mark says so.
+- **Time:** the wrap takes 4 to 15 s on web files of 455,000 to 870,000 triangles (4 cores), up to 23 s on a busy machine, and the simplification 3 to 9 s more. Files of surfaces often end sooner than without the option, as no repair runs first.
+- **Filled spaces:** the grid step reads a roof of single sheets as an open surface and closes it with a floor of its own, so the attic becomes solid. The wrap takes its place only if it has no such filled space, loses no surface that the repair kept, and leaves out at most 1 % of what is closed in on all sides (a body with a crack would come back hollow).
+- **What stays as it is:** a repair that ends clean and unmarked stays bit for bit, unless it filled a large space. So does the outcome where the wrap is not clean, or where the parts lie far apart (the largest part is under about 7 % of the scene's diagonal). A cancelled repair is not wrapped.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairSurfaces`).
 
 ---

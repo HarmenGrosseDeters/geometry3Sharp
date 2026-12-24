@@ -26,6 +26,7 @@ namespace gs
         /// <summary> a wrap that leaves out more than this share is refused </summary>
         internal const double MaxMissingShare = 0.05;
         internal const double Winding = 0.6;
+        internal const double SureWinding = 0.9;
         internal const double NestedWinding = 1.5;
         internal const int Grid = 48;
         internal const int Pieces = 8;
@@ -35,7 +36,8 @@ namespace gs
         internal const int Directions = 32;
 
         /// <summary> the share (0 to 1); NaN if the input has no solid on any of the lines </summary>
-        internal static double MissingShare(DMesh3 given, DMesh3 reference, DMesh3 wrap, bool parallel = true, int grid = Grid)
+        /// <param name="winding"> the first two readings: SureWinding asks only for places closed in on nearly all sides, not for those under an open roof </param>
+        internal static double MissingShare(DMesh3 given, DMesh3 reference, DMesh3 wrap, bool parallel = true, int grid = Grid, double winding = Winding)
         {
             AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(given);
             if (given.TriangleCount == 0 || wrap.TriangleCount == 0 || !(box.Volume > 0))
@@ -81,9 +83,9 @@ namespace gs
                         Vector3d q = origin;
                         q[axis] += 0.5 * (cuts[c] + cuts[c - 1]);
                         double w = Math.Abs(givenTree.FastWindingNumber(q));
-                        if (!(w > Winding))
+                        if (!(w > winding))
                             continue;
-                        if (referenceTree != givenTree && !(Math.Abs(referenceTree.FastWindingNumber(q)) > Winding))
+                        if (referenceTree != givenTree && !(Math.Abs(referenceTree.FastWindingNumber(q)) > winding))
                             continue;
                         double weight = 1 / (size[axis] / length + size[u] / piece_length(givenTree, q, u, box) + size[v] / piece_length(givenTree, q, v, box));
                         if (wrapTree.FastWindingNumber(q) > 0.5)

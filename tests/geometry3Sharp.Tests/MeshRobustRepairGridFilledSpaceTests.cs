@@ -1,0 +1,148 @@
+using System;
+using System.Collections.Generic;
+using g3;
+using gs;
+using Xunit;
+using static geometry3Sharp.Tests.MeshRobustRepairFilledSpaceTests;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// MeshRobustRepair.WrapInput = GridFilledSpaces (#3759): the grid step closes a roof of single sheets with a floor of its own, and the wrap takes its place
+    /// </summary>
+    public class MeshRobustRepairGridFilledSpaceTests
+    {
+        // (the exact step would repair these small shapes. A coarser wrap of the same shape takes a tenth of the time)
+        static MeshRobustRepair Grid(DMesh3 m, MeshRobustRepair.InputWraps wraps)
+        {
+            return new MeshRobustRepair(new DMesh3(m)) { ExactResolve = false, RepairF = x => new DMesh3(), WrapInput = wraps, SurfaceWrapAlpha = 0.015, SurfaceWrapOffset = 0.004, SolidifyResolution = 40, SimplifyAlphaWrap = false };
+        }
+
+        static bool Solid(DMesh3 m, double x, double y, double z) => new DMeshAABBTree3(m, true).WindingNumber(new Vector3d(x, y, z)) > 0.5;
+
+        [Theory]
+        [InlineData(MeshRobustRepair.InputWraps.GridFilledSpaces)]
+        [InlineData(MeshRobustRepair.InputWraps.SurfaceFilesAndFailures)]
+        public void AFilledAttic_IsReplacedByTheWrap(MeshRobustRepair.InputWraps wraps)
+        {
+            MeshRobustRepair off = Grid(Attic(), MeshRobustRepair.InputWraps.None), on = Grid(Attic(), wraps);
+            off.MeasureFilledSpace = true;
+            Assert.True(off.Apply(), off.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, off.ResultPath);
+            Assert.True(off.FilledSpaceShare > 0.02);
+            Assert.True(Solid(off.Mesh, 4, 3, 4.5));
+            for (int run = 0; run < 2; ++run) {
+                // (the second time on the same instance, with the number)
+                on.Mesh = Attic();
+                on.MeasureFilledSpace = run == 1;
+                Assert.True(on.Apply(), on.ResultReason);
+                Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, on.ResultPath);
+                Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, on.InputWrapReason);
+                Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses);
+                Assert.Equal(run == 0 ? double.NaN : 0, on.FilledSpaceShare);
+                Assert.Equal(wraps, on.WrapInput);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
+                Assert.False(Solid(on.Mesh, 4, 3, 4.5), "the attic is open");
+                Assert.True(Solid(on.Mesh, 1.15, 3, 1.5), "the wall is there");
+            }
+        }
+
+        // where the grid filled nothing, the result stays, bit for bit
+        [Fact]
+        public void AGridResultWithoutAFilledSpace_StaysAsItIs()
+        {
+            foreach (DMesh3 m in new[] { Cup(), Join(Box(0, 0, 0, 4, 3, 2), Box(1, 1, 1, 6, 2, 5)) }) {
+                MeshRobustRepair off = Grid(m, MeshRobustRepair.InputWraps.None), on = Grid(m, MeshRobustRepair.InputWraps.GridFilledSpaces);
+                Assert.Equal(off.Apply(), on.Apply());
+                Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, off.ResultPath);
+                Assert.Equal(off.ResultPath, on.ResultPath);
+                Assert.Equal(off.ResultLosses, on.ResultLosses);
+                Assert.Equal("", on.InputWrapReason);
+                Assert.Equal("", Invariance.Difference(off.Mesh, on.Mesh));
+            }
+        }
+
+        // only the grid step fills this way: a repair that filled the space itself stays
+        [Fact]
+        public void AnotherPath_StaysAsItIs()
+        {
+            var r = new MeshRobustRepair(Attic()) { RepairF = m => FilledAttic(), MinVolumeIoU = 0, WrapInput = MeshRobustRepair.InputWraps.GridFilledSpaces, MeasureFilledSpace = true };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.NotEqual(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
+            Assert.True(r.FilledSpaceShare > MeshRobustRepair.FilledSpaceLimit);
+        }
+
+        // a box beside the attic with a crack that is wider than the wrap's ball: the wrap would empty the box, so the grid result stays
+        [Theory]
+        [InlineData(0.5, false)]
+        [InlineData(0, true)]
+        public void AWrapThatEmptiesABody_IsNotTaken(double gap, bool taken)
+        {
+            DMesh3 box = Box(10, 0, 0, 14, 4, 4);
+            DMesh3 m = Join(Attic(), gap > 0 ? Cracked(box, gap) : box);
+            MeshRobustRepair off = Grid(m, MeshRobustRepair.InputWraps.None), on = Grid(m, MeshRobustRepair.InputWraps.GridFilledSpaces);
+            Assert.True(off.Apply(), off.ResultReason);
+            Assert.True(on.Apply(), on.ResultReason);
+            Assert.True(Solid(off.Mesh, 4, 3, 4.5) && Solid(off.Mesh, 12, 2, 2));
+            Assert.Equal(taken ? MeshRobustRepair.InputWrapFilledSpace : "", on.InputWrapReason);
+            Assert.True(Solid(on.Mesh, 12, 2, 2), "the box is solid");
+            if (taken == false)
+                Assert.Equal("", Invariance.Difference(off.Mesh, on.Mesh));
+        }
+
+        // the box without a strip of the given width along one edge of its top
+        static DMesh3 Cracked(DMesh3 box, double gap)
+        {
+            AxisAlignedBox3d b = box.GetBounds();
+            var m = new DMesh3();
+            foreach (int t in box.TriangleIndices()) {
+                if (box.GetTriNormal(t).z > 0.9)
+                    continue;
+                m.AppendTriangle(m.AppendVertex(box.GetTriVertex(t, 0)), m.AppendVertex(box.GetTriVertex(t, 1)), m.AppendVertex(box.GetTriVertex(t, 2)));
+            }
+            int p = m.AppendVertex(new Vector3d(b.Min.x + gap, b.Min.y, b.Max.z)), q = m.AppendVertex(new Vector3d(b.Max.x, b.Min.y, b.Max.z));
+            int r = m.AppendVertex(b.Max), s = m.AppendVertex(new Vector3d(b.Min.x + gap, b.Max.y, b.Max.z));
+            m.AppendTriangle(p, q, r);
+            m.AppendTriangle(p, r, s);
+            return m;
+        }
+
+        static readonly Lazy<DMesh3> Here = new Lazy<DMesh3>(() => {
+            MeshRobustRepair r = Grid(Attic(), MeshRobustRepair.InputWraps.GridFilledSpaces);
+            Assert.True(r.Apply());
+            return r.Mesh;
+        });
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void TheReplacement_IsTheSameInEveryFrame(string frame)
+        {
+            Similarity sim = Similarity.ByName(frame);
+            MeshRobustRepair r = Grid(Invariance.Transformed(Attic(), sim), MeshRobustRepair.InputWraps.GridFilledSpaces);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, r.InputWrapReason);
+            DMesh3 back = Invariance.MappedBack(r.Mesh, sim);
+            Assert.False(Solid(back, 4, 3, 4.5));
+            if (sim.IsExact)
+                Assert.Equal("", Invariance.Difference(Here.Value, back));
+        }
+
+        // cancelled at any call after the grid result stands: that result, or the finished wrap
+        [Theory]
+        [InlineData(0.3)] [InlineData(0.6)] [InlineData(0.95)]
+        public void Cancelled_LeavesTheGridResultOrTheWrap(double when)
+        {
+            int before = 0, total = 0;
+            MeshRobustRepair off = Grid(Attic(), MeshRobustRepair.InputWraps.None), all = Grid(Attic(), MeshRobustRepair.InputWraps.GridFilledSpaces);
+            off.CancelF = () => { System.Threading.Interlocked.Increment(ref before); return false; };
+            all.CancelF = () => { System.Threading.Interlocked.Increment(ref total); return false; };
+            Assert.True(off.Apply() && all.Apply());
+            Assert.True(total > before + 10);
+            int left = before + (int)((total - before) * when);
+            MeshRobustRepair r = Grid(Attic(), MeshRobustRepair.InputWraps.GridFilledSpaces);
+            r.CancelF = () => System.Threading.Interlocked.Decrement(ref left) < 0;
+            Assert.True(r.Apply());
+            Assert.Equal("", Invariance.Difference(r.InputWrapReason == "" ? off.Mesh : all.Mesh, r.Mesh));
+        }
+    }
+}
