@@ -232,6 +232,7 @@ point), so identity is by value (P3).
 
 - In: points and triangles of P1. Out, per non-degenerate triangle `T`: `Seg(T)` (segments, each with a source tag: from a non-coplanar partner, or from edge `k` of a coplanar partner `U`), `Pt(T)` (single touching points), `Coplanar(T)` (coplanar partners whose closed triangles meet).
 - Ends of segments and points are point ids; new ones are implicit points (EP or SS).
+- Two meshes that only share a corner there, with the other corners of one triangle strictly on one side of the other's plane, are counted but not kept in the candidate list (#3669): at a vertex where n and m triangles of two solids touch, the list would hold n*m pairs.
 - Counts: `intersecting_pairs`, `candidate_pairs`; the property `SelfIntersectingPairs` (pairs inside one mesh that meet beyond their common corners).
 
 **Invariants after the phase**
@@ -287,7 +288,7 @@ P3), parallel loops, the proxy path for big coplanar planes.
 
 - No wrong intersection is known. The failures are cost.
 - #2230 (reopened 2026-12-22): box-tree self-joins are quadratic on fan-capped cylinders (128k triangles: pipeline 194 s). Levers #2245, #2400, #2419, #2448, #2461, #2490 merged; #2767 fixed the hub fallback: 128k triangles 65 s to 3.4 s, measured at 0.65 degrees; at a real 37 degree tilt 20 s, so it is open again; boxes aligned to the mesh ([SELF_JOIN_STARS.md](SELF_JOIN_STARS.md) section 9) bring the boolean from 19.3 to 1.6 s and the pipeline to 7.4 s (comment 7686182812, procedural data only).
-- #1630 (open): the union of a capped cylinder with its 2-ulp shift. The two cap fans overlay into `O(n^2)` pieces in the exact arrangement; after region clipping the intersecting coplanar pairs still grow x3.9 per doubling (roadmap). The 294 ms of an early run (n = 1920) is obsolete: the pieces are linear now.
+- #1630 (closed): the union of a capped cylinder with its 2-ulp shift. The two cap fans overlay into `O(n^2)` pieces in the exact arrangement; after region clipping the intersecting coplanar pairs still grow x3.9 per doubling (roadmap). The 294 ms of an early run (n = 1920) is obsolete: the pieces are linear now.
 - Thingi10K 55928 (#2409): 524,505 intersecting pairs, intersections 2.2 s of 412 s. Pair finding is not the bottleneck there.
 
 **Decisions and dropped ideas**
@@ -552,7 +553,7 @@ helper point survives is not proved (OPEN).
 
 - No assembly defect is known on closed inputs; the counters above stay zero in all runs I know of. A concrete input that makes `ConflictEdges` nonzero for a closed input was not found (OPEN).
 - A vertex can have at most 32,766 triangles (a `DMesh3` limit). Beyond it the triangle gets a vertex copy and the seam stays open; the test `ExactBooleanVertexLimitTests` takes about 80 s per case (unverified, from test comments).
-- #2979 (open, MeshMiteredOffset on terrain blocks, L = 900): the offset result has a double-sided membrane (two result triangles on the same three vertices, opposite normals) on wedge, prism and corner faces; the five bad vertices appear with and without rounding repair and flat-region simplification, so they are made by the boolean or the piece construction, not by P7. Which phase makes them is not traced (OPEN).
+- #2979 (closed 2026-12-24; the observation is from before, MeshMiteredOffset on terrain blocks, L = 900): the offset result has a double-sided membrane (two result triangles on the same three vertices, opposite normals) on wedge, prism and corner faces; the five bad vertices appear with and without rounding repair and flat-region simplification, so they are made by the boolean or the piece construction, not by P7. Which phase makes them is not traced (OPEN).
 - Open inputs: bowtie vertices are split (`SplitBowtieVertices`); the result is open by design.
 
 **Decisions and dropped ideas**
@@ -600,6 +601,13 @@ separate false contacts (move one vertex off); coarse components: remove valence
 position search: move a corner of a remaining defect to one of 26 directions x room/2^j, j = 7..0 (first accepted)
 remove tiny or thin closed components (rules below); joint move of two corners as the last resort for a degenerate triangle
 conflict stage (RoundingConflictSearch; in SolidBooleanPipeline only in a last run after its steps failed), for a crossing or false contact: move a corner u together with a corner of the crossing that the move of u alone would make
+what is left: once more with the drift around it measured instead of carried (measured_stage); then, for a degenerate triangle, removal of a corner of
+                       # valence 3 (corner_stage, #2979)
+joint sample (RoundingConflictSearch): one corner of the defect and up to seven vertices around it move at once, by positions of a fixed number
+                       # sequence; the first proposal with fewer defects wins (#2978; SAFE_ROUNDING.md section 9.5). For degenerate triangles alone
+                       # it does not run where RoundingRetryOrders is set
+contact edges where the sheets cross are repaired where nothing else is left (contact_order_stage)
+thin closed parts that the rounding alone put on the wrong side of the surface are removed (remove_misplaced_parts, #3463)
 clean = nothing left of the three defect kinds and no resolvable component removed
 ```
 
@@ -617,11 +625,16 @@ defects left are counted.
 Degenerate cases: a degenerate triangle in the neck of a handle narrower than the bound is left (no topology change is allowed
 to close a handle); a fixed (input) vertex may move within the bound only where no other edit helps; an empty exact result is clean.
 
-**Names**: `MeshRoundingRepair.Apply`, `apply`, `repair_passes`, `fix_degenerate`, `fix_intersection`, `improves`, `improves_core`, `proposed_drift`, `try_collapse`, `try_flip`, `try_zip`, `try_strip`, `try_move`, `try_move_pair`, `search_conflicts`, `try_slide`, `try_remove_vertex`, `separate_false_contacts`, `position_search`, `remove_tiny_components`, `component_scales`; options `ExactMeshBoolean.SafeRounding`, `StrictRounding`, `RoundingMaxDisplacement`, `RoundingMaxPairTests`, `RoundingRetryOrders`; `MeshRobustRepair.NotCleanReason`, `NotCleanReasons`; `ExactPoint3.ToDouble`.
+**Names**: `MeshRoundingRepair.Apply`, `apply`, `measured_stage`, `corner_stage`, `joint_sample_stage`, `contact_order_stage`, `remove_misplaced_parts`, `add_enclosed_parts`, `jumps_over_part`, `moves_to_wrong_side`, `last_orders`, `FirstClean`, `rederive_groups`, `RederiveProvenance`, `repair_passes`, `fix_degenerate`, `fix_intersection`, `improves`, `improves_core`, `proposed_drift`, `try_collapse`, `try_flip`, `try_zip`, `try_strip`, `try_move`, `try_move_pair`, `search_conflicts`, `try_slide`, `try_remove_vertex`, `separate_false_contacts`, `position_search`, `remove_tiny_components`, `component_scales`; options `ExactMeshBoolean.SafeRounding`, `StrictRounding`, `RoundingMaxDisplacement`, `RoundingMaxPairTests`, `RoundingRetryOrders`; `MeshRobustRepair.NotCleanReason`, `NotCleanReasons`; `ExactPoint3.ToDouble`.
 
 **Further details**
 
 - Before the passes, #2478 lever 1A exits early when `all_components_doomed`. Edits also include `try_slide` on boundary vertices; `repair_passes` runs again after `separate_false_contacts`, `remove_contact_vertices` and around `position_search`; a stage `RuleLocksFollow` follows; `joint_stage` runs only when bad triangles remain (extended to soft-fixed pairs, #1465, #1679); `RejectFoldingEdits` (#2929) refuses folding edits.
+- No edit may jump over a separate part (#3463, `SAFE_ROUNDING.md` section 9.4): the pair test sees the mesh before and after an edit, not the space it sweeps. An edit that sweeps a whole other component, or takes a part to the wrong side of the surface, is refused. A part of more than 1,000 corners is not judged.
+- What lay inside of a removed tiny or thin part is removed with it where it is on the wrong side without it (#3609).
+- `Rounding.NotCleanReason` names everything that blocks `IsClean`. It can be non-empty where `MeshRobustRepair.NotCleanReason(mesh)` is empty, because the mesh alone does not show a removed or a kept too-thin part.
+- A refused run of `MeshMiteredOffset` tries up to three other edit orders side by side, each on its own copy; the clean one with the smallest number is taken (#3697).
+- After rounding, a changed triangle takes its group and provenance from the nearest old triangle facing the same way (within 60 degrees), first among those at its vertices, else among all old triangles near it (#3699).
 - `RoundingRetryOrders` (default 0, #3007): for 1 to 5 remaining degenerate triangles the repair is retried with up to `min(3, RoundingRetryOrders)` other edit orders. Opt-in zero-volume pocket removal: #2917. `PairTestsDefectScale` was lowered from 50k to 20k (#2923). More `Counts`: `rounding_retries`, `rounding_accepted_removed`, `rounding_outside_range`, `rounding_scale_disparity`, `rounding_scale_not_finite`, `rounding_vertex_removals`, `rounding_removed_components`, `rounding_removed_triangles`.
 - `SolidBooleanPipeline` (`mesh_ops/SolidBooleanPipeline*.cs`) is outside this document. It wraps the exact boolean with stricter defaults (`StrictRounding`, no open meshes), a Grid retry, sheet extension, batch union, removal of thin inside-out solids, `MinThickness` and `Diagnose`, and reports `PipelineStatus`.
 
@@ -629,8 +642,8 @@ to close a handle); a fixed (input) vertex may move within the bound only where 
 
 - #2757 (closed): ABC model 00001240 against its mirror (7,300 triangles), difference: 4 degenerate triangles left, `max_drift` = cap 2.58e-7. With the cap x2: 2 left; x10: 0 left and clean (`max_drift` 1.85e-6); x100: 0 degenerate but not clean (`NotCleanReason` self-intersections, comment 7688244514). Of 1800 results in the sweep this was the only row with degenerate triangles left (run 49209632720). Recommended outcome: a documented limit (the issue is closed).
 - #1047 (open): Thingi10K 42327 with its rotated copy leaves hundreds of intersections (336, 465, 1,830 for difference, intersection, union); the union closure at 4 ulps is 43 % of the mesh, a sheet-like case. 107554 and 1087141 end with local clusters. The earlier "rare" census (0 of 40) is invalid (see the decisions below); the valid census is running (comment 7814385489).
-- #2978 (open, 2 of 6 left): difference of nearly coplanar heightfield solids on real terrain: 6 of 209 chunk results were not clean. Four were crossings on a thin sheet that no single move removes; the conflict stage repairs them ([SAFE_ROUNDING.md](SAFE_ROUNDING.md) section 9.2). Left: a zero-length edge in the neck of a handle, and a volume change of 6.0e-4 m3 by a contraction within the bound.
-- #2979 (open): MeshMiteredOffset on terrain blocks at L = 1500 refuses with `RoundingNotClean`, 1 degenerate triangle; the smallest rejected edit needed 2.09e-5 against the bound 2.08e-5. The retry with another edit order (`RoundingRetryOrders` 3) makes it succeed in 56 s against 32 s.
+- #2978 (closed 2026-12-23 with the joint sample stage; the figures are from before it, when 2 of 6 were left): difference of nearly coplanar heightfield solids on real terrain: 6 of 209 chunk results were not clean. Four were crossings on a thin sheet that no single move removes; the conflict stage repairs them ([SAFE_ROUNDING.md](SAFE_ROUNDING.md) section 9.2). Left: a zero-length edge in the neck of a handle, and a volume change of 6.0e-4 m3 by a contraction within the bound.
+- #2979 (closed 2026-12-24): MeshMiteredOffset on terrain blocks at L = 1500 refuses with `RoundingNotClean`, 1 degenerate triangle; the smallest rejected edit needed 2.09e-5 against the bound 2.08e-5. The retry with another edit order (`RoundingRetryOrders` 3) makes it succeed in 56 s against 32 s.
 - #1630, #2380: the union of the 2-ulp cap pair was unclean from n = 2400 on because the pair-test budget was reached; after the budget law (#2402) and the pair-test levers it finishes clean up to 15,360 slices (comments of 2026-12-14); the remaining quadratic hub-walk time is parked for lack of real-data hubs. #2478 (closed): ulp-shift differences of one ABC model took 25 to 26 s with the rounding at its budget and the result emptied.
 - #1465 (closed, limit documented): a degenerate triangle with edges of 1e-8 in the neck of a genus-1 handle that no edit removes.
 

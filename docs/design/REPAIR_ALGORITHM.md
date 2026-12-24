@@ -544,6 +544,17 @@ Guarantee: a kept wall leaves the mesh closed, clean and free of self-intersecti
 
 ---
 
+### 7.2 Around the stages: completion, lost surface, surfaces without thickness, extra reports
+
+`apply_or_complete` (`MeshRobustRepairCompletion.cs`) wraps the stages and checks above. All options named here are properties of `MeshRobustRepair`.
+
+1. *Surfaces without thickness* (`WrapSurfaceInputs`, off by default), before any repair. An open input of which less than half of the visible surface bounds a solid (`SurfaceInputSolidShare`) is wrapped as it is (alpha 1 %, offset 0.25 % of the diagonal). The result has `Losses.ThickenedSurface`. If the wrap is not clean, or the sheets lie so far apart that the thickness would bury them, the repair goes on as usual.
+2. *Completion of a refused result* (#1786; needs `MinVolumeIoU` above 0). Only for two refusals: a solidify result whose one defect is self-intersections (resolved exactly, the volume changing by at most 1 %, `SolidifyResolved`), and lost separate parts (solid ones are repaired by themselves and put back, `LostPartsPutBack`). The completed mesh goes through the final checks again. If they refuse it, the first refusal stands; the one exception is a more complete mesh that lacks only a loose sheet. A completed result that still lacks more than 5 % of the solid is refused.
+3. *Lost surface* (`RepairLostSurface`, off by default, #3248), for a successful result with `ResultLosses`. Two more attempts are made: the exact result without the volume checks, and the alpha wrap of the input as given. One replaces the result only if it is clean, loses at most half as much surface, is not clearly worse in missing solid, filled space, buried walls or added surface, and keeps what the result had right (`LostSurfaceAttempt` says which was taken).
+4. *Reports only.* `MeasureAddedSurface` gives `AddedSurfaceShare`, the share of the result's area farther than 0.5 % of the diagonal from the input. `MeasureFilledSpace` (#3733) gives `FilledSpaceShare`: large space open to the outside that is solid in the result although no hole was closed there, eg an attic with a false floor. It does not see gaps narrower than 1.5 % of the diagonal or closed rooms.
+
+**Names**: `apply_or_complete`, `completed_reading`, `repair_lost_surface`, `without_volume_check`, `wrap_of_input`, `wrap_surface_input`, `MeshRobustRepairFilledOpenings`, `MeshRobustRepairSurfaceInput`.
+
 ## 8. R2 Cluster split
 
 - `apply_clusters`: if the whole scene fails and the input splits into 2 to 64 clusters (padded boxes, 1e-3 of the diagonals), each cluster is repaired in the scene's working frame and the results are joined. Abort (`ClusterStop`): a cluster fails, overlaps another cluster's box, makes degenerate triangles in the scene, makes an unclean union, or exceeds the work cap.

@@ -2,7 +2,7 @@
 
 This document describes `Reducer` (quadric edge-collapse simplification), `Remesher` (Botsch-Kobbelt isotropic remeshing) and the optional self-intersection (SI) guards inside them, at the level of phases. It is for people who look for defects or speed in these classes and need to know what each phase promises, what it may break and where the open questions are. It follows the format of the boolean algorithm document: per phase a contract, invariants, pseudocode, names, failure modes, decisions and dropped ideas. It has no line numbers.
 
-**Status and evidence.** Written 2026-12-17 against master `909d3057`; corrected through PR #3035 (merged 2026-12-18). Every statement carries one of these tags, or none when it is a plain description that a reader can check in the named function: `[code]` read in the code of master; `[run N]` a GitHub Actions run (rows read from the job logs); `[issue #N]` or `[doc X]` stated there, not re-measured; `(unverified)` not re-checked. PR #3029 (open) changes the Reducer SI check; this document describes master and names #3029 only where it matters. Branches named below (`claude/remesher-rim-folds` and others) are experiments and not on master.
+**Status and evidence.** Written 2026-12-17 against master `909d3057`; corrected through PR #3035 (merged 2026-12-18). Every statement carries one of these tags, or none when it is a plain description that a reader can check in the named function: `[code]` read in the code of master; `[run N]` a GitHub Actions run (rows read from the job logs); `[issue #N]` or `[doc X]` stated there, not re-measured; `(unverified)` not re-checked. PR #3029 (merged 2026-12-17) changed the Reducer SI check. Branches named below (`claude/remesher-rim-folds` and others) are experiments and not on master.
 
 Conventions. "Guard" is an option that rejects a local operation when a check fails. "Clean" means `MeshRobustRepair.NotCleanReason` returns an empty string (closed, consistently oriented, manifold, no degenerate triangle, no SI) `[code]`. "Frames" are the eight transforms of `Similarity.All()` in the invariance harness; the results are bit-identical in the frames that scale by a power of two with identity rotation and zero translation (`IsExact`), and equal up to rounding in the others `[code]`. All real-data numbers are on Thingi10K: 86 small models (up to 40k triangles) and 20 large models (43k to 123k triangles); they are measurements, not proofs.
 
@@ -182,7 +182,7 @@ for each candidate c not in the ring (si_candidate):
 Cost. Plain Reducer against guarded on the 20 large models at ratio 0.5 `[run 50117574386]`: guarded time is 3.4 times plain time as the median of per-model ratios (4.1 as the ratio of the summed times). Split of the guarded time, per-model medians from runs with the profile timers off (they do not sum to 100 %): plain work 29 %, setup and grid upkeep 28 %, grid traversal 11 %, per-candidate callbacks 34 %, float filter plus exact test together 15 %. Splits taken with the timers on overstated the callbacks, because a timer costs about as much as the cheap calls.
 
 **Decisions and dropped ideas**
-PR #3029 (open): in-place grid update, a per-version candidate cache and an array for the ring mark; 5 to 7 % of guarded time with identical result hashes on 106 models at two ratios `[runs 50127712997, 50127719024]`. `REDUCER_SPECULATIVE_CERTIFICATION.md` is about `MaxDeviation` (parallel top-K pre-certification), not this guard, and was built, measured slower and dropped `[doc]`.
+PR #3029 (merged): in-place grid update, a per-version candidate cache and an array for the ring mark; 5 to 7 % of guarded time with identical result hashes on 106 models at two ratios `[runs 50127712997, 50127719024]`. `REDUCER_SPECULATIVE_CERTIFICATION.md` is about `MaxDeviation` (parallel top-K pre-certification), not this guard, and was built, measured slower and dropped `[doc]`.
 
 ## 7. R5 Collapse and R6 neighbour update
 
@@ -220,6 +220,10 @@ Out: the reduced mesh, with vertices optionally moved back onto the reference su
 
 **Known failure modes**
 The quadric-error termination is relative to the quadric scale; use `MaxDeviation` for a distance bound. `Reproject` is not guarded against SI.
+
+**Flat regions** (#3738, #3755). With `MaxDeviation`, the check first asks the flat regions of the reference (`FlatRegions`, on by default in both classes): a new triangle on a flat face is decided by the border of the face, with no walk over the reference triangles below it. It certifies only what the subdivision check would accept too.
+
+**Separate parts** (#3698, #3708, #3730). With `PreventSelfIntersections`, a change that jumps over another part of the mesh crosses nothing before or after. `PartSides` sees it: collapses and flips that would do so are refused, and in the Remesher smoothing and projection too. With at most one part there is nothing to check.
 
 **Decisions and dropped ideas**
 `MaxDeviation` and its certificate: `BOUNDED_SIMPLIFICATION.md` (`PolyhedralEnvelope` was stopped there `[doc]`).
@@ -289,9 +293,12 @@ M3: for each vertex v (not constrained, not NoProject):  p = target.Project(v)
     buffer p;  ApplyVertexBuffer
 M4: RejectInvertingPasses (default true): after the pass compare the signs of the volumes of the closed components
     (per-vertex majority vote and a volume-collapse test, #1801) with the snapshot; if one inverted, restore the snapshot mesh and constraints
+    and repeat the pass with the inverted parts held as they are, also in later passes (InvertingPartsHeld); without other parts the pass is dropped
 ```
 
-**Names**: `ComputeSmoothedVertexPos`, `FullSmoothPass_Buffer`, `FullSmoothPass_InPlace`, `FullProjectionPass`, `guarded_projection`, `move_degrades`, `ApplyVertexBuffer`, `revert_flipping_moves`, `revert_band_leaving_moves`, `apply_moves_without_intersections`, `begin_inversion_guard`, `end_inversion_guard`, `RejectInvertingPasses`, `EnableSmoothInPlace`.
+**Names**: `InvertingPartsHeld`, `FlatRegions`, `PartSides`, `ClosedVolumeRatio`, `LostVolume`, `RemeshLoss`, `ComputeSmoothedVertexPos`, `FullSmoothPass_Buffer`, `FullSmoothPass_InPlace`, `FullProjectionPass`, `guarded_projection`, `move_degrades`, `ApplyVertexBuffer`, `revert_flipping_moves`, `revert_band_leaving_moves`, `apply_moves_without_intersections`, `begin_inversion_guard`, `end_inversion_guard`, `RejectInvertingPasses`, `EnableSmoothInPlace`.
+
+**Loss marks** (#3454). `ClosedVolumeRatio` and `LostVolume` say how much volume of the closed parts the passes left (mark above 25 % change). `RemeshLoss`, reported by `GuardedRemesh` and `g3cli remesh`, also checks that the input lies within one target edge length of the result. Neither changes a status or the output mesh.
 
 **Known failure modes**
 Rim folds (#2404): a smoothing move can turn a sliver's normal by less than 90 degrees, which passes the flip test, and over several passes the normal ends opposite the input; 36 of the births in the experiment; a per-move turn limit lowered the counts but never reached 0. `revert_flipping_moves` has a two-move sliver gap (#2303). `apply_moves_without_intersections` pads its AABB boxes by an absolute 6e-6, which can miss touches at coordinates around 1e10 (unverified). With `AfterRefinement`, projection is checked only through `guarded_projection`.
