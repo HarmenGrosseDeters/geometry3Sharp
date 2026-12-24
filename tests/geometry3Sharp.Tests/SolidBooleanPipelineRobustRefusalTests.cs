@@ -31,8 +31,8 @@ namespace geometry3Sharp.Tests
 
         // the settings of RobustRepairHollowWrapTests (a coarse grid and wrap: a test takes a second, not ten).
         // CheapWrap skips Stage 1 (SkipSolidifyForTests) so ShellBowl reaches AlphaWrap -> ThinShellWrap deliberately
-        // in every frame (Solidify succeeds on ShellBowl since #2135, even at resolution 4); GoodBowl keeps Cheap (Solidify runs, and with KeepExactOnLoss off its result stays).
-        static void Cheap(MeshRobustRepair r) { r.KeepExactOnLoss = false; r.SolidifyResolution = 80; r.SimplifyAlphaWrap = false; r.WrapRelativeAlpha = 50; r.WrapRelativeOffset = 500; }
+        // in every frame (Solidify succeeds on ShellBowl since #2135, even at resolution 4); GoodBowl keeps Cheap (Solidify runs).
+        static void Cheap(MeshRobustRepair r) { r.SolidifyResolution = 80; r.SimplifyAlphaWrap = false; r.WrapRelativeAlpha = 50; r.WrapRelativeOffset = 500; }
         static void CheapWrap(MeshRobustRepair r) { Cheap(r); r.SkipSolidifyForTests = true; }
 
         static SolidBooleanPipeline Pipeline(DMesh3 open, DMesh3 other = null, Action<MeshRobustRepair> setup = null)

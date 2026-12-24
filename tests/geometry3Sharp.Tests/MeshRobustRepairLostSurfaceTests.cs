@@ -447,12 +447,10 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Together(WithoutFaces(Box(new Vector3d(0.05, 0.51, 0), new Vector3d(0.72, 1.18, 1.15)), -Vector3d.AxisZ),
                 WithoutFaces(Box(new Vector3d(1.32, 0.05, 0), new Vector3d(2.03, 0.76, 0.82)), Vector3d.AxisX, Vector3d.AxisY),
                 Box(new Vector3d(-1, 0, 0.41), new Vector3d(1.04, 0.74, 0.415)));
-            // (KeepExactOnLoss brings the plate back without the option)
-            Assert.True(Run(m, false).ExactKeptOnLoss);
-            var off = Run(m, false, r => r.KeepExactOnLoss = false);
+            var off = Run(m, false);
             Assert.True(off.UsedSolidify);
             Assert.NotEqual(MeshRobustRepair.Losses.None, off.ResultLosses);
-            var on = Run(m, true, r => r.KeepExactOnLoss = false);
+            var on = Run(m, true);
             Assert.Equal(MeshRobustRepair.LostSurfaceAttempts.WithoutVolumeCheck, on.LostSurfaceAttempt);
             Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, on.ResultPath);
             Assert.Equal(MeshRobustRepair.Losses.None, on.ResultLosses);
