@@ -33,7 +33,7 @@ namespace gs
         }
 
         /// <summary>
-        /// (#2363) The cells that close the hole over a vertex with one convex edge, or on a crease of two planes, where nearly coplanar faces share one plane. The faces of a patch take its mean normal, so their
+        /// The cells that close the hole over a vertex with one convex edge, or on a crease of two planes, where nearly coplanar faces share one plane. The faces of a patch take its mean normal, so their
         /// edges are no longer perpendicular to it (by up to 1e-5 or so), and the two prisms at an edge are shifted along the edge against each other. The wedge of the convex edge ends at the
         /// vertex, and between its end and the prisms of the other faces a hole as deep as d and about 1e-5 d wide stays open. (With two convex edges or more the corner polyhedron fills it. Two
         /// convex edges between only two planes, a vertex on a straight crease, have no such polyhedron, and the hole between the ends of the two wedges is closed in the same way.)

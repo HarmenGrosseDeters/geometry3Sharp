@@ -53,11 +53,11 @@ namespace gs
             public Vector3d[] AtA, AtB;
         }
 
-        /// <summary> Internal switch for the per-plane face rule (<see cref="PatchPlanes"/>, #2363). Enabled by default; false restores the former offsets (a vertex plus d times the normal) for A/B tests. </summary>
+        /// <summary> Internal switch for the per-plane face rule (<see cref="PatchPlanes"/>). Enabled by default; false restores the former offsets (a vertex plus d times the normal) for A/B tests. </summary>
         internal bool PerPlaneFacesEnabled = true;
 
         /// <summary>
-        /// (#2979) After an endpoint clip the new points of a wedge wall are rounded copies on the wall plane, so the wall can tilt by less than an ulp about the hinge (the input edge) against the unclipped
+        /// After an endpoint clip the new points of a wedge wall are rounded copies on the wall plane, so the wall can tilt by less than an ulp about the hinge (the input edge) against the unclipped
         /// wall of the adjacent face prism, which is the same plane. Tilted outwards, the wall leaves a hair-thin void between the two that the exact union keeps (a result vertex at 0.03 d from the input).
         /// With this switch each new point of a wall is moved, by ulps along the wall normal and away from the wedge, until the exact orientation test puts it on or behind all four triangle planes of the prism wall quad (the quad
         /// is not planar to the last bit and either diagonal is possible). The wall then overlaps the prism, inside the union, and cannot leave a void. Off: the points stay as clipped.
@@ -539,7 +539,7 @@ namespace gs
         }
 
         /// <summary>
-        /// (#2607) false when a fan triangle of the wedge cross-section [apex, face 1, ..., face 2] at either end has the opposite orientation of the unshifted section
+        /// false when a fan triangle of the wedge cross-section [apex, face 1, ..., face 2] at either end has the opposite orientation of the unshifted section
         /// (pa/pb + profile; the exact orientation test, a zero is not an inversion). The unshifted section is strictly oriented: emit_edge_wedge checked that before.
         /// A zero cannot matter: it means the moved apex lies on the ray of a face point and on that point's shifted plane, so it is the face point itself, and the degenerate section is not inverted.
         /// </summary>
@@ -556,7 +556,7 @@ namespace gs
         }
 
         /// <summary>
-        /// (#2363) the lift of a tapered clip plane at every vertex of a wedge: zero on the shared cap, <c>farLift</c> on the other, linear between. The points of a cap get its value exactly
+        /// the lift of a tapered clip plane at every vertex of a wedge: zero on the shared cap, <c>farLift</c> on the other, linear between. The points of a cap get its value exactly
         /// (they lie in the cap plane only up to rounding), so the cut of the shared cap has the bits of the unlifted plane.
         /// </summary>
         internal static double[] taper_lifts(ConvexPolyhedron poly, (bool nearA, double farLift) taper, Vector3d pa, Vector3d pb, double d)
@@ -580,7 +580,7 @@ namespace gs
             public List<(Vector3d n, Vector3d origin, double offset, int patch)> Own;
             public List<(Vector3d n, Vector3d origin, double offset, int patch)> Extra;
             public bool Shared;
-            /// <summary> (#2363) the planes of <see cref="Extra"/> that rise along this wedge, with the end of the shared cap and the lift of the plane at the other end </summary>
+            /// <summary> the planes of <see cref="Extra"/> that rise along this wedge, with the end of the shared cap and the lift of the plane at the other end </summary>
             public List<((Vector3d n, Vector3d origin, double offset, int patch) plane, bool nearA, double farLift)> Tapers;
 
             internal static bool TryGetTaper(List<((Vector3d n, Vector3d origin, double offset, int patch) plane, bool nearA, double farLift)> tapers,
@@ -595,14 +595,14 @@ namespace gs
         }
 
         /// <summary>
-        /// (#2579) Two wedges of the same two offset planes that meet at a vertex (the two halves of a straight crease with a vertex in its middle) have the same end cap there: the
+        /// Two wedges of the same two offset planes that meet at a vertex (the two halves of a straight crease with a vertex in its middle) have the same end cap there: the
         /// same points, opposite in orientation, listed in either order (the face order of the two halves decides), fanned from the apex, so the exact union cancels them. The points
         /// of a cap are only coplanar up to the rounding of the input, so the cancellation needs the two caps to be the same polygon. A wedge that a clip plane (a face next to
         /// its other end that the miter would protrude past) also cuts at this cap has a clipped polygon there, the other wedge the whole one: the two triangulations of the nearly
         /// coplanar points enclose a sliver the union keeps, a hair-thin membrane with its apex at the vertex, a result vertex on the input surface. The book plans every wedge
         /// first, then lets each clip plane that splits a cap (points strictly on both sides) clip all wedges that share that cap, until no wedge gets a plane it has not; a wedge
         /// that exchanges planes clips them in one canonical order.
-        /// (#2363) A wedge collects a plane only if the plane falls away along its edge, so that every point it removes is more than d from the edge. Along the wedge on the other side
+        /// A wedge collects a plane only if the plane falls away along its edge, so that every point it removes is more than d from the edge. Along the wedge on the other side
         /// of the shared cap the same plane may rise (a boss whose corner touches the edge of a box: each half of the edge has a face of the boss as clip plane): there it would cut the
         /// miter lower and lower and then the edge itself, down to the input. Such a plane is tapered: at the shared cap it is the same plane, bit for bit, so the caps still cancel, and
         /// toward the other end it is lifted linearly until it is clear of the cap there. The points it removes lie above the cut of the shared cap, so more than d from the edge, and the
@@ -611,11 +611,11 @@ namespace gs
         internal sealed class WedgeClipBook
         {
             public bool Collecting;
-            /// <summary> (#2062) the joins at the blades of the mesh, or null: the wedges have the bevel direction of n1 + n2 </summary>
+            /// <summary> the joins at the blades of the mesh, or null: the wedges have the bevel direction of n1 + n2 </summary>
             public BladeJoins Blades;
-            /// <summary> (#2979) the result of the wall nudge by the bits of the clipped point, so that wedges that share an end cap move a shared split point alike. </summary>
+            /// <summary> the result of the wall nudge by the bits of the clipped point, so that wedges that share an end cap move a shared split point alike. </summary>
             public readonly Dictionary<(long, long, long), Vector3d> NudgeMap = new Dictionary<(long, long, long), Vector3d>();
-            /// <summary> (#2363) after Propagate: some wedge took over a clip plane that rises along it </summary>
+            /// <summary> after Propagate: some wedge took over a clip plane that rises along it </summary>
             public bool HasTapers { get { for (int i = 0; i < plans.Count; ++i) if (plans[i].Tapers != null) return true; return false; } }
             public int Count => plans.Count;
             readonly Dictionary<(bool, int, int), WedgeClipPlan> byKey = new Dictionary<(bool, int, int), WedgeClipPlan>();

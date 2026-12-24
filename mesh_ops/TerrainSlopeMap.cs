@@ -1768,7 +1768,7 @@ namespace gs
 
         /// <summary>
         /// FlipNeedles; refusedForBound counts the flips refused because their deviation bound exceeds maxDeviation, and
-        /// largestRefusedBound is the largest of those bounds (0 if none; #1539)
+        /// largestRefusedBound is the largest of those bounds (0 if none)
         /// </summary>
         internal static int FlipNeedles(DMesh3 mesh, double minAltitude, double maxDeviation, out int refusedForBound, out double largestRefusedBound)
         {

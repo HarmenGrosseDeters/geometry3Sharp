@@ -45,7 +45,7 @@ namespace g3
         internal const int MaxSumTerms = 1 << 26;
 
         /// <summary>
-        /// The factor of a Biot-Savart sum of at most m terms (#1350). Each term is far_term(l, c, d) = min(l / (4 pi d^2),
+        /// The factor of a Biot-Savart sum of at most m terms. Each term is far_term(l, c, d) = min(l / (4 pi d^2),
         /// c / (2 pi d)) for a distance d that is at most the true one (the slack, below) and a length that is at least the
         /// true one (Lengths), so the true term is at most the computed one times 1 / (1 - u)^3 (the first quotient: q =
         /// ((4 pi) d) d rounds twice, fl(pi) &lt; pi only helps, l / q once; the second: (2 pi) d once, the quotient
@@ -533,7 +533,7 @@ namespace g3
         /// <summary>
         /// the Biot-Savart terms of L1 and L2's gradient bounds: min(length / (4 pi d^2), count / (2 pi d)) for a set of
         /// segments of that total length and count at distance at least d. Where 4 pi d^2 is a finite double the old
-        /// expression (bit-identical, except a subnormal result, which gets 2 eps added, #1350); where it overflowed (#719: the term became 0, an unsound bound of a gradient that is
+        /// expression (bit-identical, except a subnormal result, which gets 2 eps added); where it overflowed (#719: the term became 0, an unsound bound of a gradient that is
         /// not zero) the quotients one at a time, at least the smallest positive double where that underflows (the true
         /// term is below it but not 0), and +infinity where it is not a number (an infinite length or a NaN distance)
         /// </summary>

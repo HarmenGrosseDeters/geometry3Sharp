@@ -5,7 +5,7 @@ using System.Linq;
 namespace g3
 {
     /// <summary>
-    /// The two-sidedness of an alpha wrap input, for the size estimate of MeshAlphaWrap (issue #1113): the area of the input triangles
+    /// The two-sidedness of an alpha wrap input, for the size estimate of MeshAlphaWrap: the area of the input triangles
     /// whose component is open, an opening wide enough for the carving ball to enter, so that the wrap covers both sides of it.
     /// </summary>
     static class AlphaWrapEstimate
