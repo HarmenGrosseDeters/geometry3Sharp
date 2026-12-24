@@ -683,6 +683,7 @@ namespace g3
             var idAt = new Dictionary<Vector3d, int>();
             var edgeUses = new Dictionary<Index2i, int>();
             var edgePart = new Dictionary<Index2i, int>();
+            var cornersOf = new Dictionary<int, HashSet<int>>();
             foreach (int ti in collapsed) {
                 int part = find(mapV[3 * ti]);
                 if (WeldTolerance != MathUtil.ZeroTolerancef || touching.Contains(part)) {
@@ -696,6 +697,9 @@ namespace g3
                         idAt[p] = id = idAt.Count;
                     t[j] = id;
                 }
+                if (cornersOf.TryGetValue(part, out HashSet<int> ids) == false)
+                    cornersOf[part] = ids = new HashSet<int>();
+                ids.Add(t.a); ids.Add(t.b); ids.Add(t.c);
                 for (int j = 0; j < 3; ++j) {
                     var e = new Index2i(Math.Min(t[j], t[(j + 1) % 3]), Math.Max(t[j], t[(j + 1) % 3]));
                     edgeUses[e] = edgeUses.TryGetValue(e, out int n) ? n + 1 : 1;
@@ -705,6 +709,9 @@ namespace g3
             foreach (var e in edgeUses)
                 if (e.Value != 2)
                     skip.Add(edgePart[e.Key]);
+            foreach (var c in cornersOf)
+                if (c.Value.Count < 4)      // a sliver and its back side: closed, but flat
+                    skip.Add(c.Key);
 
             var vertexAt = new Dictionary<Vector3d, int>();
             var lost = new List<int>();

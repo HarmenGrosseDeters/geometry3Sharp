@@ -282,13 +282,46 @@ namespace geometry3Sharp.Tests
             var soup = new List<Vector3d>();
             foreach (Index3i t in box.Triangles())
                 soup.AddRange(new[] { box.GetVertex(t.a), box.GetVertex(t.b), box.GetVertex(t.c) });
-            var p = new Vector3d(20, 0, 0);
+            var p = new Vector3d(0, 0, 20);      // (at x = 0 binary floats keep the 5e-7)
             soup.AddRange(new[] { p, p + new Vector3d(5e-7, 0, 0), p + new Vector3d(0, needle ? 1 : 5e-7, 0) });
             var warnings = new List<string>();
             DMesh3 read = Read(soup, false, null, warnings);
             Assert.Equal(12, read.TriangleCount);
             Assert.True(read.IsClosed());
             Assert.Contains("dropped 1 triangles", Assert.Single(warnings));
+        }
+
+        // a sliver and its back side close each other, but hold no space: dropped as before
+        [Fact]
+        public void LooseDoubledSliver_IsNotPutBack()
+        {
+            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, 5 * Vector3d.One) }.Generate().MakeDMesh();
+            var soup = new List<Vector3d>();
+            foreach (Index3i t in box.Triangles())
+                soup.AddRange(new[] { box.GetVertex(t.a), box.GetVertex(t.b), box.GetVertex(t.c) });
+            var p = new Vector3d(0, 0, 20);      // (at x = 0 binary floats keep the 5e-7)
+            Vector3d q = p + new Vector3d(5e-7, 0, 0), r = p + new Vector3d(0, 1, 0);
+            soup.AddRange(new[] { p, q, r, p, r, q });
+            var warnings = new List<string>();
+            DMesh3 read = Read(soup, false, null, warnings);
+            Assert.Equal(12, read.TriangleCount);
+            Assert.Contains("dropped 2 triangles", Assert.Single(warnings));
+        }
+
+        // a loose strip of two slivers has four corners but is open: dropped as before
+        [Fact]
+        public void LooseStripOfSlivers_IsNotPutBack()
+        {
+            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, 5 * Vector3d.One) }.Generate().MakeDMesh();
+            var soup = new List<Vector3d>();
+            foreach (Index3i t in box.Triangles())
+                soup.AddRange(new[] { box.GetVertex(t.a), box.GetVertex(t.b), box.GetVertex(t.c) });
+            var p = new Vector3d(0, 0, 20);
+            Vector3d q = p + new Vector3d(5e-7, 0, 0), r = p + new Vector3d(0, 1, 0), s = p + new Vector3d(5e-7, 1, 0);
+            soup.AddRange(new[] { p, q, r, q, s, r });
+            DMesh3 read = Read(soup, false, null, new List<string>());
+            Assert.Equal(12, read.TriangleCount);
+            Assert.True(read.IsClosed());
         }
 
         // a tolerance that the caller set is used as it is, also to drop small parts
