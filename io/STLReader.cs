@@ -65,6 +65,8 @@ namespace g3
 
         /// <summary>
         /// Vertices within this distance are considered "the same" by welding strategies.
+        /// Left at its default (1e-6), AutoBestResult does not let it collapse triangles of a small mesh: where the weld
+        /// would, it welds with 1e-6 of the largest box side instead (#3721).
         /// </summary>
         public double WeldTolerance = MathUtil.ZeroTolerancef;
 
@@ -439,6 +441,13 @@ namespace g3
             int fastWeldMesh_bdryCount;
             if (check_for_cracks(fastWeldMesh, out fastWeldMesh_bdryCount, WeldTolerance)) {
                 DMesh3 tolWeldMesh = BuildMesh_TolerantWeld(solid, WeldTolerance);
+                // The default 1e-6 is a length. On a small mesh it can be longer than the edges: the weld then collapses
+                // triangles and would win by its smaller boundary count (#3721). Weld such a mesh relative to its size.
+                // A tolerance that the caller set is used as it is.
+                double relativeTol = 1e-6 * fastWeldMesh.CachedBounds.MaxDim;
+                if (WeldTolerance == MathUtil.ZeroTolerancef && relativeTol < WeldTolerance
+                    && tolWeldMesh.TriangleCount < fastWeldMesh.TriangleCount)
+                    tolWeldMesh = BuildMesh_TolerantWeld(solid, relativeTol);
                 int tolWeldMesh_bdryCount = count_boundary_edges(tolWeldMesh);
 
                 if (tolWeldMesh_bdryCount < fastWeldMesh_bdryCount)
