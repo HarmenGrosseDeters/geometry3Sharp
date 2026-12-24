@@ -716,7 +716,7 @@ namespace geometry3Sharp.Tests
         {
             var t = RunCrossedBars(CrossedBars(), 0.12);
             Assert.Equal(MeshTetrahedralization.TetStatus.Success, t.Status); Assert.True(t.Fidelity.VolumeBySamples);
-            Assert.InRange(t.Fidelity.SamplesTaken, 4 * TetMeshFidelity.VolumeSamples, TetMeshFidelity.MostVolumeSamples);
+            Assert.InRange(t.Fidelity.SamplesTaken, 4 * TetMeshFidelity.VolumeSamples, 16 * TetMeshFidelity.VolumeSamples);
             Assert.InRange(t.Fidelity.VolumeError, 0.103, 0.108);       // (exactly 0.1056; the first 4,000 samples say 0.1013)
         }
 
@@ -738,7 +738,31 @@ namespace geometry3Sharp.Tests
             Assert.Equal(!follows, first <= limit);
             var t = RunCrossedBars(m, limit);
             Assert.Equal(follows ? MeshTetrahedralization.TetStatus.Success : MeshTetrahedralization.TetStatus.InputNotFollowed, t.Status);
-            Assert.True(t.Fidelity.VolumeBySamples); Assert.Equal(TetMeshFidelity.MostVolumeSamples, t.Fidelity.SamplesTaken); Assert.Equal(follows, t.Fidelity.VolumeError <= limit);
+            Assert.True(t.Fidelity.VolumeBySamples); Assert.Equal(16 * TetMeshFidelity.VolumeSamples, t.Fidelity.SamplesTaken); Assert.Equal(follows, t.Fidelity.VolumeError <= limit);
+        }
+
+        // a turned box without one triangle, and tets that lack an end of it (4.5 %): the points of the first set lie in planes along the cut and say 5.7 to 5.9 %, and so do more points of the same kind
+        [Theory]
+        [InlineData(25)]
+        [InlineData(324)]
+        [InlineData(623)]
+        public void SamplesNearTheLimit_MissingVolumeOfATurnedOpenBox(int seed)
+        {
+            var r = new Random(seed); double l = 1 + r.NextDouble(), w = 0.3 + 0.5 * r.NextDouble(), h = 0.3 + 0.5 * r.NextDouble();
+            double gone = 0.05 + (r.Next(2) == 0 ? 1 : -1) * (0.002 + 0.006 * r.NextDouble());
+            var turn = new Quaterniond(new Vector3d(r.NextDouble(), r.NextDouble(), 1).Normalized, 360 * r.NextDouble());
+            DMesh3 grid(Box3d b, int n) { var g = new GridBox3Generator { Box = b, EdgeVertices = n }.Generate().MakeDMesh(); new MergeCoincidentEdges(g).Apply(); g = new DMesh3(g, true); foreach (int v in g.VertexIndices()) g.SetVertex(v, turn * g.GetVertex(v)); return g; }
+            DMesh3 input = grid(new Box3d(Vector3d.Zero, new Vector3d(l, w, h)), 25), kept = grid(new Box3d(new Vector3d(-l * gone, 0, 0), new Vector3d(l * (1 - gone), w * (1 - 1e-9), h * (1 - 1e-9))), 2);
+            input.RemoveTriangle(3, true, false);
+            TetMesh3 tets = Run(kept, 0, t => t.KeepInputSurface = true).Result;
+
+            var shared = new TetInputStructures(); TetMeshFidelity f = TetMeshFidelity.Measure(tets, input, shared); f.Judge(tets, input, shared);
+            Assert.InRange(f.VolumeError - gone, 0.01, 0.02); Assert.True(f.VolumeInDoubt(0.05));
+            foreach (int times in new[] { 4, 16 }) {
+                f.SampleVolume(tets, input, shared, times);
+                Assert.InRange(f.VolumeError - gone, -TetMeshFidelity.SampleScatter(gone, f.SamplesTaken), TetMeshFidelity.SampleScatter(gone, f.SamplesTaken));
+            }
+            Assert.False(f.VolumeError > 0.05);
         }
 
         [Fact]
@@ -763,12 +787,12 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [InlineData(0, 0)]
-        [InlineData(0.05, 0.013784)]
-        [InlineData(0.5, 0.031623)]
-        [InlineData(3, 0.031623)]
+        [InlineData(0.05, 0.014849)]
+        [InlineData(0.5, 0.067082)]
+        [InlineData(3, 0.126491)]
         public void SampleScatter_IsFourStandardErrors(double share, double want)
         {
-            Assert.Equal(want, TetMeshFidelity.SampleScatter(share, 4000), 6); Assert.Equal(want / 4, TetMeshFidelity.SampleScatter(share, 64000), 6);
+            Assert.Equal(want, TetMeshFidelity.SampleScatter(share, 4000), 6); Assert.InRange(TetMeshFidelity.SampleScatter(share, 64000) - want / 4, -1e-6, 1e-6);
         }
 
         [Fact]

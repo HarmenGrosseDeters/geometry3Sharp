@@ -617,9 +617,9 @@ namespace gs
             bool closed = OpenEdges(solid, turned: true) == 0;
             if (!closed || !over()) {
                 TetInputStructures structures = ReferenceEquals(solid, Mesh) ? shared : new TetInputStructures();
-                for (int n = 4 * TetMeshFidelity.VolumeSamples; n <= TetMeshFidelity.MostVolumeSamples && Fidelity.VolumeInDoubt(MaxVolumeError); n *= 4) {
+                for (int times = 4; times <= TetMeshFidelity.MostSampleTimes && Fidelity.VolumeInDoubt(MaxVolumeError); times *= 4) {
                     if (CancelF()) return false;
-                    Fidelity.SampleVolume(Result, solid, structures, n);
+                    Fidelity.SampleVolume(Result, solid, structures, times);
                 }
             }
             if (closed && (over() || Fidelity.VolumeInDoubt(MaxVolumeError))) {
