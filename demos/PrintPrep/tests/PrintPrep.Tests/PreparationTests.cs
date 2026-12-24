@@ -383,7 +383,7 @@ public class PreparationTests
     [InlineData(5, "not clear whether")]
     public void AnOpenBoxWithASlantedRimIsRefusedAndNotLeftHollow(double height, string message)
     {
-        PartPreparation.Result r = PartPreparation.Prepare(OpenBoxWithASlantedRim(height), 20);   // (a size, so that no other one is tried)
+        PartPreparation.Result r = PartPreparation.Prepare(OpenBoxWithASlantedRim(height), 20, openShells: false);   // (a size, so that no other one is tried)
         Assert.False(r.Printable, r.Message);
         Assert.Null(r.Part);
         Assert.Contains(message, r.Message);
@@ -477,6 +477,29 @@ public class PreparationTests
     {
         var (output, error) = (new StringWriter(), new StringWriter());
         return (PrepareCommand.Run(args, output, error), output.ToString(), error.ToString());
+    }
+
+    // Slow (5 to 10 s): the repair, a skin and the look for closed bodies
+    [Theory]
+    [Trait("Category", "Slow")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Command_MakesAShellOfAnOpenFileAndSaysSoUnlessToldNotTo(bool shells)
+    {
+        string dir = Directory.CreateTempSubdirectory().FullName, model = Path.Combine(dir, "a.obj"), part = Path.Combine(dir, "b.3mf");
+        try
+        {
+            DMesh3 room = Box(14, 14, 14);   // open at a side, so that no bottom can be closed
+            foreach (int t in room.TriangleIndices().Where(t => room.GetTriNormal(t).x > 0.9).ToList()) room.RemoveTriangle(t);
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteFile(model, [new WriteMesh(room)], WriteOptions.Defaults).code);
+            Assert.Equal(2, Run(model, "--no-shells", "--out", part, "--no-shells").Code);
+            string[] args = [model, "--out", part, "--size", "14"];   // (a size, so that no other one is tried)
+            (int code, string output, string error) = Run(shells ? args : [.. args, "--no-shells"]);
+            Assert.Equal(shells ? 0 : 1, code);
+            Assert.Contains(shells ? "thin-walled shells" : "Not printable", shells ? output : error);
+            Assert.Equal(shells, File.Exists(part));
+        }
+        finally { Directory.Delete(dir, true); }
     }
 
     [Fact]

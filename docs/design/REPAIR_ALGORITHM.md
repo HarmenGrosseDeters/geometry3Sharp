@@ -43,7 +43,7 @@ check       lost parts, filled hollows, nesting
 A success can still be turned into a refusal:
 
 - a separate part of the input is missing;
-- a hollow space is filled (`RefuseFilledHollows`); the walls are put back first where possible;
+- a hollow space is filled (`RefuseFilledHollows`; with the switch off, only if the fallback's own result does not fill it too); the walls are put back first where possible;
 - two readings of nested shells differ by more than half.
 
 After a grid or wrap result, small bodies that the grid lost are put back where the mesh stays clean. If the whole scene fails and it falls into 2 to 64 far-apart groups, each group is repaired by itself and the results are joined.
