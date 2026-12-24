@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using g3;
 using gs;
@@ -82,14 +83,17 @@ namespace geometry3Sharp.Tests
             turned.ReverseOrientation();
             Assert.InRange(Share(turned, result), low, high);
             Assert.InRange(Share(Soup(given, true), result), low, high);
+            Assert.InRange(Share(Soup(given, false, 2e-7 * given.GetBounds().DiagonalLength), result), low, high);     // (corners of neighbours differ by rounding errors)
         }
 
-        static DMesh3 Soup(DMesh3 m, bool twice)
+        static DMesh3 Soup(DMesh3 m, bool twice, double noise = 0)
         {
             var s = new DMesh3();
+            var random = new Random(5);
+            Func<Vector3d, Vector3d> moved = p => p + noise * new Vector3d(random.NextDouble() - .5, random.NextDouble() - .5, random.NextDouble() - .5);
             foreach (int t in m.TriangleIndices())
                 for (int k = 0; k < (twice ? 2 : 1); ++k)
-                    s.AppendTriangle(s.AppendVertex(m.GetTriVertex(t, 0)), s.AppendVertex(m.GetTriVertex(t, 1)), s.AppendVertex(m.GetTriVertex(t, 2)));
+                    s.AppendTriangle(s.AppendVertex(moved(m.GetTriVertex(t, 0))), s.AppendVertex(moved(m.GetTriVertex(t, 1))), s.AppendVertex(moved(m.GetTriVertex(t, 2))));
             return s;
         }
 

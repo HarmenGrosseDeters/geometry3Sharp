@@ -73,8 +73,10 @@ namespace gs
                 end_phase("added_surface");
             }
             if (measureFilled && ResultPath != ResultPaths.None && CancelF() == false) {
+                // (a clock of its own: the phase timer also holds the steps since the last phase)
+                var own = System.Diagnostics.Stopwatch.StartNew();
                 FilledSpaceShare = MeshRobustRepairFilledOpenings.Share(given, Mesh, CancelF);
-                end_phase("filled_space");
+                add_phase("filled_space", own.ElapsedMilliseconds);
             }
             return ok;
         }

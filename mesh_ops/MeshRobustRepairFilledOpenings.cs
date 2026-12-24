@@ -16,7 +16,7 @@ namespace gs
     /// </summary>
     internal static class MeshRobustRepairFilledOpenings
     {
-        internal const double MinWidth = 0.015, MaxDepth = 0.02, MinClearance = 0.0075, NewSurface = 0.002, PatchEdge = 0.005, MinRays = 0.05;
+        internal const double MinWidth = 0.015, MaxDepth = 0.02, MinClearance = 0.0075, NewSurface = 0.002, PatchEdge = 0.005, SamePoint = 1e-6, MinRays = 0.05;
         internal const int Samples = 5000, Directions = 64, MaxAddedTriangles = 600000;
 
         // the share (0 to 1) of the input's area that counts. NaN if cancelled
@@ -135,19 +135,31 @@ namespace gs
             return r;
         }
 
-        // the edges of one triangle only, corners at equal positions joined and repeated triangles counted once, as slivers for distance queries. null if there are none
+        // the edges of one triangle only, corners within SamePoint joined (files that place their parts by a matrix leave rounding errors) and repeated triangles counted once, as slivers for distance
+        // queries. null if there are none
         static DMeshAABBTree3 open_edges(DMesh3 mesh, double diagonal)
         {
-            var ids = new Dictionary<Vector3d, int>();
             var at = new List<Vector3d>();
+            var cells = new Dictionary<Vector3i, List<int>>();
+            double near = SamePoint * diagonal, cell = 2 * near;
+            Vector3d origin = MeshRepairMetrics.TriangleBounds(mesh).Min;
             Func<Vector3d, int> id = (p) => {
-                p = new Vector3d(p.x + 0.0, p.y + 0.0, p.z + 0.0);      // (-0 is 0)
-                int i;
-                if (ids.TryGetValue(p, out i) == false) {
-                    ids[p] = i = at.Count;
-                    at.Add(p);
+                Vector3d q = (p - origin) / cell;
+                var low = new Vector3i((int)Math.Floor(q.x - 0.5), (int)Math.Floor(q.y - 0.5), (int)Math.Floor(q.z - 0.5));     // (of the 8 cells that a point within near can lie in)
+                List<int> points;
+                for (int c = 0; c < 8; ++c) {
+                    if (cells.TryGetValue(new Vector3i(low.x + (c & 1), low.y + (c >> 1 & 1), low.z + (c >> 2)), out points) == false)
+                        continue;
+                    foreach (int i in points)
+                        if (at[i].Distance(p) <= near)
+                            return i;
                 }
-                return i;
+                var own = new Vector3i((int)Math.Floor(q.x), (int)Math.Floor(q.y), (int)Math.Floor(q.z));
+                if (cells.TryGetValue(own, out points) == false)
+                    cells[own] = points = new List<int>();
+                points.Add(at.Count);
+                at.Add(p);
+                return at.Count - 1;
             };
             var triangles = new HashSet<Index3i>();
             var uses = new Dictionary<Index2i, int>();
