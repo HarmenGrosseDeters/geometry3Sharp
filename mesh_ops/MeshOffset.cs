@@ -257,7 +257,7 @@ namespace gs
         /// with the side that faces out of each such part, as SolidBooleanPipeline.DoubledPartsMode does. false: the mesh as given
         /// </summary>
         public bool ReadOneSide = true;
-        /// <summary> the parts of Mesh that are stored with both sides, or null if there are none. With UnclearSides look at the result: it was a guess what is solid there </summary>
+        /// <summary> the parts of Mesh that are stored with both sides, or null if there are none. With UnclearSides look at the result: a solid may be missing in it; with NestedParts a hollow space may be filled </summary>
         public SolidBooleanDoubledInput DoubledInput { get; private set; }
 
         public MeshOffset(DMesh3 mesh, double distance)

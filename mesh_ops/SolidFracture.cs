@@ -102,7 +102,7 @@ namespace g3
         /// </summary>
         public bool SeedsMoved { get; private set; }
 
-        /// <summary> the parts of Solid that are stored with both sides, or null if there are none. With UnclearSides look at the result: it was a guess what is solid there </summary>
+        /// <summary> the parts of Solid that are stored with both sides, or null if there are none. With UnclearSides look at the result: a solid may be missing in it; with NestedParts a hollow space may be filled </summary>
         public SolidBooleanDoubledInput DoubledInput { get; private set; }
 
         /// <summary>What went wrong, or null.</summary>

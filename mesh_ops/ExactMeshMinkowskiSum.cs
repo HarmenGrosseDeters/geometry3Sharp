@@ -112,9 +112,9 @@ namespace g3
         /// <summary>Cancellation token checked between exact phases and inside hull/union loops.</summary>
         public CancellationToken Cancellation = default(CancellationToken);
 
-        /// <summary> the parts of MeshA that are stored with both sides, or null if there are none. With UnclearSides look at the result: it was a guess what is solid there </summary>
+        /// <summary> the parts of MeshA that are stored with both sides, or null if there are none. With UnclearSides look at the result: a solid may be missing in it; with NestedParts a hollow space may be filled </summary>
         public gs.SolidBooleanDoubledInput DoubledInputA { get; private set; }
-        /// <summary> the parts of MeshB that are stored with both sides, or null if there are none. With UnclearSides look at the result: it was a guess what is solid there </summary>
+        /// <summary> the parts of MeshB that are stored with both sides, or null if there are none. With UnclearSides look at the result: a solid may be missing in it; with NestedParts a hollow space may be filled </summary>
         public gs.SolidBooleanDoubledInput DoubledInputB { get; private set; }
         /// <summary>Computed rounded Minkowski sum mesh, or <c>null</c> on failure.</summary>
         public DMesh3 Result { get; private set; }
