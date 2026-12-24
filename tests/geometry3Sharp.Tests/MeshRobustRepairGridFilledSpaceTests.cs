@@ -161,6 +161,12 @@ namespace geometry3Sharp.Tests
             Assert.Equal(share, MeshRobustRepairWrapVolume.FilledShare(room, room, solid, parallel: false));
             Assert.Equal(0, MeshRobustRepairWrapVolume.FilledShare(room, room, room));
             Assert.Equal(0, MeshRobustRepairWrapVolume.FilledShare(solid, room, solid));      // (solid in the file)
+            DMesh3 mixed = new DMesh3(solid);       // (its winding number is about 0 inside: a grid result can have a hollow there that the file has not)
+            foreach (int t in solid.TriangleIndices())
+                if (solid.GetTriNormal(t).x + solid.GetTriNormal(t).y + solid.GetTriNormal(t).z > 0.5)
+                    mixed.ReverseTriOrientation(t);
+            Assert.InRange(Math.Abs(new DMeshAABBTree3(mixed, true).WindingNumber(new Vector3d(12, 2, 2))), 0, 0.1);
+            Assert.Equal(0, MeshRobustRepairWrapVolume.FilledShare(mixed, room, solid));
             Assert.Equal(0, MeshRobustRepairWrapVolume.FilledShare(room, Box(10, 0, 0, 14, 4, 0.6), solid));      // (the result kept only the floor: no room to lose)
         }
 
