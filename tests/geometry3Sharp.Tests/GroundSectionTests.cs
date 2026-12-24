@@ -210,16 +210,39 @@ namespace geometry3Sharp.Tests
         static bool HasFill(DgmTileStore store)
             => GroundSection.Compute(store, store.Original, PitA, PitB, Step, Depth).Faces.Any(f => f.Class == 4);
 
+        // the five ways the store raises the ground
+        static void Fill(DgmTileStore store, string how)
+        {
+            switch (how) {
+                case "platform": store.ApplyPlatform(PitArea, 45.0, 0, out _, out _); break;
+                case "heap": store.DumpHeap(500, 500, 8000, 0.6, out _); break;
+                case "terrace": store.DumpTerrace(500, 500, 45.0, 60_000, 0.7, out _); break;
+                case "corridor":
+                    var road = new List<Vector2> { new Vector2(440, 500), new Vector2(560, 500) };
+                    store.GradeCorridorsJointly(new[] { ((IReadOnlyList<Vector2>)road, (IReadOnlyList<double>)new[] { 40.0, 40.0 }) },
+                        15.0, 1.0, 0.7, out _, out _);
+                    break;
+                default:
+                    var tin = new DMesh3();
+                    foreach (var p in PitArea) tin.AppendVertex(new Vector3d(p.X, p.Y, 45.0));
+                    tin.AppendTriangle(0, 1, 2); tin.AppendTriangle(0, 2, 3);
+                    store.ApplyCertifiedTin(tin, out _, out _, isCut: false);
+                    break;
+            }
+        }
+
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void APitFilledAgain_ShowsFillFromItsFloorUp(bool heap)
+        [InlineData("platform")]
+        [InlineData("heap")]
+        [InlineData("terrace")]
+        [InlineData("corridor")]
+        [InlineData("tin")]
+        public void APitFilledAgain_ShowsFillFromItsFloorUp(string how)
         {
             var store = Pit();
             var dug = store.Clone();
             Assert.False(HasFill(store));
-            if (heap) store.DumpHeap(500, 500, 8000, 0.6, out _);
-            else store.ApplyPlatform(PitArea, 45.0, 0, out _, out _);
+            Fill(store, how);
             Assert.True(store.SampleHeight(500, 500) > dug.SampleHeight(500, 500) + 5);
             var copy = store.Clone();   // the app cuts a copy of the terrain
             var section = GroundSection.Compute(copy, store.Original, PitA, PitB, Step, Depth);
