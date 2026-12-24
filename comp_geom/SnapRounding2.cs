@@ -6,14 +6,14 @@ using System.Numerics;
 namespace g3
 {
     /// <summary>
-    /// Snap rounding at an explicit tolerance (spec O11, decision D14 of 2026-11-01): snap rounding on a grid of pixel width tol anchored
+    /// Snap rounding at an explicit tolerance (spec O11, decision D14): snap rounding on a grid of pixel width tol anchored
     /// at the origin (J. D. Hobby, Practical segment intersection with finite precision output, CGTA 1999), followed by the restore step of
     /// Snap Rounding with Restore (A. Belussi, S. Migliorini, M. Negri, G. Pelagatti, ACM TSAS 2016), so that every vertex ends at least
     /// half a pixel from every edge not incident to it.
     ///
     /// Drift: the rounding of the input moves a point by at most half a pixel per axis. Vertices that refinement adds are hot pixels of the
     /// mesher's output (MESHING2D_HULL_GRID.md, Q17) and can reroute other chains, so at a sub-pixel wedge a chain may end up to about 2 pixels
-    /// from its input edge (owner decision 2026-11-10).
+    /// from its input edge.
     ///
     /// Pixels are half-open, closed on the left and bottom (Hobby). A pixel is hot if it holds an input point or a crossing of two input
     /// segments. Every input point moves to the centre of its pixel; every input segment becomes the chain through the centres of the hot
@@ -39,7 +39,7 @@ namespace g3
         /// <summary> the input had outer rings and snapping collapsed every one of them: the domain is empty, not the hull (the result
         /// has no outer ring left, which alone would read as a hull domain, D13) </summary>
         public bool OuterRingsCollapsed;
-        /// <summary> the pixel grid, for refinement on the grid (all output vertices on it, owner decision 2026-11-01) </summary>
+        /// <summary> the pixel grid, for refinement on the grid (all output vertices on it) </summary>
         public SnapGrid Grid;
         /// <summary> the input segments each output chain edge comes from (by the edge's end coordinates, either order), for O12 splits;
         /// several when the chains of several input segments share the edge </summary>
@@ -1798,7 +1798,7 @@ namespace g3
 
         /// <summary>
         /// a ring of output points encloses nothing by the even-odd rule: every edge is passed an even number of times (a ring collapsed to
-        /// a line or a point); a self-intersecting ring whose signed area is zero, eg a bowtie, still encloses its odd parts (review of #277)
+        /// a line or a point); a self-intersecting ring whose signed area is zero, eg a bowtie, still encloses its odd parts
         /// </summary>
         static bool Collapsed(List<int> ring)
         {
