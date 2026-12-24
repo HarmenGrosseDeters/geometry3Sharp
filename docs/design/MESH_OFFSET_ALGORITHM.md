@@ -379,6 +379,8 @@ else recurse on the 4 children (midpoints (l0+l1)/2 etc., 3 corner and 1 middle)
 
 **The first pass** runs every result triangle with `depth = MaxBandSplitDepth` and `tighten = -2`. A triangle fails (is "uncertified") if it does not reach `dev <= tol` everywhere. If none fails, `BandDeviation` is the largest `dev`.
 
+Once a part of the triangle has stopped as failing with the bound `b`, a part with `tol < dev <= b` is not split any more (#3147): the triangle fails in any case, and its number is the largest of its parts, which is at least `b`. All numbers and the list of failing triangles are the same as with the full split (`FailingTriangles_StopEarly_WithTheSameNumbers`).
+
 **Extra certification depth** (opt-in `ExtraCertifyDepth`, default 0; `extra = min(ExtraCertifyDepth, 12 - MaxBandSplitDepth)`, none if `MaxBandSplitDepth >= 12`): only if at most `64 + tris/50` triangles fail. Serially, in the order of `dev` descending (ties by index), a failing triangle is run again, its depth-0 leaves with `centre <= tol` are collected (any other failing leaf, or more than 8192, drops the triangle) and each is split `extra` more levels. All leaves within `tol` certifies the triangle; for a triangle that was not dropped and whose leaves were all done within the budget, the smaller (tighter) upper bound is kept. One `band_deviation` call spends at most 524,288 evaluations here; cancel stops it.
 
 **The lazy tightening** of the reported number (only the failing triangles):
