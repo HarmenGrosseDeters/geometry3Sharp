@@ -22,6 +22,7 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [InlineData(MeshRobustRepair.InputWraps.GridFilledSpaces)]
+        [InlineData(MeshRobustRepair.InputWraps.SurfaceFiles)]
         [InlineData(MeshRobustRepair.InputWraps.SurfaceFilesAndFailures)]
         public void AFilledAttic_IsReplacedByTheWrap(MeshRobustRepair.InputWraps wraps)
         {
@@ -45,6 +46,43 @@ namespace geometry3Sharp.Tests
                 Assert.False(Solid(on.Mesh, 4, 3, 4.5), "the attic is open");
                 Assert.True(Solid(on.Mesh, 1.15, 3, 1.5), "the wall is there");
             }
+        }
+
+        // the default, without any setting of the caller
+        [Fact]
+        public void AFilledAttic_IsReplacedByDefault_ButNotWithoutWraps()
+        {
+            Assert.Equal(MeshRobustRepair.InputWraps.GridFilledSpaces, new MeshRobustRepair(new DMesh3()).WrapInput);
+            MeshRobustRepair off = Grid(Attic(), MeshRobustRepair.InputWraps.None), noWrap = Grid(Attic(), new MeshRobustRepair(new DMesh3()).WrapInput);
+            Assert.True(off.Apply(), off.ResultReason);
+            noWrap.AlphaWrapFallback = false;
+            Assert.True(noWrap.Apply(), noWrap.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, noWrap.ResultPath);
+            Assert.Equal("", noWrap.InputWrapReason);
+            Assert.Equal("", Invariance.Difference(off.Mesh, noWrap.Mesh));
+            noWrap.Mesh = Attic();
+            noWrap.AlphaWrapFallback = true;
+            Assert.True(noWrap.Apply(), noWrap.ResultReason);
+            Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, noWrap.InputWrapReason);
+        }
+
+        // a wrap has added thickness: no solid for a boolean
+        [Theory]
+        [InlineData(true)] [InlineData(false)]
+        public void ABoolean_RepairsItsInputsWithoutIt(bool onRefusal)
+        {
+            var asked = new List<MeshRobustRepair.InputWraps>();
+            var p = new SolidBooleanPipeline(Attic(), Box(-1, -1, -1, 0.5, 0.5, 0.5), ExactMeshBoolean.Operations.Union) {
+                RobustRepairSetupForTests = r => { asked.Add(r.WrapInput); r.SolidifyResolution = 24; } };
+            if (onRefusal)
+                p.RepairOnRefusal = true;
+            else {
+                p.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust;
+                p.SkipAutoRepairForTests = true;
+            }
+            p.Compute();
+            Assert.NotEmpty(asked);
+            Assert.All(asked, w => Assert.Equal(MeshRobustRepair.InputWraps.None, w));
         }
 
         // neither the volume checks nor the mark have to be on

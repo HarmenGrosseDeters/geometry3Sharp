@@ -35,8 +35,11 @@ namespace gs
             // (each writes only its own entries)
             gParallel.ForEach(Interval1i.Range(middles.Length), (k) => {
                 Vector3d d = (k & 1) == 0 ? normals[k / 2] : -normals[k / 2], p = points[k / 2];
+                // (a degenerate triangle, or one too small for the normal, has none)
+                if (!(d.LengthSquared > 0.5))
+                    return;
                 double width = hit(input, p + 1e-5 * diagonal * d, d), d2;
-                if (!(d.LengthSquared > 0.5) || width < MinWidth * diagonal)
+                if (width < MinWidth * diagonal)
                     return;
                 Vector3d q = p + Math.Min(width / 2, MaxDepth * diagonal) * d;
                 middles[k] = q;

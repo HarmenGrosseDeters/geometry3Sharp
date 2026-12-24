@@ -499,6 +499,28 @@ namespace g3cli.Tests
             Assert.InRange((double)r2["wrap_missing_volume_share"], 0.001, 0.05);
         }
 
+        // a wrap of the file as given is named (#3759). (straight from the library: the sheet takes the way of every such wrap, and the CLI has no switch for files of surfaces)
+        [Fact]
+        public void AWrapOfTheFileAsGiven_IsNamed()
+        {
+            var sheet = new DMesh3();
+            foreach (Vector3d v in new[] { new Vector3d(0, 0, 0), new Vector3d(10, 0, 0), new Vector3d(10, 1, 0), new Vector3d(0, 1, 0) })
+                sheet.AppendVertex(v);
+            sheet.AppendTriangle(0, 1, 2);
+            sheet.AppendTriangle(0, 2, 3);
+            var repair = new MeshRobustRepair(sheet) { WrapInput = MeshRobustRepair.InputWraps.SurfaceFiles, SimplifyAlphaWrap = false };
+            Assert.True(repair.Apply(), repair.ResultReason);
+            var o = new System.Text.Json.Nodes.JsonObject();
+            Commands.AddLosses(o, repair);
+            Assert.Equal(MeshRobustRepair.InputWrapSurfaceFile, S(o["input_wrap_reason"]));
+            Assert.Contains("thickened_surface", o["result_losses"].AsArray().Select(S));
+            Assert.EndsWith(MeshRobustRepair.InputWrapSurfaceFile, Commands.WrapWarning(repair));
+
+            var none = new System.Text.Json.Nodes.JsonObject();
+            Commands.AddLosses(none, new MeshRobustRepair(new DMesh3()));
+            Assert.Null(none["input_wrap_reason"]);
+        }
+
         [Fact]
         public void Repair_EveryResultReasonOfMeshRobustRepair_HasACode()
         {

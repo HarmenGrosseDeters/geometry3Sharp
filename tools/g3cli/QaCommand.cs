@@ -207,6 +207,7 @@ namespace g3cli
                 if (repairSucceeded) {
                     string lost = LossWarning(repair);
                     if (lost != "") warnings.Add(lost);
+                    if (repair.InputWrapReason != "") warnings.Add(WrapWarning(repair));
                 }
                 repairActions["result_reason"] = resultReason;
                 repairActions["result_code"] = ReasonCode(repair.ResultReason);
