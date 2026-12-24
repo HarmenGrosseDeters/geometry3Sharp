@@ -301,6 +301,16 @@ public class PreparationTests
         Assert.Equal(printable, row.PrintableHiddenGone);
     }
 
+    // the sheet stands 0.6 mm from the wall of the hollow space: within 1 % of the diagonal, but not within 0.4 mm
+    [Fact]
+    public void LostHiddenDetailIsJudgedLikeLostShape()
+    {
+        DMesh3 file = SheetInAHollow(-8, 8, off: 9.4), repaired = Hollow(20);
+        PrintableCheck.Result r = PrintableCheck.Judge(file, repaired, mmPerUnit: 1);
+        Assert.Equal("detail_lost", r.Reason);
+        Assert.True(WrapCorrection.OnlyHiddenIsGone(file, repaired, r, 1));
+    }
+
     // the way in has two bends, so nothing of the chamber can be seen from outside; but it is open, and the skin keeps it
     [Fact]
     public void AChamberBehindABentOpeningMayNotBeFilled()
@@ -335,12 +345,12 @@ public class PreparationTests
         return cube;
     }
 
-    // an upright sheet in the middle of it
-    private static DMesh3 SheetInAHollow(double low, double high)
+    // an upright sheet in it, off its middle by so much
+    private static DMesh3 SheetInAHollow(double low, double high, double off = 0)
     {
         DMesh3 file = Hollow(20);
         Vector3d c = file.GetBounds().Center;
-        int[] v = [.. new[] { (-8.0, low), (8, low), (8, high), (-8, high) }.Select(q => file.AppendVertex(c + new Vector3d(q.Item1, 0, q.Item2)))];
+        int[] v = [.. new[] { (-8.0, low), (8, low), (8, high), (-8, high) }.Select(q => file.AppendVertex(c + new Vector3d(q.Item1, off, q.Item2)))];
         file.AppendTriangle(v[0], v[1], v[2]);
         file.AppendTriangle(v[0], v[2], v[3]);
         return file;

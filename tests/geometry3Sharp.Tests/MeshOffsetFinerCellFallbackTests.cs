@@ -76,7 +76,7 @@ namespace geometry3Sharp.Tests
         public void FinerCellThatDoesNotCertify_KeepsTheFirstResult()
         {
             DMesh3 m = TiltedCube();
-            Func<bool, MeshOffset> run = (fb) => { var q = new MeshOffset(m, D) { FallbackToFinerCell = fb, MaxBandSplitDepth = 1, BandTolerance = 0.02 * Math.Abs(D) }; q.Compute(); return q; };
+            Func<bool, MeshOffset> run = (fb) => { var q = new MeshOffset(m, D) { RefineMissingSurface = false, FallbackToFinerCell = fb, MaxBandSplitDepth = 1, BandTolerance = 0.02 * Math.Abs(D) }; q.Compute(); return q; };
             MeshOffset off = run(false), on = run(true);
             Assert.True(on.FinerCellTried);
             Assert.False(on.BandCertified);

@@ -1,0 +1,359 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary> MeshRobustRepair.WrapSurfaceInputs (#3248): a file that is mostly surfaces without thickness becomes a marked solid around them; every other file is repaired as without the option </summary>
+    public class MeshRobustRepairSurfaceInputTests
+    {
+        static DMesh3 Box(Vector3d c, Vector3d half) { return new TrivialBox3Generator() { Box = new Box3d(c, half) }.Generate().MakeDMesh(); }
+
+        // an open sheet of waves over 10 x 10
+        static DMesh3 Wavy()
+        {
+            const int n = 12;
+            var m = new DMesh3();
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; j <= n; ++j)
+                    m.AppendVertex(new Vector3d(10.0 * i / n, 10.0 * j / n, Math.Sin(i * .8) * Math.Cos(j * .6)));
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j) {
+                    int a = i * (n + 1) + j;
+                    m.AppendTriangle(a, a + n + 1, a + 1);
+                    m.AppendTriangle(a + 1, a + n + 1, a + n + 2);
+                }
+            return m;
+        }
+
+        // every triangle with its own corners, every third one turned
+        static DMesh3 Loose(DMesh3 m)
+        {
+            var s = new DMesh3();
+            foreach (int t in m.TriangleIndices()) {
+                int a = s.AppendVertex(m.GetTriVertex(t, 0)), b = s.AppendVertex(m.GetTriVertex(t, 1)), c = s.AppendVertex(m.GetTriVertex(t, 2));
+                if (t % 3 == 0)
+                    s.AppendTriangle(a, c, b);
+                else
+                    s.AppendTriangle(a, b, c);
+            }
+            return s;
+        }
+
+        static DMesh3 SphereWithHole()
+        {
+            DMesh3 m = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 10 }.Generate().MakeDMesh();
+            foreach (int t in m.TriangleIndices().Where(t => m.GetTriCentroid(t).z > 0.95).ToList())
+                m.RemoveTriangle(t, true, false);
+            Assert.False(m.IsClosed());
+            return m;
+        }
+
+        static DMesh3 Plus(DMesh3 a, DMesh3 b)
+        {
+            var m = new DMesh3(a);
+            MeshEditor.Append(m, b);
+            return m;
+        }
+
+        static MeshRobustRepair Run(DMesh3 m, bool on = true, Action<MeshRobustRepair> configure = null)
+        {
+            var r = new MeshRobustRepair(new DMesh3(m)) { WrapSurfaceInputs = on };
+            configure?.Invoke(r);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            Assert.True(r.Mesh.IsClosed());
+            Assert.Equal(on, r.WrapSurfaceInputs);
+            return r;
+        }
+
+        static double Volume(DMesh3 m) { return MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x; }
+
+        static DMesh3 Moved(DMesh3 mesh, Similarity f)
+        {
+            var m = new DMesh3(mesh);
+            foreach (int v in m.VertexIndices())
+                m.SetVertex(v, f.Apply(m.GetVertex(v)));
+            return m;
+        }
+
+        static bool Thickened(MeshRobustRepair r) { return (r.ResultLosses & MeshRobustRepair.Losses.ThickenedSurface) != 0; }
+
+        static string Bits(DMesh3 m, double scale = 1)
+        {
+            return string.Join(";", m.VertexIndices().Select(v => {
+                Vector3d p = scale * m.GetVertex(v);
+                return BitConverter.DoubleToInt64Bits(p.x) + "," + BitConverter.DoubleToInt64Bits(p.y) + "," + BitConverter.DoubleToInt64Bits(p.z);
+            })) + "|" + string.Join(";", m.TriangleIndices().Select(t => m.GetTriangle(t).ToString()));
+        }
+
+        // all of the sheet is inside the result, and the result reaches no farther than its stated thickness
+        static void AssertAround(DMesh3 sheet, MeshRobustRepair r)
+        {
+            double diagonal = sheet.GetBounds().DiagonalLength;
+            Assert.InRange(r.UsedSurfaceThickness, 0.0024 * diagonal, 0.0026 * diagonal);
+            var solid = new DMeshAABBTree3(r.Mesh, true);
+            foreach (int t in sheet.TriangleIndices())
+                Assert.True(solid.WindingNumber(sheet.GetTriCentroid(t)) > 0.5, "the sheet is not inside");
+            var tree = new DMeshAABBTree3(sheet, true);
+            double farthest = 0;
+            foreach (Vector3d v in r.Mesh.Vertices()) {
+                tree.FindNearestTriangle(v, out double d2);
+                farthest = Math.Max(farthest, Math.Sqrt(d2));
+            }
+            Assert.InRange(farthest, 0.9 * r.UsedSurfaceThickness, 1.5 * r.UsedSurfaceThickness);
+        }
+
+        [Fact]
+        public void OpenSheet_IsWrapped_AndMarked()
+        {
+            DMesh3 sheet = Wavy();
+            var r = Run(sheet);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
+            Assert.True(r.UsedAlphaWrap);
+            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, r.ResultLosses);
+            Assert.InRange(r.SurfaceInputSolidShare, 0, 0.05);
+            Assert.InRange(r.LostSurfaceShare, 0, 1e-9);
+            AssertAround(sheet, r);
+            // without the option the grid keeps places where the sheet happens to be read as a solid
+            var off = Run(sheet, false);
+            Assert.True(off.LostSurfaceShare > 0.2);
+            Assert.False(Thickened(off));
+            Assert.True(double.IsNaN(off.SurfaceInputSolidShare));
+            Assert.Equal(0, off.UsedSurfaceThickness);
+        }
+
+        [Fact]
+        public void LooseTriangles_TurnedBothWays_AreReadTheSame()
+        {
+            DMesh3 sheet = Wavy();
+            var r = Run(Loose(sheet));
+            Assert.True(Thickened(r));
+            AssertAround(sheet, r);
+            // a sheet stored twice, once per side, is still a sheet
+            DMesh3 back = Wavy();
+            back.ReverseOrientation();
+            Assert.True(Thickened(Run(Plus(sheet, back))));
+            // a closed box as loose triangles is a solid
+            var box = Run(Loose(Box(Vector3d.Zero, new Vector3d(1, 2, 3))));
+            Assert.False(Thickened(box));
+            Assert.Equal(1, box.SurfaceInputSolidShare);
+        }
+
+        public static IEnumerable<object[]> Solids()
+        {
+            yield return new object[] { "closed", Box(Vector3d.Zero, new Vector3d(1, 2, 3)) };
+            yield return new object[] { "with a hole", SphereWithHole() };
+            yield return new object[] { "with a loose sheet", Plus(Box(Vector3d.Zero, new Vector3d(1, 1, 1)), Tilted()) };
+            DMesh3 inward = SphereWithHole();
+            inward.ReverseOrientation();
+            yield return new object[] { "inside out", inward };
+            yield return new object[] { "loose triangles of a solid", Loose(SphereWithHole()) };
+        }
+
+        static DMesh3 Tilted()
+        {
+            var m = new DMesh3();
+            m.AppendVertex(new Vector3d(1.5, -1.5, -1)); m.AppendVertex(new Vector3d(4.5, -1.5, -.5)); m.AppendVertex(new Vector3d(4.5, 1.5, 0)); m.AppendVertex(new Vector3d(1.5, 1.5, .5));
+            m.AppendTriangle(0, 1, 2);
+            m.AppendTriangle(0, 2, 3);
+            return m;
+        }
+
+        [Theory]
+        [MemberData(nameof(Solids), DisableDiscoveryEnumeration = true)]
+        public void Solids_AreRepairedAsWithoutTheOption(string name, DMesh3 m)
+        {
+            var on = new MeshRobustRepair(new DMesh3(m)) { WrapSurfaceInputs = true };
+            var off = new MeshRobustRepair(new DMesh3(m));
+            Assert.Equal(off.Apply(), on.Apply());
+            Assert.True(name != "" && Bits(off.Mesh) == Bits(on.Mesh));
+            Assert.Equal(off.ResultLosses, on.ResultLosses);
+            Assert.Equal(off.ResultPath, on.ResultPath);
+            Assert.Equal(0, on.UsedSurfaceThickness);
+            if (m.IsClosed())
+                Assert.True(double.IsNaN(on.SurfaceInputSolidShare));
+            else
+                Assert.InRange(on.SurfaceInputSolidShare, name == "with a loose sheet" ? 0.55 : 0.9, name == "with a loose sheet" ? 0.8 : 1);
+        }
+
+        [Fact]
+        public void TheOptionStaysOn_WhereTheSecondReadingIsTaken()
+        {
+            // a box with loose copies of a third of its triangles
+            DMesh3 box = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(2, 2, 2)), EdgeVertices = 4, NoSharedVertices = false }.Generate().MakeDMesh(), m = new DMesh3(box);
+            Assert.True(Volume(box) > 0);
+            foreach (int tid in box.TriangleIndices().Where(t => t % 3 == 2)) {
+                Index3i t = box.GetTriangle(tid);
+                m.AppendTriangle(m.AppendVertex(box.GetVertex(t.a)), m.AppendVertex(box.GetVertex(t.c)), m.AppendVertex(box.GetVertex(t.b)));
+            }
+            var r = Run(m);
+            Assert.True(r.UsedFullReading);
+            Assert.False(Thickened(r));
+            Assert.Equal(1, r.SurfaceInputSolidShare);      // (a copy counts once)
+        }
+
+        [Fact]
+        public void SheetsFarApart_AreNotBuried()
+        {
+            DMesh3 far = Wavy();
+            MeshTransforms.Translate(far, new Vector3d(300, 0, 0));
+            DMesh3 m = Plus(Wavy(), far);
+            var on = new MeshRobustRepair(new DMesh3(m)) { WrapSurfaceInputs = true };
+            var off = new MeshRobustRepair(new DMesh3(m));
+            Assert.Equal(off.Apply(), on.Apply());
+            Assert.InRange(on.SurfaceInputSolidShare, 0, 0.05);
+            Assert.False(Thickened(on));
+            Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
+        }
+
+        [Fact]
+        public void SheetWithASmallSolid_KeepsBoth()
+        {
+            DMesh3 box = Box(new Vector3d(5, 5, 4), new Vector3d(1, 1, 1));
+            var r = Run(Plus(Wavy(), box), true, c => { c.MeasureLostArea = true; c.MeasureAddedSurface = true; });
+            Assert.True(Thickened(r));
+            Assert.Equal(0, r.LostOutsideShare);
+            Assert.InRange(r.AddedSurfaceShare, 0, 0.01);
+            Assert.True(new DMeshAABBTree3(r.Mesh, true).WindingNumber(new Vector3d(5, 5, 4)) > 0.5, "the box stays full");
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void EveryFrame_GivesTheSameSolid(string frame)
+        {
+            Similarity f = Similarity.ByName(frame);
+            DMesh3 sheet = Wavy(), moved = Moved(sheet, f);
+            MeshRobustRepair r = Run(sheet), q = Run(moved);
+            Assert.True(Thickened(q));
+            Assert.Equal(r.SurfaceInputSolidShare, q.SurfaceInputSolidShare, 2);
+            // (the thickness is a share of the bounding box, which a turned frame makes larger)
+            Assert.Equal(0.0025, q.UsedSurfaceThickness / moved.GetBounds().DiagonalLength, 4);
+            double thicker = q.UsedSurfaceThickness / (f.Scale * r.UsedSurfaceThickness);
+            Assert.InRange(Volume(q.Mesh) / (f.Scale * f.Scale * f.Scale * thicker) / Volume(r.Mesh), 0.9, 1.1);
+            if (f == Similarity.Pow2Small || f == Similarity.Pow2Large) {
+                Assert.Equal(Bits(r.Mesh, f.Scale), Bits(q.Mesh));
+                Assert.Equal(r.SurfaceInputSolidShare, q.SurfaceInputSolidShare);
+                Assert.Equal(r.UsedSurfaceThickness * f.Scale, q.UsedSurfaceThickness);
+            }
+        }
+
+        [Fact]
+        public void SecondApply_AndSerial_GiveTheSame()
+        {
+            DMesh3 sheet = Wavy();
+            var r = Run(sheet);
+            string bits = Bits(r.Mesh);
+            // the same instance again, first with a solid between: nothing of the sheet stays in its outputs
+            r.Mesh = SphereWithHole();
+            Assert.True(r.Apply());
+            Assert.False(Thickened(r));
+            Assert.Equal(0, r.UsedSurfaceThickness);
+            r.Mesh = new DMesh3(sheet);
+            Assert.True(r.Apply());
+            Assert.Equal(bits, Bits(r.Mesh));
+            Assert.True(Thickened(r));
+            double share = r.SurfaceInputSolidShare;
+            bool parallel = gParallel.SerialOnThisThread;
+            gParallel.SerialOnThisThread = true;
+            try {
+                var s = Run(sheet);
+                Assert.Equal(bits, Bits(s.Mesh));
+                Assert.Equal(share, s.SurfaceInputSolidShare);
+            } finally {
+                gParallel.SerialOnThisThread = parallel;
+            }
+        }
+
+        [Fact]
+        public void Cancelled_IsFalse()
+        {
+            int calls = 0;
+            var r = new MeshRobustRepair(Wavy()) { WrapSurfaceInputs = true, CancelF = () => ++calls > 0 };
+            Assert.False(r.Apply());
+            Assert.False(Thickened(r));
+            Assert.Equal(0, r.UsedSurfaceThickness);
+        }
+
+        // the yes at every question in turn: never false with a finished wrap in the outputs
+        [Fact]
+        public void CancelledLate_IsNotAFinishedResultWithFalse()
+        {
+            DMesh3 sheet = FlatSheets(0.015);
+            int asked = 0;
+            Assert.True(new MeshRobustRepair(new DMesh3(sheet)) { WrapSurfaceInputs = true, CancelF = () => { System.Threading.Interlocked.Increment(ref asked); return false; } }.Apply());
+            int last = 0;
+            foreach (int back in new[] { 0, 1, 2, 3, 4, 5, 8, 20 }) {
+                int calls = 0;
+                var r = new MeshRobustRepair(new DMesh3(sheet)) { WrapSurfaceInputs = true, CancelF = () => System.Threading.Interlocked.Increment(ref calls) >= asked - back };
+                bool ok = r.Apply();
+                last += ok ? 1 : 0;
+                Assert.Equal(ok, Thickened(r));
+                Assert.Equal(ok, r.UsedSurfaceThickness > 0);
+                Assert.Equal(ok, r.ResultPath != MeshRobustRepair.ResultPaths.None);
+            }
+            Assert.True(last > 0, "no yes came after the wrap was finished");
+        }
+
+        // two flat sheets of 1 x 1 side by side, the gap a share of the diagonal: alpha is a radius, so the gap closes up to twice alpha
+        static DMesh3 FlatSheets(double gap)
+        {
+            var m = new DMesh3();
+            foreach (double x in new[] { 0, 1 + gap * Math.Sqrt(5) }) {
+                int a = m.AppendVertex(new Vector3d(x, 0, 0)), b = m.AppendVertex(new Vector3d(x + 1, 0, 0)), c = m.AppendVertex(new Vector3d(x + 1, 1, 0)), d = m.AppendVertex(new Vector3d(x, 1, 0));
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+            }
+            return m;
+        }
+        [Theory]
+        [InlineData(0.015, 1)]
+        [InlineData(0.03, 2)]
+        public void GapsUpToTwiceAlpha_Close(double gap, int parts)
+        {
+            var r = Run(FlatSheets(gap));
+            Assert.True(Thickened(r));
+            var components = new MeshConnectedComponents(r.Mesh);
+            components.FindConnectedT();
+            Assert.Equal(parts, components.Count);
+        }
+
+        // surface that cannot be seen from outside does not count: a cube with a small hole, full of sheets that face each other in pairs
+        [Fact]
+        public void SheetsInsideASolid_DoNotMakeItASurface()
+        {
+            DMesh3 m = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)), EdgeVertices = 9 }.Generate().MakeDMesh();
+            m.RemoveTriangle(0, true, false);
+            for (int i = 0; i < 12; ++i) {
+                double z = -0.8 + 0.14 * i;
+                int a = m.AppendVertex(new Vector3d(-.9, -.9, z)), b = m.AppendVertex(new Vector3d(.9, -.9, z)), c = m.AppendVertex(new Vector3d(.9, .9, z)), d = m.AppendVertex(new Vector3d(-.9, .9, z));
+                m.AppendTriangle(a, i % 2 == 0 ? b : c, i % 2 == 0 ? c : b);
+                m.AppendTriangle(a, i % 2 == 0 ? c : d, i % 2 == 0 ? d : c);
+            }
+            Assert.InRange(MeshRobustRepairSurfaceInput.SolidShare(m, null), 0.8, 1);
+        }
+
+        // the wrap lacks nothing, so RepairLostSurface has nothing to do and does not start
+        [Fact]
+        public void WithRepairLostSurface_TheWrapStays()
+        {
+            DMesh3 sheet = Wavy();
+            var r = Run(sheet, true, c => c.RepairLostSurface = true);
+            Assert.Equal(Bits(Run(sheet).Mesh), Bits(r.Mesh));
+            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, r.ResultLosses);
+            Assert.DoesNotContain(r.PhaseMilliseconds.Keys, k => k.StartsWith("lost"));
+        }
+
+        [Fact]
+        public void TheExample_SaysTheThickness()
+        {
+            DMesh3 m = g3.Examples.MeshRepairExample.RepairSurfaces(Wavy(), out double thickness);
+            Assert.True(m.IsClosed() && thickness > 0);
+            Assert.NotNull(g3.Examples.MeshRepairExample.RepairSurfaces(SphereWithHole(), out thickness));
+            Assert.Equal(0, thickness);
+        }
+    }
+}
