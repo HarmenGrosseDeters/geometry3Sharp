@@ -66,7 +66,7 @@ namespace g3
         /// <summary> optional, polled between steps; returning true ends Compute with Cancelled and NaN arrays </summary>
         public Func<bool> CancelRequested;
         public PolyhedralGeodesicStatus Status { get; private set; }
-        /// <summary> after Ok or PartiallyReached: every reported distance is within this of the true one (GEODESICS.md A.7 and A.15, with the gap named there; proven where <see cref="Proven"/> is true), NaN otherwise.
+        /// <summary> after Ok or PartiallyReached: every reported distance is within this of the true one (GEODESICS.md A.7, A.15 and A.18, with the gap named there; proven where <see cref="Proven"/> is true), NaN otherwise.
         /// About 1e-8 of the extent or less on ordinary meshes. Never above 1e-4 of the extent: a run that cannot state less, next to needle triangles, gets the
         /// distances of <see cref="SecondAttempt"/> or ends with DegenerateTriangles (#3492) </summary>
         public double MaxErrorBound { get; private set; } = double.NaN;
@@ -188,12 +188,13 @@ namespace g3
             Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0; Absorbed = 0; MaxErrorBound = double.NaN;
             StopKey = StopMaxXi = StopWindowsXi = StopXiSeen = StopChordSlack = double.NaN; ReachedAtStop = XiAtStop = CovAtStop = FanAtStop = ChordAtStop = null;
             try {
-                Proven = FirstRunReplaced = false; LastCheck = null; SecondWork = 0; kind = null; flat = null;
+                Proven = FirstRunReplaced = false; LastCheck = null; SecondWork = 0; lost = 0; proofError = double.PositiveInfinity; kind = null; flat = null;
                 Status = Run(sourceVertices);
                 if (SecondAttempt && !SecondOnlyChecks && (Status == PolyhedralGeodesicStatus.DegenerateTriangles || Status == PolyhedralGeodesicStatus.WindowLimit || Status == PolyhedralGeodesicStatus.PartiallyReached))
                     Status = TrySecond(Status);
-                else if (SecondAttempt && Status == PolyhedralGeodesicStatus.Ok && hasNarrow)
+                else if (SecondAttempt && Status == PolyhedralGeodesicStatus.Ok && (hasNarrow || FirstRunIsUncertain))
                     Status = CheckFirst();
+                if (!Proven && !double.IsNaN(MaxErrorBound)) MaxErrorBound = Up(StatedError(Down(MaxErrorBound), lost, proofError, BoundLimit * extent));
             } finally {
                 edgeA = edgeB = sideOpp = sideLeftE = sideRightE = sideLeftS = sideRightS = null;
                 sideCx = sideCy = null;
@@ -314,6 +315,7 @@ namespace g3
             // nothing reads: WindowLimit's kept distances are read before it returns, and TracePath needs Ok)
             CompactWindowLists();
             AroundLimit?.Invoke(false, dist, xiV, cov);
+            lost = CountLost ? FindLost() : 0;        // (before cov is lowered: what holds for the neighbours' cov plus this holds for a cov derived from them)
             LimitByPaths();
             AroundLimit?.Invoke(true, dist, xiV, cov);
             double worst = WorstBound();
@@ -588,7 +590,7 @@ namespace g3
                 ref VRec vr = ref vrec[v]; vr.Kind = how; vr.E = e; vr.Side = side; vr.Org = origin; vr.X = ox; vr.Y = oy;
                 if (lower && kind[v] == 1 && d <= maxDistU) Push(~v, d);
             }
-            // (a covering candidate rejected because a lower, non-covering value came first is not tracked: the gap of A.7 that #2228 leaves open, #2244)
+            // (a covering candidate rejected because a lower value came first loses its Cover here: FindLost counts it after the run, #3626)
         }
 
         // the overshoot bound after accepting d below distOld (A.7, #2228): the covering candidate's bound xi_k - (d_k - dist) shrinks by
@@ -789,8 +791,8 @@ namespace g3
         // half their own error P, so that nothing tells them apart. Every column of needles splits a window into two of them, so left alone they double from column to column. b takes the piece of
         // win in and carries win's Cover, E and P; its Xi only if its interval grows, since realisability speaks of b alone where it does not. Only windows known about equally
         // well join: the joined Xi and P are at most CopyErrorFactor times the smaller one (or delta). Else a good window arrives as one that is a little too
-        // long with a large Cover, a vertex with a slightly smaller value rejects it, and that Cover is lost there. This keeps the loss rare and small, it does not exclude it: the gap #2244 of
-        // SetDist stays open for joined windows too, with a Cover of up to xiCap (A.16).
+        // long with a large Cover, a vertex with a slightly smaller value rejects it, and that Cover is lost there. This keeps the loss rare and small, it does not exclude it:
+        // FindLost counts it after the run (A.18).
         // No join either that an end of the edge would have to pass on by emitting again: through a close neighbour that comes back to it, a little larger each time, until nothing joins.
         // A propagated b takes a piece inside its interval, and only if it already carries as much (its children are made).
         // Returns whether b changed
@@ -1169,6 +1171,8 @@ namespace g3
 
         // ------------------------------------------------------------------ propagation
 
+        static double CrossingToCorner(double sx, double sy, double cx, double cy) => cy - sy > 0 ? sx + (cx - sx) * (-sy) / (cy - sy) : sx;
+
         void Propagate(int id, int side)
         {
             Window w = W(id);
@@ -1179,7 +1183,7 @@ namespace g3
             double sx = w.Sx, sy = Math.Min(w.Sy, 0);
             // (the origin and c can both be rounded onto the line of the edge, heights below 1e-16 of the extent: then every crossing between them is as good, and the ends' errors hold it.
             // 0 / 0 gave no child at all, and with it the origin's straight view across c's face was lost, #3492)
-            double xc = cy - sy > 0 ? sx + (cx - sx) * (-sy) / (cy - sy) : sx;
+            double xc = CrossingToCorner(sx, sy, cx, cy);
             double E = EP(w, xc, L);
             int r = root[w.Origin];
             if (xc >= w.B0 - E && xc <= w.B1 + E) {

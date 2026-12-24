@@ -2097,7 +2097,7 @@ Every bound used is valid when it is used, whether it has been lowered or not, s
 
 **The origin and the next corner on the edge's line.** The rays split at the point where the ray from the origin S to the third corner c of the next face crosses the edge. Below heights of about 1e-16 of the extent S and c can both be rounded exactly onto the edge. The crossing was then 0 / 0, neither child was made, and every way of S across that face was lost without a trace in a bound. This was the cause of three wrong first runs of 337,000 in the review of #3524. The split is now at S. Any point between S and c is as good: a ray there runs along the edge within the position error, which the children's ends hold.
 
-**Not proven.** The gap #2244 stays (a covering candidate rejected after a lower value). `NarrowHeight` is measured. The case left open in A.14 (an excess that peaks inside a child) concerns R only.
+**Not proven.** The gap #2244 stays (a covering candidate rejected after a lower value; counted since #3626, A.18). `NarrowHeight` is measured. The case left open in A.14 (an excess that peaks inside a child) concerns R only.
 
 **Measured** (2026-12-23, against proven distances or closed forms, wrong = off by more than the stated error plus 1e-12 of the extent):
 
@@ -2156,7 +2156,7 @@ A window b that was propagated takes only a piece inside its interval, and only 
 - *The ends of the edge.* An end v whose path w covered now gets f_b(v), and `SetDist` only keeps a bound of the overshoot for values it accepts. So cov[v] is raised to Cover_b - (f_b(v) - dist[v]) where b reaches v. If v's last emission carried less (`sent`), v would have to emit again. Then the two windows are not joined: through a close neighbour the new windows come back to v with a little more each time, until no `Cover` is below the cap and nothing joins any more (review of #3597: 481 windows became more than 8,961).
 - P / 2 and the factor 4 are not needed for these steps. P / 2 keeps two images apart (at least an edge length, A.7 note 5). The factor keeps a good bound from being joined with a bad one, see the open step.
 
-**The open step (#3626).** The proof is not complete for the vertices that b reaches later: the third corner of the next triangle and all behind it. There f_b can be up to dp + ds above f_w. If the vertex already has a value in between, `SetDist` rejects b where it would have accepted w, and drops its `Cover`. This is the known gap #2244 (A.7), which joining makes larger: without it the lost `Cover` was about 1e-11, a joined window can carry up to `xiCap`. In the case found, a window with P = 1.3e-13 had been joined into one with P = 3.6e-8, and a vertex was 3.3e-10 of the extent too long while its own bound said 4e-12 (1 of 411,505 runs; 276 of 3,670 on meshes close to that one). With the factor on P there were 0 of 3,267 on those meshes. That removes this cause, it does not prove the step.
+**The open step (#3626; counted after the run since, A.18).** The proof is not complete for the vertices that b reaches later: the third corner of the next triangle and all behind it. There f_b can be up to dp + ds above f_w. If the vertex already has a value in between, `SetDist` rejects b where it would have accepted w, and drops its `Cover`. This is the known gap #2244 (A.7), which joining makes larger: without it the lost `Cover` was about 1e-11, a joined window can carry up to `xiCap`. In the case found, a window with P = 1.3e-13 had been joined into one with P = 3.6e-8, and a vertex was 3.3e-10 of the extent too long while its own bound said 4e-12 (1 of 411,505 runs; 276 of 3,670 on meshes close to that one). With the factor on P there were 0 of 3,267 on those meshes. That removes this cause, it does not prove the step.
 
 The factor does not stop a second case: two windows with the same P = 1.1e-8 join over dp = 2.5e-9, and a later vertex already has exactly the value of the joined window. `SetDist` rejects it with its `Cover` of 2.3e-7, while the window that was taken in would have arrived 3.6e-10 lower. The vertex is 1.8e-10 too long, its own bound says 1.9e-12, and the error stated for the run is 1.2e-7 (1 of 323,349 runs; 3,700 of 50,275 on meshes close to that one).
 
@@ -2233,3 +2233,35 @@ Its interval runs from c (the split end is mapped to c, as always) to vb.
 | 10 real models and their marching cubes surfaces, 60 runs | 58 `Ok`, 24 s in sum | the same 58, 24 s; 6 of them change in the last digits |
 
 Versions that were tried: only xc = L and w.B1 = L leaves 201 of 68,000 runs on the body wrong. With the child kept also where vb emits, 73 of the 164,988 are lost in place of 9. Without the limit on r, 1 of 61,919 runs loses its answer for good: a right angle at vb, r = 0.6, and a stated error that was just below the limit of 1e-4.
+
+### A.18 The bound that a rejected window takes with it (#3626, #2244)
+
+**The gap.** `SetDist` rejects a window whose value f at a vertex v is not below dist[v], and forgets its `Cover`. If that window was the one that covers v (f <= d(v) + `Cover`), then dist[v] is above d(v) by up to `Cover` - (f - dist[v]), and cov[v] can say less. v's own windows then carry too small a `Cover`, and so does everything behind them. Seen: a vertex 1.8e-10 of the extent too long whose own bound said 1.9e-12 (A.16).
+
+**The count.** After a complete run `FindLost` computes L, so that dist[v] - d(v) <= cov[v] + L at every vertex. The run itself is not touched: distances, windows and paths keep every bit.
+
+For a vertex v that emits, sent[v] is the cov[v] its last emission carried, and y(v) >= 0 is how far dist[v] - d(v) can be above sent[v]. Take a shortest path to v and its last vertex o before v that emits. The window that covers the path between them comes from o, and its value at v is at most d(v) + `Cover` + y(o). It was offered to v, accepted or not, so
+
+    y(v) <= max(0, cov[v] - sent[v], max over all offers (y(o) + `Cover` - (f - dist[v]) - sent[v])).
+
+The offers are found again from the windows that are left, at both ends of their intervals and at the third corner, and from the edges at every vertex that emitted. A piece that was cut off a window is not one that covers, so it is not needed. The largest y along all chains is found in rounds over the offers, sorted by dist[o] (two rounds on every real model). For a vertex that does not emit the same holds with cov[v] in place of sent[v]. L is the largest of all these.
+
+- *An offer counts only if o can lie before v:* d(o) + |o v| <= d(v) with the straight distance |o v|, d(o) >= dist[o] - sent[o] - y(o), and d(v) at most `upper` (A.16).
+- *Rounds that do not end:* next to needles two vertices closer than their errors can each seem to lie before the other. After 32 rounds the sum over all vertices of what each adds by itself is taken. A shortest path visits each vertex once, so this is a bound too.
+- *Order:* L is computed before `LimitByPaths` (A.15). That derives a cov from a neighbour's, and what holds for the neighbour's cov + L holds for the derived one + L.
+
+**What is stated.** `MaxErrorBound` = the run's own bound + L. Whether a run is `Ok`, and whether the second attempt contradicts it, is decided by the run's own bound as before, so no answer is lost. Where own bound + L is above 1e-4 of the extent, or a triangle is narrow (A.14), the second attempt looks at the run, and the distance to its two bounds, if smaller, takes the place of the sum. If that is not possible either, 1e-4 of the extent is stated. That number is then not proven; it was never exceeded.
+
+**What is not proven.** The windows that o sends carry a `Cover` that is y(o) too small, and in a near tie the pruning of A.7 can drop such a window although it covers. The next one that covers is then not from o. It needs a tie within y(o), which on real models is 1e-11 to 6e-8 of the extent. It is closed if the pruning keeps every window within a reserve r of being dropped, and L <= r at the end. Measured with r = 1e-8 of the extent: 0 to 11 % more windows on 9 real models, and on needle shapes 43 of 13,556 finished runs end without an answer of the first run. So it is not switched on. At `WindowLimit` nothing is counted: the keep test (A.11) still rests on C with the gap.
+
+**Measured** (2026-12-24, second attempt off, against proven distances):
+
+| runs | before | now |
+|---|---|---|
+| 22,988 on shapes with needle points: a vertex beyond its bound | 0 | 0 |
+| 7,948 on meshes close to the one of A.16: the same | 332 | 0 |
+| the 14,439 runs with a narrow triangle: stated error more than 10 times larger | | 1,070 |
+| the 9,300 without: the same | | 0 |
+| 10 real models and their marching cubes surfaces, 57 runs: the same | | 1 (2.8e-10 to 6e-9 of the extent) |
+
+On the real models the time grows by about 3 %, within the noise of the machine.
