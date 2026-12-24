@@ -96,5 +96,25 @@ namespace geometry3Sharp.Tests
                 Assert.NotEmpty(reused.Found);
             }
         }
+
+        // a corner with thousands of triangles beside a very fine mesh: a table of all pairs would overflow an int (or take gigabytes)
+        [Theory]
+        [InlineData(3000, 1000000)]
+        [InlineData(50000, 90000)]
+        public void TooManyPairs_AreNotRemembered(int incident, int all)
+        {
+            var order = new ExactMeshPartition.PairOrder();
+            order.Reset(10, 20);
+            order.Add(3, 7);
+            order.Reset(incident, all);
+            order.Add(incident - 1, all - 1);
+            Assert.False(order.Contains(incident - 1, all - 1));
+            Assert.Empty(order.Found);
+            order.Reset(10, 20); // and it remembers again for the next vertex
+            Assert.False(order.Contains(3, 7));
+            order.Add(3, 7);
+            Assert.True(order.Contains(3, 7));
+            Assert.Single(order.Found);
+        }
     }
 }

@@ -277,13 +277,27 @@ namespace g3
                 }
             }
 
-            // then every other pair: incident-vs-incident (b < incCount, each unordered pair once; all shared=3 pairs
-            // live here), and incident-vs-nearby non-incident (b = incCount + q; exact-degenerate nearby triangles are
-            // already skipped)
+            // then every other pair: first incident-vs-incident (b < incCount, each unordered pair once; all shared=3 pairs
+            // live here), few and often defects, then incident-vs-nearby non-incident (b = incCount + q; exact-degenerate
+            // nearby triangles are already skipped)
             int pairsB = incCount + nearbyIdx.Count;
             for (int k = 0; k < incCount; ++k) {
-                for (int b = k + 1; b < pairsB; ++b) {
+                if (incExactDegBuf[k]) continue;
+                for (int b = k + 1; b < incCount; ++b) {
                     if (blockers.Contains(k, b)) continue;
+                    if (is_defect_pair(k, b, incident, tris, nearbyIdx, nearbyTri, nearbyBox, incTriBuf, incBoxBuf, incExactDegBuf)) {
+                        blockers.Add(k, b);
+                        defects++;
+                        if (defects >= abortAt) return defects;
+                    }
+                }
+            }
+            for (int k = 0; k < incCount; ++k) {
+                if (incExactDegBuf[k]) continue;
+                AxisAlignedBox3d boxA = incBoxBuf[k];
+                for (int b = incCount; b < pairsB; ++b) {
+                    // the box test here, first: with a very fine mesh nearby nearly all pairs end with it
+                    if (!boxes_intersect(boxA, nearbyBox[b - incCount]) || blockers.Contains(k, b)) continue;
                     if (is_defect_pair(k, b, incident, tris, nearbyIdx, nearbyTri, nearbyBox, incTriBuf, incBoxBuf, incExactDegBuf)) {
                         blockers.Add(k, b);
                         defects++;
@@ -322,8 +336,12 @@ namespace g3
         internal sealed class PairOrder
         {
             public readonly List<Index2i> Found = new List<Index2i>(64);
+            // above this many pairs (a vertex with thousands of triangles beside a very fine mesh) none is remembered: the table
+            // would take gigabytes or overflow, and the count is right without it
+            internal const long MaxPairs = 1 << 26;
             bool[] seen = new bool[1024];
             int stride;
+            bool remember;
 
             public void Reset(int countA, int countB)
             {
@@ -331,14 +349,17 @@ namespace g3
                     seen[Found[i].a * stride + Found[i].b] = false;
                 Found.Clear();
                 stride = countB;
-                if ((long)countA * countB > seen.Length)
+                remember = (long)countA * countB <= MaxPairs;
+                if (remember && countA * countB > seen.Length)
                     seen = new bool[countA * countB];
             }
 
-            public bool Contains(int a, int b) { return seen[a * stride + b]; }
+            public bool Contains(int a, int b) { return remember && seen[a * stride + b]; }
 
             public void Add(int a, int b)
             {
+                if (!remember)
+                    return;
                 seen[a * stride + b] = true;
                 Found.Add(new Index2i(a, b));
             }
