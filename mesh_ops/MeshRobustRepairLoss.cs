@@ -167,10 +167,9 @@ namespace gs
             tree.FastWindingNumber(Vector3d.Zero);
             Func<Vector3d, bool> inResult = MeshRepairMetrics.SolidInside(result), inFallback = MeshRepairMetrics.SolidInside(fallback);
             var boxes = new List<AxisAlignedBox3d>() { MeshRepairMetrics.TriangleBounds(result) };
-            var parts = new MeshConnectedComponents(result);
-            parts.FindConnectedT();
+            List<AxisAlignedBox3d> parts = part_bounds(result);
             if (parts.Count > 1)
-                boxes.AddRange(parts.Components.Select(c => part_bounds(result, c.Indices)).OrderByDescending(b => b.DiagonalLength).Take(MaxParts));
+                boxes.AddRange(parts);
             // (an input that runs inward as a whole has solid at -1)
             double sign = 0;
             for (int k = 0; k < boxes.Count; ++k) {
@@ -206,12 +205,45 @@ namespace gs
             return false;
         }
 
-        static AxisAlignedBox3d part_bounds(DMesh3 mesh, int[] triangles)
+        // of a part of the fallback's solid the result may lack this share where the input has a solid, too
+        const double MaxEmptied = 0.2;
+
+        /// <summary>
+        /// KeepExactOnLoss: does the result lack more than MaxEmptied of the solid of one part of fallback, where the input has solid too? The shares over the whole do not see that of a small part. By three quarters of the rays (see the class; half of them can be odd in
+        /// a hollow space whose wall has holes), as the
+        /// winding number says nothing about a part whose triangles run both ways, and such a part is the one an exact result empties
+        /// </summary>
+        internal static bool EmptiesAPart(DMesh3 given, DMesh3 result, DMesh3 fallback)
         {
-            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
-            foreach (int t in triangles)
-                box.Contain(mesh.GetTriBounds(t));
-            return box;
+            var tree = new DMeshAABBTree3(given, true);
+            Func<Vector3d, bool> inResult = MeshRepairMetrics.SolidInside(result), inFallback = MeshRepairMetrics.SolidInside(fallback);
+            Vector3d[] rays = directions();
+            foreach (AxisAlignedBox3d box in part_bounds(fallback)) {
+                Vector3d[] p = points_in(box, PartPoints, 1);
+                var solid = new bool[p.Length];
+                var emptied = new bool[p.Length];
+                gParallel.ForEach(Interval1i.Range(p.Length), (i) => {
+                    solid[i] = inFallback(p[i]);
+                    emptied[i] = solid[i] && inResult(p[i]) == false && 4 * crossed_oddly(tree, p[i], rays) >= 3 * Rays;
+                });
+                int n = solid.Count(b => b), e = emptied.Count(b => b);
+                if (e >= MinPoints && e > MaxEmptied * n)
+                    return true;
+            }
+            return false;
+        }
+
+        // the boxes of the connected parts, the MaxParts largest
+        static List<AxisAlignedBox3d> part_bounds(DMesh3 mesh)
+        {
+            var parts = new MeshConnectedComponents(mesh);
+            parts.FindConnectedT();
+            return parts.Components.Select(c => {
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                foreach (int t in c.Indices)
+                    box.Contain(mesh.GetTriBounds(t));
+                return box;
+            }).OrderByDescending(b => b.DiagonalLength).Take(MaxParts).ToList();
         }
 
         static Vector3d[] points_in(AxisAlignedBox3d box, int n, int seed)

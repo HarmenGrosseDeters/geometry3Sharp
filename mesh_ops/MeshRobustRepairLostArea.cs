@@ -227,12 +227,13 @@ namespace gs
         }
 
         // The distance up to which the nearest triangle is searched so that every comparison of the distance with limit comes out as without one. The search compares squared distances, whose rounding
-        // error is that of the squared coordinate differences (|p - v|^2 cancels), some 2^-50 of the square of the extent: a distance of limit may read as sqrt(limit^2 + 2^-50 extent^2)
+        // error is that of the squared coordinate differences (|p - v|^2 cancels), some 2^-50 of the square of the extent: a distance of limit may read as sqrt(limit^2 + 2^-50 extent^2). The
+        // compared distance is that to the closest point, whose coordinates are rounded
         static double search_limit(double limit, DMesh3 input, DMesh3 result)
         {
             AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(input);
             box.Contain(MeshRepairMetrics.TriangleBounds(result));
-            double extent = box.DiagonalLength, far = Math.Sqrt(limit * limit * (1 + 1e-6) + 1e-12 * extent * extent);
+            double extent = box.DiagonalLength, near = limit + 16 * Ulp(Math.Max(box.Min.MaxAbs, box.Max.MaxAbs)), far = Math.Sqrt(near * near * (1 + 1e-6) + 1e-12 * extent * extent);
             return far > limit && far < double.MaxValue ? far : double.MaxValue;
         }
 

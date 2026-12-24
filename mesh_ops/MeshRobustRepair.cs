@@ -3562,7 +3562,7 @@ namespace gs
                 if (far_surface(c.Result, input, tolOff) > mostNew || far_surface(input, c.Result, tolOff) > inner + InnerShare)
                     continue;
                 double loss = MeshRobustRepairLoss.Share(input, c.Result, tol, CancelF, true, nested, layer);
-                if (loss > most || loss >= bestLoss || MeshRobustRepairLoss.FillsEmpty(input, c.Result, fallback, tolOff))
+                if (loss > most || loss >= bestLoss || MeshRobustRepairLoss.FillsEmpty(input, c.Result, fallback, tolOff) || MeshRobustRepairLoss.EmptiesAPart(input, c.Result, fallback))
                     continue;
                 if (c.From != null && RejectTopologyChange && topology_changed(c.From, c.Result))
                     continue;

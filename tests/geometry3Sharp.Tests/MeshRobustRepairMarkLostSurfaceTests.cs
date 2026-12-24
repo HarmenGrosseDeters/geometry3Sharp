@@ -491,6 +491,36 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the search up to the tolerance only: the same areas bit for bit, also where a distance is the tolerance itself or next to it
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void TheShortSearch_GivesTheSameAreas(bool openResult)
+        {
+            DMesh3 input = BoxWithInteriorWall(), result = Box(new Vector3d(0.5, 0.5, 0.495), new Vector3d(.5, .5, .495));
+            MeshEditor.Append(input, BoxWithFin(1));
+            MeshEditor.Append(input, BoxWithThinPlate());
+            if (openResult)
+                result.RemoveTriangle(result.TriangleIndices().First(), true, false);
+            foreach (Similarity sim in Similarity.All()) {
+                DMesh3 a = new DMesh3(input), b = new DMesh3(result);
+                foreach (DMesh3 m in new[] { a, b })
+                    foreach (int v in m.VertexIndices()) m.SetVertex(v, sim.Apply(m.GetVertex(v)));
+                foreach (double tol in new[] { 0, 1e-3, 0.01 * (1 - 1e-15), 0.01, 0.01 * (1 + 1e-15), 0.02 })
+                    foreach (bool classify in new[] { false, true }) {
+                        MeshRobustRepairLostArea.Report full = MeshRobustRepairLostArea.Measure(a, b, tol * sim.Scale, true, null, classify, 0.05 * sim.Scale),
+                            quick = MeshRobustRepairLostArea.Measure(a, b, tol * sim.Scale, true, null, classify, 0.05 * sim.Scale, farthest: false);
+                        Assert.True(full.LostOutsideArea > 0);
+                        Assert.Equal(new[] { full.LostOutsideArea, full.LostOpenArea, full.MovedArea, full.LayerArea }, new[] { quick.LostOutsideArea, quick.LostOpenArea, quick.MovedArea, quick.LayerArea });
+                        Assert.Equal(0, quick.MaxDistance);
+                        if (classify == false) {
+                            Assert.Equal(full.LostArea, quick.LostArea);
+                            Assert.Equal(full.LostTriangles, quick.LostTriangles);
+                        }
+                    }
+            }
+        }
+
         [Fact]
         public void AnInsideOutClosedResult_HasNoInside_ForTheFasterOrderToo()
         {
