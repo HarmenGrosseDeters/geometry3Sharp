@@ -89,6 +89,7 @@ static class Program
             Emit(row, "probe");
             return 0;
         }
+        if (args.Length < 4) return CompareLostParts(row, mesh, diag, budget);
         try {
             var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
             var sw = Stopwatch.StartNew();
@@ -130,6 +131,71 @@ static class Program
             Emit(row, "exception");
         }
         return 0;
+    }
+
+    // (#3413, this branch only) MeshRobustRepair.ResolveLostParts on against off. The off run and the measures only where the step acted or the repair refused, and on every
+    // 20th file as a check that the other results are the same bit for bit
+    static int CompareLostParts(Dictionary<string, object> row, DMesh3 mesh, double diag, double budget)
+    {
+        try {
+            var on = new MeshRobustRepair(new DMesh3(mesh)) { ResolveLostParts = true };
+            var sw = Stopwatch.StartNew();
+            bool okOn = on.Apply();
+            row["apply_ms"] = sw.ElapsedMilliseconds;
+            Console.Error.WriteLine("apply_done ms=" + sw.ElapsedMilliseconds + " ok=" + okOn + " path=" + on.ResultPath);
+            Outputs(row, "on_", on, okOn);
+            bool acted = on.ResolvedOpenInput;
+            row["acted"] = acted;
+            row["ms_open"] = on.PhaseMilliseconds.TryGetValue("open", out long msOpen) ? msOpen : 0;
+            bool sampled = int.TryParse((string)row["id"], out int number) && number % 20 == 0;
+            if (acted == false && okOn && sampled == false) { Emit(row, "not acted"); return 0; }
+            var off = new MeshRobustRepair(new DMesh3(mesh));
+            sw.Restart();
+            bool okOff = off.Apply();
+            row["off_ms"] = sw.ElapsedMilliseconds;
+            Outputs(row, "off_", off, okOff);
+            row["same"] = okOn == okOff && on.ResultReason == off.ResultReason && Hash(on.Mesh) == Hash(off.Mesh);
+            if (acted == false || !okOn || !okOff) { Emit(row, "compared"); return 0; }
+            // points at which the two results differ, by the winding number of the file as given: 0, at least 3/4 either way round, or between
+            var tOn = new DMeshAABBTree3(on.Mesh, true); var tOff = new DMeshAABBTree3(off.Mesh, true); var tIn = new DMeshAABBTree3(mesh, true);
+            AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(mesh);
+            var rnd = new Random(3);
+            int solid = 0; var onlyOn = new int[3]; var onlyOff = new int[3];
+            for (int i = 0; i < 200000; ++i) {
+                var p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
+                bool a = tOn.FastWindingNumber(p) > 0.5, b = tOff.FastWindingNumber(p) > 0.5;
+                if (a || b) ++solid;
+                if (a == b) continue;
+                double w = Math.Abs(tIn.FastWindingNumber(p));
+                ++(a ? onlyOn : onlyOff)[w < 0.25 ? 0 : w > 0.75 ? 1 : 2];
+            }
+            row["solid_points"] = solid; row["only_on"] = onlyOn; row["only_off"] = onlyOff;
+            Emit(row, "compared");
+        } catch (Exception e) {
+            row["error"] = Head(e.GetType().Name + ": " + e.Message);
+            Emit(row, "exception");
+        }
+        return 0;
+    }
+    static void Outputs(Dictionary<string, object> row, string p, MeshRobustRepair r, bool ok)
+    {
+        row[p + "ok"] = ok; row[p + "path"] = r.ResultPath.ToString(); row[p + "reason"] = Head(r.ResultReason);
+        row[p + "lost"] = r.LostSurfaceShare; row[p + "lost_open"] = r.LostOpenSurfaceShare; row[p + "losses"] = r.ResultLosses.ToString();
+        row[p + "tris"] = r.Mesh?.TriangleCount ?? 0;
+        row[p + "clean"] = r.Mesh != null && r.Mesh.TriangleCount > 0 && MeshRobustRepair.NotCleanReason(r.Mesh, true) == "";
+    }
+    static ulong Hash(DMesh3 m)
+    {
+        ulong h = 1469598103934665603;
+        if (m == null) return h;
+        foreach (int t in m.TriangleIndices()) {
+            Index3i v = m.GetTriangle(t);
+            for (int j = 0; j < 3; ++j) {
+                Vector3d x = m.GetVertex(v[j]);
+                foreach (double z in new[] { x.x, x.y, x.z }) h = (h ^ (ulong)BitConverter.DoubleToInt64Bits(z)) * 1099511628211;
+            }
+        }
+        return h;
     }
 
     // the measures of a result against the input (all below the repair itself: they also judge the result of another tool)

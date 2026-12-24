@@ -162,6 +162,11 @@ namespace gs
         /// so it can be low. With RawInputReference the check reads the input as given, as the others do. Without effect without ExactResolve or with MinVolumeIoU &lt;= 0.
         /// </summary>
         public bool ResolveOpenInputs = false;
+        /// <summary>
+        /// Opt-in (false, the default; #3413): the last case of ResolveOpenInputs alone, without its try after refused attempts: an accepted exact result that lacks more than 0.1 % of
+        /// the input's surface on the outside, eg half a body with an inside-out part joined to it, is replaced by the resolve with the nonzero rule if that lacks at most half as much
+        /// </summary>
+        public bool ResolveLostParts = false;
         /// <summary> the result is the exact resolve of ResolveOpenInputs; for a union of clusters: that of one of them is </summary>
         public bool ResolvedOpenInput { get; private set; }
         /// <summary>
@@ -2597,7 +2602,7 @@ namespace gs
                 if (exact != null) {
                     if (partShare < 1 && scene_limits_decide(input, exact, ReferenceEquals(exact, raisedResult), out bool sceneOk))
                         return sceneOk;
-                    if (ResolveOpenInputs && MinVolumeIoU > 0) {
+                    if ((ResolveOpenInputs || ResolveLostParts) && MinVolumeIoU > 0) {
                         DMesh3 fuller = resolve_with_more_surface(input, fromResult ? result : solidifyFrom, reference, exact);
                         end_phase("open");
                         if (CancelF())
