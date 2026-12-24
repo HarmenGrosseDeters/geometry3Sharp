@@ -208,6 +208,18 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
 
 `MeasureAddedSurface = true` (off by default) sets `AddedSurfaceShare`: the share of the result's area that lies farther than 0.5 % of the diagonal (`AddedSurfaceTolerance`) from the input, eg the lid over an opening. It changes no result. The number describes and does not judge: a closed solid needs new surface wherever the input is open, and whether a lid belongs there depends on the object.
 
+### Was a large open space filled (`MeasureFilledSpace`)
+
+`MeasureFilledSpace = true` (off by default) sets `FilledSpaceShare`: the share of the input's area in front of which a large space, open to the outside in the input, is solid in the result, although its opening was no hole in the surface. It changes no result.
+
+- **What it finds:** eg an attic of thin roof sheets, open between the beams, that came back as a solid block; a door or a cup that was closed.
+- **What does not count:** a hole that was closed from open edge to open edge, as in a scan without a base.
+- **What it cannot see:** gaps narrower than 1.5 % of the diagonal, rooms without any opening, and a body that was emptied.
+- **Single sheets:** a space whose opening ends in open edges counts as a closed hole, also when all of the space behind it was filled, eg a cup of single sheets. For such models 0 means little.
+- **Many bodies:** all lengths and the share refer to the whole file. Among many bodies, or beside one stray triangle far away, a filled body gives a small number or 0; then measure the bodies one by one.
+- **How to read it:** 0 for most results. From about 0.001 on, look at the result; the finer the opening, the smaller the number. It is a hint and no proof.
+- **Cost:** about 0.1 to 1.5 s on files of up to 50,000 triangles: little beside a grid or wrap, a good part of a quick repair.
+
 ### Try again where surface was lost (`RepairLostSurface`)
 
 `RepairLostSurface = true` (off by default) acts on a successful result that `ResultLosses` marks; it measures the mark itself. Every other result stays bit for bit as it is. Two more attempts are made, and `LostSurfaceAttempt` says which one gave the result:
