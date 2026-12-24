@@ -394,9 +394,20 @@ namespace g3
                 return 3;
             }
 
-            public void MakePlane(int a, int b, int c, out FacePlane plane) { plane = default(FacePlane); }
+            public bool HasCachedFarthest => false;
+            public bool IsPreSorted => true;
+            public bool IsBefore(int a, int b) => a < b;
+            public void SortCompactVertices(int[] indices, int count, double[] keys) { }
+            public Vector3d GetScaled(int p) => default(Vector3d);
 
-            public int Side(ref FacePlane plane, int a, int b, int c, int p) => Orient3d(a, b, c, p);
+            public void MakePlane(int a, int b, int c, out FacePlane plane) { plane = default(FacePlane); }
+            public void MakePlanePts(Vector3d pa, Vector3d pb, Vector3d pc, out FacePlane plane) { plane = default(FacePlane); }
+
+            public int SidePt(ref FacePlane plane, int a, int b, int c, int p, Vector3d q, out double score)
+            {
+                score = 0.0;
+                return Orient3d(a, b, c, p);
+            }
 
             public int PickFarthestPoint(ref FacePlane plane, int fa, int fb, int fc, int head, int[] next)
             {

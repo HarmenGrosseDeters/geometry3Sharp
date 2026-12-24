@@ -44,7 +44,7 @@ namespace LigniteDesktop
             new GeoSurfaceDef { Name = "Seam base (main seam bottom)",        DepthM = DgmTileStore.SeamBaseDepthM, Color = new Vector3(0.80f, 0.30f, 0.20f), Basis = DgmTileStore.SeamBasis },
         };
 
-        static Vector3 ClassColor(int cls) => cls switch {
+        internal static Vector3 ClassColor(int cls) => cls switch {
             0 => new Vector3(0.55f, 0.45f, 0.30f),   // loess / topsoil
             1 => new Vector3(0.85f, 0.78f, 0.52f),   // sand / gravel
             2 => new Vector3(0.52f, 0.52f, 0.58f),   // clay / silt
