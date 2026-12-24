@@ -2211,8 +2211,6 @@ namespace gs
             internal bool WholeBox;
             /// <summary> true when VolumeEmptyRestCertificate proved that the complement in clip contains exact zero solid volume (#2142 lever 2a) </summary>
             internal bool CertifiedEmptyRest;
-            /// <summary> number of boxes in this region </summary>
-            internal int BoxCount => boxes.Count;
             /// <summary> sum of individual box volumes (exact union volume when boxes are disjoint, O(1) upper bound otherwise) </summary>
             internal double BoxVolumeSum => cumulative.Length > 0 ? cumulative[cumulative.Length - 1] : 0;
             /// <summary> maximum number of earlier boxes overlapping any single box (populated when indexOverlaps is true) </summary>
