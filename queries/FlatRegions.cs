@@ -42,6 +42,8 @@ namespace g3
             public double Height;
             /// <summary> the largest coordinate of a corner, in space or from Origin: the scale of the rounding </summary>
             public double Size;
+            /// <summary> the largest distance of a corner from Origin along an axis </summary>
+            public double Extent;
             public int Triangles;
             // the border edges in the plane, ordered so that node (from, to) of the tree has the halves of its range as children
             public (Vector2d A, Vector2d B)[] Border;
@@ -142,6 +144,7 @@ namespace g3
                 for (int j = 0; j < 3; ++j) {
                     Vector3d v = mesh.GetVertex(t[j]) - r.Origin;
                     r.Height = Math.Max(r.Height, Math.Abs(v.Dot(r.Normal)));
+                    r.Extent = Math.Max(r.Extent, v.MaxAbs);
                     r.Size = Math.Max(r.Size, Math.Max(v.MaxAbs, mesh.GetVertex(t[j]).MaxAbs));
                     int o = nb[j];
                     if (o >= 0 && regionOf[o] == id && TriangleDeviationBounds.traverses(mesh.GetTriangle(o), t[(j + 1) % 3], t[j]))
@@ -182,13 +185,16 @@ namespace g3
         /// <summary>
         /// Is every point of the triangle (a, b, c) within eps of the mesh? near is the triangle of the mesh nearest to the centroid.
         /// True only if the region of near shows it (the comment of the class); false says nothing.
+        /// rest (0: none) is kept free: true then shows that every point is within eps - rest
         /// </summary>
-        internal bool Covers(Vector3d a, Vector3d b, Vector3d c, int near, double eps)
+        internal bool Covers(Vector3d a, Vector3d b, Vector3d c, int near, double eps, double rest = 0)
         {
-            eps *= 0.999;       // (room for the rounding of the heights: no measured distance of a point of the triangle is above eps then)
             Region r = RegionOf(near);
             if (r == null)
                 return false;
+            // (room for the rounding of the heights, and for that of a measured distance, the root of a squared-distance form with an error of
+            // about 2^-26 of the region's extent near the surface: no measured distance of a point of the triangle is above eps - rest then)
+            eps = 0.999 * eps - rest - r.Extent / (1 << 25);
             double height = Math.Max(Math.Abs((a - r.Origin).Dot(r.Normal)), Math.Max(Math.Abs((b - r.Origin).Dot(r.Normal)), Math.Abs((c - r.Origin).Dot(r.Normal))));
             if (!(height + r.Height < eps))
                 return false;

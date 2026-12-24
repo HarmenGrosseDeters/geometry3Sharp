@@ -72,6 +72,67 @@ namespace geometry3Sharp.Tests
             AssertSame(res[0], res[1]);
         }
 
+        /// <summary>
+        /// tolerances and depths at which the subdivision gives up on many triangles that are within the tolerance (the regions alone accept
+        /// them, and the result was another mesh): still the same with and without the regions
+        /// </summary>
+        [Theory]
+        [InlineData(12, true, 1.5e-4, 10)]
+        [InlineData(12, false, 2e-4, 10)]
+        [InlineData(10, true, 0.004, 4)]
+        [InlineData(10, false, 0.005, 3)]
+        [InlineData(8, true, 0.02, 1)]
+        [InlineData(8, true, 0.05, 0)]
+        public void Reduction_SameWhereTheSubdivisionGivesUp(int cells, bool turned, double tolerance, int depth)
+        {
+            DMesh3 input = Box(cells, turned);
+            var rnd = new Random(cells + depth);
+            foreach (int t in input.TriangleIndices().ToList())
+                if (rnd.Next(60) == 0) input.RemoveTriangle(t);
+            input = new DMesh3(input, true);
+            var res = new DMesh3[2];
+            for (int k = 0; k < 2; ++k) {
+                res[k] = new DMesh3(input);
+                var r = new Reducer(res[k]) { MaxDeviation = tolerance * input.CachedBounds.DiagonalLength, MaxDeviationDepth = depth, DeviationFlatRegions = k == 1 };
+                r.ReduceToTriangleCount(4);
+                if (k == 1) Assert.True(r.DeviationFlatCertified > 50, $"{r.DeviationFlatCertified}");
+            }
+            AssertSame(res[0], res[1]);
+        }
+
+        /// <summary> a yes of the regions is always a yes of the subdivision with the same depth, for triangles of all sizes and heights </summary>
+        [Fact]
+        public void Covered_OnlyWhereTheSubdivisionAgrees()
+        {
+            var rnd = new Random(3754);
+            int yes = 0, gaveUp = 0;
+            for (int scene = 0; scene < 40; ++scene) {
+                int depth = scene % 8;
+                double eps = 0.3 * Math.Pow(0.5, scene % 5);
+                DMesh3 m = Grid(12, (i, j) => scene % 3 == 0 ? 0 : 0.005 * eps * Math.Sin(i + 2 * j), (i, j) => scene % 4 == 1 && i == 6 && j == 6);
+                foreach (int v in m.VertexIndices().ToList()) {
+                    Vector3d p = m.GetVertex(v);
+                    if (p.x > 0 && p.x < 12 && p.y > 0 && p.y < 12) m.SetVertex(v, p + new Vector3d(0.3 * rnd.NextDouble(), 0.3 * rnd.NextDouble(), 0));
+                }
+                var tree = new DMeshAABBTree3(m, true);
+                var bounds = new TriangleDeviationBounds(m);
+                Assert.True(bounds.PrepareFlatRegions(eps));
+                for (int q = 0; q < 200; ++q) {
+                    double size = 12 * Math.Pow(rnd.NextDouble(), 2), h = 0.8 * eps * rnd.NextDouble();
+                    Vector3d o = new Vector3d((12 - size) * rnd.NextDouble(), (12 - size) * rnd.NextDouble(), h);
+                    Vector3d point() { return o + new Vector3d(size * rnd.NextDouble(), size * rnd.NextDouble(), 0); }
+                    Vector3d a = point(), b = point(), c = q % 5 == 0 ? Vector3d.Lerp(a, b, rnd.NextDouble()) : point();
+                    bool within = bounds.IsWithin(tree, a, b, c, eps, depth);
+                    if (bounds.CoveredByFlatRegion(tree, a, b, c, eps, depth, null)) {
+                        ++yes;
+                        Assert.True(within, $"scene {scene}, triangle {q}: accepted, but not by {depth} levels");
+                    } else if (!within && bounds.CoveredByFlatRegion(tree, a, b, c, eps, 40, null))
+                        ++gaveUp;
+                }
+            }
+            Assert.True(yes > 1000 && gaveUp > 500, $"{yes} {gaveUp}");
+        }
+
         /// <summary> the similarity images of a box: the scales 2^k give the same mesh bit for bit, all give a closed one of the same size </summary>
         [Fact]
         public void Reduction_Similarities()
