@@ -648,7 +648,7 @@ namespace g3
         }
 
         // does the triangle t have the edge a -> b in its order?
-        static bool traverses(Index3i t, int a, int b)
+        internal static bool traverses(Index3i t, int a, int b)
         {
             return (t.a == a && t.b == b) || (t.b == a && t.c == b) || (t.c == a && t.a == b);
         }
@@ -979,6 +979,44 @@ namespace g3
                 open = next.ToArray();
             }
             return !failed;
+        }
+
+        // the flat regions of Target for CoveredByFlatRegion (null: none), see PrepareFlatRegions
+        FlatRegions flat;
+        double flatEps = -1;
+        /// <summary> the flat regions of Target found for several users of the same mesh; used where their eps is the one asked for </summary>
+        internal Lazy<FlatRegions> SharedFlatRegions = null;
+        /// <summary> (tests) triangles that a flat region certified </summary>
+        internal long FlatCertified;
+
+        /// <summary>
+        /// finds the flat regions of Target (FlatRegions, #3738) for CoveredByFlatRegion with this eps, once per eps; false if there are none.
+        /// Not thread-safe
+        /// </summary>
+        internal bool PrepareFlatRegions(double eps)
+        {
+            if (flatEps == eps)
+                return flat != null;
+            flat = SharedFlatRegions != null && SharedFlatRegions.Value.Eps == eps ? SharedFlatRegions.Value : FlatRegions.For(Target, eps);
+            flatEps = eps;
+            if (flat.Count == 0) flat = null;       // (flatEps says that they were looked for)
+            return flat != null;
+        }
+
+        /// <summary>
+        /// (after PrepareFlatRegions(eps) answered true) is the triangle (a, b, c) over a flat region of Target and shown by it to be within
+        /// eps? The work is that of the border edges of the region near the triangle, not of all target triangles below it as in IsWithin.
+        /// False says nothing
+        /// </summary>
+        internal bool CoveredByFlatRegion(DMeshAABBTree3 spatial, Vector3d a, Vector3d b, Vector3d c, double eps, QueryCache cache)
+        {
+            double d; int near;
+            if (query(spatial, (a + b + c) / 3, eps, out d, out near, cache) > eps)
+                return false;
+            if (!flat.Covers(a, b, c, near, eps))
+                return false;
+            System.Threading.Interlocked.Increment(ref FlatCertified);
+            return true;
         }
 
         long parallelHandoffs;

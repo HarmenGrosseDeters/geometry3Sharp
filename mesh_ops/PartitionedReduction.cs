@@ -520,10 +520,13 @@ namespace gs
             Configure?.Invoke(probe);
             DMesh3 reference = (probe.MaxDeviation > 0 && probe.HasDeviationReference == false) ? new DMesh3(m) : null;
             var referenceTree = new Lazy<DMeshAABBTree3>(() => new DMeshAABBTree3(reference, true), System.Threading.LazyThreadSafetyMode.ExecutionAndPublication);
+            // (the flat regions of the reference too, for the Reducers with the same MaxDeviation)
+            double flatEps = probe.MaxDeviation;
+            var flatRegions = new Lazy<FlatRegions>(() => FlatRegions.For(reference, flatEps), System.Threading.LazyThreadSafetyMode.ExecutionAndPublication);
             configure = (r) => {
                 Configure?.Invoke(r);
                 if (reference != null && r.MaxDeviation > 0 && r.HasDeviationReference == false)
-                    r.SetDeviationReference(referenceTree.Value);
+                    r.SetDeviationReference(referenceTree.Value, r.MaxDeviation == flatEps ? flatRegions : null);
             };
             Vector3d origin;
             double scale;
