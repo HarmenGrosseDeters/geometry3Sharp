@@ -228,6 +228,8 @@ namespace gs
             LostSurfaceShare = c.LostSurfaceShare;
             LostOpenSurfaceShare = c.LostOpenSurfaceShare;
             ResultLosses = c.ResultLosses;
+            BodiesPutBack = c.BodiesPutBack;
+            BodiesLost = c.BodiesLost;
         }
 
         // false if cancelled
