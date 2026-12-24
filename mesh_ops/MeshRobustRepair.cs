@@ -152,7 +152,7 @@ namespace gs
         /// separate part or fills a hollow space, also not one whose wall has holes, where the other result has none; a hollow space behind a badly damaged wall thinner than about two cells of the grid can still be filled, and ResultLosses then has OpenSpaceFilled if it is large. ExactKeptOnLoss says that it happened; what the result still lacks is in LostSurfaceShare and ResultLosses. false: the result of the
         /// solidify or the wrap stays. Without effect with AcceptInputAsGiven false, RawInputReference or MinVolumeIoU &lt;= 0.
         /// </summary>
-        public bool KeepExactOnLoss;
+        public bool KeepExactOnLoss = true;
         /// <summary> the result is an exact one that the volume check had refused, as it lacks less of the input than that of the solidify or the wrap (KeepExactOnLoss); for a union of clusters: that of one of them </summary>
         public bool ExactKeptOnLoss { get; private set; }
         /// <summary> the result agrees with the input as given only, not with the library's reading of it (AcceptInputAsGiven); for a union of clusters: that of one of them does </summary>
