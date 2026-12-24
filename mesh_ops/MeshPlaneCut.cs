@@ -17,8 +17,8 @@ namespace g3
 	/// Use MeshPlaneCut to trim a mesh or open it along a plane; to cut a mesh with another mesh see
 	/// <see cref="MeshMeshCut"/> and <see cref="ExactMeshBoolean"/>.
 	///
-	/// The result is not checked: true from Cut() and FillHoles() does not mean a clean mesh. A plane a tiny distance beside a vertex or a
-	/// face leaves wall triangles that are nearly degenerate, and a few cuts cross themselves or touch at one vertex. To cut a closed solid
+	/// True from Cut() and FillHoles() does not mean a clean mesh. A plane a tiny distance beside a vertex or a face leaves wall triangles
+	/// that are nearly degenerate, and a few cuts cross themselves or touch at one vertex: CutDefects names that. To cut a closed solid
 	/// into halves that are checked, or get a failure, use <see cref="gs.SolidPlaneCut"/>.
 	/// 
 	/// Algorithm is:
@@ -90,6 +90,19 @@ namespace g3
 		public bool CapNotClean { get; private set; }
 
 		/// <summary>
+		/// after FillHoles(): what is not clean at the cut, also where FillHoles() returns true. Flags of MeshRobustRepair.FindDefects:
+		/// DegenerateTriangles (a triangle at the plane, often from a plane a tiny distance beside a vertex), Bowties (two sheets that meet in one
+		/// vertex on the plane) and SelfIntersections (a cap crosses or touches another triangle, or a triangle that the collapse of short cut
+		/// edges moved does). None says nothing about the rest of the mesh: defects of the input, or a hole that is still open, are not
+		/// reported. For halves that are checked as a whole use <see cref="gs.SolidPlaneCut"/>
+		/// </summary>
+		public gs.MeshRobustRepair.Defects CutDefects { get; private set; }
+
+		// from Cut() for CutDefects: the vertices on the plane, and those that the collapse of short edges kept
+		Func<int, bool> on_plane;
+		HashSet<int> collapsed_vertices = new HashSet<int>();
+
+		/// <summary>
 		/// Cut mesh with the plane through origin with the given normal (any direction; the side the normal
 		/// points to is removed). Call Cut() to run.
 		/// </summary>
@@ -132,6 +145,7 @@ namespace g3
 		{
 			double invalidDist = double.MinValue;
 			bool closedInput = CutFaceSet == null && Mesh.IsClosed();
+			collapsed_vertices.Clear();
 
             MeshEdgeSelection CutEdgeSet = null;
             MeshVertexSelection CutVertexSet = null;
@@ -226,6 +240,8 @@ namespace g3
 
 				Vector3d newPos = (1 - t) * Mesh.GetVertex(ev.a) + (t) * Mesh.GetVertex(ev.b);
 				Mesh.SetVertex(splitInfo.vNew, newPos);
+				if (splitInfo.vNew < MaxVID)       // (a free id of the mesh was used again)
+					signs[splitInfo.vNew] = 0;
 
 				NewEdges.Add(splitInfo.eNewBN);
 				NewEdges.Add(splitInfo.eNewCN);  OnCutEdges.Add(splitInfo.eNewCN);
@@ -236,6 +252,8 @@ namespace g3
 			}
 
             bool OnPlane(int vid) => vid >= MaxVID || signs[vid] == 0;    // (a new vertex of an edge split is on the plane)
+            on_plane = OnPlane;
+            CutDefects = gs.MeshRobustRepair.Defects.None;
             bool inward = closedInput && faces_inward(bounds);
 
             // remove one-rings of all positive-side vertices. 
@@ -457,8 +475,10 @@ namespace g3
                         Index2i ev = Mesh.GetEdgeV(eid);
                         DMesh3.EdgeCollapseInfo collapseInfo;
                         MeshResult result = Mesh.CollapseEdge(ev.a, ev.b, out collapseInfo);
-                        if (result == MeshResult.Ok)
+                        if (result == MeshResult.Ok) {
                             collapsed++;
+                            collapsed_vertices.Add(collapseInfo.vKept);
+                        }
                     }
                 }
             } while (collapsed != 0);
@@ -522,7 +542,8 @@ namespace g3
 				}
 			}
 
-			CapNotClean = has_bad_cap();
+			CapNotClean = has_bad_cap(out bool touches);
+			CutDefects = find_cut_defects(touches);
 			return bAllOk && !CapNotClean;
 
 		} // FillHoles
@@ -531,8 +552,10 @@ namespace g3
 		// a cap triangle below the degenerate area, one that lies on another cap triangle, or one that another triangle of the mesh crosses. Two caps can be
 		// a rounding apart, so they are compared as they lie in the plane (projected); a crossing wall is possible only where a part of the mesh
 		// was not cut (CutFaceSet). Only triangles that reach the caps' range of distances from the plane can cross a cap, the others are left out
-		bool has_bad_cap()
+		// (touches: a triangle crosses or only touches a cap; false if a cap was found bad before that test)
+		bool has_bad_cap(out bool touches)
 		{
+			touches = false;
 			var cap = new HashSet<int>();
 			foreach (int[] tids in LoopFillTriangles)
 				if (tids != null)
@@ -583,7 +606,98 @@ namespace g3
 					copy_triangle(t, flat, flatVertex, p => new Vector3d((p - first).Dot(axisX), (p - first).Dot(axisY), 0));
 				}
 			}
-			return any_crossing(flat, t => true, rounding) || any_crossing(near, nearCap.Contains, rounding);
+			if (any_crossing(flat, t => true, rounding, out _))
+				return touches = true;
+			return any_crossing(near, nearCap.Contains, rounding, out touches);
+		}
+
+		// the defects at the cut (CutDefects). All other triangles are as they were in the input
+		gs.MeshRobustRepair.Defects find_cut_defects(bool capTouches)
+		{
+			var defects = gs.MeshRobustRepair.Defects.None;
+			if (capTouches)
+				defects |= gs.MeshRobustRepair.Defects.SelfIntersections;
+			if (on_plane == null)
+				return defects;
+			double diag = relative_to_diagonal(gs.MeshRepairMetrics.TriangleBounds(Mesh), 1);
+			bool sliver = false, bowtie = false;
+			foreach (int vid in Mesh.VertexIndices()) {
+				if (!on_plane(vid))
+					continue;
+				bowtie = bowtie || Mesh.IsBowtieVertex(vid);
+				if (sliver)
+					continue;
+				foreach (int tid in Mesh.VtxTrianglesItr(vid)) {
+					Index3i t = Mesh.GetTriangle(tid);
+					if (!(scaled_area_vector(t.a, t.b, t.c, diag).Length >= SliverArea))
+						sliver = true;
+				}
+			}
+			if (sliver)
+				defects |= gs.MeshRobustRepair.Defects.DegenerateTriangles;
+			if (bowtie)
+				defects |= gs.MeshRobustRepair.Defects.Bowties;
+			if ((defects & gs.MeshRobustRepair.Defects.SelfIntersections) == 0 && moved_triangle_crosses())
+				defects |= gs.MeshRobustRepair.Defects.SelfIntersections;
+			return defects;
+		}
+
+		// a triangle around a vertex that the collapse of short edges kept crosses or touches another one, as MeshRepairMetrics.HasSelfIntersections
+		// decides. Usually these are few, so a tree of their boxes is enough. The caps are left out: has_bad_cap compared them with all others
+		bool moved_triangle_crosses()
+		{
+			if (collapsed_vertices.Count == 0)
+				return false;
+			var cap = new HashSet<int>();
+			foreach (int[] tids in LoopFillTriangles)
+				if (tids != null)
+					cap.UnionWith(tids);
+			bool Tested(int tid)
+			{
+				Triangle3d t = triangle(tid);
+				return !cap.Contains(tid) && t.V0.IsFinite && t.V1.IsFinite && t.V2.IsFinite && !ExactTriangleIntersection.IsDegenerate(ref t);
+			}
+			var moved = new List<int>();
+			var place = new Dictionary<int, int>();
+			var boxes = new List<AxisAlignedBox3d>();
+			foreach (int vid in collapsed_vertices) {
+				if (!Mesh.IsVertex(vid))
+					continue;
+				foreach (int tid in Mesh.VtxTrianglesItr(vid)) {
+					if (place.ContainsKey(tid) || !Tested(tid))
+						continue;
+					place.Add(tid, moved.Count);
+					moved.Add(tid);
+					boxes.Add(Mesh.GetTriBounds(tid));
+				}
+			}
+			if (moved.Count == 0)
+				return false;
+			var tree = new TriangleBoxTree(boxes);
+			var hits = new List<int>();
+			foreach (int tid in Mesh.TriangleIndices()) {
+				hits.Clear();
+				tree.Query(Mesh.GetTriBounds(tid), hits);
+				if (hits.Count == 0 || !Tested(tid))
+					continue;
+				int own = place.TryGetValue(tid, out int k) ? k : -1;
+				Triangle3d a = triangle(tid);
+				foreach (int hit in hits) {
+					if (hit <= own)       // (itself, or a pair of two moved ones for the second time)
+						continue;
+					Triangle3d b = triangle(moved[hit]);
+					if (Remesher.pair_intersects(Mesh.GetTriangle(tid), ref a, Mesh.GetTriangle(moved[hit]), ref b))
+						return true;
+				}
+			}
+			return false;
+		}
+
+		Triangle3d triangle(int tid)
+		{
+			var t = new Triangle3d();
+			Mesh.GetTriVertices(tid, ref t.V0, ref t.V1, ref t.V2);
+			return t;
 		}
 
 		int copy_triangle(Index3i t, DMesh3 to, Dictionary<int, int> vertex, Func<Vector3d, Vector3d> map)
@@ -599,7 +713,8 @@ namespace g3
 
 		// two triangles of mesh, one of them with counts(), cross by more than a touch: also with both shrunk by a millionth, or by the rounding of their
 		// corners if that is more. So two boxes side by side, or a hollow with a corner in the plane, do not count
-		static bool any_crossing(DMesh3 mesh, Func<int, bool> counts, double rounding)
+		// (touches: such a pair crosses or touches as it is)
+		static bool any_crossing(DMesh3 mesh, Func<int, bool> counts, double rounding, out bool touches)
 		{
 			bool Shrink(int tid, out Triangle3d t)
 			{
@@ -617,10 +732,14 @@ namespace g3
 				return true;
 			}
 			// (stops at the first such pair: a part that is stored twice has very many)
-			return gs.MeshRepairMetrics.HasIntersectionWith(mesh, counts, (ta, tb) => {
+			int touched = 0;        // (set from several threads, always to 1)
+			bool crosses = gs.MeshRepairMetrics.HasIntersectionWith(mesh, counts, (ta, tb) => {
+				System.Threading.Volatile.Write(ref touched, 1);
 				Triangle3d a, b;
 				return Shrink(ta, out a) && Shrink(tb, out b) && ExactTriangleIntersection.Intersects(ref a, ref b);
 			});
+			touches = touched != 0;
+			return crosses;
 		}
 
 		// the diagonal of the mesh bounds, set by FillHoles() before the planar fills

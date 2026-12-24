@@ -65,7 +65,7 @@ namespace geometry3Sharp.Tests
                 Assert.False(first.Proven);
                 var g = new PolyhedralGeodesicDistance(m);
                 Assert.Equal(Ok, g.Compute(new[] { s }));
-                if (st == Ok) { Assert.False(g.Proven); Assert.Equal(first.Distance, g.Distance); Assert.Equal(first.MaxErrorBound, g.MaxErrorBound); continue; }
+                if (st == Ok) { Assert.False(g.Proven); Assert.Equal(first.Distance, g.Distance); Assert.InRange(g.MaxErrorBound, 0, first.MaxErrorBound); continue; }       // (the check can show a smaller error, #3626)
                 ++second;
                 AssertProven(g, m, v => (flat[v] - flat[s]).Length, $"source {s}");
                 Assert.All(m.VertexIndices(), v => Assert.Equal(s, g.NearestSource[v]));

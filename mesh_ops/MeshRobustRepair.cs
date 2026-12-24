@@ -553,7 +553,9 @@ namespace gs
             /// </summary>
             NarrowSpace = 32,
             /// <summary> a closed body of the input is gone (more than half of its solid) and could not be put back (BodiesLost), however small it is </summary>
-            Body = 64
+            Body = 64,
+            /// <summary> the file is mostly surfaces without thickness, and the result is a solid around them (only with WrapSurfaceInputs; see UsedSurfaceThickness) </summary>
+            ThickenedSurface = 256
         }
         /// <summary> the known losses of the result of the last Apply() </summary>
         public Losses ResultLosses { get; private set; }
@@ -1066,6 +1068,7 @@ namespace gs
             LostArea *= s * s;
             LostOutsideArea *= s * s;
             LostAreaMaxDistance *= s;
+            UsedSurfaceThickness *= s;
             var done = new HashSet<DMesh3>();
             Action<DMesh3> back = (m) => {
                 if (m != null && done.Add(m))
@@ -1162,7 +1165,27 @@ namespace gs
             return ok;
         }
 
+        // An input whose only fault is triangles stored more than once is repaired without the copies (#3654): welded, they take the edges of their real neighbours, a square of the surface falls out
+        // and comes back with its other diagonal. Dropped from a copy: where the input stays in Mesh, it stays as given
         bool apply_readings()
+        {
+            DMesh3 given = Mesh;
+            if (FullReading || plainReadingOnly || KeepRepeatsForTests || MeshRobustRepairRepeats.HasRepeats(given) == false)
+                return apply_two_readings();
+            var reduced = new DMesh3(given);
+            int dropped = MeshRobustRepairRepeats.DropMistakes(reduced);
+            if (dropped == 0)
+                return apply_two_readings();
+            Mesh = reduced;
+            int stamp = reduced.ShapeTimestamp;
+            bool ok = apply_two_readings();
+            if (ok == false && (CancelF() || (ReferenceEquals(Mesh, reduced) && reduced.ShapeTimestamp == stamp)))
+                Mesh = given;
+            RepeatedTrianglesDropped += dropped;
+            return ok;
+        }
+
+        bool apply_two_readings()
         {
             SecondReadingSkipped = false;
             readings = null;
@@ -1303,6 +1326,9 @@ namespace gs
         /// <summary> (tests, benchmarks) result_loss without MeshRobustRepairLoss.Layer, as before </summary>
         internal bool LayersCountAsLost;
 
+        /// <summary> (tests, benchmarks) the copies of repeated triangles stay for the readings, as before #3654 </summary>
+        internal bool KeepRepeatsForTests;
+
         bool apply_one_reading()
         {
             applyCache = DisableApplyCacheOnThisThread ? null : new RepairApplyCache();
@@ -1380,6 +1406,8 @@ namespace gs
             if (nested > 0 && nestedUnion != null)
                 applyCache?.StoreOrientedCopy(givenWelded ?? Mesh, nestedUnion);
             end_phase("pre_nesting_refs");
+            if (completing != null)
+                ResultLosses = Losses.None;         // (those of the refused result: the completed one is measured again)
             bool ok = completing != null ? take_refused() : apply_checked();
             // (#2432) the time after the stages' last phase, then the final checks, each a phase of its own when it runs
             end_phase("rest");
@@ -1530,6 +1558,8 @@ namespace gs
                 LostTriangleIds = new List<int>();
             LostSurfaceShare = LostOpenSurfaceShare = AddedSurfaceShare = double.NaN;
             LostSurfaceAttempt = LostSurfaceAttempts.None;
+            SurfaceInputSolidShare = double.NaN;
+            UsedSurfaceThickness = 0;
             ResultLosses = Losses.None;
             BodiesPutBack = BodiesLost = 0;
             LostParts = new LostPart[0];
@@ -1917,6 +1947,7 @@ namespace gs
             c.RepairLostSurface = false;
             c.ResolveLostParts = false;
             c.MeasureAddedSurface = false;
+            c.WrapSurfaceInputs = false;
             c.LostTriangleIds = new List<int>();
             c.ExactResolveSelfIntersections = new List<int>();
             c.ExactRoundingEdits = new List<Index2i>();
