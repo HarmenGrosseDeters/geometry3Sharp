@@ -14,7 +14,7 @@ This guide covers exact 2D Delaunay and quality meshing (`DelaunayMesh2`, `Const
   - **Determinism & triangle order above `16,384` (`DelaunayMesh2`):** Because `1T` and multi-threaded runs take the same partition and merge tree, `Vertices`, `InputToVertex`, oriented triangle set, `Status`, and `serial == parallel` across all thread counts remain bit-identical; only the triangle order vs. single-tree Bowyer–Watson (`Mesh.Triangles`, `Mesh.Neighbours`, and `TryLocate` IDs for every triangle plus shared edges/vertices) changes above `16,384` points.
   - **Determinism & order contract above `16,384` (`ConstrainedDelaunayMesh2`):** `1T` and multi-threaded runs are bit-identical (`serial == parallel`), and unconstrained cocircular quad diagonals match across `Serial` (`N < 16,384`) and Option C (`N >= 16,384`) via constraint-aware lex-`(x, y)` tie canonicalization for every `N`. Above `16,384` vs. single-tree Bowyer–Watson, `Vertices[0..n-1]`, `Heights[0..n-1]`, `InputToVertex`, `Status`, `Diagnostics` set, domain/region/subsegment geometry, and unconstrained cocircular tie diagonals stay identical.
     - Above `16,384`, slot-ordered `Triangles`, `Neighbours`, `TriangleLabels`, `TryLocate` IDs, `Subsegments` order/interior orientation, `SubsegmentSources`, `SavedSources`/`SubsegmentSourceIds`, crossing vertices (`Vertices[n..]`, `Heights[n..]`), and multi-overlap `Diagnostics` order change (`QualityMesh2` / `M3` refinement loop unchanged).
-- **Further reading:** [MESHING2D_PLAN.md](../design/MESHING2D_PLAN.md)
+- **How it works:** [MESHING2D_ALGORITHM.md](../design/MESHING2D_ALGORITHM.md)
 
 ---
 
