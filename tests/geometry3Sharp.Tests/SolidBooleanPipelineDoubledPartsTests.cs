@@ -294,6 +294,10 @@ namespace geometry3Sharp.Tests
             SolidBooleanPipeline p = Run(a, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide);
             AssertSolid(p, 65, 0);
             Assert.Equal((2, 1), (p.Report.DoubledInputs[0].Parts, p.Report.DoubledInputs[0].NestedParts));
+            // shut in between others: a cube in the hollow space of a block of the same size
+            Vector3i[] shell = Block(3, 3, 3).Where(c => !(c.x == 1 && c.y == 1 && c.z == 1)).ToArray();
+            DoubledParts shut = DoubledParts.Find(BothSides(Join(Cells(shell), Cells(new[] { new Vector3i(1, 1, 1) }))), 0.45);
+            Assert.Equal((2, 1), (shut.Parts, shut.Nested));
             // beside each other: not nested
             Assert.Equal(0, DoubledParts.Find(Join(BothSides(Workpiece()), BothSides(Box(5, 1, 1, 6, 2, 2))), 0.45).Nested);
             // in the box of the other one, but not in it: a tetrahedron, and a box at its cut-off corner
@@ -422,7 +426,7 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < 2; ++i) {
                 var q = new SolidBooleanPipeline(file, Box(10, 0, 0, 11, 1, 1), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalCache = cache };
                 Assert.True(q.Compute());
-                Assert.True(q.Report.RepairVolumeNotConfirmed);
+                Assert.True(q.Report.RepairVolumeNotConfirmed && q.Report.DoubledInputs[0].UnclearSides);
             }
             // with one lid the closed chamber is a solid by itself
             DMesh3 closed = Without(second, second.TriangleIndices().Where(t => second.GetTriNormal(t).x < -0.5).ToArray());
@@ -475,6 +479,44 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ABoxWithTwoWallsStoredOnce_IsRead()
+        {
+            // two sides next to each other are there once, the other four with both sides: read by one side it is closed
+            DMesh3 box = Box(0, 0, 0, 1, 1, 1);
+            int[] once = box.TriangleIndices().Where(t => box.GetTriNormal(t).x + box.GetTriNormal(t).y > 0.5).ToArray(), both = box.TriangleIndices().Except(once).ToArray();
+            DMesh3 file = Join(Without(box, both), BothSides(Without(box, once)));
+            DoubledParts d = DoubledParts.Find(file, 0.45);
+            Assert.Equal((1, 0, 8, false), (d.Parts, d.Open, d.Drop.Count, d.Unclear));
+            AssertSolid(Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide), 2, 0);
+            // the same wall can be that of an inside-out solid next to it: then it cannot be right for both
+            DMesh3 near = Cells(new[] { new Vector3i(1, 0, 0) });
+            near.ReverseOrientation();
+            DMesh3 first = Cells(Block(1, 1, 1));
+            DMesh3 five = Without(first, first.TriangleIndices().Where(t => first.GetTriNormal(t).x > 0.5).ToArray());
+            d = DoubledParts.Find(Join(BothSides(five), near, Box(20, 0, 0, 22, 2, 2)), 0.45);
+            Assert.Equal((1, true), (d.Parts, d.Unclear));
+        }
+
+        [Fact]
+        public void TwoFlatSheetsWithTheSameOutline_HoldNothing()
+        {
+            // the lid of an open box, twice, with the two diagonals: together they have no opening
+            DMesh3 box = Box(0, 0, 0, 1, 1, 1);
+            box = Without(box, box.TriangleIndices().Where(t => box.GetTriNormal(t).z > 0.5).ToArray());
+            DMesh3 Sheet(params Index3i[] triangles)
+            {
+                var m = new DMesh3();
+                foreach (Vector3d v in new[] { new Vector3d(0, 0, 1), new Vector3d(1, 0, 1), new Vector3d(1, 1, 1), new Vector3d(0, 1, 1) })
+                    m.AppendVertex(v);
+                foreach (Index3i t in triangles)
+                    m.AppendTriangle(t);
+                return m;
+            }
+            DMesh3 one = Sheet(new Index3i(0, 1, 2), new Index3i(0, 2, 3)), other = Sheet(new Index3i(0, 1, 3), new Index3i(1, 2, 3));
+            Assert.Null(DoubledParts.Find(Join(box, BothSides(one), BothSides(other)), 0.45));
+        }
+
+        [Fact]
         public void TrianglesStoredTwiceTheSameWay_AreNotDoubled()
         {
             DMesh3 twice = Join(Tool(), Tool());
@@ -496,6 +538,17 @@ namespace geometry3Sharp.Tests
             }
             foreach (Similarity s in new[] { Similarity.Pow2Small, Similarity.Pow2Large })
                 Assert.Equal(first.Volume * s.Scale * s.Scale * s.Scale, DoubledParts.Find(Invariance.Transformed(a, s), 0.45).Volume);
+            // solids that touch each other and a plain one: which side of a wall is which follows from the order around its edges
+            var cells = Block(3, 3, 3).Select((c, i) => (Cell: c, Owner: i * 5 % 7 % 3)).ToArray();
+            DMesh3 Owned(int o) => Cells(cells.Where(c => c.Owner == o).Select(c => c.Cell));
+            DMesh3 block = Join(BothSides(Join(Owned(0), Owned(1))), Owned(2));
+            first = DoubledParts.Find(block, 0.45);
+            Assert.True(first.Parts > 1 && first.Drop.Count > 0);
+            foreach (Similarity s in Similarity.All()) {
+                DoubledParts d = DoubledParts.Find(Invariance.Transformed(block, s), 0.45);
+                Assert.Equal(first.Drop, d.Drop);
+                Assert.Equal((first.Parts, first.Open, first.Nested, first.Unclear), (d.Parts, d.Open, d.Nested, d.Unclear));
+            }
         }
     }
 }
