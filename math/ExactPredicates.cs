@@ -664,7 +664,7 @@ namespace g3
         }
 
         /// <summary>
-        /// Compares |S| = 6 |V| of the triangles with 3 t, exactly (#1191): sign = -1, 0 or +1 for |S| &lt;, =, &gt; 3 t, where
+        /// Compares |S| = 6 |V| of the triangles with 3 t, exactly: sign = -1, 0 or +1 for |S| &lt;, =, &gt; 3 t, where
         /// S is the sum of VolumeSign and t is a double (the rule 2 |V| &lt; t of the numerically zero volume: t = ulp(largest
         /// coordinate) * area). False, and nothing decided, where a coordinate is not finite, t is not a positive normal
         /// number, or S_fp overflows (the callers keep). 3 t is formed as the integer 3 * mantissa(t) at the exponent of t, never
@@ -709,7 +709,7 @@ namespace g3
 
         /// <summary>
         /// The sum S of VolumeSign (six times the signed volume of the triangles, relative to their first corner), exactly:
-        /// S = total 2^exponent, in integers, without a filter (the comparison of two such sums, #1216: whether a repair changed
+        /// S = total 2^exponent, in integers, without a filter (the comparison of two such sums: whether a repair changed
         /// the volume of a closed component by more than a factor). False, and nothing computed, without a triangle or where a
         /// coordinate is not finite. For a closed, consistently oriented surface S does not depend on the corner.
         /// </summary>

@@ -677,7 +677,7 @@ namespace g3
         }
 
         /// <summary> v as a double, correctly rounded (nearest, ties to even; infinite from the midpoint 2^1024 - 2^970 on):
-        /// bit for bit <see cref="ExactPoint3.ToDoubleNearest"/> of the same value (issue #2261). The top 64 bits come from the
+        /// bit for bit <see cref="ExactPoint3.ToDoubleNearest"/> of the same value. The top 64 bits come from the
         /// top two limbs; the bits below them (the rest of the second limb and every lower limb) are the sticky bit, read only
         /// on an exact tie of the top 64 bits; <see cref="ExactPoint3.RoundTop64"/> rounds </summary>
         [MethodImpl(JitHints.Optimize)]

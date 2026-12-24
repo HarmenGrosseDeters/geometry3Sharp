@@ -297,7 +297,7 @@ namespace g3
         }
 
         /// <summary>
-        /// #3069: returns true if collapsing interior edge [a, b] (triangles t0, t1) turns a closed, consistently oriented
+        /// returns true if collapsing interior edge [a, b] (triangles t0, t1) turns a closed, consistently oriented
         /// 6-triangle edge-closed lobe (bipyramid) into a 4-triangle tetrahedron whose exact signed volume sign differs from
         /// before (inverted or flattened to zero volume). Every pair of triangles in a 4-triangle tetrahedron shares an edge, so
         /// pairwise self-intersection checks cannot detect this inversion, and normal-dot/fold checks can miss it once absorbed

@@ -107,7 +107,7 @@ namespace g3
         }
 
         /// <summary>
-        /// Opt-in localized self-intersection replay in Reducer (#2429, #2226):
+        /// Opt-in localized self-intersection replay in Reducer:
         /// 1. Pass 1 runs without the self-intersection triangle grid (recording the collapse log; KeepClearOf stays active).
         /// 2. If exact self-intersection detection finds more pairs than the original mesh, marks ancestor vertices plus
         ///    marginRings on the original mesh and replays from it with PreventSelfIntersections active only on collapses
