@@ -7,14 +7,12 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The remesh around the loop can move another boundary of the mesh, eg the other end of a short tube. No result of
-    /// the wall remesh is accepted then, so the straight closure is tried before it (#3455).
+    /// The cleanup and the smoothing around the loop can move another boundary of the mesh, eg the other end of a short
+    /// tube. No result of the wall remesh is accepted then, so the straight closure is tried before it (#3455).
     /// </summary>
     public class MeshLoopClosureMovedBoundaryTests
     {
-        const int Around = 16, Rows = 4;
-
-        static DMesh3 Tube(double rx, double rz, Similarity s)
+        static DMesh3 Tube(double rx, double rz, Similarity s, int Around = 16, int Rows = 4)
         {
             var m = new DMesh3();
             for (int y = 0; y <= Rows; ++y)
@@ -71,10 +69,25 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // the other end is moved and the straight closure gives nothing: the remesh still runs, and Close_Flat keeps
-        // its result
+        // the cleanup leaves the other end alone here; the smoothing after the passes would move it. With the passes this
+        // took 6 s
         [Fact]
-        public void ShortTube_NoStraightClosure_RemeshStillRuns()
+        public void TallerTube_SmoothingWouldMoveTheOtherEnd_NoRemesh()
+        {
+            DMesh3 m = Tube(100, 100, Similarity.Identity, 8, 6), straight = new DMesh3(m);
+            MeshLoopClosure close = Closure(m, 5, 1, Similarity.Identity);
+            var clock = Stopwatch.StartNew();
+            Assert.True(close.Close());
+            Assert.True(clock.Elapsed.TotalSeconds < 1.5, $"{clock.Elapsed.TotalSeconds} s");
+            Assert.Equal(MeshLoopClosure.UnusedLength.RemeshRejected, close.TargetEdgeLenUnused);
+            Assert.True(Closure(straight, 5, 1, Similarity.Identity).CloseStraight());
+            Assert.Equal("", Invariance.Difference(straight, m));
+        }
+
+        // the other end is moved and the straight closure gives nothing: Close gives up at once, and Close_Flat
+        // still remeshes and keeps that result
+        [Fact]
+        public void ShortTube_NoStraightClosure_CloseFlatStillRemeshes()
         {
             DMesh3 m = Tube(0, 0, Similarity.Identity), before = new DMesh3(m);
             Assert.False(Closure(new DMesh3(m), 5, 1, Similarity.Identity).CloseStraight());
@@ -84,7 +97,7 @@ namespace geometry3Sharp.Tests
 
             Closure(m, 5, 1, Similarity.Identity).Close_Flat();
             Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
-            Assert.Equal(43, m.TriangleCount);      // the remeshed wall as without the attempt, not a new start
+            Assert.Equal(43, m.TriangleCount);      // the remeshed wall, as without the attempt
             Assert.Equal(-5, m.VertexIndices().Min(v => m.GetVertex(v).y), 6);
         }
     }

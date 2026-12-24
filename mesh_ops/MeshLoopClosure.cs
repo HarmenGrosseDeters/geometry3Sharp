@@ -65,7 +65,7 @@ namespace g3
         /// </summary>
         public virtual bool Close()
         {
-            if (!close_flat())
+            if (!close_flat(false))
                 return false;
             if (refused_input == null)
                 return true;
@@ -88,13 +88,13 @@ namespace g3
         /// </summary>
         public void Close_Flat()
         {
-            if (!close_flat())
+            if (!close_flat(true))
                 throw new ArgumentOutOfRangeException(nameof(InitialBorderLoop),
                     "no edge of the loop survives the remesh, and closing the loop straight gives no clean result");
         }
 
-        // false: no result at all, the mesh is unchanged
-        bool close_flat()
+        // false: no result at all, the mesh is unchanged. keepRefused: a result that Close refuses is wanted
+        bool close_flat(bool keepRefused)
         {
             refused_input = null;
             TargetEdgeLenUnused = UnusedLength.None;
@@ -129,19 +129,6 @@ namespace g3
                     return false;
                 note_unused(UnusedLength.LoopNotKept);
                 return true;
-            }
-
-            // The remesh above can already have moved another boundary, eg the other end of a short tube. Then
-            // IsAcceptable refuses whatever the remesh of the wall gives, which can take very long: take the straight
-            // closure at once if it is clean, else go on as if it had not been tried
-            if (lost_boundary_vertex(before)) {
-                DMesh3 cleaned = new DMesh3(Mesh);
-                Mesh.Copy(before);
-                if (CloseStraight()) {
-                    note_unused(UnusedLength.RemeshRejected);
-                    return true;
-                }
-                Mesh.Copy(cleaned);
             }
 
             // find new border loop. try to find new loop containing edges from loop we refined in cleanup_boundary,
@@ -221,6 +208,19 @@ namespace g3
             MeshProjectionTarget target = new MeshProjectionTarget(Mesh, spatial);
             r.SetProjectionTarget(target);
 
+            // The smoothing around the region after the passes can move another boundary next to it, eg the other end
+            // of a short tube (the cleanup above can too). IsAcceptable then refuses whatever the passes give, which can
+            // take minutes: the straight closure is taken at once if it is clean. Else Close can stop here, and only
+            // Close_Flat needs the passes
+            if (moves_other_boundary(r.Region, before)) {
+                if (close_straight_instead(before))
+                    return true;
+                if (!keepRefused) {
+                    Mesh.Copy(before);
+                    return false;
+                }
+            }
+
             bool bRemesh = true;
             if (bRemesh) {
                 r.Precompute();
@@ -260,21 +260,53 @@ namespace g3
 
 
 
-        // true when a vertex position of a boundary other than the loop to close is nowhere in the mesh any more
-        bool lost_boundary_vertex(DMesh3 before)
+        // on a copy, so that the mesh is unchanged if the straight closure gives nothing
+        bool close_straight_instead(DMesh3 before)
+        {
+            var trial = new MeshLoopClosure(new DMesh3(before), InitialBorderLoop) {
+                FlatClosePlane = FlatClosePlane, ExtrudeGroup = ExtrudeGroup, FillGroup = FillGroup
+            };
+            if (!trial.CloseStraight())
+                return false;
+            Mesh.Copy(trial.Mesh);
+            note_unused(UnusedLength.RemeshRejected);
+            return true;
+        }
+
+        // Whether a boundary other than the loop to close is already gone, or will be moved by the smoothing after the
+        // remesh: only vertices outside the remeshed region, which the passes do not touch
+        bool moves_other_boundary(DSubmesh3 region, DMesh3 before)
         {
             HashSet<int> closed = new HashSet<int>(InitialBorderLoop.Edges);
-            HashSet<Vector3d> positions = null;
+            HashSet<Vector3d> positions = new HashSet<Vector3d>();
             foreach (int eid in before.BoundaryEdgeIndices()) {
                 if (closed.Contains(eid))
                     continue;
-                if (positions == null) {
-                    positions = new HashSet<Vector3d>();
-                    foreach (int vid in Mesh.VertexIndices())
-                        positions.Add(Mesh.GetVertex(vid));
-                }
                 Index2i ev = before.GetEdgeV(eid);
-                if (!positions.Contains(before.GetVertex(ev.a)) || !positions.Contains(before.GetVertex(ev.b)))
+                positions.Add(before.GetVertex(ev.a));
+                positions.Add(before.GetVertex(ev.b));
+            }
+            if (positions.Count == 0)
+                return false;
+
+            List<int> outside = new List<int>();
+            HashSet<Vector3d> missing = new HashSet<Vector3d>(positions);
+            foreach (int vid in Mesh.VertexIndices()) {
+                Vector3d v = Mesh.GetVertex(vid);
+                missing.Remove(v);
+                if (positions.Contains(v) && !region.BaseSubmeshV[vid])
+                    outside.Add(vid);
+            }
+            if (missing.Count > 0)
+                return true;
+            if (outside.Count == 0)
+                return false;
+
+            DMesh3 smoothed = new DMesh3(Mesh);
+            smooth_region(smoothed, region.BaseBorderV, 3);
+            double eps = tolerance(before);     // farther than a later round could bring it back
+            foreach (int vid in outside) {
+                if (smoothed.GetVertex(vid).Distance(Mesh.GetVertex(vid)) > eps)
                     return true;
             }
             return false;
