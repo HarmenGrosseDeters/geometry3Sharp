@@ -1,0 +1,36 @@
+# Notes for maintainers of `MeshOffset`
+
+What the code does not show. The method is in [MESH_OFFSET_ALGORITHM.md](MESH_OFFSET_ALGORITHM.md). Last checked against commit `0771d22c91` (2026-12-24).
+
+## Traps
+
+| Trap | Why |
+|---|---|
+| Testing the offset surface by sample points | Misses narrow crevices; the patch cover replaced it (#2623, PR 3397). |
+| A patch on a face of one of two touching parts | Its "offset" lies inside the other part; the side of the input must be tested. |
+| A wall of exactly `2 |d|` | It leaves a sheet without volume, which no solid can have. Parts below 0.02 cells are excluded on purpose. |
+| A radius bound alone on the rim of a sheet with nearly parallel sides | It splits into 100 million patches. Test the patch corners against one triangle as well, and limit the total, not only each block (#3549). |
+| A splitting loop that compares radius plus a fixed error with its stop | It never ends. Compare only the part that splitting reduces. |
+| A new limit on the finest cells | Rerun all real cases: a limit of twice the contour lost the largest terrain case, four times did not. |
+| Joining a refined part | The seam must lie well inside the refined region, else the mesh does not close. An open part has no volume, so take its orientation from the whole contour. |
+| Keeping triangles of the coarse contour far from the origin | They need their own deviation; the maximum plus the way-back rounding loses the certificate. |
+| `sqrt` of the squared distance of `FindNearestTriangle` near the surface | Up to 3e-8 too small, which once gave a wrong proof of `Empty`. Use the closest point. |
+| Testing bit identity of a speed change on one shape | Compare result hashes on several, and `OffsetPointsChecked`: it alone shows a patch left unchecked. |
+| Small test lids for the reuse of rounds | They never reach the code that joins onto a joined part, because the damaged area is over half of the surface. |
+
+## Dead ends
+
+| Tried | Result |
+|---|---|
+| A certificate that each cell holds one disc of the level set ([MESH_OFFSET_ENCLOSURE.md](MESH_OFFSET_ENCLOSURE.md)) | Stayed below its stop rule; shelved 2026-11-13. |
+| Moving result vertices onto the offset to certify more | Tested and parked ([MESH_OFFSET_CREASE_BAND.md](MESH_OFFSET_CREASE_BAND.md), #2623). |
+| Weights from the nearest triangle in the cube proof | Needed millions of cubes; the smallest norm of the gradient combination works. |
+| Triangle lists instead of the tree in the missing-surface check | Slower, about seven queries per list (#3201). |
+| Warm start of that check from the last answer | 5 % only (#3201). |
+| Raising the band tolerance to certify more | Not done: a loosened threshold is the owner's decision. |
+
+## Open (at 2026-12-24)
+
+- Why some triangles just above the tolerance do not move under any refinement is not understood (#2623).
+- A thin sheet far thinner than a cell (0.004 cells) has been seen left out with `SurfaceComplete` true (#3204, comment 8002188969).
+- Speed: the contour stage is the largest avoidable part against OpenVDB; a parallel mesh build has not been tried (#3201).
