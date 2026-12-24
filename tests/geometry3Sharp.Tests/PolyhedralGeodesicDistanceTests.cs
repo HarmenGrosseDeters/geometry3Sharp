@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// PolyhedralGeodesicDistance (docs/design/GEODESICS.md 6e, A.7): plain-double window propagation. Not certified: checked
+    /// PolyhedralGeodesicDistance (docs/design/GEODESICS_PROOFS.md A.7): plain-double window propagation. Not certified: checked
     /// against the certified oracle (ExactMeshGeodesicDistance: the result must lie within the tolerance of its enclosure),
     /// against closed forms, and for the properties of a distance, invariance, reuse, determinism, statuses and the memory bound.
     /// </summary>
@@ -290,7 +290,7 @@ namespace geometry3Sharp.Tests
             var st = g.Compute(new[] { c });
             long used = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, st);
-            // the values that are final at the stop are kept (GEODESICS.md A.11), the others NaN; the chord rule (#2208) keeps values at most
+            // the values that are final at the stop are kept (GEODESICS_PROOFS.md A.11), the others NaN; the chord rule (#2208) keeps values at most
             // cEps = 16 Eps above the straight distance, which the complete run can lower by a few ulps
             foreach (int v in m.VertexIndices()) Assert.True(double.IsNaN(g.Distance[v]) ? g.NearestSource[v] == -1 : g.Distance[v] >= full.Distance[v] && g.Distance[v] - full.Distance[v] <= 16 * 1.1102230246251565E-16, $"vertex {v}");
             Assert.True(g.Windows <= limit + 2 * valence, $"windows {g.Windows}");
@@ -618,7 +618,7 @@ namespace geometry3Sharp.Tests
         // below are built from rational arithmetic (no sin or cos: the same bits on every platform), thin slivers and rotated or
         // jittered grids (the rounding noise puts near ties on both sides of a margin). The numbers are what the code gave when it was
         // written; a deliberate change of the pruning moves them, and the new values go here together with a look at the
-        // accuracy tests (docs/design/GEODESICS.md A.7, "hand mutants").
+        // accuracy tests (docs/design/GEODESICS_PROOFS.md A.7, "hand mutants").
 
         // rotation by the angle of the 3-4-5 triangle (the cosine 0.6 and the sine 0.8 are doubles): rounding noise in every coordinate
         static DMesh3 Rotated(DMesh3 m, double scale)
@@ -650,7 +650,7 @@ namespace geometry3Sharp.Tests
 
         public static IEnumerable<object[]> Pins()
         {
-            yield return new object[] { "sliver 1e-6", 2474L, 346L };      // #3424: was 2468 / 341 (a child at the end of the edge is kept). #3346: was 2862 / 379 (copies of one window are absorbed). #3492: was 2859 / 348 (two bounds in place of one: other candidates merge). #3218: was 2765 / 331 (a merge adds the turn dp / R of the rays, not dp / h: narrower ends). #1965: was 2753 / 331 (the hop error derived in GEODESICS.md A.10: the parent's P turned by the direction error, the placement 16 Eps |A|: one more merge). #1792: was 1661 / 57 (P includes the hop error of the strip's short edges: more windows; xi below xiCap: more merges); 3084 / 291 before each end opened by its own error (#1850), 2934 / 305 before the review of 2026-11-29 (the margin 8 dHop: 2969 / 306; the opening's R in the canonical frame: 2753 / 331)
+            yield return new object[] { "sliver 1e-6", 2474L, 346L };      // #3424: was 2468 / 341 (a child at the end of the edge is kept). #3346: was 2862 / 379 (copies of one window are absorbed). #3492: was 2859 / 348 (two bounds in place of one: other candidates merge). #3218: was 2765 / 331 (a merge adds the turn dp / R of the rays, not dp / h: narrower ends). #1965: was 2753 / 331 (the hop error derived in GEODESICS_PROOFS.md A.10: the parent's P turned by the direction error, the placement 16 Eps |A|: one more merge). #1792: was 1661 / 57 (P includes the hop error of the strip's short edges: more windows; xi below xiCap: more merges); 3084 / 291 before each end opened by its own error (#1850), 2934 / 305 before the review of 2026-11-29 (the margin 8 dHop: 2969 / 306; the opening's R in the canonical frame: 2753 / 331)
             yield return new object[] { "sliver 1e-4 rotated", 562L, 66L };   // #1792: was 1591 / 110 (xi no longer grows at the ring: more pruning)
             yield return new object[] { "pyramid rotated", 3130L, 258L };     // #1792: was 3387 (smaller xi: more pruning)
             yield return new object[] { "plane corner", 2926L, 637L };
@@ -690,7 +690,7 @@ namespace geometry3Sharp.Tests
             AssertAgreesWithOracle(m, Run(m, src), src);
         }
 
-        // ------------------------------------------------------------------ the exact trim (GEODESICS.md A.7, "Exact trimming")
+        // ------------------------------------------------------------------ the exact trim (GEODESICS_PROOFS.md A.7, "Exact trimming")
 
         // The saddle 0.3 (x^2 - y^2) has a pseudo-source at every vertex: windows per vertex grow with the grid width. Before the exact trim the
         // default budget of 64 per vertex ended the 71 x 71 grid in WindowLimit (75.5 per vertex, 380603 windows on master); the trim needs 57.7.
@@ -741,11 +741,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(d1, g.Distance); Assert.Equal(w1, g.Windows);
         }
 
-        // the strip of height 1e-6 is where the derived hop error (GEODESICS.md A.10, #1965) passes its floor: short child edges far from the
+        // the strip of height 1e-6 is where the derived hop error (GEODESICS_PROOFS.md A.10, #1965) passes its floor: short child edges far from the
         // frame's origin. Its bounds are homogeneous, so the exact similarities (the 2^k scales, the exact shifts) run the same bits: the same
         // distances, windows and merges. The inexact ones round the strip out of its exact flatness, and a strip of aspect 2e6 that is not
         // flat ends in WindowLimit (or DegenerateTriangles when rounding collapses a row), on master as well: the documented limit of the
-        // class (GEODESICS.md A.7 "Limits", #1825), not a property of the hop's bound
+        // class (GEODESICS_PROOFS.md A.7 "Limits", #1825), not a property of the hop's bound
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
         public void SliverStrip_UnderSimilarities_ExactScalesGiveTheSameBits(string name)
