@@ -85,7 +85,7 @@ def plan(out, dataset, modules, count, meta_shard, min_faces, max_faces, shard, 
             sys.exit(f"ids not usable (licence, size or unknown): {unknown[:5]}")
         pool = pool[:count] if count > 0 else pool
         for k in pool:
-            for m in modules:
+            for m in ("repair", "repair_pieces"):   # probe of #3654: before (copies kept) and after
                 cases.append({"case": f"{k}-{m}", "id": k, "module": m, "tris": sel[k][1], "path": sel[k][0], "license": meta[k]["license"]})
     elif dataset == "gso":
         names = names if names is not None else gso_names()
@@ -96,7 +96,7 @@ def plan(out, dataset, modules, count, meta_shard, min_faces, max_faces, shard, 
                 cases.append({"case": f"{safe_id(k)}-{m}", "id": safe_id(k), "module": m, "tris": 0, "name": k})
     else:
         sys.exit("dataset must be objaverse or gso")
-    cases = cases[shard::shards]
+    cases = [c for i, c in enumerate(cases) if i // 2 % shards == shard]
     if shard == 0:
         cases.insert(0, {"case": f"{CANARY}-repair", "id": CANARY, "module": "repair", "tris": 12})
     with open(out, "w") as w:

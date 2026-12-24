@@ -1302,7 +1302,8 @@ namespace gs
         internal bool LayersCountAsLost;
 
         /// <summary> (tests, benchmarks) the plain reading keeps the copies of repeated triangles, as before #3654 </summary>
-        internal static bool KeepRepeatsForTests;
+        public static bool KeepRepeatsForTests;
+        public static int ProbeSameWay(DMesh3 m) { return MeshRobustRepairRepeats.Drop(m, true); }     // (probe only)
 
         bool apply_one_reading()
         {
