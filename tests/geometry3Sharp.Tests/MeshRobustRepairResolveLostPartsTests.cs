@@ -16,14 +16,14 @@ namespace geometry3Sharp.Tests
         const double Depth = 3;
 
         // a closed body whose section is a figure eight: the lobe at x > 0 (scaled by large) has winding number 1, the one at x < 0 has -1
-        static DMesh3 ClosedEight(double large)
+        static DMesh3 ClosedEight(double large, double depth = Depth)
         {
             var m = new DMesh3();
-            int front = m.AppendVertex(Vector3d.Zero), back = m.AppendVertex(new Vector3d(0, Depth, 0));
+            int front = m.AppendVertex(Vector3d.Zero), back = m.AppendVertex(new Vector3d(0, depth, 0));
             for (int i = 0; i < Sections; ++i) {
                 double t = 2 * Math.PI * (i + 0.5) / Sections, x = 2 * Math.Cos(t);
                 for (int j = 0; j < 2; ++j)
-                    m.AppendVertex(new Vector3d(x > 0 ? large * x : x, j * Depth, Math.Sin(2 * t)));
+                    m.AppendVertex(new Vector3d(x > 0 ? large * x : x, j * depth, Math.Sin(2 * t)));
             }
             for (int i = 0; i < Sections; ++i) {
                 int a = 2 + 2 * i, b = 2 + 2 * ((i + 1) % Sections);
@@ -114,6 +114,62 @@ namespace geometry3Sharp.Tests
             off.MeasureLostArea = off.MeasureResultVolumeIoU = true;
             Assert.True(off.Apply());
             Assert.True(off.LostOutsideShare > 0.1);
+            Assert.True(Math.Abs(off.ResultVolumeIoU - r.ResultVolumeIoU) > 0.1, off.ResultVolumeIoU + " " + r.ResultVolumeIoU);
+        }
+
+        /// <summary> only open surface is lacking: such a file does not say what is solid there, and on real files the second resolve got some of them slightly wrong. The result stays </summary>
+        [Fact]
+        public void AMarkForOpenSurface_IsLeftAlone()
+        {
+            // a box, and beside it the eight without its ends, partly in the box, and so short that its winding number is below 1/2 nearly everywhere
+            const double Short = 0.4;
+            DMesh3 input = ClosedEight(1.5, Short);
+            foreach (int t in input.TriangleIndices().ToArray())
+                if (input.GetTriCentroid(t).y < 0.01 || input.GetTriCentroid(t).y > Short - 0.01)
+                    input.RemoveTriangle(t);
+            MeshEditor.Append(input, new TrivialBox3Generator() { Box = new Box3d(new Vector3d(4.9, 0, 0), 3 * Vector3d.One) }.Generate().MakeDMesh());
+            MeshRobustRepair off = Repair(input, false), on = Repair(input, true);
+            off.PassThroughCleanParts = on.PassThroughCleanParts = false;
+            Assert.True(off.Apply() && on.Apply());
+            Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, off.ResultPath);
+            Assert.Equal(MeshRobustRepair.Losses.OpenSurface, off.ResultLosses);
+            Assert.False(on.ResolvedOpenInput);
+            Assert.Equal("", Invariance.Difference(off.Mesh, on.Mesh));
+        }
+
+        [Fact]
+        public void ItIsTheDefault_AndNeedsTheMark()
+        {
+            var r = new MeshRobustRepair(ClosedEight(1.5));
+            Assert.True(r.Apply());
+            AssertBothHalves(r);
+            // (nothing is measured with MarkLostSurface = false, so nothing says that something is lacking)
+            MeshRobustRepair off = Repair(ClosedEight(1.5), false), unmarked = Repair(ClosedEight(1.5), true);
+            unmarked.MarkLostSurface = false;
+            Assert.True(off.Apply() && unmarked.Apply());
+            Assert.False(unmarked.ResolvedOpenInput);
+            Assert.Equal("", Invariance.Difference(off.Mesh, unmarked.Mesh));
+        }
+
+        /// <summary> cancelled in the second repair: the first result is complete, and stays with its mark </summary>
+        [Fact]
+        public void ACancelInTheSecondRepair_LeavesTheFirstResult()
+        {
+            int polls = 0, all = 0;
+            MeshRobustRepair off = Repair(ClosedEight(1.5), false), whole = Repair(ClosedEight(1.5), true);
+            off.CancelF = () => { System.Threading.Interlocked.Increment(ref polls); return false; };
+            whole.CancelF = () => { System.Threading.Interlocked.Increment(ref all); return false; };
+            Assert.True(off.Apply() && whole.Apply());
+            Assert.True(all > polls + 5, polls + " " + all);
+            for (int at = polls; at < all; ++at) {
+                int n = 0;
+                MeshRobustRepair r = Repair(ClosedEight(1.5), true);
+                r.CancelF = () => System.Threading.Interlocked.Increment(ref n) > at;
+                Assert.True(r.Apply());
+                Assert.False(r.ResolvedOpenInput);
+                Assert.Equal(off.ResultLosses, r.ResultLosses);
+                Assert.Equal("", Invariance.Difference(off.Mesh, r.Mesh));
+            }
         }
 
         /// <summary> nothing is marked: the same result, and no second repair </summary>

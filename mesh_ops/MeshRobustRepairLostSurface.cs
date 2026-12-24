@@ -30,7 +30,7 @@ namespace gs
         /// <summary> RepairLostSurface: the attempt that gave the result in Mesh </summary>
         public LostSurfaceAttempts LostSurfaceAttempt { get; private set; }
 
-        bool marks_lost_surface { get { return MarkLostSurface || RepairLostSurface || ResolveLostParts; } }
+        bool marks_lost_surface { get { return MarkLostSurface || RepairLostSurface; } }
         // an attempt of RepairLostSurface: the stages up to the exact resolve only
         bool stopBeforeSolidify;
         // surface that the first result has right may lie this many alphas from the attempt's (a wrap rounds inner corners by up to one)
@@ -66,8 +66,11 @@ namespace gs
         {
             if ((ResultLosses & Losses.OuterSurface) == 0 || ResultPath != ResultPaths.ExactResolve || ResolveOpenInputs || MinVolumeIoU <= 0 || CancelF())
                 return;
+            end_phase("loss");      // (what the first run has not booked, eg its second reading)
             MeshRobustRepair c = cluster_instance(new DMesh3(given));
-            c.FullReading = FullReading || UsedFullReading;     // (as the result that it is to replace)
+            // (the reading of the result that it is to replace, and not the other one after it)
+            c.FullReading = FullReading || UsedFullReading;
+            c.plainReadingOnly = c.FullReading == false;
             c.resolvesLostParts = true;
             c.phase_timer.Start();
             bool ok = c.apply_reported();

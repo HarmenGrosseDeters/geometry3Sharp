@@ -163,12 +163,12 @@ namespace gs
         /// </summary>
         public bool ResolveOpenInputs = false;
         /// <summary>
-        /// Opt-in (false, the default; #3413), for exact results that are already marked as lacking outside surface of a solid (Losses.OuterSurface, measured as with MarkLostSurface, which this
-        /// option includes), eg half a body with an inside-out part joined to it: the repair runs once more, with the exact resolve by the nonzero rule in the place of the accepted one, and that
-        /// result is taken if it passes the same checks and lacks at most half as much. Every other result stays bit for bit, and costs no time. ResolvedOpenInput says that it was taken. Without
+        /// On by default (#3413; owner 2026-12-24), for exact results that are already marked as lacking outside surface of a solid (Losses.OuterSurface; so without effect
+        /// with MarkLostSurface = false), eg half a body with an inside-out part joined to it: the repair runs once more, with the exact resolve by the nonzero rule in the place of the accepted one, and that
+        /// result is taken if it passes the same checks and lacks at most half as much. Every other result stays bit for bit, and costs no time. false: the marked result stays. ResolvedOpenInput says that it was taken. Without
         /// effect with ResolveOpenInputs, which includes it, without ExactResolve or with MinVolumeIoU &lt;= 0.
         /// </summary>
-        public bool ResolveLostParts = false;
+        public bool ResolveLostParts = true;
         /// <summary> the result is the exact resolve of ResolveOpenInputs or ResolveLostParts; for a union of clusters: that of one of them is </summary>
         public bool ResolvedOpenInput { get; private set; }
         /// <summary>
@@ -1137,10 +1137,8 @@ namespace gs
         // (MeshRobustRepairLoss). Only else the full reading runs, on a copy, and its result is taken if it is the better one
         bool apply_reported()
         {
-            DMesh3 lossInput = RepairLostSurface || ResolveLostParts || MeasureAddedSurface ? new DMesh3(Mesh) : null;
+            DMesh3 lossInput = RepairLostSurface || MeasureAddedSurface ? new DMesh3(Mesh) : null;
             bool ok = apply_keeping_resolves();
-            if (ok && ResolveLostParts)
-                resolve_lost_parts(lossInput);      // (a cancel ends the attempt only, as below)
             if (ok && RepairLostSurface)
                 repair_lost_surface(lossInput);     // (a cancel ends the attempts only: the first result is complete)
             if (MeasureAddedSurface && ResultPath != ResultPaths.None && CancelF() == false) {
@@ -1153,11 +1151,22 @@ namespace gs
         // (the attempts of RepairLostSurface run after it, each with its own resolves)
         bool apply_keeping_resolves()
         {
-            if (resolves != null || DisableApplyCacheOnThisThread)
+            if (resolves != null)
                 return apply_readings();
+            if (DisableApplyCacheOnThisThread) {
+                DMesh3 copy = ResolveLostParts ? new DMesh3(Mesh) : null;
+                bool done = apply_readings();
+                if (done && ResolveLostParts)
+                    resolve_lost_parts(copy);
+                return done;
+            }
             resolves = new MeshRobustRepairResolves();
             try {
-                return apply_readings();
+                DMesh3 given = ResolveLostParts ? new DMesh3(Mesh) : null;
+                bool ok = apply_readings();
+                if (ok && ResolveLostParts)
+                    resolve_lost_parts(given);      // (a cancel ends the attempt only: the first result is complete. Here, so that it finds the resolves of the first run)
+                return ok;
             } finally {
                 ResolvesAsked = resolves.Asked;
                 ResolvesKept = resolves.Hits;
