@@ -66,6 +66,7 @@ namespace geometry3Sharp.Tests
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal("", r.ResultReason);
             Assert.True(r.UsedClosedRims);
+            Assert.Empty(r.LostParts);
             MeshRobustRepair.with_closed_rims(Scene("as it is"), 1, out int rims);
             Assert.True(rims > 3);
             Assert.Equal(rims + more, r.OpenRimsClosed);
@@ -80,6 +81,94 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, tree.WindingNumber(new Vector3d(-0.5, -0.5, 0.5)), 1e-6);
             if (more > 0)
                 Assert.Equal(1, tree.WindingNumber(Beside), 1e-6);
+        }
+
+        // a body stored inside out that overlaps one the right way round, and one that reaches into its hollow space: 1 - 1 = 0 in the overlap, which must not come out empty without a mark. The two
+        // boxes also share a corner in one case, which does not make them one part
+        [Theory]
+        [InlineData("outside")] [InlineData("a shared corner")] [InlineData("into its hollow space")]
+        public void ABodyInsideOutAcrossAnother_LeavesNoEmptyOverlap(string kind)
+        {
+            var far = new Vector3d(8, 0, 0);
+            DMesh3 other = Grid(far + new Vector3d(0.6, 0.5, 0.4), 0.7, 4);
+            Vector3d overlap = far + new Vector3d(0.5, 0.4, 0.3);
+            if (kind == "a shared corner") {
+                // (from the corner of the other box straight through it)
+                other = Grid(Vector3d.Zero, 0.5, 4);
+                var turn = new Quaterniond(new Vector3d(1, -1, 0).Normalized, 20);
+                Vector3d corner = far + Vector3d.One;
+                foreach (int v in other.VertexIndices().ToList()) {
+                    Vector3d p = other.GetVertex(v);
+                    other.SetVertex(v, p == new Vector3d(0.5, 0.5, 0.5) ? corner : corner + turn * (1.7 * (p - new Vector3d(0.5, 0.5, 0.5))));
+                }
+                overlap = corner + turn * new Vector3d(-0.6, -0.6, -0.6);
+            }
+            if (kind == "into its hollow space") {
+                other = Join(Grid(far + new Vector3d(0.4, 0.05, 0.03), 0.45, 4), Grid(far, 0.5, 4));
+                overlap = far + new Vector3d(0.7, 0.05, 0.03);
+            }
+            DMesh3 input = Join(Crossing(Beside), Crossing(Beside + new Vector3d(0.3, 0.09, 0)), Without(Grid(far, 1, 6), t => t == 3), Reversed(other));
+            MeshRobustRepair off = Repair(input, false), r = Repair(input);
+            Assert.False(off.Apply());
+            Assert.True(r.Apply() == false || new DMeshAABBTree3(r.Mesh, true).WindingNumber(overlap) > 0.5, "the overlap is empty, losses: " + r.ResultLosses);
+        }
+
+        // the volume that cancels, against its exact value: of one box that reaches into another, of small ones only together, of the turned half of a part that crosses itself, and of a body that reaches
+        // into a hollow space (whose wall then crosses something, and counts too)
+        [Theory]
+        [InlineData("one", 0.3 * 0.4 * 0.4)] [InlineData("many", 27 * 0.05 * 0.1 * 0.1)] [InlineData("half of one part", 0.25)] [InlineData("into a hollow space", 0.1 * 0.4 * 0.4 + 1 - 0.3 * 0.4 * 0.4)]
+        [InlineData("the right way round", 0)] [InlineData("within", 0)] [InlineData("both inside out", 0)]
+        public void TheCanceledVolume_IsMeasured(string kind, double volume)
+        {
+            DMesh3 at(double x, double half, double y = 0, double z = 0) => Reversed(Grid(new Vector3d(x, y, z), half, 4));
+            DMesh3 box = Grid(Vector3d.Zero, 1, 4), m = Join(box, at(0, 0.2));
+            if (kind == "one") m = Join(box, at(0.9, 0.2, 0.1, 0.1), at(0, 0.2));
+            if (kind == "many") {
+                m = box;
+                for (int k = 0; k < 27; ++k)
+                    m = Join(m, at(1, 0.05, -0.8 + 0.2 * (k % 9) + 0.01, -0.6 + 0.4 * (k / 9) + 0.01));
+            }
+            if (kind == "half of one part") {
+                // (a box drawn together to a line in its middle and turned over beyond it: a wedge that runs outward for x > 0 and inward for x < 0. The other box covers it from x = -1 to -0.5 and y from 0)
+                DMesh3 fold = new DMesh3(box);
+                foreach (int v in fold.VertexIndices().ToList()) {
+                    Vector3d p = fold.GetVertex(v);
+                    fold.SetVertex(v, new Vector3d(p.x, p.x * p.y, p.z / 3));
+                }
+                m = Join(fold, Grid(new Vector3d(-1.5, 1, 0), 1, 4));
+            }
+            if (kind == "into a hollow space") m = Join(box, at(0, 0.5), at(0.4, 0.2, 0.1, 0.1));
+            if (kind == "the right way round") m = Join(box, Reversed(at(0.9, 0.2)));
+            if (kind == "both inside out") m = Reversed(Join(box, Reversed(at(0.9, 0.2))));
+            var r = new MeshRobustRepair(m);
+            // (the smallest parts count in full, up to a tenth)
+            Assert.False(r.cancels_more_than(m, volume * 1.11 + 1e-12), "less");
+            Assert.True(volume == 0 || r.cancels_more_than(m, volume * 0.999), "more");
+        }
+
+        // parts are told apart by their edges in balance: two boxes that share a corner or an edge are two, one stored as loose triangles is one
+        [Theory]
+        [InlineData(1, 1, 1)] [InlineData(1, 1, 0)] [InlineData(3, 0, 0)]
+        public void PartsThatOnlyTouch_AreApart(int x, int y, int z)
+        {
+            DMesh3 a = Grid(Vector3d.Zero, 0.5, 3), b = Reversed(Grid(new Vector3d(x, y, z), 0.5, 3)), soup = new DMesh3();
+            foreach (DMesh3 m in new[] { a, b })
+                foreach (int t in m.TriangleIndices())
+                    soup.AppendTriangle(soup.AppendVertex(m.GetTriVertex(t, 0)), soup.AppendVertex(m.GetTriVertex(t, 1)), soup.AppendVertex(m.GetTriVertex(t, 2)));
+            int[] part = MeshRobustRepair.parts_by_position(soup);
+            Assert.Single(part.Take(a.TriangleCount).Distinct());
+            Assert.Single(part.Skip(a.TriangleCount).Distinct());
+            Assert.NotEqual(part[0], part[a.TriangleCount]);
+        }
+
+        // pieces that are in balance at an edge of more than two triangles only together are one part: a turned triangle and the two fans over its edges, which have four each
+        [Fact]
+        public void AFanOfManyTriangles_IsOnePart()
+        {
+            DMesh3 box = Grid(Vector3d.Zero, 1, 4);
+            box.ReverseTriOrientation(5);
+            DMesh3 closed = MeshRobustRepair.with_closed_rims(box, 0.15, out _);
+            Assert.Single(MeshRobustRepair.parts_by_position(closed).Distinct());
         }
 
         // what the fans would have to make up is not made up: a box whose whole side is missing stays refused, with the same mesh and fields as without the attempt
@@ -294,6 +383,17 @@ namespace geometry3Sharp.Tests
             Assert.Null(MeshRobustRepair.with_closed_rims(open, 0.1999, out _));
             Assert.NotNull(MeshRobustRepair.with_closed_rims(open, 0.2001, out int rims));
             Assert.Equal(1, rims);
+        }
+
+        // a triangle turned round has a fan twice over its three edges, and both count for the limit
+        [Fact]
+        public void AFanTwiceOver_CountsTwice()
+        {
+            DMesh3 box = Grid(Vector3d.Zero, 1, 4);
+            box.ReverseTriOrientation(5);
+            double share = 2 * box.GetTriArea(5) / 24;
+            Assert.Null(MeshRobustRepair.with_closed_rims(box, 0.999 * share, out _));
+            Assert.NotNull(MeshRobustRepair.with_closed_rims(box, 1.001 * share, out _));
         }
 
         // a triangle stored twice, or turned round, leaves edges that run twice as often one way: they get as many triangles
