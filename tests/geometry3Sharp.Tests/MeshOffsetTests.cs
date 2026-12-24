@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
@@ -366,6 +367,48 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("", Invariance.Difference(r0.Result, r.Result));
                 Assert.Equal(r0.BandDeviation, r.BandDeviation);
             }
+        }
+
+        // CancelF is asked within the band certificate too, not only after it: with many triangles that phase takes minutes (#3147, model 1514900)
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void CancelDuringTheBandCertificate_EndsIt(bool parallel)
+        {
+            DMesh3 m = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 6 }.Generate().MakeDMesh();
+            Func<int, MeshOffset> run = (after) => {
+                int asked = 0;
+                var o = new MeshOffset(m, 0.2) { UseParallel = parallel, CheckMissingSurface = false };
+                o.CancelF = () => o.PhaseMilliseconds.ContainsKey("contour") && !o.PhaseMilliseconds.ContainsKey("band") && Interlocked.Increment(ref asked) == after;
+                o.Compute();
+                Assert.True(asked >= after, $"asked {asked} times in the phase, {after} expected");
+                return o;
+            };
+            // one single "yes", the first and a later one (the call after the contour is the first)
+            foreach (int after in new[] { 2, 3, 40 }) {
+                MeshOffset o = run(after);
+                Assert.Equal(MeshOffset.Status.Cancelled, o.ResultStatus);
+                Assert.False(o.BandCertified);
+                Assert.False(o.PhaseMilliseconds.ContainsKey("band"));
+            }
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ACancelledBandCertificate_CertifiesNothing(bool parallel)
+        {
+            DMesh3 m = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 6 }.Generate().MakeDMesh();
+            var o = new MeshOffset(m, 0.2);
+            Assert.True(o.Compute());
+            var tree = new DMeshAABBTree3(m, true);
+            Assert.True(MeshOffset.band_deviation(m, tree, o.Result, 0.2, o.BandDeviation * 1.5, 3, parallel, out int none, cancelF: () => false) < double.PositiveInfinity);
+            Assert.Equal(0, none);
+            int asked = 0;
+            double dev = MeshOffset.band_deviation(m, tree, o.Result, 0.2, o.BandDeviation * 1.5, 3, parallel, out int uncertified, cancelF: () => Interlocked.Increment(ref asked) == 5);
+            Assert.Equal(double.PositiveInfinity, dev);
+            Assert.Equal(o.Result.TriangleCount, uncertified);
+            Assert.InRange(asked, 5, 5 + Environment.ProcessorCount);      // (it ends there)
         }
 
         [Fact]

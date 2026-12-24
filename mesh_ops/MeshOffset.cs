@@ -799,8 +799,10 @@ namespace gs
             var badTriangles = (RefineUncertified && !suppressRefine) ? new List<int>() : null;
             var coarseBad = badTriangles ?? (RefineMissingSurface ? new List<int>() : null);
             double[] coarseDev = RefineMissingSurface ? new double[result.MaxTriangleID] : null;
+            bool cut = false;      // (CancelF ended the certificate, whatever it answers later)
             double dev = band_deviation(mesh, tree, result, d, tol, MaxBandSplitDepth, UseParallel, out unc, coarseBad,
-                ExtraCertifyDepth, CancelF, coarseDev);
+                ExtraCertifyDepth, () => { if (!cut && CancelF()) cut = true; return cut; }, coarseDev);
+            if (cut) return fail(Status.Cancelled);
             LocalBase localBase = RefineMissingSurface && dcLast != null ? new LocalBase { Coarse = result, CoarseBad = coarseBad, CoarseDev = coarseDev, CoarseFree = SelfIntersectionFree, Cells = cellsLast, Contour = (part) => contourLast(hLast, nodeValueLast, 1, part), Reversed = dcLast.ResultReversed } : null;
             phase("band");
             List<Vector3i> region = null;
@@ -1175,7 +1177,10 @@ namespace gs
                 Index3i v = input.GetTriangle(t);
                 return finite_vertex(input.GetVertex(v.a)) && finite_vertex(input.GetVertex(v.b)) && finite_vertex(input.GetVertex(v.c));
             });
+            bool cancelled = false;
             Action<int, BandQueryState> one = (ti, st) => {
+                if (cancelled) return;
+                if (cancelF != null && (ti & 15) == 0 && cancelF()) { cancelled = true; return; }      // (many triangles at a large distance take minutes)
                 Index3i t = surface.GetTriangle(tris[ti]);
                 Vector3d v0 = surface.GetVertex(t.a), v1 = surface.GetVertex(t.b), v2 = surface.GetVertex(t.c);
                 bool ok;
@@ -1188,6 +1193,10 @@ namespace gs
             } else {
                 var st = new BandQueryState(input, closed);
                 for (int i = 0; i < tris.Length; ++i) one(i, st);
+            }
+            if (cancelled) {      // (not all triangles were measured: nothing is certified)
+                uncertified = tris.Length;
+                return double.PositiveInfinity;
             }
             Action keep = () => { if (perTriangle != null) for (int i = 0; i < tris.Length; ++i) perTriangle[tris[i]] = dev[i]; };
             keep();
