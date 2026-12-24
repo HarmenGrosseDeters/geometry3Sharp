@@ -105,71 +105,75 @@ jobs:
   measure:
     needs: plan
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
-    timeout-minutes: 345
-    strategy:
-      fail-fast: false
-      max-parallel: 12
-      matrix:
-        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Build the benchmark
+      - name: Base tree (master) with the same harness
         run: |
-          dotnet build benchmarks/WindingAgreementThingi/WindingAgreementThingi.csproj -c Release
-          { git rev-parse HEAD; nproc; dotnet --version; } > lib_sha.txt
-      - name: Plan and fetch the shard's models (huggingface, outside the repository, never committed)
-        env:
-          SHARD: ${{ matrix.shard }}
-          SHARDS: ${{ inputs.shards }}
-          SETS: ${{ inputs.sets }}
-          COUNT: ${{ inputs.count }}
-          MAX_TRIS: ${{ inputs.max_tris }}
-          POINTS: ${{ inputs.points }}
+          git worktree add "$RUNNER_TEMP/base" origin/master
+          cp -r benchmarks/HoleFillThingi "$RUNNER_TEMP/base/benchmarks/"
+          git -C "$RUNNER_TEMP/base" add benchmarks/HoleFillThingi
+          git -C "$RUNNER_TEMP/base" -c user.name=probe -c user.email=probe@invalid commit -qm harness
+      - name: Build both drivers and judges
         run: |
-          S=benchmarks/WindingAgreementThingi/thingi_winding.py
-          python3 -I $S plan cases.jsonl --sets "$SETS" --count "$COUNT" --max-tris "$MAX_TRIS" --points "$POINTS" --shard "$SHARD" --shards "$SHARDS"
-          python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
-      - name: Run the cases
-        env:
-          TIMEOUT_S: ${{ inputs.timeout_s }}
+          for t in "$GITHUB_WORKSPACE" "$RUNNER_TEMP/base"; do
+            dotnet build "$t/benchmarks/HoleFillThingi/HoleFillThingi.csproj" -c Release -v q
+            g++ -O3 -std=c++17 "$t/benchmarks/HoleFillThingi/judge_holefill.cpp" -o "$t/benchmarks/HoleFillThingi/bin/Release/judge_holefill"
+          done
+          git rev-parse HEAD origin/master; nproc
+      - name: Plan and fetch (outside the repository, never committed)
         run: |
-          python3 -I benchmarks/WindingAgreementThingi/thingi_winding.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S"
+          S=benchmarks/HoleFillThingi/run_holefill.py
+          python3 -I $S plan --data-dir "$RUNNER_TEMP/pr"
+          for s in pilot main natural_stress; do python3 -I $S fetch --data-dir "$RUNNER_TEMP/pr" --split $s; done
+          cp -r "$RUNNER_TEMP/pr" "$RUNNER_TEMP/basedata"
+      - name: Run master and the change in turn, split by split
+        run: |
+          for s in pilot main natural_stress; do
+            python3 -I "$RUNNER_TEMP/base/benchmarks/HoleFillThingi/run_holefill.py" run --data-dir "$RUNNER_TEMP/basedata" --split $s
+            python3 -I benchmarks/HoleFillThingi/run_holefill.py run --data-dir "$RUNNER_TEMP/pr" --split $s
+          done
+      - name: Compare
+        run: |
+          cat > "$RUNNER_TEMP/compare.py" <<'PY'
+          import json, sys, os, collections
+          T = sys.argv[1]
+          n = same = 0; ms = [0.0, 0.0]; verdicts = [collections.Counter(), collections.Counter()]
+          for s in ("pilot", "main", "natural_stress"):
+              rows = []
+              for d in ("basedata", "pr"):
+                  rows.append({(r["idx"], r["filler"]): r for r in map(json.loads, open(os.path.join(T, d, f"holefill_{s}.jsonl")))})
+              print(s, "rows", len(rows[0]), len(rows[1]))
+              for k in sorted(set(rows[0]) | set(rows[1])):
+                  a, b = rows[0].get(k), rows[1].get(k)
+                  n += 1
+                  if not a or not b:
+                      print("missing", s, k, bool(a), bool(b)); continue
+                  for i, r in enumerate((a, b)):
+                      ms[i] += r.get("elapsed_ms") or 0; verdicts[i][r["verdict"]] += 1
+                  if a.get("out_sha") == b.get("out_sha") and a["verdict"] == b["verdict"] and a.get("ok") == b.get("ok"):
+                      same += 1
+                  else:
+                      print("changed", s, k, a["id"], a.get("loop_verts"), a["verdict"], "->", b["verdict"], a.get("elapsed_ms"), "->", b.get("elapsed_ms"), "|", b.get("detail"), b.get("failure_reason"))
+                  x, y = a.get("elapsed_ms") or 0, b.get("elapsed_ms") or 0
+                  if y > max(2 * x, x + 500):
+                      print("slower", s, k, a["id"], x, "->", y)
+          print("total", n, "identical", same)
+          print("fill seconds master", round(ms[0] / 1000, 1), "change", round(ms[1] / 1000, 1))
+          print("verdicts master", dict(verdicts[0])); print("verdicts change", dict(verdicts[1]))
+          PY
+          python3 -I "$RUNNER_TEMP/compare.py" "$RUNNER_TEMP" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rows-${{ matrix.shard }}
+          name: holefill-rows
           path: |
-            rows-${{ matrix.shard }}.jsonl
-            lib_sha.txt
-
-  report:
-    needs: [plan, measure]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          path: art
-          pattern: rows-*
-          merge-multiple: true
-      - name: Summary
-        run: |
-          set -o pipefail
-          python3 -I benchmarks/WindingAgreementThingi/thingi_winding.py summary art/rows-*.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: report
-          path: |
-            report.md
-            art/rows-*.jsonl
+            ${{ runner.temp }}/pr/holefill_*.jsonl
+            ${{ runner.temp }}/basedata/holefill_*.jsonl
