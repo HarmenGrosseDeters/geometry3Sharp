@@ -62,6 +62,7 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 | Quad-dominant & pure-quad remeshing | `gs.QuadRemesher`, `DPolyMesh`, `PolyMeshIO` | [Remeshing](guides/remeshing-and-deformation.md) | [QuadRemeshExample](examples/QuadRemeshExample.cs) |
 | Surface smoothing | `MeshIterativeSmooth`, `LaplacianMeshSmoother` | [Remeshing](guides/remeshing-and-deformation.md) | [SmoothingExample](examples/SmoothingExample.cs) |
 | Handle-based mesh deformation | `ArapMeshDeformer`, `BiharmonicMeshDeformer`, `LaplacianMeshDeformer` | [Remeshing](guides/remeshing-and-deformation.md) | [DeformationExample](examples/DeformationExample.cs) |
+| Skin weights for given bones | `MeshSkinWeights` | [Remeshing](guides/remeshing-and-deformation.md#skin-weights-for-bones-meshskinweights) | [SkinWeightsExample](examples/SkinWeightsExample.cs) |
 | Plane cut & cap | `MeshPlaneCut` | [Remeshing](guides/remeshing-and-deformation.md) | [PlaneCutExample](examples/PlaneCutExample.cs) |
 | Plane cut of a solid into two checked closed solids | `gs.SolidPlaneCut` | [Remeshing](guides/remeshing-and-deformation.md#cutting-a-solid-solidplanecut) | [SolidPlaneCutExample](examples/SolidPlaneCutExample.cs) |
 | Approximate convex decomposition (watertight cut parts + strictly convex hulls) | `gs.MeshConvexDecomposition`, `gs.ConvexDecompositionPiece` | [Remeshing](guides/remeshing-and-deformation.md#approximate-convex-decomposition-meshconvexdecomposition) | [ConvexDecompositionExample](examples/ConvexDecompositionExample.cs) |

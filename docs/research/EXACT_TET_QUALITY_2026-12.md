@@ -1,6 +1,6 @@
 # Exact tet meshing with quality guarantees: a quality pass that leaves the surface exact (literature study, 2026-12-12)
 
-**Status:** literature study for the owner (research track 1 of [the open work plan](../plans/open-work-plan-2026-12-12.md)). No library code, no runner run. Papers and abstracts only; TetGen (AGPL), CGAL (GPL) and the reference code of Diazzi et al. (GPL / LGPL) were not read. The numbers are from existing repo measurements ([TET_MESHING.md](../design/TET_MESHING.md) sections 12 and 16, run 48988526995 on `runs/tet-meshing`).
+**Status:** literature study for the owner (research track 1 of [the open work plan](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/plans/open-work-plan-2026-12-12.md)). No library code, no runner run. Papers and abstracts only; TetGen (AGPL), CGAL (GPL) and the reference code of Diazzi et al. (GPL / LGPL) were not read. The numbers are from existing repo measurements ([TET_MESHING.md](../design/TET_MESHING.md) sections 12 and 16, run 48988526995 on `runs/tet-meshing`).
 
 ## 1. Result in short
 

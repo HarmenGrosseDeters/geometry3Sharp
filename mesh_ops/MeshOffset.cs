@@ -847,19 +847,20 @@ namespace gs
             // the band certificate, on the scaled copy
             int unc;
             var badTriangles = (RefineUncertified && !suppressRefine) ? new List<int>() : null;
-            var coarseBad = badTriangles ?? (RepairsMissing ? new List<int>() : null);
-            double[] coarseDev = RepairsMissing ? new double[result.MaxTriangleID] : null;
+            bool parts = RepairsMissing || badTriangles != null;      // (a part of the contour may be made again)
+            var coarseBad = parts ? badTriangles ?? new List<int>() : null;
+            double[] coarseDev = parts ? new double[result.MaxTriangleID] : null;
             double dev = band_deviation(mesh, tree, result, d, tol, MaxBandSplitDepth, UseParallel, out unc, coarseBad,
                 ExtraCertifyDepth, CancelF, coarseDev);
             if (CancelF()) return fail(Status.Cancelled);
-            LocalBase localBase = RepairsMissing && dcLast != null ? new LocalBase { Coarse = result, CoarseBad = coarseBad, CoarseDev = coarseDev, CoarseFree = SelfIntersectionFree, Cells = cellsLast, Contour = (part) => contourLast(hLast, nodeValueLast, 1, part), Reversed = dcLast.ResultReversed } : null;
+            LocalBase localBase = parts && dcLast != null ? new LocalBase { Coarse = result, CoarseBad = coarseBad, CoarseDev = coarseDev, CoarseFree = SelfIntersectionFree, Cells = cellsLast, Contour = (part) => contourLast(hLast, nodeValueLast, 1, part), Reversed = dcLast.ResultReversed } : null;
             phase("band");
             List<Vector3i> region = null;
             if (badTriangles != null && unc > 0 && dev > tol && dcLast != null && NonManifoldTriangles == 0 && !CancelF()) {
                 // up to three rounds: half the cell around the uncertified triangles, then a quarter and an eighth of it around those still uncertified (and the cells of the earlier rounds)
                 for (int round = 0; round < 3 && unc > 0 && dev > tol && badTriangles.Count > 0 && !CancelF(); ++round) {
                     var nextBad = new List<int>();
-                    DMesh3 refined = refine_uncertified(dcLast, cellsLast, nodeValueLast, originLast, hLast, tree, mesh, result, badTriangles, d, tol, selfFree,
+                    DMesh3 refined = refine_uncertified(dcLast, localBase, cellsLast, nodeValueLast, originLast, hLast, tree, mesh, result, badTriangles, d, tol, selfFree,
                         2 << round, ref region, ref dev, ref unc, nextBad);
                     if (refined == null) break;
                     result = refined; selfFree = SelfIntersectionFree; badTriangles = nextBad; RefineRounds = round + 1;
@@ -980,7 +981,7 @@ namespace gs
         // (#2623) One refinement of the cells around the uncertified triangles (and the cells of an earlier round, region) at the factor F (2, 4 or 8) of the cell,
         // kept only where the band bound is lower (RefineUncertified). The fields RefinedCells, RefineFlaggedCells, NonManifoldTriangles and SelfIntersectionFree
         // describe the returned mesh; null: the first result stays. region and bad: the refined cells and the uncertified triangles of the returned mesh
-        DMesh3 refine_uncertified(DualContouring dc, List<Vector3i> cells, Func<Vector3i, double> nodeValue, Vector3d origin, double h, DMeshAABBTree3 tree,
+        DMesh3 refine_uncertified(DualContouring dc, LocalBase local, List<Vector3i> cells, Func<Vector3i, double> nodeValue, Vector3d origin, double h, DMeshAABBTree3 tree,
             DMesh3 input, DMesh3 first, List<int> bad, double d, double tol, bool firstSelfFree, int F, ref List<Vector3i> priorRegion, ref double dev, ref int unc, List<int> newBad)
         {
             var candidate = new HashSet<long>(EdgeKeyComparer.Instance);
@@ -1009,27 +1010,45 @@ namespace gs
             RefineFlaggedCells = region.Count;
             if (region.Count == 0) return null;
             Func<Vector3i, double> fine = fine_node_value(tree, nodeValue, origin, h, d, F);
+            var found = new List<Vector3i>[region.Count];
+            Action<int> cross = (i) => {
+                Vector3i c = region[i];
+                long count = 0;
+                found[i] = new List<Vector3i>();
+                crossed_fine_cells(tree, fine, origin, h, Math.Abs(d), new Vector3i(F * c.x, F * c.y, F * c.z), F, F, found[i], ref count);
+                found[i].Sort((x, y) => x.z != y.z ? x.z.CompareTo(y.z) : (x.y != y.y ? x.y.CompareTo(y.y) : x.x.CompareTo(y.x)));
+            };
+            if (UseParallel) gParallel.ForEach(Interval1i.Range(region.Count), cross);
+            else for (int i = 0; i < region.Count; ++i) cross(i);
             var fineCells = new List<Vector3i>();
-            foreach (Vector3i c in region)
-                for (int o = 0; o < F * F * F; ++o) {
-                    var fc = new Vector3i(F * c.x + (o % F), F * c.y + ((o / F) % F), F * c.z + (o / (F * F)));
-                    bool any = false, all = true;
-                    for (int q = 0; q < 8; ++q) {
-                        bool ins = fine(new Vector3i(fc.x + (q & 1), fc.y + ((q >> 1) & 1), fc.z + ((q >> 2) & 1))) > 0;
-                        any |= ins; all &= ins;
-                    }
-                    if (any && !all) fineCells.Add(fc);
-                }
+            foreach (List<Vector3i> l in found) fineCells.AddRange(l);
             RefineFineCells = fineCells.Count;
             if (CancelF()) return null;
+            int unc2 = 0;
+            double dev2 = 0;
+            RefineRejectReason = "";
+            if (local != null && ExtraCertifyDepth == 0) {      // (what the extra levels pass depends on how many triangles fail in all, the kept ones that passed only by them too)
+                // only the cells around the region are contoured and certified again: the same triangles, in another order
+                var round = new MissingRound { F = F };
+                Func<Vector3d, bool> nearby;
+                DMesh3 joined = refine_local(local, origin, h, tree, input, first, region, region, fineCells, fine, d, tol, F, ref dev2, ref unc2, new List<Vector3d>(), out nearby, round, asWhole: true);
+                if (CancelF()) { RefineRejectReason = "not closed or non-manifold"; return null; }
+                if (joined != null) {
+                    if (!(dev2 < dev || (dev2 == dev && unc2 < unc))) { RefineRejectReason = "bound not lower"; return null; }
+                    newBad.AddRange(round.Bad);
+                    dev = dev2; unc = unc2;
+                    priorRegion = region; RefinedCells = region.Count; NonManifoldTriangles = 0; SelfIntersectionFree = true;
+                    return joined;
+                }
+                if (RefineRejectReason != "") return null;      // (the contour of the whole grid has the same flat triangle)
+            }
             dc.SetRefinement(F, region, fineCells, fine);
             dc.Generate();
             DMesh3 second = dc.Mesh;
             if (CancelF()) { RefineRejectReason = "not closed or non-manifold"; return null; }
             string reject = refined_reject_reason(dc, first, second, firstSelfFree);
             if (reject != "") { RefineRejectReason = reject; return null; }
-            int unc2;
-            double dev2 = band_deviation(input, tree, second, d, tol, MaxBandSplitDepth, UseParallel, out unc2, newBad,
+            dev2 = band_deviation(input, tree, second, d, tol, MaxBandSplitDepth, UseParallel, out unc2, newBad,
                 ExtraCertifyDepth, CancelF);
             if (!(dev2 < dev || (dev2 == dev && unc2 < unc))) { RefineRejectReason = "bound not lower"; return null; }
             dev = dev2; unc = unc2;
@@ -1198,6 +1217,9 @@ namespace gs
             public double ULo, ULoSq;
             public readonly DMeshAABBTree3.TreeTraversal Trav;
             public readonly Func<double> Reach;
+            // (the first pass) the largest bound of a part of the triangle in work that stopped as failing: no other part with a bound up to it has to be split, since neither the
+            // triangle's bound (the largest of its parts) nor its failing can change. Negative infinity: not used
+            public double FailedDev = double.NegativeInfinity;
             public ExtraCertCollector Collector;
             public bool HasEvalBudget;
             public long EvalsRemaining;
@@ -1249,6 +1271,8 @@ namespace gs
 
         // the edge of a block of NearbyTriangles, in mean edges of the surface (its size changes the time only, not the result). (tests) 0: the tree alone
         internal static double NearbyBlockEdges = 4;
+        // (tests) false: a failing triangle is split to the end all the same (the time only, not the result)
+        internal static bool StopFailed = true;
         // (tests) false: never the bounds of DMeshAABBTree3.UseDirectionBoundsIfTheyPay (they change the time only; the certificate's bounds can differ slightly on
         // extremely thin needles, and stay valid)
         internal bool ThinTriangleBounds = true;
@@ -1262,8 +1286,9 @@ namespace gs
             return (tris.Length == 0) ? 0 : Math.Sqrt(2.3094 * area / tris.Length);
         }
 
+        // limitFor: surface is a part of a mesh of so many triangles, which holds all that can fail: the limit of the tightening is that of the whole mesh
         internal static double band_deviation(DMesh3 input, DMeshAABBTree3 tree, DMesh3 surface, double d, double tol, int maxDepth, bool parallel,
-            out int uncertified, List<int> badTriangles = null, int extraCertDepth = 0, Func<bool> cancelF = null, double[] perTriangle = null)
+            out int uncertified, List<int> badTriangles = null, int extraCertDepth = 0, Func<bool> cancelF = null, double[] perTriangle = null, int limitFor = 0)
         {
             int[] tris = surface.TriangleIndices().ToArray();
             double[] dev = new double[tris.Length];
@@ -1285,6 +1310,7 @@ namespace gs
                 Index3i t = surface.GetTriangle(tris[ti]);
                 Vector3d v0 = surface.GetVertex(t.a), v1 = surface.GetVertex(t.b), v2 = surface.GetVertex(t.c);
                 bool ok;
+                st.FailedDev = StopFailed ? 0 : double.NegativeInfinity;
                 dev[ti] = triangle_deviation(st, tree, v0, v1, v2, new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1),
                     d, tol, maxDepth, default(SignWitness), -2, out ok);
                 bad[ti] = !ok;
@@ -1408,7 +1434,7 @@ namespace gs
                 else if (dev[i] > nonBad) nonBad = dev[i];
             }
             order.Sort((a, b) => { int c = dev[b].CompareTo(dev[a]); return c != 0 ? c : a.CompareTo(b); });
-            int cap = 64 + tris.Length / 50;
+            int cap = 64 + Math.Max(limitFor, tris.Length) / 50;
             // (more failing triangles than the cap, and the first one beyond it as high as the highest: the cap cannot lower the maximum, nothing to do)
             if (order.Count > cap && dev[order[cap]] >= dev[order[0]]) cap = 0;
             int batch = parallel ? Math.Max(8, 4 * Environment.ProcessorCount) : 1;
@@ -1533,8 +1559,10 @@ namespace gs
             // band_deviation runs lazily) splits it TightenDepth more levels, within the depth limit, for the number only: its bound is the smaller of its
             // own and the largest of its children's (both are proven upper bounds, so is the minimum). tighten >= 0: the levels left in that mode.
             double centre = Math.Max((ExactInterval.Of(sHi) - D).Hi, (D - ExactInterval.Of(sLo)).Hi);
+            if (dev <= st.FailedDev && dev > tol) { ok = false; return dev; }
             if (dev <= tol || depth == 0 || tighten == 0 || (tighten == -2 && !(centre <= tol))) {
                 ok = dev <= tol;
+                if (!ok && st.FailedDev >= 0) st.FailedDev = Math.Max(st.FailedDev, dev);
                 if (st.Collector != null) {
                     if (ok) {
                         if (dev > st.Collector.MaxCertDev) st.Collector.MaxCertDev = dev;

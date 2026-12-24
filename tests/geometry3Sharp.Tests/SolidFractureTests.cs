@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
@@ -638,6 +638,163 @@ namespace geometry3Sharp.Tests
             f = Run(open, new[] { Vector3d.Zero });
             Assert.Equal(SolidFractureStatus.OpenInput, f.Status);
             Assert.Empty(f.Pieces);
+        }
+
+        // ---- rough break faces (#3739) ----
+
+        static SolidFracture Rough(DMesh3 solid, IReadOnlyList<Vector3d> seeds, double roughness = 0.04, double size = 0.4, int seed = 0)
+        {
+            var f = new SolidFracture(solid, seeds) { Roughness = roughness, RoughnessSize = size, RoughnessSeed = seed };
+            f.Compute();
+            return f;
+        }
+
+        static double InnerArea(SolidFracture f)
+        {
+            double area = 0;
+            foreach (var p in f.Pieces) {
+                foreach (int tid in p.Mesh.TriangleIndices()) {
+                    if (p.Mesh.GetTriangleGroup(tid) == f.InteriorGroup)
+                        area += p.Mesh.GetTriArea(tid);
+                }
+            }
+            return area;
+        }
+
+        // no piece reaches out of the solid
+        static void CheckInside(DMesh3 solid, SolidFracture f)
+        {
+            var tree = new DMeshAABBTree3(solid, true);
+            double diag = solid.GetBounds().DiagonalLength;
+            foreach (var p in f.Pieces) {
+                foreach (Vector3d q in p.Mesh.Vertices())
+                    Assert.True(tree.WindingNumber(q) > 0.5 || Math.Sqrt(NearestSqr(tree, q)) <= 1e-7 * diag, $"{q} is outside");
+            }
+        }
+
+        // a box with a hollow, and a thin plate
+        static DMesh3 RoughSolid(int kind)
+        {
+            if (kind == 2) {
+                var plate = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(.5, .5, .02)) };
+                return plate.Generate().MakeDMesh();
+            }
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            if (kind == 1) {
+                DMesh3 hollow = Box(Vector3d.Zero, 0.2);
+                hollow.ReverseOrientation();
+                MeshEditor.Append(box, hollow);
+            }
+            return box;
+        }
+
+        [Theory]
+        [InlineData(0, 0.04)]
+        [InlineData(1, 0.04)]
+        [InlineData(2, 0.04)]
+        [InlineData(0, 0.3)]     // far too rough: faces that would cross stay flatter
+        [InlineData(1, 0.3)]
+        [InlineData(2, 1.0)]     // a thin plate: no vertex goes past the other side
+        public void RoughFaces_FitAndKeepTheSurface(int kind, double roughness)
+        {
+            DMesh3 solid = RoughSolid(kind);
+            var seeds = SolidFracture.RandomSeeds(solid, 8, 3);
+            SolidFracture flat = Run(solid, seeds), f = Rough(solid, seeds, roughness);
+            CheckPieces(solid, f);
+            CheckInside(solid, f);
+            Assert.Equal(flat.Pieces.Count, f.Pieces.Count);
+            Assert.True(InnerArea(f) > (kind == 0 ? 1.05 : 1.001) * InnerArea(flat), InnerArea(f) / InnerArea(flat) + " times the flat area");
+        }
+
+        // the outline of a break on a flat side of the solid is not straight
+        [Fact]
+        public void RoughFaces_JagTheOutlineOnAFlatSide()
+        {
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            var f = Rough(box, new[] { new Vector3d(-.25, 0, 0), new Vector3d(.25, 0, 0) });
+            CheckPieces(box, f);
+            Assert.Contains(f.Pieces[0].Mesh.Vertices(), q => Math.Abs(q.z - .5) < 1e-12 && Math.Abs(q.x) > 1e-3 && Math.Abs(q.x) < .3);
+        }
+
+        // a hollow just behind a break face belongs to one piece: the rough face of the other one must not reach into it
+        [Fact]
+        public void RoughFaces_DoNotReachIntoAHollowBehindThem()
+        {
+            DMesh3 solid = Box(Vector3d.Zero, 0.5);
+            DMesh3 hollow = Box(new Vector3d(0.011, 0, 0), 0.01);
+            hollow.ReverseOrientation();
+            MeshEditor.Append(solid, hollow);
+            var f = Rough(solid, new[] { new Vector3d(-.25, 0, 0), new Vector3d(.25, 0, 0) }, 0.04);
+            CheckPieces(solid, f);
+            CheckInside(solid, f);
+        }
+
+        // a pore smaller than a triangle of the rough face: the face must not jump over it (review of #3747)
+        [Theory]
+        [InlineData(0.001, 0.2, 1.05)]
+        [InlineData(0.001, 0.2, 2)]
+        [InlineData(0.001, 0.2, 4)]
+        [InlineData(0.004, 1.0, 2)]
+        public void RoughFaces_DoNotJumpOverAPore(double radius, double size, double radii)
+        {
+            for (int place = 0; place < 10; ++place) {
+                DMesh3 solid = Box(Vector3d.Zero, 0.5);
+                var pore = new Sphere3Generator_NormalizedCube { Radius = radius, EdgeVertices = 4 }.Generate().MakeDMesh();
+                if (Volume(pore) > 0)
+                    pore.ReverseOrientation();
+                MeshTransforms.Translate(pore, new Vector3d(radii * radius, -.4 + .083 * place, .35 - .071 * place));
+                MeshEditor.Append(solid, pore);
+                var f = Rough(solid, new[] { new Vector3d(-.25, 0, 0), new Vector3d(.25, 0, 0) }, 0.03, size);
+                Assert.True(f.Status == SolidFractureStatus.Success, place + ": " + f.Error);
+                CheckPieces(solid, f);
+                CheckInside(solid, f);
+            }
+        }
+
+        [Fact]
+        public void RoughFaces_AreTheSameAgainAndChangeWithTheSeed()
+        {
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            var seeds = SolidFracture.RandomSeeds(box, 8, 3);
+            var f = Rough(box, seeds);
+            var first = Positions(f);
+            f.Compute();
+            Assert.Equal(first, Positions(f));
+            Assert.NotEqual(first, Positions(Rough(box, seeds, seed: 1)));
+        }
+
+        [Fact]
+        public void RoughFaces_AreInvariant()
+        {
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            var seeds = SolidFracture.RandomSeeds(box, 8, 3);
+            var expected = Positions(Rough(box, seeds));
+            foreach (Similarity t in Similarity.All()) {
+                var moved = new DMesh3(box);
+                foreach (int v in moved.VertexIndices())
+                    moved.SetVertex(v, t.Apply(moved.GetVertex(v)));
+                var f = Rough(moved, seeds.Select(t.Apply).ToList());
+                Assert.True(f.Status == SolidFractureStatus.Success, t + " " + f.Error);
+                if (t.IsExact) {
+                    Assert.Equal(expected, Positions(f).Select(t.Inverse).ToList());
+                } else {
+                    // the noise is fixed to the axes, so a turned solid gets other bumps; the fit does not depend on them
+                    double volume = f.Pieces.Sum(p => p.Volume) / Math.Pow(t.Scale, 3);
+                    Assert.True(Math.Abs(volume - 1) < 1e-5, t + " volume " + volume);
+                }
+            }
+        }
+
+        [Theory]
+        [InlineData(-1, 0.2)]
+        [InlineData(2, 0.2)]
+        [InlineData(double.NaN, 0.2)]
+        [InlineData(0.05, 0)]
+        [InlineData(0.05, double.PositiveInfinity)]
+        public void RoughFaces_RefuseBadSettings(double roughness, double size)
+        {
+            var f = Rough(Box(Vector3d.Zero, 0.5), new[] { new Vector3d(.1, 0, 0) }, roughness, size);
+            Assert.Equal(SolidFractureStatus.InvalidInput, f.Status);
         }
 
         static List<Vector3d> Positions(SolidFracture f) =>

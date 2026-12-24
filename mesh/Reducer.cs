@@ -260,6 +260,13 @@ namespace g3
         /// tolerance of 1e-4 of its size) was refused although it lies within the tolerance. False: the check as before
         /// </summary>
         internal bool DeviationPatchBound = true;
+        /// <summary>
+        /// (tests, benchmarks) the MaxDeviation check first asks the flat regions of the reference (TriangleDeviationBounds.PrepareFlatRegions):
+        /// a new triangle on a flat face costs a few border edges of the face instead of all reference triangles below it (#3738)
+        /// </summary>
+        internal bool DeviationFlatRegions = true;
+        /// <summary> (tests) new triangles that a flat region certified </summary>
+        internal long DeviationFlatCertified => deviationBounds == null ? 0 : deviationBounds.FlatCertified;
         /// <summary> subdivision depth for the MaxDeviation check; deeper certifies more collapses </summary>
         public int MaxDeviationDepth = 10;
         /// <summary> (internal) the MaxDeviation check of a collapse splits the triangles it certifies across threads (the answer is the same) </summary>

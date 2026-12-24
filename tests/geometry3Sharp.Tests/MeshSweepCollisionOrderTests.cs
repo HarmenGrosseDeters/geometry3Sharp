@@ -785,5 +785,240 @@ namespace geometry3Sharp.Tests
                         }
                     }
         }
+
+        // a flat blade of n parts along z
+        static DMesh3 blade(int n, double halfWidth, double length)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i <= n; ++i) {
+                m.AppendVertex(V(-halfWidth, 0, length * i / n - 0.5 * length));
+                m.AppendVertex(V(halfWidth, 0, length * i / n - 0.5 * length));
+            }
+            for (int i = 0; i < n; ++i) {
+                m.AppendTriangle(2 * i, 2 * i + 1, 2 * i + 3);
+                m.AppendTriangle(2 * i, 2 * i + 3, 2 * i + 2);
+            }
+            return m;
+        }
+
+        static void assert_same(MeshSweepCollision want, MeshSweepCollision got, string at)
+        {
+            Assert.True(want.Status == got.Status, $"{at}: {want.Status} {got.Status}");
+            Assert.Equal(want.EarliestTimeOfImpact, got.EarliestTimeOfImpact);
+            Assert.Equal(want.EarliestNearContactTime, got.EarliestNearContactTime);
+            Assert.Equal(0, want.ExactEarliestTimeOfImpact.CompareTo(got.ExactEarliestTimeOfImpact));
+            Assert.Equal(want.Contacts, got.Contacts);
+        }
+
+        // #3756: leaving out what is far from the other mesh changes no field of the result: blades, triangles on a coarse grid
+        // (step boxes that just touch, in either order of the meshes), loose vertices, holes in the ids, minimum separations
+        // (gaps of exactly that size too) and their rounding, a time limit, the exact mode, every contact
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void FarPartsLeftOut_SameResult(int mode)
+        {
+            var rnd = new Random(3756 + mode);
+            int hits = 0, free = 0, fewer = 0;
+            for (int round = 0; round < 150; ++round) {
+                DMesh3 a, b;
+                Func<Vector3d, Vector3d> move;
+                if (mode == 0) {
+                    double side = rnd.Next(3) * 0.4;
+                    Matrix3d turn = Matrix3d.AxisAngleD(V(1, 2, 3).Normalized, 30 * rnd.NextDouble());
+                    a = map(blade(8, 0.05, 1.8), x => turn * x + V(side, -0.75, 0));
+                    b = sphere(Vector3d.Zero, 0.5, 6);
+                    Vector3d d = V(0.2 * rnd.NextDouble(), 0.6 * rnd.NextDouble(), 0.1);
+                    move = x => x + d + 0.1 * V(0, x.z, 0);
+                } else {
+                    // loose triangles and vertices on a grid of 1/4 (mode 2: beside UTM-like coordinates that are not multiples of the gap)
+                    Vector3d origin = mode == 2 ? V(345678.1, 5678901.3, 87.7) : Vector3d.Zero;
+                    DMesh3 soup(int n, Vector3d at, int cells)
+                    {
+                        var m = new DMesh3();
+                        for (int i = 0; i < 3 * n; ++i) m.AppendVertex(origin + 0.25 * V(rnd.Next(cells), rnd.Next(cells), rnd.Next(cells)) + at);
+                        for (int i = 0; i < n; ++i) m.AppendTriangle(3 * i, 3 * i + 1, 3 * i + 2);
+                        for (int i = rnd.Next(3); i > 0; --i) m.AppendVertex(origin + 0.25 * V(rnd.Next(9), rnd.Next(9), rnd.Next(9)));
+                        for (int i = rnd.Next(3); i > 0; --i) m.RemoveTriangle(rnd.Next(1, n), i == 1, false);
+                        return m;
+                    }
+                    a = soup(4, 0.25 * V(rnd.Next(-3, 8), rnd.Next(-3, 8), rnd.Next(8)), 4);
+                    b = soup(14, Vector3d.Zero, 9);
+                    Vector3d d = 0.25 * V(rnd.Next(-3, 4), rnd.Next(-3, 4), rnd.Next(-1, 2));
+                    move = x => x + d;
+                }
+                Vector3d[] ea = moved(a, move), eb = moved(b, x => x);
+                double ms = round % 3 == 0 ? 0 : round % 3 == 1 ? 0.25 : 0.01 * rnd.NextDouble();
+                foreach (bool swap in new[] { false, true })
+                    foreach (int kind in new[] { 0, 1, 2 }) {
+                        MeshSweepCollision run(bool leaveOut)
+                        {
+                            var s = swap ? new MeshSweepCollision(b, eb, a, ea) : new MeshSweepCollision(a, ea, b, eb);
+                            s.LeaveOutFar = leaveOut;
+                            s.CollectAll = kind == 1;
+                            s.ExactCertification = kind == 2;
+                            s.Parallel = round % 2 == 0;
+                            s.Options = new CcdOptions { MinSeparation = kind == 2 ? 0 : ms, TimeLimit = round % 5 == 4 ? 0.5 : 1 };
+                            s.Compute();
+                            return s;
+                        }
+                        MeshSweepCollision want = run(false), got = run(true);
+                        assert_same(want, got, $"round {round} swap {swap} kind {kind}");
+                        if (want.Status == MeshSweepStatus.Collision) ++hits; else ++free;
+                        if (got.PreparedPrimitives < want.PreparedPrimitives) ++fewer;
+                    }
+            }
+            Assert.True(hits > 100 && free > 50 && fewer > 100, $"{hits} hits, {free} free, {fewer} with fewer primitives");
+        }
+
+        // a vertex without a triangle touches at the end of its way, beyond every triangle of its mesh; the meshes' boxes only touch
+        [Theory]
+        [InlineData(0.0)]
+        [InlineData(0.25)]
+        public void FarPartsLeftOut_KeepsWhatJustReaches(double ms)
+        {
+            DMesh3 plate = sphere(V(0, 0, -1.0), 0.25, 5);
+            int[] t = { plate.AppendVertex(V(-1, -1, 0)), plate.AppendVertex(V(1, -1, 0)), plate.AppendVertex(V(0, 1, 0)) };
+            plate.AppendTriangle(t[0], t[1], t[2]);
+            foreach (bool loose in new[] { false, true }) {
+                DMesh3 a = triangle(V(0, 0, loose ? 5 : 1), V(0.25, 0, 6), V(0, 0.25, 6));
+                if (loose) a.AppendVertex(V(0, 0, 1));
+                foreach (bool swap in new[] { false, true }) {
+                    // (down to a distance of exactly ms: the contact is at the end, where the boxes touch)
+                    Vector3d[] ea = moved(a, x => x - V(0, 0, 1 - ms)), eb = moved(plate, x => x);
+                    var s = swap ? new MeshSweepCollision(plate, eb, a, ea) : new MeshSweepCollision(a, ea, plate, eb);
+                    s.Options = new CcdOptions { MinSeparation = ms };
+                    Assert.Equal(MeshSweepStatus.Collision, s.Compute());
+                    Assert.InRange(s.EarliestTimeOfImpact, 0.999, 1);
+                    Assert.Contains(s.Contacts, c => c.Kind == SweepContactKind.VertexTriangle && c.FirstOfMeshA != swap && c.First == (loose ? 3 : 0));
+                    // the plate's triangle and the vertex, not the sphere under it
+                    Assert.InRange(s.PreparedPrimitives, 2, 40);
+                }
+            }
+        }
+
+        // a small sweeper prepares only what it can meet of a large part, not the part: the memory of a call does not grow with it
+        [Fact]
+        public void SmallPartAgainstLarge_PreparesLittle()
+        {
+            DMesh3 a = map(blade(8, 0.025, 0.9), x => x + V(0.24, -0.3, 0)), b = sphere(Vector3d.Zero, 0.2, 29);
+            Vector3d[] ea = moved(a, x => x + V(0, 0.25, 0)), eb = moved(b, x => x);
+            Assert.True(b.TriangleCount > 9000);
+            foreach (bool swap in new[] { false, true }) {
+                long bytes = 0;
+                for (int k = 0; k < 2; ++k) {
+                    var s = swap ? new MeshSweepCollision(b, eb, a, ea) : new MeshSweepCollision(a, ea, b, eb);
+                    s.Parallel = false;
+                    long before = GC.GetAllocatedBytesForCurrentThread();
+                    Assert.Equal(MeshSweepStatus.NoCollision, s.Compute());
+                    bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+                }
+                Assert.True(bytes < 200000, $"{bytes} bytes");       // (all of the part: 9 MB)
+            }
+        }
+
+        // the blade against the part in every frame; reuse after another way
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void SmallPartAgainstLarge_Invariance(string name)
+        {
+            Similarity sim = Similarity.ByName(name);
+            DMesh3 a = map(blade(8, 0.03125, 1), x => x + V(0.0625, -0.5, 0)), b = sphere(Vector3d.Zero, 0.25, 9);
+            foreach (double way in new[] { 0.125, 0.5 }) {
+                MeshSweepCollision run(Func<Vector3d, Vector3d> f, bool leaveOut)
+                {
+                    DMesh3 fa = map(a, f), fb = map(b, f);
+                    var s = new MeshSweepCollision(fa, moved(a, x => f(x + V(0, 0.75, 0))), fb, moved(b, f)) { LeaveOutFar = leaveOut };
+                    s.Compute();
+                    s.SetEndPositions(moved(a, x => f(x + V(0, way, 0))));
+                    s.Compute();
+                    return s;
+                }
+                MeshSweepCollision s0 = run(x => x, true), s1 = run(sim.Apply, true);
+                Assert.Equal(way < 0.2 ? MeshSweepStatus.NoCollision : MeshSweepStatus.Collision, s0.Status);
+                Assert.Equal(s0.Status, s1.Status);
+                assert_same(run(sim.Apply, false), s1, name);
+                if (way > 0.2) Assert.InRange(s1.EarliestTimeOfImpact, s0.EarliestTimeOfImpact - 1e-3, s0.EarliestTimeOfImpact + 1e-3);
+                if (sim.IsExact) {
+                    Assert.Equal(s0.EarliestTimeOfImpact, s1.EarliestTimeOfImpact);
+                    Assert.Equal(s0.Contacts.Select(c => (c.Kind, c.First, c.Second, c.Result.TimeOfImpact)), s1.Contacts.Select(c => (c.Kind, c.First, c.Second, c.Result.TimeOfImpact)));
+                }
+            }
+        }
+
+        // the gap at the end is the minimum separation up to rounding: the choice widens its boxes with the outward rounding of
+        // StepBoxesMeet, so a contact that the search over everything reports is not left out
+        [Fact]
+        public void FarPartsLeftOut_GapOfTheSeparationUpToRounding()
+        {
+            var rnd = new Random(3761);
+            int hits = 0;
+            for (int round = 0; round < 400; ++round) {
+                double z = rnd.NextDouble(), ms = rnd.NextDouble();
+                DMesh3 plate = triangle(V(-1, -1, z), V(1, -1, z), V(0, 1, z)), a = triangle(V(0, 0, 0), V(0.25, 0, 1), V(0, 0.25, 1));
+                double reach = z + ms;
+                for (int k = round % 3; k > 0; --k) reach = ExactInterval.Up(reach);
+                Vector3d[] ea = moved(a, x => x + V(0, 0, reach)), eb = moved(plate, x => x);
+                a = map(a, x => x + V(0, 0, 3));
+                foreach (bool swap in new[] { false, true }) {
+                    MeshSweepCollision run(bool leaveOut)
+                    {
+                        var s = swap ? new MeshSweepCollision(plate, eb, a, ea) : new MeshSweepCollision(a, ea, plate, eb);
+                        s.LeaveOutFar = leaveOut;
+                        s.Options = new CcdOptions { MinSeparation = ms };
+                        s.Compute();
+                        return s;
+                    }
+                    MeshSweepCollision want = run(false);
+                    assert_same(want, run(true), $"round {round} swap {swap}");
+                    if (want.Status == MeshSweepStatus.Collision) ++hits;
+                }
+            }
+            Assert.True(hits > 400, $"{hits} hits");
+        }
+
+        // the padding comes from the bounds of both meshes: beside a very large plate the solver's tolerance is far above the size
+        // of the small part, and the pairs within it are contacts, as in the search over all pairs
+        [Fact]
+        public void Padding_CoversTheLargerMesh()
+        {
+            DMesh3 a = triangle(V(0, 0, -0.1), V(0.25, 0, 0.1), V(0, 0.25, 0.1)), plates = new DMesh3();
+            foreach (double z in new[] { 0, -1.15 }) {      // (the second comes within the separation at t = 0.05)
+                int v = plates.AppendVertex(V(-1e6, -1e6, z));
+                plates.AppendVertex(V(1e6, -1e6, z));
+                plates.AppendVertex(V(0, 1e6, z));
+                plates.AppendTriangle(v, v + 1, v + 2);
+            }
+            Vector3d[] ea = moved(a, x => x - V(0, 0, 1)), eb = moved(plates, x => x);
+            foreach (bool swap in new[] { false, true }) {
+                MeshSweepCollision run(bool all)
+                {
+                    var s = swap ? new MeshSweepCollision(plates, eb, a, ea) : new MeshSweepCollision(a, ea, plates, eb);
+                    s.Options = new CcdOptions { MinSeparation = 1 };
+                    s.CollectAll = all;
+                    s.Compute();
+                    return s;
+                }
+                MeshSweepCollision first = run(false);
+                Assert.Equal(0.0, first.EarliestNearContactTime);
+                Assert.Contains(first.Contacts, c => c.Kind == SweepContactKind.VertexTriangle && c.Second == 1);
+                Assert.Equal(run(true).Contacts.Where(c => c.Result.TimeOfImpact <= 0), first.Contacts);
+            }
+        }
+
+        // an end position that is not a number or out of the solver's range, in either mesh: no answer is given
+        [Theory]
+        [InlineData(double.NaN)]
+        [InlineData(double.PositiveInfinity)]
+        [InlineData(1e302)]
+        public void BadPositionInEitherMesh_IsInvalidInput(double x)
+        {
+            DMesh3 a = triangle(V(0, 0, 0), V(1, 0, 0), V(0, 1, 0)), b = triangle(V(0, 0, 1), V(1, 0, 1), V(0, 1, 1));
+            Vector3d[] ea = moved(a, p => p), eb = moved(b, p => p);
+            eb[1].x = x;
+            Assert.Equal(MeshSweepStatus.InvalidInput, new MeshSweepCollision(a, ea, b, eb).Compute());
+            Assert.Equal(MeshSweepStatus.InvalidInput, new MeshSweepCollision(b, eb, a, ea).Compute());
+        }
     }
 }

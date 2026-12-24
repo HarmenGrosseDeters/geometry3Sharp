@@ -2,7 +2,7 @@
 # The tie-order measurement of docs/research/TET_TIE_ORDER_2026-11.md (CROSS_FIELD_TRANSFER_2026-11.md section 5.2).
 # Usage: run_tie_order.sh <TetMeshBenchmark dll> <mesh dir> <out dir> [orders = 8]
 # One process at a time: `TetMeshBenchmark tieorder <id>.stl 40 600 <floor> <orders> <trace>` for the inputs below (the meshes of
-# TET_MESHING.md 17.16 above 20 s at the floor 20, and the two meshes left below 10 degrees at the default floor). Meshes are fetched at
+# TET_MESHING.md above 20 s at the floor 20, and the two meshes left below 10 degrees at the default floor). Meshes are fetched at
 # run time (Hugging Face mirror of Thingi10K) into <mesh dir>, deleted after use, never published (a mesh already there is used and kept).
 # Floors are written as the harness prints them (10, 20, 12.5; not 10.0), or the resume check does not see the rows. Output: <out dir>/tie-order.csv (rows,
 # with a header) and <out dir>/tie-order-trace.csv. Resumable: an input with all its rows is skipped. Summary: summarize_tie_order.py.

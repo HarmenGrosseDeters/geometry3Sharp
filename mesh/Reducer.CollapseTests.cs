@@ -464,6 +464,12 @@ namespace g3
                         (t.b == v) ? newPos : mesh.GetVertex(t.b), (t.c == v) ? newPos : mesh.GetVertex(t.c)));
                 }
             }
+            // triangles over a flat face of the reference: one query each, no samples needed
+            if (DeviationFlatRegions && deviationBounds.PrepareFlatRegions(MaxDeviation)) {
+                tris.RemoveAll((t) => deviationBounds.CoveredByFlatRegion(deviationTarget, t.V0, t.V1, t.V2, MaxDeviation, MaxDeviationDepth, cache));
+                if (tris.Count == 0)
+                    return true;
+            }
             // cheap samples next: most collapses that exceed the tolerance are rejected here, before the
             // (much more expensive) certification of the whole triangles
             foreach (Triangle3d t in tris) {

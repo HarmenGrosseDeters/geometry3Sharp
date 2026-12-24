@@ -54,6 +54,16 @@ namespace g3
         /// <summary> the primitive at a leaf position </summary>
         public int Primitive(int pos) { return order[pos]; }
 
+        /// <summary> widens b to hold every primitive over the whole step </summary>
+        public void StepBounds(ref AxisAlignedBox3d b)
+        {
+            if (nodeCount == 0) return;
+            b.Contain(new Vector3d(node[0], node[1], node[2]));
+            b.Contain(new Vector3d(node[3], node[4], node[5]));
+            b.Contain(new Vector3d(node[6], node[7], node[8]));
+            b.Contain(new Vector3d(node[9], node[10], node[11]));
+        }
+
         int build(int start, int count)
         {
             int a = nodeCount++;

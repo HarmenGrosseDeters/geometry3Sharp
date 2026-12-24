@@ -54,7 +54,7 @@ namespace geometry3Sharp.Tests
                 var list = new MeshRoundingRepair.NearList();
                 list.Add(t[0], t[1], t[2], radius);
                 bool near = list.Meets(u[0], u[1], u[2]);
-                Assert.Equal(near ? 1 : 0, list.Near(u[0], u[1], u[2]).Count);
+                Assert.Equal(near, list.Near(u[0], u[1], u[2]).Any);
                 double sampled = Samples(u, 12).Min(p => Distance(p, t));
                 if (near == false)
                     Assert.True(sampled > radius);
@@ -105,7 +105,7 @@ namespace geometry3Sharp.Tests
                     around.Add(t[0], t[1], t[2], radius + bound);
                 }
                 Vector3d[] u = Triangle(r);
-                MeshRoundingRepair.NearList here = lost.Near(u[0], u[1], u[2]);
+                MeshRoundingRepair.NearPart here = lost.Near(u[0], u[1], u[2]);
                 foreach (Vector3d p in Samples(u, 8)) {
                     bool near = lost.Meets(p, p, p);
                     Assert.Equal(near, here.Meets(p, p, p));
@@ -114,6 +114,68 @@ namespace geometry3Sharp.Tests
                         Assert.True(around.MeetsWide(q, q + Any(r, 1), q + Any(r, 1)));
                 }
             }
+        }
+
+        // #3697: the list asks a tree of its boxes. Every answer is the one of asking each triangle alone, also after another Add, for a part of a triangle and with wider radii
+        [Theory]
+        [InlineData(1.0)]
+        [InlineData(1024.0)]
+        [InlineData(1.0 / 1024)]
+        public void ManyTriangles_AnswerAsEachOneAlone(double scale)
+        {
+            var r = new Random(5);
+            int near = 0, far = 0, partsNear = 0, partsFar = 0, onlyWider = 0;
+            for (int i = 0; i < 60; ++i) {
+                double radius = Math.Pow(10, -3 * r.NextDouble() - 1), size = i % 3 == 0 ? 1 : 0.1;
+                var list = new MeshRoundingRepair.NearList();
+                var alone = new List<MeshRoundingRepair.NearList>();
+                var aloneWider = new List<MeshRoundingRepair.NearList>();
+                double wider = 0.5 * radius;
+                for (int round = 0; round < 2; ++round) {
+                    for (int k = 0; k < 40; ++k) {
+                        Vector3d at = Any(r, 1);
+                        Vector3d[] t = Triangle(r).Select(p => scale * (at + size * p)).ToArray();
+                        list.Add(t[0], t[1], t[2], scale * radius);
+                        alone.Add(new MeshRoundingRepair.NearList());
+                        alone.Last().Add(t[0], t[1], t[2], scale * radius);
+                        aloneWider.Add(new MeshRoundingRepair.NearList());
+                        aloneWider.Last().Add(t[0], t[1], t[2], scale * (radius + wider));
+                    }
+                    for (int k = 0; k < 20; ++k) {
+                        Vector3d at = Any(r, 1);
+                        Vector3d[] u = Triangle(r).Select(p => scale * (at + 0.1 * p)).ToArray();
+                        bool any = alone.Any(l => l.Meets(u[0], u[1], u[2]));
+                        Assert.Equal(any, list.Meets(u[0], u[1], u[2]));
+                        Assert.Equal(alone.Any(l => l.MeetsWide(u[0], u[1], u[2])), list.MeetsWide(u[0], u[1], u[2]));
+                        MeshRoundingRepair.NearPart part = list.Near(u[0], u[1], u[2]);
+                        Assert.Equal(any, part.Any);
+                        if (any) near++; else far++;
+                        List<int> of = Enumerable.Range(0, alone.Count).Where(j => alone[j].Meets(u[0], u[1], u[2])).ToList();
+                        foreach (Vector3d p in Samples(u, 4)) {
+                            Vector3d q = (p + u[0]) / 2;
+                            part.Wider = 0;
+                            bool here = of.Any(j => alone[j].Meets(p, q, q));
+                            Assert.Equal(here, part.Meets(p, q, q));
+                            part.Wider = scale * wider;
+                            bool there = of.Any(j => aloneWider[j].Meets(p, q, q));
+                            Assert.Equal(there, part.Meets(p, q, q));
+                            // (a triangle that the whole is not near is not asked, however near the widened part is)
+                            if (there && here == false) onlyWider++;
+                            if (here) partsNear++; else partsFar++;
+                        }
+                    }
+                }
+            }
+            Assert.True(near > 50 && far > 200 && partsNear > 200 && partsFar > 200 && onlyWider > 20, near + " " + far + " " + partsNear + " " + partsFar + " " + onlyWider);
+        }
+
+        [Fact]
+        public void AnEmptyList_IsNearNothing()
+        {
+            var list = new MeshRoundingRepair.NearList();
+            Assert.False(list.Meets(Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY));
+            Assert.False(list.MeetsWide(Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY));
+            Assert.False(list.Near(Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY).Any);
         }
 
         // a needle (or a triangle) over a fan of thin triangles, one corner of which is lifted: an upper bound of the sampled distance, below the
@@ -183,11 +245,13 @@ namespace geometry3Sharp.Tests
             lost.Add(P(0.5, 1, 0), P(0, 2, 0), P(1, 2, 0), 1 - 0.5 * height);
             Assert.False(lost.Meets(P(0, 0, 0), P(1, 0, 0), P(1, 0, 0)));
             Assert.True(lost.Meets(P(0.5, height, 0), P(0.5, height, 0), P(0.5, height, 0)));
+            var around = new MeshRoundingRepair.NearList();
+            around.Add(P(0.5, 1, 0), P(0, 2, 0), P(1, 2, 0), 2);
             var surface = new MeshRoundingRepair.NearSurface();
-            surface.AddIfNear(lost.Widened(1), 0, P(-3, -3, -0.5 * limit), P(6, 0, -0.5 * limit), P(-3, 3, -0.5 * limit));
+            surface.AddIfNear(around, 0, P(-3, -3, -0.5 * limit), P(6, 0, -0.5 * limit), P(-3, 3, -0.5 * limit));
             surface.Build();
             long parts = 1 << 16;
-            Assert.InRange(surface.Distance(P(0, 0, 0), P(1, 0, 0), P(0.5, height, 0), limit / 4, limit, lost, null, ref parts), 0.5 * limit, 0.51 * limit);
+            Assert.InRange(surface.Distance(P(0, 0, 0), P(1, 0, 0), P(0.5, height, 0), limit / 4, limit, lost.Near(P(0, 0, 0), P(1, 0, 0), P(0.5, height, 0)), null, ref parts), 0.5 * limit, 0.51 * limit);
             // (the caller's list keeps its radii)
             Assert.False(lost.Meets(P(0, 0, 0), P(1, 0, 0), P(1, 0, 0)));
         }

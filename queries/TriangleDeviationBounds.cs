@@ -308,8 +308,8 @@ namespace g3
         //     nearest to x and z the point of Target above y: d(x, Target) <= |x - y| + |h(z)| <= 2 g shape + hmax
         //     (hmax is taken over the clip with all of Q', which contains E).
         // S grows from the corners' nearest triangles over shared edges, at most MaxPatchTriangles. +Infinity if
-        // the coverage cannot be shown.
-        internal double patch_bound(Vector3d p0, Vector3d p1, Vector3d p2, int n0, int n1, int n2)
+        // the coverage cannot be shown, and also as soon as a height is above limit.
+        internal double patch_bound(Vector3d p0, Vector3d p1, Vector3d p2, int n0, int n1, int n2, double limit = double.PositiveInfinity)
         {
             Vector3d e1 = p1 - p0, e2 = p2 - p0;
             Vector3d nrm = e1.Cross(e2);
@@ -327,21 +327,21 @@ namespace g3
             AxisAlignedBox2d box = new AxisAlignedBox2d(q0); box.Contain(q1); box.Contain(q2);
             box.Expand(margin);
 
-            // state of the target triangles seen: 1 = in S, 2 = rejected
-            var state = new Dictionary<int, byte>();
-            var inS = new List<int>();
-            var stack = new Stack<int>();
-            foreach (int s in new int[] { n0, n1, n2 })
-                if (s >= 0 && Target.IsTriangle(s) && state.ContainsKey(s) == false) { state[s] = 0; stack.Push(s); }
+            PatchScratch w = patchScratch ?? (patchScratch = new PatchScratch());
+            w.Begin(MaxPatchTriangles);
+            if (Target.IsTriangle(n0)) w.Push(n0);
+            if (Target.IsTriangle(n1)) w.Push(n1);
+            if (Target.IsTriangle(n2)) w.Push(n2);
             double hmax = 0, rmax = 0;
             bool hasHeight = false;
             // (PatchTouchingEdges) is the centroid of the triangle in a triangle of S?
             Vector2d centroid = (q0 + q1 + q2) / 3;
             bool centroidCovered = false;
-            var clipped = new List<Vector3d>(9);
-            var tmp = new List<Vector3d>(9);
-            while (stack.Count > 0) {
-                int tid = stack.Pop();
+            // edge_side of a point 2 margins outside of a side: beyond it nothing is within margin of the triangle, whatever the rounding (about 1e-15 of
+            // its size against 1e-9)
+            double far0 = 2 * margin * q0.Distance(q1), far1 = 2 * margin * q1.Distance(q2), far2 = 2 * margin * q2.Distance(q0);
+            while (w.StackCount > 0) {
+                int tid = w.Stack[--w.StackCount];
                 Index3i tv = Target.GetTriangle(tid);
                 Vector3d a = Target.GetVertex(tv.a) - p0, b = Target.GetVertex(tv.b) - p0, c = Target.GetVertex(tv.c) - p0;
                 // (x, y) in the plane, z = height
@@ -353,47 +353,56 @@ namespace g3
                 // the slope of the height over the projection: |gradient| = |normal (x, y)| / normal z, normal z = area2.
                 // Steep triangles, seen almost edge on, are left out: the rounding of the clipped heights grows with
                 // the slope, which the slack below covers up to MaxPatchSlope
+                if (tbox.Intersects(box) == false || !(area2 > 1e-9 * tscale * tscale))
+                    continue;
                 Vector3d tn = (tb - ta).Cross(tc - ta);
                 double slope = Math.Sqrt(tn.x * tn.x + tn.y * tn.y);
-                if (tbox.Intersects(box) == false || !(area2 > 1e-9 * tscale * tscale) || !(slope <= MaxPatchSlope * area2)) {
-                    state[tid] = 2;
+                if (!(slope <= MaxPatchSlope * area2))
                     continue;
-                }
-                state[tid] = 1;
-                inS.Add(tid);
-                rmax = Math.Max(rmax, Math.Max(a.Length, Math.Max(b.Length, c.Length)));
-                if (inS.Count > MaxPatchTriangles)
+                if (w.Count >= MaxPatchTriangles)
                     return double.PositiveInfinity;
+                w.Add(tid, ta.xy, tb.xy, tc.xy);
+                rmax = Math.Max(rmax, Math.Max(a.Length, Math.Max(b.Length, c.Length)));
                 // heights over the part of the projection inside the triangle
-                clipped.Clear(); clipped.Add(ta); clipped.Add(tb); clipped.Add(tc);
-                clip2(clipped, tmp, q0, q1); clip2(tmp, clipped, q1, q2); clip2(clipped, tmp, q2, q0);
-                foreach (Vector3d v in tmp) {
-                    hmax = Math.Max(hmax, Math.Abs(v.z));
+                double a0 = edge_side(q0, q1, ta.xy), a1 = edge_side(q1, q2, ta.xy), a2 = edge_side(q2, q0, ta.xy),
+                    b0 = edge_side(q0, q1, tb.xy), b1 = edge_side(q1, q2, tb.xy), b2 = edge_side(q2, q0, tb.xy),
+                    c0 = edge_side(q0, q1, tc.xy), c1 = edge_side(q1, q2, tc.xy), c2 = edge_side(q2, q0, tc.xy);
+                if (a0 >= 0 && a1 >= 0 && a2 >= 0 && b0 >= 0 && b1 >= 0 && b2 >= 0 && c0 >= 0 && c1 >= 0 && c2 >= 0) {
+                    // (inside: the clipping would return the triangle)
+                    hmax = Math.Max(hmax, Math.Max(Math.Abs(ta.z), Math.Max(Math.Abs(tb.z), Math.Abs(tc.z))));
                     hasHeight = true;
+                } else if (!((a0 < -far0 && b0 < -far0 && c0 < -far0) || (a1 < -far1 && b1 < -far1 && c1 < -far1) || (a2 < -far2 && b2 < -far2 && c2 < -far2))) {
+                    // (clearly beyond one side: the clipping would leave nothing)
+                    w.Poly[0] = ta; w.Poly[1] = tb; w.Poly[2] = tc;
+                    int n = clip2(w.Poly, 3, w.Tmp, q0, q1); n = clip2(w.Tmp, n, w.Poly, q1, q2); n = clip2(w.Poly, n, w.Tmp, q2, q0);
+                    for (int k = 0; k < n; ++k)
+                        hmax = Math.Max(hmax, Math.Abs(w.Tmp[k].z));
+                    hasHeight |= n > 0;
                 }
-                if (edge_side(ta.xy, tb.xy, centroid) >= 0 && edge_side(tb.xy, tc.xy, centroid) >= 0 && edge_side(tc.xy, ta.xy, centroid) >= 0)
+                if (hmax > limit)
+                    return double.PositiveInfinity;
+                if (!centroidCovered && edge_side(ta.xy, tb.xy, centroid) >= 0 && edge_side(tb.xy, tc.xy, centroid) >= 0 && edge_side(tc.xy, ta.xy, centroid) >= 0)
                     centroidCovered = true;
                 Index3i nb = Target.GetTriNeighbourTris(tid);
                 for (int k = 0; k < 3; ++k)
-                    if (nb[k] >= 0 && state.ContainsKey(nb[k]) == false) { state[nb[k]] = 0; stack.Push(nb[k]); }
+                    if (nb[k] >= 0) w.Push(nb[k]);
             }
             // (no part of the triangle over S: not covered)
             if (hasHeight == false)
                 return double.PositiveInfinity;
             // no boundary edge of S may meet the triangle (with PatchTouchingEdges: the triangle eroded by margin, point 4)
             bool touching = false;
-            foreach (int tid in inS) {
+            for (int m = 0; m < w.Count; ++m) {
+                int tid = w.InS[m];
                 Index3i tv = Target.GetTriangle(tid);
                 Index3i nb = Target.GetTriNeighbourTris(tid);
                 for (int k = 0; k < 3; ++k) {
-                    byte st;
                     // (an edge between triangles of S of inconsistent orientation counts as a boundary edge: both
                     // can lie on the same side of it)
-                    if (nb[k] >= 0 && state.TryGetValue(nb[k], out st) && st == 1 && traverses(Target.GetTriangle(nb[k]), tv[(k + 1) % 3], tv[k]))
+                    if (nb[k] >= 0 && w.Contains(nb[k]) && traverses(Target.GetTriangle(nb[k]), tv[(k + 1) % 3], tv[k]))
                         continue;
-                    Vector3d a = Target.GetVertex(tv[k]) - p0, b = Target.GetVertex(tv[(k + 1) % 3]) - p0;
-                    Vector2d sa = new Vector2d(a.Dot(ux), a.Dot(uy)), sb = new Vector2d(b.Dot(ux), b.Dot(uy));
-                    if (segment_meets_triangle(sa, sb, q0, q1, q2, margin) == false)
+                    Vector2d sa = w.Corner[3 * m + k], sb = w.Corner[3 * m + (k + 1) % 3];
+                    if (clearly_apart(sa, sb, q0, q1, q2, far0, far1, far2) || segment_meets_triangle(sa, sb, q0, q1, q2, margin) == false)
                         continue;
                     if (PatchTouchingEdges == false || centroidCovered == false
                         || !(outside_edge(q0, q1, sa, sb, margin) || outside_edge(q1, q2, sa, sb, margin) || outside_edge(q2, q0, sa, sb, margin)))
@@ -407,6 +416,74 @@ namespace g3
             double bound = hmax + 16 * MaxPatchSlope * shape * MathUtil.Epsilon * (scale + rmax + hmax);
             // (point 4: the points of the triangle outside of its eroded part)
             return touching ? bound + 2 * margin * shape : bound;
+        }
+
+        // the working memory of patch_bound, one per thread, its size by MaxPatchTriangles alone (shared by all instances: no call reads what another left)
+        [ThreadStatic] static PatchScratch patchScratch;
+        sealed class PatchScratch
+        {
+            // the triangles seen, a hash table with linear probing, at most half full: the slot holds tid and its state if it carries the stamp of the
+            // call (2 k: seen, 2 k + 1: in S)
+            int bits = 0;
+            int[] key, state;
+            int stamp = 0;
+            public int[] Stack;
+            public int StackCount;
+            /// <summary> the triangles of S in the order they were taken, and their projected corners </summary>
+            public int[] InS = new int[0];
+            public Vector2d[] Corner;
+            public int Count;
+            /// <summary> a triangle clipped by three lines: at most 6 corners, 9 where rounding bends an edge </summary>
+            public readonly Vector3d[] Poly = new Vector3d[12], Tmp = new Vector3d[12];
+
+            /// <summary> a new call with at most max triangles in S </summary>
+            public void Begin(int max)
+            {
+                if (InS.Length < max) {
+                    InS = new int[max];
+                    Corner = new Vector2d[3 * max];
+                    // (seen: the triangles of S, at most three neighbours of each, and those of the three corners)
+                    int seen = 3 * max + 3;
+                    Stack = new int[seen];
+                    while ((1 << bits) < 2 * seen) ++bits;
+                    key = new int[1 << bits]; state = new int[1 << bits];
+                    stamp = 0;
+                }
+                if (stamp > int.MaxValue - 4) {
+                    Array.Clear(state, 0, state.Length);
+                    stamp = 0;
+                }
+                stamp += 2;
+                StackCount = Count = 0;
+            }
+
+            // the slot of tid, or the free one it would get
+            int slot(int tid)
+            {
+                int k = (int)(((uint)tid * 2654435769u) >> (32 - bits));
+                while (state[k] >= stamp && key[k] != tid)
+                    k = (k + 1) & (key.Length - 1);
+                return k;
+            }
+
+            /// <summary> onto the stack, if not seen before </summary>
+            public void Push(int tid)
+            {
+                int k = slot(tid);
+                if (state[k] >= stamp)
+                    return;
+                key[k] = tid; state[k] = stamp;
+                Stack[StackCount++] = tid;
+            }
+
+            public void Add(int tid, Vector2d a, Vector2d b, Vector2d c)
+            {
+                Corner[3 * Count] = a; Corner[3 * Count + 1] = b; Corner[3 * Count + 2] = c;
+                InS[Count++] = tid;
+                state[slot(tid)] = stamp + 1;
+            }
+
+            public bool Contains(int tid) { return state[slot(tid)] == stamp + 1; }
         }
 
         // ---- the certified patch bound (#848; docs/design/CERTIFIED_PATCH_BOUND.md) ----
@@ -648,30 +725,30 @@ namespace g3
         }
 
         // does the triangle t have the edge a -> b in its order?
-        static bool traverses(Index3i t, int a, int b)
+        internal static bool traverses(Index3i t, int a, int b)
         {
             return (t.a == a && t.b == b) || (t.b == a && t.c == b) || (t.c == a && t.a == b);
         }
 
         // doubled signed area of (a, b, p): positive if p is left of a -> b
-        static double edge_side(Vector2d a, Vector2d b, Vector2d p)
+        internal static double edge_side(Vector2d a, Vector2d b, Vector2d p)
         {
             return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
         }
 
         // clip the polygon (x, y, height) to the left side of the line a -> b (Sutherland-Hodgman); the height is
         // interpolated linearly
-        static void clip2(List<Vector3d> poly, List<Vector3d> outPoly, Vector2d a, Vector2d b)
+        static int clip2(Vector3d[] poly, int n, Vector3d[] outPoly, Vector2d a, Vector2d b)
         {
-            outPoly.Clear();
-            int n = poly.Count;
+            int count = 0;
             for (int k = 0; k < n; ++k) {
-                Vector3d p = poly[k], r = poly[(k + 1) % n];
+                Vector3d p = poly[k], r = poly[k + 1 == n ? 0 : k + 1];
                 double dp = edge_side(a, b, p.xy), dr = edge_side(a, b, r.xy);
-                if (dp >= 0) outPoly.Add(p);
+                if (dp >= 0) outPoly[count++] = p;
                 if ((dp > 0 && dr < 0) || (dp < 0 && dr > 0))
-                    outPoly.Add(p + (dp / (dp - dr)) * (r - p));
+                    outPoly[count++] = p + (dp / (dp - dr)) * (r - p);
             }
+            return count;
         }
 
         // are both end points of the segment ab less than margin / 2 inside of the line pq (the inside is on its left)?
@@ -681,8 +758,18 @@ namespace g3
             return edge_side(p, q, a) < limit && edge_side(p, q, b) < limit;
         }
 
+        // a quick test that implies that segment_meets_triangle says no: both ends are clearly beyond one side (far: edge_side 2 margins outside of
+        // it), and the segment is not along the line of any side, where segment_distance can read rounding as a crossing
+        internal static bool clearly_apart(Vector2d a, Vector2d b, Vector2d q0, Vector2d q1, Vector2d q2, double far0, double far1, double far2)
+        {
+            double a0 = edge_side(q0, q1, a), a1 = edge_side(q1, q2, a), a2 = edge_side(q2, q0, a),
+                b0 = edge_side(q0, q1, b), b1 = edge_side(q1, q2, b), b2 = edge_side(q2, q0, b);
+            return ((a0 < -far0 && b0 < -far0) || (a1 < -far1 && b1 < -far1) || (a2 < -far2 && b2 < -far2))
+                && Math.Max(Math.Abs(a0), Math.Abs(b0)) > far0 && Math.Max(Math.Abs(a1), Math.Abs(b1)) > far1 && Math.Max(Math.Abs(a2), Math.Abs(b2)) > far2;
+        }
+
         // does the segment (a, b) come within margin of the closed triangle (q0, q1, q2) (counter-clockwise)?
-        static bool segment_meets_triangle(Vector2d a, Vector2d b, Vector2d q0, Vector2d q1, Vector2d q2, double margin)
+        internal static bool segment_meets_triangle(Vector2d a, Vector2d b, Vector2d q0, Vector2d q1, Vector2d q2, double margin)
         {
             // an end point inside, or the segment within margin of an edge
             if (edge_side(q0, q1, a) >= 0 && edge_side(q1, q2, a) >= 0 && edge_side(q2, q0, a) >= 0) return true;
@@ -948,6 +1035,10 @@ namespace g3
             if (query(spatial, a, eps, out root.D0, out root.N0, cache, true) > eps) return false;
             if (query(spatial, b, eps, out root.D1, out root.N1, cache, true) > eps) return false;
             if (query(spatial, c, eps, out root.D2, out root.N2, cache, true) > eps) return false;
+            // (only a triangle with a corner nearest to a flat region: a search of the tree less for the others)
+            if (OneLook && FlatFirst && (flat.RegionOf(root.N0) != null || flat.RegionOf(root.N1) != null || flat.RegionOf(root.N2) != null)
+                && CoveredByFlatRegion(spatial, a, b, c, eps, maxDepth, cache))
+                return true;
             stack.Push(root);
             if (!parallel)
                 return walk(spatial, stack, eps, maxDepth, cache, int.MaxValue, null);
@@ -981,12 +1072,112 @@ namespace g3
             return !failed;
         }
 
+        // the flat regions of Target for CoveredByFlatRegion (null: none), see PrepareFlatRegions
+        FlatRegions flat;
+        double flatEps = -1;
+        /// <summary> the flat regions of Target found for several users of the same mesh; used where their eps is the one asked for </summary>
+        internal Lazy<FlatRegions> SharedFlatRegions = null;
+        /// <summary> (tests) triangles that a flat region certified </summary>
+        internal long FlatCertified;
+
+        /// <summary>
+        /// finds the flat regions of Target (FlatRegions, #3738) for CoveredByFlatRegion with this eps, once per eps; false if there are none.
+        /// Not thread-safe
+        /// </summary>
+        internal bool PrepareFlatRegions(double eps)
+        {
+            if (flatEps == eps)
+                return flat != null;
+            flat = SharedFlatRegions != null && SharedFlatRegions.Value.Eps == eps ? SharedFlatRegions.Value : FlatRegions.For(Target, eps);
+            flatEps = eps;
+            if (flat.Count == 0) flat = null;       // (flatEps says that they were looked for)
+            return flat != null;
+        }
+
+        /// <summary>
+        /// (after PrepareFlatRegions(eps) answered true) is the triangle (a, b, c) over a flat region of Target and shown by it to be within
+        /// eps? The work is that of the border edges of the region near the triangle, not of all target triangles below it as in IsWithin.
+        /// Yes only where IsWithin with maxDepth says yes too, so asking here first changes no answer: a triangle that is within eps, but too
+        /// large for maxDepth levels to show it, is left to IsWithin. False says nothing
+        /// </summary>
+        internal bool CoveredByFlatRegion(DMeshAABBTree3 spatial, Vector3d a, Vector3d b, Vector3d c, double eps, int maxDepth, QueryCache cache)
+        {
+            double rest = subdivision_rest(a, b, c, maxDepth);
+            if (!(rest < eps))
+                return false;
+            double d; int near;
+            if (query(spatial, (a + b + c) / 3, eps, out d, out near, cache) > eps)
+                return false;
+            if (!flat.Covers(a, b, c, near, eps, rest))
+                return false;
+            System.Threading.Interlocked.Increment(ref FlatCertified);
+            return true;
+        }
+
+        // the distance that IsWithin with maxDepth levels needs beyond the largest distance d of a point of the triangle, to surely say yes: its
+        // smallest pieces are the triangle scaled by 2^-maxDepth, and UpperBound of a piece is at most d + the smaller of its middle side
+        // (from the corner between the two shorter ones) and its covering radius (the rounding of d: FlatRegions.Covers)
+        static double subdivision_rest(Vector3d a, Vector3d b, Vector3d c, int maxDepth)
+        {
+            double e01 = a.Distance(b), e12 = b.Distance(c), e20 = c.Distance(a);
+            double corner = Math.Min(Math.Max(e01, e20), Math.Min(Math.Max(e01, e12), Math.Max(e12, e20)));
+            return Math.Min(corner, covering_radius(e01, e12, e20)) / (1L << Math.Max(0, Math.Min(62, maxDepth)));
+        }
+
         long parallelHandoffs;
         /// <summary> (tests) the parallel walks that went past the warm-up and used several tasks </summary>
         internal long ParallelHandoffs => System.Threading.Interlocked.Read(ref parallelHandoffs);
 
         // the pieces a task walks in one round of the parallel walk
         internal const int ParallelRoundPieces = 128;
+
+        /// <summary>
+        /// IsWithin looks once at the target triangles below a piece (patch_bound) before it tries the bounds that lead to a split, and asks the flat regions
+        /// first (FlatFirst). The answers are those of the plain walk without PatchBound: a look accepts only what that walk surely accepts too
+        /// (subdivision_rest). For triangles larger than Target's, nearly all accepted: the Remesher's MaxDeviation (#3755)
+        /// </summary>
+        internal bool OneLook { get; private set; }
+        /// <summary> switches OneLook on, for Target as it is now. Not thread-safe </summary>
+        internal void UseOneLook()
+        {
+            OneLook = true;
+            AxisAlignedBox3d box = Target.GetBounds();
+            double farthest = Math.Max(box.Min.Abs.Max, box.Max.Abs.Max);
+            measuredRounding = box.DiagonalLength / (1 << 25) + 8 * MathUtil.Epsilon * farthest;
+        }
+        /// <summary> (with OneLook) IsWithin asks the flat regions first; PrepareFlatRegions(eps) must have answered true </summary>
+        internal bool FlatFirst = false;
+        /// <summary> (tests) pieces that one look certified </summary>
+        internal long LookCertified;
+        // a piece of a radius below this many eps is not looked at: its parts are soon small enough without it (measured, 4 of 0.5 to 8)
+        const double OneLookMinRadius = 4;
+        // the rounding of a measured distance, as in FlatRegions.Covers (2^-25 of the target's extent), and that of the corners the plain walk
+        // halves its way to (a few steps of the largest coordinate; both set by UseOneLook)
+        double measuredRounding;
+
+        // is the piece shown to be within eps, as by UpperBound(..) <= eps without PatchBound, or by one look? levels: those left below the piece
+        bool one_look(ref Item t, double eps, int levels)
+        {
+            double dmax = Math.Max(t.D0, Math.Max(t.D1, t.D2));
+            if (t.N0 == t.N1 && t.N1 == t.N2)
+                return dmax <= eps;
+            // (the bounds of UpperBound, the cheap ones first)
+            double e01 = t.P0.Distance(t.P1), e12 = t.P1.Distance(t.P2), e20 = t.P2.Distance(t.P0), radius = covering_radius(e01, e12, e20);
+            if (Math.Min(t.D0 + Math.Max(e01, e20), Math.Min(t.D1 + Math.Max(e01, e12), t.D2 + Math.Max(e12, e20))) <= eps || dmax + radius <= eps)
+                return true;
+            if (radius > OneLookMinRadius * eps && corner_triangle_size(t.N0, t.N1, t.N2) >= eps) {
+                double limit = 0.999 * eps - measuredRounding - subdivision_rest(t.P0, t.P1, t.P2, levels);
+                if (limit > 0 && patch_bound(t.P0, t.P1, t.P2, t.N0, t.N1, t.N2, limit) <= limit) {
+                    System.Threading.Interlocked.Increment(ref LookCertified);
+                    return true;
+                }
+            }
+            Corners corners = new Corners() { P0 = t.P0, P1 = t.P1, P2 = t.P2, D0 = t.D0, D1 = t.D1, D2 = t.D2, N0 = t.N0, N1 = t.N1, N2 = t.N2 };
+            List<int> cand = new List<int>(3) { t.N0 };
+            if (t.N1 != t.N0) cand.Add(t.N1);
+            if (t.N2 != t.N0 && t.N2 != t.N1) cand.Add(t.N2);
+            return polygon_bound(new List<Vector3d>(3) { t.P0, t.P1, t.P2 }, cand, 0, ref corners, eps) <= eps;
+        }
 
         // the loop of IsWithin: pops pieces until the stack is empty (true), a piece fails (false), or maxPieces pieces were taken (true,
         // the rest stays on the stack); stop(): another thread's walk has failed (the answer is then false anyway, what is returned is not used)
@@ -998,7 +1189,7 @@ namespace g3
                     return true;
                 ++taken;
                 Item t = stack.Pop();
-                if (UpperBound(t.P0, t.P1, t.P2, t.D0, t.D1, t.D2, t.N0, t.N1, t.N2, eps) <= eps)
+                if (OneLook ? one_look(ref t, eps, maxDepth - t.Depth) : UpperBound(t.P0, t.P1, t.P2, t.D0, t.D1, t.D2, t.N0, t.N1, t.N2, eps) <= eps)
                     continue;
                 if (t.Depth >= maxDepth)
                     return false;
