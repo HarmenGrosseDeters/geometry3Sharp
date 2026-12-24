@@ -104,12 +104,35 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void InsideOutParts_InEachOther_LeaveNoHole()
+        {
+            // both are solid (winding numbers -1 and -2). Only the inner one turned would leave the inner one empty
+            DMesh3 two = Reversed(Join(Box(6, 0, 0, 9, 3, 3), Box(7, 1, 1, 8, 2, 2)));
+            DMesh3 a = Join(Box(0, 0, 0, 4, 4, 4), two);
+            Assert.Equal(2, Turned.Find(a, out double volume).Count);
+            Assert.Equal(28, volume, 9);
+            AssertSolid(Run(a, Box(20, 0, 0, 21, 1, 1), Ops.Union, true), 64 + 27 + 1, 1e-9);
+            // an open one inside may as well be the rest of a hollow space: both stay
+            DMesh3 open = Box(7, 1, 1, 8, 2, 2);
+            open.RemoveTriangle(0);
+            Assert.Null(Turned.Find(Join(Box(0, 0, 0, 4, 4, 4), Reversed(Join(Box(6, 0, 0, 9, 3, 3), open))), out _));
+            // one that is left (it has a hollow space in it) and one that reaches into it: turned alone, it would cancel the other one where they overlap
+            DMesh3 shell = Reversed(Join(Box(6, 0, 0, 9, 3, 3), Reversed(Box(7, 1, 1, 8, 2, 2))));
+            DMesh3 b = Join(Box(0, 0, 0, 4, 4, 4), shell, Reversed(Box(8.5, 0.5, 0.5, 12, 1, 1)));
+            Assert.Null(Turned.Find(b, out volume));
+            Assert.Equal(0, volume);
+            SolidBooleanPipeline p = Run(b, Box(20, 0, 0, 21, 1, 1), Ops.Union, true);
+            AssertSolid(p, 64 + 26 + 3 * 0.25 + 1, 1e-9);
+        }
+
+        [Fact]
         public void OpenParts_FlatParts_AndPlainFiles_Stay()
         {
             DMesh3 open = Reversed(Foot());
             open.RemoveTriangle(0);
             Assert.Null(Turned.Find(Join(Box(0, 0, 0, 4, 4, 4), open), out _));
             Assert.Null(Turned.Find(Join(Box(0, 0, 0, 4, 4, 4), Reversed(Box(5, 0, 0, 6, 1, 0))), out _));
+            Assert.Null(Turned.Find(Join(Box(0, 0, 0, 4, 4, 4), Reversed(Box(5, 0, 0, 6, 1, 1e-12))), out _));
             Assert.Null(Turned.Find(BodyWithFoot(false), out _));
             Assert.Null(Turned.Find(Reversed(Foot()), out _));
             Assert.Null(Turned.Find(new DMesh3(), out _));
