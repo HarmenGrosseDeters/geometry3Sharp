@@ -122,6 +122,11 @@ namespace geometry3Sharp.Tests
             // (two plates, the sheet in one of them: the other is passed on the way)
             Assert.Equal(1, Share(sheet, Join(Box(Vector3d.Zero, new Vector3d(5.1, 5.1, 0.05)), Box(new Vector3d(0, 0, 0.2), new Vector3d(5.1, 5.1, 0.05)))));
             Assert.Equal(0, Share(sheet, new DMesh3()));
+            // (triangles too small to have a normal are not measured, and nothing throws)
+            DMesh3 tiny = new DMesh3(sheet), madeTiny = Box(Vector3d.Zero, new Vector3d(5.1, 5.1, 0.1));
+            MeshTransforms.Scale(tiny, Math.Pow(2, -95));
+            MeshTransforms.Scale(madeTiny, Math.Pow(2, -95));
+            Assert.Equal(0, Share(tiny, madeTiny));
 
             // a closed plate bounds a solid, however thin and whichever way it is turned. So does one with holes: only the wall behind a hole (1 % of the area) is a sheet
             foreach (double half in new[] { 0.05, 0.12 }) {

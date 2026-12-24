@@ -54,6 +54,9 @@ namespace gs
                 if (cancelF != null && (i & 63) == 0 && cancelF())
                     return;
                 Vector3d n = normals[i];
+                // (triangles too small for a normal have none)
+                if (!(n.LengthSquared > 0.5))
+                    return;
                 // (the plate first: most points have none, and the winding number costs more)
                 double front, back;
                 plate[i] = in_plate(made, points[i], n, diagonal, out front, out back)
