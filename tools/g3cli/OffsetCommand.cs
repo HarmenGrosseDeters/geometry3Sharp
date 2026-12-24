@@ -158,6 +158,10 @@ namespace g3cli
             return c;
         }
 
+        /// <summary> method mesh_offset: a point of the result can be farther from the offset distance than the tolerance (half the requested cell). The way back to an input far from
+        /// the origin adds its rounding after the triangles were counted, so the count alone does not say it </summary>
+        internal static bool BeyondTheBand(int uncertified, double deviation, double tolerance) { return uncertified > 0 || deviation > tolerance; }
+
         // method mesh_offset: gs.MeshOffset with the command's cell and node budget
         static JsonObject OffsetByMeshOffset(Args args, DMesh3 input, JsonObject inputMetrics, double distance, double cell, long maxCells, bool selfInt, List<string> warnings)
         {
@@ -208,7 +212,7 @@ namespace g3cli
             bool bandFinite = double.IsFinite(o.BandDeviation);
             if (!bandFinite)
                 warnings.Add("the band bound is not finite (a triangle bound was not finite): enclosure_claim none");
-            else if (o.UncertifiedTriangles > 0 || (!o.BandCertified && o.SurfaceComplete))
+            else if (!o.BandCertified && BeyondTheBand(o.UncertifiedTriangles, o.BandDeviation, (o.FinerCellUsed ? 1 : 0.5) * o.UsedCellSize))
             {
                 // name the options that bring most of these results within the band, as long as one is off
                 var options = new List<string>();

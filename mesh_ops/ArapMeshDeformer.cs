@@ -88,7 +88,7 @@ namespace g3
             Clean,
             /// <summary>The returned mesh intersects itself and the input does not (and no backtracking was requested).</summary>
             Intersects,
-            /// <summary>The returned mesh intersects itself, but so does the input, so the crossings are not attributed to the deformation and nothing was backtracked.</summary>
+            /// <summary>The returned mesh or the path to it intersects itself, but so does the input, so the crossings are not attributed to the deformation and nothing was backtracked.</summary>
             InputIntersects,
             /// <summary>The end pose is discretely self-intersection-free, but the continuous linear path from the start pose collides (<see cref="MeshSweepCollision"/>).</summary>
             PathIntersects

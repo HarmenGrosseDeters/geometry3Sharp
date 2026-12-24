@@ -81,7 +81,7 @@ namespace gs
                 bool taken = false;
                 modified_edges_lock.Enter(ref taken);
 
-                foreach (int eid in mesh.VtxEdgesItr(vid))
+                foreach (int eid in mesh.VtxEdgesFast(vid))
                     modified_edges.Add(eid);
 
                 modified_edges_lock.Exit();
@@ -90,7 +90,7 @@ namespace gs
 
         void queue_one_ring(int vid) {
             if ( mesh.IsVertex(vid) ) {
-                foreach (int eid in mesh.VtxEdgesItr(vid))
+                foreach (int eid in mesh.VtxEdgesFast(vid))
                     modified_edges.Add(eid);
             }
         }
@@ -353,7 +353,7 @@ namespace gs
             // Because of overhead in ProcessEdge, it is worth it to do a distance-check here
             SplitF = (edgeID, a, b, vNew) => {
                 Vector3d v = Mesh.GetVertex(vNew);
-                foreach (int eid in Mesh.VtxEdgesItr(vNew)) {
+                foreach (int eid in Mesh.VtxEdgesFast(vNew)) {
                     Index2i ev = Mesh.GetEdgeV(eid);
                     int othervid = (ev.a == vNew) ? ev.b : ev.a;
                     Vector3d other = mesh.GetVertex(othervid);
@@ -534,7 +534,7 @@ namespace gs
                     vModifiedV[vID] = true;
                     vBufferV[vID] = vSmoothed;
 
-                    foreach (int eid in mesh.VtxEdgesItr(vID)) {
+                    foreach (int eid in mesh.VtxEdgesFast(vID)) {
                         Index2i ev = Mesh.GetEdgeV(eid);
                         int othervid = (ev.a == vID) ? ev.b : ev.a;
                         Vector3d otherv = mesh.GetVertex(othervid);
@@ -588,7 +588,7 @@ namespace gs
                     vModifiedV[vID] = true;
                     vBufferV[vID] = vProjected;
 
-                    foreach (int eid in mesh.VtxEdgesItr(vID)) {
+                    foreach (int eid in mesh.VtxEdgesFast(vID)) {
                         Index2i ev = Mesh.GetEdgeV(eid);
                         int othervid = (ev.a == vID) ? ev.b : ev.a;
                         Vector3d otherv = mesh.GetVertex(othervid);
@@ -722,7 +722,7 @@ namespace gs
             gParallel.ForEachSmall(mesh.TriangleIndices(), process_triangle);
             gParallel.ForEachSmall(mesh.VertexIndices(), (vID) => {
                 Vector3d sum = Vector3d.Zero; double wsum = 0;
-                foreach (int tid in mesh.VtxTrianglesItr(vID)) {
+                foreach (int tid in mesh.VtxTrianglesFast(vID)) {
                     Index3i tv = mesh.GetTriangle(tid);
                     int j = (tv.a == vID) ? 0 : ((tv.b == vID) ? 1 : 2);
                     sum += triPositions[3 * tid + j];
@@ -760,7 +760,7 @@ namespace gs
                 vModifiedV[vID] = true;
                 vBufferV[vID] = projPos;
 
-                foreach (int eid in mesh.VtxEdgesItr(vID)) {
+                foreach (int eid in mesh.VtxEdgesFast(vID)) {
                     Index2i ev = Mesh.GetEdgeV(eid);
                     int othervid = (ev.a == vID) ? ev.b : ev.a;
                     Vector3d otherv = mesh.GetVertex(othervid);

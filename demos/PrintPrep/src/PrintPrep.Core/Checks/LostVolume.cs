@@ -108,7 +108,7 @@ public static class LostVolume
 
     // Every piece outward, but a closed piece inside a closed one of the opposite direction is a hollow space of the file and stays inward.
     // If the two cross, one of them is just inside out.
-    private static DMesh3 Outward(DMesh3 agreeing)
+    internal static DMesh3 Outward(DMesh3 agreeing)
     {
         var outward = new DMesh3(agreeing);
         var turn = new MeshRepairOrientation(outward);

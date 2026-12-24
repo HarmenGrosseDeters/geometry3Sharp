@@ -24,9 +24,9 @@ namespace g3
         public const double ProvenTolerance = 1e-6;
 
         // the work limit of the second attempt in steps (comparisons of intervals, then pairs of intervals in the check; about 0.1 us each): the largest real mesh measured
-        // (27 000 vertices) needed 4400 per vertex. With MaxWindows set, in proportion to it (the default of 256 windows per vertex is 8000 steps)
+        // (27 000 vertices) needed 4400 per vertex. Small meshes of long thin triangles need far more per vertex (up to 52 000 on one with 890), so they get at least 50 million, about 4 s (#2659). With MaxWindows set, in proportion to it (the default of 256 windows per vertex is 8000 steps)
         internal long SecondWorkPerVertex { get; set; } = 8000;
-        internal long SecondWorkLeast { get; set; } = 1000000;
+        internal long SecondWorkLeast { get; set; } = 50000000;
         internal long SecondWorkMost { get; set; } = 200000000;
         internal int SecondMostVertices { get; set; } = 1000000;                // (fewer than 200 steps per vertex are left there: the least a real mesh needed was 212; and about 8 kB of memory per vertex)
         internal bool WorkFollowsMaxWindows { get; set; } = true;               // (for the tests)
