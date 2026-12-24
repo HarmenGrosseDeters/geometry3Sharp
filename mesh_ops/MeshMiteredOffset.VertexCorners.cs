@@ -678,6 +678,12 @@ namespace gs
                 }
             }
 
+            // 7. (#2363) Every vertex of the corner lies within the envelope sqrt(3) * MiterLimit that the offset promises (the corner of three perpendicular cuts). Neither step 5 nor the cap of step
+            //    3 ensures it: a long flat tip between two nearly opposite edges, which ends before it reaches the box, is almost perpendicular to the axis of the cap. Such a tip is cut until
+            //    it ends at the limit. Every cut is at least d from the vertex, so the ball the corner has to cover is kept.
+            if (max_reach(poly, poly.CollectUsedVertexIndices()) > Math.Sqrt(3.0) * miterLimit * CutTipsTolerance && !cut_tips(poly, miterLimit, clip_corner, clipEps, outerKind))
+                return false;
+
             if (absOps != null) {
                 var ab = ConvexPolyhedron.CreateBox(B * d, trackKinds: outTriKinds != null, initialKind: outerKind);
                 for (int i = 0; i < ab.Verts.Count; ++i) ab.Verts[i] = ab.Verts[i] + vPos;
