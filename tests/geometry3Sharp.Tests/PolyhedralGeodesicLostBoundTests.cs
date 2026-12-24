@@ -111,7 +111,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(5.8270099968203221E-14, Judge(ConesA(), 0).Run.LostBound); Assert.Equal(1.5919948610488528E-11, Judge(ConesB(), 0).Run.LostBound);
         }
 
-        // a bound that a vertex got after its windows were made counts once, whether an offer or the vertex itself says so
+        // a bound that a vertex got after its windows were made adds to the loss in full: the offers are compared with what the vertex emitted, not with the raised bound
         [Fact]
         public void BoundThatRoseAfterTheEmission_IsNotTakenOffTheOffers()
         {
@@ -122,7 +122,7 @@ namespace geometry3Sharp.Tests
                     g.AroundLimit = (after, d, xi, cov) => { if (!after) foreach (int v in g.EmissionLog.Select(x => x.Vertex).Distinct()) cov[v] += plant; };
                     Assert.Equal(Ok, g.Compute(new[] { source })); lost[k] = g.LostBound;
                 }
-                Assert.True(lost[1] >= lost[0], $"{source}: {lost[0]:R} {lost[1]:R}");
+                Assert.InRange(lost[1] - lost[0], 1.9999e-9, 2.0001e-9);        // (the plant in units of the mesh)
             }
         }
 
