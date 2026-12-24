@@ -282,15 +282,21 @@ namespace g3
         {
             foreach (int tid in Mesh.TriangleIndices()) {
                 Index3i tv = Mesh.GetTriangle(tid);
-                Vector2d a = PointF(tv.a), b = PointF(tv.b), c = PointF(tv.c);
-                int s0 = AdaptivePredicates.Orient2d(a.x, a.y, b.x, b.y, p.x, p.y);
-                int s1 = AdaptivePredicates.Orient2d(b.x, b.y, c.x, c.y, p.x, p.y);
-                int s2 = AdaptivePredicates.Orient2d(c.x, c.y, a.x, a.y, p.x, p.y);
-                bool inside = (s0 >= 0 && s1 >= 0 && s2 >= 0) || (s0 <= 0 && s1 <= 0 && s2 <= 0);
-                if (inside && (s0 != 0 || s1 != 0 || s2 != 0))
+                if (InClosedTriangle(PointF(tv.a), PointF(tv.b), PointF(tv.c), p))
                     return tid;
             }
             return DMesh3.InvalidID;
+        }
+
+
+        // p inside or on the triangle, of either orientation; false for a degenerate one
+        internal static bool InClosedTriangle(Vector2d a, Vector2d b, Vector2d c, Vector2d p)
+        {
+            int s0 = AdaptivePredicates.Orient2d(a.x, a.y, b.x, b.y, p.x, p.y);
+            int s1 = AdaptivePredicates.Orient2d(b.x, b.y, c.x, c.y, p.x, p.y);
+            int s2 = AdaptivePredicates.Orient2d(c.x, c.y, a.x, a.y, p.x, p.y);
+            bool inside = (s0 >= 0 && s1 >= 0 && s2 >= 0) || (s0 <= 0 && s1 <= 0 && s2 <= 0);
+            return inside && (s0 != 0 || s1 != 0 || s2 != 0);
         }
 
 

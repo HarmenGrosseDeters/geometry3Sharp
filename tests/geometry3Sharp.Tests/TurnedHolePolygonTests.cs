@@ -14,10 +14,14 @@ namespace geometry3Sharp.Tests
         static Vector2d[] Box(double x0, double y0, double x1, double y1) =>
             new[] { new Vector2d(x0, y0), new Vector2d(x1, y0), new Vector2d(x1, y1), new Vector2d(x0, y1) };
 
+        // the other way round than the outer ring, starting at the same corner
+        static Vector2d[] HoleBox(double x0, double y0, double x1, double y1) =>
+            new[] { new Vector2d(x0, y0), new Vector2d(x0, y1), new Vector2d(x1, y1), new Vector2d(x1, y0) };
+
         static void Check(Vector2d[] outer, Vector2d[] hole, double area, double scale, string what)
         {
             var polygon = new GeneralPolygon2d(new Polygon2d(outer));
-            polygon.AddHole(new Polygon2d(hole.Reverse().ToArray()), false, false);
+            polygon.AddHole(new Polygon2d(hole), false, false);
             DMesh3 mesh = new TriangulatedPolygonGenerator { Polygon = polygon }.Generate().MakeDMesh();
             Assert.True(mesh.CheckValidity(false, FailMode.ReturnOnly), what);
             double got = mesh.TriangleIndices().Sum(t => mesh.GetTriArea(t)) / (scale * scale);
@@ -43,7 +47,7 @@ namespace geometry3Sharp.Tests
         public void SquareWithHoleOnTheDiagonal_EveryDegree()
         {
             for (int degrees = 0; degrees < 360; ++degrees)
-                Check(Box(0, 0, 4, 4).Select(Turn(degrees)).ToArray(), Box(1, 1, 2, 2).Select(Turn(degrees)).ToArray(),
+                Check(Box(0, 0, 4, 4).Select(Turn(degrees)).ToArray(), HoleBox(1, 1, 2, 2).Select(Turn(degrees)).ToArray(),
                     15, 1, $"{degrees} degrees");
         }
 
@@ -51,13 +55,28 @@ namespace geometry3Sharp.Tests
         public void RectanglesWithAlignedHoles_RandomTurns()
         {
             var random = new Random(1);
-            for (int k = 0; k < 300; ++k) {
-                int w = 4 * random.Next(1, 4), h = 4 * random.Next(1, 4);
-                int x = 1 + random.Next(0, w - 3), y = 1 + random.Next(0, h - 3), dx = random.Next(1, 3), dy = random.Next(1, 3);
+            for (int k = 0; k < 600; ++k) {
+                // the hole a unit inside a corner, so that its vertices line up with the rectangle's diagonals
+                int w = 4 * random.Next(1, 4), h = random.Next(2) == 0 ? w : 4 * random.Next(1, 4);
+                int d = random.Next(1, 3);
                 var turn = Turn(360 * random.NextDouble());
-                Check(Box(0, 0, w, h).Select(turn).ToArray(), Box(x, y, x + dx, y + dy).Select(turn).ToArray(),
-                    w * h - dx * dy, 1, $"case {k}");
+                Check(Box(0, 0, w, h).Select(turn).ToArray(), HoleBox(1, 1, 1 + d, 1 + d).Select(turn).ToArray(),
+                    w * h - d * d, 1, $"case {k}");
             }
+        }
+
+        [Fact]
+        public void PointOnAnEdgeOrACorner_IsInTheClosedTriangle()
+        {
+            Vector2d a = new Vector2d(0, 0), b = new Vector2d(4, 0), c = new Vector2d(0, 4);
+            foreach (var p in new[] { a, b, c, new Vector2d(2, 0), new Vector2d(2, 2), new Vector2d(0, 2), new Vector2d(1, 1) }) {
+                Assert.True(MeshInsertUVPolyCurve.InClosedTriangle(a, b, c, p), p.ToString());
+                Assert.True(MeshInsertUVPolyCurve.InClosedTriangle(a, c, b, p), p.ToString());
+            }
+            // one rounding step beyond the edge
+            Assert.False(MeshInsertUVPolyCurve.InClosedTriangle(a, b, c, new Vector2d(2, 2.0000000000000004)));
+            Assert.False(MeshInsertUVPolyCurve.InClosedTriangle(a, b, c, new Vector2d(2, -double.Epsilon)));
+            Assert.False(MeshInsertUVPolyCurve.InClosedTriangle(a, b, new Vector2d(2, 0), new Vector2d(1, 0)));
         }
 
         [Theory]
@@ -66,7 +85,7 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(name);
             Func<Vector2d, Vector2d> place = v => s.Apply2d(Turn(31)(v));
-            Check(Box(0, 0, 4, 4).Select(place).ToArray(), Box(1, 1, 2, 2).Select(place).ToArray(), 15, s.Scale, name);
+            Check(Box(0, 0, 4, 4).Select(place).ToArray(), HoleBox(1, 1, 2, 2).Select(place).ToArray(), 15, s.Scale, name);
         }
     }
 }
