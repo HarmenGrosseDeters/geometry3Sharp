@@ -96,6 +96,7 @@ public static class RepairPipeline
             {
                 CheckSelfIntersections = true,
                 RefuseFilledHollows = !print,
+                ChooseReadingFirst = true,
                 CancelF = () =>
                 {
                     if (cancelF != null && cancelF())
