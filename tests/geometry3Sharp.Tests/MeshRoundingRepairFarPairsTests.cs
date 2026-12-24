@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using g3;
 using gs;
 using Xunit;
@@ -78,7 +79,26 @@ namespace geometry3Sharp.Tests
             Assert.True(far.EnumeratedNeighbours >= every.EnumeratedNeighbours);
             Assert.Equal(far.ExactPairTests + far.EnumeratedNeighbours / MeshRoundingRepair.NeighbourWeight + far.ScanUnits / MeshRoundingRepair.ScanWeight, far.PairTests);
             // most of the pairs of long thin triangles askew to the axes are apart
-            Assert.True(far.ExactPairTests * 3 < every.ExactPairTests, $"{far.ExactPairTests} exact tests, {every.ExactPairTests} before");
+            Assert.True(far.ExactPairTests * 10 < every.ExactPairTests, $"{far.ExactPairTests} exact tests, {every.ExactPairTests} before");
+        }
+
+        // the axes of both triangles count, so the order of the two does not matter; no pair that has a common point is taken for apart
+        [Fact]
+        public void ThePair_InEitherOrder()
+        {
+            var rng = new Random(11);
+            var r = new MeshRoundingRepair(new DMesh3());
+            Vector3d P() => new Vector3d(rng.NextDouble(), rng.NextDouble(), rng.NextDouble());
+            int apart = 0, i = 0;
+            for (int n = 0; n < 3000; ++n) {
+                Triangle3d t = new Triangle3d(P(), P(), P()), u = new Triangle3d(P(), P(), P());
+                bool one = r.far_apart(i++, ref t, ref u);
+                Assert.Equal(one, r.far_apart(i++, ref u, ref t));
+                Assert.False(one && ExactTriangleIntersection.Intersects(ref t, ref u));
+                apart += one ? 1 : 0;
+            }
+            Assert.InRange(apart, 1000, 2900);
+            Assert.Equal(2 * apart, r.FarPairs);
         }
 
         [Fact]
@@ -121,6 +141,39 @@ namespace geometry3Sharp.Tests
             Assert.Equal(fresh.FarPairs, used.FarPairs);
             Assert.Equal(fresh.PairTests, used.PairTests);
             Assert.Equal("", Invariance.Difference(b2, b));
+        }
+
+        // the late stages (after Apply): a vertex moved alone, by star_crossings of the conflict stage and by a proposal of the joint sample. The same crossings as with every
+        // pair tested, and the sample charges each pair that is apart as a neighbour
+        [Fact]
+        public void LateStages_TheSameCrossings_AndTheirCharge()
+        {
+            DMesh3[] m = Shape("pipes");
+            MeshRoundingRepair every = Run(m, false, out DMesh3 a), far = Run(m, true, out DMesh3 b);
+            Assert.Equal("", Invariance.Difference(a, b));
+            var rng = new Random(3);
+            List<int> ids = a.VertexIndices().ToList();
+            int crossed = 0, apart = 0;
+            for (int i = 0; i < 60; ++i) {
+                int v = ids[rng.Next(ids.Count)];
+                Vector3d p = a.GetVertex(v) + 0.4 * new Vector3d(rng.NextDouble() - 0.5, rng.NextDouble() - 0.5, rng.NextDouble() - 0.5);
+                var one = new HashSet<long>();
+                var two = new HashSet<long>();
+                // (a call that ends at its first crossing leaves the axes of the first triangle, at another position)
+                far.star_crossings(v, a.GetVertex(v) + 0.3 * new Vector3d(rng.NextDouble() - 0.5, rng.NextDouble() - 0.5, rng.NextDouble() - 0.5), 0, two);
+                bool ok = every.star_crossings(v, p, int.MaxValue, one);
+                Assert.Equal(ok, far.star_crossings(v, p, int.MaxValue, two));
+                Assert.True(one.SetEquals(two));
+                crossed += one.Count;
+                long pairs = far.FarPairs, neighbours = far.EnumeratedNeighbours, tests = far.ExactPairTests, testsEvery = every.ExactPairTests;
+                var near = new[] { new KeyValuePair<int, Vector3d>(v, a.GetVertex(v) + 1e-9 * (p - a.GetVertex(v))) };
+                Assert.Equal(every.SampleForTests(near, 99, 99), far.SampleForTests(near, 99, 99));
+                Assert.Equal(far.FarPairs - pairs, far.EnumeratedNeighbours - neighbours);
+                Assert.Equal(every.ExactPairTests - testsEvery, far.ExactPairTests - tests + far.FarPairs - pairs);
+                apart += (int)(far.FarPairs - pairs);
+            }
+            Assert.True(crossed > 100, crossed.ToString());
+            Assert.True(apart > 100, apart.ToString());
         }
     }
 }

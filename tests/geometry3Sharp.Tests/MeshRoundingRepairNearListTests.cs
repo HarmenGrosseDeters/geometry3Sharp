@@ -151,5 +151,63 @@ namespace geometry3Sharp.Tests
                 Assert.InRange((1 << 16) - parts, 0, 12 * n);
             }
         }
+
+        // a needle is measured as its longest side, whichever that is; its height counts too
+        [Fact]
+        public void ANeedle_IsItsLongestSide_PlusItsHeight()
+        {
+            const double limit = 1e-4, height = 1e-12;
+            var all = new MeshRoundingRepair.NearList();
+            all.Add(Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY, 4);
+            var surface = new MeshRoundingRepair.NearSurface();
+            surface.AddIfNear(all, 0, new Vector3d(-1, -1, 0), new Vector3d(3, -1, 0), new Vector3d(-1, 3, 0));
+            surface.Build();
+            // (b is a distance of 0.8 of the limit away from the surface: a side without it does not see that)
+            Vector3d a = Vector3d.Zero, b = new Vector3d(0.7, 0, 0.8 * limit), m = 0.4 * b + new Vector3d(0, height, 0);
+            foreach (Vector3d[] t in new[] { new[] { a, b, m }, new[] { m, a, b }, new[] { b, m, a }, new[] { b, a, m }, new[] { m, b, a }, new[] { a, m, b } }) {
+                long parts = 1 << 16;
+                Assert.InRange(surface.Distance(t[0], t[1], t[2], limit / 4, limit, null, null, ref parts), 0.8 * limit, 0.8 * limit + 3 * height);
+            }
+            Vector3d c = new Vector3d(0.7, 0, 0), h = new Vector3d(0.3, 0, height);
+            long left = 1 << 16;
+            Assert.InRange(surface.Distance(Vector3d.Zero, c, h, limit / 4, limit, null, null, ref left), height, 3 * height);
+        }
+
+        // the farthest point of a needle lies inside one half of it: a slope that falls away below the needle, and a small sheet at its low end
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ANeedle_IsMeasuredOnBothHalves(bool turned)
+        {
+            const double limit = 1e-4, deep = 0.8 * limit;
+            var all = new MeshRoundingRepair.NearList();
+            all.Add(Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY, 4);
+            var surface = new MeshRoundingRepair.NearSurface();
+            Vector3d P(double x, double y, double z) => new Vector3d(turned ? 1 - x : x, y, z);
+            surface.AddIfNear(all, 0, P(-3, -3, 3 * deep), P(6, 0, -6 * deep), P(-3, 3, 3 * deep));
+            surface.AddIfNear(all, 1, P(0.9, -1, 0), P(3, 0, 0), P(0.9, 1, 0));
+            surface.Build();
+            long parts = 1 << 16;
+            Assert.InRange(surface.Distance(new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0.4, 1e-12, 0), limit / 16, limit, null, null, ref parts), 0.89 * deep, limit);
+        }
+
+        // the surface around the listed triangles is chosen by their axes alone: also a triangle that only its own axes prove apart is taken
+        [Fact]
+        public void TheSurfaceAround_IsChosenByTheListedAxes()
+        {
+            var r = new Random(5);
+            int only = 0;
+            for (int i = 0; i < 2000; ++i) {
+                Vector3d[] t = Triangle(r), u = Triangle(r);
+                var list = new MeshRoundingRepair.NearList();
+                list.Add(t[0], t[1], t[2], 0.01);
+                var surface = new MeshRoundingRepair.NearSurface();
+                surface.AddIfNear(list, 0, u[0], u[1], u[2]);
+                Assert.Equal(list.MeetsWide(u[0], u[1], u[2]) ? 1 : 0, surface.Count);
+                if (surface.Count == 1 && list.Meets(u[0], u[1], u[2]) == false)
+                    only++;
+            }
+            Assert.True(only > 50, only.ToString());
+        }
     }
 }

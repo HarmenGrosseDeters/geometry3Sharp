@@ -244,6 +244,17 @@ namespace geometry3Sharp.Tests
         [InlineData(-1)]    // the vertex leaves the other half
         public void CutBeyondTheHull_IsReported_AndTakenOnlyAsLastResort(int side)
         {
+            // (the measured drift of the rounding repair repairs them now, #2764: switched off)
+            MeshRoundingRepair.NoMeasuredDriftOnThisThread = true;
+            try {
+                CutBeyondTheHull(side);
+            } finally {
+                MeshRoundingRepair.NoMeasuredDriftOnThisThread = false;
+            }
+        }
+
+        static void CutBeyondTheHull(int side)
+        {
             DMesh3 torus = MeshConvexDecompositionReliabilityTests.Rotated(MeshConvexDecompositionTests.BuildTorus(10, 6, 1.0, 0.35), 11);
             Vector3d p = torus.GetVertex(13);
             Vector3d normal = side * (torus.GetVertex(33) - p).Cross(torus.GetVertex(52) - p).Normalized;

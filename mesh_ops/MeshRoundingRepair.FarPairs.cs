@@ -29,7 +29,7 @@ namespace g3
         }
 
         // the same for any two triangles; i names T until farOf is set back (the caller does, before each new list of triangles)
-        bool far_apart(int i, ref Triangle3d T, ref Triangle3d U)
+        internal bool far_apart(int i, ref Triangle3d T, ref Triangle3d U)
         {
             if (useFarPairs == false)
                 return false;

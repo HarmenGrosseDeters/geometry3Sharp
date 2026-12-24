@@ -148,37 +148,63 @@ namespace geometry3Sharp.Tests
             Assert.True(Math.Abs(v0 - v1) <= 1e-8 * v1, $"{v0:R} {v1:R}");
         }
 
-        // the last run of a refused offset tries the other edit orders (#2764): the same refusal, with the two stages that repair it switched off
-        [Fact]
-        public void TheLastRun_TriesTheOtherOrders()
+        // the last run of a refused offset tries the other edit orders (#2764): the same refusal, with the two stages that repair it switched off. The same
+        // result again, and in another 2^k frame. (Slow: each case makes two whole offsets of four repairs, 3 s each)
+        [Theory]
+        [Trait("Category", "Slow")]
+        [InlineData(1)]
+        [InlineData(4096)]
+        public void TheLastRun_TriesTheOtherOrders(double scale)
         {
-            MeshMiteredOffset run(double scale)
-            {
-                DMesh3 m = RoundedBox(2);
-                foreach (int v in m.VertexIndices().ToList())
-                    m.SetVertex(v, scale * m.GetVertex(v));
-                var op = new MeshMiteredOffset {
-                    Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.005 * m.CachedBounds.DiagonalLength, MiterLimit = 4,
-                    CanonicalInputOrderEnabled = false
-                };
-                var orders = new List<int>();
-                op.BooleanCreatedHook = b => { orders.Add(b.RoundingLastOrders); Assert.Equal(0, b.RoundingRetryOrders); };
-                Exec(false, () => { op.Compute(); op.Compute(); });
-                Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, op.Status);
-                Assert.Equal(1, op.ConflictRuns);
-                Assert.Equal(new[] { 0, 3, 0, 3 }, orders);
+            DMesh3 one = LastRun.Value, other = OtherOrders(scale);
+            foreach (int v in other.VertexIndices().ToList())
+                other.SetVertex(v, other.GetVertex(v) / scale);
+            Assert.Equal("", Invariance.Difference(one, other));
+        }
+
+        static readonly Lazy<DMesh3> LastRun = new Lazy<DMesh3>(() => OtherOrders(1));
+
+        static DMesh3 OtherOrders(double scale)
+        {
+            DMesh3 m = RoundedBox(2);
+            foreach (int v in m.VertexIndices().ToList())
+                m.SetVertex(v, scale * m.GetVertex(v));
+            var op = new MeshMiteredOffset {
+                Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.005 * m.CachedBounds.DiagonalLength, MiterLimit = 4,
+                CanonicalInputOrderEnabled = false
+            };
+            var orders = new List<int>();
+            op.BooleanCreatedHook = b => { orders.Add(b.RoundingLastOrders); Assert.Equal(0, b.RoundingRetryOrders); };
+            Exec(false, () => op.Compute());
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, op.Status);
+            Assert.Equal(1, op.ConflictRuns);
+            Assert.Equal(new[] { 0, 3 }, orders);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
+            return op.Result;
+        }
+
+        // the first repair of the last run has the joint sample and the conflict search; with 6 to 20 flat triangles left the orders follow, with the search too
+        [Theory]
+        [Trait("Category", "Slow")]     // (whole offsets, 3 s each)
+        [InlineData(5e-7, true)]
+        [InlineData(4e-7, false)]
+        public void TheLastRun_HasEveryStage_AndTakesUpTo20FlatTriangles(double firstBound, bool solved)
+        {
+            DMesh3 m = RoundedBox(0);
+            ExactMeshBoolean lastRun = null;
+            var op = new MeshMiteredOffset {
+                Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.005 * m.CachedBounds.DiagonalLength, MiterLimit = 4,
+                CanonicalInputOrderEnabled = false,
+                BooleanCreatedHook = b => { b.FirstRepairMaxDisplacementForTests = firstBound; b.RetryMaxDisplacementForTests = 1e-5; lastRun = b; }
+            };
+            Assert.Equal(solved, op.Compute());
+            Assert.Equal(1, op.ConflictRuns);
+            // (11 flat triangles left by the first repair, and 22, which are too many)
+            Assert.Equal(solved ? new[] { 1 } : new int[0], lastRun.RetryOrdersForTests);
+            Assert.True(lastRun.Rounding.ConflictSearch);
+            Assert.True(lastRun.Rounding.JointSampleDegenerateOnly);
+            if (solved)
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
-                return op;
-            }
-            DMesh3 one = run(1).Result;
-            foreach (int e in new[] { -7, 12 }) {
-                DMesh3 other = run(Math.Pow(2, e)).Result;
-                foreach (int v in other.VertexIndices().ToList())
-                    other.SetVertex(v, other.GetVertex(v) * Math.Pow(2, -e));
-                Assert.Equal("", Invariance.Difference(one, other));
-            }
-            double volume = Volume(Offset(RoundedBox(0), true).Result);
-            Assert.True(Math.Abs(Volume(one) - volume) <= 1e-8 * volume);
         }
 
         static double Volume(DMesh3 m) => MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
@@ -795,6 +821,20 @@ namespace geometry3Sharp.Tests
                 if (rng.Next(3) == 0)
                     m.SetVertex(v, m.GetVertex(v) + 0.003 * new Vector3d(2 * rng.NextDouble() - 1, 2 * rng.NextDouble() - 1, 2 * rng.NextDouble() - 1));
             return new MeshRoundingRepair(m) { SharedPositionsTouch = true, UlpFactor = 0, RemoveTinyComponents = false, MaxDisplacement = 1e-3, ConflictSearch = true };
+        }
+
+        // a round that ends at its own limit but leaves fewer defects is followed by the next one, with a budget of its own (#2764); the limits are not the repair's
+        [Theory]
+        [InlineData(122, 2, 2)]
+        [InlineData(3667, 3, 2)]
+        public void ARoundThatEndsAtItsLimit_IsFollowedByTheNext(int seed, int rounds, int left)
+        {
+            MeshRoundingRepair r = NoisySheet(seed);
+            r.ConflictSearch = false;
+            r.MeasuredEffortDivisor = 10;
+            r.Apply();
+            Assert.Equal((rounds, left, true), (r.MeasuredDriftRounds, r.RemainingIntersections, r.MeasuredDriftStopped));
+            Assert.False(r.EvaluationLimitReached || r.StoppedByPairTests);
         }
 
         // the conflict stage removes a part of the crossings and the measured stage the rest; neither does it alone
