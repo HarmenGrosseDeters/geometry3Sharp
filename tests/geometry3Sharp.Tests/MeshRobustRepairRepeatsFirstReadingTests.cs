@@ -87,6 +87,57 @@ namespace geometry3Sharp.Tests
                 }
         }
 
+        /// <summary> the same in MeshAutoRepair, and where a Boolean closes its input with it </summary>
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ASurfaceWithDoubledTriangles_ComesBackBitForBit_FromMeshAutoRepair(string frame)
+        {
+            foreach (double slope in new[] { 0.5, 0.0 })
+                foreach (int seed in new[] { 4, 11 }) {
+                    var rnd = new Random(seed);
+                    DMesh3 good = Invariance.Transformed(Block(6, slope, rnd), Similarity.ByName(frame)), input = WithCopies(good, 8, rnd);
+                    var pipeline = new SolidBooleanPipeline(new[] { input }, ExactMeshBoolean.Operations.Union) { InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair };
+                    Assert.True(pipeline.Compute(), pipeline.Error);
+                    Assert.Equal("MeshAutoRepair", Assert.Single(pipeline.Report.RepairedInputs).Method);
+                    Assert.True(Farthest(good, pipeline.Result) <= 1e-7 * good.GetBounds().DiagonalLength);     // (the distance query itself is good to about 1e-8)
+                    // (twice on one instance)
+                    var repair = new MeshAutoRepair(new DMesh3(input));
+                    for (int k = 0; k < 2; ++k) {
+                        Assert.True(repair.Apply());
+                        Assert.Equal(Surface(good), Surface(repair.Mesh));
+                        repair.Mesh = new DMesh3(input);
+                    }
+                }
+        }
+
+        // the largest distance of a corner or a middle of a triangle of a from b
+        static double Farthest(DMesh3 a, DMesh3 b)
+        {
+            var tree = new DMeshAABBTree3(b, true);
+            double far = 0;
+            foreach (int t in a.TriangleIndices()) {
+                Vector3d p = Vector3d.Zero, q = Vector3d.Zero, r = Vector3d.Zero;
+                a.GetTriVertices(t, ref p, ref q, ref r);
+                foreach (Vector3d x in new[] { p, 0.5 * (p + q), 0.5 * (q + r), 0.5 * (r + p), (p + q + r) / 3 })
+                    far = Math.Max(far, Math.Sqrt(MeshQueries.TriangleDistance(b, tree.FindNearestTriangle(x), x).GetSquared()));
+            }
+            return far;
+        }
+
+        /// <summary> two boxes that share a face, both with its triangles, and a gap beside it: MeshAutoRepair leaves the face to both, so each closes with its own </summary>
+        [Fact]
+        public void ACommonFaceBesideAGap_StaysInMeshAutoRepair()
+        {
+            for (int gap = 0; gap < 12; ++gap) {
+                DMesh3 m = BoxesWithOneCommonFace(3, -1, -3);
+                m.RemoveTriangle(m.TriangleIndices().Where(t => m.GetTriCentroid(t).x == 1).ElementAt(gap));
+                var repair = new MeshAutoRepair(m);
+                Assert.True(repair.Apply());
+                Assert.True(repair.Mesh.IsClosed());
+                Assert.Equal(24.0, Invariance.Volume(repair.Mesh), 6);
+            }
+        }
+
         // boxes from (-1, -1, low) to (1, 1, 1): all have the face z = 1
         static DMesh3 BoxesWithOneCommonFace(int cells, params double[] low)
         {
