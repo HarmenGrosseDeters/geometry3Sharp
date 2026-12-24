@@ -133,6 +133,33 @@ namespace geometry3Sharp.Tests
             Assert.True(yes > 1000 && gaveUp > 500, $"{yes} {gaveUp}");
         }
 
+        /// <summary> tolerances near the rounding of a measured distance (2^-26 of the size): the regions keep room for it, so a yes is still one of the subdivision </summary>
+        [Fact]
+        public void Covered_TinyTolerances()
+        {
+            var rnd = new Random(37540);
+            int yes = 0;
+            for (int scene = 0; scene < 30; ++scene) {
+                DMesh3 m = Grid(10, (i, j) => 0, (i, j) => false);
+                Matrix3d turn = Matrix3d.AxisAngleD(new Vector3d(rnd.NextDouble(), rnd.NextDouble(), 1).Normalized, 360 * rnd.NextDouble());
+                foreach (int v in m.VertexIndices().ToList()) m.SetVertex(v, turn * (2 * m.GetVertex(v)));
+                double eps = 20 * Math.Pow(2, -26 + 4 * rnd.NextDouble());
+                var tree = new DMeshAABBTree3(m, true);
+                var bounds = new TriangleDeviationBounds(m);
+                if (!bounds.PrepareFlatRegions(eps)) continue;
+                for (int q = 0; q < 400; ++q) {
+                    double size = eps * Math.Pow(10, 3 * rnd.NextDouble()), h = eps * (q % 2 == 0 ? 0.99 + 0.01 * rnd.NextDouble() : rnd.NextDouble());
+                    Vector3d o = new Vector3d(1 + 18 * rnd.NextDouble(), 1 + 18 * rnd.NextDouble(), h);
+                    Vector3d point() { return turn * (o + new Vector3d(size * rnd.NextDouble(), size * rnd.NextDouble(), 0)); }
+                    Vector3d a = point(), b = point(), c = point();
+                    if (!bounds.CoveredByFlatRegion(tree, a, b, c, eps, 22, null)) continue;
+                    ++yes;
+                    Assert.True(bounds.IsWithin(tree, a, b, c, eps, 22), $"scene {scene}, triangle {q}");
+                }
+            }
+            Assert.True(yes > 200, $"{yes}");
+        }
+
         /// <summary> the similarity images of a box: the scales 2^k give the same mesh bit for bit, all give a closed one of the same size </summary>
         [Fact]
         public void Reduction_Similarities()
