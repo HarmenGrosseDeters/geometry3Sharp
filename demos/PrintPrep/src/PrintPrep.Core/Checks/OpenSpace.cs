@@ -13,6 +13,7 @@ public sealed class OpenSpace
     private const int Cells = 96, Reach = 2, SkyPlaces = 2000, SkyRays = 64, DarkRays = 1024;
     // (in a mixed order, so that an open place is known after a few)
     private static readonly Vector3d[] DarkWays = [.. VisibleSurface.Sphere(DarkRays).Select((d, i) => (d, i)).OrderBy(x => x.i * 389 % DarkRays).Select(x => x.d)];
+    private static readonly Vector3d[] Around = VisibleSurface.Sphere(32), Ways = VisibleSurface.Sphere(SkyRays);
 
     /// <summary>In the corners of a vase 0.009 of all directions lead outside.</summary>
     private const double MinPlaceSky = 0.003;
@@ -103,18 +104,30 @@ public sealed class OpenSpace
         }
     }
 
-    /// <summary>Is the place closed in: does less than 0.3 % of all directions lead outside? True for most places in a body with a small hole, whatever the hole leads into.</summary>
+    /// <summary>
+    /// Is the place closed in: does less than 0.3 % of all directions lead outside, from the place and from its surroundings? True for most places in a body with a small hole, whatever the hole
+    /// leads into. Under a closed shelf in an open body a place sees no sky either, but its surroundings do. (Surroundings: half way to what the place sees.)
+    /// </summary>
     public bool IsDark(Vector3d place)
     {
         int free = 0;
         foreach (Vector3d d in DarkWays)
             if (surface.FindNearestHitTriangle(new Ray3d(place, d)) == DMesh3.InvalidID && ++free >= MinPlaceSky * DarkRays) return false;
+        free = 0;
+        foreach (Vector3d d in Around)
+        {
+            var ray = new Ray3d(place, d);
+            int hit = surface.FindNearestHitTriangle(ray);
+            if (hit == DMesh3.InvalidID) continue;
+            Vector3d near = place + 0.5 * MeshQueries.TriangleIntersection(surface.Mesh, hit, ray).RayParameter * d;
+            foreach (Vector3d e in Ways)
+                if (surface.FindNearestHitTriangle(new Ray3d(near, e)) == DMesh3.InvalidID && ++free >= MinPlaceSky * Around.Length * Ways.Length) return false;
+        }
         return true;
     }
 
     private double Sky(List<Vector3d> places)
     {
-        Vector3d[] ways = VisibleSurface.Sphere(SkyRays);
         var free = new int[Math.Min(places.Count, SkyPlaces)];
         var rnd = new Random(1);        // (even steps through the grid would fall on a few of its planes)
         int[] some = Array.ConvertAll(free, _ => rnd.Next(places.Count));
@@ -122,10 +135,10 @@ public sealed class OpenSpace
         Parallel.For(0, free.Length, i =>
         {
             Vector3d p = places[some[i]];
-            foreach (Vector3d d in ways)
+            foreach (Vector3d d in Ways)
                 if (surface.FindNearestHitTriangle(new Ray3d(p, d)) == DMesh3.InvalidID) free[i]++;
         });
-        return free.Sum() / (double)(free.Length * ways.Length);
+        return free.Sum() / (double)(free.Length * SkyRays);
     }
 
     // from the border inward, the widest way first: each node gets the widest of the narrowest places.

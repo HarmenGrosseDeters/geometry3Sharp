@@ -32,7 +32,7 @@ namespace g3
     /// So the pieces do not overlap, leave no gap, and two neighbouring pieces have the same triangles on their common
     /// surface, bit for bit. A cell that cuts the solid in several parts gives several pieces.
     /// </summary>
-    public sealed class SolidFracture
+    public sealed partial class SolidFracture
     {
         /// <summary>One piece.</summary>
         public sealed class Piece
@@ -71,6 +71,22 @@ namespace g3
         /// neighbour it shares the largest area with, so that the result has no crumbs. 0 keeps every piece. Default 0.01.
         /// </summary>
         public double MinPieceFraction = 0.01;
+
+        /// <summary>
+        /// How far the break faces leave the flat faces between the cells, as a fraction of the solid's diagonal (at most
+        /// about twice this). 0, the default, keeps them flat. After the cut, the break faces are split into triangles with
+        /// edges of at most a sixth of <see cref="RoughnessSize"/> and moved by a noise that depends only on the position, so
+        /// both pieces at a face still have the same triangles. Vertices on the solid's surface only move within a flat part
+        /// of it, so the surface stays where it was, and no vertex moves farther than half its distance from the surface.
+        /// Where rough faces would cross each other they stay flatter.
+        /// </summary>
+        public double Roughness = 0;
+
+        /// <summary>The size of the bumps of rough break faces, as a fraction of the solid's diagonal. Default 0.2.</summary>
+        public double RoughnessSize = 0.2;
+
+        /// <summary>Picks the noise of rough break faces.</summary>
+        public int RoughnessSeed = 0;
 
         /// <summary>
         /// Triangle group of the new (inner) surfaces, for a second material. Triangles on the solid's surface keep the
@@ -241,6 +257,8 @@ namespace g3
                 return fail(SolidFractureStatus.InvalidInput, "there are no seeds");
             if (!(MinPieceFraction >= 0) || double.IsInfinity(MinPieceFraction))
                 return fail(SolidFractureStatus.InvalidInput, "MinPieceFraction must be finite and >= 0");
+            if (!(Roughness >= 0 && Roughness <= 1) || !(RoughnessSize >= 0.01 && RoughnessSize <= 100))
+                return fail(SolidFractureStatus.InvalidInput, "Roughness must be in [0, 1] and RoughnessSize in [0.01, 100]");
             // without the vertices that no triangle uses (triangle ids stay)
             DMesh3 solid = Solid;
             foreach (int vid in Solid.VertexIndices()) {
@@ -371,6 +389,8 @@ namespace g3
             merge_small(soups, MinPieceFraction * total_volume(soups) / Seeds.Count);
             if (Cancellation.IsCancellationRequested)
                 return fail(SolidFractureStatus.Cancelled, "cancelled");
+            if (Roughness > 0 && !roughen(solid, solidBox, soups))
+                return false;
             if (!output(soups))
                 return false;
             InteriorGroup = interior;

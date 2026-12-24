@@ -13,7 +13,7 @@ namespace g3.Examples
             }.Generate().MakeDMesh();
 
             var seeds = SolidFracture.ImpactSeeds(box, new Vector3d(1, 0, 0), 3.0, 30, 1);
-            var fracture = new SolidFracture(box, seeds);
+            var fracture = new SolidFracture(box, seeds) { Roughness = 0.03, RoughnessSize = 0.2 };
             fracture.Compute();
             // fracture.Pieces[i].Mesh is closed; triangles of group fracture.InteriorGroup are the new surfaces
             return fracture;

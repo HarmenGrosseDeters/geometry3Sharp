@@ -77,6 +77,8 @@ namespace gs
             double filledShare = double.NaN;
             if (ok && wrapped == false && (wrapInput == InputWraps.SurfaceFilesAndFailures || wrapInput == InputWraps.GridFilledSpaces))
                 wrap_filled_space(given, out filledShare);
+            if (ExactKeptOnLoss && filledOpenSpace)
+                ResultLosses |= Losses.OpenSpaceFilled;
             if (MeasureAddedSurface && ResultPath != ResultPaths.None && CancelF() == false) {
                 AddedSurfaceShare = added_surface_share(given, Mesh, AddedSurfaceTolerance * MeshRepairMetrics.TriangleBounds(given).DiagonalLength);
                 end_phase("added_surface");
