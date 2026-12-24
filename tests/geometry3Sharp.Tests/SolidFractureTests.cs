@@ -451,6 +451,32 @@ namespace geometry3Sharp.Tests
             Assert.False(Run(box, SolidFracture.RandomSeeds(box, 200, 1)).Joined);
         }
 
+        // joined cells that touch a cavity's tip: the seeds are moved, and moved seeds keep their cells as computed. Only
+        // where that fails too are the moved cells joined
+        [Theory]
+        [InlineData(9, -1, 2, 1, false)]
+        [InlineData(11, -2, 4, 5, true)]
+        public void SeedsOnACircle_ThroughTheTipOfACavity_AreMoved(int n, double x, double y, double z, bool joined)
+        {
+            DMesh3 solid = Box(Vector3d.Zero, 0.5);
+            var hole = new DMesh3();
+            foreach (Vector3d v in new[] { new Vector3d(.2, 0, 0), new Vector3d(0, 0, 0), new Vector3d(.1, .1, 0),
+                new Vector3d(.1, -.1, 0), new Vector3d(.1, 0, .1), new Vector3d(.1, 0, -.1) })
+                hole.AppendVertex(v);
+            foreach (var t in new[] { new Index3i(2, 0, 4), new Index3i(1, 2, 4), new Index3i(3, 1, 4), new Index3i(0, 3, 4),
+                new Index3i(0, 2, 5), new Index3i(2, 1, 5), new Index3i(1, 3, 5), new Index3i(3, 0, 5) })
+                hole.AppendTriangle(t);
+            MeshEditor.Append(solid, hole);
+            Vector3d axis = new Vector3d(x, y, z).Normalized, u = axis.UnitCross(new Vector3d(0, .1, 1)), w = axis.Cross(u);
+            var seeds = Enumerable.Range(0, n).Select(i =>
+                .3 * (Math.Cos(2 * Math.PI * i / n) * u + Math.Sin(2 * Math.PI * i / n) * w)).ToList();
+            var f = Run(solid, seeds, 0);
+            CheckPieces(solid, f, 1e-5, 1e-5);
+            Assert.True(f.SeedsMoved);
+            Assert.Equal(joined, f.Joined);
+            Assert.Equal(n, f.Pieces.Count);
+        }
+
         // with a little more noise some corners stay just beyond the reach: the slivers have a width, and joining only
         // part of them left the split running for minutes. The seeds are moved instead
         [Fact]
@@ -465,7 +491,7 @@ namespace geometry3Sharp.Tests
             DMesh3 box = Box(Vector3d.Zero, 0.5);
             var f = Run(box, seeds);
             CheckPieces(box, f, 1e-5, 1e-5);
-            Assert.False(f.Joined);
+            Assert.False(f.JoinedAsGiven);
             Assert.True(f.SeedsMoved);
             Assert.Equal(24, f.Pieces.Count);
         }

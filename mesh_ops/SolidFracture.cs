@@ -205,21 +205,30 @@ namespace g3
         public bool Compute()
         {
             SeedsMoved = false;
-            Joined = false;
-            for (int attempt = 0; ; ++attempt) {
-                if (compute(attempt))
-                    return true;
-                if (Status != SolidFractureStatus.PartitionFailed || attempt == 2)
-                    return false;
+            JoinedAsGiven = false;
+            bool done = compute(0, false);
+            JoinedAsGiven = Joined;
+            if (done)
+                return true;
+            // moved seeds keep their cells; if that fails and the seeds as given were joined, the moved ones are joined too,
+            // at their corners within 1e-9 of an edge
+            for (int k = 0; k < (JoinedAsGiven ? 4 : 2) && Status == SolidFractureStatus.PartitionFailed; ++k) {
                 SeedsMoved = true;
+                if (compute(1 + k % 2, k >= 2))
+                    return true;
             }
+            return false;
         }
 
-        /// <summary>Cell corners of the last Compute() that lie on other cell edges were joined to them before the split.</summary>
+        /// <summary>The last attempt of the last Compute() joined cell corners that lie on other cell edges to them before the split.</summary>
         internal bool Joined { get; private set; }
 
-        bool compute(int attempt)
+        /// <summary>The first attempt of the last Compute(), with the seeds as given, joined cell corners.</summary>
+        internal bool JoinedAsGiven { get; private set; }
+
+        bool compute(int attempt, bool join)
         {
+            Joined = join;
             Status = SolidFractureStatus.NotComputed;
             Error = null;
             Pieces = new Piece[0];
