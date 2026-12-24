@@ -406,19 +406,25 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void ARepairThatLosesSurface_IsReplacedByTheWrap()
+        public void ARepairThatLosesSurface_IsNoFileOfSurfaces()
         {
             DMesh3 house = House();
-            MeshRobustRepair off = Failures(house, MeshRobustRepair.InputWraps.None), files = Failures(house, MeshRobustRepair.InputWraps.SurfaceFiles), on = Failures(house);
-            on.MeasureLostArea = on.MeasureAddedSurface = true;
-            Assert.True(off.Apply() && files.Apply() && on.Apply());
+            MeshRobustRepair off = Failures(house, MeshRobustRepair.InputWraps.None), files = Failures(house, MeshRobustRepair.InputWraps.SurfaceFiles);
+            Assert.True(off.Apply() && files.Apply());
             Assert.Equal(MeshRobustRepair.Losses.OpenSurface, off.ResultLosses);
             Assert.InRange(off.LostSurfaceShare, 0.01, 0.1);
             Assert.Equal("", off.InputWrapReason);
-            // (the walls are solid, so it is no file of surfaces)
+            // (the walls are solid)
             Assert.Equal(Bits(off.Mesh), Bits(files.Mesh));
             Assert.Equal(off.ResultLosses, files.ResultLosses);
+        }
 
+        [Fact]
+        public void ARepairThatLosesSurface_IsReplacedByTheWrap()
+        {
+            MeshRobustRepair on = Failures(House());
+            on.MeasureLostArea = on.MeasureAddedSurface = true;
+            Assert.True(on.Apply());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
             Assert.Equal(MeshRobustRepair.InputWrapLostSurface, on.InputWrapReason);
             Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses);
@@ -556,16 +562,16 @@ namespace geometry3Sharp.Tests
             Assert.True(replaced && refused);
         }
 
-        [Fact]
-        public void ACleanRepair_StaysAsItIs()
+        [Theory]
+        [MemberData(nameof(Solids), DisableDiscoveryEnumeration = true)]
+        public void ACleanRepair_StaysAsItIs(string name, DMesh3 m)
         {
-            foreach (object[] solid in Solids()) {
-                MeshRobustRepair off = Failures((DMesh3)solid[1], MeshRobustRepair.InputWraps.None), on = Failures((DMesh3)solid[1]);
-                Assert.True(off.Apply() && on.Apply());
-                Assert.Equal(off.ResultLosses == MeshRobustRepair.Losses.None, on.InputWrapReason == "");
-                if (off.ResultLosses == MeshRobustRepair.Losses.None)
-                    Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
-            }
+            Assert.NotEqual("", name);
+            MeshRobustRepair off = Failures(m, MeshRobustRepair.InputWraps.None), on = Failures(m);
+            Assert.True(off.Apply() && on.Apply());
+            Assert.Equal(off.ResultLosses == MeshRobustRepair.Losses.None, on.InputWrapReason == "");
+            if (off.ResultLosses == MeshRobustRepair.Losses.None)
+                Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
         }
 
         [Fact]

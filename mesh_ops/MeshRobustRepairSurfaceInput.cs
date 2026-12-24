@@ -25,8 +25,8 @@ namespace gs
         /// A repair that ends clean and unmarked stays, bit for bit, as does the outcome where the wrap is not clean, or where the parts lie so far apart that alpha, a share of the whole scene, is
         /// large against them. A cancelled repair is not wrapped.
         /// Of the settings of the alpha wrap fallback only SimplifyAlphaWrap, WrapMaxThreads and the budget (WrapMaxEstimatedTriangles) apply. Filled hollow spaces are not counted (HollowSpacesFilled 0), and
-        /// ResultVolumeIoU is NaN. Time of the wrap (4 cores, busy machine): 8 to 23 s on six of eight web files (1,000 to 710,000 triangles),
-        /// 80 and 163 s on two with 455,000 and 870,000; the simplification takes 3 to 9 s more.
+        /// ResultVolumeIoU is NaN. Time of the wrap (4 cores): 4 to 15 s on web files of 455,000 to 870,000
+        /// triangles, up to 23 s on a busy machine; the simplification takes 3 to 9 s more.
         /// </summary>
         public InputWraps WrapInput = InputWraps.None;
         /// <summary> WrapInput: why the result is a wrap of the file as given: InputWrapSurfaceFile, InputWrapLostSurface, or the ResultReason of the refused repair. "" if it is none </summary>
@@ -84,6 +84,8 @@ namespace gs
         // the wrap of a mesh as it is, simplified and checked, in an instance of its own. null: too coarse for its parts, not clean, or cancelled
         MeshRobustRepair wrap_as_given(DMesh3 given)
         {
+            // (the timer still runs from the last phase of this instance: the repair before may have run in copies, whose time is not the wrap's)
+            phase_timer.Restart();
             double diagonal = MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
             // (small parts far apart: alpha and the thickness, shares of the whole scene, would bury them)
             if (!((SurfaceWrapAlpha + SurfaceWrapOffset) * diagonal <= WrapMaxResolutionShare * MeshRepairMetrics.LargestPartDiagonal(given)))

@@ -240,7 +240,7 @@ About a quarter of web models are no solids but surfaces without thickness: stag
 - **It adds thickness.** The result reaches about 0.033 % of the diagonal beyond the surfaces on every side (`UsedSurfaceThickness`, in the units of the input), more where surfaces meet or lie close. A single sheet becomes a plate of about twice that: 0.07 mm on a model of 100 mm, too thin to print.
 - **It closes openings and gaps** up to about 0.7 % of the diagonal (twice alpha, which is a radius), eg between the bars of a railing. Separate parts closer than that become one part, and edges are slightly rounded.
 - **It encloses.** A room or hollow without an opening wider than that becomes solid. A body with a wider gap in its skin can become hollow. No mark says so.
-- **Time:** the wrap takes 8 to 23 s on six of eight web files, and 80 and 163 s on two large ones (455,000 and 870,000 triangles). Files of surfaces often end sooner than without the option, as no repair runs first.
+- **Time:** the wrap takes 4 to 15 s on web files of 455,000 to 870,000 triangles (4 cores), up to 23 s on a busy machine, and the simplification 3 to 9 s more. Files of surfaces often end sooner than without the option, as no repair runs first.
 - **What stays as it is:** a repair that ends clean and unmarked stays bit for bit. So does the outcome where the wrap is not clean, or where the parts lie far apart (the largest part is under about 7 % of the scene's diagonal). A cancelled repair is not wrapped.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairSurfaces`).
 
