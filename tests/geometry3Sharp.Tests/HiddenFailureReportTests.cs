@@ -19,6 +19,15 @@ namespace geometry3Sharp.Tests
             Assert.False(cut.MergedProblem.EndsWith(": "), cut.MergedProblem);
         }
 
+        [Fact]
+        public void SolidPlaneCut_ForgetsTheReasonOnTheNextCompute()
+        {
+            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, Vector3d.One), NoSharedVertices = false }.Generate().MakeDMesh();
+            var cut = new SolidPlaneCut(box, Vector3d.Zero, Vector3d.AxisZ) { MergedProblem = "old" };
+            Assert.True(cut.Compute(), cut.Error);
+            Assert.Equal("", cut.MergedProblem);
+        }
+
         [Theory]
         [InlineData(false, 0)]
         [InlineData(true, 1)]

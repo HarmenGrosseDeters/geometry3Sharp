@@ -149,6 +149,7 @@ namespace gs
             CutGroupID = -1;
             Status = CutStatus.NotComputed;
             Error = "";
+            MergedProblem = "";
             origin = PlaneOrigin;
             merged = null;
             UsedVanishing = false;
