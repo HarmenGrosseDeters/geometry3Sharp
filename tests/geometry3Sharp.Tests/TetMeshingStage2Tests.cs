@@ -73,7 +73,7 @@ namespace geometry3Sharp.Tests
 
         // the stage-2 invariants: exactly valid, boundary closed and free of self-intersections, input strictly inside (no boundary
         // triangle touches it, exact), every boundary vertex within BoundarySlideFactor offsets of the stage-1 surface (the wrap after
-        // peeling; TET_MESHING.md 16.2, owner 2026-11-17), so within the peel depth plus BoundarySlideFactor offsets of the wrap.
+        // peeling; TET_MESHING.md, owner 2026-11-17), so within the peel depth plus BoundarySlideFactor offsets of the wrap.
         // stageOne: tm's stage-1 surface if the caller has it (a run with Improve = false), else it is computed (StageOne)
         internal static void Invariants(MeshTetrahedralization tm, DMesh3 stageOne = null)
         {
@@ -128,7 +128,7 @@ namespace geometry3Sharp.Tests
             Invariants(tm, plain.Result.ToSurfaceMesh());
             double before = TetMeshQuality.Measure(plain.Result).MinDihedral.Worst, after = TetMeshQuality.Measure(tm.Result).MinDihedral.Worst;
             Assert.True(after > before || before >= 10 && after >= before, after + " vs " + before);
-            // measured (TET_MESHING.md 15, 16): >= 10 degrees on every tet (the thin torus needs the splits of section 16: 9.7 without)
+            // measured (TET_MESHING.md): >= 10 degrees on every tet (the thin torus needs the edge splits: 9.7 without)
             Assert.True(after >= 10, name + ": " + after);
             Assert.True(TetMeshQuality.Measure(tm.Result).MinDihedral.Worst1Percent >= 10);
             Assert.True(tm.Counts["improve_edge_removals"] + tm.Counts["improve_smooth_moves"] > 0 || before >= 10);
@@ -137,7 +137,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void BoundaryMoves_AreUsedAndRefusedWhereTheyWouldTouchTheInput()
         {
-            // the moves alone (the splits of section 16 fix most of these tets first, so fewer moves are tried)
+            // the moves alone (the edge splits fix most of these tets first, so fewer moves are tried)
             var tm = boundaryMoves.MovesOnly;
             // (refusals: the moves the input test stops on this fixture; 3 with the round-based carving of Alpha Wrap 3.0 lever (B),
             // #774, whose torus wrap differs, more with the serial carving: the bound only shows that the refusal path is taken)
@@ -206,7 +206,7 @@ namespace geometry3Sharp.Tests
             Invariants(b);
             Assert.True(a.Counts["improve_edge_removals"] > 0 && a.Counts["improve_boundary_moves"] > 0,
                 a.Counts["improve_edge_removals"] + " / " + a.Counts["improve_smooth_moves"] + " / " + a.Counts["improve_boundary_moves"]);   // stage 2 does work here
-            Assert.True(a.Counts["improve_insertions"] > 0);            // and the splits of section 16
+            Assert.True(a.Counts["improve_insertions"] > 0);            // and the edge splits
             if (s.IsExact) {
                 Assert.Equal(a.Result.Tets, b.Result.Tets);
                 for (int i = 0; i < a.Result.Vertices.Count; ++i) Assert.Equal(s.Scale * a.Result.Vertices[i], b.Result.Vertices[i]);

@@ -8,14 +8,14 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Stage 1 of docs/design/TET_MESHING.md (section 14): MeshTetrahedralization refines the inside of the alpha wrap (Improve off:
+    /// Stage 1 of docs/design/TET_MESHING.md: MeshTetrahedralization refines the inside of the alpha wrap (Improve off:
     /// stage 2 is tested in TetMeshingStage2Tests). The result is
     /// valid (independent exact oracle), its boundary is the wrap surface triangle by triangle, every inside tet not counted in
     /// unrefined_bad_tets meets the radius-edge and dihedral bounds, and the run is deterministic, reusable and scales by 2^k bit for bit.
     /// </summary>
     public class TetMeshingStage1Tests
     {
-        /// <summary> the wrap resolution these mechanism tests were built on (the default up to TET_MESHING.md 17.5): at the finer
+        /// <summary> the wrap resolution these mechanism tests were built on (the former default, diagonal / 20; see TET_MESHING.md): at the finer
         /// default the bad tets they act on (peels, splits, diagnoses) are gone, so they pin it </summary>
         internal const double MechanismAlpha = 20;
 
@@ -108,7 +108,7 @@ namespace geometry3Sharp.Tests
             Assert.True(box.Compute());
             Assert.True(box.Counts["peeled"] > 0);
             // (a measured value of the box wrap: 10.0 degrees with the serial carving, 9.28 with the round-based carving of
-            // Alpha Wrap 3.0 lever (B), #774, whose box wrap differs; >= 10 is stage 2's target, TET_MESHING.md T4)
+            // Alpha Wrap 3.0 lever (B), #774, whose box wrap differs; >= 10 is stage 2's target, TET_MESHING.md)
             Assert.True(TetMeshQuality.Measure(box.Result).MinDihedral.Worst >= 9.0, TetMeshQuality.Measure(box.Result).MinDihedral.Worst.ToString());
             BoundaryFromWrapAroundInput(box, box.Result);
             var plain = new MeshTetrahedralization(Box()) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = MechanismAlpha, Improve = false, PeelBoundarySlivers = false };

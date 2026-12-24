@@ -21,7 +21,7 @@ namespace g3
     /// The conflict region of a new point is grown, where needed, until it is star-shaped from the point, so
     /// every cell has positive volume (exactly) and the adjacency stays valid also for degenerate input.
     ///
-    /// RefinementSupport (off by default) adds what Delaunay refinement needs (docs/design/TET_MESHING.md section 14.6 step 1):
+    /// RefinementSupport (off by default) adds what Delaunay refinement needs (docs/design/TET_MESHING.md):
     /// an int label per cell (new cells take the label of the cavity cell whose facet they are built on), one incident cell
     /// per vertex (IncidentCells, IsEdge, IsFacet), and an undo record of the last successful insertion (UndoLastInsert).
     ///
