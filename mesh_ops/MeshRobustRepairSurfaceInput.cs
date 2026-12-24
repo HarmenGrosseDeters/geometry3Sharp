@@ -25,7 +25,8 @@ namespace gs
         /// A repair that ends clean and unmarked stays, bit for bit, as does the outcome where the wrap is not clean, or where the parts lie so far apart that alpha, a share of the whole scene, is
         /// large against them. A cancelled repair is not wrapped.
         /// Of the settings of the alpha wrap fallback only SimplifyAlphaWrap, WrapMaxThreads and the budget (WrapMaxEstimatedTriangles) apply. Filled hollow spaces are not counted (HollowSpacesFilled 0), and
-        /// ResultVolumeIoU is NaN. Time (wrap and simplification, 4 cores): 11 to 14 s on typical web files of 1,000 to 400,000 triangles, up to 85 s; it goes with area / alpha^2, not with the triangles.
+        /// ResultVolumeIoU is NaN. Time of the wrap (4 cores, busy machine): 8 to 23 s on six of eight web files (1,000 to 710,000 triangles),
+        /// 80 and 163 s on two with 455,000 and 870,000; the simplification takes 3 to 9 s more.
         /// </summary>
         public InputWraps WrapInput = InputWraps.None;
         /// <summary> WrapInput: why the result is a wrap of the file as given: InputWrapSurfaceFile, InputWrapLostSurface, or the ResultReason of the refused repair. "" if it is none </summary>
