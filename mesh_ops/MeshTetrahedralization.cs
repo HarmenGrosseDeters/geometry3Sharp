@@ -600,8 +600,8 @@ namespace gs
                 solid = new DSubmesh3(Mesh, Mesh.TriangleIndices().Where(t => !filled.Contains(t)).ToArray()).SubMesh;
                 Fidelity.JudgeAgainst(Result, solid);
             }
-            // samples scatter (0.4 % at 5 %) and are wrong near triangles that are turned over, so they alone do not refuse a result: a closed input is measured exactly first
-            if (LimitOn(MaxVolumeError) && !(Fidelity.VolumeError <= MaxVolumeError) && Fidelity.VolumeBySamples && OpenEdges(solid, turned: true) == 0) {
+            // samples scatter (0.4 % at 5 %) and are wrong near triangles that are turned over, so they alone neither refuse a result nor accept one near the limit: a closed input is measured exactly first
+            if (LimitOn(MaxVolumeError) && !(Fidelity.VolumeError + TetMeshFidelity.SampleScatter(Fidelity.VolumeError) <= MaxVolumeError) && Fidelity.VolumeBySamples && OpenEdges(solid, turned: true) == 0) {
                 var exact = new TetMeshFidelity();
                 if (!exact.MeasureVolumesExactly(Result, solid, cancel_or_null())) return false;
                 if (!double.IsNaN(exact.VolumeError)) Fidelity.TakeVolumes(exact);

@@ -674,6 +674,58 @@ namespace geometry3Sharp.Tests
             Assert.Equal(32, turned); return m;
         }
 
+        // two bars that cross: closed, but its volume comes from samples. The coarse wrap is 10.6 % off (exactly), the samples say 10.1 %
+        static DMesh3 CrossedBars()
+        {
+            DMesh3 m = Box(new Vector3d(0.5, 0.15, 0.15)); MeshEditor.Append(m, Box(new Vector3d(0.15, 0.52, 0.155))); return m;
+        }
+        static MeshTetrahedralization RunCrossedBars(DMesh3 m, double limit) =>
+            Run(m, limit, t => { t.RelativeAlpha = 15; t.RelativeOffset = 300; t.Improve = false; t.FidelityRetries = 0; });
+
+        [Fact]
+        public void SamplesJustBelowTheLimit_DoNotAcceptAWrongMesh()
+        {
+            DMesh3 m = CrossedBars(); const double limit = 0.1035;
+            var samples = RunCrossedBars(m, 0.2);
+            Assert.Equal(TetStatus.Success, samples.Status);
+            Assert.True(samples.Fidelity.VolumeBySamples);          // far below the limit: no exact boolean
+            Assert.InRange(samples.Fidelity.VolumeError, 0.09, limit - 1e-3);
+
+            var t = RunCrossedBars(m, limit);
+            Assert.Equal(TetStatus.InputNotFollowed, t.Status);
+            Assert.False(t.Fidelity.VolumeBySamples);
+            Assert.True(t.Fidelity.VolumeError > limit + 1e-3, $"{t.Fidelity.VolumeError}");
+        }
+
+        [Fact]
+        public void SamplesNearTheLimit_ARightMeshStaysASuccess()
+        {
+            DMesh3 m = CrossedBars(); const double limit = 0.11;
+            var t = RunCrossedBars(m, limit); var far = RunCrossedBars(m, 0.2);
+            Assert.Equal(TetStatus.Success, t.Status);
+            Assert.False(t.Fidelity.VolumeBySamples);
+            Assert.InRange(t.Fidelity.VolumeError, 0.105, limit);
+            Assert.Equal(far.Result.Vertices, t.Result.Vertices); Assert.Equal(far.Result.Tets, t.Result.Tets);
+            t.Compute(); Assert.Equal(TetStatus.Success, t.Status); Assert.False(t.Fidelity.VolumeBySamples);       // reuse
+        }
+
+        [Fact]
+        public void SamplesNearTheLimit_AtEveryScale()
+        {
+            DMesh3 m = CrossedBars(); double want = RunCrossedBars(m, 0.1035).Fidelity.VolumeError;
+            foreach (int k in new[] { -10, 10 }) {
+                var c = new DMesh3(m); MeshTransforms.Scale(c, Math.Pow(2, k)); var t = RunCrossedBars(c, 0.1035);
+                Assert.Equal(TetStatus.InputNotFollowed, t.Status); Assert.Equal(want, t.Fidelity.VolumeError);
+            }
+        }
+
+        [Theory]
+        [InlineData(0, 0)]
+        [InlineData(0.05, 0.013784)]
+        [InlineData(0.5, 0.031623)]
+        [InlineData(3, 0.031623)]
+        public void SampleScatter_IsFourStandardErrors(double share, double want) => Assert.Equal(want, TetMeshFidelity.SampleScatter(share), 6);
+
         [Fact]
         public void TurnedTriangles_DoNotRefuseARightMesh()
         {

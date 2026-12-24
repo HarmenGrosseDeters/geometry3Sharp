@@ -27,7 +27,7 @@ namespace gs
         /// <summary>
         /// the volume error for a limit (MeshTetrahedralization.MaxVolumeError), 0.05 for 5 %: the volume of the tets outside the input plus the volume of the input without
         /// tets, over the volume of the input. |VolumeDrift| where that is the same (closed, consistently oriented, one component that does not cross itself), else from
-        /// ExcessVolume and MissingVolume, which exact booleans measure before samples refuse a closed input. NaN until Judge ran (Compute() calls it with a limit only: it costs a winding number tree)
+        /// ExcessVolume and MissingVolume, which exact booleans measure for a closed input before samples refuse it or accept it near the limit. NaN until Judge ran (Compute() calls it with a limit only: it costs a winding number tree)
         /// </summary>
         public double VolumeError { get; private set; } = double.NaN;
         /// <summary>
@@ -37,6 +37,8 @@ namespace gs
         /// </summary>
         public double ExcessVolume { get; private set; } = double.NaN;
         internal const int VolumeSamples = 4000;
+        // how far a volume error from samples can be off: four standard errors of a share counted at VolumeSamples points
+        internal static double SampleScatter(double share) { double p = Math.Min(Math.Max(share, 0), 0.5); return 4 * Math.Sqrt(p * (1 - p) / VolumeSamples); }
         /// <summary>
         /// the share of the input's volume (winding number at least 1/2) that no tet covers: a wrap that goes through an opening leaves a thin shell of the part behind it.
         /// Sampled in the boxes of the open parts; 0 for a closed input whose tets have no less than its signed volume (a wrap cannot enter it). NaN if not measured, or if parts that fill very little of their boxes could hide more than 1 % of the solid
