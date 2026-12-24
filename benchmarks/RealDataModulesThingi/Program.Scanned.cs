@@ -31,6 +31,10 @@ static partial class Program
         }
         var repair = new MeshRobustRepair(new DMesh3(mesh)) { ExactResolveMaxPieces = pieceBudget };
         var sw = Stopwatch.StartNew();
+        if (budgetS == 5 && mesh.TriangleCount != 24) {      // probe: budget 5 = only the pairs at the first gate of the exact step; the row is written there and the process ends
+            if (pieceBudget > 0) { refused = "count only"; skipped = true; return; }
+            MeshRobustRepair.ProbeGate = n => { row["gate_pairs"] = n; row["gate_s"] = sw.Elapsed.TotalSeconds; Emit("skipped"); Console.Out.Flush(); Environment.Exit(0); };
+        }
         bool ok = repair.Apply();
         double s = sw.Elapsed.TotalSeconds;
         row["apply"] = ok; row["apply_s"] = s;

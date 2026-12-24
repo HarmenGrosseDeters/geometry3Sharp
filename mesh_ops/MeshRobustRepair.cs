@@ -247,6 +247,7 @@ namespace gs
         /// pieces are known before most of that time is spent. 0 = not tried above ExactResolveMaxPairs
         /// </summary>
         public long ExactResolveMaxPieces = 0;
+        public static Action<int> ProbeGate;     // (probe only)
         /// <summary> last resort: alpha wrap the mesh if the solidify fails or its result is not clean </summary>
         public bool AlphaWrapFallback = true;
         /// <summary> alpha wrap fallback: alpha = bounding box diagonal / WrapRelativeAlpha </summary>
@@ -4601,6 +4602,9 @@ namespace gs
             long maxPieces = 0;     // (0: no limit)
             if (ExactResolveMaxPairs > 0) {
                 gatePairs = MeshRepairMetrics.SelfIntersectionPairsAtMost(m, ExactResolveMaxPairs);
+                if (ProbeGate != null) {     // probe of #3248: the number of pairs at the first gate, then stop
+                    ProbeGate(gatePairs.Count > ExactResolveMaxPairs ? MeshRepairMetrics.SelfIntersectionPairsAtMost(m, 5000000).Count : gatePairs.Count);
+                }
                 add_phase("exact.gate", timer.ElapsedMilliseconds); timer.Restart();
                 if (gatePairs.Count > ExactResolveMaxPairs) {
                     if (ExactResolveMaxPieces > ExactResolveMaxPairs) {
