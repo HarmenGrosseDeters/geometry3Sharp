@@ -179,7 +179,7 @@ on the degenerate stratum:
 
 | candidate | share | quick bound and remark |
 |---|---|---|
-| `orient3d` exact stage with a nonzero sign (expansions) on the slow tail | 16 % of the stratum; 21 % of FoldedCluster k = 40 | sign-bearing, so modular arithmetic cannot help. A tighter filter stage (a semi-static or interval stage before the expansions, cf. [SYMBOLIC_TAYLOR_ERROR_BOUNDS_2026-11.md](SYMBOLIC_TAYLOR_ERROR_BOUNDS_2026-11.md)'s stage 1.5) bounds at ≤ 16-21 % on that stratum. It clears 10 % on the slow tail only |
+| `orient3d` exact stage with a nonzero sign (expansions) on the slow tail | 16 % of the stratum; 21 % of FoldedCluster k = 40 | sign-bearing, so modular arithmetic cannot help. A tighter filter stage (a semi-static or interval stage before the expansions, cf. [SYMBOLIC_TAYLOR_ERROR_BOUNDS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/SYMBOLIC_TAYLOR_ERROR_BOUNDS_2026-11.md)'s stage 1.5) bounds at ≤ 16-21 % on that stratum. It clears 10 % on the slow tail only |
 | `TriangleTriangleFilter.by_projection` | 11.9 % | already studied in [TRI_TRI_FILTER_UPPER_BOUND_2026-11.md](TRI_TRI_FILTER_UPPER_BOUND_2026-11.md) and in the hotspots table |
 | `MeshRoundingRepair` (`improves`, `canonical_of`, `intersects`, `near`, `zip_strip`) | about 24 % together | the rounding repair on degenerate inputs. Its own study is [ROUNDING_COST_2026-11.md](ROUNDING_COST_2026-11.md) |
 

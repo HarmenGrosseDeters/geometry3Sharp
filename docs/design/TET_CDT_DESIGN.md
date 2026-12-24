@@ -1,7 +1,7 @@
 # Tet P4(c): an input-conforming constrained Delaunay tetrahedralization (design study, 2026-12-13)
 
 **Status:** design study for the owner and an independent cross-check; no library code, no runs. Research track 1, redirected by the owner on
-2026-12-13 ("the tet function is used, so continue"). It is the stage 0 study that [plans/tet-p4c-input-conforming-cdt.md](../plans/tet-p4c-input-conforming-cdt.md)
+2026-12-13 ("the tet function is used, so continue"). It is the stage 0 study that [plans/tet-p4c-input-conforming-cdt.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/tet-p4c-input-conforming-cdt.md)
 option B asked for; P4(c) itself stays parked until the owner's go on the pre-registered spike (section 9). Pre-registration:
 issue [#2736](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2736) (supersedes the interior-probe pre-registration of #2734).
 
