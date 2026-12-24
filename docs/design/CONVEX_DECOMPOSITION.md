@@ -185,6 +185,9 @@ Two more runs with 150 unseen models each, bars fixed before (#3130). Every resu
 | Models with more hulls | 5 of 102 | 3 of 115 |
 
 
+Rules 14 and 15 on 150 further unseen models (#3130): 150 succeed (149 before), the refused one (574283) by rule 15 with 53 hulls. No model solved
+before changes. With `MaxHulls` 16 the same models give no change: 43 are refused before and after, and all of them need at least 17 hulls.
+
 Rule 11 comes from generated chains of two to four frames. Of 390 such chains and 100 with other limits, rules 1 to 10 refused 8 that rules 1 to 8
 solved, and 15 of the results had a hull below `1e-7` of the volume. With rule 11 none of 662 generated inputs is lost and one result has such a hull;
 of 515 further chains all succeed, without such hulls.
