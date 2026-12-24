@@ -33,6 +33,9 @@ JUDGE_BIN = os.path.join(BENCH_DIR, "bin", "Release", "judge_terrain")
 
 SEED_TERRAIN = 2026122403
 NRW_DGM1_BASE = "https://www.opengeodata.nrw.de/produkte/geobasis/hm/dgm1_tiff/dgm1_tiff"
+EXPECTED_CATALOG_COUNT = 35860
+EXPECTED_CATALOG_NAMES_SHA256 = "9ff35dc6dccdd20a78751b0b44fe29f848a8c47980288f7d96d4abf7c97db5ed"
+MANIFEST_PATH = os.path.join(BENCH_DIR, "results", "sample_manifest.json")
 PATCH_CELLS = 80  # 81x81 vertices = 80x80 m = 12,800 triangles per tile
 SLOPE_SCENARIOS = ["cut_pad", "fill_pad", "auto_open"]
 ALL_MODES = ["basins"] + SLOPE_SCENARIOS
@@ -43,6 +46,10 @@ BASIN_SPILL_TOL = 0.0  # exact vertex height equality on piecewise-linear TIN
 SLOPE_VOL_REL_TOL = 1e-3
 SLOPE_VOL_ABS_TOL = 1e-3
 SLOPE_AREA2D_REL_TOL = 1e-5
+SLOPE_ORACLE_L1_REL_TOL = 0.05
+SLOPE_ORACLE_L1_ABS_TOL = 0.25
+SLOPE_WRONG_SIDE_ABS_TOL = 0.05
+SLOPE_WRONG_SIDE_REL_TOL = 0.005
 DEFAULT_DRIVER_TIMEOUT_S = 60.0
 DEFAULT_JUDGE_TIMEOUT_S = 120.0
 
@@ -69,6 +76,9 @@ REQUIRED_SLOPE_JUDGE_KEYS = (
     "inverted_slope_tris",
     "steep_slope_tris",
     "max_slope_ratio_vs_spec",
+    "active_toe_samples",
+    "toe_missing_on_region",
+    "max_toe_region_err",
     "n_catch_pts",
     "catch_nonfinite",
     "catch_off_footprint",
@@ -84,6 +94,15 @@ REQUIRED_SLOPE_JUDGE_KEYS = (
     "ref_fill_vol",
     "ref_cut_area",
     "ref_fill_area",
+    "oracle_reaches_boundary",
+    "oracle_active_cells",
+    "oracle_cut_vol",
+    "oracle_fill_vol",
+    "oracle_max_z_err",
+    "oracle_p99_z_err",
+    "oracle_mean_z_err",
+    "oracle_l1_vol_diff",
+    "oracle_wrong_side_vol",
 )
 
 
@@ -421,57 +440,85 @@ def build_slope_spec(patch, scenario, local_frame=True):
         raise ValueError(f"Unknown scenario: {scenario}")
 
 
-def plan_cases(data_dir, seed=SEED_TERRAIN):
+def _load_sample_manifest(manifest_path=MANIFEST_PATH):
+    if not os.path.exists(manifest_path):
+        return None
+    with open(manifest_path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _verify_tile_sha256(tif_path, expected_sha):
+    if not expected_sha:
+        return
+    actual = _sha256_file(tif_path)
+    if actual != expected_sha:
+        raise RuntimeError(
+            f"Tile SHA-256 mismatch for {os.path.basename(tif_path)}: "
+            f"actual={actual} != expected={expected_sha}"
+        )
+
+
+def _catalog_names_sha256(sorted_names):
+    return hashlib.sha256(("\n".join(sorted_names) + "\n").encode("utf-8")).hexdigest()
+
+
+def plan_cases(data_dir, seed=SEED_TERRAIN, allow_live_catalog=False):
+    os.makedirs(data_dir, exist_ok=True)
     idx_path = os.path.join(data_dir, "index.json")
+    if not os.path.exists(idx_path):
+        print(f"Downloading NRW DGM1 catalog index.json ...")
+        if not _download_one(f"{NRW_DGM1_BASE}/index.json", idx_path):
+            raise RuntimeError(f"Failed to download NRW DGM1 catalog from {NRW_DGM1_BASE}/index.json")
     with open(idx_path, "r", encoding="utf-8") as f:
         catalog = json.load(f)
     names = sorted(e["name"] for e in catalog["datasets"][0]["files"] if e["name"].endswith(".tif"))
+    cat_sha = _catalog_names_sha256(names)
+    if not allow_live_catalog:
+        if len(names) != EXPECTED_CATALOG_COUNT:
+            raise RuntimeError(
+                f"NRW DGM1 catalog count mismatch: got {len(names)}, expected {EXPECTED_CATALOG_COUNT}. "
+                "The live catalog changed; cannot reproduce the pinned sample."
+            )
+        if cat_sha != EXPECTED_CATALOG_NAMES_SHA256:
+            raise RuntimeError(
+                f"NRW DGM1 catalog sorted-names SHA-256 mismatch: got {cat_sha}, expected {EXPECTED_CATALOG_NAMES_SHA256}. "
+                "Tile names changed; cannot reproduce the pinned sample."
+            )
+
+    manifest = _load_sample_manifest()
+    tile_sha_map = manifest.get("tiles_sha256", {}) if isinstance(manifest, dict) else {}
+
     shuffled = deterministic_shuffle(names, seed)
+
+    def _tile_case(idx_v, split, kind, tile_name, qstep, lf):
+        c = {
+            "idx": idx_v,
+            "split": split,
+            "kind": kind,
+            "tile_name": tile_name,
+            "quantize_step": qstep,
+            "local_frame": lf,
+        }
+        if tile_name is not None and tile_name in tile_sha_map:
+            c["tile_sha256"] = tile_sha_map[tile_name]
+        return c
 
     cases = []
     idx = 0
     # Pilot: 10 unseen tiles
     for i in range(10):
-        cases.append({
-            "idx": idx,
-            "split": "pilot",
-            "kind": "real_utm",
-            "tile_name": shuffled[i],
-            "quantize_step": 0.0,
-            "local_frame": True,
-        })
+        cases.append(_tile_case(idx, "pilot", "real_utm", shuffled[i], 0.0, True))
         idx += 1
     # Unseen main: 100 tiles
     for i in range(10, 110):
-        cases.append({
-            "idx": idx,
-            "split": "main",
-            "kind": "real_utm",
-            "tile_name": shuffled[i],
-            "quantize_step": 0.0,
-            "local_frame": True,
-        })
+        cases.append(_tile_case(idx, "main", "real_utm", shuffled[i], 0.0, True))
         idx += 1
     # Stress: 10 quantized_flat + 5 raw_utm + 5 synthetic_flat = 20 cases
     for i in range(110, 120):
-        cases.append({
-            "idx": idx,
-            "split": "stress",
-            "kind": "quantized_flat",
-            "tile_name": shuffled[i],
-            "quantize_step": 0.25,
-            "local_frame": True,
-        })
+        cases.append(_tile_case(idx, "stress", "quantized_flat", shuffled[i], 0.25, True))
         idx += 1
     for i in range(120, 125):
-        cases.append({
-            "idx": idx,
-            "split": "stress",
-            "kind": "raw_utm",
-            "tile_name": shuffled[i],
-            "quantize_step": 0.0,
-            "local_frame": False,
-        })
+        cases.append(_tile_case(idx, "stress", "raw_utm", shuffled[i], 0.0, False))
         idx += 1
     for syn_kind in (
         "syn_flat_sheet",
@@ -480,14 +527,7 @@ def plan_cases(data_dir, seed=SEED_TERRAIN):
         "syn_flat_rim_shelf",
         "syn_stepped_plateau",
     ):
-        cases.append({
-            "idx": idx,
-            "split": "stress",
-            "kind": syn_kind,
-            "tile_name": None,
-            "quantize_step": 0.0,
-            "local_frame": True,
-        })
+        cases.append(_tile_case(idx, "stress", syn_kind, None, 0.0, True))
         idx += 1
 
     out_path = os.path.join(data_dir, "cases_terrain.jsonl")
@@ -561,7 +601,7 @@ def classify_basins_verdict(
         return "not_judged", ref_nodes_err, {}
 
     if not driver_rec["ok"]:
-        return "refused", f"status={driver_rec.get('status')}:{driver_rec.get('message', '')[:80]}", {}
+        return "refused", f"status={driver_rec.get('status')}:{driver_rec.get('message', '')[:250]}", {}
 
     for dk in ("leaf_count", "closed_node_count", "closed_leaf_count"):
         if dk not in driver_rec or not _is_nonneg_int(driver_rec[dk]):
@@ -638,6 +678,7 @@ def classify_slope_verdict(
     crashed=False,
     patch_failed=False,
     judge_failed=False,
+    daylight_rec=None,
 ):
     if timed_out:
         return "timeout", "driver_timeout", {}
@@ -651,7 +692,20 @@ def classify_slope_verdict(
     status = driver_rec.get("status", "")
     is_complete = driver_rec.get("is_complete")
     if not driver_rec["ok"] or status != "Success" or is_complete is not True:
-        return "refused", f"status={status}:complete={is_complete}:{driver_rec.get('message', '')[:80]}", {}
+        diag = {}
+        msg = str(driver_rec.get("message", ""))[:250]
+        if status == "NoDaylight":
+            if isinstance(daylight_rec, dict) and isinstance(daylight_rec.get("oracle_reaches_boundary"), bool):
+                genuine = daylight_rec["oracle_reaches_boundary"]
+                diag["nodaylight_genuine"] = genuine
+                diag["oracle_reaches_boundary"] = genuine
+                if _is_finite_number(daylight_rec.get("oracle_cut_vol")):
+                    diag["oracle_cut_vol"] = daylight_rec["oracle_cut_vol"]
+                if _is_finite_number(daylight_rec.get("oracle_fill_vol")):
+                    diag["oracle_fill_vol"] = daylight_rec["oracle_fill_vol"]
+                return "refused", f"status={status}:complete={is_complete}:genuine={genuine}:{msg}", diag
+            return "refused", f"status={status}:complete={is_complete}:genuine=unchecked:{msg}", diag
+        return "refused", f"status={status}:complete={is_complete}:{msg}", diag
 
     if judge_failed or not isinstance(judge_rec, dict):
         return "not_judged", "judge_failed_or_missing", {}
@@ -659,18 +713,20 @@ def classify_slope_verdict(
     for k in REQUIRED_SLOPE_JUDGE_KEYS:
         if k not in judge_rec:
             return "not_judged", f"missing_judge_key:{k}", {}
-    for bk in ("reg_all_finite", "reg_valid_indices", "comp_all_finite", "comp_valid_indices"):
+    for bk in ("reg_all_finite", "reg_valid_indices", "comp_all_finite", "comp_valid_indices", "oracle_reaches_boundary"):
         if not isinstance(judge_rec[bk], bool):
             return "not_judged", f"invalid_bool_key:{bk}", {}
     for ik in (
         "reg_n_tris", "comp_n_tris", "reg_dup_vert_tris", "comp_dup_vert_tris",
-        "inverted_slope_tris", "steep_slope_tris", "n_catch_pts", "catch_nonfinite",
-        "catch_off_footprint", "inverted_comp_tris", "xy_overlap_pairs",
+        "inverted_slope_tris", "steep_slope_tris",
+        "active_toe_samples", "toe_missing_on_region",
+        "n_catch_pts", "catch_nonfinite", "catch_off_footprint",
+        "inverted_comp_tris", "xy_overlap_pairs", "oracle_active_cells",
     ):
         if not _is_nonneg_int(judge_rec[ik]):
             return "not_judged", f"invalid_int_key:{ik}", {}
 
-    # 1. Basic finiteness, index validity, and non-empty composite (must precede derived float checks so NaN vertices and empty composites classify as wrong_shape!)
+    # 1. Basic finiteness, index validity, and non-empty composite
     if (
         not judge_rec["reg_all_finite"]
         or not judge_rec["reg_valid_indices"]
@@ -684,9 +740,11 @@ def classify_slope_verdict(
         return "wrong_shape", "empty_composite", {}
 
     for fk in (
-        "max_slope_ratio_vs_spec", "max_catch_terrain_err", "terr_area2d", "comp_area2d",
-        "area2d_rel_err", "overlay_area_rel_err", "bbox_err",
+        "max_slope_ratio_vs_spec", "max_toe_region_err", "max_catch_terrain_err",
+        "terr_area2d", "comp_area2d", "area2d_rel_err", "overlay_area_rel_err", "bbox_err",
         "ref_cut_vol", "ref_fill_vol", "ref_cut_area", "ref_fill_area",
+        "oracle_cut_vol", "oracle_fill_vol", "oracle_max_z_err", "oracle_p99_z_err",
+        "oracle_mean_z_err", "oracle_l1_vol_diff", "oracle_wrong_side_vol",
     ):
         if not _is_finite_number(judge_rec[fk]):
             return "not_judged", f"non_finite_judge_key:{fk}", {}
@@ -704,17 +762,39 @@ def classify_slope_verdict(
     if judge_rec["bbox_err"] > max(1e-4, 2.0 * tolerance):
         return "wrong_shape", f"bbox_err={judge_rec['bbox_err']:.4f}", {}
 
-    # 2. Slope angle guarantee (never steeper than specified, upward-facing)
+    # 2. Slope angle guarantee (never steeper than specified, upward-facing, registered 1 + 1e-6 limit)
     if judge_rec["inverted_slope_tris"] > 0:
         return "wrong_slope_angle", f"inverted_slope_tris={judge_rec['inverted_slope_tris']}", {}
     if judge_rec["steep_slope_tris"] > 0:
         return (
             "wrong_slope_angle",
-            f"steep_slope_tris={judge_rec['steep_slope_tris']}(max_ratio={judge_rec['max_slope_ratio_vs_spec']:.6f})",
+            f"steep_slope_tris={judge_rec['steep_slope_tris']}(max_ratio={judge_rec['max_slope_ratio_vs_spec']:.7f})",
             {},
         )
 
-    # 3. Toe & catch line on terrain
+    # 3. Non-empty SlopeRegion & CatchLines whenever earthwork is ordered or moved
+    oracle_total = float(judge_rec["oracle_cut_vol"]) + float(judge_rec["oracle_fill_vol"])
+    ref_total = float(judge_rec["ref_cut_vol"]) + float(judge_rec["ref_fill_vol"])
+    earth_expected = (oracle_total > 1e-2) or (ref_total > 1e-2)
+    if earth_expected and judge_rec["reg_n_tris"] == 0:
+        return "wrong_shape", "empty_slope_region_with_earthwork", {}
+    if earth_expected and judge_rec["n_catch_pts"] == 0:
+        return "wrong_toe_or_catch", "empty_catch_lines_with_earthwork", {}
+
+    # 4. Registered toe support on SlopeRegion & catch line on terrain
+    if judge_rec["toe_missing_on_region"] > 0:
+        return (
+            "wrong_toe_or_catch",
+            f"toe_missing_on_region={judge_rec['toe_missing_on_region']}/{judge_rec['active_toe_samples']}",
+            {},
+        )
+    toe_tol = float(driver_rec["used_toe_lowering"]) + tolerance + 1e-3
+    if judge_rec["max_toe_region_err"] > toe_tol:
+        return (
+            "wrong_toe_or_catch",
+            f"max_toe_region_err={judge_rec['max_toe_region_err']:.5f}>{toe_tol:.5f}",
+            {},
+        )
     if judge_rec["catch_nonfinite"] > 0 or judge_rec["catch_off_footprint"] > 0:
         return (
             "wrong_toe_or_catch",
@@ -727,7 +807,21 @@ def classify_slope_verdict(
     if driver_rec["used_toe_lowering"] > tolerance + 1e-6:
         return "wrong_toe_or_catch", f"used_toe_lowering={driver_rec['used_toe_lowering']:.5f}>{tolerance}", {}
 
-    # 4. Independent cut & fill volume verification (plus overlay area conservation sanity check)
+    # 5. Ordered-surface agreement (composite height, wrong-side earthwork, L1 volume difference vs ordered cone envelope)
+    ws_tol = max(SLOPE_WRONG_SIDE_ABS_TOL, SLOPE_WRONG_SIDE_REL_TOL * max(1.0, oracle_total))
+    if judge_rec["oracle_wrong_side_vol"] > ws_tol:
+        return "wrong_shape", f"wrong_side_vol={judge_rec['oracle_wrong_side_vol']:.3f}>{ws_tol:.3f}", {}
+    p99_tol = max(2.0 * tolerance, 0.10)
+    if judge_rec["oracle_p99_z_err"] > p99_tol:
+        return "wrong_shape", f"oracle_p99_z_err={judge_rec['oracle_p99_z_err']:.4f}>{p99_tol:.4f}", {}
+    max_z_tol = max(4.0 * tolerance, 0.25)
+    if judge_rec["oracle_max_z_err"] > max_z_tol:
+        return "wrong_shape", f"oracle_max_z_err={judge_rec['oracle_max_z_err']:.4f}>{max_z_tol:.4f}", {}
+    l1_tol = max(SLOPE_ORACLE_L1_ABS_TOL, SLOPE_ORACLE_L1_REL_TOL * max(1.0, oracle_total))
+    if judge_rec["oracle_l1_vol_diff"] > l1_tol:
+        return "wrong_shape", f"oracle_l1_vol_diff={judge_rec['oracle_l1_vol_diff']:.3f}>{l1_tol:.3f}", {}
+
+    # 6. Independent cut & fill volume verification (plus overlay area conservation sanity check)
     if judge_rec["overlay_area_rel_err"] > 1e-4:
         return "not_judged", f"overlay_area_mismatch:{judge_rec['overlay_area_rel_err']:.3e}", {}
 
@@ -869,8 +963,8 @@ def run_selfcheck():
                 raise RuntimeError(f"Slope canary {scen} driver failed: {derr}")
             jrec, _, jto, jcr, jerr = _run_subprocess_json(
                 [
-                    JUDGE_BIN, "slope", tin_p, reg_p, comp_p, catch_p,
-                    repr(drec["used_origin_x"]), repr(drec["used_origin_y"]), repr(spec["slope_ratio"]),
+                    JUDGE_BIN, "slope", tin_p, spec_p, reg_p, comp_p, catch_p,
+                    repr(drec["used_origin_x"]), repr(drec["used_origin_y"]),
                 ],
                 30.0,
             )
@@ -884,7 +978,7 @@ def run_selfcheck():
                 analytic_cut = 480.0 + 48.0 * math.pi
                 if abs(jrec["ref_cut_vol"] - analytic_cut) / analytic_cut > 0.01:
                     raise RuntimeError(f"Canary cut_pad volume {jrec['ref_cut_vol']} disagrees with analytical {analytic_cut}")
-                saved_cut_files = (tin_p, reg_p, comp_p, catch_p, drec, spec)
+                saved_cut_files = (tin_p, spec_p, reg_p, comp_p, catch_p, drec, spec)
             slope_canary[scen] = {
                 "verdict": vs,
                 "cut_vol": drec["cut_volume"],
@@ -893,9 +987,28 @@ def run_selfcheck():
                 "ref_fill_vol": jrec["ref_fill_vol"],
                 "max_slope_ratio": jrec["max_slope_ratio_vs_spec"],
                 "max_catch_err": jrec["max_catch_terrain_err"],
+                "oracle_max_z_err": jrec["oracle_max_z_err"],
             }
 
-        # 4. 14 Planted Wrong Results through real judge_terrain + classify_*_verdict
+        # 3b. Independent check_daylight canary: one daylighting spec (False) and one boundary-exiting spec (True)
+        tin_p0, spec_p0, _, _, _, _, base_spec0 = saved_cut_files
+        dl_ok, _, dlto, dlcr, dlerr = _run_subprocess_json(
+            [JUDGE_BIN, "check_daylight", tin_p0, spec_p0, repr(350000.0), repr(5680000.0)], 30.0
+        )
+        if dlto or dlcr or not dl_ok or dl_ok.get("oracle_reaches_boundary") is not False:
+            raise RuntimeError(f"check_daylight daylighting canary failed: {dl_ok} ({dlerr})")
+        spec_noday = json.loads(json.dumps(base_spec0))
+        spec_noday["points"] = [[x, y, 60.0] for x, y, _ in spec_noday["points"]]  # 40 m deep cut at 1:1.5 needs 60 m > 15 m margin
+        spec_noday_p = os.path.join(td, "spec_canary_nodaylight.json")
+        with open(spec_noday_p, "w", encoding="utf-8") as f:
+            json.dump(spec_noday, f)
+        dl_nd, _, dlto, dlcr, dlerr = _run_subprocess_json(
+            [JUDGE_BIN, "check_daylight", tin_p0, spec_noday_p, repr(350000.0), repr(5680000.0)], 30.0
+        )
+        if dlto or dlcr or not dl_nd or dl_nd.get("oracle_reaches_boundary") is not True:
+            raise RuntimeError(f"check_daylight boundary-exit canary failed: {dl_nd} ({dlerr})")
+
+        # 4. 24 Planted Wrong Results through real judge_terrain + classify_*_verdict
         planted_results = []
 
         def check_planted_basins(name, mut_drv, expected):
@@ -920,21 +1033,29 @@ def run_selfcheck():
         b5 = json.loads(json.dumps(drv_b)); b5["closed_nodes"][0]["area_spill"] *= 1.05
         check_planted_basins("P05_wrong_basin_area", b5, "wrong_basins")
 
-        # P06-P14: Slopes planted errors (modifying real exported G3TB/catch files and running judge_terrain!)
-        tin_p, reg_p, comp_p, catch_p, base_drec, base_spec = saved_cut_files
+        # P06-P14: Slopes mesh/volume/catch planted errors on flat cut_pad canary
+        tin_p, spec_p, reg_p, comp_p, catch_p, base_drec, base_spec = saved_cut_files
         rv0, rt0, rg0 = read_g3tb(reg_p)
         cv0, ct0, _ = read_g3tb(comp_p)
         cl0 = read_catch_bin(catch_p)
-        ox_s, oy_s, sr_s = repr(base_drec["used_origin_x"]), repr(base_drec["used_origin_y"]), repr(base_spec["slope_ratio"])
+        ox_s, oy_s = repr(base_drec["used_origin_x"]), repr(base_drec["used_origin_y"])
 
-        def check_planted_slope(name, rp, cp, kp, drec_use, expected):
-            jr, _, jto, jcr, jerr = _run_subprocess_json([JUDGE_BIN, "slope", tin_p, rp, cp, kp, ox_s, oy_s, sr_s], 30.0)
+        def check_planted_slope(name, tp, sp, rp, cp, kp, drec_use, tol_use, ox_use, oy_use, expected):
+            jr, _, jto, jcr, jerr = _run_subprocess_json(
+                [JUDGE_BIN, "slope", tp, sp, rp, cp, kp, repr(float(ox_use)), repr(float(oy_use))], 30.0
+            )
             if jto or jcr or not jr:
                 raise RuntimeError(f"Planted {name} judge execution failed: {jerr}")
-            v, det, _ = classify_slope_verdict(drec_use, jr, tolerance=base_spec["tolerance"])
+            v, det, _ = classify_slope_verdict(drec_use, jr, tolerance=tol_use)
             if v != expected:
                 raise RuntimeError(f"Planted {name} expected {expected}, got {v} ({det}); judge={jr}")
             planted_results.append({"name": name, "expected": expected, "got": v, "detail": det})
+
+        def check_planted_cut(name, rp, cp, kp, drec_use, expected):
+            check_planted_slope(
+                name, tin_p, spec_p, rp, cp, kp, drec_use, base_spec["tolerance"],
+                base_drec["used_origin_x"], base_drec["used_origin_y"], expected,
+            )
 
         # P06: Steep slope triangle (raise the highest vertex of triangle 0 in SlopeRegion by +2.0 m -> violates 1:1.5)
         rv_steep = list(rv0)
@@ -944,7 +1065,7 @@ def run_selfcheck():
         rv_steep[v_hi] = (vx, vy, vz + 2.0)
         p_reg_steep = os.path.join(td, "p06_reg.g3tb")
         write_g3tb(p_reg_steep, rv_steep, rt0, rg0)
-        check_planted_slope("P06_steep_slope_tri", p_reg_steep, comp_p, catch_p, base_drec, "wrong_slope_angle")
+        check_planted_cut("P06_steep_slope_tri", p_reg_steep, comp_p, catch_p, base_drec, "wrong_slope_angle")
 
         # P07: Inverted slope triangle (flip winding of one triangle in SlopeRegion)
         rt_inv = list(rt0)
@@ -952,54 +1073,168 @@ def run_selfcheck():
         rt_inv[0] = (a, c, b)
         p_reg_inv = os.path.join(td, "p07_reg.g3tb")
         write_g3tb(p_reg_inv, rv0, rt_inv, rg0)
-        check_planted_slope("P07_inverted_slope_tri", p_reg_inv, comp_p, catch_p, base_drec, "wrong_slope_angle")
+        check_planted_cut("P07_inverted_slope_tri", p_reg_inv, comp_p, catch_p, base_drec, "wrong_slope_angle")
 
         # P08: Catch line lifted off terrain (+1.0 m)
         cl_bad = [(cl, [(x, y, z + 1.0) for x, y, z in pts]) for cl, pts in cl0]
         p_catch_bad = os.path.join(td, "p08_catch.bin")
         write_catch_bin(p_catch_bad, cl_bad)
-        check_planted_slope("P08_catch_off_terrain", reg_p, comp_p, p_catch_bad, base_drec, "wrong_toe_or_catch")
+        check_planted_cut("P08_catch_off_terrain", reg_p, comp_p, p_catch_bad, base_drec, "wrong_toe_or_catch")
 
         # P09: Wrong cut volume (+15% misreported)
         d9 = dict(base_drec)
         d9["cut_volume"] *= 1.15
         d9["volume"] = d9["cut_volume"] + d9["fill_volume"]
         d9["piece_vol_sum"] = d9["volume"]
-        check_planted_slope("P09_wrong_cut_volume", reg_p, comp_p, catch_p, d9, "wrong_volume")
+        check_planted_cut("P09_wrong_cut_volume", reg_p, comp_p, catch_p, d9, "wrong_volume")
 
         # P10: Piece volume sum disagrees with CutVolume + FillVolume
         d10 = dict(base_drec)
         d10["piece_vol_sum"] *= 0.80
-        check_planted_slope("P10_wrong_piece_vol_sum", reg_p, comp_p, catch_p, d10, "wrong_volume")
+        check_planted_cut("P10_wrong_piece_vol_sum", reg_p, comp_p, catch_p, d10, "wrong_volume")
 
         # P11: XY-overlapping triangle added to Composite
         cv_ov = list(cv0) + [(0.0, 0.0, 100.0), (1.0, 0.0, 100.0), (0.0, 1.0, 100.0)]
         ct_ov = list(ct0) + [(len(cv0), len(cv0) + 1, len(cv0) + 2)]
         p_comp_ov = os.path.join(td, "p11_comp.g3tb")
         write_g3tb(p_comp_ov, cv_ov, ct_ov)
-        check_planted_slope("P11_xy_overlap_composite", reg_p, p_comp_ov, catch_p, base_drec, "wrong_shape")
+        check_planted_cut("P11_xy_overlap_composite", reg_p, p_comp_ov, catch_p, base_drec, "wrong_shape")
 
         # P12: Interior crack / missing triangle deleted from Composite
         p_comp_hole = os.path.join(td, "p12_comp.g3tb")
         write_g3tb(p_comp_hole, cv0, ct0[:-1])
-        check_planted_slope("P12_missing_tri_crack_composite", reg_p, p_comp_hole, catch_p, base_drec, "wrong_shape")
+        check_planted_cut("P12_missing_tri_crack_composite", reg_p, p_comp_hole, catch_p, base_drec, "wrong_shape")
 
         # P13: NaN coordinate in Composite
         cv_nan = list(cv0)
         cv_nan[0] = (float("nan"), cv_nan[0][1], cv_nan[0][2])
         p_comp_nan = os.path.join(td, "p13_comp.g3tb")
         write_g3tb(p_comp_nan, cv_nan, ct0)
-        check_planted_slope("P13_nan_coord_composite", reg_p, p_comp_nan, catch_p, base_drec, "wrong_shape")
+        check_planted_cut("P13_nan_coord_composite", reg_p, p_comp_nan, catch_p, base_drec, "wrong_shape")
 
         # P14: Empty Composite mesh (0 triangles -> bbox_err is null in judge_terrain, must still classify as wrong_shape)
         p_comp_empty = os.path.join(td, "p14_comp.g3tb")
         write_g3tb(p_comp_empty, [], [])
-        check_planted_slope("P14_empty_composite", reg_p, p_comp_empty, catch_p, base_drec, "wrong_shape")
+        check_planted_cut("P14_empty_composite", reg_p, p_comp_empty, catch_p, base_drec, "wrong_shape")
+
+        # P15-P24: Ordered-slope planted wrong results on an 81x81 smooth hill (sound slopes in the wrong place/side/height/ratio)
+        hill_x0, hill_y0 = 350000.0, 5680000.0
+        z_hill = [
+            [100.0 + 4.0 * math.sin(i / 25.0) * math.cos(j / 25.0) + 0.08 * (i - 40.0) for i in range(81)]
+            for j in range(81)
+        ]
+        hv, ht = build_grid_tin(z_hill, hill_x0, hill_y0, 1.0)
+        hill_tin = os.path.join(td, "hill_81.g3tb")
+        write_g3tb(hill_tin, hv, ht)
+        hill_patch = {"z_rows": z_hill, "x0": hill_x0, "y0": hill_y0, "step": 1.0}
+
+        def _solve_hill(tag, spec_dict):
+            sp = os.path.join(td, f"hill_spec_{tag}.json")
+            rp = os.path.join(td, f"hill_reg_{tag}.g3tb")
+            cp = os.path.join(td, f"hill_comp_{tag}.g3tb")
+            kp = os.path.join(td, f"hill_catch_{tag}.bin")
+            with open(sp, "w", encoding="utf-8") as sf:
+                json.dump(spec_dict, sf)
+            dr, _, dto, dcr, derr = _run_subprocess_json(
+                ["dotnet", DRIVER_DLL, "slope", hill_tin, sp, rp, cp, kp], 30.0
+            )
+            if dto or dcr or not dr or not dr.get("ok") or dr.get("status") != "Success":
+                raise RuntimeError(f"Hill planted driver {tag} failed: {derr} {dr}")
+            return sp, rp, cp, kp, dr
+
+        hill_honest = {}
+        for scen in SLOPE_SCENARIOS:
+            sp_dict = build_slope_spec(hill_patch, scen, local_frame=True)
+            sp, rp, cp, kp, dr = _solve_hill(f"honest_{scen}", sp_dict)
+            jr, _, jto, jcr, jerr = _run_subprocess_json(
+                [JUDGE_BIN, "slope", hill_tin, sp, rp, cp, kp, repr(dr["used_origin_x"]), repr(dr["used_origin_y"])], 30.0
+            )
+            if jto or jcr or not jr:
+                raise RuntimeError(f"Hill honest {scen} judge failed: {jerr}")
+            vh, dh, _ = classify_slope_verdict(dr, jr, tolerance=sp_dict["tolerance"])
+            if vh != "right":
+                raise RuntimeError(f"Hill honest {scen} expected right, got {vh} ({dh}); jr={jr}")
+            hill_honest[scen] = (sp_dict, sp, rp, cp, kp, dr)
+
+        cut_spec, cut_sp, cut_rp, cut_cp, cut_kp, cut_dr = hill_honest["cut_pad"]
+        fill_spec, fill_sp, fill_rp, fill_cp, fill_kp, fill_dr = hill_honest["fill_pad"]
+        auto_spec, auto_sp, auto_rp, auto_cp, auto_kp, auto_dr = hill_honest["auto_open"]
+
+        # P15: Nothing built (original terrain returned as Composite, empty SlopeRegion, empty CatchLines, volumes = 0)
+        p15_reg = os.path.join(td, "p15_reg.g3tb")
+        p15_catch = os.path.join(td, "p15_catch.bin")
+        write_g3tb(p15_reg, [], [], [])
+        write_catch_bin(p15_catch, [])
+        p15_dr = dict(cut_dr, cut_volume=0.0, fill_volume=0.0, volume=0.0, piece_vol_sum=0.0, used_toe_lowering=0.0, used_origin_x=0.0, used_origin_y=0.0)
+        check_planted_slope("P15_nothing_built_cut_pad", hill_tin, cut_sp, p15_reg, hill_tin, p15_catch, p15_dr, cut_spec["tolerance"], 0.0, 0.0, "wrong_shape")
+
+        # P16: Toe moved 6 m to the side (real driver solves shifted spec, judged against original cut_pad order)
+        s16 = json.loads(json.dumps(cut_spec))
+        s16["points"] = [[x + 6.0, y, z] for x, y, z in s16["points"]]
+        _, rp16, cp16, kp16, dr16 = _solve_hill("p16_shift", s16)
+        check_planted_slope("P16_toe_shifted_6m_cut_pad", hill_tin, cut_sp, rp16, cp16, kp16, dr16, cut_spec["tolerance"], dr16["used_origin_x"], dr16["used_origin_y"], "wrong_toe_or_catch")
+
+        # P17: Toe 2 m too high (real driver solves raised toe, judged against original fill_pad order)
+        s17 = json.loads(json.dumps(fill_spec))
+        s17["points"] = [[x, y, z + 2.0] for x, y, z in s17["points"]]
+        _, rp17, cp17, kp17, dr17 = _solve_hill("p17_high", s17)
+        check_planted_slope("P17_toe_2m_higher_fill_pad", hill_tin, fill_sp, rp17, cp17, kp17, dr17, fill_spec["tolerance"], dr17["used_origin_x"], dr17["used_origin_y"], "wrong_toe_or_catch")
+
+        # P18: Slope built on the other side of closed cut_pad (Inside instead of Outside)
+        s18 = json.loads(json.dumps(cut_spec))
+        s18["side"] = "Inside"
+        _, rp18, cp18, kp18, dr18 = _solve_hill("p18_inside", s18)
+        check_planted_slope("P18_wrong_side_cut_pad", hill_tin, cut_sp, rp18, cp18, kp18, dr18, cut_spec["tolerance"], dr18["used_origin_x"], dr18["used_origin_y"], "wrong_shape")
+
+        # P19: Slope built on the other side of open polyline (Right instead of Left)
+        s19 = json.loads(json.dumps(auto_spec))
+        s19["side"] = "Right"
+        _, rp19, cp19, kp19, dr19 = _solve_hill("p19_right", s19)
+        check_planted_slope("P19_wrong_side_auto_open", hill_tin, auto_sp, rp19, cp19, kp19, dr19, auto_spec["tolerance"], dr19["used_origin_x"], dr19["used_origin_y"], "wrong_shape")
+
+        # P20: One toe point left out (3-point open polyline judged against 4-point auto_open order)
+        s20 = json.loads(json.dumps(auto_spec))
+        s20["points"] = s20["points"][:-1]
+        _, rp20, cp20, kp20, dr20 = _solve_hill("p20_droppt", s20)
+        check_planted_slope("P20_one_toe_pt_left_out_auto_open", hill_tin, auto_sp, rp20, cp20, kp20, dr20, auto_spec["tolerance"], dr20["used_origin_x"], dr20["used_origin_y"], "wrong_toe_or_catch")
+
+        # P21: Slope three times as flat (ratio 4.5 instead of 1.5, judged against original auto_open order)
+        s21 = json.loads(json.dumps(auto_spec))
+        s21["slope_ratio"] = 4.5
+        _, rp21, cp21, kp21, dr21 = _solve_hill("p21_flat", s21)
+        check_planted_slope("P21_slope_3x_flatter_auto_open", hill_tin, auto_sp, rp21, cp21, kp21, dr21, auto_spec["tolerance"], dr21["used_origin_x"], dr21["used_origin_y"], "wrong_shape")
+
+        # P22: Catch line missing on honest cut_pad
+        p22_catch = os.path.join(td, "p22_catch.bin")
+        write_catch_bin(p22_catch, [])
+        check_planted_slope("P22_catch_line_missing_cut_pad", hill_tin, cut_sp, cut_rp, cut_cp, p22_catch, cut_dr, cut_spec["tolerance"], cut_dr["used_origin_x"], cut_dr["used_origin_y"], "wrong_toe_or_catch")
+
+        # P23: Slope region missing on honest fill_pad
+        p23_reg = os.path.join(td, "p23_reg.g3tb")
+        write_g3tb(p23_reg, [], [], [])
+        check_planted_slope("P23_slope_region_missing_fill_pad", hill_tin, fill_sp, p23_reg, fill_cp, fill_kp, fill_dr, fill_spec["tolerance"], fill_dr["used_origin_x"], fill_dr["used_origin_y"], "wrong_shape")
+
+        # P24: Slope triangle at 1 + 5e-6 of specified gradient (must fail restored registered 1 + 1e-6 limit)
+        rv24 = list(rv0)
+        rt24 = list(rt0)
+        rg24 = list(rg0) if rg0 is not None else [0] * len(rt0)
+        base_i = len(rv24)
+        dz_steep = (1.0 / base_spec["slope_ratio"]) * (1.0 + 5e-6)
+        rv24.extend([(0.0, 0.0, 100.0), (1.0, 0.0, 100.0 + dz_steep), (0.0, 1.0, 100.0)])
+        rt24.append((base_i, base_i + 1, base_i + 2))
+        rg24.append(0)
+        p24_reg = os.path.join(td, "p24_reg.g3tb")
+        write_g3tb(p24_reg, rv24, rt24, rg24)
+        check_planted_cut("P24_steep_slope_above_1e6", p24_reg, comp_p, catch_p, base_drec, "wrong_slope_angle")
 
     return {
         "selftest_ok": True,
         "basins_canary": {"verdict": vb, "closed_leaves": ref_b["ref_closed_leaf_count"], **bdiag},
         "slopes_canary": slope_canary,
+        "daylight_canary": {
+            "daylighting_reaches_boundary": dl_ok["oracle_reaches_boundary"],
+            "nodaylight_reaches_boundary": dl_nd["oracle_reaches_boundary"],
+        },
         "planted_count": len(planted_results),
         "planted": planted_results,
     }
@@ -1040,20 +1275,37 @@ def cmd_fetch(args):
     if args.splits:
         allowed = set(args.splits.split(","))
         cases = [c for c in cases if c["split"] in allowed]
-    tile_names = sorted({c["tile_name"] for c in cases if c.get("tile_name")})
+    manifest = _load_sample_manifest()
+    manifest_shas = manifest.get("tiles_sha256", {}) if isinstance(manifest, dict) else {}
+    tile_expected = {}
+    for c in cases:
+        tname = c.get("tile_name")
+        if tname:
+            tile_expected[tname] = c.get("tile_sha256") or manifest_shas.get(tname)
+    tile_names = sorted(tile_expected.keys())
 
     def dl(name):
-        return name, _download_one(f"{NRW_DGM1_BASE}/{name}", os.path.join(tiles_dir, name))
+        dst = os.path.join(tiles_dir, name)
+        good = _download_one(f"{NRW_DGM1_BASE}/{name}", dst)
+        if not good:
+            return name, False, "download_failed"
+        try:
+            _verify_tile_sha256(dst, tile_expected.get(name))
+        except RuntimeError as exc:
+            return name, False, str(exc)
+        return name, True, ""
 
     ok = 0
     failed = []
     with ThreadPoolExecutor(max_workers=8) as ex:
-        for name, good in ex.map(dl, tile_names):
+        for name, good, err in ex.map(dl, tile_names):
             if good:
                 ok += 1
             else:
-                failed.append(name)
-    print(f"Fetched {ok}/{len(tile_names)} NRW DGM1 tiles (failed: {len(failed)})")
+                failed.append((name, err))
+    print(f"Fetched & verified {ok}/{len(tile_names)} NRW DGM1 tiles (failed: {len(failed)})")
+    for name, err in failed[:10]:
+        print(f"  FAILED {name}: {err}")
     return 0 if not failed else 1
 
 
@@ -1093,7 +1345,7 @@ def cmd_run(args):
     prov = _compute_provenance()
     if not args.skip_canary:
         sc = run_selfcheck()
-        print(f"Selfcheck + canaries OK: {sc['planted_count']} planted checks, basins + 3/3 slope canaries passed.")
+        print(f"Selfcheck + canaries OK: {sc['planted_count']} planted checks, basins + 3/3 slope + daylight canaries passed.")
 
     cases_path = os.path.join(args.data_dir, "cases_terrain.jsonl")
     tiles_dir = os.path.join(args.data_dir, "tiles")
@@ -1102,6 +1354,9 @@ def cmd_run(args):
     cases = [c for c in cases if c["split"] == args.split]
     if args.limit > 0:
         cases = cases[: args.limit]
+
+    manifest = _load_sample_manifest()
+    manifest_shas = manifest.get("tiles_sha256", {}) if isinstance(manifest, dict) else {}
 
     out_path = args.out
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
@@ -1131,6 +1386,8 @@ def cmd_run(args):
                 if not os.path.exists(tif_path):
                     patch_err = "tile_missing"
                 else:
+                    expected_sha = c.get("tile_sha256") or manifest_shas.get(c["tile_name"])
+                    _verify_tile_sha256(tif_path, expected_sha)
                     patch, patch_err = load_geotiff_patch(tif_path, PATCH_CELLS, c.get("quantize_step", 0.0))
 
             tin_path = os.path.join(td, f"tin_{idx}.g3tb")
@@ -1151,6 +1408,7 @@ def cmd_run(args):
                 jfail = False
                 drec = None
                 jrec = None
+                daylight_rec = None
                 d_wall_ms = 0.0
                 j_wall_ms = 0.0
                 err_msg = patch_err if patch is None else ""
@@ -1223,14 +1481,27 @@ def cmd_run(args):
                                 else:
                                     jrec, j_wall_ms, jto, jcr, jerr = _run_subprocess_json(
                                         [
-                                            JUDGE_BIN, "slope", tin_path, reg_p, comp_p, catch_p,
-                                            repr(float(drec["used_origin_x"])), repr(float(drec["used_origin_y"])), repr(spec["slope_ratio"]),
+                                            JUDGE_BIN, "slope", tin_path, spec_p, reg_p, comp_p, catch_p,
+                                            repr(float(drec["used_origin_x"])), repr(float(drec["used_origin_y"])),
                                         ],
                                         judge_to,
                                     )
                                     if jto or jcr or not jrec:
                                         jfail = True
                                         err_msg = "judge_timeout" if jto else (jerr or "judge_failed")
+                            elif not dto and not dcr and isinstance(drec, dict) and drec.get("status") == "NoDaylight":
+                                in_judge_phase = True
+                                daylight_rec, j_wall_ms, jto, jcr, jerr = _run_subprocess_json(
+                                    [
+                                        JUDGE_BIN, "check_daylight", tin_path, spec_p,
+                                        repr(float(patch["x0"])), repr(float(patch["y0"])),
+                                    ],
+                                    judge_to,
+                                )
+                                if jto or jcr or not daylight_rec:
+                                    daylight_rec = None
+                                    if not err_msg:
+                                        err_msg = "daylight_check_timeout" if jto else (jerr or "daylight_check_failed")
                     except _CaseTimeout:
                         if in_judge_phase:
                             jfail = True
@@ -1250,10 +1521,17 @@ def cmd_run(args):
                     )
                 else:
                     verdict, detail, extra_diag = classify_slope_verdict(
-                        drec, jrec, tolerance=slope_tol, timed_out=dto, crashed=dcr, patch_failed=(patch is None), judge_failed=jfail
+                        drec,
+                        jrec,
+                        tolerance=slope_tol,
+                        timed_out=dto,
+                        crashed=dcr,
+                        patch_failed=(patch is None),
+                        judge_failed=jfail,
+                        daylight_rec=daylight_rec,
                     )
 
-                # Store compact summary row (omit huge closed_nodes array in JSONL rows)
+                # Store compact summary row (omit huge closed_nodes array and all geometry/paths)
                 row = {
                     "idx": idx,
                     "split": c["split"],
@@ -1290,9 +1568,14 @@ def cmd_run(args):
                     if isinstance(jrec, dict):
                         for k in (
                             "reg_n_tris", "comp_n_tris", "inverted_slope_tris", "steep_slope_tris",
-                            "max_slope_ratio_vs_spec", "n_catch_pts", "max_catch_terrain_err",
+                            "max_slope_ratio_vs_spec", "active_toe_samples", "toe_missing_on_region",
+                            "max_toe_region_err", "n_catch_pts", "max_catch_terrain_err",
                             "inverted_comp_tris", "xy_overlap_pairs", "area2d_rel_err",
                             "ref_cut_vol", "ref_fill_vol",
+                            "oracle_reaches_boundary", "oracle_active_cells",
+                            "oracle_cut_vol", "oracle_fill_vol",
+                            "oracle_max_z_err", "oracle_p99_z_err", "oracle_mean_z_err",
+                            "oracle_l1_vol_diff", "oracle_wrong_side_vol",
                         ):
                             row[k] = jrec.get(k)
                 row.update(extra_diag)
@@ -1367,6 +1650,18 @@ def cmd_report(args):
             f"{_median(times):.1f} | {max(times) if times else 0:.1f} |"
         )
 
+    nd_rows = [r for r in rows if r.get("status") == "NoDaylight"]
+    if nd_rows:
+        n_gen = sum(1 for r in nd_rows if r.get("nodaylight_genuine") is True)
+        n_false = sum(1 for r in nd_rows if r.get("nodaylight_genuine") is False)
+        n_unchk = len(nd_rows) - n_gen - n_false
+        print(f"\nNoDaylight independent verification: {n_gen}/{len(nd_rows)} genuine (reaches_boundary=True), {n_false} non-genuine, {n_unchk} unchecked")
+        for r in nd_rows:
+            print(
+                f"  NoDaylight: idx={r['idx']} tile={r['tile_id']} mode={r['mode']} relief={r.get('relief_m')} "
+                f"reaches_boundary={r.get('oracle_reaches_boundary')} oracle_cut={r.get('oracle_cut_vol')} oracle_fill={r.get('oracle_fill_vol')}"
+            )
+
     slow_20 = [r for r in rows if _is_finite_number(r.get("elapsed_ms")) and r["elapsed_ms"] > 20000.0]
     print(f"\nRuns > 20 s: {len(slow_20)}/{len(rows)}")
     for r in sorted(rows, key=lambda x: x.get("elapsed_ms") or 0.0, reverse=True)[:8]:
@@ -1377,7 +1672,7 @@ def cmd_report(args):
 
     non_right = [r for r in rows if r["verdict"] != "right"]
     print(f"\nNon-right rows ({len(non_right)}/{len(rows)}):")
-    for r in non_right[:30]:
+    for r in non_right[:50]:
         print(
             f"  idx={r['idx']} tile={r['tile_id']} kind={r['kind']} mode={r['mode']} "
             f"verdict={r['verdict']} detail={r['detail']} status={r.get('status')} relief={r.get('relief_m')} ({r.get('elapsed_ms')} ms)"
@@ -1395,12 +1690,13 @@ def build_parser():
     p_plan = sub.add_parser("plan", help="Plan deterministic pilot (10), unseen main (100), and stress (20) terrain cases.")
     p_plan.add_argument("--data-dir", required=True)
     p_plan.add_argument("--seed", type=int, default=SEED_TERRAIN)
+    p_plan.add_argument("--allow-live-catalog", action="store_true", help="Allow a different catalog count/hash than the pinned 35,860-tile draw.")
 
-    p_fetch = sub.add_parser("fetch", help="Download planned NRW DGM1 GeoTIFF tiles into <data-dir>/tiles.")
+    p_fetch = sub.add_parser("fetch", help="Download planned NRW DGM1 GeoTIFF tiles into <data-dir>/tiles and verify SHA-256 hashes.")
     p_fetch.add_argument("--data-dir", required=True)
     p_fetch.add_argument("--splits", default="pilot,main,stress")
 
-    sub.add_parser("selfcheck", help="Run C++ selftest, basins + 3/3 slope canaries, and 14 planted judge checks.")
+    sub.add_parser("selfcheck", help="Run C++ selftest, basins + 3/3 slope + daylight canaries, and 24 planted judge checks.")
 
     p_run = sub.add_parser("run", help="Run terrain basins & slopes benchmark on a planned split.")
     p_run.add_argument("--data-dir", required=True)
@@ -1422,7 +1718,7 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.cmd == "plan":
-        out, n_cat, n_cases = plan_cases(args.data_dir, args.seed)
+        out, n_cat, n_cases = plan_cases(args.data_dir, args.seed, allow_live_catalog=args.allow_live_catalog)
         print(f"Planned {n_cases} cases -> {out} (catalog={n_cat}, seed={args.seed})")
         return 0
     if args.cmd == "fetch":

@@ -93,6 +93,9 @@ def _clean_slope_judge(**overrides):
         "inverted_slope_tris": 0,
         "steep_slope_tris": 0,
         "max_slope_ratio_vs_spec": 0.999999,
+        "active_toe_samples": 16,
+        "toe_missing_on_region": 0,
+        "max_toe_region_err": 1e-6,
         "n_catch_pts": 80,
         "catch_nonfinite": 0,
         "catch_off_footprint": 0,
@@ -108,19 +111,34 @@ def _clean_slope_judge(**overrides):
         "ref_fill_vol": 25.0,
         "ref_cut_area": 50.0,
         "ref_fill_area": 15.0,
+        "oracle_reaches_boundary": False,
+        "oracle_active_cells": 400,
+        "oracle_cut_vol": 100.0,
+        "oracle_fill_vol": 25.0,
+        "oracle_max_z_err": 0.01,
+        "oracle_p99_z_err": 0.005,
+        "oracle_mean_z_err": 0.002,
+        "oracle_l1_vol_diff": 0.1,
+        "oracle_wrong_side_vol": 0.0,
     }
     rec.update(overrides)
     return rec
 
 
 class TestRunTerrain(unittest.TestCase):
-    def test_selfcheck_canaries_and_14_planted(self):
+    def test_selfcheck_canaries_and_24_planted(self):
         res = rt.run_selfcheck()
         self.assertTrue(res["selftest_ok"])
         self.assertEqual(res["basins_canary"]["verdict"], "right")
         for scen in rt.SLOPE_SCENARIOS:
             self.assertEqual(res["slopes_canary"][scen]["verdict"], "right")
-        self.assertEqual(res["planted_count"], 14)
+        self.assertFalse(res["daylight_canary"]["daylighting_reaches_boundary"])
+        self.assertTrue(res["daylight_canary"]["nodaylight_reaches_boundary"])
+        self.assertEqual(res["planted_count"], 24)
+        by_name = {p["name"]: p["detail"] for p in res["planted"]}
+        self.assertTrue(by_name["P18_wrong_side_cut_pad"].startswith("wrong_side_vol="))
+        self.assertTrue(by_name["P19_wrong_side_auto_open"].startswith("wrong_side_vol="))
+        self.assertTrue(by_name["P21_slope_3x_flatter_auto_open"].startswith("oracle_p99_z_err="))
 
     def test_basins_verdict_fail_closed_missing_and_malformed(self):
         drv = _clean_basins_drv()
@@ -171,11 +189,35 @@ class TestRunTerrain(unittest.TestCase):
         self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(), timed_out=True)[0], "timeout")
         self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(), crashed=True)[0], "crash")
         self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(), patch_failed=True), ("not_judged", "patch_load_failed", {}))
-        self.assertEqual(rt.classify_slope_verdict(_clean_slope_drv(status="NoDaylight", is_complete=False), _clean_slope_judge())[0], "refused")
+        v_nd_t, d_nd_t, diag_nd_t = rt.classify_slope_verdict(
+            _clean_slope_drv(status="NoDaylight", is_complete=False),
+            None,
+            daylight_rec={"oracle_reaches_boundary": True, "oracle_cut_vol": 420.0, "oracle_fill_vol": 0.0},
+        )
+        self.assertEqual(v_nd_t, "refused")
+        self.assertIn("genuine=True", d_nd_t)
+        self.assertIs(diag_nd_t["nodaylight_genuine"], True)
+        v_nd_f, d_nd_f, diag_nd_f = rt.classify_slope_verdict(
+            _clean_slope_drv(status="NoDaylight", is_complete=False),
+            None,
+            daylight_rec={"oracle_reaches_boundary": False, "oracle_cut_vol": 120.0, "oracle_fill_vol": 0.0},
+        )
+        self.assertEqual(v_nd_f, "refused")
+        self.assertIn("genuine=False", d_nd_f)
+        self.assertIs(diag_nd_f["nodaylight_genuine"], False)
+
         self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(overlay_area_rel_err=0.05))[0], "not_judged")
         self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(comp_n_tris=0, bbox_err=None))[0], "wrong_shape")
         self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(inverted_comp_tris=1))[0], "wrong_shape")
         self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(xy_overlap_pairs=1))[0], "wrong_shape")
+        self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(reg_n_tris=0))[0], "wrong_shape")
+        self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(n_catch_pts=0))[0], "wrong_toe_or_catch")
+        self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(toe_missing_on_region=1))[0], "wrong_toe_or_catch")
+        self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(max_toe_region_err=0.2), tolerance=0.05)[0], "wrong_toe_or_catch")
+        self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(oracle_wrong_side_vol=2.0))[0], "wrong_shape")
+        self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(oracle_p99_z_err=0.25))[0], "wrong_shape")
+        self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(oracle_max_z_err=0.5))[0], "wrong_shape")
+        self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(oracle_l1_vol_diff=25.0))[0], "wrong_shape")
         self.assertEqual(rt.classify_slope_verdict(_clean_slope_drv(used_toe_lowering=0.1), _clean_slope_judge(), tolerance=0.05)[0], "wrong_toe_or_catch")
         self.assertEqual(rt.classify_slope_verdict(_clean_slope_drv(fill_volume=35.0, volume=135.0, piece_vol_sum=135.0), _clean_slope_judge())[0], "wrong_volume")
 
@@ -185,14 +227,59 @@ class TestRunTerrain(unittest.TestCase):
             v, det, _ = rt.classify_slope_verdict(drv, j)
             self.assertEqual(v, "not_judged", f"missing slope key {k} not fail-closed")
             self.assertIn(k, det)
-        for bk in ("reg_all_finite", "reg_valid_indices", "comp_all_finite", "comp_valid_indices"):
+        for bk in ("reg_all_finite", "reg_valid_indices", "comp_all_finite", "comp_valid_indices", "oracle_reaches_boundary"):
             for bad in (None, 0, 1, "true"):
                 v, _, _ = rt.classify_slope_verdict(drv, _clean_slope_judge(**{bk: bad}))
                 self.assertEqual(v, "not_judged")
-        for ik in ("reg_n_tris", "comp_n_tris", "inverted_slope_tris", "steep_slope_tris", "xy_overlap_pairs"):
+        for ik in ("reg_n_tris", "comp_n_tris", "inverted_slope_tris", "steep_slope_tris", "xy_overlap_pairs", "active_toe_samples", "toe_missing_on_region", "oracle_active_cells"):
             for bad in (None, True, -1, "0"):
                 v, _, _ = rt.classify_slope_verdict(drv, _clean_slope_judge(**{ik: bad}))
                 self.assertEqual(v, "not_judged")
+
+    def test_plan_catalog_autodownload_and_pin_verification(self):
+        with tempfile.TemporaryDirectory() as td:
+            # 1. Auto-download from an empty directory fails on wrong catalog count
+            orig_dl = rt._download_one
+            try:
+                def fake_dl_wrong_count(_url, dst):
+                    with open(dst, "w", encoding="utf-8") as f:
+                        json.dump({"datasets": [{"files": [{"name": f"tile_{i:05d}.tif"} for i in range(130)]}]}, f)
+                    return True
+
+                rt._download_one = fake_dl_wrong_count
+                with self.assertRaisesRegex(RuntimeError, "catalog count mismatch"):
+                    rt.plan_cases(td, seed=rt.SEED_TERRAIN)
+                self.assertTrue(os.path.exists(os.path.join(td, "index.json")))
+                # --allow-live-catalog permits non-pinned synthetic catalog
+                out_p, n_cat, n_cases = rt.plan_cases(td, seed=rt.SEED_TERRAIN, allow_live_catalog=True)
+                self.assertEqual(n_cat, 130)
+                self.assertEqual(n_cases, 130)
+                self.assertTrue(os.path.exists(out_p))
+            finally:
+                rt._download_one = orig_dl
+
+        # 2. Wrong catalog sorted-names SHA-256 fails even when count == EXPECTED_CATALOG_COUNT
+        with tempfile.TemporaryDirectory() as td:
+            idx_p = os.path.join(td, "index.json")
+            with open(idx_p, "w", encoding="utf-8") as f:
+                json.dump(
+                    {"datasets": [{"files": [{"name": f"dgm1_fake_{i:05d}.tif"} for i in range(rt.EXPECTED_CATALOG_COUNT)]}]},
+                    f,
+                )
+            with self.assertRaisesRegex(RuntimeError, "SHA-256 mismatch"):
+                rt.plan_cases(td, seed=rt.SEED_TERRAIN)
+
+        # 3. Per-tile SHA-256 verification fails on altered bytes
+        with tempfile.TemporaryDirectory() as td:
+            tile_p = os.path.join(td, "sample.tif")
+            with open(tile_p, "wb") as f:
+                f.write(b"original_tile_bytes")
+            good_sha = rt._sha256_file(tile_p)
+            rt._verify_tile_sha256(tile_p, good_sha)
+            with open(tile_p, "wb") as f:
+                f.write(b"corrupted_tile_bytes")
+            with self.assertRaisesRegex(RuntimeError, "Tile SHA-256 mismatch"):
+                rt._verify_tile_sha256(tile_p, good_sha)
 
     def test_resume_provenance_and_split_mismatch(self):
         prov = {

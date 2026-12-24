@@ -211,12 +211,18 @@ struct TriBvh2D {
     template <typename F>
     void query_box(const Box2& q, double eps, F&& cb) const {
         if (nodes.empty()) return;
-        std::vector<int> st;
-        st.reserve(64);
-        st.push_back(0);
-        while (!st.empty()) {
-            int ni = st.back();
-            st.pop_back();
+        int st[128];
+        int sp = 0;
+        std::vector<int> overflow;
+        st[sp++] = 0;
+        while (sp > 0 || !overflow.empty()) {
+            int ni;
+            if (!overflow.empty()) {
+                ni = overflow.back();
+                overflow.pop_back();
+            } else {
+                ni = st[--sp];
+            }
             const Node& nd = nodes[ni];
             if (!nd.box.overlaps(q, eps)) continue;
             if (nd.count > 0) {
@@ -225,13 +231,18 @@ struct TriBvh2D {
                     if (tboxes[tid].overlaps(q, eps)) cb(tid);
                 }
             } else {
-                st.push_back(nd.left);
-                st.push_back(nd.right);
+                if (sp + 2 <= 128) {
+                    st[sp++] = nd.left;
+                    st[sp++] = nd.right;
+                } else {
+                    overflow.push_back(nd.left);
+                    overflow.push_back(nd.right);
+                }
             }
         }
     }
 
-    bool eval_z(double x, double y, double& z_out, double eps = 1e-7) const {
+    bool eval_z(double x, double y, double& z_out, double eps = 1e-7, long double bary_tol = 1e-6L) const {
         Box2 q{x, y, x, y};
         Vec2L p{static_cast<long double>(x), static_cast<long double>(y)};
         bool found = false;
@@ -248,13 +259,44 @@ struct TriBvh2D {
             long double w1 = orient2d_ld(c, a, p) / area2;
             long double w2 = 1.0L - w0 - w1;
             long double mn = std::min(w0, std::min(w1, w2));
-            if (mn >= -1e-6L && mn > best_margin) {
+            if (mn >= -bary_tol && mn > best_margin) {
                 best_margin = mn;
                 best_z = w0 * mesh->V[t.a].z + w1 * mesh->V[t.b].z + w2 * mesh->V[t.c].z;
                 found = true;
             }
         });
         if (found) z_out = static_cast<double>(best_z);
+        return found;
+    }
+
+    // Distance-aware lookup for boundary points (e.g. toe vertices on SlopeRegion):
+    // evaluates the triangle whose 2D point-to-triangle distance is <= max_xy_dist
+    // (preferring triangles containing (x, y) or closest to it in XY).
+    bool eval_z_near_boundary(double x, double y, double max_xy_dist, double& z_out) const {
+        if (eval_z(x, y, z_out, max_xy_dist, 1e-4L)) return true;
+        Box2 q{x, y, x, y};
+        bool found = false;
+        double best_d2 = max_xy_dist * max_xy_dist;
+        double best_z = 0.0;
+        query_box(q, max_xy_dist, [&](int tid) {
+            const Tri& t = mesh->F[tid];
+            const Vec3* vs[3] = {&mesh->V[t.a], &mesh->V[t.b], &mesh->V[t.c]};
+            for (int e = 0; e < 3; ++e) {
+                const Vec3& p0 = *vs[e];
+                const Vec3& p1 = *vs[(e + 1) % 3];
+                double dx = p1.x - p0.x, dy = p1.y - p0.y;
+                double l2 = dx * dx + dy * dy;
+                double u = (l2 > 0.0) ? std::max(0.0, std::min(1.0, ((x - p0.x) * dx + (y - p0.y) * dy) / l2)) : 0.0;
+                double px = p0.x + u * dx, py = p0.y + u * dy;
+                double d2 = (x - px) * (x - px) + (y - py) * (y - py);
+                if (d2 <= best_d2) {
+                    best_d2 = d2;
+                    best_z = p0.z + u * (p1.z - p0.z);
+                    found = true;
+                }
+            }
+        });
+        if (found) z_out = best_z;
         return found;
     }
 };
@@ -722,17 +764,420 @@ static RefBasinsResult compute_ref_basins(const TinMesh& M) {
 }
 
 // ============================================================================
-// Independent Slope Design Judge
+// Independent Slope Design Judge & Ordered-Surface Cone-Envelope Oracle
 // ============================================================================
+struct SlopeOrder {
+    int direction = -1; // 0=Cut, 1=Fill, 2=Auto
+    bool closed = false;
+    int side = -1;      // 0=Outside, 1=Inside, 2=Left, 3=Right
+    double slope_ratio = 0.0;
+    double tolerance = 0.0;
+    std::vector<Vec3> pts; // translated into local frame -(ox, oy)
+};
+
+static bool parse_slope_spec_json(const std::string& path, double ox, double oy, SlopeOrder& out, std::string& err) {
+    std::ifstream ifs(path);
+    if (!ifs) { err = "cannot open spec json"; return false; }
+    std::string s((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+
+    auto find_key = [&](const char* key) -> size_t {
+        std::string pat = std::string("\"") + key + "\"";
+        size_t pos = s.find(pat);
+        if (pos == std::string::npos) return std::string::npos;
+        pos = s.find(':', pos + pat.size());
+        if (pos == std::string::npos) return std::string::npos;
+        ++pos;
+        while (pos < s.size() && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\r' || s[pos] == '\n')) ++pos;
+        return pos;
+    };
+    auto read_str = [&](const char* key, std::string& val) -> bool {
+        size_t p = find_key(key);
+        if (p == std::string::npos || p >= s.size() || s[p] != '"') return false;
+        size_t q = s.find('"', p + 1);
+        if (q == std::string::npos) return false;
+        val = s.substr(p + 1, q - p - 1);
+        return true;
+    };
+    auto read_bool = [&](const char* key, bool& val) -> bool {
+        size_t p = find_key(key);
+        if (p == std::string::npos) return false;
+        if (s.compare(p, 4, "true") == 0) { val = true; return true; }
+        if (s.compare(p, 5, "false") == 0) { val = false; return true; }
+        return false;
+    };
+    auto read_num = [&](const char* key, double& val) -> bool {
+        size_t p = find_key(key);
+        if (p == std::string::npos) return false;
+        char* end = nullptr;
+        val = std::strtod(s.c_str() + p, &end);
+        return end != s.c_str() + p && std::isfinite(val);
+    };
+
+    std::string dir_s, side_s;
+    if (!read_str("direction", dir_s) || !read_bool("closed", out.closed) ||
+        !read_str("side", side_s) || !read_num("slope_ratio", out.slope_ratio) ||
+        !read_num("tolerance", out.tolerance) || !(out.slope_ratio > 0.0) || !(out.tolerance >= 0.0)) {
+        err = "missing or invalid scalar fields in spec json";
+        return false;
+    }
+    if (dir_s == "Cut") out.direction = 0;
+    else if (dir_s == "Fill") out.direction = 1;
+    else if (dir_s == "Auto") out.direction = 2;
+    else { err = "unknown direction"; return false; }
+
+    if (side_s == "Outside") out.side = 0;
+    else if (side_s == "Inside") out.side = 1;
+    else if (side_s == "Left") out.side = 2;
+    else if (side_s == "Right") out.side = 3;
+    else { err = "unknown side"; return false; }
+
+    size_t p = find_key("points");
+    if (p == std::string::npos || p >= s.size() || s[p] != '[') { err = "missing points array"; return false; }
+    ++p;
+    out.pts.clear();
+    while (p < s.size()) {
+        while (p < s.size() && (s[p] == ' ' || s[p] == '\t' || s[p] == '\r' || s[p] == '\n' || s[p] == ',')) ++p;
+        if (p >= s.size() || s[p] == ']') break;
+        if (s[p] != '[') { err = "expected point '['"; return false; }
+        ++p;
+        double coords[3] = {0, 0, 0};
+        for (int k = 0; k < 3; ++k) {
+            while (p < s.size() && (s[p] == ' ' || s[p] == '\t' || s[p] == '\r' || s[p] == '\n' || s[p] == ',')) ++p;
+            char* end = nullptr;
+            coords[k] = std::strtod(s.c_str() + p, &end);
+            if (end == s.c_str() + p || !std::isfinite(coords[k])) { err = "bad point coordinate"; return false; }
+            p = static_cast<size_t>(end - s.c_str());
+        }
+        while (p < s.size() && s[p] != ']') ++p;
+        if (p >= s.size()) { err = "unterminated point"; return false; }
+        ++p;
+        out.pts.push_back({coords[0] - ox, coords[1] - oy, coords[2]});
+    }
+    if ((out.closed && out.pts.size() < 3) || (!out.closed && out.pts.size() < 2)) {
+        err = "too few toe points";
+        return false;
+    }
+    return true;
+}
+
+static bool point_in_poly2d(double x, double y, const std::vector<Vec2L>& poly) {
+    bool inside = false;
+    size_t n = poly.size();
+    long double px = x, py = y;
+    for (size_t i = 0, j = n - 1; i < n; j = i++) {
+        long double xi = poly[i].x, yi = poly[i].y;
+        long double xj = poly[j].x, yj = poly[j].y;
+        bool intersect = ((yi > py) != (yj > py)) &&
+                         (px < (xj - xi) * (py - yi) / (yj - yi) + xi);
+        if (intersect) inside = !inside;
+    }
+    return inside;
+}
+
+struct OrderedSurfaceResult {
+    double oracle_cut_vol = 0.0;
+    double oracle_fill_vol = 0.0;
+    bool oracle_reaches_boundary = false;
+    double oracle_max_z_err = 0.0;
+    double oracle_p99_z_err = 0.0;
+    double oracle_mean_z_err = 0.0;
+    double oracle_l1_vol_diff = 0.0;
+    double oracle_wrong_side_vol = 0.0;
+    int oracle_active_cells = 0;
+};
+
+static OrderedSurfaceResult evaluate_ordered_surface(
+    const TriBvh2D& terr_bvh,
+    const Box2& terr_box,
+    const SlopeOrder& order,
+    const TriBvh2D* comp_bvh
+) {
+    OrderedSurfaceResult res;
+    double W = terr_box.x1 - terr_box.x0;
+    double H = terr_box.y1 - terr_box.y0;
+    if (!(W > 0.0) || !(H > 0.0)) return res;
+
+    // Fine regular cell-center grid (0.25 m on 80x80 m patches -> 320x320 = 102,400 cells)
+    double h = std::min(0.25, std::min(W, H) / 160.0);
+    int nx = std::max(8, static_cast<int>(std::llround(W / h)));
+    int ny = std::max(8, static_cast<int>(std::llround(H / h)));
+    double hx = W / nx;
+    double hy = H / ny;
+    double cell_area = hx * hy;
+    double h_diag = std::hypot(hx, hy);
+
+    // Build toe segment cache
+    struct SegInfo {
+        Vec3 a, b;
+        double len, tx, ty, nx_l, ny_l, grade;
+    };
+    int n_pts = static_cast<int>(order.pts.size());
+    int n_segs = order.closed ? n_pts : (n_pts - 1);
+    std::vector<SegInfo> segs;
+    segs.reserve(n_segs);
+    for (int k = 0; k < n_segs; ++k) {
+        const Vec3& a = order.pts[k];
+        const Vec3& b = order.pts[(k + 1) % n_pts];
+        double dx = b.x - a.x, dy = b.y - a.y;
+        double L = std::hypot(dx, dy);
+        if (!(L > 0.0)) continue;
+        double tx = dx / L, ty = dy / L;
+        segs.push_back({a, b, L, tx, ty, -ty, tx, (b.z - a.z) / L});
+    }
+    if (segs.empty()) return res;
+
+    // Build ordered-side 2D polygon
+    std::vector<Vec2L> side_poly;
+    bool invert_poly = false;
+    bool use_open_ext_poly = false;
+    if (order.closed) {
+        side_poly.reserve(n_pts);
+        for (const auto& p : order.pts) side_poly.push_back({p.x, p.y});
+        invert_poly = (order.side == 0); // Outside => !in_poly; Inside => in_poly
+    } else {
+        double side_sgn = (order.side == 2) ? 1.0 : -1.0; // Left=+1, Right=-1
+        double M = 10.0 * std::hypot(W, H);
+        Vec2L p0{segs.front().a.x, segs.front().a.y};
+        Vec2L pm{segs.back().b.x, segs.back().b.y};
+        Vec2L q0{p0.x + M * side_sgn * segs.front().nx_l, p0.y + M * side_sgn * segs.front().ny_l};
+        Vec2L qm{pm.x + M * side_sgn * segs.back().nx_l, pm.y + M * side_sgn * segs.back().ny_l};
+        // Check that extension rays do not cross each other
+        long double o1 = orient2d_ld(p0, q0, pm);
+        long double o2 = orient2d_ld(p0, q0, qm);
+        if ((o1 > 0.0L && o2 > 0.0L) || (o1 < 0.0L && o2 < 0.0L)) {
+            use_open_ext_poly = true;
+            side_poly.reserve(n_pts + 2);
+            for (const auto& p : order.pts) side_poly.push_back({p.x, p.y});
+            side_poly.push_back(qm);
+            side_poly.push_back(q0);
+        }
+    }
+
+    const double s_slope = 1.0 / order.slope_ratio;
+    const size_t N = static_cast<size_t>(nx) * static_cast<size_t>(ny);
+    std::vector<double> z_terr(N, 0.0);
+    std::vector<double> z_cut(N, 1e300);
+    std::vector<double> z_fill(N, -1e300);
+    std::vector<double> d_toe(N, 1e300);
+    std::vector<char> on_side(N, 0);
+    std::vector<char> cut_cand(N, 0);
+    std::vector<char> fill_cand(N, 0);
+
+    for (int j = 0; j < ny; ++j) {
+        double y = terr_box.y0 + (j + 0.5) * hy;
+        for (int i = 0; i < nx; ++i) {
+            double x = terr_box.x0 + (i + 0.5) * hx;
+            size_t idx = static_cast<size_t>(j) * nx + i;
+            double zt = 0.0;
+            if (!terr_bvh.eval_z(x, y, zt)) continue;
+            z_terr[idx] = zt;
+
+            // Ordered-side test
+            bool in_side = false;
+            if (order.closed) {
+                bool ip = point_in_poly2d(x, y, side_poly);
+                in_side = invert_poly ? !ip : ip;
+            } else if (use_open_ext_poly) {
+                in_side = point_in_poly2d(x, y, side_poly);
+            } else {
+                // Fallback for converging open end-rays: nearest segment side test + end-ray clip
+                double side_sgn = (order.side == 2) ? 1.0 : -1.0;
+                double best_d2 = 1e300;
+                int best_k = 0;
+                double best_u = 0.0;
+                for (int k = 0; k < static_cast<int>(segs.size()); ++k) {
+                    const auto& sg = segs[k];
+                    double dx = x - sg.a.x, dy = y - sg.a.y;
+                    double u = std::max(0.0, std::min(sg.len, dx * sg.tx + dy * sg.ty));
+                    double px = sg.a.x + u * sg.tx, py = sg.a.y + u * sg.ty;
+                    double d2 = (x - px) * (x - px) + (y - py) * (y - py);
+                    if (d2 < best_d2) { best_d2 = d2; best_k = k; best_u = u; }
+                }
+                const auto& sg = segs[best_k];
+                double dx = x - sg.a.x, dy = y - sg.a.y;
+                double proj_n = side_sgn * (dx * sg.nx_l + dy * sg.ny_l);
+                bool behind_start = (best_k == 0 && best_u == 0.0 && (dx * sg.tx + dy * sg.ty) < 0.0);
+                bool beyond_end = (best_k == static_cast<int>(segs.size()) - 1 && best_u == sg.len &&
+                                   ((x - sg.b.x) * sg.tx + (y - sg.b.y) * sg.ty) > 0.0);
+                in_side = (!behind_start && !beyond_end && proj_n >= 0.0);
+            }
+            on_side[idx] = in_side ? 1 : 0;
+
+            // Exact cone-envelope distance and S_cut / S_fill over all toe segments
+            double best_d = 1e300;
+            double best_cut = 1e300;
+            double best_fill = -1e300;
+            for (const auto& sg : segs) {
+                double dx = x - sg.a.x, dy = y - sg.a.y;
+                double at = dx * sg.tx + dy * sg.ty;
+                double an = std::fabs(dx * sg.nx_l + dy * sg.ny_l);
+                double u_cl = std::max(0.0, std::min(sg.len, at));
+                double d_seg = std::hypot(at - u_cl, an);
+                if (d_seg < best_d) best_d = d_seg;
+
+                double g = sg.grade;
+                if (std::fabs(g) < s_slope) {
+                    double denom = std::sqrt(std::max(0.0, s_slope * s_slope - g * g));
+                    double shift = (denom > 0.0) ? ((g / denom) * an) : 0.0;
+                    double uc = std::max(0.0, std::min(sg.len, at - shift));
+                    double uf = std::max(0.0, std::min(sg.len, at + shift));
+                    double zc_k = sg.a.z + g * uc + s_slope * std::hypot(at - uc, an);
+                    double zf_k = sg.a.z + g * uf - s_slope * std::hypot(at - uf, an);
+                    if (zc_k < best_cut) best_cut = zc_k;
+                    if (zf_k > best_fill) best_fill = zf_k;
+                } else {
+                    double z0 = sg.a.z + s_slope * std::hypot(dx, dy);
+                    double z1 = sg.b.z + s_slope * std::hypot(x - sg.b.x, y - sg.b.y);
+                    best_cut = std::min(best_cut, std::min(z0, z1));
+                    double f0 = sg.a.z - s_slope * std::hypot(dx, dy);
+                    double f1 = sg.b.z - s_slope * std::hypot(x - sg.b.x, y - sg.b.y);
+                    best_fill = std::max(best_fill, std::max(f0, f1));
+                }
+            }
+            d_toe[idx] = best_d;
+            z_cut[idx] = best_cut;
+            z_fill[idx] = best_fill;
+
+            if (in_side) {
+                if ((order.direction == 0 || order.direction == 2) && best_cut < zt) cut_cand[idx] = 1;
+                if ((order.direction == 1 || order.direction == 2) && best_fill > zt) fill_cand[idx] = 1;
+            }
+        }
+    }
+
+    // Flood-fill (8-connected BFS) from active cells adjacent to the toe
+    auto bfs_from_toe = [&](const std::vector<char>& cand, std::vector<char>& reached) {
+        reached.assign(N, 0);
+        std::vector<int> q;
+        q.reserve(1024);
+        double seed_dist = 1.6 * h_diag;
+        for (int j = 0; j < ny; ++j) {
+            for (int i = 0; i < nx; ++i) {
+                size_t idx = static_cast<size_t>(j) * nx + i;
+                if (cand[idx] && d_toe[idx] <= seed_dist) {
+                    reached[idx] = 1;
+                    q.push_back(static_cast<int>(idx));
+                }
+            }
+        }
+        static const int DI[8] = {-1, 0, 1, -1, 1, -1, 0, 1};
+        static const int DJ[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
+        for (size_t head = 0; head < q.size(); ++head) {
+            int cur = q[head];
+            int ci = cur % nx;
+            int cj = cur / nx;
+            if (ci == 0 || ci == nx - 1 || cj == 0 || cj == ny - 1) {
+                res.oracle_reaches_boundary = true;
+            }
+            for (int d = 0; d < 8; ++d) {
+                int ni = ci + DI[d], nj = cj + DJ[d];
+                if (ni < 0 || ni >= nx || nj < 0 || nj >= ny) continue;
+                size_t nidx = static_cast<size_t>(nj) * nx + ni;
+                if (cand[nidx] && !reached[nidx]) {
+                    reached[nidx] = 1;
+                    q.push_back(static_cast<int>(nidx));
+                }
+            }
+        }
+    };
+
+    std::vector<char> in_cut, in_fill;
+    bfs_from_toe(cut_cand, in_cut);
+    bfs_from_toe(fill_cand, in_fill);
+
+    long double o_cut = 0.0L, o_fill = 0.0L, l1_diff = 0.0L, ws_vol = 0.0L;
+    std::vector<double> active_errs;
+    if (comp_bvh) active_errs.reserve(4096);
+    double max_err = 0.0;
+    long double sum_active_err = 0.0L;
+
+    for (int j = 0; j < ny; ++j) {
+        double y = terr_box.y0 + (j + 0.5) * hy;
+        for (int i = 0; i < nx; ++i) {
+            double x = terr_box.x0 + (i + 0.5) * hx;
+            size_t idx = static_cast<size_t>(j) * nx + i;
+            double zt = z_terr[idx];
+            double z_exp = zt;
+            if (in_cut[idx]) {
+                z_exp = z_cut[idx];
+                o_cut += static_cast<long double>(zt - z_exp) * cell_area;
+            } else if (in_fill[idx]) {
+                z_exp = z_fill[idx];
+                o_fill += static_cast<long double>(z_exp - zt) * cell_area;
+            }
+            if (comp_bvh) {
+                double zc = zt;
+                if (comp_bvh->eval_z(x, y, zc)) {
+                    double err_z = std::fabs(zc - z_exp);
+                    l1_diff += static_cast<long double>(err_z) * cell_area;
+                    if (!on_side[idx]) {
+                        ws_vol += static_cast<long double>(std::fabs(zc - zt)) * cell_area;
+                    }
+                    if (d_toe[idx] > 0.02) {
+                        if (err_z > max_err) max_err = err_z;
+                        if (in_cut[idx] || in_fill[idx] || std::fabs(zc - zt) > 1e-4) {
+                            active_errs.push_back(err_z);
+                            sum_active_err += err_z;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    res.oracle_cut_vol = static_cast<double>(o_cut);
+    res.oracle_fill_vol = static_cast<double>(o_fill);
+    res.oracle_l1_vol_diff = static_cast<double>(l1_diff);
+    res.oracle_wrong_side_vol = static_cast<double>(ws_vol);
+    res.oracle_max_z_err = max_err;
+    res.oracle_active_cells = static_cast<int>(active_errs.size());
+    if (!active_errs.empty()) {
+        res.oracle_mean_z_err = static_cast<double>(sum_active_err / active_errs.size());
+        std::sort(active_errs.begin(), active_errs.end());
+        size_t p99_idx = static_cast<size_t>(0.99 * static_cast<double>(active_errs.size() - 1));
+        res.oracle_p99_z_err = active_errs[p99_idx];
+    }
+    return res;
+}
+
+static int run_check_daylight(const std::string& tin_path,
+                              const std::string& spec_path,
+                              double ox, double oy) {
+    TinMesh Terr;
+    SlopeOrder order;
+    std::string err;
+    if (!read_g3tb(tin_path, Terr, err)) { std::fprintf(stderr, "tin read: %s\n", err.c_str()); return 3; }
+    if (!parse_slope_spec_json(spec_path, ox, oy, order, err)) { std::fprintf(stderr, "spec read: %s\n", err.c_str()); return 3; }
+    for (auto& v : Terr.V) { v.x -= ox; v.y -= oy; }
+    TriBvh2D terr_bvh;
+    terr_bvh.build(Terr);
+    Box2 terr_box = Box2::empty();
+    for (const auto& t : Terr.F) {
+        terr_box.expand(Terr.V[t.a].x, Terr.V[t.a].y);
+        terr_box.expand(Terr.V[t.b].x, Terr.V[t.b].y);
+        terr_box.expand(Terr.V[t.c].x, Terr.V[t.c].y);
+    }
+    OrderedSurfaceResult osr = evaluate_ordered_surface(terr_bvh, terr_box, order, nullptr);
+    std::printf("{");
+    std::printf("\"oracle_reaches_boundary\":%s,", osr.oracle_reaches_boundary ? "true" : "false");
+    print_double_json("oracle_cut_vol", osr.oracle_cut_vol, true);
+    print_double_json("oracle_fill_vol", osr.oracle_fill_vol, false);
+    std::printf("}\n");
+    return 0;
+}
+
 static int run_slope_judge(const std::string& tin_path,
+                           const std::string& spec_path,
                            const std::string& region_path,
                            const std::string& comp_path,
                            const std::string& catch_path,
-                           double ox, double oy, double slope_ratio) {
+                           double ox, double oy) {
     TinMesh Terr, Reg, Comp;
+    SlopeOrder order;
     std::vector<CatchLineRaw> catches;
     std::string err;
     if (!read_g3tb(tin_path, Terr, err)) { std::fprintf(stderr, "tin read: %s\n", err.c_str()); return 3; }
+    if (!parse_slope_spec_json(spec_path, ox, oy, order, err)) { std::fprintf(stderr, "spec read: %s\n", err.c_str()); return 3; }
     if (!read_g3tb(region_path, Reg, err)) { std::fprintf(stderr, "region read: %s\n", err.c_str()); return 3; }
     if (!read_g3tb(comp_path, Comp, err)) { std::fprintf(stderr, "comp read: %s\n", err.c_str()); return 3; }
     if (!read_catch_bin(catch_path, catches, err)) { std::fprintf(stderr, "catch read: %s\n", err.c_str()); return 3; }
@@ -769,8 +1214,8 @@ static int run_slope_judge(const std::string& tin_path,
     check_mesh_basic(Reg, reg_fin, reg_idx, reg_dup_v);
     check_mesh_basic(Comp, comp_fin, comp_idx, comp_dup_v);
 
-    // 1. Slope angle check on SlopeRegion using exact normal gradient (valid for all nz > 0)
-    long double spec_s = 1.0L / static_cast<long double>(slope_ratio);
+    // 1. Slope angle check on SlopeRegion using exact 80-bit normal gradient (registered limit 1 + 1e-6)
+    long double spec_s = 1.0L / static_cast<long double>(order.slope_ratio);
     int inverted_slope_tris = 0;
     int steep_slope_tris = 0;
     long double max_slope_ratio_vs_spec = 0.0L;
@@ -799,11 +1244,11 @@ static int run_slope_judge(const std::string& tin_path,
                 continue;
             }
             if (ratio > max_slope_ratio_vs_spec) max_slope_ratio_vs_spec = ratio;
-            if (ratio > 1.0L + 1e-5L) steep_slope_tris++;
+            if (ratio > 1.0L + 1e-6L) steep_slope_tris++;
         }
     }
 
-    // 2. Terrain 2D BVH & Catch-line-on-terrain check
+    // 2. Terrain 2D BVH, registered toe support check on SlopeRegion, and catch-line-on-terrain check
     TriBvh2D terr_bvh;
     terr_bvh.build(Terr);
     long double terr_area2d = 0.0L;
@@ -814,6 +1259,46 @@ static int run_slope_judge(const std::string& tin_path,
         terr_box.expand(Terr.V[t.a].x, Terr.V[t.a].y);
         terr_box.expand(Terr.V[t.b].x, Terr.V[t.b].y);
         terr_box.expand(Terr.V[t.c].x, Terr.V[t.c].y);
+    }
+
+    int active_toe_samples = 0;
+    int toe_missing_on_region = 0;
+    double max_toe_region_err = 0.0;
+    {
+        TriBvh2D reg_bvh;
+        if (reg_fin && reg_idx && reg_dup_v == 0 && !Reg.F.empty()) {
+            reg_bvh.build(Reg);
+        }
+        int n_pts = static_cast<int>(order.pts.size());
+        int n_segs = order.closed ? n_pts : (n_pts - 1);
+        std::vector<Vec3> toe_samples;
+        toe_samples.reserve(n_pts + 3 * n_segs);
+        for (int k = 0; k < n_pts; ++k) toe_samples.push_back(order.pts[k]);
+        for (int k = 0; k < n_segs; ++k) {
+            const Vec3& a = order.pts[k];
+            const Vec3& b = order.pts[(k + 1) % n_pts];
+            for (int m = 1; m <= 3; ++m) {
+                double u = 0.25 * m;
+                toe_samples.push_back({a.x + u * (b.x - a.x), a.y + u * (b.y - a.y), a.z + u * (b.z - a.z)});
+            }
+        }
+        for (const auto& p : toe_samples) {
+            double zt = 0.0;
+            if (!terr_bvh.eval_z(p.x, p.y, zt)) continue;
+            bool is_active = false;
+            if (order.direction == 0) is_active = (p.z < zt - 1e-3);
+            else if (order.direction == 1) is_active = (p.z > zt + 1e-3);
+            else is_active = (std::fabs(p.z - zt) > 1e-3);
+            if (!is_active) continue;
+            active_toe_samples++;
+            double zr = 0.0;
+            if (reg_bvh.nodes.empty() || !reg_bvh.eval_z_near_boundary(p.x, p.y, 1e-2, zr)) {
+                toe_missing_on_region++;
+            } else {
+                double ez = std::fabs(zr - p.z);
+                if (ez > max_toe_region_err) max_toe_region_err = ez;
+            }
+        }
     }
 
     int n_catch_pts = 0;
@@ -837,7 +1322,7 @@ static int run_slope_judge(const std::string& tin_path,
         }
     }
 
-    // 3. Composite height-field validity + zero-XY-overlap check + exact 2D overlay volume integration
+    // 3. Composite height-field validity + zero-XY-overlap + exact 2D overlay volume + ordered-surface oracle
     int inverted_comp_tris = 0;
     int xy_overlap_pairs = 0;
     long double comp_area2d = 0.0L;
@@ -845,6 +1330,7 @@ static int run_slope_judge(const std::string& tin_path,
     long double ref_fill_vol = 0.0L, ref_cut_vol = 0.0L;
     long double ref_fill_area = 0.0L, ref_cut_area = 0.0L;
     long double overlay_area2d = 0.0L;
+    OrderedSurfaceResult osr;
 
     if (comp_fin && comp_idx && comp_dup_v == 0) {
         int nct = static_cast<int>(Comp.F.size());
@@ -907,6 +1393,11 @@ static int run_slope_judge(const std::string& tin_path,
                 split_and_integrate_linear(pts, ref_fill_vol, ref_cut_vol, ref_fill_area, ref_cut_area);
             });
         }
+
+        // Independent ordered-surface height & volume comparison against Comp
+        osr = evaluate_ordered_surface(terr_bvh, terr_box, order, &comp_bvh);
+    } else {
+        osr = evaluate_ordered_surface(terr_bvh, terr_box, order, nullptr);
     }
 
     double area2d_rel_err = (terr_area2d > 0.0L)
@@ -930,6 +1421,9 @@ static int run_slope_judge(const std::string& tin_path,
     std::printf("\"inverted_slope_tris\":%d,\"steep_slope_tris\":%d,",
                 inverted_slope_tris, steep_slope_tris);
     print_double_json("max_slope_ratio_vs_spec", static_cast<double>(max_slope_ratio_vs_spec), true);
+    std::printf("\"active_toe_samples\":%d,\"toe_missing_on_region\":%d,",
+                active_toe_samples, toe_missing_on_region);
+    print_double_json("max_toe_region_err", max_toe_region_err, true);
     std::printf("\"n_catch_pts\":%d,\"catch_nonfinite\":%d,\"catch_off_footprint\":%d,",
                 n_catch_pts, catch_nonfinite, catch_off_footprint);
     print_double_json("max_catch_terrain_err", max_catch_terrain_err, true);
@@ -943,7 +1437,16 @@ static int run_slope_judge(const std::string& tin_path,
     print_double_json("ref_cut_vol", static_cast<double>(ref_cut_vol), true);
     print_double_json("ref_fill_vol", static_cast<double>(ref_fill_vol), true);
     print_double_json("ref_cut_area", static_cast<double>(ref_cut_area), true);
-    print_double_json("ref_fill_area", static_cast<double>(ref_fill_area), false);
+    print_double_json("ref_fill_area", static_cast<double>(ref_fill_area), true);
+    std::printf("\"oracle_reaches_boundary\":%s,\"oracle_active_cells\":%d,",
+                osr.oracle_reaches_boundary ? "true" : "false", osr.oracle_active_cells);
+    print_double_json("oracle_cut_vol", osr.oracle_cut_vol, true);
+    print_double_json("oracle_fill_vol", osr.oracle_fill_vol, true);
+    print_double_json("oracle_max_z_err", osr.oracle_max_z_err, true);
+    print_double_json("oracle_p99_z_err", osr.oracle_p99_z_err, true);
+    print_double_json("oracle_mean_z_err", osr.oracle_mean_z_err, true);
+    print_double_json("oracle_l1_vol_diff", osr.oracle_l1_vol_diff, true);
+    print_double_json("oracle_wrong_side_vol", osr.oracle_wrong_side_vol, false);
     std::printf("}\n");
     return 0;
 }
@@ -956,13 +1459,11 @@ static int run_selftest() {
     long double a = 2.5L, z1 = 1.0L, z2 = 3.0L, z3 = 7.0L;
     for (long double h : {0.5L, 2.0L, 3.0L, 5.0L, 9.0L}) {
         long double exact = clipped_tri_volume_ld(a, z1, z2, z3, h);
-        // Independent fine midpoint quadrature over reference unit right triangle (u >= 0, v >= 0, u+v <= 1)
         const int N = 400;
         long double sum = 0.0L;
         long double cell = 1.0L / (N * N);
         for (int i = 0; i < N; ++i) {
             for (int j = 0; j < N - i; ++j) {
-                // lower triangle in cell
                 long double u = (i + 1.0L / 3.0L) / N;
                 long double v = (j + 1.0L / 3.0L) / N;
                 long double z = (1.0L - u - v) * z1 + u * z2 + v * z3;
@@ -983,7 +1484,6 @@ static int run_selftest() {
     }
 
     // 2. Verify Sutherland-Hodgman 2D overlay cut/fill split on known analytical planes
-    // Square [0,2]x[0,2], terrain z=0, composite z = x - 1 -> cut on x in [0,1] (vol = 1), fill on x in [1,2] (vol = 1)
     std::vector<PolyPt> sq = {{0, 0, -1}, {2, 0, +1}, {2, 2, +1}, {0, 2, -1}};
     long double fv = 0, cv = 0, fa = 0, ca = 0;
     split_and_integrate_linear(sq, fv, cv, fa, ca);
@@ -995,21 +1495,20 @@ static int run_selftest() {
 
     // 3. Verify 2D triangle overlap detects overlapping pair and ignores edge-sharing pair
     Vec2L tA[3] = {{0, 0}, {1, 0}, {0, 1}};
-    Vec2L tB[3] = {{1, 0}, {1, 1}, {0, 1}}; // shares diagonal edge -> 0 overlap area
-    Vec2L tC[3] = {{0.2L, 0.2L}, {1.2L, 0.2L}, {0.2L, 1.2L}}; // overlaps tA
+    Vec2L tB[3] = {{1, 0}, {1, 1}, {0, 1}};
+    Vec2L tC[3] = {{0.2L, 0.2L}, {1.2L, 0.2L}, {0.2L, 1.2L}};
     if (poly2d_area(intersect_ccw_tris_2d(tA, tB)) > 1e-12L ||
         poly2d_area(intersect_ccw_tris_2d(tA, tC)) < 0.05L) {
         std::fprintf(stderr, "2D triangle overlap check failed\n");
         return 12;
     }
 
-    // 4. Verify independent basins merge tree on a 5x5 terraced bowl with a 2x2 flat bottom (z=0) surrounded by rim z=2
+    // 4. Verify independent basins merge tree on a 5x5 terraced bowl with a 2x2 flat bottom
     TinMesh bowl;
     for (int j = 0; j < 5; ++j) {
         for (int i = 0; i < 5; ++i) {
             double z = (i >= 1 && i <= 2 && j >= 1 && j <= 2) ? 0.0 : 2.0;
             if (i == 0 || i == 4 || j == 0 || j == 4) z = 2.0;
-            if (i == 3 && j == 2) z = 1.0; // low saddle inside rim? No, make rim at (4,2) = 1.5 so spill = 1.5!
             if (i == 4 && j == 2) z = 1.5;
             if (i == 3 && j == 2) z = 1.0;
             bowl.V.push_back({static_cast<double>(i), static_cast<double>(j), z});
@@ -1048,7 +1547,7 @@ static int run_selftest() {
         return 15;
     }
 
-    // 7. Verify steep tiny-area needle has exact normal gradient >> spec (never silently flat)
+    // 7. Verify steep tiny-area needle has exact normal gradient >> spec
     {
         Vec3 a0{0.0, 0.0, 0.0}, b0{1.0, 0.0, 0.0}, c0{0.5, 1e-13, 1e-3};
         long double ux = static_cast<long double>(b0.x) - a0.x, uy = static_cast<long double>(b0.y) - a0.y, uz = static_cast<long double>(b0.z) - a0.z;
@@ -1057,6 +1556,45 @@ static int run_selftest() {
         if (!(nz > 0.0L) || !(std::hypot(nx, ny) / nz > 1e6L)) {
             std::fprintf(stderr, "steep tiny-area needle selftest failed\n");
             return 16;
+        }
+    }
+
+    // 8. Verify ordered-surface cone oracle against analytical cut pad (480 + 48*pi) AND boundary-reach check
+    {
+        TinMesh flat;
+        for (int j = 0; j <= 40; ++j)
+            for (int i = 0; i <= 40; ++i)
+                flat.V.push_back({static_cast<double>(i), static_cast<double>(j), 100.0});
+        for (int j = 0; j < 40; ++j) {
+            for (int i = 0; i < 40; ++i) {
+                int v00 = j * 41 + i, v10 = v00 + 1, v01 = v00 + 41, v11 = v01 + 1;
+                flat.F.push_back({v00, v10, v11});
+                flat.F.push_back({v00, v11, v01});
+            }
+        }
+        TriBvh2D fbvh;
+        fbvh.build(flat);
+        Box2 fbox{0.0, 0.0, 40.0, 40.0};
+        SlopeOrder ord;
+        ord.direction = 0; // Cut
+        ord.closed = true;
+        ord.side = 0; // Outside
+        ord.slope_ratio = 1.5;
+        ord.tolerance = 0.05;
+        ord.pts = {{15, 15, 96}, {25, 15, 96}, {25, 25, 96}, {15, 25, 96}};
+        OrderedSurfaceResult r_in = evaluate_ordered_surface(fbvh, fbox, ord, nullptr);
+        double analytic = 480.0 + 48.0 * 3.14159265358979323846;
+        if (r_in.oracle_reaches_boundary || std::fabs(r_in.oracle_cut_vol - analytic) / analytic > 0.01) {
+            std::fprintf(stderr, "ordered-surface daylight selftest failed: bdr=%d vol=%.4f vs %.4f\n",
+                         r_in.oracle_reaches_boundary ? 1 : 0, r_in.oracle_cut_vol, analytic);
+            return 17;
+        }
+        // Deep cut (z=70 -> 30 m * 1.5 = 45 m reach > 15 m margin) MUST reach boundary
+        ord.pts = {{15, 15, 70}, {25, 15, 70}, {25, 25, 70}, {15, 25, 70}};
+        OrderedSurfaceResult r_out = evaluate_ordered_surface(fbvh, fbox, ord, nullptr);
+        if (!r_out.oracle_reaches_boundary) {
+            std::fprintf(stderr, "ordered-surface boundary-exit selftest failed\n");
+            return 18;
         }
     }
 
@@ -1075,7 +1613,7 @@ static bool parse_strict_double(const char* s, double& out) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::fprintf(stderr, "usage: judge_terrain selftest | basins <tin.g3tb> | slope <tin.g3tb> <region.g3tb> <comp.g3tb> <catch.bin> <ox> <oy> <slope_ratio>\n");
+        std::fprintf(stderr, "usage: judge_terrain selftest | basins <tin.g3tb> | check_daylight <tin.g3tb> <spec.json> <ox> <oy> | slope <tin.g3tb> <spec.json> <region.g3tb> <comp.g3tb> <catch.bin> <ox> <oy>\n");
         return 2;
     }
     std::string cmd = argv[1];
@@ -1109,15 +1647,23 @@ int main(int argc, char** argv) {
         std::printf("]}\n");
         return 0;
     }
+    if (cmd == "check_daylight") {
+        if (argc != 6) return 2;
+        double ox = 0.0, oy = 0.0;
+        if (!parse_strict_double(argv[4], ox) || !parse_strict_double(argv[5], oy)) {
+            std::fprintf(stderr, "invalid check_daylight CLI numeric arguments\n");
+            return 2;
+        }
+        return run_check_daylight(argv[2], argv[3], ox, oy);
+    }
     if (cmd == "slope") {
         if (argc != 9) return 2;
-        double ox = 0.0, oy = 0.0, sr = 0.0;
-        if (!parse_strict_double(argv[6], ox) || !parse_strict_double(argv[7], oy) ||
-            !parse_strict_double(argv[8], sr) || !(sr > 0.0)) {
+        double ox = 0.0, oy = 0.0;
+        if (!parse_strict_double(argv[7], ox) || !parse_strict_double(argv[8], oy)) {
             std::fprintf(stderr, "invalid slope CLI numeric arguments\n");
             return 2;
         }
-        return run_slope_judge(argv[2], argv[3], argv[4], argv[5], ox, oy, sr);
+        return run_slope_judge(argv[2], argv[3], argv[4], argv[5], argv[6], ox, oy);
     }
     return 2;
 }
