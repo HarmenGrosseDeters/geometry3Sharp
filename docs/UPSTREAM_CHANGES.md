@@ -515,3 +515,4 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
   - New public: `RepairLostSurface`, `LostSurfaceAttempts`, `LostSurfaceAttempt`, `Losses.NarrowSpace`.
 - `MeshRobustRepair` (fork-only; #3248): opt-in `MeasureAddedSurface` (default `false`) reports the share of the result's area that is far from the input. No output changes.
   - New public: `MeasureAddedSurface`, `AddedSurfaceShare`, `AddedSurfaceTolerance` (0.005 of the diagonal).
+- `MeshMiteredOffset` (fork-only; #2363): an offset is no longer refused ("result vertex distance (0*d)") because of a vertex on a straight, nearly flat crease between two planes. The hair-thin hole that the wedges of the two crease edges left there is filled. No API change.

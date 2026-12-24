@@ -577,7 +577,7 @@ namespace gs
                     List<byte> cornerPosKinds = open ? combinedOpenKinds : combinedKinds, cornerNegKinds = open ? combinedOpenKinds : combinedNegKinds;
                     List<(Vector3d n, double rhs)> posExtraPlanes = null, negExtraPlanes = null;
                     int convexPos = doPos ? collect_umbrella_convex_edges(vertPosConvexEdges[v], umbSet, out posExtraPlanes) : 0;
-                    if (convexPos == 1 && flatVertexCellsAllowed(v)) {
+                    if ((convexPos == 1 || (convexPos > 1 && on_two_planes(umb, faceNormal, patchId))) && flatVertexCellsAllowed(v)) {
                         int cells = append_flat_vertex_cells(cornerPos, v, umb, workVerts, tris, faceNormal, patchId, +1.0, dWork, pplanes, vertPosConvexEdges[v], cornerTriCounts, ref FlatVertexCellReach);
                         polyCount += cells;
                         if (trackProv) fill_kinds_to(cornerPosKinds, cornerPos.MaxTriangleID, (byte)OffsetPrimitiveKind.CornerOuter);
@@ -613,7 +613,7 @@ namespace gs
                             thinRimCornerLost = true;
                     }
                     int convexNeg = doNeg ? collect_umbrella_convex_edges(vertNegConvexEdges[v], umbSet, out negExtraPlanes) : 0;
-                    if (convexNeg == 1 && flatVertexCellsAllowed(v)) {
+                    if ((convexNeg == 1 || (convexNeg > 1 && on_two_planes(umb, faceNormal, patchId))) && flatVertexCellsAllowed(v)) {
                         int cells = append_flat_vertex_cells(cornerNeg, v, umb, workVerts, tris, faceNormal, patchId, -1.0, dWork, pplanes, vertNegConvexEdges[v], cornerTriCounts, ref FlatVertexCellReach);
                         polyCount += cells;
                         if (trackProv) fill_kinds_to(cornerNegKinds, cornerNeg.MaxTriangleID, (byte)OffsetPrimitiveKind.CornerOuter);
