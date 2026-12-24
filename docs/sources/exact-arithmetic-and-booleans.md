@@ -256,7 +256,7 @@ Papers read as abstracts only, no code read.
 
 ## Solid-shell and trueform reading study (2026-11-25, research only, no library code)
 
-[docs/research/SOLID_SHELL_AND_TRUEFORM_READING_2026-11.md](../research/SOLID_SHELL_AND_TRUEFORM_READING_2026-11.md).
+[docs/research/SOLID_SHELL_AND_TRUEFORM_READING_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/SOLID_SHELL_AND_TRUEFORM_READING_2026-11.md).
 Cited, not implemented. Papers read as stated per row; no code of either project read.
 
 | Part | Source |
