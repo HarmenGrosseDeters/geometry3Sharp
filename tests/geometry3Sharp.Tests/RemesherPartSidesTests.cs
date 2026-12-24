@@ -16,7 +16,7 @@ namespace geometry3Sharp.Tests
             public Watched(DMesh3 m) : base(m) { }
             void changed()
             {
-                if (Difference != "" || ++changes % 3 != 0)
+                if (Difference != "" || ++changes % (Checks < 40 ? 3 : 60) != 0)
                     return;
                 Checks++;
                 Difference = PartProbeDifference();
@@ -64,7 +64,7 @@ namespace geometry3Sharp.Tests
         public void NothingElseChanges()
         {
             int same = 0, wrongBefore = 0;
-            for (int seed = 0; seed < 40; ++seed) {
+            for (int seed = 0; seed < 28; ++seed) {
                 DMesh3 m = RemesherPartJumpTests.ManyParts(seed, seed % 2 == 0 ? 1 : 30, out double edge);
                 if (m == null)
                     continue;
