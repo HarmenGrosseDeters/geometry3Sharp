@@ -290,33 +290,94 @@ namespace geometry3Sharp.Tests
         // ---------------------------------------------------------------------------------------------------------------
         // a4: disc with a boundary
 
-        [Fact]
-        public void Disc_BoundarySource_TerminatesWithChordDistances()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+GeodesicsIssueCasesTests.`) still select them
+        public class WallClock
         {
-            // https://github.com/nmwsharp/geometry-central/issues/119: on a disc with a boundary the propagation never
-            // ended. Correct: it terminates with finite distances; the disc is a convex polygon, so the geodesics from a
-            // boundary vertex are its chords (exact paths to rounding; heat within 2% plus one edge length) and from the
-            // center the radius.
-            Expect(nameof(Disc_BoundarySource_TerminatesWithChordDistances), () => {
-                var sw = Stopwatch.StartNew();
-                DMesh3 m = Disc(1, 10, out int center, out List<int> boundary);
-                Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
-                Assert.Equal(1, m.TriangleIndices().Count() - m.EdgeIndices().Count() + m.VertexIndices().Count());
-                double h = MeanEdge(m);
-                int s = boundary[0];
-                double[] d = HeatDistances(m, s);
-                for (int k = 1; k < boundary.Count; k += 2) {
-                    int t = boundary[k];
-                    double chord = m.GetVertex(t).Distance(m.GetVertex(s));
-                    double len = ExactPath(m, s, t, out _);
-                    Assert.True(Math.Abs(len - chord) <= 1e-12, $"path to boundary vertex {k}: {len:R} vs chord {chord:R}");
-                    Assert.True(Math.Abs(d[t] - chord) <= 0.02 * chord + h, $"heat to boundary vertex {k}: {d[t]} vs chord {chord}");
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class GeodesicsIssueCasesTests
+            {
+                [Fact]
+                public void Disc_BoundarySource_TerminatesWithChordDistances()
+                {
+                    // https://github.com/nmwsharp/geometry-central/issues/119: on a disc with a boundary the propagation never
+                    // ended. Correct: it terminates with finite distances; the disc is a convex polygon, so the geodesics from a
+                    // boundary vertex are its chords (exact paths to rounding; heat within 2% plus one edge length) and from the
+                    // center the radius.
+                    Expect(nameof(Disc_BoundarySource_TerminatesWithChordDistances), () => {
+                        var sw = Stopwatch.StartNew();
+                        DMesh3 m = Disc(1, 10, out int center, out List<int> boundary);
+                        Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+                        Assert.Equal(1, m.TriangleIndices().Count() - m.EdgeIndices().Count() + m.VertexIndices().Count());
+                        double h = MeanEdge(m);
+                        int s = boundary[0];
+                        double[] d = HeatDistances(m, s);
+                        for (int k = 1; k < boundary.Count; k += 2) {
+                            int t = boundary[k];
+                            double chord = m.GetVertex(t).Distance(m.GetVertex(s));
+                            double len = ExactPath(m, s, t, out _);
+                            Assert.True(Math.Abs(len - chord) <= 1e-12, $"path to boundary vertex {k}: {len:R} vs chord {chord:R}");
+                            Assert.True(Math.Abs(d[t] - chord) <= 0.02 * chord + h, $"heat to boundary vertex {k}: {d[t]} vs chord {chord}");
+                        }
+                        double[] dc = HeatDistances(m, center);
+                        foreach (int t in boundary)
+                            Assert.True(Math.Abs(dc[t] - 1) <= 0.02 + h, $"heat from the center: {dc[t]}");
+                        Assert.True(sw.Elapsed.TotalSeconds < 10, $"{sw.Elapsed}");
+                    });
                 }
-                double[] dc = HeatDistances(m, center);
-                foreach (int t in boundary)
-                    Assert.True(Math.Abs(dc[t] - 1) <= 0.02 + h, $"heat from the center: {dc[t]}");
-                Assert.True(sw.Elapsed.TotalSeconds < 10, $"{sw.Elapsed}");
-            });
+
+                [Fact]
+                public void Refinement_TinyAngleBetweenBoundaryEdges_NoCoincidentVertices()
+                {
+                    // https://github.com/nmwsharp/geometry-central/issues/246: intrinsic Delaunay refinement with an angle of 1.69
+                    // degrees between two constraint edges inserted coincident vertices and a 0 degree triangle. Our constraint
+                    // edges are boundary edges (wedges of 5 to 55 degrees: IntrinsicRefinementTests.Refine_Wedges_AllSucceed;
+                    // new here: 1.69 degrees and the coincident-vertex check): a 1.69 degree wedge, and a needle (an isosceles
+                    // triangle domain with two 1.69 degree corners, the third one 176.6 degrees). Correct: terminates, no two
+                    // vertices closer than 1e-9 of the size, no zero angle, consistent signposts, no negative cotan weight.
+                    Expect(nameof(Refinement_TinyAngleBetweenBoundaryEdges_NoCoincidentVertices), () => {
+                        double ang = 1.69 * Math.PI / 180;
+                        var wedge = new DMesh3();
+                        int o = wedge.AppendVertex(Vector3d.Zero);
+                        int rings = 6;
+                        int[] p = new int[rings + 1], q = new int[rings + 1];
+                        p[0] = q[0] = o;
+                        for (int r = 1; r <= rings; ++r) {
+                            p[r] = wedge.AppendVertex(new Vector3d(r, 0, 0));
+                            q[r] = wedge.AppendVertex(new Vector3d(r * Math.Cos(ang), r * Math.Sin(ang), 0));
+                        }
+                        wedge.AppendTriangle(o, p[1], q[1]);
+                        for (int r = 1; r < rings; ++r) {
+                            wedge.AppendTriangle(p[r], p[r + 1], q[r + 1]);
+                            wedge.AppendTriangle(p[r], q[r + 1], q[r]);
+                        }
+                        var needle = new DMesh3();
+                        double L = 10, H = 5 * Math.Tan(ang);
+                        int n0 = needle.AppendVertex(new Vector3d(0, 0, 0)), n1 = needle.AppendVertex(new Vector3d(L, 0, 0));
+                        int n2 = needle.AppendVertex(new Vector3d(L / 2, H, 0)), nm = needle.AppendVertex(new Vector3d(L / 2, 0, 0));
+                        needle.AppendTriangle(n0, nm, n2); needle.AppendTriangle(nm, n1, n2);
+
+                        foreach (var (name, mesh, size) in new[] { ("wedge", wedge, (double)rings), ("needle", needle, L) })
+                            foreach (double minAngle in new[] { 0.0, 20, 30 }) {
+                                var T = new IntrinsicTriangulation(mesh);
+                                var sw = Stopwatch.StartNew();
+                                IntrinsicRefinementResult res = T.DelaunayRefine(minAngle, 5000);
+                                Assert.True(sw.Elapsed.TotalSeconds < 5, $"{name} {minAngle}: {sw.Elapsed}");
+                                Assert.True(res.Status == IntrinsicRefinementStatus.Success, $"{name} {minAngle}: {res}");
+                                Assert.Equal(0, res.NegativeWeights);
+                                Assert.True(res.MinAngle > 0.5, $"{name} {minAngle}: min angle {res.MinAngle}");
+                                Assert.True(T.CheckConsistency(out string err), $"{name} {minAngle}: {err}");
+                                var pos = Enumerable.Range(0, T.VertexCount).Select(i => T.VertexPosition(i)).ToList();
+                                Assert.True(pos.All(x => x.IsFinite && Math.Abs(x.z) < 1e-12));
+                                for (int i = 0; i < pos.Count; ++i)
+                                    for (int k = i + 1; k < pos.Count; ++k)
+                                        Assert.True(pos[i].Distance(pos[k]) > 1e-9 * size, $"{name} {minAngle}: vertices {i} and {k} coincide at {pos[i]}");
+                                for (int h = 0; h < T.HalfedgeCount; ++h)
+                                    Assert.True(T.Length(h) > 1e-9 * size && T.CornerAngle(h) > 0, $"{name} {minAngle}: halfedge {h}");
+                            }
+                    });
+                }
+            }
         }
 
         // ---------------------------------------------------------------------------------------------------------------
@@ -625,58 +686,6 @@ namespace geometry3Sharp.Tests
 
         // ---------------------------------------------------------------------------------------------------------------
         // a11: refinement at a tiny angle between constraint edges
-
-        [Fact]
-        public void Refinement_TinyAngleBetweenBoundaryEdges_NoCoincidentVertices()
-        {
-            // https://github.com/nmwsharp/geometry-central/issues/246: intrinsic Delaunay refinement with an angle of 1.69
-            // degrees between two constraint edges inserted coincident vertices and a 0 degree triangle. Our constraint
-            // edges are boundary edges (wedges of 5 to 55 degrees: IntrinsicRefinementTests.Refine_Wedges_AllSucceed;
-            // new here: 1.69 degrees and the coincident-vertex check): a 1.69 degree wedge, and a needle (an isosceles
-            // triangle domain with two 1.69 degree corners, the third one 176.6 degrees). Correct: terminates, no two
-            // vertices closer than 1e-9 of the size, no zero angle, consistent signposts, no negative cotan weight.
-            Expect(nameof(Refinement_TinyAngleBetweenBoundaryEdges_NoCoincidentVertices), () => {
-                double ang = 1.69 * Math.PI / 180;
-                var wedge = new DMesh3();
-                int o = wedge.AppendVertex(Vector3d.Zero);
-                int rings = 6;
-                int[] p = new int[rings + 1], q = new int[rings + 1];
-                p[0] = q[0] = o;
-                for (int r = 1; r <= rings; ++r) {
-                    p[r] = wedge.AppendVertex(new Vector3d(r, 0, 0));
-                    q[r] = wedge.AppendVertex(new Vector3d(r * Math.Cos(ang), r * Math.Sin(ang), 0));
-                }
-                wedge.AppendTriangle(o, p[1], q[1]);
-                for (int r = 1; r < rings; ++r) {
-                    wedge.AppendTriangle(p[r], p[r + 1], q[r + 1]);
-                    wedge.AppendTriangle(p[r], q[r + 1], q[r]);
-                }
-                var needle = new DMesh3();
-                double L = 10, H = 5 * Math.Tan(ang);
-                int n0 = needle.AppendVertex(new Vector3d(0, 0, 0)), n1 = needle.AppendVertex(new Vector3d(L, 0, 0));
-                int n2 = needle.AppendVertex(new Vector3d(L / 2, H, 0)), nm = needle.AppendVertex(new Vector3d(L / 2, 0, 0));
-                needle.AppendTriangle(n0, nm, n2); needle.AppendTriangle(nm, n1, n2);
-
-                foreach (var (name, mesh, size) in new[] { ("wedge", wedge, (double)rings), ("needle", needle, L) })
-                    foreach (double minAngle in new[] { 0.0, 20, 30 }) {
-                        var T = new IntrinsicTriangulation(mesh);
-                        var sw = Stopwatch.StartNew();
-                        IntrinsicRefinementResult res = T.DelaunayRefine(minAngle, 5000);
-                        Assert.True(sw.Elapsed.TotalSeconds < 5, $"{name} {minAngle}: {sw.Elapsed}");
-                        Assert.True(res.Status == IntrinsicRefinementStatus.Success, $"{name} {minAngle}: {res}");
-                        Assert.Equal(0, res.NegativeWeights);
-                        Assert.True(res.MinAngle > 0.5, $"{name} {minAngle}: min angle {res.MinAngle}");
-                        Assert.True(T.CheckConsistency(out string err), $"{name} {minAngle}: {err}");
-                        var pos = Enumerable.Range(0, T.VertexCount).Select(i => T.VertexPosition(i)).ToList();
-                        Assert.True(pos.All(x => x.IsFinite && Math.Abs(x.z) < 1e-12));
-                        for (int i = 0; i < pos.Count; ++i)
-                            for (int k = i + 1; k < pos.Count; ++k)
-                                Assert.True(pos[i].Distance(pos[k]) > 1e-9 * size, $"{name} {minAngle}: vertices {i} and {k} coincide at {pos[i]}");
-                        for (int h = 0; h < T.HalfedgeCount; ++h)
-                            Assert.True(T.Length(h) > 1e-9 * size && T.CornerAngle(h) > 0, $"{name} {minAngle}: halfedge {h}");
-                    }
-            });
-        }
 
         // ---------------------------------------------------------------------------------------------------------------
         // a12: tiny triangles and boundary corners in vector transport

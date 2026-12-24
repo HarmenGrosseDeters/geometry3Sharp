@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -44,7 +45,7 @@ class CiWorkflow(unittest.TestCase):
         # labeled starts the full stage (label full-ci, owner 2026-11-23); a labeled run of a ready PR is a complete run (scope runs,
         # so no job is skipped that ran before on the same head, except quick, which the full stage covers). No unlabeled: a run
         # without the label on a head that had a full run would replace its real checks by skipped ones
-        self.assertRegex(self.text, r"pull_request:\n    types: \[opened, synchronize, reopened, ready_for_review, labeled\]\n")
+        self.assertRegex(self.text, r"pull_request:\n    types: \[opened, synchronize, reopened, ready_for_review, labeled, closed\]\n")
         self.assertNotIn("unlabeled", re.search(r"pull_request:\n    types: (.*)\n", self.text).group(1))
         names = re.findall(r"\n  ([a-z0-9-]+):\n(?:    [^\n]*\n|\s*#[^\n]*\n)*?    (?:runs-on|name|needs|if):", self.text.split("\njobs:\n")[1])
         self.assertGreaterEqual(len(set(names)), 5)
@@ -84,6 +85,13 @@ class CiWorkflow(unittest.TestCase):
         for other in ("gate-change", "documentation"):
             self.assertFalse(self.gate("pull_request", action="labeled", label=other), other)
 
+    def test_closing_a_pr_cancels_its_run_and_runs_nothing(self):
+        # the closed event shares the PR's group, where a PR run cancels the one under way; scope (and so every job) is skipped
+        self.assertFalse(self.gate("pull_request", action="closed", labels=["full-ci"]))
+        group = re.search(r"\n  group: (.*)\n", self.text).group(1)
+        self.assertNotIn("closed", group)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", self.text)
+
     def test_other_label_runs_do_not_cancel(self):
         # their run gets a group of its own (with its run id), so it cannot cancel the full matrix under way
         group = re.search(r"\n  group: (.*)\n", self.text).group(1)
@@ -107,46 +115,62 @@ class CiWorkflow(unittest.TestCase):
         header = self.job("netstandard").split("steps:")[0]
         self.assertIn("runs-on: windows-latest", header)
         self.assertRegex(header, r"\n    if: needs\.scope\.outputs\.full == 'true' && \(" + re.escape(condition) + r"\)\n")
-        # its legs (netstandard, and on master netstandard-b) are the matrix of that one job
+        # its legs (netstandard, and on master netstandard-b and netstandard-c) are the matrix of that one job
         self.assertIn('"name":"netstandard-b"', header)
+        self.assertIn('"name":"netstandard-c"', header)
 
 
 class NetstandardShards(unittest.TestCase):
-    """The two net48 shards of the full suite (master, schedule, dispatch, tags): b is the exact complement of a (every test runs
-    once). Since 2026-12-03 the filters are tools/ci_scope.py NET48_SHARD_A (ci.yml takes them from ci_scope.py --net48)."""
+    """The three net48 shards of the full suite (master, schedule, dispatch, tags): every test runs in exactly one. The filters are
+    tools/ci_scope.py NET48_SHARD_A / NET48_SHARD_B (ci.yml takes them from ci_scope.py --net48)."""
 
     @classmethod
     def setUpClass(cls):
         tail = "&" + c.NET48_FILTER_TAIL
-        cls.a, cls.b = c.net48_filter("a"), c.net48_filter("b")
-        assert cls.a.endswith(tail) and cls.b.endswith(tail)
-        cls.a, cls.b = cls.a[:-len(tail)], cls.b[:-len(tail)]
+        filters = [c.net48_filter(x) for x in "abc"]
+        assert all(f.endswith(tail) for f in filters)
+        cls.a, cls.b, cls.c = (f[:-len(tail)] for f in filters)
 
-    def test_b_is_the_complement_of_a(self):
-        self.assertRegex(self.a, r"^\(FullyQualifiedName~\w+(\|FullyQualifiedName~\w+)*\)$")
-        self.assertRegex(self.b, r"^\(FullyQualifiedName!~\w+(&FullyQualifiedName!~\w+)*\)$")
-        in_a = re.findall(r"FullyQualifiedName~(\w+)", self.a)
-        in_b = re.findall(r"FullyQualifiedName!~(\w+)", self.b)
-        self.assertEqual(in_a, in_b)
-        self.assertEqual(len(in_a), len(set(in_a)), "a substring is listed twice")
-        self.assertGreaterEqual(len(in_a), 20)       # (the 2026-11-29 balance: 29 entries; not emptied by accident)
+    def test_the_filters_are_built_from_the_two_lists(self):
+        both = c.NET48_SHARD_A + c.NET48_SHARD_B
+        self.assertEqual("(" + "|".join("FullyQualifiedName~" + x for x in c.NET48_SHARD_A) + ")", self.a)
+        self.assertEqual("(" + "|".join("FullyQualifiedName~" + x for x in c.NET48_SHARD_B) + ")&("
+                         + "&".join("FullyQualifiedName!~" + x for x in c.NET48_SHARD_A) + ")", self.b)
+        self.assertEqual("(" + "&".join("FullyQualifiedName!~" + x for x in both) + ")", self.c)
+        self.assertEqual(len(both), len(set(both)), "a substring is listed twice")
+        self.assertGreaterEqual(len(c.NET48_SHARD_A), 20)   # (the 2026-11-29 balance: 29 entries; not emptied by accident)
+        self.assertGreaterEqual(len(c.NET48_SHARD_B), 5)
 
     def test_every_test_name_is_in_exactly_one_shard(self):
-        subs_a = re.findall(r"FullyQualifiedName~(\w+)", self.a)
-        subs_b = re.findall(r"FullyQualifiedName!~(\w+)", self.b)
-        for name in ("g3.Tests.QualityMesh2Tests.A", "g3.Tests.ScenarioS2BooleanChainTests.A", "g3.Tests.OtherTests.A",
-                     "g3.Tests.LocaleIndependenceTests.A", "g3.Tests.DeterminismTests.A"):
-            in_a = any(s in name for s in subs_a)
-            in_b = all(s not in name for s in subs_b)
-            self.assertNotEqual(in_a, in_b, name)
+        # the names of the test classes of the project, evaluated as dotnet test evaluates the three filters
+        def evaluate(expr, name):
+            groups = re.findall(r"\(([^()]*)\)", expr)
+            low = name.lower()   # (dotnet test compares ignoring case)
+            return all(any(t.split("~")[1].lower() in low for t in g.split("|")) if "!~" not in g
+                       else all(t.split("~")[1].lower() not in low for t in g.split("&")) for g in groups)
+
+        root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "geometry3Sharp.Tests")
+        names = []
+        for folder, _, files in os.walk(root):
+            for f in files:
+                if f.endswith(".cs"):
+                    with open(os.path.join(folder, f), encoding="utf-8-sig") as h:
+                        names += ["g3.Tests.%s.A" % n for n in re.findall(r"\bclass (\w+Tests\w*)", h.read())]
+        self.assertGreater(len(names), 500)
+        counts = [0, 0, 0]
+        for name in names + ["g3.Tests.OtherTests.A", "g3.Tests.ScenarioS2BooleanChainTests.Quad_B"]:
+            hits = [evaluate(x, name) for x in (self.a, self.b, self.c)]
+            self.assertEqual(1, hits.count(True), name)
+            counts[hits.index(True)] += 1
+        self.assertTrue(all(counts), counts)
 
     def test_the_shards_exclude_only_nightly(self):
         # (the full suite on master: Slow included; ci.yml adds Category!=Slow outside the full tier only)
-        for shard in ("a", "b"):
+        for shard in "abc":
             self.assertTrue(c.net48_filter(shard).endswith(")&Category!=Nightly"), shard)
             self.assertNotIn("Slow", c.net48_filter(shard))
         with self.assertRaises(ValueError):
-            c.net48_filter("c")
+            c.net48_filter("d")
 
 
 class LinuxShards(unittest.TestCase):
@@ -282,12 +306,12 @@ class Net48Legs(unittest.TestCase):
     def test_a_pull_request_runs_one_leg_named_netstandard(self):
         self.assertEqual([{"name": "netstandard", "shard": "pr"}], self.legs("pull_request"))
 
-    def test_master_and_the_other_events_run_the_full_suite_in_two_shards(self):
+    def test_master_and_the_other_events_run_the_full_suite_in_three_shards(self):
         # (the check names that tools/master_batch.py requires of a tested master run)
         import master_batch
         for ev in ("schedule", "workflow_dispatch", "push"):
             legs = self.legs(ev)
-            self.assertEqual([("netstandard", "a"), ("netstandard-b", "b")], [(x["name"], x["shard"]) for x in legs], ev)
+            self.assertEqual([("netstandard", "a"), ("netstandard-b", "b"), ("netstandard-c", "c")], [(x["name"], x["shard"]) for x in legs], ev)
             self.assertTrue(set(master_batch.REQUIRED) - {"linux", "linux-b", "linux-c"} <= {x["name"] for x in legs})
         self.assertIn("name: ${{ matrix.name }}", self.header)
 
@@ -312,7 +336,7 @@ class Net48Legs(unittest.TestCase):
         for name in ("Test the Clipper2 package (net48 / netstandard2.0)", "Benchmark reporting regression (MeshRepairBenchmark)",
                      "net48 benchmark build and smoke run (Windows PowerShell)", "net48 benchmark smoke run (PowerShell 7)"):
             step = self.body.split("- name: " + name)[1].split("\n      - ")[0]
-            self.assertIn("matrix.shard != 'b'", step, name)
+            self.assertIn("matrix.shard != 'b' && matrix.shard != 'c'", step, name)
 
     def test_the_pr_filter_is_the_platform_set_and_the_quick_selection(self):
         fixed = "|".join("FullyQualifiedName~." + p for p in c.NET48_PLATFORM_PREFIXES)
@@ -410,9 +434,58 @@ class TwoStageWorkflow(unittest.TestCase):
         self.assertIn('--filter "$(cat filter.txt)"', q)
         self.assertIn("timeout-minutes: 20", h)
 
+    def run_full_step(self, action, label="true", gh_exit=0, event="pull_request", batch=""):
+        """runs the bash of the step `full` with a stub `gh`; returns (value of the output full, the gh calls)"""
+        block = self.job("scope").split("- id: full")[1].split("        run: |\n")[1].split("\n      # (review of #1469")[0]
+        script = "\n".join(line[10:] for line in block.split("\n"))
+        with tempfile.TemporaryDirectory() as d:
+            calls, out = os.path.join(d, "calls"), os.path.join(d, "out")
+            with open(os.path.join(d, "gh"), "w", encoding="utf-8") as f:
+                f.write('#!/bin/sh\necho "$@" >> "%s"\nexit %d\n' % (calls, gh_exit))
+            os.chmod(os.path.join(d, "gh"), 0o755)
+            with open(os.path.join(d, "python3"), "w", encoding="utf-8") as f:     # the batch decision: "nothing new"
+                f.write('#!/bin/sh\necho "full=false"\n')
+            os.chmod(os.path.join(d, "python3"), 0o755)
+            env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], EVENT=event, BATCH=batch, ACTION=action, FULL_LABEL=label,
+                       PR="7", REPO="o/r", GITHUB_OUTPUT=out, GITHUB_STEP_SUMMARY=os.path.join(d, "summary"))
+            subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script], env=env, check=True, capture_output=True)
+            with open(out, encoding="utf-8") as f:
+                full = f.read().strip()
+            made = ""
+            if os.path.exists(calls):
+                with open(calls, encoding="utf-8") as f:
+                    made = f.read().strip()
+        return full, made
+
+    @unittest.skipIf(os.name == "nt", "runs the step's bash")
+    def test_a_push_removes_full_ci_and_does_not_restart_the_full_matrix(self):
+        self.assertEqual(self.run_full_step("synchronize"), ("full=false", "api -X DELETE repos/o/r/issues/7/labels/full-ci"))
+        for action in ("labeled", "opened", "reopened", "ready_for_review"):
+            self.assertEqual(self.run_full_step(action), ("full=true", ""), action)
+        self.assertEqual(self.run_full_step("synchronize", label="false"), ("full=false", ""))
+        self.assertEqual(self.run_full_step("synchronize", gh_exit=1)[0], "full=false")     # (a fork PR: read-only token)
+
+    @unittest.skipIf(os.name == "nt", "runs the step's bash")
+    def test_a_batch_dispatch_decides_like_the_scheduled_run(self):
+        self.assertEqual(self.run_full_step("", event="schedule")[0], "full=false")
+        self.assertEqual(self.run_full_step("", event="workflow_dispatch", batch="true")[0], "full=false")
+        for batch in ("false", ""):                                  # a plain dispatch and a tag run everything
+            self.assertEqual(self.run_full_step("", event="workflow_dispatch", batch=batch)[0], "full=true", batch)
+        self.assertEqual(self.run_full_step("", event="push", batch="")[0], "full=true")
+        self.assertIn("BATCH: ${{ inputs.batch }}", self.job("scope"))
+        # like the scheduled run, a batch posts no status and checks out the history the decision diffs
+        self.assertIn("(github.event_name == 'workflow_dispatch' && !inputs.batch)", self.header("full-ci-status"))
+        self.assertIn("fetch-depth: ${{ (github.event_name == 'schedule' || inputs.batch) && '0' || '2' }}", self.job("scope"))
+        self.assertRegex(self.on, r"workflow_dispatch:\n    inputs:\n      batch:\n(        .*\n)*?        default: false")
+
+    def test_the_scope_job_may_remove_the_label(self):
+        self.assertIn("\n      pull-requests: write", self.header("scope"))
+
     def test_the_full_output_comes_from_the_label_the_batch_or_always(self):
         step = self.job("scope").split("- id: full")[1]
         self.assertIn("FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}", step)
+        self.assertIn("ACTION: ${{ github.event.action }}", step)
+        self.assertIn("PR: ${{ github.event.pull_request.number }}", step)
         self.assertIn('echo "full=$FULL_LABEL"', step)
         self.assertIn("schedule)\n              python3 tools/master_batch.py", step)
         self.assertIn('*)\n              echo "full=true"', step)
@@ -511,7 +584,7 @@ class AuditCuts(unittest.TestCase):
     # --- item 2: path gates
     def test_gates_are_false_for_unrelated_changes_and_true_for_their_area(self):
         none = c.scope(["math/Vector3d.cs", "tools/ci_scope.py_not", "docs/x.md"])
-        for k in ("bench", "reader_fuzz", "mesh_fuzz", "clipper2", "mesher2d"):
+        for k in ("bench", "reader_fuzz", "mesh_fuzz", "clipper2", "mesher2d", "printprep"):
             self.assertFalse(none[k], k)
         for path, gate in (("benchmarks/UVAtlasBenchmark/compare_report.py", "bench"), ("tools/FPTaylorPilot/x.py", "bench"),
                            ("tools/ReaderFuzzPilot/FuzzTarget.cs", "reader_fuzz"), ("tools/MeshFuzzPilot/Program.cs", "mesh_fuzz"),
@@ -519,34 +592,36 @@ class AuditCuts(unittest.TestCase):
                            ("tests/geometry3Sharp.Clipper2.Tests/ClipTests.cs", "clipper2"),
                            ("comp_geom/QualityMesh2.cs", "mesher2d"), ("comp_geom/ConstrainedMesh2Types.cs", "mesher2d"),
                            ("comp_geom/DelaunayKernel2.Deletion.cs", "mesher2d"), ("math/ExactPoint3.cs", "mesher2d"),
-                           ("benchmarks/Meshing2Benchmark/golden/x.json", "mesher2d")):
+                           ("benchmarks/Meshing2Benchmark/golden/x.json", "mesher2d"),
+                           ("demos/PrintPrep/src/PrintPrep.Core/Checks/PrintableCheck.cs", "printprep"),
+                           ("mesh_ops/MeshRobustRepairLostParts.cs", "printprep"), ("mesh/Reducer.Queue.cs", "printprep")):
             r = c.scope([path])
             self.assertTrue(r[gate], (path, gate))
         # only its own gate (a fuzz harness change does not run the Clipper2 steps)
         r = c.scope(["tools/ReaderFuzzPilot/FuzzTarget.cs"])
-        self.assertEqual([k for k in ("bench", "reader_fuzz", "mesh_fuzz", "clipper2", "mesher2d") if r[k]], ["reader_fuzz"])
+        self.assertEqual([k for k in ("bench", "reader_fuzz", "mesh_fuzz", "clipper2", "mesher2d", "printprep") if r[k]], ["reader_fuzz"])
 
     def test_a_change_of_the_gates_themselves_runs_all_of_them(self):
         for path in (".github/workflows/ci.yml", "tools/ci_scope.py"):
             r = c.scope([path])
-            for k in ("bench", "reader_fuzz", "mesh_fuzz", "clipper2", "mesher2d"):
+            for k in ("bench", "reader_fuzz", "mesh_fuzz", "clipper2", "mesher2d", "printprep"):
                 self.assertTrue(r[k], (path, k))
 
     def test_all_runs_every_gate(self):
         out = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "ci_scope.py"), "--all"], capture_output=True, text=True,
                              input="").stdout
-        for k in ("bench", "reader_fuzz", "mesh_fuzz", "clipper2", "mesher2d"):
+        for k in ("bench", "reader_fuzz", "mesh_fuzz", "clipper2", "mesher2d", "printprep"):
             self.assertIn(k + "=true", out)
 
     def test_ci_yml_gates_each_step_on_a_pr_only_and_exports_the_outputs(self):
         header = re.search(r"\n  scope:\n(.*?)\n    steps:", self.text, re.S).group(1)
-        for k in ("bench", "reader_fuzz", "mesh_fuzz", "clipper2", "mesher2d"):
+        for k in ("bench", "reader_fuzz", "mesh_fuzz", "clipper2", "mesher2d", "printprep"):
             self.assertIn("%s: ${{ steps.scope.outputs.%s }}" % (k, k), header)
         gate = "(github.event_name != 'pull_request' || needs.scope.outputs.%s == 'true')"
         for step, k in (("Test the Clipper2 package (addons", "clipper2"), ("Pack the Clipper2 package", "clipper2"),
                         ("Clipper2 package smoke test", "clipper2"), ("Test the reader fuzz harness", "reader_fuzz"),
                         ("Test the mesh-operation fuzz harness", "mesh_fuzz"), ("Acceptance gates of the 2D mesher", "mesher2d"),
-                        ("Test the benchmark analysis", "bench")):
+                        ("Test the benchmark analysis", "bench"), ("Test the print preparation demo", "printprep")):
             self.assertIn(gate % k, self.step(step), step)
         # the add-on is still built on a PR that does not change it (a break of the library's API is a compile error there)
         build = self.step("Build the Clipper2 package")
@@ -554,6 +629,11 @@ class AuditCuts(unittest.TestCase):
         # kept unchanged: the golden-row reason check, the CI-script tests, the error bound audit (no path gate)
         for step in ("A changed golden row of the 2D mesher states a reason", "Test the CI scripts", "Error bound audit"):
             self.assertNotIn("needs.scope.outputs", self.step(step), step)
+
+    def test_every_path_of_the_printprep_gate_exists(self):
+        files = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True).stdout.split("\n")
+        for p in c.PRINTPREP_PATHS:
+            self.assertTrue(any(f.startswith(p) for f in files), p)
 
     # --- item 3, 8: the status
     def test_new_tests_on_base_needs_the_bugfix_label_to_run(self):
@@ -686,6 +766,63 @@ class DocsOnly(unittest.TestCase):
         self.assertIn('else state=failure', text)
 
 
+class BenchmarkAnalysisStep(unittest.TestCase):
+    """the step "Test the benchmark analysis" of the job linux-tools hung once until the job's limit (2026-12-23, PR 3400) and left no
+    log: every program a test of that step starts has a time limit, so a repeat fails there and names the test"""
+
+    def test_every_program_started_by_the_step_has_a_time_limit(self):
+        import ast, glob
+        with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
+            step = f.read().split("- name: Test the benchmark analysis")[1].split("\n  # ")[0]
+        files = [s for s in re.findall(r"python3 (\S+\.py)", step)]
+        for folder, pattern in re.findall(r"discover -s (\S+) -p '(\S+)'", step):
+            files += [os.path.relpath(p, ROOT) for p in glob.glob(os.path.join(ROOT, folder, pattern))]
+        self.assertGreater(len(set(files)), 15)
+        untimed = []
+        for path in sorted(set(files)):
+            with open(os.path.join(ROOT, path), encoding="utf-8") as f:
+                tree = ast.parse(f.read())
+            for n in ast.walk(tree):
+                if (isinstance(n, ast.Call) and ast.unparse(n.func) in ("subprocess.run", "subprocess.call", "subprocess.check_call",
+                                                                       "subprocess.check_output")
+                        and not any(k.arg == "timeout" for k in n.keywords)):
+                    untimed.append(f"{path}:{n.lineno}")
+        self.assertEqual([], untimed)
+
+
+class Z3PilotPaths(unittest.TestCase):
+    """.github/workflows/z3-pilot.yml runs when a source that a proof reads changes (2026-12-23: four such files started no run)"""
+
+    def test_every_source_of_a_proof_contract_starts_the_z3_run(self):
+        import glob, subprocess
+        files = set(subprocess.run(["git", "-C", ROOT, "ls-files", "*.cs", "*.spec"], capture_output=True, text=True, check=True,
+                                   timeout=60).stdout.splitlines())
+        by_name = {}
+        for f in files:
+            by_name.setdefault(os.path.basename(f), []).append(f)
+        sources = {}
+        for path in glob.glob(os.path.join(ROOT, "tools", "Z3Pilot", "*.py")):
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            # every quoted name of a source, however the path around it is built: by its path, else every file of that name
+            for name in re.findall(r"""['"]([\w./-]+\.(?:cs|spec))['"]""", text):
+                for source in [name] if name in files else by_name.get(os.path.basename(name), []):
+                    sources.setdefault(source, os.path.basename(path))
+        self.assertGreater(len(sources), 40)
+        with open(os.path.join(ROOT, ".github", "workflows", "z3-pilot.yml"), encoding="utf-8") as f:
+            paths = f.read().split("    paths:\n")[1].split("workflow_dispatch")[0]
+        patterns = [re.escape(p).replace(r"\*\*", ".*").replace(r"\*", "[^/]*") for p in re.findall(r"^\s*- '([^']+)'", paths, re.M)]
+        missing = [f"{s} (read by {by})" for s, by in sorted(sources.items()) if not any(re.fullmatch(p, s) for p in patterns)]
+        self.assertEqual([], missing)
+
+        # check_pilot_obligations.read_source reads the sources it names together with their partial files: a split adds such a file
+        with open(os.path.join(ROOT, "tools", "Z3Pilot", "check_pilot_obligations.py"), encoding="utf-8") as f:
+            stems = [n[:-3] for n in re.findall(r"""['"]([\w./-]+\.cs)['"]""", f.read()) if n in files]
+        self.assertGreater(len(stems), 1)
+        parts = [s for s in sorted(files) if any(s.startswith(stem + ".") for stem in stems)]
+        self.assertEqual([], [s for s in parts if not any(re.fullmatch(p, s) for p in patterns)])
+
+
 class Quick(unittest.TestCase):
     def _net48_builds_bytes(self):
         import io
@@ -751,6 +888,58 @@ class Quick(unittest.TestCase):
         r = self.quick("demos/G3Demos/Demos/RepairDemo.cs")
         self.assertNotIn("ShapesTests", r["classes"])
         self.assertFalse(r["broad"])
+
+    def pair(self, use="Widget w;"):
+        """Widget, used by the library class Gadget, which has tests of its own that do not name Widget"""
+        self.write("mesh_ops/Widget.cs", "namespace g3 { public class Widget { } }\n")
+        self.write("mesh_ops/Gadget.cs", "namespace g3 { public class Gadget { void F() { %s } } }\n" % use)
+        self.write(c.TEST_DIR + "GadgetCacheTests.cs", self.case("GadgetCacheTests", "new Gadget();"))
+
+    def test_the_own_tests_of_a_library_user_run(self):
+        # (2026-12-23, #3467: a change to PointCloudNormals did not run PointCloudSurface's tests, and two of them failed)
+        self.pair()
+        self.write(c.TEST_DIR + "ScenarioTests.cs", self.case("ScenarioTests", "Gadget g;"))
+        r = self.quick("mesh_ops/Widget.cs")
+        self.assertIn("GadgetCacheTests", r["classes"])
+        self.assertEqual(["GadgetCacheTests"], r["indirect"])   # (the classes named after the user, not every test that names it)
+
+    def test_a_user_without_tests_named_after_it_runs_the_tests_that_name_it(self):
+        self.write("mesh_ops/Widget.cs", "namespace g3 { public class Widget { } }\n")
+        self.write("mesh_ops/Gadget.cs", "namespace g3 { public class Gadget { Widget w; } }\n")
+        self.write(c.TEST_DIR + "ScenarioTests.cs", self.case("ScenarioTests", "Gadget g;"))
+        self.assertIn("ScenarioTests", self.quick("mesh_ops/Widget.cs")["classes"])
+
+    def test_a_type_named_only_in_a_comment_is_not_a_use(self):
+        self.pair(use="/// <see cref=\"Widget\"/> // a Widget\n")
+        self.assertNotIn("GadgetCacheTests", self.quick("mesh_ops/Widget.cs")["classes"])
+
+    def test_indirect_users_are_followed_one_level(self):
+        self.pair()
+        self.write("mesh_ops/Third.cs", "namespace g3 { public class Third { Gadget g; } }\n")
+        self.write(c.TEST_DIR + "ThirdTests.cs", self.case("ThirdTests", "new Third();"))
+        self.assertNotIn("ThirdTests", self.quick("mesh_ops/Widget.cs")["classes"])
+
+    def test_a_type_with_many_library_users_leaves_them_to_the_full_run(self):
+        self.pair()
+        for i in range(c.MAX_LIBRARY_USERS - 1):
+            self.write("mesh_ops/User%d.cs" % i, "namespace g3 { public class User%d { Widget w; } }\n" % i)
+        self.assertIn("GadgetCacheTests", self.quick("mesh_ops/Widget.cs")["classes"])       # (exactly the limit)
+        self.write("mesh_ops/OneMore.cs", "namespace g3 { public class OneMore { Widget w; } }\n")
+        r = self.quick("mesh_ops/Widget.cs")
+        self.assertNotIn("GadgetCacheTests", r["classes"])
+        self.assertIn("left to the full run", c.quick_summary(r))
+
+    def test_the_point_cloud_pair_of_3467(self):
+        r = c.quick_tests(["mesh_ops/PointCloudNormals.cs"])
+        self.assertIn("PointCloudSurfaceNodeCacheTests", r["classes"])
+        self.assertIn("PointCloudSurfaceTests", r["classes"])
+
+    def test_indirect_classes_never_push_the_windows_filters_to_the_smoke_set(self):
+        many = [f"Class{i:04d}Tests" for i in range(800)]
+        for f in (c.net48_filter("pr", ["ATests"] + many, (), many), c.platform_filter(["ATests"] + many, (), many)):
+            self.assertLessEqual(len(f), c.MAX_WINDOWS_FILTER_CHARS)
+            self.assertIn(".ATests.", f)
+            self.assertNotIn("Class0000Tests", f)
 
     def test_a_partial_library_file_counts_for_its_class(self):
         self.write("mesh_ops/WidgetIncremental.cs", "namespace g3 { public partial class Widget { } }\n")

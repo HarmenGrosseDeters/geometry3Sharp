@@ -405,6 +405,8 @@ namespace LigniteDesktop
         public double NetSurfaceM3 { get; set; }
         public double SpillM3 { get; set; }
         public double FsFilling { get; set; }
+        public double WedgeLevelZ { get; set; }
+        public double WedgeVolumePlacedM3 { get; set; }
     }
 
     public sealed class DumpYear { public int Year { get; set; } public double VolumeBankM3 { get; set; } public double CapacityBankM3 { get; set; } public double CumulativeBankM3 { get; set; } }
@@ -545,7 +547,7 @@ namespace LigniteDesktop
                 yIn += transfer; yWell += well; yExtra += extra; yGw += gw; ySurf += surf; ySpill += spill;
                 if (m % 12 == 0) {
                     double lev = basin.LevelAt(v);
-                    var y = new PitLakeYear { Year = m / 12, LevelZ = lev, VolumeM3 = v, AreaM2 = basin.AreaAt(lev), TransferInM3 = yIn, WellInM3 = yWell, ExtraInM3 = yExtra, GroundwaterNetM3 = yGw, NetSurfaceM3 = ySurf, SpillM3 = ySpill };
+                    var y = new PitLakeYear { Year = m / 12, LevelZ = lev, VolumeM3 = v, AreaM2 = basin.AreaAt(lev), TransferInM3 = yIn, WellInM3 = yWell, ExtraInM3 = yExtra, GroundwaterNetM3 = yGw, NetSurfaceM3 = ySurf, SpillM3 = ySpill, WedgeLevelZ = basin.LevelReachedByWedge(cumDumped), WedgeVolumePlacedM3 = cumDumped };
                     y.FsFilling = Fs(rep.DeepCurve, lev);
                     rep.Years.Add(y); yIn = yWell = yExtra = yGw = ySurf = ySpill = 0;
                     if (lev > basin.FinalZ + 1e-6 || lev > basin.RimZ + 1e-9) rep.Violations.Add($"water above the final level in year {m / 12}");

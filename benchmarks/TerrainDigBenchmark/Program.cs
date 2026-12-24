@@ -2,7 +2,9 @@
 // envelope) replayed on the NRW DGM1 Hambach block. The terrain is fetched at run time by the demo's own loader (DgmTileStore.DownloadHambach1mAsync,
 // opengeodata.nrw.de, licence dl-de/zero-2-0, cached in the local app data; nothing is committed). The committed cut list holds cut parameters only.
 //
-//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv [--chunk 16] [--out dir] [--limit n]
+//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- slab [--n 70 --reps 12]      (known-gain case of the self-join skip: a 20k-triangle slab minus a 12-triangle cutter)
+//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- ego [--frames 800] [--max-ms 5.0]  (EgoKinematicsEngine step-time guard on an immutable snapshot)
+//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv [--chunk 16] [--out dir] [--limit n] [--certify-chunks]
 //   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines] [--trace] [--serial|--parallel] [--reactive]      (auto mode, UI defaults: writes a new cut list)
 //     --ui: as the demo runs Auto Mode (10 km region, frame step 1/60 s x time scale 40); --hourly: progress every simulated hour; --spec n: excavator preset (0 = Bagger 288, 1 = 289, 2 = 290); --terraces n; --top-down (default bottom-to-top); invariants I1-I10 are checked every 12 simulated hours; --machines: with machine states
 //     --reactive: per-strip pullback instead of the planned cut blocks; --bottom-up: terraces bottom-to-top also without --ui
@@ -25,14 +27,24 @@ static class Program
 
     static int Main(string[] args)
     {
-        if (args.Length == 0) { Console.Error.WriteLine("usage: selftest | replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines] [--trace [--trace-min m]] [--reactive] [--bottom-up] [--serial|--parallel]"); return 2; }
+        if (args.Length == 0) { Console.Error.WriteLine("usage: selftest | ego [--frames n] [--max-ms x] | slab [--n n --reps r] | replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines] [--trace [--trace-min m]] [--reactive] [--bottom-up] [--serial|--parallel]"); return 2; }
         if (args[0] == "selftest") return SelfTest.Run();
+        if (args[0] == "slab") return SlabKnownGain.Run(args.Length > 2 && args[1] == "--n" ? int.Parse(args[2], Inv) : 70, args.Length > 4 && args[3] == "--reps" ? int.Parse(args[4], Inv) : 12);   // known-gain case of the self-join skip (issue 2751, 1a)
         string Opt(string name, string def) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : def; }
+        if (args[0] == "ego") {
+            if (!int.TryParse(Opt("--frames", "800"), NumberStyles.Integer, Inv, out int frames)
+                || !double.TryParse(Opt("--max-ms", "5.0"), NumberStyles.Float, Inv, out double maxMs)) {
+                Console.Error.WriteLine("ego: invalid --frames or --max-ms value.");
+                return 2;
+            }
+            return EgoBench.Run(frames, maxMs);
+        }
         string outDir = Opt("--out", "terrain-dig-out");
         ExactDigWorld.ChunkCells = int.Parse(Opt("--chunk", ExactDigWorld.ChunkCells.ToString(Inv)), Inv);
         if (ExactDigWorld.ChunkCells < 2 || ExactDigWorld.ChunkCells > 1024) { Console.Error.WriteLine("--chunk must be 2..1024"); return 2; }
         Directory.CreateDirectory(outDir);
-        Console.WriteLine($"commit {Commit()}  chunk {ExactDigWorld.ChunkCells} m  cores {Environment.ProcessorCount}");
+        ExactDigWorld.MeasureCertifiedChunks = Array.IndexOf(args, "--certify-chunks") >= 0;   // measurement of the self-join skip (issue 2751, 1a); off by default
+        Console.WriteLine($"commit {Commit()}  chunk {ExactDigWorld.ChunkCells} m  cores {Environment.ProcessorCount}  certify_chunks={ExactDigWorld.MeasureCertifiedChunks}");
         if (!Canary()) return 1;
 
         // --ui: as the demo's Auto Mode runs with its defaults (same flags as PR 2901): the 10 km region the UI loads and the render loop's step (frame time
@@ -43,6 +55,9 @@ static class Program
         int km = int.Parse(Opt("--km", ui ? "10" : "6"), Inv);
         var store = DgmTileStore.DownloadHambach1mAsync(km, s => Console.Error.WriteLine(s)).GetAwaiter().GetResult();
         store.DigMode = Array.IndexOf(args, "--grid") >= 0 ? DigMode.HeightGrid : DigMode.ExactBoolean;
+        // printed heights are relative to the ground in the middle of the block before the run: the log of a run on real terrain holds no absolute heights
+        double zMiddle = store.SampleHeight(store.WidthMetres / 2, store.HeightMetres / 2);
+        double Rel(double z) => z - zMiddle;
         var all = new List<DigCutRecord>();   // every cut (the store's own log keeps the last DigLogLimit)
         store.DigLogged += all.Add;
         // --survey [n]: survey reconciliation (issue 2958) of the as-mined ground against the planned strips (nominal floors of every cut), cumulative, after the
@@ -57,10 +72,11 @@ static class Program
             var bands = new List<(string, double, double)>();
             double zLo = double.MaxValue, zHi = double.MinValue;
             foreach (var c in all) if (!c.Refused) { zLo = Math.Min(zLo, c.FloorZ); zHi = Math.Max(zHi, c.FloorZ); }
-            for (double z = Math.Floor(zLo / 6.0) * 6.0; z <= zHi + 1e-9; z += 6.0) bands.Add(($"z {z:F0}", z - 3.0, z + 3.0));
+            double zLowest = Math.Floor(zLo / 6.0) * 6.0;   // the bands are printed relative to the lowest one: their edges are multiples of 6 m, which relative to zMiddle would give its height modulo 6 m
+            for (double z = zLowest; z <= zHi + 1e-9; z += 6.0) bands.Add((FormattableString.Invariant($"band +{z - zLowest:F0} m"), z - 3.0, z + 3.0));
             if (bands.Count > 0) { bands[0] = (bands[0].Item1, double.NegativeInfinity, bands[0].Item3); bands[^1] = (bands[^1].Item1, bands[^1].Item2, double.PositiveInfinity); }
             var rep = SurveyReconciliation.Reconcile(store, surveyPlan.Height, bands, chunkRange: surveyPlan.ChunkRange(ExactDigWorld.ChunkCells));
-            Console.WriteLine($"SURVEY {label}: {surveyPlan.Cuts} planned strips; " + rep.Summary());
+            Console.WriteLine($"SURVEY {label}: {surveyPlan.Cuts} planned strips; " + rep.Summary(zLowest));
             Console.WriteLine(FormattableString.Invariant($"SURVEY {label}: prism reference over {rep.RefOverM3:F1} under {rep.RefUnderM3:F1} m3; ratio over {rep.OverM3 / Math.Max(1e-9, rep.RefOverM3):F4} under {rep.UnderM3 / Math.Max(1e-9, rep.RefUnderM3):F4}"));
             foreach (var c in rep.Chunks.Where(c => c.Failure.Length > 0)) Console.WriteLine("SURVEY FAILURE " + c);
             double maxDiff = rep.Chunks.Where(c => !c.Skipped && c.Failure.Length == 0).Select(c => Math.Max(Math.Abs(c.OverM3 - c.RefOverM3), Math.Abs(c.UnderM3 - c.RefUnderM3))).DefaultIfEmpty(0).Max();
@@ -106,9 +122,9 @@ static class Program
             var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, FaceRight = true, Slices = 1, Pendel = true, SweepTotalDeg = 80, CutDepth = 6,
                 HighWindow = (float)Math.Min(30, spec.MaxBench), DeepWindow = 8, BatterDeg = 38, Terraces = int.Parse(Opt("--terraces", "0"), Inv), TopDown = topDown, BothDirections = true, Spec = spec,
                 PlannedBlocks = Array.IndexOf(args, "--reactive") < 0 };   // UI defaults; --reactive: the per-strip pullback instead of planned blocks
-            int nExc = int.Parse(Opt("--excavators", "3"), Inv);
+            int nExc = int.Parse(Opt("--excavators", AutoMineCoordinator.DefaultExcavators.ToString(Inv)), Inv);
             int nSp = int.Parse(Opt("--spreaders", "3"), Inv);   // fleet B+C default (concept doc 9.12)
-            var net = new ConveyorNetwork { TakeoverWhenFull = Array.IndexOf(args, "--no-takeover") < 0 }; var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts, ThrottleExcavatorsToBelt = Array.IndexOf(args, "--no-throttle") < 0, ExcavatorWheelFeed = Array.IndexOf(args, "--no-wheel-feed") < 0, CitedSpreaderClass = Array.IndexOf(args, "--legacy-capacity") < 0, SpreaderSlewingBlocks = Array.IndexOf(args, "--old-advance") < 0, DeepCutFromFlatTop = Array.IndexOf(args, "--no-deep-top") < 0, MeasuredStripCapacity = Array.IndexOf(args, "--old-strip-capacity") < 0 };   // --old-strip-capacity: planned dump-bench move at 0.9 x the 25 m x 60 m model strip (before doc 9.13i)   // --no-deep-top: a raised flat-top stand cuts high only (before doc 9.13h)   // --old-advance: spreaders advance after every half slew (before R4)   // --legacy-capacity: spreaders and their belts at the excavator's 10,000 loose m3/h (before B+C)
+            var net = new ConveyorNetwork { TakeoverWhenFull = Array.IndexOf(args, "--no-takeover") < 0 }; var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts, ThrottleExcavatorsToBelt = Array.IndexOf(args, "--no-throttle") < 0, ExcavatorWheelFeed = Array.IndexOf(args, "--no-wheel-feed") < 0, CitedSpreaderClass = Array.IndexOf(args, "--legacy-capacity") < 0, SpreaderSlewingBlocks = Array.IndexOf(args, "--old-advance") < 0, DeepCutFromFlatTop = Array.IndexOf(args, "--no-deep-top") < 0, MeasuredStripCapacity = Array.IndexOf(args, "--old-strip-capacity") < 0, LevelSpreaderTrack = Array.IndexOf(args, "--old-dump-layout") < 0, BoundShiftEarthwork = Array.IndexOf(args, "--no-shift-bound") < 0, ShiftGradeToChord = Array.IndexOf(args, "--old-shift-grading") < 0, ForceShiftEveryHours = double.Parse(Opt("--force-shift-h", "NaN"), Inv) };   // --no-shift-bound: dump bench moves up to 400,000 m3 of dozer work (before doc 9.14)   // --force-shift-h H: canary, every spreader tries a bench move H hours after its last one   // --old-dump-layout: the layout before the dump plan's level-track rule (concept doc 9.2)   // --old-strip-capacity: planned dump-bench move at 0.9 x the 25 m x 60 m model strip (before doc 9.13i)   // --no-deep-top: a raised flat-top stand cuts high only (before doc 9.13h)   // --old-advance: spreaders advance after every half slew (before R4)   // --legacy-capacity: spreaders and their belts at the excavator's 10,000 loose m3/h (before B+C)
             coord.Flow.Seed = ulong.Parse(Opt("--seed", "1"), Inv);   // breakdown draws   // --no-wheel-feed: a cut goes onto the face belt as one packet (before R2b)   // --no-throttle: excavators dig at full rate until the interlock stops them   // --no-takeover: the distributor holds a packet whose class spreader is full
             TerrainPlanner.StraightLineFirst = Array.IndexOf(args, "--old-route-search") < 0;   // --old-route-search: crawler routes from the grid search only (before doc 9.13c)
             Console.WriteLine(coord.BuildAndStart(store, net, nExc, nSp, opts));
@@ -116,7 +132,7 @@ static class Program
                 // face census: mean ground height above the stand level along each station's swing axis, 10..120 m into the face, and the bank
                 // volume in front of the stations per metre of bench (strip 0..100 m deep): how much one stand can win
                 foreach (var e in coord.Excavators) {
-                    double zs = e.Z; var sb = new StringBuilder(FormattableString.Invariant($"face census {e.Id} (stand z {zs:F1}, {e.Stations.Count} stations):"));
+                    double zs = e.Z; var sb = new StringBuilder(FormattableString.Invariant($"face census {e.Id} (stand {Rel(zs):+0.0;-0.0} m from the ground in the middle of the block, {e.Stations.Count} stations):"));
                     double vol = 0.0;
                     for (int k = 10; k <= 120; k += 10) {
                         double sum = 0.0; int n = 0;
@@ -163,12 +179,12 @@ static class Program
                 if (hourly && Array.IndexOf(args, "--machines") >= 0 && (i + 1) % perHour == 0) {   // spreaders and excavators, once per simulated hour
                     double hr = (i + 1) / (double)perHour;
                     foreach (var sp in coord.Spreaders)
-                        Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {sp.id} {sp.agent.Mode} {sp.agent.State}: buffer {sp.agent.PendingBankM3:F0}/{sp.agent.BufferBankM3:F0} m3, placed {sp.agent.PlacedLooseM3:F0} m3 loose, stalled {sp.agent.StalledSeconds:F0} s, planum {sp.agent.BenchPlanumZ:F1} m, at {sp.agent.BswDistanceM:F0}/{sp.dumpBench.LengthM:F0} m of its bench"));
+                        Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {sp.id} {sp.agent.Mode} {sp.agent.State}: buffer {sp.agent.PendingBankM3:F0}/{sp.agent.BufferBankM3:F0} m3, placed {sp.agent.PlacedLooseM3:F0} m3 loose, stalled {sp.agent.StalledSeconds:F0} s, planum {Rel(sp.agent.BenchPlanumZ):+0.0;-0.0} m, at {sp.agent.BswDistanceM:F0}/{sp.dumpBench.LengthM:F0} m of its bench"));
                     foreach (var e in coord.Excavators)
                         foreach (var w in e.EarthworkWaitLog.Where(w => w.StartH > hr - 1.0 - 1e-9 && w.StartH <= hr + 1e-9))
                             Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {e.Id} earthwork wait from {w.StartH:F2} h to station {w.Station}: {w.Kind} {w.EarthM3:F0} m3 cut+fill, {w.Hours:F2} h, distance {w.DistM:F0} m"));
                     foreach (var e in coord.Excavators)
-                        Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {e.Id} {e.Phase}: station {e.StationIndex}/{e.Stations.Count}, stand z {e.Z:F1}, slice {e.TerraceIndex + 1}/{e.TerraceCount} floor {e.ActiveTerraceFloorZ:F1}, reach top {e.StationReachTopZ:F1}, blocked by the belt {e.IsBlockedDownstream}, dug {e.ExcavatedBankM3:F0} m3"));
+                        Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {e.Id} {e.Phase}: station {e.StationIndex}/{e.Stations.Count}, stand {Rel(e.Z):+0.0;-0.0} m, slice {e.TerraceIndex + 1}/{e.TerraceCount} floor {Rel(e.ActiveTerraceFloorZ):+0.0;-0.0} m, reach top {Rel(e.StationReachTopZ):+0.0;-0.0} m, blocked by the belt {e.IsBlockedDownstream}, dug {e.ExcavatedBankM3:F0} m3"));
                 }
                 if (surveyEveryH > 0 && (i + 1) % (surveyEveryH * perHour) == 0) RunSurvey($"{(i + 1) / (double)perHour:F0} h");
                 if ((i + 1) % (12 * perHour) == 0) {   // invariants (I1-I10) as a state check, twice a day
@@ -180,10 +196,10 @@ static class Program
                     double simH = (i + 1) * stepDt / 3600.0;
                     if (traceOn) {
                         foreach (var (sid, _, sp, _) in coord.Spreaders) {
-                            Console.WriteLine(FormattableString.Invariant($"  {simH,5:F0} h {sid} {sp.Mode}: buffer {sp.PendingBankM3:F0}/{sp.BufferBankM3:F0} m3, placed {sp.PlacedLooseM3:F0} m3 loose, shifts {coord.GetSpreaderShiftCount(sid)}, z {sp.Z:F1} m"));
+                            Console.WriteLine(FormattableString.Invariant($"  {simH,5:F0} h {sid} {sp.Mode}: buffer {sp.PendingBankM3:F0}/{sp.BufferBankM3:F0} m3, placed {sp.PlacedLooseM3:F0} m3 loose, shifts {coord.GetSpreaderShiftCount(sid)}, stand {Rel(sp.Z):+0.0;-0.0} m"));
                             Console.WriteLine(FormattableString.Invariant($"  {simH,5:F0} h {sid} diag: kept {sp.DiagKept}, advances {sp.DiagAdvances}, advance blocked {sp.DiagAdvanceBlocked}, dumps {sp.DiagDumps}, refused {sp.DiagRefused} (tip low {sp.DiagRefusedTipLow}), at {sp.BswDistanceM:F1} m, state {sp.State}")); }
                         foreach (var ex in coord.Excavators)
-                            Console.WriteLine(FormattableString.Invariant($"  {simH,5:F0} h {ex.Id}->{ex.AssignedSpreaderId} {ex.Phase}: station {ex.StationIndex + 1}/{ex.Stations.Count}, stand z {ex.Z:F1}, slice {ex.TerraceIndex + 1}/{ex.TerraceCount} floor {ex.ActiveTerraceFloorZ:F1}, blocked {ex.BlockedSeconds / 3600:F2} h, dug {ex.ExcavatedBankM3:F0} m3"));
+                            Console.WriteLine(FormattableString.Invariant($"  {simH,5:F0} h {ex.Id}->{ex.AssignedSpreaderId} {ex.Phase}: station {ex.StationIndex + 1}/{ex.Stations.Count}, stand {Rel(ex.Z):+0.0;-0.0} m, slice {ex.TerraceIndex + 1}/{ex.TerraceCount} floor {Rel(ex.ActiveTerraceFloorZ):+0.0;-0.0} m, blocked {ex.BlockedSeconds / 3600:F2} h, dug {ex.ExcavatedBankM3:F0} m3"));
                     }
                     Console.WriteLine(FormattableString.Invariant($"  {simH:F0} h: {all.Count} cuts, refused {store.RefusedCuts}, pulled back {store.PulledBackStrips}, fall-backs {store.FallbackCuts}, skipped strips {store.UnreachableStrips}, wall {sw.Elapsed.TotalSeconds:F0} s"));
                 }
@@ -214,12 +230,13 @@ static class Program
                 Console.WriteLine(feed);
                 File.AppendAllText(Path.Combine(outDir, "anomaly-report.md"), feed + "\n");
                 File.AppendAllText(Path.Combine(outDir, "anomaly-report.md"), "\n" + thr + "\n");
+                Console.WriteLine(FormattableString.Invariant($"dump bench moves (bound {(coord.BoundShiftEarthwork ? SpreaderAgent.ShiftEarthworkBoundM3 : 400_000.0):F0} m3): ") + string.Join(", ", coord.Spreaders.Select(x => FormattableString.Invariant($"{x.id} moves {coord.GetSpreaderShiftCount(x.id)}, dozer hold {x.agent.TotalDozerHoldHours:F1} h, refused by bound {x.agent.ShiftsRefusedByBound} (last {x.agent.LastRefusedShiftEarthworkM3:F0} m3), unusable after grading {x.agent.ShiftsUnusableAfterGrading}"))));
                 Console.WriteLine(FormattableString.Invariant($"takeover routing {(net.TakeoverWhenFull ? "on" : "off")}: {net.TakeoverBankM3:F0} bank m3 sent to another spreader than its class's"));
                 var an = AnomalyDetectors.Run(trace);
                 Console.WriteLine($"trace: {an.Count} anomalies ({an.Count(a => a.Severity == "critical")} critical): " + string.Join(", ", an.GroupBy(a => a.Detector).Select(g => $"{g.Key} {g.Count()}")));
             }
             Console.WriteLine($"{all.Count} cuts in {hours} h sim = {all.Count / hours:F1} cuts per simulated hour");
-            Console.WriteLine(FormattableString.Invariant($"planned blocks {opts.PlannedBlocks}: excavated {store.ExcavatedM3:F0} m3, terraces skipped at plan time {coord.Excavators.Sum(e => e.UnreachableTerraces)}, bench raise steps [{string.Join(", ", coord.BenchRaiseSteps)}]"));
+            Console.WriteLine(FormattableString.Invariant($"planned blocks {opts.PlannedBlocks}: excavated {store.ExcavatedM3:F0} m3, coal delivered {net.CoalDeliveredBankM3:F0} m3 bank (+ {net.CoalInTransitBankM3:F0} on the belts), terraces skipped at plan time {coord.Excavators.Sum(e => e.UnreachableTerraces)}, bench raise steps [{string.Join(", ", coord.BenchRaiseSteps)}]"));
         } else { Console.Error.WriteLine("unknown mode " + args[0]); return 2; }
         double wall = sw.Elapsed.TotalSeconds;
         double cpuSec = (proc.TotalProcessorTime - cpuBefore).TotalSeconds;
@@ -247,6 +264,7 @@ static class Program
             FormattableString.Invariant($"parallel_batches={parallelBatches}  parallel_multicut_batches={parallelMultiCutBatches}  parallel_exc_steps={parallelSteps}  overlap_fallbacks={overlapFallbacks}  exact_chunks={store.ExactWorld?.ChunkCount ?? 0}  exact_tris={store.ExactWorld?.TotalTriangles ?? 0}\n"),
             $"terrain_sha256={terrainHash}\n",
             $"cutlog_sha256={cutLogHash}\n",
+            $"certify_chunks={ExactDigWorld.MeasureCertifiedChunks}  self_joins_skipped={ExactDigWorld.SelfJoinsSkipped}\n",
             $"cutscsv_sha256={cutsCsvHash}\n",
             FormattableString.Invariant($"grid-mode removed {all.Sum(r => r.GridRemovedM3):F0} m3 (grid cuts {store.GridCuts}); refused {store.RefusedCuts}; pullback retries {store.PullbackRetries}; strips pulled back {store.PulledBackStrips}; strips skipped (ground above the reach) {store.UnreachableStrips}; overhang columns in the world {overhangColumns}\n"),
             foldLine);

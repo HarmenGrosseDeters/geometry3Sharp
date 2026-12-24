@@ -346,22 +346,57 @@ namespace LigniteDesktop
         /// </summary>
         public static List<Vector2> PlanConveyorRoute(DgmTileStore s, Vector2 from, Vector2 to, float maxSlopeDeg = 16f)
         {
-            if (s == null || s.Tiles == null || Vector2.Distance(from, to) < 40f)
+            if (s == null || s.Tiles == null || Vector2.Distance(from, to) < 40f || !float.IsFinite(maxSlopeDeg) || maxSlopeDeg <= 0f)
                 return new List<Vector2> { from, to };
 
-            foreach (float deg in new[] { maxSlopeDeg, Math.Max(maxSlopeDeg, 22f) }) {
+            // Prefer real Hambach typical (~2 deg) and ramp-p75 (~5.5 deg) grades (#3146 Phase 2) before climbing to the 16 deg ceiling.
+            var candidates = new List<float>(4);
+            float typical = Math.Min((float)BeltTypicalGradeDeg, maxSlopeDeg);
+            float prefRamp = Math.Min((float)BeltPreferredRampGradeDeg, maxSlopeDeg);
+            if (typical > 0f) candidates.Add(typical);
+            if (prefRamp > typical + 0.1f) candidates.Add(prefRamp);
+            if (candidates.Count == 0 || maxSlopeDeg > candidates[candidates.Count - 1] + 0.1f) candidates.Add(maxSlopeDeg);
+            float fallback = Math.Max(maxSlopeDeg, 22f);
+            if (fallback > candidates[candidates.Count - 1] + 0.1f) candidates.Add(fallback);
+
+            double directDist = Vector2.Distance(from, to);
+            List<Vector2> bestFallback = null;
+            foreach (float deg in candidates) {
                 double tanMax = Math.Tan(deg * Math.PI / 180.0);
                 var path = SearchCoarse(s, from, to, tanMax, 40f);
                 if (path != null) {
                     path.Insert(0, from);
                     path.Add(to);
-                    return SimplifyToStraightFlights(s, path, tanMax, 45f);
+                    var route = SimplifyToStraightFlights(s, path, tanMax, 45f);
+                    if (deg >= maxSlopeDeg - 0.1f || PolylineLength(route) <= directDist * BeltGentleDetourMaxRatio)
+                        return route;
+                    if (bestFallback == null) bestFallback = route;
                 }
             }
-            return new List<Vector2> { from, to };
+            return bestFallback ?? new List<Vector2> { from, to };
         }
 
-        /// <summary> Steepest gradient (degrees) a belt may have: typical belts carry 16 to 18 degrees (assumed 16). </summary>
+        static double PolylineLength(IReadOnlyList<Vector2> pts)
+        {
+            double len = 0.0;
+            for (int i = 0; i + 1 < pts.Count; ++i) len += Vector2.Distance(pts[i], pts[i + 1]);
+            return len;
+        }
+
+        /// <summary>
+        /// Maximum detour ratio (route length / direct distance) allowed when preferring gentler belt tiers below <c>maxSlopeDeg</c>.
+        /// Backed by #3146 Phase 2 real Hambach belts: full 2023+2025 chains (n = 18): median 1.164, p90 1.337, p95 1.435, max 1.473;
+        /// 2-leg pairs (n = 54): p95 1.496, max 1.568. Set to 1.50 to cover 100 % of measured full chains while rejecting excessive detours (&gt; 1.50x).
+        /// </summary>
+        public const double BeltGentleDetourMaxRatio = 1.50;
+
+        /// <summary> Typical grade (degrees) of real unchanged conveyor corridors (#3146 Phase 2 median: 1.91 deg overall, 2.04 deg ramp legs). </summary>
+        public const double BeltTypicalGradeDeg = 2.0;
+
+        /// <summary> Preferred ramp grade (degrees) before climbing toward the ceiling (#3146 Phase 2 unchanged ramp-leg p75: 5.71 deg). </summary>
+        public const double BeltPreferredRampGradeDeg = 5.5;
+
+        /// <summary> Steepest gradient (degrees) a belt may have: typical belts carry 16 to 18 degrees (assumed 16, ceiling unchanged per #3146 Phase 2). </summary>
         public const double BeltMaxGradeDeg = 16.0;
 
         static List<Vector2> Reversed(List<Vector2> l) { var r = new List<Vector2>(l); r.Reverse(); return r; }
@@ -446,6 +481,14 @@ namespace LigniteDesktop
         /// that makes a track traversable, instead of levelling it to a fixed height. Booked under <paramref name="tag"/>; the volumes are returned.
         /// </summary>
         public static List<int> GradeProfileLine(DgmTileStore s, IReadOnlyList<Vector2> line, double maxGradeDeg, double halfWidthM, string tag, out double cutM3, out double fillM3)
+            => GradeProfileLine(s, line, maxGradeDeg, halfWidthM, tag, double.NaN, out cutM3, out fillM3);
+
+        /// <summary>
+        /// As above; with a finite <paramref name="chordBandM"/> the profile also stays within that distance of the straight chord between its ends, so a
+        /// track that must be smooth along its length (a spreader's moved belt line, judged by its roughness against the chord) is graded to that contract
+        /// and not only to the grade limit (concept doc 9.14).
+        /// </summary>
+        public static List<int> GradeProfileLine(DgmTileStore s, IReadOnlyList<Vector2> line, double maxGradeDeg, double halfWidthM, string tag, double chordBandM, out double cutM3, out double fillM3)
         {
             cutM3 = 0.0; fillM3 = 0.0;
             if (s == null || s.Tiles == null || line == null || line.Count < 2) return new List<int>();
@@ -455,7 +498,12 @@ namespace LigniteDesktop
             double tan = Math.Tan(maxGradeDeg * 0.8 * Math.PI / 180.0);
             int n = dense.Count; var z = new double[n];
             for (int i = 0; i < n; ++i) z[i] = s.SampleHeight(dense[i].X, dense[i].Y);
-            for (int pass = 0; pass < 2; ++pass) {
+            bool band = chordBandM >= 0.0 && !double.IsInfinity(chordBandM);   // NaN or infinite: no band
+            double z0 = z[0], zn = z[n - 1], total = 0.0;
+            var along = new double[n];
+            for (int i = 1; i < n; ++i) { total += Vector2.Distance(dense[i], dense[i - 1]); along[i] = total; }
+            for (int pass = 0; pass < (band ? 6 : 2); ++pass) {
+                if (band) for (int i = 0; i < n; ++i) { double c = z0 + (zn - z0) * (total > 0.0 ? along[i] / total : 0.0); z[i] = Math.Clamp(z[i], c - chordBandM, c + chordBandM); }
                 for (int i = 1; i < n; ++i) { double d = Vector2.Distance(dense[i], dense[i - 1]); z[i] = Math.Clamp(z[i], z[i - 1] - tan * d, z[i - 1] + tan * d); }
                 for (int i = n - 2; i >= 0; --i) { double d = Vector2.Distance(dense[i], dense[i + 1]); z[i] = Math.Clamp(z[i], z[i + 1] - tan * d, z[i + 1] + tan * d); }
             }
@@ -1641,6 +1689,8 @@ namespace LigniteDesktop
         /// <summary> belts closer than this are planned against each other: within the two corridors (12 m) one height, beyond it as far apart as the cut batter of the one allows at the planum of the other </summary>
         public const float ParallelM = 20f;
         public const double ParallelTolM = 0.3;
+        public static double TypicalSlope => Math.Tan(TerrainPlanner.BeltTypicalGradeDeg * Math.PI / 180.0);
+
         public static double PlannedSlope => Math.Tan(TerrainPlanner.BeltMaxGradeDeg * Math.PI / 180.0) / 1.5;
 
         /// <summary> the steepest slope the grading itself can keep (80 % of the belt limit, the clamp of GradeBeltLine): the hard feasibility of a plan </summary>

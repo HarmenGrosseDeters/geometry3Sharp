@@ -24,6 +24,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [MeshMiteredOffsetProvenance](MeshMiteredOffsetProvenance/README.md) | `MeshMiteredOffset` Step 0 (#2459, #2464): sampled fast-winding/AABB containment oracle, `ConvexPolyhedron` exact reference, and arrangement piece provenance counters by primitive-pair type (`WorkMesh`, `Prism`, `Wedge`, `CornerOuter`, `CornerSlab`) |
 | [MeshMiteredOffsetBisectorCaps](MeshMiteredOffsetBisectorCaps/README.md) | `MeshMiteredOffset` closed `DoubleSided` (#2299, #2464): shared-wall bisector-cap cells with bit-exact wall cancellation, interleaved off vs. on across `CubeSphere` (`ev=8..16`), intersecting spheres (`ev=4..12`), icosphere, torus, and open `WaveSheet` (`8x8..24x24`) no-regression checks |
 | [SweptVolumeBenchmark](SweptVolumeBenchmark/README.md) | `ExactMeshSweptVolume` PR 1 procedural parity baseline: naive sequential union vs. single-arrangement 2-cycle vs. batched merge tree (`Box`, `Cylinder24`, `L-Bracket` loop), plus direct unrounded `ToExactMesh` subtraction vs. two-stage |
+| [LigniteFeatureProbes](LigniteFeatureProbes/README.md) | swept volume, Minkowski sum, exact collision, convex proxies and mitered offset on real Hambach terrain (#3204), each against an oracle that shares no code with it (random lines through unions of convex sets; exact clearance in fractions) |
 | [MeshMiteredOffsetThingi](MeshMiteredOffsetThingi/README.md) | `MeshMiteredOffset` Outward and Inward on a seeded sample of clean Thingi10K solids, judged by `MiteredOffsetOracle` and the cleanliness checks; failure rates by mode, distance and class (manual workflow `mitered-offset-thingi.yml`) |
 | [MeshOffsetThingi](MeshOffsetThingi/README.md) | `MeshOffset` (SDF + dual contouring) Outward and Inward on the same Thingi10K sample: status, closed / clean, `SelfIntersectionFree`, `BandCertified`, runtime, refusals with a repaired second column, Hausdorff to the mitered result (manual workflow `mesh-offset-thingi.yml`) |
 | [OffsetBlackbox](OffsetBlackbox/README.md) | `MeshOffset` against OpenVDB and libigl (black boxes) on the same Thingi10K cases with one shared checker (closed, intersecting pairs, deviation from the exact offset distance at 20000 samples), canary per tool (manual workflow `offset-blackbox-compare.yml`) |
@@ -31,7 +32,10 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [RealDataModulesThingi](RealDataModulesThingi/README.md) | geodesic distances, ARAP, biharmonic deformation, hole filling and TPMS lattices on the clean Thingi10K models: oracle violations (defect classes) with rates and worst cases (manual workflow `real-data-modules-thingi.yml`); `scanned_sets.py` adds Objaverse (CC-BY/CC0) and Google Scanned Objects as sets for the repair and the other modules (manual workflow `real-data-scanned-sets.yml`) |
 | [RemeshReference](RemeshReference/README.md) | black-box comparison of `Remesher` with the pmp-library isotropic remesher (MIT), and of `Reducer` with meshoptimizer `meshopt_simplify` (MIT; module `reduce_ext`, workflow `reduce-meshopt-reference.yml`) on the clean Thingi10K models, judged by module `remesh_ext` of RealDataModulesThingi (manual workflow `remesh-pmp-reference.yml`) |
 | [BooleanComparison](BooleanComparison/README.md) | `ExactMeshBoolean` vs. external boolean engines (CGAL, Geogram, Manifold) across Thingi10K & ABC pairs |
+| [EndToEndBoolean](EndToEndBoolean/README.md) | Random Thingi10K pairs as they are in the file, defective ones included: import, repair, boolean, judged by libigl's winding number; ours vs. Manifold and MeshFix + Manifold |
+| [OpenScadComparison](OpenScadComparison/README.md) | clean-room `.csg` evaluator (`ExactMeshBoolean`, `ConvexHull3`) and black-box OpenSCAD (Manifold/CGAL) comparison with identical leaf tessellation |
 | [BooleanInputOrder](BooleanInputOrder/README.md) | `ExactMeshBoolean` and `SolidBooleanPipeline` under reorderings of the input triangles and vertex ids, stage by stage, on procedural near-coincident plates |
+| [BooleanBreeder](BooleanBreeder/README.md) | evolutionary search (MAP-Elites) for wrong results of `ExactMeshBoolean` and its rounding repair, against random scenes and the generators of the tests (#3569) |
 | [BooleanVolumeGradient](BooleanVolumeGradient/README.md) | `BooleanVolumeGradient`: its cost against the boolean, `RetainClassification`, and the default path before / after the change |
 | [Boolean30Prestudy](Boolean30Prestudy/README.md) | Stage profiling and measurement probes for Exact Boolean 3.0 |
 | [ExactHotspotsStudy](ExactHotspotsStudy/README.md) | Research probes of docs/research/EXACT_HOTSPOTS_STUDY_2026-11.md: the exact `orient3d` stage histogram, the repetition of the rounding repair's tri-tri tests, and a pair-cache spike (temporary library patch, not committed) |
@@ -68,6 +72,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [AlphaWrapFixStarBenchmark](AlphaWrapFixStarBenchmark/README.md) | Alpha-wrap manifold step (`fix_star`) at large box-corner stars, `MaxSteinerPoints` sweep (issue #1607) |
 | [SmallInputWrapBenchmark](SmallInputWrapBenchmark/README.md) | Alpha-wrap fallback sizing on very small inputs (`SmallInputWrapTriangles`) |
 | [LostAreaBenchmark](LostAreaBenchmark/README.md) | Cost of the `MeshRobustRepair.MeasureLostArea` report against the repair on procedural inputs |
+| [LostSurfaceRun](LostSurfaceRun/README.md) | `MarkLostSurface` on real files: right results that are marked |
 | [HoleFillBenchmark](HoleFillBenchmark/README.md) | Hole fillers (`SimpleHoleFiller`, `MinimalHoleFill`, `SmoothedHoleFill`, `LiepaHoleFill`) on 35 procedural holes: folds, angles, deviation from the removed surface, time |
 | [MeshTrimLoopBenchmark](MeshTrimLoopBenchmark/README.md) | `MeshTrimLoop.Trim` before/after timing and output-hash parity on ~100k-triangle and ~1.5k-triangle procedural spheres (R58) |
 | [CertifiedMedialAxisProbe](CertifiedMedialAxisProbe/README.md) | Why a certified lower bound on local feature size cannot replace SafeRounding's thin-solid criteria (crease witnesses, thin slabs) |
@@ -82,6 +87,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [RemeshQualityBenchmark](RemeshQualityBenchmark/README.md) | Quality and timing impact of `Remesher.MinTriangleQuality` and `ApplySafePreset()` |
 | [RestrictedDelaunaySpike](RestrictedDelaunaySpike/README.md) | Feasibility spike for restricted Delaunay certified remeshing |
 | [ReferenceParts](ReferenceParts/README.md) | Functional CAD-style part suite measuring cumulative error across chained operations |
+| [ConvexDecompositionBenchmark](ConvexDecompositionBenchmark/README.md) | `MeshConvexDecomposition` (#3084): Milestone-0 cut-cost probe (Option 1C vs Option 1B `ExactPlaneCut`), interleaved procedural A/B (`Mcts`/`Greedy`, `Auto`/`WorldAxes`, certified/sampled), and Thingi10K + CoACD black-box harness |
 
 ## 2D Meshing, Tetrahedral & Quad Meshing
 
@@ -90,11 +96,13 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [Meshing2Benchmark](Meshing2Benchmark/README.md) | Acceptance gates, golden rows, and ALKIS/Herne corpora for `DelaunayMesh2` / `ConstrainedDelaunayMesh2` / `QualityMesh2` |
 | [SnapRoundingIncrementalBenchmark](SnapRoundingIncrementalBenchmark/README.md) | Procedural before/after wall-time and allocation benchmark for `SnapRounding2` incremental SRR rounds (`r >= 2`) and 1-step adjacency skip (#2852) |
 | [RealData2DBenchmark](RealData2DBenchmark/README.md) | Stratified Thingi10K 2D real-data harness (slices, silhouettes, offsets) and exact `BigInteger` oracles for `DelaunayMesh2`, `ConstrainedDelaunayMesh2`, `SnapRounding2`, and `Clipper2` |
+| [StraightSkeletonBenchmark](StraightSkeletonBenchmark/README.md) | `StraightSkeleton2d` and `PolygonRoofGenerator` (`FullRoof` and `Bevel`) on 200 Thingi10K plane sections judged independently by `StraightSkeletonJudge` (J1–J5, `2^k` bit-identity, right/refused/wrong breakdown, and time per vertex count) |
 | [OracleIndexPilot](OracleIndexPilot/README.md) | Certified STRtree spatial index performance for the independent 2D meshing oracle |
 | [HigherMathStudy](HigherMathStudy/README.md) | Research probes of docs/research/HIGHER_MATH_STUDY_2026-11.md: valuation identity on exact Boolean results, the BigInteger profile workload, triangle-soup orientation (Z2 synchronization vs the library) |
 | [Meshing2HardProblems](Meshing2HardProblems/README.md) | Research spike prototypes: reference small-angle refinement rules (HP 6) and a certifying checker against the 2D meshing oracle (HP 7) |
 | [OracleSourcePilot](OracleSourcePilot/README.md) | Constrained-edge source coverage diagnostics for the 2D meshing oracle |
 | [TetMeshBenchmark](TetMeshBenchmark/README.md) | `MeshTetrahedralization` insertion rates, dihedral quality, size control, and crease recovery |
+| [VolumetricUntanglerBenchmark](VolumetricUntanglerBenchmark/README.md) | `VolumetricMeshUntangler` and `HexMeshQuality` / `TetMeshQuality` canaries, structured `4³`–`16³` scaling, and real-CAD HexMe / Thingi10K untangling (external corpora, no mesh files committed) |
 | [TetCdtCensus](TetCdtCensus/README.md) | P4(c) step 0 census: PLC validity, input dihedral, cap faces, thin ratio and the segments / facets the Delaunay tetrahedralization of the vertices lacks (runner workflow `tet-cdt-census.yml`) |
 | [TetCdtReference](TetCdtReference/README.md) | P4(c) step 1 reference (milestones 1 to 3): exact rational segment recovery, facet recovery by the classical route and by the cavity route with its own predicates and a brute-force Delaunay tetrahedralization; selftest with property checks, known results and hand mutants |
 | [PolyhedralCutCellMesherBenchmark](PolyhedralCutCellMesherBenchmark/README.md) | `PolyhedralCutCellMesher` conformity, volume conservation, solver-readiness metrics, and `UniformGrid` / `AdaptiveOctree` scaling (`32^3`, `Octree5..5`, `Icosphere1` depth 4–5) |
@@ -155,6 +163,8 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [WallThicknessBenchmark](WallThicknessBenchmark/README.md) | `MeshWallThickness` (Ray, InscribedSphere) time and allocated bytes, and a bare `NextBoxF` against `NextBoxDF` traversal of `DMeshAABBTree3`; before/after the float box conversion stopped allocating |
 | [ExactWindingBenchmark](ExactWindingBenchmark/README.md) | Before/after build, query, and grid timings of `ExactWindingCache` (`DMeshAABBTree3.WindingNumber` & `MeshWindingNumberGrid`) |
 | [FastWindingCacheBenchmark](FastWindingCacheBenchmark/README.md) | Cache build and query timing for `DMeshAABBTree3.FastWindingNumber` |
+| [SpatialQueryBruteForce](SpatialQueryBruteForce/README.md) | Trees, quadtrees, hash grids and hull against brute force on Thingi10K, with times |
+| [PlaneCutThingi](PlaneCutThingi/README.md) | `MeshPlaneCut` and `SolidPlaneCut` on random Thingi10K files, each half judged by defects, volume and inside/outside points (manual workflow `plane-cut-thingi.yml`) |
 | [WindingAgreementThingi](WindingAgreementThingi/README.md) | `FastWindingNumber` (beta 1.5 and 2.0) against the exact `WindingNumber` on seeded Thingi10K samples (clean and self-intersecting): inside/outside mismatch rates by point class and distance to the surface (manual workflow `winding-agreement-thingi.yml`) |
 | [HausdorffBenchmark](HausdorffBenchmark/README.md) | `MeshHausdorffDistance` default vs. certified upper bounds |
 | [CcdBenchmark](CcdBenchmark/README.md) | `ContinuousCollision` and `MeshSweepCollision` throughput and interval-path scaling |
@@ -171,6 +181,8 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [CoreMathBenchmark](CoreMathBenchmark/README.md) | Cost of correctly rounded `g3.CoreMathPort.CoreMath` elementary functions |
 | [FastWindingAtan2Benchmark](FastWindingAtan2Benchmark/README.md) | End-to-end cost of the correctly rounded `CoreMath.Atan2` in `TriSolidAngle` (repair, solidify, winding-number boolean) |
 | [BoxContainBenchmark](BoxContainBenchmark/README.md) | Throughput micro-benchmark for `AxisAlignedBox3d.Contain` |
+| [MinkowskiSumBenchmark](MinkowskiSumBenchmark/README.md) | Exact 3D Minkowski sum (`ExactMeshMinkowskiSum`) canaries, support & membership oracles, and Thingi10K `SingleArrangement` vs Morton `HierarchicalTree` A/B (#3077) |
+| [MinkowskiConvolutionSpike](MinkowskiConvolutionSpike/README.md) | Docs/bench spike record (Round 3, #3077; `RationalMesh` hook archived on `g3/exact-arrangement-rational-hook-archive`): **`stopped; kill-rule causes diagnosed (not confirmed by a fix); side-swap root cause not isolated`** (`1601406.stl` `34.56 s` at `3a3eee81`; `12/14` clean Suite 1, `23/26` overall; Path 2b ratios non-interleaved ref) |
 | [GridIndexerBenchmark](GridIndexerBenchmark/README.md) | Throughput probe for `ShiftGridIndexer3.ToGrid` |
 | [LongHashAudit](LongHashAudit/README.md) | Hash collision and distribution audit for `long`-keyed tables outside booleans |
 | [TextFormatBenchmark](TextFormatBenchmark/README.md) | Coordinate formatting throughput of `MeshIOUtil.FormatDouble` / `FormatFloat` (`ShortestDecimal`) |

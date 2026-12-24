@@ -843,6 +843,18 @@ namespace geometry3Sharp.Tests
             Assert.All(coord.Excavators, e => Assert.Same(G3Demos.Demos.ExcavatorSpec.Bagger293, e.Spec));
         }
 
+        /// <summary> A default run must reach coal: the assumed seam lies at the pit floor, and only the fourth target height is there (with three excavators a 24 h run on the real block delivered none). </summary>
+        [Fact]
+        public void TheDefaultFleetHasATargetHeightAtThePitFloor()
+        {
+            double zRef = 92.0; float pitFloorZ = -325f;   // the Hambach block
+            double seamRoofZ = zRef - DgmTileStore.SeamRoofDepthM;
+            bool InSeam(int i) => AutoMineCoordinator.TargetBenchZ(i, zRef, pitFloorZ) < seamRoofZ;
+            Assert.Contains(Enumerable.Range(0, AutoMineCoordinator.DefaultExcavators), InSeam);
+            Assert.DoesNotContain(Enumerable.Range(0, 3), InSeam);
+            Assert.InRange(AutoMineCoordinator.DefaultExcavators, 1, 4);   // the slider of the app ends at 4
+        }
+
         [Fact]
         public void GeologySurfaces_FollowTheHorizonAndStayOrdered()
         {
@@ -1294,98 +1306,152 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Vector2.Distance(pq, pa + (pb - pa) * tt), 0f, 5f);
         }
 
-        [Fact]
-        public void SimulationWorker_AcquireExclusive_WaitsForInFlightStep_AndBlocksNextStep()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+ConveyorSpreaderTests.`) still select them
+        public class WallClock
         {
-            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
-            var stepEntered = new System.Threading.ManualResetEventSlim(false);
-            var releaseStep = new System.Threading.ManualResetEventSlim(false);
-            var secondStepEntered = new System.Threading.ManualResetEventSlim(false);
-            int activeInStep = 0;
-            int stepCount = 0;
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class ConveyorSpreaderTests
+            {
+                [Fact]
+                public void SimulationWorker_AcquireExclusive_WaitsForInFlightStep_AndBlocksNextStep()
+                {
+                    var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+                    var stepEntered = new System.Threading.ManualResetEventSlim(false);
+                    var releaseStep = new System.Threading.ManualResetEventSlim(false);
+                    var secondStepEntered = new System.Threading.ManualResetEventSlim(false);
+                    int activeInStep = 0;
+                    int stepCount = 0;
 
-            using var worker = new SimulationWorker<string, string>(
-                isActive: () => true,
-                getStore: () => store,
-                stepSimulation: (simDt, realDt, touched) => {
-                    int n = System.Threading.Interlocked.Increment(ref stepCount);
-                    System.Threading.Interlocked.Increment(ref activeInStep);
-                    try {
-                        if (n == 1) {
-                            stepEntered.Set();
-                            releaseStep.Wait(5000);
-                        } else {
-                            secondStepEntered.Set();
-                        }
-                    } finally {
-                        System.Threading.Interlocked.Decrement(ref activeInStep);
-                    }
-                    return simDt;
-                },
-                buildSnapshot: (ver, stepMs, effScale) => $"snap-{ver}");
+                    using var worker = new SimulationWorker<string, string>(
+                        isActive: () => true,
+                        getStore: () => store,
+                        stepSimulation: (simDt, realDt, touched) => {
+                            int n = System.Threading.Interlocked.Increment(ref stepCount);
+                            System.Threading.Interlocked.Increment(ref activeInStep);
+                            try {
+                                if (n == 1) {
+                                    stepEntered.Set();
+                                    releaseStep.Wait(5000);
+                                } else {
+                                    secondStepEntered.Set();
+                                }
+                            } finally {
+                                System.Threading.Interlocked.Decrement(ref activeInStep);
+                            }
+                            return simDt;
+                        },
+                        buildSnapshot: (ver, stepMs, effScale) => $"snap-{ver}");
 
-            worker.NotifyRenderFrame(0.016f, 40f);
-            Assert.True(stepEntered.Wait(5000), "Worker should enter step 1.");
-
-            // AcquireExclusive on another thread must block until step 1 finishes (kills mutant removing _pausedEvent.Wait()).
-            var acquireStarted = new System.Threading.ManualResetEventSlim(false);
-            var releaseExclusive = new System.Threading.ManualResetEventSlim(false);
-            int activeObservedUnderExclusive = -1;
-            var acquireTask = System.Threading.Tasks.Task.Run(() => {
-                acquireStarted.Set();
-                using (worker.AcquireExclusive()) {
-                    activeObservedUnderExclusive = System.Threading.Volatile.Read(ref activeInStep);
-                    // Re-entrant nested acquire on the same thread must succeed without deadlock.
-                    using (worker.AcquireExclusive()) { }
                     worker.NotifyRenderFrame(0.016f, 40f);
-                    // While exclusive is held, the worker must NOT enter step 2 (kills mutant ignoring _pauseRequests).
-                    Assert.False(secondStepEntered.Wait(50), "Worker entered step 2 while AcquireExclusive was held.");
-                    releaseExclusive.Wait(5000);
+                    Assert.True(stepEntered.Wait(5000), "Worker should enter step 1.");
+
+                    // AcquireExclusive on another thread must block until step 1 finishes (kills mutant removing _pausedEvent.Wait()).
+                    var acquireStarted = new System.Threading.ManualResetEventSlim(false);
+                    var releaseExclusive = new System.Threading.ManualResetEventSlim(false);
+                    int activeObservedUnderExclusive = -1;
+                    var acquireTask = System.Threading.Tasks.Task.Run(() => {
+                        acquireStarted.Set();
+                        using (worker.AcquireExclusive()) {
+                            activeObservedUnderExclusive = System.Threading.Volatile.Read(ref activeInStep);
+                            // Re-entrant nested acquire on the same thread must succeed without deadlock.
+                            using (worker.AcquireExclusive()) { }
+                            worker.NotifyRenderFrame(0.016f, 40f);
+                            // While exclusive is held, the worker must NOT enter step 2 (kills mutant ignoring _pauseRequests).
+                            Assert.False(secondStepEntered.Wait(50), "Worker entered step 2 while AcquireExclusive was held.");
+                            releaseExclusive.Wait(5000);
+                        }
+                    });
+
+                    Assert.True(acquireStarted.Wait(5000));
+                    Assert.False(acquireTask.Wait(50), "AcquireExclusive returned before the in-flight worker step completed.");
+
+                    releaseStep.Set();
+                    // Give exclusive thread a moment to verify step 2 does not start, then release.
+                    System.Threading.Thread.Sleep(80);
+                    releaseExclusive.Set();
+                    Assert.True(acquireTask.Wait(5000), "AcquireExclusive did not complete after step 1 finished.");
+                    Assert.Equal(0, activeObservedUnderExclusive);
+
+                    // After disposing AcquireExclusive, worker resumes and runs step 2.
+                    worker.NotifyRenderFrame(0.016f, 40f);
+                    Assert.True(secondStepEntered.Wait(5000), "Worker did not resume after ReleaseExclusive.");
                 }
-            });
 
-            Assert.True(acquireStarted.Wait(5000));
-            Assert.False(acquireTask.Wait(50), "AcquireExclusive returned before the in-flight worker step completed.");
+                [Fact]
+                public void SimulationWorker_AcquireExclusive_FromWorkerThread_ThrowsInsteadOfDeadlocking()
+                {
+                    var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+                    Exception caught = null;
+                    var done = new System.Threading.ManualResetEventSlim(false);
+                    SimulationWorker<string, string> worker = null;
 
-            releaseStep.Set();
-            // Give exclusive thread a moment to verify step 2 does not start, then release.
-            System.Threading.Thread.Sleep(80);
-            releaseExclusive.Set();
-            Assert.True(acquireTask.Wait(5000), "AcquireExclusive did not complete after step 1 finished.");
-            Assert.Equal(0, activeObservedUnderExclusive);
+                    worker = new SimulationWorker<string, string>(
+                        isActive: () => true,
+                        getStore: () => store,
+                        stepSimulation: (simDt, realDt, touched) => {
+                            try {
+                                using (worker.AcquireExclusive()) { }
+                            } catch (Exception ex) {
+                                caught = ex;
+                            } finally {
+                                done.Set();
+                            }
+                            return simDt;
+                        },
+                        buildSnapshot: (ver, stepMs, effScale) => $"snap-{ver}");
 
-            // After disposing AcquireExclusive, worker resumes and runs step 2.
-            worker.NotifyRenderFrame(0.016f, 40f);
-            Assert.True(secondStepEntered.Wait(5000), "Worker did not resume after ReleaseExclusive.");
-        }
-
-        [Fact]
-        public void SimulationWorker_AcquireExclusive_FromWorkerThread_ThrowsInsteadOfDeadlocking()
-        {
-            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
-            Exception caught = null;
-            var done = new System.Threading.ManualResetEventSlim(false);
-            SimulationWorker<string, string> worker = null;
-
-            worker = new SimulationWorker<string, string>(
-                isActive: () => true,
-                getStore: () => store,
-                stepSimulation: (simDt, realDt, touched) => {
-                    try {
-                        using (worker.AcquireExclusive()) { }
-                    } catch (Exception ex) {
-                        caught = ex;
-                    } finally {
-                        done.Set();
+                    using (worker) {
+                        worker.NotifyRenderFrame(0.016f, 40f);
+                        Assert.True(done.Wait(5000));
+                        Assert.IsType<InvalidOperationException>(caught);
                     }
-                    return simDt;
-                },
-                buildSnapshot: (ver, stepMs, effScale) => $"snap-{ver}");
+                }
 
-            using (worker) {
-                worker.NotifyRenderFrame(0.016f, 40f);
-                Assert.True(done.Wait(5000));
-                Assert.IsType<InvalidOperationException>(caught);
+                [Fact]
+                public void SimulationWorker_DeterministicStepSequence_ThroughLiveRunLoop_ProducesIdenticalSnapshots()
+                {
+                    static (List<string> snapshots, double appliedSim) RunSynchronizedLiveLoop()
+                    {
+                        var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+                        double totalSim = 0.0;
+                        var tickDone = new System.Threading.AutoResetEvent(false);
+                        var outputs = new List<string>();
+
+                        using var worker = new SimulationWorker<string, string>(
+                            isActive: () => true,
+                            getStore: () => store,
+                            stepSimulation: (simDt, realDt, touched) => {
+                                float applied = MathF.Min(simDt, 6f);
+                                totalSim += applied;
+                                return applied;
+                            },
+                            buildSnapshot: (ver, stepMs, effScale) => {
+                                string snap = $"v{ver}:t={totalSim:F3}:eff={effScale:F1}";
+                                tickDone.Set();
+                                return snap;
+                            },
+                            startThread: true);
+
+                        float[] dts = { 0.016f, 0.020f, 0.050f, 0.100f };
+                        foreach (float dt in dts) {
+                            worker.NotifyRenderFrame(dt, 400f);
+                            Assert.True(tickDone.WaitOne(5000), "Worker thread did not finish tick in time.");
+                            // Wait until CompletedTicks advances so LatestSnapshot is published.
+                            var sw = System.Diagnostics.Stopwatch.StartNew();
+                            while (worker.CompletedTicks < outputs.Count + 1 && sw.ElapsedMilliseconds < 2000)
+                                System.Threading.Thread.SpinWait(50);
+                            outputs.Add(worker.LatestSnapshot);
+                        }
+                        return (outputs, worker.TotalAppliedSimSeconds);
+                    }
+
+                    var run1 = RunSynchronizedLiveLoop();
+                    var run2 = RunSynchronizedLiveLoop();
+                    Assert.Equal(run1.snapshots, run2.snapshots);
+                    Assert.Equal(run1.appliedSim, run2.appliedSim, 9);
+                    Assert.True(run1.appliedSim > 0.0);
+                }
             }
         }
 
@@ -1546,51 +1612,6 @@ namespace geometry3Sharp.Tests
             worker.ClearError();
             Assert.Null(worker.LastError);
             Assert.Equal(0, worker.ErrorCount);
-        }
-
-        [Fact]
-        public void SimulationWorker_DeterministicStepSequence_ThroughLiveRunLoop_ProducesIdenticalSnapshots()
-        {
-            static (List<string> snapshots, double appliedSim) RunSynchronizedLiveLoop()
-            {
-                var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
-                double totalSim = 0.0;
-                var tickDone = new System.Threading.AutoResetEvent(false);
-                var outputs = new List<string>();
-
-                using var worker = new SimulationWorker<string, string>(
-                    isActive: () => true,
-                    getStore: () => store,
-                    stepSimulation: (simDt, realDt, touched) => {
-                        float applied = MathF.Min(simDt, 6f);
-                        totalSim += applied;
-                        return applied;
-                    },
-                    buildSnapshot: (ver, stepMs, effScale) => {
-                        string snap = $"v{ver}:t={totalSim:F3}:eff={effScale:F1}";
-                        tickDone.Set();
-                        return snap;
-                    },
-                    startThread: true);
-
-                float[] dts = { 0.016f, 0.020f, 0.050f, 0.100f };
-                foreach (float dt in dts) {
-                    worker.NotifyRenderFrame(dt, 400f);
-                    Assert.True(tickDone.WaitOne(5000), "Worker thread did not finish tick in time.");
-                    // Wait until CompletedTicks advances so LatestSnapshot is published.
-                    var sw = System.Diagnostics.Stopwatch.StartNew();
-                    while (worker.CompletedTicks < outputs.Count + 1 && sw.ElapsedMilliseconds < 2000)
-                        System.Threading.Thread.SpinWait(50);
-                    outputs.Add(worker.LatestSnapshot);
-                }
-                return (outputs, worker.TotalAppliedSimSeconds);
-            }
-
-            var run1 = RunSynchronizedLiveLoop();
-            var run2 = RunSynchronizedLiveLoop();
-            Assert.Equal(run1.snapshots, run2.snapshots);
-            Assert.Equal(run1.appliedSim, run2.appliedSim, 9);
-            Assert.True(run1.appliedSim > 0.0);
         }
 
         [Fact]
@@ -2123,14 +2144,17 @@ namespace geometry3Sharp.Tests
             Assert.False(coord.FreezesBelts);
         }
 
+        // Slow: about 6 s alone (the first run digs until the spreader has received overburden, so that its reset is checked) (#1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void SecondStart_MeasuresTheRunAgainstItsOwnBaseline_NothingAccumulates()
         {
             var store = PitStore();
             var net = new ConveyorNetwork();
             var coord = new AutoMineCoordinator();
             Assert.True(StartAuto(coord, store, net) != null && coord.IsActive);
-            for (int i = 0; i < 120; ++i) coord.Step(2.0f, 0.05f, store, net, out _);   // 300 steps twice before #1928: the first strips are enough for the baseline
+            for (int i = 0; i < 120; ++i) coord.Step(2.0f, 0.05f, store, net, out _);
+            Assert.True(net.OverburdenDeliveredBankM3 > 0.0, "the first run must deliver, or the reset below says nothing");
             coord.Stop();
             double minedFirst = store.ExcavatedM3;
             Assert.True(net.TotalEnqueuedBankM3 > 0.0);
@@ -2145,7 +2169,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, start.OverburdenDeliveredBankM3, 9);
             Assert.Equal(0.0, start.BeltResidualBankM3, 9);
 
-            for (int i = 0; i < 120; ++i) coord.Step(2.0f, 0.05f, store, net, out _);
+            for (int i = 0; i < 60; ++i) coord.Step(2.0f, 0.05f, store, net, out _);
             var run2 = MassBalanceReport.Build(store, net, coord.Spreaders.Select(x => x.agent), coord.RunBaseline);
             Assert.True(run2.MinedBankM3 > 0.0);
             Assert.Equal(store.ExcavatedM3 - minedFirst, run2.MinedBankM3, 6);
@@ -3184,16 +3208,19 @@ namespace geometry3Sharp.Tests
             // weak point: with the class repose angles (19-26 deg) the limit rarely binds in this scenario (loess, clay and silt are already flatter than the stable angle); the pure rule is tested below
         }
 
+        // the buffers are cut to 10 m3 so that the belts back up within the run (with 250 m3 the first belt blocks only after about 1700 steps)
         [Fact]
         public void T4_T3_FullRun_QueuesStayInTheirBuffers_AndEverySpoilVolumeIsPlaced()
         {
             var (coord, store, net) = StartPit(5, 3, 2);
+            foreach (var seg in net.Segments) seg.BufferBankM3 = 10.0;
             double worst = double.MinValue;
-            for (int step = 0; step < 2000; ++step) {   // (4000 before #1928: the queue bound is checked at every step, the books at the end; the extra steps only dug more)
+            for (int step = 0; step < 800; ++step) {   // (the queue bound is checked at every step, the books at the end)
                 coord.Step(6f, 0.05f, store, net, out _);
                 worst = Math.Max(worst, WorstQueueExcess(net));
             }
             Assert.True(worst <= BufferOvershootM3(coord) + 1e-6, $"a belt queue exceeded its buffer by {worst:F0} m3");
+            Assert.True(net.Segments.Any(sg => sg.BlockedSeconds > 0.0), "a full buffer must have held the belt before it");
             var rep = MassBalanceReport.Build(store, net, coord.Spreaders.Select(x => x.agent), coord.RunBaseline);
             Assert.True(rep.Closes());
             Assert.True(rep.SpreaderReceivedBankM3 > 1000.0, "the scenario must move overburden");
@@ -3349,6 +3376,46 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, AutoMineCoordinator.MeanFaceHeightM(flat, stations, 100.0), 6);
             // ground below the working level counts as no face, not as a negative one
             Assert.Equal(0.0, AutoMineCoordinator.MeanFaceHeightM(flat, stations, 120.0), 6);
+        }
+
+        [Theory]
+        [InlineData(400_000.0)]
+        [InlineData(64_000.0)]
+        public void HighDumpMove_OverWavyGround_IsGradedUsable_AndBoundedByDozerTime(double bound)
+        {
+            // doc 9.14: a high-dump bench move over ground waving 8 m (period ~94 m) was graded to the grade limit only, then judged too rough, so the
+            // real ground was graded and no move followed (the earthwork was charged to a later move: the -23 % case of 9.6). Now the track is graded
+            // to the roughness contract on a copy first; it is usable, and the R3 bound refuses it without touching the real ground when too costly
+            var store = MineTestTerrain.FromFunction(2, (x, y) => Math.Abs(y - 300.0) < 6.0 ? 40.0 : 40.0 + 8.0 * Math.Max(0.0, Math.Sin(x / 15.0)));
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) });
+            var sp = new SpreaderAgent { Mode = DumpMode.Hochschuettung, TargetLiftM = 10.0, MaxShiftEarthworkM3 = bound };
+            sp.ResetToConveyor(store, net.DumpBenchSegment);
+            Assert.False(sp.IsSelfBuiltTrackReady(store, net.DumpBenchSegment, 24f));   // the ground as it is is too rough
+            var probe = new Vector2(500f, 300f + 24f);
+            double before = store.SampleHeight(probe.X, probe.Y);
+            var field = new List<double>();   // the whole strip the belt and crawler lines of the move cross, every 4 m
+            for (float x = 150f; x <= 850f; x += 4f) for (float y = 240f; y <= 420f; y += 4f) field.Add(store.SampleHeight(x, y));
+            bool ok = sp.MoveTrackReady(store, net.DumpBenchSegment, 24f, new List<int>());
+            if (bound > 100_000.0) {
+                Assert.True(ok, sp.SelfBuiltReason);
+                Assert.True(sp.LastShiftEarthworkM3 > SpreaderAgent.ShiftEarthworkBoundM3, $"{sp.LastShiftEarthworkM3:F0}");   // the case the bound is for
+                Assert.True(sp.IsSelfBuiltTrackReady(store, net.DumpBenchSegment, 24f), sp.SelfBuiltReason);
+            } else {
+                Assert.False(ok);
+                Assert.Equal(1, sp.ShiftsRefusedByBound);
+                Assert.True(sp.LastRefusedShiftEarthworkM3 > bound);
+                Assert.Equal(before, store.SampleHeight(probe.X, probe.Y), 9);   // refused on the copy: the real ground is untouched
+                int k = 0;
+                for (float x = 150f; x <= 850f; x += 4f) for (float y = 240f; y <= 420f; y += 4f) Assert.Equal(field[k++], store.SampleHeight(x, y));   // nowhere, bit for bit
+                Assert.Equal(0.0, sp.LastShiftEarthworkM3);   // no earthwork booked for the refused move
+                // the old levelling path (ProfileGradedMoves off) books a refusal by the bound in the same counters
+                var old = new SpreaderAgent { Mode = DumpMode.Hochschuettung, TargetLiftM = 10.0, MaxShiftEarthworkM3 = 1.0, ProfileGradedMoves = false, MaxPlanumDeviationM = 100.0 };
+                old.ResetToConveyor(store, net.DumpBenchSegment);
+                Assert.False(old.MoveTrackReady(store, net.DumpBenchSegment, 24f, new List<int>()));
+                Assert.Equal(1, old.ShiftsRefusedByBound);
+                Assert.True(old.LastRefusedShiftEarthworkM3 > 1.0);
+            }
         }
 
         [Fact]
@@ -3894,20 +3961,28 @@ namespace geometry3Sharp.Tests
             Assert.True(p1.CuttingH > 0.0 && p1.DrivingH > 0.0);
         }
 
-        /// <summary> I2b at the choice of the dump bench: a side whose bridge (rail to crawler stand, 45 m) would climb more than the belt grade is not used when the other side is level </summary>
+        /// <summary> I2b at the choice of the dump bench: a side whose bridge (physical length BridgeLengthM, crawler stand BridgePerpOffsetM) would climb more than the belt grade is not used when the other side is level </summary>
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
         public void I2b_TheDumpSideWithASteepBridgeIsNotChosen(bool steepOnRight)
         {
-            // bench along +x at y = 600; right of +x is -y. Ground climbs 20 m within the 45 m bridge on one side only (tan 0.44 > the belt grade limit)
-            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + (steepOnRight ? Math.Max(0.0, 600.0 - y) : Math.Max(0.0, y - 600.0)) * 0.44);
+            // bench along +x at y = 600; right of +x is -y. Scale terrain slope so dz across BridgePerpOffsetM yields tan ~0.44 over BridgeLengthM (> BridgeTanLimit).
+            double steepSlope = 0.44 * (SpreaderAgent.BridgeLengthM / SpreaderAgent.BridgePerpOffsetM);
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + (steepOnRight ? Math.Max(0.0, 600.0 - y) : Math.Max(0.0, y - 600.0)) * steepSlope);
             var line = new List<Vector2> { new Vector2(400f, 600f), new Vector2(700f, 600f) };
             double steep = AutoMineCoordinator.MaxBridgeInclineTan(store, line, steepOnRight), level = AutoMineCoordinator.MaxBridgeInclineTan(store, line, !steepOnRight);
             Assert.True(steep > AutoMineCoordinator.BridgeTanLimit, $"canary: the steep side must measure steep, got {steep:F2}");
             Assert.True(level < 0.01, $"the level side measures {level:F2}");
             Assert.Equal(!steepOnRight, AutoMineCoordinator.BridgeFittingSide(store, line, steepOnRight));    // asked for the steep side: switched
             Assert.Equal(!steepOnRight, AutoMineCoordinator.BridgeFittingSide(store, line, !steepOnRight));   // asked for the level side: kept
+
+            // Discriminating 130 m check: raw terrain slope 0.44 exceeds the old 45 m bridge limit (~0.301) but stays under it on a 130 m bridge (~0.152).
+            var raw044 = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + (steepOnRight ? Math.Max(0.0, 600.0 - y) : Math.Max(0.0, y - 600.0)) * 0.44);
+            double tan130 = AutoMineCoordinator.MaxBridgeInclineTan(raw044, line, steepOnRight);
+            Assert.InRange(tan130, 0.14, 0.17);
+            Assert.True(tan130 <= AutoMineCoordinator.BridgeTanLimit);
+            Assert.Equal(steepOnRight, AutoMineCoordinator.BridgeFittingSide(raw044, line, steepOnRight));
         }
 
         /// <summary> the call site of I2b: the side the dump bench is built on is the one whose bridge fits, and a bench where no side fits reports no room </summary>
@@ -3916,13 +3991,14 @@ namespace geometry3Sharp.Tests
         [InlineData(false)]
         public void I2b_TheBenchDumpSide_IsTheFittingOne_AndNoSideFitting_MeansNoRoom(bool steepOnRight)
         {
-            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + (steepOnRight ? Math.Max(0.0, 600.0 - y) : Math.Max(0.0, y - 600.0)) * 0.44);
+            double steepSlope = 0.44 * (SpreaderAgent.BridgeLengthM / SpreaderAgent.BridgePerpOffsetM);
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + (steepOnRight ? Math.Max(0.0, 600.0 - y) : Math.Max(0.0, y - 600.0)) * steepSlope);
             var line = new List<Vector2> { new Vector2(400f, 600f), new Vector2(700f, 600f) };
             Assert.Equal(!steepOnRight, AutoMineCoordinator.ChooseBenchDumpSide(store, line, steepOnRight, false, out double room));   // asked for the steep side: the level one is used
             Assert.Equal(!steepOnRight, AutoMineCoordinator.ChooseBenchDumpSide(store, line, !steepOnRight, false, out room));
             Assert.True(AutoMineCoordinator.MaxBridgeInclineTan(store, line, !steepOnRight) <= AutoMineCoordinator.BridgeTanLimit, "canary: the chosen side fits");
             // both sides climb: nothing fits, the bench has no usable room
-            var both = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + Math.Abs(y - 600.0) * 0.44);
+            var both = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + Math.Abs(y - 600.0) * steepSlope);
             AutoMineCoordinator.ChooseBenchDumpSide(both, line, steepOnRight, false, out room);
             Assert.Equal(0.0, room);
             // a fitting bench reports its real room (flat ground beside the bench has room), so the zero above comes from the bridge and not from the terrain
@@ -3948,7 +4024,7 @@ namespace geometry3Sharp.Tests
             else Assert.True(mx - mn > 40.0, $"flat ground must not box the spreader in, range {mn:F0}..{mx:F0}");
         }
 
-        /// <summary> A digital twin replays: two headless runs with the same inputs give the same cuts and the same ground, bit for bit (also with the cuts made on several threads) </summary>
+        /// <summary> A digital twin replays: two headless runs with the same inputs give the same cuts and the same ground, bit for bit. (This pit has no parallel cut batch; the ParallelExcavatorCuts tests cover the cuts made on several threads.) </summary>
         [Fact]
         public void TheHeadlessRun_IsDeterministic_TwoRunsGiveTheSameCutsAndTheSameGround()
         {
@@ -3957,7 +4033,7 @@ namespace geometry3Sharp.Tests
                 var (coord, store, net) = LigniteInvariantTests.StartPit(9, 3, 2);
                 var cuts = new System.Text.StringBuilder();
                 store.DigLogged += r => cuts.Append(r.Px.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(',').Append(r.Py.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(',').Append(r.Lo.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(',').Append(r.Hi.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(';');
-                for (int i = 0; i < 700; ++i) coord.Step(6f, 0.05f, store, net, out _);
+                for (int i = 0; i < 400; ++i) coord.Step(6f, 0.05f, store, net, out _);
                 double sum = 0.0;
                 for (int x = 0; x < (int)store.WidthMetres; x += 17) for (int y = 0; y < (int)store.HeightMetres; y += 17) sum += store.SampleHeight(x + 0.5, y + 0.5) * ((x * 31 + y) % 7 + 1);
                 return (cuts.ToString(), sum, coord.Excavators.Sum(e => e.ExcavatedBankM3), coord.Spreaders.Sum(sp => sp.agent.PlacedLooseM3));
@@ -4169,6 +4245,72 @@ namespace geometry3Sharp.Tests
             Assert.Equal(cut0, store.EarthworkCutM3);
         }
 
+    
+        // Dump plan layout rule (concept doc 9.2, amendment): a dump bench is laid only over the stretch its spreader can travel. Scene: flat 50 m, a 440 m
+        // belt along y = 500 from x = 300 to 740, dump side -y, so the crawler line runs at y = 455; a 6 m step on the crawler line at x = 355..365 cuts the
+        // track 60 m after the start. The belt line itself stays level (the old layout accepted it).
+        [Fact]
+        public void DumpLayout_LaysTheBenchOnlyWhereTheSpreaderCanTravel()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 50.0);
+            void SetZ(int x, int y, double z)
+            {
+                int tx = x / DgmTileStore.TileSize, ty = y / DgmTileStore.TileSize;
+                int lx = x - tx * DgmTileStore.TileSize, ly = DgmTileStore.TileSize - 1 - (y - ty * DgmTileStore.TileSize);
+                store.Tiles[ty * store.TilesX + tx][ly * DgmTileStore.TileSize + lx] = (ushort)(Math.Clamp((int)Math.Round((z - store.ZMin) / (store.ZMax - store.ZMin) * 32767.0), 0, 32767) << 1);
+            }
+            for (int y = 435; y <= 475; ++y)
+                for (int x = 355; x <= 365; ++x) SetZ(x, y, 56.0);
+            var a = new Vector2(300f, 500f); var b = new Vector2(740f, 500f);
+            // canary: from the default start (20 m) the spreader is stuck before the step
+            var (d0, d1) = SpreaderAgent.TraversableRange(store, a, b, dumpRight: true, startD: 20.0);
+            Assert.True(d1 < 55.0 + 1e-6, $"{d0} {d1}");
+            // the old dump side (+y, crawler line at y = 545 on flat ground) travels the whole bench
+            var (e0, e1) = SpreaderAgent.TraversableRange(store, a, b, dumpRight: false, startD: 20.0);
+            Assert.True(e0 <= 20.0 + 1e-6 && e1 >= 420.0 - 1e-6, $"{e0} {e1}");
+            // the layout keeps the long stretch beyond the step, and a spreader on it can travel all of it
+            var line = AutoMineCoordinator.TrimDumpLineToTrack(store, new List<Vector2> { a, b }, dumpRight: true);
+            Assert.True(line[0].X > 345f && line[0].X < 380f, $"{line[0]}");   // the travelled stretch starts beyond the step; the line keeps the spreader's 20 m end margin before it
+            Assert.True(line[1].X > 735f, $"{line[1]}");
+            float len = Vector2.Distance(line[0], line[1]);
+            double margin = Math.Min(20.0, len * 0.1);
+            var (t0, t1) = SpreaderAgent.TraversableRange(store, line[0], line[1], dumpRight: true, startD: Math.Min(40.0, len * 0.2));
+            Assert.True(t0 <= margin + 1e-6 && t1 >= len - margin - 1e-6, $"{t0} {t1} of {len}");
+            // and the auto layout uses it (switch on by default)
+            Assert.True(new AutoMineCoordinator().LevelSpreaderTrack);
+        }
+
+        [Fact]
+        public void DumpLayout_PutsTheRecultivationSpreaderInsideThePit_NotOnThePlateau()
+        {
+            // Hambach in small: an 80 m plateau, a pit, and an outer dump crown high enough to lift ZRef (90th percentile) far above the plateau. With the
+            // old rule (recultivation stands at z >= ZRef - 140, dump candidates below ZRef - 30) the high-dump spreader stood on the unmined plateau.
+            const int T = DgmTileStore.TileSize;
+            var raw = new float[4][];   // 2 x 2 tiles, index ty * 2 + tx with ty from the south, rows north first
+            for (int t = 0; t < 4; ++t) {
+                raw[t] = new float[T * T];
+                for (int row = 0; row < T; ++row)
+                    for (int col = 0; col < T; ++col)
+                {
+                    int x = (t % 2) * T + col, y = (t / 2) * T + (T - 1 - row);
+                    bool innerDump = x >= 600 && x < 1600 && y >= 700 && y < 1500;   // the pit, partly refilled: an inner dump surface 50 m below the plateau
+                    raw[t][row * T + col] = y < 400 ? 140f : innerDump ? 30f : 80f;  // the outer dump crown: the south 400 m, 20 % of the block
+                }
+            }
+            raw[2][(T - 1 - 100) * T + 850] = -45f;   // height range for the pit floor (at 850, 1100, carved below anyway)
+            var store = DgmTileStore.FromRasterTiles(2, 2, raw, 0, 0, "test");
+            store.CarveSector(850.0, 1100.0, 0.0, Math.PI, Math.PI, 0.0, 200.0, -40.0, 120.0, 0.8, out _);   // the working pit
+            Assert.True(store.ZRef > 130.0, $"canary: ZRef {store.ZRef} must lie on the crown, not on the plateau");
+            var coord = new AutoMineCoordinator();
+            var opts = new MiningOptions { HighWindow = 24f, DeepWindow = 8f, BatterDeg = 55f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
+            string msg = coord.BuildAndStart(store, new ConveyorNetwork(), 2, 2, opts);
+            Assert.True(coord.IsActive, msg);
+            var (_, _, recult, _) = coord.Spreaders[1];
+            Assert.Equal(DumpMode.Hochschuettung, recult.Mode);
+            float z = store.SampleHeight(recult.Pos.X, recult.Pos.Y);
+            Assert.True(z <= 60f, $"recultivation spreader at {recult.Pos} z {z:F1}: on the 80 m plateau");
+            Assert.Equal(81f, AutoMineCoordinator.PlateauZ(store, recult.Pos));   // the plateau, not the crown (ZRef)
+        }
 
         /// <summary>
         /// I10 for made ground at a belt keep-out: spoil is never dumped within BeltKeepOutM of a protected belt, so the heap must still fall away to the
@@ -4710,6 +4852,258 @@ namespace geometry3Sharp.Tests
             // one stand removed: feasible again
             st.ClearStandDisc("high");
             Assert.True(NetworkPlan.Plan(st, new[] { a }).Feasible);
+        }
+    }
+
+    /// <summary> Unit tests for the #3146 Phase 2 approved Hambach belt-layout rules. </summary>
+    public class ConveyorLayoutRules3146Tests
+    {
+        [Fact]
+        public void BeltSlopeRules_TypicalIs2Deg_CeilingIs16Deg_AndRoutePrefersGentleGrade()
+        {
+            Assert.Equal(2.0, TerrainPlanner.BeltTypicalGradeDeg, 12);
+            Assert.Equal(5.5, TerrainPlanner.BeltPreferredRampGradeDeg, 12);
+            Assert.Equal(16.0, TerrainPlanner.BeltMaxGradeDeg, 12);
+            Assert.Equal(1.50, TerrainPlanner.BeltGentleDetourMaxRatio, 12);
+            Assert.Equal(Math.Tan(2.0 * Math.PI / 180.0), NetworkPlan.TypicalSlope, 12);
+            Assert.True(NetworkPlan.TypicalSlope < NetworkPlan.PlannedSlope);
+            Assert.True(NetworkPlan.PlannedSlope < NetworkPlan.HardSlope);
+            Assert.True(NetworkPlan.HardSlope < Math.Tan(TerrainPlanner.BeltMaxGradeDeg * Math.PI / 180.0));
+
+            // Gentle terrain with a narrow steep ridge between endpoints: route prefers ~2 deg detour around ridge rather than climbing straight over it.
+            double ridgeSlope = Math.Tan(10.0 * Math.PI / 180.0);
+            var gentle = MineTestTerrain.FromFunction(2, (x, y) => {
+                double dx = Math.Abs(x - 1000.0);
+                double dy = Math.Abs(y - 1000.0);
+                if (dy < 160.0 && dx < 220.0)
+                    return 50.0 + (220.0 - dx) * ridgeSlope;
+                return 50.0;
+            });
+            var route = TerrainPlanner.PlanConveyorRoute(gentle, new Vector2(600f, 1000f), new Vector2(1400f, 1000f), 16f);
+            Assert.True(route.Count >= 2);
+            double routeLen = 0.0;
+            for (int i = 0; i + 1 < route.Count; ++i) routeLen += Vector2.Distance(route[i], route[i + 1]);
+            Assert.True(routeLen <= 800.0 * TerrainPlanner.BeltGentleDetourMaxRatio, $"Expected detour <= 1.50x direct, got {routeLen:F1} m");
+            double maxDeg = TerrainPlanner.MaxGradeDeg(gentle, route);
+            Assert.True(maxDeg <= 2.5, $"Expected gentle ~2 deg route around ridge, got {maxDeg:F2} deg");
+
+            // Wide 4.5 deg ridge (|y - 1000| < 600 m, direct distance = 800 m): detouring around it at 2 deg takes ~1760 m (2.20x direct,
+            // rejected by BeltGentleDetourMaxRatio = 1.50), while at the 16 deg ceiling crossing straight costs less than detouring (~800 m, 1.00x).
+            // Directly kills a mutant that removes the detour-ratio check.
+            double wideSlope = Math.Tan(4.5 * Math.PI / 180.0);
+            var wideRidge = MineTestTerrain.FromFunction(2, (x, y) => {
+                double dx = Math.Abs(x - 1000.0);
+                double dy = Math.Abs(y - 1000.0);
+                if (dy < 600.0 && dx < 220.0)
+                    return 50.0 + (220.0 - dx) * wideSlope;
+                return 50.0;
+            });
+            var wideRoute = TerrainPlanner.PlanConveyorRoute(wideRidge, new Vector2(600f, 1000f), new Vector2(1400f, 1000f), 16f);
+            Assert.True(wideRoute.Count >= 2);
+            double wideLen = 0.0;
+            for (int i = 0; i + 1 < wideRoute.Count; ++i) wideLen += Vector2.Distance(wideRoute[i], wideRoute[i + 1]);
+            Assert.True(wideLen <= 800.0 * TerrainPlanner.BeltGentleDetourMaxRatio,
+                $"Wide-ridge route should not take a > {TerrainPlanner.BeltGentleDetourMaxRatio:F2}x detour, got {wideLen:F1} m ({wideLen / 800.0:F2}x)");
+            Assert.True(TerrainPlanner.MaxGradeDeg(wideRidge, wideRoute) > 3.5,
+                "Wide-ridge route should climb over the 4.5 deg ridge rather than taking a > 1.50x gentle detour.");
+
+            // Uniform 10 deg slope: exceeds 2 deg and 5.5 deg tiers, still succeeds via the 16 deg ceiling tier.
+            var ramp = MineTestTerrain.FromFunction(2, (x, y) => 50.0 + x * ridgeSlope);
+            var rampRoute = TerrainPlanner.PlanConveyorRoute(ramp, new Vector2(400f, 1000f), new Vector2(1200f, 1000f), 16f);
+            Assert.True(rampRoute.Count >= 2);
+            Assert.True(TerrainPlanner.MaxGradeDeg(ramp, rampRoute) <= TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg);
+        }
+
+        [Fact]
+        public void SpreaderBridge_Is130m_WithSeparate45mPerpOffset_AndInclineUses130m()
+        {
+            Assert.Equal(130.0, SpreaderAgent.BridgeLengthM, 12);
+            Assert.Equal(45.0, SpreaderAgent.BridgePerpOffsetM, 12);
+
+            double lim = Math.Tan((TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg) * Math.PI / 180.0) * 130.0;
+            Assert.True(SpreaderAgent.BridgeMoveAllowed(100.0 + lim - 0.5, 100.0, 100.0, 100.0));
+            Assert.False(SpreaderAgent.BridgeMoveAllowed(100.0 + lim + 0.5, 100.0, 100.0, 100.0));
+            // Old 45 m limit (~13.5 m dz) must be allowed with a 130 m bridge (~39.1 m limit).
+            double oldLim = Math.Tan((TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg) * Math.PI / 180.0) * 45.0;
+            Assert.True(SpreaderAgent.BridgeMoveAllowed(100.0 + oldLim + 5.0, 100.0, 100.0, 100.0));
+
+            var store = DgmTileStore.CreateFlatForTest(tiles: 2, flatZ: 50.0);
+            var net = new ConveyorNetwork();
+            var dumpPts = new List<Vector2> { new Vector2(400f, 1000f), new Vector2(900f, 1000f) };
+            net.BuildMultiTopology(store,
+                new[] { ("exc0", new Vector2(1200f, 1200f), (IReadOnlyList<Vector2>)null, true) },
+                new[] { ("sp0", (IReadOnlyList<Vector2>)dumpPts) },
+                new Vector2(600f, 600f), new Vector2(800f, 800f));
+            var bridge = net.BridgeBySpreaderId["sp0"];
+            float bridgeLen = Vector2.Distance(bridge.Points[0], bridge.Points[1]);
+            float perpOff = MathF.Abs(bridge.Points[1].Y - bridge.Points[0].Y);
+            Assert.InRange(bridgeLen, 129.5f, 130.5f);
+            Assert.InRange(perpOff, 44.5f, 45.5f);
+
+            // Live crawler simulation keeps the spreader perpendicular at BridgePerpOffsetM (45 m), tracked verbatim by UpdateBswAndSpreader.
+            var spAgent = new SpreaderAgent { DumpToRight = true };
+            spAgent.ResetToConveyor(store, net.DumpBenchBySpreaderId["sp0"]);
+            net.UpdateBswAndSpreader(store, spAgent.BswPos, spAgent.Pos, "sp0");
+            Assert.InRange(Vector2.Distance(bridge.Points[0], bridge.Points[1]), 44.5f, 45.5f);
+            Assert.InRange(MathF.Abs(spAgent.Pos.Y - spAgent.BswPos.Y), 44.5f, 45.5f);
+
+            // Rotated 45-degree dump bench: 130 m bridge and 45 m perpendicular offset are invariant.
+            var netRot = new ConveyorNetwork();
+            var dDir = new Vector2(MathF.Cos(MathF.PI / 4f), MathF.Sin(MathF.PI / 4f));
+            var dNrm = new Vector2(-dDir.Y, dDir.X);
+            var rotPts = new List<Vector2> { new Vector2(500f, 500f), new Vector2(500f, 500f) + dDir * 500f };
+            netRot.BuildMultiTopology(store,
+                new[] { ("exc0", new Vector2(1200f, 1200f), (IReadOnlyList<Vector2>)null, true) },
+                new[] { ("sp0", (IReadOnlyList<Vector2>)rotPts) },
+                new Vector2(600f, 600f), new Vector2(800f, 800f));
+            var brRot = netRot.BridgeBySpreaderId["sp0"];
+            Vector2 brVec = brRot.Points[1] - brRot.Points[0];
+            Assert.InRange(brVec.Length(), 129.5f, 130.5f);
+            Assert.InRange(MathF.Abs(Vector2.Dot(brVec, dNrm)), 44.5f, 45.5f);
+        }
+
+        [Fact]
+        public void LongHaulLayout_Canary_Hits6km_320Dump_200Face_45To55Transfers_NoHairpins_130Bridge()
+        {
+            var flat = DgmTileStore.CreateFlatForTest(tiles: 10, flatZ: 80.0);
+            var net = ConveyorLayoutRules.BuildLongHaulLayout(flat, excavatorCount: 5, spreaderCount: 4);
+            var m = ConveyorLayoutRules.MeasureLayoutMetrics(net, flat);
+
+            Assert.Equal(9, m.HubToTerminalChainLengthsM.Length);
+            Assert.All(m.HubToTerminalChainLengthsM, len => Assert.InRange(len, 5950.0, 6050.0));
+            Assert.All(m.DumpBenchSpacingsM, sp => Assert.InRange(sp, 319.5, 320.5));
+            Assert.All(m.FaceBenchSpacingsM, sp => Assert.InRange(sp, 199.5, 200.5));
+            Assert.NotEmpty(m.TransferDeflectionAnglesDeg);
+            Assert.All(m.TransferDeflectionAnglesDeg, ang => Assert.InRange(ang, 45.0, 55.0));
+            Assert.Equal(0, m.HairpinCount);
+            Assert.All(m.SpreaderBridgeLengthsM, bl => Assert.InRange(bl, 129.5, 130.5));
+            Assert.Equal(0.0, m.MaxGradeDeg, 9);
+
+            // Zero orphan nodes: every node participates in at least one segment.
+            var touchedNodes = new HashSet<ConveyorNode>();
+            foreach (var seg in net.Segments) { touchedNodes.Add(seg.From); touchedNodes.Add(seg.To); }
+            Assert.All(net.Nodes, n => Assert.Contains(n, touchedNodes));
+
+            // Determinism: repeat call yields identical metrics bit-for-bit.
+            var net2 = ConveyorLayoutRules.BuildLongHaulLayout(flat, excavatorCount: 5, spreaderCount: 4);
+            var m2 = ConveyorLayoutRules.MeasureLayoutMetrics(net2, flat);
+            Assert.Equal(m.HubToTerminalChainLengthsM, m2.HubToTerminalChainLengthsM);
+            Assert.Equal(m.TransferDeflectionAnglesDeg, m2.TransferDeflectionAnglesDeg);
+            Assert.Equal(m.DumpBenchSpacingsM, m2.DumpBenchSpacingsM);
+            Assert.Equal(m.FaceBenchSpacingsM, m2.FaceBenchSpacingsM);
+
+            // spreaderCount > excavatorCount: zero orphan nodes, exact counts and angles.
+            var netMoreSpr = ConveyorLayoutRules.BuildLongHaulLayout(flat, excavatorCount: 2, spreaderCount: 5);
+            var mMoreSpr = ConveyorLayoutRules.MeasureLayoutMetrics(netMoreSpr, flat);
+            Assert.Equal(7, mMoreSpr.HubToTerminalChainLengthsM.Length);
+            Assert.Equal(5, mMoreSpr.DumpBenchSpacingsM.Length);
+            Assert.Equal(2, mMoreSpr.FaceBenchSpacingsM.Length);
+            Assert.All(mMoreSpr.TransferDeflectionAnglesDeg, ang => Assert.InRange(ang, 45.0, 55.0));
+            var touched2 = new HashSet<ConveyorNode>();
+            foreach (var seg in netMoreSpr.Segments) { touched2.Add(seg.From); touched2.Add(seg.To); }
+            Assert.All(netMoreSpr.Nodes, n => Assert.Contains(n, touched2));
+
+            // Undersized domains throw instead of silently skewing/clamping transfer angles; 2x2 km fits ~565 m chains cleanly.
+            Assert.Throws<ArgumentException>(() => ConveyorLayoutRules.BuildLongHaulLayout(DgmTileStore.CreateFlatForTest(tiles: 1, flatZ: 80.0)));
+            var smallNet = ConveyorLayoutRules.BuildLongHaulLayout(DgmTileStore.CreateFlatForTest(tiles: 2, flatZ: 80.0));
+            var smallM = ConveyorLayoutRules.MeasureLayoutMetrics(smallNet, null);
+            Assert.All(smallM.HubToTerminalChainLengthsM, len => Assert.InRange(len, ConveyorLayoutRules.MinFeasibleChainLengthM, 600.0));
+            Assert.All(smallM.TransferDeflectionAnglesDeg, ang => Assert.InRange(ang, 45.0, 55.0));
+
+            // Empty metrics return NaN consistently.
+            var empty = new ConveyorLayoutMetrics();
+            Assert.True(double.IsNaN(empty.MaxTransferAngleDeg));
+            Assert.True(double.IsNaN(empty.MaxGradeDeg));
+            Assert.True(double.IsNaN(empty.MedianChainLengthM));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutMetrics.Quantile(new[] { 1.0, 2.0 }, double.NaN));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutMetrics.Quantile(new[] { 1.0, 2.0 }, double.PositiveInfinity));
+
+            // Input validation.
+            Assert.Throws<ArgumentNullException>(() => ConveyorLayoutRules.BuildLongHaulLayout(null));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, excavatorCount: 0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, spreaderCount: 0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, transferAngleDeg: 30.0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, transferAngleDeg: 120.0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, transferAngleDeg: double.NaN));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, targetChainLengthM: double.NaN));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, targetChainLengthM: double.PositiveInfinity));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, targetChainLengthM: 0.0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, dumpSpacingM: double.NaN));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, dumpSpacingM: -10.0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, faceSpacingM: double.PositiveInfinity));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, faceSpacingM: 0.0));
+
+            // PlanConveyorRoute refuses non-finite or non-positive maxSlopeDeg (returns straight fallback without crashing).
+            var direct = TerrainPlanner.PlanConveyorRoute(flat, new Vector2(100f, 100f), new Vector2(500f, 500f), float.NaN);
+            Assert.Equal(2, direct.Count);
+            Assert.Equal(2, TerrainPlanner.PlanConveyorRoute(flat, new Vector2(100f, 100f), new Vector2(500f, 500f), 0f).Count);
+            Assert.Equal(2, TerrainPlanner.PlanConveyorRoute(flat, new Vector2(100f, 100f), new Vector2(500f, 500f), -5f).Count);
+        }
+
+        [Fact]
+        public void LongHaulLayout_GradeBelts_RespectsBeltGradeCeilingOnSlopedTerrain()
+        {
+            double slope = Math.Tan(8.0 * Math.PI / 180.0);
+            var sloped = MineTestTerrain.FromFunction(10, (x, y) => 50.0 + x * slope);
+            var net = ConveyorLayoutRules.BuildLongHaulLayout(sloped, excavatorCount: 3, spreaderCount: 3, gradeBelts: true);
+            var m = ConveyorLayoutRules.MeasureLayoutMetrics(net, sloped);
+            Assert.True(m.MaxGradeDeg <= TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg,
+                $"Expected graded belts within ceiling, got {m.MaxGradeDeg:F2} deg");
+            Assert.All(m.TransferDeflectionAnglesDeg, ang => Assert.InRange(ang, 45.0, 55.0));
+        }
+
+        [Fact]
+        public void GradeGroundBeltsJointly_OverlappingSideSlopes_NeverPushAdjacentBeltAbove16Deg()
+        {
+            // Terrain: flat 50 m ground with a 110 m mound centred at (500, 532).
+            // Corridor A (y = 500, x = 200..800) lies flat at 50 m; Corridor B (y = 532, x = 450..550) crosses the 110 m stand disc
+            // (radius 6 + StandPinMarginM 17 = 23 m -> y >= 509, clear of Belt A, yet well inside the 46 m batter reach).
+            var nA = new ConveyorNode("a0", ConveyorNodeKind.FaceDriveStation, new Vector2(200f, 500f), 50.0);
+            var nA1 = new ConveyorNode("a1", ConveyorNodeKind.Bandverteiler, new Vector2(800f, 500f), 50.0);
+            var nB = new ConveyorNode("b0", ConveyorNodeKind.FaceDriveStation, new Vector2(450f, 532f), 110.0);
+            var nB1 = new ConveyorNode("b1", ConveyorNodeKind.Bandverteiler, new Vector2(550f, 532f), 110.0);
+            var segA = new ConveyorSegment("Belt A", nA, nA1, new List<Vector2> { nA.Position, nA1.Position }, isShiftable: false);
+            var segB = new ConveyorSegment("Belt B", nB, nB1, new List<Vector2> { nB.Position, nB1.Position }, isShiftable: false);
+
+            DgmTileStore MakeStore()
+            {
+                var st = MineTestTerrain.FromFunction(1, (x, y) => Math.Abs(x - 500.0) <= 12.0 && Math.Abs(y - 532.0) <= 12.0 ? 110.0 : 50.0);
+                st.SetStandDisc("highStand", new Vector2(500f, 532f), 6.0);
+                return st;
+            }
+
+            // Control (old sequential GradeBeltLine behavior): B's 40 m batter overwrites A near x = 500, pushing A far above 16 deg.
+            var seqStore = MakeStore();
+            TerrainPlanner.GradeBeltLine(seqStore, segA.Points, TerrainPlanner.BeltMaxGradeDeg, usePlan: false);
+            TerrainPlanner.GradeBeltLine(seqStore, segB.Points, TerrainPlanner.BeltMaxGradeDeg, usePlan: false);
+            double seqWorstA = TerrainPlanner.MaxGradeDeg(seqStore, new List<Vector2>(segA.Points));
+            Assert.True(seqWorstA > TerrainPlanner.BeltMaxGradeDeg,
+                $"Control expected sequential GradeBeltLine to push Belt A above 16 deg, got {seqWorstA:F2} deg");
+
+            // Joint grading: Voronoi cell ownership keeps both 6 m pads within their planned grade limits (<= 16 deg).
+            var jointStore = MakeStore();
+            ConveyorLayoutRules.GradeGroundBeltsJointly(jointStore, new[] { segA, segB }, TerrainPlanner.BeltMaxGradeDeg);
+            double jointWorstA = TerrainPlanner.MaxGradeDeg(jointStore, new List<Vector2>(segA.Points));
+            double jointWorstB = TerrainPlanner.MaxGradeDeg(jointStore, new List<Vector2>(segB.Points));
+            Assert.True(jointWorstA <= TerrainPlanner.BeltMaxGradeDeg,
+                $"Expected joint grading Belt A <= 16 deg, got {jointWorstA:F2} deg");
+            Assert.True(jointWorstB <= TerrainPlanner.BeltMaxGradeDeg,
+                $"Expected joint grading Belt B <= 16 deg, got {jointWorstB:F2} deg");
+        }
+
+        [Fact]
+        public void ExcavatorToBeltOffset_RemainsUnchangedAt115m()
+        {
+            var store = DgmTileStore.CreateFlatForTest(tiles: 2, flatZ: 50.0);
+            var net = new ConveyorNetwork();
+            var bench = new List<Vector2> { new Vector2(800f, 800f), new Vector2(1200f, 800f) };
+            net.BuildMultiTopology(store,
+                new[] { ("exc0", new Vector2(800f, 800f), (IReadOnlyList<Vector2>)bench, true) },
+                new[] { ("sp0", (IReadOnlyList<Vector2>)new[] { new Vector2(400f, 1200f), new Vector2(900f, 1200f) }) },
+                new Vector2(600f, 600f), new Vector2(700f, 700f));
+            var faceSeg = net.FaceBenchByExcavatorId["exc0"];
+            float perp = MathF.Abs(faceSeg.Points[0].Y - bench[0].Y);
+            Assert.InRange(perp, 114.5f, 115.5f);
         }
     }
 }

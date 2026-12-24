@@ -481,11 +481,46 @@ namespace g3cli.Tests
         }
 
         [Fact]
-        public void Remesh_DefaultIterationsAreFifteen()
+        public void Remesh_DefaultIterationsAreSeven()
         {
             var (exit, r) = Run("remesh", m.Sphere, m.Path_("default_passes.obj"), "--edge-length", "0.2");
             AssertOk(exit, r);
-            Assert.Equal(15, I(r["iterations"]));
+            Assert.Equal(7, I(r["iterations"]));
+        }
+
+        [Fact]
+        public void Remesh_KeepGaps()
+        {
+            var (exit, r) = Run("remesh", m.Sphere, m.Path_("gaps_off.obj"), "--edge-length", "0.3", "--keep-gaps", "false");
+            AssertOk(exit, r);
+            Assert.False(B(r["keep_gaps"]));
+            var (exitOn, on) = Run("remesh", m.Sphere, m.Path_("gaps_on.obj"), "--edge-length", "0.3");      // (the default)
+            AssertOk(exitOn, on);
+            Assert.True(B(on["keep_gaps"]) && B(on["mesh"]["closed"]));
+            Assert.NotEqual(D(r["mesh"]["area"]), D(on["mesh"]["area"]));      // (the option reaches the remesher)
+        }
+
+        /// <summary> a thin plate that a remesh without creases eats away from its rim: marked with a warning, exit code 0 (#3454) </summary>
+        [Fact]
+        public void Remesh_MarksLostSurface()
+        {
+            var g = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.5, 0.01)), EdgeVertices = 25, NoSharedVertices = false };
+            g.Generate();
+            string plate = m.Path_("thin_plate.obj");
+            StandardMeshWriter.WriteMesh(plate, g.MakeDMesh(), WriteOptions.Defaults);
+            foreach (string fallback in new[] { "true", "false" }) {
+                var (exit, r) = Run("remesh", plate, m.Path_("thin_plate_eaten.obj"), "--edge-length", "0.05", "--crease-angle", "0", "--sharp-vertex-angle", "0", "--keep-gaps", "false", "--guard-fallback", fallback);
+                AssertOk(exit, r);
+                Assert.True(B(r["surface_lost"]), r.ToJsonString());
+                Assert.True(D(r["input_distance_found"]) > 0.05 && D(r["volume_ratio"]) < 0.9);
+                if (fallback == "true") Assert.True(Math.Abs(D(r["worst_part_volume_ratio"]) - D(r["volume_ratio"])) < 1e-9 && r["parts_not_measured"].GetValue<int>() == 0 && r["parts_lost"].GetValue<int>() == (D(r["volume_ratio"]) < 0.75 ? 1 : 0));
+                else Assert.True(r["parts_lost"] == null && r["worst_part_volume_ratio"] == null);
+                Assert.Contains("lost part of the input's shape", r["warnings"].ToJsonString().Replace("\\u0027", "'"));
+                var (exitKept, kept) = Run("remesh", plate, m.Path_("thin_plate_kept.obj"), "--edge-length", "0.05", "--guard-fallback", fallback);
+                AssertOk(exitKept, kept);
+                Assert.False(B(kept["surface_lost"]));
+                Assert.DoesNotContain("lost part", kept["warnings"].ToJsonString());
+            }
         }
 
         [Fact]
@@ -651,7 +686,7 @@ namespace g3cli.Tests
         [Fact]
         public void Remesh_SharpVertexAngle_KeepsTheConeApex()
         {
-            // a cone with 24 slices: its side edges are no creases, so without the option the apex is rounded off
+            // a cone with 24 slices: its side edges are no creases, so without the option (and without --keep-gaps) the apex is rounded off
             var cone = new g3.ConeGenerator() { BaseRadius = 1f, Height = 2f, Slices = 24, NoSharedVertices = false }.Generate().MakeDMesh();
             string input = m.Path_("cone24.stl");
             g3.StandardMeshWriter.WriteMesh(input, cone, g3.WriteOptions.Defaults);
@@ -661,7 +696,7 @@ namespace g3cli.Tests
             Assert.Equal(1, I(r["sharp_vertices_pinned"]));
             Assert.True(B(r["mesh"]["closed"]), r.ToJsonString());
             double pinned = D(r["hausdorff"]["distance"]);
-            (exit, r) = Run("remesh", input, m.Path_("cone24_default.stl"), "--edge-length", "0.15", "--sharp-vertex-angle", "0", "--deviation");
+            (exit, r) = Run("remesh", input, m.Path_("cone24_default.stl"), "--edge-length", "0.15", "--sharp-vertex-angle", "0", "--keep-gaps", "false", "--deviation");
             AssertOk(exit, r);
             Assert.Equal(0, I(r["sharp_vertices_pinned"]));
             double rounded = D(r["hausdorff"]["distance"]);
@@ -722,18 +757,41 @@ namespace g3cli.Tests
 
             (exit, r) = Run("remesh", input, m.Path_("thin_tube_remeshed.stl"), "--edge-length", "11.6");
             AssertOk(exit, r);
+            Assert.Equal(0, I(r["mesh"]["inverted_components"]));
+            Assert.True(D(r["mesh"]["volume"]) > 0);
+            Assert.Contains(r["warnings"].AsArray().Select(w => S(w)), w => w.Contains("wall thickness"));
+
+            // still coarser and without the quality guard and --keep-gaps, passes turn the tube inside out: they are rolled back, with a warning
+            (exit, r) = Run("remesh", input, m.Path_("thin_tube_coarse.stl"), "--edge-length", "20", "--min-quality", "0", "--keep-gaps", "false");
+            AssertOk(exit, r);
             Assert.True(I(r["rejected_passes"]) > 0, r.ToJsonString());
             Assert.Equal(0, I(r["mesh"]["inverted_components"]));
             Assert.True(D(r["mesh"]["volume"]) > 0);
-            var warnings = r["warnings"].AsArray().Select(w => S(w)).ToList();
-            Assert.Contains(warnings, w => w.Contains("wall thickness"));
-            Assert.Contains(warnings, w => w.Contains("rolled back"));
+            Assert.Contains(r["warnings"].AsArray().Select(w => S(w)), w => w.Contains("rolled back"));
 
             // an edge length below the wall thickness: no warning
             (exit, r) = Run("remesh", input, m.Path_("thin_tube_fine.stl"), "--edge-length", "0.5", "--iterations", "2");
             AssertOk(exit, r);
             Assert.Equal(0, I(r["rejected_passes"]));
             Assert.Empty(r["warnings"].AsArray());
+        }
+
+        [Fact]
+        public void Remesh_PartThatTurnsInsideOut_IsKeptBack()
+        {
+            // the thin tube beside a box: the tube turns inside out and stays as it is, the box is remeshed
+            DMesh3 mesh = StandardMeshReader.ReadMesh(WriteThinTube(m));
+            var box = new GridBox3Generator() { Box = new Box3d(new Vector3d(100, 0, 0), new Vector3d(40, 40, 40)), EdgeVertices = 2, NoSharedVertices = false }.Generate().MakeDMesh();
+            new MeshEditor(mesh).AppendMesh(box);
+            string input = m.Path_("tube_and_box.stl");
+            StandardMeshWriter.WriteMesh(input, mesh, WriteOptions.Defaults);
+            var (exit, r) = Run("remesh", input, m.Path_("tube_and_box_out.stl"), "--edge-length", "20", "--min-quality", "0", "--keep-gaps", "false", "--guard-fallback", "false");
+            AssertOk(exit, r);
+            Assert.True(I(r["parts_kept_back"]) == 1, r.ToJsonString());
+            Assert.Equal(0, I(r["rejected_passes"]));
+            Assert.Null(r["unchanged"]);       // (only GuardedRemesh compares)
+            Assert.Equal(0, I(r["mesh"]["inverted_components"]));
+            Assert.Contains(r["warnings"].AsArray().Select(w => S(w)), w => w.Contains("kept as they were"));
         }
 
         [Fact]
@@ -850,7 +908,7 @@ namespace g3cli.Tests
             var (exit, r) = Run();
             AssertOk(exit, r);
             var names = r["commands"].AsArray().Select(c => S(c["name"])).ToArray();
-            Assert.Equal(new[] { "measure", "repair", "boolean", "resolve", "remesh", "simplify", "uv", "convert", "mesh2d", "query2d", "slope", "dgm", "dgm_tin", "cell_volumes", "fidelity", "quality", "deviation", "thickness", "fit", "wrap", "geodesic", "query3d", "polygon2d", "polygon_solids", "curvature", "offset", "hull2d", "tpms", "tetmesh", "quad", "solid_boolean", "solid_boolean_diagnose", "sheet_extend", "sheet_extend_diagnose", "passage_wrap", "sweep", "mcp" }, names);
+            Assert.Equal(new[] { "measure", "repair", "boolean", "resolve", "remesh", "simplify", "uv", "convert", "mesh2d", "query2d", "slope", "dgm", "dgm_tin", "cell_volumes", "fidelity", "quality", "deviation", "thickness", "fit", "wrap", "geodesic", "query3d", "polygon2d", "polygon_solids", "curvature", "offset", "hull2d", "tpms", "tetmesh", "quad", "solid_boolean", "solid_boolean_diagnose", "sheet_extend", "sheet_extend_diagnose", "passage_wrap", "sweep", "mitered_offset", "terrain_basins", "hull3d", "plane_cut", "partition", "tolerance_boolean", "icp", "point_cloud", "remesh_quality", "deform", "smooth", "svg_export", "qa", "convex_decomp", "mcp" }, names);
             Assert.Equal(3, I(r["result_codes"]["read_error"]));
 
             (exit, r) = Run("help", "boolean");

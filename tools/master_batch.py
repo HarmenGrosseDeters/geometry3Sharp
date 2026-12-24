@@ -5,13 +5,14 @@ A merge to master no longer starts its own CI run. ci.yml runs on master every 2
 scheduled run first asks this script whether there is anything to test:
 
 - the last master run of ci.yml that tested its head (every full-stage job ran to success or failure: linux, linux-b, linux-c, netstandard,
-  netstandard-b; since 2026-12-08 the tier rule is a step of `linux` (CI audit item 4), so a run's `linux` result covers it; isolated and
+  netstandard-b, netstandard-c; since 2026-12-08 the tier rule is a step of `linux` (CI audit item 4), so a run's `linux` result covers it; isolated and
   time-rule run on master batches only and may be skipped, as in a tools-only batch; none cancelled or timed out) is found among the
   recent completed runs;
-- its head is master's head: nothing new, skip;
-- the changes since then are Markdown only that no test reads (tools/ci_scope.py docs_only): skip;
-- a red last tested run on master's head: skip too (the head did not change); a flake needs a re-run of the failed jobs or a
-  dispatch;
+- its head is master's head: nothing new, skip, but only if that run was green (below);
+- the changes since then are Markdown only that no test reads (tools/ci_scope.py docs_only): skip, again only if it was green;
+- a skip never shows green over a red result (owner 2026-12-23): if the last tested run, or a newer run that did not finish its
+  full stage, failed, this script exits 1 and the run of this batch is red (a flake needs a re-run of the failed jobs or a
+  dispatch); if the result cannot be told (the run was cancelled, a newer run's jobs cannot be read), the full matrix runs;
 - a batch of tool or benchmark changes only runs the full stage with the library suites skipped (`library=false`, the CLI and
   Windows benchmark checks as the diff needs them), like a tools-only PR: the tool tests, benchmark builds and the error bound
   audit of the job linux run on master's head;
@@ -21,6 +22,8 @@ A red batch is narrowed down to one merge with tools/master_bisect.py.
 
 Prints `full=true|false` and `reason=<text>` for $GITHUB_OUTPUT, and with a full run that follows from a diff the suites it needs
 (`library=`, `g3cli=`, `ps1=`, tools/ci_scope.py); --summary <file> appends a markdown line.
+
+Exit code 1: skipped on a red result.
 
 Usage (in ci.yml, with GH_TOKEN set):
     python3 tools/master_batch.py --repo OWNER/NAME --head <sha> --run-id <this run's id> [--branch master] [--summary <file>]
@@ -40,11 +43,13 @@ TESTED = ("success", "failure")
 # the full-stage jobs whose result a tested run must have (not cancelled, not skipped); OPTIONAL may also be skipped (a run with
 # library=false); NEWER is required only in runs that have it (runs from before it was added; `tier-rule` is a job of the runs before
 # 2026-12-08 and a step of `linux` since, so a newer run has no such job and the entry only keeps the older runs judged as before)
-REQUIRED = ("linux", "linux-b", "linux-c", "netstandard", "netstandard-b")
+REQUIRED = ("linux", "linux-b", "linux-c", "netstandard", "netstandard-b", "netstandard-c")
 OPTIONAL = ("isolated", "time-rule")
 NEWER = ("tier-rule", "net11", "linux-tools")
 # the events of master runs (a fork PR from a branch named master has head_branch master too)
 MASTER_EVENTS = ("schedule", "workflow_dispatch", "push")
+# the third value of decide() for a skip over a red result: main() exits 1
+RED = {"red": True}
 
 
 def tested(jobs):
@@ -65,39 +70,63 @@ def tested(jobs):
     return True
 
 
-def failed(jobs):
-    """True if a full-stage job of the run failed (the head it tested is red)"""
-    return any(j.get("name") in REQUIRED + OPTIONAL + NEWER and j.get("conclusion") == "failure" for j in jobs)
+def job_failed(jobs):
+    """True if any job but `scope` failed. A batch that only repeats a red verdict fails in `scope`, so it does not count, and a
+    flake of `scope` does not turn a green head red"""
+    return any(j.get("name") != "scope" and j.get("conclusion") == "failure" for j in jobs)
+
+
+def verdict(run, jobs):
+    """"green", "red" or "unknown" for a tested run: green only if GitHub says the whole run succeeded"""
+    if run.get("conclusion") == "failure" or job_failed(jobs):
+        return "red"
+    return "green" if run.get("conclusion") == "success" else "unknown"
 
 
 def decide(head, runs, jobs_of, diff, run_id=None, branch="master"):
-    """(full, reason, suites): suites is the scope of the diff (tools/ci_scope.py) for a full run that follows from it, else None
-    (then the run tests everything). runs: the completed ci.yml runs of the branch, newest first (dicts with id, head_sha, head_branch);
+    """(full, reason, suites): suites is the scope of the diff (tools/ci_scope.py) for a full run that follows from it, RED for a
+    skip over a red result (the caller must fail), else None (a full run then tests everything). runs: the completed ci.yml runs of the branch, newest first (dicts with id, head_sha, head_branch);
     jobs_of(run) -> its jobs; diff(a, b) -> the changed paths between two commits, or None if git cannot tell"""
     last, last_jobs = None, []
+    failed_since, unreadable = None, None   # about the runs newer than `last`, which did not finish their full stage
     for run in [r for r in runs if r.get("id") != run_id and r.get("head_branch") == branch and r.get("event", "push") in MASTER_EVENTS][:MAX_RUNS]:
         try:
             jobs = jobs_of(run)
             if tested(jobs):
                 last, last_jobs = run, jobs
                 break
+            if job_failed(jobs):
+                failed_since = failed_since or run
         except Exception as e:  # an API error: not this run; the search goes on (and ends in a full run if nothing is found)
+            unreadable = unreadable or run
             print(f"jobs of run {run.get('id')}: {e}", file=sys.stderr)
     if last is None:
         return True, f"no master run that tested its head among the last {MAX_RUNS} completed runs: full run", None
     sha = last["head_sha"]
+    state = verdict(last, last_jobs)
+
+    def skip(why):
+        # (owner 2026-12-23: a run that tests nothing must not show green over a result that is not green)
+        red = failed_since or (last if state == "red" else None)
+        if red is not None:
+            return False, f"{why}, but run {red['id']} failed: this batch fails (re-run its failed jobs, or dispatch ci.yml without batch)", RED
+        if state != "green" or unreadable is not None:
+            other = unreadable or last
+            return True, f"{why}, but the result of run {other['id']} cannot be told: full run", None
+        return False, why, None
+
     if sha == head:
-        return False, f"master's head {head[:10]} was already tested (run {last['id']})", None
+        return skip(f"master's head {head[:10]} was already tested (run {last['id']})")
     paths = diff(sha, head)
     if paths is None:
         return True, f"the diff {sha[:10]}..{head[:10]} failed: full run", None
     if not paths or ci_scope.docs_only(paths):
-        return False, f"since {sha[:10]} (run {last['id']}) only Markdown that no test reads changed ({len(paths)} files)", None
+        return skip(f"since {sha[:10]} (run {last['id']}) only Markdown that no test reads changed ({len(paths)} files)")
     suites = ci_scope.scope(paths)
-    if failed(last_jobs):
+    if state != "green" or failed_since is not None or unreadable is not None:
         # (re-review N2: the last tested head was red; a tools-only batch without the library suites would turn it green)
         suites = {k: True for k in suites}
-        what = "the last tested head was red: everything runs"
+        what = "the last tested head was red or not known to be green: everything runs"
     else:
         what = "library" if suites["library"] else "tools and benchmarks only (library suites skipped)"
     return True, f"{len(paths)} files changed since the last tested master head {sha[:10]} (run {last['id']}): {what}", suites
@@ -136,7 +165,10 @@ def main(argv):
     summary = arg("--summary")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:
-            f.write(f"### Batched master CI\n{'Full run' if full else 'Skipped'}: {reason}\n")
+            f.write(f"### Batched master CI\n{'Full run' if full else 'Red' if suites == RED else 'Skipped'}: {reason}\n")
+    if suites == RED:
+        print(f"::error::{reason}", file=sys.stderr)
+        return 1
     return 0
 
 

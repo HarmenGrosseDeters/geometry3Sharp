@@ -8,7 +8,12 @@ rules that matter, and what is known to go wrong. It does not replace the code. 
 `PhaseMilliseconds` where one exists. Claims that come from a design note and that were not re-checked are marked
 (unverified). Issue numbers refer to the repository's issue tracker; "run" means a measurement quoted in that issue.
 
+Speed attempts: every lever tried, measured or stopped is in [BOOLEAN_SPEED_LEDGER.md](../research/BOOLEAN_SPEED_LEDGER.md); read it before proposing a speed lever.
+
 Maintenance: every line that starts with **Names** lists code names in backticks. `python3 tools/check_docs.py` fails when a plain name is not a word in the library sources, or when `Type.Member` has no declared `Type` whose files contain `Member`. A renamed function therefore breaks the docs check; update this text then. Line numbers are deliberately absent.
+
+Speed: how far each phase is from its theoretical floor, and where the gap to Manifold lies, is in
+[section 12](#12-theoretical-floor-and-current-gap) (updated by every speed PR).
 
 Conventions. A point is a rational triple. Input coordinates are doubles, hence exact dyadic rationals. `n_T = (b-a) x (c-a)`
 is the normal of triangle `T = (a,b,c)`; its front is the side `n_T` points to. `sgn` is -1, 0 or +1.
@@ -281,7 +286,7 @@ P3), parallel loops, the proxy path for big coplanar planes.
 **Known failure modes**
 
 - No wrong intersection is known. The failures are cost.
-- #2230 (closed): box-tree self-joins are quadratic on fan-capped cylinders (128k triangles: pipeline 194 s). Levers #2245, #2400, #2419, #2448, #2461, #2490 merged; #2767 fixed the hub fallback: 128k triangles 65 s to 3.4 s (comment 7686182812, procedural data only).
+- #2230 (reopened 2026-12-22): box-tree self-joins are quadratic on fan-capped cylinders (128k triangles: pipeline 194 s). Levers #2245, #2400, #2419, #2448, #2461, #2490 merged; #2767 fixed the hub fallback: 128k triangles 65 s to 3.4 s, measured at 0.65 degrees; at a real 37 degree tilt 20 s, so it is open again; boxes aligned to the mesh ([SELF_JOIN_STARS.md](SELF_JOIN_STARS.md) section 9) bring the boolean from 19.3 to 1.6 s and the pipeline to 7.4 s (comment 7686182812, procedural data only).
 - #1630 (open): the union of a capped cylinder with its 2-ulp shift. The two cap fans overlay into `O(n^2)` pieces in the exact arrangement; after region clipping the intersecting coplanar pairs still grow x3.9 per doubling (roadmap). The 294 ms of an early run (n = 1920) is obsolete: the pieces are linear now.
 - Thingi10K 55928 (#2409): 524,505 intersecting pairs, intersections 2.2 s of 412 s. Pair finding is not the bottleneck there.
 
@@ -487,7 +492,7 @@ Open inputs (`AllowOpenMeshes`). An open mesh `M` gets the generalized winding n
 - Classification by winding vectors with the operation as a predicate follows Zhou et al. 2016 and Cherchi et al. 2022 (`docs/SOURCES.md`); n-ary and any `chi` come from this form.
 - Open inputs are refused by default; with the option the result is open by design and not exact near a half-integer (guide).
 - #2409 levers, each its own bit-identical PR: lever 3 (skip `patch_winding` when no mesh uses exact closed winding, #2420), 1 (strict same-patch carry, #2426), 2 (strict early exit of the 20-ray retry, #2449), 4 (#2471) merged; lever 5 (`AntipodalTreeMinSegments` 1000 to 64..128) was measured and dropped (55928 3.5 % slower, `EXACT_BOOLEAN_TAIL_55928.md` section 7). Levers 6 to 8 (limb `InCircle`, `LocalFrame` filter in `front_crossings`, `MeshRoundingRepair`) are discussed in the first comments of #2409; lever 8 went through #2478, #2500, #2509, #2516.
-- The cell graph replaces one ray per patch only above the stated thresholds because it needs conforming, unculled pieces; with culling the pieces are classified by ray.
+- The cell graph replaces one ray per patch only above the stated thresholds because it needs conforming, unculled pieces; with culling the pieces are classified by ray. Where those rays cost more than the run without the cull (more than `CullDropSidesPerPiece` = 100 plane sides per piece plus `CullLeftOutSides` = 20 per triangle and box pair the cull left out; the sides estimated from 64 patches; eg an n-ary intersection of cones, not a large assembly beside the body), `Compute()` drops the cull and runs again with the cell graph (#3507): same result, counts only decide, not with `MaxPieces`, a sheet, an open mesh or `CoverMesh`.
 
 ---
 
@@ -572,7 +577,7 @@ helper point survives is not proved (OPEN).
 - Triangles the repair did not touch are the exact result, rounded. Every accepted edit moved the surface by at most `maxLength` (Hausdorff, two-sided; removed closed components excepted).
 - The defect count `D = degenerate triangles + intersecting pairs + false contacts` never rises and falls with every accepted edit.
 - Clean: `Rounding.IsClean` = no remaining intersections, no degenerate triangles, no false contacts, no scale problem (`OutsideRange`: 2^-200 to 2^200; `ScaleDisparity`), no removed component thicker than 256 ulps and 1e-3 of `maxLength`. `RoundingClean` can be true with `IsClean` false when only thin removed components remain and `AcceptThinRemovedThickness` (default 0) accepts them. Independent check: `MeshRobustRepair.NotCleanReason(mesh)` (also reports pinches at contacts as "self-intersections").
-- Diagnostics: `PhaseMilliseconds["rounding"]`; `Counts["rounding_intersections"|"rounding_degenerate"|"rounding_false_contacts"]` (initial), `["rounding_edits"]`, `["rounding_removed_resolvable"]`; `Rounding.MaxDrift`, `MaxLength`, `SmallestRejectedDrift`, `RemainingDegenerate`, `RemainingIntersections`, `VolumeChange`.
+- Diagnostics: `PhaseMilliseconds["rounding"]`; `Counts["rounding_intersections"|"rounding_degenerate"|"rounding_false_contacts"|"rounding_crossed_contacts"]` (initial), `["rounding_edits"]`, `["rounding_removed_resolvable"]`; `Rounding.MaxDrift`, `MaxLength`, `SmallestRejectedDrift`, `RemainingDegenerate`, `RemainingIntersections`, `VolumeChange`.
 
 **Algorithm**
 
@@ -593,7 +598,8 @@ repeat <= 4 passes while an edit is accepted:
                         # AcceptNeutralContractionsInStage) a contraction that keeps the counts
 separate false contacts (move one vertex off); coarse components: remove valence-3 vertices
 position search: move a corner of a remaining defect to one of 26 directions x room/2^j, j = 7..0 (first accepted)
-remove tiny or thin closed components (rules below); joint move of two corners as the last resort
+remove tiny or thin closed components (rules below); joint move of two corners as the last resort for a degenerate triangle
+conflict stage (RoundingConflictSearch; in SolidBooleanPipeline only in a last run after its steps failed), for a crossing or false contact: move a corner u together with a corner of the crossing that the move of u alone would make
 clean = nothing left of the three defect kinds and no resolvable component removed
 ```
 
@@ -611,7 +617,7 @@ defects left are counted.
 Degenerate cases: a degenerate triangle in the neck of a handle narrower than the bound is left (no topology change is allowed
 to close a handle); a fixed (input) vertex may move within the bound only where no other edit helps; an empty exact result is clean.
 
-**Names**: `MeshRoundingRepair.Apply`, `apply`, `repair_passes`, `fix_degenerate`, `fix_intersection`, `improves`, `improves_core`, `proposed_drift`, `try_collapse`, `try_flip`, `try_zip`, `try_strip`, `try_move`, `try_move_pair`, `try_slide`, `try_remove_vertex`, `separate_false_contacts`, `position_search`, `remove_tiny_components`, `component_scales`; options `ExactMeshBoolean.SafeRounding`, `StrictRounding`, `RoundingMaxDisplacement`, `RoundingMaxPairTests`, `RoundingRetryOrders`; `MeshRobustRepair.NotCleanReason`, `NotCleanReasons`; `ExactPoint3.ToDouble`.
+**Names**: `MeshRoundingRepair.Apply`, `apply`, `repair_passes`, `fix_degenerate`, `fix_intersection`, `improves`, `improves_core`, `proposed_drift`, `try_collapse`, `try_flip`, `try_zip`, `try_strip`, `try_move`, `try_move_pair`, `search_conflicts`, `try_slide`, `try_remove_vertex`, `separate_false_contacts`, `position_search`, `remove_tiny_components`, `component_scales`; options `ExactMeshBoolean.SafeRounding`, `StrictRounding`, `RoundingMaxDisplacement`, `RoundingMaxPairTests`, `RoundingRetryOrders`; `MeshRobustRepair.NotCleanReason`, `NotCleanReasons`; `ExactPoint3.ToDouble`.
 
 **Further details**
 
@@ -623,7 +629,7 @@ to close a handle); a fixed (input) vertex may move within the bound only where 
 
 - #2757 (closed): ABC model 00001240 against its mirror (7,300 triangles), difference: 4 degenerate triangles left, `max_drift` = cap 2.58e-7. With the cap x2: 2 left; x10: 0 left and clean (`max_drift` 1.85e-6); x100: 0 degenerate but not clean (`NotCleanReason` self-intersections, comment 7688244514). Of 1800 results in the sweep this was the only row with degenerate triangles left (run 49209632720). Recommended outcome: a documented limit (the issue is closed).
 - #1047 (open): Thingi10K 42327 with its rotated copy leaves hundreds of intersections (336, 465, 1,830 for difference, intersection, union); the union closure at 4 ulps is 43 % of the mesh, a sheet-like case. 107554 and 1087141 end with local clusters. The earlier "rare" census (0 of 40) is invalid (see the decisions below); the valid census is running (comment 7814385489).
-- #2978 (open): difference of nearly coplanar heightfield solids on real terrain: 6 of 209 chunk results not clean. Four reproduce locally; two of them in a second boolean (intersection with an axis-aligned slab) after a clean first difference, with 2 remaining intersections; constructed points 1e-9 to 6e-8 m apart. No procedural repro; flat procedural ground gives 0 failures in 2,986.
+- #2978 (open, 2 of 6 left): difference of nearly coplanar heightfield solids on real terrain: 6 of 209 chunk results were not clean. Four were crossings on a thin sheet that no single move removes; the conflict stage repairs them ([SAFE_ROUNDING.md](SAFE_ROUNDING.md) section 9.2). Left: a zero-length edge in the neck of a handle, and a volume change of 6.0e-4 m3 by a contraction within the bound.
 - #2979 (open): MeshMiteredOffset on terrain blocks at L = 1500 refuses with `RoundingNotClean`, 1 degenerate triangle; the smallest rejected edit needed 2.09e-5 against the bound 2.08e-5. The retry with another edit order (`RoundingRetryOrders` 3) makes it succeed in 56 s against 32 s.
 - #1630, #2380: the union of the 2-ulp cap pair was unclean from n = 2400 on because the pair-test budget was reached; after the budget law (#2402) and the pair-test levers it finishes clean up to 15,360 slices (comments of 2026-12-14); the remaining quadratic hub-walk time is parked for lack of real-data hubs. #2478 (closed): ulp-shift differences of one ABC model took 25 to 26 s with the rounding at its budget and the result emptied.
 - #1465 (closed, limit documented): a degenerate triangle with edges of 1e-8 in the neck of a genus-1 handle that no edit removes.
@@ -710,3 +716,114 @@ that file were not read; an empty gap column means none was found, not that none
 - OPEN: whether the arrangement can leave a removable helper point that P6 simplification does not remove; whether `ConflictEdges` can be nonzero for closed inputs; which phase makes the opposite-oriented fins in #2979.
 - OPEN: the first-hand reason of the 100x-cap result in #2757 (not clean after 0 degenerate); the cause of #2978 (hypothesis: near-coincident exact points rounded together, class B of the #1047 census) is not shown.
 - OPEN: the 32,766-triangle vertex split was not run (80 s test); why P4 uses a Delaunay triangulation rather than a flip-only one (hypothesis in P4, asked on #3028).
+
+## 12. Theoretical floor and current gap
+
+Measured 2026-12-20 on master 6d9f0f22019d06d24a5f13939dfb16974a7448c0 (issue #2751, pre-registration comments 7892798319 and
+7893104765). Every PR that changes the speed of `ExactMeshBoolean` updates this section with a new run.
+
+**Corrections of 2026-12-21** (#2751 comment 7898088560; they supersede the numbers below where they differ):
+- *The ratio depends on the runner's CPU.* The same 100 normal pairs, same job, ours warm / Manifold first call: 2.6-3.2x on Intel
+  Xeon runners (6975P-C, 8573C), 3.0-4.1x on AMD EPYC (9V74, 7763; thingi-pairs 50702494794, 50702504786). The 3.6x below came from
+  one job and is not a fixed property; compare ratios only within one job and with the CPU logged.
+- *Target definition (owner 2026-12-21).* The 2x Manifold target is the median over pairs across Intel and AMD runners, with
+  the CPU model and the canary logged per row. Current value on that basis (the two CPU-logged jobs above, 100 normal pairs each,
+  ours warm / Manifold first call): **3.36x union, 2.93x difference**.
+- *Steady state.* One boolean keeps getting faster for about 10 runs in one process, on both sides (ours 1.5x, Manifold 1.4x from
+  the second to the steady run), so the ratio at steady state is only 5-9 % lower (thingi-pairs 50696888711, 50699292054).
+- *Warm basis and the runner ceiling.* The timed rows of `boolean-trace` are runs 1-3 of a fresh process, 1.58x (normal) and
+  1.28x (size) the time of later runs, and the 4-vCPU runners give about 2x on a purely parallel kernel, not 4x. On later runs and
+  with the floor terms divided by the measured ceiling, the floor is **19 % of T (normal) and 16 % (size)**, about 0.5-0.8x Manifold
+  depending on the CPU. Gaps as a share of T: self-join 0.22 / 0.21, rounding 0.21 / 0.30, output 0.11 / 0.13, input 0.06 / 0.10,
+  pairs without the self-join 0.07 / 0.07 (boolean-trace 50693411507; hashes equal master).
+- *Rounding.* Its pair tests themselves (fetching triangles, canonical ids, the filter and exact test) are 1-3 % of T; the
+  rounding cost is in the search and scans around them (23-32 % of T).
+
+**Check of 2026-12-23** (#2751; `boolean-trace` 51235732178 on master `b39608bd5` against 50754767608 on `f0ec2ab8c`, same
+24 normal and 12 size pairs, union and difference):
+- All 72 output hashes and triangle counts are equal.
+- The sum of the phase times changed by +6 % (normal) and -12 % (size). The two jobs log no CPU model, so this does not
+  separate the code from the runner; no speed change is shown either way.
+- The ratios against Manifold below were not re-measured (that needs `thingi-pairs`).
+
+**In short** (as measured 2026-12-20, see the corrections above).
+- On Thingi10K pairs our boolean takes a median of **3.6x Manifold** in the normal class (1k-100k triangles) and **2.7x** in the size class (100k-1M).
+- The floor below is about **12-13 % of our time**: the unavoidable work of an exact boolean on certified clean inputs, with triangulation and classification counted at their actual time. That is about **0.5x Manifold** (normal) and **0.3x** (size).
+- The gap is not exact arithmetic: the exact tests are within 2 % of T of their floor. It is bookkeeping over all triangles: rounding (32 % of T), the self-join (21-24 %), assembly (11-12 %), input setup (7-10 %) and the rest of the pair search (7-9 %). On unknown inputs the self-join cannot be made much cheaper: the library's self-check is already faster than a plain reference at one thread, and its gap at four threads is runner scaling (below).
+- 2x Manifold needs T about 45-52 % lower on the normal class (25-28 % on the size class). Without the self-join the gaps above the floor add up to 64 % of T, so 2x is reachable in principle but needs most of that bookkeeping closed. Skipping the self-join needs a certified input, an owner decision on the contract.
+
+**The floor.** It assumes both inputs are certified free of self-intersections, so there is no self-join. The self-join is shown
+separately as the cost of our contract. A triangle far from the intersection costs one read and one write. Each term is measured
+on the case's own data, in the same process and job, single-threaded, as the median of 5 runs after one warm-up, and divided by the
+runner's 4 cores (ideal scaling, which keeps the floor low). Probe: branch `claude/boolean-floor-probe`
+(`benchmarks/BooleanComparison/FloorProbe.cs`, tool only, never merged).
+
+| term | work it measures | actual phases it is compared with |
+|---|---|---|
+| input | copy both inputs into flat arrays | `input`, `setup`, `merge` |
+| pairs | a float LBVH per input (Morton radix sort) and the A-vs-B query | `intersections.trees`, `.cull`, `.pairs` with both inputs certified |
+| self-join | none (floor 0) | `intersections.pairs` minus the same with both inputs certified |
+| exact tests | the plane-side test (6 filtered orient3d) on every candidate pair | `intersections.planes`, `.intersect` |
+| cut, classification | not modelled: counted at their actual time (exact points, triangulation and inside queries have no cheap model) | `triangulation`, `classification` |
+| rounding | the touched output triangles against each other and against the surviving input triangles near them, a plane-side test per box hit | `rounding` |
+| output | write the output arrays and build the `DMesh3` from them | `assembly` (with simplify) |
+
+**Per phase** (medians over the rows; gap = (actual − floor) / T, the whole boolean's time; p90 in brackets):
+
+| phase | normal: actual ms | floor ms | actual / floor | gap | size: actual ms | floor ms | actual / floor | gap |
+|---|---:|---:|---:|---|---:|---:|---:|---|
+| input | 10 | 0.21 | 45 | 0.07 (0.13) | 99 | 3.4 | 34 | 0.10 (0.14) |
+| pairs without the self-join | 8.0 | 1.2 | 8 | 0.07 (0.13) | 108 | 15 | 6 | 0.09 (0.12) |
+| self-join | 32 | 0 | | 0.21 (0.39) | 253 | 0 | | 0.24 (0.30) |
+| exact tests | 2.0 | 0.47 | 6 | 0.02 (0.04) | 22 | 2.6 | 8 | 0.01 (0.03) |
+| cut, classification | 8.5 | (actual) | | 0 | 68 | (actual) | | 0 |
+| rounding | 42 | 3.1 | 13 | 0.32 (0.39) | 345 | 11 | 41 | 0.32 (0.37) |
+| output | 18 | 1.2 | 10 | 0.11 (0.18) | 157 | 19 | 7 | 0.12 (0.15) |
+| **T (all)** | **127** | | floor / T **0.128** | | **1028** | | floor / T **0.118** | |
+
+Reading: by the pre-registered rule (median gap of 10 % of T or more) the lever candidates are rounding, the self-join (only with a
+certified input: the result is bit-identical without it on all 72 rows), assembly, and on the size class input setup. The rounding gap
+is pair tests per box hit, not triangle count ([BOOLEAN_ROUNDING_SPEED.md](BOOLEAN_ROUNDING_SPEED.md), #2751 comment 7892741800).
+
+**The self-check for unknown inputs** (owner 2026-12-20: skip it only for inputs with a clean certificate). A reference
+self-check traverses each input's own LBVH and gives box-overlapping pairs the exact test; a lower bound counts pairs with a shared
+corner free past the box test. Both are single-threaded; the self-join is timed at one thread and at four (boolean-trace 50684783274,
+50688124796, 50689131108; #2751 comments 7895001968, 7896110669):
+
+| class, op | self-join / T | library / reference (1 thread) | library / lower bound (1 thread) | self-join speedup 1 to 4 threads |
+|---|---:|---:|---:|---:|
+| normal, union | 0.25 | 0.84-0.93 | 1.32-1.45 | 1.36-1.56 |
+| normal, difference | 0.17 | 0.47-0.50 | 0.78-0.82 | 1.40-1.7 |
+| size, union | 0.25 | 0.82 | 1.12 | 2.01 |
+| size, difference | 0.22 | 0.42 | 0.67 | 1.84 |
+
+At one thread the library's self-join is already faster than the reference. The runner's 4 vCPUs give about 2x on a purely
+parallel kernel (filtered `Orient3d`: 1.94x median, 1.77-2.15; a 64 MB memory pass: 2.14x), so they behave like 2 cores. Measured
+against that ceiling, a cheaper self-check would save about 4 % of T on normal union and nothing elsewhere, and better scaling of
+`intersections.pairs` 2-9 % (all of it in the self-join). Neither reaches the 10 % gate on this runner; a blind counter-review of
+the same data agrees. On a machine with many physical cores the scaling share could be larger; that is not measured.
+
+**Runs.**
+- Floor, phases and the self-join split, all in one job per class: boolean-trace 50676938793 (normal: 24 pairs x union and difference;
+  size: 12 pairs), probe f4bc6d012a652946bc14feac8cd1e6b5e0e7e556. The earlier probe runs 50669876209, 50671862106 and 50673238844
+  (without the `DMesh3` build, with cut and classification modelled) are superseded.
+- Hash check: master run 50668243666, all 72 rows equal to the probe's.
+- Manifold: thingi-pairs 50674343362 (label floor-ratio-2751, manifold3d 3.0.1, ours (warm) and Manifold in the same job, first 100 pairs
+  per class; normal p25-p75 3.0-4.6x, size 2.2-3.3x). The floor's stride sample is about 15 % slower against Manifold than the first 100
+  in the 2026-12-12 run 49002813975 (6.5x against 5.7x cold), so floor / Manifold uses 4.1x (normal) and 2.8x (size).
+
+**Checks.** The disjoint canary gives 0 candidates and 0 touched triangles. On every row the candidates are at least the
+boolean's intersecting pairs, and no modelled floor term is above its actual phase by more than 1 ms.
+
+**Weak points.**
+- Accepted: the floor is a model, not a proof, and its code is plain C#. The BVH build costs about 180 ns per triangle; a radix sort
+  instead of `Array.Sort` did not change it, and with the build at zero the floor is 0.5x Manifold (normal). With every modelled term
+  tripled the floor is 1.05x Manifold (normal) and 0.62x (size): the "reachable in principle" reading needs the model to be within
+  a factor of about 2 on the normal class.
+- Accepted: runners differ by up to 1.5x between jobs (the same probe gave T = 80 and 121 ms on two runs). Every ratio here is taken
+  within one job: floor / T from the probe job, ours / Manifold from the thingi-pairs job.
+- Accepted: Manifold's time excludes building its mesh from the arrays (about 0.8x of its boolean, measured locally on procedural
+  spheres; manifold3d runs multi-threaded, about 3x CPU over wall on 4 cores). Including it would make Manifold slower and our ratio lower.
+- Accepted: the probe's broad phase finds about 3x more candidates than the boolean's own culled search, so its pair and exact-test
+  terms are higher than necessary; that only raises the floor.
+- Accepted: actual phase times are whole milliseconds, so the small phases carry ±1 ms; their gaps stay under 3 % of T.

@@ -20,7 +20,7 @@ namespace g3
             public bool Even;           // every edge has an even number of triangles (closed modulo 2)
 
             [MethodImpl(JitHints.Optimize)]
-            public static EdgeTable Build(DMesh3 mesh, int[] pos)
+            public static EdgeTable Build(DMesh3 mesh, int[] pos, int[] weights = null)
             {
                 var e = new EdgeTable();
                 int maxT = mesh.MaxTriangleID;
@@ -37,6 +37,7 @@ namespace g3
                     Index3i f = mesh.GetTriangle(t);
                     Index3i w = new Index3i(pos[f.a], pos[f.b], pos[f.c]);
                     e.Welded[t] = w;
+                    int often = weights == null ? 1 : weights[t];
                     for (int k = 0; k < 3; ++k) {
                         int u = w[k], v = w[(k + 1) % 3];
                         if (u == v)
@@ -52,7 +53,7 @@ namespace g3
                         else if (table[j].Count == 1)
                             table[j].Second = 3 * t + k;
                         table[j].Count++;
-                        table[j].Sum += (u < v) ? 1 : -1;
+                        table[j].Sum += (u < v) ? often : -often;
                     }
                 }
                 e.Balanced = true;
@@ -118,7 +119,7 @@ namespace g3
             bool[] representative = new bool[n];
             double[] coplanarBoxes = coplanar_boxes();
             // (#1630: the sources that are walked; their pieces are not scanned one by one)
-            List<int> walks = CoplanarWalk && RegionClipping == false ? walked_sources(output) : null;
+            List<int> walks = CoplanarWalk && CoverMesh == null ? walked_sources(output) : null;     // (the walk needs every boundary of a coplanar triangle as a constraint; covers leave some out)
             bool[] walked = null;
             if (walks != null && walks.Count > 0) {
                 walked = new bool[n];
@@ -126,7 +127,7 @@ namespace g3
                     for (int i = walks[w]; i < walks[w + 1]; ++i)
                         walked[i] = true;
             }
-            gParallel.ForRange(n, (i) => { if (walked == null || walked[i] == false) representative[i] = coplanar_stack(output[i], coplanarBoxes, out stack[i]); });
+            gParallel.ForRange(n, (i) => { if (walked == null || walked[i] == false) representative[i] = coplanar_stack(i, output[i], coplanarBoxes, out stack[i]); });
             if (walked != null)
                 gParallel.ForRange(walks.Count / 2, (w) => coplanar_walk(output, walks[2 * w], walks[2 * w + 1], coplanarBoxes, representative, stack));
             arr.ReleaseEdgeLines();       // (#1630: the edge planes are read by the walk only)
@@ -199,6 +200,7 @@ namespace g3
                 }
             }
             Patches = firsts.Count;
+            PatchesReadyForTests?.Invoke();
             steps.LapMicroseconds("classification.firsts");
             // (the closed meshes per patch: their winding numbers are integers, the same in front of every piece of a
             // patch)
@@ -208,8 +210,13 @@ namespace g3
             // (#2409 lever 3: when no mesh uses exact closed winding, patch_winding filters out every candidate and
             // returns an empty array, while patchWinding[root] is already initialized to noWinding above.)
             if (hasClosedMesh) {
-                if (nm >= CellGraphMinMeshes && firsts.Count >= CellGraphMinPatches && firsts.Count > 0
-                    && arr.CulledCount == 0 && openMeshes.Count == 0 && sheetRole == null) {
+                bool cellGraphFits = nm >= CellGraphMinMeshes && firsts.Count >= CellGraphMinPatches && firsts.Count > 0
+                    && openMeshes.Count == 0 && sheetRole == null && CoverMesh == null;
+                if (cellGraphFits && arr.CulledCount > 0 && MaxPieces <= 0 && rays_cost_more_than_the_cull_saves(n, stack, firsts, closedTree, noOpen)) {
+                    dropCull = true;
+                    return;
+                }
+                if (cellGraphFits && arr.CulledCount == 0) {     // (the cell graph needs every wall)
                     UsedCellGraph = true;
                     classify_cell_graph(output, stack, representative, edgeKeys, edgeTri, parent, firsts, patchWinding, closedTree, noOpen, nm);
                     PatchWindingEvaluated = CellGraphAnchorRays;
@@ -244,6 +251,7 @@ namespace g3
                 Traced tr = TracedOpenWinding && antipodalSegments.Count > 0 && Cancellation.IsCancellationRequested == false
                     ? trace_open_winding(openMeshes, stack, representative, po) : null;
                 safeSurfaceEdges = null;
+                OpenWindingStartForTests?.Invoke();
                 gParallel.ForRange(n, (i) => {
                     if (representative[i] && Cancellation.IsCancellationRequested == false)
                         openWinding[i] = (po == null && tr == null) ? open_winding(i, stack[i], openMeshes) : open_winding(i, stack[i], openMeshes, po, tr);
@@ -332,7 +340,7 @@ namespace g3
                 // (a sheet's entry is the label of the cell on each side, not a count of crossings)
                 if (stack[i] == null) {
                     if (sheetRole == null || sheetRole[ot.Mesh] == false)
-                        add(ot.Mesh, 1);
+                        add(ot.Mesh, arr.WeightOf(ot.Source));
                 } else {
                     var src = arr.Triangles[ot.Source];
                     foreach (int ti in stack[i]) {
@@ -342,7 +350,7 @@ namespace g3
                         if (RegionClipping && region_listed_before(stack[i], ti))
                             continue;
                         int dot = ExactLimbSigns.Dot(src.NX, src.NY, src.NZ, U.NX, U.NY, U.NZ);
-                        add(U.Mesh, (dot > 0) ? 1 : -1);
+                        add(U.Mesh, (dot > 0) ? arr.WeightOf(ti) : -arr.WeightOf(ti));
                     }
                 }
                 if (sheetFront != null)
@@ -581,7 +589,7 @@ namespace g3
         // (#1047: a coplanar triangle whose box misses the piece's box cannot contain the piece's centroid, which lies in
         // the piece; the exact test and the centroid only where a box meets it, the same stack in the same order)
         [MethodImpl(JitHints.Optimize)]
-        bool coplanar_stack(ExactMeshArrangement.OutputTriangle ot, double[] boxes, out List<int> stack)
+        bool coplanar_stack(int piece, ExactMeshArrangement.OutputTriangle ot, double[] boxes, out List<int> stack)
         {
             stack = null;
             var src = arr.Triangles[ot.Source];
@@ -644,6 +652,8 @@ namespace g3
                     continue;
                 ++tests;
                 if (inside_coplanar(src, arr.Triangles[ui], ref c)) {
+                    if (CoverMesh != null && on_left_out_edge(ot, src, ui, ref c) == false)
+                        continue;
                     if (stack == null)
                         stack = new List<int>() { ot.Source };
                     stack.Add(ui);
@@ -681,7 +691,7 @@ namespace g3
                 while (e < n && output[e].Source == source)
                     ++e;
                 var src = arr.Triangles[source];
-                if (e - s >= CoplanarWalkMinPieces && src.Coplanar.Count >= CoplanarWalkMinCoplanar && src.Coplanar.Count > 0 && arr.EdgeLinesOf(source) != null) {
+                if (e - s >= CoplanarWalkMinPieces && src.Coplanar.Count >= CoplanarWalkMinCoplanar && src.Coplanar.Count > 0 && arr.EdgeLinesOf(source) != null && arr.HasGhostClips(source) == false) {
                     runs.Add(s);
                     runs.Add(e);
                 }
@@ -724,7 +734,7 @@ namespace g3
                         open[key] = slot;
                 }
             }
-            representative[s] = coplanar_stack(output[s], boxes, out stack[s]);
+            representative[s] = coplanar_stack(s, output[s], boxes, out stack[s]);
             var seen = new bool[count];
             var queue = new int[count];
             int head = 0, tail = 0;
@@ -884,6 +894,27 @@ namespace g3
             while (parent[x] != x)
                 x = parent[x];
             return x;
+        }
+
+        // (#3507) the plane sides of the rays of 64 patches spread over firsts, scaled to all patches, against
+        // CullDropSidesPerPiece per piece of the culled arrangement plus per triangle and box pair that the cull left out
+        // (what the run without it has to pay on top); serial, so the same answer on every run
+        bool rays_cost_more_than_the_cull_saves(int pieces, List<int>[] stack, List<int> firsts, TriangleBoxTree closedTree, List<int> noOpen)
+        {
+            int samples = Math.Min(64, firsts.Count);
+            long before = windingSides, beforeExact = windingExactSides;
+            var candidates = new List<int>();
+            for (int j = 0; j < samples; ++j) {
+                int i = firsts[(int)((long)j * firsts.Count / samples)];
+                patch_winding(i, stack[i], closedTree, noOpen, candidates);
+            }
+            long sides = windingSides - before;
+            windingSides = before;
+            windingExactSides = beforeExact;
+            double scaled = (double)sides * firsts.Count / samples;
+            // (the boxes are queried only where the rays are too dear for the pieces alone, and only up to the budget)
+            double budget = CullDropSidesPerPiece == 0 ? double.MaxValue : (scaled - (double)CullDropSidesPerPiece * pieces) / CullLeftOutSides;
+            return budget > 0 && scaled > 0 && arr.LeftOutByCull(budget) < budget;
         }
 
         // the nonzero winding numbers (pairs mesh, winding number) in front of piece i (a patch's first

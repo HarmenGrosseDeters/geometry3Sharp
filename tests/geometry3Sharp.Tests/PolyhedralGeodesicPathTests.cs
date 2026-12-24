@@ -267,7 +267,7 @@ namespace geometry3Sharp.Tests
             var m = Grid(-1, -1e-8, 1, 1e-8, 21, 5, (x, y) => 0);
             int limited = 0;
             foreach (int src in new[] { 10, 0 }) {
-                var g = new PolyhedralGeodesicDistance(m); var st = g.Compute(new[] { src });
+                var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; var st = g.Compute(new[] { src });
                 if (st != PolyhedralGeodesicStatus.Ok) ++limited;
                 foreach (int v in m.VertexIndices()) {
                     var r = g.TracePath(v);

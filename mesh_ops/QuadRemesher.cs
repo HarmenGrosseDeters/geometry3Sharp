@@ -25,11 +25,33 @@ namespace gs
         /// the extraction found no face (the target edge length is far above or far below the size of the mesh edges), or the input is
         /// closed and the extracted faces do not close up (a face was dropped; Result is then the open mesh, for diagnosis, and Error says so), or
         /// the extracted faces cover less than QuadRemesher.MinOpenCoverage of the input's total area (an open input, #2063; a closed one, #2227,
-        /// eg with whole components missing; Result is then those faces, for diagnosis, and Error says so)
+        /// eg with whole components missing; Result is then those faces, for diagnosis, and Error says so), or the input is closed and the closed
+        /// result does not match the input's Euler characteristic or connected-component count (#2535; Result is then those faces, and Error says so)
         /// </summary>
         NoFaces = 4,
         /// <summary> Compute() has not run (the initial value; also left by a Compute() that threw) </summary>
-        NotComputed = 5
+        NotComputed = 5,
+        /// <summary>
+        /// the result has folded faces or is inside out (by default, QuadRemesher.ResultCheck = RefuseFolded, for a closed input); with ResultCheck = Refuse also: it has degenerate faces, lies farther
+        /// than MaxResultDistance from the input or could not be checked (Result is that mesh, FoldedFaces and ResultDistance are its measures, and Error says what)
+        /// </summary>
+        NotClean = 6
+    }
+
+    /// <summary> QuadRemesher.ResultCheck: whether the result is checked for folded faces and for its distance to the input (PolyRemeshCheck). </summary>
+    public enum QuadResultCheckMode
+    {
+        /// <summary> no check </summary>
+        Off = 0,
+        /// <summary> FoldedFaces, ResultDistance and NotCleanReason are set; nothing is refused, and with RetryNotClean off Status and Result are as without the check (with it on, the default, a finer run can replace an unclean Result; a MaxResultDistance that is not positive is InvalidInput) </summary>
+        Report = 1,
+        /// <summary> as Report, and a result that is not clean gives the status NotClean </summary>
+        Refuse = 2,
+        /// <summary>
+        /// as Report, and the result of a closed input with folded faces, or inside out, gives the status NotClean; degenerate faces and a distance above MaxResultDistance are only reported (default).
+        /// The result of an open input, or of a run with ClosedOutputGuard off, is only reported
+        /// </summary>
+        RefuseFolded = 3
     }
 
     /// <summary> QuadRemesher.SizeAdaptation: what the position field may vary to close up the lattice on a curved surface (IntegrableFrames). </summary>
@@ -76,7 +98,9 @@ namespace gs
     /// whose run gives no face or a result with a boundary (eg the long triangles of a cap fan or of a Boolean result) is run once more on a copy
     /// refined by midpoint splits to edges of at most half the target. A supplied Field or Frames belongs to the input mesh and prevents the retry.
     /// If that run reports NoFaces on a closed input, use a finer mesh or leave both Field and Frames null to allow the retry. A closed input
-    /// whose result still has a boundary reports NoFaces, and so does one whose closed result covers less than MinOpenCoverage of its area (#2227). So Success on a closed input means a closed result over at least half of it.
+    /// whose result still has a boundary reports NoFaces, and so does one whose closed result covers less than MinOpenCoverage of its area (#2227)
+    /// or does not match the input's Euler characteristic or connected-component count (#2535). So Success on a closed input means a closed result
+    /// over at least half of it with the input's Euler characteristic and connected-component count.
     /// An open input (#2063) whose run gives no face, or faces that cover less than 0.9 of a component of it, is run once more
     /// the same way (the run that covers more is kept); if the faces cover less than MinOpenCoverage of its total area, the status is NoFaces.
     /// So Success on an open input means faces over at least half of it (a small component may stay uncovered). An
@@ -207,7 +231,7 @@ namespace gs
         /// (docs/perf/QUAD_REFERENCE_THINGI10K.md). Costs up to two more runs of a refused input. Not used with a supplied Field or Frames.
         /// </summary>
         public bool RetryFinerScales = false;
-        /// <summary> of the last Compute(): the factor of the target edge of the run that made the result (1: as asked; 0.85 or 0.7: a finer run of RetryFinerScales); with <see cref="AdaptedEdgeLength"/> above 0 it is relative to that edge, not to TargetEdgeLength </summary>
+        /// <summary> of the last Compute(): the factor of the target edge of the run that made the result (1: as asked; 0.85 or 0.7: a finer run of RetryFinerScales, 0.85 or 0.75: one of RetryNotClean); with <see cref="AdaptedEdgeLength"/> above 0 it is relative to that edge, not to TargetEdgeLength </summary>
         public double FinerScale { get; private set; } = 1;
 
         /// <summary>
@@ -238,6 +262,14 @@ namespace gs
         public double[] AlignCreasesLadder = { 60, 45 };
         /// <summary> if set, the remeshed copy of a run with AlignCreases keeps its boundary and its sharp features (CreaseAngleDegrees); no effect without AlignCreases (default off) </summary>
         public bool FeaturePreservingRemeshedCopy = false;
+        /// <summary>
+        /// On by default since 2026-12-23 (#2229, owner decision; false: the results before that): the retry of a closed input on a remeshed copy first makes a copy that keeps walls thinner than the target edge length
+        /// (Remesher.SeparateSweeps and KeepNarrowGaps). The plain copy eats such walls away, and quads made on it are a Success that lies too far from the input.
+        /// If that run is not taken, the plain copy follows as with false. If it is taken and the end is not clean (NotCleanReason), or not of quads only with
+        /// PureQuads, the whole run with false is made too: its result is taken if it is of quads only and the first one is not, or if the first one is neither clean nor a success without a fold that is nearer to the input. So no input
+        /// loses its result and none becomes a success that is too far away. That needs ResultCheck: with Off nothing is measured and the first run stays. An input that needs no remeshed copy is unchanged bit for bit
+        /// </summary>
+        public bool RemeshedCopyKeepsWalls = true;
         /// <summary> of the last Compute(): the rung (crease angle) of RetryAlignCreases that made the result; 0 if that tier was not the result </summary>
         public double AlignCreasesRung { get; private set; }
 
@@ -320,6 +352,140 @@ namespace gs
         public bool Success { get { return Status == QuadRemeshStatus.Success; } }
 
         /// <summary>
+        /// Checks the result for folded faces and for its distance to the input (#2535), by default RefuseFolded: a mesh that closes with the input's topology can still have folded faces or lie far from
+        /// the input, eg at thin walls. Report measures both and says in NotCleanReason what is wrong; RefuseFolded turns a folded one, Refuse every one of them, into NotClean, with the mesh in Result. Off gives the
+        /// results from before the check. It adds about 0.5 s for an input of 10^4 triangles and 3 to 4 s for one of 10^5 to 10^6 (PolyRemeshCheck: its limits; self-intersections without a fold are not counted).
+        /// </summary>
+        public QuadResultCheckMode ResultCheck = QuadResultCheckMode.RefuseFolded;
+        /// <summary> the largest two-sided Hausdorff distance to the input of a clean result, in units of TargetEdgeLength (used with ResultCheck only; with RefuseFolded a larger distance starts the second try and is reported, not refused) </summary>
+        public double MaxResultDistance = 1.0;
+        /// <summary>
+        /// On by default, used unless ResultCheck is Off (#2535; not with a given Field or Frames): a closed input whose result is not clean is run again at 0.85 and then 0.75 times the target edge (and SizeFunction); the first clean
+        /// result (against TargetEdgeLength as asked) is taken, with <see cref="FinerScale"/> its factor and about 1.4 or 1.8 times the faces. A pure-quad first result (PureQuads) is replaced by a pure-quad one only, and one with degenerate faces only by a nearer one (except with Refuse). If neither is clean the first result stays, bit for bit; only with RefuseFolded a folded first result is replaced by the nearer one of the runs without folds. A clean
+        /// first result starts no run. On Thingi10K models (edge 0.04 of the diagonal) it makes 53 of 111 unclean results clean (417 models the two scales were not chosen on; #2535, run 50971268092). Costs up to two more runs and checks
+        /// </summary>
+        public bool RetryNotClean = true;
+        /// <summary> of the last Compute() with ResultCheck: the number of folded faces of Result (PolyRemeshCheck.FoldedFaces); -1 if not checked (Off, or no result to check, or the check could not run: NotCleanReason) </summary>
+        public int FoldedFaces { get; private set; } = -1;
+        /// <summary> of the last Compute() with ResultCheck: a certified upper bound of the two-sided Hausdorff distance between Result (as triangles) and Mesh, in units of TargetEdgeLength; NaN if not checked </summary>
+        public double ResultDistance { get; private set; } = double.NaN;
+
+        /// <summary>
+        /// of the last Compute() with ResultCheck: why the result is not clean (folded or degenerate faces, inside out, farther than MaxResultDistance, or the check could
+        /// not run); null if it is clean or was not checked
+        /// </summary>
+        public string NotCleanReason { get; private set; }
+
+        // the result against the caller's mesh, in the unit scale of ComputeScaled where that is used
+        QuadRemeshStatus CheckResult()
+        {
+            CheckOwnResult();
+            if (!RemeshedCopyKeepsWalls || ResultCheck == QuadResultCheckMode.Off || wallRunsTaken == null || wallRunsTaken[0] == 0) return Status;
+            bool clean = Status == QuadRemeshStatus.Success && NotCleanReason == null, pure = !PureQuads || PureQuadStatus == PureQuadStatus.Success;
+            if (clean && pure) return Status;
+            // (RemeshedCopyKeepsWalls: a run on the copy that keeps walls was taken, but the end is not clean, or not of quads only as asked for: the whole run without
+            // the option decides. So with the option the result is clean, or nearer to the input than the one without it, or the one without it; and quads only if that one is)
+            var plain = (QuadRemesher)MemberwiseClone();
+            plain.RemeshedCopyKeepsWalls = false;
+            try {
+                plain.ComputeCore();
+                plain.CheckOwnResult();
+            } catch {
+                ResetResults();   // (no result after a throw, #1786)
+                throw;
+            }
+            bool plainSuccess = plain.Status == QuadRemeshStatus.Success;
+            bool losesQuads = !pure && plainSuccess && plain.PureQuadStatus == PureQuadStatus.Success;   // (a mesh of quads only is not given up)
+            bool keep = Status == QuadRemeshStatus.Success && !losesQuads && (clean || plainSuccess && !folded && ResultDistance < plain.ResultDistance);
+            if (!keep) {
+                Adopt(plain, Mesh, plain.RefinementSeconds);
+            } else {
+                FieldSeconds += plain.FieldSeconds; PositionSeconds += plain.PositionSeconds; ExtractSeconds += plain.ExtractSeconds; RefinementSeconds += plain.RefinementSeconds;
+            }
+            RemeshedCopyKeepsWalls = true;
+            return Status;
+        }
+
+        int[] wallRunsTaken;    // (RemeshedCopyKeepsWalls: the number of runs on that copy taken in this Compute(), shared with its finer runs)
+
+        QuadRemeshStatus CheckOwnResult()
+        {
+            if (ResultCheck == QuadResultCheckMode.Off || Status != QuadRemeshStatus.Success) return Status;
+            MeasureResult();
+            if (RetryNotClean && NotCleanReason != null && ClosedOutputGuard && Field == null && Frames == null && Mesh.IsClosed()) TryCleanRun();
+            string refused = ResultCheck == QuadResultCheckMode.Refuse ? NotCleanReason : ResultCheck == QuadResultCheckMode.RefuseFolded && ClosedOutputGuard && folded && Mesh.IsClosed() ? NotCleanReason : null;
+            return refused != null ? Fail(QuadRemeshStatus.NotClean, "the result is not clean (" + refused + "); Result is that mesh") : Status;
+        }
+
+        bool folded;   // folded faces or inside out: what RefuseFolded refuses; false too if the check could not run
+        void MeasureResult()
+        {
+            DPolyMesh result = Result;
+            Status = QuadRemeshStatus.NotComputed; Result = null;   // (left if the check throws)
+            var check = new PolyRemeshCheck(Mesh, result, TargetEdgeLength);
+            bool ran = check.Compute();
+            Result = result; Status = QuadRemeshStatus.Success;
+            if (ran) { FoldedFaces = check.FoldedFaces; ResultDistance = check.Hausdorff; }
+            NotCleanReason = CleanRefusal(ran ? check : null, MaxResultDistance);
+            folded = ran && IsFolded(check);
+        }
+
+        // the finer runs of RetryNotClean, judged against the edge that was asked for; nothing changes unless one is clean
+        void TryCleanRun()
+        {
+            Func<Vector3d, double> size = SizeFunction;
+            QuadRemesher unfolded = null; double unfoldedScale = 0;
+            foreach (double scale in new[] { 0.85, 0.75 }) {
+                var second = (QuadRemesher)MemberwiseClone();
+                second.TargetEdgeLength = TargetEdgeLength * scale;
+                if (size != null) second.SizeFunction = p => scale * size(p);
+                second.RetryFinerScales = second.RetryAdaptedEdge = second.RetryAlignCreases = false;   // (their edges are other ones)
+                try {
+                    second.ComputeCore();
+                    if (second.Status == QuadRemeshStatus.Success) {
+                        second.TargetEdgeLength = TargetEdgeLength;
+                        second.MeasureResult();
+                    }
+                } catch {
+                    ResetResults();   // (no result after a throw, #1786)
+                    throw;
+                }
+                if (second.Status != QuadRemeshStatus.Success) continue;
+                if (PureQuadStatus == PureQuadStatus.Success && second.PureQuadStatus != PureQuadStatus.Success) continue;   // (a mesh of quads only is not given up)
+                if (ResultCheck != QuadResultCheckMode.Refuse && !folded && second.ResultDistance >= ResultDistance) continue;   // (a first result that would stay a Success, eg with a degenerate face only, is not given up for a farther one)
+                if (second.NotCleanReason == null) {
+                    Take(second, scale);
+                    return;
+                }
+                bool freeOfFolds = !second.folded && !double.IsNaN(second.ResultDistance);
+                if (freeOfFolds && (unfolded == null || second.ResultDistance < unfolded.ResultDistance)) { unfolded = second; unfoldedScale = scale; }
+            }
+            if (ResultCheck == QuadResultCheckMode.RefuseFolded && folded && unfolded != null) Take(unfolded, unfoldedScale);
+
+            void Take(QuadRemesher second, double scale)
+            {
+                Adopt(second, Mesh, 0);
+                SizeFunction = size;
+                FinerScale = scale;
+            }
+        }
+
+        internal static bool IsFolded(PolyRemeshCheck check) { return check.FoldedFaces > 0 || check.InsideOut; }
+
+        /// <summary> why a checked result is not clean, null if it is; check null: it could not run </summary>
+        internal static string CleanRefusal(PolyRemeshCheck check, double maxDistance)
+        {
+            if (check == null) return "the check could not run";
+            var c = System.Globalization.CultureInfo.InvariantCulture;
+            var why = new List<string>();
+            if (check.FoldedFaces > 0) why.Add(check.FoldedFaces.ToString(c) + " folded faces");
+            if (check.DegenerateFaces.Count > 0) why.Add(check.DegenerateFaces.Count.ToString(c) + " degenerate faces");
+            if (check.InsideOut) why.Add("inside out");
+            if (!(check.Hausdorff <= maxDistance)) why.Add("distance to the input " + check.Hausdorff.ToString("0.###", c) + " target edges, above MaxResultDistance " + maxDistance.ToString(c));
+            return why.Count == 0 ? null : string.Join(", ", why);
+        }
+
+        /// <summary>
         /// Runs the remesher. The mesh is processed in a unit scale (#1377): a copy with the coordinates times 2^-k, k the binary
         /// exponent of the longest edge, so that a mesh scaled by 2^j gives the same quads bit for bit at every scale and the fourth
         /// powers of the parameterization stay in the double range; Result, SizeFunction and TargetEdgeLength are in the units of the mesh.
@@ -338,10 +504,12 @@ namespace gs
         /// A closed input that is still refused after that run and after the hole fallback (QuadHoleFill) is run a last time on an isotropically
         /// remeshed copy (#2535; Remesher, edges of half the target, projected onto the input; the input's triangulation, long thin triangles of a
         /// CAD tessellation or a decimated mesh, is the usual cause of the refusal): the run is used if it closes as polygons and as triangles, has
-        /// the input's Euler characteristic and covers at least MinOpenCoverage of the input's area; otherwise nothing changes. A result that closed before is not
-        /// touched, bit for bit. Positions and the pure-quad repair then refer to the remeshed copy.
-        /// With the opt-in RetryFinerScales and RetryAdaptedEdge the input is run again after that, at finer targets and at an edge adapted to its wall
-        /// thickness (see there); the last resort is the adapted edge.
+        /// the input's Euler characteristic and connected-component count, and covers at least MinOpenCoverage of the input's area; otherwise nothing changes.
+        /// With the opt-in RetryFinerScales, RetryAdaptedEdge and RetryAlignCreases the input is run again after that when still refused (see there).
+        /// Finally, at the closed-input backstop, a closed result that covers less than MinOpenCoverage of the input's area (#2227) or does not match
+        /// the input's Euler characteristic or connected-component count (#2535; owner-decision output change from silent wrong-genus or split/dropped-component
+        /// Success to refusal, not retried) is refused as NoFaces with that mesh in Result. A result that closed with the input's topology and coverage before is not
+        /// touched by these steps, bit for bit. It is then checked (ResultCheck, RetryNotClean): a clean result stays, an unclean one can be replaced by a finer run or refused as NotClean. Positions and the pure-quad repair then refer to the remeshed copy when that tier was taken.
         /// An open input (#2063) is guarded by the area its faces cover (Coverage: per connected component of the input, the area of the faces
         /// nearest to it over its area, the least over the components; a ratio, so the same at every scale): a run that gives NoFaces or a
         /// coverage below OpenRetryCoverage (0.9) is run once more on the refined copy, under the same conditions (RefinedCopy makes no copy
@@ -359,7 +527,9 @@ namespace gs
                 int k = IntrinsicTriangulation.EdgeExponent(Mesh);
                 if (k != 0) return ComputeScaled(k);
             }
-            return ComputeCore();
+            wallRunsTaken = new int[1];
+            ComputeCore();
+            return CheckResult();
         }
 
         QuadRemeshStatus ComputeScaled(int k)
@@ -381,7 +551,9 @@ namespace gs
             if (size != null)
                 SizeFunction = p => ExactPoint3.ScaleB(size(new Vector3d(ExactPoint3.ScaleB(p.x, k), ExactPoint3.ScaleB(p.y, k), ExactPoint3.ScaleB(p.z, k))), -k);
             try {
+                wallRunsTaken = new int[1];
                 ComputeCore();
+                CheckResult();
             } finally {
                 Mesh = caller; TargetEdgeLength = target; SizeFunction = size;
             }
@@ -402,6 +574,7 @@ namespace gs
             CollapsedEdges = RemovedValence2 = DroppedFaces = 0;
             SizeAdaptationApplied = false; CurlBefore = CurlAfter = SizeSeconds = 0; MinSpacing = MaxSpacing = 1;
             RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1; AdaptedEdgeLength = 0; AlignCreasesRung = 0;
+            FoldedFaces = -1; ResultDistance = double.NaN; NotCleanReason = null; folded = false;
             PureQuadStatus = PureQuadFirstStatus = PureQuadStatus.NotRequested; PureQuadRetried = false; PureQuadAreaRatio = PureQuadAreaRatioAfterFlow = double.NaN; InvertedTriangles = FlippedQuads = 0; FlowSeconds = RepairSeconds = 0; PureQuadRepair = null;
         }
 
@@ -419,6 +592,7 @@ namespace gs
             if (!(MiddleRegularization >= 1e-6)) return Fail(QuadRemeshStatus.InvalidInput, "MiddleRegularization must be at least 1e-6");
             if (!(MismatchLimit >= 0)) return Fail(QuadRemeshStatus.InvalidInput, "MismatchLimit must be non-negative (NaN turned the filter off)");
             if (!(CollapseLength >= 0)) return Fail(QuadRemeshStatus.InvalidInput, "CollapseLength must be non-negative");
+            if (ResultCheck != QuadResultCheckMode.Off && !(MaxResultDistance > 0)) return Fail(QuadRemeshStatus.InvalidInput, "MaxResultDistance must be positive (infinity: no limit)");
             if (double.IsNaN(SizeAdaptationMinGain)) return Fail(QuadRemeshStatus.InvalidInput, "SizeAdaptationMinGain is NaN (it never applied the size field)");
             if (PreserveCreases && PureQuads) return Fail(QuadRemeshStatus.InvalidInput, "PreserveCreases and PureQuads cannot be combined (the pure-quad repair does not keep the feature curves)");
             if (SizeAdaptation != SizeAdaptationMode.Off) {
@@ -443,10 +617,10 @@ namespace gs
             // (#2338: the result of a closed input is judged as polygons and as the triangles of DPolyMesh.ToDMesh3, OpenReason; a one-entry
             // memo, so that a result judged by the retry trigger and then by the backstop is triangulated once. At most three triangulations
             // per Compute: the first result, the refined one, and the first again when the refined one is not taken)
-            DPolyMesh judged = null; string judgedOpen = null;
+            DPolyMesh judged = null; string judgedOpen = null; int judgedEuler = 0;
             Func<DPolyMesh, string> openOf = r => {
                 if (r == null) return null;
-                if (!ReferenceEquals(r, judged)) { judged = r; judgedOpen = OpenReason(r); }
+                if (!ReferenceEquals(r, judged)) { judged = r; judgedOpen = OpenReason(r, out judgedEuler); }
                 return judgedOpen;
             };
             if (guarded && (closed ? (Status == QuadRemeshStatus.NoFaces || (Status == QuadRemeshStatus.Success && openOf(Result) != null)) : openShort)) {
@@ -526,17 +700,23 @@ namespace gs
             // and an open input whose faces cover less than MinOpenCoverage of its total area (#2063; not per component: a small component, eg
             // a scan's debris island or a narrow strip below the lattice size, may stay uncovered while the rest is remeshed)
             // (#2227: and a closed input whose closed result covers less than MinOpenCoverage of its area, eg with whole components or parts of
-            // the input missing; a Success of a closed input is closed here, by the backstop)
+            // the input missing; #2535: or whose Euler characteristic or connected-component count differs from the input's; a Success of a closed input is closed here, by the backstop)
             if (ClosedOutputGuard && Status == QuadRemeshStatus.Success && closed) {
-                Coverage(Result, caller, out double cover);
+                Coverage(Result, caller, out double cover, out int callerComps);
                 // (the crease ladder also takes a closed input whose result is refused for its coverage: no other tier runs for it)
                 if (!CoversEnough(cover) && RetryAlignCreases && !AlignCreases && !PreserveCreases && guarded && TryAlignCreasesLadder(caller, openOf)) {
                     if (Result != null) openOf(Result);
-                    Coverage(Result, caller, out cover);
+                    Coverage(Result, caller, out cover, out callerComps);
                 }
                 if (!CoversEnough(cover))
                     return Fail(QuadRemeshStatus.NoFaces, "the input is closed and the extracted faces cover " + cover.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
                         + " of its area, below MinOpenCoverage " + MinOpenCoverage.ToString(System.Globalization.CultureInfo.InvariantCulture) + " (" + Result.FaceCount + " faces); Result is those faces");
+                string topo = ReferenceEquals(Result, judged)
+                    ? TopologyRefusal(Result, caller, judgedEuler, callerComps)
+                    : TopologyRefusal(Result, caller, PolyMeshMetrics.Compute(Result).EulerCharacteristic, callerComps);
+                if (topo != null)
+                    return Fail(QuadRemeshStatus.NoFaces, "the input is closed but the extracted faces have the wrong topology ("
+                        + topo + ", " + Result.FaceCount + " faces); Result is those faces");
             }
             if (ClosedOutputGuard && Status == QuadRemeshStatus.Success && !closed) {
                 // (the first run's total where it was measured and kept; with a given Field or Frames it was not)
@@ -573,8 +753,16 @@ namespace gs
         /// </summary>
         internal static string OpenReason(DPolyMesh r)
         {
+            return OpenReason(r, out int _);
+        }
+
+        internal static string OpenReason(DPolyMesh r, out int euler)
+        {
+            euler = 0;
             if (r == null) return null;
-            int boundary = PolyMeshMetrics.Compute(r).BoundaryVertices;
+            PolyMeshMetrics pm = PolyMeshMetrics.Compute(r);
+            euler = pm.EulerCharacteristic;
+            int boundary = pm.BoundaryVertices;
             if (boundary > 0) return boundary + " boundary vertices";
             var skipped = new List<int>();
             DMesh3 tris = r.ToDMesh3(out int[] _, skipped);
@@ -616,11 +804,18 @@ namespace gs
         /// </summary>
         internal static double Coverage(DPolyMesh r, DMesh3 mesh, out double total)
         {
+            return Coverage(r, mesh, out total, out int _);
+        }
+
+        internal static double Coverage(DPolyMesh r, DMesh3 mesh, out double total, out int inputComponents)
+        {
             total = 0;
+            inputComponents = 0;
             if (r == null) return 0;
             var mcc = new MeshConnectedComponents(mesh);
             mcc.FindConnectedT();
             int nc = mcc.Count;
+            inputComponents = nc;
             if (nc == 0) return 0;
             var compOf = new int[mesh.MaxTriangleID];
             var meshArea = new double[nc];
@@ -654,11 +849,15 @@ namespace gs
             return least == double.MaxValue ? 0 : least;
         }
 
+        // the rounds of RefinedCopy without the longest edge's squared length halving after which the copy is given up (copies that finish have at most 7 in about 10,000 random ones, 4 in 900 of the tests, 0 on 10 Thingi10K models)
+        internal const int MaxStalledRounds = 32;
+
         /// <summary>
         /// A copy of the mesh whose edges are at most maxEdge long, by midpoint splits (the longest edge first, ties by edge id), or null if
         /// no edge is longer than maxEdge or the copy would exceed its size budget (4 times the input's triangles plus 250000; checked before
         /// the splits with an estimate of 8 triangles per maxEdge^2 of area, and during them, where the limit is 4 times the larger of that estimate and the input's triangles plus 4 per maxEdge of edge length, plus 1000: #2227). Midpoints are exact under power of two scalings, and the order of the splits depends on the lengths and ids only,
-        /// so the copy is deterministic and the same at every 2^k scale up to the scaling. Vertex ids of the input are kept.
+        /// so the copy is deterministic and the same at every 2^k scale up to the scaling. Vertex ids of the input are kept. Edges whose triangles are all degenerate stay. Null too if
+        /// the splits only give new edges as long (MaxStalledRounds, #3342): such a copy would grow over its size budget.
         /// </summary>
         internal static DMesh3 RefinedCopy(DMesh3 mesh, double maxEdge, out int splits)
         {
@@ -694,6 +893,7 @@ namespace gs
             var m = new DMesh3(mesh);
             var failed = new HashSet<int>();
             var longEdges = new List<KeyValuePair<double, int>>();
+            double longest = double.MaxValue; int stalled = 0;
             while (true) {
                 longEdges.Clear();
                 foreach (int e in m.EdgeIndices()) {
@@ -702,6 +902,10 @@ namespace gs
                 }
                 if (longEdges.Count == 0) break;
                 longEdges.Sort((x, y) => x.Key != y.Key ? y.Key.CompareTo(x.Key) : x.Value.CompareTo(y.Value));
+                // (#3342: next to an edge that stays as it is, the split of an edge gives another one of its length, without end: 4 edges in each of
+                // 6500 rounds and 11 s up to the cap, where the copy is given up. A round splits every long edge, so otherwise the longest one halves within a few)
+                if (longEdges[0].Key < 0.5 * longest) { longest = longEdges[0].Key; stalled = 0; }
+                else if (++stalled >= MaxStalledRounds) { splits = 0; return null; }
                 foreach (var kv in longEdges) {
                     int e = kv.Value;
                     if (!m.IsEdge(e) || !(EdgeLengthSquared(m, e) > max2)) continue;
@@ -732,19 +936,26 @@ namespace gs
             var sw = System.Diagnostics.Stopwatch.StartNew();
             double featureAngle = RemeshedCopyFeatureAngle;
             RemeshedCopyAngleProbe?.Invoke(featureAngle);
-            DMesh3 copy = RemeshedCopy(caller, 0.5 * TargetEdgeLength, featureAngle);
-            double remeshSeconds = sw.Elapsed.TotalSeconds;
-            if (copy == null) return false;
-            var second = (QuadRemesher)MemberwiseClone();
-            second.Mesh = copy;
-            second.RemeshRetry = false;
-            second.RetryAdaptedEdge = false;     // (the adapted edge is judged on the input, not on its remeshed copy)
-            second.RetryAlignCreases = false;     // (the crease ladder is the last tier of the top level only)
-            second.ComputeCore();       // (the whole run on the copy: its own refined copy and hole fallback, but no third level)
-            if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) return false;
-            Adopt(second, caller, remeshSeconds);
-            RemeshedRun = true;
-            return true;
+            // (the copy that keeps thin walls first; if its run is not taken, the plain copy, so that no input loses the result it has without the option)
+            for (int attempt = RemeshedCopyKeepsWalls ? 0 : 1; attempt < 2; ++attempt) {
+                DMesh3 copy = RemeshedCopy(caller, 0.5 * TargetEdgeLength, featureAngle, attempt == 0);
+                double secondsBefore = sw.Elapsed.TotalSeconds;     // (the remesh, and a run that was not taken)
+                if (RemeshedCopyProbe != null) copy = RemeshedCopyProbe(copy, attempt == 0);
+                if (copy == null) continue;
+                var second = (QuadRemesher)MemberwiseClone();
+                second.Mesh = copy;
+                second.RemeshRetry = false;
+                second.RetryAdaptedEdge = false;     // (the adapted edge is judged on the input, not on its remeshed copy)
+                second.RetryAlignCreases = false;     // (the crease ladder is the last tier of the top level only)
+                second.ComputeCore();       // (the whole run on the copy: its own refined copy and hole fallback, but no third level)
+                RemeshedRunProbe?.Invoke(second, attempt == 0);
+                if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) continue;
+                Adopt(second, caller, secondsBefore);
+                if (attempt == 0 && wallRunsTaken != null) wallRunsTaken[0]++;
+                RemeshedRun = true;
+                return true;
+            }
+            return false;
         }
 
         /// <summary>
@@ -814,11 +1025,19 @@ namespace gs
         /// <summary> (tests) called with the feature angle (-1: none) of the remeshed copy of the retry on a remeshed copy; null (default) changes nothing </summary>
         internal Action<double> RemeshedCopyAngleProbe;
 
+        /// <summary> (tests) called with each run on a remeshed copy, and whether that copy keeps walls, before the result is judged, so that a test can replace the result; null (default) changes nothing </summary>
+        internal Action<QuadRemesher, bool> RemeshedRunProbe;
+        /// <summary> (tests) called with each remeshed copy (null: it could not be made) and whether it keeps walls; its return value is used instead; null (default) changes nothing </summary>
+        internal Func<DMesh3, bool, DMesh3> RemeshedCopyProbe;
+
         /// <summary> (tests) called with the run of a rung of RetryAlignCreases and its angle before the result is judged, so that a test can replace the result; null (default) changes nothing </summary>
         internal Action<QuadRemesher, double> AlignCreasesRunProbe;
 
         /// <summary> (tests) called with the run of RetryAdaptedEdge before its result is judged, so that a test can replace the result of a run that succeeded; null (default) changes nothing </summary>
         internal Action<QuadRemesher> AdaptedRunProbe;
+
+        /// <summary> (tests) called with a run of RetryFinerScales and its scale factor before the result is judged, so that a test can replace the result; null (default) changes nothing </summary>
+        internal Action<QuadRemesher, double> FinerRunProbe;
 
         /// <summary> (tests) how often AdaptedEdge ran on this thread: once per Compute() that reaches the last resort, never in the runs it makes itself </summary>
         [ThreadStatic] internal static int AdaptedEdgeCalls;
@@ -849,7 +1068,7 @@ namespace gs
             return Math.Min(TargetEdgeLength, Math.Max(AdaptedEdgeFloor * copy.GetBounds().DiagonalLength, 2.0 * p05));
         }
 
-        /// <summary> The finer runs of RetryFinerScales: the first of 0.85 and 0.7 times TargetEdgeLength that closes with the input's Euler characteristic is taken (see RemeshedRefusal); false: nothing of this instance changes </summary>
+        /// <summary> The finer runs of RetryFinerScales: the first of 0.85 and 0.7 times TargetEdgeLength that closes with the input's Euler characteristic and component count is taken (see RemeshedRefusal); false: nothing of this instance changes </summary>
         bool TryFinerRun(DMesh3 caller, Func<DPolyMesh, string> openOf)
         {
             foreach (double scale in new[] { 0.85, 0.7 }) {
@@ -858,7 +1077,9 @@ namespace gs
                 second.RetryFinerScales = false;     // (no further level)
                 second.RetryAdaptedEdge = false;     // (the last resort of the adapted edge comes after this one)
                 second.RetryAlignCreases = false;     // (the crease ladder is the last tier of the top level only)
+                second.FinerRunProbe = null;
                 second.ComputeCore();
+                FinerRunProbe?.Invoke(second, scale);
                 if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) continue;
                 Adopt(second, caller, 0);
                 FinerScale = scale;
@@ -869,16 +1090,126 @@ namespace gs
 
 
         /// <summary>
+        /// Euler characteristic of the triangles of mesh (counting only vertices incident to at least one edge, matching PolyMeshMetrics.EulerCharacteristic).
+        /// </summary>
+        internal static int UsedEulerCharacteristic(DMesh3 mesh)
+        {
+            int usedVertices = 0;
+            foreach (int v in mesh.VertexIndices())
+                if (mesh.GetVtxEdgeCount(v) > 0) ++usedVertices;
+            return usedVertices - mesh.EdgeCount + mesh.TriangleCount;
+        }
+
+        /// <summary> Edge-connected triangle component count of mesh (via MeshConnectedComponents.FindConnectedT). </summary>
+        internal static int ConnectedComponentCount(DMesh3 mesh)
+        {
+            var mcc = new MeshConnectedComponents(mesh);
+            mcc.FindConnectedT();
+            return mcc.Count;
+        }
+
+        /// <summary>
+        /// Edge-connected face component count of a polygon mesh (skipping faces with fewer than 3 vertices or invalid/duplicate vertex ids,
+        /// matching PolyMeshMetrics.Compute). Purely combinatorial, O(vertices + faces), deterministic and scale-invariant.
+        /// </summary>
+        internal static int ConnectedComponentCount(DPolyMesh mesh)
+        {
+            if (mesh == null || mesh.FaceCount == 0) return 0;
+            int nf = mesh.FaceCount, nv = mesh.VertexCount;
+            var faceVerts = new int[nf][];
+            var edgeFaces = new Dictionary<long, List<int>>(Math.Min(nf, int.MaxValue / 2) * 2, EdgeKeyComparer.Instance);
+            var vertexStamp = new int[nv];
+            for (int f = 0; f < nf; ++f) {
+                int[] fv = mesh.GetFace(f);
+                if (fv.Length < 3) continue;
+                bool ok = true;
+                int stamp = f + 1;
+                foreach (int v in fv) {
+                    if (v < 0 || v >= nv || vertexStamp[v] == stamp) { ok = false; break; }
+                    vertexStamp[v] = stamp;
+                }
+                if (!ok) continue;
+                faceVerts[f] = fv;
+                for (int k = 0; k < fv.Length; ++k) {
+                    int a = fv[k], b = fv[(k + 1) % fv.Length];
+                    long key = a < b ? (long)a * nv + b : (long)b * nv + a;
+                    List<int> list;
+                    if (!edgeFaces.TryGetValue(key, out list)) {
+                        list = new List<int>(2);
+                        edgeFaces[key] = list;
+                    }
+                    list.Add(f);
+                }
+            }
+            var visited = new bool[nf];
+            var stack = new Stack<int>();
+            int components = 0;
+            for (int seed = 0; seed < nf; ++seed) {
+                if (visited[seed] || faceVerts[seed] == null) continue;
+                ++components;
+                visited[seed] = true;
+                stack.Push(seed);
+                while (stack.Count > 0) {
+                    int f = stack.Pop();
+                    int[] fv = faceVerts[f];
+                    for (int k = 0; k < fv.Length; ++k) {
+                        int a = fv[k], b = fv[(k + 1) % fv.Length];
+                        long key = a < b ? (long)a * nv + b : (long)b * nv + a;
+                        List<int> list = edgeFaces[key];
+                        if (list.Count == 0) continue;
+                        foreach (int nb in list) {
+                            if (!visited[nb]) {
+                                visited[nb] = true;
+                                stack.Push(nb);
+                            }
+                        }
+                        // every face incident to this edge is now visited, so clearing keeps total work O(V + F) even on k-way non-manifold edges
+                        list.Clear();
+                    }
+                }
+            }
+            return components;
+        }
+
+        /// <summary>
+        /// Why the closed result does not match the closed input's topology, or null if both Euler characteristic and edge-connected
+        /// component count match (#2535). Pure integer topological invariants (no tolerance).
+        /// </summary>
+        internal static string TopologyRefusal(DPolyMesh result, DMesh3 caller)
+        {
+            if (result == null || result.FaceCount == 0) return "no result";
+            return TopologyRefusal(result, caller, PolyMeshMetrics.Compute(result).EulerCharacteristic);
+        }
+
+        internal static string TopologyRefusal(DPolyMesh result, DMesh3 caller, int resultEuler)
+        {
+            return TopologyRefusal(result, caller, resultEuler, -1);
+        }
+
+        internal static string TopologyRefusal(DPolyMesh result, DMesh3 caller, int resultEuler, int expectedComps)
+        {
+            if (result == null || result.FaceCount == 0) return "no result";
+            int expectedEuler = UsedEulerCharacteristic(caller);
+            if (resultEuler != expectedEuler)
+                return "Euler characteristic " + resultEuler + " instead of " + expectedEuler;
+            int comps = ConnectedComponentCount(result);
+            if (expectedComps < 0) expectedComps = ConnectedComponentCount(caller);
+            if (comps != expectedComps)
+                return comps + " connected components instead of " + expectedComps;
+            return null;
+        }
+
+        /// <summary>
         /// Why the run on the remeshed copy is not taken, null if it is: no result, an open result (open: OpenReason of the polygons and their
-        /// triangles), the Euler characteristic of the result is not the closed input's (a thin handle lost or a part added), or the faces cover
-        /// less than MinOpenCoverage of the input's area (measured on the input, not on the copy)
+        /// triangles), the Euler characteristic or connected-component count of the result is not the closed input's (a thin handle lost, a
+        /// component dropped, or a part split/added), or the faces cover less than MinOpenCoverage of the input's area (measured on the input, not on the copy)
         /// </summary>
         internal static string RemeshedRefusal(DPolyMesh result, DMesh3 caller, string open)
         {
             if (result == null || result.FaceCount == 0) return "no result";
             if (open != null) return "open: " + open;
-            int euler = PolyMeshMetrics.Compute(result).EulerCharacteristic, expected = caller.VertexCount - caller.EdgeCount + caller.TriangleCount;
-            if (euler != expected) return "Euler characteristic " + euler + " instead of " + expected;
+            string topo = TopologyRefusal(result, caller);
+            if (topo != null) return topo;
             Coverage(result, caller, out double cover);
             if (!CoversEnough(cover)) return "coverage " + cover.ToString("F3", System.Globalization.CultureInfo.InvariantCulture);
             return null;
@@ -889,16 +1220,16 @@ namespace gs
         /// flips prevented, projected onto the input: the input the stage 2 gates always had), or null if the mesh is not closed, the copy would
         /// exceed the size budget of RefinedCopy (4 times the input's triangles plus 250000, estimated at 8 triangles per maxEdge^2 of area) or the
         /// remeshed copy is not closed. Deterministic (no parallel loop); the same at every 2^k scale up to the scaling, as Compute() runs on the
-        /// normalized copy of the mesh.
+        /// normalized copy of the mesh. keepWalls: with Remesher.SeparateSweeps and KeepNarrowGaps, which keep walls thinner than maxEdge better (#3454).
         /// </summary>
-        internal static DMesh3 RemeshedCopy(DMesh3 mesh, double maxEdge, double featureAngle = -1)
+        internal static DMesh3 RemeshedCopy(DMesh3 mesh, double maxEdge, double featureAngle = -1, bool keepWalls = false)
         {
             if (!(maxEdge * maxEdge > 0) || double.IsInfinity(maxEdge * maxEdge) || !mesh.IsClosed()) return null;
             double area = 0;
             foreach (int t in mesh.TriangleIndices()) area += mesh.GetTriArea(t);
             if (!(mesh.TriangleCount + 8 * (area / (maxEdge * maxEdge)) <= 4.0 * mesh.TriangleCount + 250000)) return null;
             var work = new DMesh3(mesh);
-            var rem = new Remesher(work) { SmoothSpeedT = 0.5, PreventNormalFlips = true, MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false };
+            var rem = new Remesher(work) { SeparateSweeps = keepWalls, KeepNarrowGaps = keepWalls, GapRulesAtBends = false /* (as measured, #2229) */, SmoothSpeedT = 0.5, PreventNormalFlips = true, MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false };
             rem.SetProjectionTarget(MeshProjectionTarget.Auto(mesh));
             if (featureAngle > 0) MeshConstraintUtil.PreserveBoundaryAndFeatures(rem, featureAngle);
             rem.SetTargetEdgeLength(maxEdge);
@@ -1152,7 +1483,10 @@ namespace gs
             var pos2 = new Dictionary<int, Vector2d>();
             Index3i t0 = mesh.GetTriangle(path[0]);
             Vector3d a3 = mesh.GetVertex(t0.a), b3 = mesh.GetVertex(t0.b), c3 = mesh.GetVertex(t0.c);
-            Vector3d e1 = (b3 - a3).Normalized, n = (b3 - a3).Cross(c3 - a3).Normalized, e2 = n.Cross(e1);
+            // (Normalize(0), not Normalized: the cross product scales with length squared, and Normalized zeroes a vector shorter than 2.2e-16)
+            Vector3d e1 = b3 - a3, n = (b3 - a3).Cross(c3 - a3);
+            e1.Normalize(0); n.Normalize(0);
+            Vector3d e2 = n.Cross(e1);
             pos2[t0.a] = Vector2d.Zero; pos2[t0.b] = new Vector2d((b3 - a3).Dot(e1), (b3 - a3).Dot(e2)); pos2[t0.c] = new Vector2d((c3 - a3).Dot(e1), (c3 - a3).Dot(e2));
             Vector2d p2 = Bary(path[0], p);        // (before the other triangles are placed: a vertex of the first triangle can be placed again)
             for (int k = 1; k < path.Count; ++k) {

@@ -93,7 +93,7 @@ Every worker session gets a brief with these fields, and nothing open-ended:
      and the envelope reused the indirect predicates.
   2. **The literature:** papers, standards and documentation on the problem (e.g. the normal-cone culling for
      self-intersection checks, OGC SFA for polygon nesting, snap rounding). The license rules apply: implement from
-     papers, port only MIT / Apache / BSD, never GPL code, never Triangle / Triangle.NET. Cite the sources in
+     papers, port only MIT / Apache / BSD / zlib, never GPL code, never Triangle / Triangle.NET. Cite the sources in
      docs/SOURCES.md.
 - **No claim without output.** Every number in a PR names the command and its raw output (as
   `benchmarks/BooleanComparison/perf/` does). The reviewer re-runs a sample.
@@ -169,6 +169,7 @@ from secret tests, which a public repository cannot keep.
 
 ## 8. Cost controls
 
+- Benchmarks and real-data runs follow docs/qa/benchmark-rules.md; the dispatch guard enforces pilot first.
 - No mutation tool (owner 2026-12-07: Stryker was retired; in 30 days it found no defect and its shard setup was about 11 % of all
   master commits; [qa/mutation-and-coverage.md](qa/mutation-and-coverage.md)). The hand-mutant rule stays: the review of a PR
   that touches exact arithmetic, `mesh_ops/ExactMesh*` or an error bound lists the mutants it applied by hand, each with the
@@ -178,7 +179,7 @@ from secret tests, which a public repository cannot keep.
   `full-ci`, which the coordinator sets when the PR is otherwise ready to merge (like `bugfix`). The merge rule: the status
   `full-ci` green on the final head (it covers the tier rule, `new-tests-on-base` with `bugfix` and `determinism`); in a merge train (`tools/merge_train.py`, [docs/qa/ci-and-gates.md](qa/ci-and-gates.md) 2.20) the coordinator sets `merge-train` instead of `full-ci`, and the status must be green on the batch head that contains the PR's final head. Set `bugfix` before `full-ci` when known (setting
   it later re-runs the full matrix; other labels start nothing), push fixes in one
-  push (each push of a `full-ci` PR is a full run). The coordinator sets `full-ci` only after `quick` is green and the
+  push (a push removes `full-ci`, so it is set again for the next full run). The coordinator sets `full-ci` only after `quick` is green and the
   review is done (exception: the fix of a blocking flake). Before a merge, the coordinator (its merge script, outside the repository) compares the master the last
   `full-ci` run was based on with current master: when master has gained library changes in the same `tools/ci_scope.py`
   areas since, `full-ci` is run again (label removed and re-added) before the merge (owner 2026-12-03). Master CI runs batched every 2 hours (skipped when only Markdown that no

@@ -14,8 +14,8 @@ namespace gs
     /// - A3: a new face that faces away from the input surface (a folded face) is merged with the original face across one of its edges and the
     ///   merged loop is split again;
     /// - A4: a face that DPolyMesh.ToDMesh3 cannot triangulate without a cut on an edge of the mesh is split by a chord that is no edge.
-    /// The result is used only if it is closed as polygons and as triangles, manifold, of the input's Euler characteristic and every new face
-    /// faces the input surface; otherwise null (the refusal stays). Termination and work: at most MaxHoles holes, MaxMerges A3 merges and
+    /// The result is used only if it is closed as polygons and as triangles, manifold, of the input's Euler characteristic and connected-component
+    /// count, and every new face faces the input surface; otherwise null (the refusal stays). Termination and work: at most MaxHoles holes, MaxMerges A3 merges and
     /// MaxBlockedSplits A4 splits, so a bounded number of rounds, each O(F + n^3) for a hole of n, at most MaxHoleSides * maxSides (F the face count).
     /// </summary>
     internal static class QuadHoleFill
@@ -101,9 +101,9 @@ namespace gs
             if (QuadRemesher.OpenReason(result) != null) { why = "still open: " + QuadRemesher.OpenReason(result); return null; }
             PolyMeshMetrics pm = PolyMeshMetrics.Compute(result);
             if (!pm.IsManifold || pm.MaxSides > maxSides) { why = "not manifold (edges " + pm.NonManifoldEdges + ", inconsistent " + pm.InconsistentEdges + ", vertices " + pm.NonManifoldVertices + ") or sides " + pm.MaxSides; return null; }
-            // (the input's Euler characteristic of the vertices with triangles, as PolyMeshMetrics counts the result's)
-            int usedVertices = 0; foreach (int v in surface.VertexIndices()) if (surface.GetVtxEdgeCount(v) > 0) usedVertices++;
-            if (pm.EulerCharacteristic != usedVertices - surface.EdgeCount + surface.TriangleCount) { why = "Euler " + pm.EulerCharacteristic; return null; }
+            // (the input's Euler characteristic of the vertices with triangles and its connected-component count, #2535)
+            string topo = QuadRemesher.TopologyRefusal(result, surface, pm.EulerCharacteristic);
+            if (topo != null) { why = topo; return null; }
             for (int f = 0; f < faces.List.Count; ++f) if (faces.Added[f] && !facing(faces.List[f])) { why = "a new face faces away"; return null; }
             // no double cover and nothing eaten by the merges: every vertex of the open result is still used, and the area is at most
             // MaxAreaRatio of the input's (a merge cascade that leaves a pillow of two faces over one region fails both)
@@ -229,14 +229,17 @@ namespace gs
             return s.ToArray();
         }
 
-        static bool BestChord(int[] l, Func<int, Vector3d> pos, HashSet<long> edges, out int bi, out int bj)
+        internal static bool BestChord(int[] l, Func<int, Vector3d> pos, HashSet<long> edges, out int bi, out int bj)
         {
             int n = l.Length; bi = bj = -1;
             Vector3d nw = Vector3d.Zero;
             Vector3d o = pos(l[0]);       // (relative to a vertex of the loop: the cross products stay small far from the origin)
             for (int k = 0; k < n; ++k) nw += (pos(l[k]) - o).Cross(pos(l[(k + 1) % n]) - o);
             if (!(nw.LengthSquared > 0)) return false;
-            Vector3d e1 = (Math.Abs(nw.x) < Math.Abs(nw.y) ? new Vector3d(1, 0, 0) : new Vector3d(0, 1, 0)).Cross(nw).Normalized, e2 = nw.Normalized.Cross(e1);
+            // (Normalize(0), not Normalized: nw scales with length squared, and Normalized zeroes a vector shorter than 2.2e-16)
+            Vector3d e1 = (Math.Abs(nw.x) < Math.Abs(nw.y) ? new Vector3d(1, 0, 0) : new Vector3d(0, 1, 0)).Cross(nw), unit = nw;
+            e1.Normalize(0); unit.Normalize(0);
+            Vector3d e2 = unit.Cross(e1);
             var p = new Vector2d[n];
             for (int k = 0; k < n; ++k) p[k] = new Vector2d(pos(l[k]).Dot(e1), pos(l[k]).Dot(e2));
             int bestBal = int.MaxValue; double bestLen = double.MaxValue;

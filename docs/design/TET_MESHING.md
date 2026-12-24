@@ -235,7 +235,7 @@ public class MeshTetrahedralization {                // new, mirrors MeshAlphaWr
     public double MinFeatureFactor = 1;              // the floor
     public int MaxVertices;  public Func<bool> CancelF;
     public bool Compute();  public TetMesh3 Result;
-    public TetStatus Status;                         // Success, WrapFailed, PointLimitReached, Cancelled, CavityInput (#2081)
+    public TetStatus Status;                         // Success, WrapFailed, PointLimitReached, Cancelled, CavityInput (#2081), InputNotFollowed (#2964)
     public string Error;                             // the reason of a refusal (CavityInput: which component encloses which)
     public bool FillEnclosedCavities;                // false: an enclosed cavity is refused (CavityInput); true: meshed filled
     public Dictionary<string, long> Counts, PhaseMilliseconds;   // incl. UnrefinedBadTets, unsplittable_facets
@@ -1364,6 +1364,24 @@ dihedral angles each (about 8 ms per pass at 25,000 tets). It now reuses the qua
 the objective's settings are unchanged. `TetMeshImprover.ReferenceHillClimb` (internal) runs the old loop; the tests compare the positions, the tets and all `Counts` of both on the
 procedural inputs, and the number of quality evaluations (more than 4 times fewer). It saves 15 to 20 % on the procedural meshes (box 4.6 to 3.9 s, thin torus 3.0 to 2.5 s) and 1 to 3 % on the Thingi meshes below,
 where the visits dominate. The cache takes about 64 bytes per tet id and does not shrink within a run (the ids of removed tets are reused).
+
+**Less repeated work** (always on, bit for bit the same output, #2964 probe B). A profile that samples the processor time (one that stops threads at safe points overstates allocations) showed four kinds:
+
+- The smallest dihedral took six arc tangents per tet, a third of the time. Now the angles are compared by their sines first (`clearly_behind`), and only those within 1e-12 of the largest get an arc tangent.
+- `try_split` looked at the whole neighbourhood before its early rejection. It ends at the first tet outside the ring that is as bad as the ring's worst.
+- A visit tried edge removals, face removals, contractions and interior moves again although nothing near the tet had changed. These four look only at the stars of the tet's vertices, so the visit is remembered (`visitFailed`). Boundary moves are not in it, for the reason above.
+- The lists for undoing an attempt are kept between the attempts.
+
+`ReferenceHillClimb` turns all of it off but the arc tangents, which have their own test. Processor time on one machine, old and new side by side:
+
+| Input | before | after |
+|---|---|---|
+| slab 1 x 1 x 0.003, `KeepInputSurface`, 128 / 558 surface points | 51 / 58 s | 18 / 17 s |
+| 498432, `SurfaceTolerance` 0.001 (falls back) | 478 s | 151 s |
+| 1129081, 723901, `SurfaceTolerance` 0.001 | 37.5 / 26.9 s | 32.2 / 27.0 s |
+| 1126615, 1129081, 723901, defaults | 72.5 / 4.3 / 5.7 s | 65.2 / 4.6 / 5.1 s |
+
+On ten more real models, chosen before the run as the slowest with the option, the sum falls from 1596 to 1161 s (27 %), 4 to 66 % per model and none slower. It helps where the improver works long. Where it does not, the time is in the simplification, the wrap and the checks.
 
 **`StallStopPasses`** (opt-in, default 0 = off, bit for bit as before; public on `MeshTetrahedralization`, internal on `TetMeshImprover`): ends a phase of passes (the main passes, and separately the rescue passes)
 when this many passes in a row made no progress, judged at the start of each pass against the previous one. Progress is either of two criteria: the number of tets below the target

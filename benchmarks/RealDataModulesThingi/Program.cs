@@ -30,19 +30,20 @@ static partial class Program
     {
         CultureInfo.DefaultThreadCurrentCulture = ci;
         CultureInfo.CurrentCulture = ci;
-        if (args.Length < 2 || args.Length > 3) { Console.Error.WriteLine("usage: RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|repair|sweep> [budget_s]"); return 1; }
+        if (args.Length < 2 || args.Length > 3) { Console.Error.WriteLine("usage: RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|repair|sweep|sweep_planes|convex> [budget_s]"); return 1; }
         string id = Path.GetFileNameWithoutExtension(args[0]);
         string module = args[1];
         if (args.Length > 2) budgetS = double.Parse(args[2], ci);
         row = new Dictionary<string, object> { ["id"] = id, ["module"] = module };
-        DMesh3 mesh = LoadSweepProcedural(args[0], id, module) ?? Load(args[0]);
+        DMesh3 mesh = LoadSweepProcedural(args[0], id, module) ?? (id == "canary-lbracket" ? MakeLBracket() : Load(args[0]));
         if (mesh == null || mesh.TriangleCount == 0) { Emit("load-failed"); return 0; }
         mesh = Compact(mesh);
         double diag = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
         row["tris_in"] = mesh.TriangleCount; row["verts_in"] = mesh.VertexCount; row["diag"] = diag;
         var cc = new MeshConnectedComponents(mesh); cc.FindConnectedT();
         row["parts_in"] = cc.Components.Count;
-        ulong seed = SeedOf(id, module);
+        sweepPlanes = module == "sweep_planes";
+        ulong seed = SeedOf(id, sweepPlanes ? "sweep" : module);
         try {
             switch (module) {
                 case "geodesic": Geodesic(mesh, diag, seed); break;
@@ -57,7 +58,8 @@ static partial class Program
                 case "slice2d": Slice2d(mesh, diag, seed); break;
                 case "repair": RepairModule(mesh, diag, seed); break;
                 case "alphawrap_frame": AlphaFrame(mesh, diag, seed); break;
-                case "sweep": Sweep(mesh, diag, seed, id); break;
+                case "sweep": case "sweep_planes": Sweep(mesh, diag, seed, id); break;
+                case "convex": Convex(mesh); break;
                 default: Console.Error.WriteLine("unknown module"); return 1;
             }
             Emit(defects.Count > 0 ? "defects" : skipped ? "skipped" : refused != null ? "refused" : "ok");
@@ -117,7 +119,7 @@ static partial class Program
             var er = ex.Compute(new[] { s });
             row["exact_ms"] = sw.ElapsedMilliseconds; row["exact_status"] = er.ToString(); row["exact_windows"] = ex.Windows;
             if (er == ExactMeshGeodesicDistance.Result.Ok) {
-                int bad = 0, outsideEnc = 0, nonmono = 0, cnt = 0; double worstW = 0; var widths = new List<double>();
+                int bad = 0, outsideEnc = 0, nonmono = 0, loBelowLine = 0, cnt = 0; double worstW = 0; var widths = new List<double>();
                 for (int v = 0; v < n; ++v) {
                     if (!mesh.IsVertex(v)) continue;
                     double lo = ex.Lower[v], hi = ex.Upper[v];
@@ -126,12 +128,15 @@ static partial class Program
                     ++cnt;
                     double e = (mesh.GetVertex(v) - ps).Length;
                     double tol = 1e-9 * diag;
-                    if (lo > hi || lo < e * (1 - 1e-9) - tol || lo > dij[v] + tol) ++nonmono;   // the true distance is in [lo, hi], at least the line, at most Dijkstra
+                    // the true distance is in [lo, hi], at least the line, at most Dijkstra: a real inconsistency is lo > hi, hi below the line or lo above Dijkstra.
+                    // lo below the line is only the width of the enclosure at a vertex whose distance is the line (#2659: 681 flags on 24 models, all of this kind, hi equal to the line), so it is counted apart
+                    if (lo > hi || hi < e * (1 - 1e-12) || lo > dij[v] + tol) ++nonmono;
+                    if (lo < e * (1 - 1e-9) - tol) ++loBelowLine;
                     if (dp != null && !double.IsNaN(dp[v]) && (dp[v] < lo - 1e-6 * diag || dp[v] > hi + 1e-6 * diag)) ++outsideEnc;
                     if (v != s) { double w = (hi - lo) / Math.Max(hi, 1e-300); widths.Add(w); worstW = Math.Max(worstW, w); }
                 }
                 row["exact_width_rel_p50"] = Pct(widths, 0.5); row["exact_width_rel_max"] = worstW;
-                row["exact_enclosure_violations"] = nonmono; row["exact_poly_outside_enclosure"] = outsideEnc;
+                row["exact_enclosure_violations"] = nonmono; row["exact_lo_below_line"] = loBelowLine; row["exact_poly_outside_enclosure"] = outsideEnc;
                 if (bad > 0) Defect("exact_reach_mismatch", bad);
                 if (nonmono > 0) Defect("exact_enclosure_inconsistent", nonmono);
                 if (outsideEnc > 0) Defect("poly_outside_exact_enclosure", outsideEnc);
@@ -297,8 +302,10 @@ static partial class Program
                 // flips are a property of a large deformation, not a defect by themselves: a high share is a defect class of its own, the share is in the row
                 if (flips / (double)mesh.TriangleCount > 0.01) Defect("flipped_triangles_over_1_percent", flips / (double)mesh.TriangleCount);
                 // determinism: second run
+                string bendPath = lastBiharmonicPath;
                 var info2 = Run(mesh, h, arap, null);
                 if (info2.mesh != null && !SamePositions(r, info2.mesh)) Defect("not_deterministic", 1);
+                if (!arap) BiharmonicNumbering(mesh, h, info.status, bendPath, r, seed);
                 if (arap) {
                     // the energy of the converged result against one iteration: more iterations never raise it
                     var one = Run(mesh, h, true, 1);
@@ -329,6 +336,45 @@ static partial class Program
         }
     }
 
+    static string lastBiharmonicPath = "";
+
+    // K2 (#2829, #2841): the route and the result of the biharmonic bend case must not depend on the numbering. Runs the same case on
+    // a copy with reversed ids and on a copy with seeded shuffled ids; rows: route, status, bits of the mapped result against the base run.
+    static void BiharmonicNumbering(DMesh3 mesh, Dictionary<int, Vector3d> h, string baseStatus, string basePath, DMesh3 baseResult, ulong seed)
+    {
+        row["bh_path"] = basePath;
+        foreach (string kind in new[] { "rev", "shuf" }) {
+            var vids = mesh.VertexIndices().ToList();
+            var tids = mesh.TriangleIndices().ToList();
+            var rng2 = new Rng(seed ^ 0x9E3779B97F4A7C15UL);
+            if (kind == "rev") { vids.Reverse(); tids.Reverse(); }
+            else {
+                for (int i = vids.Count - 1; i > 0; --i) { int j = rng2.Below(i + 1); (vids[i], vids[j]) = (vids[j], vids[i]); }
+                for (int i = tids.Count - 1; i > 0; --i) { int j = rng2.Below(i + 1); (tids[i], tids[j]) = (tids[j], tids[i]); }
+            }
+            var map = new int[mesh.MaxVertexID];
+            var pm = new DMesh3();
+            foreach (int v in vids) map[v] = pm.AppendVertex(mesh.GetVertex(v));
+            for (int i = 0; i < tids.Count; ++i) {
+                Index3i t = mesh.GetTriangle(tids[i]);
+                int r0 = kind == "rev" ? i % 3 : rng2.Below(3);
+                pm.AppendTriangle(map[t[r0]], map[t[(r0 + 1) % 3]], map[t[(r0 + 2) % 3]]);
+            }
+            var ph = new Dictionary<int, Vector3d>();
+            foreach (var kv in h) ph[map[kv.Key]] = kv.Value;
+            var info = Run(pm, ph, false, null);
+            string path = lastBiharmonicPath;
+            row["bh_" + kind + "_path"] = path; row["bh_" + kind + "_status"] = info.status;
+            bool sameRoute = path == basePath && info.status == baseStatus;
+            bool bits = baseResult != null && info.mesh != null;
+            if (bits) foreach (int v in vids) {
+                Vector3d a = baseResult.GetVertex(v), b = info.mesh.GetVertex(map[v]);
+                if (BitConverter.DoubleToInt64Bits(a.x) != BitConverter.DoubleToInt64Bits(b.x) || BitConverter.DoubleToInt64Bits(a.y) != BitConverter.DoubleToInt64Bits(b.y) || BitConverter.DoubleToInt64Bits(a.z) != BitConverter.DoubleToInt64Bits(b.z)) { bits = false; break; }
+            }
+            row["bh_" + kind + "_same_route"] = sameRoute; row["bh_" + kind + "_bits_equal"] = bits;
+        }
+    }
+
     static (string status, DMesh3 mesh, double energy, int iterations) Run(DMesh3 mesh, Dictionary<int, Vector3d> h, bool arap, int? maxIter)
     {
         var sw = Stopwatch.StartNew();
@@ -342,6 +388,7 @@ static partial class Program
             var d = new BiharmonicMeshDeformer(mesh);
             var r = d.Compute(h);
             row["ms_biharmonic"] = sw.ElapsedMilliseconds;
+            lastBiharmonicPath = d.LastSolvePath.ToString();
             return (r.Status.ToString(), r.Mesh, double.NaN, r.Iterations);
         }
     }
@@ -424,7 +471,11 @@ static partial class Program
             row[key + "_diam_over_diag"] = holeDiam / diag; row[key + "_loop_vertices"] = loop.VertexCount; row[key + "_removed"] = removed.Count;
             double removedArea = removed.Sum(t => mesh.GetTriArea(t));
             double meanLoopEdge = MeanLoopEdge(punched, loop);
-            foreach (string filler in new[] { "minimal", "smoothed", "liepa", "biharmonic", "auto" }) {
+            {   // (#2749: one untimed fill first, so that the guard-on fill, which runs before the guard-off one, is not charged with the JIT)
+                var w = new DMesh3(punched);
+                try { new SmoothedHoleFill(w, new MeshBoundaryLoops(w).Loops[0]) { TargetEdgeLength = meanLoopEdge }.Apply(); } catch (Exception) { }
+            }
+            foreach (string filler in new[] { "minimal", "smoothed", "smoothed0", "liepa", "biharmonic", "auto" }) {   // (smoothed0: the old behaviour, volume guard and fallback off, #2749)
                 string k = key + "_" + filler;
                 var m = new DMesh3(punched);
                 var loops = new MeshBoundaryLoops(m);
@@ -437,7 +488,8 @@ static partial class Program
                             minimalReason = f.FailureReason;
                             break;
                         }
-                        case "smoothed": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; break; }
+                        case "smoothed": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; row[k + "_guard_retried"] = f.VolumeGuardRetried; row[k + "_guard_change"] = f.VolumeChange; row[k + "_fallback"] = f.ConstrainedFallbackUsed; row[k + "_remeshed"] = f.SurroundingsRemeshed; break; }
+                        case "smoothed0": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge, KeepSurroundings = false, VolumeGuard = 0, FallBackToConstrained = false }; ok = f.Apply(); fillTris = f.FillTriangles; break; }
                         case "liepa": { var f = new LiepaHoleFill(m, lp); ok = f.Apply(); fillTris = f.FillTriangles; break; }
                         case "biharmonic": { var f = new BiharmonicHoleFill(m, lp) { MaxFillTriangles = 200000 }; ok = f.Apply(); fillTris = f.FillTriangles; if (!ok) row[k + "_reason"] = Head(f.FailureReason); break; }
                         default: { var f = new AutoHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; row[k + "_used"] = f.UsedFill; break; }
@@ -506,9 +558,13 @@ static partial class Program
                     }
                     continue;
                 }
+                {   // (#2749: the volume the fill added to the model, signed, over the cube of the hole's size; the hole was punched out of a closed model, so the original volume is the reference)
+                    double v1 = MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x, v0 = MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex).x;
+                    row[k + "_vol_change_over_diam3"] = (v1 - v0) / (holeDiam * holeDiam * holeDiam);
+                }
                 double fillArea = fillTris.Sum(t => m.GetTriArea(t));
                 // (#2749, owner OK 2026-12-17: the area of the fill is judged against the surface it replaces: the removed hole plus the triangles of the punched mesh that the filler
-                // took away with it (SmoothedHoleFill remeshes the ring around the hole unless ConstrainToHoleInterior is set; against the removed area alone every small hole "blew up", about 10x at 20 triangles).
+                // took away with it (SmoothedHoleFill with KeepSurroundings = false remeshes the ring around the hole; against the removed area alone every small hole "blew up", about 10x at 20 triangles).
                 // The raw ratio stays in the row as _area_ratio_raw)
                 double replacedOld = 0;
                 {

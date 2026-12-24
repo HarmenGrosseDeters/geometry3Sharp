@@ -204,6 +204,12 @@ class DriftReferenceTests(unittest.TestCase):
             ('MeshRoundingRepair.cs', 'if (u == w || pu == Mesh.GetVertex(u)', 'if (pu == Mesh.GetVertex(u)'),
             ('MeshRoundingRepair.cs', 'set_vertex(w, pw);\n            foreach (int t in removed)', 'set_vertex(w, pw + Vector3d.One);\n            foreach (int t in removed)'),
             ('MeshRoundingRepair.cs', 'removed.Add(tT); removed.Add(tU);', 'removed.Add(tT); removed.Add(tU); movedV2 = c; movedPos2 = pa;'),
+            # the conflict stage (search_conflicts, star_crossings): a partner moved by more than its room, a position written by the search, a
+            # count that keeps its proposal on a path, or lists an edit's triangles
+            ('MeshRoundingRepair.cs', 'double rw = room_at(w);\n                    if (!(rw > 0))', 'double rw = 2 * room_at(w);\n                    if (!(rw > 0))'),
+            ('MeshRoundingRepair.cs', 'ConflictMoves++;\n', 'ConflictMoves++; set_vertex(u, cu);\n'),
+            ('MeshRoundingRepair.cs', 'if (result.Count > most) {\n                        ok = false;', 'if (result.Count > most) {\n                        return false;'),
+            ('MeshRoundingRepair.cs', 'result.Add(LockedKey(x, star[i]));', 'result.Add(LockedKey(x, star[i])); removed.Add(x);'),
             # the bookkeeping around the rule
             ('MeshRoundingRepair.cs', 'if (within_bound(proposed_drift(step), bound) == false)', 'if (within_bound(proposed_drift(0), bound) == false)'),
             ('MeshRoundingRepair.cs', 'if (stopped)\n                return false;\n            begin_edit();\n            foreach (int t in Mesh.VtxTrianglesItr(v)) {',
@@ -224,9 +230,52 @@ class DriftReferenceTests(unittest.TestCase):
             # the component records (#1488): a write among them
             ('MeshRoundingRepair.cs', '                r.Volume = v6 / 6; r.Area = a2 / 2; r.Diagonal = box.DiagonalLength;',
              '                r.Volume = v6 / 6; r.Area = a2 / 2; r.Diagonal = box.DiagonalLength; Mesh.SetVertex(0, o);'),
-            ('MeshRoundingRepair.cs', 'return MeshMeasurements.VolumeArea(Mesh, Mesh.TriangleIndices(), (v) => Mesh.GetVertex(v) - c).x;',
-             'Mesh.SetVertex(0, c); return MeshMeasurements.VolumeArea(Mesh, Mesh.TriangleIndices(), (v) => Mesh.GetVertex(v) - c).x;'),
+            ('MeshRoundingRepair.cs', '                sum += n.x * (tmp0 + v2.x);', '                sum += n.x * (tmp0 + v2.x); Mesh.SetTriangle(t, tri);'),
+            ('MeshRoundingRepair.cs', 'VolumeBefore = signed_volume(centre);\n            ComponentsBefore = null;',
+             'VolumeBefore = 0;\n            ComponentsBefore = null;'),
+            # the merge of a zero-length edge (#3250): no charge for the removed pair, a pair with one edge taken as kept, any short edge
+            ('MeshRoundingRepair.cs', 'improves(0, uncovered, true)', 'improves(0, 0, true)'),
+            ('MeshRoundingRepair.cs', 'added_has_edge(b, x), added_has_edge(b, y)));', 'true, true));'),
+            # (the proof needs the whole method: no charge for a segment of the edge's own triangles, the link test or the last triangle's test dropped, a pair
+            # that is not at b, a pair that is not listed as removed, a smaller bound, an edge that is always kept)
+            ('MeshRoundingRepair.cs', 'if (inPair == false && added_has_edge(b, x) == false)', 'if (false)'),
+            ('MeshRoundingRepair.cs', 'if (ok && steps != links) ok = false;', ''),
+            ('MeshRoundingRepair.cs', 'if (added.Count == 0) return false;', ''),
+            ('MeshRoundingRepair.cs', 'if (tv.a == b || tv.b == b || tv.c == b) { dead[i] = true; existingDead.Add(t); break; }', '{ dead[i] = true; existingDead.Add(t); break; }'),
+            ('MeshRoundingRepair.cs', 'foreach (int t in existingDead) removed.Add(t);', ''),
+            ('MeshRoundingRepair.cs', '0.5 * x.Distance(y)', '0.25 * x.Distance(y)'),
+            ('MeshRoundingRepair.cs', 'double d = Math.Max(b.Distance(x), b.Distance(y));', 'double d = Math.Min(b.Distance(x), b.Distance(y));'),
+            ('MeshRoundingRepair.cs', '            foreach (Index3i t in added)\n                if ((t.a == u', '            return true;\n            foreach (Index3i t in added)\n                if ((t.a == u'),
+            ('MeshRoundingRepair.cs', '{ return p == pb && pa == p; }', '{ return p == pb; }'),
+            ('MeshRoundingRepair.cs', '|| Mesh.GetVertex(c) != Mesh.GetVertex(d))', ')'),      # a folded pair whose third corners are apart
+            # a new edit, or another bound of a known one
+            ('MeshRoundingRepair.cs', 'improves(0, 2 * w, true)', 'improves(0, w, true)'),
+            ('MeshRoundingRepair.cs', 'double surface = Math.Min(crossing, general);', 'double surface = 0.5 * Math.Min(crossing, general);'),
+            # an accept before the drift check, the partner lists that write a record, a restore that a path misses, a test hook that keeps its proposal
+            ('MeshRoundingRepair.cs', 'lastEvalCached = false;\n            rejectedBy = RejectNoGain;', 'lastEvalCached = false;\n            rejectedBy = RejectNoGain; if (removesContact) return true;'),
+            ('MeshRoundingRepair.cs', 'partners.Remove(r);\n            }', 'partners.Remove(r); refCarry[r] = 0;\n            }'),
+            ('MeshRoundingRepair.cs', 'movedV = movedV2 = -1;\n            rebuild_dirty_tree();', 'movedV = movedV2 = -1; if (check) return;\n            rebuild_dirty_tree();'),
+            ('MeshRoundingRepair.cs', '            } finally {\n                movedV = sv; movedPos = sp;\n            }', '            } finally {\n                movedPos = sp; movedV = sv;\n            }'),
             ('MeshRoundingRepair.cs', '                VolumeAfter = signed_volume(centre);', '                apply(); VolumeAfter = signed_volume(centre);'),
+            # the refusal of a jump over a part (#3463): it accepts an edit the core refused, moves a vertex, forgets the moved one, lists triangles, or leaves its own edit
+            ('MeshRoundingRepair.cs', 'rejectedBy = RejectNewDefect;\n                accepted = false;\n            }\n            // (diagnostics',
+             'rejectedBy = RejectNewDefect;\n                accepted = false;\n            } else accepted = true;\n            // (diagnostics'),
+            ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); set_vertex(0, movedPos);'),
+            ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); refCarry[0] = 0;'),
+            ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); movedPos2 = movedPos;'),
+            ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); removed.Clear();'),
+            ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); DMesh3 m = Mesh; m.SetVertex(0, movedPos);'),
+            ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); movedPos.x = 0;'),
+            ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); removed[0] = 0;'),
+            ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); maxLength = 1e9;'),
+            ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); apply();'),
+            ('MeshRoundingRepair.SweptParts.cs', 'movedV = saveV; movedV2 = saveV2;', 'movedV = saveV;'),
+            ('MeshRoundingRepair.SweptParts.cs', 'movedMany = null;\n            begin_edit();', 'movedMany = null;'),
+            # the positions a caller forbids (#3130): a move that is allowed skips the rest, the joint move asks for one vertex only
+            ('MeshRoundingRepair.cs', 'if (AllowedPositionF != null && AllowedPositionF(v, p) == false)\n                return false;',
+             'if (AllowedPositionF != null)\n                return AllowedPositionF(v, p);'),
+            ('MeshRoundingRepair.cs', '(AllowedPositionF(u, pu) == false || AllowedPositionF(w, pw) == false)', 'AllowedPositionF(u, pu) == false'),
+            ('MeshRoundingRepair.cs', 'AllowedPositionF(b, p) == false)\n                return false;', 'AllowedPositionF(b, p) == false)\n                set_vertex(b, p);'),
         ]
         for name, old, new in changes:
             with self.subTest(change=new):

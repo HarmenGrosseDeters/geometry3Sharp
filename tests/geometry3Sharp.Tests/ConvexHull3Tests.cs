@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using System.Threading;
 using g3;
@@ -270,6 +271,27 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void LargeCapFacets_FollowedByManySmallFacets_MergeCorrectly()
+        {
+            // Two 128-gon caps make the merge step's edge set large before the 128 small side facets.
+            const int n = 128;
+            var pts = new List<Vector3d>();
+            for (int i = 0; i < n; ++i) {
+                double t = 2.0 * Math.PI * i / n;
+                double x = Math.Round(1000.0 * Math.Cos(t)), y = Math.Round(1000.0 * Math.Sin(t));
+                pts.Add(new Vector3d(x, y, 0.0));
+                pts.Add(new Vector3d(x, y, 100.0));
+            }
+            var hull = new ConvexHull3(pts);
+            Assert.True(hull.Compute());
+            AssertValidHullOracle(hull, pts);
+            Assert.Equal(2 * n, hull.HullVertices.Length);
+            Assert.Equal(n + 2, hull.HullFacets.Length);
+            Assert.Equal(2, hull.HullFacets.Count(f => f.Length == n));
+            Assert.Equal(n, hull.HullFacets.Count(f => f.Length == 4));
+        }
+
+        [Fact]
         public void Primitives_ExactVolume_Facets_AndEulerCharacteristic()
         {
             // Cube [-1, 1]^3 -> exact volume 8/1, area 24, 6 quad facets.
@@ -287,7 +309,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new BigInteger(8), num);
             Assert.Equal(BigInteger.One, den);
             Assert.Equal(24.0, hCube.SurfaceArea, 12);
-            Assert.Equal(84, hCube.Orient3dCalls);
+            Assert.Equal(79, hCube.Orient3dCalls);
 
             // MergeCoplanarFaces = false keeps 12 triangle facets.
             var hUnmerged = new ConvexHull3(cubePts) { MergeCoplanarFaces = false };
@@ -1152,17 +1174,120 @@ namespace geometry3Sharp.Tests
             Assert.True(fresh.Compute());
             AssertExactHullEqual(fresh, h);
 
-            // Scaling series: Fibonacci spheres n = 50, 200, 800 should grow < 6x per 4x point increase.
-            long prevCalls = 0;
-            int[] sizes = new[] { 50, 200, 800 };
-            foreach (int n in sizes) {
+            // Fibonacci spheres, every point on the hull: the number of side tests grows as n log n.
+            foreach (int n in new[] { 50, 200, 800 }) {
                 var hs = new ConvexHull3(FibonacciSphere(n, 1.0)) { BuildMesh = false };
                 Assert.True(hs.Compute());
                 Assert.Equal(n, hs.HullVertices.Length);
-                if (prevCalls > 0)
-                    Assert.True(hs.Orient3dCalls < prevCalls * 6, "Orient3dCalls grew too fast: " + prevCalls + " -> " + hs.Orient3dCalls);
-                prevCalls = hs.Orient3dCalls;
+                Assert.True(hs.Orient3dCalls < 4.0 * n * Math.Log(n, 2), $"n = {n}: {hs.Orient3dCalls} calls");
             }
+        }
+
+        // Points within a few units in the last place of a tilted plane: the plane test in doubles must leave them to the exact one.
+        [Fact]
+        public void NearlyCoplanarPoints_HullContainsEveryPoint()
+        {
+            var rnd = new Random(3130);
+            for (int t = 0; t < 60; ++t) {
+                Vector3d u = new Vector3d(rnd.NextDouble(), rnd.NextDouble(), rnd.NextDouble()), v = new Vector3d(rnd.NextDouble(), -rnd.NextDouble(), rnd.NextDouble());
+                Vector3d n = u.Cross(v), shift = (t % 3) * new Vector3d(17.3, -5.1, 2.7);
+                var pts = new List<Vector3d>();
+                for (int i = 0; i < 60; ++i)
+                    pts.Add(shift + rnd.NextDouble() * u + rnd.NextDouble() * v + (t % 2) * 1e-16 * rnd.Next(-3, 4) * n);
+                pts.Add(shift + 0.4 * u + 0.4 * v + n);
+                var hull = new ConvexHull3(pts);
+                Assert.True(hull.Compute(), hull.Error);
+                AssertValidHullOracle(hull, pts);
+                foreach (double k in new[] { 1024.0, 1.0 / 1024 }) {
+                    var scaled = new ConvexHull3(pts.Select(p => k * p).ToList());
+                    Assert.True(scaled.Compute(), scaled.Error);
+                    Assert.Equal(hull.HullTriangles, scaled.HullTriangles);
+                    Assert.Equal(hull.HullVertices.Select(p => k * p), scaled.HullVertices);
+                    Assert.Equal(hull.Orient3dCalls, scaled.Orient3dCalls);
+                }
+            }
+        }
+
+        // The filtered side of a point is the exact one: general points, points within rounding of the plane, points on it, and faces
+        // so small that the products of the filter underflow.
+        [Fact]
+        public void SideOfAFace_EqualsOrient3d()
+        {
+            var rnd = new Random(64);
+            Vector3d Any() => new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5);
+            var signs = new int[3];
+            foreach (double face in new[] { 1.0, 1e-3, 1e-8, 1e-100, 1e-158, 1e-160, 1e-161, 1e-162, 1e-170 })
+                for (int t = 0; t < 300; ++t) {
+                    Vector3d a = face < 1e-20 ? Vector3d.Zero : Any(), u = face * Any(), v = face * Any();
+                    var pts = new List<Vector3d> { a, a + u, a + v };
+                    for (int i = 0; i < 6; ++i)
+                        pts.Add(a + ((rnd.NextDouble() - 0.5) * u + (rnd.NextDouble() - 0.5) * v) / (i < 3 ? face : 1.0));
+                    pts.Add(Any());
+                    // exactly on a tilted plane: x + 2y + 3z = 0, with coordinates that are small integers times a power of two
+                    double s = ExactPoint3.ScaleB(1.0, -(int)(-Math.Log(face, 2)));
+                    int first = pts.Count;
+                    for (int i = 0; i < 6; ++i)
+                        pts.Add((i < 3 ? s : 1.0) * (rnd.Next(-4, 5) * new Vector3d(2, -1, 0) + rnd.Next(-4, 5) * new Vector3d(3, 0, -1)));
+                    var kernel = new ConvexHull3.DoubleKernel(pts.ToArray(), 0, default(System.Threading.CancellationToken));
+                    foreach (int f in new[] { 0, first }) {
+                        kernel.MakePlane(f, f + 1, f + 2, out ConvexHull3.FacePlane plane);
+                        for (int p = 0; p < pts.Count; ++p) {
+                            int expected = ExactPredicates.Orient3d(pts[f], pts[f + 1], pts[f + 2], pts[p]);
+                            Assert.True(expected == kernel.Side(ref plane, f, f + 1, f + 2, p), $"face size {face}, case {t}, point {p}");
+                            signs[expected + 1]++;
+                        }
+                    }
+                }
+            Assert.All(signs, n => Assert.True(n > 5000));
+        }
+
+        // The bound of the filter as derived in CONVEX_HULL_3D.md section 4: 64 u m1 m2 E, and no filter where the products can underflow.
+        [Fact]
+        public void PlaneFilterBound_IsTheDerivedOne()
+        {
+            var pts = new[] { new Vector3d(0, 0, 0), new Vector3d(0.25, -0.5, 0.125), new Vector3d(0.0625, 0.125, -0.25), new Vector3d(0.75, 0, 0) };
+            var kernel = new ConvexHull3.DoubleKernel(pts, 0, default(System.Threading.CancellationToken));
+            kernel.MakePlane(0, 1, 2, out ConvexHull3.FacePlane plane);
+            Assert.Equal(64 * 1.1102230246251565E-16 * 0.5 * 0.25 * 0.75, plane.Bound);
+            pts[1] *= ExactPoint3.ScaleB(1.0, -500);
+            pts[2] *= ExactPoint3.ScaleB(1.0, -500);
+            kernel = new ConvexHull3.DoubleKernel(pts, 0, default(System.Threading.CancellationToken));
+            kernel.MakePlane(0, 1, 2, out plane);
+            Assert.Equal(double.PositiveInfinity, plane.Bound);
+        }
+
+        // Among equally far points the lowest index is the next apex: pinned by the triangles of a lattice without merging.
+        [Fact]
+        public void Lattice_TiesTakeTheLowestIndex()
+        {
+            var pts = new List<Vector3d>();
+            for (int i = 0; i < 64; ++i)
+                pts.Add(new Vector3d(i & 3, (i >> 2) & 3, i >> 4));
+            var hull = new ConvexHull3(pts) { BuildMesh = false, MergeCoplanarFaces = false };
+            Assert.True(hull.Compute());
+            Assert.Equal(341, hull.Orient3dCalls);
+        }
+
+        // Volume is computed on first access: the same from many threads, after a second Compute, and never a stale one.
+        [Fact]
+        public void Volume_OnFirstAccess_ThreadsAndReuse()
+        {
+            var hull = new ConvexHull3(FibonacciSphere(300, 1.0)) { BuildMesh = false };
+            Assert.Equal(0.0, hull.Volume);
+            Assert.True(hull.Compute());
+            var values = new double[16];
+            System.Threading.Tasks.Parallel.For(0, values.Length, i => values[i] = hull.Volume);
+            hull.ComputeExactVolume(out System.Numerics.BigInteger num, out System.Numerics.BigInteger den);
+            double exact = ExactPoint3.ToDouble(num, den, 0);
+            Assert.All(values, v => Assert.Equal(exact, v));
+            Assert.Equal(exact, hull.FastVolume(), 12);
+            Assert.Equal(hull.SurfaceArea, hull.FastSurfaceArea(), 12);
+            Assert.True(hull.Compute());
+            Assert.Equal(exact, hull.Volume);
+
+            var flat = new ConvexHull3(new List<Vector3d> { Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY, new Vector3d(1, 1, 0) }) { BuildMesh = false };
+            Assert.False(flat.Compute());
+            Assert.Equal(0.0, flat.Volume);
         }
 
         struct CancellingKernel : ConvexHull3.IHullKernel
@@ -1215,13 +1340,16 @@ namespace geometry3Sharp.Tests
                 return 3;
             }
 
-            public int PickFarthestPoint(int fa, int fb, int fc, List<int> outside)
+            public void MakePlane(int a, int b, int c, out ConvexHull3.FacePlane plane) { plane = default(ConvexHull3.FacePlane); }
+
+            public int Side(ref ConvexHull3.FacePlane plane, int a, int b, int c, int p) => Orient3d(a, b, c, p);
+
+            public int PickFarthestPoint(ref ConvexHull3.FacePlane plane, int fa, int fb, int fc, int head, int[] next)
             {
                 Vector3d n = (pts[fb] - pts[fa]).Cross(pts[fc] - pts[fa]);
                 int apex = -1;
                 double bestD = -1.0;
-                for (int k = 0; k < outside.Count; ++k) {
-                    int pi = outside[k];
+                for (int pi = head; pi >= 0; pi = next[pi]) {
                     if (Orient3d(fa, fb, fc, pi) <= 0) continue;
                     double d = n.Dot(pts[pi] - pts[fa]);
                     if (d > bestD) { bestD = d; apex = pi; }

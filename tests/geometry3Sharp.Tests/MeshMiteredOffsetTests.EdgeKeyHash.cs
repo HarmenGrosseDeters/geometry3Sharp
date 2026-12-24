@@ -239,9 +239,10 @@ namespace geometry3Sharp.Tests
         {
             string root = RepoRoot();
             Assert.NotNull(root);
-            string path = Path.Combine(root, "mesh_ops", "MeshMiteredOffset.cs");
-            Assert.True(File.Exists(path));
-            string text = File.ReadAllText(path);
+            string[] paths = Directory.GetFiles(Path.Combine(root, "mesh_ops"), "MeshMiteredOffset*.cs");   // (the class is split into several files)
+            Assert.True(paths.Length > 1);
+            Array.Sort(paths, StringComparer.Ordinal);
+            string text = string.Join("\n", Array.ConvertAll(paths, File.ReadAllText));
 
             var missing = new List<string>();
             int total = 0;
@@ -274,8 +275,8 @@ namespace geometry3Sharp.Tests
                 if (!args.Contains("PairKeys.Comparer") && !args.Contains("EdgeKeyComparer.Instance"))
                     missing.Add(text.Substring(m.Index, i - m.Index));
             }
-            Assert.True(total >= 14, "expected at least 14 long-keyed collections in MeshMiteredOffset.cs, found " + total);
-            Assert.True(missing.Count == 0, "default-hashed long collections in MeshMiteredOffset.cs: " + string.Join("; ", missing));
+            Assert.True(total >= 14, "expected at least 14 long-keyed collections in MeshMiteredOffset*.cs, found " + total);
+            Assert.True(missing.Count == 0, "default-hashed long collections in MeshMiteredOffset*.cs: " + string.Join("; ", missing));
         }
     }
 }

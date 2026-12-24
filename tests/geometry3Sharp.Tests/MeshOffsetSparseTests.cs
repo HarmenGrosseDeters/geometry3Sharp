@@ -11,8 +11,12 @@ namespace geometry3Sharp.Tests
     /// for bit wherever both run (forced here with MeshOffset.ForceSparseForTests), in every similarity frame, serial and parallel, and it
     /// is bounded by MaxStoredNodes (the dense limit MaxGridNodes only chooses the path).
     /// </summary>
-    public class MeshOffsetSparseTests
+    public class MeshOffsetSparseTests : IDisposable
     {
+        // (tests of what the grids decide switch off the proof on cubes, which would give Empty before them: MeshOffsetEmptyProofTests)
+        static void GridsAlone() { MeshOffset.SkipCubeProofForTests = true; }
+        public void Dispose() { MeshOffset.SkipCubeProofForTests = false; MeshOffset.PreferSparseNodes = 0; }
+
         static DMesh3 Box() => DegenerateFamilies.Box(new Vector3d(0, 0, 0), new Vector3d(1, 0.7, 0.5));
 
         static DMesh3 Hollow()
@@ -470,6 +474,138 @@ namespace geometry3Sharp.Tests
             Assert.False(MeshOffset.ChildrenArrayTooLarge(0));
         }
 
+        // a dense grid of many nodes runs on the sparse grid (#3201): the result of the dense grid, twice on one instance, serial and parallel
+        [Theory]
+        [InlineData("box", 0.2, 0.25)]
+        [InlineData("box", -0.2, 0.25)]
+        [InlineData("sphere", -0.2, 0.25)]
+        [InlineData("hollow", 0.2, 0.5)]
+        [InlineData("hollow", -0.2, 0.5)]
+        public void LargeDenseGrid_RunsOnTheSparseGrid_WithTheSameResult(string shape, double d, double rc)
+        {
+            DMesh3 m = Shape(shape);
+            MeshOffset dense = Run(m, d, rc, false);
+            Assert.False(dense.UsedSparseGrid);
+            Assert.Equal(MeshOffset.Status.Success, dense.ResultStatus);
+            MeshOffset.PreferSparseNodes = 1;
+            foreach (bool parallel in new[] { false, true }) {
+                MeshOffset o = Run(m, d, rc, false, parallel);
+                for (int twice = 0; twice < 2; ++twice) {
+                    Assert.True(o.UsedSparseGrid);
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result) ?? "");
+                    AssertSame(dense, o);
+                    if (twice == 0) o.Compute();
+                }
+            }
+        }
+
+        // the limit is on the nodes of the dense grid, which fits: 4 million by default
+        [Fact]
+        public void LargeDenseGrid_TheLimitIsFourMillionNodes()
+        {
+            Assert.Equal(4000000, MeshOffset.PreferSparseNodes);
+            DMesh3 m = Box();
+            MeshOffset dense = RunKeeping(m, 0.2, 0.25, false);
+            Vector3i n = dense.FieldDimsForTests;
+            long nodes = (long)n.x * n.y * n.z;
+            MeshOffset.PreferSparseNodes = nodes;
+            Assert.False(Run(m, 0.2, 0.25, false).UsedSparseGrid);
+            MeshOffset.PreferSparseNodes = nodes - 1;
+            Assert.True(Run(m, 0.2, 0.25, false).UsedSparseGrid);
+        }
+
+        [Fact]
+        public void LargeDenseGrid_OnTheSparseGrid_IsScaleInvariant()
+        {
+            MeshOffset.PreferSparseNodes = 1;
+            MeshOffset at1 = Run(Box(), -0.2, 0.25, false);
+            foreach (Similarity sim in Similarity.All()) {
+                DMesh3 m = Invariance.Transformed(Box(), sim);
+                MeshOffset.PreferSparseNodes = long.MaxValue;
+                MeshOffset dense = Run(m, sim.ApplyLength(-0.2), 0.25, false);
+                MeshOffset.PreferSparseNodes = 1;
+                MeshOffset sparse = Run(m, sim.ApplyLength(-0.2), 0.25, false);
+                Assert.False(dense.UsedSparseGrid, sim.Name);
+                Assert.True(sparse.UsedSparseGrid, sim.Name);
+                Assert.True(sparse.ResultStatus == MeshOffset.Status.Success, sim.Name);
+                AssertSame(dense, sparse);
+                if (sim.IsExact) Assert.Equal("", Invariance.Difference(at1.Result, Invariance.MappedBack(sparse.Result, sim)));
+            }
+        }
+
+        // more stored nodes than MaxStoredNodes: the dense grid runs, as without the preference (not GridTooLarge)
+        [Fact]
+        public void LargeDenseGrid_WhoseBandIsTooLarge_RunsDense()
+        {
+            DMesh3 m = Box();
+            MeshOffset dense = Run(m, 0.2, 0.25, false, true, o => o.MaxStoredNodes = 100);
+            MeshOffset.PreferSparseNodes = 1;
+            MeshOffset o1 = Run(m, 0.2, 0.25, false, true, o => o.MaxStoredNodes = 100);
+            Assert.False(o1.UsedSparseGrid);
+            Assert.Equal(MeshOffset.Status.Success, o1.ResultStatus);
+            AssertSame(dense, o1);
+        }
+
+        // insets that leave little or nothing, with the grids alone and all their next steps (halving, retry, none): the verdict, the cell and the reports
+        // of the dense grid. The box is 0.5 thin, so 0.25 is the depth where nothing is left
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void LargeDenseGrid_NothingFound_KeepsTheVerdictOfTheDenseGrid(bool retry)
+        {
+            GridsAlone();
+            DMesh3 m = Box();
+            var seen = new HashSet<MeshOffset.Status>();
+            foreach (double d in new[] { -0.235, -0.248, -0.2525, -0.255, -0.26, -0.27, -0.28, -0.29, -0.3, -0.35 })
+                foreach (int halvings in new[] { 0, 1, -1 }) {         // (-1: one halving, with less room than the grid that found nothing stores)
+                    Action<MeshOffset> set = o => { o.MaxCellRefinements = Math.Abs(halvings); o.RetryAtSuggestedCell = retry; if (halvings < 0) o.MaxRefinementNodes = 300; };
+                    MeshOffset.PreferSparseNodes = long.MaxValue;
+                    MeshOffset dense = Run(m, d, 0.25, false, true, set);
+                    MeshOffset.PreferSparseNodes = 1;
+                    MeshOffset sparse = Run(m, d, 0.25, false, true, set);
+                    string at = d + " " + halvings;
+                    Assert.True(dense.ResultStatus == sparse.ResultStatus, at + ": " + dense.ResultStatus + ", " + sparse.ResultStatus);
+                    AssertSame(dense, sparse);
+                    Assert.True(dense.SuggestedCellSize == sparse.SuggestedCellSize && dense.RetriedAtSuggestedCell == sparse.RetriedAtSuggestedCell
+                                && dense.RefinementLimited == sparse.RefinementLimited, at);
+                    seen.Add(dense.ResultStatus);
+                }
+            Assert.Contains(MeshOffset.Status.Empty, seen);
+            Assert.Contains(MeshOffset.Status.NotResolved, seen);
+            Assert.Contains(MeshOffset.Status.Success, seen);
+        }
+
+        // a halving that does not fit: the report names the grid that ran before it
+        [Fact]
+        public void LargeDenseGrid_TheHalvingDoesNotFit_ReportsTheSparseGridThatRan()
+        {
+            GridsAlone();
+            Action<MeshOffset> set = o => { o.MaxCellRefinements = 1; o.RetryAtSuggestedCell = false; o.MaxRefinementNodes = 1; };
+            MeshOffset dense = Run(Box(), -0.2525, 0.25, false, true, set);
+            MeshOffset.PreferSparseNodes = 1;
+            MeshOffset sparse = Run(Box(), -0.2525, 0.25, false, true, set);
+            Assert.Equal(MeshOffset.Status.NotResolved, dense.ResultStatus);
+            AssertSame(dense, sparse);
+            Assert.True(dense.RefinementLimited && sparse.RefinementLimited);
+            Assert.False(dense.UsedSparseGrid);
+            Assert.True(sparse.UsedSparseGrid);
+            Assert.True(sparse.SparseStoredNodes > 0);
+        }
+
+        // the halving is chosen as for the dense grid, not by the nodes that the sparse one stored: with these limits it would be left out, and the cell stay twice as large
+        [Fact]
+        public void LargeDenseGrid_NothingFound_HalvesAsTheDenseGrid()
+        {
+            GridsAlone();
+            Action<MeshOffset> set = o => { o.MaxCellRefinements = 1; o.RetryAtSuggestedCell = false; o.MaxRefinementNodes = 800; };
+            MeshOffset dense = Run(Box(), -0.248, 0.5, false, true, set);
+            MeshOffset.PreferSparseNodes = 1;
+            MeshOffset sparse = Run(Box(), -0.248, 0.5, false, true, set);
+            Assert.Equal(0.25 * 0.248, dense.UsedCellSize, 12);
+            AssertSame(dense, sparse);
+            Assert.Equal(dense.RefinementLimited, sparse.RefinementLimited);
+        }
+
         // the reports of a run do not outlive it: a sparse run, then a dense one on the same instance
         [Fact]
         public void UsedSparseGrid_IsReset_OnReuse()
@@ -535,7 +671,6 @@ namespace geometry3Sharp.Tests
         {
             MeshOffset r = Run(Box(), -0.235, 0.25, false, true, o => o.MaxRefinementNodes = 20000);
             Assert.True(r.RetriedAtSuggestedCell);
-            Assert.False(r.UsedSparseGrid);
             Assert.Equal(MeshOffset.Status.Success, r.ResultStatus);
             var byHand = new MeshOffset(Box(), -0.235) { CellSize = r.UsedCellSize, MaxCellRefinements = 0, RetryAtSuggestedCell = false };
             byHand.Compute();
@@ -708,6 +843,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void RetryOverTheDenseLimit_RunsOnTheSparseGrid()
         {
+            GridsAlone();
             DMesh3 m = Box();
             double d = -0.2525;
             MeshOffset retry = Run(m, d, 0.25, false, true, o => { o.MaxCellRefinements = 0; o.MaxGridNodes = 50000; });
@@ -719,6 +855,115 @@ namespace geometry3Sharp.Tests
             Assert.False(byHand.UsedSparseGrid);
             Assert.Equal(byHand.ResultStatus, retry.ResultStatus);
             if (byHand.Result != null) Assert.Equal("", Invariance.Difference(byHand.Result, retry.Result));
+        }
+
+        // where the dense retry at the suggested cell runs instead of a sparse halving, that halving is tried for the emptiness proof
+        // alone (#3147). The box is 0.5 thin: an inset of 0.28 is proven to remove it at half the cell, not at the first
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void EmptyProvenAtHalfTheCell_RunsNoRetry(bool parallel)
+        {
+            GridsAlone();
+            var o = new MeshOffset(Box(), -0.28) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000, UseParallel = parallel };
+            for (int twice = 0; twice < 2; ++twice) {
+                Assert.False(o.Compute());
+                Assert.Equal(MeshOffset.Status.Empty, o.ResultStatus);
+                Assert.False(o.RetriedAtSuggestedCell);
+                Assert.True(o.UsedSparseGrid);
+                Assert.Equal(0.5 * 0.25 * 0.28, o.UsedCellSize, 12);
+            }
+        }
+
+        // not proven at half the cell (a part is left, or nothing is decided): the retry runs at a quarter, as without the try
+        [Theory]
+        [InlineData(-0.235, true)]
+        [InlineData(-0.255, false)]
+        public void NotProvenAtHalfTheCell_TheRetryRunsAsBefore(double d, bool found)
+        {
+            GridsAlone();
+            var o = new MeshOffset(Box(), d) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000 };
+            Assert.Equal(found, o.Compute());
+            Assert.Equal(found ? MeshOffset.Status.Success : MeshOffset.Status.NotResolved, o.ResultStatus);
+            Assert.True(o.RetriedAtSuggestedCell);
+            Assert.Equal(0.25 * 0.25 * -d, o.UsedCellSize, 12);
+        }
+
+        // a proof grid over its limit, or no halving allowed: no proof, the retry decides (a grid that is too large has no
+        // distances and must not count as empty)
+        [Theory]
+        [InlineData(-0.235, 200, 2, MeshOffset.Status.Success)]
+        [InlineData(-0.28, 8, 2, MeshOffset.Status.Empty)]
+        [InlineData(-0.28, 20000, 0, MeshOffset.Status.Empty)]
+        public void NoProofWithinTheLimits_TheRetryRuns(double d, int maxRefinementNodes, int maxCellRefinements, MeshOffset.Status expected)
+        {
+            GridsAlone();
+            var o = new MeshOffset(Box(), d) { RelativeCellSize = 0.25, MaxRefinementNodes = maxRefinementNodes, MaxCellRefinements = maxCellRefinements };
+            o.Compute();
+            Assert.Equal(expected, o.ResultStatus);
+            Assert.True(o.RetriedAtSuggestedCell);
+        }
+
+        // a cancel request that is seen once only (also one seen by the proof grid alone) ends in Cancelled
+        [Fact]
+        public void EmptyProof_CancelledOnce_IsCancelled()
+        {
+            GridsAlone();
+            int calls = 0;
+            var o = new MeshOffset(Box(), -0.28) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000, UseParallel = false };
+            o.CancelF = () => { ++calls; return false; };
+            o.Compute();
+            int total = calls;
+            Assert.True(total > 3);
+            for (int at = 1; at <= total; ++at) {
+                int n = 0;
+                o.CancelF = () => ++n == at;
+                Assert.False(o.Compute());
+                Assert.True(o.ResultStatus == MeshOffset.Status.Cancelled, "cancel at call " + at + " of " + total + ": " + o.ResultStatus);
+            }
+        }
+
+        [Fact]
+        public void EmptyProof_Similarities_AndSerialEqualsParallel()
+        {
+            DMesh3 m = Box();
+            const double d = -0.28;
+            var r0 = new MeshOffset(m, d) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000 };
+            r0.Compute();
+            foreach (Similarity sim in Similarity.All()) {
+                DMesh3 t = Invariance.Transformed(m, sim);
+                var par = new MeshOffset(t, sim.ApplyLength(d)) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000 };
+                var ser = new MeshOffset(t, sim.ApplyLength(d)) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000, UseParallel = false };
+                par.Compute(); ser.Compute();
+                Assert.Equal(MeshOffset.Status.Empty, par.ResultStatus);
+                Assert.Equal(par.ResultStatus, ser.ResultStatus);
+                Assert.Equal(par.UsedCellSize, ser.UsedCellSize);
+                Assert.Equal(par.SparseStoredNodes, ser.SparseStoredNodes);
+                if (sim.IsExact) {
+                    Assert.Equal(r0.RetriedAtSuggestedCell, par.RetriedAtSuggestedCell);
+                    Assert.Equal(r0.UsedCellSize, par.UsedCellSize / sim.Scale);
+                    Assert.Equal(r0.SparseStoredNodes, par.SparseStoredNodes);
+                }
+            }
+        }
+
+        // insets just inside the largest inscribed radius: a part is left, so the proof grid must not call them Empty (the margin of
+        // the proof, and the recentred frame of an input far from the origin)
+        [Fact]
+        public void EmptyProof_JustInsideTheRadius_IsNotEmpty()
+        {
+            var o = new MeshOffset(CurvedSolids.Sphere(0.5, Vector3d.Zero, 7), -0.4879010187764191) { RelativeCellSize = 0.387, MaxRefinementNodes = 7841 };
+            o.Compute();
+            Assert.NotEqual(MeshOffset.Status.Empty, o.ResultStatus);
+        }
+
+        [Fact]
+        public void EmptyProof_FarFromTheOrigin_KeepsAPartThatIsLeft()
+        {
+            DMesh3 m = DegenerateFamilies.Box(new Vector3d(500000.25, 5700000.5, 100), new Vector3d(500001.25, 5700001.2, 100.5));
+            var o = new MeshOffset(m, -0.235) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000 };
+            Assert.True(o.Compute(), o.ResultStatus.ToString());
+            Assert.True(o.Result.IsClosed() && o.Result.TriangleCount > 0);
         }
     }
 }

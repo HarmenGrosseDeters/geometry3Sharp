@@ -57,7 +57,7 @@ namespace LigniteDesktop
         public int OneSidedWalls;
         /// <summary> chunks whose result has triangles below 1e-12 of the squared chunk diagonal (exact slivers; not a defect, counted) </summary>
         public int ChunksWithTinyTriangles;
-        /// <summary> volume booked to the material classes (and so to the belts): per 1 m2 column, the solid before minus after; includes undercuts below the top </summary>
+        /// <summary> volume booked to the material classes (and so to the belts): the exact volume of every changed chunk, split over the classes along sample columns (#3415); includes undercuts below the top </summary>
         public double BookedM3;
         /// <summary> cut parameters (as passed to <see cref="DgmTileStore.Carve"/>), so a log can be replayed </summary>
         public double Px, Py, Axis, Lo, Hi, RIn, ROut, FloorZ, Window, TanBatter;
@@ -99,6 +99,23 @@ namespace LigniteDesktop
     public sealed class ExactDigWorld
     {
         public static int ChunkCells = 16;
+
+        /// <summary>
+        /// MEASUREMENT ONLY (benchmarks/TerrainDigBenchmark `--certify-chunks`, issue 2751, step 1a): hand the chunk operand of every cut to the Boolean as certified free of self-intersections,
+        /// so that the arrangement skips the self-pair search of that operand (`ExactMeshBoolean.CertifiedInputs`, internal, set by reflection). A chunk is the result of the earlier cuts
+        /// and is not certified by the library; the run compares the cut log with the default arm bit for bit, and counts the skipped self-joins. Off by default; never set by the demo
+        /// </summary>
+        public static bool MeasureCertifiedChunks;
+        static long selfJoinsSkipped;
+        /// <summary> the self-joins the arrangements skipped since the start (`Counts[self_join_skipped]`), for the benchmark's report </summary>
+        public static long SelfJoinsSkipped { get { return System.Threading.Interlocked.Read(ref selfJoinsSkipped); } }
+
+        static void CertifyFirstInput(ExactMeshBoolean op)
+        {
+            var field = typeof(ExactMeshBoolean).GetField("CertifiedInputs", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            if (field == null) throw new InvalidOperationException("ExactMeshBoolean.CertifiedInputs not found");
+            field.SetValue(op, new[] { true, false });
+        }
         /// <summary> tests only: called with ("result", cx, cy, mesh) for every changed chunk right after the Booleans, and ("extra", cx, cy, mesh) for a
         /// neighbour outside the cut before its repair, so a test can break one and see the cut fall back </summary>
         internal Action<string, int, int, DMesh3> TestHook;   // measured on the Hambach replay (benchmarks/TerrainDigBenchmark): 64 m 125 ms, 32 m 65 ms, 16 m 42 ms, 8 m 38 ms mean per cut
@@ -606,11 +623,155 @@ namespace LigniteDesktop
             return len;
         }
 
+        /// <summary> adds the intervals of the column that are inside the solid before the cut and not inside it after (hits sorted, an even number) </summary>
+        static void AddRemoved(List<(double x, double y, double zTop, double zBot)> rem, double x, double y, List<double> hOld, List<double> hNew)
+        {
+            for (int a = 0; a + 1 < hOld.Count; a += 2) {
+                double hi = hOld[a + 1], cur = hOld[a];
+                for (int b = 0; b + 1 < hNew.Count && cur < hi; b += 2) {
+                    double nlo = hNew[b], nhi = hNew[b + 1];
+                    if (nhi <= cur) continue;
+                    if (Math.Min(nlo, hi) - cur >= 1e-9) rem.Add((x, y, Math.Min(nlo, hi), cur));
+                    cur = Math.Max(cur, nhi);
+                }
+                if (hi - cur >= 1e-9) rem.Add((x, y, hi, cur));
+            }
+        }
+
+        /// <summary> removed volume of a chunk (m3) that is the rounding noise of its two volume sums: nothing is booked </summary>
+        const double VolumeNoiseM3 = 1e-5;
+
+        /// <summary>
+        /// The columns that book the volume <paramref name="exactM3"/> which a cut removed from one chunk, and the plan area each of them stands for: columns times area is exactly that volume.
+        /// One column per 1 m cell (<paramref name="coarse"/>) shows which layers were cut, but a sheet of ground thinner than a cell can lie between all columns or fill too many of them
+        /// (#3415). If the columns alone are off by more than a factor of 1.5, the volume is split by height instead: in every tile of <see cref="ProfileTileM"/> the exact volume of every step of
+        /// <see cref="ProfileStepM"/> is booked in that step, at the x and y of the centroid of the tile's part. No sheet is too thin for that, at any angle; what it leaves out is the dip of the
+        /// layers across a tile.
+        /// </summary>
+        internal static (List<(double x, double y, double zTop, double zBot)> columns, double areaM2) RemovedColumns(DMesh3 before, DMesh3 after,
+            List<(double x, double y, double zTop, double zBot)> coarse, double exactM3)
+        {
+            if (!(exactM3 > VolumeNoiseM3)) return (new List<(double, double, double, double)>(), 0);
+            static double Length(List<(double x, double y, double zTop, double zBot)> l) { double s = 0; foreach (var c in l) s += c.zTop - c.zBot; return s; }
+            double sampled = Length(coarse);
+            if (sampled <= 1.5 * exactM3 && exactM3 <= 1.5 * sampled) return (coarse, exactM3 / sampled);
+
+            AxisAlignedBox3d box = before.CachedBounds;
+            var o = new Vector3d(box.Min.x, box.Min.y, Math.Floor(box.Min.z / ProfileStepM) * ProfileStepM);
+            int nx = Math.Max(1, (int)Math.Ceiling(box.Width / ProfileTileM)), ny = Math.Max(1, (int)Math.Ceiling(box.Height / ProfileTileM)), steps = (int)Math.Ceiling((box.Max.z - o.z) / ProfileStepM) + 1;
+            var (removed, moment) = VolumeAbove(before, o, nx, ny, steps);
+            var (now, momentNow) = VolumeAbove(after, o, nx, ny, steps);
+            double most = 0;
+            for (int tile = 0; tile < nx * ny; ++tile) {
+                moment[tile] -= momentNow[tile];
+                for (int k = 0, q = tile * steps; k < steps; ++k, ++q) {
+                    removed[q] -= now[q];
+                    if (k > 0) most = Math.Max(most, removed[q - 1] -= removed[q]);     // (removed within step k - 1; nothing is above the last height)
+                }
+            }
+            // (all columns stand for the same area: a step with less volume gets a shorter one, in its middle)
+            var profile = new List<(double, double, double, double)>();
+            for (int tile = 0; tile < nx * ny; ++tile) {
+                double volume = 0;
+                for (int k = 0; k < steps; ++k) volume += removed[tile * steps + k];
+                if (!(volume > 1e-9)) continue;     // (rounding)
+                double x0 = tile % nx * ProfileTileM, y0 = tile / nx * ProfileTileM;
+                double x = o.x + Math.Clamp(moment[tile].x / volume, x0, x0 + ProfileTileM), y = o.y + Math.Clamp(moment[tile].y / volume, y0, y0 + ProfileTileM);
+                for (int k = 0; k < steps; ++k) {
+                    double v = removed[tile * steps + k];
+                    if (!(v > 1e-9)) continue;
+                    double middle = o.z + (k + 0.5) * ProfileStepM, half = 0.5 * ProfileStepM * v / most;
+                    profile.Add((x, y, middle + half, middle - half));
+                }
+            }
+            return profile.Count == 0 ? (profile, 0) : (profile, exactM3 / Length(profile));
+        }
+
+        /// <summary> height (m) of the steps in which <see cref="RemovedColumns"/> splits a thin piece: a layer border inside a step is off by less than that </summary>
+        internal const double ProfileStepM = 0.25;
+        /// <summary> side (m) of the tiles in which <see cref="RemovedColumns"/> splits a thin piece: the layers are read once per tile, at the centroid of its part </summary>
+        internal const double ProfileTileM = 4;
+
+        /// <summary>
+        /// The volume of a closed solid above each of the heights o.z + k * <see cref="ProfileStepM"/> in each of nx by ny tiles of <see cref="ProfileTileM"/> from o on (above[tile * count + k]; the
+        /// border tiles reach on outwards), and per tile the integrals of x and y (from o) over its part above o.z. Sums over the triangles, cut at the tile borders, of the integral of
+        /// max(z - height, 0) over their plan area (signed, up is positive): linear in the surface, so ground that a cut left alone cancels, also where its triangles changed; vertical triangles have
+        /// no plan area.
+        /// </summary>
+        internal static (double[] above, Vector2d[] moment) VolumeAbove(DMesh3 mesh, Vector3d o, int nx, int ny, int count)
+        {
+            var above = new double[nx * ny * count];
+            var area = new double[nx * ny * count];       // (of the triangles wholly above the height; and area times mean height)
+            var lift = new double[nx * ny * count];
+            var moment = new Vector2d[nx * ny];
+            void Add(int tile, Vector3d p, Vector3d q, Vector3d r) {
+                double s = 0.5 * ((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x));
+                if (s == 0) return;
+                double a = p.z, b = q.z, c = r.z, sum = a + b + c, mean = sum / 3;
+                moment[tile] += s / 12 * new Vector2d((p.x + q.x + r.x) * sum + p.x * a + q.x * b + r.x * c, (p.y + q.y + r.y) * sum + p.y * a + q.y * b + r.y * c);
+                if (a > b) (a, b) = (b, a);
+                if (b > c) (b, c) = (c, b);
+                if (a > b) (a, b) = (b, a);
+                int first = tile * count, k = Math.Min(count - 1, (int)Math.Floor(a / ProfileStepM));
+                if (k >= 0) { area[first + k] += s; lift[first + k] += s * mean; }
+                for (k = Math.Max(k + 1, 0); k < count && k * ProfileStepM < c; ++k) {
+                    double h = k * ProfileStepM;        // (a <= h < c)
+                    above[first + k] += h >= b ? s * (c - h) * (c - h) * (c - h) / (3 * (c - a) * (c - b))
+                        : s * (mean - h + (h - a) * (h - a) * (h - a) / (3 * (b - a) * (c - a)));
+                }
+            }
+            var poly = new List<Vector3d>(8); var strip = new List<Vector3d>(8); var part = new List<Vector3d>(8);
+            foreach (int t in mesh.TriangleIndices()) {
+                Index3i f = mesh.GetTriangle(t);
+                Vector3d p = mesh.GetVertex(f.a) - o, q = mesh.GetVertex(f.b) - o, r = mesh.GetVertex(f.c) - o;
+                if ((q.x - p.x) * (r.y - p.y) == (q.y - p.y) * (r.x - p.x)) continue;
+                int Tile(double x, int n) => Math.Clamp((int)Math.Floor(x / ProfileTileM), 0, n - 1);
+                int i0 = Tile(Math.Min(p.x, Math.Min(q.x, r.x)), nx), i1 = Tile(Math.Max(p.x, Math.Max(q.x, r.x)), nx);
+                int j0 = Tile(Math.Min(p.y, Math.Min(q.y, r.y)), ny), j1 = Tile(Math.Max(p.y, Math.Max(q.y, r.y)), ny);
+                if (i0 == i1 && j0 == j1) { Add(j0 * nx + i0, p, q, r); continue; }
+                poly.Clear(); poly.Add(p); poly.Add(q); poly.Add(r);
+                for (int i = i0; i <= i1; ++i) {
+                    Clip(poly, strip, 0, i == 0 ? double.NegativeInfinity : i * ProfileTileM, i == nx - 1 ? double.PositiveInfinity : (i + 1) * ProfileTileM);
+                    for (int j = j0; j <= j1; ++j) {
+                        Clip(strip, part, 1, j == 0 ? double.NegativeInfinity : j * ProfileTileM, j == ny - 1 ? double.PositiveInfinity : (j + 1) * ProfileTileM);
+                        for (int k = 2; k < part.Count; ++k) Add(j * nx + i, part[0], part[k - 1], part[k]);
+                    }
+                }
+            }
+            for (int tile = 0; tile < nx * ny; ++tile) {
+                double areaSum = 0, liftSum = 0;
+                for (int k = count - 1; k >= 0; --k) {
+                    areaSum += area[tile * count + k]; liftSum += lift[tile * count + k];
+                    above[tile * count + k] += liftSum - areaSum * k * ProfileStepM;
+                }
+            }
+            return (above, moment);
+        }
+
+        /// <summary> the part of a convex polygon with lo &lt;= coordinate &lt;= hi (Sutherland and Hodgman) </summary>
+        static void Clip(List<Vector3d> poly, List<Vector3d> part, int axis, double lo, double hi)
+        {
+            part.Clear();
+            for (int k = 0; k < poly.Count; ++k) {
+                Vector3d a = poly[k], b = poly[(k + 1) % poly.Count];
+                double u = a[axis], w = b[axis];
+                if (u >= lo && u <= hi) part.Add(a);
+                for (int side = 0; side < 2; ++side) {
+                    double at = side == 0 == u < w ? lo : hi;       // (the borders in the order in which the edge meets them)
+                    if ((u < at && at < w) || (w < at && at < u)) {
+                        Vector3d c = a + (b - a) * ((at - u) / (w - u));
+                        c[axis] = at;
+                        part.Add(c);
+                    }
+                }
+            }
+        }
+
         /// <summary>
         /// One Boolean cut. Returns false (and changes nothing) if the cutter is empty, a chunk Boolean fails, a result is not clean or two chunks disagree on a seam
         /// (<paramref name="rec"/>.Reason tells why); otherwise the chunks and the grid view are updated, the removed material is booked to the classes,
-        /// <paramref name="touchedTiles"/> lists the tiles written and true is returned. <paramref name="bookedM3"/> is the volume booked: per sample column the length
-        /// of the solid before minus after (1 m2 columns; an undercut below the top is booked too).
+        /// <paramref name="touchedTiles"/> lists the tiles written and true is returned. <paramref name="bookedM3"/> is the volume booked: the exact volume that the
+        /// changed chunks lost (<see cref="RemovedColumns"/>; an undercut below the top is booked too).
         /// </summary>
         internal bool TryCut(double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double window, double tanBatter,
             ref DigCutRecord rec, HashSet<int> touchedTiles, out double bookedM3)
@@ -897,7 +1058,9 @@ namespace LigniteDesktop
             public Chunk[] NewChunks;
             public List<(int x, int y)>[] Owned;
             public double[][] NewTop;
+            /// <summary> per changed chunk the removed intervals of its sample columns, and the plan area (m2) that each of them stands for (<see cref="RemovedColumns"/>) </summary>
             public List<(double x, double y, double zTop, double zBot)>[] RemovedCol;
+            public double[] ColumnAreaM2;
             public Dictionary<long, Chunk> ExtraChunks;
             /// <summary> seam pairs this cut accepted as one-sided walls; entered in the world's post-hoc set only when the cut commits </summary>
             public readonly List<(bool, double, int)> OneSidedPairs = new List<(bool, double, int)>();
@@ -1026,6 +1189,20 @@ namespace LigniteDesktop
             return p;
         }
 
+        /// <summary> the pivot of a cut beside a seam plane by less than the seam snap is put on it (<see cref="SeamCoordinate"/>, #3003); only a test switches it off, to compare </summary>
+        internal bool PivotOnSeamForTests = true;
+
+        /// <summary>
+        /// The coordinate (x or y) of a cut's pivot, or that of the chunk seam plane if it lies within <see cref="SeamTwinDistance"/> of one. A flat side of the cutter that is parallel to a
+        /// seam and beside it by less than that leaves a pocket or a sheet of ground thinner than the snap of the seam vertices, and the snap presses it onto the seam as a second layer of
+        /// wall: crossings, or walls that disagree (#3003). On the plane the cut is moved by at most the snap distance, and both chunks see the same face.
+        /// </summary>
+        internal static double SeamCoordinate(double p)
+        {
+            double plane = Math.Round((p - 0.5) / ChunkCells) * ChunkCells + 0.5;
+            return Math.Abs(p - plane) <= SeamTwinDistance ? plane : p;
+        }
+
         PreparedExactCut PrepareCutCore(
             ParallelCutContext ctx,
             double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double window, double tanBatter,
@@ -1038,6 +1215,7 @@ namespace LigniteDesktop
             double lap = 0;
             void Lap(string k) { double t = sw.Elapsed.TotalMilliseconds; AddPhase(ph, k, t - lap); lap = t; }
 
+            if (PivotOnSeamForTests) { rec.Px = px = SeamCoordinate(px); rec.Py = py = SeamCoordinate(py); }
             DMesh3 cutter = BuildCutter(px, py, axis, lo, hi, rIn, rOut, floorZ, window, tanBatter, _store.ZMin);
             if (cutter == null) { rec.Reason = "empty cutter"; prep.NeedsGridFallback = true; return prep; }
             if (SignedVolume(cutter) < 0) cutter.ReverseOrientation();
@@ -1167,7 +1345,11 @@ namespace LigniteDesktop
             Parallel.For(0, work.Count, pOpts, i => {
                 try {
                     var op = new ExactMeshBoolean(chunks[i].Mesh, new DMesh3(cutter), ExactMeshBoolean.Operations.Difference) { SafeRounding = false };
+                    if (MeasureCertifiedChunks)
+                        CertifyFirstInput(op);
                     bool ok = op.Compute();
+                    if (op.Counts.TryGetValue("self_join_skipped", out long skippedJoins))
+                        System.Threading.Interlocked.Add(ref selfJoinsSkipped, skippedJoins);
                     libPhases[i] = op.PhaseMilliseconds;
                     op.Counts.TryGetValue("candidate_pairs", out pairCounts[i, 0]);
                     op.Counts.TryGetValue("intersecting_pairs", out pairCounts[i, 1]);
@@ -1263,6 +1445,7 @@ namespace LigniteDesktop
             }
             var newTop = new double[work.Count][];
             var removedCol = new List<(double x, double y, double zTop, double zBot)>[work.Count];
+            var columnArea = new double[work.Count];
             var overhangCnt = new int[work.Count];
             double zRay = _store.ZMax + 10.0;
             Parallel.For(0, work.Count, pOpts, i => {
@@ -1285,20 +1468,10 @@ namespace LigniteDesktop
                     var hNew = ColumnHits(mesh, trees[i], bx, by, zRay, scratch);
                     if (hOld.Count % 2 != 0 || hNew.Count % 2 != 0) continue;
                     if (hNew.Count > 2) ++overhangCnt[i];
-                    for (int a = 0; a + 1 < hOld.Count; a += 2) {
-                        double lo2 = hOld[a], hi2 = hOld[a + 1];
-                        double cur = lo2;
-                        for (int b = 0; b + 1 < hNew.Count && cur < hi2; b += 2) {
-                            double nlo = hNew[b], nhi = hNew[b + 1];
-                            if (nhi <= cur) continue;
-                            if (nlo > cur) rem.Add((bx, by, Math.Min(nlo, hi2), cur));
-                            cur = Math.Max(cur, nhi);
-                        }
-                        if (cur < hi2) rem.Add((bx, by, hi2, cur));
-                    }
+                    AddRemoved(rem, bx, by, hOld, hNew);
                 }
                 newTop[i] = tops;
-                removedCol[i] = rem;
+                (removedCol[i], columnArea[i]) = RemovedColumns(chunks[i].Mesh, mesh, rem, before[i] - after[i]);
             });
             Lap("dig.view");
 
@@ -1314,10 +1487,7 @@ namespace LigniteDesktop
                     var (x, y) = owned[i][k];
                     ctx.ApplyLocalCutHeight(x, y, z, span);
                 }
-                foreach (var (_, _, zt, zb) in removedCol[i]) {
-                    if (zt - zb < 1e-9) continue;
-                    booked += zt - zb;
-                }
+                foreach (var (_, _, zt, zb) in removedCol[i]) booked += (zt - zb) * columnArea[i];
                 ov += overhangCnt[i];
             }
 
@@ -1363,6 +1533,7 @@ namespace LigniteDesktop
             prep.Owned = owned;
             prep.NewTop = newTop;
             prep.RemovedCol = removedCol;
+            prep.ColumnAreaM2 = columnArea;
             prep.ExtraChunks = extraChunks;
             prep.BuiltUntouchedNeighbours = builtUntouched;
             return prep;
@@ -1398,10 +1569,10 @@ namespace LigniteDesktop
                     var (x, y) = prep.Owned[i][k];
                     if (_store.ApplyCutHeight(x, y, z, span, touchedTiles, out double drop, book: false)) gridDrop += drop;
                 }
+                double area = prep.ColumnAreaM2[i];
                 foreach (var (x, y, zt, zb) in prep.RemovedCol[i]) {
-                    if (zt - zb < 1e-9) continue;
-                    _store.BookRemoved(x, y, zt, zb);
-                    booked += zt - zb;
+                    _store.BookRemoved(x, y, zt, zb, area);
+                    booked += (zt - zb) * area;
                 }
             }
             _store.AddExcavated(booked);
@@ -1469,8 +1640,8 @@ namespace LigniteDesktop
         /// (the other side has no material there: its chunk was cut open), and either (2a) neither side's seam face changed in this cut (areas equal to those before the cut: the one-sided wall
         /// is inherited from an earlier cut that was judged then), or (2b) the larger side's seam face has the area it had before the cut (it may carry more vertices: the cutter's edges are imprinted;
         /// the cut removed nothing from that chunk at the plane, so the difference is the wall the cut took out of the other chunk) and (3) the cutter has a radial face in this plane
-        /// (in the plane to 1e-9 m and 1e-9 in the direction cosine, area &gt; 0 over this stretch, heights sampled every 2 mm). "Same area" means relative 1e-9. A cutter face near the plane (1e-6 m off)
-        /// has no face in it, and its sliver changes the larger side's face, so it is not accepted. <paramref name="preA"/>/<paramref name="preB"/> are the chunks' meshes before the cut. <paramref name="height"/> is the ground read of condition (3); a preparation in a speculative context MUST pass its logged, overlay-honouring read (null reads the store directly, for serial callers and tests only).
+        /// (in the plane to 1e-9 m and 1e-9 in the direction cosine, area &gt; 0 over this stretch, heights sampled every 2 mm), or (2c) the pair had an open wall before the cut and the cut opened no new piece of it (<see cref="OpenWallOnlyCut"/>: a later cut takes a part of the same
+        /// seam away from both chunks, or a part of the open wall itself). "Same area" means relative 1e-9 in (2a) and (2b), the rounding of the vertices in (2c). <paramref name="preA"/>/<paramref name="preB"/> are the chunks' meshes before the cut. <paramref name="height"/> is the ground read of condition (3); a preparation in a speculative context MUST pass its logged, overlay-honouring read (null reads the store directly, for serial callers and tests only).
         /// </summary>
         public bool SeamsAgreeWorld(DMesh3 a, DMesh3 b, DMesh3 preA, DMesh3 preB, bool xAxis, double v, int seg, int t0, int t1, DigCutRecord rec, List<(bool, double, int)> accepted, out string detail, Func<double, double, float> height = null)
         {
@@ -1487,6 +1658,7 @@ namespace LigniteDesktop
             var (_, apB) = SeamFace(preB, xAxis, v);
             bool SameArea(double x, double y) => Math.Abs(x - y) <= 1e-9 * Math.Max(1.0, Math.Max(x, y));
             if (SameArea(aa, apA) && SameArea(ab, apB)) { detail = "one-sided wall inherited: " + detail; return true; }
+            if (OpenWallOnlyCut(aLarger ? a : b, aLarger ? b : a, aLarger ? preA : preB, aLarger ? preB : preA, xAxis, v)) { detail = "one-sided wall cut further: " + detail; return true; }
             if (rec == null) return false;
             var (al, ap) = aLarger ? (aa, apA) : (ab, apB);
             if (!SameArea(al, ap)) return false;
@@ -1494,6 +1666,93 @@ namespace LigniteDesktop
             System.Threading.Interlocked.Increment(ref rec.OneSidedWalls);
             accepted?.Add((xAxis, v, seg));
             detail = "one-sided wall accepted: " + detail; return true;
+        }
+
+        /// <summary> (2c) of <see cref="SeamsAgreeWorld"/>: the pair had an open wall before the cut, and the cut opened no new piece of it (a test switches it off, to compare) </summary>
+        internal bool AcceptCutOpenWallForTests = true;
+
+        /// <summary>
+        /// The walls of a pair compared as regions of their plane, before and after the cut: no wall grew, the smaller wall lies in the larger one, and it is all that the larger one has of the
+        /// smaller wall before the cut. What the larger side has beyond the smaller one was open before the cut. No wall may be folded (its areas would count twice). Compared by area, because the two
+        /// sides are triangulated differently and a slanted border of the open piece is hit at another place than the border of the smaller wall.
+        /// </summary>
+        bool OpenWallOnlyCut(DMesh3 large, DMesh3 small, DMesh3 preLarge, DMesh3 preSmall, bool xAxis, double v)
+        {
+            if (!AcceptCutOpenWallForTests) return false;
+            var walls = new List<Vector2d[]>[4];
+            var areas = new double[4];
+            double largest = 0, border = 0;   // (largest coordinate, longest wall border: for the tolerance)
+            DMesh3[] meshes = { large, small, preLarge, preSmall };
+            var signed = new double[4];
+            for (int i = 0; i < 4; ++i) {
+                walls[i] = new List<Vector2d[]>();
+                var open = new HashSet<(Vector2d, Vector2d)>();
+                foreach (int t in meshes[i].TriangleIndices()) {
+                    Index3i f = meshes[i].GetTriangle(t);
+                    Vector3d a = meshes[i].GetVertex(f.a), b = meshes[i].GetVertex(f.b), c = meshes[i].GetVertex(f.c);
+                    if ((xAxis ? a.x : a.y) != v || (xAxis ? b.x : b.y) != v || (xAxis ? c.x : c.y) != v) continue;
+                    Vector2d Q(Vector3d q) => new Vector2d(xAxis ? q.y : q.x, q.z);
+                    var p = new[] { Q(a), Q(b), Q(c) };
+                    foreach (Vector2d q in p) largest = Math.Max(largest, Math.Max(Math.Abs(q.x), Math.Abs(q.y)));
+                    for (int k = 0; k < 3; ++k)
+                        if (!open.Remove((p[(k + 1) % 3], p[k]))) open.Add((p[k], p[(k + 1) % 3]));
+                    double area = PolygonArea(p, 3);
+                    signed[i] += area;
+                    areas[i] += Math.Abs(area);
+                    if (area < 0) (p[1], p[2]) = (p[2], p[1]);
+                    if (area != 0) walls[i].Add(p);
+                }
+                double length = 0;
+                foreach (var (p, q) in open) length += (q - p).Length;
+                border = Math.Max(border, length);
+            }
+            // (a new vertex is the exact cut point rounded once per coordinate; a border of this length whose vertices are off by that much changes the area by at most this. Not relative
+            // to the wall's area: a wall of thousands of m2 can be open over a strip micrometres wide, #2904)
+            double tol = MathUtil.Epsilon * 2 * largest * border;
+            for (int i = 0; i < 4; ++i)
+                if (Math.Abs(Math.Abs(signed[i]) - areas[i]) > tol) return false;   // folded
+            if (areas[2] <= areas[3] + tol) return false;     // no open wall before the cut on this side: a difference, even within the tolerance, is the cut's own
+            return Math.Abs(OverlapArea(walls[1], walls[0]) - areas[1]) <= tol
+                && Math.Abs(OverlapArea(walls[3], walls[0]) - areas[1]) <= tol
+                && Math.Abs(OverlapArea(walls[1], walls[3]) - areas[1]) <= tol
+                && Math.Abs(OverlapArea(walls[0], walls[2]) - areas[0]) <= tol;
+        }
+
+        static double PolygonArea(Vector2d[] p, int n)
+        {
+            double s = 0;
+            for (int i = 1; i + 1 < n; ++i) s += (p[i].x - p[0].x) * (p[i + 1].y - p[0].y) - (p[i].y - p[0].y) * (p[i + 1].x - p[0].x);
+            return 0.5 * s;
+        }
+
+        /// <summary> area that two sets of counter-clockwise triangles have in common (the triangles of one set do not overlap) </summary>
+        static double OverlapArea(List<Vector2d[]> first, List<Vector2d[]> second)
+        {
+            double sum = 0;
+            Vector2d[] p = new Vector2d[8], q = new Vector2d[8];
+            foreach (Vector2d[] s in first) {
+                double x0 = Math.Min(s[0].x, Math.Min(s[1].x, s[2].x)), x1 = Math.Max(s[0].x, Math.Max(s[1].x, s[2].x));
+                foreach (Vector2d[] t in second) {
+                    if (Math.Min(t[0].x, Math.Min(t[1].x, t[2].x)) >= x1 || Math.Max(t[0].x, Math.Max(t[1].x, t[2].x)) <= x0) continue;
+                    int n = 3;
+                    for (int i = 0; i < 3; ++i) p[i] = s[i];
+                    for (int k = 0; k < 3 && n > 0; ++k) {
+                        Vector2d a = t[k], d = t[(k + 1) % 3] - a;
+                        double Side(Vector2d z) => d.x * (z.y - a.y) - d.y * (z.x - a.x);
+                        int m = 0;
+                        for (int i = 0; i < n; ++i) {
+                            Vector2d u = p[i], w = p[(i + 1) % n];
+                            double su = Side(u), sw = Side(w);
+                            if (su >= 0) q[m++] = u;
+                            if ((su > 0 && sw < 0) || (su < 0 && sw > 0)) q[m++] = u + (w - u) * (su / (su - sw));
+                        }
+                        (p, q) = (q, p);
+                        n = m;
+                    }
+                    if (n > 2) sum += PolygonArea(p, n);
+                }
+            }
+            return sum;
         }
 
         /// <summary>
@@ -1534,6 +1793,13 @@ namespace LigniteDesktop
             return area;
         }
 
+        static double NearestSeamVertex((double u, double z) q, List<(double, double)> side)
+        {
+            double d = double.PositiveInfinity;
+            foreach (var (u, z) in side) d = Math.Min(d, Math.Sqrt((u - q.u) * (u - q.u) + (z - q.z) * (z - q.z)));
+            return d;
+        }
+
         internal static bool SeamsAgreeStrict(DMesh3 a, DMesh3 b, bool xAxis, double v, out string detail)
         {
             var (va, aa) = SeamFace(a, xAxis, v);
@@ -1541,9 +1807,9 @@ namespace LigniteDesktop
             detail = "";
             if (Math.Abs(aa - ab) > 1e-9 * Math.Max(1.0, Math.Max(aa, ab))) detail = $"seam area {0.5 * aa} vs {0.5 * ab} m2";
             var sb = new HashSet<(double, double)>(vb);
-            foreach (var q in va) if (!sb.Contains(q)) { detail += $" vertex {q} only on the first side"; break; }
+            foreach (var q in va) if (!sb.Contains(q)) { detail += $" a vertex only on the first side, {NearestSeamVertex(q, vb):G3} m from the nearest of the other"; break; }
             var sa = new HashSet<(double, double)>(va);
-            foreach (var q in vb) if (!sa.Contains(q)) { detail += $" vertex {q} only on the second side"; break; }
+            foreach (var q in vb) if (!sa.Contains(q)) { detail += $" a vertex only on the second side, {NearestSeamVertex(q, va):G3} m from the nearest of the other"; break; }
             detail = detail.Trim();
             return detail.Length == 0;
         }
@@ -1586,7 +1852,7 @@ namespace LigniteDesktop
         /// shared positions, which the exact result has where the cutter grazes the ground, is no crossing). Slivers the fixed seam vertices keep (area below
         /// 1e-12 of the squared diagonal) are exact pieces of the solid: counted in <paramref name="tiny"/>, not defects.
         /// </summary>
-        static string RepairAndCheck(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, out double repairMs, out long edits, out long crossings, out bool tiny)
+        internal static string RepairAndCheck(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, out double repairMs, out long edits, out long crossings, out bool tiny)
         {
             // (G3_DIG_SHADOW: the same input once more with the opposite setting of the degenerate seam repair, to count paired differences; the result of the shadow is dropped)
             if (Environment.GetEnvironmentVariable("G3_DIG_SHADOW") != null) {
@@ -1628,6 +1894,12 @@ namespace LigniteDesktop
                 keep = f.area2 == faces[i].area2 || Math.Abs(f.area2 - faces[i].area2) <= 1e-12 * Math.Max(1.0, faces[i].area2);
                 if (keep) keep = f.verts.Count == faces[i].verts.Count && f.verts.SequenceEqual(faces[i].verts);
             }
+            MeshRoundingRepair StrictStage2() => new MeshRoundingRepair(res) {
+                SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
+                FixedVertexF = OnSeam,
+                LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b),
+                RejectFoldingEdits = FoldReject
+            };
             if (!keep) {
                 res.Copy(before, false, false, false);
                 repair = new MeshRoundingRepair(res) {
@@ -1639,26 +1911,62 @@ namespace LigniteDesktop
                 repair.Apply();
                 // (the options can drop a seam vertex that only the fold used, which the neighbour chunk keeps: then the plain stage 2, no seam change possible)
                 if (degenerate) {
-                    bool same = true;
-                    for (int i = 0; same && i < planes.Length; i++) {
-                        var f = SeamFace(res, planes[i].xAxis, planes[i].v);
-                        same = (f.area2 == faces[i].area2 || Math.Abs(f.area2 - faces[i].area2) <= 1e-12 * Math.Max(1.0, faces[i].area2)) && f.verts.SequenceEqual(faces[i].verts);
+                    bool SameFaces() {
+                        for (int i = 0; i < planes.Length; i++) {
+                            var f = SeamFace(res, planes[i].xAxis, planes[i].v);
+                            if (f.area2 != faces[i].area2 && !(Math.Abs(f.area2 - faces[i].area2) <= 1e-12 * Math.Max(1.0, faces[i].area2))) return false;
+                            if (!f.verts.SequenceEqual(faces[i].verts)) return false;
+                        }
+                        return true;
+                    }
+                    bool same = SameFaces();
+                    // the dropped vertices are put back on the seam edge they lie on, as UnifySeams does, and the result is judged again (#2904, the crossing at hour 68 of the 78 h record)
+                    if (!same && repair.RemainingIntersections == 0 && RestoreSeamVertices(res, planes, faces) > 0 && SameFaces()) {
+                        var again = StrictStage2();
+                        again.Apply();
+                        same = again.RemainingIntersections == 0 && SameFaces();
                     }
                     if (!same) {
                         res.Copy(before, false, false, false);
-                        repair = new MeshRoundingRepair(res) {
-                            SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
-                            FixedVertexF = OnSeam,
-                            LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b),
-                            RejectFoldingEdits = FoldReject
-                        };
+                        repair = StrictStage2();
                         repair.Apply();
                     }
                 }
             }
             if (repair.RemainingIntersections > 0 && Environment.GetEnvironmentVariable("G3_DIG_DEBUG") != null) {
                 Vector3d at = repair.RemainingDefectAt;
-                Console.WriteLine($"crossing left at {at.x:R} {at.y:R} {at.z:R} drift {repair.MaxDrift:G3}");
+                // (numbers about the repair's input, no geometry: exactly-zero-area triangles in doubles and how many have all three corners on the seam, the
+                // hypothesis of #2904; the seam vertex count; the counters of the last stage)
+                int zero = 0, zeroSeam = 0, seamVerts = 0; double minArea = double.MaxValue;
+                foreach (int v in before.VertexIndices()) if (onSeam(before.GetVertex(v))) ++seamVerts;
+                foreach (int t in before.TriangleIndices()) {
+                    double a = before.GetTriArea(t);
+                    if (a == 0) { ++zero; Index3i f = before.GetTriangle(t); if (onSeam(before.GetVertex(f.a)) && onSeam(before.GetVertex(f.b)) && onSeam(before.GetVertex(f.c))) ++zeroSeam; }
+                    else if (a < minArea) minArea = a;
+                }
+                // which triangles still intersect (exact test on the repaired mesh, so touches it counts are in the number too; a degenerate triangle is in no pair):
+                // how many pairs have one with all three corners on the seam, and how many degenerate triangles share a vertex with a triangle of a pair
+                var left = MeshRepairMetrics.SelfIntersectionPairs(res);
+                int pairsSeam = 0, degenerate3 = 0, degenerateAtPair = 0;
+                var pairVertices = new HashSet<int>();
+                bool AllSeam(int t) { Index3i f = res.GetTriangle(t); return onSeam(res.GetVertex(f.a)) && onSeam(res.GetVertex(f.b)) && onSeam(res.GetVertex(f.c)); }
+                foreach (Index2i pair in left) {
+                    foreach (int t in new[] { pair.a, pair.b }) { Index3i f = res.GetTriangle(t); pairVertices.Add(f.a); pairVertices.Add(f.b); pairVertices.Add(f.c); }
+                    if (AllSeam(pair.a) || AllSeam(pair.b)) ++pairsSeam;
+                }
+                foreach (int t in res.TriangleIndices()) {
+                    Index3i f = res.GetTriangle(t);
+                    var T = new Triangle3d(res.GetVertex(f.a), res.GetVertex(f.b), res.GetVertex(f.c));
+                    if (ExactTriangleIntersection.IsDegenerate(ref T) == false) continue;
+                    ++degenerate3;
+                    if (pairVertices.Contains(f.a) || pairVertices.Contains(f.b) || pairVertices.Contains(f.c)) ++degenerateAtPair;
+                }
+                Console.WriteLine($"crossing left pairs: {left.Count} intersecting, {pairsSeam} with an all-seam triangle; {degenerate3} degenerate triangles left, {degenerateAtPair} of them at a vertex of such a pair");
+                // (where: distances only, no coordinates; the log and the artifact of a run hold no geometry)
+                double toPlane = double.MaxValue, toVertex = double.MaxValue;
+                foreach (var (xAxis, v) in planes) toPlane = Math.Min(toPlane, Math.Abs((xAxis ? at.x : at.y) - v));
+                foreach (int v in before.VertexIndices()) if (onSeam(before.GetVertex(v))) toVertex = Math.Min(toVertex, before.GetVertex(v).Distance(at));
+                Console.WriteLine($"crossing left {toPlane:G3} m from a seam plane, {toVertex:G3} m from a seam vertex, drift {repair.MaxDrift:G3}; input {before.TriangleCount} triangles, {zero} with exactly zero area ({zeroSeam} of them with all 3 corners on the seam), {seamVerts} seam vertices, smallest nonzero area {minArea:G3}; initial {repair.InitialIntersections}, remaining {repair.RemainingIntersections}, stage-1 kept {keep}, degenerate options {degenerate}");
             }
             // (stage 2 has no fold test of its own, stage 1 accepts at most foldBefore + the tolerance: the same limit for the result of either stage; #2904, 21 of 137
             // fold-adding chunk repairs of a 120 h run were stage 2 and up to 2.4e-3 m2)
@@ -1673,6 +1981,18 @@ namespace LigniteDesktop
                 : foldAdded ? "the repair folded the surface above the overhang tolerance"
                 : repair.RemainingIntersections > 0 ? $"{repair.RemainingIntersections} crossing pairs after the rounding"
                 : repair.ScaleNotFinite || repair.OutsideRange ? "coordinates out of range" : "";
+        }
+
+        /// <summary> puts the vertices back that the walls of <paramref name="faces"/> have and the walls of <paramref name="m"/> lack: a split of the wall edge that holds them (<see cref="SplitSeamEdgesAt"/>, within <see cref="SeamTwinDistance"/>). Returns the splits. </summary>
+        internal static int RestoreSeamVertices(DMesh3 m, (bool xAxis, double v)[] planes, (List<(double, double)> verts, double area2)[] faces)
+        {
+            int n = 0;
+            for (int i = 0; i < planes.Length; i++) {
+                var have = new HashSet<(double, double)>(SeamFace(m, planes[i].xAxis, planes[i].v).verts);
+                var lost = faces[i].verts.FindAll(q => !have.Contains(q));
+                if (lost.Count > 0) n += SplitSeamEdgesAt(m, planes[i].xAxis, planes[i].v, lost);
+            }
+            return n;
         }
 
         /// <summary> a vertex off the seam closer than this (m) to a seam vertex is put on it before the repair (well inside the repair's own drift, millimetres) </summary>
@@ -1973,7 +2293,7 @@ namespace LigniteDesktop
                     if (!seen.Add(ka < kb ? (ka, kb) : (kb, ka))) continue;
                     DMesh3 other = idx.TryGetValue(kb, out int j) ? results[j] : extra.TryGetValue(kb, out var ex) ? ex : getChunk(bx, by).Mesh;
                     DMesh3 first = mineFirst ? results[i] : other, second = mineFirst ? other : results[i];
-                    if (!SeamsAgreeWorld(first, second, mineFirst ? getChunk(cx, cy).Mesh : getChunk(bx, by).Mesh, mineFirst ? getChunk(bx, by).Mesh : getChunk(cx, cy).Mesh, xAxis, v, xAxis ? cy : cx, xAxis ? y0 : x0, xAxis ? y1 : x1, rec, accepted, out string d, height)) { ++bad; if (dbg) Console.WriteLine($"seam {(xAxis ? 'x' : 'y')}={v} chunk ({cx},{cy}) vs ({bx},{by}) {(idx.ContainsKey(kb) ? (changed[idx[kb]] ? "cut" : "in work, unchanged") : extra.ContainsKey(kb) ? "extra" : "untouched")}: {d}"); }
+                    if (!SeamsAgreeWorld(first, second, mineFirst ? getChunk(cx, cy).Mesh : getChunk(bx, by).Mesh, mineFirst ? getChunk(bx, by).Mesh : getChunk(cx, cy).Mesh, xAxis, v, xAxis ? cy : cx, xAxis ? y0 : x0, xAxis ? y1 : x1, rec, accepted, out string d, height)) { ++bad; if (dbg) Console.WriteLine($"seam {(xAxis ? 'x' : 'y')} chunk ({cx},{cy}) vs ({bx},{by}) {(idx.ContainsKey(kb) ? (changed[idx[kb]] ? "cut" : "in work, unchanged") : extra.ContainsKey(kb) ? "extra" : "untouched")}: {d}"); }
                 }
             }
             return bad;

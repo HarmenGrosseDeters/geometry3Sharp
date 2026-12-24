@@ -185,6 +185,8 @@ namespace gs
         /// their size (MeshRobustRepair passes the diagonal of the largest component)
         /// </summary>
         public double CleanupReferenceDiagonal = double.NaN;
+        // PostRepairCleanup: MeshPostRepairCleanup.DisplacementDiagonal
+        internal double CleanupDisplacementDiagonal = double.NaN;
 
         /// <summary>
         /// Non-orientable regions: if true (default), the orientation keeps a short seam
@@ -453,7 +455,7 @@ namespace gs
 
             bool seedCleanAfterCompact = false;
             if (PostRepairCleanup) {
-                MeshPostRepairCleanup cleanup = new MeshPostRepairCleanup(Mesh) { ReferenceDiagonal = CleanupReferenceDiagonal, InvertedCache = InvertedCache };
+                MeshPostRepairCleanup cleanup = new MeshPostRepairCleanup(Mesh) { ReferenceDiagonal = CleanupReferenceDiagonal, DisplacementDiagonal = CleanupDisplacementDiagonal, InvertedCache = InvertedCache };
                 cleanup.Apply(); stage("cleanup");
                 seedCleanAfterCompact = InvertedCache != null && cleanup.LastUnitScale == 1 && cleanup.FlippedComponents == 0 && Mesh.IsCompact;
             }
@@ -576,6 +578,7 @@ namespace gs
 			try {
 				MergeCoincidentEdges merge = new MergeCoincidentEdges(Mesh);
 				merge.OnlyUniquePairs = bUniqueOnly;
+				merge.AllowFlippedNeighbours = true;
 				merge.MergeDistance = mergeDist;
 				return merge.Apply();
 			} catch (Exception /*e*/) {

@@ -25,9 +25,9 @@ namespace gs
     ///     the band certificate (CertifyBand): sd is 1-Lipschitz, so on a triangle within r of a point c it is within r of sd(c),
     ///     and sd(c) is enclosed by range-guarded hardware-double certified bounds (MO-1..MO-4, CTB-1/CTB-2) falling back to
     ///     interval arithmetic (ExactInterval) outside the normal double range; triangles whose bound exceeds the tolerance are
-    ///     split for the check (the result is not changed). BandCertified says BandDeviation &lt;= BandTolerance.
-    ///     The other side (every point of the offset surface near the result) and the topology are measured, not proven, in this
-    ///     stage (stage A2: the topology certificate);
+    ///     split for the check (the result is not changed). BandCertified says BandDeviation &lt;= BandTolerance, and that the offset surface is all there:
+    ///     every point of it is within MissingBound &lt;= BandTolerance of the result (CheckMissingSurface; left out is the last bit of a tip, see MissingThinPoints).
+    ///     The topology is measured, not proven (stage A2: the topology certificate);
     ///   - scale-free: the input is processed as a copy scaled by a power of two to an extent in [1, 2); grid and tolerances are
     ///     relative to |Distance|, so 2^k times the input and the distance gives 2^k times the result, bit for bit. At the ends
     ///     of the supported extent [2^-900, 2^900] the scaling can round coordinates that are tiny against the extent into the
@@ -61,9 +61,9 @@ namespace gs
     /// Features of the offset surface narrower than about a cell (RelativeCellSize * |Distance|) can be lost or merged, as in any
     /// grid contouring; an inset deeper than half the thickness of a part removes it. Status Empty means that nothing is left: it is proven
     /// from the distances at the grid nodes (an inset removes the part if no node of the input is as far from its surface as the inset less
-    /// 0.866 cells). If a part thinner than about a cell may be left between the nodes (#1597) and nothing was found, the cell is
+    /// 0.866 cells), or by a search on cubes for the deepest point of the input (MeshOffsetEmptyProof.cs, #3201). If a part thinner than about a cell may be left between the nodes (#1597), nothing was found and that search has no proof either, the cell is
     /// halved up to MaxCellRefinements times (default 2, within MaxGridNodes and MaxRefinementNodes for the dense grid, which bound the work; a halving beyond them runs on the sparse grid only where the retry below does not run (#2625): the case returned Empty before, and nothing else runs more than
-    /// the first grid; only the all-empty case is refined: a thin part lost next to a thick one found stays Success), and if it is still not decided, one grid at a quarter of the last cell runs if it fits MaxGridNodes (RetryAtSuggestedCell; MaxRefinementNodes does not apply to it, so up to MaxGridNodes nodes, about 1.1 GB at the default); only if that cannot decide either, or does not fit, the status is NotResolved with a SuggestedCellSize, which does not prove that the part is gone.
+    /// the first grid; only the all-empty case is refined: a thin part lost next to a thick one found stays Success), where the retry below runs instead of a sparse halving, that halving is tried first for an emptiness proof alone (no mesh is taken from it; #3147); and if it is still not decided, one grid at a quarter of the last cell runs if it fits MaxGridNodes (RetryAtSuggestedCell; MaxRefinementNodes does not apply to it, so up to MaxGridNodes nodes, about 1.1 GB at the default); only if that cannot decide either, or does not fit, the status is NotResolved with a SuggestedCellSize, which does not prove that the part is gone.
     /// Usage: set the fields, call Compute(), read Result and the reports. Compute() can be called again after changes.
     /// </summary>
     public partial class MeshOffset
@@ -88,13 +88,13 @@ namespace gs
             InvalidParameters,
             /// <summary> the dense grid would have more than MaxGridNodes nodes and the sparse band (narrow-band grid, #2624) more than MaxStoredNodes (or an axis has more than 2^21 cells, or a pruning level is too large) </summary>
             GridTooLarge,
-            /// <summary> nothing is left: the inset is beyond the thickness of the part (proven from the distances at the grid nodes, see NotResolved for the case that is not) </summary>
+            /// <summary> nothing is left: the inset is beyond the thickness of the part (proven from the distances at the grid nodes or by a search on cubes, see NotResolved for the case that is not) </summary>
             Empty,
             /// <summary> the contour is not closed and manifold (left-out polygons, NonManifoldTriangles) or not finite; Result kept for diagnostics </summary>
             Failed,
             /// <summary> CancelF returned true </summary>
             Cancelled,
-            /// <summary> not resolved at this grid: the inset may have left a part thinner than the grid between the nodes (the distances at the nodes cannot exclude it) and MaxCellRefinements halvings of the cell and the retry at the suggested cell (RetryAtSuggestedCell) did not find it, or a refinement would exceed MaxGridNodes, MaxRefinementNodes or MaxStoredNodes (RefinementLimited), or the retry grid would exceed MaxStoredNodes (sparse) or MaxGridNodes (dense): try SuggestedCellSize (with a larger MaxGridNodes). Empty, in contrast, means that nothing is left (proven from the distances at the nodes) </summary>
+            /// <summary> not resolved at this grid: the inset may have left a part thinner than the grid between the nodes (the distances at the nodes cannot exclude it) and MaxCellRefinements halvings of the cell and the retry at the suggested cell (RetryAtSuggestedCell) did not find it, or a refinement would exceed MaxGridNodes, MaxRefinementNodes or MaxStoredNodes (RefinementLimited), or the retry grid would exceed MaxStoredNodes (sparse) or MaxGridNodes (dense): try SuggestedCellSize (with a larger MaxGridNodes). Also returned before grid allocation when EarlyRefusalVolThicknessFactor triggers (EarlyRefusedVolThickness = true, SuggestedCellSize = 0). Empty, in contrast, means that nothing is left (proven from the distances at the nodes) </summary>
             NotResolved
         }
 
@@ -110,6 +110,14 @@ namespace gs
         public double BandTolerance = 0;
         /// <summary> how often a result triangle is split (into 4) for the band certificate before its bound is taken as it is; negative is InvalidParameters </summary>
         public int MaxBandSplitDepth = 6;
+        /// <summary>
+        /// Opt-in (default 0 = disabled, #3134 K4 Step 1): extra split levels (up to depth 12) allowed strictly on qualifying
+        /// depth-0 failing leaves (all centre &lt;= tol, at most 64 + tris/50 triangles, single reused collector, per-call budget
+        /// 524288 evaluations — up to 4 calls per Compute() with RefineUncertified, more with FallbackToFinerCell — and CancelF). Negative is InvalidParameters. With default 0, output matches master bit for bit and agrees
+        /// with CertifyBand at the same MaxBandSplitDepth. When &gt; 0, BandCertified / BandDeviation / UncertifiedTriangles can
+        /// tighten, RefineUncertified and FallbackToFinerCell may produce a different mesh, and CertifyBand still uses extraCertDepth = 0.
+        /// </summary>
+        public int ExtraCertifyDepth = 0;
         /// <summary>
         /// The dense grid runs while it has at most this many nodes (and 2^28); above that the narrow-band (sparse) grid runs (#2624), bounded by MaxStoredNodes instead. About 17 bytes per node are alive together (distance, field,
         /// side) plus the contouring's cells: about 1.1 GB at the default 64 million. Grids above 2^28 nodes (2 GB of doubles, the
@@ -151,6 +159,16 @@ namespace gs
         public bool RetriedAtSuggestedCell;
         /// <summary> with Status.NotResolved: the refinement stopped at MaxGridNodes, MaxRefinementNodes or MaxStoredNodes, not at MaxCellRefinements (SuggestedCellSize may then give GridTooLarge: raise the limit, or accept the coarser cell); false after a retry at the suggested cell, which MaxRefinementNodes does not limit </summary>
         public bool RefinementLimited;
+        /// <summary>
+        /// Opt-in (default 0 = disabled, #3134 K4 Step 1): for Inward offsets, return Status.NotResolved before grid allocation
+        /// when |Distance| >= EarlyRefusalVolThicknessFactor * VolumetricThickness (centered 2*|V|/A). Negative, NaN or infinity is
+        /// InvalidParameters. Heuristic (not an emptiness proof): see #3134 for the Wave C1 AUROC (0.931) and false-refusal trade-off table.
+        /// </summary>
+        public double EarlyRefusalVolThicknessFactor = 0.0;
+        /// <summary> True when the last Compute() returned Status.NotResolved early via EarlyRefusalVolThicknessFactor </summary>
+        public bool EarlyRefusedVolThickness { get; private set; }
+        /// <summary> Centered volumetric thickness 2*|V|/A of the last valid input mesh (in input units), computed when Distance &lt; 0 and EarlyRefusalVolThicknessFactor &gt; 0 (0 otherwise) </summary>
+        public double VolumetricThickness { get; private set; }
         public bool UseParallel = true;
         /// <summary>
         /// #1802: a coordinate of the input's box centre beyond this many extents of the part from the origin is recentred: the
@@ -170,7 +188,10 @@ namespace gs
         public Status ResultStatus;
         /// <summary> no two triangles of Result intersect except in shared vertices and edges (decided exactly) </summary>
         public bool SelfIntersectionFree;
-        /// <summary> BandDeviation &lt;= BandTolerance </summary>
+        /// <summary>
+        /// Result and the offset surface are within BandTolerance of each other, proven both ways: BandDeviation &lt;= BandTolerance (Result is near the offset) and
+        /// SurfaceComplete (no part of the offset is missing in Result). If false on a Success, turn on RefineUncertified, FallbackToFinerCell and RefineMissingSurface (all off by default)
+        /// </summary>
         public bool BandCertified;
         /// <summary> proven: |sd(x) - Distance| &lt;= BandDeviation for every point x of Result, in mesh units </summary>
         public double BandDeviation = double.PositiveInfinity;
@@ -219,11 +240,11 @@ namespace gs
         public int RefineFlaggedCells;
         /// <summary> with RefineUncertified: the rounds kept in the result (0, 1: half the cell, 2: a quarter, 3: an eighth, around the cells still uncertified) </summary>
         public int RefineRounds;
-        /// <summary> with RefineUncertified: why the last round's result was not kept (empty if it was kept or no round ran): "not closed or non-manifold", "self-intersecting", "degenerate triangle", "bound not lower" </summary>
+        /// <summary> with RefineUncertified: why the last round's result was not kept (empty if it was kept or no round ran): "not closed or non-manifold", "self-intersecting", "degenerate triangle", "bound not lower"; with RefineMissingSurface also "node limit", "not less missing" </summary>
         public string RefineRejectReason = "";
         /// <summary> the cell size used, in mesh units </summary>
         public double UsedCellSize;
-        /// <summary> with Status.NotResolved: a cell size (a quarter of the last one) at which to try again, 0 otherwise; a part thinner than it can still be missed </summary>
+        /// <summary> with Status.NotResolved: a cell size (a quarter of the last one) at which to try again, 0 otherwise (including early refusal via EarlyRefusalVolThicknessFactor); a part thinner than it can still be missed </summary>
         public double SuggestedCellSize;
         /// <summary> polygons the contouring left out (Result then has holes and the status is Failed) </summary>
         public int NonManifoldTriangles;
@@ -253,7 +274,8 @@ namespace gs
 
         /// <summary> (tests) true: the first attempt counts as having broken on the way back and no later attempt is free and refined, so the first attempt's result is restored (Snapshot) </summary>
         internal bool ForceRetryForTests;
-        bool suppressRefine;
+        bool suppressRefine, suppressMissing;
+        bool bandWithin;            // BandDeviation <= BandTolerance: the band side of BandCertified
 
         /// <summary> (tests) fine cells (sign change on a fine cell) of the last refinement round tried, by RefineUncertified </summary>
         internal int RefineFineCells;
@@ -265,7 +287,7 @@ namespace gs
             bool ok = compute_attempts();
             if (!ok && AllowCoarserCell && ResultStatus == Status.GridTooLarge && !CancelF())
                 ok = coarser_cell_retry();
-            if (ok && !CoarserCellUsed && FallbackToFinerCell && ResultStatus == Status.Success && Result != null && !BandCertified && UncertifiedTriangles > 0 && !CancelF())
+            if (ok && !CoarserCellUsed && FallbackToFinerCell && ResultStatus == Status.Success && Result != null && !bandWithin && UncertifiedTriangles > 0 && !CancelF())
                 finer_cell_fallback();
             return ok;
         }
@@ -278,10 +300,10 @@ namespace gs
             bool finer = CellSize > 0 ? CellSize < 0.5 * ad : RelativeCellSize < 0.5;
             if (!finer || !(RelativeCellSize > 0 || CellSize > 0)) return false;
             var o = new MeshOffset(new DMesh3(Mesh), Distance) {
-                CellSize = 0, RelativeCellSize = 0.5, BandTolerance = BandTolerance, MaxBandSplitDepth = MaxBandSplitDepth,
+                CellSize = 0, RelativeCellSize = 0.5, BandTolerance = BandTolerance, MaxBandSplitDepth = MaxBandSplitDepth, ExtraCertifyDepth = ExtraCertifyDepth,
                 MaxGridNodes = MaxGridNodes, MaxStoredNodes = MaxStoredNodes, MaxStoredNodesForRetry = MaxStoredNodesForRetry, MaxCellRefinements = MaxCellRefinements,
                 MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF,
-                RefineUncertified = RefineUncertified };
+                RefineUncertified = RefineUncertified, CheckMissingSurface = CheckMissingSurface, RefineMissingSurface = RefineMissingSurface };
             CoarserCellTried = true;
             bool okc = o.Compute();
             CoarserCellStatus = o.ResultStatus;
@@ -302,15 +324,15 @@ namespace gs
             var sw = System.Diagnostics.Stopwatch.StartNew();
             double tol = (BandTolerance > 0) ? BandTolerance : 0.5 * UsedCellSize;
             var o = new MeshOffset(new DMesh3(Mesh), Distance) {
-                CellSize = CellSize > 0 ? 0.5 * CellSize : 0, RelativeCellSize = 0.5 * RelativeCellSize, BandTolerance = tol, MaxBandSplitDepth = MaxBandSplitDepth,
+                CellSize = CellSize > 0 ? 0.5 * CellSize : 0, RelativeCellSize = 0.5 * RelativeCellSize, BandTolerance = tol, MaxBandSplitDepth = MaxBandSplitDepth, ExtraCertifyDepth = ExtraCertifyDepth,
                 MaxGridNodes = MaxGridNodes, MaxStoredNodes = MaxStoredNodes, MaxStoredNodesForRetry = MaxStoredNodesForRetry, MaxCellRefinements = MaxCellRefinements,
-                MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF };
+                MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF, CheckMissingSurface = CheckMissingSurface, RefineMissingSurface = RefineMissingSurface };
             FinerCellTried = true;
             bool okf = o.Compute();
             FinerCellStatus = o.ResultStatus;
             // (the two guards below are the acceptance contract; no known input reaches them (a certified Success result is closed and manifold; a finer result that
             // self-intersects where the first is free is conceivable in a far frame), so no test covers them without a hook)
-            if (!okf || o.ResultStatus != Status.Success || o.Result == null || !o.BandCertified || o.NonManifoldTriangles != 0 || !o.Result.IsClosed()) return;
+            if (!okf || o.ResultStatus != Status.Success || o.Result == null || !o.bandWithin || o.NonManifoldTriangles != 0 || !o.Result.IsClosed()) return;
             if (SelfIntersectionFree && !o.SelfIntersectionFree) return;
             long firstMs = 0; foreach (var kv in PhaseMilliseconds) firstMs += kv.Value;
             new Snapshot(o).Restore(this);
@@ -340,6 +362,13 @@ namespace gs
                 } else if (ok && SelfIntersectionFree)
                     return true;
                 if (attempt + 1 >= Math.Min(MaxAttempts, GridShifts.Length)) {
+                    if (first.RefinedMissing) {
+                        // no attempt is free with the finer cells of RefineMissingSurface: the first grid without them, if that is free
+                        gridAttempt = 0; suppressMissing = true;
+                        bool plain = compute_once() && SelfIntersectionFree;
+                        suppressMissing = false;
+                        if (plain) return true;
+                    }
                     first.Restore(this);
                     return true;
                 }
@@ -349,18 +378,21 @@ namespace gs
         // the results of an attempt
         sealed class Snapshot
         {
-            Status status; DMesh3 result; bool selfFree, bandCertified; double bandDeviation; int uncertified, nonManifold, refinedCells, flaggedCells, rounds; double usedCell, suggestedCell; bool limited, retried, usedSparse; long storedNodes; int fineCells; string rejectReason;
+            Status status; DMesh3 result; bool selfFree, bandCertified; double bandDeviation; int uncertified, nonManifold, refinedCells, flaggedCells, rounds; double usedCell, suggestedCell; bool limited, retried, usedSparse; long storedNodes; int fineCells, pointsChecked, missingPoints, missingThin, missingFactor, openPatches; double missingDistance, missingBound, thinDistance; bool surfaceComplete, within; string rejectReason;
             Dictionary<string, long> phases;
+            public bool RefinedMissing { get { return missingFactor > 1; } }
             public Snapshot(MeshOffset o)
             {
                 status = o.ResultStatus; result = o.Result; selfFree = o.SelfIntersectionFree; bandCertified = o.BandCertified; bandDeviation = o.BandDeviation;
                 uncertified = o.UncertifiedTriangles; nonManifold = o.NonManifoldTriangles; usedCell = o.UsedCellSize; suggestedCell = o.SuggestedCellSize; limited = o.RefinementLimited; retried = o.RetriedAtSuggestedCell; refinedCells = o.RefinedCells; flaggedCells = o.RefineFlaggedCells; rounds = o.RefineRounds; rejectReason = o.RefineRejectReason; usedSparse = o.UsedSparseGrid; storedNodes = o.SparseStoredNodes; fineCells = o.RefineFineCells;
+                pointsChecked = o.OffsetPointsChecked; missingPoints = o.MissingPoints; missingThin = o.MissingThinPoints; thinDistance = o.MissingThinDistance; missingDistance = o.MissingDistance; missingFactor = o.MissingRefineFactor; missingBound = o.MissingBound; surfaceComplete = o.SurfaceComplete; within = o.bandWithin; openPatches = o.OpenPatches;
                 phases = new Dictionary<string, long>(o.PhaseMilliseconds);
             }
             public void Restore(MeshOffset o)
             {
                 o.ResultStatus = status; o.Result = result; o.SelfIntersectionFree = selfFree; o.BandCertified = bandCertified; o.BandDeviation = bandDeviation;
                 o.UncertifiedTriangles = uncertified; o.NonManifoldTriangles = nonManifold; o.UsedCellSize = usedCell; o.SuggestedCellSize = suggestedCell; o.RefinementLimited = limited; o.RetriedAtSuggestedCell = retried; o.RefinedCells = refinedCells; o.RefineFlaggedCells = flaggedCells; o.RefineRounds = rounds; o.RefineRejectReason = rejectReason; o.UsedSparseGrid = usedSparse; o.SparseStoredNodes = storedNodes; o.RefineFineCells = fineCells;
+                o.OffsetPointsChecked = pointsChecked; o.MissingPoints = missingPoints; o.MissingThinPoints = missingThin; o.MissingThinDistance = thinDistance; o.MissingDistance = missingDistance; o.MissingRefineFactor = missingFactor; o.MissingBound = missingBound; o.SurfaceComplete = surfaceComplete; o.bandWithin = within; o.OpenPatches = openPatches;
                 o.PhaseMilliseconds = phases;
             }
         }
@@ -369,7 +401,7 @@ namespace gs
         {
             ResultStatus = Status.Failed;   // until a check below says otherwise (also if a call throws)
             Result = null; SelfIntersectionFree = false; BandCertified = false; BandDeviation = double.PositiveInfinity;
-            UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
+            UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; EmptyByCubes = false; EmptyProofEvaluations = 0; EarlyRefusedVolThickness = false; OffsetPointsChecked = 0; MissingPoints = 0; MissingThinPoints = 0; MissingThinDistance = 0; MissingDistance = 0; MissingRefineFactor = 1; MissingBound = double.PositiveInfinity; SurfaceComplete = false; bandWithin = false; OpenPatches = 0; VolumetricThickness = 0; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; LocalRounds = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
             var timer = System.Diagnostics.Stopwatch.StartNew();
             Action<string> phase = (name) => { long before; PhaseMilliseconds.TryGetValue(name, out before); PhaseMilliseconds[name] = before + timer.ElapsedMilliseconds; timer.Restart(); };
 
@@ -380,9 +412,11 @@ namespace gs
                 return fail(Status.InvalidParameters);      // (a Distance above 2^900 was InvalidInput through the extent check, #1786)
             // (#1786: a negative depth never reached the end of the band splitting, which CertifyBand refuses; a NaN or -infinity cell
             // size fell back to RelativeCellSize silently)
-            if (MaxBandSplitDepth < 0 || double.IsNaN(CellSize) || double.IsNegativeInfinity(CellSize))
+            if (MaxBandSplitDepth < 0 || ExtraCertifyDepth < 0 || double.IsNaN(CellSize) || double.IsNegativeInfinity(CellSize))
                 return fail(Status.InvalidParameters);
             if (!(BandTolerance >= 0 || BandTolerance < 0) || double.IsInfinity(BandTolerance))
+                return fail(Status.InvalidParameters);
+            if (!(EarlyRefusalVolThicknessFactor >= 0) || double.IsInfinity(EarlyRefusalVolThicknessFactor))
                 return fail(Status.InvalidParameters);
             if (CellSize > 0) {
                 if (double.IsInfinity(CellSize) || !(CellSize <= 0.5 * Math.Abs(d)))
@@ -447,6 +481,32 @@ namespace gs
             if (CancelF()) return fail(Status.Cancelled);
             if (SkipOverlapCheckForTests == false && OverlapsItself(mesh))
                 return fail(Status.InvalidInput);
+            if (d < 0 && EarlyRefusalVolThicknessFactor > 0) {
+                // #3134 K4 Step 1: opt-in early refusal based on centered volumetric thickness 2*|V|/A (AUROC 0.931 on Wave C1 NotResolved).
+                // Heuristic, not an emptiness proof: returns Status.NotResolved (never Empty) before allocating the AABB tree or grid.
+                AxisAlignedBox3d mb = mesh.CachedBounds;
+                Vector3d vc = 0.5 * mb.Min + 0.5 * mb.Max;     // (halves first: no overflow when recentering was skipped for h < Pow2(-1000))
+                double vMaxDim = mb.MaxDim;
+                int vk = (vMaxDim > 0 && MathUtil.IsFinite(vMaxDim))
+                    ? (vMaxDim >= 2.2250738585072014e-308 ? -Exponent(vMaxDim) : 1022)
+                    : 0;
+                double vs = Pow2(vk), vsInv = Pow2(-vk);
+                double vol6 = 0, area = 0;
+                foreach (int t in mesh.TriangleIndices()) {
+                    Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                    mesh.GetTriVertices(t, ref a, ref b, ref c);
+                    Vector3d ac = (a - vc) * vs, bc = (b - vc) * vs, cc = (c - vc) * vs;
+                    vol6 += ac.Dot(bc.Cross(cc));
+                    area += 0.5 * (bc - ac).Cross(cc - ac).Length;
+                }
+                double volThick = (area > 0 ? (2.0 * Math.Abs(vol6) / 6.0) / area : 0) * vsInv;
+                VolumetricThickness = MathUtil.IsFinite(volThick) ? volThick * sInv : 0;
+                if (MathUtil.IsFinite(volThick) && volThick > 0 && ad >= EarlyRefusalVolThicknessFactor * volThick) {
+                    EarlyRefusedVolThickness = true;
+                    phase("inputcheck");
+                    return fail(Status.NotResolved);
+                }
+            }
             phase("inputcheck");
             if (CancelF()) return fail(Status.Cancelled);
 
@@ -459,6 +519,7 @@ namespace gs
             bool retry, selfFree = false, retriedAtSuggested = false;
             // the next grid runs on the sparse grid (the dense one would not fit), with at most sparseLimit stored nodes; hPrev, lastIsRetry: for a refinement that does not fit
             bool nextSparse = false, lastIsRetry = false, laterGrid = false;
+            double denseOnlyAt = 0;     // the cell whose sparse grid found nothing and was not to decide: this cell again, dense
             long retryCap = MaxStoredNodesForRetry > 0 ? MaxStoredNodesForRetry : MaxStoredNodes;      // the cap of the retry at the suggested cell (a negative value acts as 0)
             long sparseLimit = MaxStoredNodes;
             double hPrev = h;
@@ -472,9 +533,41 @@ namespace gs
                 return a * b * c <= MaxGridNodes && a * b * c <= (1 << 28) && Math.Max(a, Math.Max(b, c)) <= int.MaxValue;
             };
             bool halvingFailed = false, halvingRefused = false;     // halvingRefused: a halving was not run for the limits (RefinementLimited, also after a retry that does not fit)
-            double emptyDenseCount = 0; bool emptyUseSparse = false; long emptyStored = 0;     // the grid that found nothing, for the decision on the next one
+            double emptyDenseCount = 0; bool emptyUseSparse = false; long emptyStored = 0;     // the grid that found nothing, for the decision on the next one (a preferred sparse grid counts as the dense one it stands for)
+            bool emptyRanSparse = false; long emptyRanStored = 0;                                  // the same grid as it ran, for the report
+            // is the inset proven to leave nothing on the sparse grid of cell hh (every cell pruned, or NodesExcludeAPart on its nodes)? The proof
+            // only: no mesh is taken from this grid, so whatever it cannot prove goes on as without it (#3147)
+            bool proofCancelled = false, cubesTried = false;
+            Func<double, long, bool> SparseProvesEmpty = (hh, storedLimit) => {
+                double mg = Math.Max(d, 0) + 2 * hh;
+                Vector3d o = s * box0.Min - refPt - mg * Vector3d.One - hh * GridShifts[gridAttempt];
+                Vector3d fr = s * box0.Max - refPt + mg * Vector3d.One;
+                double a = Math.Ceiling((fr.x - o.x) / hh) + 1, b = Math.Ceiling((fr.y - o.y) / hh) + 1, c = Math.Ceiling((fr.z - o.z) / hh) + 1;
+                if (!(Math.Max(a, Math.Max(b, c)) <= SparseMaxAxis))
+                    return false;
+                SparseBand band = build_sparse_band(tree, d, hh, o, (int)a, (int)b, (int)c, ad + 2 * hh, storedLimit);
+                phase("emptyproof");
+                proofCancelled = band.Cancelled;
+                // (a grid that was cancelled or is too large has no distances: it proves nothing)
+                if (band.Cancelled || band.TooLarge || !NodesExcludeAPart(band.NothingKept ? 0 : band.MaxInsideU, ad, hh))
+                    return false;
+                UsedSparseGrid = true; SparseStoredNodes = band.Stored;
+                return true;
+            };
             // after a grid that found nothing and cannot be excluded as empty: another grid (true; h, retry state and nextSparse set), or the final status (false, set by fail)
             Func<bool, bool> decide = (allowHalving) => {
+                // first the search on cubes: where it proves that nothing is left, no finer grid is needed for it (#3201)
+                if (d < 0 && allowHalving && !cubesTried && !SkipCubeProofForTests) {
+                    cubesTried = true;
+                    bool empty = no_point_deeper_than(tree, mesh.CachedBounds, ad, CancelF, (long)Math.Min(EmptyProofMaxEvaluations, 2 * emptyDenseCount), UseParallel, ref EmptyProofEvaluations);
+                    phase("emptycubes");
+                    if (CancelF()) { fail(Status.Cancelled); return false; }
+                    if (empty) {
+                        EmptyByCubes = true;
+                        fail(Status.Empty);
+                        return false;
+                    }
+                }
                 // the next grid: dense where it fits the limits, else the sparse grid (stored nodes about 4 times as many per halving) within the refinement limits
                 bool denseNextFits = emptyDenseCount * 8 <= MaxGridNodes && emptyDenseCount * 8 <= (1 << 28) && emptyDenseCount * 8 <= MaxRefinementNodes;
                 long halvingLimit = Math.Min(MaxStoredNodes, MaxRefinementNodes);
@@ -490,6 +583,17 @@ namespace gs
                     UsedCellSize = h * sInv;
                     if (CancelF()) { fail(Status.Cancelled); return false; }
                     return true;
+                }
+                // where the retry runs instead of a sparse halving, that halving is tried for an emptiness proof alone: a quarter of the retry's
+                // nodes, and the meshes stay those of the retry
+                if (allowHalving && refinements < MaxCellRefinements && withinLimits && !denseNextFits && masterRetry && d < 0) {
+                    if (SparseProvesEmpty(0.5 * h, halvingLimit)) {
+                        ++refinements;
+                        UsedCellSize = 0.5 * h * sInv;
+                        fail(Status.Empty);
+                        return false;
+                    }
+                    if (proofCancelled || CancelF()) { fail(Status.Cancelled); return false; }
                 }
                 bool retryDense = GridFits(0.25 * h);
                 if (RetryAtSuggestedCell && !retriedAtSuggested && (retryDense || !(emptyUseSparse && emptyStored * 4 > retryCap))) {
@@ -511,7 +615,7 @@ namespace gs
             // a halving or the retry whose sparse grid does not fit: the limits of the dense path (the cell before it is reported; a failed halving goes on to the retry)
             Func<bool> laterTooLarge = () => {
                 h = hPrev; UsedCellSize = h * sInv;
-                UsedSparseGrid = emptyUseSparse; SparseStoredNodes = emptyStored;      // (the grid that was built last is the one before)
+                UsedSparseGrid = emptyRanSparse; SparseStoredNodes = emptyRanStored;      // (the grid that was built last is the one before)
                 if (lastIsRetry) {
                     RetriedAtSuggestedCell = false; RefinementLimited = halvingRefused;
                     SuggestedCellSize = 0.25 * h * sInv;
@@ -521,7 +625,7 @@ namespace gs
                 halvingFailed = true; halvingRefused = true;
                 return decide(false);
             };
-            DualContouring dcLast = null; List<Vector3i> cellsLast = null; Func<Vector3i, double> nodeValueLast = null; Vector3d originLast = default(Vector3d); double hLast = 0, edgeSideLast = 0;
+            DualContouring dcLast = null; Func<double, Func<Vector3i, double>, int, List<Vector3i>, DualContouring> contourLast = null; List<Vector3i> cellsLast = null; Func<Vector3i, double> nodeValueLast = null; Vector3d originLast = default(Vector3d); double hLast = 0, edgeSideLast = 0;
             do {
                 retry = false;
                 dcLast = null;
@@ -534,6 +638,11 @@ namespace gs
                 // the dense grid where it fits; else the sparse grid (stored nodes within MaxGridNodes, MeshOffsetSparse.cs)
                 bool denseFits = nxd * nyd * nzd <= MaxGridNodes && nxd * nyd * nzd <= (1 << 28) && Math.Max(nxd, Math.Max(nyd, nzd)) <= int.MaxValue;
                 bool useSparse = !denseFits || ForceSparseForTests || nextSparse;
+                // a large grid (the retry grid of 64 times the nodes always) runs on the sparse grid also where the dense one fits: the same mesh, and the distances
+                // and signs of the nodes away from the offset are not computed (#3113, #3201); dense where the band is too large, and where nothing is found and the
+                // sparse grid excludes a part: it can prove more than the nodes of the dense grid, whose verdict (Empty or not resolved) stays
+                bool preferSparse = !useSparse && h != denseOnlyAt && (lastIsRetry || nxd * nyd * nzd > PreferSparseNodes) && Math.Max(nxd, Math.Max(nyd, nzd)) <= SparseMaxAxis;
+                useSparse |= preferSparse;
                 double denseCount = nxd * nyd * nzd;
                 UsedSparseGrid = useSparse; SparseStoredNodes = 0;
                 if (useSparse && !(Math.Max(nxd, Math.Max(nyd, nzd)) <= SparseMaxAxis))
@@ -548,9 +657,16 @@ namespace gs
                 double maxU = 0;
                 List<Vector3i> cells;
                 Func<Vector3i, double> nodeValue;
+                SparseBand band = null;
                 if (useSparse) {
-                    SparseBand band = build_sparse_band(tree, d, h, origin, nx, ny, nz, cap, limitForThisGrid);
+                    band = build_sparse_band(tree, d, h, origin, nx, ny, nz, cap, limitForThisGrid);
                     if (band.Cancelled || CancelF()) return fail(Status.Cancelled);
+                    if (band.TooLarge && preferSparse) {
+                        band = null; useSparse = false; UsedSparseGrid = false;
+                        nodeCount = (long)nx * ny * nz;
+                    }
+                }
+                if (useSparse) {
                     if (band.TooLarge) { if (!laterGrid) return fail(Status.GridTooLarge); if (laterTooLarge()) { retry = true; continue; } return false; }
                     SparseStoredNodes = band.Stored;
                     cells = band.Cells; nodeValue = band.Value; maxU = band.NothingKept ? 0 : band.MaxInsideU;      // every cell pruned: nothing is left (0 satisfies the bound below); an Empty proof from the stored nodes holds for |d| > 0.8661 h only, at least as strong as the dense proof (MaxInsideU is a maximum over a subset of the dense nodes)
@@ -631,26 +747,32 @@ namespace gs
                     // the side of the input along a sign-changing grid edge: every point of it is within h < |d| / 2 of a node whose
                     // field is beyond the offset, so the edge stays off the input: outside it for an offset, inside for an inset
                     double edgeSide = d > 0 ? 1 : -1;
-                    var dc = new DualContouring() {
+                    Vector3d gridOrigin = origin; double gridH = h; Func<Vector3i, double> gridValue = nodeValue; int gx = nx, gy = ny, gz = nz;      // (of this round, for the contour of a part of it later)
+                    Func<double, Func<Vector3i, double>, int, List<Vector3i>, DualContouring> contourOf = (cellSize, values, per, contourCells) => {      // (per cells of it to one of the grid along each axis)
+                    var c = new DualContouring() {
                         Implicit = new FieldImplicit() { Owner = this, Tree = tree, D = d },
-                        IsoValue = 0, CellSize = h, CancelF = CancelF, ParallelCompute = UseParallel,
+                        IsoValue = 0, CellSize = cellSize, CancelF = CancelF, ParallelCompute = UseParallel,
                         QEFEigenTolerance = DualContouring.LegacyQEFEigenTolerance,   // pinned: the default changed with ExactHermite, this caller has its own HermiteF
                         Simplify = false,   // pinned: uniform output
                         // the threshold of NotCleanReason (area below 1e-12 of the squared diagonal of the RESULT's box) taken for the box of the GRID: every vertex of the
                         // contour lies in the grid, so the result's box is inside it, its diagonal is at most the grid's and this floor is at least NotCleanReason's own
                         // threshold on the result (a triangle that NotCleanReason calls degenerate is below the floor: as strict, or stricter). A quad split with a triangle
                         // below it loses against one without (#2211)
-                        AreaFloor = UseAreaFloor ? AreaFloorFor(Math.Pow(nx * h, 2) + Math.Pow(ny * h, 2) + Math.Pow(nz * h, 2)) : 0,
-                        Bounds = new AxisAlignedBox3d(origin, origin + new Vector3d((nx - 1) * h, (ny - 1) * h, (nz - 1) * h)),
-                        CandidateCells = cells,
-                        NodeValueF = nodeValue
+                        AreaFloor = UseAreaFloor ? AreaFloorFor(Math.Pow(gx * gridH, 2) + Math.Pow(gy * gridH, 2) + Math.Pow(gz * gridH, 2)) : 0,
+                        Bounds = new AxisAlignedBox3d(gridOrigin, gridOrigin + new Vector3d((gx - 1) * gridH, (gy - 1) * gridH, (gz - 1) * gridH)),
+                        CandidateCells = contourCells,
+                        NodeValueF = values,
+                        NodeValuesAreStored = true
                     };
-                    dc.HermiteF = (Vector3d a, Vector3d b, Vector3d p, out Vector3d point, out Vector3d normal) =>
+                    c.HermiteF = (Vector3d a, Vector3d b, Vector3d p, out Vector3d point, out Vector3d normal) =>
                         hermite(tree, d, edgeSide, a, b, out point, out normal);
+                    return c;
+                    };
+                    DualContouring dc = contourOf(gridH, gridValue, 1, cells);
                     dc.Generate();
                     phase("contour");
                     if (CancelF()) return fail(Status.Cancelled);
-                    dcLast = dc; cellsLast = cells; nodeValueLast = nodeValue; originLast = origin; hLast = h;
+                    dcLast = dc; cellsLast = cells; nodeValueLast = nodeValue; originLast = origin; hLast = h; contourLast = contourOf;
                     resultOfRound = dc.Mesh;
                     nonManifold = dc.NonManifoldTriangles; selfFree = dc.SelfIntersectionFree;
                 }
@@ -658,9 +780,12 @@ namespace gs
                 if (cells.Count == 0 || result == null || result.TriangleCount == 0) {
                     // nothing at this grid: provably nothing if the inset is deeper than the nodes can see, otherwise a part thinner than the grid
                     // may be left between the nodes (#1597): refine, or report that it is not resolved
+                    // (what a preferred sparse grid cannot exclude, the dense grid cannot either: the nodes of the one are some of the other's)
+                    if (preferSparse && useSparse && d < 0 && NodesExcludeAPart(maxU, ad, h)) { denseOnlyAt = h; retry = true; continue; }
                     if (!(d < 0 && !NodesExcludeAPart(maxU, ad, h)))
                         return fail(Status.Empty);
-                    emptyDenseCount = denseCount; emptyUseSparse = useSparse; emptyStored = SparseStoredNodes;
+                    emptyDenseCount = denseCount; emptyUseSparse = useSparse && !preferSparse; emptyStored = emptyUseSparse ? SparseStoredNodes : 0;
+                    emptyRanSparse = useSparse; emptyRanStored = SparseStoredNodes;
                     if (decide(true)) { retry = true; continue; }
                     return false;
                 }
@@ -672,11 +797,15 @@ namespace gs
             // the band certificate, on the scaled copy
             int unc;
             var badTriangles = (RefineUncertified && !suppressRefine) ? new List<int>() : null;
-            double dev = band_deviation(mesh, tree, result, d, tol, MaxBandSplitDepth, UseParallel, out unc, badTriangles);
+            var coarseBad = badTriangles ?? (RefineMissingSurface ? new List<int>() : null);
+            double[] coarseDev = RefineMissingSurface ? new double[result.MaxTriangleID] : null;
+            double dev = band_deviation(mesh, tree, result, d, tol, MaxBandSplitDepth, UseParallel, out unc, coarseBad,
+                ExtraCertifyDepth, CancelF, coarseDev);
+            LocalBase localBase = RefineMissingSurface && dcLast != null ? new LocalBase { Coarse = result, CoarseBad = coarseBad, CoarseDev = coarseDev, CoarseFree = SelfIntersectionFree, Cells = cellsLast, Contour = (part) => contourLast(hLast, nodeValueLast, 1, part), Reversed = dcLast.ResultReversed } : null;
             phase("band");
+            List<Vector3i> region = null;
             if (badTriangles != null && unc > 0 && dev > tol && dcLast != null && NonManifoldTriangles == 0 && !CancelF()) {
                 // up to three rounds: half the cell around the uncertified triangles, then a quarter and an eighth of it around those still uncertified (and the cells of the earlier rounds)
-                List<Vector3i> region = null;
                 for (int round = 0; round < 3 && unc > 0 && dev > tol && badTriangles.Count > 0 && !CancelF(); ++round) {
                     var nextBad = new List<int>();
                     DMesh3 refined = refine_uncertified(dcLast, cellsLast, nodeValueLast, originLast, hLast, tree, mesh, result, badTriangles, d, tol, selfFree,
@@ -687,15 +816,56 @@ namespace gs
                 phase("refine");
             }
 
+            double wayBack = 0;
             if (recentred) {
                 // back to the input's position: one rounding per coordinate, at most half an ulp of the returned coordinate. A
                 // returned coordinate is within |refPt| + 3.25 e of the origin on a recentred axis (e = s * extent: the half box,
                 // the offset and the grid's margin of 3 cells, the rounding of refPt), m below can be smaller by up to 1.25 e, but
                 // |refPt| > 16 e, so its exponent is at most one less: a whole ulp of m covers the half ulp (and the roundings of
                 // Math.Sqrt(3) and of the sum). sqrt(3) of it bounds the move of a vertex, so of every point of a triangle, and sd
-                // is 1-Lipschitz: the band certificate of the copy holds for the returned mesh with this term
+                // is 1-Lipschitz: the band certificate of the copy holds for the returned mesh with this term, and so does the bound of the missing surface
                 double m = Math.Max(Math.Abs(refPt.x), Math.Max(Math.Abs(refPt.y), Math.Abs(refPt.z))) + 2 * (s * extent) + ad;
-                dev += Math.Sqrt(3) * Pow2(Exponent(m) - 52);
+                wayBack = Math.Sqrt(3) * Pow2(Exponent(m) - 52);
+            }
+            if (CheckMissingSurface || RefineMissingSurface) {
+                double near = Math.Max(0.5 * tol, tol - wayBack);
+                Cover cover = cover_offset(mesh, tree, result, d, h, near, UseParallel, CancelF);
+                List<ThinPatch> thin = cover.Thin;
+                phase("missing");
+                if (RefineMissingSurface && !suppressRefine && !suppressMissing && dcLast != null && NonManifoldTriangles == 0) {
+                    var badCells = new List<Vector3i>();
+                    var again = new RejectedCells();
+                    MissingRound finest = null;      // (the round at the finest cells, if it is kept)
+                    for (int F = Math.Max(2, 1 << RefineRounds); F <= FinestRound && cover.Bound > near && !CancelF(); F *= 2) {
+                        List<Vector3i> region2 = region; double dev2 = dev; int unc2 = unc;
+                        Func<Vector3d, bool> nearby = null; bool free2 = SelfIntersectionFree;
+                        var round = new MissingRound();
+                        DMesh3 refined = refine_missing(dcLast, localBase, nodeValueLast, originLast, hLast, tree, mesh, result, cover.Missing.Concat(cover.Open).ToList(), badCells, d, tol, F, ref region2, ref dev2, ref unc2, ref free2, out nearby, round);
+                        if (refined == null) {
+                            if (RefineRejectReason == "node limit") break;
+                            // (a few triangles, mostly at the border of the finer cells, are not certified: the same round once more with their cells among the finer ones)
+                            if (RefineRejectReason == "bound not lower" && again.Add(badCells, F)) F /= 2;
+                            continue;
+                        }
+                        Cover left = cover_offset(mesh, tree, refined, d, h, near, UseParallel, CancelF, nearby);
+                        if (CancelF()) break;
+                        if (!left.BetterThan(cover, h)) { RefineRejectReason = "not less missing"; continue; }
+                        result = refined; cover = left; region = region2; dev = dev2; unc = unc2;
+                        SelfIntersectionFree = free2; MissingRefineFactor = F; RefineRejectReason = ""; if (F == FinestRound) finest = round;
+                    }
+                    if (cover.Bound > near && RefineRejectReason != "node limit" && !CancelF())
+                        refine_tips(dcLast, localBase, finest, nodeValueLast, originLast, hLast, contourLast, tree, mesh, d, tol, near, ref result, ref cover, region, ref dev, ref unc);
+                    phase("refinemissing");
+                }
+                if (CancelF()) return fail(Status.Cancelled);
+                OffsetPointsChecked = (int)Math.Min(int.MaxValue, cover.Patches); MissingPoints = cover.Missing.Count;
+                double thinAway, bound = cover.Bound;
+                MissingThinPoints = thin_missing(thin, result, near, h, out thinAway, ref bound);
+                MissingThinDistance = thinAway * sInv; MissingDistance = cover.Largest * sInv; MissingBound = (bound + wayBack) * sInv; SurfaceComplete = bound + wayBack <= tol; OpenPatches = cover.Open.Count;
+            }
+
+            if (recentred) {
+                dev += wayBack;
                 foreach (int v in result.VertexIndices())
                     result.SetVertex(v, result.GetVertex(v) + refPt);
             }
@@ -715,7 +885,8 @@ namespace gs
             Result = result;
             BandDeviation = dev * sInv;
             UncertifiedTriangles = unc;
-            BandCertified = dev <= tol;
+            bandWithin = dev <= tol;
+            BandCertified = bandWithin && SurfaceComplete;
             bool finite = result.VertexIndices().All(v => {
                 Vector3d p = result.GetVertex(v);
                 return MathUtil.IsFinite(p.x) && MathUtil.IsFinite(p.y) && MathUtil.IsFinite(p.z);
@@ -731,8 +902,6 @@ namespace gs
         DMesh3 refine_uncertified(DualContouring dc, List<Vector3i> cells, Func<Vector3i, double> nodeValue, Vector3d origin, double h, DMeshAABBTree3 tree,
             DMesh3 input, DMesh3 first, List<int> bad, double d, double tol, bool firstSelfFree, int F, ref List<Vector3i> priorRegion, ref double dev, ref int unc, List<int> newBad)
         {
-            int log2F = F == 2 ? 1 : F == 4 ? 2 : 3;
-            double ad = Math.Abs(d);
             var candidate = new HashSet<long>(EdgeKeyComparer.Instance);
             foreach (Vector3i c in cells) candidate.Add(pack(c.x, c.y, c.z));
             // the cells of the vertices of the uncertified triangles and their neighbours (a vertex lies in its cell, up to the rounding of the division)
@@ -758,25 +927,7 @@ namespace gs
             region.Sort((a, b) => a.z != b.z ? a.z.CompareTo(b.z) : (a.y != b.y ? a.y.CompareTo(b.y) : a.x.CompareTo(b.x)));      // a fixed order
             RefineFlaggedCells = region.Count;
             if (region.Count == 0) return null;
-            // the field at a fine node: that of the coarse grid at its own nodes, else the formula of the dense path (a node within 1.5 fine cells of the input needs
-            // no side: F = d - sd has the sign of d for either, as |d| > 1.5 h)
-            double hf = h / F, cap = ad + 2 * h, reach = 1.5 * hf;
-            var cache = new System.Collections.Concurrent.ConcurrentDictionary<long, double>(EdgeKeyComparer.Instance);
-            Func<Vector3i, double> fine = (Vector3i n) => {
-                if (((n.x | n.y | n.z) & (F - 1)) == 0) return nodeValue(new Vector3i(n.x >> log2F, n.y >> log2F, n.z >> log2F));
-                long key = pack(n.x + (1 << 19), n.y + (1 << 19), n.z + (1 << 19));
-                double val;
-                bool cached = n.x >= -(1 << 19) && n.y >= -(1 << 19) && n.z >= -(1 << 19) && n.x < (1 << 20) && n.y < (1 << 20) && n.z < (1 << 20);
-                if (cached && cache.TryGetValue(key, out val)) return val;
-                var q = new Vector3d(origin.x + hf * n.x, origin.y + hf * n.y, origin.z + hf * n.z);
-                double dsq;
-                int t = tree.FindNearestTriangle(q, out dsq, cap);
-                double u = (t == DMesh3.InvalidID) ? cap : Math.Min(Math.Sqrt(dsq), cap);
-                bool inside = u > reach && tree.IsInside(q);
-                val = d - (inside ? -u : u);
-                if (cached) cache[key] = val;
-                return val;
-            };
+            Func<Vector3i, double> fine = fine_node_value(tree, nodeValue, origin, h, d, F);
             var fineCells = new List<Vector3i>();
             foreach (Vector3i c in region)
                 for (int o = 0; o < F * F * F; ++o) {
@@ -793,17 +944,57 @@ namespace gs
             dc.SetRefinement(F, region, fineCells, fine);
             dc.Generate();
             DMesh3 second = dc.Mesh;
-            if (CancelF() || second == null || second.TriangleCount == 0 || dc.NonManifoldTriangles != 0) { RefineRejectReason = "not closed or non-manifold"; return null; }
-            if (!second.IsClosed() || second.VertexIndices().Any(v => second.IsBowtieVertex(v))) { RefineRejectReason = "not closed or non-manifold"; return null; }
-            if (firstSelfFree && !dc.SelfIntersectionFree) { RefineRejectReason = "self-intersecting"; return null; }
-            if (!MeshRobustRepair.HasDegenerateTriangles(first) && MeshRobustRepair.HasDegenerateTriangles(second)) { RefineRejectReason = "degenerate triangle"; return null; }
+            if (CancelF()) { RefineRejectReason = "not closed or non-manifold"; return null; }
+            string reject = refined_reject_reason(dc, first, second, firstSelfFree);
+            if (reject != "") { RefineRejectReason = reject; return null; }
             int unc2;
-            double dev2 = band_deviation(input, tree, second, d, tol, MaxBandSplitDepth, UseParallel, out unc2, newBad);
+            double dev2 = band_deviation(input, tree, second, d, tol, MaxBandSplitDepth, UseParallel, out unc2, newBad,
+                ExtraCertifyDepth, CancelF);
             if (!(dev2 < dev || (dev2 == dev && unc2 < unc))) { RefineRejectReason = "bound not lower"; return null; }
             dev = dev2; unc = unc2;
             RefineRejectReason = ""; priorRegion = region; RefinedCells = region.Count; NonManifoldTriangles = 0; SelfIntersectionFree = dc.SelfIntersectionFree;
             return second;
         }
+
+        static int log2(int F) { int n = 0; while ((1 << n) < F) ++n; return n; }
+
+        static Func<Vector3i, double> fine_node_value(DMeshAABBTree3 tree, Func<Vector3i, double> nodeValue, Vector3d origin, double h, double d, int F)
+        {
+            // the field at a fine node: that of the coarse grid at its own nodes, else the formula of the dense path (a node within 1.5 fine cells of the input needs
+            // no side: F = d - sd has the sign of d for either, as |d| > 1.5 h)
+            int log2F = log2(F);
+            double ad = Math.Abs(d), hf = h / F, cap = ad + 2 * h, reach = 1.5 * hf;
+            var cache = new System.Collections.Concurrent.ConcurrentDictionary<long, double>(EdgeKeyComparer.Instance);
+            return (Vector3i n) => {
+                if (((n.x | n.y | n.z) & (F - 1)) == 0) return nodeValue(new Vector3i(n.x >> log2F, n.y >> log2F, n.z >> log2F));
+                long key = pack(n.x + (1 << 19), n.y + (1 << 19), n.z + (1 << 19));
+                double val;
+                bool cached = n.x >= -(1 << 19) && n.y >= -(1 << 19) && n.z >= -(1 << 19) && n.x < (1 << 20) && n.y < (1 << 20) && n.z < (1 << 20);
+                if (cached && cache.TryGetValue(key, out val)) return val;
+                var q = new Vector3d(origin.x + hf * n.x, origin.y + hf * n.y, origin.z + hf * n.z);
+                double dsq;
+                int t = tree.FindNearestTriangle(q, out dsq, cap);
+                double u = (t == DMesh3.InvalidID) ? cap : Math.Min(Math.Sqrt(dsq), cap);
+                bool inside = u > reach && tree.IsInside(q);
+                val = d - (inside ? -u : u);
+                if (cached) cache[key] = val;
+                return val;
+            };
+        }
+
+        // why the refined contour second is less clean than the mesh first it would replace ("": it is not)
+        static string refined_reject_reason(DualContouring dc, DMesh3 first, DMesh3 second, bool firstSelfFree)
+        {
+            if (second == null || second.TriangleCount == 0 || dc.NonManifoldTriangles != 0) return "not closed or non-manifold";
+            if (!second.IsClosed() || second.VertexIndices().Any(v => second.IsBowtieVertex(v))) return "not closed or non-manifold";
+            if (firstSelfFree && !dc.SelfIntersectionFree) return "self-intersecting";
+            if (!MeshRobustRepair.HasDegenerateTriangles(first) && MeshRobustRepair.HasDegenerateTriangles(second)) return "degenerate triangle";
+            return "";
+        }
+
+        [ThreadStatic] static long preferSparseNodesForTests;
+        /// <summary> (internal) a dense grid of more nodes runs on the sparse grid (#3201); below it both take about the same time. Tests set it (0: the default). Thread-local </summary>
+        internal static long PreferSparseNodes { get { return preferSparseNodesForTests > 0 ? preferSparseNodesForTests : 4000000; } set { preferSparseNodesForTests = value; } }
 
         /// <summary> (internal) the nodes prove that no part is left: the largest distance from the input among the nodes not known to be outside is below |d| less sqrt(3) / 2 h (u is 1-Lipschitz, a part left has a node of its cell within that of its deepest point) </summary>
         internal static bool NodesExcludeAPart(double maxInsideU, double ad, double h) { return maxInsideU < ad - 0.8661 * h; }
@@ -870,7 +1061,7 @@ namespace gs
         /// The band certificate of docs/design/MESH_OFFSET.md (section 4, option A item 3) for any surface: an upper bound B,
         /// proven, of |sd(x) - distance| over every point x of the triangles of surface, sd the signed distance to input
         /// (positive outside; input closed, outward, without self-intersections, as for MeshOffset). Triangles whose bound
-        /// exceeds tolerance are split into 4 for the check, up to maxDepth times. Returns false for invalid arguments
+        /// exceeds tolerance are split into 4 for the check, up to maxDepth times (extraCertDepth = 0; MeshOffset.Compute adds ExtraCertifyDepth when opted in &gt; 0). Returns false for invalid arguments
         /// (deviation infinite); otherwise deviation is B and the result says whether B &lt;= tolerance. Not scale-normalized:
         /// the bound uses range-guarded hardware-double certified bounds (MO-1..MO-4, CTB-1/CTB-2) falling back to outward-rounded
         /// intervals outside the normal double range, so it is valid at any scale, while its value depends on the rounding there.
@@ -893,6 +1084,31 @@ namespace gs
         const double NormalLinLo = 1e-140;
         const double NormalLinHi = 1e140;
 
+        readonly struct CertLeaf
+        {
+            public readonly Vector3d L0, L1, L2;
+            public readonly SignWitness Witness;
+            public readonly double Dev;
+            public CertLeaf(Vector3d l0, Vector3d l1, Vector3d l2, SignWitness witness, double dev)
+            {
+                L0 = l0; L1 = l1; L2 = l2; Witness = witness; Dev = dev;
+            }
+        }
+
+        sealed class ExtraCertCollector
+        {
+            public List<CertLeaf> Leaves;
+            public double MaxCertDev;
+            public bool Aborted;
+            public void Reset()
+            {
+                if (Leaves == null) Leaves = new List<CertLeaf>();
+                else Leaves.Clear();
+                MaxCertDev = 0;
+                Aborted = false;
+            }
+        }
+
         // Per-thread reusable traversal state for signed_distance_bounds (zero heap allocations per query; completely reset per call)
         sealed class BandQueryState
         {
@@ -900,9 +1116,20 @@ namespace gs
             public Vector3d C;
             public double ULo, ULoSq;
             public readonly DMeshAABBTree3.TreeTraversal Trav;
+            public ExtraCertCollector Collector;
+            public bool HasEvalBudget;
+            public long EvalsRemaining;
+            public bool BudgetExhausted;
+            // the last sign this thread proved, with its ball. The side of a point is a fact of a CLOSED input, so which centres
+            // a thread saw before cannot change a result (closed and finite input); it only saves the ray cast (neighbouring triangles are far closer
+            // to each other than to the input, #3201). On an open input (CertifyBand does not refuse one) the parity is not
+            // constant on a ball off the mesh, so Last is not used there: the result would depend on the thread schedule
+            public SignWitness Last;
+            public readonly bool ShareSigns;
 
-            public BandQueryState(DMesh3 mesh)
+            public BandQueryState(DMesh3 mesh, bool shareSigns)
             {
+                ShareSigns = shareSigns;
                 Mesh = mesh;
                 Trav = new DMeshAABBTree3.TreeTraversal {
                     NextBoxDF = (box, depth) => box_lower_sq(box, C) <= ULoSq,
@@ -930,12 +1157,24 @@ namespace gs
             }
         }
 
-        static double band_deviation(DMesh3 input, DMeshAABBTree3 tree, DMesh3 surface, double d, double tol, int maxDepth, bool parallel,
-            out int uncertified, List<int> badTriangles = null)
+        const int MaxExtraLeavesPerTri = 8192;
+        const long MaxTotalExtraEvals = 524288;
+
+        static bool finite_vertex(Vector3d p) { return MathUtil.IsFinite(p.x) && MathUtil.IsFinite(p.y) && MathUtil.IsFinite(p.z); }
+
+        internal static double band_deviation(DMesh3 input, DMeshAABBTree3 tree, DMesh3 surface, double d, double tol, int maxDepth, bool parallel,
+            out int uncertified, List<int> badTriangles = null, int extraCertDepth = 0, Func<bool> cancelF = null, double[] perTriangle = null)
         {
             int[] tris = surface.TriangleIndices().ToArray();
             double[] dev = new double[tris.Length];
             bool[] bad = new bool[tris.Length];
+            // Overflow-proof: never compute maxDepth + extraCertDepth when maxDepth >= 12 (also prevents shallower re-run).
+            int extra = (maxDepth >= 12 || extraCertDepth <= 0) ? 0 : Math.Min(extraCertDepth, 12 - maxDepth);
+            // (closed and finite: a triangle with a NaN or infinite vertex is crossed by no ray, so the mesh then behaves as open)
+            bool closed = input.IsClosed() && input.TriangleIndices().All(t => {
+                Index3i v = input.GetTriangle(t);
+                return finite_vertex(input.GetVertex(v.a)) && finite_vertex(input.GetVertex(v.b)) && finite_vertex(input.GetVertex(v.c));
+            });
             Action<int, BandQueryState> one = (ti, st) => {
                 Index3i t = surface.GetTriangle(tris[ti]);
                 Vector3d v0 = surface.GetVertex(t.a), v1 = surface.GetVertex(t.b), v2 = surface.GetVertex(t.c);
@@ -945,11 +1184,13 @@ namespace gs
                 bad[ti] = !ok;
             };
             if (parallel) {
-                gParallel.ForRange(tris.Length, () => new BandQueryState(input), one);
+                gParallel.ForRange(tris.Length, () => new BandQueryState(input, closed), one);
             } else {
-                var st = new BandQueryState(input);
+                var st = new BandQueryState(input, closed);
                 for (int i = 0; i < tris.Length; ++i) one(i, st);
             }
+            Action keep = () => { if (perTriangle != null) for (int i = 0; i < tris.Length; ++i) perTriangle[tris[i]] = dev[i]; };
+            keep();
             double m = 0;
             uncertified = 0;
             bool nan = false;
@@ -962,6 +1203,78 @@ namespace gs
             }
             if (nan) return double.PositiveInfinity;
             if (uncertified == 0) return m;
+            // #3134 K4 Step 1 (acute-tip certificate looseness, AUROC 0.789; 8/8 Wave C1 defects had sampled error < tol):
+            // when only a bounded count of triangles fail (<= 64 + tris/50), collect and continue only their depth-0 leaves
+            // (where every leaf had centre <= tol) for up to `extra` more levels under the exact same proven stop rule (tighten = -2).
+            // Runs serially in deterministic (dev desc, index asc) order using a single reused collector (zero pass-1 allocation)
+            // under a per-call eval budget (MaxTotalExtraEvals; up to 4x per Compute() with RefineUncertified, more with FallbackToFinerCell)
+            // and CancelF, guaranteeing bit-identical serial == parallel results and zero bound weakening
+            // (zero mesh change only when RefineUncertified and FallbackToFinerCell are both false).
+            if (extra > 0) {
+                int certCap = 64 + tris.Length / 50;
+                if (uncertified <= certCap) {
+                    var certOrder = new List<int>(uncertified);
+                    for (int i = 0; i < tris.Length; ++i)
+                        if (bad[i]) certOrder.Add(i);
+                    certOrder.Sort((a, b) => { int c = dev[b].CompareTo(dev[a]); return c != 0 ? c : a.CompareTo(b); });
+                    var collector = new ExtraCertCollector();
+                    var st = new BandQueryState(input, closed) { HasEvalBudget = true, EvalsRemaining = MaxTotalExtraEvals };
+                    bool changed = false;
+                    for (int idx = 0; idx < certOrder.Count; ++idx) {
+                        if (st.EvalsRemaining <= 0 || (cancelF != null && cancelF())) break;
+                        int ti = certOrder[idx];
+                        Index3i tr = surface.GetTriangle(tris[ti]);
+                        Vector3d v0 = surface.GetVertex(tr.a), v1 = surface.GetVertex(tr.b), v2 = surface.GetVertex(tr.c);
+                        collector.Reset();
+                        st.Collector = collector;
+                        st.BudgetExhausted = false;
+                        bool ignoredOk;
+                        triangle_deviation(st, tree, v0, v1, v2, new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1),
+                            d, tol, maxDepth, default(SignWitness), -2, out ignoredOk);
+                        st.Collector = null;
+                        if (st.BudgetExhausted || (cancelF != null && cancelF())) break;
+                        if (collector.Aborted || collector.Leaves.Count == 0) continue;
+                        List<CertLeaf> leaves = collector.Leaves;
+                        bool allOk = true;
+                        bool completed = true;
+                        double maxLeafDev = 0;
+                        for (int li = 0; li < leaves.Count; ++li) {
+                            if (st.EvalsRemaining <= 0 || (cancelF != null && cancelF())) { completed = false; break; }
+                            CertLeaf lf = leaves[li];
+                            bool leafOk;
+                            st.BudgetExhausted = false;
+                            double e = triangle_deviation(st, tree, v0, v1, v2, lf.L0, lf.L1, lf.L2, d, tol, extra, lf.Witness, -2, out leafOk);
+                            if (st.BudgetExhausted) { completed = false; break; }
+                            double best = double.IsNaN(e) ? lf.Dev : Math.Min(lf.Dev, e);
+                            if (best > maxLeafDev) maxLeafDev = best;
+                            if (!leafOk || !(best <= tol)) allOk = false;
+                        }
+                        if (!completed) break;
+                        double newDev = Math.Max(collector.MaxCertDev, maxLeafDev);
+                        if (allOk && newDev <= tol) {
+                            dev[ti] = newDev;
+                            bad[ti] = false;
+                            changed = true;
+                        } else if (newDev < dev[ti]) {
+                            dev[ti] = newDev;
+                            changed = true;
+                        }
+                    }
+                    if (changed) {
+                        keep();
+                        m = 0; uncertified = 0;
+                        if (badTriangles != null) badTriangles.Clear();
+                        for (int i = 0; i < tris.Length; ++i) {
+                            if (dev[i] > m) m = dev[i];
+                            if (bad[i]) {
+                                uncertified++;
+                                if (badTriangles != null) badTriangles.Add(tris[i]);
+                            }
+                        }
+                        if (uncertified == 0) return m;
+                    }
+                }
+            }
             // The deviation of a result that fails (#2623): a failing triangle's bound above is the error at the centre of the sub-triangle where it
             // stopped plus that sub-triangle's radius. Each is tightened (triangle_deviation, tighten mode: three more levels where a centre is beyond
             // the tolerance; the bound is the smaller of its own and its children's maximum, both proven), but lazily: in the order of the bound
@@ -999,9 +1312,12 @@ namespace gs
                     t[k] = triangle_deviation(st, tree, surface.GetVertex(tr.a), surface.GetVertex(tr.b), surface.GetVertex(tr.c),
                         new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1), d, tol, maxDepth, default(SignWitness), -1, out ignored);
                 };
-                if (parallel && n > 1) gParallel.ForRange(n, () => new BandQueryState(input), tightenOne);
-                else { var st = new BandQueryState(input); for (int k = 0; k < n; ++k) tightenOne(k, st); }
-                for (int k = 0; k < n; ++k) if (t[k] > tight) tight = t[k];
+                if (parallel && n > 1) gParallel.ForRange(n, () => new BandQueryState(input, closed), tightenOne);
+                else { var st = new BandQueryState(input, closed); for (int k = 0; k < n; ++k) tightenOne(k, st); }
+                for (int k = 0; k < n; ++k) {
+                    double tk = Math.Min(t[k], dev[order[start + k]]);
+                    if (tk > tight) tight = tk;
+                }
                 pos += n;
             }
             m = Math.Max(nonBad, Math.Max(tight, unprocessed));
@@ -1061,6 +1377,10 @@ namespace gs
         static double triangle_deviation(BandQueryState st, DMeshAABBTree3 tree, Vector3d v0, Vector3d v1, Vector3d v2,
             Vector3d l0, Vector3d l1, Vector3d l2, double d, double tol, int depth, SignWitness parent, int tighten, out bool ok)
         {
+            if (st.HasEvalBudget) {
+                if (st.EvalsRemaining <= 0) { st.BudgetExhausted = true; ok = false; return double.PositiveInfinity; }
+                st.EvalsRemaining--;
+            }
             BandEvaluationsForTests++;
             // any finite point serves as the centre: the rounded barycentric centroid (falling back to box_of midpoints if non-finite)
             Vector3d p0 = l0.x * v0 + l0.y * v1 + l0.z * v2;
@@ -1081,9 +1401,11 @@ namespace gs
                        Math.Max(bary_radius_upper(c, v0, v1, v2, l1),
                                 bary_radius_upper(c, v0, v1, v2, l2)));
             int knownSign = parent.KnownSignAt(c);
+            if (knownSign == 0) knownSign = st.Last.KnownSignAt(c);
             double sLo, sHi, uLoOut;
             int signOut;
             signed_distance_bounds(st, tree, c, knownSign, out sLo, out sHi, out uLoOut, out signOut);
+            if (signOut != 0 && st.ShareSigns) st.Last = new SignWitness(c, uLoOut, signOut);
             // sd is 1-Lipschitz: sd(x) in [sLo - r, sHi + r] on the sub-triangle
             ExactInterval R = ExactInterval.Of(r), D = ExactInterval.Of(d);
             double dev = Math.Max((ExactInterval.Of(sHi) + R - D).Hi, (D - ExactInterval.Of(sLo) + R).Hi);
@@ -1098,6 +1420,16 @@ namespace gs
             double centre = Math.Max((ExactInterval.Of(sHi) - D).Hi, (D - ExactInterval.Of(sLo)).Hi);
             if (dev <= tol || depth == 0 || tighten == 0 || (tighten == -2 && !(centre <= tol))) {
                 ok = dev <= tol;
+                if (st.Collector != null) {
+                    if (ok) {
+                        if (dev > st.Collector.MaxCertDev) st.Collector.MaxCertDev = dev;
+                    } else if (depth == 0 && centre <= tol && !st.Collector.Aborted && st.Collector.Leaves.Count < MaxExtraLeavesPerTri) {
+                        st.Collector.Leaves.Add(new CertLeaf(l0, l1, l2, parent, dev));
+                    } else {
+                        st.Collector.Aborted = true;
+                        st.Collector.Leaves.Clear();
+                    }
+                }
                 return dev;
             }
             int childTighten = tighten;
@@ -1122,6 +1454,8 @@ namespace gs
 
         /// <summary> (tests) the number of signed distance bound evaluations (triangle_deviation calls) on this thread since it was last reset </summary>
         [ThreadStatic] internal static long BandEvaluationsForTests;
+        /// <summary> (tests) the number of ray casts the band certificate made for a sign on this thread since it was last reset </summary>
+        [ThreadStatic] internal static long BandRayCastsForTests;
 
         /// <summary> levels a sub-triangle whose centre alone is beyond the tolerance is split further, for a tight BandDeviation only (see triangle_deviation) </summary>
         const int TightenDepth = 3;
@@ -1134,7 +1468,7 @@ namespace gs
         /// </summary>
         internal static void signed_distance_bounds(DMesh3 mesh, DMeshAABBTree3 tree, Vector3d c, out double sLo, out double sHi)
         {
-            var st = new BandQueryState(mesh);
+            var st = new BandQueryState(mesh, false);
             signed_distance_bounds(st, tree, c, 0, out sLo, out sHi, out _, out _);
         }
 
@@ -1152,6 +1486,7 @@ namespace gs
             double uLo = st.ULo;
             uLoOut = uLo;
             if (!(uLo > 0)) { sLo = -uHi; sHi = uHi; signOut = 0; return; }
+            if (knownSign == 0) BandRayCastsForTests++;
             bool inside = (knownSign != 0) ? (knownSign < 0) : tree.IsInside(c);
             signOut = inside ? -1 : 1;
             if (inside) { sLo = -uHi; sHi = -uLo; }

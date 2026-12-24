@@ -402,7 +402,7 @@ namespace geometry3Sharp.Tests
         }
 
         // #940: the shortcut of the first box (Solve discards it on an axis without the queue) gives every field of the
-        // result that the search through the queue gives, and RootDiscards says exactly when the shortcut applies
+        // result that the search through the queue gives
         [Theory]
         [InlineData(0)]
         [InlineData(1e-3)]
@@ -412,34 +412,21 @@ namespace geometry3Sharp.Tests
             var rnd = new Random(940);
             var fast = new CcdSolver();
             var slow = new CcdSolver { RootShortcut = false };
-            var probe = new CcdSolver();
             int discarded = 0, kept = 0;
             for (int i = 0; i < 4000; ++i) {
                 Query q = prefilterQuery(rnd, i);
                 var o = new CcdOptions { MinSeparation = ms, TimeLimit = i % 7 == 0 ? 0.5 : 1 };
                 CcdResult a = Run(q, o, fast), b = Run(q, o, slow);
                 sameResult(a, b, $"query {i}");
-                probe.Set(q.S[0], q.S[1], q.S[2], q.S[3], q.E[0], q.E[1], q.E[2], q.E[3]);
-                if (probe.RootDiscards(q.VF, o)) {
-                    ++discarded;
-                    Assert.Equal(CcdStatus.NoCollision, b.Status);
-                    Assert.Equal(1, b.Iterations);
-                } else
-                    ++kept;
+                if (b.Status == CcdStatus.NoCollision && b.Iterations == 1) ++discarded;
+                else ++kept;
             }
             Assert.True(discarded > 200 && kept > 400, $"{discarded} discarded, {kept} kept");
-            // invalid input and range stay with the general path
-            probe.Set(V(double.NaN, 0, 0), V(0, 0, 0), V(1, 0, 0), V(0, 1, 0), V(0, 0, 1), V(0, 0, 0), V(1, 0, 0), V(0, 1, 0));
-            Assert.False(probe.RootDiscards(true, new CcdOptions()));
-            probe.Set(V(5, 5, 5), V(0, 0, 0), V(1, 0, 0), V(0, 1, 0), V(5, 5, 5), V(0, 0, 0), V(1, 0, 0), V(0, 1, 0));
-            Assert.False(probe.RootDiscards(true, new CcdOptions { MinSeparation = -1 }));
-            Assert.True(probe.RootDiscards(true, new CcdOptions()));
             // a point that is NaN, infinite or beyond the solver's range on one axis, while another axis separates the
             // primitives: InvalidInput, not a discarded box
             foreach (double bad in new[] { double.NaN, double.PositiveInfinity, 2 * CcdSolver.InputRange }) {
-                probe.Set(V(bad, 0, 5), V(0, 0, 0), V(1, 0, 0), V(0, 1, 0), V(bad, 0, 5), V(0, 0, 0), V(1, 0, 0), V(0, 1, 0));
-                Assert.False(probe.RootDiscards(true, new CcdOptions()), $"{bad}");
-                Assert.Equal(CcdStatus.InvalidInput, probe.Solve(true, new CcdOptions()).Status);
+                fast.Set(V(bad, 0, 5), V(0, 0, 0), V(1, 0, 0), V(0, 1, 0), V(bad, 0, 5), V(0, 0, 0), V(1, 0, 0), V(0, 1, 0));
+                Assert.Equal(CcdStatus.InvalidInput, fast.Solve(true, new CcdOptions()).Status);
             }
         }
 
@@ -1036,6 +1023,140 @@ namespace geometry3Sharp.Tests
             double meanIters = totalIters / (double)n;
             // Without linear Bezier t-clipping, these near-contact queries average ~200+ boxes; with clipping, ~126.5
             Assert.True(meanIters < 150.0, $"meanIters={meanIters:F1} (expected < 150 with t-clipping)");
+        }
+
+        // ---- minimum separation (#3526): the contact set is widened by a cube, and points beside a tilted edge need its directions
+
+        static readonly Matrix3d tilt = Matrix3d.AxisAngleD(V(1, 2, 3).Normalized, 37);
+
+        // a needle triangle; a point that slides along its long edge at a distance, and one that passes through beside it
+        static Query slideBeside(double gap)
+            => VFq(tilt * V(0.05, -gap, 0), tilt * V(0, 0, 0), tilt * V(0.9, 0, 0), tilt * V(0.9, 0.002, 0),
+                   tilt * V(0.85, -gap, 0), tilt * V(0, 0, 0), tilt * V(0.9, 0, 0), tilt * V(0.9, 0.002, 0));
+        static Query passNearNeedle()
+            => VFq(tilt * V(0.45, -0.05, -0.4), tilt * V(0, 0, 0), tilt * V(0.9, 0, 0), tilt * V(0.9, 0.002, 0),
+                   tilt * V(0.45, 0.05, 0.4), tilt * V(0, 0, 0), tilt * V(0.9, 0, 0), tilt * V(0.9, 0.002, 0));
+        static Query edgesBeside(double gap)
+            => EEq(tilt * V(-0.9, -gap, 0), tilt * V(-0.5, -gap - 0.2, 0), tilt * V(0, 0, 0), tilt * V(0.9, 0, 0),
+                   tilt * V(1.2, -gap, 0), tilt * V(1.6, -gap - 0.2, 0), tilt * V(0, 0, 0), tilt * V(0.9, 0, 0));
+
+        // the queries that took a million boxes, or stopped at the tightening limit 1e-3 before the contact: a few boxes, and the time
+        // of impact within the time tolerance; in every frame, and bit for bit the same for the scales 2^k
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void MinSeparation_NearATiltedEdge_DecidesQuickly(string name)
+        {
+            Similarity sim = Similarity.ByName(name);
+            foreach (bool intervals in new[] { false, true }) {
+                var solver = new CcdSolver { ForceIntervals = intervals };
+                CcdResult run(Query q, double ms, Func<Vector3d, Vector3d> f, double scale) => Run(q.Map(f), new CcdOptions { MinSeparation = scale * ms }, solver);
+                foreach (var (q, hit) in new[] { (slideBeside(0.0018), false), (slideBeside(0.0025), false), (edgesBeside(0.0025), false), (passNearNeedle(), true) }) {
+                    // (the rotated frames turn the cube of the minimum separation against the triangle: the misses are misses in all of them)
+                    CcdResult r0 = run(q, 1e-3, x => x, 1), r = run(q, 1e-3, sim.Apply, sim.Scale);
+                    foreach (CcdResult x in new[] { r0, r }) {
+                        Assert.Equal(hit ? CcdStatus.Collision : CcdStatus.NoCollision, x.Status);
+                        Assert.True(x.Iterations < 500, $"{name} hit {hit}: {x.Iterations} boxes");
+                        if (hit) Assert.True(x.NearContactTime - x.TimeOfImpact <= 2e-6, $"{name}: {x.TimeOfImpact:R} to {x.NearContactTime:R}");
+                    }
+                    if (sim.IsExact) Assert.Equal((r0.TimeOfImpact, r0.NearContactTime, r0.Iterations), (r.TimeOfImpact, r.NearContactTime, r.Iterations));
+                }
+            }
+        }
+
+        // G1 and G2 for contacts at exactly the minimum separation (the difference of the two points at a corner, on an edge or in a
+        // face of the cube), and G3 for what is reported, all exactly; at the origin, at UTM coordinates and on the interval path
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        public void MinSeparation_ExactlyAtTheCube_IsNeverMissed(bool intervals, bool shifted)
+        {
+            var rnd = new Random(3526);
+            var solver = new CcdSolver { ForceIntervals = intervals };
+            Vector3d shift = shifted ? V(632117.25, 5712043.5, 113.75) : Vector3d.Zero;
+            int n = 0, tight = 0;
+            for (int i = 0; i < 1500; ++i) {
+                bool vf = (i & 1) == 0;
+                Query q = ConstructedContact(rnd, vf, out double tStar).Map(x => x + shift);
+                if (contact_point_exists(q, tStar) == false)
+                    continue;
+                // the first point, or the first edge, moved by a vector with a coordinate of +- ms (exact: few bits)
+                double ms = Math.Pow(2, -rnd.Next(3, 14));
+                Vector3d off = ms * V(rnd.Next(-1, 2), rnd.Next(-1, 2), rnd.Next(-1, 2));
+                if (off == Vector3d.Zero) off = V(ms, 0, 0);
+                for (int k = 0; k < (vf ? 1 : 2); ++k) { q.S[k] += off; q.E[k] += off; }
+                CcdResult r = Run(q, new CcdOptions { MinSeparation = ms }, solver);
+                ++n;
+                Assert.True(r.Status == CcdStatus.Collision, $"query {i} ms {ms}: {r.Status}");
+                Assert.True(r.TimeOfImpact <= tStar, $"query {i} ms {ms}: toi {r.TimeOfImpact:R} > {tStar:R}");
+                AssertNearBox(q, solver.LastBox, ms + 2 * r.ErrorBound + r.ToleranceReached);
+                Assert.True(solver.LastBox[0] <= r.NearContactTime && r.NearContactTime <= solver.LastBox[1] && r.TimeOfImpact <= r.NearContactTime);
+                if (r.NearContactTime - r.TimeOfImpact <= 2e-6) ++tight;
+            }
+            Assert.True(n > 1200 && tight == n, $"{n} exact constructions, {tight} tight");
+        }
+
+        // random queries with a minimum separation, needles included: no iteration limit, and a tight time of impact
+        [Theory]
+        [InlineData(1e-2)]
+        [InlineData(1e-3)]
+        [InlineData(1e-6)]
+        [InlineData(1e-9)]
+        [InlineData(1e-13)]
+        public void MinSeparation_RandomQueries_AreTight(double ms)
+        {
+            var rnd = new Random(26);
+            var solver = new CcdSolver();
+            Vector3d rand(double s) => s * V(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5);
+            int hits = 0;
+            for (int i = 0; i < 1000; ++i) {
+                bool vf = i % 3 != 0;
+                var q = new Query { VF = vf };
+                for (int k = 0; k < 4; ++k) q.S[k] = rand(1);
+                if (i % 3 == 1) q.S[3] = q.S[2] + rand(0.004);
+                Vector3d target = vf ? q.S[1] + 0.3 * (q.S[2] - q.S[1]) + 0.4 * (q.S[3] - q.S[1]) : q.S[2] + rnd.NextDouble() * (q.S[3] - q.S[2]);
+                Vector3d dir = rand(2), start = target - dir + rand(0.02), half = vf ? Vector3d.Zero : rand(1);
+                q.S[0] = start - half; q.E[0] = q.S[0] + 2 * dir;
+                if (vf == false) { q.S[1] = start + half; q.E[1] = q.S[1] + 2 * dir; }
+                for (int k = vf ? 1 : 2; k < 4; ++k) q.E[k] = q.S[k] + rand(0.02);
+                CcdResult r = Run(q, new CcdOptions { MinSeparation = ms }, solver);
+                Assert.True(r.Iterations < 2000, $"query {i}: {r.Iterations} boxes");
+                if (r.Status == CcdStatus.NoCollision) continue;
+                ++hits;
+                Assert.Equal(CcdStatus.Collision, r.Status);
+                Assert.True(r.NearContactTime - r.TimeOfImpact <= 2e-6, $"query {i}: {r.TimeOfImpact:R} to {r.NearContactTime:R}");
+                AssertNearBox(q, solver.LastBox, ms + 2 * r.ErrorBound + r.ToleranceReached);
+            }
+            Assert.True(hits > 100, $"{hits} hits");
+        }
+
+        // the point the solver looks for at one time: found whenever a contact is certain there, and near, exactly (G3), down to
+        // separations of the size of the rounding, where the cuts alone would put it too far away
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void NearPoint_IsNear_AndIsFound(bool intervals)
+        {
+            var rnd = new Random(34);
+            var solver = new CcdSolver { ForceIntervals = intervals };
+            int found = 0, large = 0, refused = 0;
+            for (int i = 0; i < 4000; ++i) {
+                bool vf = (i & 1) == 0;
+                Query q = ConstructedContact(rnd, vf, out double t);
+                if (contact_point_exists(q, t) == false) continue;
+                Matrix3d r = Matrix3d.AxisAngleD(V(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5).Normalized, 360 * rnd.NextDouble());
+                double ms = Math.Pow(10, -1 - 14 * rnd.NextDouble());
+                Vector3d off = 0.3 * ms * V(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5);
+                q = q.Map(x => r * x);
+                for (int k = 0; k < (vf ? 1 : 2); ++k) { q.S[k] += off; q.E[k] += off; }
+                solver.Set(q.S[0], q.S[1], q.S[2], q.S[3], q.E[0], q.E[1], q.E[2], q.E[3]);
+                bool hit = solver.TouchesAtForTests(vf, ms, t, out double u, out double v, out double bound);
+                if (hit) { ++found; AssertNearBox(q, new[] { t, t, u, u, v, v }, bound); }
+                else ++refused;
+                if (ms > 1e-9) { ++large; Assert.True(hit, $"query {i} ms {ms:R}: not found"); }
+            }
+            Assert.True(found > 2000 && large > 1500 && refused > 100, $"{found} found, {large} large, {refused} refused");
         }
     }
 }

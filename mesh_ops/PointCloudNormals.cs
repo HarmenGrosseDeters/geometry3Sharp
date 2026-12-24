@@ -38,6 +38,36 @@ namespace gs
     /// self-intersections; otherwise a coarser Alpha is tried (Alpha chosen by the class, up to MaxEscalations times), and then the status is WrapFailed. DegenerateCount tells how many
     /// points have a zero normal also when the run is a Success.
     ///
+    /// Scanner positions (ScannerPositions, optional): a scanner sees each point it measures, so each axis is turned toward the
+    /// position that measured its point; the probes do not decide. This also orients walls thinner than the probes can tell apart.
+    /// A point is blocked if other points lie along its line of sight (within Spacing / 3, from 1.5 Spacing and at least
+    /// 4 NoiseSigma off the point up to the scanner); it is not confident, as is a point seen at a grazing angle. With more than
+    /// MaxBlockedFraction of the points blocked the positions contradict the points (ScannerContradicts). The check cannot see
+    /// positions that look at an open sheet from the wrong side. No alpha escalation; the wrap is still built.
+    /// Positions inside the solid (never set, so zero; another unit) block nothing and would turn normals inward. They are
+    /// refused where the probes are sure of the opposite (CheckScannerAgainstProbes, on by default; turn it off for a cavity
+    /// scanned from inside). Zero positions are otherwise taken as given. Views at a small angle to a face also block lines of
+    /// sight and can be refused. As without positions, a wall of less than about 2 Spacing can come out with wrong signs.
+    ///
+    /// Two checks take back the confidence of points whose probes can agree on the wrong side (#3428); neither changes a sign.
+    /// A point farther than 0.9 Alpha from the wrap (with a larger Offset, the excess over the default is added) was not reached by
+    /// it, eg beside a narrow gap. A point whose outward ray leaves the wrap next to other samples, farther out than the noise,
+    /// would leave the solid through its own thin wall, eg the inner side of a hollow body.
+    ///
+    /// How far a Success can be trusted, if both sides of a wall are sampled about equally densely (with ten times fewer points on
+    /// one side even a thick wall can come out inside-out): walls of at least 2.5 Spacing (measured on 840 generated clouds: no Success with more
+    /// than 5 % wrong signs). A wall of 1 to 2.5 Spacing is about as thin as the points are apart, is not told apart from
+    /// noise, and can end as Success with about half of its signs wrong. Spacing alone does not show this: the thickness of
+    /// the thinnest wall has to be known from the object. Thin walls above the limit are mostly refused, not oriented.
+    ///
+    /// A Success also needs the confident points to stand for at least 75 % of the area, each point counted with the square of the
+    /// distance to its 6th neighbour (at most 16 times the median's): a sparsely sampled part holds few points but much area
+    /// (AmbiguousOrientation, #3465).
+    ///
+    /// A wall with very few points on one side is often refused too: if the points the wrap only bubbles around form a surface of
+    /// their own that lies outward of most of the confident ones (#3529). Not detected, among others: a wall thinner than the point spacing of its sparse side; the dense side can then come out inverted
+    /// with Success.
+    ///
     /// Limits: a surface that is not the boundary of a solid has no outside (an open sheet, a wall thinner than about
     /// 2 * (Alpha + Offset) * ProbeFactor); its points are reported as not confident. Holes larger than Alpha that the wrap enters
     /// make the points near them not confident. Normals of points whose neighbourhood is degenerate (coincident or collinear
@@ -64,11 +94,30 @@ namespace gs
             /// <summary> fewer than MinConfidentFraction of the points have probes that tell the sides apart (an open sheet, thin walls, holes) </summary>
             AmbiguousOrientation = 5,
             /// <summary> fewer than MinConfidentFraction of the points have a normal axis (collinear or coincident neighbourhoods, eg a line, or a few points repeated); the axes that exist are set </summary>
-            DegenerateInput = 6
+            DegenerateInput = 6,
+            /// <summary> more than MaxBlockedFraction of the points have other points between them and their scanner position (ScannerPositions) </summary>
+            ScannerContradicts = 7
         }
 
         /// <summary> the input points (not changed) </summary>
         public IList<Vector3d> Points;
+
+        /// <summary>
+        /// optional, null by default: ScannerPositions[i] is where the scanner stood (or was on its path) when it measured
+        /// Points[i], in the units and frame of the points. A scanner far away in a known direction is a position far along it.
+        /// </summary>
+        public IList<Vector3d> ScannerPositions;
+        /// <summary> with ScannerPositions: the largest share of points whose line of sight other points block </summary>
+        public double MaxBlockedFraction = 0.04;
+        /// <summary> with ScannerPositions: number of points (duplicates counted) whose line of sight is blocked </summary>
+        public int BlockedCount;
+        /// <summary>
+        /// with ScannerPositions: also refuse (ScannerContradicts) positions that turn more than 3 % of the points against what the
+        /// probes against the wrap say where they are sure, eg positions inside the solid (never set, another unit), from where no
+        /// line of sight is blocked. Set false for a cloud scanned from inside a cavity, eg a room, where the scanner is right and
+        /// the probes are not
+        /// </summary>
+        public bool CheckScannerAgainstProbes = true;
 
         /// <summary> number of neighbours of the PCA, including the point itself; clamped to [8, 256] (default 16) </summary>
         public int Neighbors = 16;
@@ -116,6 +165,19 @@ namespace gs
         /// <summary> number of points (duplicates counted) without a normal axis, whose normal is zero; also set if Status is Success (a few degenerate neighbourhoods do not fail the run) </summary>
         public int DegenerateCount { get { return Normals == null ? 0 : Normals.Length - AxisCount; } }
         public double ConfidentFraction { get { return Points == null || Points.Count == 0 ? 0 : (double)ConfidentCount / Points.Count; } }
+        /// <summary>
+        /// A warning that a Success may have wrong signs (#3529): a part of the points forms a second surface inside the wrap,
+        /// or at one small distance off a denser one. Check the normals if you know that the object has a hollow or a thin wall.
+        /// It changes neither Status nor Normals, and is set only for a Success with Orient true and without ScannerPositions (a
+        /// scanner orients both sheets of a wall).
+        ///
+        /// On generated clouds it marked 67 of 80 wrong Success results of hollow bodies with one sparsely sampled side, so 13
+        /// of 80 stay wrong and unmarked, and all 83 with an equally sampled wall of about one Spacing or less. A wall with one sparsely sampled side and far
+        /// thinner than the spacing can stay wrong and unmarked. It marked 2 of 678 results whose
+        /// normals were all right, and 24 in which only the 2 % of the points on an inner side were wrong. A noisy surface can be
+        /// marked too. false does not mean that the normals are right.
+        /// </summary>
+        public bool SecondSheetSuspected;
         /// <summary> estimated sampling spacing and noise (upper bound), see the class comment </summary>
         public double Spacing, NoiseSigma;
         /// <summary> Alpha and Offset used, whether Alpha meets the condition </summary>
@@ -136,6 +198,7 @@ namespace gs
         public bool Compute()
         {
             Normals = null; Confident = null; Wrap = null; ConfidentCount = 0; AxisCount = 0; PointArea = null; Error = "";
+            BlockedCount = 0; int againstProbes = 0; SecondSheetSuspected = false;
             Spacing = NoiseSigma = UsedAlpha = UsedOffset = 0; AlphaConditionMet = false; Escalations = 0;
             WrapStatus = MeshAlphaWrap.WrapStatus.Success;
             if (Points == null) { Status = NormalsStatus.InvalidInput; Error = "Points is null"; return false; }
@@ -149,6 +212,15 @@ namespace gs
                 if (double.IsNaN(p.x + p.y + p.z) || double.IsInfinity(p.x) || double.IsInfinity(p.y) || double.IsInfinity(p.z)) {
                     Status = NormalsStatus.InvalidInput; Error = "point " + i + " is not finite"; return false;
                 }
+            }
+
+            IList<Vector3d> scanner = ScannerPositions;
+            if (scanner != null) {
+                if (scanner.Count != n) { Status = NormalsStatus.InvalidInput; Error = "ScannerPositions has " + scanner.Count + " entries, Points " + n; return false; }
+                for (int i = 0; i < n; ++i)
+                    if (!scanner[i].IsFinite || !(scanner[i] - Points[i]).IsFinite || scanner[i] == Points[i]) {
+                        Status = NormalsStatus.InvalidInput; Error = "scanner position " + i + " is not finite or equals its point"; return false;
+                    }
             }
 
             // merge exact duplicates: unique points U, map[i] = index in U
@@ -224,6 +296,21 @@ namespace gs
 
             Vector3d[] oriented = new Vector3d[m];
             bool[] confident = new bool[m];
+            // the direction from each different point to its scanner (of its first occurrence) and the distance, in the unit frame
+            Vector3d[] toScanner = null;
+            double[] range = null;
+            if (scanner != null) {
+                toScanner = new Vector3d[m];
+                range = new double[m];
+                for (int i = n - 1; i >= 0; --i) {
+                    Vector3d d = scanner[i] - Points[i];
+                    double largest = Math.Max(Math.Abs(d.x), Math.Max(Math.Abs(d.y), Math.Abs(d.z)));
+                    Vector3d scaled = d / largest;        // (the length of d itself may overflow)
+                    double length = scaled.Length;
+                    toScanner[map[i]] = scaled / length;
+                    range[map[i]] = length * (largest / fromUnit);
+                }
+            }
             UsedAlpha = Alpha > 0 ? Alpha : condition;
             for (int attempt = 0; ; ++attempt) {
                 UsedOffset = Offset > 0 ? Offset : UsedAlpha / OffsetDivisor;
@@ -261,11 +348,25 @@ namespace gs
                 Wrap = wrap.Result;
                 Array.Copy(axes, oriented, m);
                 Array.Clear(confident, 0, m);
-                OrientWithWrap(pts, degenerate, oriented, confident);
+                if (toScanner == null)
+                    OrientWithWrap(pts, degenerate, oriented, confident, tree, unit, fromUnit);
+                else {
+                    bool[] blocked = OrientWithScanner(tree, unit, degenerate, toScanner, range,
+                        SightRadiusInSpacings * Spacing / fromUnit,
+                        Math.Max(SightStartInSpacings * Spacing, SightStartInNoiseSigma * NoiseSigma) / fromUnit, oriented, confident);
+                    for (int i = 0; i < n; ++i) if (blocked[map[i]]) ++BlockedCount;
+                    if (CheckScannerAgainstProbes) {
+                        Vector3d[] probed = (Vector3d[])axes.Clone();
+                        bool[] sure = new bool[m];
+                        OrientWithWrap(pts, degenerate, probed, sure, tree, unit, fromUnit);
+                        for (int i = 0; i < n; ++i)
+                            if (sure[map[i]] && confident[map[i]] && probed[map[i]].Dot(oriented[map[i]]) < 0) ++againstProbes;
+                    }
+                }
                 int count = 0;
                 for (int i = 0; i < n; ++i) if (confident[map[i]]) ++count;
                 ConfidentCount = count;
-                if (ConfidentFraction >= MinConfidentFraction || Alpha > 0 || attempt >= MaxEscalations)
+                if (toScanner != null || ConfidentFraction >= MinConfidentFraction || Alpha > 0 || attempt >= MaxEscalations)
                     break;
                 UsedAlpha *= EscalationFactor;
                 Escalations++;
@@ -273,11 +374,197 @@ namespace gs
             expand(oriented);
             for (int i = 0; i < n; ++i) Confident[i] = confident[map[i]];
 
-            if (!AlphaConditionMet) Status = NormalsStatus.AlphaBelowCondition;
-            else if (ConfidentFraction < MinConfidentFraction) Status = NormalsStatus.AmbiguousOrientation;
-            else Status = NormalsStatus.Success;
+            if ((double)BlockedCount / n > MaxBlockedFraction) {
+                Status = NormalsStatus.ScannerContradicts;
+                Error = BlockedCount + " of " + n + " points have other points between them and their scanner position";
+            }
+            else if (againstProbes > MaxAgainstProbesFraction * n) {
+                Status = NormalsStatus.ScannerContradicts;
+                Error = againstProbes + " of " + n + " normals toward the scanner point into the solid that the points enclose";
+            }
+            else if (!AlphaConditionMet) Status = NormalsStatus.AlphaBelowCondition;
+            else if (ConfidentFraction < MinConfidentFraction || toScanner == null
+                && (ConfidentShareByArea(d6, map, tree, unit) < Math.Min(MinConfidentShareByArea, MinConfidentFraction)
+                    || ConfidentShareBesideBubbles(d6, map, pts, unit) < Math.Min(MinConfidentShareByArea, MinConfidentFraction)))
+                Status = NormalsStatus.AmbiguousOrientation;
+            else {
+                Status = NormalsStatus.Success;
+                SecondSheetSuspected = toScanner == null && (HasSheetInsideWrap(map, pts) || HasSheetOffNeighbours(map, unit, tree));
+            }
             return Status == NormalsStatus.Success;
         }
+
+        // a sheet inside the wrap: many points lie more than a few offsets from it, most of them at about the same distance.
+        // Points scattered at all depths do not; a noise tail just above the threshold can
+        bool HasSheetInsideWrap(int[] map, Vector3d[] pts)
+        {
+            DMeshAABBTree3 wrapTree = new DMeshAABBTree3(Wrap, true);
+            double[] distance = new double[pts.Length];
+            for (int u = 0; u < pts.Length; ++u) {
+                int t = wrapTree.FindNearestTriangle(pts[u]);
+                if (t == DMesh3.InvalidID) continue;
+                Triangle3d triangle = new Triangle3d();
+                Wrap.GetTriVertices(t, ref triangle.V0, ref triangle.V1, ref triangle.V2);
+                distance[u] = Math.Sqrt(new DistPoint3Triangle3(pts[u], triangle).GetSquared());
+            }
+            List<double> deep = new List<double>();
+            for (int i = 0; i < map.Length; ++i)
+                if (distance[map[i]] > DeepInOffsets * UsedOffset) deep.Add(distance[map[i]]);
+            return deep.Count >= MinDeepPoints && ShareAtMedian(deep) >= DeepShareAtMedian;
+        }
+
+        // a sheet close beside another one: points lie off the plane of their neighbours by much more than the neighbours'
+        // own thickness, most of them by about the same distance
+        bool HasSheetOffNeighbours(int[] map, Vector3d[] unit, PointTree tree)
+        {
+            const int k = PlaneNeighbours;
+            if (unit.Length <= k) return false;
+            double[] offset = new double[unit.Length];
+            Work work = new Work(k + 1);
+            int[] others = new int[k];
+            for (int u = 0; u < unit.Length; ++u) {
+                offset[u] = -1;
+                tree.Nearest(u, k + 1, work.Index, work.Dist2);
+                Array.Copy(work.Index, 1, others, 0, k);
+                Vector3d axis = PcaAxis(unit, others, k, work.Solver, out double lambdaMin, out bool degenerate);
+                if (degenerate) continue;
+                Vector3d mean = Vector3d.Zero;
+                for (int j = 0; j < k; ++j) mean += unit[others[j]];
+                double distance = Math.Abs((unit[u] - mean / k).Dot(axis));
+                double thickness = Math.Sqrt(lambdaMin * (k - 3) / k);
+                if (distance > OffPlaneInThickness * thickness && distance > OffPlaneInRadius * Math.Sqrt(work.Dist2[k])) offset[u] = distance;
+            }
+            List<double> off = new List<double>();
+            for (int i = 0; i < map.Length; ++i)
+                if (offset[map[i]] >= 0) off.Add(offset[map[i]]);
+            return off.Count >= MinOffPlanePoints && ShareAtMedian(off) > OffPlaneShareAtMedian;
+        }
+
+        static double ShareAtMedian(List<double> values)
+        {
+            double median = Median(values.ToArray());
+            int near = 0;
+            foreach (double v in values)
+                if (Math.Abs(v - median) < AtMedian * median) ++near;
+            return (double)near / values.Count;
+        }
+
+        const int MinDeepPoints = 40, PlaneNeighbours = 16, MinOffPlanePoints = 8;
+        const double DeepInOffsets = 3, DeepShareAtMedian = 0.7, OffPlaneInThickness = 4, OffPlaneInRadius = 0.3, OffPlaneShareAtMedian = 0.6,
+            AtMedian = 0.08;
+
+        // The share of the confident points with each point weighted by the area it stands for (the square of the distance to its 6th
+        // neighbour, at most AreaWeightCap times the median's). A sparsely sampled side of a wall holds few points but much area: the
+        // wrap is chosen for the dense side, goes through the sparse one and gives the dense side the signs of a solid body (#3465).
+        // A point that is not confident counts only if it lies flat with its 6 nearest neighbours: a sparse side does, a stray point
+        // off the surface stands for no area. The cap keeps a few far points that do pass for flat from deciding alone.
+        double ConfidentShareByArea(double[] d6, int[] map, PointTree tree, Vector3d[] unit)
+        {
+            double median = Median(d6.ToArray()), cap = AreaWeightCap * median * median, total = 0, confidentArea = 0;
+            Work work = new Work(SpacingNeighbour + 1);
+            for (int i = 0; i < map.Length; ++i) {
+                if (!Confident[i] && unit.Length >= 8 && IsStray(map[i], d6, tree, unit, work))
+                    continue;
+                double d = d6[map[i]], w = Math.Min(d * d, cap);
+                total += w;
+                if (Confident[i]) confidentArea += w;
+            }
+            return total > 0 ? confidentArea / total : 0;
+        }
+
+        // A wall with very few points on one side: the wrap follows the dense side and only puts a small bubble around each point of
+        // the sparse one. Those points are not confident, lie far apart (so they look stray to the area check) and are few. Among
+        // themselves they still lie on a surface (their tangent planes agree), whose area is the square of the distance to the 6th of them.
+        // It counts only if it lies outward of at least three quarters of the confident area: a sparse floor, ring or corner of a room
+        // near an object does not. (Cylinder length and radius and the weights are tuning values.)
+        double ConfidentShareBesideBubbles(double[] d6, int[] map, Vector3d[] pts, Vector3d[] unit)
+        {
+            if (Wrap == null) return 1;
+            MeshConnectedComponents parts = new MeshConnectedComponents(Wrap);
+            parts.FindConnectedT();
+            int[] part = new int[Wrap.MaxTriangleID];
+            double[] area = new double[parts.Count];
+            for (int c = 0; c < parts.Count; ++c)
+                foreach (int t in parts.Components[c].Indices) { part[t] = c; area[c] += Wrap.GetTriArea(t); }
+            double largest = area.Length > 0 ? area.Max() : 0;
+
+            DMeshAABBTree3 tree = null;
+            List<Vector3d> loose = new List<Vector3d>();
+            bool[] seen = new bool[unit.Length];
+            for (int i = 0; i < map.Length; ++i) {
+                int u = map[i];
+                if (Confident[i] || seen[u]) continue;
+                seen[u] = true;
+                if (tree == null) tree = new DMeshAABBTree3(Wrap, true);
+                int t = tree.FindNearestTriangle(pts[u]);
+                if (t != DMesh3.InvalidID && area[part[t]] < BubbleArea * largest)
+                    loose.Add(unit[u]);
+            }
+            if (loose.Count < MinSheetPoints) return 1;
+
+            // on a surface, neighbouring points agree on their tangent plane; stray points in a volume do not
+            Vector3d[] points = loose.ToArray();
+            PointTree near = new PointTree(points);
+            Work work = new Work(SpacingNeighbour + 1);
+            Vector3d[] axes = new Vector3d[points.Length];
+            int[] neighbours = new int[points.Length * (SpacingNeighbour + 1)];
+            double looseArea = 0, confidentArea = 0, squares = 0;
+            int flat = 0;
+            for (int i = 0; i < points.Length; ++i) {
+                near.Nearest(i, SpacingNeighbour + 1, work.Index, work.Dist2);
+                axes[i] = PcaAxis(points, work.Index, SpacingNeighbour + 1, work.Solver, out double lambdaMin, out bool degenerate);
+                if (degenerate || lambdaMin <= SheetFlatness * work.Dist2[SpacingNeighbour]) ++flat;
+                Array.Copy(work.Index, 0, neighbours, i * (SpacingNeighbour + 1), SpacingNeighbour + 1);
+                looseArea += work.Dist2[SpacingNeighbour];
+                squares += work.Dist2[SpacingNeighbour];
+            }
+            int pairs = 0, agree = 0;
+            for (int i = 0; i < neighbours.Length; ++i) {
+                int u = i / (SpacingNeighbour + 1), v = neighbours[i];
+                if (u == v) continue;
+                ++pairs;
+                if (Math.Abs(axes[u].Dot(axes[v])) > SameTangentCosine) ++agree;
+            }
+            if (agree < SurfaceAgreement * pairs || flat < SurfaceFlat * points.Length) return 1;
+            // the other side of an inverted wall lies outward of nearly every confident point; a floor or a wall beside an object
+            // only of the points on that side
+            double median = Median(d6.ToArray()), cap = AreaWeightCap * median * median;
+            double radius = FacingRadius * Math.Sqrt(squares / points.Length), facingArea = 0;
+            for (int i = 0; i < map.Length; ++i) {
+                if (!Confident[i]) continue;
+                int u = map[i];
+                double weight = Math.Min(d6[u] * d6[u], cap);
+                confidentArea += weight;
+                // (the unit frame is within [-1, 1]^3: beyond 4 there is no point)
+                if (near.AnyInCylinder(unit[u], unit[u] + 4 * Normals[i], radius)) facingArea += weight;
+            }
+            if (facingArea < FacingShare * confidentArea) return 1;
+            return confidentArea + looseArea > 0 ? confidentArea / (confidentArea + looseArea) : 1;
+        }
+
+        const double BubbleArea = 0.02, SameTangentCosine = 0.8, SurfaceAgreement = 0.75;
+        const int MinSheetPoints = 40;
+        const double SheetFlatness = 0.025, SurfaceFlat = 0.6, FacingRadius = 0.7, FacingShare = 0.75;
+
+        // the point and its 6 nearest neighbours fill a volume rather than lie flat, or the point is far from most of them on their
+        // own spacing: a stray point beside a sparsely sampled body has its neighbours on a small patch of it, which looks flat
+        static bool IsStray(int i, double[] d6, PointTree tree, Vector3d[] unit, Work work)
+        {
+            tree.Nearest(i, SpacingNeighbour + 1, work.Index, work.Dist2);
+            PcaAxis(unit, work.Index, SpacingNeighbour + 1, work.Solver, out double lambdaMin, out bool degenerate);
+            if (!degenerate && lambdaMin > StrayFlatness * work.Dist2[SpacingNeighbour])
+                return true;
+            int far = 0;
+            for (int t = 0; t <= SpacingNeighbour; ++t) {
+                int j = work.Index[t];
+                if (j != i && unit[i].Distance(unit[j]) > StrayDistance * d6[j])
+                    ++far;
+            }
+            return far > SpacingNeighbour / 2;
+        }
+
+        const double StrayFlatness = 0.02, StrayDistance = 3;
+        const double AreaWeightCap = 16, MinConfidentShareByArea = 0.75;
 
         /// <summary> 2^e as a double, exact, for e in [-1023, 1023] </summary>
         static double PowerOfTwo(int e)
@@ -299,7 +586,7 @@ namespace gs
             return "";
         }
 
-        void OrientWithWrap(Vector3d[] pts, bool[] degenerate, Vector3d[] normals, bool[] confident)
+        void OrientWithWrap(Vector3d[] pts, bool[] degenerate, Vector3d[] normals, bool[] confident, PointTree points, Vector3d[] unit, double fromUnit)
         {
             int n = pts.Length;
             double probe = ProbeFactor * (UsedAlpha + UsedOffset);
@@ -326,6 +613,8 @@ namespace gs
                 else if (plus == InsideStatus.Inside && minus == InsideStatus.Outside) { normals[i] = -normals[i]; confident[i] = true; }
                 else ambiguous.Add(i);
             }
+            RejectFarFromWrap(tree, pts, ids, confident, options);
+            RejectExitThroughSamples(tree, points, pts, unit, fromUnit, ids, normals, confident, options);
             if (ambiguous.Count > 0) {
                 Vector3d[] amb = ambiguous.Select(i => pts[i]).ToArray();
                 NearestPointResult[] near = new NearestPointResult[amb.Length];
@@ -337,6 +626,80 @@ namespace gs
                 }
             }
         }
+
+        const double MaxAgainstProbesFraction = 0.03;
+        const double SightRadiusInSpacings = 1.0 / 3, SightStartInSpacings = 1.5, SightStartInNoiseSigma = 4, GrazingCosine = 0.2;
+
+        // each axis toward its scanner; confident unless seen at a grazing angle or blocked. Returns the blocked points.
+        bool[] OrientWithScanner(PointTree tree, Vector3d[] unit, bool[] degenerate, Vector3d[] toScanner, double[] range,
+            double radius, double start, Vector3d[] normals, bool[] confident)
+        {
+            bool[] blocked = new bool[unit.Length];
+            Action<int> body = i => {
+                double cos = normals[i].Dot(toScanner[i]);
+                if (cos < 0) normals[i] = -normals[i];
+                // (the unit frame is within [-1, 1]^3: beyond 4 there is no point, and a far scanner stays representable)
+                double end = Math.Min(range[i], 4);
+                blocked[i] = end > start && tree.AnyNearSegment(unit[i] + start * toScanner[i], unit[i] + end * toScanner[i], radius);
+                confident[i] = !degenerate[i] && !blocked[i] && Math.Abs(cos) >= GrazingCosine;
+            };
+            if (Parallel)
+                gParallel.ForRange(unit.Length, () => 0, (i, unused) => body(i));
+            else
+                for (int i = 0; i < unit.Length; ++i) body(i);
+            return blocked;
+        }
+
+        // A normal with the wrong sign leaves the solid through the point's own wall: where the outward ray leaves the wrap, the samples
+        // of the other face of that wall lie. With the right sign the ray leaves the wrap next to the point, or where nothing else was
+        // sampled. A wall about as thin as the spacing or the noise is not told apart from noise (#3428).
+        void RejectExitThroughSamples(DMeshAABBTree3 tree, PointTree points, Vector3d[] pts, Vector3d[] unit, double fromUnit, int[] ids,
+            Vector3d[] normals, bool[] confident, BatchOptions options)
+        {
+            int[] check = ids.Where(i => confident[i]).ToArray();
+            if (check.Length == 0) return;
+            Ray3d[] rays = check.Select(i => new Ray3d(pts[i], normals[i])).ToArray();
+            RayHit[] hits = new RayHit[rays.Length];
+            MeshBatchQueries.IntersectBatch(tree, rays, hits, null, options);
+            double near = UsedOffset + Math.Max(ExitMinInSpacings * Spacing, ExitMinInNoiseSigma * NoiseSigma);
+            double radius = ExitRadiusInSpacings * Spacing;
+            bool[] reject = new bool[check.Length];
+            Action<int> body = (j) => {
+                double h = hits[j].T;
+                if (hits[j].Triangle == DMesh3.InvalidID || !(h > near))
+                    return;
+                double half = Math.Min(h / 2, Spacing);
+                Vector3d from = unit[check[j]] + (h - half) / fromUnit * normals[check[j]];
+                Vector3d to = unit[check[j]] + (h + half) / fromUnit * normals[check[j]];
+                reject[j] = points.AnyInCylinder(from, to, radius / fromUnit);
+            };
+            if (Parallel) gParallel.ForRange(check.Length, () => 0, (j, unused) => body(j));
+            else for (int j = 0; j < check.Length; ++j) body(j);
+            for (int j = 0; j < check.Length; ++j)
+                if (reject[j])
+                    confident[check[j]] = false;
+        }
+
+        const double ExitMinInSpacings = 0.3, ExitMinInNoiseSigma = 8, ExitRadiusInSpacings = 0.7;
+
+        // The probes speak for a point only if the wrap comes near it. A point behind a gap that the wrap bridges lies inside the wrap,
+        // and can pass both probes with the wrong sign: the outer one ends in the body across the gap and the inner one leaves
+        // through the point's own thin wall (#3428). Alpha is at least 6.5 NoiseSigma (the condition), so noisy points stay within
+        // reach. A wall thinner than the limit is not caught. The sign is not changed.
+        void RejectFarFromWrap(DMeshAABBTree3 tree, Vector3d[] pts, int[] ids, bool[] confident, BatchOptions options)
+        {
+            // the wrap lies Offset away from the points: the default Offset is part of the 0.9 Alpha, a larger one adds to the limit
+            double limit = (WrapReachInAlpha - 1.0 / OffsetDivisor) * UsedAlpha + UsedOffset;
+            int[] check = ids.Where(i => confident[i]).ToArray();
+            if (check.Length == 0) return;
+            NearestPointResult[] near = new NearestPointResult[check.Length];
+            MeshBatchQueries.NearestPointBatch(tree, check.Select(i => pts[i]).ToArray(), near, null, options);
+            for (int j = 0; j < check.Length; ++j)
+                if (!(near[j].Point.Distance(pts[check[j]]) <= limit))
+                    confident[check[j]] = false;
+        }
+
+        const double WrapReachInAlpha = 0.9;
 
         static Vector3d CanonicalSign(Vector3d v)
         {
@@ -496,6 +859,57 @@ namespace gs
                 for (int i = 0; i < idx.Length; ++i) idx[i] = i;
                 axisAt = new byte[points.Length];
                 Build(0, points.Length);
+            }
+
+            /// <summary> whether a point lies within radius of the segment a-b </summary>
+            public bool AnyNearSegment(Vector3d a, Vector3d b, double radius) { return Walk(a, b, radius, false); }
+
+            /// <summary> a point within radius of the line through a and b, between a and b </summary>
+            public bool AnyInCylinder(Vector3d a, Vector3d b, double radius) { return Walk(a, b, radius, true); }
+
+            bool Walk(Vector3d a, Vector3d b, double radius, bool cylinder)
+            {
+                Vector3d min = new Vector3d(-double.MaxValue, -double.MaxValue, -double.MaxValue), max = -min;
+                return Walk(0, pts.Length, min, max, a, b - a, radius, cylinder);
+            }
+
+            bool Walk(int lo, int hi, Vector3d min, Vector3d max, Vector3d a, Vector3d d, double radius, bool cylinder)
+            {
+                // the segment against the cell grown by radius (slabs)
+                double t0 = 0, t1 = 1;
+                for (int k = 0; k < 3; ++k) {
+                    if (d[k] == 0) {
+                        if (a[k] < min[k] - radius || a[k] > max[k] + radius) return false;
+                        continue;
+                    }
+                    double u = (min[k] - radius - a[k]) / d[k], v = (max[k] + radius - a[k]) / d[k];
+                    if (u > v) { double swap = u; u = v; v = swap; }
+                    if (u > t0) t0 = u;
+                    if (v < t1) t1 = v;
+                    if (t0 > t1) return false;
+                }
+                if (hi - lo <= LeafSize) {
+                    for (int s = lo; s < hi; ++s)
+                        if (Hit(pts[idx[s]], a, d, radius, cylinder)) return true;
+                    return false;
+                }
+                int mid = (lo + hi) / 2, axis = axisAt[mid];
+                Vector3d split = pts[idx[mid]];
+                if (Hit(split, a, d, radius, cylinder)) return true;
+                Vector3d below = max, above = min;
+                below[axis] = split[axis];
+                above[axis] = split[axis];
+                return Walk(lo, mid, min, below, a, d, radius, cylinder) || Walk(mid + 1, hi, above, max, a, d, radius, cylinder);
+            }
+
+            // within radius of the segment; cylinder: of its line, and between its ends
+            static bool Hit(Vector3d p, Vector3d a, Vector3d d, double radius, bool cylinder)
+            {
+                double length2 = d.LengthSquared;
+                double t = length2 > 0 ? (p - a).Dot(d) / length2 : 0;
+                if (cylinder && !(length2 > 0 && t >= 0 && t <= 1)) return false;
+                t = Math.Max(0, Math.Min(1, t));
+                return (p - a - t * d).LengthSquared <= radius * radius;
             }
 
             double Coord(int i, int axis) { return axis == 0 ? pts[i].x : (axis == 1 ? pts[i].y : pts[i].z); }

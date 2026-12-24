@@ -72,8 +72,12 @@ jobs:
     needs: guard
     if: ${{ needs.guard.outputs.run == 'true' && !inputs.alkis_only }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120   # the run takes about 63 min, the replay of failing seeds at most 20
+    permissions:
+      contents: read
+      issues: read         # the seeds of the open nightly issues, to replay them
     env:
+      PLAIN: ${{ inputs.ref == '' && inputs.nightly_filter == '' && inputs.wholesim_steps == '' && github.ref == 'refs/heads/master' }}
       NIGHTLY_REF: ${{ inputs.ref }}
       NIGHTLY_FILTER: ${{ inputs.nightly_filter }}
       WHOLESIM_STEPS: ${{ inputs.wholesim_steps }}
@@ -100,6 +104,8 @@ jobs:
       - name: Log the checked-out commit
         run: echo "commit=$(git rev-parse HEAD) filter=${NIGHTLY_FILTER:-Category=Nightly} wholesim_steps=${WHOLESIM_STEPS:-default}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Test (net10.0, Category=Nightly)
+        id: test
+        timeout-minutes: 90   # a hung run fails the step, so the steps below still report it
         shell: bash
         run: |
           set -o pipefail
@@ -118,6 +124,79 @@ jobs:
         with:
           name: nightly-results
           path: test-results/
+      # Issues for new failures (docs/qa/ci-and-gates.md, "Nightly failures"): a failing seed is filed only when it fails again, and an
+      # open issue whose seeds pass again is closed. Only for the plain daily run on master.
+      - name: Failures of the run and the seeds of the open issues
+        if: always() && env.PLAIN == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STEP: ${{ steps.test.outcome }}
+        run: |
+          python3 -I tools/nightly_issues.py collect test-results/nightly.trx nightly-failures.json "$STEP"
+          python3 -I tools/nightly_issues.py known nightly-known.json
+      - name: Replay the seeds
+        if: always() && env.PLAIN == 'true'
+        timeout-minutes: 20
+        run: python3 -I tools/nightly_issues.py replay nightly-failures.json nightly-known.json nightly-replay.json
+      - uses: actions/upload-artifact@v4
+        if: always() && env.PLAIN == 'true'
+        with:
+          name: nightly-issues
+          path: nightly-replay.json
+
+  report:
+    needs: [guard, nightly]
+    if: ${{ always() && needs.guard.outputs.run == 'true' && (needs.nightly.result == 'success' || needs.nightly.result == 'failure') && inputs.ref == '' && inputs.nightly_filter == '' && inputs.wholesim_steps == '' && github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write        # one issue per class of failure; nothing else is written
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: nightly-issues
+      - name: Open, update or close the issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 -I tools/nightly_issues.py report nightly-replay.json "$GITHUB_SHA" "$URL"
+
+  # Random Boolean scenes with a new seed each night (benchmarks/BooleanBreeder, #3569). A report only: a find is a warning with its
+  # recipe in the log, not a failure. The job fails only when its canary does (a scene with a known result) or the tool breaks.
+  boolean-random:
+    needs: guard
+    if: ${{ needs.guard.outputs.run == 'true' && !inputs.alkis_only && inputs.ref == '' && inputs.nightly_filter == '' && inputs.wholesim_steps == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        run: dotnet build benchmarks/BooleanBreeder -c Release
+      - name: Random scenes (10 CPU minutes)
+        shell: bash
+        env:
+          DOTNET_PROCESSOR_COUNT: 1
+        run: |
+          set -o pipefail
+          echo "commit=$(git rev-parse HEAD) seed=$GITHUB_RUN_NUMBER" | tee -a "$GITHUB_STEP_SUMMARY"
+          dotnet benchmarks/BooleanBreeder/bin/Release/net10.0/BooleanBreeder.dll nightly "$GITHUB_RUN_NUMBER" 600 boolean-random.log | tee nightly.txt
+          { echo '```'; cat nightly.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: boolean-random
+          path: boolean-random.log
+          if-no-files-found: ignore
 
   # Real cadastral tiles (ALKIS, Geobasis NRW, dl-de/zero-2-0), fetched at run time; nothing is committed. A fixed subset of the sample
   # of benchmarks/Meshing2Benchmark/corpus/alkis_sample.py (the first tile of each of the 10 strata): mesher and oracle on every

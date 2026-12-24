@@ -99,7 +99,7 @@ namespace geometry3Sharp.Tests
         // collapses and smoothing allocate for their own reasons), serial: bytes per edge
         static double BytesPerEdgeOfFlipPass(DMesh3 mesh)
         {
-            var r = new Remesher(mesh) { MinTriangleQuality = 0, EnableSplits = false, EnableCollapses = false, EnableSmoothing = false, EnableParallelSmooth = false, RejectInvertingPasses = false /* (copies the mesh per pass) */ };
+            var r = new Remesher(mesh) { MinTriangleQuality = 0, EnableSplits = false, EnableCollapses = false, EnableSmoothing = false, EnableParallelSmooth = false, KeepNarrowGaps = false, RejectInvertingPasses = false /* (copies the mesh per pass) */ };
             r.SetTargetEdgeLength(1.2 * MeanEdge(mesh));
             r.BasicRemeshPass();        // (warm-up)
             int edges = mesh.EdgeCount;
@@ -197,7 +197,7 @@ namespace geometry3Sharp.Tests
                 foreach (int tid in m.TriangleIndices().Where(t => t % 11 == 0).ToArray())
                     m.RemoveTriangle(tid);
             RandomValences(m);
-            var r = new Remesher(m) { MinTriangleQuality = 0, EnableSplits = false, EnableCollapses = false, EnableSmoothing = false, RejectInvertingPasses = false };
+            var r = new Remesher(m) { MinTriangleQuality = 0, EnableSplits = false, EnableCollapses = false, EnableSmoothing = false, KeepNarrowGaps = false, RejectInvertingPasses = false };
             r.SetTargetEdgeLength(1.2 * MeanEdge(m));
             for (int k = 0; k < 3; ++k)
                 r.BasicRemeshPass();

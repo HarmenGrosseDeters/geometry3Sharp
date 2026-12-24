@@ -129,6 +129,7 @@ Implemented from the papers and definitions (no code ported):
 | Genus from the Euler characteristic and the boundary loops (chi = 2 - 2g - b) | standard (eg M. Botsch, L. Kobbelt, M. Pauly, P. Alliez, B. Levy, *Polygon Mesh Processing*, 2010, ch. 1) |
 | Volume IoU of the solids (`VolumeIoU`, `OuterVolumeIoU`): inside = generalized winding number > 0.5 | A. Jacobson, L. Kavan, O. Sorkine-Hornung, *Robust Inside-Outside Segmentation using Generalized Winding Numbers*, ACM TOG 2013 (via the existing `FastWindingNumber`, Barill et al. 2018) |
 | Sample cells of the volume check (`VolumeSampleCells`, `VolumeIoUAtLeast` on winding-closed meshes): an adaptive octree with inside, outside and boundary cells; a cell no triangle touches has a constant (integer) winding number, classified at its centre and counted with its exact volume (stratified sampling) | D. Meagher, *Geometric modeling using octree encoding*, Computer Graphics and Image Processing 19(2), 1982; winding numbers as above (Jacobson et al. 2013; Barill, Dickson, Schmidt, Levin, Jacobson, *Fast Winding Numbers for Soups and Clouds*, ACM TOG (SIGGRAPH) 2018); stratified sampling and the Wilson score interval: standard (W. G. Cochran, *Sampling Techniques*, 3rd ed., 1977, ch. 5; E. B. Wilson, JASA 1927); the combined interval of the ratio from the corners of two intervals and the cover argument: own reasoning ([design/VOLUME_CHECK_SAMPLING.md](../design/VOLUME_CHECK_SAMPLING.md) section 4); the strata of far-apart scenes (`SampleStrata`, #1985: the cells at the components and the rest, the ratio of the two stratified volume estimates, its interval from the 16 corners of four Wilson intervals at a Bonferroni z): the same sources, own reasoning (section 6) |
+| Tail probability `erfc` of the volume check (`MeshRepairMetrics.erfc`) | M. Abramowitz, I. A. Stegun, *Handbook of Mathematical Functions*, NBS 1964, series 7.1.6 and continued fraction 7.1.14; own code. Replaces a fit from W. H. Press et al., *Numerical Recipes*, whose code is not under a free licence |
 | Exact ray-triangle decisions (`ExactRayTriangle`; `IntrRay3Triangle3`, `DMeshAABBTree3` ray queries and `IsInside`, `VolumeSampleCells.ExactWinding`): the line-triangle test by the signs of the line against the three edges (Plücker coordinates, here as `Orient3d` of two line points and an edge), closed triangles for hits, Simulation of Simplicity for single-counted crossings (the ε terms derived in the file), the second ray point at a power-of-two scaled direction | J. Plücker 1865 / K. Shoemake, *Plücker coordinate tutorial*, Ray Tracing News 11(1), 1998; N. Platis, T. Theoharis, *Fast ray-tetrahedron intersection using Plücker coordinates*, JGT 8(4), 2003; H. Edelsbrunner, E. P. Mücke, *Simulation of Simplicity*, ACM TOG 1990; S. Woop, C. Benthin, I. Wald, *Watertight ray/triangle intersection*, JCGT 2(1), 2013 (the watertightness goal; its shear scheme is not used); the predicates as in Shewchuk 1997 (above) |
 | The double route of `IntrRay3Triangle3`'s t and barycentrics (#1705): the rounding bounds of `D·N`, `Q·N` and the barycentric numerators (gamma_n of the sums of absolute terms) that send a cancelling quotient to the exact one, and the hit-point bound derived from them (in the class remarks) | N. J. Higham, *Accuracy and Stability of Numerical Algorithms*, 2nd ed., SIAM 2002, sections 2.2 and 3.1 (the standard model, gamma_n); prior art: S. Woop, C. Benthin, I. Wald, *Watertight Ray/Triangle Intersection*, JCGT 2(1), 2013 (paper only: a floating-point t after the watertight decision, its error accepted for grazing rays). No code read |
 | `MeshSheetExtension`'s tolerant gap (#1704): an edge of the workpiece that a rim ray passes within the operation's tolerance `tolOn` beyond its exit counts as reached when the overshoot is sized, so the new point does not depend on the side of an edge the frame's rounding puts the ray on | D. J. Jackson, *Boundary representation modelling with local tolerances*, Proc. 3rd ACM Symposium on Solid Modeling and Applications, 1995 (paper only: an entity within the tolerance of another touches it). No code read |
@@ -177,6 +178,7 @@ public documentation only. The user's company code was not looked at.
 | Weighted straight skeletons (compared, not chosen) | O. Aichholzer, F. Aurenhammer, D. Alberts, B. Gärtner, *A novel type of skeleton for polygons*, J. UCS 1995; D. Eppstein, J. Erickson, *Raising roofs, crashing cycles, and playing pool*, DCG 1999; T. Kelly, P. Wonka, *Interactive architectural modeling with procedural extrusions*, ACM TOG 2011; T. Biedl, M. Held, S. Huber, D. Kaaser, P. Palfrader, *Weighted straight skeletons in the plane*, CGTA 48, 2015 |
 | Eikonal / Fast Marching on triangle meshes (option R2) | R. Kimmel, J. A. Sethian, *Computing geodesic paths on manifolds*, PNAS 1998; J. A. Sethian, A. Vladimirsky, *Ordered upwind methods for static Hamilton–Jacobi equations*, SIAM J. Numer. Anal. 2003; J. S. B. Mitchell, C. H. Papadimitriou, *The weighted region problem*, J. ACM 1991 |
 | Open-pit slope constraints | H. Lerchs, I. F. Grossmann, *Optimum design of open-pit mines*, CIM Bulletin 1965; R. Khalokakaie, *Computer-aided optimal open pit design with variable slope angles*, PhD thesis, University of Leeds 1999 (and Mining Technology 109, 2000, DOI 10.1179/mnt.2000.109.2.77; author list to be confirmed); W. Hustrulid, M. Kuchta, R. Martin, *Open Pit Mine Planning and Design*, CRC 2013 |
+| `UltimatePitShell` (`demos/LigniteDesktop/UltimatePitShell.cs`): exact ultimate pit limit via max-weight closure and variable-slope cones, reduced to min s-t cut, iterative Dinic max-flow | H. Lerchs, I. F. Grossmann, *Optimum design of open-pit mines*, CIM Bulletin 58(633), 1965; J.-C. Picard, *Maximal closure of a graph and applications to combinatorial problems*, Management Science 22(11), 1976; E. A. Dinic, *Algorithm for solution of a problem of maximum flow in networks with power estimation*, Soviet Math. Dokl. 11, 1970; R. Khalokakaie 1999/2000 (above). Implemented from the papers, no external code read |
 | Topological overlay with exact predicates, degeneracies | M. de Berg et al., *Computational Geometry*, ch. 2 (map overlay); J. O'Rourke, C.-B. Chien, T. Olson, D. Naddor, *A new linear algorithm for intersecting convex polygons*, CGIP 1982; H. Edelsbrunner, E. P. Mücke, *Simulation of Simplicity*, ACM TOG 1990 |
 | Contour lofting (compared) | H. Fuchs, Z. M. Kedem, S. P. Uselton, *Optimal surface reconstruction from planar contours*, CACM 1977; E. Keppel 1975; H. N. Christiansen, T. W. Sederberg 1978; D. Meyers, S. Skinner, K. Sloan, *Surfaces from contours*, ACM TOG 1992; G. Barequet, M. Sharir 1996 |
 | `ContourLoft` stage 1 (`mesh_generators/ContourLoft.cs`, [CONTOUR_LOFT.md](../design/CONTOUR_LOFT.md)): the band as a shortest monotone path in the toroidal grid graph, optimal over the start correspondence by divide and conquer over the starts; the volume cost as signed tetrahedra per band triangle; the normalization of both contours before the cost | H. Fuchs, Z. M. Kedem, S. P. Uselton, *Optimal surface reconstruction from planar contours*, CACM 20(10), 1977 (graph, minimum area, divide and conquer); E. Keppel, *Approximating complex surfaces by triangulation of contour lines*, IBM J. Res. Dev. 19(1), 1975 (maximum volume); H. N. Christiansen, T. W. Sederberg, *Conversion of complex contour line definitions into polygonal element mosaics*, SIGGRAPH 1978 (normalization; their greedy step compared, not used); own construction: admissibility as a lexicographic weight (violations, then cost), the turn-count states that exclude the non-manifold fan paths, and the region rule that always holds a path. Implemented from the papers |
@@ -301,7 +303,10 @@ Implemented from the paper; no code of the reference implementation was read or 
 | Linear Bézier `t`-clipping on box axis and separating-direction enclosures (`UpdateTClip`) | T. W. Sederberg and T. Nishita, *Curve intersection using Bézier clipping*, Computer-Aided Design 22(9), 1990, pp. 538-549 (the linear-strip root-isolation clipping idea; outward-rounded `ExactInterval` ratio bounds and 3-pass box narrowing are own, `docs/design/CCD.md` 10.13) |
 | The filter bound B1, the clipping of vertex-triangle boxes to the triangle, the dive-then-tighten search and its time-of-impact argument | own (docs/design/CCD.md sections 6 and 10) |
 | Sub-step boxes in the broad-phase tree (`SubStepBoxTree`: one box per time segment in each node, a mask of the segments still overlapping) | the multi-segment motion-blur BVHs of ray tracing: L. Grünschloß, M. Stich, S. Nawaz, A. Keller, *MSBVH: An Efficient Acceleration Data Structure for Ray Traced Motion Blur*, HPG 2011; S. Woop, A. T. Áfra, C. Benthin, *STBVH: A Spatial-Temporal BVH for Efficient Multi-Segment Motion Blur*, HPG 2017; G. Zachmann, R. Weller, *Kinetic Bounding Volume Hierarchies for Deforming Objects*, VRCIA 2006 (the idea only; the tree and the mask are own, docs/design/CCD.md 10.11) |
+| Boxes that move linearly with their primitives (`MovingBoxTree`: a box at t = 0 and at t = 1 per node, and the time interval in which two of them can meet) | the linearly interpolated node bounds of motion-blur ray tracing, in the papers of the row above; the interval of two moving boxes is elementary, and its rounding and the search in the order of time are own (`docs/design/CCD.md` 10.15) |
+| Directions for a minimum separation (cross products of an edge and an axis) | the facet normals of a Minkowski sum of a triangle and a cube (elementary); own (`docs/design/CCD.md` 10.16) |
 | Benchmark data | the sample of the ToI dataset of D. Belgrod, Z. Ferguson et al., *Time of Impact Dataset for Continuous Collision Detection and a Scalable Conservative Algorithm*, arXiv:2112.06300; [Sample-Scalable-CCD-Data](https://github.com/Continuous-Collision-Detection/Sample-Scalable-CCD-Data), Apache-2.0, fetched at run time by `benchmarks/CcdBenchmark/fetch_sample.sh` (pinned commit, SHA-256 per file), never committed |
+| Exact algebraic CCD (`ExactContinuousCollision`, `ExactCcdTime`, `MeshSweepCollision.ExactCertification`, `docs/design/EXACT_CCD.md`): two-stage conservative-filter + exact certification architecture, Sturm/GCD root isolation, Bernstein hull refinement | D. Belgrod et al., arXiv:2112.06300 (two-stage filter + exact ground truth); S. Basu, R. Pollack, M.-F. Roy, *Algorithms in Real Algebraic Geometry*, Springer (Sturm sequences, square-free reduction, real algebraic root isolation and comparison); context on root parity: T. Brochu, E. Edwards, R. Bridson, SIGGRAPH 2012, and B. Wang et al., *Fast and Exact Root Parity for Continuous Collision Detection*, CGF 41(2), 2022 (papers only, no code read) |
 
 ## Local surface descriptors and Atomic Cluster Expansion (study only, no library code; `docs/research/ACE_DESCRIPTOR_STUDY.md`)
 
@@ -349,6 +354,19 @@ Implemented from public specifications without reading external TIFF/GeoTIFF lib
 
 ---
 
+## Clean-room GeoTIFF height-grid writer (`GeoTiffWriter`)
+
+Implemented from public specifications without reading or copying external TIFF/GeoTIFF library code.
+
+| Part | Source |
+|---|---|
+| Classic TIFF v42 container (`II`/`MM`), sorted IFD directory, strip and tile layouts, Adobe Deflate (`Compression = 8`), IEEE float sample format (`SampleFormat = 3`, 32/64-bit) | Aldus / Adobe, *TIFF Revision 6.0*, 1992; Adobe *TIFF Technical Note 2* / *Supplement 1* (Deflate compression code 8) |
+| Georeferencing tags (`ModelPixelScaleTag` 33550, `ModelTiepointTag` 33922, `GeoKeyDirectoryTag` 34735, `GTRasterTypeGeoKey` = 2 `RasterPixelIsPoint`) | Open Geospatial Consortium, *OGC GeoTIFF Standard v1.1* (`OGC 19-008r4`), 2019 |
+| Zlib container, Adler-32 trailer, and DEFLATE bitstream (`Compression = 8`) | P. Deutsch & J-L. Gailly, *ZLIB Compressed Data Format Specification v3.3* (RFC 1950, 1996); P. Deutsch, *DEFLATE Compressed Data Format Specification v1.3* (RFC 1951, 1996), encoded via .NET BCL `System.IO.Compression.DeflateStream` |
+| No-data value (`GDAL_NODATA`, tag 42113, ASCII decimal representation) | GDAL project, *GDAL GeoTIFF driver documentation* (<https://gdal.org/en/stable/drivers/raster/gtiff.html>) |
+
+---
+
 ## In-house binary glTF 2.0 loader (`MachineModelLoader`, `demos/LigniteDesktop/MachineModelLoader.cs`)
 
 Implemented from the public specification using only .NET BCL (`System.Text.Json`, `SHA256`), with no third-party glTF library read or referenced.
@@ -357,3 +375,42 @@ Implemented from the public specification using only .NET BCL (`System.Text.Json
 |---|---|
 | GLB 2.0 binary container (12-byte header, JSON and BIN chunks), node TRS/matrix transforms, accessors, bufferViews, PBR baseColorFactor / embedded image extraction, Y-up to Z-up conversion | Khronos Group, *glTF 2.0 Specification* (ISO/IEC 12113:2022, <https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html>) |
 | Optional opt-in external excavator asset (never committed; fetched only on user request with pinned SHA-256) | Mint.gg, *Bucket Wheel Excavator* (<https://mint.gg/free-3d-models/bucket-wheel-excavator>, retrieved 2026-12-16, archived at <https://web.archive.org/web/20261216191541/https://mint.gg/free-3d-models/bucket-wheel-excavator>), AI-generated and released under CC0 1.0 Universal (<https://creativecommons.org/publicdomain/zero/1.0/>) |
+
+---
+
+## Lignite demo surface textures, LiDAR, OSM & NRW groundwater calibration
+
+Demo only (`demos/LigniteDesktop/`); nothing is committed, external datasets are downloaded at run time into `%LocalAppData%\G3Lignite\`.
+
+| Part | Source |
+|---|---|
+| Aerial photos of untouched ground: NRW digital orthophotos (DOP, JPEG 2000, 10 cm) | Geobasis NRW / Bezirksregierung Köln, OpenGeodata.NRW, licence *Datenlizenz Deutschland Zero 2.0* (`dl-de/zero-2-0`); downsampled (~1 m/texel) into app-data cache |
+| JPEG 2000 decoding at reduced resolution | CoreJ2K 2.4.2.112 (NuGet, Sjofn LLC; port of JJ2000, <https://github.com/cinderblocks/CoreJ2K>), `BSD-3-Clause` (<https://licenses.nuget.org/BSD-3-Clause>); demo project only, not the library |
+| Material colour maps for strata, dug and dumped ground | ambientCG (<https://ambientcg.com>), CC0 1.0; asset id stored next to cached file (`G3Lignite/materials/<slot>_source.txt`) |
+| Triplanar mapping with a second, larger scale against repetition | Ben Golus, *Normal Mapping for a Triplanar Shader*, 2017; implemented in the demo HLSL |
+| NRW 3D laser-scan tiles (`3dm_l_las` LAZ) for Scan to surface | Geobasis NRW, OpenGeodata.NRW (<https://www.opengeodata.nrw.de/produkte/geobasis/hm/3dm_l_las/>), *Datenlizenz Deutschland Zero 2.0* (`dl-de/zero-2-0`) |
+| Public NRW groundwater monitoring stations and 2020–2029 water levels (OpenHygrisC) | LANUV / LANUK NRW, OpenGeodata.NRW (<https://www.opengeodata.nrw.de/produkte/umwelt_klima/wasser/grundwasser/hygrisc/>), *Datenlizenz Deutschland Zero 2.0* (`dl-de/zero-2-0`) |
+| Older surface of the block: Copernicus DEM GLO-30 (flights 2011 to 2015) | Copernicus WorldDEM-30 licence (<https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf>): credit, disclaimer and no-endorsement line with every result, passed on to recipients (Article 6); see [the demo README](../../demos/LigniteDesktop/README.md#data-and-licences) |
+| Hambach quarry outer boundary polygon (relation 2606647) | OpenStreetMap contributors via Overpass API, ODbL 1.0 (<https://www.openstreetmap.org/copyright>); cached at run time |
+
+---
+
+## Earthworks suite (`PushbackScheduler`, `MassHaulBalance`, `CorridorAlignment`, `GeologyPartition`, `demos/LigniteDesktop/`) and #2971 study
+
+Implemented from published papers and standard civil/network-flow theory (no external code read or ported).
+
+| Part | Source |
+|---|---|
+| Nested revenue-factor pushbacks and top-down volume-capped phase slicing | H. Lerchs, I. F. Grossmann (1965), *Optimum design of open-pit mines*, CIM Bulletin 58(633), 47–54; J. Whittle, *Beyond optimization in open pit design*, 1988 |
+| Bruckner cumulative mass-haul curve and successive shortest augmenting path min-cost cut→fill flow | Textbook civil earthworks mass-haul diagram (W. Bruckner, 1882); R. K. Ahuja, T. L. Magnanti, J. B. Orlin, *Network Flows*, Prentice Hall, 1993 |
+| Anisotropic fast marching / ordered upwind method references for `#2971` study (`docs/design/GRADE_LIMITED_GEODESICS.md`) | R. Kimmel, J. A. Sethian, *Computing geodesic paths on manifolds*, PNAS 95(15), 8431–8435, 1998; J. A. Sethian, A. Vladimirsky, *Ordered upwind methods for static Hamilton–Jacobi equations*, SIAM J. Numer. Anal. 41(1), 325–363, 2003 |
+
+---
+
+## Layered prism-to-tetrahedron mesher (`LayeredTetMesher`, `demos/LigniteDesktop/LayeredTetMesher.cs`)
+
+Implemented from the published algorithm (no third-party code read or referenced).
+
+| Part | Source |
+|---|---|
+| Canonical vertex-index diagonal rule subdividing triangular prisms into 3 conforming tetrahedra (`(min_bot, max_top)` per vertical quad face), preserving exact shared interfaces and pinch-outs | J. Dompierre, P. Labbé, M.-G. Vallet, R. Camarero, *How to Subdivide Pyramids, Prisms, and Hexahedra into Tetrahedra*, Proc. 8th International Meshing Roundtable, 1999, pp. 195–204 |

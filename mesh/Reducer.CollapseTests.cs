@@ -12,8 +12,76 @@ namespace g3
         Vector3d[] refNormals;
         double[] refLengths;
 
+        // MinCollapseTriangleAreaRelative -> the absolute area bound, from the bounds of the triangles at the start of the reduction
+        // (later bounds are never larger: the bound is the stricter one)
+        // MinComponentVolumeRelative: the triangles of the closed components of near-zero volume (FlatComponentTriangles) as of the
+        // start of the reduction; no collapse removes or moves them. Their orientation is the sign of a volume that is rounding noise, and
+        // a collapse can flip it (#3108, PrintPrep 78533). Private state of this reducer, not part of the caller's constraints
+        HashSet<int> flatTriangles;
+        bool[] flatVertices;
+
+        void freeze_flat_components()
+        {
+            flatTriangles = FlatComponentTriangles(mesh, MinComponentVolumeRelative);
+            flatVertices = null;
+            if (flatTriangles == null)
+                return;
+            flatVertices = new bool[mesh.MaxVertexID];
+            foreach (int t in flatTriangles) {
+                Index3i tr = mesh.GetTriangle(t);
+                flatVertices[tr.a] = flatVertices[tr.b] = flatVertices[tr.c] = true;
+            }
+        }
+
+        bool is_flat_triangle(int t) => flatTriangles != null && t != DMesh3.InvalidID && flatTriangles.Contains(t);
+        bool is_flat_vertex(int v) => flatVertices != null && v < flatVertices.Length && flatVertices[v];
+
+        /// <summary> the triangles of the closed components whose |volume| is below rel times their own box diagonal cubed; null if none or rel is not positive </summary>
+        internal static HashSet<int> FlatComponentTriangles(DMesh3 mesh, double rel)
+        {
+            if (!(rel > 0))
+                return null;
+            HashSet<int> flat = null;
+            var cc = new MeshConnectedComponents(mesh);
+            cc.FindConnectedT();
+            foreach (var comp in cc.Components) {
+                int[] tris = comp.Indices;
+                bool closed = true;
+                var box = AxisAlignedBox3d.Empty;
+                foreach (int t in tris) {
+                    Index3i te = mesh.GetTriEdges(t);
+                    if (mesh.IsBoundaryEdge(te.a) || mesh.IsBoundaryEdge(te.b) || mesh.IsBoundaryEdge(te.c)) { closed = false; break; }
+                    box.Contain(mesh.GetTriBounds(t));
+                }
+                if (!closed || tris.Length == 0)
+                    continue;
+                Vector3d o = box.Center;
+                double vol = 0;
+                foreach (int t in tris) {
+                    Index3i tr = mesh.GetTriangle(t);
+                    Vector3d a = mesh.GetVertex(tr.a) - o, b = mesh.GetVertex(tr.b) - o, c = mesh.GetVertex(tr.c) - o;
+                    vol += a.Dot(b.Cross(c)) / 6.0;
+                }
+                double d = box.DiagonalLength;
+                if (!(Math.Abs(vol) < rel * d * d * d))
+                    continue;
+                if (flat == null)
+                    flat = new HashSet<int>();
+                foreach (int t in tris)
+                    flat.Add(t);
+            }
+            return flat;
+        }
+
+        void ensure_min_collapse_area()
+        {
+            MinCollapseTriangleArea = min_area_from_bounds(MinCollapseTriangleAreaRelative);
+        }
+
         void ensure_reference_normals()
         {
+            freeze_flat_components();
+            ensure_min_collapse_area();
             if (PreventFoldOver == false) {
                 refNormals = null; refLengths = null;
                 return;
@@ -181,10 +249,11 @@ namespace g3
                 else throw new Exception("should never be here!");
                 if (edge_flip_metric(ref ncur, ref nnew) <= edge_flip_tol)
                     return true;
-                if (MinCollapseTriangleQuality > 0) {
+                if (MinCollapseTriangleQuality > 0 || MinCollapseTriangleArea > 0) {
                     Vector3d na = (curt.a == vid) ? newv : va, nb = (curt.b == vid) ? newv : vb, nc = (curt.c == vid) ? newv : vc;
-                    double qNew = TriangleQuality(ref na, ref nb, ref nc);
-                    if (collapse_quality_rejects(qNew, ref va, ref vb, ref vc))
+                    if (MinCollapseTriangleQuality > 0 && collapse_quality_rejects(TriangleQuality(ref na, ref nb, ref nc), ref va, ref vb, ref vc))
+                        return true;
+                    if (MinCollapseTriangleArea > 0 && collapse_area_rejects(ref na, ref nb, ref nc, ref va, ref vb, ref vc))
                         return true;
                 }
                 if (curt.a == vid) va = newv; else if (curt.b == vid) vb = newv; else vc = newv;
@@ -192,6 +261,140 @@ namespace g3
                     return true;
             }
             return false;
+        }
+
+        // Exact edge-pairing templates for a closed, consistently oriented 6-triangle bipyramid (vertices 0=v3, 1=v4, 2=c, 3=d, 4=e)
+        // collapsing along (v3, v4) to a 4-triangle tetrahedron (vertices 0=newPos, 1=c, 2=d, 3=e).
+        static readonly int[] Bipyramid6Corners = {
+            0, 1, 2,
+            1, 0, 3,
+            0, 2, 3,
+            2, 1, 4,
+            1, 3, 4,
+            3, 2, 4
+        };
+        static readonly int[] Tet4Corners = {
+            0, 1, 2,
+            1, 0, 3,
+            0, 2, 3,
+            2, 1, 3
+        };
+
+        static bool tri_has_directed(Index3i t, int u, int v, int w)
+        {
+            return (t.a == u && t.b == v && t.c == w)
+                || (t.b == u && t.c == v && t.a == w)
+                || (t.c == u && t.a == v && t.b == w);
+        }
+
+        static bool tri_has_directed_edge(Index3i t, int u, int v, out int w)
+        {
+            if (t.a == u && t.b == v) { w = t.c; return true; }
+            if (t.b == u && t.c == v) { w = t.a; return true; }
+            if (t.c == u && t.a == v) { w = t.b; return true; }
+            w = DMesh3.InvalidID;
+            return false;
+        }
+
+        /// <summary>
+        /// #3069: returns true if collapsing interior edge [a, b] (triangles t0, t1) turns a closed, consistently oriented
+        /// 6-triangle edge-closed lobe (bipyramid) into a 4-triangle tetrahedron whose exact signed volume sign differs from
+        /// before (inverted or flattened to zero volume). Every pair of triangles in a 4-triangle tetrahedron shares an edge, so
+        /// pairwise self-intersection checks cannot detect this inversion, and normal-dot/fold checks can miss it once absorbed
+        /// reference normals cancel. O(1) and exact via ExactPredicates.VolumeSign (scale-invariant, zero tolerance).
+        /// </summary>
+        bool collapse_inverts_closed_shell_to_tet(int a, int b, int t0, int t1, ref Vector3d newPos)
+        {
+            if (!newPos.IsFinite)
+                return false;
+            int ea = mesh.GetVtxEdgeCount(a), eb = mesh.GetVtxEdgeCount(b);
+            if (!((ea == 3 && eb == 4) || (ea == 4 && eb == 3)))
+                return false;
+            int na = mesh.GetVtxTriangleCount(a), nb = mesh.GetVtxTriangleCount(b);
+            if (!((na == 3 && nb == 4) || (na == 4 && nb == 3)))
+                return false;
+
+            int v3 = (na == 3) ? a : b;
+            int v4 = (na == 3) ? b : a;
+
+            Index3i T0 = mesh.GetTriangle(t0);
+            Index3i T1 = mesh.GetTriangle(t1);
+            int c, d;
+            if (!tri_has_directed_edge(T0, v3, v4, out c)) {
+                Index3i tmp = T0; T0 = T1; T1 = tmp;
+                if (!tri_has_directed_edge(T0, v3, v4, out c))
+                    return false;
+            }
+            if (!tri_has_directed_edge(T1, v4, v3, out d) || d == c)
+                return false;
+
+            // v3 (degree 3) has one surviving triangle t3 = (v3, c, d)
+            int t3Id = DMesh3.InvalidID;
+            foreach (int tid in mesh.VtxTrianglesFast(v3)) {
+                if (tid == t0 || tid == t1) continue;
+                t3Id = tid;
+                break;
+            }
+            if (t3Id == DMesh3.InvalidID || !tri_has_directed(mesh.GetTriangle(t3Id), v3, c, d))
+                return false;
+
+            // v4 (degree 4) has two surviving triangles t4a = (c, v4, e) and t4b = (v4, d, e)
+            int t4aId = DMesh3.InvalidID, t4bId = DMesh3.InvalidID;
+            int eA = DMesh3.InvalidID, eB = DMesh3.InvalidID;
+            foreach (int tid in mesh.VtxTrianglesFast(v4)) {
+                if (tid == t0 || tid == t1) continue;
+                Index3i tri = mesh.GetTriangle(tid);
+                int w;
+                if (t4aId == DMesh3.InvalidID && tri_has_directed_edge(tri, c, v4, out w)) {
+                    t4aId = tid; eA = w;
+                } else if (t4bId == DMesh3.InvalidID && tri_has_directed_edge(tri, v4, d, out w)) {
+                    t4bId = tid; eB = w;
+                } else {
+                    return false;
+                }
+            }
+            if (t4aId == DMesh3.InvalidID || t4bId == DMesh3.InvalidID || eA != eB)
+                return false;
+            int e = eA;
+            if (e == v3 || e == v4 || e == c || e == d)
+                return false;
+
+            // Opposite face across edge (c, d) must close the 6-triangle component as tOpp = (d, c, e)
+            int ecd = mesh.FindEdgeFromTri(c, d, t3Id);
+            if (ecd == DMesh3.InvalidID)
+                return false;
+            Index2i ecdT = mesh.GetEdgeT(ecd);
+            int tOppId = (ecdT.a == t3Id) ? ecdT.b : (ecdT.b == t3Id ? ecdT.a : DMesh3.InvalidID);
+            if (tOppId == DMesh3.InvalidID || tOppId == t0 || tOppId == t1 || tOppId == t3Id || tOppId == t4aId || tOppId == t4bId)
+                return false;
+            if (!tri_has_directed(mesh.GetTriangle(tOppId), d, c, e))
+                return false;
+
+            Vector3d p3 = mesh.GetVertex(v3);
+            Vector3d p4 = mesh.GetVertex(v4);
+            Vector3d pC = mesh.GetVertex(c);
+            Vector3d pD = mesh.GetVertex(d);
+            Vector3d pE = mesh.GetVertex(e);
+
+            double[] xyzBefore = {
+                p3.x, p3.y, p3.z,
+                p4.x, p4.y, p4.z,
+                pC.x, pC.y, pC.z,
+                pD.x, pD.y, pD.z,
+                pE.x, pE.y, pE.z
+            };
+            int signBefore = ExactPredicates.VolumeSign(xyzBefore, Bipyramid6Corners);
+            if (signBefore == 0)
+                return false;
+
+            double[] xyzAfter = {
+                newPos.x, newPos.y, newPos.z,
+                pC.x, pC.y, pC.z,
+                pD.x, pD.y, pD.z,
+                pE.x, pE.y, pE.z
+            };
+            int signAfter = ExactPredicates.VolumeSign(xyzAfter, Tet4Corners);
+            return signAfter != signBefore;
         }
 
         protected void ensure_deviation_reference()

@@ -24,6 +24,8 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [MITERED_SHELL_CELLS.md](MITERED_SHELL_CELLS.md) | Mitered offset: disjoint shell cells instead of overlapping prisms; counting prototype (3.6x to 6.1x fewer pieces on convex inputs), exact shared walls, where the partition applies (#2040) |
 | [MITERED_OFFSET_STRATEGY.md](MITERED_OFFSET_STRATEGY.md) | Holistic strategy & architectural review of `MeshMiteredOffset`: full issue & nightly failure inventory, per-stage fixed-corpus measurements, literature check, ranked root causes, alternatives, and ordered work packages (no library code) |
 | [MITERED_OFFSET_ALGORITHM.md](MITERED_OFFSET_ALGORITHM.md) | High-level algorithm document of `MeshMiteredOffset`: phases P0-P6 with contracts, invariants, failure modes linked to issues, pseudocode naming the real functions, decisions and dropped ideas (no library code) |
+| [MITERED_BLADE_JOINS.md](MITERED_BLADE_JOINS.md) | Mitered offset at blades (edges with a miter longer than the limit): bevel direction, corners cut instead of dropped, proof that no cut opens a gap (#2062) |
+| [MITERED_COVERED_CUT_LINES.md](MITERED_COVERED_CUT_LINES.md) | Mitered offset memory class (#2363, #1806): leave out the parts of the cut lines that other offset polyhedra cover, also in their outer planes; proof, what the code does, cost, tests |
 | [MITERED_VERTEX_POOL_DECISION.md](MITERED_VERTEX_POOL_DECISION.md) | Decision note for the owner: shared vertex pool of `MeshMiteredOffset` (why the nightly seeds `1017179` and `1017371` fail, four options with prior art, effect on output and API, recommendation) |
 | [EXACT_LIMB_SIGNS.md](EXACT_LIMB_SIGNS.md) | Exact sign stages on stack limbs |
 | [EXACT_VOLUME_SIGN.md](EXACT_VOLUME_SIGN.md) | Exact sign of signed mesh volume for zero-volume sheet removal |
@@ -36,6 +38,8 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TRI3TRI3_DOUBLE_WORD.md](TRI3TRI3_DOUBLE_WORD.md) | Certified double-word arithmetic: correctly rounded end points of a triangle crossing (derived error bounds, certificate, fallback) |
 | [TRITRI_PREFILTER.md](TRITRI_PREFILTER.md) | Devillers-Guigue sign-based triangle-triangle prefilter |
 | [BOOLEAN_BENCHMARK_STRATIFICATION.md](BOOLEAN_BENCHMARK_STRATIFICATION.md) | Stratified boolean benchmark (owner 2026-12-08): eight difficulty axes, cheap pre-run features, strata, selection, report rules (coverage header, tiers, shared-subset timing), pools, prior art; phase 1 report and the phase 2 plan (gap families) |
+| [BOOLEAN_UNTOUCHED_PASS_THROUGH.md](BOOLEAN_UNTOUCHED_PASS_THROUGH.md) | Pass-through of untouched triangles in the exact boolean (issue #2751, lever 1b): evidence, stages R/A, bit-identical protocol, kill rules, questions for the cross-check |
+| [BOOLEAN_ROUNDING_SPEED.md](BOOLEAN_ROUNDING_SPEED.md) | Speed of the boolean rounding phase P7 (issue #2751): where the time goes on both-clean pairs, why it serialises, levers R1-R3 with bounds, R1 (uncapped local first search) in detail |
 | [BOOLEAN_ALGORITHM.md](BOOLEAN_ALGORITHM.md) | Exact boolean as phases P0 to P7: contract, invariants, pseudocode, known failure modes, decisions and dropped ideas, symptom-to-phase table |
 | [EXACT_BOOLEAN_30_PRESTUDY.md](EXACT_BOOLEAN_30_PRESTUDY.md) | Exact Boolean 3.0 pre-study (measurements, upper bounds, targets) |
 | [EXACT_BOOLEAN_40_DESIGN.md](EXACT_BOOLEAN_40_DESIGN.md) | Exact Boolean 4.0 design analysis (lazy `ExactMesh` chains) |
@@ -48,8 +52,10 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [EXACT_BOOLEAN_OWN_MESH_CERTIFICATE.md](EXACT_BOOLEAN_OWN_MESH_CERTIFICATE.md) | Own-mesh open classification: footprint filter (B1) versus per-triangle certificate (B2), ranked |
 | [EXACT_IMPRINT.md](EXACT_IMPRINT.md) | Exact surface imprinting (`ExactMeshImprint`) without classification |
 | [EXACT_MESH_PARTITION.md](EXACT_MESH_PARTITION.md) | Patch cell-graph DFS (`4A-1`) & multi-material cellular complexes (`2B` `ExactMeshPartition`, Policy R2 coupled rounding) |
+| [SOLID_FRACTURE.md](SOLID_FRACTURE.md) | Breaking a solid into pieces that fit (`SolidFracture`): cell construction, why there are no gaps, registered checks and real-data results |
 | [EXACT_PARTITION_COUPLED_ROUNDING.md](EXACT_PARTITION_COUPLED_ROUNDING.md) | Complex-aware coupled rounding escalation in `ExactMeshPartition` (on by default, public `EnableCoupledEscalation` opt-out): ablation (`B0`–`B3`, no LP, no cap flips), blind verification, and Tier-L non-inversion, drift, anti-tunneling & termination proofs |
 | [TOLERANCE_BAND_BOOLEAN.md](TOLERANCE_BAND_BOOLEAN.md) | Certified 3-valued tolerance-band / interval-solid booleans (`ToleranceBandBoolean`) via `ExactMeshPartition`, supervaluation + Kleene `K_3` fallback cap, surface-profile scope, and `#2080` dual baseline |
+| [EXACT_MINKOWSKI_SUM.md](EXACT_MINKOWSKI_SUM.md) | Exact 3D Minkowski sum (`ExactMeshMinkowskiSum`): Path 1 convex⊕convex (exact integer 3D Quickhull) and Path 2b general⊕convex (coplanar convex patch sweep + `ExactMeshBoolean` union), pre/post-rounding volumes, support & membership oracles |
 | [IMPRINT_SLIVER_CLEANUP.md](IMPRINT_SLIVER_CLEANUP.md) | Imprint sliver cleanup at near contact |
 | [INSIDE_OUTSIDE_OPEN_INPUTS.md](INSIDE_OUTSIDE_OPEN_INPUTS.md) | Inside/outside classification for open and broken inputs |
 | [LEVY_CLASSIFICATION.md](LEVY_CLASSIFICATION.md) | Lévy-style propagation classification (phase 1) |
@@ -70,6 +76,8 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [swept_volume_rotation_checks.py](swept_volume_rotation_checks.py) | Stdlib-only Python script reproducing all exact/numerical numbers in `SWEPT_VOLUME_ROTATION.md` (Theorem A balance, R1 slanted edge, R2 screw bound, R3 `50k` quaternion rounding check, R7 Bagger 288 full wheel, §5 twist/sector tables) |
 | [swept_volume_rotation_adapt200.py](swept_volume_rotation_adapt200.py) | Stdlib-only runner step-0 script regenerating and verifying the pre-registered 200-cutter adaptive-`N` table (`#3093` / `#3128`, tight §4.4 minimum uniform `N`, `SHA256 = d3521bd3...90de7`) |
 | [CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) | Exact 3D convex hull (`g3.ConvexHull3`, `ComputeExactGrid`) via shared generic Quickhull, BFS coplanar facet merge, exact volume, `PointLocation`, `Support`, and `IsClosedMeshConvex` (PR 1 of #3077) |
+| [MINKOWSKI_REDUCED_CONVOLUTION_SPIKE.md](MINKOWSKI_REDUCED_CONVOLUTION_SPIKE.md) | Docs/bench spike record for 3D reduced-convolution Minkowski (#3077, Round 3; `RationalMesh` hook archived on `g3/exact-arrangement-rational-hook-archive`): **`stopped; kill-rule causes diagnosed (not confirmed by a fix); side-swap root cause not isolated`** (`1601406.stl` `34.56 s` at `3a3eee81`, `patchGrp` `a ^ b` hash-collision diagnosis unconfirmed; `12/14` clean Suite 1, `23/26` overall, `3/26` `not closed`; `5.82×` non-interleaved ref vs Path 2b) |
+| [CONVEX_DECOMPOSITION.md](CONVEX_DECOMPOSITION.md) | Approximate convex decomposition (`gs.MeshConvexDecomposition`): two-tier cutting, deterministic PCA + concave-edge planes, certified concavity, clean-solid-only contract, and pre-registered Thingi10K vs CoACD verdict (#3084) |
 
 ---
 
@@ -77,6 +85,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 
 | Document | Topic |
 |---|---|
+| [ALPHA_WRAP_LOST_PART_RETRY.md](ALPHA_WRAP_LOST_PART_RETRY.md) | Opt-in retry of the alpha wrap at alpha x2, x4 after a lost-part refusal (#3019) |
 | [ALPHA_WRAP_PAPER_NOTES.md](ALPHA_WRAP_PAPER_NOTES.md) | Paper notes on Portaneri et al. (2022) alpha wrapping |
 | [ALPHA_WRAP_MANIFOLD_QUALITY.md](ALPHA_WRAP_MANIFOLD_QUALITY.md) | Quality-aware manifold step for `MeshAlphaWrap` |
 | [ALPHA_WRAP_QUALITY.md](ALPHA_WRAP_QUALITY.md) | Alpha wrap quality pass (stage 7b) |
@@ -117,6 +126,8 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 |---|---|
 | [QUADTREE2D_SPEC.md](QUADTREE2D_SPEC.md) | Clean-room behavioral specification for `LooseQuadtree2d` & typed adapters |
 | [MESHING2D_SPEC.md](MESHING2D_SPEC.md) | Clean-room behavioral specification for 2D meshing |
+| [STRAIGHT_SKELETON_2D.md](STRAIGHT_SKELETON_2D.md) | Exact 2D straight skeleton (`StraightSkeleton2d`, `StraightSkeleton2dKernel`) and closed 3D roof / bevel generator (`PolygonRoofGenerator`): method, Felkel-Obdržálek bugs, exact radical bounds, independent judge, and 200-section Thingi10K results (#3421) |
+| [GAME_GEOMETRY_2D.md](GAME_GEOMETRY_2D.md) | 2D game features (convex partition, shortest paths, visibility polygon, Voronoi fracture): what was built, and the plan behind it with class map, oracles and real data |
 | [MESHING2D_PLAN.md](MESHING2D_PLAN.md) | 2D meshing staged implementation plan and handover |
 | [DELAUNAY2_DWYER_MERGE.md](DELAUNAY2_DWYER_MERGE.md) | Option C (#2220 Phase 2) Dwyer (1987) / Guibas & Stolfi (1985) seam merge proof note: Delaunay validity, Euler slot invariant, tie/degeneracy rules, worst-case guard, and determinism |
 | [CDT_M2_COVER_CERTIFICATE.md](CDT_M2_COVER_CERTIFICATE.md) | Cover certificate of `ConstrainedDelaunayMesh2` (#2220 PR 3): per-vertex near lists, the rule that skips `CoverSubsegment`, proof of equivalence |
@@ -191,10 +202,15 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 |---|---|
 | [TET_MESHING.md](TET_MESHING.md) | Tetrahedral meshing (`MeshTetrahedralization`, `TetMeshWriter`, stages P1–P5) |
 | [TET_CDT_DESIGN.md](TET_CDT_DESIGN.md) | P4(c) design study (2026-12-13): input-conforming exact CDT after Diazzi et al. 2023, kernel gap, optional exact-resolve repair, quality after the CDT, cost, staged spike with stop rules (#2736) |
+| [TET_SURFACE_TOLERANCE.md](TET_SURFACE_TOLERANCE.md) | Tets of a simplified copy within a tolerance of the input, the wrap as fallback (`SurfaceTolerance`, opt-in, #2964): steps, limits, measurements |
+| [TET_KEEP_SURFACE.md](TET_KEEP_SURFACE.md) | Tet meshes that keep the input surface (`KeepInputSurface`, opt-in, #3297): steps, API, refusals, acceptance rule |
 | [POLYHEDRAL_CUT_CELL_MESHING.md](POLYHEDRAL_CUT_CELL_MESHING.md) | Exact symbolic polyhedral & cut-cell volumetric meshing from `ExactMeshPartition` (`PolyhedralMesh3`, `PolyhedralCutCellMesher`) |
 | [QUAD_REMESHING.md](QUAD_REMESHING.md) | Quad remeshing (`CrossField`, `PositionField`, `QuadRemesher`, `DPolyMesh`) |
+| [QUAD_REMESHER_ALGORITHM.md](QUAD_REMESHER_ALGORITHM.md) | High-level algorithm of `QuadRemesher` (Q0–Q6: `CrossField`, `IntegrableFrames`, `PositionField`, extraction/repairs, `QuadFlowRepair`, `QuadHoleFill`, retry ladder, Thingi10K `#2535` limits) |
 | [QUAD_EXTRACTION_GUARANTEE.md](QUAD_EXTRACTION_GUARANTEE.md) | Quad extraction with a closure guarantee (#2338 R2): the embedded-graph invariant, a fallback extraction against a QEx-style integer-grid map extraction, upper bounds and recommendation (design, no code) |
+| [TMESH_BIMDF_QUAD.md](TMESH_BIMDF_QUAD.md) | Clean-room T-mesh / Bi-MDF pure-quad path (#2535, reflection Rank 1, papers only): staged architecture, `BiMdfQuantizer`, `TMeshTracer`, `TMeshQuadrangulator`, opt-in default-off API, kill rules, and 850-model Thingi10K census plan |
 | [GEODESICS.md](GEODESICS.md) | Geodesic distances with accuracy bounds (`PolyhedralGeodesicDistance`, exact oracle) |
+| [GRADE_LIMITED_GEODESICS.md](GRADE_LIMITED_GEODESICS.md) | Grade-limited geodesics on terrain meshes (#2971): anisotropic OUM vs grade-constrained visibility/switchback graphs vs grid A* + cached `MeshGeodesicPath` (study, docs only) |
 | [AFFINE_LOGMAP_GATE.md](AFFINE_LOGMAP_GATE.md) | Affine heat log map accuracy gate evaluation (closed) |
 | [FOLDOVER_FREE_MAPS.md](FOLDOVER_FREE_MAPS.md) | Fixed-boundary foldover-free UV untangling (`FoldoverFreeParameterization`) |
 | [ARAP_DEFORMATION.md](ARAP_DEFORMATION.md) | As-rigid-as-possible mesh deformation (`ArapMeshDeformer`) |
@@ -212,6 +228,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [COREMATH_ATAN2_TINY_RATIO.md](COREMATH_ATAN2_TINY_RATIO.md) | Correct-rounding proof and tightness counterexamples for `CoreMath.Atan2` tiny-ratio fast exit (`x > 0`, `|y / x| <= 2^-53`, `#2371`) |
 | [BATCH_QUERIES.md](BATCH_QUERIES.md) | Parallel batch ray and point queries (`MeshBatchQueries`) |
 | [CCD.md](CCD.md) | Continuous collision detection (`ContinuousCollision`, `MeshSweepCollision`) |
+| [EXACT_CCD.md](EXACT_CCD.md) | Exact-predicate algebraic CCD and exact first time of contact (`ExactContinuousCollision`, `MeshSweepCollision.ExactCertification`) |
 | [ACCEPTANCE_STRATEGY.md](ACCEPTANCE_STRATEGY.md) | Acceptance strategy against independent references (oracles, differential, golden masters) |
 | [METAMORPHIC_RELATIONS.md](METAMORPHIC_RELATIONS.md) | Metamorphic relations catalogue beyond `Similarity.All()` |
 | [CLI_MCP_UPDATE.md](CLI_MCP_UPDATE.md) | Audit of operations exposed in `g3cli` and MCP |
@@ -224,7 +241,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [RESEARCH_GATES_2026_11_03.md](RESEARCH_GATES_2026_11_03.md) | Historical effort gates for research items 1–3 |
 | [SLOW_TESTS_TRIAGE.md](SLOW_TESTS_TRIAGE.md) | Historical triage of slow tests (> 5 s) |
 | [TEST_IMPACT_ANALYSIS.md](TEST_IMPACT_ANALYSIS.md) | Historical PR CI test-impact study |
-| [SELF_JOIN_STARS.md](SELF_JOIN_STARS.md) | Self-intersection join of vertex stars (`MeshRepairMetrics`, #2230): hubs, the star test and why it has no false negative, measurements |
+| [SELF_JOIN_STARS.md](SELF_JOIN_STARS.md) | Self-intersection join of vertex stars (`MeshRepairMetrics`, #2230): hubs, the star test and why it has no false negative, boxes aligned to the mesh for tilted long thin triangles, measurements |
 | [LIGNITE_EXACT_DIG.md](LIGNITE_EXACT_DIG.md) | Exact Boolean digging in the lignite demo: chunk solids as the truth, why seams stay identical (no per-chunk repair of seam vertices, resync after grid edits), column booking, cost by chunk size (#2838) |
 | [LIGNITE_SURVEY_RECONCILIATION.md](LIGNITE_SURVEY_RECONCILIATION.md) | Survey reconciliation of the lignite demo: as-mined chunk solids against planned strips by exact Boolean, over/under-excavation per bench, checks, real-data result (#2958) |
 | [LIGNITE_CUT_AND_FLOW_CONCEPT.md](LIGNITE_CUT_AND_FLOW_CONCEPT.md) | Concept for the owner: undercuts and full belts in the lignite demo prevented by construction (planned cut blocks with a column cutter, flow-rate network with backpressure, dump plan with reserved room); three options, prior art, pre-registered checks (`NON-CERTIFIED`) |
@@ -242,6 +259,11 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [LIGNITE_THREADING_ARCHITECTURE.md](LIGNITE_THREADING_ARCHITECTURE.md) | Lignite desktop threading: 60 Hz Ego kinematics on copy-on-write terrain snapshots, background route planning with fixed-order commit, sim-thread perf census and the slow-job fixes it found |
 | [LIGNITE_EGO_AND_MODELS_NOTES.md](LIGNITE_EGO_AND_MODELS_NOTES.md) | LigniteDesktop Ego Mode controller, cab/chase cameras, in-house GLB 2.0 reader & 4-tier split, external model licence audit & Mint.gg kill-rule evaluation, and parametric procedural spreader upgrade |
 | [LIGNITE_POINT_CLOUD_SURFACE.md](LIGNITE_POINT_CLOUD_SURFACE.md) | Lignite demo: scanned ground points to a closed solid with the alpha wrap and volumes from it; real NRW laser-scan runs, canary, frame and cost findings (#2959, #2965, #2969) |
+| [LIGNITE_SURFACE_TEXTURES.md](LIGNITE_SURFACE_TEXTURES.md) | Lignite demo: NRW aerial photos on untouched ground and CC0 triplanar material grain on strata, dug and dumped ground; sources, cost, limits |
+| [LIGNITE_DRIFT_RADAR.md](LIGNITE_DRIFT_RADAR.md) | Lignite demo surface change radar: 2022 `DGM1` vs 2025 `bDOM50` comparison with non-circular vegetation/building masking, robust quantiles, and compensated cut/fill volumes (#3133) |
+| [LIGNITE_DESIGN_SURFACE.md](LIGNITE_DESIGN_SURFACE.md) | Lignite demo: rule-based `DesignSurface` (symmetric adapter + directional eccentric benches), `CutFillGrid`, `CutToDesignSchedule`, opt-in cut-to-design floor clipping, and non-circular 2025 validation rule (**synthetic geology**, `NON-CERTIFIED`) |
+| [LIGNITE_EVAL.md](LIGNITE_EVAL.md) | Headless `lignite-eval` JSON+Markdown scorecard for the Lignite demo: cut/fill/net volumes, IoU and Hausdorff vs `E2`, radar `p5`/`p95`/`p95|dz|`, mass haul work, exact-dig fallbacks, runtime, and procedural canary (**synthetic geology**, `NON-CERTIFIED`) |
+| [LIGNITE_EARTHWORKS_VERTICAL_SLICE.md](LIGNITE_EARTHWORKS_VERTICAL_SLICE.md) | Lignite demo vertical slice wiring `DesignSurface` + `PushbackScheduler` + `SurfaceChangeRadar` into `Dx11Viewport` overlays and MCP tools (`evaluate_earthworks_slice`, `set_earthworks_overlay`) with `E0 -> E2` actual-vs-planned view (**synthetic geology**, `NON-CERTIFIED`) |
 
 ---
 

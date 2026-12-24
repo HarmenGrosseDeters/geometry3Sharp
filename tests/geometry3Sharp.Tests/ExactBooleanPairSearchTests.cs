@@ -529,11 +529,12 @@ namespace geometry3Sharp.Tests
                 foreach (int hubDeg in new[] { 10000, 8 }) {
                     MeshRepairMetrics.HubDegree = hubDeg;
                     try {
-                        OutlierBoxPartition.DisableOnThisThread = true;
+                        // (the reference is the plain join over the world boxes: without the aligned boxes of #2230 step 2 too)
+                        OutlierBoxPartition.DisableOnThisThread = ExactMeshAlignedBoxes.DisableOnThisThread = true;
                         List<Index2i> refGate = MeshRepairMetrics.SelfIntersectionPairsAtMost(ms, int.MaxValue);
                         long refWork = MeshRepairMetrics.LastJoinWork;
 
-                        OutlierBoxPartition.DisableOnThisThread = false;
+                        OutlierBoxPartition.DisableOnThisThread = ExactMeshAlignedBoxes.DisableOnThisThread = false;
                         long actBefore = OutlierBoxPartition.LastActivations;
                         List<Index2i> gotGate = MeshRepairMetrics.SelfIntersectionPairsAtMost(ms, int.MaxValue);
                         long gotWork = MeshRepairMetrics.LastJoinWork;
@@ -560,7 +561,7 @@ namespace geometry3Sharp.Tests
                         }
                     } finally {
                         MeshRepairMetrics.HubDegree = 0;
-                        OutlierBoxPartition.DisableOnThisThread = false;
+                        OutlierBoxPartition.DisableOnThisThread = ExactMeshAlignedBoxes.DisableOnThisThread = false;
                     }
                 }
             }
@@ -734,48 +735,63 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        [Fact]
-        public void TighterBV_QueryAgainstAxes_PrunesAtNodeLevel()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+ExactBooleanPairSearchTests.`) still select them
+        public class WallClock
         {
-            // All 8,192 leaf boxes lie in [0.8, 0.9] x [0.1, 0.2] x [0.1, 0.2], so the root node's AABB overlaps
-            // the diagonal query triangle's AABB [0, 1]^3 while BoxApart(triangle, rootBox) is true.
-            // With node-level BoxApart, QueryAgainstAxes exits at the root in O(1); without it (M6), it descends
-            // every internal node and evaluates BoxApart on all 8,192 leaves (slower than plain Query).
-            const int N = 8192;
-            var boxes = new List<AxisAlignedBox3d>(N);
-            var r = new Random(2359);
-            for (int i = 0; i < N; ++i) {
-                double x = 0.8 + 0.09 * r.NextDouble();
-                double y = 0.1 + 0.09 * r.NextDouble();
-                double z = 0.1 + 0.09 * r.NextDouble();
-                boxes.Add(new AxisAlignedBox3d(new Vector3d(x, y, z), new Vector3d(x + 0.005, y + 0.005, z + 0.005)));
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class ExactBooleanPairSearchTests
+            {
+                [Fact]
+                public void TighterBV_QueryAgainstAxes_PrunesAtNodeLevel()
+                {
+                    // All 8,192 leaf boxes lie in [0.8, 0.9] x [0.1, 0.2] x [0.1, 0.2], so the root node's AABB overlaps
+                    // the diagonal query triangle's AABB [0, 1]^3 while BoxApart(triangle, rootBox) is true.
+                    // With node-level BoxApart, QueryAgainstAxes exits at the root in O(1); without it (M6), it descends
+                    // every internal node and evaluates BoxApart on all 8,192 leaves (slower than plain Query).
+                    const int N = 8192;
+                    var boxes = new List<AxisAlignedBox3d>(N);
+                    var r = new Random(2359);
+                    for (int i = 0; i < N; ++i) {
+                        double x = 0.8 + 0.09 * r.NextDouble();
+                        double y = 0.1 + 0.09 * r.NextDouble();
+                        double z = 0.1 + 0.09 * r.NextDouble();
+                        boxes.Add(new AxisAlignedBox3d(new Vector3d(x, y, z), new Vector3d(x + 0.005, y + 0.005, z + 0.005)));
+                    }
+                    var tree = new TriangleBoxTree(boxes);
+                    Vector3d v0 = new Vector3d(0, 0, 0), v1 = new Vector3d(1, 1, 1), v2 = new Vector3d(0.001, 0, 0);
+                    var qBox = new AxisAlignedBox3d(v0); qBox.Contain(v1); qBox.Contain(v2);
+                    var axes = new double[TriangleSeparatingAxes.Stride];
+                    TriangleSeparatingAxes.Compute(v0, v1, v2, axes, 0);
+
+                    var hits = new List<int>();
+                    // Warmup JIT
+                    tree.Query(qBox, hits);
+                    Assert.Equal(N, hits.Count);
+                    hits.Clear();
+                    tree.QueryAgainstAxes(qBox, axes, 0, hits);
+                    Assert.Empty(hits);
+
+                    // the pruned query takes microseconds, so one preemption would decide a single measurement: the fastest of 5 samples of each side counts
+                    const int Reps = 200;
+                    long plain = long.MaxValue, pruned = long.MaxValue;
+                    for (int round = 0; round < 5; ++round) {
+                        var swPlain = System.Diagnostics.Stopwatch.StartNew();
+                        for (int rep = 0; rep < Reps; ++rep) { hits.Clear(); tree.Query(qBox, hits); }
+                        swPlain.Stop();
+
+                        var swAxes = System.Diagnostics.Stopwatch.StartNew();
+                        for (int rep = 0; rep < Reps; ++rep) { hits.Clear(); tree.QueryAgainstAxes(qBox, axes, 0, hits); }
+                        swAxes.Stop();
+
+                        Assert.Empty(hits);
+                        plain = Math.Min(plain, swPlain.ElapsedTicks);
+                    pruned = Math.Min(pruned, swAxes.ElapsedTicks);
+                    }
+                    Assert.True(pruned * 10 < plain,
+                        $"expected node-level BoxApart pruning to be >10x faster than full AABB Query (it took {(double)pruned / plain:G3} of the time)");
+                }
             }
-            var tree = new TriangleBoxTree(boxes);
-            Vector3d v0 = new Vector3d(0, 0, 0), v1 = new Vector3d(1, 1, 1), v2 = new Vector3d(0.001, 0, 0);
-            var qBox = new AxisAlignedBox3d(v0); qBox.Contain(v1); qBox.Contain(v2);
-            var axes = new double[TriangleSeparatingAxes.Stride];
-            TriangleSeparatingAxes.Compute(v0, v1, v2, axes, 0);
-
-            var hits = new List<int>();
-            // Warmup JIT
-            tree.Query(qBox, hits);
-            Assert.Equal(N, hits.Count);
-            hits.Clear();
-            tree.QueryAgainstAxes(qBox, axes, 0, hits);
-            Assert.Empty(hits);
-
-            const int Reps = 200;
-            var swPlain = System.Diagnostics.Stopwatch.StartNew();
-            for (int rep = 0; rep < Reps; ++rep) { hits.Clear(); tree.Query(qBox, hits); }
-            swPlain.Stop();
-
-            var swAxes = System.Diagnostics.Stopwatch.StartNew();
-            for (int rep = 0; rep < Reps; ++rep) { hits.Clear(); tree.QueryAgainstAxes(qBox, axes, 0, hits); }
-            swAxes.Stop();
-
-            Assert.Empty(hits);
-            Assert.True(swAxes.ElapsedTicks * 10 < swPlain.ElapsedTicks,
-                $"expected node-level BoxApart pruning to be >10x faster than full AABB Query (axes={swAxes.ElapsedTicks} ticks, plain={swPlain.ElapsedTicks} ticks)");
         }
 
         [Fact]

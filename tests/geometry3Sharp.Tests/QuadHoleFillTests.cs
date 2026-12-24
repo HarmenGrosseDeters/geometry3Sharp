@@ -128,22 +128,47 @@ namespace geometry3Sharp.Tests
             Assert.Equal("an edge has more than two faces", why);
         }
 
-        // a hole above the cap (MaxHoleSides x maxSides = 48 sides) is a region the extraction lost, not a dropped face: a prism of 60 sides
-        // without its top cap is refused at once (and the split's O(n^3) work per chord stays bounded)
-        [Fact]
-        public void HoleAboveTheCap_IsRefused()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+QuadHoleFillTests.`) still select them
+        public class WallClock
         {
-            const int n = 60;
-            var v = new List<Vector3d>();
-            for (int i = 0; i < n; ++i) v.Add(new Vector3d(Math.Cos(2 * Math.PI * i / n), Math.Sin(2 * Math.PI * i / n), 0));
-            for (int i = 0; i < n; ++i) v.Add(v[i] + new Vector3d(0, 0, 1));
-            var sides = Enumerable.Range(0, n).Select(i => new[] { i, (i + 1) % n, n + (i + 1) % n, n + i }).ToList();
-            int[] bottom = Enumerable.Range(0, n).Reverse().ToArray(), top = Enumerable.Range(n, n).ToArray();
-            DMesh3 surface = Poly(v, sides.Concat(new[] { bottom, top })).ToDMesh3(out int[] _);
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            Assert.Null(QuadHoleFill.TryClose(Poly(v, sides.Concat(new[] { bottom })), surface, 6, out int added, out string why));
-            Assert.Equal("a hole of 60 sides, above 48", why);
-            Assert.True(sw.Elapsed.TotalSeconds < 1);
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class QuadHoleFillTests
+            {
+                // a hole above the cap (MaxHoleSides x maxSides = 48 sides) is a region the extraction lost, not a dropped face: a prism of 60 sides
+                // without its top cap is refused at once (and the split's O(n^3) work per chord stays bounded)
+                [Fact]
+                public void HoleAboveTheCap_IsRefused()
+                {
+                    const int n = 60;
+                    var v = new List<Vector3d>();
+                    for (int i = 0; i < n; ++i) v.Add(new Vector3d(Math.Cos(2 * Math.PI * i / n), Math.Sin(2 * Math.PI * i / n), 0));
+                    for (int i = 0; i < n; ++i) v.Add(v[i] + new Vector3d(0, 0, 1));
+                    var sides = Enumerable.Range(0, n).Select(i => new[] { i, (i + 1) % n, n + (i + 1) % n, n + i }).ToList();
+                    int[] bottom = Enumerable.Range(0, n).Reverse().ToArray(), top = Enumerable.Range(n, n).ToArray();
+                    DMesh3 surface = Poly(v, sides.Concat(new[] { bottom, top })).ToDMesh3(out int[] _);
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    Assert.Null(QuadHoleFill.TryClose(Poly(v, sides.Concat(new[] { bottom })), surface, 6, out int added, out string why));
+                    Assert.Equal("a hole of 60 sides, above 48", why);
+                    Assert.True(sw.Elapsed.TotalSeconds < 1);
+                }
+
+                // above the cap the fallback gives up before the first round: 1024 holes on 4096 faces (every round of the fill costs O(F), so without
+                // the cap the work grows as holes x faces), refused at once
+                [Fact]
+                public void ManyHoles_AreRefusedEarly()
+                {
+                    var (v, all, open) = TorusGrid(64, 64);
+                    DMesh3 surface = Poly(v, all).ToDMesh3(out int[] _);
+                    DPolyMesh holed = Poly(v, open);
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    Assert.Null(QuadHoleFill.TryClose(holed, surface, 6, out int added, out string why));
+                    sw.Stop();
+                    Assert.Equal("too many holes: 1024, above 64", why);
+                    Assert.Equal(0, added);
+                    Assert.True(sw.Elapsed.TotalSeconds < 1, "took " + sw.Elapsed.TotalSeconds + " s");
+                }
+            }
         }
 
         // the input's Euler characteristic counts the vertices with triangles: an isolated vertex of the input does not make the fill differ
@@ -203,8 +228,8 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = QuadBooleanScenarioShapes.Shape("plate");
             if (seed > 0) m = QuadBooleanScenarioShapes.RandomTieFlips(m, seed);
-            new Reducer(m).ReduceToTriangleCount(m.TriangleCount / 3);
-            return new QuadRemesher(new DMesh3(m, true)) { TargetEdgeLength = QuadBooleanScenarioShapes.TargetOf("plate"), HoleFallback = fallback, RemeshRetry = false };
+            new Reducer(m) { MinCollapseTriangleAreaRelative = 0 }.ReduceToTriangleCount(m.TriangleCount / 3);
+            return new QuadRemesher(new DMesh3(m, true)) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = QuadBooleanScenarioShapes.TargetOf("plate"), HoleFallback = fallback, RemeshRetry = false };
         }
 
         // a result that closes without the fallback is the same bit for bit with it (the fallback runs only at the refusal): the plate seeds
@@ -283,7 +308,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = QuadBooleanScenarioShapes.Box(Vector3d.Zero, Vector3d.One, 11);
             var cf = new CrossField(m);
             Assert.Equal(CrossFieldStatus.Success, cf.Compute());
-            var qr = new QuadRemesher(m) { Field = cf, TargetEdgeLength = 0.1 };
+            var qr = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, Field = cf, TargetEdgeLength = 0.1 };
             qr.Compute();
             QuadBooleanScenarioShapes.AssertClosed(qr, 2, "box-ev11 with a given field");
             Assert.True(qr.FallbackFaces > 0);
@@ -343,22 +368,6 @@ namespace geometry3Sharp.Tests
             AssertClosedResult(r, 0);
         }
 
-        // above the cap the fallback gives up before the first round: 1024 holes on 4096 faces (every round of the fill costs O(F), so without
-        // the cap the work grows as holes x faces), refused at once
-        [Fact]
-        public void ManyHoles_AreRefusedEarly()
-        {
-            var (v, all, open) = TorusGrid(64, 64);
-            DMesh3 surface = Poly(v, all).ToDMesh3(out int[] _);
-            DPolyMesh holed = Poly(v, open);
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            Assert.Null(QuadHoleFill.TryClose(holed, surface, 6, out int added, out string why));
-            sw.Stop();
-            Assert.Equal("too many holes: 1024, above 64", why);
-            Assert.Equal(0, added);
-            Assert.True(sw.Elapsed.TotalSeconds < 1, "took " + sw.Elapsed.TotalSeconds + " s");
-        }
-
         // a prism over a regular n-gon (bottom: a fan of triangles from its centre) without its top: one hole of n sides, the cap is
         // MaxHoleSides * maxSides = 48 sides for hexagons
         static (DPolyMesh Open, DMesh3 Surface) PrismWithoutTop(int n)
@@ -399,7 +408,7 @@ namespace geometry3Sharp.Tests
         static string WhyOf(string chain, double relativeTarget)
         {
             DMesh3 m = PipelineFuzzer.BuildInput(PipelineChain.Parse(chain));
-            var off = new QuadRemesher(m) { TargetEdgeLength = relativeTarget * m.GetBounds().MaxDim, PreserveCreases = true, HoleFallback = false };
+            var off = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = relativeTarget * m.GetBounds().MaxDim, PreserveCreases = true, HoleFallback = false };
             off.Compute();
             Assert.Equal(QuadRemeshStatus.NoFaces, off.Status);
             Assert.Null(QuadHoleFill.TryClose(off.Result, m, off.MaxFaceSides, out int added, out string why));

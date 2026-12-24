@@ -39,7 +39,7 @@ def summary(paths, mitered=()):
             seen.add(r["case"]); rs.append(r)
     print(f"## MeshOffset (SDF + dual contouring) on Thingi10K ({len(rs)} cases, {len({r['id'] for r in rs})} models)\n")
     print("A case is a model, a mode and a distance (a fraction of the bounding box diagonal). `ok` = Success, closed, finite, clean "
-          "(no degenerate triangle), SelfIntersectionFree and BandCertified; `defect` = Success with one of these not met; `refused-input` = InvalidInput / NotClosed / "
+          "(no degenerate triangle; `NotCleanReason` skips its self-intersection pass above 1M tris, logged as `not_clean_check=skipped_size`), SelfIntersectionFree and BandCertified; `defect` = Success with one of these not met; `refused-input` = InvalidInput / NotClosed / "
           "InsideOut (the documented refusals); `refused` = another status (Failed, GridTooLarge, NotResolved, ...); `broken` = exception, load failure, timeout. "
           "Rates are over the cases that are not `empty`.\n")
     print("| mode | fraction | cases | ok | empty | defect | refused-input | refused | broken | ok % | defect % | refused-input % | refused % | broken % | median ms | p95 ms | median tris | median band dev / d |")
@@ -51,16 +51,44 @@ def summary(paths, mitered=()):
         c = Counter(r["verdict"] for r in x)
         brk = sum(c[v] for v in BROKEN)
         den = max(1, len(x) - c["empty"])
-        ms = [r["ms"] for r in x if "ms" in r]
-        tr = [r["res_tris"] for r in x if "res_tris" in r]
+        ms = [r["ms"] for r in x if r.get("ms") is not None]
+        tr = [r["res_tris"] for r in x if r.get("res_tris") is not None]
         bd = [r["band_deviation_over_d"] for r in x if r.get("band_deviation_over_d") is not None]      # (null: not finite)
+        ref = c["refused"] + c["repair-failed"]
         p = lambda n: f"{100 * n / den:.1f}"
-        print(f"| {m} | {f} | {len(x)} | {c['ok']} | {c['empty']} | {c['defect']} | {c['refused-input']} | {c['refused']} | {brk} | "
-              f"{p(c['ok'])} | {p(c['defect'])} | {p(c['refused-input'])} | {p(c['refused'])} | {p(brk)} | {pct(ms, .5):.0f} | {pct(ms, .95):.0f} | {pct(tr, .5):.0f} | {pct(bd, .5):.3f} |")
-    unknown = [r for r in rs if r["verdict"] not in OK + BROKEN + ("defect", "refused-input", "refused")]
+        print(f"| {m} | {f} | {len(x)} | {c['ok']} | {c['empty']} | {c['defect']} | {c['refused-input']} | {ref} | {brk} | "
+              f"{p(c['ok'])} | {p(c['defect'])} | {p(c['refused-input'])} | {p(ref)} | {p(brk)} | {pct(ms, .5):.0f} | {pct(ms, .95):.0f} | {pct(tr, .5):.0f} | {pct(bd, .5):.3f} |")
+    print("\n### Census pass-line metrics (#3134; non-refused % incl. broken/wrong, reported, not gated)\n")
+    print("| mode | fraction | non-refused % | band-certified % of Success | >= 20 s | max ms | repair-failed |")
+    print("|---|---|---|---|---|---|---|")
+    for (m, f), x in sorted(g.items()):
+        c = Counter(r["verdict"] for r in x)
+        non_empty = len(x) - c["empty"]
+        if non_empty > 0:
+            non_ref = non_empty - c["refused"] - c["refused-input"] - c["repair-failed"]
+            non_ref_pct = f"{100 * non_ref / non_empty:.1f}"
+        else:
+            non_ref_pct = "-"
+        succ = [r for r in x if r.get("status") == "Success"]
+        cert = sum(1 for r in succ if r.get("band_certified") is True)
+        cert_pct = f"{100 * cert / len(succ):.1f}" if succ else "-"
+        ms = [r["ms"] for r in x if r.get("ms") is not None]
+        slow = sum(1 for r in x if (r.get("ms") or 0) >= 20000 or (r.get("rep_repair_ms") or 0) >= 20000 or r["verdict"] == "timeout")
+        max_ms = f"{max(ms):.0f}" if ms else "0"
+        print(f"| {m} | {f} | {non_ref_pct} | {cert_pct} | {slow} | {max_ms} | {c['repair-failed']} |")
+    unknown = [r for r in rs if r["verdict"] not in OK + BROKEN + ("defect", "refused-input", "refused", "repair-failed")]
     if unknown:
         print(f"\n{len(unknown)} rows with an unknown verdict: {Counter(r['verdict'] for r in unknown)}")
     bad = [r for r in rs if r["verdict"] not in OK]
+    slow_rows = [r for r in rs if (r.get("ms") or 0) >= 20000 or (r.get("rep_repair_ms") or 0) >= 20000 or r["verdict"] == "timeout"]
+    if slow_rows:
+        print("\n### Cases >= 20 s (CLAUDE.md time rule)\n")
+        print("| id | tris | mode | fraction | verdict | ms | rep_repair_ms |")
+        print("|---|---|---|---|---|---|---|")
+        for r in sorted(slow_rows, key=lambda r: -(r.get("ms") or r.get("rep_repair_ms") or (r.get("timeout_s") or 0) * 1000)):
+            ms_cell = "" if r.get("ms") is None else r["ms"]
+            rep_cell = "" if r.get("rep_repair_ms") is None else r["rep_repair_ms"]
+            print(f"| {r['id']} | {r['tris']} | {r['mode']} | {r['fraction']} | {r['verdict']} | {ms_cell} | {rep_cell} |")
     print("\n### Classes of the cases that are not ok\n")
     print("| mode | class | cases |")
     print("|---|---|---|")
@@ -108,7 +136,130 @@ def summary(paths, mitered=()):
     print("|---|---|---|---|---|---|")
     for r in sorted(bad, key=lambda r: (int(r["id"]), r["mode"], float(r["fraction"]))):
         print(f"| {r['id']} | {r['tris']} | {r['mode']} | {r['fraction']} | {cls(r)} | {r.get('ms', '')} |")
+    missing_table(rs)
+    print_lfs_summary(rs)
     return 0
+
+LFS_METRICS = (
+    ("cell_over_lfs_wall_min", True),
+    ("cell_over_lfs_wall_p05", True),
+    ("cell_over_lfs_wall_p50", True),
+    ("d_over_lfs_wall_p50", True),
+    ("d_over_lfs_vol", True),
+    ("tol_over_lfs_wall_min", True),
+    ("cell_over_lfs_edge_p05", True),
+    ("lfs_acute_tip_over_d", True),
+    ("lfs_min_comp_diag_over_diag", False),
+)
+
+def missing_table(rs):
+    """#2623: Successes whose result lacks a part of the offset surface, and what RefineMissingSurface (rm_*) makes of them."""
+    succ = [r for r in rs if r.get("status") == "Success" and "surface_complete" in r]
+    if not succ:
+        return
+    print("\n### Missing offset surface (#2623; not complete = a part is missing or not proven to be there)\n")
+    print("| mode | fraction | Success | certified | near the offset only (certified before the check) | not complete | part > 0.5 d away | complete with RefineMissingSurface | then part > 0.5 d away | certified then | median time factor | max | peak MB before / then (max) |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    away = {str(r["id"]) for r in rs if (r.get("centre_over_extent") or 0) > 16}
+    for m, f in sorted({(r["mode"], r["fraction"]) for r in succ}):
+        x = [r for r in succ if (r["mode"], r["fraction"]) == (m, f)]
+        bad = [r for r in x if not r["surface_complete"]]
+        far = lambda k, rows: sum(1 for r in rows if (r.get(k) or 0) > 0.5)
+        t = [r["rm_ms"] / r["ms"] for r in bad if r.get("rm_ms") and r.get("ms")]
+        # (a case without a result with the option keeps what it had)
+        after = [r["rm_missing_distance_over_d"] if "rm_missing_distance_over_d" in r else r.get("missing_distance_over_d") or 0 for r in bad]
+        print(f"| {m} | {f} | {len(x)} | {sum(1 for r in x if r.get('band_certified'))} | {sum(1 for r in x if r.get('uncertified_tris') == 0)} | {len(bad)} | "
+              f"{far('missing_distance_over_d', bad)} | {sum(1 for r in bad if r.get('rm_surface_complete'))} | {sum(1 for v in after if v > 0.5)} | "
+              f"{sum(1 for r in x if r.get('band_certified') or r.get('rm_band_certified'))} | {pct(t, .5) if t else 0:.1f} | {max(t) if t else 0:.1f} | "
+              f"{max((r.get('peak_mb') or 0 for r in bad), default=0):.0f} / {max((r.get('rm_peak_mb') or 0 for r in bad), default=0):.0f} |")
+    print(f"\nModels far from the origin (centre beyond 16 extents, computed around the origin): {len(away)}")
+
+
+def _quantile(xs, q):
+    if not xs:
+        return None
+    s = sorted(xs)
+    pos = q * (len(s) - 1)
+    i = int(pos)
+    f = pos - i
+    return s[i] * (1.0 - f) + s[i + 1] * f if i + 1 < len(s) else s[i]
+
+def auroc(pos, neg):
+    if not pos or not neg:
+        return None
+    items = sorted([(float(v), 1) for v in pos] + [(float(v), 0) for v in neg], key=lambda t: t[0])
+    rank_sum = 0.0
+    i = 0
+    n = len(items)
+    while i < n:
+        j = i + 1
+        while j < n and items[j][0] == items[i][0]:
+            j += 1
+        avg_rank = 0.5 * (i + 1 + j)
+        for k in range(i, j):
+            if items[k][1] == 1:
+                rank_sum += avg_rank
+        i = j
+    np, nn = len(pos), len(neg)
+    return (rank_sum - np * (np + 1) / 2.0) / (np * nn)
+
+def lfs_verdict(pos, neg, higher_is_worse=True):
+    auc = auroc(pos, neg) if higher_is_worse else auroc(neg, pos)
+    if auc is None:
+        return None, "-"
+    if len(pos) >= 5:
+        p25, p75 = _quantile(pos, 0.25), _quantile(pos, 0.75)
+        n25, n75 = _quantile(neg, 0.25), _quantile(neg, 0.75)
+        non_overlap = (p25 > n75) if higher_is_worse else (p75 < n25)
+        if auc >= 0.75 and non_overlap:
+            return auc, "separates"
+        if auc < 0.70 or (not non_overlap and auc < 0.75):
+            return auc, "killed"
+        return auc, "inconclusive"
+    if higher_is_worse:
+        p90 = _quantile(neg, 0.90)
+        return auc, ("small-n>p90" if all(v > p90 for v in pos) else "small-n<=p90")
+    p10 = _quantile(neg, 0.10)
+    return auc, ("small-n<p10" if all(v < p10 for v in pos) else "small-n>=p10")
+
+def print_lfs_summary(rs):
+    import math
+    def is_num(x):
+        return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(float(x))
+    wall_keys = {"cell_over_lfs_wall_min", "cell_over_lfs_wall_p05", "cell_over_lfs_wall_p50", "d_over_lfs_wall_p50", "tol_over_lfs_wall_min"}
+    if not any(is_num(r.get(k)) and not (k in wall_keys and r.get("lfs_wall_cancelled") is True) for r in rs for k, _ in LFS_METRICS):
+        return
+    def vals(rows, k):
+        return [float(r[k]) for r in rows if is_num(r.get(k)) and not (k in wall_keys and r.get("lfs_wall_cancelled") is True)]
+    print("\n### Local feature size (LFS) separation (#3134 K4 Step 0, per mode and fraction)\n")
+    print("Pre-registered rule (Amendment 1): compared per `(mode, fraction)` against `ok` rows in the same cohort. `AUROC >= 0.75` and non-overlapping IQRs -> `separates` (`n >= 5`); `AUROC < 0.70` or overlapping IQRs with `AUROC < 0.75` -> `killed`; else `inconclusive`. For `n < 5`, checked against baseline `p90` (`p10` when smaller is worse). `lfs_min_comp_diag_over_diag` uses reversed direction (smaller = more disparity).\n")
+    print("| mode | fraction | class | metric | dir | n_cls | n_ok | cls median [IQR] | ok median [IQR] | ok p90/p10 | AUROC | verdict |")
+    print("|---|---|---|---|---|---:|---:|---|---|---:|---:|---|")
+    groups = defaultdict(list)
+    for r in rs:
+        groups[(r["mode"], float(r["fraction"]))].append(r)
+    for (mode, frac), gr in sorted(groups.items()):
+        ok_all = [r for r in gr if r["verdict"] == "ok"]
+        ok_not_over = [r for r in ok_all if (r.get("ms") or 0) < 20000 and (r.get("res_tris") or 0) < 1_000_000]
+        classes = [
+            ("band-uncertified", [r for r in gr if r["verdict"] == "defect" and "band-uncertified" in (r.get("defects") or "").split(",")], ok_all),
+            ("refused / NotResolved", [r for r in gr if r["verdict"] == "refused" and r.get("status") == "NotResolved"], ok_all),
+            ("refused / GridTooLarge", [r for r in gr if r["verdict"] == "refused" and r.get("status") == "GridTooLarge"], ok_all),
+            ("oversized (>=20s or >=1M)", [r for r in gr if r["verdict"] != "empty" and ((r.get("ms") or 0) >= 20000 or (r.get("res_tris") or 0) >= 1_000_000 or r["verdict"] == "timeout")], ok_not_over),
+        ]
+        for cname, crows, brows in classes:
+            if not crows:
+                continue
+            for key, hi_worse in LFS_METRICS:
+                pv, nv = vals(crows, key), vals(brows, key)
+                if not pv or not nv:
+                    continue
+                auc, v = lfs_verdict(pv, nv, hi_worse)
+                pm, p25, p75 = _quantile(pv, 0.5), _quantile(pv, 0.25), _quantile(pv, 0.75)
+                nm, n25, n75 = _quantile(nv, 0.5), _quantile(nv, 0.25), _quantile(nv, 0.75)
+                tail = _quantile(nv, 0.90 if hi_worse else 0.10)
+                dstr = "hi=worse" if hi_worse else "lo=worse"
+                print(f"| {mode} | {frac} | {cname} | `{key}` | {dstr} | {len(pv)} | {len(nv)} | {pm:.3f} [{p25:.3f}, {p75:.3f}] | {nm:.3f} [{n25:.3f}, {n75:.3f}] | {tail:.3f} | {auc:.3f} | {v} |")
 
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "summary":

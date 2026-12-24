@@ -171,6 +171,104 @@ namespace geometry3Sharp.Tests
             Assert.False(ReducerReverseCoverage.Within(p0, p1, p2, new List<Triangle3d>(), 1, 6, new List<int>()));
         }
 
+        /// <summary>
+        /// a triangle across the edge between two candidates, at almost eps from both: cut along that edge each part has one candidate. (Splitting
+        /// into 4 needs pieces of the size of the margin all along the edge, and gave up at the depth limit.)
+        /// </summary>
+        [Fact]
+        public void Within_AcrossTheEdgesOfTheCandidates_NeedsNoSubdivision()
+        {
+            var p = new[] { new Vector3d(0.1, 0.2, 0), new Vector3d(1.9, 0.3, 0), new Vector3d(0.8, 1.7, 0) };
+            // a fan of 8 around (1, 0.8), all at the height 0.04, and one far away
+            Vector3d center = new Vector3d(1, 0.8, 0.04);
+            var fan = new List<Triangle3d>();
+            for (int i = 0; i < 8; ++i) {
+                double a = 0.2 + i * Math.PI / 4, b = a + Math.PI / 4;
+                fan.Add(new Triangle3d(center, center + 3 * new Vector3d(Math.Cos(a), Math.Sin(a), 0), center + 3 * new Vector3d(Math.Cos(b), Math.Sin(b), 0)));
+            }
+            fan.Add(new Triangle3d(new Vector3d(9, 9, 0), new Vector3d(10, 9, 0), new Vector3d(9, 10, 0)));
+            var used = new List<int>();
+            Assert.True(ReducerReverseCoverage.Within(p[0], p[1], p[2], fan, 0.04 * (1 + 1e-9), 1, used));
+            Assert.Equal(Enumerable.Range(0, 8), used.Distinct().OrderBy(k => k));
+            Assert.False(ReducerReverseCoverage.Within(p[0], p[1], p[2], fan, 0.04 * (1 - 1e-9), 10, new List<int>()));
+            // one triangle of the fan missing: the hole is found
+            for (int i = 0; i < 8; ++i) {
+                var hole = new List<Triangle3d>(fan);
+                hole.RemoveAt(i);
+                Assert.False(ReducerReverseCoverage.Within(p[0], p[1], p[2], hole, 0.05, 8, new List<int>()), $"without {i}");
+                // no more parts allowed after the first few: the subdivision decides, on both the fan and the hole
+                for (int parts = 1; parts < 8; ++parts) {
+                    Assert.False(ReducerReverseCoverage.Within(p[0], p[1], p[2], hole, 0.05, 8, new List<int>(), parts), $"without {i}, {parts} parts");
+                    var usedParts = new List<int>();
+                    Assert.True(ReducerReverseCoverage.Within(p[0], p[1], p[2], fan, 0.05, 8, usedParts, parts), $"{parts} parts");
+                    Assert.Equal(Enumerable.Range(0, 8), usedParts.Distinct().OrderBy(k => k));
+                }
+            }
+        }
+
+        /// <summary> a corner of the triangle on the line of a cut belongs to both sides: the gap that begins at it is found on either </summary>
+        [Fact]
+        public void Within_GapAtACornerOnTheLineOfACut_IsFound()
+        {
+            Triangle3d tri(double ax, double ay, double bx, double by, double cx, double cy) => new Triangle3d(new Vector3d(ax, ay, 0), new Vector3d(bx, by, 0), new Vector3d(cx, cy, 0));
+            void check(Triangle3d t, Triangle3d full, Triangle3d gap, Triangle3d whole) {
+                foreach (bool swap in new[] { false, true }) {
+                    var used = new List<int>();
+                    List<Triangle3d> pair(Triangle3d a, Triangle3d b) => swap ? new List<Triangle3d> { b, a } : new List<Triangle3d> { a, b };
+                    Assert.False(ReducerReverseCoverage.Within(t.V0, t.V1, t.V2, pair(full, gap), 0.1, 6, used));
+                    Assert.True(ReducerReverseCoverage.Within(t.V0, t.V1, t.V2, pair(full, whole), 0.1, 1, used));
+                }
+            }
+            // the line x = y through the corner (0, 0): below it one candidate, above it one that begins only at (1, 1)
+            check(tri(0, 0, 4, 0, 0, 2), tri(-1, -1, 9, 9, 9, -1), tri(1, 1, 2, 2, 0, 2), tri(-1, -1, 9, 9, -1, 9));
+            // and the candidate over the middle of the triangle is the one that begins at (1, 1)
+            check(tri(0, 0, 5, 0.5, 4, 5), tri(-1, -1, 9, 9, -1, 9), tri(1, 1, 5, 5, 6, 0), tri(-1, -1, 9, 9, 9, -1));
+        }
+
+        // the certificate before the cuts (four-way splitting only)
+        static bool Split(Vector3d p0, Vector3d p1, Vector3d p2, List<Triangle3d> tris, double eps, int depth)
+        {
+            double[] d(Vector3d p) => tris.Select(t => Math.Sqrt(new DistPoint3Triangle3(p, t).GetSquared())).ToArray();
+            double[] a = d(p0), b = d(p1), c = d(p2);
+            if (!(a.Min() <= eps && b.Min() <= eps && c.Min() <= eps)) return false;
+            for (int k = 0; k < a.Length; ++k)
+                if (Math.Max(a[k], Math.Max(b[k], c[k])) <= eps) return true;
+            if (depth == 0) return false;
+            Vector3d x = 0.5 * (p0 + p1), y = 0.5 * (p1 + p2), z = 0.5 * (p2 + p0);
+            return Split(p0, x, z, tris, eps, depth - 1) && Split(x, p1, y, tris, eps, depth - 1) && Split(z, y, p2, tris, eps, depth - 1) && Split(x, y, z, tris, eps, depth - 1);
+        }
+
+        /// <summary> on rough fans: accepts all that the splitting accepts, and what it accepts holds at sample points, with the used candidates alone </summary>
+        [Fact]
+        public void Within_AcceptsWhatTheSplittingAccepts_AndOnlyWhatIsCovered()
+        {
+            var rnd = new Random(7);
+            double r(double w) => w * (2 * rnd.NextDouble() - 1);
+            int accepted = 0, refused = 0, more = 0, several = 0;
+            for (int round = 0; round < 600; ++round) {
+                int n = 3 + rnd.Next(6);
+                double rough = 0.02 + 0.15 * rnd.NextDouble(), eps = 0.1;
+                Vector3d center = new Vector3d(r(0.5), r(0.5), r(rough));
+                var rim = Enumerable.Range(0, n).Select(i => { double a = (i + 0.6 * rnd.NextDouble()) * 2 * Math.PI / n, l = 0.6 + 1.5 * rnd.NextDouble(); return new Vector3d(l * Math.Cos(a), l * Math.Sin(a), r(rough)); }).ToArray();
+                var fan = Enumerable.Range(0, n).Select(i => new Triangle3d(center, rim[i], rim[(i + 1) % n])).ToList();
+                Vector3d p0 = new Vector3d(r(0.8), r(0.8), r(0.05)), p1 = new Vector3d(r(0.8), r(0.8), r(0.05)), p2 = new Vector3d(r(0.8), r(0.8), r(0.05));
+                var used = new List<int>();
+                bool now = ReducerReverseCoverage.Within(p0, p1, p2, fan, eps, 6, used), before = Split(p0, p1, p2, fan, eps, 6);
+                Assert.True(now || !before, $"round {round}: the splitting accepts it");
+                if (now && !before) more++;
+                if (!now) { refused++; continue; }
+                accepted++;
+                if (used.Distinct().Count() > 1) several++;
+                var kept = used.Distinct().Select(k => fan[k]).ToList();
+                for (int i = 0; i <= 24; ++i)
+                    for (int j = 0; i + j <= 24; ++j) {
+                        Vector3d q = p0 + (i / 24.0) * (p1 - p0) + (j / 24.0) * (p2 - p0);
+                        Assert.True(kept.Min(t => new DistPoint3Triangle3(q, t).GetSquared()) <= eps * eps * (1 + 1e-9), $"round {round}: a point is not covered");
+                    }
+            }
+            Assert.True(accepted > 100 && refused > 100 && several > 50, $"{accepted} accepted ({several} by several), {refused} refused, {more} more than before");
+        }
+
         /// <summary> invariance: the guarantee at every similarity, and the 2^k scales give the same reduction, scaled, bit for bit </summary>
         // Guide claim: remeshing-and-deformation#reducer
         [Fact]

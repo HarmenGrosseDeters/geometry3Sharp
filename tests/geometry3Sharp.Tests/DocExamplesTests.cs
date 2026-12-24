@@ -377,6 +377,42 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, MeshRepairExample.LostAreaShare(Sphere(1, Vector3d.Zero), out lost, out maxDistance));
         }
 
+        static DMesh3 Repaired(DMesh3 input)
+        {
+            var repair = new MeshRobustRepair(new DMesh3(input));
+            Assert.True(repair.Apply());
+            return repair.Mesh;
+        }
+
+        [Fact]
+        public void MeshRepairExample_RepairKeepingWalls_LeavesARightResultAlone()
+        {
+            bool triedAgain, stillLost;
+            DMesh3 input = Sphere(1, Vector3d.Zero);
+            DMesh3 result = MeshRepairExample.RepairKeepingWalls(input, out triedAgain, out stillLost);
+            Assert.NotNull(result);
+            Assert.False(triedAgain);
+            Assert.False(stillLost);
+            Assert.Equal("", Invariance.Difference(Repaired(input), result));
+        }
+
+        [Fact]
+        public void MeshRepairExample_RepairAndCheckWalls_MarksAnOpenSheetThatIsLost()
+        {
+            // a unit box with an open sheet through its top face, half of it outside: the box is the result
+            DMesh3 input = MeshRobustRepairLostOutsideTests.BoxWithSheetThroughTop();
+            bool wallLost, sheetLost;
+            double lostShare;
+            DMesh3 result = MeshRepairExample.RepairAndCheckWalls(input, out wallLost, out sheetLost, out lostShare);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(result));
+            Assert.InRange(Volume(result), 1 - 1e-9, 1 + 1e-9);
+            Assert.True(sheetLost && !wallLost);
+            Assert.InRange(lostShare, 0.05, 0.056);
+            MeshRepairExample.RepairAndCheckWalls(Sphere(1, Vector3d.Zero), out wallLost, out sheetLost, out lostShare);
+            Assert.False(wallLost || sheetLost);
+            Assert.Equal(0.0, lostShare);
+        }
+
         [Fact]
         public void HoleFillExample_FillsAllHoles()
         {
@@ -741,6 +777,19 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Volume(mesh), 0.95 * 2.0 / 3 * Math.PI, 1.0 * 2.0 / 3 * Math.PI);  // half sphere
         }
 
+        [Fact]
+        public void SolidPlaneCutExample_GivesTwoSolids()
+        {
+            DMesh3 sphere = Sphere(1, Vector3d.Zero);
+            SolidPlaneCut cut = SolidPlaneCutExample.Run(sphere, new Vector3d(0, 0, 0.3), Vector3d.AxisZ);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(cut.Kept));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(cut.Removed));
+            Assert.True(Volume(cut.Kept) > Volume(cut.Removed));
+            Assert.Equal(Volume(sphere), Volume(cut.Kept) + Volume(cut.Removed), 6);
+            sphere.RemoveTriangle(0);
+            Assert.Throws<InvalidOperationException>(() => SolidPlaneCutExample.Run(sphere, Vector3d.Zero, Vector3d.AxisZ));
+        }
+
         static DMesh3 Torus(double R, double r, int nu, int nv)
         {
             var mesh = new DMesh3();
@@ -1082,6 +1131,35 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TetKeepSurfaceExample_FillsThePlateItself()
+        {
+            TetMesh3 tets = TetKeepSurfaceExample.Run(out double drift);
+            Assert.NotNull(tets);
+            Assert.Null(TetMeshQuality.NotValidReason(tets));
+            Assert.InRange(System.Math.Abs(drift), 0, 1e-12);
+        }
+
+        [Fact]
+        public void TetSurfaceToleranceExample_FillsTheBallWithinTheTolerance()
+        {
+            TetMesh3 tets = TetSurfaceToleranceExample.Run(out bool usedFallback);
+            Assert.NotNull(tets); Assert.False(usedFallback);
+            Assert.Null(TetMeshQuality.NotValidReason(tets));
+            Assert.InRange(tets.Tets.Count, 1, 5000);
+        }
+
+        [Fact]
+        public void VolumetricUntanglerExample_UntanglesTangledTetGrid()
+        {
+            VolumetricUntangleResult res = VolumetricUntanglerExample.Run();
+            Assert.True(res.Ok, res.Error);
+            Assert.True(res.InitialInvalidElements > 0);
+            Assert.Equal(0, res.FinalInvalidElements);
+            Assert.NotNull(res.TetMesh);
+            Assert.Null(TetMeshQuality.NotValidReason(res.TetMesh));
+        }
+
+        [Fact]
         public void TetMeshSizeControlExample_BuildsValidSizedTetMeshes()
         {
             MeshTetrahedralization curvatureWithBoundary, targeted;
@@ -1125,6 +1203,14 @@ namespace geometry3Sharp.Tests
         }
 
         // #1797: the raw Boolean result (cap fans, edges well above the target) gives a closed quad mesh, the box with a through hole (genus 1)
+        [Fact]
+        public void QuadRemeshExample_Checked_ReportsACleanSphere()
+        {
+            QuadRemesher qr = QuadRemeshExample.Checked(new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 10 }.Generate().MakeDMesh(), 0.3);
+            Assert.Equal(QuadRemeshStatus.Success, qr.Status);
+            Assert.True(qr.FoldedFaces == 0 && qr.ResultDistance <= 0.5, "distance " + qr.ResultDistance);
+        }
+
         [Fact]
         public void QuadRemeshExample_BooleanResult_IsAClosedQuadMesh()
         {
@@ -1177,6 +1263,39 @@ namespace geometry3Sharp.Tests
             DMesh3 certified = ProfileToSolidExample.CertifiedRemesh(result, out string certifyError);
             Assert.True(certified != null, certifyError);
             Assert.Equal("", gs.MeshRobustRepair.NotCleanReason(certified));
+        }
+
+        [Fact]
+        public void Visibility2dExample_ShadowBehindThePillar()
+        {
+            Visibility2dResult res = Visibility2dExample.GuardBehindPillar();
+            Assert.True(res.Ok);
+            // 100 - 4 (pillar) - 26 (shadow behind it)
+            Assert.Equal(70.0, res.Polygon.Area, 9);
+        }
+
+        [Fact]
+        public void NavMeshPath2dExample_PathBendsAtThePillarCorner()
+        {
+            NavPathResult res = NavMeshPath2dExample.AroundThePillar();
+            Assert.True(res.Ok);
+            // (1,1) to (19,19) is blocked by the pillar: the shortest path touches a pillar corner on the far side, (15,5) or (5,15)
+            Assert.Equal(3, res.Path.Count);
+            Assert.True(res.Path[1] == new Vector2d(15, 5) || res.Path[1] == new Vector2d(5, 15));
+            double want = (new Vector2d(15, 5) - new Vector2d(1, 1)).Length + (new Vector2d(19, 19) - new Vector2d(15, 5)).Length;
+            Assert.Equal(want, res.Length, 9);
+        }
+
+        [Fact]
+        public void ConvexPartition2dExample_PiecesAreConvexAndTileTheRoom()
+        {
+            ConvexPartition2dResult res = ConvexPartition2dExample.RoomWithPillar();
+            Assert.True(res.Ok);
+            // L shape 16x16 minus the 8x8 corner = 192, minus the 3x3 pillar = 183
+            Assert.Equal(183.0, res.Pieces.Sum(p => p.Area), 9);
+            foreach (Polygon2d p in res.Pieces)
+                for (int i = 0; i < p.VertexCount; ++i)
+                    Assert.True(ExactPredicates.Orient2d(p[i], p[(i + 1) % p.VertexCount], p[(i + 2) % p.VertexCount]) > 0);
         }
 
         [Fact]
@@ -1504,6 +1623,20 @@ namespace geometry3Sharp.Tests
             Assert.Single(pipe.Report.RepairedInputs);
             Assert.Equal("MeshMiteredOffset", pipe.Report.RepairedInputs[0].Method);
             Assert.Equal(4.3225, Volume(pipe.Result), 4);
+        }
+
+        [Fact]
+        public void SolidFractureExample_BreaksABoxIntoCleanPieces()
+        {
+            SolidFracture f = SolidFractureExample.BreakABox();
+            Assert.True(f.Status == SolidFractureStatus.Success, f.Error);
+            Assert.True(f.Pieces.Count > 10);
+            double sum = 0;
+            foreach (SolidFracture.Piece p in f.Pieces) {
+                Assert.True(p.Mesh.IsClosed());
+                sum += p.Volume;
+            }
+            Assert.InRange(sum, 16 - 1e-9, 16 + 1e-9);
         }
 
         [Fact]
@@ -1870,6 +2003,23 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void MinkowskiSumExample_ComputesExactPath1AndPath2bSums()
+        {
+            var r = MinkowskiSumExample.Run();
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Success, r.ConvexStatus);
+            Assert.Equal(ExactMeshMinkowskiSum.ExecutionPaths.ConvexConvex, r.ConvexPath);
+            Assert.Equal(new System.Numerics.BigInteger(8), r.ConvexExactVolumeNum);
+            Assert.Equal(System.Numerics.BigInteger.One, r.ConvexExactVolumeDen);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.ConvexMesh, checkSelfIntersections: true));
+
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Success, r.PatchSweepStatus);
+            Assert.Equal(ExactMeshMinkowskiSum.ExecutionPaths.BoundaryPatchSweep, r.PatchSweepPath);
+            Assert.Equal(new System.Numerics.BigInteger(325), r.PatchSweepExactVolumeNum);
+            Assert.Equal(new System.Numerics.BigInteger(64), r.PatchSweepExactVolumeDen);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.PatchSweepMesh, checkSelfIntersections: true));
+        }
+
+        [Fact]
         public void Tutorial05VoxelsWindingAndSolidifyExample_SolidifiesCrackedSoupNestedAndInsideOut()
         {
             var r = Tutorial05VoxelsWindingAndSolidifyExample.CompareVoxelizationVsSolidify();
@@ -1954,6 +2104,35 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", utm.UtmCenterOnCleanReason);
             Assert.Equal(0, utm.UtmCenterOnOutsideCount);
             Assert.True(utm.MaxUtmVsOriginVertexDrift < 1e-6);
+        }
+
+        [Fact]
+        public void ConvexDecompositionExample_DecomposesLBracketCleanly()
+        {
+            var r = ConvexDecompositionExample.Run();
+            Assert.Equal(ConvexDecompositionStatus.Success, r.Status);
+            Assert.Equal(2, r.Pieces.Count);
+            Assert.True(r.AllPartsClean);
+            Assert.True(r.AllHullsConvexAndClean);
+            Assert.True(r.MaxConcavity <= 0.01 * r.ReferenceScale);
+        }
+
+        [Fact]
+        public void StraightSkeletonExample_FullRoofAndBevelWithHole()
+        {
+            var r = StraightSkeletonExample.CourtyardRoofAndBevel();
+            Assert.Equal(StraightSkeleton2dStatus.Success, r.Skeleton.Status);
+            Assert.Equal(10, r.Skeleton.Faces.Count);
+            Assert.Equal(PolygonRoofStatus.Success, r.FullRoof.Status);
+            Assert.False(r.FullRoof.HasFlatTop);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.FullRoof.Mesh, true));
+            Assert.True(Volume(r.FullRoof.Mesh) > 0);
+
+            Assert.Equal(PolygonRoofStatus.Success, r.Bevel.Status);
+            Assert.True(r.Bevel.HasFlatTop);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Bevel.Mesh, true));
+            Assert.Equal(0.75, r.Bevel.MaxHeight, 12);
+            Assert.True(Volume(r.Bevel.Mesh) > 0 && Volume(r.Bevel.Mesh) < Volume(r.FullRoof.Mesh));
         }
     }
 }

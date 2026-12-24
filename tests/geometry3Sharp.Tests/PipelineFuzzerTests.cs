@@ -38,6 +38,18 @@ namespace geometry3Sharp.Tests
             Assert.True(options.StepsRun >= 1, "no step ran: " + chain);
         }
 
+        public static IEnumerable<object[]> SmokeSeedsWithRemesh() => SmokeSeeds().Where(o => PipelineFuzzer.Generate((int)o[0]).Steps.Any(s => s.Name == "Remesh"));
+
+        // the same with the remesher at its default
+        [Theory]
+        [MemberData(nameof(SmokeSeedsWithRemesh))]
+        public void Smoke_ChainWithTheDefaultRemesher_KeepsTheContract(int seed)
+        {
+            var options = new PipelineOptions { Steps = PipelineFuzzer.DefaultRemesherSteps };
+            AssertHolds(PipelineFuzzer.Generate(seed), options);
+            Assert.Contains("Remesh", options.StepNamesRun);
+        }
+
         // the chains over all step sets and every input kind (GenerateExtended: second and third sets plus the extruded 2D profile): seeds that run
         // in 1.5 s or less each here; each names the second- and third-set steps that run in its chain (not skipped), and together they run every
         // step of SecondSteps and ThirdSteps and start from the profile
@@ -151,18 +163,18 @@ namespace geometry3Sharp.Tests
                 if (f != null) failures.Add("seed " + seed + ": " + PipelineFuzzer.Report(chain, f, options));
             }
             for (int seed = genFirst; seed < genFirst + genCount && wall.Elapsed.TotalMinutes < 25; ++seed, ++ran)
-                One(seed, PipelineFuzzer.Generate(seed));
+                if (NightlyReplay.Wants(seed)) One(seed, PipelineFuzzer.Generate(seed));
             for (int seed = extFirst; seed < extFirst + extCount && wall.Elapsed.TotalMinutes < 40; ++seed, ++ranExtended)
-                One(seed, PipelineFuzzer.GenerateExtended(seed));
+                if (NightlyReplay.Wants(seed)) One(seed, PipelineFuzzer.GenerateExtended(seed));
             output.WriteLine(ran + " + " + ranExtended + " chains in " + wall.Elapsed);
             Assert.True(failures.Count == 0, seeds + ": " + failures.Count + " failing chains of " + (ran + ranExtended) + ":\n" + string.Join("\n", failures));
-            Assert.True(ran >= 500 && ranExtended >= 200, seeds + ": only " + ran + " + " + ranExtended + " chains in " + wall.Elapsed);
+            Assert.True(NightlyReplay.Active || ran >= 500 && ranExtended >= 200, seeds + ": only " + ran + " + " + ranExtended + " chains in " + wall.Elapsed);
         }
 
         // Nightly long chains (#1786): 10 to 30 steps over AllSteps (including near-degenerate Booleans with volume plausibility checks
         // and FarOffset 5712043.5). Uses NightlySeeds.LongRange(baseSeed) so every night tests new seeds within a 15-minute cap.
-        // Open-issue ratchet (PipelineFuzzer.KnownFindings): #2134 (Geodesic >20 s before WindowLimit at UTM, seed 1001515) and
-        // #2135 (RobustRepair >20 s on rotated/UTM open patch, seed 1001506) are logged without failing or shrinking; remove once closed.
+        // Open-issue ratchet (PipelineFuzzer.KnownFindings, empty at present): a listed finding is logged without failing or shrinking;
+        // remove its entry once the issue is closed.
         [Fact]
         [Trait("Category", "Nightly")]
         public void Nightly_LongChainsOfTheDay()
@@ -177,6 +189,7 @@ namespace geometry3Sharp.Tests
             var wall = System.Diagnostics.Stopwatch.StartNew();
             int ran = 0;
             for (int seed = longFirst; seed < longFirst + longCount && wall.Elapsed.TotalMinutes < 15; ++seed, ++ran) {
+                if (!NightlyReplay.Wants(seed)) continue;
                 PipelineChain chain = PipelineFuzzer.GenerateLong(seed);
                 var options = new PipelineOptions { InvarianceRate = 0.25 };
                 PipelineFailure f = PipelineFuzzer.Run(chain, options);
@@ -193,7 +206,7 @@ namespace geometry3Sharp.Tests
             }
             output.WriteLine(ran + " long chains (10-30 steps) in " + wall.Elapsed + " (" + knownHits.Count + " known ratchet hits)");
             Assert.True(failures.Count == 0, seeds + ": " + failures.Count + " new failing long chains of " + ran + " (" + knownHits.Count + " known):\n" + string.Join("\n", failures));
-            Assert.True(ran >= 30, seeds + ": only " + ran + " long chains in " + wall.Elapsed);
+            Assert.True(NightlyReplay.Active || ran >= 30, seeds + ": only " + ran + " long chains in " + wall.Elapsed);
         }
 
         // the seeds of the nightly run (NightlySeeds): new ones every date, the same on one date, the override first
@@ -519,6 +532,23 @@ namespace geometry3Sharp.Tests
             Assert.Equal("Stalled 2", string.Join(" | ", shrunk.Steps.Select(s => s.ToString())));
         }
 
+        // two signatures to test the matcher with (the entries of the closed issues #2134 and #2135)
+        static readonly PipelineKnownFinding[] SampleFindings = {
+            new PipelineKnownFinding { Issue = "#2134", StepName = "Geodesic", Kind = "time", RequiresFar = true, RequiresRefusedDetail = true },
+            new PipelineKnownFinding { Issue = "#2135", StepName = "RobustRepair", Kind = "time", RequiresFarOrRotated = true },
+        };
+
+        [Fact]
+        public void KnownFindings_DoNotExcuseTheClosedIssues2134And2135()
+        {
+            Assert.Null(PipelineFuzzer.MatchKnownFinding(PipelineChain.Parse("box 1 0 | FarOffset 1 | Geodesic 2"), new PipelineFailure {
+                Kind = "time", StepIndex = 1, StepName = "Geodesic", Detail = "25.0 s on 8644 triangles (budget 20 s) (refused)"
+            }));
+            Assert.Null(PipelineFuzzer.MatchKnownFinding(PipelineChain.Parse("patch 6 43 | Remesh 1 | RobustRepair 2"), new PipelineFailure {
+                Kind = "time", StepIndex = 1, StepName = "RobustRepair", Frame = "rotated", Detail = "25.0 s on 514 triangles (budget 20 s)"
+            }));
+        }
+
         [Fact]
         public void StepBudgetError_EnforcesCpuBudgetWallCeilingAndFallback_Issue2158()
         {
@@ -587,11 +617,11 @@ namespace geometry3Sharp.Tests
             var cGeo = PipelineChain.Parse("box 1 0 | FarOffset 1 | Geodesic 2");
             Assert.Equal("#2134", PipelineFuzzer.MatchKnownFinding(cGeo, new PipelineFailure {
                 Kind = "time", StepIndex = 1, StepName = "Geodesic", Detail = cpuRefusedErr
-            })?.Issue);
+            }, SampleFindings)?.Issue);
             var cRep = PipelineChain.Parse("patch 16 0 | RobustRepair 2");
             Assert.Equal("#2135", PipelineFuzzer.MatchKnownFinding(cRep, new PipelineFailure {
                 Kind = "time", StepIndex = 0, StepName = "RobustRepair", Frame = "rotated", Detail = cpuErr
-            })?.Issue);
+            }, SampleFindings)?.Issue);
         }
 
         [Fact]
@@ -782,9 +812,12 @@ namespace geometry3Sharp.Tests
             Assert.Null(rSmall.Error);
             Assert.Equal(smallPatch.TriangleCount, rSmall.Mesh.TriangleCount);
 
-            // 3. Tiny mesh below 1e-5 extent skips OFF (F15 fixed-point rounding limit)
-            DMesh3 tinyBox = ScenarioParts.Box(Vector3d.Zero, new Vector3d(1e-8, 1e-8, 1e-8));
-            Assert.True(io.Run(tinyBox, new Random(offSeed)).Skipped);
+            // 3. A tiny mesh goes through OFF with every digit (#3429; 15 fixed decimals cut digits off, so the step skipped it)
+            DMesh3 tinyBox = ScenarioParts.Box(Vector3d.Zero, new Vector3d(1e-8 / 3, 1e-8, 1e-8));
+            FuzzStepResult rTiny = io.Run(tinyBox, new Random(offSeed));
+            Assert.False(rTiny.Skipped, "tiny mesh should not skip off");
+            Assert.True(rTiny.Error == null, rTiny.Error);
+            Assert.Equal(tinyBox.GetBounds(), rTiny.Mesh.GetBounds());
 
             // 4. Unreferenced vertex far from the mesh must not trigger a false bounds mismatch on STL (both SolidIoRoundTrip and IoRoundTrip)
             DMesh3 withUnused = ScenarioParts.Box(Vector3d.Zero, new Vector3d(1, 1, 0.6));
@@ -1207,55 +1240,55 @@ namespace geometry3Sharp.Tests
             // Matches #2134 (Geodesic slow refused at UTM/far) and #2135 (RobustRepair slow on rotated/UTM)
             Assert.Equal("#2134", PipelineFuzzer.MatchKnownFinding(utmGeodesicChain, new PipelineFailure {
                 Kind = "time", StepIndex = 1, StepName = "Geodesic", Detail = "217.1 s on 8644 triangles (budget 20 s) (refused)"
-            })?.Issue);
+            }, SampleFindings)?.Issue);
             Assert.Equal("#2134", PipelineFuzzer.MatchKnownFinding(farSimGeodesicChain, new PipelineFailure {
                 Kind = "time", StepIndex = 1, StepName = "Geodesic", Detail = "35.0 s on 8644 triangles (budget 20 s) (refused)"
-            })?.Issue);
+            }, SampleFindings)?.Issue);
             Assert.Equal("#2134", PipelineFuzzer.MatchKnownFinding(originGeodesicChain, new PipelineFailure {
                 Kind = "time", StepIndex = 1, StepName = "Geodesic", Frame = "utm", Detail = "40.0 s on 8644 triangles (budget 20 s) (refused)"
-            })?.Issue);
+            }, SampleFindings)?.Issue);
             Assert.Equal("#2135", PipelineFuzzer.MatchKnownFinding(rotRepairChain, new PipelineFailure {
                 Kind = "time", StepIndex = 1, StepName = "RobustRepair", Detail = "21.1 s on 514 triangles (budget 20 s)"
-            })?.Issue);
+            }, SampleFindings)?.Issue);
             Assert.Equal("#2135", PipelineFuzzer.MatchKnownFinding(originRepairChain, new PipelineFailure {
                 Kind = "time", StepIndex = 1, StepName = "RobustRepair", Frame = "rotated", Detail = "21.1 s on 514 triangles (budget 20 s)"
-            })?.Issue);
+            }, SampleFindings)?.Issue);
 
             // Must NOT swallow new findings: FarOffset AFTER failing step, pure-scale SimilarityTransform, pure-rotation Geodesic,
             // origin-only timeouts, non-refused Geodesic timeouts, non-time kinds, or other steps
             Assert.Null(PipelineFuzzer.MatchKnownFinding(farAfterGeodesicChain, new PipelineFailure {
                 Kind = "time", StepIndex = 0, StepName = "Geodesic", Detail = "25.0 s on 8644 triangles (budget 20 s) (refused)"
-            }));
+            }, SampleFindings));
             Assert.Null(PipelineFuzzer.MatchKnownFinding(rotOnlyGeodesicChain, new PipelineFailure {
                 Kind = "time", StepIndex = 1, StepName = "Geodesic", Detail = "25.0 s on 8644 triangles (budget 20 s) (refused)"
-            }));
+            }, SampleFindings));
             Assert.Null(PipelineFuzzer.MatchKnownFinding(originGeodesicChain, new PipelineFailure {
                 Kind = "time", StepIndex = 1, StepName = "Geodesic", Frame = "rotated", Detail = "25.0 s on 8644 triangles (budget 20 s) (refused)"
-            }));
+            }, SampleFindings));
             Assert.Null(PipelineFuzzer.MatchKnownFinding(scaleOnlyGeodesicChain, new PipelineFailure {
                 Kind = "time", StepIndex = 1, StepName = "Geodesic", Detail = "25.0 s on 8644 triangles (budget 20 s) (refused)"
-            }));
+            }, SampleFindings));
             Assert.Null(PipelineFuzzer.MatchKnownFinding(scaleOnlyRepairChain, new PipelineFailure {
                 Kind = "time", StepIndex = 1, StepName = "RobustRepair", Detail = "25.0 s on 514 triangles (budget 20 s)"
-            }));
+            }, SampleFindings));
             Assert.Null(PipelineFuzzer.MatchKnownFinding(originGeodesicChain, new PipelineFailure {
                 Kind = "time", StepIndex = 1, StepName = "Geodesic", Detail = "25.0 s on 8644 triangles (budget 20 s) (refused)"
-            }));
+            }, SampleFindings));
             Assert.Null(PipelineFuzzer.MatchKnownFinding(utmGeodesicChain, new PipelineFailure {
                 Kind = "time", StepIndex = 1, StepName = "Geodesic", Detail = "25.0 s on 8644 triangles (budget 20 s)"
-            }));
+            }, SampleFindings));
             Assert.Null(PipelineFuzzer.MatchKnownFinding(utmGeodesicChain, new PipelineFailure {
                 Kind = "status", StepIndex = 1, StepName = "Geodesic", Detail = "distance below straight"
-            }));
+            }, SampleFindings));
             Assert.Null(PipelineFuzzer.MatchKnownFinding(originRepairChain, new PipelineFailure {
                 Kind = "time", StepIndex = 1, StepName = "RobustRepair", Detail = "25.0 s on 514 triangles (budget 20 s)"
-            }));
+            }, SampleFindings));
             Assert.Null(PipelineFuzzer.MatchKnownFinding(rotRepairChain, new PipelineFailure {
                 Kind = "clean", StepIndex = 1, StepName = "RobustRepair", Detail = "clean:self-intersections"
-            }));
+            }, SampleFindings));
             Assert.Null(PipelineFuzzer.MatchKnownFinding(utmGeodesicChain, new PipelineFailure {
                 Kind = "time", StepIndex = 1, StepName = "ExactBoolean", Detail = "25.0 s on 500 triangles (budget 20 s) (refused)"
-            }));
+            }, SampleFindings));
         }
     }
 }

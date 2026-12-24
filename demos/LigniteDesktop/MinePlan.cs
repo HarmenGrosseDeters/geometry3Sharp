@@ -354,6 +354,8 @@ namespace LigniteDesktop
         public double LakeAreaKm2 { get; set; }
         public double GroundwaterInflowM3PerYear { get; set; }
         public double NetSurfaceFluxM3PerYear { get; set; }
+        public double WedgeLevelZ { get; set; }
+        public double WedgeVolumePlacedM3 { get; set; }
     }
 
     public sealed class MineLifecycleReport
@@ -401,8 +403,14 @@ namespace LigniteDesktop
             const int gn = 28;
             double w = store.WidthMetres, h = store.HeightMetres;
             double cellArea = (w / gn) * (h / gn);
-            double zTargetLake = store.ZRef - water.WaterTableDepthM;
-            double pitThresholdZ = store.ZRef - water.PitMinDepthM;
+
+            // Detect the closed main pit basin & its natural spill saddle (so Sophienhoehe or outer plains never inflate the lake above the rim)
+            var basinGrid = ComputePitBasin(store, 96);
+            double naturalRimZ = basinGrid.SpillZ > basinGrid.FloorZ + 5.0
+                ? Math.Min(store.ZRef, basinGrid.SpillZ)
+                : store.ZRef;
+            double zTargetLake = Math.Min(naturalRimZ - water.WaterTableDepthM, naturalRimZ - 2.0);
+            double pitThresholdZ = naturalRimZ - water.PitMinDepthM;
 
             var obPerSlice = new double[nPeriods];
             var coalPerSlice = new double[nPeriods];
@@ -436,7 +444,7 @@ namespace LigniteDesktop
                     ddSum += dd;
                     if (dd > maxDd) maxDd = dd;
 
-                    if (zSurf <= pitThresholdZ) pitElevs.Add(zSurf);
+                    if (zSurf <= pitThresholdZ && basinGrid.IsInsideClosedBasin(x, y, naturalRimZ)) pitElevs.Add(zSurf);
 
                     // Top-down vertical extraction bench allocation from zSurf down to seam base across nPeriods
                     if (zSurf > zSeamBase + 0.5) {
@@ -494,7 +502,7 @@ namespace LigniteDesktop
             rep.PitFloorZ = floorZ;
             int years = Math.Clamp(opts.LakeRecoveryYears, 1, 200);
             // designed shore, dump of the shore wedge, transfer-fed filling and slope stability along the rising level (PitLake.cs, docs/design/MINE_PIT_LAKE.md)
-            var basin = new PitLakeBasin(pitElevs, cellArea, store.ZRef, zTargetLake, new ShoreDesign());
+            var basin = new PitLakeBasin(pitElevs, cellArea, naturalRimZ, zTargetLake, new ShoreDesign());
             rep.PitRimZ = basin.RimZ;
             var lakeOpts = new PitLakeOptions {
                 Years = years, RainMmPerYear = opts.LakeRainMmPerYear, EvapMmPerYear = opts.LakeEvapMmPerYear,
@@ -510,7 +518,8 @@ namespace LigniteDesktop
                 if (!hit95 && vFinal > 0.0 && y.VolumeM3 >= 0.95 * vFinal) { year95 = y.Year; hit95 = true; }
                 rep.LakeSteps.Add(new LakeRecoveryStep {
                     Year = y.Year, LakeLevelZ = y.LevelZ, LakeVolumeM3 = y.VolumeM3, LakeAreaKm2 = y.AreaM2 / 1e6,
-                    GroundwaterInflowM3PerYear = y.GroundwaterNetM3, NetSurfaceFluxM3PerYear = y.NetSurfaceM3 + y.TransferInM3 + y.WellInM3 + y.ExtraInM3
+                    GroundwaterInflowM3PerYear = y.GroundwaterNetM3, NetSurfaceFluxM3PerYear = y.NetSurfaceM3 + y.TransferInM3 + y.WellInM3 + y.ExtraInM3,
+                    WedgeLevelZ = y.WedgeLevelZ, WedgeVolumePlacedM3 = y.WedgeVolumePlacedM3
                 });
             }
             rep.EquilibriumLakeZ = lake.Years.Count > 0 ? lake.Years[lake.Years.Count - 1].LevelZ : floorZ;
@@ -520,27 +529,112 @@ namespace LigniteDesktop
             return rep;
         }
 
-        /// <summary>
-        /// Builds a translucent 3D post-mining pit lake surface mesh covering all open-pit terrain cells below <paramref name="lakeLevelZ"/>.
-        /// </summary>
-        public static SubsurfaceMesh BuildPitLakeSurface(DgmTileStore store, double lakeLevelZ, int gridN = 64)
+        sealed class PitBasinGrid
         {
-            var mesh = new SubsurfaceMesh();
-            if (store == null || store.Tiles == null) return mesh;
-            int n = Math.Clamp(gridN, 8, 128);
-            double w = store.WidthMetres, h = store.HeightMetres;
-            var pos = new Vector3[(n + 1) * (n + 1)];
-            var col = new Vector3[pos.Length];
-            var sub = new bool[pos.Length];
+            public int N;
+            public double W, H;
+            public double[] Z;
+            public double[] ContainZ;   // minimum water level to reach each cell from the main pit floor without crossing the rim
+            public double FloorZ, SpillZ;
+            public int SeedI, SeedJ;
 
+            public bool IsInsideClosedBasin(double x, double y, double maxLevelZ)
+            {
+                int i = Math.Clamp((int)Math.Round(x / W * N), 0, N);
+                int j = Math.Clamp((int)Math.Round(y / H * N), 0, N);
+                return ContainZ[j * (N + 1) + i] < Math.Min(SpillZ - 0.15, maxLevelZ);
+            }
+        }
+
+        static PitBasinGrid ComputePitBasin(DgmTileStore store, int gridN)
+        {
+            int n = Math.Clamp(gridN, 8, 256);
+            int stride = n + 1;
+            double w = store.WidthMetres, h = store.HeightMetres;
+            var z = new double[stride * stride];
+            var contain = new double[stride * stride];
+            Array.Fill(contain, double.PositiveInfinity);
+
+            // Sample terrain heights and pick the deepest cell inside the central 70% (main Hambach pit, not outer pits like Inden)
+            int iMin = Math.Max(1, (int)Math.Round(n * 0.15)), iMax = Math.Min(n - 1, (int)Math.Round(n * 0.85));
+            int jMin = Math.Max(1, (int)Math.Round(n * 0.15)), jMax = Math.Min(n - 1, (int)Math.Round(n * 0.85));
+            int seedI = n / 2, seedJ = n / 2;
+            double floorZ = double.PositiveInfinity;
             for (int j = 0; j <= n; ++j) {
                 double y = h * j / n;
                 for (int i = 0; i <= n; ++i) {
                     double x = w * i / n;
-                    double zSurf = store.SampleHeight(x, y);
-                    int k = j * (n + 1) + i;
+                    double zs = store.SampleHeight(x, y);
+                    z[j * stride + i] = zs;
+                    if (i >= iMin && i <= iMax && j >= jMin && j <= jMax && zs < floorZ) {
+                        floorZ = zs; seedI = i; seedJ = j;
+                    }
+                }
+            }
+
+            // Priority-flood outward from the pit floor: first boundary touch gives exact natural spill saddle SpillZ
+            var visited = new bool[stride * stride];
+            var pq = new PriorityQueue<int, double>();
+            int seedIdx = seedJ * stride + seedI;
+            visited[seedIdx] = true;
+            pq.Enqueue(seedIdx, z[seedIdx]);
+
+            double waterMark = z[seedIdx];
+            double spillZ = store.ZRef;
+            bool foundSpill = false;
+            int[] di = { -1, 1, 0, 0 };
+            int[] dj = { 0, 0, -1, 1 };
+
+            while (pq.Count > 0) {
+                int cur = pq.Dequeue();
+                int ci = cur % stride, cj = cur / stride;
+                if (z[cur] > waterMark) waterMark = z[cur];
+                contain[cur] = waterMark;
+                if (!foundSpill && (ci == 0 || ci == n || cj == 0 || cj == n)) {
+                    spillZ = waterMark;
+                    foundSpill = true;
+                    break;
+                }
+                for (int d = 0; d < 4; ++d) {
+                    int ni = ci + di[d], nj = cj + dj[d];
+                    if (ni < 0 || ni > n || nj < 0 || nj > n) continue;
+                    int nk = nj * stride + ni;
+                    if (visited[nk]) continue;
+                    visited[nk] = true;
+                    pq.Enqueue(nk, z[nk]);
+                }
+            }
+
+            return new PitBasinGrid { N = n, W = w, H = h, Z = z, ContainZ = contain, FloorZ = floorZ, SpillZ = spillZ, SeedI = seedI, SeedJ = seedJ };
+        }
+
+        /// <summary>
+        /// Builds a translucent 3D post-mining pit lake surface mesh covering only the connected closed main pit basin below <paramref name="lakeLevelZ"/>
+        /// (never spilling over the lowest rim saddle into surrounding countryside or neighbouring pits).
+        /// </summary>
+        public static SubsurfaceMesh BuildPitLakeSurface(DgmTileStore store, double lakeLevelZ, int gridN = 160)
+        {
+            var mesh = new SubsurfaceMesh();
+            if (store == null || store.Tiles == null) return mesh;
+            int n = Math.Clamp(gridN, 8, 256);
+            var basin = ComputePitBasin(store, n);
+            int stride = n + 1;
+            double maxAllowedZ = Math.Min(lakeLevelZ, basin.SpillZ - 0.15);
+            if (maxAllowedZ <= basin.FloorZ + 0.05) return mesh;
+
+            var pos = new Vector3[stride * stride];
+            var col = new Vector3[pos.Length];
+            var sub = new bool[pos.Length];
+
+            for (int j = 0; j <= n; ++j) {
+                double y = basin.H * j / n;
+                for (int i = 0; i <= n; ++i) {
+                    double x = basin.W * i / n;
+                    int k = j * stride + i;
+                    double zSurf = basin.Z[k];
                     double depth = Math.Max(0.0, lakeLevelZ - zSurf);
-                    sub[k] = zSurf < lakeLevelZ - 0.1;
+                    // Strictly connected to main pit floor AND below the basin's natural spill saddle
+                    sub[k] = zSurf < lakeLevelZ - 0.1 && basin.ContainZ[k] < maxAllowedZ;
                     pos[k] = new Vector3((float)x, (float)y, (float)lakeLevelZ);
                     float dFrac = (float)Math.Clamp(depth / 140.0, 0.0, 1.0);
                     col[k] = Vector3.Lerp(new Vector3(0.14f, 0.72f, 0.84f), new Vector3(0.06f, 0.25f, 0.62f), dFrac);
@@ -550,9 +644,123 @@ namespace LigniteDesktop
             var idx = new List<uint>();
             for (int j = 0; j < n; ++j)
                 for (int i = 0; i < n; ++i) {
-                    uint a = (uint)(j * (n + 1) + i), b = a + 1, c = a + (uint)(n + 1), d = c + 1;
+                    uint a = (uint)(j * stride + i), b = a + 1, c = a + (uint)stride, d = c + 1;
+                    // Emit any triangle touching at least 1 submerged basin vertex so the flat water plane extends
+                    // slightly beneath the rising pit bank and the DX11 Z-buffer clips cleanly to the exact 1 m DGM1 shoreline.
                     if (sub[a] || sub[b] || sub[d]) { idx.Add(a); idx.Add(b); idx.Add(d); }
                     if (sub[a] || sub[d] || sub[c]) { idx.Add(a); idx.Add(d); idx.Add(c); }
+                }
+
+            if (idx.Count == 0) return mesh;
+            mesh.Positions = pos;
+            mesh.Colors = col;
+            mesh.Indices = idx.ToArray();
+            return mesh;
+        }
+
+        /// <summary>
+        /// Builds the 3D engineered shore backfill (Verkippung / dump wedge) surface inside the closed main pit basin
+        /// according to <see cref="ShoreDesign"/> (1:3 above water, 100 m 1:25 wave-zone shelf, 1:5 below water),
+        /// clipped to the current year's bottom-up placement height <paramref name="wedgeLevelZ"/>.
+        /// </summary>
+        public static SubsurfaceMesh BuildPitLakeBackfillSurface(
+            DgmTileStore store, double rimZ, double finalLakeZ, double wedgeLevelZ, double lakeLevelZ, ShoreDesign shore = null, int gridN = 160)
+        {
+            var mesh = new SubsurfaceMesh();
+            if (store == null || store.Tiles == null) return mesh;
+            shore ??= new ShoreDesign();
+            int n = Math.Clamp(gridN, 8, 256);
+            var basin = ComputePitBasin(store, n);
+            int stride = n + 1;
+            double effRimZ = Math.Min(rimZ, basin.SpillZ);
+            if (wedgeLevelZ <= basin.FloorZ + 0.5 || effRimZ <= basin.FloorZ + 2.0) return mesh;
+
+            // Mark cells inside the closed pit basin below effRimZ
+            var inBasin = new bool[stride * stride];
+            for (int k = 0; k < inBasin.Length; ++k)
+                inBasin[k] = basin.ContainZ[k] < basin.SpillZ - 0.15 && basin.Z[k] < effRimZ - 0.5;
+
+            // Multi-source 8-connected Dijkstra distance (metres) inward from the pit rim boundary
+            double dxCell = basin.W / n, dyCell = basin.H / n;
+            double diagCell = Math.Sqrt(dxCell * dxCell + dyCell * dyCell);
+            var dist = new double[stride * stride];
+            Array.Fill(dist, double.PositiveInfinity);
+            var pq = new PriorityQueue<int, double>();
+            for (int j = 0; j <= n; ++j)
+                for (int i = 0; i <= n; ++i) {
+                    int k = j * stride + i;
+                    if (!inBasin[k]) {
+                        dist[k] = 0.0;
+                        // Seed only rim cells directly bordering the basin
+                        bool nearBasin = (i > 0 && inBasin[k - 1]) || (i < n && inBasin[k + 1])
+                                      || (j > 0 && inBasin[k - stride]) || (j < n && inBasin[k + stride]);
+                        if (nearBasin) pq.Enqueue(k, 0.0);
+                    }
+                }
+
+            int[] ndi = { -1, 1, 0, 0, -1, 1, -1, 1 };
+            int[] ndj = { 0, 0, -1, 1, -1, -1, 1, 1 };
+            double[] stepLen = { dxCell, dxCell, dyCell, dyCell, diagCell, diagCell, diagCell, diagCell };
+            while (pq.Count > 0) {
+                pq.TryDequeue(out int cur, out double cd);
+                if (cd > dist[cur] + 1e-6) continue;
+                int ci = cur % stride, cj = cur / stride;
+                for (int d = 0; d < 8; ++d) {
+                    int ni = ci + ndi[d], nj = cj + ndj[d];
+                    if (ni < 0 || ni > n || nj < 0 || nj > n) continue;
+                    int nk = nj * stride + ni;
+                    if (!inBasin[nk]) continue;
+                    double nd = cd + stepLen[d];
+                    if (nd < dist[nk]) { dist[nk] = nd; pq.Enqueue(nk, nd); }
+                }
+            }
+
+            // Evaluate exact inverse of ShoreDesign profile z(dFromRim)
+            double wh = shore.WaveHalfHeightM;
+            double zWaveHi = Math.Min(effRimZ, finalLakeZ + wh);
+            double zWaveLo = Math.Max(basin.FloorZ, finalLakeZ - wh);
+            double dAbove = Math.Max(0.0, effRimZ - zWaveHi) * shore.AboveWaterRun;
+            double dWave = Math.Max(0.0, zWaveHi - zWaveLo) * shore.WaveZoneRun;
+
+            double DesignZ(double d)
+            {
+                if (d <= dAbove) return effRimZ - d / Math.Max(1e-6, shore.AboveWaterRun);
+                if (d <= dAbove + dWave) return zWaveHi - (d - dAbove) / Math.Max(1e-6, shore.WaveZoneRun);
+                return zWaveLo - (d - dAbove - dWave) / Math.Max(1e-6, shore.GeneralRun);
+            }
+
+            var pos = new Vector3[stride * stride];
+            var col = new Vector3[pos.Length];
+            var hasFill = new bool[pos.Length];
+            for (int j = 0; j <= n; ++j) {
+                double y = basin.H * j / n;
+                for (int i = 0; i <= n; ++i) {
+                    double x = basin.W * i / n;
+                    int k = j * stride + i;
+                    double zSurf = basin.Z[k];
+                    double zDes = inBasin[k] && double.IsFinite(dist[k]) ? DesignZ(dist[k]) : zSurf;
+                    double zPlaced = Math.Min(zDes, wedgeLevelZ);
+                    bool filled = inBasin[k] && zPlaced > zSurf + 0.6;
+                    hasFill[k] = filled;
+                    double zDraw = filled ? zPlaced + 0.25 : zSurf;
+                    pos[k] = new Vector3((float)x, (float)y, (float)zDraw);
+
+                    // Colour: sandy beach shelf in 1:25 wave zone, warm ochre overburden above water, darker wet sand below water
+                    if (zPlaced < lakeLevelZ - 0.2)
+                        col[k] = new Vector3(0.46f, 0.40f, 0.28f);   // submerged shore wedge
+                    else if (Math.Abs(zPlaced - finalLakeZ) <= wh + 0.6)
+                        col[k] = new Vector3(0.90f, 0.80f, 0.56f);   // engineered 1:25 wave-zone beach terrace
+                    else
+                        col[k] = new Vector3(0.76f, 0.62f, 0.42f);   // dumped overburden slope (Verkippung)
+                }
+            }
+
+            var idx = new List<uint>();
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    uint a = (uint)(j * stride + i), b = a + 1, c = a + (uint)stride, d = c + 1;
+                    if (hasFill[a] || hasFill[b] || hasFill[d]) { idx.Add(a); idx.Add(b); idx.Add(d); }
+                    if (hasFill[a] || hasFill[d] || hasFill[c]) { idx.Add(a); idx.Add(d); idx.Add(c); }
                 }
 
             if (idx.Count == 0) return mesh;

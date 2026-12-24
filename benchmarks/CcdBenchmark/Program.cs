@@ -1,5 +1,6 @@
 // Benchmark of ContinuousCollision and MeshSweepCollision (docs/design/CCD.md).
 //   dotnet run -c Release -- synthetic            random and near-contact queries (filter vs interval path), sphere sweeps
+//   dotnet run -c Release -- passing              two spheres that pass or meet on a way of 50 diameters (first contact)
 //   dotnet run -c Release -- sample <dir> [ms]    the Apache-2.0 sample of the ToI dataset, fetched by fetch_sample.sh
 //                                                 (false negatives, false positives, time per query against the ground truth)
 using System;
@@ -15,9 +16,11 @@ static class Program
     static int Main(string[] args)
     {
         if (args.Length >= 1 && args[0] == "synthetic") { Synthetic(); return 0; }
+        if (args.Length >= 1 && args[0] == "exact") { Exact(); return 0; }
+        if (args.Length >= 1 && args[0] == "passing") return Passing(args.Skip(1).Select(int.Parse).ToArray());
         if (args.Length >= 2 && args[0] == "sweep") return Sweep(args[1], args.Length >= 3 ? double.Parse(args[2], CultureInfo.InvariantCulture) : 0);
         if (args.Length >= 2 && args[0] == "sample") return Sample(args[1], args.Length >= 3 ? double.Parse(args[2], CultureInfo.InvariantCulture) : 0);
-        Console.Error.WriteLine("usage: synthetic | sample <dir> [minSeparation] | sweep <dir> [minSeparation]");
+        Console.Error.WriteLine("usage: synthetic | exact | passing [edgeVertices ..] | sample <dir> [minSeparation] | sweep <dir> [minSeparation]");
         return 2;
     }
 
@@ -78,6 +81,102 @@ static class Program
         s.Set(V(q[0], q[1], q[2]), V(q[3], q[4], q[5]), V(q[6], q[7], q[8]), V(q[9], q[10], q[11]),
               V(q[12], q[13], q[14]), V(q[15], q[16], q[17]), V(q[18], q[19], q[20]), V(q[21], q[22], q[23]));
         return s.Solve(vf, o);
+    }
+
+    static ExactCcdResult runExact(double[] q, bool vf)
+    {
+        return vf
+            ? ExactContinuousCollision.VertexTriangle(
+                V(q[0], q[1], q[2]), V(q[3], q[4], q[5]), V(q[6], q[7], q[8]), V(q[9], q[10], q[11]),
+                V(q[12], q[13], q[14]), V(q[15], q[16], q[17]), V(q[18], q[19], q[20]), V(q[21], q[22], q[23]))
+            : ExactContinuousCollision.EdgeEdge(
+                V(q[0], q[1], q[2]), V(q[3], q[4], q[5]), V(q[6], q[7], q[8]), V(q[9], q[10], q[11]),
+                V(q[12], q[13], q[14]), V(q[15], q[16], q[17]), V(q[18], q[19], q[20]), V(q[21], q[22], q[23]));
+    }
+
+    static void Exact()
+    {
+        var rnd = new Random(1);
+        const int n = 2000;
+        Console.WriteLine("kind,offset,class,cons_us,exact_us,cons_hits,exact_hits,fp_removed");
+        foreach (bool easy in new[] { false, true })
+            foreach (double offset in new[] { 0.0, 632117.25 })
+                foreach (bool vf in new[] { true, false }) {
+                    var qs = new List<double[]>();
+                    for (int i = 0; i < n; ++i) qs.Add(query(rnd, vf, easy, offset));
+                    var solver = new CcdSolver();
+                    var o = new CcdOptions();
+                    for (int i = 0; i < 100; ++i) { run(solver, qs[i], vf, o); runExact(qs[i], vf); }
+                    int cHits = 0, eHits = 0;
+                    const int rounds = 3;
+                    var cMs = new double[rounds];
+                    var eMs = new double[rounds];
+                    for (int r = 0; r < rounds; ++r) {
+                        var swC = Stopwatch.StartNew();
+                        int ch = 0;
+                        foreach (var q in qs) { if (run(solver, q, vf, o).Status != CcdStatus.NoCollision) ++ch; }
+                        swC.Stop();
+                        cMs[r] = swC.Elapsed.TotalMilliseconds;
+                        cHits = ch;
+                        var swE = Stopwatch.StartNew();
+                        int eh = 0;
+                        foreach (var q in qs) { if (runExact(q, vf).Status == ExactCcdStatus.Collision) ++eh; }
+                        swE.Stop();
+                        eMs[r] = swE.Elapsed.TotalMilliseconds;
+                        eHits = eh;
+                    }
+                    Array.Sort(cMs);
+                    Array.Sort(eMs);
+                    Console.WriteLine(FormattableString.Invariant($"{(vf ? "VF" : "EE")},{offset},{(easy ? "random" : "near")},{cMs[rounds / 2] * 1000 / n:F2},{eMs[rounds / 2] * 1000 / n:F2},{cHits},{eHits},{cHits - eHits}"));
+                }
+
+        Console.WriteLine();
+        Console.WriteLine("sweep,triangles_each,candidate_pairs,cons_serial_ms,exact_serial_ms,cons_parallel_ms,exact_parallel_ms,cons_toi,exact_lo,exact_hi,cons_contacts,exact_contacts");
+        foreach (int ev in new[] { 8, 16 }) {
+            DMesh3 a = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = ev }.Generate().MakeDMesh();
+            DMesh3 b = new DMesh3(a);
+            MeshTransforms.Translate(b, V(2.1, 0.2, 0.1));
+            var endA = new Vector3d[a.MaxVertexID];
+            foreach (int vid in a.VertexIndices()) { Vector3d p = a.GetVertex(vid); endA[vid] = p + V(0.6, 0.05 * p.y, 0.02 * p.z); }
+            var endB = new Vector3d[b.MaxVertexID];
+            foreach (int vid in b.VertexIndices()) endB[vid] = b.GetVertex(vid) - V(0.3, 0, 0);
+            double[] ms = new double[4];
+            MeshSweepCollision lastC = null, lastE = null;
+            for (int k = 0; k < 4; ++k) {
+                bool exact = (k & 1) == 1;
+                bool parallel = (k & 2) == 2;
+                var s = new MeshSweepCollision(a, endA, b, endB) { Parallel = parallel, ExactCertification = exact, CollectAll = false };
+                s.Compute();
+                var sw = Stopwatch.StartNew();
+                s.Compute();
+                ms[k] = sw.Elapsed.TotalMilliseconds;
+                if (exact) lastE = s; else lastC = s;
+            }
+            Console.WriteLine(FormattableString.Invariant($"ms=0,{a.TriangleCount},{lastC.CandidatePairs},{ms[0]:F1},{ms[1]:F1},{ms[2]:F1},{ms[3]:F1},{lastC.EarliestTimeOfImpact:R},{lastE.EarliestTimeOfImpact:R},{lastE.EarliestNearContactTime:R},{lastC.Contacts.Count},{lastE.Contacts.Count}"));
+        }
+
+        // Adversarial close-root row (~2^-1747.5 root separation, iterative Sturm stack).
+        double p2m999 = ExactPoint3.ScaleB(1.0, -999);
+        double p2m1000 = ExactPoint3.ScaleB(1.0, -1000);
+        double p2p999 = ExactPoint3.ScaleB(1.0, 999);
+        double p2p500 = ExactPoint3.ScaleB(1.0, 500);
+        Vector3d ap0 = V(0, 0.25, p2m1000), aa0 = V(0, 0, 0), ab0 = V(1, 0, -p2m999), ac0 = V(0, 1, 0);
+        Vector3d ap1 = V(p2p999, 0.25, p2p500), aa1 = V(0, 0, 0), ab1 = V(1, 0, p2p999), ac1 = V(0, 1, 0);
+        // Warm up
+        ExactContinuousCollision.VertexTriangle(ap0, aa0, ab0, ac0, ap1, aa1, ab1, ac1);
+        const int advRounds = 3;
+        var advMs = new double[advRounds];
+        ExactCcdResult advRes = default;
+        for (int r = 0; r < advRounds; ++r) {
+            var sw = Stopwatch.StartNew();
+            advRes = ExactContinuousCollision.VertexTriangle(ap0, aa0, ab0, ac0, ap1, aa1, ab1, ac1);
+            sw.Stop();
+            advMs[r] = sw.Elapsed.TotalMilliseconds;
+        }
+        Array.Sort(advMs);
+        Console.WriteLine();
+        Console.WriteLine("adversarial,sep_bits,status,median_ms,lo,hi");
+        Console.WriteLine(FormattableString.Invariant($"deep_close_roots,1747.5,{advRes.Status},{advMs[advRounds / 2]:F3},{advRes.TimeLo:R},{advRes.TimeHi:R}"));
     }
 
     // q[0..11] the four points at t = 0, q[12..23] at t = 1 (as the stage-1 probe)
@@ -152,6 +251,36 @@ static class Program
 
     // ---- sweep: the self sweep of each scene's two frames (frames/*.ply of the sample; same topology), the time of the
     // broad and the narrow phase, serial and parallel
+    // two equal spheres, one at rest, the other on a way of 50 diameters through it (hit: they meet at the time 0.48) or beside it
+    static int Passing(int[] sizes)
+    {
+        Console.WriteLine("triangles_each,case,mode,candidate_pairs,ms,status,earliest_toi");
+        Vector3d dir = V(1, 0.37, -0.29).Normalized, beside = 1.02 * dir.Cross(Vector3d.AxisZ).Normalized;
+        bool ok = true;
+        foreach (int ev in sizes.Length > 0 ? sizes : new[] { 12, 32, 64, 96 })
+            foreach (bool hit in new[] { true, false })
+                foreach (bool parallel in new[] { false, true }) {
+                    DMesh3 b = new Sphere3Generator_NormalizedCube() { Radius = 0.5, EdgeVertices = ev }.Generate().MakeDMesh(), a = new DMesh3(b);
+                    MeshTransforms.Translate(a, -25 * dir + (hit ? Vector3d.Zero : beside));
+                    var endA = new Vector3d[a.MaxVertexID];
+                    foreach (int vid in a.VertexIndices()) endA[vid] = a.GetVertex(vid) + 50 * dir;
+                    var endB = new Vector3d[b.MaxVertexID];
+                    foreach (int vid in b.VertexIndices()) endB[vid] = b.GetVertex(vid);
+                    var s = new MeshSweepCollision(a, endA, b, endB) { Parallel = parallel };
+                    double best = double.PositiveInfinity;
+                    for (int k = 0; k < 4 && (k < 2 || best < 5000); ++k) {
+                        var sw = Stopwatch.StartNew();
+                        s.Compute();
+                        best = Math.Min(best, sw.Elapsed.TotalMilliseconds);
+                    }
+                    // the known answer: a run with another one is not valid
+                    ok &= hit ? s.Status == MeshSweepStatus.Collision && Math.Abs(s.EarliestTimeOfImpact - 0.48) < 0.002 : s.Status == MeshSweepStatus.NoCollision;
+                    Console.WriteLine(FormattableString.Invariant($"{a.TriangleCount},{(hit ? "hit" : "miss")},{(parallel ? "parallel" : "serial")},{s.CandidatePairCount},{best:F1},{s.Status},{s.EarliestTimeOfImpact:R}"));
+                }
+        if (ok == false) Console.Error.WriteLine("wrong answer");
+        return ok ? 0 : 1;
+    }
+
     static int Sweep(string dir, double ms)
     {
         Console.WriteLine("scene,vertices,triangles,mode,candidate_pairs,prepare_ms,pairs_ms,candidates_ms,total_ms,prepare_share,status,earliest_toi,sub_steps,contacts");
@@ -168,6 +297,8 @@ static class Program
             foreach (int vid in m1.VertexIndices()) end[vid] = m1.GetVertex(vid);
             foreach (bool parallel in new[] { false, true }) {
                 var s = new MeshSweepCollision(m0, end) { Parallel = parallel, Options = new CcdOptions { MinSeparation = ms } };
+                // (G3_SWEEP_ALL=1: every pair, CollectAll; the other settings act on that search only)
+                s.CollectAll = Environment.GetEnvironmentVariable("G3_SWEEP_ALL") == "1";
                 // (experiments: G3_SWEEP_BLOCK, G3_SWEEP_TASKS override the job sizes, G3_SWEEP_SUBSTEPS the sub-steps)
                 if (int.TryParse(Environment.GetEnvironmentVariable("G3_SWEEP_BLOCK"), out int blk) && blk > 0) s.BlockSize = blk;
                 if (int.TryParse(Environment.GetEnvironmentVariable("G3_SWEEP_TASKS"), out int tsk) && tsk > 0) s.SelfTasks = tsk;

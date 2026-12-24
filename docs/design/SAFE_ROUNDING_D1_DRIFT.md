@@ -186,6 +186,26 @@ Results still depend on the order of the edits, and more edits pass, so single o
 - (E1), (E2) per edit type: unchanged, reviewed with the bound (SAFE_ROUNDING.md section 1), not part of this lemma.
 - Removed components (tiny, thin) are outside the theorem, as today.
 
+**The merge of a zero-length edge (`try_merge_zero_length`, #3250).** a and b are at one position, so every added triangle is a
+removed one (E1 and one half of E2 with distance 0). The other half fails with distance 0 where a back-to-back pair (b, x, y) or
+a triangle of the edge a-b goes: nothing else need cover it. Its bound δ is the largest over the pairs (`RemovedFoldDistance`) and the triangles of the edge a-b:
+
+- Always max(|bx|, |by|): b stays, and the distance to a point is largest at a corner.
+- With the edge b-x in an added triangle: d(y, bx), since the distance to a segment is convex, so largest at a corner, and 0 at b and x.
+  With b-y: d(x, by).
+- With both: |xy| / 2, because the parallel to x-y through a point meets b-x and b-y at most |xy| apart; and d(b, xy). Where b
+  projects into x-y, the parallels to that altitude reach b-x or b-y within its length; where it does not, d(b, xy) is |bx| or |by|, at
+  least the distance of that corner to the other segment.
+- A triangle (a, b, x) of the edge a-b is the segment b-x. If b-x is an edge of an added triangle, it is covered; if it is an edge of a
+  pair, it is in that pair's bound. Otherwise only b is sure to stay, and it charges |bx|. This happens where no other triangle of a has
+  the edge a-x: a flap in a slit of an open mesh, a needle that hangs on a bowtie vertex.
+
+The same holds where no edge joins a and b (`try_remove_folded_pair`, #2904: the two triangles of a fold have their third corners at one
+position). No triangle has both vertices, so the last case does not occur, and the fold is one back-to-back pair, whose three cases do not use an edge a-b.
+With `FixedHard` a fixed a is merged only into a fixed b, because the constraint holds vertex ids and a free b could move later.
+
+`MeshRoundingRepairOptionDriftTests` measures the Hausdorff distance against `MaxDrift` for this and the other options.
+
 ### 3.5 In doubles
 
 Every step that is computed, with u = 2^-53 and round to nearest:
@@ -628,3 +648,107 @@ runner's other jobs on `runs/boolean2-final`, `runs/final/FinalRunner`).**
 Terms searched 2026-11-09: iterated snap rounding bounded drift; successive mappings error bound; mesh reduction
 with error control Hausdorff; general framework mesh decimation error accumulation. No GPL or other copyleft code
 was read (CGAL, Triangle, GEOS, TetGen), nor Trueform.
+
+## 9. Measured drift where defects are left (#2641)
+
+**The problem.** The reference rule bounds how far a triangle's corners are from their anchors, and a generic edit adds its bound to what was
+carried. Both are bounds of the distance between the surfaces, not the distance itself. A vertex that slides along a flat crease, or inside a flat
+region, has moved by the length of the slide while the surface is where it was. In a mitered offset the pieces at a corner put many points within
+ulps of one crease; removing them uses 0.97 to 0.9999 of the bound at the corner, and the one needle that is left needs a contraction of 1e-7 that
+the bound refuses.
+
+**The stage** (`measured_stage` in `MeshRoundingRepairMeasuredDrift.cs`). It runs near the end of `Apply` (only the removal of corners, section 10, comes after it), only where a degenerate triangle or an
+intersecting pair is left, at most four times, and ends when a round leaves as many defects as it found. Each round, per
+component with at most 64 triangles that have a defect (a component that a shell was removed from is left out, below):
+
+1. The region: the triangles R at the vertices within 4 bounds of a defect's corner whose bound is not 0, and the ghosts G at these vertices.
+2. S0 is the surface at the start (the snapshot of the first edit), S the surface now, both of this component. For every t in R:
+   c(t) = the smaller of its old bound and the measured sup over t of the distance to S0.
+3. For every part of S0 whose box meets the box of a replaced record (its anchors' triangle widened by its carried bound): the measured sup of its
+   distance to S; the triangle of S it is close to gets c = max(c, that distance). A triangle outside R that is hit gets max(its own bound, that
+   distance) and its corners now as anchors.
+4. If every c is at most the bound: the triangles get their corners now as anchors and c as carried bound, and G is dropped. Else nothing changes.
+5. The passes, the position search and the joint search run again.
+
+**Why the invariant holds.** It has two halves (section 3): (I1) every point of the anchors' triangle of T is within c(T) of S0; (I2) every point of
+S0 is within c of the anchors' triangle of some triangle or ghost.
+
+- (I1) for a replaced triangle: its anchors' triangle is itself, and c(T) is at least the sup of its distance to S0, from step 2 (the old bound is
+  such a value too: carried bound plus the largest distance of a corner from its anchor). Step 3 only raises c.
+- (I2): let p be a point of S0 and r a record that vouched for it. If r is not replaced, nothing changes. If r is a triangle outside R that got new
+  anchors in step 3, p is within its old bound of the triangle now, and c is at least that. If r is in R or G, p is within the carried bound of the
+  anchors' triangle of r, so p lies in the widened box, its part was measured, and the near triangle's c is at least the distance of p from it.
+- A later edit starts from the invariant, so the induction of section 3 goes on, and the Hausdorff distance between the result and S0 is at most
+  the bound, as before. The bound is not changed and no threshold is loosened.
+
+**The measurement.** The distance from a convex set is a convex function, so over a triangle it is largest at a corner: the largest distance of the
+three corners of a part from *one* triangle of the other surface bounds the distance of every point of the part. The part with the largest value is
+split until it is at most a quarter of the bound, or close to the largest distance found at a corner of a part (where the surface did move, no
+split gets below that; the flat triangles next to such a corner then get up to a quarter more than the corner's distance, never more than
+the bound), or the parts run out (4096 per triangle, 65536 per round); what is left unsplit keeps its larger
+value, so the result is an upper bound at any time. The split is on an edge of which one end is within the target of the near triangle, at the last
+point within it (a bisection), so that a part is cut along the sides of the triangles it overlaps; at every third depth, and where there is no such
+edge, in the middle of the longest edge. With halving alone the refused cube-sphere needs about 100,000 parts, with this rule 200 to 300.
+
+**What it does not promise.** A vertex can now travel farther than the bound along the surface (at most one bound per round and record); the
+Hausdorff distance is what is bounded, as the class comment has always said. S0 is measured within the component, so a surface that moved onto
+another component does not count as close. A component is what hangs together by its vertices, so a tiny shell that
+shares a vertex with a solid belongs to it; once that shell is removed, the surface at the start is not the one to measure against, and
+the component is left out. A point that moved from one sheet of a wall thinner than the bound to the other does.
+
+**Measured** (offsets outward by 0.005 of the diagonal, miter limit 4, input order shuffled):
+
+| | orders | refused before | refused now |
+|---|---|---|---|
+| cube-sphere, 10 vertices per edge, noise 1e-3 | 40 | 9 | 0 |
+| pillow, 9 per edge, bend 0.1 | 40 | 4 | 0 |
+| rounded box, 12 per edge, noise 1e-3 | 10 | 3 | 0 |
+
+**Prior art.** Klein, Liebich and Strasser 1996 track the Hausdorff distance to the original mesh in a decimation (section 8); the certificate by
+convexity over a triangle and subdivision is the usual one for one-sided distances of meshes. Here it is only the fallback, so its cost falls on
+results with defects left: refusals, and results that a caller accepts with them.
+
+**Limits and cost.** The stage has a budget of its own (evaluations, pair tests, parts), so it does not set `EvaluationLimitReached`; where one of
+its limits ends it or leaves a component out, `RepairDiagnostics.MeasuredDriftStopped` says so. It is skipped where the repair has reached
+`EvaluationLimitReached`. A round passes over the mesh once for all components (boxes of 110
+triangles that each keep a defect, 400 evaluations per defect: 1000 boxes 6.3 s, 5.0 s without the stage; 2000 boxes 11.6 s and 8.3 s). The identity "a result without a defect before this stage is the same with
+it" holds for one `Apply`. A caller that runs a fallback after an unclean `Apply` can now have a clean result at once, which is then another one:
+the retry orders (`RoundingRetryOrders`), the second run with the conflict search in `MeshMiteredOffset` and in the solid boolean pipeline, and other fallbacks
+of that kind.
+
+**With the conflict search** (`ConflictSearch`, section 9.2 of [SAFE_ROUNDING.md](SAFE_ROUNDING.md)). The conflict stage runs first, with the carried bounds, and this stage takes what it leaves. Its rounds repeat the passes and
+the searches for degenerate triangles, not the conflict search. Some defects need both. The conflict search is on only where the caller asks for it, because it can change a call that succeeds by another way; this stage is on everywhere, since it
+changes nothing in an `Apply` that ends clean before it.
+
+## 10. A needle with a corner of valence 3 (#2979)
+
+**The problem.** The offset of a nearly flat terrain block (25 m cells, 1500 m, outward 2 m) was refused with one degenerate triangle left. Its
+corners are 0.04, 1.87 and 1.91 bounds apart, and at the far one, u, only three triangles meet, all in one plane: u lies 4e-8 bounds from the triangle
+of its three neighbours. The contraction of u is a displacement of 1.87 bounds, above the bound; the contraction of the short edge turns
+triangles over at the crease beside it.
+
+**The edit.** `try_remove_vertex` replaces the three triangles at u by the triangle of its neighbours. It was there for vertices that the
+rounding put onto one position in coarse coordinates, and was never tried for a needle. Now it is, for every corner of a degenerate triangle that is
+left after the joint search and the measured drift of section 9 (`corner_stage`), also where as many defects stay (the new triangle is still degenerate, but its own corners can go
+next), again until none is left, and then the passes once more. The new triangle gets the triangle
+group of the largest of the three.
+
+**The bound.** Unchanged, section 3 (generic edit): with u moved to its nearest point q of (a, b, c) the three triangles tile (a, b, c), so old and new are
+within |u - q| of each other in both directions. An edit is accepted only within the bound and with no more defects than before.
+A hard-fixed vertex and one at a locked edge stay. A removal that leaves as many defects can move the surface (within the bound) without
+repairing it in the end; the result is then reported as not clean, as it was.
+
+**What stays the same.** A result that is clean without the stage is the same bit for bit. This holds for one `Apply`: with retry orders set
+(`RoundingRetryOrders`), a result that only a retry made clean can now be clean at once, and is then another one. The stage has evaluations of its
+own, because the searches before it may use up the repair's (pair tests too: at least a quarter of the budget of a part): `EvaluationLimitReached` means what it did (`RepairDiagnostics.CornerStageStopped` reports
+the stage's own limit). `RemoveTinyComponents` runs before the stage and not again after it.
+
+**Measured.**
+
+| terrain block, outward 2 m | before | now |
+|---|---|---|
+| 1500 m | refused, 1 degenerate | clean |
+| 1800 m | refused, 1 degenerate | clean |
+
+Blocks with a noise of 0.3 m need the measured drift of section 9, not this edit: four of four are clean with it.
+251 windows of the same terrain of 200 to 350 m and 197 blocks with 100 m cells have no refusal with or without the edit.

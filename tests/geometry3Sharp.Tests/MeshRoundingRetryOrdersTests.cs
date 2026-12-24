@@ -126,6 +126,58 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, on.Rounding.OrderVariant);             // and the first run's repair is the one kept
         }
 
+        // #2978: an order that is clean without the conflict search is the result, also after an order that left a crossing (order 1 here, by the test's word); the search answers
+        // only a call that every order fails, and only in the orders that it can change
+        [Fact]
+        public void Retry_WithTheConflictSearch_OnlyAfterEveryOrderFailedWithoutIt()
+        {
+            var on = Union(1, 3);
+            on.RetryCrossingLeftForTests = 1 << 1;
+            Assert.True(on.Compute(), on.Error);
+            Assert.Equal(new[] { 1, 2 }, on.RetryOrdersForTests);
+            Assert.False(on.Rounding.ConflictSearch);
+            var off = Union(1, 3);
+            off.RoundingConflictSearch = false;
+            off.RetryCrossingLeftForTests = 1 << 1;
+            Assert.True(off.Compute(), off.Error);
+            Assert.Equal("", Invariance.Difference(off.Result, on.Result));
+            // every order fails: the ones that left a crossing run again, with the search
+            on = Union(1, 3, retryPasses: 0);
+            on.RetryCrossingLeftForTests = (1 << 2) | (1 << 3);
+            Assert.False(on.Compute());
+            Assert.Equal(new[] { 1, 2, 3, -2, -3 }, on.RetryOrdersForTests);
+            Assert.Equal(0, on.Rounding.OrderVariant);
+            on = Union(1, 3);
+            on.RetryCrossingLeftForTests = (1 << 1) | (1 << 2) | (1 << 3);
+            Assert.True(on.Compute(), on.Error);
+            Assert.Equal(new[] { 1, 2, 3, -1 }, on.RetryOrdersForTests);
+            Assert.True(on.Rounding.ConflictSearch);
+            Assert.Equal(1, on.Counts["rounding_retries"]);
+            // not where the search is off
+            off = Union(1, 3);
+            off.RoundingConflictSearch = false;
+            off.RetryCrossingLeftForTests = (1 << 1) | (1 << 2) | (1 << 3);
+            Assert.False(off.Compute());
+            Assert.Equal(new[] { 1, 2, 3 }, off.RetryOrdersForTests);
+        }
+
+        // #2978: the condition itself, without the test's word: every order of this input leaves a crossing or a contact, and only that lets one run again with the search
+        [Fact]
+        public void Retry_WithTheConflictSearch_ByTheDefectsThatAreLeft()
+        {
+            DMesh3 input = SafeRoundingDegenerateInputTests.Make(SafeRoundingDegenerateInputTests.Family.Cluster, 36, 3, 8);
+            var off = new ExactMeshBoolean(input, new DMesh3(), ExactMeshBoolean.Operations.Union) { StrictRounding = true, RoundingRetryOrders = 3, RoundingConflictSearch = false };
+            Assert.False(off.Compute());
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, off.Status);
+            Assert.Equal(new[] { 1, 2, 3 }, off.RetryOrdersForTests);
+            var on = new ExactMeshBoolean(input, new DMesh3(), ExactMeshBoolean.Operations.Union) { StrictRounding = true, RoundingRetryOrders = 3 };
+            Assert.True(on.Compute(), on.Error);
+            Assert.Equal(1, on.Counts["rounding_retries"]);
+            Assert.Equal(1, on.RetryOrdersForTests.Count(o => o < 0));
+            Assert.True(on.RoundingClean);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Result));
+        }
+
         [Fact]
         public void NoRetry_AboveFiveDegenerateTriangles()
         {
@@ -238,10 +290,12 @@ namespace geometry3Sharp.Tests
             // the 14 settings ExactMeshBoolean gives its own repair (see the initializer in Compute()): each is set to a value that is not its default, and the retry must carry it
             var like = new MeshRoundingRepair(Cube(1.0)) {
                 SharedPositionsTouch = true, FixedVertexF = v => false, FixedWhereCoarse = true, PointIdF = v => 5, ExactVertexF = v => true,
-                UlpFactor = 3.5, AbsoluteTolerance = 1e-13, MaxDisplacement = 3e-7, DegenerateArea = 5e-17, MaxPairTests = 1234567, PairTestsDefectScale = 777, PairTestsMaxGrowth = 3.25,
+                UlpFactor = 3.5, AbsoluteTolerance = 1e-13, MaxDisplacement = 3e-7, DegenerateArea = 5e-17, DegenerateAreaDiagonal = 7.5, MaxPairTests = 1234567, PairTestsDefectScale = 777, PairTestsMaxGrowth = 3.25,
                 KeepWhenEmptied = true, MaxPasses = 9
             };
-            var retry = ExactMeshBoolean.retry_repair(new DMesh3(Cube(1.0)), like, 2);
+            var retry = ExactMeshBoolean.retry_repair(new DMesh3(Cube(1.0)), like, 2, true);
+            Assert.True(retry.ConflictSearch);
+            Assert.False(ExactMeshBoolean.retry_repair(new DMesh3(Cube(1.0)), retry, 2, false).ConflictSearch);
             Assert.Equal(2, retry.OrderVariant);
             Assert.Equal(like.SharedPositionsTouch, retry.SharedPositionsTouch);
             Assert.Same(like.FixedVertexF, retry.FixedVertexF);
@@ -252,6 +306,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(like.AbsoluteTolerance, retry.AbsoluteTolerance);
             Assert.Equal(like.MaxDisplacement, retry.MaxDisplacement);          // not doubled, not reset (O9)
             Assert.Equal(like.DegenerateArea, retry.DegenerateArea);
+            Assert.Equal(like.DegenerateAreaDiagonal, retry.DegenerateAreaDiagonal);
             Assert.Equal(like.MaxPairTests, retry.MaxPairTests);
             Assert.Equal(like.PairTestsDefectScale, retry.PairTestsDefectScale);
             Assert.Equal(like.PairTestsMaxGrowth, retry.PairTestsMaxGrowth);
@@ -387,10 +442,9 @@ namespace geometry3Sharp.Tests
                 seen = new System.Collections.Generic.List<ExactMeshBoolean>();
                 o = new MeshMiteredOffset { RepairRetryOrders = 2, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.1, MiterLimit = 1.5, MaxPieces = 3, Mesh = Cube(1.0), BooleanCreatedHook = seen.Add };
                 o.Compute();
-                Assert.True(o.OutwardPreCheckFellBack);
-                Assert.Contains(seen, b => b.SafeRounding && b.RoundingRetryOrders == 2);
-                Assert.DoesNotContain(seen, b => b.SafeRounding && b.RoundingRetryOrders != 2);
-                total += 2;
+                // (#2363: an input that is above MaxPieces alone is refused by its own check, which has no rounding; the offset's boolean is not built)
+                Assert.Equal(MeshMiteredOffset.OffsetStatus.BudgetExceeded, o.Status);
+                Assert.Empty(seen);
             }
             Assert.True(total >= 8, "too few booleans ran to check the pass-through: " + total);
         }

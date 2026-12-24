@@ -19,7 +19,7 @@ static partial class Program
 
     static DMesh3 LoadSweepProcedural(string arg, string id, string module)
     {
-        if (module != "sweep" || File.Exists(arg))
+        if ((module != "sweep" && module != "sweep_planes") || File.Exists(arg))
             return null;
         if (id == "canary-cube")
             return MakeClosedBox(0, 0, 0, 1, 1, 1);
@@ -217,6 +217,11 @@ static partial class Program
                 Vector3d.Zero,
                 new Vector3d(0, 0.35 * bb.Height, 0)
             }, diag, volTwinBox, seed ^ 4UL));
+            // Control for #3085: the same twin along a direction that is parallel to no axis.
+            list.Add(RunTouchVariantRow(id, "touch-twin-aabb-generic", twinBox, new[] {
+                Vector3d.Zero,
+                new Vector3d(0.11, 0.31, 0.17) * bb.Height
+            }, diag, volTwinBox, seed ^ 4UL));
         }
 
         int touchGt0 = 0, touchPure = 0, touchOk = 0;
@@ -236,7 +241,7 @@ static partial class Program
     {
         var r = new Dictionary<string, object> {
             ["id"] = id,
-            ["module"] = "sweep",
+            ["module"] = sweepPlanes ? "sweep_planes" : "sweep",
             ["row_kind"] = "touch",
             ["variant"] = variant,
             ["tris_in"] = mesh.TriangleCount,
@@ -255,9 +260,13 @@ static partial class Program
                 MaxCycleEntries = SweepMaxCycleEntries,
                 Cancellation = cts.Token
             };
+            SweepArm(op);
+            List<ExactMeshBoolean> booleans = CollectSweepBooleans(op);
             bool ok = op.Compute();
             long ms = sw.ElapsedMilliseconds;
             r["sweep_ms"] = ms;
+            r["phases"] = SweepPhases(booleans);
+            NetCounts(op, r);
             r["sweep_status"] = op.Status.ToString();
             if (ms > 20000) defs["sweep_over_20s"] = ms / 1000.0;
 
@@ -311,6 +320,7 @@ static partial class Program
                     BatchSegments = 16,
                     MaxCycleEntries = SweepMaxCycleEntries
                 };
+                SweepArm(op2);
                 if (!op2.Compute() || res.TriangleCount != op2.Result.TriangleCount || !SamePositions(res, op2.Result))
                     defs["not_deterministic"] = 1;
             }
@@ -325,6 +335,48 @@ static partial class Program
         }
     }
 
+    // module sweep_planes: the nets of the axis-parallel planes (the default of the library), module sweep: the same models and paths without them, whatever
+    // the default is (internal, set by reflection)
+    static void SweepArm(ExactMeshSweptVolume op)
+    {
+        var field = typeof(ExactMeshSweptVolume).GetField("MergePlanes", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        if (field == null && sweepPlanes) throw new InvalidOperationException("this library has no MergePlanes");
+        field?.SetValue(op, sweepPlanes);
+    }
+    static bool sweepPlanes = false;
+
+    // module sweep_planes: "planes looked at / replaced / failed / too oblique: triangles before>after, slivers"
+    static void NetCounts(ExactMeshSweptVolume op, Dictionary<string, object> r)
+    {
+        const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+        object net = sweepPlanes ? typeof(ExactMeshSweptVolume).GetField("LastPlaneNet", all)?.GetValue(op) : null;
+        if (net == null) return;
+        object N(string f) => net.GetType().GetField(f, all)?.GetValue(net);
+        r["nets"] = $"{N("Planes")}/{N("PlanesReplaced")}/{N("PlanesFailed")}/{N("PlanesTooOblique")}: {N("TrianglesBefore")}>{N("TrianglesAfter")}, {N("Slivers")}";
+    }
+
+    // The hook is internal; reflection keeps the benchmark out of InternalsVisibleTo.
+    static List<ExactMeshBoolean> CollectSweepBooleans(ExactMeshSweptVolume op)
+    {
+        var list = new List<ExactMeshBoolean>();
+        var field = typeof(ExactMeshSweptVolume).GetField("BooleanCreatedHook", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        field.SetValue(op, new Action<ExactMeshBoolean>(list.Add));
+        return list;
+    }
+
+    // "call/phase=ms" of every boolean phase of at least 100 ms; no geometry. sweep_ms minus the calls is work outside the boolean.
+    static string SweepPhases(List<ExactMeshBoolean> booleans)
+    {
+        var parts = new List<string>();
+        for (int i = 0; i < booleans.Count; ++i)
+            foreach (var kv in booleans[i].PhaseMilliseconds) {
+                double msValue = kv.Key.EndsWith("_us", StringComparison.Ordinal) ? kv.Value / 1000.0 : kv.Value;
+                if (msValue >= 100.0)
+                    parts.Add(i + "/" + kv.Key + "=" + msValue.ToString("F0", System.Globalization.CultureInfo.InvariantCulture));
+            }
+        return "calls=" + booleans.Count + " " + string.Join(" ", parts);
+    }
+
     static void RunSweepCanary(DMesh3 cube, double diag)
     {
         var path = new[] { Vector3d.Zero, new Vector3d(2.0, 0.0, 0.0) };
@@ -335,6 +387,7 @@ static partial class Program
             BatchSegments = 16,
             MaxCycleEntries = SweepMaxCycleEntries
         };
+        SweepArm(op);
         bool ok = op.Compute();
         row["sweep_ms"] = sw.ElapsedMilliseconds;
         row["sweep_status"] = op.Status.ToString();
@@ -365,6 +418,7 @@ static partial class Program
             BatchSegments = 16,
             MaxCycleEntries = SweepMaxCycleEntries
         };
+        SweepArm(op2);
         if (!op2.Compute() || res.TriangleCount != op2.Result.TriangleCount || !SamePositions(res, op2.Result))
             Defect("not_deterministic", 1);
     }
@@ -391,6 +445,7 @@ static partial class Program
             BatchSegments = 16,
             MaxCycleEntries = SweepMaxCycleEntries
         };
+        SweepArm(sweepOp);
         ExactMesh exactSweep = sweepOp.ToExactMesh(out SweepStatus cycleSt, out string cycleErr);
         if (exactSweep == null) {
             row["subtract_status"] = cycleSt.ToString();
@@ -450,6 +505,7 @@ static partial class Program
             MaxCycleEntries = SweepMaxCycleEntries,
             Cancellation = cts.Token
         };
+        SweepArm(op);
         bool ok = op.Compute();
         long ms = sw.ElapsedMilliseconds;
         row["sweep_ms"] = ms;
@@ -504,6 +560,7 @@ static partial class Program
                 BatchSegments = 16,
                 MaxCycleEntries = SweepMaxCycleEntries
             };
+            SweepArm(op2);
             if (!op2.Compute() || res.TriangleCount != op2.Result.TriangleCount || !SamePositions(res, op2.Result))
                 Defect("not_deterministic", 1);
         }

@@ -51,7 +51,7 @@ namespace geometry3Sharp.Tests
 
         static List<(int Vertex, double Sigma, double Xi, double XiV, double EdgeXi, double WindowXi)> Emissions(DMesh3 m, int[] src, out PolyhedralGeodesicDistance g)
         {
-            g = new PolyhedralGeodesicDistance(m) { EmissionLog = new List<(int, double, double, double, double, double)>() };
+            g = new PolyhedralGeodesicDistance(m) { EmissionLog = new List<(int, double, double, double, double, double)>(), EdgeSlack = 1 };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(src));
             return g.EmissionLog;
         }
@@ -75,7 +75,7 @@ namespace geometry3Sharp.Tests
 
         // the overwrite case: vertex 6 first gets a covering value, then a lower one with a smaller xi (through u). C needs every emission of 6 to carry
         // the covering bound, not the last value's xi (before #2228 it carried the last value's, 1.7e-13, where the covering candidate's was 2.9e-13).
-        // Every stage carries at least its own value's xi through edges and windows; at least two emissions over the scan must have the covering bound the larger one
+        // Xi here is that bound (C, "too long"), which edges and windows carry on; XiV bounds how much too short the value is (R) and may be the larger one (#3492). At least two emissions over the scan must have the covering bound the larger one
         // (dropping cov from the emission leaves none). The rule itself is pinned by CoverAfterAccept_EveryPartDecidesACase.
         [Fact]
         public void Overwrite_TheEmissionCarriesTheOvershoot()
@@ -85,7 +85,6 @@ namespace geometry3Sharp.Tests
                 foreach (var e in log) {
                     // soundness: the true distance is at most the oracle's Upper, so sigma - xi <= d needs sigma - Upper <= xi (a necessary condition, whatever the oracle's last bits)
                     Assert.True(e.Sigma - upper6 <= e.Xi, $"overshoot at least {e.Sigma - upper6:G3} against the carried {e.Xi:G3}");
-                    Assert.True(e.Xi >= e.XiV, $"the emission carries {e.Xi:G3}, below its own value's {e.XiV:G3}");
                     Assert.True(e.EdgeXi >= e.Xi * (1 - 1e-12) && e.WindowXi >= e.Xi * (1 - 1e-12), $"edges {e.EdgeXi:G3}, windows {e.WindowXi:G3} against {e.Xi:G3}");
                     if (e.Xi > e.XiV) ++covStages;
                 }
@@ -101,7 +100,6 @@ namespace geometry3Sharp.Tests
             foreach (var (log, upper6) in ScanStages(4.6773514128719825E-07, 0, 10, 100))
                 foreach (var e in log) {
                     Assert.True(e.Sigma - upper6 <= e.Xi, $"overshoot at least {e.Sigma - upper6:G3} against the carried {e.Xi:G3}");
-                    Assert.True(e.Xi >= e.XiV, $"the emission carries {e.Xi:G3}, below its own value's {e.XiV:G3}");
                     Assert.True(e.EdgeXi >= e.Xi * (1 - 1e-12) && e.WindowXi >= e.Xi * (1 - 1e-12), $"edges {e.EdgeXi:G3}, windows {e.WindowXi:G3} against {e.Xi:G3}");
                 }
         }
@@ -172,7 +170,7 @@ namespace geometry3Sharp.Tests
             var (m, src, _) = Stage(3.981809787024346E-07, 1e-3, 0.5);
             var a = Emissions(m, src, out var ga);
             DMesh3 mb = Invariance.Transformed(m, s);
-            var gb = new PolyhedralGeodesicDistance(mb) { EmissionLog = new List<(int, double, double, double, double, double)>() };
+            var gb = new PolyhedralGeodesicDistance(mb) { EmissionLog = new List<(int, double, double, double, double, double)>(), EdgeSlack = 1 };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, gb.Compute(src));
             if (!s.IsExact) return;
             Assert.Equal(a.Count, gb.EmissionLog.Count);

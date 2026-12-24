@@ -253,7 +253,23 @@ namespace g3
             //   output quaternion is not normalized and this causes problems,
             //   eg like drift if we do repeated SetFromTo()
             Vector3f from = vFrom.Normalized, to = vTo.Normalized;
-            Vector3f bisector = (from + to).Normalized;
+            Vector3f sum = from + to;
+            // close to opposite, the sum is mostly the rounding of from and to, so its direction is no bisector. There the
+            // axis is from x sum (perpendicular to from), and w = |sum| / 2 is the cosine of half the rotation angle.
+            if (from.Dot(to) < 0 && sum.LengthSquared < 1e-4f) {
+                Vector3f axis = from.Cross(sum).Normalized;
+                if (axis != Vector3f.Zero) {
+                    w = (float)0.5 * sum.Length;
+                    float s = (float)Math.Sqrt(1 - w * w);
+                    x = s * axis.x;
+                    y = s * axis.y;
+                    z = s * axis.z;
+                    Normalize();
+                    return;
+                }
+                sum = Vector3f.Zero;     // exactly opposite up to length: any axis perpendicular to from
+            }
+            Vector3f bisector = sum.Normalized;
             w = from.Dot(bisector);
             if (w != 0) {
                 Vector3f cross = from.Cross(bisector);

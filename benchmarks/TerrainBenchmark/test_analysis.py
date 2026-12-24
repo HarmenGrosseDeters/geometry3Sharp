@@ -51,7 +51,7 @@ class IntegrationTests(unittest.TestCase):
                 env = dict(os.environ, TERRAIN_DATA=d)
                 proc = subprocess.run([os.getenv('DOTNET', 'dotnet'), os.environ['TERRAIN_BENCHMARK_DLL'],
                                        case, 'grid=slope', 'closest_samples=512'],
-                                      env=env, capture_output=True, text=True, check=True)
+                                      env=env, capture_output=True, text=True, check=True, timeout=600)
                 row = json.loads(proc.stdout.strip().splitlines()[-1])
                 self.assertEqual('ok', row['status'], row)
                 self.assertTrue(row['ok'])

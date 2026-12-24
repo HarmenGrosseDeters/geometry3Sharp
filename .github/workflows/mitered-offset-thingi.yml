@@ -10,15 +10,24 @@ name: MeshMiteredOffset on Thingi10K
 on:
   workflow_dispatch:
     inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        default: ''
+      full_reason:
+        description: 'Required above 8 models or for the whole list: why a pilot of 5 models cannot settle the question. docs/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
+        default: ''
       ref:
         description: 'Ref of the library, the benchmark and the scripts'
         default: 'master'
       count:
-        description: 'Models (1 to 2000) of the clean list in the seeded order; every model runs with each mode and fraction'
-        default: '300'
+        description: 'Models (1 to 4000) of the clean list in the seeded order; every model runs with each mode and fraction'
+        default: '5'
       shards:
         description: 'Number of shards (1 to 16)'
-        default: '6'
+        default: '2'
       max_tris:
         description: 'Only models with at most this many triangles (12 to 100000)'
         default: '20000'
@@ -26,7 +35,7 @@ on:
         description: 'Distances as fractions of the bounding box diagonal, comma separated, each in (0, 0.5]'
         default: '0.005,0.02,0.05'
       modes:
-        description: 'Comma list of Outward, Inward'
+        description: 'Comma list of Outward, Inward, DoubleSided'
         default: 'Outward,Inward'
       timeout_s:
         description: 'Timeout per case in seconds (30 to 900)'
@@ -35,11 +44,32 @@ on:
         description: 'Space separated Thingi10K model ids: exactly these models (count and max_tris are ignored); empty: the seeded sample. Every model also prints, for an Outward or Inward Success that the oracle rejects, a coordinate-free line per notch vertex (feature kind, dihedral angles, nearby triangles)'
         default: ''
       variants:
-        description: 'Probe variants of #2363: comma list of variant:order (variant master, B, abs or Babs; order 0 = the file order, 1 to 99 = a seeded permutation of the triangles), e.g. master:0,master:1,B:0,B:1; every case of the plan runs once per entry. Empty (default): the ordinary runs, no variants'
+        description: 'Probe variants of #2363: comma list of variant:order (variant master, B, abs or Babs; order 0 = the file order, 1 to 99 = a seeded permutation of the triangles), e.g. master:0,master:1,B:0,B:1; every case of the plan runs once per entry. Empty (default): the ordinary runs, canonical order ON'
         default: ''
       only_shards:
         description: 'Run only these shards of the plan (comma separated indices below shards, e.g. 8,9,10; empty: all); the models of a shard do not depend on the others, so a lost shard can be re-run alone, with the same count, max_tris, fractions, modes and shards as the original dispatch (otherwise the shards hold other models)'
         default: ''
+      repair_first:
+        description: 'Pass --repair-first (MeshRobustRepair before MeshMiteredOffset)'
+        type: boolean
+        default: false
+      sample_csv:
+        description: 'Optional repo-relative CSV with file_id,stratum columns (e.g. demos/PrintPrep/data/sample_500.csv)'
+        default: ''
+      strata:
+        description: 'Optional comma-separated strata filter for sample_csv'
+        default: ''
+      cost_csv:
+        description: 'Optional repo-relative CSV id,seconds (e.g. benchmarks/MeshMiteredOffsetThingi/model_cost_seconds.csv): pack whole models into the shards by this measured cost instead of round robin; empty: round robin (the models of a shard then differ from a run with the file, so use the same value in runs that are compared model by model only if the shards are not compared)'
+        default: ''
+      early_stop:
+        description: 'Skip the other variants of a case whose first variant timed out or failed (the first variant of `variants` is its "original frame": list the original order first, e.g. master:50,master:90,...); they get the row verdict skipped-original-failed and no process. Off by default'
+        type: boolean
+        default: false
+      run_canary:
+        description: 'Run procedural canaries before the shard (fails the shard if any canary fails)'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -59,7 +89,31 @@ jobs:
     timeout-minutes: 5
     outputs:
       shards: ${{ steps.m.outputs.shards }}
+    permissions:
+      contents: read
+      actions: read          # the queue check of the dispatch guard
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, pilot first, shards, queue; docs/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: mitered-offset-thingi
+          G_MODELS: ${{ inputs.count }}
+          G_SHARDS: ${{ inputs.shards }}
+          G_QUESTION: ${{ inputs.question }}
+          G_FULL_REASON: ${{ inputs.full_reason }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+          G_MODES: ${{ inputs.modes }}
+          G_FRACTIONS: ${{ inputs.fractions }}
+          G_VARIANTS: ${{ inputs.variants }}
+          G_IDS: ${{ inputs.ids }}
+          G_SEC_PER_CASE: '31'
+        run: python3 -I guard/tools/dispatch_guard.py
       - id: m
         env:
           COUNT: ${{ inputs.count }}
@@ -71,6 +125,9 @@ jobs:
           ONLY_SHARDS: ${{ inputs.only_shards }}
           IDS: ${{ inputs.ids }}
           VARIANTS: ${{ inputs.variants }}
+          SAMPLE_CSV: ${{ inputs.sample_csv }}
+          COST_CSV: ${{ inputs.cost_csv }}
+          STRATA: ${{ inputs.strata }}
         run: |
           python3 - <<'PY'
           import json, os, re, sys
@@ -78,15 +135,24 @@ jobs:
           def num(name, lo, hi):
               if not re.fullmatch(r"[0-9]{1,6}", e[name]) or not lo <= int(e[name]) <= hi:
                   sys.exit(f"{name.lower()} must be {lo} to {hi}")
-          num("COUNT", 1, 2000); num("SHARDS", 1, 16); num("MAX_TRIS", 12, 100000); num("TIMEOUT_S", 30, 900)
+          num("COUNT", 1, 4000); num("SHARDS", 1, 16); num("MAX_TRIS", 12, 100000); num("TIMEOUT_S", 30, 900)
           if not re.fullmatch(r"0\.[0-9]{1,6}(,0\.[0-9]{1,6})*", e["FRACTIONS"]) or any(not 0 < float(x) <= 0.5 for x in e["FRACTIONS"].split(",")):
               sys.exit("fractions must be comma separated numbers in (0, 0.5]")
-          if e["MODES"] not in ("Outward", "Inward", "Outward,Inward", "Inward,Outward"):
-              sys.exit("modes must be Outward, Inward or Outward,Inward")
+          ms = e["MODES"].split(",")
+          if not ms or any(m not in ("Outward", "Inward", "DoubleSided") for m in ms):
+              sys.exit("modes must be comma separated Outward, Inward and/or DoubleSided")
           if not re.fullmatch(r"[0-9]+( [0-9]+){0,19}|", e["IDS"]):
               sys.exit("ids must be at most 20 numbers separated by single spaces")
           if not re.fullmatch(r"((master|B|abs|Babs):[0-9]{1,2}(,(master|B|abs|Babs):[0-9]{1,2}){0,39})?", e["VARIANTS"]):
               sys.exit("variants must be at most 40 comma separated variant:order entries (variant master, B, abs or Babs; order 0 to 99)")
+          if e["SAMPLE_CSV"]:
+              if e["SAMPLE_CSV"].startswith("/") or ".." in e["SAMPLE_CSV"].split("/") or not re.fullmatch(r"[A-Za-z0-9._/-]+\.csv", e["SAMPLE_CSV"]):
+                  sys.exit("sample_csv must be a safe repo-relative .csv path")
+          if e["COST_CSV"]:
+              if e["COST_CSV"].startswith("/") or ".." in e["COST_CSV"].split("/") or not re.fullmatch(r"[A-Za-z0-9._/-]+\.csv", e["COST_CSV"]):
+                  sys.exit("cost_csv must be a safe repo-relative .csv path")
+          if e["STRATA"] and not re.fullmatch(r"[A-Za-z0-9_]+(,[A-Za-z0-9_]+)*", e["STRATA"]):
+              sys.exit("strata must be comma separated identifiers")
           shards = list(range(int(e["SHARDS"])))
           if e["ONLY_SHARDS"]:
               if not re.fullmatch(r"[0-9]{1,2}(,[0-9]{1,2})*", e["ONLY_SHARDS"]):
@@ -119,6 +185,11 @@ jobs:
         run: |
           dotnet build benchmarks/MeshMiteredOffsetThingi/MeshMiteredOffsetThingi.csproj -c Release
           { git rev-parse HEAD; nproc; dotnet --version; } > lib_sha.txt
+      - name: Run procedural canaries
+        if: ${{ inputs.run_canary }}
+        run: |
+          set -o pipefail
+          dotnet benchmarks/MeshMiteredOffsetThingi/bin/Release/net10.0/MeshMiteredOffsetThingi.dll --canary | tee canary.jsonl
       - name: Plan and fetch the shard's models (huggingface, outside the repository, never committed)
         env:
           SHARD: ${{ matrix.shard }}
@@ -129,22 +200,33 @@ jobs:
           MODES: ${{ inputs.modes }}
           IDS: ${{ inputs.ids }}
           VARIANTS: ${{ inputs.variants }}
+          SAMPLE_CSV: ${{ inputs.sample_csv }}
+          STRATA: ${{ inputs.strata }}
+          COST_CSV: ${{ inputs.cost_csv }}
         run: |
           S=benchmarks/MeshMiteredOffsetThingi/thingi_offset.py
-          python3 -I $S plan cases.jsonl --count "$COUNT" --max-tris "$MAX_TRIS" --fractions "$FRACTIONS" --modes "$MODES" --ids "$IDS" --variants "$VARIANTS" --shard "$SHARD" --shards "$SHARDS"
+          python3 -I $S plan cases.jsonl --count "$COUNT" --max-tris "$MAX_TRIS" --fractions "$FRACTIONS" --modes "$MODES" --ids "$IDS" --variants "$VARIANTS" --sample-csv "$SAMPLE_CSV" --strata "$STRATA" --cost-csv "$COST_CSV" --shard "$SHARD" --shards "$SHARDS"
           python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
       - name: Run the cases
         env:
           TIMEOUT_S: ${{ inputs.timeout_s }}
+          REPAIR_FIRST: ${{ inputs.repair_first }}
+          EARLY_STOP: ${{ inputs.early_stop }}
         run: |
-          python3 -I benchmarks/MeshMiteredOffsetThingi/thingi_offset.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S"
+          EXTRA=""
+          [ "$REPAIR_FIRST" = "true" ] && EXTRA="--repair-first"
+          STOP=""
+          [ "$EARLY_STOP" = "true" ] && STOP="--early-stop"
+          python3 -I benchmarks/MeshMiteredOffsetThingi/thingi_offset.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --extra="$EXTRA" $STOP
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: rows-${{ matrix.shard }}
           path: |
             rows-${{ matrix.shard }}.jsonl
+            canary.jsonl
             lib_sha.txt
+            cases.jsonl.meta.json
 
   report:
     needs: [plan, measure]

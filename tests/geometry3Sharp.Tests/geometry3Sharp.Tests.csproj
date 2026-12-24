@@ -86,6 +86,7 @@
     <Compile Include="..\..\benchmarks\Meshing2Benchmark\MeshCommand.cs" Link="Meshing2\Candidates\MeshCommand.cs" />
     <Compile Include="..\..\tools\g3cli\TrianglePolyFormat.cs" Link="Meshing2\Candidates\TrianglePolyFormat.cs" />
     <!-- the reader fuzz targets and the mutations their replay test uses (tools/ReaderFuzzPilot, docs/QA.md 2.4) -->
+    <Compile Include="..\..\tools\QuadJudge\QuadJudge.cs" Link="QuadJudge\QuadJudge.cs" />
     <Compile Include="..\..\tools\ReaderFuzzPilot\FuzzTarget.cs" Link="ReaderFuzz\FuzzTarget.cs" />
     <Compile Include="..\..\tools\ReaderFuzzPilot\ReaderTargets.cs" Link="ReaderFuzz\ReaderTargets.cs" />
     <Compile Include="..\..\tools\ReaderFuzzPilot\ReplayMutations.cs" Link="ReaderFuzz\ReplayMutations.cs" />
@@ -177,6 +178,7 @@
     <Compile Include="..\..\demos\LigniteDesktop\MineWater.cs" Link="LigniteDesktop\MineWater.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ScanVolume.cs" Link="LigniteDesktop\ScanVolume.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\GeologySurfaces.cs" Link="LigniteDesktop\GeologySurfaces.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\LayeredTetMesher.cs" Link="LigniteDesktop\LayeredTetMesher.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\SimulationWorker.cs" Link="LigniteDesktop\SimulationWorker.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\SpreaderAgent.cs" Link="LigniteDesktop\SpreaderAgent.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\MachineAvailability.cs" Link="LigniteDesktop\MachineAvailability.cs" />
@@ -192,11 +194,23 @@
     <Compile Include="..\..\demos\LigniteDesktop\MineTimeModel.cs" Link="LigniteDesktop\MineTimeModel.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\BooleanHealthLog.cs" Link="LigniteDesktop\BooleanHealthLog.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\CopernicusDem.cs" Link="LigniteDesktop\CopernicusDem.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\SurfaceTextures.cs" Link="LigniteDesktop\SurfaceTextures.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\SliceOptimizer.cs" Link="LigniteDesktop\SliceOptimizer.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\PitDesign.cs" Link="LigniteDesktop\PitDesign.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\DesignSurface.cs" Link="LigniteDesktop\DesignSurface.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\CutToDesignPlanner.cs" Link="LigniteDesktop\CutToDesignPlanner.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\UltimatePitShell.cs" Link="LigniteDesktop\UltimatePitShell.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\PushbackScheduler.cs" Link="LigniteDesktop\PushbackScheduler.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\MassHaulBalance.cs" Link="LigniteDesktop\MassHaulBalance.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\CorridorAlignment.cs" Link="LigniteDesktop\CorridorAlignment.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\GeologyPartition.cs" Link="LigniteDesktop\GeologyPartition.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\PitOffsetDesign.cs" Link="LigniteDesktop\PitOffsetDesign.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\NrwGroundwaterCalibration.cs" Link="LigniteDesktop\NrwGroundwaterCalibration.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\SurfaceChangeRadar.cs" Link="LigniteDesktop\SurfaceChangeRadar.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ExtractionSequence.cs" Link="LigniteDesktop\ExtractionSequence.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\McpBridgeServer.cs" Link="LigniteDesktop\McpBridgeServer.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\LigniteEvalScorecard.cs" Link="LigniteDesktop\LigniteEvalScorecard.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\EarthworksSlice.cs" Link="LigniteDesktop\EarthworksSlice.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' != 'net10.0' Or '$(UseNuGetG3)' == 'true'">
     <Compile Remove="TerrainDistanceMetricTests.cs" />
@@ -206,18 +220,29 @@
     <Compile Remove="LigniteFlowCausalityTests.cs" />
     <Compile Remove="MinePlanTests.cs" />
     <Compile Remove="PitDesignTests.cs" />
+    <Compile Remove="DesignSurfaceTests.cs" />
+    <Compile Remove="UltimatePitShellTests.cs" />
+    <Compile Remove="PushbackSchedulerTests.cs" />
+    <Compile Remove="MassHaulBalanceTests.cs" />
+    <Compile Remove="CorridorAlignmentTests.cs" />
+    <Compile Remove="GeologyPartitionTests.cs" />
     <Compile Remove="PitOffsetDesignTests.cs" />
     <Compile Remove="PitOffsetRealDataTests.cs" />
+    <Compile Remove="SurfaceChangeRadarTests.cs" />
+    <Compile Remove="LigniteEvalScorecardTests.cs" />
     <Compile Remove="MineWaterTests.cs" />
+    <Compile Remove="NrwGroundwaterCalibrationTests.cs" />
     <Compile Remove="PitLakeTests.cs" />
     <Compile Remove="LigniteLandformArapTests.cs" />
     <Compile Remove="LigniteGeologyVolumeTests.cs" />
+    <Compile Remove="LigniteLayeredTetTests.cs" />
     <Compile Remove="LigniteGeodesicRouteTests.cs" />
     <Compile Remove="ScanVolumeTests.cs" />
     <Compile Remove="MineTimeModelTests.cs" />
     <Compile Remove="MineTimeModelValidationTests.cs" />
     <Compile Remove="BooleanHealthLogTests.cs" />
     <Compile Remove="CopernicusDemTests.cs" />
+    <Compile Remove="LigniteSurfaceTexturesTests.cs" />
     <Compile Remove="DgmGeoTiffImportTests.cs" />
     <Compile Remove="ExactDigTests.cs" />
     <Compile Remove="CutBlockPlanTests.cs" />
@@ -225,6 +250,7 @@
     <Compile Remove="MachineModelLoaderTests.cs" />
     <Compile Remove="SurveyReconciliationTests.cs" />
     <Compile Remove="McpBridgeServerTests.cs" />
+    <Compile Remove="EarthworksSliceTests.cs" />
     <Compile Remove="LigniteStress\**" />
   </ItemGroup>
   <!-- dotnet test -p:UseNuGetG3=true runs the tests against the old NuGet package (1.0.324) -->

@@ -1,4 +1,4 @@
-﻿<Window x:Class="LigniteDesktop.MainWindow"
+<Window x:Class="LigniteDesktop.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:LigniteDesktop"
@@ -152,10 +152,10 @@
                                 <Button x:Name="LanguageToggleBtn" Content="EN | de" Padding="7,2" Margin="4,0,0,0" FontSize="12" Click="LanguageToggle_Click" />
                             </StackPanel>
                         </Grid>
-                        <TextBlock x:Name="HeaderSubtitleText" Text="DirectX 11 Real-Time Sim · 3D Deposit · Conveyor Net" FontSize="12" Foreground="#38BDF8" />
+                        <TextBlock x:Name="HeaderSubtitleText" Text="DirectX 11 Real-Time Sim · Synthetic Geology · Conveyor Net" FontSize="12" Foreground="#38BDF8" />
                         <TextBlock x:Name="McpStatusText" Text="MCP: starting..." FontSize="12" Foreground="#94A3B8" />
                         <TextBlock x:Name="DataCreditText" TextWrapping="Wrap" FontSize="10" Foreground="#64748B"
-                                   Text="Terrain: NRW DGM1 (Geobasis NRW, dl-de/zero-2-0). Epoch comparison (MCP compare_terrain_epoch): Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30. Not endorsed by the provider or any Copernicus body. Simulation output is illustrative and not certified." />
+                                   Text="Terrain: NRW DGM1 (Geobasis NRW, dl-de/zero-2-0). Subsurface coal seam, partings, dip, and fault are synthetic geology; planner comparison against 2025 (E2) is not a real-world mine-plan benchmark. Epoch comparison (MCP compare_terrain_epoch, evaluate_earthworks_slice): Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30. Not endorsed by the provider or any Copernicus body. Simulation output is illustrative and not certified." />
                     </StackPanel>
                 </Border>
 
@@ -211,6 +211,14 @@
                             <ComboBoxItem x:Name="ViewModeItem4" Content="Slope angle classes (6 / 16 / 22 / 35°)" />
                         </ComboBox>
                         <CheckBox x:Name="TerrainAoShadowCheck" Content="Terrain shadows &amp; ambient occlusion" IsChecked="True" Click="VisualOptions_Changed" />
+                        <CheckBox x:Name="TexturesCheck" Content="Aerial photo overlay (NRW DOP)" IsChecked="True" Click="VisualOptions_Changed"
+                                  ToolTip="NRW digital orthophotos (dl-de/zero-2.0) draped on untouched ground. Turn off to view material textures and strata across the entire terrain without the aerial photo." />
+                        <CheckBox x:Name="MaterialsCheck" Content="Material textures (sand, gravel, soil, clay, coal)" IsChecked="True" Click="VisualOptions_Changed"
+                                  ToolTip="Triplanar material textures across all strata, cuts and dumps (works with or without the aerial photo overlay)." />
+                        <CheckBox x:Name="DeriveMaterialsFromOrthoCheck" Content="Derive materials from aerial photo (instead of CC0)" IsChecked="False" Click="MaterialSource_Changed"
+                                  ToolTip="Uses seamless sand, gravel, spoil/soil, clay and coal textures extracted directly from the loaded NRW aerial photos (dl-de/zero-2.0) instead of ambientCG CC0 maps." />
+                        <CheckBox x:Name="ClipOsmCheck" Content="Clip terrain to OSM Hambach outline (+250 m)" IsChecked="True" Click="VisualOptions_Changed"
+                                  ToolTip="Clips the terrain outside OpenStreetMap relation 2606647 (Braunkohle-Tagebau Hambach, ODbL 1.0, © OpenStreetMap contributors) plus a 250 m rim margin." />
                         <CheckBox x:Name="CutAtlasCheck" Content="3D cut faces (UV atlas)" IsChecked="True" Click="VisualOptions_Changed" />
                         <CheckBox x:Name="SubsurfaceCheck" Content="Seam surfaces below the terrain (x-ray view)" Click="Subsurface_Changed" />
                         <CheckBox x:Name="SectionCheck" Content="Vertical section through the deposit" Click="Section_Changed" />
@@ -253,8 +261,8 @@
                 </Expander>
                 <Expander x:Name="AutoExpander" Header="Auto &amp; Semi-Auto Operation (Multi-Bagger &amp; Spreaders)" IsExpanded="True">
                     <StackPanel>
-                        <TextBlock x:Name="AutoExcCountText" Text="Excavators: 3" />
-                        <Slider x:Name="AutoExcCountSlider" Minimum="1" Maximum="4" Value="3" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
+                        <TextBlock x:Name="AutoExcCountText" Text="Excavators: 4" />
+                        <Slider x:Name="AutoExcCountSlider" Minimum="1" Maximum="4" Value="4" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
                         <TextBlock x:Name="AutoSpreaderCountText" Text="Spreaders: 3" />
                         <Slider x:Name="AutoSpreaderCountSlider" Minimum="1" Maximum="3" Value="3" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
                         <TextBlock x:Name="VolumeAlphaLabelText" Text="Planned zone opacity: 10%" />
@@ -265,8 +273,21 @@
                             <Button x:Name="OptimizeCoalBtn" Content="Coal Optimization (Monte Carlo)" Style="{StaticResource PrimaryBtn}" Click="OptimizeCoal_Click" />
                             <Button x:Name="SurveyBtn" Content="Survey reconciliation (plan vs mined)" ToolTip="Exact Boolean of the as-mined ground against the planned strips: over- and under-excavation in m3 per bench" Click="SurveyReconcile_Click" />
                             <Button x:Name="ScanBtn" Content="Scan to surface (simulated drone scan)" ToolTip="Simulates a drone scan of the current ground in UTM coordinates and wraps it: alpha wrap solid, dual contouring, greedy TIN and grid TIN, with the volume against the ground (NON-CERTIFIED)" Click="ScanSurface_Click" />
+                            <Button x:Name="ScanLidarBtn" Content="Scan NRW 3D LiDAR (real tile)" ToolTip="Downloads the real NRW 3dm_l_las laser tile into the local app-data cache, extracts class-2 ground points, and runs all 4 surface reconstruction paths (NON-CERTIFIED)" Click="ScanNrwLidar_Click" />
                             <Button x:Name="AutoStopBtn" Content="Stop" Style="{StaticResource DangerBtn}" Click="AutoStop_Click" />
                             <Button x:Name="ClearZonesBtn" Content="Clear zones" Click="ClearZones_Click" />
+                        </WrapPanel>
+                        <WrapPanel Margin="0,4,0,2" VerticalAlignment="Center">
+                            <CheckBox x:Name="ShowScanCheck" Content="Show 3D LiDAR surface" Foreground="#E2E8F0" Margin="0,0,8,0" VerticalAlignment="Center" Checked="ScanOverlay_Changed" Unchecked="ScanOverlay_Changed" />
+                            <CheckBox x:Name="ScanWireCheck" Content="Wireframe" IsChecked="True" Foreground="#E2E8F0" Margin="0,0,8,0" VerticalAlignment="Center" Checked="ScanOverlay_Changed" Unchecked="ScanOverlay_Changed" />
+                            <ComboBox x:Name="ScanPathCombo" Width="130" SelectedIndex="0" Margin="0,0,6,0" SelectionChanged="ScanPathCombo_Changed">
+                                <ComboBoxItem Content="Dual Contour (dual)" Tag="dual" />
+                                <ComboBoxItem Content="Greedy TIN (greedy)" Tag="greedy" />
+                                <ComboBoxItem Content="Grid TIN (gridtin)" Tag="gridtin" />
+                                <ComboBoxItem Content="Alpha Wrap (wrap)" Tag="wrap" />
+                            </ComboBox>
+                            <Button x:Name="FocusScanBtn" Content="Focus scan" Padding="6,2" Margin="0,0,4,0" Click="FocusScan_Click" />
+                            <Button x:Name="ClearScanBtn" Content="Clear scan" Padding="6,2" Click="ClearScan_Click" />
                         </WrapPanel>
                         <TextBlock x:Name="ZoneInfoText" TextWrapping="Wrap" Text="Zones: Cut 0 pts · Dump 0 pts (set in Interaction Mode)." FontSize="12" Foreground="#94A3B8" />
                         <TextBlock x:Name="AutoStatusText" TextWrapping="Wrap" Text="Auto mode ready (once terrain is loaded)." FontSize="12" Foreground="#38BDF8" />
@@ -518,7 +539,7 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" Margin="0,0,4,0">
                                 <TextBlock x:Name="KSandLabelText" Text="K Sand (m/s)" FontSize="12" Foreground="#94A3B8" />
-                                <TextBox x:Name="DarcyKSandBox" Text="2e-4" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                                <TextBox x:Name="DarcyKSandBox" Text="5e-5" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
                             </StackPanel>
                             <StackPanel Grid.Column="1" Margin="2,0,2,0">
                                 <TextBlock x:Name="KClayLabelText" Text="K Clay (m/s)" FontSize="12" Foreground="#94A3B8" />
@@ -534,9 +555,31 @@
                             <CheckBox x:Name="ShowDrawdownMapCheck" Content="Drawdown map (Darcy)" Checked="DarcyOverlay_Changed" Unchecked="DarcyOverlay_Changed" />
                             <CheckBox x:Name="TransientFaultCheck" Content="Synthetic Erftsprung fault barrier" IsChecked="True" />
                             <CheckBox x:Name="TransientPumpCurveCheck" Content="Pump H-Q curve" IsChecked="True" />
+                            <CheckBox x:Name="MultiStoreyDarcyCheck" Content="Multi-storey stratified mesh (3 clay aquitards)" IsChecked="True" ToolTip="Uses a borehole-calibrated layer-conforming mesh with 3 explicit clay aquitards so shallow perched terraces and deep drained aquifers separate vertically." />
+                            <CheckBox x:Name="Post2030ReboundCheck" Content="Post-2030 rebound (pump ramp-down)" IsChecked="False" ToolTip="When running Solve Transient, starts from the active dewatered steady state and ramps dewatering down to 10% to simulate groundwater recovery." />
+                            <CheckBox x:Name="ShowNrwGaugesCheck" Content="Show NRW gauges (3D pins)" IsChecked="True" Checked="ShowNrwGauges_Changed" Unchecked="ShowNrwGauges_Changed" />
                         </WrapPanel>
+                        <WrapPanel Margin="0,4,0,4">
+                            <Button x:Name="LoadNrwGaugesBtn" Content="Load NRW gauges (OpenHygrisC)" ToolTip="Downloads public NRW groundwater monitoring stations &amp; 2020-2029 water levels (OpenGeodata.NRW, dl-de/zero-2.0) into LocalAppData cache and compares against Darcy." Click="LoadNrwGauges_Click" />
+                            <Button x:Name="OsmWellGalleryBtn" Content="OSM Rim Gallery (20 wells)" ToolTip="Places 20 distributed replacement dewatering wells (~245 Mm3/yr total) along the OSM Hambach pit rim." Click="OsmWellGallery_Click" />
+                            <Button x:Name="RunGwSweepBtn" Content="Run 7-Scenario Sweep" Style="{StaticResource PrimaryBtn}" ToolTip="Runs a 7-scenario sensitivity sweep (K_sand, K_clay, Erftsprung fault barrier, shallow infiltration rim, post-2030 pumping) against real NRW gauges." Click="RunGwSweep_Click" />
+                            <Button x:Name="RunHydroEconBtn" Content="Hydro-Economics (EUR/kWh)" ToolTip="Estimates indicative multi-phase pumping energy (GWh/yr), power cost (0.10-0.20 EUR/kWh), Post-2030 rebound transition, and Rhine lake-filling fee from solved 3D Darcy heads." Click="RunHydroEcon_Click" />
+                            <Button x:Name="RunLakeFillBtn" Content="Coupled Lake Fill (40 yr)" ToolTip="Simulates 40-year Rhine-assisted pit-lake filling with hydrostatic backpressure on submerged pit nodes, after-care dewatering ramp-down, and steep vs resloped 1:4 3D slope stability Fs(t)." Click="RunLakeFill_Click" />
+                            <Button x:Name="RankWellDispatchBtn" Content="Rank Well Dispatch" ToolTip="Single-factorization 3D FEM marginal sensitivity ranking of all active wells by pit-seepage prevented per kWh (Essential vs EPEX-flexible vs Early-retire)." Click="RankWellDispatch_Click" />
+                            <Button x:Name="ApplyCurtailBtn" Content="Curtail Bottom 20% (A/B)" ToolTip="Runs full nonlinear 3D Darcy &amp; slope A/B verification of shutting off the bottom 20% lowest-efficiency wells, reporting net EUR/yr power savings after sump pumping." Click="ApplyCurtail_Click" />
+                            <Button x:Name="RunEpexDispatchBtn" Content="EPEX Tariff Dispatch" ToolTip="Optimizes 24-hour pumping across a German wind+solar EPEX Spot tariff curve (Essential 24/7, Flexible load-shifted out of peak hours, Curtail peak-shaved)." Click="RunEpexDispatch_Click" />
+                            <Button x:Name="RunSulfateTransportBtn" Content="Sulfate Transport (40 yr)" ToolTip="Simulates 40-year sulfate (SO4) and iron (Fe) leaching from spoil dumps into the filling pit lake, Rhine dilution, and indicative lime neutralization cost." Click="RunSulfateTransport_Click" />
+                            <Button x:Name="ImportWellsCsvBtn" Content="Import Wells (CSV)" ToolTip="Imports a well schedule from CSV (UTM32 easting/northing or local X/Y, depth, screens, m3/h)." Click="ImportWellsCsv_Click" />
+                            <Button x:Name="ExportWellsBtn" Content="Export Wells (CSV/.wel)" ToolTip="Exports active wells to both portable CSV and a standard MODFLOW .wel stress-period package." Click="ExportWells_Click" />
+                        </WrapPanel>
+                        <StackPanel x:Name="LakeFillScrubPanel" Visibility="Collapsed" Margin="0,2,0,4">
+                            <TextBlock x:Name="LakeFillScrubLabel" Text="Coupled Lake Fill: Year 0" FontFamily="Consolas" FontSize="11" Foreground="#7DD3FC" />
+                            <Slider x:Name="LakeFillSlider" Minimum="0" Maximum="16" Value="0" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="LakeFillSlider_ValueChanged" />
+                            <CheckBox x:Name="ShowLakeFillBackfillCheck" Content="Show 3D shore backfill (Verkippung)" IsChecked="True" Checked="LakeFillBackfillCheck_Changed" Unchecked="LakeFillBackfillCheck_Changed" />
+                        </StackPanel>
                         <TextBlock x:Name="WaterMetricsText" TextWrapping="Wrap" Text="No water calculation yet." FontFamily="Consolas" FontSize="12" Foreground="#38BDF8" />
                         <TextBlock x:Name="DarcyMetricsText" TextWrapping="Wrap" Text="" FontFamily="Consolas" FontSize="12" Foreground="#7DD3FC" />
+                        <TextBlock x:Name="GwCalibrationText" TextWrapping="Wrap" Text="" FontFamily="Consolas" FontSize="11" Foreground="#A7F3D0" Margin="0,2,0,2" />
                         <TextBlock x:Name="WaterPerWellText" TextWrapping="Wrap" Text="" FontFamily="Consolas" FontSize="12" Foreground="#CBD5E1" />
 
                     </StackPanel>
@@ -621,6 +664,7 @@
                         <Button x:Name="EvaluateLifecycleBtn" Content="Evaluate sequencing, subsidence &amp; pit lake" Style="{StaticResource PrimaryBtn}" Click="EvaluateLifecycle_Click" />
                         <Button x:Name="EvaluateCoupledScheduleBtn" Content="Evaluate coupled hydro-slope schedule" Click="EvaluateCoupledSchedule_Click" Margin="0,4,0,0" />
                         <CheckBox x:Name="ShowPitLakeCheck" Content="Show 3D pit lake surface" Click="LifecycleOverlay_Changed" Margin="0,4,0,2" />
+                        <CheckBox x:Name="ShowPitLakeBackfillCheck" Content="Show shore backfill (Verkippung)" IsChecked="True" Click="LifecycleOverlay_Changed" Margin="0,0,0,2" />
                         <TextBlock x:Name="PitLakeYearLabelText" Text="Pit lake year: 40 yr" FontSize="12" />
                         <Slider x:Name="PitLakeYearSlider" Minimum="0" Maximum="80" Value="40" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="PitLakeYear_Changed" />
                         <CheckBox x:Name="ShowSubsidenceCheck" Content="Show subsidence contour drape" Click="LifecycleOverlay_Changed" />

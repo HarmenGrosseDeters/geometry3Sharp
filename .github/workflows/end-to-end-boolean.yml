@@ -1,0 +1,185 @@
+name: End-to-end boolean on Thingi10K
+
+# Random pairs of Thingi10K models as they are in the file (open, self-intersecting, inside-out, clean): import, repair, boolean, judged by libigl's
+# winding number and not by the library (benchmarks/EndToEndBoolean/README.md). Compared with Manifold directly, Manifold after MeshFix and Manifold after
+# our repair, all as black boxes. Manual only (workflow_dispatch), GitHub-hosted runners only, read-only token, no secrets. The models are fetched
+# from huggingface at run time, never committed; rows hold no geometry. MeshFix is GPL: built and run only, never read or ported (owner 2026-12-11).
+on:
+  workflow_dispatch:
+    inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        default: ''
+      full_reason:
+        description: 'Required above 4 pairs: why a pilot cannot settle the question. docs/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running'
+        default: ''
+      ref:
+        description: 'Ref of the library, the benchmark and the scripts (full SHA)'
+        default: 'master'
+      pairs:
+        description: 'Pairs in the seeded order (each in 3 poses); a prefix does not depend on the number'
+        default: '4'
+      shards:
+        description: 'Number of shards (1 to 16)'
+        default: '1'
+      trace_ids:
+        description: 'Model ids (a,b,c): trace the repair of these models instead of the pairs (use pairs 1, shards 1)'
+        default: ''
+      paths:
+        description: 'Only these paths with commas, eg repair,repair_raw (empty: all, with the black boxes)'
+        default: ''
+      import_only:
+        description: 'true: only check that every triangle of the files is read (against libigl), no booleans'
+        default: 'false'
+      poses:
+        description: 'Only these poses with commas (empty: random,flush,near)'
+        default: ''
+      only:
+        description: 'Only these pair numbers (a,b,c) of the seeded order; pairs must reach them (empty: all)'
+        default: ''
+      source:
+        description: 'thingi10k, objaverse-all (web models, CC-BY and CC0 only, up to 50000 faces, the random list over all metadata shards), objaverse (shard 000-077 only, to repeat published pairs) or gso (Google Scanned Objects)'
+        default: 'thingi10k'
+      timeout_s:
+        description: 'Timeout per path and pair in seconds'
+        default: '120'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  plan:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.m.outputs.shards }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - id: m
+        env:
+          PAIRS: ${{ inputs.pairs }}
+          SHARDS: ${{ inputs.shards }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+          SOURCE: ${{ inputs.source }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+          e = os.environ
+          for name, lo, hi in (("PAIRS", 1, 1000), ("SHARDS", 1, 16), ("TIMEOUT_S", 10, 600)):
+              if not re.fullmatch(r"[0-9]{1,4}", e[name]) or not lo <= int(e[name]) <= hi:
+                  sys.exit(f"{name.lower()} must be {lo} to {hi}")
+          if e["SOURCE"] not in ("thingi10k", "objaverse", "objaverse-all", "gso"):
+              sys.exit("source must be thingi10k, objaverse, objaverse-all or gso")
+          with open(e["GITHUB_OUTPUT"], "a") as f:
+              f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
+          with open(e["GITHUB_ENV"], "a") as f:
+              f.write("G_MODELS=%d\n" % (2 * int(e["PAIRS"])))
+          PY
+      - name: Dispatch guard (question, pilot first, shards, queue; docs/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: end-to-end-boolean
+          G_SHARDS: ${{ inputs.shards }}
+          G_QUESTION: ${{ inputs.question }}
+          G_FULL_REASON: ${{ inputs.full_reason }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I guard/tools/dispatch_guard.py
+
+  measure:
+    needs: plan
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        run: |
+          dotnet build benchmarks/EndToEndBoolean/EndToEndBoolean.csproj -c Release
+          python3 -m pip install -q numpy==2.5.3 manifold3d==4.0.0 libigl==2.6.3 trimesh==5.2.6 scipy==1.18.1
+          { git rev-parse HEAD; nproc; dotnet --version; python3 -m pip list 2>/dev/null | grep -i -E "manifold|igl|numpy"; } | tee lib_sha.txt
+      - name: 'Build MeshFix (a black box: the pinned commit is built as it is and run; nothing of it is read, copied or ported)'
+        run: |
+          git clone -q https://github.com/MarcoAttene/MeshFix-V2.1 "$RUNNER_TEMP/meshfix"
+          git -C "$RUNNER_TEMP/meshfix" checkout -q ac8c0c990555f26cdad31bf712286b85b20af384   # pinned (as repair-fidelity-thingi.yml)
+          cd "$RUNNER_TEMP/meshfix"
+          if [ -f CMakeLists.txt ]; then
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && cmake --build build -j "$(nproc)"
+          else
+            make -j "$(nproc)"
+          fi
+          BIN="$(find . -type f -perm -u+x \( -iname 'meshfix' -o -iname 'MeshFix' \) | head -1)"
+          [ -n "$BIN" ] || { echo "MeshFix binary not found after the build"; exit 1; }
+          echo "MESHFIX_BIN=$RUNNER_TEMP/meshfix/${BIN#./}" >> "$GITHUB_ENV"
+      - name: Canary (procedural cases with a known answer; the run is invalid if it fails)
+        run: python3 benchmarks/EndToEndBoolean/end_to_end.py canary --meshfix "$MESHFIX_BIN"
+      - name: Trace single models
+        if: inputs.trace_ids != ''
+        env:
+          IDS: ${{ inputs.trace_ids }}
+        run: |
+          [[ "$IDS" =~ ^[0-9]+(,[0-9]+)*$ ]] || { echo "trace_ids must be ids with commas"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/data/meshes"
+          python3 benchmarks/EndToEndBoolean/end_to_end.py trace "$RUNNER_TEMP/data" "$IDS"
+      - name: Pairs and models of the shard (huggingface, outside the repository)
+        if: inputs.trace_ids == ''
+        env:
+          PAIRS: ${{ inputs.pairs }}
+          SHARDS: ${{ inputs.shards }}
+          SHARD: ${{ matrix.shard }}
+          SOURCE: ${{ inputs.source }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          [[ "$ONLY" =~ ^([0-9]+(,[0-9]+)*)?$ ]] || { echo "only must be pair numbers with commas"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/data/meshes"
+          MAX=200000; [[ "$SOURCE" == objaverse* ]] && MAX=50000
+          python3 benchmarks/EndToEndBoolean/end_to_end.py plan "$RUNNER_TEMP/data" cases.jsonl --pairs "$PAIRS" --shard "$SHARD" --shards "$SHARDS" --source "$SOURCE" --max-tris "$MAX" --only "$ONLY"
+          python3 benchmarks/EndToEndBoolean/end_to_end.py fetch "$RUNNER_TEMP/data" cases.jsonl
+      - name: Import check
+        if: inputs.import_only == 'true'
+        run: python3 benchmarks/EndToEndBoolean/end_to_end.py import "$RUNNER_TEMP/data" cases.jsonl
+      - name: Run (every row is printed to the log)
+        if: inputs.trace_ids == '' && inputs.import_only != 'true'
+        env:
+          E2E_PATHS: ${{ inputs.paths }}
+          E2E_POSES: ${{ inputs.poses }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+          SHARD: ${{ matrix.shard }}
+        run: python3 benchmarks/EndToEndBoolean/end_to_end.py run "$RUNNER_TEMP/data" cases.jsonl "rows-$SHARD.jsonl" --timeout "$TIMEOUT_S" --meshfix "$MESHFIX_BIN"
+      - name: Summary of the shard
+        if: always() && inputs.trace_ids == '' && inputs.import_only != 'true'
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: python3 benchmarks/EndToEndBoolean/end_to_end.py summary "rows-$SHARD.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rows-${{ matrix.shard }}
+          path: |
+            rows-*.jsonl
+            lib_sha.txt

@@ -629,6 +629,82 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new Vector3d(0.5, 1, 0), m.GetVertex(s1));
         }
 
+        // a box whose wall at x = 0.5 has a fold in its top edge: the vertex there is split in two at one position, and the slit is closed by two triangles on the same three
+        // positions, one in each direction, with a third corner r on the wall that nothing else uses (the crossing at hour 68 of the 78 h record, #2904)
+        static DMesh3 BoxWithAFoldInTheSeamWall(double rz, out Vector3d r)
+        {
+            var m = new DMesh3();
+            int V(double x, double y, double z) => m.AppendVertex(new Vector3d(x, y, z));
+            int a = V(0.5, 0, 0), w = V(0.5, 7.9999, 0), v1 = V(0.5, 8, 0), v2 = V(0.5, 8, 0), y = V(0.5, 8.0001, 0), b = V(0.5, 16, 0), a0 = V(0.5, 0, -10), b0 = V(0.5, 16, -10);
+            int c = V(-15.5, 0, 0), d = V(-15.5, 16, 0), c0 = V(-15.5, 0, -10), d0 = V(-15.5, 16, -10), rv = V(0.5, 8.00004, rz);
+            r = m.GetVertex(rv);
+            foreach (int[] t in new[] {
+                new[]{a0,b0,b}, new[]{a0,b,y}, new[]{a0,y,v1}, new[]{a0,v1,w}, new[]{a0,w,a},     // the wall
+                new[]{c,a,w}, new[]{c,w,v2}, new[]{c,v2,y}, new[]{c,y,b}, new[]{c,b,d},           // the top
+                new[]{v1,v2,w}, new[]{v1,rv,v2}, new[]{v1,y,rv}, new[]{v2,rv,y},                  // the fold
+                new[]{c0,a0,a}, new[]{c0,a,c}, new[]{d0,d,b}, new[]{d0,b,b0}, new[]{c0,c,d}, new[]{c0,d,d0}, new[]{a0,c0,d0}, new[]{a0,d0,b0} })
+                Assert.True(m.AppendTriangle(t[0], t[1], t[2]) >= 0);
+            Assert.True(m.IsClosed());
+            return m;
+        }
+
+        // the repair removes the fold and with it the vertex r, which the neighbour chunk still has: it is put back on the wall's edge, so the chunk is clean and its wall has the same vertices
+        [Theory]
+        [InlineData(-5e-8)]
+        [InlineData(5e-8)]
+        public void AFoldInTheSeamWall_IsRepaired_AndTheWallKeepsItsVertices(double rz)
+        {
+            DMesh3 m = BoxWithAFoldInTheSeamWall(rz, out Vector3d r);
+            var (verts, area2) = ExactDigWorld.SeamFace(m, true, 0.5);
+            Assert.Contains((r.y, r.z), verts);
+            Assert.True(MeshRepairMetrics.SelfIntersectionPairs(m).Count > 0);
+            string why = ExactDigWorld.RepairAndCheck(m, q => q.x == 0.5, new[] { (true, 0.5) }, -10, out _, out _, out long crossings, out _);
+            Assert.Equal("", why);
+            Assert.True(crossings > 0);
+            var (after, area2After) = ExactDigWorld.SeamFace(m, true, 0.5);
+            Assert.Equal(verts, after);
+            Assert.Equal(area2, area2After, 9);
+            Assert.True(m.IsClosed());
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Single(m.VertexIndices(), v => m.GetVertex(v) == r);
+        }
+
+        // the vertex that is put back lifts the edge by 5e-7 m into the tip of a second solid 2e-7 m above it: the result is judged after that step, not before. A tip beside the seam is
+        // moved out of the way; one on the seam plane is fixed, so the crossing stays and the chunk is reported
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AVertexPutBack_IsJudgedAgain(bool tipOnSeam)
+        {
+            DMesh3 m = BoxWithAFoldInTheSeamWall(5e-7, out Vector3d r);
+            int V(double x, double y, double z) => m.AppendVertex(new Vector3d(x, y, z));
+            int tip = tipOnSeam ? V(0.5, r.y + 2e-6, 2e-7) : V(0.5 - 5e-6, r.y, 2e-7), p = V(-2, 7, 3), q = V(-1, 9, 3), o = V(-3, 9, 3);
+            foreach (int[] t in new[] { new[]{p,q,o}, new[]{tip,q,p}, new[]{tip,o,q}, new[]{tip,p,o} }) Assert.True(m.AppendTriangle(t[0], t[1], t[2]) >= 0);
+            Assert.True(m.IsClosed());
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            var before = ExactDigWorld.SeamFace(m, true, 0.5);
+            string why = ExactDigWorld.RepairAndCheck(m, x => x.x == 0.5, new[] { (true, 0.5) }, -10, out _, out _, out _, out _);
+            Assert.Equal(before.verts, ExactDigWorld.SeamFace(m, true, 0.5).verts);
+            if (tipOnSeam) { Assert.Contains("crossing pairs after the rounding", why); return; }
+            Assert.Equal("", why);
+            Assert.Empty(MeshRepairMetrics.SelfIntersectionPairs(m));
+        }
+
+        // a vertex farther from the wall's edge than the seam snap is not put back: the fold stays and the cut falls back as before
+        [Fact]
+        public void RestoreSeamVertices_LeavesAVertexFartherThanTheSnapOut()
+        {
+            DMesh3 m = BoxWithAFoldInTheSeamWall(-5e-8, out Vector3d r);
+            var planes = new[] { (true, 0.5) };
+            var have = ExactDigWorld.SeamFace(m, true, 0.5);
+            Assert.Equal(0, ExactDigWorld.RestoreSeamVertices(m, planes, new[] { have }));      // (nothing lost)
+            var far = new List<(double, double)>(have.verts) { (12.0, 2e-6) };
+            Assert.Equal(0, ExactDigWorld.RestoreSeamVertices(m, planes, new[] { (far, have.area2) }));
+            var near = new List<(double, double)>(have.verts) { (12.0, 5e-7) };
+            Assert.Equal(1, ExactDigWorld.RestoreSeamVertices(m, planes, new[] { (near, have.area2) }));
+            Assert.Contains((12.0, 5e-7), ExactDigWorld.SeamFace(m, true, 0.5).verts);
+        }
+
         [Fact]
         public void GridEditNextToACutSeam_ResyncsTheNeighbour_AndTheNextCutIsClean()
         {
@@ -839,10 +915,10 @@ namespace geometry3Sharp.Tests
                 Spec = spec
             };
 
-            var line0 = new List<Vector2> { new Vector2((float)(285.0 + dx), (float)(470.0 + dy)), new Vector2((float)(285.0 + dx), (float)(620.0 + dy)) };
+            var line0 = new List<Vector2> { new Vector2((float)(295.0 + dx), (float)(470.0 + dy)), new Vector2((float)(295.0 + dx), (float)(620.0 + dy)) };
             var line1 = overlapping
-                ? new List<Vector2> { new Vector2((float)(285.0 + dx), (float)(500.0 + dy)), new Vector2((float)(285.0 + dx), (float)(650.0 + dy)) }
-                : new List<Vector2> { new Vector2((float)(1385.0 + dx), (float)(470.0 + dy)), new Vector2((float)(1385.0 + dx), (float)(620.0 + dy)) };
+                ? new List<Vector2> { new Vector2((float)(295.0 + dx), (float)(500.0 + dy)), new Vector2((float)(295.0 + dx), (float)(650.0 + dy)) }
+                : new List<Vector2> { new Vector2((float)(1395.0 + dx), (float)(470.0 + dy)), new Vector2((float)(1395.0 + dx), (float)(620.0 + dy)) };
 
             var stations0 = MiningPlan.Build(line0, opts).SelectMany(p => p.Stations).ToList();
             var stations1 = MiningPlan.Build(line1, opts).SelectMany(p => p.Stations).ToList();
@@ -868,11 +944,22 @@ namespace geometry3Sharp.Tests
             return coord;
         }
 
+        // Twelve 6 s steps bring both excavators to their first station, then five 1 s steps dig. The bench lines stand close enough to the walls that
+        // these steps remove ground and load the belts, so the comparisons below are not between zeros; each rig asserts that (#1928).
+        const int RigSteps = 17;
+
+        static void StepRig(AutoMineCoordinator coord, DgmTileStore store, ConveyorNetwork net)
+        {
+            for (int step = 0; step < RigSteps; ++step)
+                coord.Step(step < 12 ? 6f : 1f, 0f, store, net, out _);
+        }
+
         static void AssertBitIdenticalExactRun(DgmTileStore serialStore, ConveyorNetwork serialNet, DgmTileStore parallelStore, ConveyorNetwork parallelNet)
         {
             Assert.Equal(MinePlan.TerrainRefOf(serialStore).Id, MinePlan.TerrainRefOf(parallelStore).Id);
             Assert.Equal(serialStore.DigLog.Count, parallelStore.DigLog.Count);
             Assert.True(serialStore.DigLog.Count >= 4, $"Expected multiple exact cuts, got {serialStore.DigLog.Count}.");
+            Assert.True(serialStore.ExcavatedM3 > 50.0 && serialNet.TotalEnqueuedBankM3 > 50.0, $"Expected ground on the belts, got {serialStore.ExcavatedM3} m3.");
             Assert.Equal(serialStore.ExactCuts, parallelStore.ExactCuts);
             Assert.Equal(serialStore.RefusedCuts, parallelStore.RefusedCuts);
             Assert.Equal(serialStore.FallbackCuts, parallelStore.FallbackCuts);
@@ -919,9 +1006,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(BitConverter.DoubleToInt64Bits(serialNet.QueuedBankM3), BitConverter.DoubleToInt64Bits(parallelNet.QueuedBankM3));
         }
 
-        // Slow: 5.2 s alone (exact-dig rigs of 15 steps) (#1928)
         [Fact]
-        [Trait("Category", "Slow")]
         public void ParallelExcavatorCuts_DisjointChunkSets_AreBitIdenticalToSerial_AndExerciseParallelBatches()
         {
             var baseTerrain = BuildTwoBenchExactPit(overlapping: false);
@@ -933,10 +1018,8 @@ namespace geometry3Sharp.Tests
             var coordSerial = StartTwoExcavatorExactRig(storeSerial, netSerial, parallelCuts: false, overlapping: false);
             var coordParallel = StartTwoExcavatorExactRig(storeParallel, netParallel, parallelCuts: true, overlapping: false);
 
-            for (int step = 0; step < 30; ++step) {
-                coordSerial.Step(6f, 0f, storeSerial, netSerial, out _);
-                coordParallel.Step(6f, 0f, storeParallel, netParallel, out _);
-            }
+            StepRig(coordSerial, storeSerial, netSerial);
+            StepRig(coordParallel, storeParallel, netParallel);
 
             Assert.Equal(0, coordSerial.ParallelCutBatches);
             Assert.True(coordParallel.ParallelCutBatches > 0, "Expected disjoint excavators to run parallel cut batches.");
@@ -1031,9 +1114,7 @@ namespace geometry3Sharp.Tests
             // (ChunksResynced), the prepared cut did not, so it must not be used
             => SpeculativeCutCase(st => st.CarveSector(567.5, 500.5, 0.0, Math.PI, Math.PI, 0.0, 1.2, 44.0, 30.0, 100.0, out _), expectUsed: false);
 
-        // Slow: about 5 s alone (exact-dig rigs of 15 steps) (#1928)
         [Fact]
-        [Trait("Category", "Slow")]
         public void ParallelExcavatorCuts_OverlappingChunkSets_FallBackToSerial_AndStayBitIdentical()
         {
             var baseTerrain = BuildTwoBenchExactPit(overlapping: true);
@@ -1045,10 +1126,8 @@ namespace geometry3Sharp.Tests
             var coordSerial = StartTwoExcavatorExactRig(storeSerial, netSerial, parallelCuts: false, overlapping: true);
             var coordParallel = StartTwoExcavatorExactRig(storeParallel, netParallel, parallelCuts: true, overlapping: true);
 
-            for (int step = 0; step < 20; ++step) {
-                coordSerial.Step(6f, 0f, storeSerial, netSerial, out _);
-                coordParallel.Step(6f, 0f, storeParallel, netParallel, out _);
-            }
+            StepRig(coordSerial, storeSerial, netSerial);
+            StepRig(coordParallel, storeParallel, netParallel);
 
             Assert.True(coordParallel.SerialOverlapFallbacks > 0,
                 "Overlapping excavator chunk envelopes must trigger serial overlap fallback.");
@@ -1056,9 +1135,7 @@ namespace geometry3Sharp.Tests
             AssertBitIdenticalExactRun(storeSerial, netSerial, storeParallel, netParallel);
         }
 
-        // Slow: 4-5 s alone (repeated exact-dig runs) (#1928)
         [Fact]
-        [Trait("Category", "Slow")]
         public void ParallelExcavatorCuts_RepeatedRuns_And_Reuse_AreDeterministic()
         {
             var baseTerrain = BuildTwoBenchExactPit(overlapping: false);
@@ -1068,8 +1145,7 @@ namespace geometry3Sharp.Tests
             var netB = new ConveyorNetwork();
 
             var coord = StartTwoExcavatorExactRig(storeA, netA, parallelCuts: true, overlapping: false);
-            for (int step = 0; step < 15; ++step)
-                coord.Step(6f, 0f, storeA, netA, out _);
+            StepRig(coord, storeA, netA);
             long batchesA = coord.ParallelCutBatches;
             Assert.True(batchesA > 0);
 
@@ -1081,23 +1157,20 @@ namespace geometry3Sharp.Tests
                 CutDepth = 6f, HighWindow = 28f, DeepWindow = 0f, SweepTotalDeg = 70f, BatterDeg = 42f,
                 Terraces = 0, TopDown = true, BothDirections = true, Spec = spec
             };
-            var line0 = new List<Vector2> { new Vector2(285f, 470f), new Vector2(285f, 620f) };
-            var line1 = new List<Vector2> { new Vector2(1385f, 470f), new Vector2(1385f, 620f) };
+            var line0 = new List<Vector2> { new Vector2(295f, 470f), new Vector2(295f, 620f) };
+            var line1 = new List<Vector2> { new Vector2(1395f, 470f), new Vector2(1395f, 620f) };
             var optResult = new OptimizationResult { Summary = "Reuse check" };
             optResult.SelectedBenches.Add(new BenchCandidatePlan { BenchLine = line0, Stations = MiningPlan.Build(line0, opts).SelectMany(p => p.Stations).ToList(), Options = opts });
             optResult.SelectedBenches.Add(new BenchCandidatePlan { BenchLine = line1, Stations = MiningPlan.Build(line1, opts).SelectMany(p => p.Stations).ToList(), Options = opts });
             coord.StartOptimized(storeB, netB, optResult, spreaderCount: 1, dumpZone: null);
             Assert.Equal(0, coord.ParallelCutBatches);
-            for (int step = 0; step < 15; ++step)
-                coord.Step(6f, 0f, storeB, netB, out _);
+            StepRig(coord, storeB, netB);
 
             Assert.Equal(batchesA, coord.ParallelCutBatches);
             AssertBitIdenticalExactRun(storeA, netA, storeB, netB);
         }
 
-        // Slow: 6.4 s alone (three exact-dig rigs of 15 steps) (#1928)
         [Fact]
-        [Trait("Category", "Slow")]
         public void ParallelExcavatorCuts_ChunkAlignedTranslation_ProducesMatchingExcavationAndSerialBitIdentity()
         {
             // Shift both benches by an exact multiple of ChunkCells (64 m, 96 m) so the discrete chunk grid stays aligned.
@@ -1116,11 +1189,9 @@ namespace geometry3Sharp.Tests
             var coordShiftedSerial = StartTwoExcavatorExactRig(storeShiftedSerial, netShiftedSerial, parallelCuts: false, dx: shiftX, dy: shiftY, overlapping: false);
             var coordShiftedParallel = StartTwoExcavatorExactRig(storeShiftedParallel, netShiftedParallel, parallelCuts: true, dx: shiftX, dy: shiftY, overlapping: false);
 
-            for (int step = 0; step < 15; ++step) {
-                coordOrig.Step(6f, 0f, storeOrig, netOrig, out _);
-                coordShiftedSerial.Step(6f, 0f, storeShiftedSerial, netShiftedSerial, out _);
-                coordShiftedParallel.Step(6f, 0f, storeShiftedParallel, netShiftedParallel, out _);
-            }
+            StepRig(coordOrig, storeOrig, netOrig);
+            StepRig(coordShiftedSerial, storeShiftedSerial, netShiftedSerial);
+            StepRig(coordShiftedParallel, storeShiftedParallel, netShiftedParallel);
 
             Assert.True(coordShiftedParallel.ParallelCutBatches > 0);
             AssertBitIdenticalExactRun(storeShiftedSerial, netShiftedSerial, storeShiftedParallel, netShiftedParallel);

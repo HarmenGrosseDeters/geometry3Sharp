@@ -56,6 +56,36 @@ namespace gs
         internal double BoundarySlideLimit = 0;
         /// <summary> boundary moves only in the tangent plane of the vertex's boundary fan; false: any direction (still within the limit) </summary>
         internal bool TangentOnly = false;
+        /// <summary>
+        /// if set, a moved boundary triangle has to lie within EnvelopeDistance of this mesh (TriangleDeviationBounds.IsWithin, as Reducer.MaxDeviation); then InputTree
+        /// may be null: the boundary is the input surface itself, and may move within the tolerance
+        /// </summary>
+        internal DMeshAABBTree3 EnvelopeTree;
+        internal TriangleDeviationBounds EnvelopeBounds;
+        internal double EnvelopeDistance;
+        bool slides { get { return (InputTree != null || EnvelopeTree != null) && BoundarySlideLimit > 0; } }
+        /// <summary>
+        /// (#3297 prototype) without InputTree: a bad tet that nothing else improves gets a point on one of its boundary edges or faces
+        /// (in place) or at its barycenter, with a cavity grown while the worst new tet improves
+        /// </summary>
+        internal bool InPlaneInsertion = false;
+        /// <summary>
+        /// (#3297 prototype) once at most 1 % of the tets are below this smallest dihedral angle, no more points are added; flips, moves and
+        /// contractions, which do not add tets for good, go on. 0 = off
+        /// </summary>
+        internal double StopAtFirstPercentile = 0;
+        /// <summary>
+        /// above 0, with StopAtFirstPercentile: as StallStopPasses, but only from the pass on that finds that target reached. A mesh that misses it goes on, so
+        /// the stop never costs the target, only small gains above it
+        /// </summary>
+        internal int StallStopAtTarget = 0;
+        /// <summary>
+        /// (#3297) no more points are added once this many more were added than contracted away: a mesh that does not converge otherwise grows without end.
+        /// Counted, not timed. 0 = no limit
+        /// </summary>
+        internal long MaxAddedPoints = 0;
+        bool growthOff;
+        internal readonly long[] Census = new long[6];   // tried / kept: boundary edge, boundary face, interior
 
         internal TetMeshImprover(TetMesh3 m)
         {
@@ -183,12 +213,36 @@ namespace gs
             if (ExactPredicates.Orient3d(a, b, c, d) <= 0) return -1;
             // outward facet normals; dihedral at the edge of facets i, j is pi - angle(n_i, n_j)
             Vector3d n0 = (c - b).Cross(d - b), n1 = (d - a).Cross(c - a), n2 = (b - a).Cross(d - a), n3 = (c - a).Cross(b - a);
+            double y0 = n0.Cross(n1).Length, x0 = n0.Dot(n1), y1 = n0.Cross(n2).Length, x1 = n0.Dot(n2), y2 = n0.Cross(n3).Length, x2 = n0.Dot(n3);
+            double y3 = n1.Cross(n2).Length, x3 = n1.Dot(n2), y4 = n1.Cross(n3).Length, x4 = n1.Dot(n3), y5 = n2.Cross(n3).Length, x5 = n2.Dot(n3);
+            // the arc tangents take most of the time and only the smallest dihedral, the largest angle (y, x) between two normals, counts:
+            // the others are left out if they are clearly behind it (see clearly_behind), so the result is that of all six, bit for bit
+            double y = y0, x = x0;
+            if (y1 * x > y * x1) { y = y1; x = x1; }
+            if (y2 * x > y * x2) { y = y2; x = x2; }
+            if (y3 * x > y * x3) { y = y3; x = x3; }
+            if (y4 * x > y * x4) { y = y4; x = x4; }
+            if (y5 * x > y * x5) { y = y5; x = x5; }
             double mn = 180;
-            mn = Math.Min(mn, dih(n0, n1)); mn = Math.Min(mn, dih(n0, n2)); mn = Math.Min(mn, dih(n0, n3));
-            mn = Math.Min(mn, dih(n1, n2)); mn = Math.Min(mn, dih(n1, n3)); mn = Math.Min(mn, dih(n2, n3));
+            if (!clearly_behind(y0, x0, y, x)) mn = Math.Min(mn, dih(y0, x0));
+            if (!clearly_behind(y1, x1, y, x)) mn = Math.Min(mn, dih(y1, x1));
+            if (!clearly_behind(y2, x2, y, x)) mn = Math.Min(mn, dih(y2, x2));
+            if (!clearly_behind(y3, x3, y, x)) mn = Math.Min(mn, dih(y3, x3));
+            if (!clearly_behind(y4, x4, y, x)) mn = Math.Min(mn, dih(y4, x4));
+            if (!clearly_behind(y5, x5, y, x)) mn = Math.Min(mn, dih(y5, x5));
             return mn;
         }
-        static double dih(Vector3d ni, Vector3d nj) { return 180 - Math.Atan2(ni.Cross(nj).Length, ni.Dot(nj)) * (180 / Math.PI); }
+
+        // the angle of (yi, xi), yi >= 0, is smaller than that of (y, x) by more than 1e-12: y * xi - yi * x is the sine of the difference
+        // times both lengths. Math.Atan2 is off by far less than that, so it cannot return the larger value for (yi, xi). False (then
+        // the arc tangent decides) also for NaN, overflow and products near the underflow, and for (y, x) itself
+        internal static bool clearly_behind(double yi, double xi, double y, double x)
+        {
+            return y * xi - yi * x > 1e-12 * ((y + Math.Abs(x)) * (yi + Math.Abs(xi))) + 1e-290;
+        }
+
+        static double dih(Vector3d ni, Vector3d nj) { return dih(ni.Cross(nj).Length, ni.Dot(nj)); }
+        static double dih(double y, double x) { return 180 - Math.Atan2(y, x) * (180 / Math.PI); }
 
         // an exactly non-positive tet in the objective's scale (valid tets reach below -1 there: TargetDegrees + MaxDihedralDegrees - 180)
         const double InvalidObjective = -1e9;
@@ -256,19 +310,19 @@ namespace gs
             Counts.Clear();
             foreach (string k in new[] { "edge_removals", "face_removals", "smooth_moves", "boundary_moves", "boundary_refused_input", "boundary_refused_self", "passes", "contractions", "insertions", "split_refused_input" })
                 Counts[k] = 0;
-            visits = 0; visitCapSpent = false;
+            visits = 0; visitCapSpent = false; growthOff = false;
         }
 
         /// <summary> improves the mesh; Counts and the visit budget (MaxVisits) are those of this Run (a second Run continues on the improved mesh) </summary>
         internal void Run()
         {
-            reset_counts();
+            reset_counts(); visitFailed = new VisitEntry[0];       // (a setting may have changed since the last Run)
             if (objective_on() && MaxDihedralStaged) {
                 double g = MaxDihedralDegrees;
                 MaxDihedralDegrees = 0;
                 try { run_phase(); }
                 finally { MaxDihedralDegrees = g; }
-                splitFailed.Clear();      // a failed split of the first phase says nothing about the objective's
+                splitFailed.Clear(); slideFailed.Clear(); visitFailed = new VisitEntry[0];      // a failed split of the first phase says nothing about the objective's
             }
             if (!visitCapSpent) run_phase();
             classify_left();
@@ -378,7 +432,7 @@ namespace gs
                     if (x >= posCount0 || savedVerts.ContainsKey(x)) continue;
                     List<int> oldVf = null;
                     for (int i = 0; i < vfacesSnap.Count; ++i) if (vfacesSnap[i].Item1 == x) { oldVf = vfacesSnap[i].Item2; break; }
-                    savedVerts[x] = new VertBackup { pos = imp.pos[x], ver = oldVer, vtets = oldVtets, vfaces = oldVf ?? new List<int>(imp.vfaces[x]) };
+                    savedVerts[x] = new VertBackup { pos = imp.pos[x], ver = oldVer, vtets = new List<int>(oldVtets), vfaces = new List<int>(oldVf ?? imp.vfaces[x]) };
                 }
                 foreach (var (f, oldFace) in faceLog) if (f < bfaceCount0 && !savedBfaces.ContainsKey(f)) savedBfaces[f] = oldFace;
                 foreach (var (id, t, added, fromFree) in splitTetLog) {
@@ -564,6 +618,9 @@ namespace gs
             return seeds;
         }
 
+        /// <summary> (tests) called with true before a compound trial and with false after its rollback </summary>
+        internal Action<bool> CompoundTrialForTest;
+
         bool try_compound_tet(int id, ref long attempts)
         {
             Index4i t = tets[id];
@@ -574,6 +631,7 @@ namespace gs
                 if (CancelF() || visitCapSpent) break;
                 if (MaxVisits > 0 && visits >= MaxVisits) { Counts["work_cap_reached"] = 1; visitCapSpent = true; break; }
                 visits++;
+                CompoundTrialForTest?.Invoke(true);
                 var journal = new CompoundJournal(this);
                 compoundJournal = journal; ignoreSplitFailed = true;
                 bool seeded;
@@ -589,6 +647,7 @@ namespace gs
                     local_hill_climb(localVerts, RescueCompoundLocalPasses);
                     if (!CancelF() && compound_improved(journal)) return true;
                     rollback_journal(journal);
+                    CompoundTrialForTest?.Invoke(false);
                 } finally { compoundJournal = null; ignoreSplitFailed = false; }
             }
             return false;
@@ -701,22 +760,34 @@ namespace gs
         /// every change of a position or of a tet bumps the versions of its vertices), so a pass costs the operations on the bad tets and an
         /// integer comparison per other tet. The output is the same bit for bit. The cache takes about 64 bytes per tet id and does not shrink
         /// within a run (the ids of removed tets are reused).
+        /// It also turns off what else only saves work and must not change the output: the memory of failed visits (visitFailed), the early end of a
+        /// split's scan, the bound of the edge removal's table, and a contraction's quality check before its link condition.
         /// </summary>
         internal bool ReferenceHillClimb = false;
         /// <summary> (diagnosis) qualities the scans computed / took from the cache </summary>
         internal long ScanQualityComputed, ScanQualityCached;
         struct QualityEntry { public bool Valid; public Index4i Tet, Vers; public double Q, Target, MaxDih; }
         QualityEntry[] qualityCache = new QualityEntry[0];
-        // only for the scans (guardFloor is off there: the guard changes the value)
+        // the quality of a tet of the mesh as it stands between two operations, where the versions tell every change. Not while an operation
+        // is under way that may be undone: undoing sets the versions back, and the next one would count up to the same numbers
+        double star_quality(int id) { return ReferenceHillClimb || tetLog != null || guardFloor != double.NegativeInfinity ? quality(id) : cached_quality(id, out _); }
+        // only for the scans and star_quality (guardFloor is off there: the guard changes the value)
         double scan_quality(int id)
         {
             if (ReferenceHillClimb) { ScanQualityComputed++; return quality(id); }
+            double q = cached_quality(id, out bool cached);
+            if (cached) ScanQualityCached++; else ScanQualityComputed++;
+            return q;
+        }
+        double cached_quality(int id, out bool cached)
+        {
+            cached = true;
             Index4i t = tets[id];
             var vers = new Index4i(ver_of(t.a), ver_of(t.b), ver_of(t.c), ver_of(t.d));
             if (id >= qualityCache.Length) Array.Resize(ref qualityCache, Math.Max(tets.Count, Math.Max(id + 1, 2 * qualityCache.Length)));
             ref QualityEntry e = ref qualityCache[id];
-            if (e.Valid && e.Tet == t && e.Vers == vers && e.Target == TargetDegrees && e.MaxDih.Equals(MaxDihedralDegrees)) { ScanQualityCached++; return e.Q; }
-            ScanQualityComputed++;
+            if (e.Valid && e.Tet == t && e.Vers == vers && e.Target == TargetDegrees && e.MaxDih.Equals(MaxDihedralDegrees)) return e.Q;
+            cached = false;
             double q = quality(id);
             e = new QualityEntry { Valid = true, Tet = t, Vers = vers, Q = q, Target = TargetDegrees, MaxDih = MaxDihedralDegrees };
             return q;
@@ -759,7 +830,7 @@ namespace gs
 
         void hill_climb(int maxPasses)
         {
-            StallRule stall = StallStopPasses > 0 ? new StallRule(StallStopPasses, StallMinDrop, StallMinWorstGain) : null;
+            StallRule stall = StallStopPasses > 0 ? new StallRule(StallStopPasses, StallMinDrop, StallMinWorstGain) : null, atTarget = null;
             for (int pass = 0; pass < maxPasses && !CancelF(); ++pass) {
                 Counts["passes"]++;
                 long before = Counts["edge_removals"] + Counts["face_removals"] + Counts["smooth_moves"] + Counts["boundary_moves"] + ins_count();
@@ -769,7 +840,16 @@ namespace gs
                 for (int id = 0; id < tets.Count; ++id)
                     if (alive[id]) { nAlive++; double q = scan_quality(id); if (q < TargetDegrees) bad.Add((q, id)); }
                 bad.Sort();
-                if (stall != null && stall.Observe(bad.Count, bad.Count > 0 ? bad[0].q : double.MaxValue)) {
+                if (StopAtFirstPercentile > 0) {
+                    int below = 0;
+                    while (below < bad.Count && bad[below].q < StopAtFirstPercentile) ++below;
+                    if (below <= (nAlive - 1) / 100) {
+                        growthOff = true; Counts["target_reached"] = 1;
+                        if (StallStopAtTarget > 0 && atTarget == null) atTarget = new StallRule(StallStopAtTarget, StallMinDrop, StallMinWorstGain);
+                    } else atTarget = null;
+                }
+                double worstNow = bad.Count > 0 ? bad[0].q : double.MaxValue;
+                if (stall != null && stall.Observe(bad.Count, worstNow) || atTarget != null && atTarget.Observe(bad.Count, worstNow)) {
                     Counts["stall_stop"] = (Counts.TryGetValue("stall_stop", out long ss) ? ss : 0) + 1;
                     break;          // (the pass that judges is counted in Counts["passes"], and does not run its operations)
                 }
@@ -783,16 +863,19 @@ namespace gs
                 }
                 foreach (var (q0, id) in bad) {
                     if (CancelF()) break;
-                    if (!alive[id] || quality(id) >= TargetDegrees) continue;
+                    if (!alive[id] || star_quality(id) >= TargetDegrees) continue;
                     // the work cap (opt-in): when the budget is spent, the improvement ends (the worst tets are visited first in each pass)
                     if (MaxVisits > 0 && visits >= MaxVisits) { Counts["work_cap_reached"] = 1; visitCapSpent = true; break; }
                     visits++;
                     improve(id);
+                    if (MaxAddedPoints > 0 && !growthOff && added_points() >= MaxAddedPoints) { growthOff = true; Counts["growth_limit_reached"] = 1; }
                 }
                 if (visitCapSpent) break;
                 if (Counts["edge_removals"] + Counts["face_removals"] + Counts["smooth_moves"] + Counts["boundary_moves"] + ins_count() == before) break;
             }
         }
+
+        long added_points() { return (Counts.TryGetValue("insertions", out long a) ? a : 0) - (Counts.TryGetValue("contractions", out long b) ? b : 0); }
 
         long ins_count() { return (Counts.TryGetValue("insertions", out long a) ? a : 0) + (Counts.TryGetValue("contractions", out long b) ? b : 0); }
 
@@ -829,7 +912,7 @@ namespace gs
         {
             var bedges = new HashSet<(int, int)>();
             foreach (Index3i f in bfaces) for (int j = 0; j < 3; ++j) { int a = f[j], b = f[(j + 1) % 3]; bedges.Add(a < b ? (a, b) : (b, a)); }
-            if (InputTree != null && BoundarySlideLimit > 0 && cell == 0) build_grid();
+            if (slides && cell == 0) build_grid();
             dry = true;
             var snapshot = new Dictionary<string, long>(Counts);
             var add = new Dictionary<string, long>();
@@ -886,7 +969,7 @@ namespace gs
                     if (!boundaryVertex[v]) {
                         if (try_smooth(v)) { can = true; why.Add("S+"); continue; }
                         why.Add("Si"); inc("diag_smooth_interior_not_better");
-                    } else if (InputTree != null && BoundarySlideLimit > 0) {
+                    } else if (slides) {
                         if (try_smooth_boundary(v)) { can = true; why.Add("B+"); continue; }
                         why.Add("B:" + lastBoundary); inc("diag_boundary_" + lastBoundary);
                     }
@@ -934,7 +1017,7 @@ namespace gs
         /// <summary> (tests) the split point of an edge instead of its midpoint, to reach the exact checks that guard the rounding </summary>
         internal Func<Vector3d, Vector3d, Vector3d> SplitPointForTest;
         /// <summary> (tests) the split of edge (a, b) as the improvement would try it </summary>
-        internal bool TrySplit(int a, int b) { if (InputTree != null && BoundarySlideLimit > 0 && cell == 0) build_grid(); return try_split(a, b); }
+        internal bool TrySplit(int a, int b) { if (slides && cell == 0) build_grid(); return try_split(a, b); }
         /// <summary> (tests) the contraction of u into w as the improvement would try it </summary>
         internal bool TryContract(int u, int w) { return try_contract(u, w); }
         /// <summary> (tests) the link condition of edge (u, w) for an interior u </summary>
@@ -961,8 +1044,8 @@ namespace gs
             foreach (var bf in bfs) sb.Append(bf.Item1).Append(',').Append(bf.Item2).Append(',').Append(bf.Item3).Append(';');
             return sb.ToString();
         }
-        /// <summary> (tests) full rollback state including lazy boundary grid, ver, slideMargin, sorted splitFailed memo, and guardTrips </summary>
-        internal string FullRollbackStateForTest()
+        /// <summary> (tests) full rollback state including lazy boundary grid, ver, slideMargin, sorted splitFailed and slideFailed memos, visitFailed (withVisits), and guardTrips </summary>
+        internal string FullRollbackStateForTest(bool withVisits = false)
         {
             var sb = new System.Text.StringBuilder(StateForTest());
             sb.Append("#C:").Append(BitConverter.DoubleToInt64Bits(cell)).Append("#BIG:").Append(string.Join(",", bigFaces));
@@ -979,6 +1062,10 @@ namespace gs
             sf.Sort();
             sb.Append("#SF:");
             foreach (var e in sf) sb.Append(e.a).Append(',').Append(e.b).Append(',').Append(e.c).Append(',').Append(e.d).Append('=').Append(e.sig).Append(';');
+            var failedSlides = new List<int>(slideFailed.Keys); failedSlides.Sort();
+            sb.Append("#SL:");
+            foreach (int v in failedSlides) sb.Append(v).Append('=').Append(slideFailed[v]).Append(';');
+            if (withVisits) for (int i = 0; i < visitFailed.Length; ++i) if (visitFailed[i].Valid) sb.Append(i).Append('=').Append(visitFailed[i].Tet).Append(':').Append(visitFailed[i].Sig).Append(';');
             sb.Append("#GT:").Append(guardTrips);
             return sb.ToString();
         }
@@ -987,32 +1074,74 @@ namespace gs
         /// <summary> (tests) the neighbours of v </summary>
         internal SortedSet<int> Neighbours(int v) { var r = new SortedSet<int>(); foreach (int id in vtets[v]) { Index4i t = tets[id]; for (int i = 0; i < 4; ++i) if (t[i] != v) r.Add(t[i]); } return r; }
 
+        // the tets whose edge removals, face removals, contractions and interior moves all failed at the last visit, with the state of the stars of
+        // their four vertices. These operations look at nothing else, so with the same stars they fail again and are left out. (Splits have
+        // splitFailed, moves of boundary vertices slideFailed: they look further)
+        struct VisitEntry { public bool Valid, ActiveSet; public Index4i Tet; public long Sig; }
+        VisitEntry[] visitFailed = new VisitEntry[0];
+        /// <summary> (tests) visits that left out the operations known to fail </summary>
+        internal long VisitsSkipped;
+
         void improve(int id)
         {
             Index4i t = tets[id];
+            // off in a trial that may be undone (see slideFailed), and for the objective, whose failed operations count in Counts
+            bool memo = !ReferenceHillClimb && compoundJournal == null && !objective_on();
+            long sig = memo ? ring_signature(t) : 0;
+            bool known = memo && id < visitFailed.Length && visitFailed[id].Valid && visitFailed[id].Tet == t && visitFailed[id].Sig == sig && visitFailed[id].ActiveSet == ActiveSet;
+            if (known) VisitsSkipped++;
             // edges, face removals, contractions, splits, then smoothing of its interior vertices and moves of its boundary vertices
-            for (int i = 0; i < 4; ++i)
+            for (int i = 0; i < 4 && !known; ++i)
                 for (int j = i + 1; j < 4; ++j)
                     if (alive[id] && tets[id] == t && try_edge_removal(t[i], t[j])) return;
-            for (int i = 0; i < 4; ++i)
+            for (int i = 0; i < 4 && !known; ++i)
                 if (alive[id] && tets[id] == t && try_face_removal(id, i)) return;
-            if (Contraction && alive[id] && tets[id] == t && try_contract_tet(id)) return;
-            if (Insertion && alive[id] && tets[id] == t && try_split_tet(id)) return;
-            for (int i = 0; i < 4; ++i)
+            if (!known && Contraction && alive[id] && tets[id] == t && try_contract_tet(id)) return;
+            if (Insertion && !growthOff && alive[id] && tets[id] == t && try_split_tet(id)) return;
+            for (int i = 0; i < 4 && !known; ++i)
                 if (alive[id] && tets[id] == t && !boundaryVertex[t[i]] && try_smooth(t[i])) return;
-            if (InputTree != null && BoundarySlideLimit > 0)
+            if (memo && !known) {
+                if (id >= visitFailed.Length) Array.Resize(ref visitFailed, Math.Max(tets.Count, 2 * visitFailed.Length));
+                visitFailed[id] = new VisitEntry { Valid = true, Tet = t, Sig = sig, ActiveSet = ActiveSet };
+            }
+            if (slides)
                 for (int i = 0; i < 4; ++i)
                     if (alive[id] && tets[id] == t && boundaryVertex[t[i]] && try_smooth_boundary(t[i])) return;
         }
 
         // ---- boundary smoothing ----
 
+        // with an envelope: the vertices whose last move failed, with the state of their star. The same star fails again (its quality, the tried places and the
+        // envelope depend on nothing else), so it is not tried twice; a move refused by another boundary triangle is, since that one may have moved
+        readonly Dictionary<int, long> slideFailed = new Dictionary<int, long>();
+        long star_signature(int v)
+        {
+            long h = 17;
+            foreach (int id in vtets[v]) { Index4i q = tets[id]; for (int k = 0; k < 4; ++k) h = h * 31 + ((long)q[k] << 20) + ver_of(q[k]); }
+            return h;
+        }
+        /// <summary> (tests) moves that were not tried again </summary>
+        internal long SlidesSkipped;
+        internal bool SlideMemo = true;
+
         bool try_smooth_boundary(int v)
+        {
+            // (in a trial that may be undone the memory is off: the undo takes the version counts back, and a later star could look like one of the trial)
+            if (EnvelopeTree == null || !SlideMemo || compoundJournal != null || tetLog != null) return try_smooth_boundary_core(v);
+            long sig = star_signature(v);
+            if (slideFailed.TryGetValue(v, out long s0) && s0 == sig) { SlidesSkipped++; return false; }
+            long self = Counts["boundary_refused_self"];
+            if (try_smooth_boundary_core(v)) return true;
+            if (Counts["boundary_refused_self"] == self) slideFailed[v] = sig;
+            return false;
+        }
+
+        bool try_smooth_boundary_core(int v)
         {
             if (cell == 0) build_grid();
             List<int> star = vtets[v];
             double old = 180; int worst = -1;
-            foreach (int id in star) { double q = quality(id); if (q < old) { old = q; worst = id; } }
+            foreach (int id in star) { double q = star_quality(id); if (q < old) { old = q; worst = id; } }
             double gf = guard_floor(star);
             lastBoundary = "no_star";
             if (worst < 0) return false;
@@ -1099,6 +1228,10 @@ namespace gs
                 Vector3d a = pos[t[(j + 1) % 3]], b = pos[t[(j + 2) % 3]];
                 if (TetTouchesInput(p0, p, a, b)) { Counts["boundary_refused_input"]++; return false; }
             }
+            if (EnvelopeTree != null) foreach (int f in vfaces[v]) {
+                Index3i t = bfaces[f];
+                if (!EnvelopeBounds.IsWithin(EnvelopeTree, pos[t.a], pos[t.b], pos[t.c], EnvelopeDistance, 10)) { Counts["boundary_refused_input"]++; return false; }
+            }
             // the moved triangles against the other boundary triangles near them (exact, beyond shared corners)
             foreach (int f in vfaces[v]) {
                 Index3i ia = bfaces[f];
@@ -1157,7 +1290,7 @@ namespace gs
 
         bool TetTouchesInput(Vector3d a, Vector3d b, Vector3d c, Vector3d d)
         {
-            return MeshTetrahedralization.Refiner.TetTouchesMesh(InputTree, a, b, c, d);
+            return InputTree != null && MeshTetrahedralization.Refiner.TetTouchesMesh(InputTree, a, b, c, d);
         }
 
         // ---- vertex insertion: edge split + smoothing of the new vertex, kept only if the neighbourhood improves ----
@@ -1173,23 +1306,34 @@ namespace gs
 
         // failed splits: the tet and the versions of the vertices of its 1-ring at the time (a retry fails again unless one changed)
         readonly Dictionary<Index4i, long> splitFailed = new Dictionary<Index4i, long>();
+        // a set of vertices: those whose vertexMark is vertexStamp
+        int[] vertexMark = new int[0];
+        int vertexStamp;
+        void begin_vertex_marks()
+        {
+            if (vertexMark.Length < pos.Count) Array.Resize(ref vertexMark, Math.Max(pos.Count, 2 * vertexMark.Length));
+            if (++vertexStamp == int.MaxValue) { Array.Clear(vertexMark, 0, vertexMark.Length); vertexStamp = 1; }
+        }
+        bool mark_vertex(int v) { if (vertexMark[v] == vertexStamp) return false; vertexMark[v] = vertexStamp; return true; }
+
         long ring_signature(Index4i t)
         {
             long h = 17;
-            var seen = new HashSet<int>();
-            for (int i = 0; i < 4; ++i) foreach (int id in vtets[t[i]]) { Index4i q = tets[id]; for (int k = 0; k < 4; ++k) if (seen.Add(q[k])) h = h * 31 + ((long)q[k] << 20) + ver_of(q[k]); }
+            begin_vertex_marks();
+            for (int i = 0; i < 4; ++i) foreach (int id in vtets[t[i]]) { Index4i q = tets[id]; for (int k = 0; k < 4; ++k) if (mark_vertex(q[k])) h = h * 31 + ((long)q[k] << 20) + ver_of(q[k]); }
             return h;
         }
 
         bool try_split_tet(int id)
         {
             Index4i t = tets[id];
+            long sig = 0;
             if (!ignoreSplitFailed) {
-                long sig = ring_signature(t);
+                sig = ring_signature(t);
                 if (splitFailed.TryGetValue(t, out long s0) && s0 == sig) return false;
             }
             bool r = try_split_tet_core(t);
-            if (!r && !ignoreSplitFailed) splitFailed[t] = ring_signature(t);
+            if (!r && !ignoreSplitFailed) splitFailed[t] = sig;       // (a split that fails leaves the stars and their versions as they were)
             return r;
         }
 
@@ -1199,6 +1343,161 @@ namespace gs
             for (int i = 0; i < 4; ++i) for (int j = i + 1; j < 4; ++j) e.Add((-pos[t[i]].DistanceSquared(pos[t[j]]), t[i], t[j]));
             e.Sort();                                       // longest first
             foreach (var (_, a, b) in e) if (try_split(a, b)) return true;
+            return InPlaneInsertion && try_points(t, e);
+        }
+
+        // boundary edges first (longest first), then boundary faces, then the interior
+        bool try_points(Index4i t, List<(double, int, int)> edges)
+        {
+            foreach (var (_, a, b) in edges) {
+                if (!is_bedge(a, b)) continue;
+                var ring = new List<int>();
+                foreach (int x in vtets[a]) if (idx2(tets[x], b)) ring.Add(x);
+                var split = new List<int>();
+                foreach (int f in vfaces[a]) { Index3i ft = bfaces[f]; if (Has(ft, b)) split.Add(f); }
+                if (split.Count == 2 && try_cavity(0, 0.5 * (pos[a] + pos[b]), ring, split, a, b)) return true;
+            }
+            int id = -1;
+            foreach (int x in vtets[t.a]) if (tets[x] == t) id = x;
+            if (id < 0) return false;
+            var faces = new List<int>();
+            foreach (int x in new[] { t.a, t.b }) foreach (int f in vfaces[x]) { Index3i ft = bfaces[f]; if (idx2(t, ft.a) && idx2(t, ft.b) && idx2(t, ft.c) && !faces.Contains(f)) faces.Add(f); }
+            foreach (int f in faces) {
+                Index3i ft = bfaces[f];
+                if (try_cavity(1, (pos[ft.a] + pos[ft.b] + pos[ft.c]) / 3.0, new List<int> { id }, new List<int> { f }, -1, -1)) return true;
+            }
+            return try_cavity(2, 0.25 * (pos[t.a] + pos[t.b] + pos[t.c] + pos[t.d]), new List<int> { id }, new List<int>(), -1, -1);
+        }
+
+        static bool Has(Index3i t, int v) => t.a == v || t.b == v || t.c == v;
+
+        (int, int, int) face_key(Index4i t, int slot) => key(t[(slot + 1) % 4], t[(slot + 2) % 4], t[(slot + 3) % 4]);
+
+        readonly Dictionary<(int, int, int), (int n, int tet, int slot)> cavityFaces = new Dictionary<(int, int, int), (int n, int tet, int slot)>();
+        readonly List<(int tet, int slot)> cavitySurface = new List<(int tet, int slot)>();
+        readonly HashSet<int> cavityUsed = new HashSet<int>(), cavityAll = new HashSet<int>();
+
+        // the faces of the cavity's surface (valid until the next call), each as a tet and the slot of the vertex it is opposite to
+        List<(int tet, int slot)> cavity_surface(List<int> cav)
+        {
+            var count = cavityFaces; count.Clear();
+            foreach (int id in cav)
+                for (int i = 0; i < 4; ++i) {
+                    var k = face_key(tets[id], i);
+                    count[k] = count.TryGetValue(k, out var o) ? (o.n + 1, o.tet, o.slot) : (1, id, i);
+                }
+            var r = cavitySurface; r.Clear();
+            foreach (var x in count.Values) if (x.n == 1) r.Add((x.tet, x.slot));
+            r.Sort();
+            return r;
+        }
+
+        // the worst tet the point makes with the cavity's surface (split faces make none); the surface face that makes it
+        double cavity_quality(List<int> cav, Vector3d m, HashSet<(int, int, int)> splitKeys, out int worstTet, out int worstSlot)
+        {
+            double q = 180; worstTet = -1; worstSlot = -1;
+            HashSet<int> used = cavityUsed, all = cavityAll; used.Clear(); all.Clear();
+            foreach (int id in cav) for (int i = 0; i < 4; ++i) all.Add(tets[id][i]);
+            foreach (var (id, i) in cavity_surface(cav)) {
+                Index4i t = tets[id];
+                for (int j = 1; j < 4; ++j) used.Add(t[(i + j) % 4]);
+                if (splitKeys.Contains(face_key(t, i))) continue;
+                double x = Quality(i == 0 ? m : pos[t.a], i == 1 ? m : pos[t.b], i == 2 ? m : pos[t.c], i == 3 ? m : pos[t.d]);
+                if (x < q) { q = x; worstTet = id; worstSlot = i; }
+            }
+            return used.Count == all.Count ? q : -1;       // no vertex may be swallowed
+        }
+
+        // one point m into the tets of start (grown across the face of the worst new tet while that improves); split: the boundary faces
+        // m lies on (one face, or the two at the edge (ea, eb)). Kept only if the worst new tet beats the worst one gone
+        bool try_cavity(int kind, Vector3d m, List<int> start, List<int> split, int ea, int eb)
+        {
+            Census[2 * kind]++;
+            var cav = new List<int>(start);
+            var splitKeys = new HashSet<(int, int, int)>();
+            foreach (int f in split) { Index3i ft = bfaces[f]; splitKeys.Add(key(ft.a, ft.b, ft.c)); }
+            double q = cavity_quality(cav, m, splitKeys, out int wt, out int ws);
+            while (cav.Count < 64 && wt >= 0) {
+                Index4i t = tets[wt];
+                int other = -1;
+                foreach (int x in vtets[t[(ws + 1) % 4]]) {
+                    Index4i o = tets[x];
+                    if (!idx2(o, t[(ws + 2) % 4]) || !idx2(o, t[(ws + 3) % 4]) || cav.Contains(x)) continue;
+                    other = x;
+                }
+                if (other < 0) break;
+                cav.Add(other);
+                double q2 = cavity_quality(cav, m, splitKeys, out int wt2, out int ws2);
+                if (!(q2 > q)) { cav.Remove(other); break; }
+                q = q2; wt = wt2; ws = ws2;
+            }
+            if (!(q >= 0)) return false;
+            var surface = new List<(Index4i t, int slot)>();
+            foreach (var (id, slot) in cavity_surface(cav)) surface.Add((tets[id], slot));
+            var nbSet = new SortedSet<int>();
+            foreach (int id in cav) for (int i = 0; i < 4; ++i) nbSet.Add(tets[id][i]);
+            var nb = new List<int>(nbSet);
+            begin_snapshots();
+            foreach (int x in nb) vtetsSnap.Add((x, copy_of(vtets[x]), ver_of(x)));
+            int v = pos.Count;
+            // a point on a boundary that may move: its cap counts from the first positions of its edge or face, as in try_split. Without that a new
+            // point would start with a full cap at a place that has already moved
+            Vector3d om = m; double margin = 0;
+            if (split.Count > 0 && slides) {
+                Index3i ft = bfaces[split[0]]; int[] on = ea >= 0 ? new[] { ea, eb } : new[] { ft.a, ft.b, ft.c };
+                om = Vector3d.Zero;
+                foreach (int x in on) { om += orig[x]; margin = Math.Max(margin, slide_margin(x)); }
+                om /= on.Length;
+                foreach (int x in on) margin += 8 * MathUtil.Epsilon * orig[x].MaxAbs;
+                if (!(m.Distance(om) <= BoundarySlideLimit - margin)) return false;
+            }
+            pos.Add(m); orig.Add(om); vtets.Add(empty_list()); vfaces.Add(empty_list());
+            while (slideMargin.Count < v) slideMargin.Add(0);
+            slideMargin.Add(margin);
+            boundaryVertex.Add(split.Count > 0);
+            tetLog = tetLogBuffer;
+            gridLog = gridLogBuffer;
+            var countsBefore = new Dictionary<string, long>(Counts);
+            int nfaces0 = bfaces.Count;
+            cav.Sort();
+            foreach (int id in cav) remove_tet(id);
+            foreach (var (t, slot) in surface) {
+                if (splitKeys.Contains(face_key(t, slot))) continue;
+                Index4i c = t; c[slot] = v; add_tet(c);
+            }
+            foreach (int f in split) {
+                Index3i t = bfaces[f];
+                faceLog.Add((f, t));
+                for (int j = 0; j < 3; ++j) snapshot_faces(t[j]);
+                boundaryFaces.Remove(key(t.a, t.b, t.c));
+                for (int j = 0; j < 3; ++j) vfaces[t[j]].Remove(f);
+                // v replaces each corner in turn, keeping the orientation; not the one opposite the edge v lies on
+                bool first = true;
+                for (int j = 0; j < 3; ++j) {
+                    if (ea >= 0 && t[j] != ea && t[j] != eb) continue;
+                    Index3i fj = t; fj[j] = v;
+                    if (first) { bfaces[f] = fj; add_face(f); first = false; } else { bfaces.Add(fj); add_face(bfaces.Count - 1); }
+                }
+            }
+            if (split.Count == 0) for (int it = 0; it < SmoothIterations; ++it) if (!try_smooth(v)) break;
+            foreach (int x in nb) try_edge_removal(v, x);
+            var born = new List<Index4i>(); var gone = new List<Index4i>();
+            foreach (var (_, t, added, _) in tetLog) {
+                if (added) born.Add(t);
+                else if (!born.Remove(t)) gone.Add(t);
+            }
+            double before = 180, after = 180;
+            foreach (var t in gone) before = Math.Min(before, Quality(pos[t.a], pos[t.b], pos[t.c], pos[t.d]));
+            foreach (var t in born) after = Math.Min(after, Quality(pos[t.a], pos[t.b], pos[t.c], pos[t.d]));
+            if (after > before) {
+                Census[2 * kind + 1]++;
+                Counts["insertions"]++;
+                if (compoundJournal != null) compoundJournal.RecordSplit(vtetsSnap, vfacesSnap, faceLog, tetLog, gridLog, this);
+                tetLog = null; gridLog = null;
+                return true;
+            }
+            undo_split(v, split.Count > 0, nfaces0);
+            Counts.Clear(); foreach (var kv in countsBefore) Counts[kv.Key] = kv.Value;
             return false;
         }
 
@@ -1232,32 +1531,69 @@ namespace gs
         int[] ringMark = new int[0], seenMark = new int[0], nbMark = new int[0];
         int markStamp;
 
+        // what try_split and try_cavity need to undo themselves. Kept between the calls, because an attempt that fails is the common case
+        // and new lists for each took more time than the attempt. Neither calls the other or itself
+        readonly List<int> splitRing = new List<int>(), splitNb = new List<int>();
+        readonly List<(int x, List<int> tets, int ver)> vtetsSnap = new List<(int, List<int>, int)>();
+        readonly List<(int x, List<int> faces)> vfacesSnap = new List<(int, List<int>)>();
+        readonly List<(int f, Index3i t)> faceLog = new List<(int f, Index3i t)>();
+        readonly List<(int id, Index4i t, bool added, bool fromFree)> tetLogBuffer = new List<(int id, Index4i t, bool added, bool fromFree)>();
+        readonly List<List<int>> gridLogBuffer = new List<List<int>>();
+        readonly Stack<List<int>> spareLists = new Stack<List<int>>();
+
+        void begin_snapshots()
+        {
+            foreach (var s in vtetsSnap) keep_list(s.tets);
+            foreach (var s in vfacesSnap) keep_list(s.faces);
+            vtetsSnap.Clear(); vfacesSnap.Clear(); faceLog.Clear(); tetLogBuffer.Clear(); gridLogBuffer.Clear();
+        }
+
+        void snapshot_faces(int x)
+        {
+            foreach (var s in vfacesSnap) if (s.x == x) return;
+            vfacesSnap.Add((x, copy_of(vfaces[x])));
+        }
+
+        List<int> empty_list() => spareLists.Count > 0 ? spareLists.Pop() : new List<int>();
+        List<int> copy_of(List<int> l) { List<int> c = empty_list(); c.AddRange(l); return c; }
+        void keep_list(List<int> l) { l.Clear(); spareLists.Push(l); }
+
         bool try_split(int a, int b)
         {
             bool be = is_bedge(a, b);
-            if (be && (InputTree == null || !(BoundarySlideLimit > 0))) return false;
-            var ringT = new List<int>();
+            if (be && !slides) return false;
+            List<int> ringT = splitRing; ringT.Clear();
             foreach (int id in vtets[a]) if (idx2(tets[id], b)) ringT.Add(id);
             if (ringT.Count == 0) return false;
             if (ringMark.Length < tets.Count) { int n = Math.Max(tets.Count, 2 * ringMark.Length); Array.Resize(ref ringMark, n); Array.Resize(ref seenMark, n); }
             if (nbMark.Length < pos.Count) Array.Resize(ref nbMark, Math.Max(pos.Count, 2 * nbMark.Length));
             if (++markStamp == int.MaxValue) { Array.Clear(ringMark, 0, ringMark.Length); Array.Clear(seenMark, 0, seenMark.Length); Array.Clear(nbMark, 0, nbMark.Length); markStamp = 1; }
             // the neighbourhood: tets at a, b and the ring vertices
-            var nb = new List<int> { a, b };
+            List<int> nb = splitNb; nb.Clear(); nb.Add(a); nb.Add(b);
             nbMark[a] = markStamp; nbMark[b] = markStamp;
             foreach (int id in ringT) { ringMark[id] = markStamp; Index4i t = tets[id]; for (int i = 0; i < 4; ++i) if (nbMark[t[i]] != markStamp) { nbMark[t[i]] = markStamp; nb.Add(t[i]); } }
             // old: the smallest quality over the stars of nb; untouched: the same over the tets that are not in the ring
             double old = 180, untouched = 180;
             bool guardOn = objective_on() && MaxDihedralGuard, splitTripped = false;
             double gmin = TargetDegrees;                // the guard's floor: min(TargetDegrees, the smallest dihedral of the neighbourhood's tets)
-            foreach (int x in nb) foreach (int id in vtets[x])
-                if (seenMark[id] != markStamp) {
+            // the early rejection below asks only whether a tet outside the ring is as bad as the ring's worst (untouched <= old): the first
+            // one found answers it. In a wide star that saves most of the scan
+            bool early = SplitEarlyReject && !IgnoreQualityForTest && !allowQualityDip, rejected = false;
+            double ringWorst = double.NegativeInfinity;
+            if (early && !guardOn && !ReferenceHillClimb) { ringWorst = 180; foreach (int id in ringT) ringWorst = Math.Min(ringWorst, star_quality(id)); }
+            foreach (int x in nb) {
+                if (rejected) break;
+                foreach (int id in vtets[x]) {
+                    if (seenMark[id] == markStamp) continue;
                     seenMark[id] = markStamp;
-                    double qi = quality(id);
+                    double qi = star_quality(id);
                     if (guardOn) { Index4i gt = tets[id]; gmin = Math.Min(gmin, Quality(pos[gt.a], pos[gt.b], pos[gt.c], pos[gt.d])); }
                     old = Math.Min(old, qi);
-                    if (ringMark[id] != markStamp) untouched = Math.Min(untouched, qi);
+                    if (ringMark[id] == markStamp) continue;
+                    untouched = Math.Min(untouched, qi);
+                    if (qi <= ringWorst) { rejected = true; break; }
                 }
+            }
             Vector3d m = SplitPointForTest != null ? SplitPointForTest(pos[a], pos[b]) : 0.5 * (pos[a] + pos[b]);
             // the new vertex. Its slide cap is measured from the midpoint of the edge's first positions, which lies on the wrap surface
             // (up to rounding): boundary edges only ever get split, so each lies in one wrap triangle; and the vertex starts within the
@@ -1278,24 +1614,22 @@ namespace gs
             // below: old is the minimum over a superset) the strict test must fail, and the attempt is undone with the same tets, ids,
             // free list, lists' order and counts (not the dead entries it leaves in ver and slideMargin, which only change hash values of the memo), except for Counts["split_refused_input"] and, with MaxDihedralDegrees, the diagnostic Counts["guard_trips_split"] (not evaluated here), which the refusal of a boundary split by the
             // input keeps: reproduced below by the same pure checks (inverted halves, then TetTouchesInput of the boundary triangles).
-            if (SplitEarlyReject && !IgnoreQualityForTest && !allowQualityDip && untouched <= old) {
+            if (early && (rejected || untouched <= old)) {
                 SplitEarlyRejects++;
                 if (be && split_refused_input(ringT, a, b, m)) Counts["split_refused_input"]++;
                 return false;
             }
             // what the undo restores besides the journal: the order of the tet lists at the neighbourhood (later sums run over
             // them), and the vertices' versions (a refused split must not look like a change to the memo)
-            var vtetsSnap = new List<(int, List<int>, int)>();
-            foreach (int x in nb) vtetsSnap.Add((x, new List<int>(vtets[x]), ver_of(x)));
-            pos.Add(m); orig.Add(om); vtets.Add(new List<int>()); vfaces.Add(new List<int>());
+            begin_snapshots();
+            foreach (int x in nb) vtetsSnap.Add((x, copy_of(vtets[x]), ver_of(x)));
+            pos.Add(m); orig.Add(om); vtets.Add(empty_list()); vfaces.Add(empty_list());
             while (slideMargin.Count < v) slideMargin.Add(0);
             slideMargin.Add(margin);
             boundaryVertex.Add(be);
-            tetLog = new List<(int, Index4i, bool, bool)>();
-            gridLog = new List<List<int>>();
-            var vfacesSnap = new List<(int, List<int>)>();
+            tetLog = tetLogBuffer;
+            gridLog = gridLogBuffer;
             var countsBefore = new Dictionary<string, long>(Counts);
-            var faceLog = new List<(int f, Index3i t)>();
             int nfaces0 = bfaces.Count;
             bool ok = true, refusedInput = false;
             foreach (int id in ringT) {
@@ -1313,7 +1647,7 @@ namespace gs
                     Index3i t = bfaces[f];
                     if (!(t.a == b || t.b == b || t.c == b)) continue;
                     faceLog.Add((f, t));
-                    for (int j = 0; j < 3; ++j) if (!vfacesSnap.Exists(e => e.Item1 == t[j])) vfacesSnap.Add((t[j], new List<int>(vfaces[t[j]])));
+                    for (int j = 0; j < 3; ++j) snapshot_faces(t[j]);
                     boundaryFaces.Remove(key(t.a, t.b, t.c));
                     for (int j = 0; j < 3; ++j) vfaces[t[j]].Remove(f);
                     Index3i f1 = t, f2 = t;
@@ -1348,6 +1682,16 @@ namespace gs
                 tetLog = null; gridLog = null;
                 return true;
             }
+            undo_split(v, be, nfaces0);
+            // the counts of the undone operations go, the refusal stays
+            Counts.Clear(); foreach (var kv in countsBefore) Counts[kv.Key] = kv.Value;
+            if (refusedInput) Counts["split_refused_input"]++;
+            if (splitTripped) Counts["guard_trips_split"] = (Counts.TryGetValue("guard_trips_split", out long gs) ? gs : 0) + 1;
+            return false;
+        }
+
+        void undo_split(int v, bool be, int nfaces0)
+        {
             // undo, in reverse: tets, alive and the free stack exactly as before
             var tl = tetLog; tetLog = null;
             for (int k = tl.Count - 1; k >= 0; --k) {
@@ -1374,12 +1718,8 @@ namespace gs
                 }
                 foreach (var (x, l) in vfacesSnap) { vfaces[x].Clear(); vfaces[x].AddRange(l); }
             }
+            keep_list(vtets[v]); keep_list(vfaces[v]);
             pos.RemoveAt(v); orig.RemoveAt(v); vtets.RemoveAt(v); vfaces.RemoveAt(v); boundaryVertex.RemoveAt(v); slideMargin.RemoveAt(v);
-            // the counts of the undone operations go, the refusal stays
-            Counts.Clear(); foreach (var kv in countsBefore) Counts[kv.Key] = kv.Value;
-            if (refusedInput) Counts["split_refused_input"]++;
-            if (splitTripped) Counts["guard_trips_split"] = (Counts.TryGetValue("guard_trips_split", out long gs) ? gs : 0) + 1;
-            return false;
         }
 
         // per vertex: the part of BoundarySlideLimit taken off for the rounding of its first position (0 for wrap vertices)
@@ -1461,11 +1801,14 @@ namespace gs
             lastContract = "boundary";
             if (boundaryVertex[u]) return false;
             lastContract = "link";
-            if (!link_ok(u, w)) return false;
+            // the link condition or the quality first gives the same answer; the quality is mostly settled by the first tets. The diagnosis
+            // names the reason and the objective counts refusals, so they keep the order
+            bool linkFirst = dry || ReferenceHillClimb || objective_on();
+            if (linkFirst && !link_ok(u, w)) return false;
             List<int> su = vtets[u];
             lastContract = "not_better";
             double old = 180;
-            foreach (int id in su) old = Math.Min(old, quality(id));
+            foreach (int id in su) old = Math.Min(old, star_quality(id));
             double q = 180;
             double gf = allowQualityDip ? double.NegativeInfinity : guard_floor(su);
             foreach (int id in su) {
@@ -1478,6 +1821,7 @@ namespace gs
                 if (double.IsNaN(q) || invalid_q(q)) return false;
                 if (!(q > old) && !IgnoreQualityForTest && !allowQualityDip) return false;
             }
+            if (!linkFirst && !link_ok(u, w)) return false;
             lastContract = "ok";
             if (dry) return true;
             var changed = new List<Index4i>();
@@ -1493,36 +1837,49 @@ namespace gs
             return true;
         }
 
+        // link_ok's sets, kept between the calls
+        readonly List<int> lkuw = new List<int>();
+        readonly HashSet<(int, int)> lkuwE = new HashSet<(int, int)>(), ew = new HashSet<(int, int)>();
+        readonly HashSet<(int, int, int)> fw = new HashSet<(int, int, int)>();
+        readonly List<int> linkOthers = new List<int>(3);
+
         /// <summary>
         /// the link condition of the edge (u, w) for an interior u (Dey, Edelsbrunner, Guha, Nekhayev 1999): every vertex, edge and
         /// triangle in the links of both u and w is in the link of (u, w). False if (u, w) is not an edge.
         /// </summary>
-        bool link_ok(int u, int w)
+        internal bool link_ok(int u, int w)
         {
             List<int> su = vtets[u], sw = vtets[w];
-            var lkuw = new HashSet<int>();
-            var lkuwE = new HashSet<(int, int)>();
+            lkuw.Clear();
             int nEdgeTets = 0;
             foreach (int id in su) {
                 if (!idx2(tets[id], w)) continue;
                 nEdgeTets++;
-                others(tets[id], u, w, out int c, out int d); lkuw.Add(c); lkuw.Add(d); lkuwE.Add(c < d ? (c, d) : (d, c));
+                others(tets[id], u, w, out int c, out int d); lkuw.Add(c); lkuw.Add(d);
             }
             if (nEdgeTets == 0) return false;
-            var nw = new HashSet<int>(); var ew = new HashSet<(int, int)>(); var fw = new HashSet<(int, int, int)>();
+            // the vertices first: most edges fail there, and that needs none of the sets of edges and triangles
+            begin_vertex_marks();
+            foreach (int id in sw) { Index4i t = tets[id]; for (int i = 0; i < 4; ++i) mark_vertex(t[i]); }
+            foreach (int id in su) {
+                Index4i t = tets[id];
+                if (idx2(t, w)) continue;
+                for (int i = 0; i < 4; ++i) if (t[i] != u && vertexMark[t[i]] == vertexStamp && !lkuw.Contains(t[i])) return false;
+            }
+            lkuwE.Clear(); ew.Clear(); fw.Clear();
+            foreach (int id in su) if (idx2(tets[id], w)) { others(tets[id], u, w, out int c, out int d); lkuwE.Add(c < d ? (c, d) : (d, c)); }
+            List<int> o = linkOthers;
             foreach (int id in sw) {
-                Index4i t = tets[id]; var o = new List<int>(3);
+                Index4i t = tets[id]; o.Clear();
                 for (int i = 0; i < 4; ++i) if (t[i] != w) o.Add(t[i]);
-                foreach (int x in o) nw.Add(x);
                 for (int i = 0; i < 3; ++i) for (int j = i + 1; j < 3; ++j) ew.Add(o[i] < o[j] ? (o[i], o[j]) : (o[j], o[i]));
                 fw.Add(key(o[0], o[1], o[2]));
             }
             foreach (int id in su) {
                 Index4i t = tets[id];
                 if (idx2(t, w)) continue;
-                var o = new List<int>(3);
+                o.Clear();
                 for (int i = 0; i < 4; ++i) if (t[i] != u) o.Add(t[i]);
-                foreach (int x in o) if (nw.Contains(x) && !lkuw.Contains(x)) return false;
                 for (int i = 0; i < 3; ++i) for (int j = i + 1; j < 3; ++j) { var k = o[i] < o[j] ? (o[i], o[j]) : (o[j], o[i]); if (ew.Contains(k) && !lkuwE.Contains(k)) return false; }
                 if (fw.Contains(key(o[0], o[1], o[2]))) return false;
             }
@@ -1532,6 +1889,7 @@ namespace gs
         // ---- edge removal ----
 
         readonly List<int> ring = new List<int>(), ringTets = new List<int>();
+        bool[] ringUsed = new bool[0];          // the tets of ringTets that the ring has passed
 
         // the closed ring of vertices around edge (a, b), in order; false if the edge is on the boundary (open ring) or too long
         bool edge_ring(int a, int b)
@@ -1546,17 +1904,18 @@ namespace gs
             others(tets[first], a, b, out int c, out int d);
             ring.Add(c);
             int cur = first, next = d;
-            var used = new HashSet<int> { first };
+            if (ringUsed.Length < m) ringUsed = new bool[m];
+            Array.Clear(ringUsed, 0, m);
+            ringUsed[0] = true;
             for (int k = 1; k < m; ++k) {
                 ring.Add(next);
                 int found = -1;
-                foreach (int id in ringTets) {
-                    if (used.Contains(id)) continue;
-                    Index4i q = tets[id];
-                    if (q.a == next || q.b == next || q.c == next || q.d == next) { found = id; break; }
+                for (int n = 0; n < m; ++n) {
+                    if (ringUsed[n]) continue;
+                    Index4i q = tets[ringTets[n]];
+                    if (q.a == next || q.b == next || q.c == next || q.d == next) { found = ringTets[n]; ringUsed[n] = true; break; }
                 }
                 if (found < 0) return false;            // open ring: a boundary edge
-                used.Add(found);
                 others(tets[found], a, b, out int x, out int y);
                 next = x == next ? y : x;
                 cur = found;
@@ -1580,12 +1939,14 @@ namespace gs
 
         static bool even_permutation(Index4i t, int a, int b, int c, int d)
         {
-            int[] p = { idx(t, a), idx(t, b), idx(t, c), idx(t, d) };
-            int inv = 0;
-            for (int i = 0; i < 4; ++i) for (int j = i + 1; j < 4; ++j) if (p[i] > p[j]) inv++;
+            int p0 = idx(t, a), p1 = idx(t, b), p2 = idx(t, c), p3 = idx(t, d);
+            int inv = (p0 > p1 ? 1 : 0) + (p0 > p2 ? 1 : 0) + (p0 > p3 ? 1 : 0) + (p1 > p2 ? 1 : 0) + (p1 > p3 ? 1 : 0) + (p2 > p3 ? 1 : 0);
             return (inv & 1) == 0;
         }
         static int idx(Index4i t, int v) { return t.a == v ? 0 : t.b == v ? 1 : t.c == v ? 2 : 3; }
+
+        double[] dpBest = new double[0];
+        int[] dpSplit = new int[0];
 
         bool try_edge_removal(int a, int b)
         {
@@ -1595,42 +1956,50 @@ namespace gs
             foreach (int id in ringTets) old = Math.Min(old, quality(id));
             double none = objective_on() ? double.NegativeInfinity : -1;     // below every quality of a valid tet (the objective's go below -1)
             guardFloor = guard_floor(ringTets); long gt = guardTrips;
-            // DP over the ring polygon r0..r(m-1): best[i, k] = best min quality triangulating r_i..r_k (k - i >= 2)
-            var best = new double[m, m];
-            var split = new int[m, m];
+            // only a result above old counts, so whatever is not above it need not be told apart; except for the diagnosis (dry), which
+            // reports the value, and for the objective, which counts its guard's refusals
+            bool all = dry || ReferenceHillClimb || objective_on();
+            if (!all) none = old;
+            // DP over the ring polygon r0..r(m-1): best[i * m + k] = best min quality triangulating r_i..r_k (k - i >= 2)
+            // (kept arrays, row i starts at i * m; an entry is read only after this call has written it)
+            if (dpBest.Length < m * m) { dpBest = new double[m * m]; dpSplit = new int[m * m]; }
+            double[] best = dpBest; int[] split = dpSplit;
             for (int len = 2; len < m; ++len)
                 for (int i = 0; i + len < m; ++i) {
                     int k = i + len;
-                    best[i, k] = none; split[i, k] = -1;
+                    best[i * m + k] = none; split[i * m + k] = -1;
                     for (int j = i + 1; j < k; ++j) {
                         // triangle (r_i, r_j, r_k): the ring runs c -> d with Orient3d(a, b, c, d) > 0, which is clockwise seen from
                         // a, so (r_i, r_j, r_k, b) and (r_k, r_j, r_i, a) are the positive orientations
-                        double qa = quality(ring[i], ring[j], ring[k], b), qb = quality(ring[k], ring[j], ring[i], a);
-                        double q = Math.Min(qa, qb);
-                        if (j - i >= 2) q = Math.Min(q, best[i, j]);
-                        if (k - j >= 2) q = Math.Min(q, best[j, k]);
-                        if (q > best[i, k]) { best[i, k] = q; split[i, k] = j; }
+                        double q = 180;
+                        if (j - i >= 2) q = Math.Min(q, best[i * m + j]);
+                        if (k - j >= 2) q = Math.Min(q, best[j * m + k]);
+                        if (!all && !(q > best[i * m + k])) continue;
+                        q = Math.Min(q, quality(ring[i], ring[j], ring[k], b));
+                        if (!all && !(q > best[i * m + k])) continue;
+                        q = Math.Min(q, quality(ring[k], ring[j], ring[i], a));
+                        if (q > best[i * m + k]) { best[i * m + k] = q; split[i * m + k] = j; }
                     }
                 }
             guardFloor = double.NegativeInfinity;
-            lastDp = best[0, m - 1];
-            if (guardTrips != gt && !(best[0, m - 1] > old)) note_guard("edge_removal", gt);
-            if (!(best[0, m - 1] > old)) return false;
+            lastDp = best[m - 1];
+            if (guardTrips != gt && !(best[m - 1] > old)) note_guard("edge_removal", gt);
+            if (!(best[m - 1] > old)) return false;
             if (dry) return true;
             foreach (int id in ringTets) remove_tet(id);
-            emit(0, m - 1, split, a, b);
+            emit(0, m - 1, m, a, b);
             Counts["edge_removals"]++;
             return true;
         }
 
-        void emit(int i, int k, int[,] split, int a, int b)
+        void emit(int i, int k, int m, int a, int b)
         {
             if (k - i < 2) return;
-            int j = split[i, k];
+            int j = dpSplit[i * m + k];
             add_tet(new Index4i(ring[i], ring[j], ring[k], b));
             add_tet(new Index4i(ring[k], ring[j], ring[i], a));
-            emit(i, j, split, a, b);
-            emit(j, k, split, a, b);
+            emit(i, j, m, a, b);
+            emit(j, k, m, a, b);
         }
 
         // ---- face removal (2-3) ----
@@ -1677,7 +2046,7 @@ namespace gs
             if (star.Count == 0) return false;
             double old = 180;
             int worst = -1;
-            foreach (int id in star) { double q = quality(id); if (q < old) { old = q; worst = id; } }
+            foreach (int id in star) { double q = star_quality(id); if (q < old) { old = q; worst = id; } }
             double gf = guard_floor(star);
             Vector3d p0 = pos[v];
             // the star's mean edge length sets the step scale

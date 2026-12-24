@@ -72,7 +72,7 @@ namespace g3
     ///   - ResolveSelfIntersections (default on) checks the result exactly and moves the vertices of intersecting
     ///     triangle pairs until none is left (SelfIntersectionFree says whether it succeeded)
     /// </summary>
-    public class DualContouring
+    public partial class DualContouring
     {
         public ImplicitFunction3d Implicit;
         public double IsoValue = 0;
@@ -125,6 +125,11 @@ namespace g3
         public IEnumerable<Vector3i> CandidateCells = null;
         /// <summary> sparse mode: field value at grid node (i,j,k). Called once per node. Must be thread-safe if ParallelCompute. </summary>
         public Func<Vector3i, double> NodeValueF = null;
+        /// <summary>
+        /// (internal) NodeValueF is a thread-safe lookup of values the caller already holds: the unrefined sparse grid calls
+        /// it each time and keeps no second copy (the inserts of millions of nodes contended on one dictionary, #3201)
+        /// </summary>
+        internal bool NodeValuesAreStored = false;
         /// <summary>
         /// Optional unpropagated field value for coarse sparse nodes when NodeValueF may return canonical
         /// sign sentinels (WindingNumberOctree open propagation); identical to NodeValueF when null.
@@ -466,7 +471,7 @@ namespace g3
                 }
             };
             if (ParallelCompute)
-                gParallel.ForEach(Interval1i.Range(NC), compute_hermite);
+                gParallel.ForIndex(NC, compute_hermite);
             else
                 for (int ci = 0; ci < NC; ++ci) compute_hermite(ci);
             phase("hermite");
@@ -474,8 +479,10 @@ namespace g3
 
             // gather crossings per cell, by local cube edge (each crossing edge touches 4 cells). Fine
             // crossings inside a face of a coarse cell are kept in a separate list of that cell.
-            Dictionary<long, CellCrossings> cellCrossings = new Dictionary<long, CellCrossings>(EdgeKeyComparer.Instance);
+            // (about as many cells as crossings)
+            Dictionary<long, CellCrossings> cellCrossings = new Dictionary<long, CellCrossings>(Math.Min(NC, 1 << 23), EdgeKeyComparer.Instance);
             TransitionErrors = 0;
+            CellCrossings[] quadrants = new CellCrossings[4 * NC];      // the cell of crossing ci in quadrant q, at 4 ci + q
             for (int ci = 0; ci < NC; ++ci) {
                 GridEdge e = crossings[ci];
                 for (int q = 0; q < 4; ++q) {
@@ -487,6 +494,7 @@ namespace g3
                         cc = new CellCrossings() { Cell = cell, Edges = new int[] { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 } };
                         cellCrossings[key] = cc;
                     }
+                    quadrants[4 * ci + q] = cc;
                     int le = cell_edge_slot(cell, e, q);
                     if (le >= 0) {
                         if (cc.Edges[le] >= 0 && cc.Edges[le] != ci)
@@ -508,9 +516,10 @@ namespace g3
             long[] cellList = new long[cellCrossings.Count];
             cellCrossings.Keys.CopyTo(cellList, 0);
             Array.Sort(cellList);       // deterministic vertex order
-            lastCellKeys = cellList;
-            lastCells = new Dictionary<long, Cell>(cellList.Length, EdgeKeyComparer.Instance);
-            foreach (var kv in cellCrossings) lastCells[kv.Key] = kv.Value.Cell;
+            // (the cells only: the crossings per cell are not kept alive after Generate)
+            Cell[] keptCells = new Cell[cellList.Length];
+            for (int idx = 0; idx < cellList.Length; ++idx) keptCells[idx] = cellCrossings[cellList[idx]].Cell;
+            lastCellList = keptCells;
             int[][] cellEdgeGroup = new int[cellList.Length][];
             int[][] cellFaceGroup = new int[cellList.Length][];
             Vector3d[][] cellGroupPos = new Vector3d[cellList.Length][];
@@ -521,11 +530,13 @@ namespace g3
             int[][][] cellGroupCrossings = RecordVertexCrossings ? new int[cellList.Length][][] : null;
             bool[][] cellGroupFeature = new bool[cellList.Length][];
             int transitionErrors = 0;
-            Action<int, SymmetricEigenSolver> place_vertices = (idx, qefSolver) => {
+            Action<int, CellScratch> place_vertices = (idx, scratch) => {
+                SymmetricEigenSolver qefSolver = scratch.Solver;
                 CellCrossings cc = cellCrossings[cellList[idx]];
-                int[] groups, parent;
-                List<int> keys;
-                int nGroups = cell_patches(cc.Cell, cc.Edges, out groups, out parent, out keys);
+                int[] groups;
+                int[] parent = scratch.Parent;
+                List<int> keys = scratch.Keys, edges = scratch.Edges;
+                int nGroups = cell_patches(cc.Cell, cc.Edges, scratch, out groups);
                 int[] faceGroups = null;
                 if (cc.FaceCrossings != null) {
                     faceGroups = new int[cc.FaceCrossings.Count];
@@ -546,7 +557,6 @@ namespace g3
                 double csize = h * cell_size(cc.Cell);
                 Vector3d[] pos = new Vector3d[nGroups], mass = new Vector3d[nGroups], plane = new Vector3d[nGroups], centroid = new Vector3d[nGroups], edgeCentroid = new Vector3d[nGroups];
                 bool[] feature = new bool[nGroups];
-                List<int> edges = new List<int>(12);
                 for (int g = 0; g < nGroups; ++g) {
                     edges.Clear();
                     for (int le = 0; le < 12; ++le)
@@ -556,6 +566,10 @@ namespace g3
                         for (int i = 0; i < faceGroups.Length; ++i)
                             if (faceGroups[i] == g)
                                 edges.Add(cc.FaceCrossings[i]);
+                    if (SearchWithinF != null && edges.Count == 0) {      // (a patch of a cell at the rim without a crossing of this part: no triangle uses it)
+                        pos[g] = mass[g] = centroid[g] = edgeCentroid[g] = cmin + 0.5 * csize * Vector3d.One;
+                        continue;
+                    }
                     pos[g] = solve_qef(qefSolver, cmin, csize, edges, hpoints, hnormals, out mass[g], out plane[g], out feature[g]);
                     foreach (int ci in edges) {
                         centroid[g] += hpoints[ci];
@@ -601,10 +615,10 @@ namespace g3
                 cellGroupFeature[idx] = feature;
             };
             if (ParallelCompute)
-                gParallel.ForRange(cellList.Length, () => new SymmetricEigenSolver(3, 64), place_vertices);
+                gParallel.ForRange(cellList.Length, () => new CellScratch(), place_vertices);
             else {
-                var qefSolver = new SymmetricEigenSolver(3, 64);   // (one solver for all cells: Solve resets its state)
-                for (int idx = 0; idx < cellList.Length; ++idx) place_vertices(idx, qefSolver);
+                var scratch = new CellScratch();   // (one for all cells: each cell resets what it reads)
+                for (int idx = 0; idx < cellList.Length; ++idx) place_vertices(idx, scratch);
             }
             TransitionErrors += transitionErrors;
             phase("vertices");
@@ -617,16 +631,15 @@ namespace g3
             var vertexLast = new List<Vector3d>();
             var vertexPatches = new List<int>();
             VertexCrossings = RecordVertexCrossings ? new List<int[]>() : null;
-            Dictionary<long, int[]> cellEdgeVertex = new Dictionary<long, int[]>(cellList.Length, EdgeKeyComparer.Instance);
-            Dictionary<long, Dictionary<int, int>> cellFaceVertex = new Dictionary<long, Dictionary<int, int>>(EdgeKeyComparer.Instance);
             for (int idx = 0; idx < cellList.Length; ++idx) {
+                CellCrossings here = cellCrossings[cellList[idx]];
                 int[] groupVertex = new int[cellGroupPos[idx].Length];
                 for (int g = 0; g < groupVertex.Length; ++g) {
                     groupVertex[g] = Mesh.AppendVertex(cellGroupPos[idx][g]);
                     vertexMass.Add(cellGroupMass[idx][g]);
                     if (VertexCrossings != null) VertexCrossings.Add(cellGroupCrossings[idx][g]);
                     vertexPlane.Add(cellGroupPlane[idx][g]);
-                    vertexCell.Add(cellCrossings[cellList[idx]].Cell);
+                    vertexCell.Add(here.Cell);
                     vertexPatches.Add(groupVertex.Length);
                     // last resort for resolving self-intersections:
                     // - single-patch cell at the finest resolution (!vc.Coarse || F == 1): the cell center (polygons
@@ -638,7 +651,7 @@ namespace g3
                     //   the same input triangle;
                     // - in every case, clamped strictly inside the cell with QEFCellMargin so resolve_self_intersections
                     //   can never move a vertex outside its cell (preserving Wang's disjoint-envelope invariant).
-                    Cell vc = cellCrossings[cellList[idx]].Cell;
+                    Cell vc = here.Cell;
                     Vector3d vcmin = node_pos(vc.Min);
                     double vcsize = h * cell_size(vc);
                     Vector3d vcenter = vcmin + 0.5 * vcsize * Vector3d.One;
@@ -654,13 +667,13 @@ namespace g3
                 int[] edgeVertex = new int[12];
                 for (int le = 0; le < 12; ++le)
                     edgeVertex[le] = (cellEdgeGroup[idx][le] >= 0) ? groupVertex[cellEdgeGroup[idx][le]] : -1;
-                cellEdgeVertex[cellList[idx]] = edgeVertex;
+                here.EdgeVertex = edgeVertex;
                 if (cellFaceGroup[idx] != null) {
-                    List<int> fc = cellCrossings[cellList[idx]].FaceCrossings;
+                    List<int> fc = here.FaceCrossings;
                     var map = new Dictionary<int, int>();
                     for (int i = 0; i < fc.Count; ++i)
                         map[fc[i]] = groupVertex[cellFaceGroup[idx][i]];
-                    cellFaceVertex[cellList[idx]] = map;
+                    here.FaceVertex = map;
                 }
             }
 
@@ -673,8 +686,7 @@ namespace g3
             HashSet<int> transitionVertices = new HashSet<int>();
             genMass = vertexMass; genPlane = vertexPlane; genCell = vertexCell; genLast = vertexLast; genPatches = vertexPatches;
             faceVertices = new Dictionary<EdgeKey, int>();
-            crossingIndex = new Dictionary<EdgeKey, int>(NC);
-            for (int c = 0; c < NC; ++c) crossingIndex[edge_key(crossings[c])] = c;
+            builtCrossingIndex = null;
             genPoints = hpoints; genNormals = hnormals;
             for (int ci = 0; ci < NC; ++ci) {
                 GridEdge e = crossings[ci];
@@ -683,9 +695,9 @@ namespace g3
                     Cell cell;
                     if (quadrant_cell(e, q, out cell) == false) { valid = false; break; }
                     polyCells[q] = cell;
-                    long key = cell_key(cell);
+                    CellCrossings cc = quadrants[4 * ci + q];
                     int le = cell_edge_slot(cell, e, q);
-                    poly[q] = (le >= 0) ? cellEdgeVertex[key][le] : cellFaceVertex[key][ci];
+                    poly[q] = (le >= 0) ? cc.EdgeVertex[le] : cc.FaceVertex[ci];
                     if (poly[q] < 0) valid = false;
                     if (cell.Coarse) anyCoarse = true; else anyFine = true;
                 }
@@ -818,106 +830,21 @@ namespace g3
             // safety net: closed results must have positive volume (relative to the center: results with
             // holes are not closed)
             Vector3d center = Bounds.Center;
-            if (Mesh.TriangleCount > 0 && MeshMeasurements.VolumeArea(Mesh, Mesh.TriangleIndices(), (vid) => Mesh.GetVertex(vid) - center).x < 0)
+            ResultReversed = ReverseResult ?? (Mesh.TriangleCount > 0 && MeshMeasurements.VolumeArea(Mesh, Mesh.TriangleIndices(), (vid) => Mesh.GetVertex(vid) - center).x < 0);
+            if (ResultReversed)
                 Mesh.ReverseOrientation(false);
             phase("mesh");
             if (GenerateFinished != null)
                 GenerateFinished(this);
         }
-        long gapMilliseconds;
-
-        // Measurement only (benchmarks/DualContouringIntersections, design note DC_INTERSECTION_FREE.md): off by
-        // default, no effect on the result. Counts, per dual polygon, the "concave envelope vertices" of Wang's
-        // intersection-free criterion (C.C.L. Wang, Intersection-free dual contouring on uniform grids: an
-        // approach based on convex/concave analysis, CUHK tech. report): the envelope of a grid edge e is the
-        // union of the tetrahedra (v_i, v_i+1, e+, e-) of the cell vertices around it; the polygon's triangles
-        // lie in it if no vertex is concave, with one concave vertex for the diagonal through it, with two an
-        // edge vertex is needed.
-        // (mutable statics: a test that sets them must run in a non-parallel collection)
-        internal static bool CollectDiagnostics = false;
-        /// called at the end of every Generate (also with CollectDiagnostics off, for timings)
-        internal static Action<DualContouring> GenerateFinished = null;
-        /// time of the self-intersection check and repair of the last Generate (ms), without the diagnostics
-        internal long ResolveMilliseconds;
-        internal class DiagnosticCounts
-        {
-            public int Polygons, TransitionPolygons, MultiPatchPolygons, DegeneratePolygons;
-            public int[] Concave = new int[5];     // uniform single-patch quads by number of concave vertices
-            public int OnPlane;                    // of those, quads with an exactly coplanar envelope test
-            public int Vertices, MultiPatchVertices, VerticesNotStrictlyInCell, ResolveMovedVertices;
-            // class of the polygon a triangle comes from (by its sorted vertex ids): 1 uniform single-patch quad,
-            // triangle inside the envelope; 2 the same, outside it (wrong diagonal or two concave vertices);
-            // 3 multi-patch; 4 transition; 5 degenerate quad
-            public Dictionary<long, byte> TriangleClass = new Dictionary<long, byte>(EdgeKeyComparer.Instance);
-            // triangles of the intersecting pairs found in the first resolve round, by class (index 0: unknown)
-            public int[] IntersectingByClass = new int[6];
-            // intersecting pairs of the first resolve round (each once), and those with both triangles inside
-            // their envelopes (the criterion says: none)
-            public int Pairs, CoveredPairs;
-        }
-        static long tri_key(int a, int b, int c)
-        {
-            System.Diagnostics.Debug.Assert(a >= 0 && b >= 0 && c >= 0 && a < (1 << 21) && b < (1 << 21) && c < (1 << 21));
-            if (a > b) { int t = a; a = b; b = t; }
-            if (b > c) { int t = b; b = c; c = t; }
-            if (a > b) { int t = a; a = b; b = t; }
-            return (long)a | ((long)b << 21) | ((long)c << 42);
-        }
-        void classify_all(int[] poly, byte cls)
-        {
-            for (int m = 0; m < 4; ++m)
-                Diagnostics.TriangleClass[tri_key(poly[(m + 1) % 4], poly[(m + 2) % 4], poly[(m + 3) % 4])] = cls;
-        }
-        internal DiagnosticCounts Diagnostics;
-
-        void diagnose_polygon(GridEdge e, int[] poly, Cell[] cells, bool transition, List<int> vertexPatches)
-        {
-            Diagnostics.Polygons++;
-            if (transition) { Diagnostics.TransitionPolygons++; classify_all(poly, 4); return; }
-            for (int q = 0; q < 4; ++q)
-                for (int r = q + 1; r < 4; ++r)
-                    if (poly[q] == poly[r]) { Diagnostics.DegeneratePolygons++; classify_all(poly, 5); return; }
-            bool multi = false;
-            for (int q = 0; q < 4; ++q) multi |= vertexPatches[poly[q]] > 1;
-            if (multi) { Diagnostics.MultiPatchPolygons++; classify_all(poly, 3); return; }
-            Vector3d[] v = { Mesh.GetVertex(poly[0]), Mesh.GetVertex(poly[1]), Mesh.GetVertex(poly[2]), Mesh.GetVertex(poly[3]) };
-            int concaveAt;
-            bool onPlane;
-            int concave = ConcaveEnvelopeVertices(v, node_pos(e.Start), node_pos(e.End(F)), out concaveAt, out onPlane);
-            Diagnostics.Concave[concave]++;
-            // the triangle without vertex m has the diagonal (m+1, m+3)
-            for (int m = 0; m < 4; ++m) {
-                bool inside = concave == 0 || (concave == 1 && (concaveAt == (m + 1) % 4 || concaveAt == (m + 3) % 4));
-                Diagnostics.TriangleClass[tri_key(poly[(m + 1) % 4], poly[(m + 2) % 4], poly[(m + 3) % 4])] = (byte)(inside ? 1 : 2);
-            }
-            if (onPlane) Diagnostics.OnPlane++;
-        }
-        /// <summary>
-        /// Wang's test: the number of concave envelope vertices of the cell vertices v[0..3] around the grid edge
-        /// from eMinus to ePlus (cells counter-clockwise around the direction eMinus to ePlus). v[i] is concave
-        /// if it is not strictly above the oriented triangles (v[i-1], v[i+1], ePlus) and (v[i+1], v[i-1], eMinus);
-        /// an exactly coplanar test counts as concave and sets onPlane. concaveAt: the last concave vertex.
-        /// </summary>
-        internal static int ConcaveEnvelopeVertices(Vector3d[] v, Vector3d eMinus, Vector3d ePlus, out int concaveAt, out bool onPlane)
-        {
-            int concave = 0;
-            concaveAt = -1;
-            onPlane = false;
-            for (int i = 0; i < 4; ++i) {
-                Vector3d p = v[i], s = v[(i + 3) % 4], n = v[(i + 1) % 4];
-                int a = ExactPredicates.Orient3d(s, n, ePlus, p), b = ExactPredicates.Orient3d(n, s, eMinus, p);
-                if (a == 0 || b == 0) onPlane = true;
-                if (a != ConvexSign || b != ConvexSign) { concave++; concaveAt = i; }
-            }
-            return concave;
-        }
-        static readonly int ConvexSign = ExactPredicates.Orient3d(new Vector3d(1, -1, 0), new Vector3d(-1, 1, 0), new Vector3d(0, 0, 1), new Vector3d(1, 1, 0));
 
         class CellCrossings
         {
             public Cell Cell;
             public int[] Edges;
             public List<int> FaceCrossings;
+            public int[] EdgeVertex;                    // the vertex of each crossing edge's patch (-1: none)
+            public Dictionary<int, int> FaceVertex;     // of each face crossing
         }
 
 
@@ -974,6 +901,10 @@ namespace g3
         const int KeyBias = 1 << 20;
         static long node_key(Vector3i n) {
             return (long)(n.x + KeyBias) | ((long)(n.y + KeyBias) << 21) | ((long)(n.z + KeyBias) << 42);
+        }
+
+        static Vector3i node_of(long key) {
+            return new Vector3i((int)(key & 0x1FFFFF) - KeyBias, (int)((key >> 21) & 0x1FFFFF) - KeyBias, (int)((key >> 42) & 0x1FFFFF) - KeyBias);
         }
 
         Vector3d node_pos(Vector3i n) { return origin + h * new Vector3d(n.x, n.y, n.z); }
@@ -1036,906 +967,6 @@ namespace g3
         static Vector3i fdiv(Vector3i a, int b) { return new Vector3i(fdiv(a.x, b), fdiv(a.y, b), fdiv(a.z, b)); }
         static Vector3i axis_vec(int axis, int len) { Vector3i v = Vector3i.Zero; v[axis] = len; return v; }
 
-        // is the coarse cell (coarse grid coordinates) refined
-        bool is_refined(Vector3i coarseCell) { return refined != null && refined.Contains(node_key(coarseCell)); }
-
-        double node_value(Vector3i n)
-        {
-            if (sparse == false)
-                return grid_value(n.x + NI * (n.y + NJ * n.z));
-            long key = node_key(n);
-            double value;
-            if (sparseValues.TryGetValue(key, out value) == false) {
-                value = (F == 1) ? store_value(NodeValueF(n)) : mixed_node_value(n);
-                sparseValues[key] = value;
-            }
-            return value;
-        }
-
-        // The value of a sparse node as it is kept. What a float holds, as before (the value rounded to a float: the output of an ordinary
-        // field does not change by a bit); a finite value outside the normal floats (below 2^-126, or above 2^127, where it was a subnormal
-        // float or clamped to 1.7e38: the surface of c f for c = 2^-100 gone, or its values merged) is rounded to the same 24 bit mantissa at
-        // its own exponent, so that the value of 2^k f is 2^k times the value of f for every k. An infinite value is clamped to the largest
-        // float / 2 as before (far away, outside the domain: only its sign counts); NaN stays NaN (MathUtil.Clamp keeps it).
-        internal static double store_value(double f)
-        {
-            if (double.IsNaN(f) || double.IsInfinity(f))
-                return (float)MathUtil.Clamp(f, -float.MaxValue / 2, float.MaxValue / 2);
-            double a = Math.Abs(f);
-            if (a >= 1.1754943508222875E-38 && a < 1.7014118346046923E+38)
-                return (float)f;
-            if (a == 0)
-                return (float)f;
-            int e = exponent_of(f);
-            return ExactPoint3.ScaleB((float)ExactPoint3.ScaleB(f, -e), e);
-        }
-
-        // with refinement: coarse nodes from NodeValueF; fine nodes on faces / edges between refined and
-        // unrefined cells from the edge / face decisions; all others from FineNodeValueF
-        double mixed_node_value(Vector3i n)
-        {
-            int nDiv = 0, freeAxis = -1, divAxis = -1;
-            for (int a = 0; a < 3; ++a) {
-                if (fmod(n[a], F) == 0) { nDiv++; divAxis = a; } else freeAxis = a;
-            }
-            if (nDiv == 3)
-                return store_value(NodeValueF(n / F));
-            if (nDiv == 2) {
-                // on the coarse edge along freeAxis
-                Vector3i E = fdiv(n, F);
-                if (is_interface_edge(E, freeAxis))
-                    return edge_decision(E, freeAxis).Values[fmod(n[freeAxis], F)];
-            } else if (nDiv == 1) {
-                // on the coarse face normal to divAxis, between the coarse cells P and P - e_divAxis
-                Vector3i P = fdiv(n, F);
-                Vector3i below = P; below[divAxis] -= 1;
-                if (is_refined(P) != is_refined(below)) {
-                    int fu = (divAxis + 1) % 3, fv = (divAxis + 2) % 3;
-                    return face_decision(P, divAxis).Values[fmod(n[fu], F) + (F + 1) * fmod(n[fv], F)];
-                }
-            }
-            return real_fine_value(n);
-        }
-        double real_fine_value(Vector3i n) { return store_value(FineNodeValueF(n)); }
-        double unpropagated_fine_value(Vector3i n) { return (UnpropagatedFineNodeValueF != null) ? store_value(UnpropagatedFineNodeValueF(n)) : real_fine_value(n); }
-
-        double unpropagated_node_value(Vector3i n)
-        {
-            if (sparse == false || (UnpropagatedNodeValueF == null && UnpropagatedFineNodeValueF == null))
-                return node_value(n);
-            if (F == 1)
-                return (UnpropagatedNodeValueF != null) ? store_value(UnpropagatedNodeValueF(n)) : node_value(n);
-            int nDiv = 0, freeAxis = -1, divAxis = -1;
-            for (int a = 0; a < 3; ++a) {
-                if (fmod(n[a], F) == 0) { nDiv++; divAxis = a; } else freeAxis = a;
-            }
-            if (nDiv == 3)
-                return (UnpropagatedNodeValueF != null) ? store_value(UnpropagatedNodeValueF(n / F)) : node_value(n);
-            if (nDiv == 2) {
-                Vector3i E = fdiv(n, F);
-                if (is_interface_edge(E, freeAxis)) {
-                    EdgeDecision ed = edge_decision(E, freeAxis);
-                    if (ed.Imposed)
-                        return ed.Values[fmod(n[freeAxis], F)];
-                    return unpropagated_fine_value(n);
-                }
-            } else if (nDiv == 1) {
-                Vector3i P = fdiv(n, F);
-                Vector3i below = P; below[divAxis] -= 1;
-                if (is_refined(P) != is_refined(below)) {
-                    FaceDecision fd = face_decision(P, divAxis);
-                    if (fd.Imposed) {
-                        int fu = (divAxis + 1) % 3, fv = (divAxis + 2) % 3;
-                        return fd.Values[fmod(n[fu], F) + (F + 1) * fmod(n[fv], F)];
-                    }
-                    return unpropagated_fine_value(n);
-                }
-            }
-            return unpropagated_fine_value(n);
-        }
-
-        // the 4 coarse cells around the coarse edge from coarse node E along axis
-        bool is_interface_edge(Vector3i E, int axis)
-        {
-            int nRefined = 0;
-            for (int q = 0; q < 4; ++q)
-                if (is_refined(coarse_edge_cell(E, axis, q))) nRefined++;
-            return nRefined > 0 && nRefined < 4;
-        }
-        static Vector3i coarse_edge_cell(Vector3i E, int axis, int q)
-        {
-            Vector3i c = E;
-            c[(axis + 1) % 3] += edge_du[q]; c[(axis + 2) % 3] += edge_dv[q];
-            return c;
-        }
-        bool is_subdivided_edge(Vector3i E, int axis)
-        {
-            for (int q = 0; q < 4; ++q)
-                if (is_refined(coarse_edge_cell(E, axis, q))) return true;
-            return false;
-        }
-
-
-        // Signs of the fine nodes along a coarse edge between refined and unrefined cells (F + 1 nodes, the
-        // ends are the coarse nodes): the real ones if they change sign exactly as often as the coarse edge
-        // does (0 or 1 times), otherwise one change at the first real one.
-        class EdgeDecision
-        {
-            public double[] Values;
-            public bool[] Inside;
-            public Vector3i E;
-            public int Axis;
-            public bool Imposed;
-        }
-        ConcurrentDictionary<EdgeKey, EdgeDecision> edgeDecisions;
-
-        EdgeDecision edge_decision(Vector3i E, int axis)
-        {
-            EdgeKey key = new EdgeKey() { Node = node_key(E), Code = axis };
-            EdgeDecision d;
-            if (edgeDecisions.TryGetValue(key, out d))
-                return d;
-            d = new EdgeDecision() { Values = new double[F + 1], Inside = new bool[F + 1], E = E, Axis = axis };
-            Vector3i n0 = F * E;
-            for (int i = 0; i <= F; ++i) {
-                Vector3i n = n0 + axis_vec(axis, i);
-                d.Values[i] = (i == 0 || i == F) ? node_value(n) : real_fine_value(n);
-                d.Inside[i] = is_inside(d.Values[i]);
-            }
-            bool s0 = d.Inside[0], sF = d.Inside[F];
-            int changes = 0, first = -1;
-            for (int i = 1; i <= F; ++i) {
-                if (d.Inside[i] != d.Inside[i - 1]) changes++;
-                if (first < 0 && d.Inside[i] != s0) first = i;
-            }
-            if (changes != (s0 != sF ? 1 : 0)) {
-                if (UnpropagatedNodeValueF != null || UnpropagatedFineNodeValueF != null) {
-                    for (int i = 0; i <= F; ++i) {
-                        Vector3i n = n0 + axis_vec(axis, i);
-                        refresh_decision_value(d.Values, d.Inside, i, (i == 0 || i == F) ? unpropagated_node_value(n) : unpropagated_fine_value(n));
-                    }
-                }
-                double step = impose_step(d.Values);
-                for (int i = 1; i < F; ++i)
-                    set_sign(d.Values, d.Inside, i, (s0 == sF || i < first) ? s0 : sF, step);
-                d.Imposed = true;
-            }
-            return edgeDecisions.GetOrAdd(key, d);
-        }
-
-        void refresh_decision_value(double[] values, bool[] inside, int index, double exactValue)
-        {
-            if (is_inside(exactValue) == inside[index])
-                values[index] = exactValue;
-        }
-
-        ConcurrentDictionary<long, Vector3i> imposedCells;
-        void add_imposed_cell(Vector3i c)
-        {
-            if (is_refined(c) == false)
-                imposedCells[node_key(c)] = c;
-        }
-
-        internal void set_sign(double[] values, bool[] inside, int i, bool sign, double step)
-        {
-            if (inside[i] == sign)
-                return;
-            inside[i] = sign;
-            // a value just on the requested side (only used for interpolating the crossing point)
-            bool below = sign == InsideIsLess;
-            double v = below ? IsoValue - step : IsoValue + step;
-            // (a step below the spacing of the iso value, or 0 for subnormal values, gives the iso value itself, which is on neither side)
-            if (below ? !(v < IsoValue) : !(v > IsoValue))
-                v = next_double(IsoValue, !below);
-            values[i] = v;
-        }
-
-        // the next double above (up) or below x, for finite x
-        static double next_double(double x, bool up)
-        {
-            if (x == 0) return up ? double.Epsilon : -double.Epsilon;
-            long bits = BitConverter.DoubleToInt64Bits(x);
-            return BitConverter.Int64BitsToDouble((x > 0) == up ? bits + 1 : bits - 1);
-        }
-
-        // The distance from the iso value of an imposed value: 1e-3 of the size of the values the decision has, the largest distance of a
-        // finite one (an absolute 1e-3 was larger than every value of c f for c below 1e-3, and smaller than the field's steps above 1e3: the
-        // crossing of an imposed edge went to its end or to its middle depending on the scale of the field)
-        internal double impose_step(double[] values)
-        {
-            double m = 0;
-            foreach (double v in values) {
-                double d = Math.Abs(v - IsoValue);
-                if (d > m && !double.IsInfinity(d)) m = d;
-            }
-            return 1e-3 * (m > 0 ? m : 1.0);
-        }
-
-
-        // Signs of the fine nodes on a coarse face between a refined and an unrefined cell ((F + 1)^2 nodes,
-        // the border from the edge decisions): the real ones if the fine face is topologically equivalent to
-        // the coarse face, otherwise imposed (inside nodes only along the border, see impose). Equivalent
-        // means: each connected component of the fine nodes (inside nodes connected along fine edges, outside
-        // nodes also across the diagonal of ambiguous fine faces, as in cell_patches) contains a coarse
-        // corner, and two corners are in the same fine component iff they are in the same coarse one. As every
-        // component reaches the border, where the signs change once per coarse sign change, the fine contour
-        // curves on the face then correspond one to one to the coarse ones. Corner[node] is a coarse corner
-        // (cu + 2 cv) in the fine component of each node.
-        class FaceDecision
-        {
-            public double[] Values;
-            public bool[] Inside;
-            public int[] Corner;
-            public Vector3i P;
-            public int Axis;
-            public bool Imposed;
-        }
-        ConcurrentDictionary<EdgeKey, FaceDecision> faceDecisions;
-
-        FaceDecision face_decision(Vector3i P, int axis)
-        {
-            EdgeKey key = new EdgeKey() { Node = node_key(P), Code = axis };
-            FaceDecision d;
-            if (faceDecisions.TryGetValue(key, out d))
-                return d;
-            int fu = (axis + 1) % 3, fv = (axis + 2) % 3, N = F + 1;
-            d = new FaceDecision() { Values = new double[N * N], Inside = new bool[N * N], Corner = new int[N * N], P = P, Axis = axis };
-            EdgeDecision e0 = edge_decision(P, fu), e1 = edge_decision(P + axis_vec(fv, 1), fu);
-            EdgeDecision e2 = edge_decision(P, fv), e3 = edge_decision(P + axis_vec(fu, 1), fv);
-            for (int i = 0; i <= F; ++i) {
-                d.Values[i] = e0.Values[i]; d.Values[i + N * F] = e1.Values[i];
-                d.Values[N * i] = e2.Values[i]; d.Values[F + N * i] = e3.Values[i];
-                d.Inside[i] = e0.Inside[i]; d.Inside[i + N * F] = e1.Inside[i];
-                d.Inside[N * i] = e2.Inside[i]; d.Inside[F + N * i] = e3.Inside[i];
-            }
-            Vector3i n0 = F * P;
-            for (int j = 1; j < F; ++j)
-                for (int i = 1; i < F; ++i) {
-                    int k = i + N * j;
-                    d.Values[k] = real_fine_value(n0 + axis_vec(fu, i) + axis_vec(fv, j));
-                    d.Inside[k] = is_inside(d.Values[k]);
-                }
-
-            int[] corners = { 0, F, N * F, F + N * F };     // (cu, cv) = (0,0), (1,0), (0,1), (1,1)
-            bool[] cs = new bool[4];
-            for (int c = 0; c < 4; ++c) cs[c] = d.Inside[corners[c]];
-            int[] cp = { 0, 1, 2, 3 };
-            if (cs[0] == cs[1]) union(cp, 0, 1);
-            if (cs[2] == cs[3]) union(cp, 2, 3);
-            if (cs[0] == cs[2]) union(cp, 0, 2);
-            if (cs[1] == cs[3]) union(cp, 1, 3);
-            if (cs[0] == cs[3] && cs[1] == cs[2] && cs[0] != cs[1]) {
-                if (cs[0]) union(cp, 1, 2); else union(cp, 0, 3);
-            }
-
-            int[] parent = label_face(d.Inside, N);
-            bool equivalent = true;
-            for (int a = 0; a < 4 && equivalent; ++a)
-                for (int b = a + 1; b < 4 && equivalent; ++b)
-                    if ((find(parent, corners[a]) == find(parent, corners[b])) != (find(cp, a) == find(cp, b)))
-                        equivalent = false;
-            if (equivalent) {
-                var cornerRoots = new HashSet<int>();
-                for (int c = 0; c < 4; ++c) cornerRoots.Add(find(parent, corners[c]));
-                for (int k = 0; k < N * N && equivalent; ++k)
-                    if (cornerRoots.Contains(find(parent, k)) == false)
-                        equivalent = false;
-            }
-            if (equivalent == false) {
-                if (UnpropagatedNodeValueF != null || UnpropagatedFineNodeValueF != null) {
-                    for (int i = 0; i <= F; ++i) {
-                        if (!e0.Imposed) refresh_decision_value(d.Values, d.Inside, i, (i == 0 || i == F) ? unpropagated_node_value(n0 + axis_vec(fu, i)) : unpropagated_fine_value(n0 + axis_vec(fu, i)));
-                        if (!e1.Imposed) refresh_decision_value(d.Values, d.Inside, i + N * F, (i == 0 || i == F) ? unpropagated_node_value(n0 + axis_vec(fv, F) + axis_vec(fu, i)) : unpropagated_fine_value(n0 + axis_vec(fv, F) + axis_vec(fu, i)));
-                        if (!e2.Imposed) refresh_decision_value(d.Values, d.Inside, N * i, (i == 0 || i == F) ? unpropagated_node_value(n0 + axis_vec(fv, i)) : unpropagated_fine_value(n0 + axis_vec(fv, i)));
-                        if (!e3.Imposed) refresh_decision_value(d.Values, d.Inside, F + N * i, (i == 0 || i == F) ? unpropagated_node_value(n0 + axis_vec(fu, F) + axis_vec(fv, i)) : unpropagated_fine_value(n0 + axis_vec(fu, F) + axis_vec(fv, i)));
-                    }
-                    for (int j = 1; j < F; ++j)
-                        for (int i = 1; i < F; ++i)
-                            refresh_decision_value(d.Values, d.Inside, i + N * j, unpropagated_fine_value(n0 + axis_vec(fu, i) + axis_vec(fv, j)));
-                }
-                // interior nodes outside, unless the whole coarse face is inside: the inside components are
-                // then the runs along the border around the inside corners, the outside one component
-                bool allInside = cs[0] && cs[1] && cs[2] && cs[3];
-                double step = impose_step(d.Values);
-                for (int j = 1; j < F; ++j)
-                    for (int i = 1; i < F; ++i)
-                        set_sign(d.Values, d.Inside, i + N * j, allInside, step);
-                parent = label_face(d.Inside, N);
-                d.Imposed = true;
-            }
-            int[] rootCorner = new int[N * N];
-            for (int k = 0; k < N * N; ++k) rootCorner[k] = -1;
-            for (int c = 3; c >= 0; --c) rootCorner[find(parent, corners[c])] = c;
-            for (int k = 0; k < N * N; ++k)
-                d.Corner[k] = rootCorner[find(parent, k)];
-            return faceDecisions.GetOrAdd(key, d);
-        }
-
-        // components of the fine nodes of a face (see face_decision)
-        static int[] label_face(bool[] inside, int N)
-        {
-            int[] parent = new int[N * N];
-            for (int k = 0; k < N * N; ++k) parent[k] = k;
-            for (int j = 0; j < N; ++j) {
-                for (int i = 0; i < N; ++i) {
-                    int k = i + N * j;
-                    if (i + 1 < N && inside[k] == inside[k + 1]) union(parent, k, k + 1);
-                    if (j + 1 < N && inside[k] == inside[k + N]) union(parent, k, k + N);
-                    if (i + 1 < N && j + 1 < N) {
-                        int a = k, b = k + 1, c = k + 1 + N, dd = k + N;
-                        if (inside[a] == inside[c] && inside[b] == inside[dd] && inside[a] != inside[b]) {
-                            if (inside[a]) union(parent, b, dd); else union(parent, a, c);
-                        }
-                    }
-                }
-            }
-            return parent;
-        }
-
-        // patch key (as in cell_patches) of a fine crossing inside a face of the coarse cell
-        int face_crossing_key(Cell cell, GridEdge e, int[] parent)
-        {
-            Vector3i a = e.Start, b = e.End(F);
-            bool aInside = is_inside(node_value(a));
-            Vector3i nin = aInside ? a : b, nout = aInside ? b : a;
-            Vector3i rel = e.Start - cell.Min;
-            int u = (e.Axis + 1) % 3, v = (e.Axis + 2) % 3;
-            int axis = (fmod(rel[u], F) == 0) ? u : v;
-            Vector3i P = cell.Min / F;
-            P[axis] += rel[axis] / F;
-            FaceDecision d = face_decision(P, axis);
-            int fu = (axis + 1) % 3, fv = (axis + 2) % 3, N = F + 1;
-            Vector3i n0 = F * P;
-            int cin = d.Corner[(nin[fu] - n0[fu]) + N * (nin[fv] - n0[fv])];
-            int cout = d.Corner[(nout[fu] - n0[fu]) + N * (nout[fv] - n0[fv])];
-            if (cin < 0 || cout < 0)
-                return -1;
-            return find(parent, face_corner_local(P, axis, cin, cell)) * 8 + find(parent, face_corner_local(P, axis, cout, cell));
-        }
-        // local corner index (x + 2y + 4z) in the cell of face corner c (cu + 2 cv) of the face at P normal to axis
-        int face_corner_local(Vector3i P, int axis, int c, Cell cell)
-        {
-            Vector3i corner = P;
-            corner[(axis + 1) % 3] += c & 1;
-            corner[(axis + 2) % 3] += c >> 1;
-            Vector3i l = corner - cell.Min / F;
-            return l.x + 2 * l.y + 4 * l.z;
-        }
-
-
-        // does cell (i,j,k) exist: dense mode inside the grid, sparse mode always
-        bool cell_exists(Vector3i c) {
-            if (sparse)
-                return true;
-            return c.x >= 0 && c.y >= 0 && c.z >= 0 && c.x < NI - 1 && c.y < NJ - 1 && c.z < NK - 1;
-        }
-
-        // the edges a cell owns for the crossing search: its 12 edges; with refinement, the edges of a coarse
-        // cell along refined cells are split into fine edges, and its faces shared with refined cells add the
-        // fine edges inside them
-        void cell_edges(Cell cell, List<GridEdge> edges)
-        {
-            edges.Clear();
-            int s = cell_size(cell);
-            for (int le = 0; le < 12; ++le) {
-                Index2i ce = cube_edge_corners[le];
-                Vector3i a = cell.Min + s * local_offset(ce.a);
-                int axis = le / 4;
-                if (cell.Coarse == false)
-                    edges.Add(new GridEdge(a, axis, false));
-                else if (F == 1 || is_subdivided_edge(a / F, axis) == false)
-                    edges.Add(new GridEdge(a, axis, true));
-                else
-                    for (int t = 0; t < F; ++t)
-                        edges.Add(new GridEdge(a + axis_vec(axis, t), axis, false));
-            }
-            if (cell.Coarse == false || F == 1)
-                return;
-            Vector3i C = cell.Min / F;
-            for (int axis = 0; axis < 3; ++axis) {
-                for (int side = 0; side < 2; ++side) {
-                    Vector3i nb = C; nb[axis] += side == 0 ? -1 : 1;
-                    if (is_refined(nb) == false)
-                        continue;
-                    Vector3i fmin = cell.Min + axis_vec(axis, side * F);
-                    int fu = (axis + 1) % 3, fv = (axis + 2) % 3;
-                    for (int j = 1; j < F; ++j) {
-                        for (int t = 0; t < F; ++t) {
-                            edges.Add(new GridEdge(fmin + axis_vec(fv, j) + axis_vec(fu, t), fu, false));
-                            edges.Add(new GridEdge(fmin + axis_vec(fu, j) + axis_vec(fv, t), fv, false));
-                        }
-                    }
-                }
-            }
-        }
-
-
-        // state of the last completed sparse refined FindCrossings(), for incremental updates when SetRefinement
-        // grows the refined region monotonically at the same factor F
-        bool incValid;
-        int incF;
-        AxisAlignedBox3d incBounds;
-        double incCellSize, incIsoValue;
-        bool incInsideIsLess;
-        IEnumerable<Vector3i> incCandidateCells;
-        int incCandidateCount;
-        Func<Vector3i, double> incNodeValueF, incFineNodeValueF, incUnpropagatedNodeValueF, incUnpropagatedFineNodeValueF;
-        bool incHadHiddenGap, incHadHiddenWall;
-        Func<Vector3d, Vector3d, bool> incHiddenGapF, incHiddenWallF;
-        HashSet<long> incRefined;
-        HashSet<long> incCandidateKeys;
-        List<Cell> incAllCells;
-        List<GridEdge> incCrossings;
-        List<GridEdge> incInsideEdges, incOutsideEdges;
-
-        Vector3i coarse_block(Cell cell) { return cell.Coarse ? cell.Min / F : fdiv(cell.Min, F); }
-
-        bool can_update_incrementally(out List<Vector3i> delta)
-        {
-            delta = null;
-            if (!incValid || F <= 1 || F != incF || refined == null || refinedList == null || incRefined == null)
-                return false;
-            if (Bounds != incBounds || CellSize != incCellSize || IsoValue != incIsoValue || InsideIsLess != incInsideIsLess)
-                return false;
-            if (!ReferenceEquals(CandidateCells, incCandidateCells))
-                return false;
-            var candColl = CandidateCells as ICollection<Vector3i>;
-            if (candColl == null || candColl.Count != incCandidateCount)
-                return false;
-            if (!Equals(NodeValueF, incNodeValueF) || !Equals(FineNodeValueF, incFineNodeValueF)
-                || !Equals(UnpropagatedNodeValueF, incUnpropagatedNodeValueF) || !Equals(UnpropagatedFineNodeValueF, incUnpropagatedFineNodeValueF))
-                return false;
-            if (HiddenGapF != null && (!incHadHiddenGap || !Equals(HiddenGapF, incHiddenGapF)))
-                return false;
-            if (HiddenWallF != null && (!incHadHiddenWall || !Equals(HiddenWallF, incHiddenWallF)))
-                return false;
-            if (incRefined.Count > refined.Count)
-                return false;
-            foreach (long k in incRefined) {
-                if (!refined.Contains(k))
-                    return false;
-            }
-            delta = new List<Vector3i>(refined.Count - incRefined.Count);
-            foreach (Vector3i c in refinedList) {
-                if (!incRefined.Contains(node_key(c)))
-                    delta.Add(c);
-            }
-            return true;
-        }
-
-        void save_incremental_state(HashSet<long> candidateKeys, List<Cell> allCells, List<GridEdge> crossingsList, List<GridEdge> insideEdges, List<GridEdge> outsideEdges)
-        {
-            if (!sparse || F <= 1 || refined == null || CancelF()) {
-                incValid = false;
-                return;
-            }
-            var candColl = CandidateCells as ICollection<Vector3i>;
-            if (candColl == null) {
-                incValid = false;
-                return;
-            }
-            incValid = true;
-            incF = F;
-            incBounds = Bounds;
-            incCellSize = CellSize;
-            incIsoValue = IsoValue;
-            incInsideIsLess = InsideIsLess;
-            incCandidateCells = CandidateCells;
-            incCandidateCount = candColl.Count;
-            incNodeValueF = NodeValueF;
-            incFineNodeValueF = FineNodeValueF;
-            incUnpropagatedNodeValueF = UnpropagatedNodeValueF;
-            incUnpropagatedFineNodeValueF = UnpropagatedFineNodeValueF;
-            incHadHiddenGap = HiddenGapF != null;
-            incHadHiddenWall = HiddenWallF != null;
-            incHiddenGapF = HiddenGapF;
-            incHiddenWallF = HiddenWallF;
-            incRefined = refined;
-            incCandidateKeys = candidateKeys;
-            incAllCells = allCells;
-            incCrossings = crossingsList;
-            incInsideEdges = insideEdges;
-            incOutsideEdges = outsideEdges;
-        }
-
-        List<GridEdge> find_crossings()
-        {
-            List<GridEdge> crossings = new List<GridEdge>();
-            HiddenEdges = new List<HiddenEdge>();
-            HiddenGapEdges = HiddenWallEdges = 0;
-            if (sparse == false) {
-                for (int k = 0; k < NK; ++k) {
-                    for (int j = 0; j < NJ; ++j) {
-                        for (int i = 0; i < NI; ++i) {
-                            int c = i + NI * (j + NJ * k);
-                            bool inside = is_inside(grid_value(c));
-                            if (i + 1 < NI && inside != is_inside(grid_value(c + 1))) crossings.Add(new GridEdge(new Vector3i(i, j, k), 0, true));
-                            if (j + 1 < NJ && inside != is_inside(grid_value(c + NI))) crossings.Add(new GridEdge(new Vector3i(i, j, k), 1, true));
-                            if (k + 1 < NK && inside != is_inside(grid_value(c + NI * NJ))) crossings.Add(new GridEdge(new Vector3i(i, j, k), 2, true));
-                        }
-                    }
-                }
-                return crossings;
-            }
-
-            // sparse: the edges of each candidate cell, then of every cell around a crossing edge that was
-            // not a candidate (its other edges can cross too; without them the surface would have holes),
-            // until no new cells come up. Corners of each batch of cells are evaluated in parallel first.
-            // With refinement, candidates inside refined cells are replaced by the fine candidates.
-            List<Cell> cells = new List<Cell>();
-            HashSet<long> visited = new HashSet<long>(EdgeKeyComparer.Instance);
-            foreach (Vector3i c in CandidateCells) {
-                if (is_refined(c))
-                    continue;
-                Cell cell = new Cell(F * c, true);
-                if (visited.Add(cell_key(cell)))
-                    cells.Add(cell);
-            }
-            if (F > 1 && fineCandidates != null) {
-                foreach (Vector3i c in fineCandidates) {
-                    if (is_refined(fdiv(c, F)) == false)
-                        continue;
-                    Cell cell = new Cell(c, false);
-                    if (visited.Add(cell_key(cell)))
-                        cells.Add(cell);
-                }
-            }
-            HashSet<long> candidateKeys = F > 1 ? new HashSet<long>(visited, EdgeKeyComparer.Instance) : null;
-            HashSet<EdgeKey> seen = new HashSet<EdgeKey>();
-            List<GridEdge> insideEdges = new List<GridEdge>(), outsideEdges = new List<GridEdge>();
-            List<Cell> allCells = new List<Cell>(cells);
-            run_sparse_flood_fill(cells, visited, allCells, seen, crossings, insideEdges, outsideEdges);
-            finish_sparse_crossings(allCells, crossings, insideEdges, outsideEdges);
-            save_incremental_state(candidateKeys, allCells, crossings, insideEdges, outsideEdges);
-            return crossings;
-        }
-
-        // Incremental sparse crossing search after refined grew monotonically by delta at the same factor F.
-        // Only coarse cells in delta and their face/edge neighbours (dirtyZone) can have changed node values,
-        // interface decisions or edge classifications; every clean candidate cell outside dirtyZone is
-        // unconditionally visited and every edge owned by at least one such cell keeps its exact classification.
-        // Non-candidate cells are re-reached through the flood-fill so vanishing crossings cannot leave ghost
-        // cycles; if any dirty boundary cell that could own a surviving interface decision is not revisited,
-        // falls back to the full search so the result is always bit-identical.
-        List<GridEdge> find_crossings_incremental(List<Vector3i> delta)
-        {
-            HashSet<long> deltaKeys = new HashSet<long>(EdgeKeyComparer.Instance);
-            HashSet<long> dirtyZone = new HashSet<long>(EdgeKeyComparer.Instance);
-            var invalidatedFaces = new HashSet<EdgeKey>();
-            Action<Vector3i, int> invalidateFace = (P, faceAxis) => {
-                EdgeKey fk = new EdgeKey() { Node = node_key(P), Code = faceAxis };
-                if (!invalidatedFaces.Add(fk))
-                    return;
-                faceDecisions.TryRemove(fk, out _);
-                int fu = (faceAxis + 1) % 3, fv = (faceAxis + 2) % 3;
-                Vector3i fn0 = F * P;
-                for (int j = 1; j < F; ++j)
-                    for (int i = 1; i < F; ++i)
-                        sparseValues.TryRemove(node_key(fn0 + axis_vec(fu, i) + axis_vec(fv, j)), out _);
-            };
-            foreach (Vector3i c in delta) {
-                deltaKeys.Add(node_key(c));
-                for (int dz = -1; dz <= 1; ++dz)
-                    for (int dy = -1; dy <= 1; ++dy)
-                        for (int dx = -1; dx <= 1; ++dx)
-                            if (Math.Abs(dx) + Math.Abs(dy) + Math.Abs(dz) <= 2)
-                                dirtyZone.Add(node_key(new Vector3i(c.x + dx, c.y + dy, c.z + dz)));
-
-                // invalidate interface decisions and interior fine node values on the 12 coarse edges of c
-                // and all 4 coarse faces incident to each edge (the 6 faces of c plus the adjacent interface faces
-                // whose face_decision may have been the sole caller of edge_decision for that edge)
-                for (int le = 0; le < 12; ++le) {
-                    Index2i ce = cube_edge_corners[le];
-                    Vector3i E = c + local_offset(ce.a);
-                    int axis = le / 4;
-                    edgeDecisions.TryRemove(new EdgeKey() { Node = node_key(E), Code = axis }, out _);
-                    Vector3i n0 = F * E;
-                    for (int t = 1; t < F; ++t)
-                        sparseValues.TryRemove(node_key(n0 + axis_vec(axis, t)), out _);
-                    int u = (axis + 1) % 3, v = (axis + 2) % 3;
-                    invalidateFace(E, u);
-                    invalidateFace(E - axis_vec(v, 1), u);
-                    invalidateFace(E, v);
-                    invalidateFace(E - axis_vec(u, 1), v);
-                }
-            }
-
-            // fine candidate keys of the new call (for checking clean fine candidates and recording candidateKeys)
-            HashSet<long> newFineCandKeys = new HashSet<long>(EdgeKeyComparer.Instance);
-            if (fineCandidates != null) {
-                foreach (Vector3i c in fineCandidates) {
-                    if (is_refined(fdiv(c, F)))
-                        newFineCandKeys.Add(cell_key(new Cell(c, false)));
-                }
-            }
-
-            // only clean CANDIDATE cells are kept unconditionally in cleanVisited: non-candidate cells (which
-            // were only reached by flood-fill) are left to be rediscovered so a vanished dirty crossing cannot
-            // leave a self-sustaining ghost cycle across the dirtyZone boundary
-            HashSet<long> cleanVisited = new HashSet<long>(EdgeKeyComparer.Instance);
-            HashSet<long> visited = new HashSet<long>(EdgeKeyComparer.Instance);
-            HashSet<long> candidateKeys = new HashSet<long>(EdgeKeyComparer.Instance);
-            List<Cell> allCells = new List<Cell>(incAllCells.Count);
-            List<long> prevDirtyBoundary = new List<long>();
-            foreach (Cell cell in incAllCells) {
-                Vector3i blk = coarse_block(cell);
-                long bk = node_key(blk);
-                long ck = cell_key(cell);
-                if (!dirtyZone.Contains(bk)) {
-                    if (incCandidateKeys != null && incCandidateKeys.Contains(ck)) {
-                        if (!cell.Coarse && !newFineCandKeys.Contains(ck)) {
-                            // caller dropped a fine candidate in a clean block: its surviving interface decisions may be stale
-                            sparseValues = new ConcurrentDictionary<long, double>(EdgeKeyComparer.Instance);
-                            edgeDecisions = new ConcurrentDictionary<EdgeKey, EdgeDecision>();
-                            faceDecisions = new ConcurrentDictionary<EdgeKey, FaceDecision>();
-                            return find_crossings();
-                        }
-                        if (cleanVisited.Add(ck)) {
-                            visited.Add(ck);
-                            candidateKeys.Add(ck);
-                            allCells.Add(cell);
-                        }
-                    }
-                } else if (!deltaKeys.Contains(bk) && dirty_cell_needs_visit_check(cell, blk, deltaKeys, dirtyZone)) {
-                    prevDirtyBoundary.Add(ck);
-                }
-            }
-
-            List<GridEdge> crossings = new List<GridEdge>(incCrossings.Count);
-            HashSet<EdgeKey> seen = new HashSet<EdgeKey>();
-            List<Cell> cells = new List<Cell>();
-            foreach (GridEdge e in incCrossings) {
-                bool touchesClean = false;
-                for (int q = 0; q < 4; ++q) {
-                    Cell qc;
-                    if (quadrant_cell(e, q, out qc) && cleanVisited.Contains(cell_key(qc))) {
-                        touchesClean = true;
-                        break;
-                    }
-                }
-                if (!touchesClean)
-                    continue;
-                crossings.Add(e);
-                seen.Add(edge_key(e));
-                // any neighbour (dirty, or non-candidate clean) adjacent to a kept clean crossing is reachable through it
-                for (int q = 0; q < 4; ++q) {
-                    Cell qc;
-                    if (quadrant_cell(e, q, out qc) && visited.Add(cell_key(qc))) {
-                        cells.Add(qc);
-                        allCells.Add(qc);
-                    }
-                }
-            }
-
-            List<GridEdge> insideEdges = new List<GridEdge>(), outsideEdges = new List<GridEdge>();
-            if (HiddenGapF != null && incInsideEdges != null) {
-                foreach (GridEdge e in incInsideEdges) {
-                    bool touchesClean = false;
-                    for (int q = 0; q < 4; ++q) {
-                        Cell qc;
-                        if (quadrant_cell(e, q, out qc) && cleanVisited.Contains(cell_key(qc))) { touchesClean = true; break; }
-                    }
-                    if (touchesClean) {
-                        insideEdges.Add(e);
-                        seen.Add(edge_key(e));
-                    }
-                }
-            }
-            if (HiddenWallF != null && incOutsideEdges != null) {
-                foreach (GridEdge e in incOutsideEdges) {
-                    bool touchesClean = false;
-                    for (int q = 0; q < 4; ++q) {
-                        Cell qc;
-                        if (quadrant_cell(e, q, out qc) && cleanVisited.Contains(cell_key(qc))) { touchesClean = true; break; }
-                    }
-                    if (touchesClean) {
-                        outsideEdges.Add(e);
-                        seen.Add(edge_key(e));
-                    }
-                }
-            }
-
-            foreach (Vector3i c in CandidateCells) {
-                if (is_refined(c) || !dirtyZone.Contains(node_key(c)))
-                    continue;
-                Cell cell = new Cell(F * c, true);
-                long ck = cell_key(cell);
-                candidateKeys.Add(ck);
-                if (visited.Add(ck)) {
-                    cells.Add(cell);
-                    allCells.Add(cell);
-                }
-            }
-            if (fineCandidates != null) {
-                foreach (Vector3i c in fineCandidates) {
-                    if (is_refined(fdiv(c, F)) == false)
-                        continue;
-                    Cell cell = new Cell(c, false);
-                    long ck = cell_key(cell);
-                    candidateKeys.Add(ck);
-                    if (visited.Add(ck)) {
-                        cells.Add(cell);
-                        allCells.Add(cell);
-                    }
-                }
-            }
-
-            run_sparse_flood_fill(cells, visited, allCells, seen, crossings, insideEdges, outsideEdges);
-
-            // soundness check: if every dirty boundary cell that could touch a surviving interface decision
-            // is still visited, no surviving edge/face decision is stale
-            foreach (long dk in prevDirtyBoundary) {
-                if (!visited.Contains(dk)) {
-                    sparseValues = new ConcurrentDictionary<long, double>(EdgeKeyComparer.Instance);
-                    edgeDecisions = new ConcurrentDictionary<EdgeKey, EdgeDecision>();
-                    faceDecisions = new ConcurrentDictionary<EdgeKey, FaceDecision>();
-                    return find_crossings();
-                }
-            }
-
-            HiddenEdges = new List<HiddenEdge>();
-            HiddenGapEdges = HiddenWallEdges = 0;
-            finish_sparse_crossings(allCells, crossings, insideEdges, outsideEdges);
-            save_incremental_state(candidateKeys, allCells, crossings, insideEdges, outsideEdges);
-            LastFindCrossingsIncremental = true;
-            return crossings;
-        }
-
-        // true if a previously visited cell in dirtyZone \ delta could touch a clean cell (outside dirtyZone)
-        // or a surviving interface edge/face (between a refined and an unrefined block, neither in delta);
-        // fine cells strictly inside a refined block or touching only delta cannot affect either
-        bool dirty_cell_needs_visit_check(Cell cell, Vector3i blk, HashSet<long> deltaKeys, HashSet<long> dirtyZone)
-        {
-            if (cell.Coarse)
-                return true;
-            int rx = cell.Min.x - F * blk.x, ry = cell.Min.y - F * blk.y, rz = cell.Min.z - F * blk.z;
-            int x0 = rx == 0 ? -1 : 0, x1 = rx == F - 1 ? 1 : 0;
-            int y0 = ry == 0 ? -1 : 0, y1 = ry == F - 1 ? 1 : 0;
-            int z0 = rz == 0 ? -1 : 0, z1 = rz == F - 1 ? 1 : 0;
-            for (int dz = z0; dz <= z1; ++dz) {
-                for (int dy = y0; dy <= y1; ++dy) {
-                    for (int dx = x0; dx <= x1; ++dx) {
-                        int d = Math.Abs(dx) + Math.Abs(dy) + Math.Abs(dz);
-                        if (d == 0 || d > 2)
-                            continue;
-                        Vector3i nb = new Vector3i(blk.x + dx, blk.y + dy, blk.z + dz);
-                        long nbk = node_key(nb);
-                        if (deltaKeys.Contains(nbk))
-                            continue;
-                        if (!dirtyZone.Contains(nbk) || !is_refined(nb))
-                            return true;
-                    }
-                }
-            }
-            return false;
-        }
-
-        void run_sparse_flood_fill(List<Cell> cells, HashSet<long> visited, List<Cell> allCells, HashSet<EdgeKey> seen,
-            List<GridEdge> crossings, List<GridEdge> insideEdges, List<GridEdge> outsideEdges)
-        {
-            List<GridEdge> edges = new List<GridEdge>(12);
-            while (cells.Count > 0) {
-                List<Cell> batch = cells;
-                Action<int> eval_corners = (idx) => {
-                    Cell cell = batch[idx];
-                    int s = cell_size(cell);
-                    for (int lc = 0; lc < 8; ++lc)
-                        node_value(cell.Min + s * local_offset(lc));
-                    if (cell.Coarse && F > 1) {
-                        List<GridEdge> ce = new List<GridEdge>();
-                        cell_edges(cell, ce);
-                        foreach (GridEdge e in ce) {
-                            node_value(e.Start); node_value(e.End(F));
-                        }
-                    }
-                };
-                if (ParallelCompute)
-                    gParallel.ForEach(Interval1i.Range(batch.Count), eval_corners);
-                else
-                    for (int idx = 0; idx < batch.Count; ++idx) eval_corners(idx);
-
-                cells = new List<Cell>();
-                foreach (Cell cell in batch) {
-                    cell_edges(cell, edges);
-                    foreach (GridEdge e in edges) {
-                        if (seen.Add(edge_key(e)) == false)
-                            continue;
-                        bool aInside = is_inside(node_value(e.Start));
-                        if (aInside != is_inside(node_value(e.End(F)))) {
-                            crossings.Add(e);
-                            for (int q = 0; q < 4; ++q) {
-                                Cell nc;
-                                if (quadrant_cell(e, q, out nc) && visited.Add(cell_key(nc))) {
-                                    cells.Add(nc);
-                                    allCells.Add(nc);
-                                }
-                            }
-                        } else if (aInside && HiddenGapF != null)
-                            insideEdges.Add(e);
-                        else if (!aInside && HiddenWallF != null)
-                            outsideEdges.Add(e);
-                    }
-                }
-            }
-        }
-
-        void finish_sparse_crossings(List<Cell> allCells, List<GridEdge> crossings, List<GridEdge> insideEdges, List<GridEdge> outsideEdges)
-        {
-            var gapTimer = System.Diagnostics.Stopwatch.StartNew();
-            // the outside diagonal of ambiguous faces (diagonal sign pattern): the face rule connects the
-            // outside corners and separates the inside ones; material crossing the diagonal (a wall along the
-            // other diagonal) is a hidden wall too
-            List<GridEdge> diagonals = new List<GridEdge>();
-            List<Vector3i> diagonalEnds = new List<Vector3i>();
-            if (HiddenWallF != null) {
-                HashSet<EdgeKey> seenFaces = new HashSet<EdgeKey>();
-                foreach (Cell cell in allCells) {
-                    int sz = cell_size(cell);
-                    for (int f = 0; f < 6; ++f) {
-                        int axis = f / 2, side = f % 2;
-                        if (cell.Coarse && F > 1) {
-                            Vector3i nb = cell.Min / F; nb[axis] += side == 0 ? -1 : 1;
-                            if (is_refined(nb)) continue;       // split into fine faces
-                        }
-                        Vector3i fmin = cell.Min + axis_vec(axis, side * sz);
-                        if (seenFaces.Add(new EdgeKey() { Node = node_key(fmin), Code = axis * 2 + (cell.Coarse ? 1 : 0) }) == false)
-                            continue;
-                        Index4i fc = cube_faces[f];
-                        Vector3i[] corner = { cell.Min + sz * local_offset(fc.a), cell.Min + sz * local_offset(fc.b),
-                                              cell.Min + sz * local_offset(fc.c), cell.Min + sz * local_offset(fc.d) };
-                        bool ia = is_inside(node_value(corner[0])), ib = is_inside(node_value(corner[1]));
-                        if (ia != is_inside(node_value(corner[2])) || ib != is_inside(node_value(corner[3])) || ia == ib)
-                            continue;
-                        int d0 = ia ? 1 : 0;        // outside diagonal: corners d0, d0 + 2
-                        // as an edge: Axis encodes the face axis and diagonal, for the result cache
-                        diagonals.Add(new GridEdge(corner[d0], 3 + axis * 2 + d0, cell.Coarse));
-                        diagonalEnds.Add(corner[d0 + 2]);
-                    }
-                }
-            }
-            var hidden = new ConcurrentBag<KeyValuePair<long, HiddenEdge>>();
-            for (int pass = 0; pass < 3; ++pass) {
-                bool wall = pass >= 1;
-                List<GridEdge> list = (pass == 0) ? insideEdges : (pass == 1) ? outsideEdges : diagonals;
-                if (list.Count == 0)
-                    continue;
-                Action<int> test = (i) => {
-                    GridEdge e = list[i];
-                    // results (with the end points they were computed for) are kept for later searches
-                    EdgeKey key = stable_edge_key(e, wall);
-                    HiddenEdge? result;
-                    if (hiddenResults.TryGetValue(key, out result) == false) {
-                        Vector3d a = node_pos(e.Start), b = node_pos(pass == 2 ? diagonalEnds[i] : e.End(F));
-                        bool isHidden = wall ? HiddenWallF(a, b) : HiddenGapF(a, b);
-                        result = isHidden ? new HiddenEdge() { A = a, B = b, Wall = wall } : (HiddenEdge?)null;
-                        hiddenResults[key] = result;
-                    }
-                    if (result.HasValue) {
-                        if (wall) System.Threading.Interlocked.Increment(ref HiddenWallEdges);
-                        else System.Threading.Interlocked.Increment(ref HiddenGapEdges);
-                        hidden.Add(new KeyValuePair<long, HiddenEdge>(node_key(e.Start) * 20 + e.Axis * 2 + (wall ? 1 : 0), result.Value));
-                    }
-                };
-                if (ParallelCompute)
-                    gParallel.ForEach(Interval1i.Range(list.Count), test);
-                else
-                    for (int i = 0; i < list.Count; ++i) test(i);
-            }
-            var hiddenList = new List<KeyValuePair<long, HiddenEdge>>(hidden);
-            hiddenList.Sort((x, y) => x.Key.CompareTo(y.Key));
-            foreach (var kv in hiddenList)
-                HiddenEdges.Add(kv.Value);
-            gapMilliseconds = gapTimer.ElapsedMilliseconds;
-            // deterministic order
-            crossings.Sort((x, y) => {
-                int c = node_key(x.Start).CompareTo(node_key(y.Start));
-                if (c != 0) return c;
-                c = x.Axis.CompareTo(y.Axis);
-                return c != 0 ? c : x.Coarse.CompareTo(y.Coarse);
-            });
-        }
-
-
         // the 4 cells around a grid edge, counter-clockwise around the +axis direction (q = 0..3)
         static readonly int[] edge_du = { -1, 0, 0, -1 }, edge_dv = { -1, -1, 0, 0 };
         bool quadrant_cell(GridEdge e, int q, out Cell cell) {
@@ -1997,477 +1028,12 @@ namespace g3
             return faces;
         }
 
-        // Group the crossing edges of a cell into surface patches. Inside corners are connected along cube
-        // edges, outside corners along cube edges and across ambiguous faces (diagonal sign pattern), which
-        // is the standard face rule and only depends on the face, so neighbouring cells agree. A patch is
-        // a pair (inside component, outside component), keys[g] = root(inside) * 8 + root(outside). Returns
-        // the patch count; groups[le] is the patch of local edge le, or -1 if it has no crossing.
-        int cell_patches(Cell cell, int[] edgeCrossing, out int[] groups, out int[] parent, out List<int> keys)
-        {
-            bool[] inside = new bool[8];
-            parent = new int[8];
-            int s = cell_size(cell);
-            for (int lc = 0; lc < 8; ++lc) {
-                inside[lc] = is_inside(node_value(cell.Min + s * local_offset(lc)));
-                parent[lc] = lc;
-            }
-            for (int le = 0; le < 12; ++le) {
-                Index2i ce = cube_edge_corners[le];
-                if (inside[ce.a] == inside[ce.b])
-                    union(parent, ce.a, ce.b);
-            }
-            for (int f = 0; f < 6; ++f) {
-                Index4i fc = cube_faces[f];
-                if (inside[fc.a] == inside[fc.c] && inside[fc.b] == inside[fc.d] && inside[fc.a] != inside[fc.b]) {
-                    if (inside[fc.a]) union(parent, fc.b, fc.d);
-                    else union(parent, fc.a, fc.c);
-                }
-            }
-            groups = new int[12];
-            keys = new List<int>(4);
-            for (int le = 0; le < 12; ++le) {
-                groups[le] = -1;
-                if (edgeCrossing[le] < 0)
-                    continue;
-                Index2i ce = cube_edge_corners[le];
-                int cin = inside[ce.a] ? ce.a : ce.b, cout = inside[ce.a] ? ce.b : ce.a;
-                int key = find(parent, cin) * 8 + find(parent, cout);
-                int g = keys.IndexOf(key);
-                if (g < 0) {
-                    g = keys.Count;
-                    keys.Add(key);
-                }
-                groups[le] = g;
-            }
-            return keys.Count;
-        }
-        static int find(int[] parent, int i) {
-            while (parent[i] != i)
-                i = parent[i] = parent[parent[i]];
-            return i;
-        }
-        static void union(int[] parent, int a, int b) {
-            parent[find(parent, a)] = find(parent, b);
-        }
-
-
-        // The grid stores float. A value that is not a normal float (nonzero below 2^-126, or above the clamp of about 2^127) is damaged.
-        const double FloatNormalMin = 1.1754943508222875e-38;      // 2^-126
-        const double FloatClamp = float.MaxValue / 2;
-
-        // dense mode: node value of grid index c, as stored times 2^valueShift (an exact scaling)
-        double grid_value(int c) { return valueShift == 0 ? values[c] : ExactPoint3.ScaleB(values[c], valueShift); }
-
-        // floor(log2 |x|) of a finite nonzero double
-        internal static int exponent_of(double x)
-        {
-            long bits = BitConverter.DoubleToInt64Bits(Math.Abs(x));
-            int e = (int)((bits >> 52) & 0x7FF);
-            if (e == 0) {
-                bits = BitConverter.DoubleToInt64Bits(Math.Abs(x) * 18446744073709551616.0);
-                return (int)((bits >> 52) & 0x7FF) - 1023 - 64;
-            }
-            return e - 1023;
-        }
-
-        void sample_grid()
-        {
-            values = new float[NI * NJ * NK];
-            valueShift = 0;
-            // the doubles of the slabs that hold a damaged value (null for the others): the only second copy, and no second evaluation
-            double[][] exactSlabs = new double[NK][];
-            Action<int> sample_slab = (k) => {
-                double[] slab = new double[NI * NJ];
-                bool bad = false;
-                for (int j = 0; j < NJ; ++j) {
-                    for (int i = 0; i < NI; ++i) {
-                        Vector3d pos = origin + CellSize * new Vector3d(i, j, k);
-                        double f = Implicit.Value(ref pos);
-                        double a = Math.Abs(f);
-                        if ((a < FloatNormalMin && a != 0) || a > FloatClamp) bad = true;
-                        slab[i + NI * j] = f;
-                        // keep values finite, a float overflow would turn edge interpolation into NaN
-                        values[i + NI * (j + NJ * k)] = (float)MathUtil.Clamp(f, -FloatClamp, FloatClamp);
-                    }
-                }
-                if (bad && ExactHermite) exactSlabs[k] = slab;
-            };
-            if (ParallelCompute)
-                gParallel.ForEach(Interval1i.Range(NK), sample_slab);
-            else
-                for (int k = 0; k < NK; ++k) sample_slab(k);
-            // ExactHermite: the size of the values is not part of the level set, so a grid that the float range damages is
-            // stored times a power of two (below). ExactHermite = false keeps the clamped floats, its output as before 2026-11.
-            if (Array.Exists(exactSlabs, x => x != null))
-                rescale_grid(exactSlabs);
-        }
-
-        // The values at the ends of the sign-changing grid edges (the only ones the crossings and the Hermite data read) are
-        // brought into [1, 2) at their largest, by a power of two taken from that largest value: 2^k times a field gives
-        // k shifted by exactly that factor, so the stored floats (and the mesh) have the same bits. Values far from the surface that
-        // are still not floats (a Gaussian's tail) are 0 or clamped, as before: they have the sign they had, which is all
-        // that is read of them. Cost: one more double per node in the slabs that hold a damaged value (a Gaussian's tail
-        // damages most of them), and one pass over the grid; Implicit is not evaluated again, so an impure Implicit stays consistent.
-        void rescale_grid(double[][] exactSlabs)
-        {
-            // the value of node (i, j, k) as sampled: the double where the slab was kept, the stored float elsewhere (a normal float
-            // whose scaling is exact, so it rounds to the same float as the double would)
-            Func<int, int, int, double> at = (i, j, k) => exactSlabs[k] != null ? exactSlabs[k][i + NI * j] : values[i + NI * (j + NJ * k)];
-            double largest = 0;
-            for (int k = 0; k < NK; ++k)
-                for (int j = 0; j < NJ; ++j)
-                    for (int i = 0; i < NI; ++i) {
-                        double f = at(i, j, k);
-                        if (double.IsNaN(f) || double.IsInfinity(f)) continue;
-                        bool ins = is_inside(f);
-                        for (int a = 0; a < 3; ++a) {
-                            int ni = i + (a == 0 ? 1 : 0), nj = j + (a == 1 ? 1 : 0), nk = k + (a == 2 ? 1 : 0);
-                            if (ni >= NI || nj >= NJ || nk >= NK) continue;
-                            double g = at(ni, nj, nk);
-                            if (double.IsNaN(g) || double.IsInfinity(g) || is_inside(g) == ins) continue;
-                            largest = Math.Max(largest, Math.Max(Math.Abs(f), Math.Abs(g)));
-                        }
-                    }
-            if (largest == 0) return;       // no sign change (or only zeros): nothing is read of the values
-            int shift = exponent_of(largest);
-            for (int k = 0; k < NK; ++k)
-                for (int j = 0; j < NJ; ++j)
-                    for (int i = 0; i < NI; ++i)
-                        values[i + NI * (j + NJ * k)] = (float)MathUtil.Clamp(ExactPoint3.ScaleB(at(i, j, k), -shift), -FloatClamp, FloatClamp);
-            valueShift = shift;
-        }
-        int valueShift;
-
-
-        // halvings of an edge: 2^-60 of its length, below double precision of any point on it
-        const int ExactBisectionSteps = 60;
-        // central-difference step of the exact normal: a power of two (1/32) of the grid edge, so it scales exactly
-        const double ExactGradientStep = 1.0 / 32;
-
-        // Implicit has the signs of the stored node values at the ends of the edge (they are floats, or signs imposed on a
-        // transition face): otherwise the edge keeps the interpolated crossing
-        bool bracketed(Vector3d pa, Vector3d pb, bool aInside)
-        {
-            return is_inside(Implicit.Value(ref pa)) == aInside && is_inside(Implicit.Value(ref pb)) != aInside;
-        }
-
-        // central difference divided by its step 2s: about |grad| (unit_normal normalizes it at any magnitude)
-        Vector3d exact_gradient(Vector3d p)
-        {
-            double s = h * ExactGradientStep;
-            Vector3d g = Vector3d.Zero;
-            for (int c = 0; c < 3; ++c) {
-                Vector3d d = Vector3d.Zero; d[c] = s;
-                Vector3d p0 = p + d, p1 = p - d;
-                g[c] = (Implicit.Value(ref p0) - Implicit.Value(ref p1)) / (2 * s);
-            }
-            return g;
-        }
-
-        Vector3d gradient(Vector3d p)
-        {
-            double h = CellSize * 0.25;
-            Vector3d g = Vector3d.Zero;
-            for (int c = 0; c < 3; ++c) {
-                Vector3d d = Vector3d.Zero; d[c] = h;
-                Vector3d p0 = p + d, p1 = p - d;
-                g[c] = Implicit.Value(ref p0) - Implicit.Value(ref p1);
-            }
-            return g;
-        }
-
-
-        // minimize sum_i (n_i . (x - p_i))^2 around the mass point, with truncated pseudo-inverse,
-        // and keep the result inside the cell
-        /// <summary>
-        /// Neighbouring polygons can fold through each other: around vertices on sharp features (QEF of
-        /// rank 2 or 3: edges, corners), where fine and coarse cells meet, and where several thin sheets pass
-        /// through few cells (eg a winding number field of a non-orientable input). If set, intersecting
-        /// triangles are found with exact predicates and their vertices moved until none are left: halfway
-        /// to a fallback position four times, then onto it (the QEF solution on the dominant plane only, which
-        /// stays on one input surface), then onto a cell-clamped last resort (the cell center for a single-patch
-        /// cell at the finest resolution, the clamped crossing centroid for a single-patch coarse cell, or halfway
-        /// between the patch's in-cell grid-edge crossing centroid and the cell center for a multi-patch cell;
-        /// always clamped inside the cell with QEFCellMargin so no vertex leaves its cell).
-        /// </summary>
-        public bool ResolveSelfIntersections = true;
-        /// <summary>
-        /// intersecting triangle pairs found before / left after resolving. Only pairs with a triangle that is not
-        /// covered are looked for (see CoveredTriangles); two covered triangles cannot intersect.
-        /// </summary>
-        public int SelfIntersectionsFound, SelfIntersectionsLeft;
-        /// <summary>
-        /// true if the last Generate() checked its result for intersecting triangle pairs (exactly, as
-        /// MeshRepairMetrics.SelfIntersections) and found none; false if some are left or nothing was checked
-        /// (ResolveSelfIntersections false)
-        /// </summary>
-        public bool SelfIntersectionFree;
-        /// <summary> rounds of the self-intersection resolve (each moves the vertices of the intersecting pairs) </summary>
-        internal int MaxResolveRounds = 10;
-
-        // returns the time spent in the diagnostics (ms)
-        long resolve_self_intersections(Func<int, Vector3d> fallback, Func<int, Vector3d> lastResort)
-        {
-            long diagnosticMs = 0;
-            var tree = new DMeshAABBTree3(Mesh, true);
-            // only triangles the envelope criterion does not cover can intersect (a covered triangle lies in the
-            // envelope of its grid edge, and the envelopes of different edges are disjoint): check those against all
-            HashSet<int> candidates = new HashSet<int>();
-            foreach (int t in Mesh.TriangleIndices())
-                if (coveredTriangles.Contains(t) == false)
-                    candidates.Add(t);
-            CheckedTriangles = candidates.Count;
-            var moves = new Dictionary<int, int>();
-            for (int round = 0; round < MaxResolveRounds; ++round) {
-                var moving = new HashSet<int>();
-                int pairs = 0;
-                object lockObj = new object();
-                int[] cand = new int[candidates.Count];
-                candidates.CopyTo(cand);
-                gParallel.ForEach(Interval1i.Range(cand.Length), (k) => {
-                    int ta = cand[k];
-                    Index3i ia = Mesh.GetTriangle(ta);
-                    Triangle3d A = new Triangle3d(Mesh.GetVertex(ia.a), Mesh.GetVertex(ia.b), Mesh.GetVertex(ia.c));
-                    if (ExactTriangleIntersection.IsDegenerate(ref A)) return;
-                    AxisAlignedBox3d box = new AxisAlignedBox3d(A.V0); box.Contain(A.V1); box.Contain(A.V2);
-                    var hits = new List<int>();
-                    tree.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
-                        NextBoxDF = (b, depth) => b.Intersects(box),
-                        NextTriangleF = (tb) => {
-                            if (tb == ta || (tb < ta && candidates.Contains(tb))) return;
-                            Index3i ib = Mesh.GetTriangle(tb);
-                            Triangle3d B = new Triangle3d(Mesh.GetVertex(ib.a), Mesh.GetVertex(ib.b), Mesh.GetVertex(ib.c));
-                            if (ExactTriangleIntersection.IsDegenerate(ref B) == false && ExactTriangleIntersection.IntersectsBeyondShared(ia, ref A, ib, ref B))
-                                hits.Add(tb);
-                        }
-                    });
-                    if (hits.Count > 0) {
-                        lock (lockObj) {
-                            pairs += hits.Count;
-                            moving.Add(ia.a); moving.Add(ia.b); moving.Add(ia.c);
-                            foreach (int tb in hits) {
-                                Index3i ib = Mesh.GetTriangle(tb);
-                                moving.Add(ib.a); moving.Add(ib.b); moving.Add(ib.c);
-                            }
-                        }
-                    }
-                });
-                if (round == 0) SelfIntersectionsFound = pairs;
-                if (round == 0 && Diagnostics != null) {
-                    // (serial again, all pairs of all triangles, covered ones included, each once: classify the
-                    // triangles of the intersecting pairs)
-                    var diagTimer = System.Diagnostics.Stopwatch.StartNew();
-                    var hitTris = new HashSet<int>();
-                    foreach (int ta in Mesh.TriangleIndices()) {
-                        Index3i ia = Mesh.GetTriangle(ta);
-                        Triangle3d A = new Triangle3d(Mesh.GetVertex(ia.a), Mesh.GetVertex(ia.b), Mesh.GetVertex(ia.c));
-                        if (ExactTriangleIntersection.IsDegenerate(ref A)) continue;
-                        AxisAlignedBox3d box = new AxisAlignedBox3d(A.V0); box.Contain(A.V1); box.Contain(A.V2);
-                        byte clsA;
-                        Diagnostics.TriangleClass.TryGetValue(tri_key(ia.a, ia.b, ia.c), out clsA);
-                        tree.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
-                            NextBoxDF = (bx, depth) => bx.Intersects(box),
-                            NextTriangleF = (tb) => {
-                                if (tb <= ta) return;
-                                Index3i ib = Mesh.GetTriangle(tb);
-                                Triangle3d B = new Triangle3d(Mesh.GetVertex(ib.a), Mesh.GetVertex(ib.b), Mesh.GetVertex(ib.c));
-                                if (ExactTriangleIntersection.IsDegenerate(ref B) == false && ExactTriangleIntersection.IntersectsBeyondShared(ia, ref A, ib, ref B)) {
-                                    byte clsB;
-                                    Diagnostics.TriangleClass.TryGetValue(tri_key(ib.a, ib.b, ib.c), out clsB);
-                                    Diagnostics.Pairs++;
-                                    if (clsA == 1 && clsB == 1) Diagnostics.CoveredPairs++;
-                                    hitTris.Add(ta); hitTris.Add(tb);
-                                }
-                            }
-                        });
-                    }
-                    foreach (int t in hitTris) {
-                        Index3i it = Mesh.GetTriangle(t);
-                        byte cls;
-                        Diagnostics.TriangleClass.TryGetValue(tri_key(it.a, it.b, it.c), out cls);
-                        Diagnostics.IntersectingByClass[cls]++;
-                    }
-                    diagnosticMs += diagTimer.ElapsedMilliseconds;
-                }
-                SelfIntersectionsLeft = pairs;
-                if (pairs == 0) {
-                    SelfIntersectionFree = true;
-                    return diagnosticMs;
-                }
-                var targets = new List<KeyValuePair<int, Vector3d>>();
-                foreach (int v in moving) {
-                    int n;
-                    moves.TryGetValue(v, out n);
-                    moves[v] = n + 1;
-                    Vector3d p = Mesh.GetVertex(v);
-                    targets.Add(new KeyValuePair<int, Vector3d>(v,
-                        (n < 4) ? Vector3d.Lerp(p, fallback(v), 0.5) : (n < 6) ? fallback(v) : lastResort(v)));
-                }
-                foreach (var kv in targets)
-                    Mesh.SetVertex(kv.Key, kv.Value);
-                tree = new DMeshAABBTree3(Mesh, true);
-                candidates.Clear();
-                foreach (int v in moving)
-                    foreach (int tt in Mesh.VtxTrianglesItr(v))
-                        candidates.Add(tt);
-            }
-            return diagnosticMs;
-        }
-
         /// <summary> recording for AdaptiveDualContouring: the crossing indices (into the Hermite arrays) of each cell vertex, by vertex id (face and edge vertices have no entry) </summary>
         internal bool RecordVertexCrossings;
         internal List<int[]> VertexCrossings;
         internal Vector3d[] HermitePoints { get { return genPoints; } }
         internal Vector3d[] HermiteNormals { get { return genNormals; } }
         internal Vector3i VertexCellMin(int vid) { return genCell[vid].Min; }
-
-        /// <summary> solve the QEF of one cell with the eigen solver of the caller (a 3x3 solver with 64 iterations, used by one thread at a time; Solve resets it, so it can serve any number of calls) </summary>
-        internal Vector3d solve_qef(SymmetricEigenSolver solver, Vector3d cellMin, double cellSize, List<int> edges, Vector3d[] points, Vector3d[] normals, out Vector3d massPoint, out Vector3d planeNormal, out bool isFeature, double marginSize = -1)
-        {
-            // marginSize: the length QEFCellMargin is relative to (default the cell size). A block of merged cells passes the size of one
-            // cell, so a feature on the block's boundary (a box face on a grid plane) is not pushed 1 % of the block inside (#1598).
-            double marginBase = marginSize >= 0 ? marginSize : cellSize;
-            Vector3d mass = Vector3d.Zero;
-            foreach (int ci in edges)
-                mass += points[ci];
-            mass /= edges.Count;
-
-            double[] A = new double[9];
-            Vector3d b = Vector3d.Zero;
-            foreach (int ci in edges) {
-                Vector3d n = normals[ci];
-                double d = n.Dot(points[ci] - mass);
-                for (int r = 0; r < 3; ++r)
-                    for (int c = 0; c < 3; ++c)
-                        A[3 * r + c] += n[r] * n[c];
-                b += d * n;
-            }
-
-            solver.Solve(A, SymmetricEigenSolver.SortType.Decreasing);
-            double[] evals = solver.GetEigenvalues();
-            Vector3d x = Vector3d.Zero;
-            double maxEval = Math.Max(evals[0], MathUtil.Epsilon);
-            for (int c = 0; c < 3; ++c) {
-                if (evals[c] < QEFEigenTolerance * maxEval)
-                    continue;
-                double[] ev = solver.GetEigenvector(c);
-                Vector3d e = new Vector3d(ev[0], ev[1], ev[2]);
-                x += (e.Dot(b) / evals[c]) * e;
-            }
-            // the fallback for resolving self-intersections: on the dominant plane only (rank 1), so the
-            // vertex stays on one of the input surfaces
-            {
-                double[] ev0 = solver.GetEigenvector(0);
-                Vector3d e0 = new Vector3d(ev0[0], ev0[1], ev0[2]);
-                Vector3d x1 = (evals[0] > MathUtil.Epsilon) ? (e0.Dot(b) / evals[0]) * e0 : Vector3d.Zero;
-                Vector3d cmin = cellMin + QEFCellMargin * marginBase * Vector3d.One, cmax = marginSize >= 0 ? cellMin + cellSize * Vector3d.One - QEFCellMargin * marginBase * Vector3d.One : cellMin + (1 - QEFCellMargin) * cellSize * Vector3d.One;
-                massPoint = mass + x1;
-                planeNormal = (evals[0] > MathUtil.Epsilon) ? e0.Normalized : Vector3d.Zero;
-                for (int c = 0; c < 3; ++c)
-                    massPoint[c] = MathUtil.Clamp(massPoint[c], cmin[c], cmax[c]);
-            }
-            int rank = 0;
-            for (int c = 0; c < 3; ++c)
-                if (evals[c] >= QEFEigenTolerance * maxEval) rank++;
-            isFeature = rank >= 2;
-
-            // the vertex must stay in the cell, otherwise faces can fold over. Clamping the solution per
-            // coordinate moves it off the planes (a corner of the input outside the cell would pull the
-            // vertex off the edge leading to it): minimize the QEF over the cell instead. It is convex, so
-            // the minimum is the best feasible one of the unconstrained solution and the solutions with
-            // 1, 2 or 3 coordinates fixed at the cell bounds (faces, edges, corners of the cell).
-            // (slightly inside: vertices of neighbouring cells on their common face would coincide)
-            double margin = QEFCellMargin * marginBase;
-            Vector3d lo = cellMin - mass + margin * Vector3d.One, hi = lo + (cellSize - 2 * margin) * Vector3d.One;
-            double eps = 1e-9 * cellSize;
-            if (inside(x, lo, hi, eps))
-                return mass + x;
-            double[] Am = A;
-            double evalTol = QEFEigenTolerance * maxEval;
-            Vector3d best = Vector3d.Zero;
-            double bestErr = double.MaxValue;
-            // fixed[c]: -1 free, 0 at lo, 1 at hi
-            int[] fixedState = new int[3];
-            for (int code = 1; code < 27; ++code) {
-                int t = code;
-                for (int c = 0; c < 3; ++c) { fixedState[c] = (t % 3) - 1; t /= 3; }
-                Vector3d y;
-                if (solve_restricted(Am, b, fixedState, lo, hi, evalTol, out y) == false || inside(y, lo, hi, eps) == false)
-                    continue;
-                double err = qef_error(Am, b, y);
-                // ties within rounding (err is a squared length: relative to the cell, not absolute, so that
-                // the choice does not depend on the scale of the input; its terms reach about cellSize^2 per
-                // plane, so the window lies clearly above their rounding)
-                double tie = 1e-12 * (cellSize * cellSize * edges.Count + Math.Abs(err));
-                if (err < bestErr - tie || (Math.Abs(err - bestErr) <= tie && y.LengthSquared < best.LengthSquared)) {
-                    bestErr = err; best = y;
-                }
-            }
-            if (bestErr == double.MaxValue) {
-                for (int c = 0; c < 3; ++c)
-                    best[c] = MathUtil.Clamp(x[c], lo[c], hi[c]);
-            }
-            return mass + best;
-        }
-
-        static bool inside(Vector3d y, Vector3d lo, Vector3d hi, double eps)
-        {
-            return y.x >= lo.x - eps && y.x <= hi.x + eps && y.y >= lo.y - eps && y.y <= hi.y + eps && y.z >= lo.z - eps && y.z <= hi.z + eps;
-        }
-
-        // y^T A y - 2 b.y (the QEF up to a constant)
-        static double qef_error(double[] A, Vector3d b, Vector3d y)
-        {
-            double e = 0;
-            for (int r = 0; r < 3; ++r)
-                for (int c = 0; c < 3; ++c)
-                    e += y[r] * A[3 * r + c] * y[c];
-            return e - 2 * b.Dot(y);
-        }
-
-        // minimize the QEF with the coordinates in fixedState (0 = lo, 1 = hi) fixed: A_FF y_F = b_F - A_FX y_X,
-        // solved with a truncated eigen decomposition (directions the planes do not constrain stay at the
-        // mass point, ie 0)
-        static bool solve_restricted(double[] A, Vector3d b, int[] fixedState, Vector3d lo, Vector3d hi, double evalTol, out Vector3d y)
-        {
-            y = Vector3d.Zero;
-            int[] free = new int[3];
-            int nf = 0;
-            for (int c = 0; c < 3; ++c) {
-                if (fixedState[c] < 0) free[nf++] = c;
-                else y[c] = (fixedState[c] == 0) ? lo[c] : hi[c];
-            }
-            if (nf == 0)
-                return true;
-            double[] r = new double[nf];
-            for (int i = 0; i < nf; ++i) {
-                int fi = free[i];
-                double v = b[fi];
-                for (int c = 0; c < 3; ++c)
-                    if (fixedState[c] >= 0) v -= A[3 * fi + c] * y[c];
-                r[i] = v;
-            }
-            if (nf == 1) {
-                double a = A[3 * free[0] + free[0]];
-                y[free[0]] = (a > evalTol) ? r[0] / a : 0;
-                return true;
-            }
-            if (nf == 2) {
-                double a = A[3 * free[0] + free[0]], c2 = A[3 * free[1] + free[1]], bb = A[3 * free[0] + free[1]];
-                // eigen decomposition of [[a, bb], [bb, c2]]
-                double tr = 0.5 * (a + c2), det = Math.Sqrt(Math.Max(0, 0.25 * (a - c2) * (a - c2) + bb * bb));
-                double l1 = tr + det, l2 = tr - det;
-                Vector2d e1 = (Math.Abs(bb) > 1e-300) ? new Vector2d(l1 - c2, bb).Normalized : (a >= c2 ? Vector2d.AxisX : Vector2d.AxisY);
-                Vector2d e2 = new Vector2d(-e1.y, e1.x);
-                Vector2d rv = new Vector2d(r[0], r[1]), sol = Vector2d.Zero;
-                if (l1 > evalTol) sol += (e1.Dot(rv) / l1) * e1;
-                if (l2 > evalTol) sol += (e2.Dot(rv) / l2) * e2;
-                y[free[0]] = sol.x; y[free[1]] = sol.y;
-                return true;
-            }
-            return false;       // all free: the unconstrained solution, handled by the caller
-        }
-
 
         // split along the diagonal whose two triangles have the more similar normals; if that split
         // is rejected (would create a non-manifold edge), try the other diagonal
@@ -2663,16 +1229,12 @@ namespace g3
         /// <summary> the cells of the last Generate (min node in fine units, size in nodes), sorted </summary>
         internal List<KeyValuePair<Vector3i, int>> ContourCells()
         {
-            var keys = new List<long>(lastCellKeys);
-            var list = new List<KeyValuePair<Vector3i, int>>(keys.Count);
-            foreach (long k in keys) {
-                Cell c = lastCells[k];
+            var list = new List<KeyValuePair<Vector3i, int>>(lastCellList.Length);
+            foreach (Cell c in lastCellList)
                 list.Add(new KeyValuePair<Vector3i, int>(c.Min, cell_size(c)));
-            }
             return list;
         }
-        long[] lastCellKeys = new long[0];
-        Dictionary<long, Cell> lastCells = new Dictionary<long, Cell>(EdgeKeyComparer.Instance);
+        Cell[] lastCellList = new Cell[0];
 
         /// <summary> (tests) the cell vertices (one per patch) of the last Generate's mesh, per cell (min node, size in nodes) </summary>
         internal Dictionary<(Vector3i, int), int> CellVertexCountsForTests()
@@ -2848,7 +1410,20 @@ namespace g3
         List<Vector3d> genMass, genPlane, genLast;
         List<Cell> genCell;
         internal List<int> genPatches;
-        Dictionary<EdgeKey, int> crossingIndex;
+        Dictionary<EdgeKey, int> builtCrossingIndex;
+        // built on the first use: only face vertices (and the certificate) ask for a crossing by its edge
+        // (the certificate asks from parallel loops: the table is filled before it is published)
+        Dictionary<EdgeKey, int> crossingIndex {
+            get {
+                Dictionary<EdgeKey, int> index = System.Threading.Volatile.Read(ref builtCrossingIndex);
+                if (index == null) {
+                    index = new Dictionary<EdgeKey, int>(crossings.Count);
+                    for (int c = 0; c < crossings.Count; ++c) index[edge_key(crossings[c])] = c;
+                    index = System.Threading.Interlocked.CompareExchange(ref builtCrossingIndex, index, null) ?? index;
+                }
+                return index;
+            }
+        }
         Vector3d[] genPoints, genNormals;
         // per (face, segment): the face vertex, or -1 if none could be placed (the face then stays dual)
         Dictionary<EdgeKey, int> faceVertices = new Dictionary<EdgeKey, int>();
@@ -3258,6 +1833,12 @@ namespace g3
         /// area below 1e-12 of the squared box diagonal) calls degenerate; MeshOffset sets it to that threshold of its grid (#2211).
         /// </summary>
         internal double AreaFloor;
+        /// <summary> the last result was turned over (its volume was negative) </summary>
+        internal bool ResultReversed { get; private set; }
+        /// <summary> set for a part of a surface, whose volume means nothing: as the whole surface was (ResultReversed) </summary>
+        internal bool? ReverseResult;
+        /// <summary> sparse mode, for a part of a surface: the search goes on only into coarse cells where this holds (else along the whole connected surface); the vertices of the cells at the rim are not those of the whole </summary>
+        internal Func<Vector3i, bool> SearchWithinF;
         bool below_floor(Vector3d a, Vector3d b, Vector3d c) { return BelowFloor(AreaFloor, a, b, c); }
         /// <summary> (tests) the triangle's area (half the length of the cross product) is below floor; floor 0 is off </summary>
         internal static bool BelowFloor(double floor, Vector3d a, Vector3d b, Vector3d c) { return floor > 0 && 0.5 * (b - a).Cross(c - a).Length < floor; }

@@ -180,13 +180,15 @@ namespace geometry3Sharp.Tests
                 Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
                 Distance = d,
                 BisectorCapsEnabled = true,
-                BisectorCapsSkipYieldGate = skipYieldGate
+                BisectorCapsSkipYieldGate = skipYieldGate,
+                LeaveOutCoveredLines = false      // (the pieces of the complete arrangement are compared)
             };
             var off = new MeshMiteredOffset {
                 Mesh = new DMesh3(input),
                 Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
                 Distance = d,
-                BisectorCapsEnabled = false
+                BisectorCapsEnabled = false,
+                LeaveOutCoveredLines = false
             };
             Assert.True(on.Compute(), $"{name} ON: {on.Status} {on.Error}");
             Assert.True(off.Compute(), $"{name} OFF: {off.Status} {off.Error}");
@@ -428,63 +430,72 @@ namespace geometry3Sharp.Tests
             return mesh;
         }
 
-        [Fact]
-        public void BisectorCaps_UnionGroupProductCap_DirectlyKillsProd9_AndHighValenceSaddleFast()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+MeshMiteredOffsetTests_BisectorCapsInternals.`) still select them
+        public class WallClock
         {
-            // Coordinator N2: directly invoke build_vertex_distributive_cap on gentle fans that pass every
-            // geometric guard (normal cone, miter bound, finite intersections) so raising prod > 8 to prod > 1000
-            // (mutant M7) returns non-null for prod=9 and fails this test.
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class MeshMiteredOffsetTests_BisectorCapsInternals
+            {
+                [Fact]
+                public void BisectorCaps_UnionGroupProductCap_DirectlyKillsProd9_AndHighValenceSaddleFast()
+                {
+                    // Coordinator N2: directly invoke build_vertex_distributive_cap on gentle fans that pass every
+                    // geometric guard (normal cone, miter bound, finite intersections) so raising prod > 8 to prod > 1000
+                    // (mutant M7) returns non-null for prod=9 and fails this test.
 
-            // prod == 8 (3 groups of 2: +1,-1,+1,-1,+1,-1): accepted -> non-null cap.
-            var cap8 = InvokeDirectVertexCap(new[] { -0.02, -0.05, -0.02, -0.05, -0.02, -0.05 });
-            Assert.NotNull(cap8);
-            Assert.Equal(6, cap8.Count);
+                    // prod == 8 (3 groups of 2: +1,-1,+1,-1,+1,-1): accepted -> non-null cap.
+                    var cap8 = InvokeDirectVertexCap(new[] { -0.02, -0.05, -0.02, -0.05, -0.02, -0.05 });
+                    Assert.NotNull(cap8);
+                    Assert.Equal(6, cap8.Count);
 
-            // prod == 9 (2 groups of 3: +1,-1,-1,+1,-1,-1): rejected solely by prod > 8 -> null (kills M7).
-            var cap9 = InvokeDirectVertexCap(new[] { +0.02, -0.02, -0.02, +0.02, -0.02, -0.02 });
-            Assert.Null(cap9);
+                    // prod == 9 (2 groups of 3: +1,-1,-1,+1,-1,-1): rejected solely by prod > 8 -> null (kills M7).
+                    var cap9 = InvokeDirectVertexCap(new[] { +0.02, -0.02, -0.02, +0.02, -0.02, -0.02 });
+                    Assert.Null(cap9);
 
-            // High-valence alternating saddle (2m = 20, 10 groups of 2 -> prod = 1024): rejected immediately.
-            var z20 = new double[20];
-            for (int i = 0; i < 20; ++i)
-                z20[i] = (i & 1) == 0 ? -0.01 : -0.03;
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            var cap20 = InvokeDirectVertexCap(z20);
-            sw.Stop();
-            Assert.Null(cap20);
-            Assert.True(sw.ElapsedMilliseconds < 100, $"20-valent saddle cap check took {sw.ElapsedMilliseconds} ms");
+                    // High-valence alternating saddle (2m = 20, 10 groups of 2 -> prod = 1024): rejected immediately.
+                    var z20 = new double[20];
+                    for (int i = 0; i < 20; ++i)
+                        z20[i] = (i & 1) == 0 ? -0.01 : -0.03;
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    var cap20 = InvokeDirectVertexCap(z20);
+                    sw.Stop();
+                    Assert.Null(cap20);
+                    Assert.True(sw.ElapsedMilliseconds < 100, $"20-valent saddle cap check took {sw.ElapsedMilliseconds} ms");
 
-            // High-valence smooth convex pole boundary: k == MaxBisectorVertexValence (32) succeeds iteratively,
-            // while k == MaxBisectorVertexValence + 1 (33) and k == 200 reject immediately without recursion/O(k^3) blowup.
-            var z32 = new double[MeshMiteredOffset.MaxBisectorVertexValence];
-            for (int i = 0; i < z32.Length; ++i) z32[i] = -0.1;
-            var cap32 = InvokeDirectVertexCap(z32);
-            Assert.NotNull(cap32);
-            Assert.Equal(MeshMiteredOffset.MaxBisectorVertexValence, cap32.Count);
+                    // High-valence smooth convex pole boundary: k == MaxBisectorVertexValence (32) succeeds iteratively,
+                    // while k == MaxBisectorVertexValence + 1 (33) and k == 200 reject immediately without recursion/O(k^3) blowup.
+                    var z32 = new double[MeshMiteredOffset.MaxBisectorVertexValence];
+                    for (int i = 0; i < z32.Length; ++i) z32[i] = -0.1;
+                    var cap32 = InvokeDirectVertexCap(z32);
+                    Assert.NotNull(cap32);
+                    Assert.Equal(MeshMiteredOffset.MaxBisectorVertexValence, cap32.Count);
 
-            var z33 = new double[MeshMiteredOffset.MaxBisectorVertexValence + 1];
-            for (int i = 0; i < z33.Length; ++i) z33[i] = -0.1;
-            Assert.Null(InvokeDirectVertexCap(z33));
+                    var z33 = new double[MeshMiteredOffset.MaxBisectorVertexValence + 1];
+                    for (int i = 0; i < z33.Length; ++i) z33[i] = -0.1;
+                    Assert.Null(InvokeDirectVertexCap(z33));
 
-            var z200 = new double[200];
-            for (int i = 0; i < z200.Length; ++i) z200[i] = -0.1;
-            sw.Restart();
-            Assert.Null(InvokeDirectVertexCap(z200));
-            sw.Stop();
-            Assert.True(sw.ElapsedMilliseconds < 50, $"200-valent pole cap check took {sw.ElapsedMilliseconds} ms");
+                    var z200 = new double[200];
+                    for (int i = 0; i < z200.Length; ++i) z200[i] = -0.1;
+                    sw.Restart();
+                    Assert.Null(InvokeDirectVertexCap(z200));
+                    sw.Stop();
+                    Assert.True(sw.ElapsedMilliseconds < 50, $"200-valent pole cap check took {sw.ElapsedMilliseconds} ms");
 
-            // End-to-end closed 20-valent alternating-saddle bipyramid falls back cleanly and passes oracle.
-            DMesh3 bipy = MakeClosedAlternatingSaddleBipyramid(halfValence: 10);
-            var op = new MeshMiteredOffset {
-                Mesh = bipy,
-                Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
-                Distance = 0.02
-            };
-            Assert.True(op.Compute(), $"20-valent bipyramid: {op.Status} {op.Error}");
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, true));
-            Assert.Equal(0, op.BisectorCapVertexCount);
-            var oracle = MiteredOffsetOracle.CheckSampledContainment(bipy, op.Result, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, op.MiterLimit);
-            Assert.True(oracle.Passed, $"20-valent bipyramid oracle: {oracle.FailureSummary}");
+                    // End-to-end closed 20-valent alternating-saddle bipyramid falls back cleanly and passes oracle.
+                    DMesh3 bipy = MakeClosedAlternatingSaddleBipyramid(halfValence: 10);
+                    var op = new MeshMiteredOffset {
+                        Mesh = bipy,
+                        Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                        Distance = 0.02
+                    };
+                    Assert.True(op.Compute(), $"20-valent bipyramid: {op.Status} {op.Error}");
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, true));
+                    Assert.Equal(0, op.BisectorCapVertexCount);
+                    var oracle = MiteredOffsetOracle.CheckSampledContainment(bipy, op.Result, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, op.MiterLimit);
+                    Assert.True(oracle.Passed, $"20-valent bipyramid oracle: {oracle.FailureSummary}");
+                }
+            }
         }
 
         [Fact]

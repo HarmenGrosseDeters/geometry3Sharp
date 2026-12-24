@@ -24,7 +24,7 @@ Per machine, a seeded alternating schedule over the simulated clock: continuous 
 
 ## 4. V1: annual totals (pre-registered)
 
-Setup: the demo default fleet (3 excavators of the 240,000 m3/day class), 365 days, 20 seeds, the default option values fixed in the code before the comparison and not tuned afterwards.
+Setup: the demo default fleet of that time (3 excavators, 4 since 2026-12-22, of the 240,000 m3/day class), 365 days, 20 seeds, the default option values fixed in the code before the comparison and not tuned afterwards.
 
 - **H1.** The mean simulated annual volume (bank m3) lies within a factor 2 of the 2022 figure (80 Mio m3): `0.5 <= V_sim / 80e6 <= 2.0`. The ratio to 2023 (65 Mio m3) is reported, not tested.
 - **Kill rule.** If H1 fails, the default option set is declared implausible; the parameters are then changed only with a written physical reason (not to hit the number), and the failed result stays in section 6.
@@ -184,10 +184,32 @@ Canaries (all pass): procedural cut of 10.8 Mio m3 inside a polygon returned exa
 
 **Blind counter-review of 6.7 (separate session, saw the method, the brackets and the numbers, not the verdict).** Objections kept, ranked: (1) the band `[77, 231]` is a factor 3 wide and was set after the window runs, so every in-polygon value passes; the 2018 anchor is one year with an estimated overburden, against a 10.4-year mean; a random 47 km2 polygon was not tried as a null. (2) The two models are not one date and not one surface (canopy, X-band penetration, acquisition 2011 to 2015); excavation before the acquisition is not measured at all. (3) The interval is assumed and the rate is a total divided by it. (4) H4b passes trivially because the cut area barely grows between 500 and 1000 m, and 72.5 Mio m3 a lies outside the polygon plus 1000 m (28 % of the window cut), which questions the polygon or the attribution. (5) The canaries are easy: no test of the 8 m threshold, nor of 30 m resampling on steep walls; fill/cut is not a mass balance.
 
-**Cheap step on the 18 % excess (from the numbers of 6.7, no new run).** Interval: the total inside the outline is 1887.6 Mio m3, so the rate is 236 Mio m3 a for 8 years, 181.5 for 10.4 and 159 for 11.9 years (GLO-30 acquisition 2011 to 2015 against the 2022 flight): the interval alone moves the rate by about -12 % to +30 %, more than the 18 % excess, so the excess is not a finding. Canopy at the rim: the band from the outline to 1000 m adds 63.5 Mio m3 (6.1 Mio m3 a), an upper bound for the rim, since part of it is real mining; it explains at most 6 of the 27.5 Mio m3 a above the anchor. Not done: the threshold sensitivity (0, 4, 8 m), the 1 m native comparison on the walls, a random-polygon null, and the classification of the 72.5 Mio m3 a outside the outline. **Adopted reading:** 6.7 shows that the in-pit rate is of the order of the production figures and converges with the outline; it does not validate the demo's rate to better than the interval uncertainty (about a factor 1.5).
+**Cheap step on the 18 % excess (from the numbers of 6.7, no new run).** Interval: the total inside the outline is 1887.6 Mio m3, so the rate is 236 Mio m3 a for 8 years, 181.5 for 10.4 and 159 for 11.9 years (GLO-30 acquisition 2011 to 2015 against the 2022 flight): the interval alone moves the rate by about -12 % to +30 %, more than the 18 % excess, so the excess is not a finding. Canopy at the rim: the band from the outline to 1000 m adds 63.5 Mio m3 (6.1 Mio m3 a), an upper bound for the rim, since part of it is real mining; it explains at most 6 of the 27.5 Mio m3 a above the anchor. Not done: the threshold sensitivity (0, 4, 8 m), the 1 m native comparison on the walls, a random-polygon null, and the classification of the 72.5 Mio m3 a outside the outline (note 2026-12-21: the threshold sweep and a shifted-outline null, not the random polygon named above, are in 6.9). **Adopted reading:** 6.7 shows that the in-pit rate is of the order of the production figures and converges with the outline; it does not validate the demo's rate to better than the interval uncertainty (about a factor 1.5).
 
 ### 6.8 Licence wording check and fill check (2026-12-15, after the merge)
 
 **Art. 6 wording.** Read from the licence text published by Copernicus Data Space (`License-COPDEM-30.pdf`, through a fetch tool that returns a summary with quoted passages, not the PDF bytes; the page carries no version or date). 6(a) and 6(b) notices, the 6(c) disclaimer sentence and 6(d) no-endorsement agree with `CopernicusDem.AttributionNotice`, `ModifiedNotice`, `Disclaimer` and `NoEndorsement`; no change of the strings was indicated by the summary. **Open items (owner or a person with the PDF):** (1) verify the strings against the PDF itself, since only a summary with quoted passages was read; (2) decide how 6(e) flow-down and the Art. 2 "Subsequent User" status apply to a demo that fetches the data from a public mirror; (3) commercial use is not addressed by the page. Two points the licence adds, not yet in the demo: 6(e) flow-down (anyone who receives the demo and passes it on or communicates it must keep the notices; the demo shows them in its header, and the data itself is fetched by each user from the public bucket, nothing is redistributed from the repository), and Art. 2, where a user who did not get the data from the licensor directly is a "Subsequent User" (the AWS open-data bucket is such a mirror; the licence does not say how this works in practice). The page does not address commercial use. Not a licence change: no owner decision is raised, but a reading of the original PDF by a person remains the authority.
 
 **Fill check.** The OSM file (`landuse=quarry` and `landuse=landfill` in the Hambach area, osm_base 2026-12-15T06:30:21Z) holds three landfills (Deponie Bergheim Ahe, a power-station residue landfill, one unnamed small way); none is the Sophienhöhe or an internal dump of Hambach. So the registered pit-and-dump fill check cannot be run from this file, and Overpass is not reachable from this container to ask for the dump by name or tag. Open: a query for the Sophienhöhe and the internal dump areas (name and `natural`/`landuse=forest` tags, not only landfill), run where Overpass answers, then the in-pit-plus-dump fill/cut check of 5d.
+
+### 6.9 Threshold sweep and shifted-polygon null for 6.7 (run 2026-12-15, commit `4343a276a`; not pre-registered)
+
+Two of the checks that the counter-review of 6.7 left open. Same rasters, cell size, interval and outline as 6.7 (© OpenStreetMap contributors, ODbL). The harness is kept in the project files, not committed.
+
+**Threshold.** Cut inside the pit outline, fill in brackets, in Mio m3 a: 182.7 (143.5) for `T = 0 m`, 182.1 (143.0) for 4 m, 181.5 (142.7) for 8 m, 180.5 (141.7) for 16 m. The threshold moves the cut by less than 1.5 %.
+
+**Null.** The outer ring of the pit, shifted by a hand-chosen offset, `T = 8 m`. Cells outside the 20 km window are not counted, so most shifted polygons are partly cut off. The pit itself gives 3.81 Mio m3 a per km2.
+
+| Shift east, north (m) | Area in window (km2) | Cut (Mio m3 a) | Cut per km2 |
+|---|---|---|---|
+| -12000, 0 | 25.7 | 6.4 | 0.25 |
+| 0, -9000 | 35.3 | 0.7 | 0.02 |
+| 0, 9000 | 31.5 | 0.1 | 0.00 |
+| -8000, -8000 | 43.6 | 31.0 | 0.71 |
+| 8000, 8000 | 16.8 | 0.3 | 0.02 |
+
+A sixth shift (12000, 0) keeps only 0.5 km2 in the window and is not usable. All five usable shifts give a cut below the lower edge of the H4a band (77 Mio m3 a). The largest, to the south-west, reaches 31.0, a factor 2.5 below it. That polygon overlaps the OSM outline of the Inden pit by about 5.8 km2; how much of the 31.0 comes from there was not measured. None of the five usable shifts meets the H4a band. Per km2 the largest (0.71) would give about 34 Mio m3 a on the pit's full 47 km2, still below 77 (an extrapolation). The null shows only that passing H4a depends on where the outline lies, not that the in-pit rate is accurate.
+
+**Verdict for 6.7: order of magnitude, not validated; the interval dominates.** The threshold does not matter, but the interval alone moves the rate by a factor of about 1.5 (6.7), and neither check narrows that.
+
+**Weakest points:** the shifts are few and chosen by hand after the result of 6.7 was known, their areas differ, and the 1 m comparison on the pit walls and the classification of the cut outside the outline are still not done.

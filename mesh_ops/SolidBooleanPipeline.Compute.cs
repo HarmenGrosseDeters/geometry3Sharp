@@ -9,8 +9,8 @@ namespace gs
 {
     public partial class SolidBooleanPipeline
     {
-        // one run; sheetRoute: open tools of a Difference without a stated role are sheets (autoSheet)
-        bool compute(Stopwatch total, bool sheetRoute)
+        // sheetRoute: open tools of a Difference without a stated role are sheets (autoSheet)
+        bool computeOnce(Stopwatch total, bool sheetRoute)
         {
             Result = null;
             ResultProvenance = null;
@@ -186,7 +186,9 @@ namespace gs
             batchExactQtyMs = 0;
             batchTopoMs = 0;
             batchVerificationFailures = null;
+            bool batchedRun = false;
             if (BatchUnion != BatchUnionModes.Off && shouldBatchUnion(used, active, anyOpen, out batchMeanDeg, out batchGroupSize)) {
+                batchedRun = true;
                 if (!runBatchUnion(used, active, batchMeanDeg, batchGroupSize, total, out op, out mesh, out thinOnly))
                     return false;
             } else {
@@ -239,7 +241,9 @@ namespace gs
                         }
                         Report.RepairedInputs.Add(r);
                         step("InputRepair", i, "input " + i + " is not closed and the boolean refuses it as open (InputRepair = " + InputRepair + ")",
-                            "closed by " + r.Method + " on a copy, " + r.TrianglesBefore + " -> " + r.TrianglesAfter + " triangles");
+                            "closed by " + r.Method + " on a copy, " + r.TrianglesBefore + " -> " + r.TrianglesAfter + " triangles" + innerShellsText(r)
+                            + (r.UnclearHollowSpaces > 0 ? "; " + r.UnclearHollowSpaces + " component(s) filled that may be hollow spaces" : "")
+                            + (lastClosedInput == i && lossyCopy != null ? "; " + lossyCopy + ", so the result is compared with the inputs as given" : ""));
                         // (a MeshAutoRepair copy that self-intersects where the input did not: the repair crosses the input, eg the fill of the
                         // boundary of an open sheet; such a copy is not the solid the input was meant to bound, see InputRepairModes.AutoRepair)
                         if (r.Method == "MeshAutoRepair") {
@@ -290,6 +294,14 @@ namespace gs
                     captureSheetWitness(op);
                     return fail(op.Status == ExactMeshBoolean.BooleanStatus.OpenInput ? PipelineStatus.OpenInput : PipelineStatus.BooleanFailed, op.Status + ": " + (op.Status == ExactMeshBoolean.BooleanStatus.OpenInput ? OpenInputText : op.Error), total);
                 }
+                // (of the inputs as given: a tiny component that only the repaired copy has is a splinter of the repair, web pair 191)
+                if (residueRun) {
+                    if (LosesASolidOf(refusalGiven ?? used, op.Rounding, out bool dust)) {
+                        BooleanStatus = ExactMeshBoolean.BooleanStatus.RoundingNotClean;
+                        return fail(PipelineStatus.BooleanFailed, BooleanStatus + ": a removed piece is a whole component of an input", total);
+                    }
+                    Report.RepairVolumeNotConfirmed |= dust;
+                }
                 Report.InsideOutCells = op.InsideOutCells;
                 Report.InsideOutUndecided = op.InsideOutUndecided;
                 if (op.InsideOutCellsOfInput != null) {
@@ -311,6 +323,14 @@ namespace gs
                         InsideOutAdvice(op, active, Report.RepairedInputs), total);
                 mesh = thinOnly ? op.Rounding.Mesh : op.Result;
                 BooleanStatus = op.Status;
+                if (lastClosedInput >= 0 && lossyCopyRefused(given, active, mesh)) {
+                    if (Cancellation.IsCancellationRequested)
+                        return fail(PipelineStatus.Cancelled, "cancelled", total);
+                    lastOpenRepairFailedInput = lastClosedInput;
+                    string text = "input " + lastClosedInput + " is not closed and " + (lossyCopy != null ? "no allowed repair closed it: " + lossyCopy : "InputRepair closed it on a copy") + ", and the result does not agree with the inputs as given";
+                    step("Refused", lastClosedInput, text, "no result (Status OpenInput)");
+                    return fail(PipelineStatus.OpenInput, text, total);
+                }
                 // Verification RoundingVolume / ExactQuantities: the change of the parts that the rounding may move without a relative reading (RoundingVolumeThinChangeOf), of this
                 // run's boolean result (a later run, the retry or the fallback, replaces it; its time is counted only if it is the run that is the result)
                 roundingExplained = 0;
@@ -361,6 +381,7 @@ namespace gs
             }
             Report.ContactsBoolean = thinOnly ? countContacts(mesh, null) : op.Contacts;
             Report.NonManifoldEdgesBoolean = op.NonManifoldEdges;
+            Report.InputDegenerateKept = batchedRun ? 0 : op.AcceptedInputDegenerates;
             Report.ThinComponentsKept = batchThinComponentsKept >= 0 ? batchThinComponentsKept : (thinOnly ? op.Rounding.ScaleDisparity : 0);
             if (MinThickness > 0) {
                 Report.RemovedThinSolids = RemoveThinSolids(mesh, MinThickness);
@@ -394,6 +415,7 @@ namespace gs
                 && (TargetTriangleCount > 0 || TargetFraction > 0 || MinEdgeLength > 0 || MaxQuadricError > 0))
                 spare = new DMesh3(mesh);      // (not compacted: the same ids as the mesh of the first reduction, so the second reduction is the one of On)
             clock.Restart();
+            bool editedBeforeReduction = BeforeReduction != null;
             if (BeforeReduction != null)
                 BeforeReduction();
             reduce(mesh, pairAlways);
@@ -404,8 +426,11 @@ namespace gs
             TriangleProvenance[] opProv = thinOnly ? op.RoundingProvenance : op.ResultProvenance;
             if (TrackFaceProvenance && Report.StopReason == SolidBooleanStopReason.NotReduced && opProv != null) {
                 HashSet<int> repairedSet = null;
-                if (Report.RepairedInputs.Count > 0) {
+                if (Report.RepairedInputs.Count > 0 || refusalRepaired != null) {
                     repairedSet = new HashSet<int>();
+                    for (int i = 0; refusalRepaired != null && i < refusalRepaired.Length; ++i)
+                        if (refusalRepaired[i])
+                            repairedSet.Add(i);
                     foreach (SolidBooleanInputRepair r in Report.RepairedInputs)
                         repairedSet.Add(r.Index);
                 }
@@ -430,7 +455,11 @@ namespace gs
             // 4. the final check
             clock.Restart();
             Report.ResultTriangles = result.TriangleCount;
-            FinalCheck(result, Report);
+            // (the boolean's rounding has certified this mesh free of intersections beyond shared positions, and nothing has edited it
+            // since: the final check may skip its self-intersection search where that certificate decides it, see FinalCheck)
+            bool roundingCertified = !batchedRun && !thinOnly && RoundingCertifies(op, mesh) && !editedBeforeReduction && Report.RemovedThinSolids.Count == 0
+                && Report.StopReason == SolidBooleanStopReason.NotReduced;      // (NotReduced: no reduction criterion is set, reduce left the mesh as it was)
+            FinalCheck(result, Report, roundingCertified: roundingCertified);
             Report.FinalCheckMilliseconds = clock.ElapsedMilliseconds;
 
             // 5. Auto: a result that keeps contacts and is not clean is reduced a second time with pairing

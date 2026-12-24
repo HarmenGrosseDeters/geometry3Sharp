@@ -96,7 +96,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TheRepairCheck_RunsInTheGridRetry_Too()
         {
-            List<DMesh3> inputs = SolidBooleanPipelineInputGridTests.Fragment();
+            List<DMesh3> inputs = SolidBooleanPipelineInputGridTests.RefusedFragment();
             inputs[1].RemoveTriangle(11);
             var seen = new List<int>();
             var p = new SolidBooleanPipeline(inputs, D) { InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair,

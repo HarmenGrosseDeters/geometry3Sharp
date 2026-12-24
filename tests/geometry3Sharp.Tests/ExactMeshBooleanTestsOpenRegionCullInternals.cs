@@ -1,7 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using g3;
@@ -67,6 +66,59 @@ namespace geometry3Sharp.Tests
                 Assert.True(on.Counts["predicted_pieces"] < off.Counts["predicted_pieces"], $"{c.label}: predicted_pieces");
                 Assert.True(on.Counts["pieces"] < off.Counts["pieces"], $"{c.label}: pieces");
                 Assert.Equal("", Invariance.Difference(off.Result, on.Result));
+            }
+        }
+
+        static DMesh3 ClosedBox(Vector3d center, Vector3d extents)
+        {
+            DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(center, extents) }.Generate().MakeDMesh();
+            Assert.True(new MergeCoincidentEdges(box).Apply());
+            return box;
+        }
+
+        // covers leave out cut lines and record no touches there, but the early cull and the carried winding numbers of open meshes need every contact: with an
+        // input that is not classified by the exact ray every line is cut (the covers lie on the lines where the meshes cross; "far": away from both meshes)
+        [Theory]
+        [InlineData("both open, far")]
+        [InlineData("both open")]
+        [InlineData("first open")]
+        [InlineData("second open")]
+        [InlineData("sheet")]
+        [InlineData("forced")]
+        public void WithCovers_AnOpenInput_EveryLineIsCut(string kind)
+        {
+            DMesh3 a = ClosedBox(new Vector3d(3.25, 3.25, 3.25), new Vector3d(1.75, 1.75, 1.75)), b = ClosedBox(new Vector3d(2, 2, 2), new Vector3d(2, 2, 2));
+            if (kind.StartsWith("both") || kind == "first open") {
+                a = OpenBox(new Vector3d(1.5, 1.5, 1.5), new Vector3d(5.0, 5.0, 5.0), 3, openTop: false);
+                MeshEditor.Append(a, ExactMeshBooleanTestsOpenRegionCull.DenseOpenCrossedPatch(new Vector3d(-0.31, 0.4, 0.5), 0.9, 0.9, 10, 10, 0.15));
+            }
+            if (kind.StartsWith("both") || kind == "second open")
+                b = OpenBox(new Vector3d(0, 0, 0), new Vector3d(4, 4, 4), 4, openTop: true);
+            if (kind == "sheet") {
+                b = new DMesh3();
+                foreach (Vector3d v in new[] { new Vector3d(0, 0, 2), new Vector3d(7, 0, 2), new Vector3d(7, 7, 2.5), new Vector3d(0, 7, 2.5) })
+                    b.AppendVertex(v);
+                b.AppendTriangle(0, 1, 2);
+                b.AppendTriangle(0, 2, 3);
+            }
+            var covers = new DMesh3();
+            foreach (Vector3d c in kind.EndsWith("far") ? new[] { new Vector3d(20, 20, 20) } : kind == "sheet" ? new[] { new Vector3d(5, 3.2, 2.2), new Vector3d(1.5, 3, 2.2) }
+                : new[] { new Vector3d(4, 2.7, 1.6), new Vector3d(4, 1.5, 2.8), new Vector3d(1.5, 4, 2.8) })
+                MeshEditor.Append(covers, ClosedBox(c, new Vector3d(0.6, 0.7, 0.8)));
+            foreach (Ops op in kind == "sheet" ? new[] { Ops.Difference } : new[] { Ops.Union, Ops.Difference, Ops.Intersection }) {
+                ExactMeshBoolean all = NewOp(a, b, op), covered = NewOp(a, b, op);
+                covered.CoverMesh = covers;
+                foreach (ExactMeshBoolean o in new[] { all, covered }) {
+                    o.ForceGeneralizedWinding = kind == "forced";
+                    if (kind == "sheet")
+                        o.Roles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet };
+                    Assert.True(o.Compute(), o.Error);
+                }
+                Assert.True(all.Result.TriangleCount > 0);
+                Assert.Equal("", Invariance.Difference(all.Result, covered.Result));
+                Assert.Equal(all.OpenRegionCulled, covered.OpenRegionCulled);
+                Assert.False(covered.UsedCovers);
+                Assert.Same(covers, covered.CoverMesh);
             }
         }
 
@@ -524,46 +576,28 @@ namespace geometry3Sharp.Tests
             Assert.True(refOp.OpenRegionCulled >= 392);
             int refCulled = refOp.OpenRegionCulled;
 
-            bool sawCancelled = false;
-            foreach (int delayMs in new[] { 0, 0, 2, 5 }) {
+            // (triangulation: written right after the arrangement, whose cull sets the counters)
+            foreach (string lap in new[] { "triangulation", "classification.firsts_us", "classification.open_us" }) {
                 using (var flightCts = new CancellationTokenSource()) {
                     ExactMeshBoolean inFlight = NewOp(a, b, Ops.Union, cullOpen: true);
                     inFlight.Cancellation = flightCts.Token;
-                    int stop = 0;
-                    TimeSpan delay = TimeSpan.FromMilliseconds(delayMs);
-                    var watcher = new Thread(() => {
-                        while (Volatile.Read(ref stop) == 0) {
-                            if (Volatile.Read(ref inFlight.OpenRegionCulled) > 0) {
-                                var sw = Stopwatch.StartNew();
-                                while (sw.Elapsed < delay && Volatile.Read(ref stop) == 0)
-                                    Thread.SpinWait(20);
-                                flightCts.Cancel();
-                                return;
-                            }
-                            Thread.SpinWait(20);
-                        }
-                    }) { IsBackground = true };
-                    watcher.Start();
-                    bool ok = inFlight.Compute();
-                    Volatile.Write(ref stop, 1);
-                    watcher.Join();
-
-                    if (ok == false) {
-                        sawCancelled = true;
-                        Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, inFlight.Status);
-                        Assert.Null(inFlight.Result);
-                        Assert.Equal(0, inFlight.OpenRegionCulled);
-                        Assert.Equal(0, inFlight.OpenRegionCullEvaluations);
-                        Assert.False(inFlight.R1FallbackTriggered);
-                        inFlight.Cancellation = CancellationToken.None;
-                        Assert.True(inFlight.Compute(), inFlight.Error);
-                        ExactMeshBooleanTestsOpenRegionCull.AssertValidOpenResult(inFlight, $"post-mid-cancel reuse ({delayMs} ms)");
-                    }
+                    int culledThen = 0;
+                    inFlight.PhaseNamesForTests = new CancelAtLap(lap, flightCts, () => culledThen = inFlight.OpenRegionCulled);
+                    Assert.False(inFlight.Compute(), lap);
+                    Assert.Equal(refCulled, culledThen);
+                    Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, inFlight.Status);
+                    Assert.Null(inFlight.Result);
+                    Assert.Equal(0, inFlight.OpenRegionCulled);
+                    Assert.Equal(0, inFlight.OpenRegionCullEvaluations);
+                    Assert.False(inFlight.R1FallbackTriggered);
+                    inFlight.PhaseNamesForTests = null;
+                    inFlight.Cancellation = CancellationToken.None;
+                    Assert.True(inFlight.Compute(), inFlight.Error);
+                    ExactMeshBooleanTestsOpenRegionCull.AssertValidOpenResult(inFlight, "post-mid-cancel reuse (" + lap + ")");
                     Assert.Equal("", Invariance.Difference(refOp.Result, inFlight.Result));
                     Assert.Equal(refCulled, inFlight.OpenRegionCulled);
                 }
             }
-            Assert.True(sawCancelled, "expected at least one mid-flight cancellation during R1 run");
         }
 
         [Fact]

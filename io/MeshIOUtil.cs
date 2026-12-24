@@ -68,6 +68,13 @@ namespace g3
             return FormatFixedExact(v, decimals);
         }
 
+        /// <summary>
+        /// A vertex coordinate of ascii STL and OFF: from 15 digits on (the default of WriteOptions) the shortest text that reads
+        /// back as v (FormatDouble, with an exponent where that is shorter), as 15 fixed decimals cut digits off small values
+        /// (#3429); fewer digits are a request to round, and give that many fixed decimals.
+        /// </summary>
+        internal static string FormatCoordinate(double v, int digits) => digits >= 15 ? FormatDouble(v) : FormatFixed(v, digits);
+
         /// <summary> FormatFixed takes the platform's "F": it is exact (probed) and the tests do not force the exact path </summary>
         internal static bool UsesPlatformFixedFormat => PlatformFixedFormatIsExact && !ForceExactFixedFormat;
 
@@ -200,6 +207,34 @@ namespace g3
                 return !(float.IsNaN(f) || float.IsInfinity(f));
             }
             return true;
+        }
+
+        /// <summary>
+        /// The whole v / vn / vt / f line of an OBJ file, without its comment: a \ at its end continues it on the next line.
+        /// Only for these lines: another comment or a material name may end in a \ of its own (a Windows folder).
+        /// </summary>
+        internal static string WholeOBJLine(TextReader reader, string line, ref int nLines)
+        {
+            int hash = line.IndexOf('#');
+            if (hash >= 0)
+                line = line.Substring(0, hash);
+            int last = line.Length - 1;
+            while (last >= 0 && char.IsWhiteSpace(line[last]))
+                last--;
+            if (last < 0 || line[last] != '\\')
+                return line;
+            string end = line.TrimEnd();
+            var joined = new StringBuilder();
+            while (end.EndsWith("\\", StringComparison.Ordinal)) {
+                joined.Append(end, 0, end.Length - 1).Append(' ');
+                string next = reader.ReadLine();
+                if (next == null)
+                    return joined.ToString();
+                nLines++;
+                int comment = next.IndexOf('#');
+                end = (comment >= 0 ? next.Substring(0, comment) : next).TrimEnd();
+            }
+            return joined.Append(end).ToString();
         }
 
         /// <summary>
@@ -470,10 +505,15 @@ namespace g3
 			char[] ws = null;
 			string line;
 			while ((line = reader.ReadLine()) != null) {
-				lineNo++;
+				int firstLine = ++lineNo;
 				string[] tokens = line.Split(ws, StringSplitOptions.RemoveEmptyEntries);
 				if (tokens.Length == 0) continue;
 				string key = tokens[0];
+				if (key[0] == 'v' || key == "f") {
+					string whole = MeshIOUtil.WholeOBJLine(reader, line, ref lineNo);
+					if (whole != (object)line)
+						tokens = whole.Split(ws, StringSplitOptions.RemoveEmptyEntries);
+				}
 				if (key == "v") {
 					double x, y, z;
 					if (tokens.Length >= 4 && MeshIOUtil.TryParseDouble(tokens[1], out x) && MeshIOUtil.TryParseDouble(tokens[2], out y) && MeshIOUtil.TryParseDouble(tokens[3], out z)) {
@@ -481,7 +521,7 @@ namespace g3
 							return ReadOptions.NonFinitePosition(x, y, z);
 						xyz.Add(x); xyz.Add(y); xyz.Add(z);
 					} else if (warnings != null)
-						warnings("[PolyMeshIO] OBJ line " + lineNo + ": vertex skipped", null);
+						warnings("[PolyMeshIO] OBJ line " + firstLine + ": vertex skipped", null);
 				} else if (key == "f") {
 					face.Clear();
 					bool ok = tokens.Length >= 4;

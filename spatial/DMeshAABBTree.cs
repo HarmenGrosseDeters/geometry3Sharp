@@ -138,6 +138,8 @@ namespace g3
             mesh_timestamp = mesh.ShapeTimestamp;
             exact_winding_cache_timestamp = -1;
             exact_winding_cache = null;
+            fast_winding_cache_timestamp = -1;          // (a rebuild renumbers the boxes: the caches per box are stale)
+            fast_winding_bound_cache_timestamp = -1;
             box_eps = ComputeBoxPadding(mesh.TriangleCount == 0 ? Vector3d.Zero : box_centers[root_index],
                                         mesh.TriangleCount == 0 ? Vector3d.Zero : box_extents[root_index]);
         }
@@ -832,6 +834,8 @@ namespace g3
         /// Returns pairs of intersecting triangles, which could intersect in either point or segment,
         /// in result.Points and result.Segments (points are in the coordinates of this tree).
         /// Currently *does not* return coplanar intersections. Both trees must be built and current with their meshes.
+        /// A contact with a degenerate triangle (collinear or coincident corners) has no points and is not returned either,
+        /// although TestIntersection() returns true for it.
         /// </summary>
         public virtual IntersectionsQueryResult FindAllIntersections(DMeshAABBTree3 otherTree, Func<Vector3d, Vector3d> TransformF = null)
         {
@@ -885,8 +889,9 @@ namespace g3
 
                         // [RMS] Test() is much faster than Find() so it makes sense to call it first, as most
                         // triangles will not intersect (right?)
+                        // (Quantity 0: a contact with a degenerate triangle, for which Find() has no points)
                         if (intr.Test()) {
-                            if ( intr.Find() ) { 
+                            if ( intr.Find() && intr.Quantity > 0 ) { 
                                 if (intr.Quantity == 1) {
                                     result.Points.Add(new PointIntersection() 
                                             { t0 = ti, t1 = tj, point = intr.Points[0] });
@@ -1654,8 +1659,9 @@ namespace g3
             }
 
             // (the flat traversal makes the same decisions and sums the same terms in the same order as branch_fast_winding_num:
-            // the value is the same bit for bit; FastWindingForceScalar takes the reference path)
-            double sum = (fast_winding_flat != null && FastWindingForceScalar == false && FWNBeta >= 1.7320508075688772)
+            // the value is the same bit for bit; FastWindingForceScalar takes the reference path. Its boxes are padded or not
+            // as FWNBeta asked when the cache was built: after a change of FWNBeta across sqrt(3) the reference path runs)
+            double sum = (fast_winding_flat != null && FastWindingForceScalar == false && fast_winding_flat_padded == fast_winding_pads_boxes())
                 ? flat_fast_winding_num(root_index, ref p)
                 : branch_fast_winding_num(root_index, p);
             return sum;
@@ -1725,9 +1731,10 @@ namespace g3
         // point on a triangle inside the boxes above it under rounding, as callers that subtract the exact terms of the
         // triangles a point lies on rely on, eg ExactMeshBoolean.front_generalized_winding; from sqrt(3) on the centre and
         // radius exclude those boxes already, see box_contains_unpadded)
+        bool fast_winding_pads_boxes() => !(FWNBeta >= 1.7320508075688772);
         bool use_fast_winding_expansion(int iBox, ref Vector3d p)
         {
-            bool contained = FWNBeta >= 1.7320508075688772 ? box_contains_unpadded(iBox, p) : box_contains(iBox, p);
+            bool contained = fast_winding_pads_boxes() ? box_contains(iBox, p) : box_contains_unpadded(iBox, p);
             return contained == false && can_use_fast_winding_cache(iBox, ref p);
         }
 
@@ -1740,6 +1747,30 @@ namespace g3
         internal void FastWindingExactTriangles(Vector3d p, List<int> into)
         {
             fast_winding_exact(root_index, ref p, into);
+        }
+        /// <summary>
+        /// The two parts of FastWindingNumber(p): the sum of the expansions, and the triangles that it sums exactly, added to near. The cache must have been built by a FastWindingNumber call.
+        /// </summary>
+        internal double FastWindingFar(Vector3d p, List<int> near)
+        {
+            return fast_winding_far(root_index, ref p, near);
+        }
+        double fast_winding_far(int iBox, ref Vector3d p, List<int> near)
+        {
+            int idx = box_to_index[iBox];
+            if (idx < triangles_end) {
+                for (int i = 1, n = index_list[idx]; i <= n; ++i)
+                    near.Add(index_list[idx + i]);
+                return 0;
+            }
+            int first = index_list[idx];
+            if (first < 0)
+                return fast_winding_far_child((-first) - 1, ref p, near);
+            return fast_winding_far_child(first - 1, ref p, near) + fast_winding_far_child(index_list[idx + 1] - 1, ref p, near);
+        }
+        double fast_winding_far_child(int iBox, ref Vector3d p, List<int> near)
+        {
+            return use_fast_winding_expansion(iBox, ref p) ? evaluate_box_fast_winding_cache(iBox, ref p) : fast_winding_far(iBox, ref p, near);
         }
         int fast_winding_exact(int iBox, ref Vector3d p, List<int> into)
         {
@@ -1770,7 +1801,8 @@ namespace g3
 
         // The traversal of FastWindingNumber on flat arrays: the DVector lookups of box_to_index, index_list, box_centers and
         // box_extents and the construction of a box per test were about half of the time of a query on a mesh whose queries sum
-        // hundreds of exact terms. Per box: its bounds (centre -/+ extents, as AxisAlignedBox3d builds them) and the centre and
+        // hundreds of exact terms. Per box: its bounds (centre -/+ extents, as AxisAlignedBox3d builds them, the extents
+        // padded by box_eps where use_fast_winding_expansion tests the padded box) and the centre and
         // radius of its expansion, so the two tests of a child (contained, expansion allowed) read one entry.
         struct FWFlatBox
         {
@@ -1780,13 +1812,17 @@ namespace g3
         }
         FWFlatBox[] fast_winding_flat;
         int[] fast_winding_flat_to_index, fast_winding_flat_index_list;
+        bool fast_winding_flat_padded;
 
         void build_fast_winding_flat()
         {
             int n = box_centers.size;
             var flat = new FWFlatBox[n];
+            bool padded = fast_winding_pads_boxes();
             for (int i = 0; i < n; ++i) {
                 Vector3d c = box_centers[i], e = box_extents[i];
+                if (padded)
+                    e = new Vector3d(e.x + box_eps, e.y + box_eps, e.z + box_eps);
                 ref FWFlatBox f = ref flat[i];
                 f.MinX = c.x - e.x; f.MinY = c.y - e.y; f.MinZ = c.z - e.z;
                 f.MaxX = c.x + e.x; f.MaxY = c.y + e.y; f.MaxZ = c.z + e.z;
@@ -1802,10 +1838,11 @@ namespace g3
             for (int i = 0; i < list.Length; ++i) list[i] = index_list[i];
             fast_winding_flat_to_index = toIndex;
             fast_winding_flat_index_list = list;
+            fast_winding_flat_padded = padded;
             fast_winding_flat = flat;
         }
 
-        // the contribution of child box iBox of a box: its expansion if allowed (use_fast_winding_expansion, with FWNBeta >= sqrt 3), else its triangles
+        // the contribution of child box iBox of a box: its expansion if allowed (use_fast_winding_expansion), else its triangles
         double flat_fast_winding_child(int iBox, ref Vector3d p)
         {
             ref FWFlatBox f = ref fast_winding_flat[iBox];
@@ -2843,7 +2880,8 @@ namespace g3
         double fast_winding_number_with_bound_core(Vector3d p, double iso, out double certifiedWinding, out double bound, out int splitRounds)
         {
             splitRounds = 0;
-            if (fast_winding_flat == null || fast_winding_bound_cache == null
+            // (flat arrays with padded boxes, built below FWNBeta sqrt 3 and kept after a change of FWNBeta: no bound, FastWindingNumber's value)
+            if (fast_winding_flat == null || fast_winding_flat_padded || fast_winding_bound_cache == null
                 || !(FWNBeta >= 2.0) || double.IsInfinity(FWNBeta) || FWNApproxOrder != 2
                 || box_centers.size == 0 || root_index < 0) {
                 double wf = FastWindingNumber(p);

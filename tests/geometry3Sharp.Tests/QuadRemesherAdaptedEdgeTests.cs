@@ -29,7 +29,7 @@ namespace geometry3Sharp.Tests
 
         internal static QuadRemesher Run(DMesh3 m, double edge, bool adapted, bool parallel = true, double floor = 0.01)
         {
-            var q = new QuadRemesher(m) { TargetEdgeLength = edge, RetryAdaptedEdge = adapted, AdaptedEdgeFloor = floor, Parallel = parallel };
+            var q = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, RemeshedCopyKeepsWalls = false, TargetEdgeLength = edge, RetryAdaptedEdge = adapted, AdaptedEdgeFloor = floor, Parallel = parallel };
             q.Compute();
             return q;
         }
@@ -51,6 +51,17 @@ namespace geometry3Sharp.Tests
             Assert.True(on.AdaptedEdgeLength >= 0.01 * m.GetBounds().DiagonalLength && on.AdaptedEdgeLength >= z, "adapted edge " + on.AdaptedEdgeLength + " for a wall of " + z);
             QuadBooleanScenarioShapes.AssertClosed(on, 2, "slab");
             Assert.Equal(edge, on.TargetEdgeLength);
+        }
+
+        // one of these slabs with the defaults: the copy that keeps thin walls (RemeshedCopyKeepsWalls, on since 2026-12-23) closes it at the edge asked for, without a fold and near the input
+        [Theory, InlineData(2.0, 24, 0.04)]
+        public void RefusedSlab_ClosesWithTheDefaults(double z, int n, double rel)
+        {
+            DMesh3 m = Slab(z, n);
+            var q = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = rel * m.GetBounds().DiagonalLength };
+            Assert.Equal(QuadRemeshStatus.Success, q.Compute());
+            Assert.True(q.RemeshedRun && q.AdaptedEdgeLength == 0 && q.FinerScale == 1 && q.NotCleanReason == null, q.NotCleanReason);
+            QuadBooleanScenarioShapes.AssertClosed(q, 2, "slab");
         }
 
         // a run that closes without the option is the same bit for bit, and nothing is adapted
@@ -88,7 +99,7 @@ namespace geometry3Sharp.Tests
             double edge = 0.06 * m.GetBounds().DiagonalLength;
             var cf = new CrossField(m);
             Assert.Equal(CrossFieldStatus.Success, cf.Compute());
-            var q = new QuadRemesher(m) { Field = cf, TargetEdgeLength = edge, RetryAdaptedEdge = true };
+            var q = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, RemeshedCopyKeepsWalls = false, Field = cf, TargetEdgeLength = edge, RetryAdaptedEdge = true };
             q.Compute();
             Assert.Equal(0.0, q.AdaptedEdgeLength);
             Assert.NotEqual(QuadRemeshStatus.Success, q.Status);
@@ -105,14 +116,14 @@ namespace geometry3Sharp.Tests
             foreach (int v in cube.VertexIndices()) { Vector3d p = cube.GetVertex(v); pair.AppendVertex(new Vector3d(p.x + dx, p.y, p.z)); }
             int off = pair.MaxVertexID - cube.MaxVertexID;
             foreach (int t in cube.TriangleIndices()) { Index3i tr = cube.GetTriangle(t); pair.AppendTriangle(tr.a + off, tr.b + off, tr.c + off); }
-            var q = new QuadRemesher(pair) { TargetEdgeLength = 1000.0 };
+            var q = new QuadRemesher(pair) { ResultCheck = QuadResultCheckMode.Off, RemeshedCopyKeepsWalls = false, TargetEdgeLength = 1000.0 };
             // (the thin slab is about a quarter of the area, so the 5th percentile of the whole is in it, at about its thickness of 2; a median would give the cube's 100)
             double e = q.AdaptedEdgeFor(pair);
             Assert.True(e > 3 && e < 6, "edge " + e);
             // the target caps it, the floor lifts it
-            Assert.Equal(1.5, new QuadRemesher(pair) { TargetEdgeLength = 1.5 }.AdaptedEdgeFor(pair));
+            Assert.Equal(1.5, new QuadRemesher(pair) { ResultCheck = QuadResultCheckMode.Off, RemeshedCopyKeepsWalls = false, TargetEdgeLength = 1.5 }.AdaptedEdgeFor(pair));
             double diag = pair.GetBounds().DiagonalLength;
-            Assert.Equal(0.02 * diag, new QuadRemesher(pair) { TargetEdgeLength = 1000.0, AdaptedEdgeFloor = 0.02 }.AdaptedEdgeFor(pair), 9);
+            Assert.Equal(0.02 * diag, new QuadRemesher(pair) { ResultCheck = QuadResultCheckMode.Off, RemeshedCopyKeepsWalls = false, TargetEdgeLength = 1000.0, AdaptedEdgeFloor = 0.02 }.AdaptedEdgeFor(pair), 9);
         }
 
         // the runs that RetryAdaptedEdge itself makes (the remeshed copy, the finer scales, the adapted run) do not adapt again: the thickness is computed once, of the input
@@ -122,7 +133,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Slab(z, n);
             double edge = rel * m.GetBounds().DiagonalLength;
             QuadRemesher.AdaptedEdgeCalls = 0;
-            var q = new QuadRemesher(m) { TargetEdgeLength = edge, RetryAdaptedEdge = true };
+            var q = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, RemeshedCopyKeepsWalls = false, TargetEdgeLength = edge, RetryAdaptedEdge = true };
             q.Compute();
             Assert.Equal(QuadRemeshStatus.Success, q.Status);
             Assert.Equal(1, QuadRemesher.AdaptedEdgeCalls);
@@ -139,7 +150,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(QuadRemeshStatus.NoFaces, off.Status);
             int probed = 0;
             var q = new QuadRemesher(new DMesh3(m)) {
-                TargetEdgeLength = edge, RetryAdaptedEdge = true,
+                ResultCheck = QuadResultCheckMode.Off, RemeshedCopyKeepsWalls = false, TargetEdgeLength = edge, RetryAdaptedEdge = true,
                 AdaptedRunProbe = second => {
                     ++probed;
                     Assert.Equal(QuadRemeshStatus.Success, second.Status);        // (the run itself closes: this is the case the check is for)
@@ -206,9 +217,9 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Slab(z, n);
             double edge = rel * m.GetBounds().DiagonalLength;
-            var both = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = edge, RetryFinerScales = true, RetryAdaptedEdge = true };
+            var both = new QuadRemesher(new DMesh3(m)) { ResultCheck = QuadResultCheckMode.Off, RemeshedCopyKeepsWalls = false, TargetEdgeLength = edge, RetryFinerScales = true, RetryAdaptedEdge = true };
             both.Compute();
-            var finerOnly = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = edge, RetryFinerScales = true };
+            var finerOnly = new QuadRemesher(new DMesh3(m)) { ResultCheck = QuadResultCheckMode.Off, RemeshedCopyKeepsWalls = false, TargetEdgeLength = edge, RetryFinerScales = true };
             finerOnly.Compute();
             Assert.Equal(QuadRemeshStatus.Success, both.Status);
             QuadBooleanScenarioShapes.AssertClosed(both, 2, "slab");

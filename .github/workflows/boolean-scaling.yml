@@ -1,0 +1,199 @@
+name: Boolean thread scaling (phase breakdown at 1 and N threads)
+
+# Per-phase wall time of ExactMeshBoolean on a stride sample of the thingi-pairs lists at 1 thread and at N threads of the same runner, for the
+# serial-to-parallel package of issue 2751 (which phases limit the scaling on current master; the earlier study, docs/perf/BOOLEAN_THREAD_SCALING.md,
+# is from 2026-11). Per pair and operation: the `profile` row (phase times, counts, hash) once per thread count, run as separate processes pinned
+# with taskset and DOTNET_PROCESSOR_COUNT, interleaved in the order 1, N, N, 1 so a noisy runner moves both alike. The summary is the per-phase
+# speedup N versus 1, the serial fraction s of each phase and the hash check (the result must not depend on the thread count). Manual only
+# (workflow_dispatch), read-only. The Thingi10K models are fetched at run time on the GitHub-hosted runner and never committed, uploaded or
+# pushed: only ids, times and hashes appear in the artifact. Measurement only: the library is not changed. `library_ref` must be a full 40-character SHA.
+on:
+  workflow_dispatch:
+    inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
+        default: ''
+      library_ref:
+        description: 'Full 40-character commit SHA of the library and benchmark tool to measure'
+        required: true
+      normal_n:
+        description: 'Pairs of pairs.csv (1000 pairs), taken at a fixed stride (0: none)'
+        default: '40'
+      size_n:
+        description: 'Pairs of pairs_size.csv (100 pairs), taken at a fixed stride (0: none)'
+        default: '12'
+      ops:
+        description: 'Operations, comma separated'
+        default: 'union,difference'
+      threads:
+        description: 'The larger thread count N (2 to 4; the runner must have at least that many cores)'
+        default: '4'
+      repeat:
+        description: 'Timed runs per pair and operation inside one process (median; the first run is cold)'
+        default: '3'
+      timeout_s:
+        description: 'Timeout of one profile process in seconds'
+        default: '900'
+
+permissions:
+  contents: read
+
+env:
+  REF: ${{ inputs.library_ref }}
+
+# One constant group: dispatches queue instead of running in parallel on shared runners.
+concurrency:
+  group: boolean-scaling
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read          # the queue check
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, queue; docs/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: boolean-scaling
+          G_PILOT_RULE: 'off'
+          G_QUESTION: ${{ inputs.question }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I guard/tools/dispatch_guard.py
+
+  scaling:
+    needs: guard
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        cls: [normal, size]
+    steps:
+      - name: Validate the inputs
+        env:
+          THREADS: ${{ inputs.threads }}
+        run: |
+          python3 -I -c "import os,re,sys; sys.exit(0 if re.fullmatch(r'[0-9a-f]{40}', os.environ['REF']) else 'library_ref must be a full 40-character SHA')"
+          python3 -I -c "import os,re,sys; sys.exit(0 if re.fullmatch(r'[2-4]', os.environ['THREADS']) else 'threads must be 2 to 4')"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+          path: lib
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: scripts
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the benchmark tool and log the runner
+        env:
+          THREADS: ${{ inputs.threads }}
+        run: |
+          dotnet build lib/benchmarks/BooleanComparison/BooleanComparison.csproj -c Release -o tool
+          echo "library commit: $(git -C lib rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$(git -C lib rev-parse HEAD)" = "$REF"
+          cores=$(nproc); echo "cores: $cores" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$cores" -ge "$THREADS" ] || { echo "the runner has $cores cores, fewer than threads=$THREADS: the run is invalid"; exit 1; }
+      - name: Stride sample of the pair list, fetch its models, write the cases
+        env:
+          CLS: ${{ matrix.cls }}
+          N_NORMAL: ${{ inputs.normal_n }}
+          N_SIZE: ${{ inputs.size_n }}
+        run: |
+          set -euo pipefail
+          S=scripts/benchmarks/BooleanComparison
+          if [ "$CLS" = size ]; then L=$S/thingi-pairs/pairs_size.csv; N=$N_SIZE; else L=$S/thingi-pairs/pairs.csv; N=$N_NORMAL; fi
+          [[ "$N" =~ ^[0-9]+$ ]] || { echo "count: digits only"; exit 1; }
+          [ "$N" -gt 0 ] || { echo "class off"; echo "SKIP=1" >> "$GITHUB_ENV"; exit 0; }
+          python3 - "$L" "$N" > pairs_sub.csv <<'PY'
+          import sys
+          lines = [l for l in open(sys.argv[1]) if not l.startswith("#")]
+          head, rows = lines[0], lines[1:]
+          n = int(sys.argv[2]); step = max(len(rows) // n, 1)
+          print(head, end=""); [print(r, end="") for r in rows[::step][:n]]
+          PY
+          python3 $S/data/thingi_pairs_runs.py fetch data pairs_sub.csv
+          python3 $S/data/thingi_pairs.py manifest pairs_sub.csv data cases.jsonl
+          mkdir -p cases
+          python3 - <<'PY'
+          import json, subprocess
+          for l in open("cases.jsonl"):
+              c = json.loads(l); a, b, *q = c["thingi_pair"]
+              subprocess.run(["dotnet", "tool/BooleanComparison.dll", "thingi-pair", a, b, "cases/" + c["name"]] + q, check=True, stdout=subprocess.DEVNULL)
+          PY
+          ls cases | wc -l
+      - name: Canary (procedural pair with analytic volumes at 1 thread; the run is invalid if it fails)
+        run: |
+          set -euo pipefail
+          mkdir -p canary
+          dotnet tool/BooleanComparison.dll synth canary/synth > /dev/null
+          c=coplanar_shift_x
+          for op in union intersection difference; do
+            DOTNET_PROCESSOR_COUNT=1 taskset -c 0 dotnet tool/BooleanComparison.dll run canary/synth/$c/A.off canary/synth/$c/B.off $op canary/synth/$c/ours_$op.off > /dev/null
+          done
+          dotnet tool/BooleanComparison.dll eval canary/synth/$c | tail -n 1 | tee canary/canary.jsonl
+          python3 - <<'PY'
+          import json, sys
+          r = [json.loads(l) for l in open("canary/canary.jsonl") if l.startswith("{")][0]
+          bad = [k for k in ("expected_error", "ie_error", "diff_error") if not (abs(r.get(k, 1.0)) <= 1e-9)]
+          print("CANARY", "FAILED: " + ", ".join(bad) if bad else "ok (analytic volumes within 1e-9)")
+          sys.exit(1 if bad else 0)
+          PY
+      - name: Phase rows at 1 and N threads, interleaved
+        if: ${{ env.SKIP != '1' }}
+        env:
+          CLS: ${{ matrix.cls }}
+          OPS: ${{ inputs.ops }}
+          REPEAT: ${{ inputs.repeat }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+          THREADS: ${{ inputs.threads }}
+        run: |
+          set -uo pipefail
+          [[ "$REPEAT" =~ ^[0-9]+$ && "$TIMEOUT_S" =~ ^[0-9]+$ && "$OPS" =~ ^[a-z,]+$ ]] || { echo "bad input"; exit 1; }
+          [ "$TIMEOUT_S" -ge 30 ] || { echo "timeout_s: at least 30"; exit 1; }
+          : > rows.jsonl
+          run_one() {   # run_one <threads> <case dir> <op>
+            local n="$1" d="$2" op="$3" cpus
+            cpus="0-$(( n - 1 ))"; [ "$n" = 1 ] && cpus=0
+            DOTNET_PROCESSOR_COUNT="$n" timeout "$TIMEOUT_S" taskset -c "$cpus" dotnet tool/BooleanComparison.dll profile --repeat "$REPEAT" --median --safe-rounding --ops "$op" "$d" 2>/dev/null \
+              | grep '^{' | tail -n 1 | python3 -c 'import json,re,sys; r=json.loads(sys.stdin.read()); r["error"]=re.sub(r"/\S+","<path>",str(r["error"])) if "error" in r else None; r["pair"]=sys.argv[1]; r["class"]=sys.argv[2]; r["op"]=sys.argv[3]; r["threads"]=int(sys.argv[4]); print(json.dumps(r))' "$(basename "$d")" "$CLS" "$op" "$n" >> rows.jsonl || echo "failed $d $op $n"
+          }
+          for d in cases/*/; do
+            for op in ${OPS//,/ }; do
+              for n in 1 "$THREADS" "$THREADS" 1; do run_one "$n" "$d" "$op"; done
+            done
+          done
+          wc -l rows.jsonl
+      - name: Summary (per-phase speedup, serial fraction, hash check)
+        if: ${{ env.SKIP != '1' }}
+        env:
+          THREADS: ${{ inputs.threads }}
+        run: |
+          set -euo pipefail
+          python3 scripts/benchmarks/BooleanComparison/perf/scaling_summary.py rows.jsonl "$THREADS" | tee summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: boolean-scaling-${{ matrix.cls }}
+          path: |
+            rows.jsonl
+            summary.md
+            canary/canary.jsonl
+          if-no-files-found: ignore

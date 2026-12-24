@@ -431,22 +431,6 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        [Trait("Category", "Slow")]   // two 10^6-vertex terrains: the run time of the flat case is compared with the same terrain without a flat
-        public void LargePlateauWithManyPits_RunsInLinearTime()
-        {
-            // an egg crate: a plateau at height 1 with an isolated pit every third node. The plateau is one flat that touches ~1.1e5 lakes (333 x 333 pits); a quadratic list search would cost
-            // about 5x the run time of the same terrain with the plateau tilted a little (no flat)
-            const int n = 1000;
-            DMesh3 Crate(bool flat) => GridMesh(n, n, (i, j) => (i == 0 || j == 0 || i == n || j == n) ? 5.0 : ((i % 3 == 1 && j % 3 == 1) ? 0.0 : (flat ? 1.0 : 1.0 + 1e-3 * (((i * 7 + j * 13) % 17) + 1))));
-            var warm = Run(GridMesh(60, 60, (i, j) => ((i % 3 == 1 && j % 3 == 1) ? 0.0 : 1.0)));
-            var mFlat = Crate(true); var mRough = Crate(false);
-            var sw = System.Diagnostics.Stopwatch.StartNew(); var bf = Run(mFlat); double tFlat = sw.Elapsed.TotalSeconds;
-            sw.Restart(); var br = Run(mRough); double tRough = sw.Elapsed.TotalSeconds;
-            Assert.Equal(333 * 333, bf.Nodes.Count(x => x.IsLeaf && !x.IsOutside && x.MinHeight == 0.0));
-            Assert.True(tFlat < 3.0 * tRough + 0.5, $"flat {tFlat:F2} s against rough {tRough:F2} s");
-        }
-
-        [Fact]
         public void SpillVertexOnAFlatSaddle_IsTheLowestVertexOfTheFlatInTheOrder()
         {
             // two pits, a ridge of two vertices at height 5 between them (a flat saddle), rims of 10; the saddle vertex is the ridge vertex with the lower id, in either id order
@@ -1040,35 +1024,60 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        [Fact]
-        public void JumpPointers_FollowTheSkewBinaryRule_AndAClimbOverTenToTheFiveLevelsTakesLogSteps()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+TerrainBasinsTests.`) still select them
+        public class WallClock
         {
-            int D = 100000, nx = 2 * D;
-            var m = GridMesh(nx, 2, (i, j) => (j != 1 || i == 0 || i == nx) ? 1e9 : ((i & 1) == 1 ? 0.0 : i / 2.0));
-            var b = Run(m);
-            // the rule, recomputed from the parents alone: jump = jump(jump(p)) if the two gaps below p are equal, else p; a root jumps to itself
-            int n = b.Nodes.Count;
-            var depth = new int[n]; var jump = new int[n];
-            for (int i = n - 1; i >= 0; --i) {
-                int p = b.Nodes[i].Parent;
-                if (p < 0) { jump[i] = i; continue; }
-                depth[i] = depth[p] + 1;
-                int jp = jump[p];
-                jump[i] = (depth[p] - depth[jp] == depth[jp] - depth[jump[jp]]) ? jump[jp] : p;
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class TerrainBasinsTests
+            {
+                [Fact]
+                [Trait("Category", "Slow")]   // two 10^6-vertex terrains: the run time of the flat case is compared with the same terrain without a flat
+                public void LargePlateauWithManyPits_RunsInLinearTime()
+                {
+                    // an egg crate: a plateau at height 1 with an isolated pit every third node. The plateau is one flat that touches ~1.1e5 lakes (333 x 333 pits); a quadratic list search would cost
+                    // about 5x the run time of the same terrain with the plateau tilted a little (no flat)
+                    const int n = 1000;
+                    DMesh3 Crate(bool flat) => GridMesh(n, n, (i, j) => (i == 0 || j == 0 || i == n || j == n) ? 5.0 : ((i % 3 == 1 && j % 3 == 1) ? 0.0 : (flat ? 1.0 : 1.0 + 1e-3 * (((i * 7 + j * 13) % 17) + 1))));
+                    var warm = Run(GridMesh(60, 60, (i, j) => ((i % 3 == 1 && j % 3 == 1) ? 0.0 : 1.0)));
+                    var mFlat = Crate(true); var mRough = Crate(false);
+                    var sw = System.Diagnostics.Stopwatch.StartNew(); var bf = Run(mFlat); double tFlat = sw.Elapsed.TotalSeconds;
+                    sw.Restart(); var br = Run(mRough); double tRough = sw.Elapsed.TotalSeconds;
+                    Assert.Equal(333 * 333, bf.Nodes.Count(x => x.IsLeaf && !x.IsOutside && x.MinHeight == 0.0));
+                    Assert.True(tFlat < 3.0 * tRough + 0.5, $"flat {tFlat:F2} s against rough {tRough:F2} s");
+                }
+
+                [Fact]
+                public void JumpPointers_FollowTheSkewBinaryRule_AndAClimbOverTenToTheFiveLevelsTakesLogSteps()
+                {
+                    int D = 100000, nx = 2 * D;
+                    var m = GridMesh(nx, 2, (i, j) => (j != 1 || i == 0 || i == nx) ? 1e9 : ((i & 1) == 1 ? 0.0 : i / 2.0));
+                    var b = Run(m);
+                    // the rule, recomputed from the parents alone: jump = jump(jump(p)) if the two gaps below p are equal, else p; a root jumps to itself
+                    int n = b.Nodes.Count;
+                    var depth = new int[n]; var jump = new int[n];
+                    for (int i = n - 1; i >= 0; --i) {
+                        int p = b.Nodes[i].Parent;
+                        if (p < 0) { jump[i] = i; continue; }
+                        depth[i] = depth[p] + 1;
+                        int jp = jump[p];
+                        jump[i] = (depth[p] - depth[jp] == depth[jp] - depth[jump[jp]]) ? jump[jp] : p;
+                    }
+                    int maxDepth = 0;
+                    for (int i = 0; i < n; ++i) { Assert.Equal(jump[i], b.JumpOf(i)); maxDepth = Math.Max(maxDepth, depth[i]); }
+                    Assert.True(maxDepth >= D - 1, "the staircase is a chain of depth ~D");
+                    // a climb from the deepest leaf to the top is O(log depth) steps, not O(depth)
+                    int worst = 0;
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    for (int i = 1; i < nx; i += 2) {
+                        int v = (nx + 1) + i;
+                        worst = Math.Max(worst, b.ClimbSteps(v, D + 0.5));
+                        Assert.True(b.NodeAtLevel(v, D + 0.5) >= 0);
+                    }
+                    Assert.True(sw.Elapsed.TotalSeconds < 10.0, "NodeAtLevel for every vertex of a 10^5-deep chain: " + sw.Elapsed.TotalSeconds + " s");
+                    Assert.True(worst <= 4 * 17 + 4, "climb steps " + worst + " for depth " + maxDepth);
+                }
             }
-            int maxDepth = 0;
-            for (int i = 0; i < n; ++i) { Assert.Equal(jump[i], b.JumpOf(i)); maxDepth = Math.Max(maxDepth, depth[i]); }
-            Assert.True(maxDepth >= D - 1, "the staircase is a chain of depth ~D");
-            // a climb from the deepest leaf to the top is O(log depth) steps, not O(depth)
-            int worst = 0;
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            for (int i = 1; i < nx; i += 2) {
-                int v = (nx + 1) + i;
-                worst = Math.Max(worst, b.ClimbSteps(v, D + 0.5));
-                Assert.True(b.NodeAtLevel(v, D + 0.5) >= 0);
-            }
-            Assert.True(sw.Elapsed.TotalSeconds < 10.0, "NodeAtLevel for every vertex of a 10^5-deep chain: " + sw.Elapsed.TotalSeconds + " s");
-            Assert.True(worst <= 4 * 17 + 4, "climb steps " + worst + " for depth " + maxDepth);
         }
     }
 }

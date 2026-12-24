@@ -506,7 +506,9 @@ namespace geometry3Sharp.Tests
             tris.Add(tris[5]);
             foreach (int t in tris) {
                 Index3i tri = box.GetTriangle(t);
-                int a = soup.AppendVertex(box.GetVertex(tri.a)), b = soup.AppendVertex(box.GetVertex(tri.b)), c = soup.AppendVertex(box.GetVertex(tri.c));
+                // (the copies a rounding apart: MeshRobustRepair drops copies that are equal bit for bit before it reads the input)
+                double d = soup.TriangleCount < box.TriangleCount ? 1 : 1 + Math.Pow(2, -40);
+                int a = soup.AppendVertex(d * box.GetVertex(tri.a)), b = soup.AppendVertex(d * box.GetVertex(tri.b)), c = soup.AppendVertex(d * box.GetVertex(tri.c));
                 soup.AppendTriangle(a, b, c);
             }
             return soup;
@@ -532,7 +534,7 @@ namespace geometry3Sharp.Tests
             foreach (Similarity sim in Similarity.All()) {
                 var r = new MeshRobustRepair(Invariance.Transformed(input, sim)) { ExactResolve = true, RawInputReference = true };
                 Assert.True(r.Apply(), sim.Name);
-                Assert.Equal(on.ResultPath, r.ResultPath);
+                if (sim.IsExact) Assert.Equal(on.ResultPath, r.ResultPath);      // (the copies lie a rounding apart: rotated, the weld can take them or not)
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
                 if (sim.IsExact) {
                     DMesh3 back = Invariance.MappedBack(r.Mesh, sim);
@@ -829,7 +831,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Volume(big) + Volume(small), Volume(r.Mesh), 6);
             // without the check (the default): accepted by the volume check as before, but the final lost-part check reports the
             // separate small sphere (F1, 2026-11-17: no Apply() true without a part); MinVolumeIoU = 0 turns off all volume checks
-            var off = new MeshRobustRepair(new DMesh3(input)) { RepairF = (m) => new DMesh3(big) };
+            var off = new MeshRobustRepair(new DMesh3(input)) { RepairF = (m) => new DMesh3(big), NoCompletion = true };
             Assert.False(off.Apply());
             Assert.Equal(MeshRobustRepair.LostSeparatePart, off.ResultReason);
             Assert.Equal("", off.FallbackReason);
@@ -847,7 +849,7 @@ namespace geometry3Sharp.Tests
             DMesh3 withSpeck = new DMesh3(big);
             MeshEditor.Append(withSpeck, Box(3, 0, 0, 3.0001, 0.0001, 0.0001));
             Assert.Equal(0, MeshRepairMetrics.LostComponents(withSpeck, big));
-            var r = new MeshRobustRepair(new DMesh3(withSpeck)) { RepairF = (m) => new DMesh3(big), CheckLostComponents = true };
+            var r = new MeshRobustRepair(new DMesh3(withSpeck)) { RepairF = (m) => new DMesh3(big), CheckLostComponents = true, NoCompletion = true };
             // (the volume and LostComponents checks accept it; the final lost-part check judges the speck against its own size and
             // reports it: F1, 2026-11-17, the owner's rule of 2026-11-10, no silent loss of a part)
             Assert.False(r.Apply());

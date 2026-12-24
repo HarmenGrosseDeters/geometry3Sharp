@@ -183,6 +183,15 @@ namespace g3 {
             if (has_non_finite_vertices())
                 return;
 
+            if (checked_pass())
+                return;
+
+            while (basic_pass()) { }        // (RejectInvertingPasses: again without the parts that it turned inside out)
+        }
+
+        // one attempt of BasicRemeshPass; true: it was undone and has to be repeated (hold_inverting_parts)
+        bool basic_pass()
+        {
             begin_pass();
             if (MaxDeviation > 0)
                 ensure_deviation_reference();       // the default reference: the mesh before the pass changes it
@@ -196,24 +205,28 @@ namespace g3 {
             //
             begin_ops();
 
-            int cur_eid = start_edges();
-            bool done = false;
             ModifiedEdgesLastPass = 0;
-            do {
-                if (mesh.IsEdge(cur_eid)) {
-                    ProcessResult result = ProcessEdge(cur_eid);
-                    if (result == ProcessResult.Ok_Collapsed || result == ProcessResult.Ok_Flipped || result == ProcessResult.Ok_Split)
-                        ModifiedEdgesLastPass++;
-                }
-                if (Cancelled())        // expensive to check every iter?
-                    return;
-                cur_eid = next_edge(cur_eid, out done);
-            } while (done == false);
+            bool completed = true;
+            if (SeparateSweeps) {
+                try {
+                    begin_sizing();
+                    foreach (Operations op in new[] { Operations.Split, Operations.Collapse, Operations.Flip }) {
+                        sweepOperations = op;
+                        if (completed)
+                            completed = process_edges();
+                    }
+                } finally { sweepOperations = Operations.All; end_sizing(); }
+            } else {
+                completed = process_edges();
+            }
+            if (completed == false)
+                return false;
             end_ops();
 
             if (Cancelled())
-                return;
+                return false;
 
+            beforeSmoothing = null;
             begin_smooth();
             if (EnableSmoothing && SmoothSpeedT > 0) {
                 if (EnableSmoothInPlace && !(MaxDeviation > 0))     // (MaxDeviation: buffered, so the moves are checked)
@@ -225,7 +238,7 @@ namespace g3 {
             end_smooth();
 
             if (Cancelled())
-                return;
+                return false;
 
             begin_project();
             if (target != null && ProjectionMode == TargetProjectionMode.AfterRefinement) {
@@ -235,10 +248,34 @@ namespace g3 {
             end_project();
 
             if (Cancelled())
-                return;
+                return false;
 
             end_inversion_guard(inversionGuard);
             end_pass();
+            return repeatPass;
 		}
+
+        [Flags]
+        enum Operations { Split = 1, Collapse = 2, Flip = 4, All = 7 }
+        // the operations ProcessEdge may do (SeparateSweeps: one kind at a time)
+        Operations sweepOperations = Operations.All;
+
+        // ProcessEdge for every edge of the mesh; false: cancelled
+        bool process_edges()
+        {
+            int cur_eid = start_edges();
+            bool done = false;
+            do {
+                if (mesh.IsEdge(cur_eid)) {
+                    ProcessResult result = ProcessEdge(cur_eid);
+                    if (result == ProcessResult.Ok_Collapsed || result == ProcessResult.Ok_Flipped || result == ProcessResult.Ok_Split)
+                        ModifiedEdgesLastPass++;
+                }
+                if (Cancelled())        // expensive to check every iter?
+                    return false;
+                cur_eid = next_edge(cur_eid, out done);
+            } while (done == false);
+            return true;
+        }
     }
 }

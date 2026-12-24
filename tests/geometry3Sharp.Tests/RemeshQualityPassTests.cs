@@ -20,7 +20,8 @@ namespace geometry3Sharp.Tests
         static DMesh3 Remeshed(DMesh3 input, double target, int passes = 10, double featureAngle = 30)
         {
             DMesh3 m = new DMesh3(input);
-            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5 };
+            // (the old order: whether the two-sided and the very thin band can be certified at the start depends on the triangles the fixture happens to have)
+            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5, SeparateSweeps = false, KeepNarrowGaps = false };
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, featureAngle);
             r.SetTargetEdgeLength(target);
@@ -899,25 +900,34 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        /// <summary> a long skew crease segment over small cells is put into the cells along it only (no box blow-up) </summary>
-        [Fact]
-        public void CreaseGrid_LongSkewSegment_StaysSmall()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+RemeshQualityPassTests.`) still select them
+        public class WallClock
         {
-            // a reference with many tiny sharp edges (a jagged strip) and one long diagonal boundary edge
-            DMesh3 r = new DMesh3();
-            int k = 400;
-            for (int i = 0; i <= k; ++i) { r.AppendVertex(new Vector3d(i * 0.0025, 0, (i % 2) * 0.0025)); r.AppendVertex(new Vector3d(i * 0.0025, 0.0025, (i % 2) * 0.0025)); }
-            for (int i = 0; i < k; ++i) { r.AppendTriangle(2 * i, 2 * i + 2, 2 * i + 3); r.AppendTriangle(2 * i, 2 * i + 3, 2 * i + 1); }
-            int far = r.AppendVertex(new Vector3d(0, 1, 1));
-            r.AppendTriangle(2 * k + 1, far, 1);     // (a long thin triangle: its edges are long skew boundary edges)
-            var pass = new RemeshQualityPass(new DMesh3(r), r) { MaxDeviation = 1e-3 };
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            pass.Prepare();
-            Assert.True(sw.Elapsed.TotalSeconds < 2, $"{sw.Elapsed.TotalSeconds} s");
-            Assert.True(pass.FeatureCellCount < 200000, $"{pass.FeatureCellCount} cells");
-            // the cells along the long edge still find it
-            Vector3d mid = 0.5 * (r.GetVertex(1) + r.GetVertex(far));
-            Assert.True(pass.chord_on_feature(mid - 0.01 * (r.GetVertex(far) - r.GetVertex(1)), mid + 0.01 * (r.GetVertex(far) - r.GetVertex(1))));
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class RemeshQualityPassTests
+            {
+                /// <summary> a long skew crease segment over small cells is put into the cells along it only (no box blow-up) </summary>
+                [Fact]
+                public void CreaseGrid_LongSkewSegment_StaysSmall()
+                {
+                    // a reference with many tiny sharp edges (a jagged strip) and one long diagonal boundary edge
+                    DMesh3 r = new DMesh3();
+                    int k = 400;
+                    for (int i = 0; i <= k; ++i) { r.AppendVertex(new Vector3d(i * 0.0025, 0, (i % 2) * 0.0025)); r.AppendVertex(new Vector3d(i * 0.0025, 0.0025, (i % 2) * 0.0025)); }
+                    for (int i = 0; i < k; ++i) { r.AppendTriangle(2 * i, 2 * i + 2, 2 * i + 3); r.AppendTriangle(2 * i, 2 * i + 3, 2 * i + 1); }
+                    int far = r.AppendVertex(new Vector3d(0, 1, 1));
+                    r.AppendTriangle(2 * k + 1, far, 1);     // (a long thin triangle: its edges are long skew boundary edges)
+                    var pass = new RemeshQualityPass(new DMesh3(r), r) { MaxDeviation = 1e-3 };
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    pass.Prepare();
+                    Assert.True(sw.Elapsed.TotalSeconds < 2, $"{sw.Elapsed.TotalSeconds} s");
+                    Assert.True(pass.FeatureCellCount < 200000, $"{pass.FeatureCellCount} cells");
+                    // the cells along the long edge still find it
+                    Vector3d mid = 0.5 * (r.GetVertex(1) + r.GetVertex(far));
+                    Assert.True(pass.chord_on_feature(mid - 0.01 * (r.GetVertex(far) - r.GetVertex(1)), mid + 0.01 * (r.GetVertex(far) - r.GetVertex(1))));
+                }
+            }
         }
 
         /// <summary> CancelF = null means never cancelled; repeated Computes do not grow the mesh past MaxTriangleGrowth of the first </summary>
@@ -1286,6 +1296,50 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
                 Assert.True(MeshMinAngle(m) >= MeshMinAngle(start1), s.Name);
                 Assert.True(r.Worst1PercentAfter > r.Worst1PercentBefore + 3, $"{s.Name}: {r.Worst1PercentBefore} -> {r.Worst1PercentAfter}");
+            }
+        }
+
+        /// <summary>A small bumpy jittered grid: its one-ring area-weighted normals have length near 1e-16, below the absolute
+        /// cutoff of <c>Vector3d.Normalize()</c> (2.2e-16), and above it at larger scales.</summary>
+        internal static DMesh3 TinyBumpyGrid(double h)
+        {
+            const int n = 8;
+            var rng = new Random(5);
+            var m = new DMesh3();
+            for (int j = 0; j <= n; j++)
+                for (int i = 0; i <= n; i++) {
+                    bool edge = i == 0 || j == 0 || i == n || j == n;
+                    double jx = edge ? 0 : (rng.NextDouble() - 0.5) * 0.9, jy = edge ? 0 : (rng.NextDouble() - 0.5) * 0.9;
+                    m.AppendVertex(new Vector3d((i + jx) * h, (j + jy) * h, 0.3 * h * Math.Sin(0.9 * i + 1.3 * j)));
+                }
+            int id(int i, int j) => j * (n + 1) + i;
+            for (int j = 0; j < n; j++)
+                for (int i = 0; i < n; i++) {
+                    m.AppendTriangle(id(i, j), id(i + 1, j), id(i + 1, j + 1));
+                    m.AppendTriangle(id(i, j), id(i + 1, j + 1), id(i, j + 1));
+                }
+            return m;
+        }
+
+        /// <summary>The vertex move's tangent plane normal is normalised without an absolute cutoff: a mesh of size 4e-8 gives
+        /// the same result, bit for bit, as the same mesh 1024 times larger (seed 1037255 of the pipeline fuzzer).</summary>
+        [Fact]
+        public void Moves_TinyMesh_PowerOfTwoScales_SameBits()
+        {
+            const double h = 4e-9;
+            DMesh3 input = TinyBumpyGrid(h);
+            DMesh3 first = null;
+            foreach (double scale in new[] { 1.0, Math.Pow(2, 10), Math.Pow(2, -10) }) {
+                DMesh3 start = new DMesh3(input);
+                foreach (int v in start.VertexIndices()) start.SetVertex(v, start.GetVertex(v) * scale);
+                DMesh3 m = new DMesh3(start);
+                var r = new RemeshQualityPass(m, start) { MaxDeviation = 0.05 * h * scale }.Compute();
+                Assert.Equal(RemeshQualityStatus.Improved, r.Status);
+                Assert.True(r.Relocations > 0);
+                Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
+                foreach (int v in m.VertexIndices()) m.SetVertex(v, m.GetVertex(v) / scale);
+                if (first == null) first = m;
+                else Assert.Equal("", Invariance.Difference(first, m));
             }
         }
     }

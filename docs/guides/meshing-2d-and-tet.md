@@ -61,6 +61,8 @@ if (!free.Ok)
     Console.WriteLine($"{free.Status}: {free.Error}");
 ```
 
+**Textures after a cut:** a boolean returns positions only. For a picture that lies flat on the shape the texture position of every result vertex is an affine formula of its point; [TexturedCutExample.cs](../examples/Clipper2/TexturedCutExample.cs) shows this and says when it is not enough.
+
 ### Supported Operations
 
 | Method | Input & behavior | Output field |
@@ -75,10 +77,55 @@ if (!free.Ok)
 
 ---
 
+## 2D Voronoi Fracture (`PolygonFracture2d`)
+
+- **Example:** [PolygonFracture2dExample.cs](../examples/Clipper2/PolygonFracture2dExample.cs)
+- **What it does:** `PolygonFracture2d.Voronoi(polygon, sites)` (package `geometry3Sharp.Clipper2`) cuts a `GeneralPolygon2d` along the Voronoi cells of the sites, eg for destructible 2D objects. Each shard names its site. A cell that misses the polygon gives no shard; a cell can give several.
+- **Guarantees & limits:** Sites and Voronoi vertices lie on the integer grid of the computation and each vertex is computed once, so neighbouring shards share their cell vertices. Sites on the same grid point are merged and listed in `MergedSites`. Areas add up to the polygon area within the grid rounding. Bad input gets a status. The grid covers polygon and sites, so a very far site makes it coarser and a polygon thinner than a grid unit can give no shard. The time grows with the number of sites times the polygon size.
+
+---
+
+## 2D Convex Partition (`ConvexPartition2d`)
+
+- **Example:** [ConvexPartition2dExample.cs](../examples/ConvexPartition2dExample.cs)
+- **What it does:** `ConvexPartition2d.HertelMehlhorn` splits a `GeneralPolygon2d` (holes allowed) or the domain of a `ConstrainedMesh2` into convex pieces: it triangulates, then drops every diagonal whose removal leaves an angle of at most 180 degrees at both ends (exact orientation tests). The pieces are unions of triangles, so no point is constructed and they tile the polygon exactly.
+- **Guarantees & limits:** Pieces are counter-clockwise and strictly convex; `KeepCollinearVertices` keeps collinear corners so the pieces share all end points (default drops them, which can leave T junctions between pieces). For a polygon the count is at most `2r - h + 1` for `r` reflex vertices and `h` holes (interior vertices of a mesh are not covered). The partition is not minimal and depends on the triangulation and the point order of the input. Constraint segments inside the domain are never removed. Not the 3D `MeshConvexDecomposition`.
+
+---
+
+## 2D Visibility Polygon (`Visibility2d`)
+
+- **Example:** [Visibility2dExample.cs](../examples/Visibility2dExample.cs)
+- **What it does:** `new Visibility2d(mesh).Compute(eye)` returns what the point sees among the walls of a `ConstrainedMesh2` (domain boundary, holes and constraint segments) by triangular expansion: the sight cone moves from triangle to triangle and narrows at their vertices, with exact orientation tests and no angle computation.
+- **Guarantees & limits:** The result is a counter-clockwise polygon, star-shaped around the eye. Where a sight ray hits a wall the point is computed in floating point. Parts of zero width from exactly collinear walls are omitted. Walls that are only nearly collinear (rotated input, for example) can leave slivers and very short edges, and the polygon can cross itself within the rounding of the hit points. An eye outside the domain or on a wall gets a status. Worst case time grows with the square of the number of triangles (many holes in a row); usually only the visible triangles are visited. No range limit: intersect with a disc afterwards.
+
+---
+
+## 2D Shortest Paths in a Walkable Area (`NavMeshPath2d`)
+
+- **Example:** [NavMeshPath2dExample.cs](../examples/NavMeshPath2dExample.cs)
+- **What it does:** `new NavMeshPath2d(mesh).Find(from, to)` finds a corridor of triangles of a `ConstrainedMesh2` (walls and holes are its boundary and constraint edges) by A* over the triangle neighbours, then pulls a string through the corridor with the funnel algorithm and exact orientation tests. `StringPull` does the second step for a corridor from elsewhere.
+- **Guarantees & limits:** The path is the shortest path inside the corridor found, not necessarily the globally shortest one; corners are mesh vertices and none lies on the straight segment between its neighbours. A query point on a wall or on a pinch vertex can start to any side. Statuses name a start or end outside the domain, no way across constraints, and an invalid corridor. An agent with a radius: offset the walkable area inward (`Clipper2Polygons.Offset`) and mesh that. One instance answers many queries and is not thread safe.
+
+---
+
+## 2D Straight Skeleton and Roof Generation (`StraightSkeleton2d`, `PolygonRoofGenerator`)
+
+- **Namespace & classes:** `g3.StraightSkeleton2d`, `g3.StraightSkeleton2dOptions`, `g3.StraightSkeleton2dResult`, `g3.PolygonRoofGenerator`, `g3.PolygonRoofResult`
+- **Example & design:** [StraightSkeletonExample.cs](../examples/StraightSkeletonExample.cs), [STRAIGHT_SKELETON_2D.md](../design/STRAIGHT_SKELETON_2D.md)
+- **What it does:** `StraightSkeleton2d` computes the unweighted 2D straight skeleton of a simple `GeneralPolygon2d` with arbitrary holes via corrected wavefront propagation (SLAV). `PolygonRoofGenerator` builds a closed, outward-oriented `DMesh3` either as a full hipped roof (`FullRoof`) or truncated at `BevelWidth` with a flat top (`Bevel`).
+- **Exactness & invariants:** Event ordering, simultaneous multi-way clustering, CCW cyclic fan pairing, and antiparallel collapses use certified `ExactInterval` filters and exact Besicovitch radical-sum arithmetic with zero epsilon guesses. Power-of-two scaling (`2^k`) produces bit-identical topology and scaled outputs.
+- **Triangle groups (`PolygonRoofGenerator`):** Bottom cap at `z = 0` uses group `BottomCapGroupId` (`0`), flat bevel top cap uses `FlatTopGroupId` (`1`), and each sloped face uses `RoofFaceGroupBase + InputEdgeId` (`2 + e`) with vertex height `z = Slope * d` to its supporting edge line.
+- **Limits & refusals:** Rejects null, non-finite, self-intersecting, zero-length, or 180-degree foldback rings and misplaced/crossing holes (`InvalidInput`). Refuses with a concrete reason when exact radical precision (`MaxRadicalBits`, default `4096`) or the global work budget (`MaxWorkSteps`, counting event pops, split-cache probes, and collinear-cut boundary steps) is exceeded, or when double rounding or an invariant fails. Never reports an unverified skeleton or dirty mesh as `Success`.
+- **Exact-time bevels & sensitivity:** A bevel depth set exactly to a rounded skeleton event `Time` may be refused (for example with `RoundingFailed` or an invariant refusal) because exact arithmetic resolves the truncation right on a degenerate event; ordinary depths rarely hit this. Where two reflex corners meet exactly, a small coordinate perturbation can change the resulting roof visibly, which is an intrinsic property of the straight skeleton rather than a solver error.
+- **Cleanliness gate (`PolygonRoofGenerator`):** Prefers full `MeshRobustRepair.NotCleanReason == ""` (trying direct assembly and certified `<= 4 * Slope * ulp + 2 * ulp` internal micro-edge contraction for 1-ULP near-simultaneous clusters). For genuine sub-threshold ridges that cannot be collapsed within 4 ULP, accepts only meshes with zero closed, manifold, orientation, or exact self-intersection defects and strictly positive exact 3D area on every triangle.
+
+---
+
 ## Loop Nesting & 2D Convex Hull (Core Library)
 
 - **Solid regions from arbitrary loops (`g3.PlanarComplex.FindSolidRegions`):** Groups outer rings and nested holes purely by containment regardless of input winding. Note that default simplification tolerance is `0.1` (absolute); set it smaller or `0` for closely spaced loops.
-- **2D convex hull (`g3.ConvexHull2`):** Supports `QueryNumberType.QT_DOUBLE` (floating-point predicates) and `QT_INT64` (2^20 rounded grid), passed to the constructor (there is no default). `QT_RATIONAL`, `QT_INTEGER` and `QT_FILTERED` are not implemented: the constructor throws `NotImplementedException` for them (on a two-dimensional point set). Coordinates are scaled by an exact power of two internally so small extents behave consistently.
+- **2D convex hull (`g3.ConvexHull2`):** Supports `QueryNumberType.QT_DOUBLE` (exact side tests) and `QT_INT64` (2^20 rounded grid), passed to the constructor (there is no default). `QT_RATIONAL`, `QT_INTEGER` and `QT_FILTERED` are not implemented: the constructor throws `NotImplementedException` for them (on a two-dimensional point set). Coordinates are scaled by an exact power of two internally so small extents behave consistently.
 
 ---
 
@@ -88,8 +135,44 @@ if (!free.Ok)
 - **Input / mutability:** Takes any triangle mesh (including soups, open or self-intersecting meshes); builds a valid volumetric tetrahedral mesh via alpha wrap, 3D Delaunay refinement, flips, and smoothing.
 - **Guarantees & limits:** The result is a valid tetrahedral mesh; `TetMeshQuality.NotValidReason` checks it exactly (null when every tet is exactly positively oriented, every facet is matched or on the boundary, and the boundary is a closed 2-manifold). Reports target compliance (a measurement of the output, not a promise) (`Targets`) against `SliverDihedralDegrees` (default `10°`) and `MaxRadiusEdgeRatio` (default `2.0`). Boundary triangles receive a marker (nearest input triangle's group ID if present, else triangle ID) and tets receive a connected-component region ID.
 - **Default compound rescue (`RescueCompoundPasses = 4`, `RescueCompoundMaxBadTets = 4`):** On by default when `1..4` bad tets below `SliverDihedralDegrees` (or failing `MaxDihedralDegrees` when active) remain after `ImprovePasses` and `RescuePasses` (also when `RescuePasses = 0`). Tries transactional seed splits/contractions with temporary quality dips and `O(cavity)` rollback (Klingner & Shewchuk 2007), adding zero work when `0` or `> 4` bad tets remain (`Counts["improve_rescue_compound_passes"]`, `_attempts`, `_accepted`; set `RescueCompoundPasses = 0` to turn off). Details: [TET_MESHING.md](../design/TET_MESHING.md) 17.21.
+- **Fidelity to the input:** the tets fill the alpha wrap, which fills everything narrower than alpha (2.5 % of the diagonal at the first try) and adds an offset on every side. So `Success` also needs a volume within `MaxVolumeError` (default `0.05`, 5 %) of the input's and the same through holes and parts (`RequireSameTopology`, default `true`). If the first try misses one, `Compute()` tries up to three finer wraps (`FidelityRetries`; 100 / 2400 and 200 / 5000 from the defaults, about 6 and 23 times the tets; the third below).
+- **Thin walls:** the offset lies on both sides of a wall, so it adds about `UsedOffset * area / volume` to the volume error. If the second finer wrap misses only the volume limit, and without that part the error is below 80 % of the limit, a third one keeps its size and makes the offset as fine as needed, at most 20 times. `FidelityRetries = 2` leaves it out.
+- **If no try is within the limit,** `Compute()` returns false with `TetStatus.InputNotFollowed`; `Result` is the best try and `Error` says what it misses. `MaxVolumeError = 0` with `RequireSameTopology = false` gives the first try as it is. A cancel during the check or a finer try returns `Cancelled` with the best try so far in `Result`. With `TargetTetCount` the limit is checked, but no finer try runs.
+- **Open inputs:** a finer wrap can go through an opening and follow the surface from both sides, a thin shell in place of the solid. Such a try stops before it is meshed, and so does one whose wrap has more than 400,000 triangles; `Error` says so. A finer try keeps the smallest tet size of the first and ends at 400,000 added points. Close the opening first (`MeshRobustRepair`), or accept the default try with `MaxVolumeError = 0` (an open input has no holes to compare).
+- **Numbers of a result (`Fidelity`):** `VolumeError` is the number judged: volume outside the input plus volume of the input without tets. One closed part that does not cross itself is measured by its exact signed volume (`VolumeDrift`, `NaN` for an open input); every other input by samples against the winding number (`ExcessVolume`, `MissingVolume`). Before samples refuse a closed input, exact booleans measure it: samples scatter, and triangles that are turned over mislead them. `NaN` means that it cannot be measured, eg an open part that fills less than about 0.3 % of its bounding box; `Error` says so and the result is no `Success`. The largest vertex distances both ways are measured too.
+- **Triangles that are turned over:** the exact measure takes each part the way the larger share of its surface is oriented. So a hollow with more than half of its surface turned over counts as solid.
+- **Small holes:** the volume does not see a filled hole that is small against the part. `RequireSameTopology` does: no through hole filled, no parts joined, no narrow gap bridged in places. It compares the numbers of shells and holes, so one lost and one added hole cancel out; inputs that are open or cross themselves are not compared. For filled pockets there is `MaxRelativeDistance` (off by default; `0.02`: the surfaces are at most 2 % of the diagonal apart, at the vertices).
+- **Following a CAD part closely:** for less than 5 %, set the wrap yourself: alpha bridges narrow concave detail, so a smaller offset alone is not enough. `RelativeAlpha = 400` with `RelativeOffset = 10000` kept volume drift within 1 %, surface distance within 0.5 % of the diagonal and every dihedral angle above 5° on 58 of 73 closed CAD parts with at most 400 vertices (median drift 0.5 %, worst 3.3 %; 3 to 48 s, median 10 s).
+- **The cost of 400 / 10000** on five of them against the defaults: 59 to 105 times the tets and 12 to 25 times the time. `RelativeAlpha = 300` met it on 53, with about 40 % fewer tets. Check `Fidelity` on your own input. Measurements: [issue 2736](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2736).
 - **Example:** [TetMeshExample.cs](../examples/TetMeshExample.cs)
 - **Further reading:** [TET_MESHING.md](../design/TET_MESHING.md), [TetMeshBenchmark README](../../benchmarks/TetMeshBenchmark/README.md)
+
+### Tets that fill the input itself (`KeepInputSurface`)
+
+The default mesher fills an alpha wrap, a surface near the input. `KeepInputSurface = true` fills the input itself: the boundary of the tets lies on the input faces (within about 1e-6 of the diagonal), sharp edges and thin parts stay, and small parts need far fewer tets than a fine wrap. Example: [TetKeepSurfaceExample.cs](../examples/TetKeepSurfaceExample.cs), design: [TET_KEEP_SURFACE.md](../design/TET_KEEP_SURFACE.md).
+
+- **Input:** closed, consistently oriented, no triangle without area, no faces that cross or touch, at most `KeepSurfaceMaxVertices` vertices (default `400`, after merging equal positions). Anything else is refused with `TetStatus.InputNotSupported`, and `Error` says why. Repair first with `MeshRobustRepair` if the input is defective.
+- **Hollow solids** are meshed with the space inside empty, unlike the default mesher, which refuses them.
+- **Guarantee:** every result passes `TetMeshQuality.NotValidReason`. The mesher never falls back to the wrap: if it cannot keep the surface, `Status` is `WorkLimitReached` or `SurfaceNotKept` and `Result` is null.
+- **Checks of the default mesher:** `MaxVolumeError`, `RequireSameTopology` and `MaxRelativeDistance` apply here too. There are no finer tries (`FidelityRetries`), because there is no wrap to refine.
+- **Angles are not guaranteed:** the improvement stops once at most 1 % of the tets are below 5°. Check `Targets`. A sharp edge or a thin wall of the input limits what is possible, and long thin parts are the usual reason for a miss.
+- **Changed triangles:** triangles inside a flat face may be cut differently (the volume of a part changes by at most 0.001 % by that), and points are added on edges and faces. All input vertices stay.
+- **Other options:** wrap, size and crease options are not used; the options of the improvement (`Improve`, `SliverDihedralDegrees`, `ImprovePasses`, `MaxImproveVisitsPerVertex`, ...) are. `CancelF` works in every stage.
+- **Time:** seconds for most small CAD parts, up to a few minutes for a part near 400 vertices. With a higher `KeepSurfaceMaxVertices` the number of split points the edges need decides, not the size: some larger parts work in minutes, others end with `WorkLimitReached`. The work is limited by counts, not by a clock, so a result is the same on every machine.
+
+### Tets within a tolerance of the input (`SurfaceTolerance`)
+
+`SurfaceTolerance = 0.001` first tries to mesh a simplified copy of the input that stays within 0.1 % of the bounding box diagonal, and uses the alpha wrap only if that is refused. It suits detailed models: about 8 times fewer tets than the wrap at the median, narrow gaps and hollow spaces stay open. It is no way to mesh what the wrap cannot: it solved 88 of 100 random models, the wrap 86. Example: [TetSurfaceToleranceExample.cs](../examples/TetSurfaceToleranceExample.cs)
+
+- **Which one was used:** `SurfaceToleranceRefusal` is null and `Counts["surface_tolerance"]` is 1 if the result is within the tolerance. Otherwise `SurfaceToleranceRefusal` says why the wrap ran, `Counts["surface_tolerance_fallback"]` is 1, and the result is the same as without the option.
+- **Reasons for the wrap:** the input is open, has more than `SurfaceToleranceMaxTriangles` triangles (default `250000`), stays too detailed after simplifying, needs too much work, loses a part on the way, has more than 1 % of its tets below 5°, or misses `MaxVolumeError`, `RequireSameTopology` or `MaxRelativeDistance`. A wall about as thin as 40 times the tolerance or less can miss the volume limit.
+- **Guarantee:** every result passes `TetMeshQuality.NotValidReason`. The boundary of the tets is nowhere farther from the input than the tolerance; the other way, from the vertices on the outside of the input to the tets, it is at most twice the tolerance, else the wrap runs. `Fidelity.SurfaceDistance` measures both.
+- **Volume:** `Fidelity.VolumeError` is measured by exact booleans here: the volume of the tets outside the input plus that of the input without tets. Do not call `Fidelity.Judge` again on such a result: it takes a closed input as covered, and its number is too low.
+- **Defective input:** parts that cross each other or themselves are joined exactly first. A part stored inside out that crosses another part would be lost by that, so such an input goes to the wrap, and so does an open one.
+- **Hollow solids** keep the space inside empty; with `FillEnclosedCavities` it is filled.
+- **Edges** of the input can move by the tolerance too, so sharp edges are not kept exactly. Use `KeepInputSurface` for that; if both are set, `KeepInputSurface` counts.
+- **Other options:** size, wrap and crease options act on the wrap only. `CancelF` ends the call without starting the wrap.
+- **Time:** about three times that of the wrap at the median, from seconds to several minutes; a try that ends in the wrap costs its time on top. The work is limited by counts, not by a clock, so a result is the same on every machine.
 
 ### Limit: enclosed cavities are refused (#2081)
 
@@ -141,3 +224,12 @@ In `g3cli tetmesh`, pass `--curvature-sizing-factor`, `--target-tet-count`, and 
   - *Budgets:* `MaxCells` defaults to `50,000` and `MaxFaces` defaults to `120,000` (returning `PolyhedralMesherStatus.BudgetExceeded` if exceeded), `GridResolution` is capped at `1024` per axis (`<= 1,000,000` grid cells), `OctreeMaxDepth` at `10`, and all slicing modes (`UniformGrid`, `AdaptiveOctree`, `CustomPlanes`) share a `2,000,000` bit-weighted slice face-visit budget.
   - *CustomPlanes caps:* capped at `4,096` planes, a `4,096`-bit raw numerator/denominator cap checked *before* grid shifting and bounds filtering (refusing out-of-bounds planes above `4,096` raw bits rather than skipping them), and a `256`-bit cap on in-bounds plane coordinates shifted onto the mesh's common power-of-two grid (`2^ScaleExponent`, so the effective world-space bit limit depends on `ScaleExponent`); within those caps, duplicate and on/outside-bounds planes are skipped.
 
+---
+
+## Volumetric Mesh Untangling and Hex Quality (`VolumetricMeshUntangler`, `HexMeshQuality`)
+
+- **Namespace & classes:** `gs.VolumetricMeshUntangler`, `gs.VolumetricUntangleResult`, `gs.VolumetricUntangleStatus`, `gs.HexMeshQuality`, `gs.HexQualityStatistics`
+- **Example:** [VolumetricUntanglerExample.cs](../examples/VolumetricUntanglerExample.cs)
+- **What it does:** Untangles inverted tetrahedral (`TetMesh3` or `(vertices, Index4i[])`) and hexahedral (`(vertices, int[][])`) meshes using a 3D Garanzha et al. (2021) regularized barrier solver with deterministic greedy vertex coloring, parallel per-color `3x3` Gauss-Newton steps, and a globally positive-semidefinite Hessian.
+- **Inputs & options:** Caller inputs are never modified. Boundary vertices are pinned automatically when `PinnedVertices` is null. Optional `RestVertices` defines per-element reference shapes for deformation untangling, and `TargetPositions` / `TargetWeight` adds soft vertex attraction. Phase 1 work is capped at `MaxStages * SweepsPerStage <= 4,096` (`MaxTotalPhase1Sweeps`, `SweepsPerStage` in `[1, 4,096]`), and `PolishSweeps` is capped at `256` (`MaxPolishSweeps`); exceeding a cap returns `InvalidOptions`.
+- **Guarantees & limits:** Uses exact power-of-two working normalization and cross-platform `CoreMath` arithmetic (`Pow2Small`/`Pow2Large` scale invariance and `EnableParallel` vs serial are bit-identical). `Success` is returned only when every restored vertex is finite and every element passes exact `ExactPredicates.Orient3d` checks (plus Verdict's 9th principal-axes subtet via filter + `BigInteger` fallback and `ScaledJacobian > 0` for hexahedra); otherwise returns `InvertedElements`, `NonFiniteResult`, `InvalidInput`, `InvalidOptions`, or `Cancelled`. `IsHexValid` conservatively requires float `ScaledJacobian > 0`, so extreme slivers or overflowing-edge hexes report invalid.

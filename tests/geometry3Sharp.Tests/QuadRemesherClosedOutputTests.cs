@@ -68,7 +68,7 @@ namespace geometry3Sharp.Tests
             // whether the extraction of gear/18 drops a face: 7 of the 128 single 1-ulp changes do)
             PortableMath.Pinned("QuadRemesherClosedOutputTests " + name, m, QuadFixtureInputTests.ShapeInputHashes[name]);
             DMesh3 src = new DMesh3(m);
-            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5 };
+            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5, SeparateSweeps = false, KeepNarrowGaps = false };      // (the pinned shapes were made in the old order)
             r.SetProjectionTarget(MeshProjectionTarget.Auto(src));
             r.SetTargetEdgeLength(h);
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
@@ -78,7 +78,7 @@ namespace geometry3Sharp.Tests
 
         internal static QuadRemesher Run(DMesh3 mesh, double s, bool parallel = true)
         {
-            var qr = new QuadRemesher(mesh) { TargetEdgeLength = s, PreserveCreases = true, Parallel = parallel };
+            var qr = new QuadRemesher(mesh) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, PreserveCreases = true, Parallel = parallel };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             return qr;
         }
@@ -160,7 +160,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = CrossFieldShapes.TorusMesh();
             var cf = new CrossField(m);
             Assert.Equal(CrossFieldStatus.Success, cf.Compute());
-            var qr = new QuadRemesher(m) { Field = cf, TargetEdgeLength = 0.2 };
+            var qr = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, Field = cf, TargetEdgeLength = 0.2 };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             Assert.Equal(0, qr.DroppedFaces);
             PolyMeshMetrics pm = PolyMeshMetrics.Compute(qr.Result);
@@ -175,7 +175,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = CrossFieldShapes.OpenPatch(50);
             var cf = new CrossField(m);
             Assert.Equal(CrossFieldStatus.Success, cf.Compute());
-            var qr = new QuadRemesher(m) { Field = cf, TargetEdgeLength = 0.03, CollapseLength = 0.4 };
+            var qr = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, Field = cf, TargetEdgeLength = 0.03, CollapseLength = 0.4 };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             Assert.Equal(0, qr.DroppedFaces);               // an open mesh drops its outer loop only when it is traced as a face: here it is not
             Assert.Equal(135, PolyMeshMetrics.Compute(qr.Result).BoundaryVertices);
@@ -234,7 +234,7 @@ namespace geometry3Sharp.Tests
             var failed = new List<string>();
             foreach (string name in new[] { "sharp-box", "sharp-cylinder", "gear" })
                 foreach (int passes in new[] { 10, 12, 14, 16, 18, 20, 22, 24, 26, 27, 28, 29, 30, 32, 35, 40, 50, 60 }) {
-                    var qr = new QuadRemesher(Shape(name, passes)) { TargetEdgeLength = TargetOf(name), PreserveCreases = true };
+                    var qr = new QuadRemesher(Shape(name, passes)) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = TargetOf(name), PreserveCreases = true };
                     if (qr.Compute() != QuadRemeshStatus.Success) { failed.Add(name + "/" + passes + " status"); continue; }
                     PolyMeshMetrics pm = PolyMeshMetrics.Compute(qr.Result);
                     if (qr.DroppedFaces != 0 || pm.BoundaryVertices != 0 || pm.EulerCharacteristic != 2) failed.Add(name + "/" + passes + " dropped " + qr.DroppedFaces + " boundary " + pm.BoundaryVertices);

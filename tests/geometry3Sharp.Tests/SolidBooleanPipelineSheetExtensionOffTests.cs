@@ -106,6 +106,14 @@ namespace geometry3Sharp.Tests
                     continue;
                 if (f.Name == "InputsUsedUnsnapped" && p.Report.InputsUsedUnsnapped.Count == 0)
                     continue;       // (added after the hashes were taken, #1805: empty, as in every fixture here, it is the run before it)
+                if (f.Name == "RepairVolumeNotConfirmed" && false.Equals(f.GetValue(p.Report)))
+                    continue;       // (#1786, likewise; the fields of SolidBooleanInputRepair in Flat)
+                if (f.Name == "InputDegenerateKept" && 0.Equals(f.GetValue(p.Report)))
+                    continue;       // (#1786, likewise)
+                if (f.Name == "RepairLostParts" && 0.Equals(f.GetValue(p.Report)))
+                    continue;       // (#1786, likewise)
+                if (f.Name == "RepairResultError" && double.NaN.Equals(f.GetValue(p.Report)))
+                    continue;       // (#1786, likewise)
                 str(f.Name); str(Flat(f.GetValue(p.Report)));
             }
             if (p.Result != null) {
@@ -116,6 +124,19 @@ namespace geometry3Sharp.Tests
             return h.ToString("x16");
         }
 
+        // a field of SolidBooleanInputRepair that RepairOnRefusal added (#1786), with the value that it has without the option
+        static bool AsBefore1786(string name, object value)
+        {
+            switch (name) {
+                case "RepairPath": return MeshRobustRepair.ResultPaths.None.Equals(value);
+                case "VolumeBefore": case "VolumeAfter": case "AreaBefore": case "AreaAfter": case "VolumeIoU": case "OpenShare": return double.NaN.Equals(value);
+                case "UnclearHollowSpaces": case "UnclearShellsFilled": case "OpenPartsLost": return 0.Equals(value);
+                case "OpenPartsLostAreaShare": return 0.0.Equals(value);
+                case "ClosedSurface": case "HollowSpacesPutBack": case "Reused": return false.Equals(value);
+                default: return false;
+            }
+        }
+
         static string Flat(object v)
         {
             if (v == null) return "null";
@@ -123,7 +144,7 @@ namespace geometry3Sharp.Tests
             if (v is float fv) return fv.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
             if (v is string || v.GetType().IsPrimitive || v.GetType().IsEnum) return Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture);
             if (v is System.Collections.IEnumerable e) return "[" + string.Join(";", e.Cast<object>().Select(Flat)) + "]";
-            return string.Join(",", v.GetType().GetFields().Where(f => !f.Name.EndsWith("Milliseconds")).Select(f => f.Name + "=" + Flat(f.GetValue(v))));
+            return string.Join(",", v.GetType().GetFields().Where(f => !f.Name.EndsWith("Milliseconds") && !AsBefore1786(f.Name, f.GetValue(v))).Select(f => f.Name + "=" + Flat(f.GetValue(v))));
         }
 
         // taken with this file on master 7bb263c52 (the merge of #1760, which added report fields; the branch gives the same hashes with the option off) Outcomes: a cut (closed tool, flush rim by the grid retry, sheet that cuts), the

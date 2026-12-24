@@ -14,19 +14,22 @@ namespace gs
     ///
     /// Gives a smooth, evenly tessellated patch with new interior vertices (prefer MinimalHoleFill for flat
     /// or CAD-like holes). The mesh is modified in place. TargetEdgeLength is absolute (model units) and its
-    /// default of 2.5 is arbitrary: set it, eg to the average edge length of the hole boundary. With
-    /// ConstrainToHoleInterior = false (default) triangles around the hole are remeshed too. Apply() returns
+    /// default of 2.5 is arbitrary: set it, eg to the average edge length of the hole boundary. The surface
+    /// around the hole is not changed (KeepSurroundings, on by default) unless no fill that stays inside the hole is possible
+    /// (SurroundingsRemeshed) or OffsetDistance is set: then two rings of triangles around the hole are remeshed too. Apply() returns
     /// false if no loop was found or the initial fan fill failed.
     ///
-    /// With ConstrainToHoleInterior = true (and OffsetDistance = 0) the fill is checked: no fill triangle lies back over
+    /// Inside the hole (KeepSurroundings or ConstrainToHoleInterior, and OffsetDistance = 0) the fill is checked: no fill triangle lies back over
     /// its neighbour across the seam (normals more than 170 degrees apart) or intersects another triangle of the mesh
     /// (exactly; intersections the input has are not counted). If it does not hold, the hole is reopened and filled again
     /// with TargetEdgeLength 0.75, 1 and 0.5 times the mean boundary edge length (an edge length well above the boundary's
-    /// folds the coarse fan fill over the seam, #1507); if no attempt is sound, Apply() returns false and the hole is open
+    /// folds the coarse fan fill over the seam, #1507). If none of these is sound (a hole across an edge or a corner of a part, say, where the
+    /// fan itself folds), the same edge lengths are tried from the triangulation of LiepaHoleFill, and at last that triangulation is taken as it is: a sound fill without
+    /// new vertices, so not a smooth one (FillVertices is empty). If no attempt is sound, Apply() returns false and the hole is open
     /// again: the vertices and triangles of the input keep their ids, coordinates and (if the mesh has them) vertex normals; MaxVertexID and
     /// MaxTriangleID may be larger; FillTriangles and FillVertices are empty. A seam counts as a fold above 170 degrees, or above the
     /// sharpest dihedral of the input at the seam plus 3 degrees (a thin wedge with the hole along its edge). The check scans the
-    /// whole mesh once per attempt (about 60 ms on 265k triangles, 9 ms even for a tiny fill: noticeable only when many holes are filled).
+    /// whole mesh once per attempt, of which there are up to nine (about 60 ms each on 265k triangles, 9 ms even for a tiny fill: noticeable only when many holes are filled).
     /// </summary>
     public class SmoothedHoleFill
     {
@@ -55,8 +58,62 @@ namespace gs
         // [TODO] currently only has effect if ConstrainToHoleInterior==true  (otherwise ROI expands each iteration...)
         public int SmoothSolveIterations = 1;
 
-        /// <summary>If this is true, we don't modify any triangles outside hole (often results in lower-quality fill)</summary>
+        /// <summary>
+        /// If this is true, we don't modify any triangles outside hole, and Apply() returns false where no such fill is possible. With false, KeepSurroundings decides
+        /// </summary>
         public bool ConstrainToHoleInterior = false;
+
+        /// <summary>
+        /// Try the fill that stays inside the hole first (as with ConstrainToHoleInterior), and remesh the triangles around the hole only where that fill is not possible
+        /// (<see cref="SurroundingsRemeshed"/>). Default true: remeshing them cuts off corners and edges next to the hole. On 17 holes of real models that surface moved by
+        /// up to 13 percent of the hole's diameter, and the fill inside the hole was closer to the removed surface on all of them (#2749). false: the triangles around
+        /// the hole are always remeshed, limited by VolumeGuard. Not used with an offset, whose fill is meant to change the surface.
+        /// </summary>
+        public bool KeepSurroundings = true;
+
+        /// <summary> output: the last successful Apply() remeshed triangles around the hole, so the surface there can have moved </summary>
+        public bool SurroundingsRemeshed { get; private set; }
+
+        /// <summary>
+        /// Volume guard of the unconstrained fill (KeepSurroundings = false; #2749, default on, 0 switches it off). The remeshing of the triangles around the hole can
+        /// remove volume (the median loss was 2 to 10 percent of the cube of the hole's diameter on a third of the holes of real models, up to 70 percent). The change of
+        /// the enclosed volume between the first fill of the hole and the final fill (the triangles of the remeshed region and 6 rings around it)
+        /// is measured; when it is below -VolumeGuard times the cube of the diameter of the hole's bounding box, the fill is undone and the hole is
+        /// filled with ConstrainToHoleInterior = true (<see cref="VolumeGuardRetried"/>). If that fill is not possible (it declines some holes) the
+        /// unconstrained fill is kept as it was, so the guard never makes a fill fail. Not used with an offset, with ConstrainToHoleInterior, or for holes of three vertices.
+        /// </summary>
+        public double VolumeGuard = 0.03;
+
+        /// <summary>
+        /// When no attempt of the unconstrained fill passes the fold and intersection checks, the hole is filled with ConstrainToHoleInterior = true
+        /// instead of returning false (#3208). Default true; false gives the old failure (with KeepSurroundings = false: otherwise that fill was tried first). <see cref="ConstrainedFallbackUsed"/> tells which fill was made.
+        /// </summary>
+        public bool FallBackToConstrained = true;
+
+        /// <summary>
+        /// true if the last Apply() made the constrained fill because the unconstrained one failed, or because a triangle it added or moved is flat or intersects the
+        /// mesh, or its remeshed region vanished (where the constrained fill is not possible either, the unconstrained one is kept as it was in these cases)
+        /// </summary>
+        public bool ConstrainedFallbackUsed { get; private set; }
+
+        /// <summary>
+        /// With ConstrainToHoleInterior (and OffsetDistance = 0): where the remeshed fill is sound, replace it by the triangulation of LiepaHoleFill, refined to the edge
+        /// length of the loop and faired to a surface that continues the mesh around the hole tangentially (#2749). On holes of real models it was closer to the removed
+        /// surface than the remeshed fill on 39 of 57 and farther on 9; the median distance was about 40 percent smaller. If it cannot be made without a fold, a flat
+        /// triangle or an intersection, or needs no new vertices, the remeshed fill is kept. Its triangles follow the edge length of the loop: TargetEdgeLength,
+        /// SmoothAlpha and ConfigureRemesherF act on the remeshed fill only. Also used for the constrained fill that replaces an unconstrained one (see
+        /// VolumeGuard, FallBackToConstrained). Default false. <see cref="RefinedAndFaired"/> tells which fill was made.
+        /// </summary>
+        public bool RefineAndFair = false;
+
+        /// <summary> output: the fill of the last Apply() is the refined and faired one (see <see cref="RefineAndFair"/>) </summary>
+        public bool RefinedAndFaired { get; private set; }
+
+        /// <summary> output: the volume guard replaced the unconstrained fill by the constrained one </summary>
+        public bool VolumeGuardRetried { get; private set; }
+
+        /// <summary> output: the measured change of volume of the last unconstrained fill in units of the cube of the diameter of the hole (0 when not measured) </summary>
+        public double VolumeChange { get; private set; }
 
 
         /*
@@ -75,12 +132,18 @@ namespace gs
          *  Outputs
          */
 
-        /// <summary> Final fill triangles. May include triangles outside initial fill loop, if ConstrainToHoleInterior=false </summary>
+        /// <summary> Final fill triangles. May include triangles outside initial fill loop, if SurroundingsRemeshed </summary>
         public int[] FillTriangles;
 
         /// <summary> Final fill vertices </summary>
         public int[] FillVertices;
 
+
+        /// <summary>
+        /// Triangles of the fill that are flat: the altitude is less than a millionth of the longest edge. The constrained fill removes the ones that lie on a straight
+        /// stretch of the loop, so this is 0 except in rare cases: the triangle has only vertices of the input, or the fill is folded next to it. 0 after a failed Apply().
+        /// </summary>
+        public int FlatTriangleCount { get; private set; }
 
         /// <summary> fillLoop: the boundary loop to fill; if null, chosen in Apply() (see BorderHintTris) </summary>
         public SmoothedHoleFill(DMesh3 mesh, EdgeLoop fillLoop = null)
@@ -97,6 +160,9 @@ namespace gs
         /// <returns>false if the mesh has no boundary loop, the initial fill (or offset extrusion) failed, or no attempt gave a fill without a fold or intersection (the mesh is then unchanged, in either mode, #1830: the unconstrained fill keeps the input triangles and vertices it works on and restores them; a <see cref="ConfigureRemesherF"/> that changes the mesh beyond the region it is given is not covered); true otherwise</returns>
         public bool Apply()
         {
+            SurroundingsRemeshed = false;
+            FlatTriangleCount = 0;
+            RefinedAndFaired = false;
             EdgeLoop useLoop = null;
 
             if (FillLoop == null) {
@@ -119,6 +185,20 @@ namespace gs
             bool guarded = ConstrainToHoleInterior && OffsetDistance <= 0 && useLoop.Vertices.Length > 3;
             AttemptCount = 0;
             RestoreIncomplete = false;
+            VolumeGuardRetried = false;
+            ConstrainedFallbackUsed = false;
+            VolumeChange = 0;
+            // the fill that leaves the surroundings alone first; it leaves the mesh as it found it where it is declined
+            insideDeclined = false;
+            if (KeepSurroundings && !ConstrainToHoleInterior && !(OffsetDistance > 0) && useLoop.Vertices.Length > 3) {
+                SmoothedHoleFill inside = constrained_copy(useLoop);
+                if (!DeclineConstrainedForTests && inside.Apply()) {
+                    take_outputs(inside);
+                    return true;
+                }
+                AttemptCount = inside.AttemptCount;
+                insideDeclined = true;
+            }
             Dictionary<int, Vector3f> savedNormals = (guarded && Mesh.HasVertexNormals) ? save_normals_near(useLoop) : null;
             // the unconstrained fill remeshes triangles of the input around the hole, which undo_fill cannot bring back (#1830):
             // keep the triangles and vertices around the hole for a failed Apply: only the region the remeshing reaches, not the mesh
@@ -133,11 +213,21 @@ namespace gs
                         lengths.Add(retry);
                 }
             }
-            for (int attempt = 0; attempt < lengths.Count; ++attempt) {
+            // the same lengths again from the triangulation of LiepaHoleFill, then that triangulation as it is (#2749)
+            int attempts = !guarded ? 1 : startFromLiepa ? 2 * lengths.Count + 1 : lengths.Count;
+            liepaTriangles = null;
+            for (int attempt = 0; attempt < attempts; ++attempt) {
                 ++AttemptCount;
                 FillTriangles = new int[0];
                 FillVertices = new int[0];
-                int fill_result = fill_once(useLoop, lengths[attempt]);
+                bool fromLiepa = attempt >= lengths.Count;
+                int fill_result;
+                if (attempt == 2 * lengths.Count)
+                    fill_result = fill_liepa(useLoop) ? 1 : 0;
+                else
+                    fill_result = fill_once(useLoop, lengths[attempt % lengths.Count], fromLiepa);
+                if (fill_result == 0 && fromLiepa)
+                    break;      // (no such triangulation, for no length: the hole is open again)
                 if (fill_result == 0) {
                     if (snapshot != null)
                         RestoreIncomplete = !snapshot.Restore(useLoop, FillTriangles);
@@ -155,15 +245,41 @@ namespace gs
                         FillVertices = new int[0];
                         return false;
                     }
+                    FlatTriangleCount = CountSlivers(Mesh, FillTriangles);
                     return true;
                 }
-                if (FillIsSound(Mesh, FillTriangles))
+                bool sound = (guarded && mendSlivers) ? mend_and_check(FillTriangles) : FillIsSound(Mesh, FillTriangles);
+                if (sound && (declineSlivers == false || HasSliver(Mesh, FillTriangles) == false)) {
+                    if (snapshot != null) {
+                        double change = guard_change();
+                        if (!double.IsNaN(change)) VolumeChange = change;
+                        if (insideDeclined) { }     // (no other fill to take)
+                        else if (!double.IsNaN(change) && change < -VolumeGuard && snapshot.Covers(FillTriangles))
+                            VolumeGuardRetried = guard_refill(useLoop, snapshot);
+                        else if (FallBackToConstrained && snapshot.Covers(FillTriangles) && !whole_fill_is_sound(snapshot))
+                            ConstrainedFallbackUsed = guard_refill(useLoop, snapshot);
+                        SurroundingsRemeshed = !VolumeGuardRetried && !ConstrainedFallbackUsed;
+                    }
+                    if (guarded && RefineAndFair && FillVertices.Length > 0)
+                        RefinedAndFaired = refine_and_fair(useLoop, savedNormals);
+                    FlatTriangleCount = CountSlivers(Mesh, FillTriangles);
                     return true;
+                }
                 if (snapshot != null) break;
                 undo_fill();
             }
             if (snapshot != null)
                 RestoreIncomplete = !snapshot.Restore(useLoop, FillTriangles);
+            // no unconstrained attempt passed the checks (#3208): the constrained fill, which stays inside the hole, may still fill it
+            if (FallBackToConstrained && !insideDeclined && snapshot != null && !RestoreIncomplete && OffsetDistance <= 0 && useLoop.Vertices.Length > 3) {
+                SmoothedHoleFill c = constrained_copy(useLoop);
+                if (c.Apply()) {
+                    take_outputs(c);
+                    ConstrainedFallbackUsed = true;
+                    return true;
+                }
+                AttemptCount += c.AttemptCount;
+            }
             if (savedNormals != null) {
                 foreach (KeyValuePair<int, Vector3f> kv in savedNormals)
                     if (Mesh.IsVertex(kv.Key))
@@ -172,6 +288,260 @@ namespace gs
             FillTriangles = new int[0];
             FillVertices = new int[0];
             return false;
+        }
+
+        // the fill inside the hole was tried first and is not possible: no second try from the guard or the fallback
+        bool insideDeclined;
+
+        void take_outputs(SmoothedHoleFill c)
+        {
+            AttemptCount += c.AttemptCount;
+            FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
+            FlatTriangleCount = c.FlatTriangleCount;
+            RefinedAndFaired = c.RefinedAndFaired;
+        }
+
+        // FillTriangles are the triangles of the last remeshing. The region is trimmed before it (LocalOptimize), so on a thin part it can miss triangles that the first
+        // remeshing made, or be empty, and the check of FillTriangles says nothing about those (#2749: 59 of 1,060 procedural fills had no FillTriangles, 38 of them
+        // crossed themselves or were inside out). Judged here: everything the fill added or moved
+        bool whole_fill_is_sound(RegionSnapshot snapshot)
+        {
+            if (FillTriangles.Length == 0) return false;
+            List<int> changed = snapshot.Changed();
+            if (CountSlivers(Mesh, changed.ToArray()) > 0) return false;
+            HashSet<int> judged = new HashSet<int>(FillTriangles);
+            return changed.TrueForAll(judged.Contains) || !FillIntersectsMesh(Mesh, changed);
+        }
+
+        // The unconstrained fill lost volume: undo it and try the constrained fill. If that one is declined, the unconstrained fill is put back from a record of it,
+        // the same triangles and positions under the same ids (a second fill would differ: the restored mesh has other free ids), so the guard never turns a fill
+        // into a failure or into another fill. True if the constrained fill was made
+        internal bool DeclineConstrainedForTests;
+
+        bool guard_refill(EdgeLoop useLoop, RegionSnapshot snapshot)
+        {
+            RegionSnapshot filled = snapshot.OfTheFill(FillTriangles);
+            if (!snapshot.Restore(useLoop, FillTriangles)) { RestoreIncomplete = true; }
+            SmoothedHoleFill c = constrained_copy(useLoop);
+            bool ok = !DeclineConstrainedForTests && c.Apply();
+            AttemptCount += c.AttemptCount;
+            if (ok) {
+                FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
+                RefinedAndFaired = c.RefinedAndFaired;
+                return true;
+            }
+            // (a declined constrained fill leaves the mesh and its normals as it found them)
+            if (!filled.Restore(useLoop, null)) { RestoreIncomplete = true; }
+            return false;
+        }
+
+        // Replace the remeshed fill by the refined and faired triangulation; if that one is not possible the remeshed fill is put back, the same triangles and
+        // positions under the same ids. True if it was replaced
+        bool refine_and_fair(EdgeLoop useLoop, Dictionary<int, Vector3f> savedNormals)
+        {
+            int[] remeshed = FillTriangles, remeshedVertices = FillVertices;
+            RegionSnapshot before = new RegionSnapshot(Mesh);
+            before.Ensure(remeshed, 0);
+            undo_fill();
+            bool ok = fill_liepa(useLoop);
+            if (ok) {
+                HoleFillFairing fairing = new HoleFillFairing();
+                ok = fairing.Apply(Mesh, useLoop.Vertices, FillTriangles);
+                FillTriangles = fairing.FillTriangles; FillVertices = fairing.FillVertices;
+            }
+            if (!ok) {
+                if (!before.Restore(useLoop, FillTriangles)) RestoreIncomplete = true;
+                FillTriangles = remeshed; FillVertices = remeshedVertices;
+                return false;
+            }
+            if (savedNormals != null) {
+                foreach (KeyValuePair<int, Vector3f> kv in savedNormals) Mesh.SetVertexNormal(kv.Key, kv.Value);
+                foreach (int v in useLoop.Vertices) Mesh.SetVertexNormal(v, (Vector3f)MeshNormals.QuickCompute(Mesh, v));
+                foreach (int v in FillVertices) Mesh.SetVertexNormal(v, (Vector3f)MeshNormals.QuickCompute(Mesh, v));
+            }
+            return true;
+        }
+
+        // set for the constrained fill of the guard and of the fallback: an attempt with a sliver is retried with shorter edges, or declined, like a fold. (The guard
+        // replaces a fill that has none: on one of 28 real holes the replacement had a triangle of area 0, #2749)
+        internal bool declineSlivers;
+
+        /// <summary> is there a triangle whose altitude is less than a millionth of its longest edge (three points of a straight stretch of the loop, say)? </summary>
+        internal static bool HasSliver(DMesh3 mesh, int[] tris) { return CountSlivers(mesh, tris) > 0; }
+
+        internal static int CountSlivers(DMesh3 mesh, int[] tris)
+        {
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            int n = 0;
+            foreach (int tid in tris) {
+                if (mesh.IsTriangle(tid) == false) continue;
+                mesh.GetTriVertices(tid, ref a, ref b, ref c);
+                if (!(flatness(a, b, c, out _) >= FlatLimit)) n++;
+            }
+            return n;
+        }
+
+        // a sliver: the altitude is less than a millionth of the longest edge (flatness() is the square of their ratio)
+        const double FlatLimit = 1e-6 * 1e-6;
+
+        // squared altitude over squared longest edge of a triangle (scaled by its largest coordinate, so the same bits at every power-of-two scale); 0 for a point
+        static double flatness(Vector3d a, Vector3d b, Vector3d c, out int longest)
+        {
+            Vector3d ab = b - a, bc = c - b, ca = a - c;
+            longest = 0;
+            double m = Math.Max(ab.MaxAbs, Math.Max(bc.MaxAbs, ca.MaxAbs));
+            if (!(m > 0)) return 0;
+            ab /= m; bc /= m; ca /= m;
+            double l0 = ab.LengthSquared, l1 = bc.LengthSquared, l2 = ca.LengthSquared, l = l0;
+            if (l1 > l) { l = l1; longest = 1; }
+            if (l2 > l) { l = l2; longest = 2; }
+            double n = ab.Cross(bc).Length / l;
+            return n * n;
+        }
+
+        // a vector along the normal (as flatness(): scaled, so that no scale makes it zero for a triangle with an area)
+        static Vector3d facing(Vector3d a, Vector3d b, Vector3d c)
+        {
+            Vector3d u = b - a, v = c - a;
+            double m = Math.Max(u.MaxAbs, v.MaxAbs);
+            return (m > 0) ? (u / m).Cross(v / m) : Vector3d.Zero;
+        }
+
+        /// <summary>
+        /// Remove the slivers (HasSliver) of the fill whose three points lie on a line: flip the longest edge (a,c) of (a,b,c), where b lies on that edge up to a
+        /// millionth of its length. The two triangles (a,c,d) and (a,b,c) become (a,b,d) and (b,c,d), which cover (a,c,d) again: the surface moves by at most the altitude
+        /// of the sliver. Not possible, and left as it is: the longest edge belongs to the input too, the edge (b,d) exists, or the flip would leave a sliver or a fold.
+        /// Every flip takes away a sliver and makes none, so the loop ends. Triangle ids are kept.
+        /// </summary>
+        /// <returns> the number of slivers left </returns>
+        internal static int RemoveFlatCaps(DMesh3 mesh, int[] tris)
+        {
+            HashSet<int> fill = null;
+            List<int> work = null;
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            foreach (int tid in tris) {
+                if (mesh.IsTriangle(tid) == false) continue;
+                mesh.GetTriVertices(tid, ref a, ref b, ref c);
+                if (!(flatness(a, b, c, out _) >= FlatLimit)) (work = work ?? new List<int>()).Add(tid);
+            }
+            if (work == null) return 0;
+            fill = new HashSet<int>(tris);
+            work.Sort();
+            // (a flip can make its neighbour possible, as in a chain of points on one line: passes until nothing changes)
+            for (int before = work.Count + 1; work.Count > 0 && work.Count < before; ) {
+                before = work.Count;
+                work.RemoveAll(tid => try_flip_cap(mesh, tid, fill));
+            }
+            return work.Count;
+        }
+
+        /// <summary>
+        /// The slivers that RemoveFlatCaps() leaves because their longest edge (a,c) belongs to the input: a vertex b that the fill added lies on that edge. Move b into
+        /// the fill, by firstStep of the way to the mean of its other neighbours, or half of that, ...: the first step after which b has fewer slivers, no other triangle
+        /// became one and none faces away from the others at b. Where several added vertices lie on one edge their slivers are stacked, and only the last one
+        /// can move at first: passes until nothing changes. Every move takes away a sliver and makes none, so they end.
+        /// </summary>
+        /// <returns> the moves (vertex, old position) in their order, null if there are none </returns>
+        internal static List<KeyValuePair<int, Vector3d>> MoveVerticesOffSeam(DMesh3 mesh, int[] tris, double firstStep = 0.5)
+        {
+            List<KeyValuePair<int, Vector3d>> moves = null;
+            HashSet<int> fill = new HashSet<int>(tris);
+            List<int> work = new List<int>();
+            foreach (int tid in tris) if (mesh.IsTriangle(tid) && CountSlivers(mesh, new[] { tid }) > 0) work.Add(tid);
+            work.Sort();
+            for (bool changed = true; changed; ) {
+                changed = false;
+                foreach (int tid in work) {
+                    Index3i t = mesh.GetTriangle(tid);
+                    if (flatness(mesh.GetVertex(t.a), mesh.GetVertex(t.b), mesh.GetVertex(t.c), out int j) >= FlatLimit) continue;     // (gone with another one)
+                    int vb = t[(j + 2) % 3];
+                    Vector3d old = mesh.GetVertex(vb);
+                    if (try_move_off_edge(mesh, vb, t[j], t[(j + 1) % 3], fill, firstStep) == false) continue;
+                    (moves = moves ?? new List<KeyValuePair<int, Vector3d>>()).Add(new KeyValuePair<int, Vector3d>(vb, old));
+                    changed = true;
+                }
+            }
+            return moves;
+        }
+
+        // (backwards: a vertex can be moved twice)
+        internal static void UndoMoves(DMesh3 mesh, List<KeyValuePair<int, Vector3d>> moves)
+        {
+            for (int i = moves.Count - 1; i >= 0; --i) mesh.SetVertex(moves[i].Key, moves[i].Value);
+        }
+
+        static bool try_move_off_edge(DMesh3 mesh, int vb, int va, int vc, HashSet<int> fill, double firstStep)
+        {
+            if (mesh.IsBoundaryVertex(vb)) return false;
+            List<int> around = new List<int>(), nbrs = new List<int>();
+            foreach (int nt in mesh.VtxTrianglesItr(vb)) { if (fill.Contains(nt) == false) return false; around.Add(nt); }
+            foreach (int v in mesh.VtxVerticesItr(vb)) if (v != va && v != vc) nbrs.Add(v);
+            if (nbrs.Count == 0) return false;
+            around.Sort(); nbrs.Sort();
+            Vector3d p = mesh.GetVertex(vb), d = Vector3d.Zero, a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            foreach (int v in nbrs) d += (mesh.GetVertex(v) - p) / nbrs.Count;
+            // where each triangle has to face: as before, or for a sliver, which faces nowhere, as the others together
+            Vector3d[] normals = new Vector3d[around.Count];
+            Vector3d sum = Vector3d.Zero;
+            int slivers = 0;
+            for (int i = 0; i < around.Count; ++i) {
+                mesh.GetTriVertices(around[i], ref a, ref b, ref c);
+                if (flatness(a, b, c, out _) >= FlatLimit) { normals[i] = facing(a, b, c); normals[i] /= normals[i].Length; sum += normals[i]; }
+                else { normals[i] = Vector3d.Zero; ++slivers; }
+            }
+            for (double s = firstStep; s > firstStep / 64; s *= 0.5) {
+                mesh.SetVertex(vb, p + s * d);
+                bool ok = true;
+                int left = 0;
+                for (int i = 0; i < around.Count && ok; ++i) {
+                    mesh.GetTriVertices(around[i], ref a, ref b, ref c);
+                    bool sliver = !(flatness(a, b, c, out _) >= FlatLimit);
+                    if (normals[i] != Vector3d.Zero) ok = !sliver && facing(a, b, c).Dot(normals[i]) > 0;
+                    else if (sliver) ++left;
+                    else ok = facing(a, b, c).Dot(sum) > 0;
+                }
+                if (ok && left < slivers) return true;
+            }
+            mesh.SetVertex(vb, p);
+            return false;
+        }
+
+        // off only in tests, which need the slivers
+        internal bool mendSlivers = true;
+
+        // remove the slivers of the fill where that is possible, and judge the fill. A vertex is not moved if the fill is sound only without that
+        internal bool mend_and_check(int[] tris)
+        {
+            if (RemoveFlatCaps(Mesh, tris) == 0) return FillIsSound(Mesh, tris);
+            // (a long step makes the better triangles; a short one stays closer to the surface, which may be needed next to other parts of the mesh or between folds)
+            bool sound = false;
+            foreach (double step in new[] { 0.5, 1.0 / 16, 1.0 / 128 }) {
+                List<KeyValuePair<int, Vector3d>> moves = MoveVerticesOffSeam(Mesh, tris, step);
+                if (moves == null) continue;
+                if (FillIsSound(Mesh, tris) == false) { UndoMoves(Mesh, moves); continue; }
+                sound = true;
+                if (CountSlivers(Mesh, tris) == 0) break;
+            }
+            return sound || FillIsSound(Mesh, tris);
+        }
+
+        static bool try_flip_cap(DMesh3 mesh, int tid, HashSet<int> fill)
+        {
+            Index3i t = mesh.GetTriangle(tid);
+            flatness(mesh.GetVertex(t.a), mesh.GetVertex(t.b), mesh.GetVertex(t.c), out int j);
+            int eid = mesh.GetTriEdge(tid, j);
+            Index2i et = mesh.GetEdgeT(eid);
+            int other = (et.a == tid) ? et.b : et.a;
+            if (other == DMesh3.InvalidID || fill.Contains(other) == false) return false;
+            int va = t[j], vc = t[(j + 1) % 3], vb = t[(j + 2) % 3];
+            Index3i o = mesh.GetTriangle(other);
+            int vd = (o.a != va && o.a != vc) ? o.a : (o.b != va && o.b != vc) ? o.b : o.c;
+            Vector3d a = mesh.GetVertex(va), b = mesh.GetVertex(vb), c = mesh.GetVertex(vc), d = mesh.GetVertex(vd);
+            // both new triangles have an area, and face as the neighbour does (a neighbour that is a sliver itself has to go first)
+            if (!(flatness(c, a, d, out _) >= FlatLimit) || !(flatness(a, d, b, out _) >= FlatLimit) || !(flatness(d, c, b, out _) >= FlatLimit)) return false;
+            Vector3d n = facing(c, a, d);
+            if (!(facing(a, d, b).Dot(n) > 0) || !(facing(d, c, b).Dot(n) > 0)) return false;
+            return mesh.FlipEdge(eid, out _) == MeshResult.Ok;
         }
 
         // the exact tests throw beyond their range of coordinates: the fill is not judged to cut then
@@ -242,6 +612,48 @@ namespace gs
                     }
             }
 
+            /// <summary> a snapshot of the mesh as the fill left it: Restore() of it brings the fill back after Restore() of this one </summary>
+            public RegionSnapshot OfTheFill(int[] fillTriangles)
+            {
+                RegionSnapshot filled = new RegionSnapshot(mesh);
+                List<int> now = new List<int>(fillTriangles);
+                now.AddRange(ours);
+                now.AddRange(triangles.Keys);
+                filled.Ensure(now, 0);
+                // (these are the triangles that have to go again)
+                filled.AddOurs(triangles.Keys);
+                return filled;
+            }
+
+            /// <summary> the triangles that the fill added, and the recorded ones with a vertex that it moved (ascending) </summary>
+            public List<int> Changed()
+            {
+                HashSet<int> changed = new HashSet<int>();
+                foreach (int tid in ours) if (mesh.IsTriangle(tid)) changed.Add(tid);
+                foreach (KeyValuePair<int, NewVertexInfo> kv in vertices)
+                    if (mesh.IsVertex(kv.Key) && mesh.GetVertex(kv.Key) != kv.Value.v)
+                        foreach (int tid in mesh.VtxTrianglesItr(kv.Key)) changed.Add(tid);
+                List<int> sorted = new List<int>(changed);
+                sorted.Sort();
+                return sorted;
+            }
+
+            /// <summary> true if Restore() would find everything the fill changed recorded (nothing is changed) </summary>
+            public bool Covers(int[] fillTriangles)
+            {
+                HashSet<int> fill = new HashSet<int>(ours);
+                if (fillTriangles != null)
+                    foreach (int tid in fillTriangles) if (mesh.IsTriangle(tid)) fill.Add(tid);
+                foreach (int tid in fill) {
+                    if (mesh.IsTriangle(tid) == false) continue;
+                    Index3i t = mesh.GetTriangle(tid);
+                    for (int j = 0; j < 3; ++j)
+                        foreach (int nt in mesh.VtxTrianglesItr(t[j]))
+                            if (fill.Contains(nt) == false && (triangles.ContainsKey(nt) == false || vertices.ContainsKey(t[j]) == false)) return false;
+                }
+                return true;
+            }
+
             /// <returns> false if the fill reached input that was not recorded (the mesh is restored as far as it was recorded) </returns>
             public bool Restore(EdgeLoop loop, int[] fillTriangles)
             {
@@ -267,7 +679,11 @@ namespace gs
                 HashSet<int> touched = new HashSet<int>();
                 foreach (int tid in current.OrderBy(t => t)) {
                     if (triangles.TryGetValue(tid, out Index3i t0)) {
-                        if (mesh.GetTriangle(tid) == t0) continue;
+                        if (mesh.GetTriangle(tid) == t0) {
+                            // (a later fill can make the same triangle under the same id, in a group of its own)
+                            if (mesh.HasTriangleGroups) mesh.SetTriangleGroup(tid, groups[tid]);
+                            continue;
+                        }
                     } else if (fill.Contains(tid) == false)
                         continue;           // an input triangle next to the recorded ones, not touched
                     Index3i t = mesh.GetTriangle(tid);
@@ -330,27 +746,62 @@ namespace gs
         }
 
 
+        // The fan of the first attempts joins every edge of the loop with the mean of its vertices: on a hole across an edge or a corner of the part that point can lie
+        // off the surface, and the fan crosses itself or the mesh (#2749). The triangulation of LiepaHoleFill has the smallest largest dihedral angle and avoids the mesh.
+        // It is tried when no attempt from the fan is sound; when no remeshed fill is sound at all, that triangulation itself is the last attempt
+        internal bool startFromLiepa = true;
+        List<Index3i> liepaTriangles;       // (of the hole of this Apply(): made once, it is the same for every attempt)
+
+        // fill the hole with the triangulation of LiepaHoleFill; it is not checked here but after the attempt, like every other fill
+        bool fill_liepa(EdgeLoop useLoop)
+        {
+            if (liepaTriangles == null) {
+                LiepaHoleFill liepa = new LiepaHoleFill(Mesh, useLoop) { CheckFill = false };
+                if (liepa.Apply() == false)
+                    return false;
+                FillTriangles = liepa.FillTriangles;
+                liepaTriangles = new List<Index3i>(FillTriangles.Length);
+                foreach (int tid in FillTriangles) liepaTriangles.Add(Mesh.GetTriangle(tid));
+            } else {
+                int gid = Mesh.AllocateTriangleGroup();
+                FillTriangles = new int[liepaTriangles.Count];
+                for (int i = 0; i < FillTriangles.Length; ++i)
+                    FillTriangles[i] = Mesh.AppendTriangle(liepaTriangles[i], gid);     // (the hole is as it was when the first call added them)
+            }
+            return true;
+        }
+
+
         // 1: filled, 0: the initial fill failed, -1: filled, the hole had three vertices or fewer
-        int fill_once(EdgeLoop useLoop, double targetEdgeLength)
+        int fill_once(EdgeLoop useLoop, double targetEdgeLength, bool fromLiepa = false)
         {
             for (int i = 0; i < useLoop.Vertices.Length; ++i)
                 if (Mesh.IsVertex(useLoop.Vertices[i]) == false)
                     return 0;
 
             // step 1: do stupid hole fill
-            SimpleHoleFiller filler = new SimpleHoleFiller(Mesh, useLoop);
-            if (filler.Fill() == false)
-                return 0;
+            int[] first;
+            if (fromLiepa) {
+                if (fill_liepa(useLoop) == false)
+                    return 0;
+                first = FillTriangles;
+            } else {
+                SimpleHoleFiller filler = new SimpleHoleFiller(Mesh, useLoop);
+                if (filler.Fill() == false)
+                    return 0;
+                first = filler.NewTriangles;
+            }
 
             if (useLoop.Vertices.Length <= 3 ) {
-                FillTriangles = filler.NewTriangles;
+                FillTriangles = first;
                 FillVertices = new int[0];
                 return -1;
             }
 
+            guard_begin(useLoop, first);
             MeshFaceSelection tris = new MeshFaceSelection(Mesh);
-            tris.Select(filler.NewTriangles);
-            if (activeSnapshot != null) { activeSnapshot.AddOurs(filler.NewTriangles); activeSnapshot.Ensure(filler.NewTriangles, SnapshotRings); }
+            tris.Select(first);
+            if (activeSnapshot != null) { activeSnapshot.AddOurs(first); activeSnapshot.Ensure(first, SnapshotRings); }
 
             // extrude initial fill surface (this is used in socketgen for example)
             if (OffsetDistance > 0) {
@@ -426,6 +877,61 @@ namespace gs
         /// </summary>
         /// <summary> number of fill attempts of the last Apply() (1 unless the first fill was not sound) </summary>
         internal int AttemptCount;
+
+        // volume guard: the triangles around the first fill (6 rings), their volume about the centre of the hole, and the diameter of the hole
+        HashSet<int> guardTris;
+        double guardV0, guardDiameter;
+        Vector3d guardOrigin;
+
+        static double det_volume(DMesh3 mesh, int tid, Vector3d o)
+        {
+            Index3i t = mesh.GetTriangle(tid);
+            Vector3d a = mesh.GetVertex(t.a) - o, b = mesh.GetVertex(t.b) - o, c = mesh.GetVertex(t.c) - o;
+            return a.Dot(b.Cross(c)) / 6.0;
+        }
+
+        void guard_begin(EdgeLoop loop, int[] fanTriangles)
+        {
+            guardTris = null;
+            if (!(VolumeGuard > 0) || ConstrainToHoleInterior || OffsetDistance > 0) return;
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            foreach (int v in loop.Vertices) box.Contain(Mesh.GetVertex(v));
+            double d = box.DiagonalLength;
+            if (!(d > 0) || !(d < double.MaxValue)) return;
+            MeshFaceSelection sel = new MeshFaceSelection(Mesh);
+            sel.Select(fanTriangles);
+            sel.ExpandToOneRingNeighbours(6);
+            guardTris = new HashSet<int>(sel);
+            guardOrigin = box.Center; guardDiameter = d;
+            guardV0 = 0;
+            foreach (int tid in guardTris) guardV0 += det_volume(Mesh, tid, guardOrigin);
+        }
+
+        // the change of volume of the fill in units of the cube of the diameter, NaN if it was not measured
+        double guard_change()
+        {
+            if (guardTris == null) return double.NaN;
+            HashSet<int> after = new HashSet<int>();
+            foreach (int tid in guardTris) if (Mesh.IsTriangle(tid)) after.Add(tid);
+            foreach (int tid in FillTriangles) if (Mesh.IsTriangle(tid)) after.Add(tid);
+            double v1 = 0;
+            foreach (int tid in after) v1 += det_volume(Mesh, tid, guardOrigin);
+            double c = (v1 - guardV0) / (guardDiameter * guardDiameter * guardDiameter);
+            return double.IsNaN(c) || double.IsInfinity(c) ? double.NaN : c;
+        }
+
+        // the guard's fill with the constrained mode: same settings, the loop given
+        internal SmoothedHoleFill constrained_copy(EdgeLoop loop)
+        {
+            return new SmoothedHoleFill(Mesh, loop) {
+                OffsetDirection = OffsetDirection, OffsetDistance = OffsetDistance, TargetEdgeLength = TargetEdgeLength, SmoothAlpha = SmoothAlpha,
+                InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
+                ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
+                ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, declineSlivers = true, mendSlivers = mendSlivers,
+                startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair
+            };
+        }
+
 
         static readonly double[] RetryBoundaryFactors = { 0.75, 1.0, 0.5 };
 
@@ -524,6 +1030,14 @@ namespace gs
                     box.Contain(v);
                 }
             }
+            DSubmesh3 sub = new DSubmesh3(mesh) { ComputeTriMaps = true };
+            sub.Compute(FillAndSurroundings(mesh, fillList, fill, box));
+            return MeshRepairMetrics.HasIntersectionWith(sub.SubMesh, st => fill.Contains(sub.MapTriangleToBaseMesh(st)));
+        }
+
+        // the triangles of the fill, then the other triangles that may touch the box, ascending
+        internal static List<int> FillAndSurroundings(DMesh3 mesh, IEnumerable<int> fillList, HashSet<int> fill, AxisAlignedBox3d box)
+        {
             List<int> near = new List<int>(fillList);
             Vector3d bmin = box.Min, bmax = box.Max;
             // the scan of all triangles, in chunks of ids (in parallel for a large mesh; the chunks are joined in id order, so the result does not depend on the threads)
@@ -562,9 +1076,7 @@ namespace gs
                 for (int c = 0; c < chunks; ++c) scan(c);
             for (int c = 0; c < chunks; ++c)
                 if (found[c] != null) near.AddRange(found[c]);
-            DSubmesh3 sub = new DSubmesh3(mesh) { ComputeTriMaps = true };
-            sub.Compute(near);
-            return MeshRepairMetrics.HasIntersectionWith(sub.SubMesh, st => fill.Contains(sub.MapTriangleToBaseMesh(st)));
+            return near;
         }
 
         // boxes that overlap or touch (AxisAlignedBox3d.Intersects is open: flat triangles of one plane, as in axis-aligned CAD models, have

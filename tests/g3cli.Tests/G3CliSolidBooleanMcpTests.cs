@@ -99,7 +99,7 @@ namespace g3cli.Tests
 
             var expectedReadOnly = new HashSet<string> {
                 "measure", "query2d", "fidelity", "quality", "deviation", "thickness", "fit", "geodesic",
-                "solid_boolean_diagnose", "sheet_extend_diagnose"
+                "solid_boolean_diagnose", "sheet_extend_diagnose", "terrain_basins"
             };
             foreach (JsonNode tool in tools) {
                 string name = S(tool["name"]);
@@ -226,6 +226,18 @@ namespace g3cli.Tests
             }));
             Assert.False(B(r2["result"]["isError"]), r2.ToJsonString());
             Assert.Empty(r2["result"]["structuredContent"]["report"]["inputs_used_unsnapped"].AsArray());
+        }
+
+        [Fact]
+        public void Report_SaysWhatTheRepairDidWithInnerShells()
+        {
+            var report = new SolidBooleanReport();
+            report.RepairedInputs.Add(new SolidBooleanInputRepair { Index = 1, Method = "MeshRobustRepair", UnclearHollowSpaces = 3, UnclearShellsFilled = 2, HollowSpacesPutBack = true });
+            JsonNode r = Assert.Single(Commands.SerializeSolidBooleanReport(report)["repaired_inputs"].AsArray());
+            Assert.Equal(1, I(r["index"]));
+            Assert.Equal(3, I(r["unclear_hollow_spaces"]));
+            Assert.Equal(2, I(r["unclear_shells_filled"]));
+            Assert.True(B(r["hollow_spaces_put_back"]));
         }
 
         [Fact]

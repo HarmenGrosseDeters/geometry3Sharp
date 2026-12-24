@@ -33,7 +33,7 @@ All types live in namespace `g3` (`comp_geom/ConvexHull3.cs` and `comp_geom/Conv
 | `Compute()` / static `Compute(...)` | Instance returns `bool` and resets all output fields on reuse; statics return `DMesh3` or throw |
 | `HullVertices`, `HullVertexIndices` | Lexicographically sorted unique vertices (`-0.0` normalized to `+0.0`) and smallest original index / `vid`; with `MergeCoplanarFaces = false`, may include non-extreme coplanar boundary/edge vertices |
 | `HullTriangles`, `HullFacets` | Canonical outward-oriented triangles and CCW polygonal facets (3-tuples when merge is false) |
-| `Volume`, `SurfaceArea`, `ComputeExactVolume` | Correctly rounded volume (`ExactPoint3.ToDouble`), double surface area, and reduced `BigInteger` rational volume |
+| `Volume`, `SurfaceArea`, `ComputeExactVolume` | Correctly rounded volume (`ExactPoint3.ToDouble`), double surface area, and reduced `BigInteger` rational volume; all three are computed on first access |
 | `PointLocation(Vector3d)` | Exact `-1` (inside), `0` (boundary), or `+1` (outside) via `ExactPredicates.Orient3d` |
 | `SupportIndex(Vector3d)`, `Support(Vector3d)` | Index into `HullVertices` (smallest index on ties) and vertex maximizing `dir.Dot(v)` |
 | `IsClosedMeshConvex(DMesh3, ...)` | Exact check for closed, outward-oriented, manifold, positive-volume, convex polyhedral boundary |
@@ -60,7 +60,9 @@ over `where TKernel : struct, IHullKernel`:
    For each queued face, `PickFarthestPoint` chooses the farthest strictly outside apex (lowest canonical
    index on ties), flood-fills all strictly visible faces via twin links, chains the boundary horizon into
    one simple directed cycle starting at the smallest vertex index, builds cone faces `(u, v, apex)`, and
-   reassigns orphaned conflict points in sorted order to the first strictly visible cone face.
+   reassigns orphaned conflict points to the first strictly visible cone face. Faces live in arrays (three
+   corners and three twin half-edges each), conflict lists are linked through one array per point, and the
+   arrays are kept per thread for the next hull.
 4. **Coplanar facet merging and collinear removal:** When `MergeCoplanarFaces` is true, BFS across twin
    edges groups connected coplanar faces using `kernel.Orient3d(seed.A, seed.B, seed.C, opp) == 0`
    (always comparing against the seed triangle). Interior directed edges cancel to yield one simple CCW
@@ -78,17 +80,27 @@ over `where TKernel : struct, IHullKernel`:
 - **Zero `BigInteger` in `DoubleKernel`:** `DoubleKernel` precomputes `eScale = max(e + BitLength(|m|))`
   from `ExactPoint3.Decompose` and scales heuristic coordinates by `ExactPoint3.ScaleB(v, -eScale)`.
   Every scaled coordinate satisfies `|s| < 1.0` (no overflow) and shifts identically under `2^k` scaling
-  of normal coordinates. All combinatorial decisions call `ExactPredicates.Orient3d` (and
+  of normal coordinates. All combinatorial decisions that the plane filter below leaves open call `ExactPredicates.Orient3d` (and
   `ExactPredicates.Orient2d` on `(x, y)`, `(y, z)`, `(z, x)` for collinearity) on the original unscaled
   `Vector3d` coordinates, so extreme mixed exponents (even where scaled heuristics underflow to `0.0`)
   keep exact signs.
-- **Exact volume:** `ComputeExactVolume` maps surviving hull vertices onto their common `2^eMin` integer
+- **Plane filter:** `DoubleKernel.Side` first evaluates `n . (p - a)` on the scaled coordinates, `n = (b - a) x (c - a)`.
+  With `u = 2^-53`, `m1`, `m2` the largest components of `b - a` and `c - a`, and `E` the largest extent of
+  the points: a component of `n` has two products with three rounding errors each and one subtraction,
+  `8 u m1 m2`, over the three terms `24 u m1 m2 E`; the differences `p - a` add 6, the products 6 and the two
+  sums 10, together `46 u m1 m2 E` up to second-order terms. The sign is taken where the value exceeds
+  `64 u m1 m2 E`; elsewhere, and where `m1 m2 E <= 1e-280` (underflow), `ExactPredicates.Orient3d` decides.
+  The combinatorial result is therefore the exact one, and the call counts stay the same under `2^k`.
+- **Exact volume:** (on first access, from a copy of the hull as computed, outside `Cancellation`) `ComputeExactVolume` maps surviving hull vertices onto their common `2^eMin` integer
   grid (shifted by `HullVertices[0]`), sums exact `ExactPoint3.Det3` signed volumes, scales by
   `2^(3 * eMin) / 6`, reduces by gcd, and rounds once to `double` via `ExactPoint3.ToDouble`.
 - **Exact-grid core (`ConvexHull3.ExactGrid.cs`):** `ComputeExactGrid` accepts `ExactInt3`
-  (`BigInteger X, Y, Z`) and uses an exact 53-bit fast path to `ExactPredicates.Orient3d` when all four
-  points have `BitLength <= 53` on every coordinate, falling back to `ExactPoint3.Det3` (counted in
-  `BigIntCalls`) otherwise. It returns `ExactGridHull` with `LocalVertices`, `Triangles`, `Facets`,
+  (`BigInteger X, Y, Z`), taken relative to the first point. `ExactPredicates.Orient3d` decides when all four
+  points have `BitLength <= 53` on every coordinate. Otherwise a double filter decides on the rounded coordinates,
+  with the static error bound `2^-42 M^3` (`M` = largest coordinate; derivation at `det3_error`), and
+  `ExactPoint3.Det3` (counted in `BigIntCalls`) the cases it leaves open. The farthest point and the start
+  tetrahedron are chosen the same way: only candidates within twice the bound of the rounded maximum are compared
+  exactly. The filter changes no result, only the number of `BigInteger` determinants. It returns `ExactGridHull` with `LocalVertices`, `Triangles`, `Facets`,
   `Volume6`, and `ExactPlaneKey` facet planes for downstream exact CSG and Minkowski code.
 - **Closed-mesh convexity (`IsClosedMeshConvex`):** Validates finiteness on all vertices, welds exact
   duplicate coordinates, forbids duplicate identical triangles, checks manifold edge count `2` with

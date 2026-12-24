@@ -12,6 +12,12 @@ name: Tet CDT step 1 on Thingi10K
 on:
   workflow_dispatch:
     inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
+        default: ''
       ref:
         description: 'Ref of the reference code and the scripts'
         default: 'master'
@@ -50,7 +56,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  guard:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read          # the queue check
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, queue; docs/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: tet-cdt-step1
+          G_PILOT_RULE: 'off'
+          G_QUESTION: ${{ inputs.question }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+          G_SHARDS: ${{ inputs.shards }}
+        run: python3 -I guard/tools/dispatch_guard.py
+
   selftest:
+    needs: guard
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -148,8 +179,8 @@ jobs:
           if-no-files-found: error
 
   summary:
-    needs: [selftest, shard]
-    if: ${{ always() }}
+    needs: [selftest, shard, guard]
+    if: ${{ needs.guard.result == 'success' && (always()) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -166,10 +197,15 @@ jobs:
           set -o pipefail
           [ "${{ needs.selftest.result }}" = "success" ] || { echo "INVALID RUN: selftest result is ${{ needs.selftest.result }}" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; }
           mkdir -p out
-          { echo "id,status,verts,tris,segs,seg_steiner,present,recovered,failed,verify,fail_reason,seg_ms,cavity_ms,total_ms,coord_bits,dropped_tris,stl_note"; cat art/shard-*/step1-*.csv | sort; } > out/step1.csv
+          { echo "id,status,verts,tris,segs,seg_steiner,present,recovered,failed,verify,fail_reason,seg_ms,cavity_ms,total_ms,coord_bits,dropped_tris,stl_note,passes,dt_ms,gabriel_ms,split_ms,point_bits,splits,variant"; cat art/shard-*/step1-*.csv | sort; } > out/step1.csv
           echo "ref=$REF commit=$(git rev-parse HEAD); max_verts $MAX_VERTS; timeout $TIMEOUT_S s; split cap $SPLIT_CAP; ids: thingi-sample-ids.txt + thingi-subset-ids.txt" > out/ref.txt
-          { cat out/ref.txt; echo; python3 -I benchmarks/TetCdtReference/compare/summarize_step1.py out/step1.csv $(ls art/shard-*/ids.txt | head -1) art/selftest/canary.csv "$SHARDS" "$ONLY_SHARD" "$TIMEOUT_S"; } | tee out/SUMMARY.md | tee -a "$GITHUB_STEP_SUMMARY"
-          ! grep -q 'INVALID RUN' out/SUMMARY.md
+          rc=0
+          { cat out/ref.txt; echo; python3 -I benchmarks/TetCdtReference/compare/summarize_step1.py out/step1.csv $(ls art/shard-*/ids.txt | head -1) art/selftest/canary.csv "$SHARDS" "$ONLY_SHARD" "$TIMEOUT_S"; } > out/SUMMARY.md || rc=$?
+          cat out/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"
+          echo "=== SUMMARY.md ==="
+          cat out/SUMMARY.md
+          echo "=== END SUMMARY.md ==="
+          [ "$rc" -eq 0 ] && ! grep -q 'INVALID RUN' out/SUMMARY.md
       - uses: actions/upload-artifact@v4
         if: always()
         with:

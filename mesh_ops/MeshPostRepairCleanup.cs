@@ -1,4 +1,4 @@
-﻿// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -11,26 +11,31 @@ namespace gs
     /// that AutoRepair leaves behind or introduces:
     ///   - duplicate (two-sided) triangle pairs
     ///   - degenerate triangles (collapse needles onto a corner or the end that keeps the volume, bounded by MaxCollapseDisplacement and by the
-    ///     volume guard below; flip caps)
+    ///     volume guard below; flip caps and non-collapsible needles only when the new diagonal's midpoint stays within MaxCollapseDisplacement
+    ///     of the old triangle pair and the flip fits in the same per-component volume budget)
     ///   - folded edges (flip, only if it reduces the local fold count)
     ///   - bowtie vertices
     ///   - inside-out closed components that are not cavities of another component
     /// Self-intersections are not handled, and holes are not filled (it does not close a mesh).
     ///
-    /// Volume guard (#2001): the needle collapses between two interior vertices may change the volume of their connected component by at
+    /// Volume guard (#2001, #2889): interior needle collapses and degenerate-triangle flips may change the volume of their connected component by at
     /// most the degenerate length L = sqrt(DegenerateAreaFactor) diag (the length whose square is the degenerate area) times half the
     /// component's area, in all over an Apply(): the sum of their |dV| stays at or below L A / 2, so the component's mean thickness 2 V / A
     /// changes by at most L. A collapse that would exceed it is refused, and its needle stays (RefusedVolumeCollapses counts the needles
-    /// once; they are neither tried again nor flipped). dV is the volume term of Lindstrom and Turk (Fast and memory efficient polygonal
-    /// simplification, IEEE Visualization 1998): the sum of the signed tetrahedra between the old and the new fan. The aspect-ratio rule
+    /// once; they are neither tried again nor flipped); a degenerate flip that would exceed it or whose new diagonal midpoint lies farther
+    /// than MaxCollapseDisplacement * diag from the old triangle pair is also refused (coplanar flips have dV = 0 and midpoint distance 0,
+    /// so planar cap flips are unaffected). dV is the volume term of Lindstrom and Turk (Fast and memory efficient polygonal
+    /// simplification, IEEE Visualization 1998): the sum of the signed tetrahedra between the old and the new fan (for a flip, the single
+    /// tetrahedron of its four vertices). The aspect-ratio rule
     /// (MaxAspectRatio) also takes the long, narrow faces of a real thin plate for needles, and MaxCollapseDisplacement lets a collapse move
     /// a corner by the plate's whole thickness: a 12 x 0.002 x 6 plate lost two thirds of its volume (#2001). A budget per component, not a
     /// bound per collapse: a plate split into K strips has K fans of 1/K of its area each and lost half of its volume within a per-collapse
     /// bound (review of #2001). The needle fixes of #1363 change the volume by far less; a degenerate component (thinner than L) may lose
     /// all of its volume and still collapses. The component of each triangle and its area are taken when the guard first runs in an Apply()
     /// and kept by triangle id (within an Apply no triangle is created: collapses remove triangles, flips keep their ids). Written as a
-    /// product, so a reference diagonal that is not finite (L or A not finite) refuses nothing, as before. Limitation: a thin fin welded
-    /// into a larger component is judged against the whole component's area, so its flattening can pass.
+    /// product, so a reference diagonal that is not finite (L or A not finite) refuses nothing, as before. Limitation: a thin fin or small
+    /// curved feature welded into a larger component is judged against the whole component's area, so its flattening or chained flips within
+    /// MaxCollapseDisplacement per flip can still pass.
     ///
     /// Works on any mesh, in place (topology changes, no new mesh is created). Apply() returns no status; the
     /// statistics fields tell what was changed. Deterministic.
@@ -48,6 +53,9 @@ namespace gs
         /// connected component, so that a small part far from the rest does not make every triangle degenerate
         /// </summary>
         public double ReferenceDiagonal = double.NaN;
+        // the diagonal of MaxCollapseDisplacement, if below the reference diagonal (NaN: the reference diagonal). MeshRobustRepair passes the diagonal of
+        // the largest part of a scene (MeshRepairMetrics.LargestPartDiagonal): the empty space between parts must not let a cleanup move their surfaces
+        internal double DisplacementDiagonal = double.NaN;
         /// <summary> triangles with longest-edge/height ratio above this are treated like degenerate ones </summary>
         public double MaxAspectRatio = 1000;
         /// <summary> edges whose two triangle normals differ by more than this (degrees) are folds </summary>
@@ -55,7 +63,8 @@ namespace gs
         /// <summary>
         /// a collapse of an edge between two interior vertices (#1363) moves the discarded vertex onto the kept one, that is by the length of the edge;
         /// the collapse is skipped if that is more than this fraction of the reference diagonal (ReferenceDiagonal, else the diagonal of the bounds of the triangles: the diagonal of DegenerateAreaFactor), so a needle
-        /// cannot move the surface by more. 0 or less: no bound
+        /// cannot move the surface by more. Likewise, a degenerate-triangle flip (#2889) is skipped if the midpoint of the new diagonal lies farther
+        /// than this fraction of the reference diagonal from the old triangle pair. 0 or less: no bound
         /// </summary>
         public double MaxCollapseDisplacement = 1e-4;
         /// <summary>
@@ -94,13 +103,15 @@ namespace gs
                 apply_unit();
                 return;
             }
-            double reference = ReferenceDiagonal;
+            double reference = ReferenceDiagonal, displacement = DisplacementDiagonal;
             MeshRepairMetrics.ScaleVertices(Mesh, s);
             ReferenceDiagonal = s * reference;
+            DisplacementDiagonal = s * displacement;
             try {
                 apply_unit();
             } finally {
                 ReferenceDiagonal = reference;
+                DisplacementDiagonal = displacement;
                 MeshRepairMetrics.ScaleVertices(Mesh, 1 / s);
             }
         }
@@ -112,7 +123,7 @@ namespace gs
             areaEps = DegenerateAreaFactor * diag * diag;
             foldCos = Math.Cos(FoldAngleDeg * MathUtil.Deg2Rad);
             creaseCos = Math.Cos(CreaseAngleDeg * MathUtil.Deg2Rad);
-            refDiag = diag;
+            refDiag = DisplacementDiagonal > 0 && DisplacementDiagonal < diag ? DisplacementDiagonal : diag;
 
             RemovedDuplicates = DisconnectedBowties = FixedDegenerate = FixedFolds = FlippedComponents = RefusedVolumeCollapses = 0;
             componentOfTriangle = null;
@@ -145,9 +156,9 @@ namespace gs
         }
 
         double areaEps, foldCos, creaseCos, refDiag;
-        // the volume guard (#2001): the connected component of each triangle (by id), its area, and six times the volume the accepted
-        // collapses changed in it so far, from the first interior needle collapse of an Apply() on (null until then; reset by every
-        // Apply). Within an Apply no triangle is created (collapses remove triangles, flips keep their ids, the duplicate removal runs
+        // the volume guard (#2001, #2889): the connected component of each triangle (by id), its area, and six times the volume the accepted
+        // collapses and degenerate flips changed in it so far, from the first volume-changing edit of an Apply() on (null until then; reset
+        // by every Apply). Within an Apply no triangle is created (collapses remove triangles, flips keep their ids, the duplicate removal runs
         // before), so the ids of the start stay valid, and a collapse never joins two components
         int[] componentOfTriangle;
         double[] componentArea, componentSpent;
@@ -266,7 +277,10 @@ namespace gs
 
 
         // flip if the two new triangles are valid, not folded against each other and not
-        // flipped relative to the old ones (unless the old ones were degenerate)
+        // flipped relative to the old ones (unless the old ones were degenerate).
+        // Degenerate flips (#2889) also obey the surface-deviation bound (midpoint of the new
+        // diagonal c-d within MaxCollapseDisplacement * refDiag of the old triangle pair) and
+        // share the component volume guard (#2001, 6 |dV| = |(b - a) x (c - a) . (d - a)|).
         bool try_flip(int eid, bool bOldDegenerate)
         {
             if (!Mesh.IsEdge(eid) || Mesh.IsBoundaryEdge(eid))
@@ -291,6 +305,31 @@ namespace gs
             if (!bOldDegenerate && Math.Abs(sumN.Dot(oldN.Normalized)) < 0.5 * sumN.Length)
                 return false;
 
+            double sixFlipDeltaV = 0;
+            int flipComp = -1;
+            if (bOldDegenerate) {
+                Vector3d ab = b - a, ac = c - a, ad = d - a;
+                if (MaxCollapseDisplacement > 0) {
+                    Vector3d mid = 0.5 * (ac + ad);
+                    var t0 = new Triangle3d(Vector3d.Zero, ab, ac);
+                    var t1 = new Triangle3d(Vector3d.Zero, ab, ad);
+                    double midDist = Math.Sqrt(Math.Min(
+                        DistPoint3Triangle3.DistanceSqr(ref mid, ref t0, out _, out _),
+                        DistPoint3Triangle3.DistanceSqr(ref mid, ref t1, out _, out _)));
+                    // (written so that a NaN distance or diagonal refuses the flip)
+                    if (!(midDist <= MaxCollapseDisplacement * refDiag))
+                        return false;
+                }
+                sixFlipDeltaV = Math.Abs(ab.Cross(ac).Dot(ad));
+                if (sixFlipDeltaV > 0) {
+                    if (componentArea == null)
+                        component_areas();
+                    flipComp = componentOfTriangle[et.a];
+                    if (VolumeGuardRefuses(componentSpent[flipComp] + sixFlipDeltaV, areaEps, componentArea[flipComp]))
+                        return false;
+                }
+            }
+
             int foldsBefore = local_folds(et.a, et.b);
             DMesh3.EdgeFlipInfo info;
             if (Mesh.FlipEdge(eid, out info) != MeshResult.Ok)
@@ -303,6 +342,8 @@ namespace gs
                 Mesh.FlipEdge(info.eID, out info);
                 return false;
             }
+            if (flipComp >= 0)
+                componentSpent[flipComp] += sixFlipDeltaV;
             if (ModifiedTriangles != null) {
                 ModifiedTriangles.Add(info.t0);
                 ModifiedTriangles.Add(info.t1);
@@ -758,6 +799,10 @@ namespace gs
                         foreach (int j in nestedIn)
                             around += signs[j];
                     bool flag = inverted[i] ? around != 1 : (signs[i] > 0 && around == -1);
+                    // (#3513) the inward shell around an outward one can be the wall of a hollow in a nearly closed open body, which no closed component shows: then it is
+                    // no inverted body, and what lies in the hollow is solid (as below, this only takes a flag back)
+                    if (flag && inverted[i] == false && nestedIn.Any(j => inverted[j] && openBodies.Encloses(closed[j], vols[j], volAreas[j].y)))
+                        continue;
                     if (flag == false)
                         continue;
                 } else {

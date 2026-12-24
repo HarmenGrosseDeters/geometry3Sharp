@@ -40,6 +40,8 @@ namespace geometry3Sharp.Tests
         {
             switch (extension) {
                 case "obj": return new OBJFormatReader();
+                case "obj-groups-mtl": return new OBJFormatReader();
+                case "obj-continued": return new OBJFormatReader();    // every v* and f line continued with a \ after its first number
                 case "off": return new OFFFormatReader();
                 case "stl": return new STLFormatReader();
                 case "ply": return new PLYFormatReader();
@@ -93,10 +95,47 @@ namespace geometry3Sharp.Tests
             return ms.ToArray();
         }
 
+        static byte[] WriteObjGroupsMtl()
+        {
+            DMesh3 mesh = MeshFormatTestUtil.AttributeSphere(new Vector3d(1, 2, 3));
+            var triToMat = new IndexMap(false, mesh.MaxTriangleID);
+            var wm = new WriteMesh(mesh) {
+                Materials = new List<GenericMaterial> {
+                    new OBJMaterial { name = "matA", Kd = new Vector3f(1, 0, 0) },
+                    new OBJMaterial { name = "matB", Kd = new Vector3f(0, 1, 0) }
+                },
+                TriToMaterialMap = triToMat
+            };
+            int k = 0;
+            foreach (int ti in mesh.TriangleIndices()) {
+                mesh.SetTriangleGroup(ti, (k % 3) + 1);
+                triToMat[ti] = k % 2;
+                k++;
+            }
+            var writer = new OBJWriter {
+                OpenStreamF = _ => new MemoryStream(),
+                CloseStreamF = s => s.Dispose()
+            };
+            WriteOptions opts = WriteOptions.Defaults;
+            opts.bWriteGroups = true;
+            opts.bWriteMaterials = true;
+            opts.MaterialFilePath = "fuzz.mtl";
+            var ms = new MemoryStream();
+            using (var sw = new StreamWriter(ms, new UTF8Encoding(false), 4096, true)) {
+                Assert.Equal(IOCode.Ok, writer.Write(sw, new List<WriteMesh> { wm }, opts).code);
+            }
+            return ms.ToArray();
+        }
+
         static byte[] Write(string extension, bool binary)
         {
             if (extension == "font")
                 return WriteFont();
+            if (extension.EndsWith("obj-continued"))
+                return Encoding.UTF8.GetBytes(System.Text.RegularExpressions.Regex.Replace(
+                    Encoding.UTF8.GetString(Write(extension.Replace("-continued", ""), binary)), @"(?m)^((?:v\w?|f) \S+) ", "$1 \\\n"));
+            if (extension == "obj-groups-mtl")
+                return WriteObjGroupsMtl();
             if (IsPoly(extension))
                 return WritePoly(extension, binary);
             DMesh3 mesh = MeshFormatTestUtil.AttributeSphere(new Vector3d(1, 2, 3));
@@ -133,6 +172,8 @@ namespace geometry3Sharp.Tests
             yield return new object[] { "glb", true };
             yield return new object[] { "gltf", false };
             yield return new object[] { "obj", false };
+            yield return new object[] { "obj-groups-mtl", false };
+            yield return new object[] { "obj-continued", false };
             yield return new object[] { "off", false };
             yield return new object[] { "ply", false };
             yield return new object[] { "ply", true };
@@ -141,6 +182,7 @@ namespace geometry3Sharp.Tests
             yield return new object[] { "xyz", false };
             yield return new object[] { "xyz-points", false };
             yield return new object[] { "poly-obj", false };
+            yield return new object[] { "poly-obj-continued", false };
             yield return new object[] { "poly-ply", false };
             yield return new object[] { "poly-ply", true };
         }
@@ -241,7 +283,7 @@ namespace geometry3Sharp.Tests
                     System.Threading.Thread.CurrentThread.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
                     if (extension == "font")
                         PolygonFont2d.ReadFont(new MemoryStream(data, false));      // (no IOReadResult: it returns or throws)
-                    else if (extension == "poly-obj")
+                    else if (extension.StartsWith("poly-obj"))
                         result = PolyMeshIO.ReadOBJ(new StreamReader(new MemoryStream(data, false), Encoding.UTF8), ReadOptions.Defaults, out poly);
                     else if (extension == "poly-ply")
                         result = PolyMeshIO.ReadPLY(new BinaryReader(new MemoryStream(data, false)), ReadOptions.Defaults, out poly);
@@ -723,6 +765,119 @@ namespace geometry3Sharp.Tests
                 byte[] data = Mutate(valid, false, rand, out string what);
                 string failure = CheckGeoTiffFile(data);
                 if (failure != "") failures.Add($"geotiff-lzw(tiled={tiled}) seed {seed} ({what}): {failure}");
+                if (failure.StartsWith("no result")) break;
+            }
+            Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
+        }
+
+        static string CheckTetMeshFile(byte[] data, gs.TetMeshWriter.Format format)
+        {
+            gs.TetMeshReadResult r = default(gs.TetMeshReadResult);
+            long allocated = 0;
+            Exception thrown = null;
+            bool finished = Timed.Finishes(() => {
+                try {
+#if NETCOREAPP
+                    long before = GC.GetAllocatedBytesForCurrentThread();
+#endif
+                    r = gs.TetMeshReader.Read(data, format);
+#if NETCOREAPP
+                    allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+#endif
+                } catch (Exception e) {
+                    thrown = e;
+                }
+            }, TimeBudget);
+            if (!finished) return "no result within " + TimeBudget.TotalSeconds + " s";
+            if (thrown != null) return "threw " + thrown.GetType().Name + ": " + thrown.Message;
+            if (allocated > 64L * 1024 * 1024 + 4000L * data.Length)
+                return $"allocated {allocated / (1024 * 1024)} MB for {data.Length} bytes ({r.Status})";
+            if (r.Status == gs.TetMeshReadStatus.Ok) {
+                if (r.Mesh == null || r.TetRefs == null || r.BoundaryRefs == null) return "Ok with null mesh/refs";
+                int nv = r.Mesh.Vertices.Count;
+                if (r.Mesh.Tets.Count != r.TetRefs.Length || r.Mesh.BoundaryTriangles.Count != r.BoundaryRefs.Length)
+                    return "Ok with mismatched ref array lengths";
+                foreach (Vector3d v in r.Mesh.Vertices)
+                    if (!v.IsFinite) return "Ok with non-finite vertex";
+                foreach (Index4i t in r.Mesh.Tets)
+                    if (t.a < 0 || t.b < 0 || t.c < 0 || t.d < 0 || t.a >= nv || t.b >= nv || t.c >= nv || t.d >= nv)
+                        return "Ok with out-of-range tet index";
+                foreach (Index3i f in r.Mesh.BoundaryTriangles)
+                    if (f.a < 0 || f.b < 0 || f.c < 0 || f.a >= nv || f.b >= nv || f.c >= nv)
+                        return "Ok with out-of-range boundary triangle index";
+            } else if (r.Mesh != null || r.Message == null) {
+                return "a failure " + r.Status + " with a mesh or without a message";
+            }
+            return "";
+        }
+
+        [Theory]
+        [InlineData(gs.TetMeshWriter.Format.Medit)]
+        [InlineData(gs.TetMeshWriter.Format.Msh22)]
+        [InlineData(gs.TetMeshWriter.Format.Msh41)]
+        [InlineData(gs.TetMeshWriter.Format.Vtk)]
+        public void MutatedTetMeshFiles_ReadSafely(gs.TetMeshWriter.Format format)
+        {
+            TetMesh3 mesh = TetMeshReaderTests.MakeSampleTetMesh(out gs.TetMeshMarkers markers);
+            var sw = new StringWriter();
+            gs.TetMeshWriter.Write(sw, mesh, markers, format);
+            byte[] valid = Encoding.UTF8.GetBytes(sw.ToString());
+            Assert.Equal("", CheckTetMeshFile(valid, format));
+            var failures = new List<string>();
+            for (int seed = 0; seed < CasesPerFormat; ++seed) {
+                var rand = new Random(seed * 7919 + (int)format * 173 + 41);
+                byte[] data = Mutate(valid, true, rand, out string what);
+                string failure = CheckTetMeshFile(data, format);
+                if (failure != "") failures.Add($"tet({format}) seed {seed} ({what}): {failure}");
+                if (failure.StartsWith("no result")) break;
+            }
+            Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
+        }
+
+        [Theory]
+        [InlineData("meshio-vtk42")]
+        [InlineData("meshio-vtk51")]
+        public void MutatedRealWorldVtkFiles_ReadSafely(string variant)
+        {
+            string text = variant == "meshio-vtk51"
+                ? TetMeshReaderTests.MakeVtk51OffsetsConnectivity()
+                : TetMeshReaderTests.MakeMeshioStyleVtk42();
+            byte[] valid = Encoding.UTF8.GetBytes(text);
+            Assert.Equal("", CheckTetMeshFile(valid, gs.TetMeshWriter.Format.Vtk));
+            var failures = new List<string>();
+            for (int seed = 0; seed < CasesPerFormat; ++seed) {
+                var rand = new Random(seed * 7919 + variant.Length * 313 + 7);
+                byte[] data = Mutate(valid, true, rand, out string what);
+                string failure = CheckTetMeshFile(data, gs.TetMeshWriter.Format.Vtk);
+                if (failure != "") failures.Add($"{variant} seed {seed} ({what}): {failure}");
+                if (failure.StartsWith("no result")) break;
+            }
+            Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
+        }
+
+        [Theory]
+        [InlineData(false, false, true, true)]
+        [InlineData(true, false, true, false)]
+        [InlineData(false, true, false, true)]
+        [InlineData(true, true, false, false)]
+        public void MutatedWriterGeoTiffFiles_ReadSafely(bool deflate, bool tiled, bool float64, bool littleEndian)
+        {
+            HeightGrid grid = GeoTiffWriterTests.MakeSampleGrid(18, 14, 10.0, 20.0, 0.5, true);
+            var opts = new GeoTiffWriteOptions {
+                SampleType = float64 ? GeoTiffSampleType.Float64 : GeoTiffSampleType.Float32,
+                Compression = deflate ? GeoTiffCompression.Deflate : GeoTiffCompression.None,
+                Tiled = tiled,
+                TileSize = 16,
+                LittleEndian = littleEndian
+            };
+            Assert.True(GeoTiffWriter.ToBytes(grid, opts, out byte[] valid).Ok);
+            Assert.Equal("", CheckGeoTiffFile(valid));
+            var failures = new List<string>();
+            for (int seed = 0; seed < CasesPerFormat; ++seed) {
+                var rand = new Random(seed * 7919 + (deflate ? 13 : 0) + (tiled ? 37 : 0) + (float64 ? 71 : 0) + (littleEndian ? 97 : 0));
+                byte[] data = Mutate(valid, false, rand, out string what);
+                string failure = CheckGeoTiffFile(data);
+                if (failure != "") failures.Add($"geotiff-writer seed {seed} ({what}): {failure}");
                 if (failure.StartsWith("no result")) break;
             }
             Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));

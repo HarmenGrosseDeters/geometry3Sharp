@@ -7,7 +7,7 @@ Back to [Sources Index](../SOURCES.md) · [sources/README.md](README.md)
 ## Certified exact geodesic distance (`ExactMeshGeodesicDistance`, internal test oracle)
 
 Implemented from the papers and the own claims of [docs/design/GEODESICS.md](../design/GEODESICS.md) (Appendix A); no code
-taken over (Kirsanov's `geodesic`, geometry-central, CGAL were not read).
+taken over (Kirsanov's `geodesic`, geometry-central, CGAL were not read for this class; Kirsanov's code was read and ported later for the second attempt below).
 
 | Part | Source |
 |---|---|
@@ -36,6 +36,13 @@ A.7); no code taken over. No ICH (Xin and Wang) and no VTP filter is used; the c
 | Exact shortest paths by backtracing (`TracePath`): the straight segment from a vertex or a point to the unfolded origin image of its window, unfolded back across the triangles, continuing at a pseudo-source with that vertex's own record; a point in a triangle from the windows of its three edge sides and its corners (A.8) | MMP 1987 (as cited by Surazhsky et al.) and Surazhsky et al. 2005 (the backtracing of a path through the windows; read 2026-11-13); the record of the winning window per vertex instead of parent links, the rule that a leg ends at any vertex it passes, the face-point candidates and the tolerance are own (A.8). No code taken over; Xin and Wang 2009 not needed |
 | Trimming of the windows of an edge against each other where one is worse than the other (the window functions |x - s| + sigma cross at points found from the two origins, a window is cut where it is the worse one): the exact trim replaces a depth-limited bisection (A.7, "Exact trimming"; issue #1186) | MMP 1987 (as cited by Surazhsky et al.) and Surazhsky et al. 2005 (above) describe the trim of overlapping windows by the crossing of their distance functions; the argument that the difference has one critical point (the collinearity of x and the two origins, the triangle inequality) and the margins are own (A.7). ICH (Xin, Wang, *Improving Chen and Han's algorithm on the discrete geodesics problem*, ACM TOG 28(4), 2009) and VTP (Qin et al., ACM TOG 35(4), 2016) were not read and not used: A.7 records the measurement that on the saddle family nearly every window alive at the end is the minimum somewhere on its edge, so a filter that removes only dominated windows cannot reduce the final count |
 
+## Second attempt with proven bounds (`PolyhedralGeodesicDistance.SecondAttempt`, #3387)
+
+| Part | Source |
+|---|---|
+| The candidate (`mesh_ops/PolyhedralGeodesicMmp.cs`): interval lists on the edges in about 106 bits | Ported and changed: D. Kirsanov, *Exact geodesic for triangular meshes*, MIT License, Copyright (C) 2008 Danil Kirsanov, files `geodesic_algorithm_exact.h` and `geodesic_algorithm_exact_elements.h` as distributed with [pygeodesic 0.1.11](https://github.com/mhogg/pygeodesic) (notice in the file and in `THIRD-PARTY-NOTICES.txt`); method: MMP 1987, Surazhsky et al. 2005 |
+| The two bounds that prove it (`mesh_ops/PolyhedralGeodesicCheck.cs`), the closed form of the largest violation in a triangle | own ([GEODESICS.md A.13](../design/GEODESICS.md#a13-a-second-attempt-with-proven-bounds-3387)); two web searches on 2026-12-22 found no earlier description of such a check for polyhedral distances |
+
 ## Intrinsic triangulations and geodesics (`IntrinsicTriangulation`, `VectorHeatMethod`, `MeshGeodesicDistance`)
 
 Implemented from the papers, no code taken over (geometry-central, MIT, was not used as a source).
@@ -61,6 +68,7 @@ Implemented from the papers, no code taken over (geometry-central, MIT, was not 
 | Vector heat method: connection Laplacian, parallel transport, scalar extension, log map | N. Sharp, Y. Soliman, K. Crane, [*The Vector Heat Method*](https://arxiv.org/abs/1805.09170), ACM TOG 2019 (§7.3 and Fig. 13 motivate the parallel-transport oracle) |
 | Geodesic paths and loops by edge flips (`MeshGeodesicPath`): FlipOut on the wedge where the path turns by less than pi, the outer arc as the new path, smallest angle first; waypoints | N. Sharp, K. Crane, *You Can Find Geodesic Paths in Triangle Meshes by Just Flipping Edges*, ACM TOG (SIGGRAPH Asia) 2020 (geometry-central, MIT, has an implementation; not used as a source) |
 | Geodesic Bezier curves (`MeshGeodesicBezier`): de Casteljau's algorithm with the linear interpolation of two points replaced by the point at the same fraction of the geodesic between them, evaluated at given parameters; the geodesics by FlipOut (above), the interpolated points inserted as vertices into one shared `IntrinsicTriangulation` by edge splits. Implemented from the papers; no code ported | M. Morera, P. Carvalho, L. Velho, *Modeling on Triangulations with Geodesic Curves*, The Visual Computer 24, 2008 (geodesic de Casteljau); N. Sharp, K. Crane, *You Can Find Geodesic Paths in Triangle Meshes by Just Flipping Edges*, ACM TOG 2020 (geodesic Bezier curves from FlipOut; their reference implementation, geometry-central, MIT, was not read) |
+| Reuse of the `IntrinsicTriangulation` across `MeshGeodesicPath` queries (`#3107`, `#2970`): the flips of a query are recorded in a LIFO undo log (opt-in value struct) and undone lazily at the start of the next query on an unchanged mesh | own design (a standard undo log of edge flips; the PR names no source); recorded by the sources audit of 2026-12-21 |
 | Log map direction from the gradient of half the squared distance against the transported reference vector | Gauss lemma (eg M. do Carmo, *Riemannian Geometry*, 1992, ch. 3); own derivation, replaces the paper's diffused radial field, which is biased by the shape of the source's one-ring |
 | Heat flow far beyond the double range: the Cholesky substitutions of an M-matrix only add non-negative terms, so they run unchanged on logarithms (`SparseCholesky.SolveLog`) | Own derivation (sign pattern of the Cholesky factor of an M-matrix, eg R. A. Horn, C. R. Johnson, *Topics in Matrix Analysis*, 1991, ch. 2.5) |
 | Kahan's stable formula for the triangle area from its sides | W. Kahan, *Miscalculating Area and Angles of a Needle-like Triangle*, 2014 |

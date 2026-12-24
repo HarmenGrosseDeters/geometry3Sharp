@@ -51,13 +51,14 @@ namespace LigniteDesktop
         public double TotalMs, MaxChunkMs;
         public bool Clean => ChunksFailed == 0;
 
-        public string Summary()
+        /// <param name="zReference"> the heights of the bands are given relative to this height </param>
+        public string Summary(double zReference = 0.0)
         {
             var sb = new StringBuilder();
             var ci = CultureInfo.InvariantCulture;
             sb.Append(string.Format(ci, "over-excavation {0:F1} m3 (plan stays, survey gone), under-excavation {1:F1} m3 (survey above plan); {2} chunks computed, {3} skipped (plan = ground), {4} failed; {5:F1} s, slowest chunk {6:F2} s", OverM3, UnderM3, ChunksComputed, ChunksSkipped, ChunksFailed, TotalMs / 1000.0, MaxChunkMs / 1000.0));
             if (ChunksFailed > 0) sb.Append(string.Format(ci, "\n  NOTE: {0} failed chunks are counted at their prism-reference value (exact, no Boolean), not in the bands", ChunksFailed));
-            foreach (var b in Bands) sb.Append(string.Format(ci, "\n  {0}: z {1:F1}..{2:F1}: over {3:F1}, under {4:F1} m3", b.Name, b.ZLo, b.ZHi, b.OverM3, b.UnderM3));
+            foreach (var b in Bands) sb.Append(string.Format(ci, "\n  {0}: z {1:F1}..{2:F1}: over {3:F1}, under {4:F1} m3", b.Name, b.ZLo - zReference, b.ZHi - zReference, b.OverM3, b.UnderM3));
             return sb.ToString();
         }
     }
@@ -181,7 +182,19 @@ namespace LigniteDesktop
             }
             string id = $"chunk_{r.Cx}_{r.Cy}";
             Obj(id + "_mined.obj", mined); Obj(id + "_plan.obj", plan);
-            System.IO.File.WriteAllText(System.IO.Path.Combine(dir, id + ".txt"), $"chunk ({r.Cx},{r.Cy}), frame: world metres, sample column origin ({x0},{y0}) = x {x0 + 0.5}, y {y0 + 0.5}\nfailure: {why}\nops: plan minus mined, then mined minus plan, ExactMeshBoolean default options\n");
+            System.IO.File.WriteAllText(System.IO.Path.Combine(dir, id + ".txt"), $"chunk ({r.Cx},{r.Cy}), frame: world metres, sample column origin ({x0},{y0}) = x {x0 + 0.5}, y {y0 + 0.5}\nfailure: {why}\nops: plan minus mined, then mined minus plan, ExactMeshBoolean with RoundingMaxDisplacement = {RoundingDisplacement.ToString("R", CultureInfo.InvariantCulture)}\n");
+        }
+
+        // the displacement bound of the rounding repair, relative to the solid's diagonal: ten times tighter than the library's default 1e-5. The default lets the repair contract an
+        // edge of 4.5e-5 m, which moved one chunk's volume by 6.0e-4 m3, more than the volume identity (1e-6 relative) allows; the exact result needs about 1e-9 m there (#2978)
+        internal const double RoundingDisplacement = 1e-6;
+
+        // the booleans of the survey, the whole difference and the slab of a band: both with the survey's bound and the conflict search
+        static ExactMeshBoolean Boolean(DMesh3 a, DMesh3 b, ExactMeshBoolean.Operations operation, Action<ExactMeshBoolean> configure)
+        {
+            var op = new ExactMeshBoolean(a, b, operation) { RoundingMaxDisplacement = RoundingDisplacement, RoundingConflictSearch = true };     // (a result that is not clean fails the chunk, #2978)
+            configure?.Invoke(op);
+            return op;
         }
 
         // a minus b as a clean closed solid; its volume (about a local origin) in total and per band
@@ -189,8 +202,7 @@ namespace LigniteDesktop
             int x0, int x1, int y0, int y1, double zMin, out double volume, double[] perBand, ref int contacts)
         {
             volume = 0;
-            var op = new ExactMeshBoolean(a, new DMesh3(b), ExactMeshBoolean.Operations.Difference);
-            configure?.Invoke(op);
+            ExactMeshBoolean op = Boolean(a, new DMesh3(b), ExactMeshBoolean.Operations.Difference, configure);
             if (!op.Compute() || op.Result == null) return $"boolean {op.Status}: {op.Error}";
             DMesh3 res = op.Result;
             if (res.TriangleCount == 0) return "";
@@ -205,8 +217,7 @@ namespace LigniteDesktop
             for (int k = 0; k < bands.Count; ++k) {
                 var (name, lo, hi) = bands[k];
                 DMesh3 slab = Slab(x0 - 1.0, x1 + 2.0, y0 - 1.0, y1 + 2.0, Math.Max(lo, zMin - 10.0), Math.Min(hi, 1e5));
-                var iop = new ExactMeshBoolean(res, slab, ExactMeshBoolean.Operations.Intersection);
-                configure?.Invoke(iop);
+                ExactMeshBoolean iop = Boolean(res, slab, ExactMeshBoolean.Operations.Intersection, configure);
                 if (!iop.Compute() || iop.Result == null) return $"slab {name}: boolean {iop.Status}: {iop.Error}";
                 if (iop.Result.TriangleCount == 0) continue;
                 string w2 = CleanReason(iop);

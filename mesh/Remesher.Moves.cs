@@ -45,7 +45,8 @@ namespace g3 {
             return qNew < MinTriangleQuality && qNew < qOld;
         }
 
-        // moving vID to newPos turns one of its flat triangles into one facing against ring
+        // moving vID to newPos turns one of its flat triangles into one facing against ring. With SeparateSweeps also if it stays flat but faced the way of
+        // ring before (#3395: beside a long fixed edge such triangles turned over and overlapped the next ones)
         bool folds_flat_triangle(int vID, Vector3d newPos, ref Vector3d ring)
         {
             foreach (int tid in mesh.VtxTrianglesItr(vID)) {
@@ -53,8 +54,9 @@ namespace g3 {
                 Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
                 if (TriangleQuality(ref a, ref b, ref c) >= DegenerateFlipQuality)
                     continue;
+                bool faced = SeparateSweeps && (b - a).Cross(c - a).Dot(ring) > 0;
                 if (t.a == vID) a = newPos; else if (t.b == vID) b = newPos; else c = newPos;
-                if (TriangleQuality(ref a, ref b, ref c) < DegenerateFlipQuality)
+                if (!faced && TriangleQuality(ref a, ref b, ref c) < DegenerateFlipQuality)
                     continue;       // still flat: not worse
                 if (!((b - a).Cross(c - a).Dot(ring) > 0))
                     return true;
@@ -132,15 +134,7 @@ namespace g3 {
 
 
 		protected virtual void FullSmoothPass_InPlace(bool bParallel) {
-            Func<DMesh3, int, double, Vector3d> smoothFunc = MeshUtil.UniformSmooth;
-            if (CustomSmoothF != null) {
-                smoothFunc = CustomSmoothF;
-            } else {
-                if (SmoothType == SmoothTypes.MeanValue)
-                    smoothFunc = MeshUtil.MeanValueSmooth;
-                else if (SmoothType == SmoothTypes.Cotan)
-                    smoothFunc = MeshUtil.CotanSmooth;
-            }
+            Func<DMesh3, int, double, Vector3d> smoothFunc = smoothing_function();
 
             Action<int> smooth = (vID) => {
                 bool bModified = false;
@@ -164,15 +158,7 @@ namespace g3 {
         {
             InitializeVertexBufferForPass();
 
-            Func<DMesh3, int, double, Vector3d> smoothFunc = MeshUtil.UniformSmooth;
-            if (CustomSmoothF != null) {
-                smoothFunc = CustomSmoothF;
-            } else {
-                if (SmoothType == SmoothTypes.MeanValue)
-                    smoothFunc = MeshUtil.MeanValueSmooth;
-                else if (SmoothType == SmoothTypes.Cotan)
-                    smoothFunc = MeshUtil.CotanSmooth;
-            }
+            Func<DMesh3, int, double, Vector3d> smoothFunc = smoothing_function();
 
             Action<int> smooth = (vID) => {
                 bool bModified = false;
@@ -190,6 +176,7 @@ namespace g3 {
                     smooth(vID);
             }
 
+            remember_before_smoothing();
             ApplyVertexBuffer(bParallel);
         }
 
@@ -203,7 +190,7 @@ namespace g3 {
         // MinTriangleQuality: each buffered move was checked against the old positions of its neighbours, but neighbours
         // move together: revert the moves of every (not flat) triangle that the buffered positions flip, until none
         // does. In triangle id order, so the result does not depend on the thread timing.
-        void revert_flipping_moves()
+        internal void revert_flipping_moves()
         {
             bool changed = true;
             while (changed) {
@@ -216,9 +203,12 @@ namespace g3 {
                     Vector3d na = vModifiedV[t.a] ? vBufferV[t.a] : a, nb = vModifiedV[t.b] ? vBufferV[t.b] : b, nc = vModifiedV[t.c] ? vBufferV[t.c] : c;
                     Vector3d n0 = (b - a).Cross(c - a);
                     if (TriangleQuality(ref a, ref b, ref c) < DegenerateFlipQuality) {
-                        // flat before: if it does not stay flat, it must face the way its (not flat) neighbours did
-                        if (TriangleQuality(ref na, ref nb, ref nc) < DegenerateFlipQuality)
+                        // flat before: if it does not stay flat, it must face the way its (not flat) neighbours did; with SeparateSweeps also if it
+                        // stays flat, but faced that way before (see folds_flat_triangle)
+                        bool staysFlat = TriangleQuality(ref na, ref nb, ref nc) < DegenerateFlipQuality;
+                        if (staysFlat && !SeparateSweeps)
                             continue;
+                        Vector3d own = n0;
                         n0 = Vector3d.Zero;
                         Index3i nbrs = mesh.GetTriNeighbourTris(tid);
                         for (int k = 0; k < 3; ++k) {
@@ -228,6 +218,8 @@ namespace g3 {
                             if (TriangleQuality(ref p, ref q, ref r) >= DegenerateFlipQuality)
                                 n0 += (q - p).Cross(r - p);
                         }
+                        if (staysFlat && !(own.Dot(n0) > 0))
+                            continue;
                     }
                     // (only a flip is reverted here: a sliver that the moves together leave, each passed alone, is a known gap of issue #2303,
                     // rare: 7.4e-5 of the moves of a procedural case, 0 of 3000 random trials; reverting it as well made 1043471 worse, see the issue)
@@ -241,6 +233,50 @@ namespace g3 {
                     changed = true;
                 }
             }
+        }
+
+        // PreventSelfIntersections: smoothing and projection are two checked passes. A smoothing step inwards was accepted and the
+        // projection back was refused next to another sheet, pass after pass, so thin double sheets shrank (issue #3329). A vertex
+        // whose projection is refused goes back to its position before the smoothing (that move is checked as any other).
+        // Null outside the span from a smoothing pass to the projection pass of the same iteration
+        private protected Dictionary<int, Vector3d> beforeSmoothing;
+
+        // called with the smoothing moves in the buffer, before they are applied
+        private protected void remember_before_smoothing()
+        {
+            if (!PreventSelfIntersections || target == null || ProjectionMode != TargetProjectionMode.AfterRefinement)
+                return;
+            beforeSmoothing = new Dictionary<int, Vector3d>();
+            foreach (int vid in mesh.VertexIndices())
+                if (vModifiedV[vid])
+                    beforeSmoothing[vid] = mesh.GetVertex(vid);
+        }
+
+        // ApplyVertexBuffer for the projection moves in the buffer, then the way back for the refused ones
+        private protected void apply_projection_buffer(bool bParallel)
+        {
+            if (beforeSmoothing == null) {
+                ApplyVertexBuffer(bParallel);
+                return;
+            }
+            // (only projections that are not rounding noise next to the smoothing step: a tangential step on a flat face
+            // projects back to itself up to the last bits, which depend on the frame)
+            var tried = new List<int>();
+            foreach (int vid in mesh.VertexIndices())
+                if (vModifiedV[vid] && beforeSmoothing.TryGetValue(vid, out Vector3d was)
+                        && (vBufferV[vid] - mesh.GetVertex(vid)).LengthSquared > 1e-12 * (mesh.GetVertex(vid) - was).LengthSquared)
+                    tried.Add(vid);
+            ApplyVertexBuffer(bParallel);
+            tried.RemoveAll(vid => vModifiedV[vid]);        // (the ones ApplyVertexBuffer reverted stay)
+            if (tried.Count > 0) {
+                InitializeVertexBufferForPass();
+                foreach (int vid in tried) {
+                    vModifiedV[vid] = true;
+                    vBufferV[vid] = beforeSmoothing[vid];
+                }
+                ApplyVertexBuffer(bParallel);
+            }
+            beforeSmoothing = null;
         }
 
         protected virtual void InitializeVertexBufferForPass()
@@ -291,6 +327,13 @@ namespace g3 {
 
 
 
+        // farther from its curve than rounding (the threshold is relative to the edge length)
+        bool off_its_curve(int vID, IProjectionTarget curve)
+        {
+            Vector3d p = Mesh.GetVertex(vID);
+            return (curve.Project(p, vID) - p).LengthSquared > 1e-6 * MaxEdgeLength * MaxEdgeLength;
+        }
+
         /// <summary>
         /// This computes smoothed positions w/ proper constraints/etc.
         /// Does not modify mesh.
@@ -337,6 +380,18 @@ namespace g3 {
 
             // (MinTriangleQuality: flips and quality; PreventNormalFlips alone: flips only)
             if ((MinTriangleQuality > 0 || PreventNormalFlips) && move_degrades(vID, vSmoothed, flipsOnly: !(MinTriangleQuality > 0))) {
+                // PreventSelfIntersections: a vertex that a split left off its constraint curve (the guard refused its projection) only
+                // gets back by this move. A part of the step, as a projection takes it (issue #3329)
+                if (PreventSelfIntersections && vConstraint.Target != null && off_its_curve(vID, vConstraint.Target)) {
+                    Vector3d cur = Mesh.GetVertex(vID);
+                    for (double step = 0.5; step >= 0.125; step *= 0.5) {
+                        Vector3d part = Vector3d.Lerp(cur, vSmoothed, step);
+                        if (!move_degrades(vID, part, flipsOnly: !(MinTriangleQuality > 0))) {
+                            bModified = true;
+                            return part;
+                        }
+                    }
+                }
                 OnVertexMoveRejected(vID);
                 return Mesh.GetVertex(vID);
             }
@@ -375,7 +430,7 @@ namespace g3 {
                 else
                     foreach (int vid in project_vertices())
                         projectBuffered(vid);
-                ApplyVertexBuffer(EnableParallelProjection);
+                apply_projection_buffer(EnableParallelProjection);
                 return;
             }
             Action<int> project = (vID) => {

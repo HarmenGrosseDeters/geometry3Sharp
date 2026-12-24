@@ -39,7 +39,7 @@ namespace g3cli
                     "(connected component); the file refs are marker + 1 and region + 1 (0 = unmarked). An input with an enclosed cavity fails with tet_status cavity_input unless fill_enclosed_cavities. Result: tet_status (success, or " +
                     "point_limit_reached: a valid mesh, less refined (max_steiner_points or the work bound of the refinement), with a warning), counts, 'valid' (exact check), quality statistics and 'targets' " +
                     "(the min_dihedral and max_radius_edge targets checked on the output: counts and 'met' flags, not a proof), the marker distances " +
-                    "(boundary centroid to nearest input triangle; with --deviation also the Hausdorff distance). Other statuses fail with operation_failed " +
+                    "(boundary centroid to nearest input triangle; with --deviation also the Hausdorff distance), and 'fidelity' (volume_drift against the input's signed volume, e.g. 0.41 for 41 % more, null for an open input, and the largest vertex distances both ways; success does not bound them). Other statuses fail with operation_failed " +
                     "and wrap_status or tet_status; nothing is written then.",
             };
             c.Params.Add(Input());
@@ -57,6 +57,7 @@ namespace g3cli
             c.Params.Add(new Param("boundary_follows_size", ParamType.Boolean, "opt-in boundary sizing: with target_edge_length or curvature_sizing_factor, re-wraps with a graded local alpha so boundary triangles match interior size (default false)") { Default = false });
             c.Params.Add(new Param("max_steiner_points", ParamType.Integer, "stop refining after this many inserted points (status point_limit_reached; library default 2000000; the library's work bound of the refinement gives the same status)"));
             c.Params.Add(new Param("fill_enclosed_cavities", ParamType.Boolean, "an input with an enclosed cavity (a closed inward shell inside an outward one: a hollow solid) fails with tet_status cavity_input by default, as the tets would fill the cavity; true meshes it with the cavity filled (the solid of the outer shell)") { Default = false });
+            c.Params.Add(new Param("max_volume_error", ParamType.Number, "largest volume error against the input as a fraction (0.05 = 5 %, the library default; 0 = no limit). Above it three finer wraps are tried (about 6 and 23 times the tets). If none is below it, the best one is written with tet_status input_not_followed and a warning; with this option given the command fails instead and writes nothing"));
             c.Params.Add(new Param("improve", ParamType.Boolean, "flips, smoothing, splits and contractions after the refinement (library default true)"));
             c.Params.Add(new Param("markers", ParamType.Boolean, "compute the boundary markers and region ids and write them as refs (false: every ref is 0)") { Default = true });
             c.Params.Add(Deviation());
@@ -84,6 +85,12 @@ namespace g3cli
                     if (n < 1 || n > 2000000)
                         throw new CommandException(ResultCodes.InvalidArguments, "'max_steiner_points' must be in 1..2000000 (the library default)");
                     tm.MaxSteinerPoints = n;
+                }
+                if (args.Has("max_volume_error")) {
+                    double v = args.Number("max_volume_error");
+                    if (!(v >= 0 && v <= 10))
+                        throw new CommandException(ResultCodes.InvalidArguments, "'max_volume_error' must be in [0, 10] (0.05 = 5 %, 0 = no limit)");
+                    tm.MaxVolumeError = v; if (v == 0) tm.RequireSameTopology = false;       // (the first try as it is)
                 }
                 if (args.Has("improve")) tm.Improve = args.Bool("improve");
                 tm.FillEnclosedCavities = args.Bool("fill_enclosed_cavities");
@@ -129,7 +136,8 @@ namespace g3cli
                     : new JsonObject() { ["tet_status"] = tetStatus, ["wrap_status"] = wrapStatus };
                 if (tm.Status == MeshTetrahedralization.TetStatus.WrapFailed && tm.WrapStatus == MeshAlphaWrap.WrapStatus.InvalidParameters)
                     throw new CommandException(ResultCodes.InvalidArguments, "tet mesh: the alpha wrap has invalid parameters" + (tm.Wrap?.Error != null ? ": " + tm.Wrap.Error : ""), failure);
-                bool usable = tm.Status == MeshTetrahedralization.TetStatus.Success || tm.Status == MeshTetrahedralization.TetStatus.PointLimitReached;
+                bool usable = tm.Status == MeshTetrahedralization.TetStatus.Success || tm.Status == MeshTetrahedralization.TetStatus.PointLimitReached
+                    || (tm.Status == MeshTetrahedralization.TetStatus.InputNotFollowed && !args.Has("max_volume_error"));
                 if (!usable || tm.Result == null || tm.Result.Tets.Count == 0)
                     throw new CommandException(ResultCodes.OperationFailed, "tet mesh failed: " + tetStatus + (tm.Status == MeshTetrahedralization.TetStatus.WrapFailed ? " (" + wrapStatus + ")" : "")
                         + (tm.Error != null ? ": " + tm.Error.Replace("(FillEnclosedCavities)", "(--fill-enclosed-cavities)") : ""), failure);
@@ -212,6 +220,22 @@ namespace g3cli
                 if (args.Bool("deviation"))
                     dev["hausdorff"] = Hausdorff(input, boundary);
                 o["deviation"] = dev;
+                TetMeshFidelity fid = tm.Fidelity;
+                o["fidelity"] = new JsonObject() {
+                    ["volume_drift"] = Val(fid.VolumeDrift),
+                    ["max_boundary_vertex_to_input"] = Val(fid.MaxBoundaryVertexToInput),
+                    ["max_input_vertex_to_boundary"] = Val(fid.MaxInputVertexToBoundary),
+                };
+                if (double.IsNaN(fid.VolumeError) && !tm.FillEnclosedCavities) fid.Judge(t, input);       // (--max-volume-error 0)
+                if (fid.VolumeError > 0.05)
+                    warnings.Add(FormattableString.Invariant($"the tets do not follow the input: the volume is off by {100 * fid.VolumeError:0.#} % (a finer wrap: --relative-alpha and --relative-offset)"));
+                if (fid.SurfaceDistance > 0.02 * diagonal)
+                    warnings.Add(FormattableString.Invariant($"the tets do not follow the input everywhere: the surfaces are up to {100 * fid.SurfaceDistance / diagonal:0.#} % of the diagonal apart, eg a filled pocket"));
+                if (fid.Topology == TetMeshFidelity.TopologyResult.Different)
+                    warnings.Add("a through hole of the input is filled, separate parts are joined or a narrow gap is bridged in places");
+                o["fidelity"]["volume_error"] = Val(fid.VolumeError);
+                o["fidelity"]["surface_distance"] = Val(fid.SurfaceDistance);
+                o["fidelity"]["topology"] = ToSnake(fid.Topology.ToString());
                 o["input_mesh"] = MeshReport.Metrics(input, false);
                 o["boundary_mesh"] = MeshReport.Metrics(boundary, args.Bool("self_intersections"));
                 o["warnings"] = Warnings(warnings);

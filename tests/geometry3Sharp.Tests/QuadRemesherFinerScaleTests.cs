@@ -17,7 +17,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 BoxCyl200()
         {
             DMesh3 m = QuadBooleanScenarioShapes.Shape("box-cyl");
-            new Reducer(m).ReduceToTriangleCount(200);
+            new Reducer(m) { MinCollapseTriangleAreaRelative = 0 }.ReduceToTriangleCount(200);
             return m;
         }
 
@@ -25,7 +25,7 @@ namespace geometry3Sharp.Tests
 
         static QuadRemesher Run(DMesh3 m, double edge, bool finer, bool parallel = true)
         {
-            var q = new QuadRemesher(m) { TargetEdgeLength = edge, RetryFinerScales = finer, Parallel = parallel };
+            var q = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, RemeshedCopyKeepsWalls = false, TargetEdgeLength = edge, RetryFinerScales = finer, Parallel = parallel };
             q.Compute();
             return q;
         }
@@ -169,7 +169,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1.0, Run(patch, edge, finer: true).FinerScale);
             var cf = new CrossField(m);
             Assert.Equal(CrossFieldStatus.Success, cf.Compute());
-            var q = new QuadRemesher(m) { Field = cf, TargetEdgeLength = edge, RetryFinerScales = true };
+            var q = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, RemeshedCopyKeepsWalls = false, Field = cf, TargetEdgeLength = edge, RetryFinerScales = true };
             q.Compute();
             Assert.Equal(1.0, q.FinerScale);
             Assert.NotEqual(QuadRemeshStatus.Success, q.Status);

@@ -42,6 +42,21 @@ namespace g3
         }
 
 
+        // true if every edge of the loop is a boundary edge that runs against the loop direction. (A loop on an
+        // inconsistently oriented boundary, with edges in both directions, is stitched as before.)
+        bool IsReversedBoundaryLoop()
+        {
+            int NV = Loop.Vertices.Length;
+            for (int i = 0; i < NV; ++i) {
+                int a = Loop.Vertices[i], b = Loop.Vertices[(i + 1) % NV];
+                int eid = Mesh.FindEdge(a, b);
+                if (eid == DMesh3.InvalidID || Mesh.IsBoundaryEdge(eid) == false || Mesh.GetOrientedBoundaryEdgeV(eid).a != b)
+                    return false;
+            }
+            return NV > 0;
+        }
+
+
         public virtual bool Extrude(int group_id = -1)
         {
             NewTriangles = null;
@@ -55,6 +70,10 @@ namespace g3
                 throw new ArgumentNullException(nameof(PositionF));
 
             int NV = Loop.Vertices.Length;
+
+            // a loop given entirely against the boundary orientation would be stitched with flipped triangles
+            if (IsReversedBoundaryLoop())
+                return false;
 
             // compute offset positions first so an invalid vertex or throwing PositionF leaves Mesh unmodified
             Vector3d[] newPositions = new Vector3d[NV];

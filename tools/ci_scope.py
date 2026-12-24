@@ -16,6 +16,7 @@ Prints key=value lines for $GITHUB_OUTPUT:
     reader_fuzz=true|false, mesh_fuzz=true|false   the unit tests of tools/ReaderFuzzPilot / tools/MeshFuzzPilot run on a PR
     clipper2=true|false   the Clipper2 test step, pack and package smoke test run on a PR (addons/geometry3Sharp.Clipper2/**, tests/geometry3Sharp.Clipper2.Tests/**)
     mesher2d=true|false   the acceptance gates of the 2D mesher run on a PR (its sources, benchmarks/Meshing2Benchmark/**)
+    printprep=true|false  the tests of the print preparation demo run on a PR (demos/PrintPrep/** and the operations it chains)
                           (a scheduled master batch, workflow_dispatch and tags run all of them: ci.yml)
     ps1=true|false        the benchmark checks of the net48 job run: the reporting regression (benchmarks/MeshRepairBenchmark changed) and
                           the net48 / net10.0 smoke run of benchmarks/net48-compare (that directory or one of its three benchmarks changed)
@@ -34,8 +35,8 @@ library and the test projects of the job `netstandard` are not selected.
 With --platform (the job `windows-net10` of the full stage, owner 2026-11-27) it prints filter=<dotnet test filter>: the --quick
 selection of the changed paths on stdin (none for a run that is not a PR) plus the fixed set PLATFORM_PREFIXES.
 
-With --net48 a|b|pr (the job `netstandard` of the full stage, owner 2026-12-03) it prints filter=<dotnet test filter>: shards a
-and b of the full net48 suite (master, schedule, dispatch, tags; exact complements), or for a pull request (`pr`) the --quick
+With --net48 a|b|c|pr (the job `netstandard` of the full stage, owner 2026-12-03) it prints filter=<dotnet test filter>: shards a,
+b and c of the full net48 suite (master, schedule, dispatch, tags; exact complements), or for a pull request (`pr`) the --quick
 selection of the changed paths on stdin plus the fixed set NET48_PLATFORM_PREFIXES.
 
 Usage:
@@ -62,6 +63,7 @@ SHARED = (
     "benchmarks/Meshing2Benchmark/MeshCommand.cs",
     "benchmarks/Meshing2Benchmark/golden/",
     "benchmarks/TerrainBenchmark/ClosestFields.cs",
+    "tools/QuadJudge/QuadJudge.cs",       # QuadJudgeTests (the judge of quad-reference.yml)
     "benchmarks/Shared/UvEvaluation.cs",   # UVAtlasEvaluationTests (the evaluation of a UV atlas)
     "benchmarks/ReducerRemesherBaseline/Harness.cs",
     "benchmarks/BooleanComparison/ContactTransforms.cs",       # ThingiContactTransformTests
@@ -86,6 +88,8 @@ SHARED = (
     "demos/LigniteDesktop/ManualExcavatorController.cs",   # compiled into the tests (ManualExcavatorTests)
     "demos/LigniteDesktop/MachineModelLoader.cs",   # compiled into the tests (MachineModelLoaderTests)
     "demos/LigniteDesktop/CopernicusDem.cs",   # compiled into the tests (CopernicusDemTests)
+    "demos/LigniteDesktop/NrwGroundwaterCalibration.cs",   # compiled into the tests (NrwGroundwaterCalibrationTests)
+    "demos/LigniteDesktop/SurfaceTextures.cs",   # compiled into the tests (LigniteSurfaceTexturesTests)
     "demos/LigniteDesktop/ConveyorNetwork.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/DgmGeoTiffImport.cs",   # compiled into the tests (DgmGeoTiffImportTests)
     "demos/LigniteDesktop/DgmTileStore.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
@@ -93,6 +97,7 @@ SHARED = (
     "demos/LigniteDesktop/CutBlockPlan.cs",   # compiled into the tests (CutBlockPlanTests)
     "demos/LigniteDesktop/SurveyReconciliation.cs",   # compiled into the tests (SurveyReconciliationTests)
     "demos/LigniteDesktop/GeologySurfaces.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
+    "demos/LigniteDesktop/LayeredTetMesher.cs",   # compiled into the tests (LigniteLayeredTetTests)
     "demos/LigniteDesktop/MachineAvailability.cs",   # compiled into the tests (LigniteFlowCausalityTests)
     "demos/LigniteDesktop/McpBridgeServer.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/MineTimeModel.cs",   # compiled into the tests (MineTimeModelTests, MinePlanTests, ConveyorSpreaderTests)
@@ -107,7 +112,17 @@ SHARED = (
     "demos/LigniteDesktop/SimPerfCensus.cs",   # compiled into the tests (LigniteThreadingArchitectureTests)
     "demos/LigniteDesktop/SliceOptimizer.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/PitDesign.cs",   # compiled into the tests (PitDesignTests)
+    "demos/LigniteDesktop/DesignSurface.cs",   # compiled into the tests (DesignSurfaceTests)
+    "demos/LigniteDesktop/CutToDesignPlanner.cs",   # compiled into the tests (DesignSurfaceTests)
+    "demos/LigniteDesktop/UltimatePitShell.cs",   # compiled into the tests (UltimatePitShellTests)
+    "demos/LigniteDesktop/PushbackScheduler.cs",   # compiled into the tests (PushbackSchedulerTests)
+    "demos/LigniteDesktop/MassHaulBalance.cs",   # compiled into the tests (MassHaulBalanceTests)
+    "demos/LigniteDesktop/CorridorAlignment.cs",   # compiled into the tests (CorridorAlignmentTests)
+    "demos/LigniteDesktop/GeologyPartition.cs",   # compiled into the tests (GeologyPartitionTests)
     "demos/LigniteDesktop/PitOffsetDesign.cs",   # compiled into the tests (PitOffsetDesignTests)
+    "demos/LigniteDesktop/SurfaceChangeRadar.cs",   # compiled into the tests (SurfaceChangeRadarTests)
+    "demos/LigniteDesktop/LigniteEvalScorecard.cs",   # compiled into the tests (LigniteEvalScorecardTests)
+    "demos/LigniteDesktop/EarthworksSlice.cs",   # compiled into the tests (EarthworksSliceTests)
     "demos/LigniteDesktop/ExtractionSequence.cs",   # compiled into the tests (PitDesignTests)
     "demos/LigniteDesktop/SimulationWorker.cs",   # compiled into the tests (ConveyorSpreaderTests)
     "demos/LigniteDesktop/SpreaderAgent.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
@@ -172,6 +187,12 @@ MESHER2D_PATHS = ("benchmarks/Meshing2Benchmark/", "comp_geom/ConstrainedDelauna
                   "comp_geom/DelaunayKernel2", "comp_geom/DelaunayMesh2.cs", "comp_geom/QualityMesh2", "comp_geom/TriangulationMesh2.cs",
                   "math/Exact", "math/AdaptivePredicates.cs")   # (the exact predicates the mesher decides with)
 
+# the print preparation demo (demos/PrintPrep, owner 2026-12-21): the demo and the operations its chain calls
+PRINTPREP_PATHS = ("demos/PrintPrep/", "addons/geometry3Sharp.Clipper2/", "mesh/Reducer", "mesh_ops/ExactMeshBoolean",
+                   "mesh_ops/SolidBooleanPipeline", "mesh_ops/MeshOffset", "mesh_ops/MeshRobustRepair", "mesh_ops/MeshPostRepairCleanup",
+                   "mesh_ops/MeshRepairOrientation", "mesh_ops/MeshRoundingRepair", "mesh_ops/MeshFidelityMetrics", "mesh_ops/MeshPlaneCut",
+                   "mesh_ops/MeshWallThickness", "mesh_ops/MeshAutoRepair", "mesh/MeshRefinerBase")
+
 
 def path_gates(paths):
     """{output: bool} of the path-gated steps for the changed paths; every gate is true when a gate file (ci.yml, this file) changed"""
@@ -182,6 +203,7 @@ def path_gates(paths):
         "mesh_fuzz": all_on or any(p.startswith(MESH_FUZZ_PATHS) for p in paths),
         "clipper2": all_on or any(p.startswith(CLIPPER2_PATHS) for p in paths),
         "mesher2d": all_on or any(p.startswith(MESHER2D_PATHS) for p in paths),
+        "printprep": all_on or any(p.startswith(PRINTPREP_PATHS) for p in paths),
     }
 
 
@@ -204,6 +226,11 @@ TEST_DIR = "tests/geometry3Sharp.Tests/"
 HARNESS = TEST_DIR + "Harness/"
 # more test files than this for one change: broad (the quick stage stays near 5 minutes)
 MAX_CLASSES = 30
+# a changed library file also picks the tests of the library files that use its types (2026-12-23, #3467: a change to PointCloudNormals
+# did not run PointCloudSurface's tests), one level deep, if at most this many library files use them; more than that is a core
+# type, whose indirect users are the full run's job
+MAX_LIBRARY_USERS = 10
+_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # a few fast classes over the core types, run for every library change (and alone for a broad one)
 SMOKE = ("DMesh3PropertyTests", "MeshEditOpsPropertyTests", "VectorIsFiniteTests", "Frame3dQueryTests",
          "PolygonSignedAreaTests", "MeshNormalsScaleTests",
@@ -271,6 +298,7 @@ def quick_tests(paths, root=ROOT, files=None):
         return texts[f]
 
     classes, notes, broad, library = set(), [], False, False
+    indirect, words = set(), {}
     for p in paths:
         if not affects_library_tests(p) and p not in READ_BY:
             continue
@@ -315,21 +343,67 @@ def quick_tests(paths, root=ROOT, files=None):
             notes.append(f"`{p}`: deleted, the build checks it")
             continue
         broad |= _users(p, text, files, classes, notes)
+        _indirect_users(p, root, text, files, words, indirect, notes)
     if library:
         classes |= set(SMOKE)
     # classes in files without a namespace have the FullyQualifiedName `C.M` (no leading dot): quick_filter matches them by `C.`
+    indirect -= classes
+    classes |= indirect
     in_global = {c for f in files if not _NAMESPACE.search(text(f)) for c in test_classes_of(text(f))} & classes if classes else set()
-    return {"classes": sorted(classes), "broad": broad, "notes": notes, "global": sorted(in_global)}
+    return {"classes": sorted(classes), "broad": broad, "notes": notes, "global": sorted(in_global), "indirect": sorted(indirect)}
+
+
+def library_files(root):
+    """repository-relative paths of the .cs files of the library"""
+    out = []
+    for d, dirs, names in os.walk(root):
+        rel = os.path.relpath(d, root).replace(os.sep, "/")
+        prefix = "" if rel == "." else rel + "/"
+        dirs[:] = [x for x in dirs if x not in ("bin", "obj") and not x.startswith(".")
+                   and not (prefix == "" and x + "/" in TOOL_DIRS + ("tests/", "addons/"))]
+        out += [prefix + n for n in names if n.endswith(".cs")]
+    return sorted(out)
+
+
+def _own_types(path, text):
+    """the file's own types: those whose names the file name starts with or that start with it (MeshRoundingRepairIncremental.cs:
+    partial class MeshRoundingRepair), else every type it declares; nested helpers (Before, Ghost, ...) would match far too much"""
+    stem = os.path.basename(path)[:-len(".cs")].split(".")[0]
+    declared = [t for t in declared_types(text(path)) if len(t) > 3]
+    return [t for t in declared if stem.startswith(t) or t.startswith(stem)] or declared
+
+
+def _indirect_users(path, root, text, files, words, indirect, notes):
+    """adds to `indirect` the own tests of the library files that use a type of `path`: the test classes named after their types,
+    or, where there is none, those of the test files that name them (at most MAX_CLASSES files)"""
+    types = set(_own_types(path, text))
+    if not types:
+        return
+    if not words:
+        for f in library_files(root):
+            # (a type named in a comment only is not a use)
+            words[f] = set(_WORD.findall(re.sub(r"//.*", "", text(f))))
+    users = [f for f, w in words.items() if f != path and not types.isdisjoint(w) and types.isdisjoint(_own_types(f, text))]
+    if len(users) > MAX_LIBRARY_USERS:
+        notes.append(f"`{path}`: {len(users)} library files use its types; the tests of those are left to the full run")
+        return
+    for user in users:
+        own = _own_types(user, text)
+        if not own:
+            continue
+        named = {c for f in files for c in test_classes_of(text(f)) if c.startswith(tuple(own))}
+        if not named:
+            word = re.compile(r"\b(?:" + "|".join(map(re.escape, own)) + r")\b")
+            naming = [f for f in files if word.search(text(f))]
+            if len(naming) <= MAX_CLASSES:
+                named = {c for f in naming for c in test_classes_of(text(f))}
+        indirect.update(named)
 
 
 def _users(path, text, files, classes, notes):
     """adds the test classes of the files that name a type `path` declares; True if they are too many (broad): then only the
     classes whose names start with such a type are added"""
-    # the file's own types: those whose names the file name starts with or that start with it (MeshRoundingRepairIncremental.cs:
-    # partial class MeshRoundingRepair), else every type it declares; nested helpers (Before, Ghost, ...) would match far too much
-    stem = os.path.basename(path)[:-len(".cs")].split(".")[0]
-    declared = [t for t in declared_types(text(path)) if len(t) > 3]
-    types = [t for t in declared if stem.startswith(t) or t.startswith(stem)] or declared
+    types = _own_types(path, text)
     if not types:
         notes.append(f"`{path}`: declares no type")
         return False
@@ -374,23 +448,25 @@ PLATFORM_PREFIXES = ("Quad", "CrossField", "PureQuad", "QuadFixtureInput", "Core
 MAX_WINDOWS_FILTER_CHARS = 30000
 
 
-def _windows_terms(fixed, classes, in_global, tail):
-    """the fixed terms plus the class terms, or plus the smoke set when that filter would be too long for a Windows command line"""
-    terms = fixed + _class_terms(classes, in_global)
-    if len("(" + "|".join(terms) + ")&" + tail) > MAX_WINDOWS_FILTER_CHARS:
-        terms = fixed + _class_terms(SMOKE)
-    return terms
+def _windows_terms(fixed, classes, in_global, tail, indirect=()):
+    """the fixed terms plus the class terms; when that filter would be too long for a Windows command line, without the
+    classes of the indirect users, and if that is still too long, plus the smoke set only"""
+    for chosen in (classes, [c for c in classes if c not in set(indirect)]):
+        terms = fixed + _class_terms(chosen, in_global)
+        if len("(" + "|".join(terms) + ")&" + tail) <= MAX_WINDOWS_FILTER_CHARS:
+            return terms
+    return fixed + _class_terms(SMOKE)
 
 
-def platform_filter(classes=(), in_global=()):
+def platform_filter(classes=(), in_global=(), indirect=()):
     """the filter of the Windows net10.0 leg: the fixed platform-sensitive set, plus the classes of the quick selection; never empty"""
-    terms = _windows_terms([f"FullyQualifiedName~.{p}" for p in PLATFORM_PREFIXES], classes, in_global, QUICK_FILTER_TAIL)
+    terms = _windows_terms([f"FullyQualifiedName~.{p}" for p in PLATFORM_PREFIXES], classes, in_global, QUICK_FILTER_TAIL, indirect)
     return "(" + "|".join(terms) + ")&" + QUICK_FILTER_TAIL
 
 
 # --- the net48 job `netstandard` of ci.yml (owner 2026-12-03, 30-day cost audit; docs/qa/ci-and-gates.md 2.16). On master (batch),
-# schedule, workflow_dispatch and tags it runs the whole net48 suite in two shards with complementary filters (every test exactly
-# once): shard a is the classes below, shard b everything else. On a pull request it runs one job: the net48 build of the test
+# schedule, workflow_dispatch and tags it runs the whole net48 suite in three shards with complementary filters (every test exactly
+# once): shard a is the classes of NET48_SHARD_A, shard b those of NET48_SHARD_B (minus what also matches a), shard c everything else. On a pull request it runs one job: the net48 build of the test
 # project (the missing APIs of .NET Framework), the classes of the --quick selection (the PR's own and affected tests, where the
 # audit's real catches were) and the fixed set NET48_PLATFORM_PREFIXES.
 # Shard a: substrings of the FullyQualifiedName (2026-11-29 balance: summed net48 durations a about 7799 s, b about 7833 s; history
@@ -403,6 +479,12 @@ NET48_SHARD_A = (
     "DefectFreeReduceTests", "DMesh3PropertyTests", "AlphaWrapTargetTests", "ExactMeshBooleanTestsLocalFilter", "RobustnessSweepTests",
     "BooleanCertificateTests", "QuadRemesherSurfaceRepairRegressionTests", "TetRefinementWorkBoundTests", "ScenarioS1PrintPrepTests",
     "ExactBooleanCoverageRound2Tests",
+)
+# Shard b (2026-12-22, owner OK: the former shard b, everything but a, reached the 60-minute job timeout in 3 of 6 master batches):
+# substrings of the FullyQualifiedName, matched after a; dotnet test compares them ignoring case ("Tet" also takes PointTriangle).
+# Summed net48 durations of run 50989249526 (10558 s for the former b): b about 5294 s, c about 5264 s.
+NET48_SHARD_B = (
+    "Quad", "Exact", "Tet", "Reducer", "Remesher", "Rounding",
 )
 # The fixed platform set of the PR run: class-name prefixes (`.P` matches every class whose name starts with P, and so also test
 # methods named P*, eg the `Determinism_*` methods of other classes). Chosen from what
@@ -427,18 +509,21 @@ NET48_PLATFORM_PREFIXES = (
 NET48_FILTER_TAIL = "Category!=Nightly"
 
 
-def net48_filter(shard, classes=(), in_global=()):
-    """the dotnet test filter of a leg of the net48 job: shard `a` and `b` (complementary, the full suite) or `pr` (the platform set
+def net48_filter(shard, classes=(), in_global=(), indirect=()):
+    """the dotnet test filter of a leg of the net48 job: shard `a`, `b` and `c` (complementary, the full suite) or `pr` (the platform set
     plus the classes of the quick selection); without Nightly (ci.yml adds Category!=Slow outside the full tier)"""
     if shard == "a":
         terms = "(" + "|".join(f"FullyQualifiedName~{s}" for s in NET48_SHARD_A) + ")"
     elif shard == "b":
-        terms = "(" + "&".join(f"FullyQualifiedName!~{s}" for s in NET48_SHARD_A) + ")"
+        terms = ("(" + "|".join(f"FullyQualifiedName~{s}" for s in NET48_SHARD_B) + ")&("
+                 + "&".join(f"FullyQualifiedName!~{s}" for s in NET48_SHARD_A) + ")")
+    elif shard == "c":
+        terms = "(" + "&".join(f"FullyQualifiedName!~{s}" for s in NET48_SHARD_A + NET48_SHARD_B) + ")"
     elif shard == "pr":
         terms = "(" + "|".join(_windows_terms([f"FullyQualifiedName~.{p}" for p in NET48_PLATFORM_PREFIXES], classes, in_global,
-                                              NET48_FILTER_TAIL)) + ")"
+                                              NET48_FILTER_TAIL, indirect)) + ")"
     else:
-        raise ValueError(f"unknown net48 shard {shard!r} (a, b or pr)")
+        raise ValueError(f"unknown net48 shard {shard!r} (a, b, c or pr)")
     return terms + "&" + NET48_FILTER_TAIL
 
 
@@ -458,13 +543,16 @@ def net48_filter(shard, classes=(), in_global=()):
 # test wall + fixed steps, not on test time alone. Estimated sums now a 2307 s, b 1878 s, c 3201 s (the per-test durations of
 # the unsharded run 7526, scaled per old shard to the sums above), about 16.2 / 16.3 / 16.3 min per leg.
 LINUX_SHARD_A = (
-    "Terrain", "Tet", "Quality", "Triangle"
+    "Terrain", "Tet", "Quality", "Triangle", "Lignite"
 )
 # Rebalance 2026-12-14 (the CI time analysis): the benchmark and tool steps (5.7 min) left leg b for the job `linux-tools`, so leg b had room; the
 # Quad families (about 550 s of summed test time, the second heaviest group of leg c) moved from c to b: legs a / b / c were 12.1 / 14.5 / 14.4 min
 # (median wall of the legs, 12-08 to 12-14), estimated about 12.1 / 11.7 / 12.3 min. Re-measure from the trx (trx_durations.py --by-class).
+# Rebalance 2026-12-22 (owner OK): leg c's test step was 21.7 min against 9.9 (a) and 12.5 (b), medians of 19 full-ci runs, so the other two
+# waited for it. Lignite moved from c to a; MeshMitered, MeshRobust, Remesher and Reducer to b. Estimated 11.6 / 16.4 / 16.5 min (per-test means of
+# five full runs; leg a has about 5 min more of fixed steps than b and c, so the three jobs end together).
 LINUX_SHARD_B = (
-    "Meshing2", "Alpha", "Rounding", "Volume", "Boolean", "Quad"
+    "Meshing2", "Alpha", "Rounding", "Volume", "Boolean", "Quad", "MeshMitered", "MeshRobust", "Remesher", "Reducer"
 )
 LINUX_FILTER_TAIL = "Category!=Nightly"
 
@@ -648,7 +736,7 @@ def main(argv):
     if "--platform" in argv:
         # (a run that is not a PR has no changed list: stdin is empty, and the fixed set runs alone)
         result = quick_tests(sys.stdin.read().split("\n"))
-        print("filter=" + platform_filter(result["classes"], result["global"]))
+        print("filter=" + platform_filter(result["classes"], result["global"], result["indirect"]))
         if "--summary" in argv:
             with open(argv[argv.index("--summary") + 1], "a", encoding="utf-8") as f:
                 f.write("### Windows net10.0: the platform-sensitive set (" + ", ".join(f"`{p}*`" for p in PLATFORM_PREFIXES) + ") and the changed areas\n\n"
@@ -658,7 +746,7 @@ def main(argv):
         shard = argv[argv.index("--net48") + 1]
         # (shards a and b ignore stdin: the full suite; pr takes the changed paths like --quick)
         result = quick_tests(sys.stdin.read().split("\n")) if shard == "pr" else None
-        print("filter=" + (net48_filter(shard, result["classes"], result["global"]) if result else net48_filter(shard)))
+        print("filter=" + (net48_filter(shard, result["classes"], result["global"], result["indirect"]) if result else net48_filter(shard)))
         if "--summary" in argv:
             with open(argv[argv.index("--summary") + 1], "a", encoding="utf-8") as f:
                 if result:
