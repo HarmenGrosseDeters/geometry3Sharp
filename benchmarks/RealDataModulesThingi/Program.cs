@@ -60,6 +60,7 @@ static partial class Program
                 case "alphawrap_frame": AlphaFrame(mesh, diag, seed); break;
                 case "sweep": case "sweep_planes": Sweep(mesh, diag, seed, id); break;
                 case "convex": Convex(mesh); break;
+                case "reduce_parts": ReduceParts(mesh, diag); break;
                 default: Console.Error.WriteLine("unknown module"); return 1;
             }
             Emit(defects.Count > 0 ? "defects" : skipped ? "skipped" : refused != null ? "refused" : "ok");

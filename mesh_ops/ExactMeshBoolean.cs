@@ -583,6 +583,11 @@ namespace g3
         /// at most MaxLength times its area. A different order is still deterministic and 2^k scale invariant
         /// </summary>
         public int RoundingRetryOrders = 0;
+        // the same orders for the last run of a caller that has already been refused (MeshMiteredOffset, #2764): after a repair with every stage, the joint sample
+        // for degenerate triangles included, and with every stage in each of them. Not together with RoundingRetryOrders, which leaves that sample out
+        internal int RoundingLastOrders = 0;
+        // (there the number of degenerate triangles left says less: every order has the joint sample, which takes them one by one)
+        const int LastOrdersMostDegenerate = 20;
         /// <summary>
         /// SafeRounding's last resort for a crossing, or a contact the rounding made, that is left after everything else (MeshRoundingRepair.ConflictSearch,
         /// #2978: thin sheets of nearly coplanar inputs), and for a degenerate triangle left with it or (without RoundingRetryOrders) alone. It runs only where the result would not be rounding clean, so a clean result is the same with
@@ -593,6 +598,8 @@ namespace g3
         public bool? RoundingConflictSearch = null;
         // for tests (#2641): >= 0 sets MaxPasses of the first repair (a handicap, so that the first run ends with defects and the retry runs)
         internal int FirstRepairMaxPassesForTests = -1, RetryMaxPassesForTests = -1, RetryRunsForTests;
+        // (tests) the other orders of the last run that make no pass, one bit per number: so that a later one is the first clean one (#3697)
+        internal int LastOrdersWithoutPassForTests;
         internal double FirstRepairMaxDisplacementForTests = -1, RetryMaxDisplacementForTests = -1;
         // for tests (#2978): the orders of the retries as they ran, negative for a run with the conflict search; and the orders (bits 1..3) whose run without it counts as
         // one that left a crossing
@@ -1188,12 +1195,41 @@ namespace g3
                 PreserveTriangleGroups = PreserveTriangleGroups, TriangleWeights = TriangleWeights };
         }
 
+        // the other edit orders of the last run (RoundingLastOrders), side by side (#3697): each repairs its own copy of the exact result, and the first clean one in the order of
+        // their numbers is taken. None clean: Rounding and Result stay
+        void last_orders(DMesh3 beforeRepair, int orders)
+        {
+            MeshRoundingRepair failed = Rounding;
+            Func<int, MeshRoundingRepair> make = (k) => {
+                MeshRoundingRepair r = retry_repair(new DMesh3(beforeRepair, false, MeshComponents.VertexNormals), failed, k + 1, failed.ConflictSearch);
+                r.JointSampleLong = true;
+                if (RetryMaxPassesForTests >= 0)
+                    r.MaxPasses = RetryMaxPassesForTests;
+                if ((LastOrdersWithoutPassForTests >> (k + 1) & 1) != 0)
+                    r.MaxPasses = 0;
+                if (RetryMaxDisplacementForTests >= 0)
+                    r.MaxDisplacement = RetryMaxDisplacementForTests;
+                return r;
+            };
+            int index;
+            MeshRoundingRepair clean = MeshRoundingRepair.FirstClean(orders, make, Cancellation, out index);
+            for (int k = 1; k <= Math.Min(orders, index + 1); ++k) {
+                ++RetryRunsForTests;
+                RetryOrdersForTests.Add(k);
+            }
+            if (clean == null)
+                return;
+            Rounding = clean;
+            Result = clean.Mesh;
+            Counts["rounding_retries"] = index + 1;
+        }
+
         // #2641: a repair of the exact result before rounding with the settings of an earlier one and another edit order
         // a refusal the retry may try again: only 1 to 5 degenerate triangles are left, nothing intersects, no false contact, the effort limit was not hit
-        internal static bool retry_eligible(MeshRoundingRepair r)
+        internal static bool retry_eligible(MeshRoundingRepair r, int mostDegenerate = 5)
         {
             return r.IsClean == false && r.RemainingIntersections == 0 && r.RemainingFalseContacts == 0
-                && r.RemainingDegenerate >= 1 && r.RemainingDegenerate <= 5 && r.EvaluationLimitReached == false
+                && r.RemainingDegenerate >= 1 && r.RemainingDegenerate <= mostDegenerate && r.EvaluationLimitReached == false
                 && r.ScaleDisparity == 0 && r.ScaleNotFinite == false && r.OutsideRange == false;
         }
 
@@ -1639,7 +1675,8 @@ namespace g3
                 bool[] fixedV = resultFixed;
                 int[] pointId = resultPointId;
                 // (the exact result before the repair, for the retry: only kept with the option on)
-                DMesh3 beforeRepair = RoundingRetryOrders > 0 ? new DMesh3(Result, false, MeshComponents.VertexNormals) : null;
+                bool last = RoundingRetryOrders <= 0 && RoundingLastOrders > 0;
+                DMesh3 beforeRepair = RoundingRetryOrders > 0 || last ? new DMesh3(Result, false, MeshComponents.VertexNormals) : null;
                 Rounding = new MeshRoundingRepair(Result) {
                     SharedPositionsTouch = true, FixedVertexF = (v) => v < fixedV.Length && fixedV[v], FixedWhereCoarse = false,
                     RemoveMisplacedParts = true,
@@ -1655,7 +1692,8 @@ namespace g3
                     KeepWhenEmptied = inputs.Exists(m => MeshRoundingRepair.IsThinOrTiny(m, RoundingMaxDisplacement, 1e-12))
                 };
                 // (degenerate triangles alone are answered by the retries below, where they are asked for: such a call keeps its result)
-                Rounding.JointSampleDegenerateOnly = beforeRepair == null || RoundingRetryOrders <= 0;
+                Rounding.JointSampleDegenerateOnly = RoundingRetryOrders <= 0;
+                Rounding.JointSampleLong = last;
                 if (FirstRepairMaxPassesForTests >= 0)
                     Rounding.MaxPasses = FirstRepairMaxPassesForTests;
                 if (FirstRepairMaxDisplacementForTests >= 0)
@@ -1663,7 +1701,9 @@ namespace g3
                 Rounding.Apply();
                 // (the orders run without the conflict search first, #2978: a call that one of them answers keeps its result. Only if all of them fail, those that left a crossing
                 // or a contact, the only runs that the search can change, run once more with it)
-                int orders = beforeRepair != null ? Math.Min(3, RoundingRetryOrders) : 0;
+                if (last && retry_eligible(Rounding, LastOrdersMostDegenerate) && Cancellation.IsCancellationRequested == false)
+                    last_orders(beforeRepair, Math.Min(3, RoundingLastOrders));
+                int orders = beforeRepair != null && last == false ? Math.Min(3, RoundingRetryOrders) : 0;
                 bool search = Rounding.ConflictSearch;
                 var conflictLeft = new bool[orders + 1];
                 for (int run = 1; run <= (search ? 2 * orders : orders) && retry_eligible(Rounding) && Cancellation.IsCancellationRequested == false; ++run) {

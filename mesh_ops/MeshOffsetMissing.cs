@@ -79,6 +79,11 @@ namespace gs
         // the share: patches of a block for each of its first ones (of half a cell; about one is usual), and the smallest radius (in cells) once it is used up
         const int PatchesPerFirst = 1024;
         const double CappedMinRadius = 1.0 / 16;
+        // The patches of the whole search: once this many are used, and one for each first one, the blocks that follow split only down to CappedMinRadius. The blocks are searched in
+        // turns, and the count is taken between them. A usual result needs under one for each first one; where much surface is missing or just at the tolerance over long rims it can
+        // be a hundred times as many (a mesh of needles: 700 million patches, 16 minutes)
+        internal const long MaxCoverPatches = 32000000;
+        const int MostTurns = 64, LeastBlocksPerTurn = 64;
         // open patches of a block that are all kept; of further ones those a quarter of a cell from the last (they only choose the cells of RefineMissingSurface)
         const int KeptOpen = 4096;
 
@@ -97,6 +102,7 @@ namespace gs
             public double Largest, Bound;       // the largest distance of a point known to be missing; every point of the offset surface is within Bound of the result
             public List<Vector3d> Open = new List<Vector3d>();
             public long Patches;
+            public int CappedBlocks;            // searched after MaxCoverPatches were used
             public List<ThinPatch> Thin = new List<ThinPatch>();        // points of parts thinner than MissingMinDepth that are not in this result
             // a lower bound, or (the farthest part still missing) about the same with fewer patches left
             public bool BetterThan(Cover o, double h)
@@ -320,7 +326,7 @@ namespace gs
         static double face_error(double error, double ad, double longest) { return 3 * error * (ad + 2 * longest) + 1e-15 * longest + 1e-14 * ad; }
         const double NeedleError = 1.0 / 2048;      // (in cells: small against the smallest patch)
 
-        internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, Func<Vector3d, bool> nearby = null, double block = 512, long thinLimit = -1)
+        internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, Func<Vector3d, bool> nearby = null, double block = 512, long thinLimit = -1, long mostPatches = MaxCoverPatches)
         {
             double ad = Math.Abs(d), sign = d < 0 ? -1 : 1;
             var resultTree = new DMeshAABBTree3(result, true);
@@ -331,7 +337,7 @@ namespace gs
             // blocks of about equal work, whatever the number of threads: elements, and of a large one some of its rows of patches
             var items = new List<PatchRows>();
             var starts = new List<int>();
-            double load = block;
+            double load = block, first = 0;
             for (int i = 0; i < nt + ne + nv; ++i) {
                 double rows, cols;
                 if (i < nt) face_rows(input, tids[i], h, out rows, out cols);
@@ -341,16 +347,17 @@ namespace gs
                     if (load >= block) { starts.Add(items.Count); load = 0; }
                     double n = Math.Min(rows - r, Math.Max(1, Math.Ceiling((block - load) / cols)));
                     items.Add(new PatchRows { Element = i, From = r, To = r + n });
-                    load += n * cols; r += n;
+                    load += n * cols; r += n; first += n * cols;
                 }
             }
             int blocks = starts.Count;
             starts.Add(items.Count);
             var done = new PatchSearch[blocks];
             long limit = (long)(PatchesPerFirst * Math.Max(block, 512));
-            Action<int> one = (blk) => {
+            int cappedFrom = turns_of(blocks);      // the first turn that is
+            Action<int, int> one = (blk, turn) => {
                 if (cancelF()) return;
-                var s = new PatchSearch(tree, resultTree, d, h, tol, limit, cancelF) { Nearby = nearby };
+                var s = new PatchSearch(tree, resultTree, d, h, tol, turn >= cappedFrom ? 0 : limit, cancelF) { Nearby = nearby, ThinLimit = limit };
                 if (thinLimit >= 0) s.ThinLimit = thinLimit;
                 for (int k = starts[blk]; k < starts[blk + 1]; ++k) {
                     PatchRows w = items[k];
@@ -360,9 +367,20 @@ namespace gs
                 }
                 if (!s.Cancelled) done[blk] = s;
             };
-            if (parallel) gParallel.ForEach(Interval1i.Range(blocks), one);
-            else for (int i = 0; i < blocks; ++i) one(i);
-            var all = new Cover { Bound = tol };
+            // (which blocks are capped depends on the turns before, all of them done, so not on the threads)
+            int turns = turns_of(blocks), capped = 0;
+            double used = 0, most = Math.Max(mostPatches, first);
+            for (int turn = 0; turn < turns; ++turn) {
+                int inTurn = (blocks - turn + turns - 1) / turns, t = turn;
+                if (parallel) gParallel.ForEach(Interval1i.Range(inTurn), (i) => one(t + i * turns, t));
+                else for (int i = 0; i < inTurn; ++i) one(t + i * turns, t);
+                if (turn >= cappedFrom) capped += inTurn;
+                else {
+                    for (int blk = turn; blk < blocks; blk += turns) if (done[blk] != null) used += done[blk].Patches;
+                    if (used > most) cappedFrom = turn + 1;
+                }
+            }
+            var all = new Cover { Bound = tol, CappedBlocks = capped };
             foreach (PatchSearch s in done) {
                 if (s == null) { all.Bound = double.PositiveInfinity; continue; }      // (cancelled)
                 all.Missing.AddRange(s.Missing); all.Largest = Math.Max(all.Largest, s.Largest); all.Bound = Math.Max(all.Bound, s.Bound);
@@ -370,6 +388,8 @@ namespace gs
             }
             return all;
         }
+
+        static int turns_of(int blocks) { return Math.Max(1, Math.Min(MostTurns, blocks / LeastBlocksPerTurn)); }
 
         // those of the points that are farther than tol from the result (a refined one can hold more of the surface than the one they were found with); largest: how far.
         // bound: raised if one is more than a cell farther, so it is not only the end of a tip

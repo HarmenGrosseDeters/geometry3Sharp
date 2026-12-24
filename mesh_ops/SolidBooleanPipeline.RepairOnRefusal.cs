@@ -388,7 +388,7 @@ namespace gs
                 sheets |= statedSheet(i);
             BeforeResultCheckForTests?.Invoke();
             // (null where it was cancelled: the result was there first, so it stays, marked)
-            ResultCheck check = sheets ? null : ResultCheck.Run(given, Operation, Result, RepairOnRefusalMaxResultError, Cancellation);
+            ResultCheck check = sheets ? null : ResultCheck.Run(given, Operation, Result, RepairOnRefusalMaxResultError, Cancellation, refine: true);
             Report.RepairResultError = check != null ? check.Error(RepairOnRefusalMaxResultError) : double.NaN;
             Report.RepairLostParts = check != null ? check.LostParts : 0;
             // (no error seen, but too few points in the solid to exclude one: the volumes of the repaired copies decide, as for a surface)
