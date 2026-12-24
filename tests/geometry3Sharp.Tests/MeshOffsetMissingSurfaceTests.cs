@@ -1246,6 +1246,40 @@ namespace geometry3Sharp.Tests
             long whole = run(1e9).Patches;
             Assert.True(whole > 10000);
             foreach (double block in new[] { 1.0, 50, 512, 5000 }) Assert.Equal(whole, run(block).Patches);
+            // (fewer patches than first ones: within the limit of the whole search, however low it is)
+            MeshOffset.Cover low = MeshOffset.cover_offset(m, tree, own, Ad, H, 0.5 * H, true, () => false, null, 16, mostPatches: 1);
+            Assert.Equal(0, low.CappedBlocks);
+            Assert.Equal(whole, low.Patches);
+        }
+
+        // the limit on the patches of the whole search (#3147): the blocks after it are split less, so less is proven, but what is missing stays missing, within the bound. Which blocks
+        // these are does not depend on the threads, and a search within the limit is the same as without one
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void WorkLimitOfTheWholeSearch_KeepsWhatIsMissing(string frame)
+        {
+            Similarity sim = Similarity.ByName(frame);
+            double h = 0.0625 * sim.Scale, tol = 0.12 * h;
+            DMesh3 m = Invariance.Transformed(WavySlab(0.0625), sim), far = Invariance.Transformed(Box(0.4, 0.3, 0.24, 0.5, 0.4, 0.26), sim);
+            var tree = new DMeshAABBTree3(m, true);
+            Func<long, bool, MeshOffset.Cover> run = (most, parallel) => MeshOffset.cover_offset(m, tree, far, -0.25 * sim.Scale, h, tol, parallel, () => false, block: 16, mostPatches: most);
+            MeshOffset.Cover full = run(long.MaxValue, true), usual = run(MeshOffset.MaxCoverPatches, true), cut = run(0, true), serial = run(0, false);
+            Assert.Equal(0, full.CappedBlocks);
+            Assert.Equal(0, usual.CappedBlocks);
+            Assert.Equal(full.Missing, usual.Missing);
+            Assert.Equal(full.Open, usual.Open);
+            Assert.Equal(full.Bound, usual.Bound);
+            Assert.True(cut.CappedBlocks > 100, $"{cut.CappedBlocks} blocks");
+            Assert.True(cut.Patches < 0.95 * full.Patches, $"{cut.Patches} of {full.Patches} patches");
+            Assert.True(cut.Largest > tol && cut.Missing.Count > 0);
+            Assert.True(cut.Bound >= full.Largest, $"{cut.Bound / h} {full.Largest / h}");
+            // (where the coordinates are rounded, more patches are left undecided)
+            Assert.True(cut.Bound < full.Bound + ((frame == "rotated, scale 1e-3, utm") ? 4 : 1) * h, $"{cut.Bound / h} {full.Bound / h}");
+            Assert.Equal(cut.CappedBlocks, serial.CappedBlocks);
+            Assert.Equal(cut.Patches, serial.Patches);
+            Assert.Equal(cut.Missing, serial.Missing);
+            Assert.Equal(cut.Open, serial.Open);
+            Assert.Equal(cut.Bound, serial.Bound);
         }
 
         // a hole in the result, and a tolerance that only its middle exceeds: a patch is covered only if all of its ball is within the tolerance, not its centre

@@ -459,6 +459,8 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
          missing  if y itself is a point of the offset surface and farther than tol from the result
          else split; at r <= h/128 (h/1024 where y is within tol) it stays open. A patch of r <= h/16 not farther than one known to be missing is left open too
   work limit: a block that has used 1024 patches for each of its first ones (about one is usual) splits only down to r <= h/16 from there on; cancelling is read every 1024 patches
+              the whole search: its blocks run in up to 64 turns; once 32 million patches, and one for each first one, are used, the blocks of the turns that follow split only down to h/16 too
+              (#3147: 700 million patches and 16 minutes on a mesh of needles, most of them on long rims just at the tolerance). Counted between the turns, so the same for every number of threads
   needle (its normal moves a point at |d| by more than h/2048): no face patches, its edges sweep the full circle, r grows by its height
   MissingBound = max(tol, distance of the missing and open centres + r)      (sd and the distance to the result are 1-Lipschitz)
   for F = 2, 4, 8 (from the factor of RefineUncertified on) while MissingBound > tol:
