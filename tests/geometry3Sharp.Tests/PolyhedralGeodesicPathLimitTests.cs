@@ -4,7 +4,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> What paths and edges prove about the error of a finished run's distances (GEODESICS.md A.15, #3492): the bounds get smaller and still hold </summary>
+    /// <summary> What paths and edges prove about the error of a finished run's distances (GEODESICS_PROOFS.md A.15, #3492): the bounds get smaller and still hold </summary>
     public class PolyhedralGeodesicPathLimitTests
     {
         static DMesh3 Grid(int n, Random r)

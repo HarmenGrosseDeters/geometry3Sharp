@@ -6,7 +6,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The chord rule of GEODESICS.md A.11 (#2208) at its boundary: the outward rounding of the chord's lower bound and of the test, the
+    /// The chord rule of GEODESICS_PROOFS.md A.11 (#2208) at its boundary: the outward rounding of the chord's lower bound and of the test, the
     /// recorded stop state, and the source limit.
     /// </summary>
     public class PolyhedralGeodesicChordBoundTests

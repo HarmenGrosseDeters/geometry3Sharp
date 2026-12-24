@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The overshoot bound of an emission (#2228, GEODESICS.md A.7 amendment). Coverage C needs the windows a pseudo-source q emits to carry a bound
+    /// The overshoot bound of an emission (#2228, GEODESICS_PROOFS.md A.7 amendment). Coverage C needs the windows a pseudo-source q emits to carry a bound
     /// of dist[q] - d(q). That is the covering candidate's xi less the margin by which a later, lower value undercut it, not the xi of the value
     /// accepted last. The case where the covering candidate arrives after a lower value and is rejected is the open gap of #2228's follow-up; it is
     /// not pinned (the scan tests of #2779 keep the soundness check; closing the gap is #2244).

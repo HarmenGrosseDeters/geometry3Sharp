@@ -6,7 +6,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    // Marching cubes meshes with rows of needle triangles, on which runs did not finish in minutes (#3346, GEODESICS.md A.16). (In a file of its own: it compiles against the library before the change)
+    // Marching cubes meshes with rows of needle triangles, on which runs did not finish in minutes (#3346, GEODESICS_PROOFS.md A.16). (In a file of its own: it compiles against the library before the change)
     public class PolyhedralGeodesicMarchingCubesTests
     {
         // Marching cubes on a plate with one or two plates standing on it. The faces lie next to a grid plane, so rows of needles run along them
