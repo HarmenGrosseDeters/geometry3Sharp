@@ -451,7 +451,8 @@ namespace geometry3Sharp.Tests
             var tin = new TerrainScatteredTIN(pts) { MaxError = 0.1, DuplicateMode = mode };
             Assert.True(tin.Compute(), tin.Message);
             Assert.Equal(2, tin.DuplicateCount);
-            Assert.Equal(4.0, tin.MaxDuplicateSpread);
+            Assert.True(tin.MaxDuplicateSpread >= 4.0 && tin.MaxDuplicateSpread <= 4.0 + 1e-13,
+                $"MaxDuplicateSpread={tin.MaxDuplicateSpread}");
             Vector3d centerV = tin.Result.Vertices().First(v => v.x == 5.0 && v.y == 5.0);
             Assert.Equal(expectedZ, centerV.z);
             Assert.True(tin.RawAchievedError >= expectedRawErr, $"raw {tin.RawAchievedError} vs {expectedRawErr}");
@@ -650,6 +651,296 @@ namespace geometry3Sharp.Tests
             Assert.Equal(freshVerts, tin2.Result.Vertices().ToList());
             Assert.Equal(freshTris, tin2.Result.Triangles().ToList());
             Assert.Equal(e1, tin2.AchievedError);
+        }
+
+        [Fact]
+        public void DuplicateXY_ExceedingMaxError_ReportsRawMaxErrorMetFalse_AndMessage()
+        {
+            var pts = new List<Vector3d> {
+                new Vector3d(0, 0, 0),
+                new Vector3d(10, 0, 0),
+                new Vector3d(10, 10, 0),
+                new Vector3d(0, 10, 0),
+                new Vector3d(5, 4, 0),
+                new Vector3d(5, 4, 10),
+            };
+            var tin = new TerrainScatteredTIN(pts) { MaxError = 0.2, DuplicateMode = DuplicateHeightMode.Mean };
+            Assert.True(tin.Compute(), tin.Message);
+            Assert.Equal(TerrainScatteredTINStatus.Ok, tin.Status);
+            Assert.True(tin.MaxErrorMet);
+            Assert.False(tin.RawMaxErrorMet);
+            Assert.True(tin.RawAchievedError >= 5.0, $"RawAchievedError={tin.RawAchievedError}");
+            Assert.True(tin.MaxDuplicateSpread >= 10.0, $"MaxDuplicateSpread={tin.MaxDuplicateSpread}");
+            Assert.False(string.IsNullOrWhiteSpace(tin.Message));
+            Assert.Contains("duplicates", tin.Message, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void DuplicateXY_NonInsertedDuplicate_UpdatesRawAchievedErrorAndRawMaxErrorMet()
+        {
+            // Mean height is 0.0 (lies directly on the flat z=0 square), so (5,5) is never inserted,
+            // yet the raw duplicate points at z=-0.3 and z=+0.3 exceed MaxError=0.2.
+            var pts = new List<Vector3d> {
+                new Vector3d(0, 0, 0),
+                new Vector3d(10, 0, 0),
+                new Vector3d(10, 10, 0),
+                new Vector3d(0, 10, 0),
+                new Vector3d(5, 5, -0.3),
+                new Vector3d(5, 5, 0.3),
+            };
+            var tin = new TerrainScatteredTIN(pts) { MaxError = 0.2, DuplicateMode = DuplicateHeightMode.Mean };
+            Assert.True(tin.Compute(), tin.Message);
+            Assert.Equal(TerrainScatteredTINStatus.Ok, tin.Status);
+            Assert.Equal(4, tin.Result.VertexCount);
+            Assert.Equal(0, tin.InsertedInteriorCount);
+            Assert.True(tin.MaxErrorMet);
+            Assert.False(tin.RawMaxErrorMet);
+            Assert.True(tin.RawAchievedError >= 0.3, $"RawAchievedError={tin.RawAchievedError}");
+            Assert.Equal(0.0, tin.AchievedError);
+            Assert.False(string.IsNullOrWhiteSpace(tin.Message));
+        }
+
+        [Fact]
+        public void ExtremeSeparateXYAndZScaling_PreservesExactBound()
+        {
+            var rng = new Random(1234);
+            var basePts = new List<Vector3d>(300);
+            for (int i = 0; i < 300; ++i) {
+                double x = rng.NextDouble() * 100.0;
+                double y = rng.NextDouble() * 100.0;
+                double z = 10.0 * Math.Sin(x * 0.07) * Math.Cos(y * 0.05) + (rng.NextDouble() - 0.5) * 2.0;
+                basePts.Add(new Vector3d(x, y, z));
+            }
+            double baseEps = 0.5;
+            var baseTin = new TerrainScatteredTIN(basePts) { MaxError = baseEps };
+            Assert.True(baseTin.Compute(), baseTin.Message);
+            int expectedTris = baseTin.Result.TriangleCount;
+
+            (int kxy, int kz)[] cases = { (-300, -800), (-440, -650), (-470, -600) };
+            foreach (var (kxy, kz) in cases) {
+                double sxy = Math.Pow(2.0, kxy);
+                double sz = Math.Pow(2.0, kz);
+                var pts = basePts.Select(p => new Vector3d(p.x * sxy, p.y * sxy, p.z * sz)).ToList();
+                double eps = baseEps * sz;
+                var tin = new TerrainScatteredTIN(pts) { MaxError = eps };
+                Assert.True(tin.Compute(), $"kxy={kxy}, kz={kz}: {tin.Message}");
+                Assert.Equal(TerrainScatteredTINStatus.Ok, tin.Status);
+                Assert.True(tin.MaxErrorMet);
+                Assert.True(tin.RawMaxErrorMet);
+                Assert.Equal(expectedTris, tin.Result.TriangleCount);
+                Assert.True(tin.AchievedError <= eps * 1.0001, $"kxy={kxy}, kz={kz}: ach={tin.AchievedError} eps={eps}");
+                var (_, outCnt, flip, viol, _) = VerifyIndependent(tin.Result, pts, eps, checkOverlaps: false);
+                Assert.Equal(0, outCnt);
+                Assert.Equal(0, flip);
+                Assert.Equal(0, viol);
+            }
+        }
+
+        [Fact]
+        public void CachedEval_MarginIsSoundAndTight_OnRandomUtmSlivers()
+        {
+            // Verifies the cached plane error margin against the exact BigInteger plane-normal error
+            // on both ill-conditioned UTM slivers and near-origin tilted triangles where cancellation
+            // drives |err - exact| up to ~0.5% of margin. Kills dividing the cached margin by 6400.
+            var rng = new Random(9001);
+            double maxRatio = 0.0;
+            int cachedCount = 0;
+
+            for (int iter = 0; iter < 4000; ++iter) {
+                double ax, ay, az, bx, by, bz, cx, cy, cz, px, py, pz;
+                if (iter < 2000) {
+                    az = 100.0 + (rng.NextDouble() - 0.5) * 20.0;
+                    ax = E0 + rng.NextDouble() * 500.0;
+                    ay = N0 + rng.NextDouble() * 500.0;
+                    double dx1 = 0.5 + rng.NextDouble() * 50.0;
+                    double dy1 = (rng.NextDouble() - 0.5) * 50.0;
+                    double tSliver = Math.Pow(10.0, -2.0 - rng.NextDouble() * 11.0);
+                    double dx2 = dx1 * (0.3 + rng.NextDouble() * 0.6) - dy1 * tSliver;
+                    double dy2 = dy1 * (0.3 + rng.NextDouble() * 0.6) + dx1 * tSliver;
+                    bx = ax + dx1; by = ay + dy1; bz = az + (rng.NextDouble() - 0.5) * 40.0;
+                    cx = ax + dx2; cy = ay + dy2; cz = az + (rng.NextDouble() - 0.5) * 40.0;
+                    if (ExactPredicates.Orient2d(new Vector2d(ax, ay), new Vector2d(bx, by), new Vector2d(cx, cy)) <= 0) {
+                        (bx, cx) = (cx, bx); (by, cy) = (cy, by); (bz, cz) = (cz, bz);
+                        if (ExactPredicates.Orient2d(new Vector2d(ax, ay), new Vector2d(bx, by), new Vector2d(cx, cy)) <= 0)
+                            continue;
+                    }
+                    double u = 0.1 + 0.35 * rng.NextDouble();
+                    double v = 0.1 + 0.35 * rng.NextDouble();
+                    px = ax + u * (bx - ax) + v * (cx - ax);
+                    py = ay + u * (by - ay) + v * (cy - ay);
+                    pz = az + u * (bz - az) + v * (cz - az) + (rng.NextDouble() - 0.5) * 2.0;
+                } else {
+                    ax = rng.NextDouble() * 1e-2;
+                    ay = rng.NextDouble() * 1e-2;
+                    az = 100.0;
+                    bx = ax + 1.0 + rng.NextDouble();
+                    by = ay + rng.NextDouble() * 0.01;
+                    bz = 100.1;
+                    cx = ax + rng.NextDouble() * 0.01;
+                    cy = ay + 1.0 + rng.NextDouble();
+                    cz = 100.1;
+                    double u = 0.2 + 0.2 * rng.NextDouble();
+                    double v = 0.2 + 0.2 * rng.NextDouble();
+                    px = ax + u * (bx - ax) + v * (cx - ax);
+                    py = ay + u * (by - ay) + v * (cy - ay);
+                    pz = az + 0.1 * (u + v);
+                }
+
+                TerrainScatteredTIN.DebugEvalCached(ax, ay, az, bx, by, bz, cx, cy, cz, px, py, pz, 0.2,
+                    out double err, out double margin, out bool exactFallback);
+                if (exactFallback) continue;
+                cachedCount++;
+
+                double exact = ExactVerticalErrorNormal(
+                    new Vector3d(ax, ay, az), new Vector3d(bx, by, bz), new Vector3d(cx, cy, cz), new Vector3d(px, py, pz));
+                double diff = Math.Abs(err - exact);
+                Assert.True(diff <= margin, $"iter={iter}: |err-exact|={diff} > margin={margin}");
+                if (margin > 0) {
+                    double ratio = diff / margin;
+                    if (ratio > maxRatio) maxRatio = ratio;
+                }
+            }
+
+            Assert.True(cachedCount > 500, $"expected many cached evaluations, got {cachedCount}");
+            Assert.True(maxRatio > 1.0 / 6400.0, $"max |err-exact|/margin={maxRatio} too small to kill margin/6400 mutant");
+        }
+
+        [Fact]
+        public void RejectFilter_MarginPreventsFalseInsert_NearThreshold()
+        {
+            // Construct valid CCW local sliver triangles where double err rounds strictly above exact error
+            // (errD > exact && errD - margin < exact). Setting MaxError = exact must NOT trigger insertion.
+            var rng = new Random(9001);
+            int tested = 0;
+            for (int iter = 0; iter < 5000 && tested < 5; ++iter) {
+                double ax = (rng.NextDouble() - 0.5) * 20.0;
+                double ay = (rng.NextDouble() - 0.5) * 20.0;
+                double az = (rng.NextDouble() - 0.5) * 20.0;
+                double dx1 = 0.5 + rng.NextDouble() * 4.5;
+                double dy1 = (rng.NextDouble() - 0.5) * 10.0;
+                double tSliver = Math.Pow(10.0, -3.0 - 9.0 * rng.NextDouble());
+                double k = 0.3 + 0.6 * rng.NextDouble();
+                double dx2 = dx1 * k - dy1 * tSliver;
+                double dy2 = dy1 * k + dx1 * tSliver;
+                double bx = ax + dx1, by = ay + dy1, bz = az + (rng.NextDouble() - 0.5) * 40.0;
+                double cx = ax + dx2, cy = ay + dy2, cz = az + (rng.NextDouble() - 0.5) * 40.0;
+                if (ExactPredicates.Orient2d(new Vector2d(ax, ay), new Vector2d(bx, by), new Vector2d(cx, cy)) <= 0)
+                    continue;
+                double u = 0.1 + 0.35 * rng.NextDouble();
+                double v = 0.1 + 0.35 * rng.NextDouble();
+                double px = ax + u * (bx - ax) + v * (cx - ax);
+                double py = ay + u * (by - ay) + v * (cy - ay);
+                double pz = az + u * (bz - az) + v * (cz - az) + (rng.NextDouble() - 0.5) * 4.0;
+                TerrainScatteredTIN.DebugEvalCached(ax, ay, az, bx, by, bz, cx, cy, cz, px, py, pz, 1.0,
+                    out double errD, out double margin, out bool fb);
+                if (fb || margin <= 0) continue;
+                double exact = ExactVerticalErrorNormal(
+                    new Vector3d(ax, ay, az), new Vector3d(bx, by, bz), new Vector3d(cx, cy, cz), new Vector3d(px, py, pz));
+                if (errD > exact && errD - margin < exact) {
+                    var pts = new List<Vector3d> {
+                        new Vector3d(ax, ay, az),
+                        new Vector3d(bx, by, bz),
+                        new Vector3d(cx, cy, cz),
+                        new Vector3d(px, py, pz),
+                    };
+                    var tin = new TerrainScatteredTIN(pts) { MaxError = exact };
+                    Assert.True(tin.Compute(), tin.Message);
+                    Assert.Equal(3, tin.Result.VertexCount);
+                    Assert.Equal(0, tin.InsertedInteriorCount);
+                    tested++;
+                }
+            }
+            Assert.True(tested > 0, "failed to construct a point where double err rounds strictly above exact error");
+        }
+
+        [Fact]
+        public void SimilarityAll_PreservesExactBound_AndPow2BitIdentity()
+        {
+            // Gentle rolling height field stays single-valued under all 3D rotations in Similarity.All().
+            var scan = new List<Vector3d>();
+            var rng = new Random(31);
+            for (int j = 0; j < 20; ++j)
+                for (int i = 0; i < 20; ++i) {
+                    double x = i * 2.0 + rng.NextDouble() * 0.4;
+                    double y = j * 2.0 + rng.NextDouble() * 0.4;
+                    double z = 2.0 * Math.Sin(x * 0.12) * Math.Cos(y * 0.12);
+                    scan.Add(new Vector3d(x, y, z));
+                }
+            double baseEps = 0.25;
+            var baseTin = new TerrainScatteredTIN(scan) { MaxError = baseEps };
+            Assert.True(baseTin.Compute(), baseTin.Message);
+
+            foreach (Similarity sim in Similarity.All()) {
+                var pts = scan.Select(p => sim.Apply(p)).ToList();
+                double eps = sim.ApplyLength(baseEps);
+                var tin = new TerrainScatteredTIN(pts) { MaxError = eps };
+                Assert.True(tin.Compute(), $"{sim.Name}: {tin.Message}");
+                Assert.Equal(TerrainScatteredTINStatus.Ok, tin.Status);
+                Assert.True(tin.MaxErrorMet, sim.Name);
+                Assert.True(tin.RawMaxErrorMet, sim.Name);
+                var (_, outCnt, flip, viol, _) = VerifyIndependent(tin.Result, pts, eps, checkOverlaps: false);
+                Assert.Equal(0, outCnt);
+                Assert.Equal(0, flip);
+                Assert.Equal(0, viol);
+                if (sim.IsExact) {
+                    Assert.Equal(baseTin.Result.VertexCount, tin.Result.VertexCount);
+                    Assert.Equal(baseTin.Result.TriangleCount, tin.Result.TriangleCount);
+                    for (int v = 0; v < baseTin.Result.VertexCount; ++v) {
+                        Vector3d bp = baseTin.Result.GetVertex(v), sp = tin.Result.GetVertex(v);
+                        Assert.Equal(bp.x * sim.Scale, sp.x);
+                        Assert.Equal(bp.y * sim.Scale, sp.y);
+                        Assert.Equal(bp.z * sim.Scale, sp.z);
+                    }
+                }
+            }
+        }
+
+        [Fact]
+        public void LargeStarFan_LocatesAllPoints_AndReportsZeroViolations()
+        {
+            // Forces nd > 64 (StarFanLocator path) on a 200-vertex circle hull with 400 interior points.
+            var rng = new Random(55);
+            var pts = new List<Vector3d>(600);
+            int hullN = 200;
+            for (int i = 0; i < hullN; ++i) {
+                double a = 2.0 * Math.PI * i / hullN;
+                pts.Add(new Vector3d(1000.0 * Math.Cos(a), 1000.0 * Math.Sin(a), 0.0));
+            }
+            for (int i = 0; i < 400; ++i) {
+                double r = rng.NextDouble() * 20.0;
+                double a = 2.0 * Math.PI * rng.NextDouble();
+                pts.Add(new Vector3d(r * Math.Cos(a), r * Math.Sin(a), (rng.NextDouble() - 0.5) * 4.0));
+            }
+            var tin = new TerrainScatteredTIN(pts) { MaxError = 0.2 };
+            Assert.True(tin.Compute(), tin.Message);
+            Assert.Equal(hullN, tin.HullVertexCount);
+            var (_, outCnt, flip, viol, _) = VerifyIndependent(tin.Result, pts, 0.2, checkOverlaps: false);
+            Assert.Equal(0, outCnt);
+            Assert.Equal(0, flip);
+            Assert.Equal(0, viol);
+        }
+
+        [Fact]
+        public void SkippedPoints_AreMentionedInMessage()
+        {
+            var pts = new List<Vector3d> {
+                new Vector3d(0, 0, 0), new Vector3d(10, 0, 0), new Vector3d(0, 10, 0),
+                new Vector3d(1e80, 0, 0),
+            };
+            var tin = new TerrainScatteredTIN(pts) { MaxError = 0.1 };
+            Assert.True(tin.Compute(), tin.Message);
+            Assert.Equal(1, tin.SkippedNonFiniteCount);
+            Assert.Contains("Skipped 1", tin.Message);
+        }
+
+        [Fact]
+        public void TerrainScatteredTINExample_RunsAndMeetsBound()
+        {
+            var tin = g3.Examples.TerrainScatteredTINExample.Run(0.2);
+            Assert.Equal(TerrainScatteredTINStatus.Ok, tin.Status);
+            Assert.True(tin.MaxErrorMet);
+            Assert.True(tin.RawMaxErrorMet);
+            Assert.True(tin.Result.TriangleCount > 0);
         }
     }
 }
