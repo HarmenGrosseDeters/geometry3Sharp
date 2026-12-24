@@ -115,7 +115,7 @@ namespace geometry3Sharp.Tests
         [InlineData(3, 1)]
         [InlineData(6, 0)]
         [InlineData(8, 1)]       // half outside the outer loop: it becomes a solid of its own
-        public void PlanarHoleFiller_CountsTheHolesItDoesNotCutOut(double at, int dropped)
+        public void PlanarHoleFiller_FailsAndCountsTheHolesItDoesNotCutOut(double at, int dropped)
         {
             var mesh = new DMesh3();
             EdgeLoop Ring(Vector2d[] loop)
@@ -136,7 +136,8 @@ namespace geometry3Sharp.Tests
             filler.AddFillLoop(Ring(Square(1, 1, 4)));
             filler.AddFillLoop(Ring(Square(at, at, at == 3 ? 4 : 3)));
             filler.SetPlane(Vector3d.Zero, Vector3d.AxisZ);
-            filler.Fill();
+            // (a hole that is not cut out leaves the fill wrong: not a success)
+            Assert.Equal(dropped == 0, filler.Fill());
             Assert.Equal(dropped, filler.DroppedHoleLoops);
             filler.Fill();
             Assert.Equal(dropped, filler.DroppedHoleLoops);

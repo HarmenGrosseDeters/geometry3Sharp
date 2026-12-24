@@ -61,7 +61,7 @@ namespace g3
         /// <summary>
         /// number of hole loops that are not cut out of the fill, because they cross or touch another hole or the outer loop, or
         /// lie inside more than one outer loop: the fill covers their area (SolidRegionInfo.DroppedHoles and HolesAsSolids),
-        /// although Fill() can return true
+        /// and Fill() returns false
         /// </summary>
         public int DroppedHoleLoops = 0;
 
@@ -123,7 +123,7 @@ namespace g3
 
         /// <summary>
         /// Compute the fill mesh and append it.
-        /// This returns false if anything went wrong. 
+        /// This returns false if anything went wrong, eg a hole loop that is not cut out (DroppedHoleLoops). 
         /// The Error Feedback properties (.OutputHasCracks, etc) will provide more info.
         /// </summary>
         public bool Fill()
@@ -283,7 +283,7 @@ namespace g3
 
             FailedInsertions = failed_inserts.Count;
             FailedMerges = failed_merges.Count;
-            if (failed_inserts.Count > 0 || failed_merges.Count > 0)
+            if (failed_inserts.Count > 0 || failed_merges.Count > 0 || DroppedHoleLoops > 0)
                 return false;
 
             return true;
