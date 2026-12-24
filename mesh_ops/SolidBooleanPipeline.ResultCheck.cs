@@ -614,7 +614,7 @@ namespace gs
             }
 
             // for every vertex the number of its position (-0 is 0)
-            static int[] Weld(DMesh3 m)
+            internal static int[] Weld(DMesh3 m)
             {
                 var id = new Dictionary<Vector3d, int>();
                 var vid = new int[m.MaxVertexID];
@@ -630,7 +630,7 @@ namespace gs
             }
 
             // the triangles connected over common edges, by position (so a triangle soup has the parts of the same mesh with shared vertices), in the order of their first triangle
-            static List<List<int>> Parts(DMesh3 m, int[] vid)
+            internal static List<List<int>> Parts(DMesh3 m, int[] vid)
             {
                 var root = new int[m.MaxTriangleID];
                 for (int t = 0; t < root.Length; ++t)
