@@ -113,7 +113,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(28, volume, 9);
             AssertSolid(Run(a, Box(20, 0, 0, 21, 1, 1), Ops.Union, true), 64 + 27 + 1, 1e-9);
             // an open one inside may as well be the rest of a hollow space: both stay
-            DMesh3 open = Box(7, 1, 1, 8, 2, 2);
+            DMesh3 open = Box(6.2, 0.2, 0.2, 6.5, 0.5, 0.5);
             open.RemoveTriangle(0);
             Assert.Null(Turned.Find(Join(Box(0, 0, 0, 4, 4, 4), Reversed(Join(Box(6, 0, 0, 9, 3, 3), open))), out _));
             // one that is left (it has a hollow space in it) and one that reaches into it: turned alone, it would cancel the other one where they overlap
@@ -121,6 +121,8 @@ namespace geometry3Sharp.Tests
             DMesh3 b = Join(Box(0, 0, 0, 4, 4, 4), shell, Reversed(Box(8.5, 0.5, 0.5, 12, 1, 1)));
             Assert.Null(Turned.Find(b, out volume));
             Assert.Equal(0, volume);
+            // so does the next one, which reaches into that
+            Assert.Null(Turned.Find(Join(b, Reversed(Box(11, 0.5, 0.5, 15, 1, 1))), out _));
             SolidBooleanPipeline p = Run(b, Box(20, 0, 0, 21, 1, 1), Ops.Union, true);
             AssertSolid(p, 64 + 26 + 3 * 0.25 + 1, 1e-9);
         }
