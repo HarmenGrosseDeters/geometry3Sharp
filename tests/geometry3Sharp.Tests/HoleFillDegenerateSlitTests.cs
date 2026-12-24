@@ -92,5 +92,18 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(s.Apply(m0.GetVertex(v)), m.GetVertex(v));
             }
         }
+
+        // beyond extents of 2^100 the degenerate area is computed on scaled differences
+        [Theory]
+        [InlineData("minimal", -200)] [InlineData("minimal", 200)] [InlineData("liepa", -200)] [InlineData("liepa", 200)]
+        public void SlitIsFilledCleanlyAtExtremeScales(string filler, int exponent)
+        {
+            double scale = System.Math.Pow(2, exponent);
+            var s = new Similarity("2^" + exponent, scale, Matrix3d.Identity, Vector3d.Zero);
+            DMesh3 m0 = BoxWithSlit(), m = Invariance.Transformed(m0, s);
+            Assert.True(Fill(filler, m0));
+            Assert.True(Fill(filler, m));
+            Assert.Equal(m0.TriangleIndices().Select(t => m0.GetTriangle(t)), m.TriangleIndices().Select(t => m.GetTriangle(t)));
+        }
     }
 }

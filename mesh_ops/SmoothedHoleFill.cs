@@ -231,7 +231,7 @@ namespace gs
                 bool fromLiepa = attempt >= lengths.Count;
                 int fill_result;
                 if (attempt == 2 * lengths.Count)
-                    fill_result = fill_liepa(useLoop, ConstrainToHoleInterior) ? 1 : 0;
+                    fill_result = fill_liepa(useLoop, ConstrainToHoleInterior && mendSlivers) ? 1 : 0;
                 else
                     fill_result = fill_once(useLoop, lengths[attempt % lengths.Count], fromLiepa);
                 if (fill_result == 0 && fromLiepa) {
@@ -250,7 +250,7 @@ namespace gs
                 }
                 if (fill_result < 0) {
                     // a 3-vertex loop: the one triangle, which no attempt can change; judged as the others are (constrained mode only: #2657)
-                    if (ConstrainToHoleInterior && OffsetDistance <= 0 && (fill_cuts_mesh(FillTriangles) || HoleFillDegenerate.Any(Mesh, FillTriangles))) {
+                    if (ConstrainToHoleInterior && OffsetDistance <= 0 && (fill_cuts_mesh(FillTriangles) || (mendSlivers && HoleFillDegenerate.Any(Mesh, FillTriangles)))) {
                         foreach (int tid in FillTriangles)
                             if (Mesh.IsTriangle(tid))
                                 Mesh.RemoveTriangle(tid, true, false);
@@ -263,7 +263,7 @@ namespace gs
                 }
                 bool sound = (guarded && mendSlivers) ? mend_and_check(FillTriangles) : FillIsSound(Mesh, FillTriangles);
                 // the fill inside the hole has no triangle below the degenerate area of NotCleanReason (#3789)
-                bool degenerate = guarded && sound && HoleFillDegenerate.Any(Mesh, FillTriangles);
+                bool degenerate = guarded && mendSlivers && sound && HoleFillDegenerate.Any(Mesh, FillTriangles);
                 if (degenerate) {
                     // the bare triangulation without such a triangle next: the other lengths change little about it, and on a
                     // narrow hole their remeshing can make hundreds of thousands of triangles
