@@ -51,7 +51,7 @@ jobs:
 
       - name: Fetch the Thingi10K selection (250 meshes, run time only)
         working-directory: benchmarks/UVAtlasBenchmark
-        run: python3 fetch_data.py
+        run: python3 fetch_data.py --no-large
 
       - name: Build the benchmark (UVAtlasGenerator and evaluate)
         run: dotnet build benchmarks/UVAtlasBenchmark/UVAtlasBenchmark.csproj -c Release -v q
@@ -69,42 +69,28 @@ jobs:
           g++ -std=c++17 -O2 -pthread -I "$(dirname "$SRC")" \
             benchmarks/UVAtlasBenchmark/xatlas/xatlas_driver.cpp "$SRC" -o "$RUNNER_TEMP/xatlas_driver"
 
-      # #3452: old (f27f1f0b) against new on the meshes local regrowing can change (50,000 triangles or more): the 8 of
-      # the 250 selection and the 20 large clean meshes; canary 1312962 (7,052 triangles) must give the same atlas
-      - name: Old and new on the large meshes
+      - name: Run both tools on every mesh and evaluate both outputs
         working-directory: benchmarks/UVAtlasBenchmark
+        env:
+          JOBS: ${{ inputs.jobs }}
         run: |
-          git -C "$GITHUB_WORKSPACE" fetch -q --depth 1 origin f27f1f0b5828950f181acaba0f0b94e916b8df5a
-          git -C "$GITHUB_WORKSPACE" worktree add -q "$RUNNER_TEMP/base" f27f1f0b5828950f181acaba0f0b94e916b8df5a
-          dotnet build "$RUNNER_TEMP/base/benchmarks/UVAtlasBenchmark/UVAtlasBenchmark.csproj" -c Release -v q
-          git rev-parse HEAD
-          python3 - <<'PY'
-          import csv
-          keep = {"203344","39296","313879","56629","222698","914682","133374","797993","1312962"}
-          rows = [r for r in csv.DictReader(open("data/selection.csv")) if r["file_id"] in keep]
-          out = [("meshes", r) for r in rows] + [("meshes_large", r) for r in csv.DictReader(open("data/selection_large.csv"))]
-          import os, shutil
-          os.makedirs("data/pick", exist_ok=True)
-          with open("data/pick.csv", "w") as f:
-              f.write("file_id,path,category\n")
-              for d, r in out:
-                  shutil.copy(os.path.join("data", d, os.path.basename(r["path"])), "data/pick")
-                  f.write("%s,%s,%s\n" % (r["file_id"], r["path"], r["category"]))
-          print(len(out), "meshes")
-          PY
-          for v in new:"$PWD" old:"$RUNNER_TEMP/base/benchmarks/UVAtlasBenchmark"; do
-            python3 compare.py --dll "${v#*:}/bin/Release/net10.0/UVAtlasBenchmark.dll" \
-              --xatlas "$RUNNER_TEMP/xatlas_driver" --selection data/pick.csv --meshes data/pick \
-              --work "$RUNNER_TEMP/uv-${v%%:*}" --out "results/${v%%:*}" --jobs 3 --timeout 900
-          done
-          python3 - <<'PY'
-          import json
-          rows = lambda v: {r["file"]: r for r in map(json.loads, open("results/%s/ours.jsonl" % v))}
-          old, new = rows("old"), rows("new")
-          for f in sorted(old):
-              for k, r in (("old", old[f]), ("new", new[f])):
-                  print(f, k, r.get("faces"), r.get("producer_status"), r.get("charts"), r.get("seam_rel"), r.get("mean_area"), r.get("ms"))
-          PY
+          python3 compare.py \
+            --dll "$GITHUB_WORKSPACE/benchmarks/UVAtlasBenchmark/bin/Release/net10.0/UVAtlasBenchmark.dll" \
+            --xatlas "$RUNNER_TEMP/xatlas_driver" \
+            --selection data/selection.csv --meshes data/meshes \
+            --work "$RUNNER_TEMP/uvcompare" --out results \
+            --jobs "$JOBS" --timeout 300
+
+      - name: Analyse
+        working-directory: benchmarks/UVAtlasBenchmark
+        env:
+          XATLAS_COMMIT: ${{ steps.xatlas.outputs.commit }}
+        run: |
+          # no pipe: the exit code of the analysis is the step's, so a failing analysis fails the job
+          python3 analyze.py --compare --ours results/ours.jsonl --xatlas results/xatlas.jsonl \
+            --selection data/selection.csv > results/analysis.md
+          cat results/analysis.md
+          { echo "xatlas commit: $XATLAS_COMMIT"; echo; cat results/analysis.md; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the metrics (JSON lines and analysis, no meshes)
         if: always()   # keep the JSON lines also when the analysis fails
@@ -112,5 +98,6 @@ jobs:
         with:
           name: uvatlas-compare-results
           path: |
-            benchmarks/UVAtlasBenchmark/results/**/*.jsonl
+            benchmarks/UVAtlasBenchmark/results/*.jsonl
+            benchmarks/UVAtlasBenchmark/results/analysis.md
           if-no-files-found: error
