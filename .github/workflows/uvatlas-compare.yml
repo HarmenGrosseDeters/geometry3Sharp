@@ -74,6 +74,7 @@ jobs:
       - name: Old and new on the large meshes
         working-directory: benchmarks/UVAtlasBenchmark
         run: |
+          git -C "$GITHUB_WORKSPACE" fetch -q --depth 1 origin f27f1f0b5828950f181acaba0f0b94e916b8df5a
           git -C "$GITHUB_WORKSPACE" worktree add -q "$RUNNER_TEMP/base" f27f1f0b5828950f181acaba0f0b94e916b8df5a
           dotnet build "$RUNNER_TEMP/base/benchmarks/UVAtlasBenchmark/UVAtlasBenchmark.csproj" -c Release -v q
           git rev-parse HEAD
