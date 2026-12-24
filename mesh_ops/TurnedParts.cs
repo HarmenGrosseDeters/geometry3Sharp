@@ -14,7 +14,7 @@ namespace gs
         /// </summary>
         internal static class TurnedParts
         {
-            /// <summary> the points taken in the box of a part and under its surface </summary>
+            /// <summary> the points taken in a part, each under a random point of its surface </summary>
             internal const int Samples = 256;
 
             /// <summary> the triangles of the parts to turn (each part one list), null if there are none; volume: what they enclose </summary>
@@ -46,7 +46,7 @@ namespace gs
                     if (!(volumes[k] < 0) || !IsClosed(mesh, vid, parts[k]) || HoldsAnother(mesh, parts, boxes, k))
                         continue;
                     file = file ?? new ResultCheck.WindingNumber(new DMesh3(mesh));
-                    if (MostlyNegative(mesh, parts[k], boxes[k], file) == false)
+                    if (MostlyNegative(mesh, parts[k], file) == false)
                         continue;
                     (turn = turn ?? new List<List<int>>()).Add(parts[k]);
                     volume -= volumes[k];
@@ -104,15 +104,12 @@ namespace gs
                 return false;
             }
 
-            static bool MostlyNegative(DMesh3 m, List<int> part, AxisAlignedBox3d box, ResultCheck.WindingNumber file)
+            static bool MostlyNegative(DMesh3 m, List<int> part, ResultCheck.WindingNumber file)
             {
                 var rng = new Random(31337);
                 int inside = 0, negative = 0;
                 for (int i = 0; i < Samples; ++i) {
-                    // (in the box, and in turn half way through the part from a point of its surface: a thin part fills little of its box)
-                    Vector3d p = i % 2 == 0
-                        ? new Vector3d(box.Min.x + rng.NextDouble() * box.Width, box.Min.y + rng.NextDouble() * box.Height, box.Min.z + rng.NextDouble() * box.Depth)
-                        : HalfWayThrough(m, part, rng);
+                    Vector3d p = HalfWayThrough(m, part, rng);
                     if (Math.Abs(WindingOf(m, part, p)) < 0.5)
                         continue;
                     inside++;
@@ -122,7 +119,7 @@ namespace gs
                 return 2 * negative > inside;
             }
 
-            // from a point of the surface against the way out, half way to the next triangle (the part is inside out, so the normals point inward)
+            // from a point of the surface against the way out, half way to the next triangle, so that a wall of any thickness gets points (the part is inside out, so the normals point inward)
             static Vector3d HalfWayThrough(DMesh3 m, List<int> part, Random rng)
             {
                 int from = part[rng.Next(part.Count)];
