@@ -52,7 +52,7 @@ namespace g3
             foreach (KeyValuePair<int, List<int>> outer in boxes_inside(bounds)) {
                 var shell = new RayCrossings(mesh, shells[outer.Key]);
                 foreach (int a in outer.Value)
-                    if (shell.Winding(result.point_of(mesh, a, shells[a])) != 0)
+                    if (result.lies_inside(mesh, a, shells[a], shell))
                         result.inside.Add(new Index2i(a, outer.Key));
             }
             for (int v = 0; v < result.partOfVertex.Length; ++v)
@@ -104,17 +104,19 @@ namespace g3
             return found;
         }
 
-        // a point of component a that is on no other one. Without crossings any of them decides, but parts can touch at a vertex id they share, where the
-        // moved ray starts on one or the other side of the other part. So a vertex of a alone, or else the middle of a triangle
-        Vector3d point_of(DMesh3 mesh, int a, int[] triangles)
+        // is component a inside the shell? Without crossings any point of a decides that is not on the shell (parts can touch, at a vertex id they share or
+        // only by position): a vertex of a alone, or else the middle of a triangle
+        bool lies_inside(DMesh3 mesh, int a, int[] triangles, RayCrossings shell)
         {
+            int winding;
             foreach (int t in triangles) {
                 Index3i v = mesh.GetTriangle(t);
                 for (int k = 0; k < 3; ++k)
-                    if (partOfVertex[v[k]] == a)
-                        return mesh.GetVertex(v[k]);
+                    if (partOfVertex[v[k]] == a && shell.Winding(mesh.GetVertex(v[k]), out winding))
+                        return winding != 0;
             }
-            return mesh.GetTriCentroid(triangles[0]);
+            shell.Winding(mesh.GetTriCentroid(triangles[0]), out winding);
+            return winding != 0;
         }
 
         /// <summary>
@@ -128,6 +130,7 @@ namespace g3
             readonly DMeshAABBTree3.TreeTraversal traversal;
             Vector3d p;
             int winding;
+            bool onShell;
 
             public RayCrossings(DMesh3 mesh, int[] triangles)
             {
@@ -145,33 +148,67 @@ namespace g3
                 };
             }
 
-            /// <summary> the winding number of the component around q (a point that is not on it) </summary>
-            public int Winding(Vector3d q)
+            /// <summary> the winding number of the component around q; false if q is on it (then the number says nothing) </summary>
+            public bool Winding(Vector3d q, out int number)
             {
                 p = q;
                 winding = 0;
+                onShell = false;
                 tree.DoTraversal(traversal);
-                return winding;
+                number = winding;
+                return onShell == false;
             }
 
             void count(int t)
             {
                 Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
                 shell.GetTriVertices(t, ref a, ref b, ref c);
-                int s = side(ref a, ref b);
-                if (side(ref b, ref c) != s || side(ref c, ref a) != s)
-                    return;
-                // (seen from +x the triangle turns by s, so its normal points to s x)
-                if (s * ExactPredicates.Orient3d(a, b, c, p) < 0)
-                    winding += s;
+                winding += RayCrossing(ref a, ref b, ref c, ref p);
+                onShell |= IsOnTriangle(ref a, ref b, ref c, ref p);
             }
+        }
 
-            // the side of the edge u v in the yz plane on which the moved p lies (0 only for u and v at the same point there)
-            int side(ref Vector3d u, ref Vector3d v)
-            {
-                int s = ExactPredicates.Orient2d(new Vector2d(u.y, u.z), new Vector2d(v.y, v.z), new Vector2d(p.y, p.z));
-                return s != 0 ? s : v.z != u.z ? (v.z < u.z ? 1 : -1) : v.y.CompareTo(u.y);
+        /// <summary>
+        /// The signed crossing (0, 1 or -1) of the ray from p in +x with the triangle a b c, exact; a ray through an edge or a vertex counts as the one from a
+        /// point moved by (0, e, e^2) with e > 0 as small as needed
+        /// </summary>
+        internal static int RayCrossing(ref Vector3d a, ref Vector3d b, ref Vector3d c, ref Vector3d p)
+        {
+            int s = side(ref a, ref b, ref p);
+            if (s == 0 || side(ref b, ref c, ref p) != s || side(ref c, ref a, ref p) != s)
+                return 0;
+            // (seen from +x the triangle turns by s, so its normal points to s x)
+            return s * ExactPredicates.Orient3d(a, b, c, p) < 0 ? s : 0;
+        }
+
+        /// <summary>
+        /// is p on the triangle a b c (its edges and corners included)? Exact, also for a triangle without area. (The moved ray of RayCrossing does not
+        /// tell: at an edge where the surface turns back in the yz plane it can miss the triangles on both sides)
+        /// </summary>
+        internal static bool IsOnTriangle(ref Vector3d a, ref Vector3d b, ref Vector3d c, ref Vector3d p)
+        {
+            for (int k = 0; k < 3; ++k)
+                if (p[k] < Math.Min(a[k], Math.Min(b[k], c[k])) || p[k] > Math.Max(a[k], Math.Max(b[k], c[k])))
+                    return false;
+            if (ExactPredicates.Orient3d(a, b, c, p) != 0)
+                return false;
+            // (in the plane: p is outside exactly if it is on different sides of two edges in one of the three projections. One that shows the triangle as a
+            // line shows p on that line)
+            for (int k = 0; k < 3; ++k) {
+                int i = (k + 1) % 3, j = (k + 2) % 3;
+                var A = new Vector2d(a[i], a[j]); var B = new Vector2d(b[i], b[j]); var C = new Vector2d(c[i], c[j]); var P = new Vector2d(p[i], p[j]);
+                int ab = ExactPredicates.Orient2d(A, B, P), bc = ExactPredicates.Orient2d(B, C, P), ca = ExactPredicates.Orient2d(C, A, P);
+                if (Math.Min(ab, Math.Min(bc, ca)) < 0 && Math.Max(ab, Math.Max(bc, ca)) > 0)
+                    return false;
             }
+            return true;
+        }
+
+        // the side of the edge u v in the yz plane on which the moved p lies (0 only for u and v at the same point there)
+        static int side(ref Vector3d u, ref Vector3d v, ref Vector3d p)
+        {
+            int s = ExactPredicates.Orient2d(new Vector2d(u.y, u.z), new Vector2d(v.y, v.z), new Vector2d(p.y, p.z));
+            return s != 0 ? s : v.z != u.z ? (v.z < u.z ? 1 : -1) : v.y.CompareTo(u.y);
         }
 
         static bool is_closed(DMesh3 mesh, int[] triangles)
@@ -188,6 +225,33 @@ namespace g3
         {
             return outer.Min.x <= inner.Min.x && outer.Min.y <= inner.Min.y && outer.Min.z <= inner.Min.z
                 && outer.Max.x >= inner.Max.x && outer.Max.y >= inner.Max.y && outer.Max.z >= inner.Max.z;
+        }
+
+        /// <summary>
+        /// for meshes without common vertex ids: true if there are as many components with the same number of others around and inside them (two components that
+        /// take each other's place are not found)
+        /// </summary>
+        public bool SameCountsAs(ShellNesting other)
+        {
+            if (inside.Count != other.inside.Count || parts != other.parts)
+                return false;
+            List<Index2i> a = counts(), b = other.counts();
+            for (int i = 0; i < a.Count; ++i)
+                if (a[i] != b[i])
+                    return false;
+            return true;
+        }
+
+        List<Index2i> counts()
+        {
+            var around = new Index2i[parts];
+            foreach (Index2i ab in inside) {
+                around[ab.a].a++;
+                around[ab.b].b++;
+            }
+            var sorted = new List<Index2i>(around);
+            sorted.Sort((x, y) => x.a != y.a ? x.a.CompareTo(y.a) : x.b.CompareTo(y.b));
+            return sorted;
         }
 
         /// <summary>

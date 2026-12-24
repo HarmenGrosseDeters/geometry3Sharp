@@ -71,7 +71,7 @@ public static class FilledHollows
     /// <summary>
     /// Is more than MaxFilled of the part empty in the file? The check of the surface alone takes a block for a hollow box with walls under 0.4 mm. True also if too little
     /// of the part was met to tell. outward: a point is empty only if it is also empty once every piece of the file faces outward (a piece that is inside out
-    /// cancels the solid around it).
+    /// cancels the solid around it). A hollow space whose wall has a hole is not seen then: its open wall is turned too, and the space reads as solid.
     /// </summary>
     public static bool TooMuch(DMesh3 file, DMesh3 part, bool outward = false)
     {

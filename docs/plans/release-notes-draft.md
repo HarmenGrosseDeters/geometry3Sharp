@@ -61,10 +61,15 @@ Cases where the library reports success and the result can be wrong:
   listed in `ResultLosses` ([#3413](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3413)).
 - `MeshRobustRepair` can end in the alpha wrap with only a thin skin around the surface and most of the solid missing.
   `RefuseWrapMissingVolume` (off by default) refuses such a result ([#3494](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3494)).
-- `MeshRobustRepair` can lose a body that lies in a hollow space and still report success, at times without a note in
-  `ResultLosses` ([#3513](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3513)).
-- `MeshRobustRepair` can turn an edge of the surface where a triangle is stored twice ([#3654](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3654), also `MeshAutoRepair`), and can cut off the edge
-  of a thin wedge ([#3658](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3658)), and report a clean result.
+- `MeshRobustRepair`: when the repair falls back to its grid (`UsedSolidify`), a closed body with walls thinner than a
+  grid cell, inside a hollow space, can vanish or lose walls with `Apply()` true. `ResultLosses` shows it only above 1 % of the
+  input's surface ([#3513](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3513)).
+- `MeshRobustRepair`, and `SolidBooleanPipeline` with `InputRepair = AutoRepair`: triangles stored a second time with their own
+  vertices can turn an edge of the surface, so that it lies off the input. The result counts as clean and `ResultLosses` does not
+  show it. `MeshAutoRepair` does the same and returns `true` ([#3654](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3654)).
+- `MeshRobustRepair`, and `MeshAutoRepair` with `PostRepairCleanup`, can cut off the edge of a thin wedge (under 5 degrees) in a
+  file with turned-over triangles. The result counts as clean and `ResultLosses` does not show it
+  ([#3658](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3658)).
 - `MeshAutoRepair` on its own can drop almost the whole surface of a cracked file and return `true`, when the cracks are just
   wider than the welding distance. `SolidBooleanPipeline` with `InputRepair` checks for this ([#3414](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3414)).
 - `MeshOffset` can leave out surface or gaps thinner than about a grid cell with status `Success`. `SurfaceComplete` and

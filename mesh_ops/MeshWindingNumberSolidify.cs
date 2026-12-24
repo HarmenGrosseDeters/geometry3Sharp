@@ -216,7 +216,7 @@ namespace gs
         public int NonManifoldTriangles;
         /// <summary> adaptive dual contouring: refinements around polygons left out for non-manifold edges </summary>
         public int NonManifoldRefinements;
-        /// <summary> number of winding number evaluations </summary>
+        /// <summary> number of winding number evaluations: a counter of work that can differ by a few between runs; Result does not </summary>
         public int WindingEvaluations;
         /// <summary>
         /// (internal: MeshRobustRepair's counted work) the winding number octree nodes of the adaptive contour (independent of the thread schedule,

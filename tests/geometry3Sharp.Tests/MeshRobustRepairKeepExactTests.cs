@@ -94,6 +94,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(n == 2 && seed == 5 ? MeshRobustRepair.Losses.OpenSpaceFilled : MeshRobustRepair.Losses.None, on.ResultLosses);
         }
 
+        // off by default: the result of the solidify stays, bit for bit, where the option would replace it
+        [Fact]
+        public void Default_IsOff()
+        {
+            DMesh3 torn = Torn(Box(Vector3d.Zero, 1, 3), 0.3, 3);
+            var r = new MeshRobustRepair(new DMesh3(torn)) { SolidifyResolution = 48, WrapRelativeAlpha = 20 };
+            Assert.False(r.KeepExactOnLoss);
+            Assert.True(r.Apply());
+            Assert.False(r.ExactKeptOnLoss);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, r.ResultPath);
+            Assert.Equal(Bits(Repair(torn, false).Mesh), Bits(r.Mesh));
+            Assert.True(Repair(torn).ExactKeptOnLoss);
+        }
+
         // where the step before the grid closes the input, the option asks nothing
         [Fact]
         public void ClosedCube_IsTheSameWithTheOptionOff()
@@ -310,6 +324,11 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(open, openTurned);
                 Assert.True(open > 0.4, times + ": " + open);
             }
+            // a part that is inside out (-1, each triangle once) is a solid, not an open space
+            DMesh3 insideOut = Box(at, 1);
+            insideOut.ReverseOrientation();
+            Assert.Equal(0, MeshRobustRepairLoss.OpenSpace(Joined(large, insideOut), filled, large, 0.1, out double inPart));
+            Assert.Equal(0, inPart);
             // nothing where the fallback fills it as well, and nothing within a quarter of the tolerance of the surface: a wall that the grid lost
             MeshRobustRepairLoss.OpenSpace(hollow, filled, filled, 0.1, out largest);
             Assert.Equal(0, largest);

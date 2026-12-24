@@ -43,7 +43,8 @@ namespace gs
                 Error = outside;
                 return WrapStatus.InvalidInput;
             }
-            oracle = new AlphaWrapOracle(tris, pts);
+            // (a caller that wraps the same mesh again shares the oracle: it depends on the triangles and points alone)
+            oracle = Shared == null || Points?.Count > 0 ? new AlphaWrapOracle(tris, pts) : Shared.Oracle(Mesh, () => new AlphaWrapOracle(tris, pts));
             oracle.ForceExactPathForTests = ForceExactOracleForTests;
             oracle.DisableFastEntryBandGuardForTests = DisableFastEntryBandGuardForTests;
             oracle.CountStatsForTests = CountOracleStatsForTests;

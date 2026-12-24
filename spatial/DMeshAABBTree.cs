@@ -42,7 +42,7 @@ namespace g3
     /// a scaling by 2^k is exact only for normal numbers. Non-finite coordinates are outside.
     /// 
     /// </summary>
-    public class DMeshAABBTree3 : ISpatial
+    public partial class DMeshAABBTree3 : ISpatial
     {
         protected DMesh3 mesh;
         protected int mesh_timestamp;
@@ -135,6 +135,7 @@ namespace g3
                 build_top_down(false);
             else if (eStrategy == BuildStrategy.Default)
                 build_top_down(false);
+            DropDirectionBounds();
             mesh_timestamp = mesh.ShapeTimestamp;
             exact_winding_cache_timestamp = -1;
             exact_winding_cache = null;
@@ -169,6 +170,7 @@ namespace g3
                 throw new Exception("DMeshAABBTree3.FindNearestTriangle: mesh has been modified since tree construction");
 
             double fNearestSqr = (fMaxDist < double.MaxValue) ? fMaxDist * fMaxDist : double.MaxValue;
+            if (boxBounds != null) return find_nearest_bounded(p, ref fNearestSqr);
             int tNearID = DMesh3.InvalidID;
             find_nearest_tri(root_index, p, ref fNearestSqr, ref tNearID);
             return tNearID;
@@ -184,6 +186,7 @@ namespace g3
                 throw new Exception("DMeshAABBTree3.FindNearestTriangle: mesh has been modified since tree construction");
 
             fNearestDistSqr = (fMaxDist < double.MaxValue) ? fMaxDist * fMaxDist : double.MaxValue;
+            if (boxBounds != null) return find_nearest_bounded(p, ref fNearestDistSqr);
             int tNearID = DMesh3.InvalidID;
             find_nearest_tri(root_index, p, ref fNearestDistSqr, ref tNearID);
             return tNearID;
@@ -1248,6 +1251,10 @@ namespace g3
                 throw new Exception("DMeshAABBTree3.IsInside: mesh has been modified since tree construction");
             Ray3d ray = new Ray3d(origin, direction, true);
             Vector3d lineDirection = ExactRayTriangle.LineDirection(ray.Origin, ray.Direction);
+            if (boxBounds != null) {
+                var bounded = new DirectionRay(this, origin, lineDirection);
+                return count_crossings_bounded(root_index, ref ray, ref lineDirection, ref bounded);
+            }
             return find_all_hit_triangles(root_index, null, ref ray, ref lineDirection, double.MaxValue, true);
         }
 
