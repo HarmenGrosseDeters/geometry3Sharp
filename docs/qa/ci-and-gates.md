@@ -488,5 +488,6 @@ the result hashes; a case counts as a regression only if the ratio is above 1.02
 
 Running only the tests whose coverage touches a change was studied on 2026-11-13
 ([study](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/design/TEST_IMPACT_ANALYSIS.md)). Owner decisions of that day: a miss that the master or nightly run
-catches is acceptable; measure first; 10 % of PRs run in full, at most 1 miss per 50 merges; 20 merges in shadow mode
+catches is acceptable; measure first and build only if at most 40 % of the tests would be selected (first local
+measurement: 13.4 % on average); extend `coverage.yml` instead of adding a workflow; 10 % of PRs run in full, at most 1 miss per 50 merges; 20 merges in shadow mode
 before anything gates; `linux` only. Nothing is built until a measurement on master data shows a saving worth having.
