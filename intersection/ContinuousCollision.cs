@@ -599,7 +599,8 @@ namespace g3
                 double lo = cornerLo[8 * axis], hi = cornerHi[8 * axis], threshold = useFilter ? thresholds[axis] : ms;
                 if ((lo <= threshold && hi >= -threshold) == false)
                     return false;
-                width = Math.Max(width, hi - lo);
+                double w = hi - lo;
+                width = Math.Max(width, w == 0 ? 0 : ExactInterval.Up(w));      // (an upper bound, as in evaluate)
             }
             return true;
         }

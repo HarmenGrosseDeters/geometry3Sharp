@@ -171,6 +171,22 @@ namespace geometry3Sharp.Tests
                         }
         }
 
+        // a crossing start is proved without the solver: other pairs at their iteration limit do not make it IterationLimit
+        [Fact]
+        public void CrossingAtTheStart_WithPairsAtTheIterationLimit_IsACollision()
+        {
+            DMesh3 a = sphere(Vector3d.Zero, 1, 4), b = sphere(V(0.9, 0.3, 0.2), 1, 4);
+            Vector3d[] ea = moved(a, x => x + V(0.5, 0.1, 0)), eb = moved(b, x => x);
+            var o = new CcdOptions { MaxIterations = 1 };
+            Assert.Contains(from_all_pairs(a, ea, b, eb, o).contacts, c => c.Result.Status == CcdStatus.IterationLimit && c.Result.TimeOfImpact == 0);
+            foreach (bool all in new[] { false, true }) {
+                var s = new MeshSweepCollision(a, ea, b, eb) { Options = o, CollectAll = all };
+                Assert.Equal(MeshSweepStatus.Collision, s.Compute());
+                Assert.True(s.EarliestTimeOfImpact == 0 && s.EarliestNearContactTime == 0);
+                Assert.Contains(s.Contacts, c => c.Kind == SweepContactKind.EdgeTriangle);
+            }
+        }
+
         // no overlapping or touching start is reported as free, and no free one as touching at 0: random triangles on a coarse
         // grid (many of them coplanar, or touching at a corner or along an edge) against the exact test of all pairs
         [Theory]

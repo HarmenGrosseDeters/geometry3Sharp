@@ -941,12 +941,15 @@ them, and the boxes shrank to the size of ms: a million boxes for a miss, and ti
 - `choose_split` halves t first once a near box is known.
 
 Everything is behind `ms > 0`; queries without a minimum separation are unchanged bit for bit. The three misses of #3526 take one box
-each and the hit 91 (before: about a million, and 1,115). In 33,000 random queries (needles included, ms 1e-2 to 1e-13) no time of
-impact was more than 1e-6 before its near contact and none took more than 139 boxes (before: up to 85,630). Some false contacts are gone.
+each and the hit 91 (before: about a million, and 1,115). In 33,000 random queries of ours (ms 1e-2 to 1e-13)
+no time of impact was more than 1e-6 before its near contact and none took more than 139 boxes (before: up to 85,630). That is no
+bound: when a point moves along a needle in the needle's own plane, the time can still be far too early (the review found a vertex
+against a face, ms 1.17e-9: time 0.615, near contact 0.99999977, 1,087 boxes; 135 of its 120,000 queries were more than 1e-6 early,
+before 4,206). The time is still a lower bound, and the near contact is real. Some false contacts are gone.
 
 Tests and mutants for 10.14 to 10.16: `MeshSweepCollisionOrderTests` (start positions against an integer test of every triangle pair; the
 search against all pairs; the moving boxes against exact positions) and `ContinuousCollisionTests.MinSeparation_*`, `NearPoint_*`. 43 mutants by
-hand: 30 killed. The other 13 cannot change a result, or only the speed: the common-vertex test and the zero signs of `passes_through`,
+hand: 30 killed (the review's 25 others are all killed; one, an overlapping start next to a pair at its iteration limit, needed a new test). The other 13 cannot change a result, or only the speed: the common-vertex test and the zero signs of `passes_through`,
 the two paddings of the search one at a time (either is enough; both together are killed), `!(t0 >= t1)`, the bound 0 of an
 overlapping start, the box time in `reduce` (implied by the cut in t), the `Min` in `solve_timed`, and four in `touches_at` that the
 cuts imply.
