@@ -55,7 +55,9 @@ Docs-only changes (only `*.md` files) run `python3 tools/check_docs.py` locally 
 `GeneratedPredicatesTests` checks against the generator, runs CI and the generator tests; `docs/design/DETERMINISM_PROOF.md`,
 whose stage 0 ledger `DeterminismScopeAnalyzerTests` checks against `DeterministicApis.txt`, runs CI and those tests; and so does all
 other Markdown that a test or the tier rule reads (`tools/ci_scope.py` `CI_MARKDOWN`: the `.md` entries of `SHARED`, eg
-`docs/OPERATIONS.md`, and `docs/guides/**`). Before any other push, run the tests of the changed classes and of the classes that call them, not the whole suite
+`docs/OPERATIONS.md`, and `docs/guides/**`).
+
+Before any other push, run the tests of the changed classes and of the classes that call them, not the whole suite
 (owner 2026-12-24). This is the only rule on which tests to run before a push; other files point here. `tools/ci_scope.py`
 works out the selection (run it on the committed branch; the `[ -n ]` guard matters, an empty filter runs everything):
 
