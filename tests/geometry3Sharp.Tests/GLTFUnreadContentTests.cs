@@ -78,5 +78,12 @@ namespace geometry3Sharp.Tests
             var warnings = Read("[{\"mesh\":0},{\"mesh\":1}]", "[{\"nodes\":[0]},{\"nodes\":[1]}]");
             Assert.Contains("not in the default scene", Assert.Single(warnings));
         }
+
+        // a node that no scene shows was never read: a bad mesh number there must not refuse the file
+        [Fact]
+        public void BadMeshNumberOfANodeThatIsNotShown_IsNoError()
+        {
+            Assert.Empty(Read("[{\"mesh\":0},{\"mesh\":1e30}]"));
+        }
     }
 }

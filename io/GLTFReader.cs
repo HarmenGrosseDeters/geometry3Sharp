@@ -228,7 +228,8 @@ namespace g3
             var elsewhere = new HashSet<int>();     // meshes of nodes that the scene does not show
             for (int i = 0; i < nodes.Count; ++i) {
                 Dictionary<string, object> node = nodes[i] as Dictionary<string, object>;
-                int mi = node != null ? get_int(node, "mesh", -1) : -1;
+                // (a node that is not shown was never read: a bad number there is no error)
+                int mi = node != null && node.TryGetValue("mesh", out object m) && m is double dm && dm >= 0 && dm < meshes.Count ? to_int(m) : -1;
                 if (mi < 0 || mi >= meshes.Count)
                     continue;
                 if (visited[i] == false) {
