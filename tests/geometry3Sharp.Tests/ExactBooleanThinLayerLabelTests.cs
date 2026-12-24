@@ -102,7 +102,7 @@ namespace geometry3Sharp.Tests
         {
             var before = sources.Select((_, i) => i == 0 ? new Index3i(0, 8, 9) : new Index3i(10 * i, 10 * i + 1, 10 * i + 2)).ToArray();
             var prov = sources.Select((_, i) => new TriangleProvenance { MeshIndex = sources.Length - 1 - i, SourceTriangle = 0 }).ToArray();
-            var byInput = sources.Reverse().ToArray();
+            var byInput = Enumerable.Reverse(sources).ToArray();
             return ExactMeshBoolean.RederiveProvenance(Plate(0), byInput, before, prov, roundingMaxLength)[0].MeshIndex;
         }
 
