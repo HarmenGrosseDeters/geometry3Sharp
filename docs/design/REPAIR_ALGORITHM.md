@@ -376,7 +376,7 @@ Note: the box depends on `alpha`, so every corner of the initial triangulation m
 
 ### 6.4 The carving loop (`refine_and_carve_loop`, `carve_rounds_loop`)
 
-Paper: Portaneri et al. 2022 ([ALPHA_WRAP_PAPER_NOTES.md](ALPHA_WRAP_PAPER_NOTES.md)); where the code differs from the paper (the oracle, the dual edge) the text below follows the code. The state is a 3D Delaunay triangulation `dt` whose cells are labelled Inside or Outside; the output at any time is the set of facets between an Inside and an Outside cell. A gate is a facet with an Inside cell `c` and an Outside neighbour `n` that an alpha ball can pass: `Phi(f) > alpha` where `Phi` is the smallest empty-ball radius along the facet's dual edge (`facet_empty_ball`).
+Paper: Portaneri et al. 2022 ([ALPHA_WRAP_PAPER_NOTES.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/ALPHA_WRAP_PAPER_NOTES.md)); where the code differs from the paper (the oracle, the dual edge) the text below follows the code. The state is a 3D Delaunay triangulation `dt` whose cells are labelled Inside or Outside; the output at any time is the set of facets between an Inside and an Outside cell. A gate is a facet with an Inside cell `c` and an Outside neighbour `n` that an alpha ball can pass: `Phi(f) > alpha` where `Phi` is the smallest empty-ball radius along the facet's dual edge (`facet_empty_ball`).
 
 ```
 carve():
@@ -438,7 +438,7 @@ result checks: closed, no bowtie vertex; and only if Status == Success: no box c
 The raw wrap has no a-priori size: it follows the offset surface at the density of `alpha`, with rims and sheets close to the input needing triangles of `offset` size. `MaxEstimatedTriangles` estimates it from the input's area and sharp edges (`EstimatedTriangles = EstimateDensity * area / alpha^2 + band and rim terms`), which overshoots the real raw size 1.35 to 6.85 times (census run 50044043296), so no calibration works.
 
 ```
-TwoPassBudget (opt-in, WrapTwoPassBudget; design [ALPHA_WRAP_BUDGET_CORRECTION.md](ALPHA_WRAP_BUDGET_CORRECTION.md)):
+TwoPassBudget (opt-in, WrapTwoPassBudget; design [ALPHA_WRAP_BUDGET_CORRECTION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/ALPHA_WRAP_BUDGET_CORRECTION.md)):
   pass 1 at the estimated coarsening k1 (the pilot); N1 = its real raw triangles
   k2 = max(1, k1 sqrt(N1 / B)); snap to 1 where k1 sqrt(N1 / (g B)) <= 1       # g = BudgetPassTolerance 1.3; k = 1 is the unbudgeted wrap bit for bit
   pass 2 at k2 if k2 / k1 < 0.9, with forcedCoarsening and a point stop at 1.25 g B steiner1 / n1
@@ -639,4 +639,4 @@ Source: `HANDOVER.md` on the data branch `runs/coordinator` and the issue commen
 
 ## 12. References
 
-Portaneri, Rouxel-Labbé, Hemmer, Cohen-Steiner, Alliez, *Alpha Wrapping with an Offset*, SIGGRAPH 2022. Internal: [ALPHA_WRAP_PAPER_NOTES.md](ALPHA_WRAP_PAPER_NOTES.md), [ALPHA_WRAP_ROUNDS.md](ALPHA_WRAP_ROUNDS.md), [ALPHA_WRAP_BUDGET_CORRECTION.md](ALPHA_WRAP_BUDGET_CORRECTION.md), [ALPHA_WRAP_FEATURE_VALIDITY.md](ALPHA_WRAP_FEATURE_VALIDITY.md), [ALPHA_WRAP_MANIFOLD_QUALITY.md](ALPHA_WRAP_MANIFOLD_QUALITY.md), [ALPHA_WRAP_QUALITY.md](ALPHA_WRAP_QUALITY.md), [ROBUST_REPAIR_SCALE_FREE.md](ROBUST_REPAIR_SCALE_FREE.md), [PASSAGE_WRAP.md](PASSAGE_WRAP.md).
+Portaneri, Rouxel-Labbé, Hemmer, Cohen-Steiner, Alliez, *Alpha Wrapping with an Offset*, SIGGRAPH 2022. Internal: [ALPHA_WRAP_PAPER_NOTES.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/ALPHA_WRAP_PAPER_NOTES.md), [ALPHA_WRAP_ROUNDS.md](ALPHA_WRAP_ROUNDS.md), [ALPHA_WRAP_BUDGET_CORRECTION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/ALPHA_WRAP_BUDGET_CORRECTION.md), [ALPHA_WRAP_FEATURE_VALIDITY.md](ALPHA_WRAP_FEATURE_VALIDITY.md), [ALPHA_WRAP_MANIFOLD_QUALITY.md](ALPHA_WRAP_MANIFOLD_QUALITY.md), [ALPHA_WRAP_QUALITY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/ALPHA_WRAP_QUALITY.md), [ROBUST_REPAIR_SCALE_FREE.md](ROBUST_REPAIR_SCALE_FREE.md), [PASSAGE_WRAP.md](PASSAGE_WRAP.md).

@@ -67,7 +67,7 @@ Command: `dotnet run --project benchmarks/MinkowskiSumBenchmark/MinkowskiSumBenc
 | `sphere300+ico12` (5%, `CubeMapping`) | 300 | 246 | `BoundaryPatchSweep` | `Success` | 2722 | 572 | clean | n/a | `0.00E+00` | `1.78E-15` | 0/60 |
 | `sphere300+cube` (5%, `CubeMapping`) | 300 | 246 | `BoundaryPatchSweep` | `Success` | 1430 | 588 | clean | n/a | `0.00E+00` | `1.78E-15` | 0/60 |
 
-`Sphere3Generator_NormalizedCube` (`CubeMapping`) bends quad diagonals by ~1 ulp, so zero-tolerance convexity routes it through `BoundaryPatchSweep` (246 patches; 2.72 s with `ico12` vs 4.5 s in the `MESH_OFFSET.md` §5.1 probe). `icosphere320` is strictly convex and takes `ConvexConvex` in 175 ms.
+`Sphere3Generator_NormalizedCube` (`CubeMapping`) bends quad diagonals by ~1 ulp, so zero-tolerance convexity routes it through `BoundaryPatchSweep` (246 patches; 2.72 s with `ico12` vs 4.5 s in the [MESH_OFFSET.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESH_OFFSET.md) §5.1 probe). `icosphere320` is strictly convex and takes `ConvexConvex` in 175 ms.
 
 ### Interleaved A/B (`single` vs `tree2` vs `tree8`, `cube` at 2% diagonal, `<= 1,300` tris)
 

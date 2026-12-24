@@ -9,7 +9,7 @@ and which rest on tests or review alone (owner 2026-11-25, Refs #1572). Scope: t
 `.editorconfig`, plus the drift bound of `mesh_ops/MeshRoundingRepair.cs`. Base: master 0af792a0. No library code
 was changed.
 
-This page does not repeat [ERROR_BOUND_AUDIT_2026-11.md](../research/ERROR_BOUND_AUDIT_2026-11.md) (the audit,
+This page does not repeat [ERROR_BOUND_AUDIT_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ERROR_BOUND_AUDIT_2026-11.md) (the audit,
 cited as EBA below, with its IDs EP-, AP-, EB-, AR-, RC-, CD-, SN-). It adds three things: the coverage of each
 bound by every tool, whether a mutant of the bound is killed and by what, and a risk ranking of the gaps.
 

@@ -15,13 +15,13 @@ Part of the [roadmap](../ROADMAP.md).
 #986 (`Empty` at an aspect ratio of 2^±41) is settled as a documented limit (#1028, merged 2026-11-17, owner 2026-11-17). Nothing
 is actionable: what is left is blocked on inputs, or research (owner decision rule 2026-11-16, see the end of this file).
 - **Related:** [design/MESHING2D_SPEC.md](../design/MESHING2D_SPEC.md),
-  [MESHING2D_PLAN.md](../design/MESHING2D_PLAN.md), [MESHING2D_DECISIONS.md](../design/MESHING2D_DECISIONS.md),
-  [MESHING2D_SNAP.md](../design/MESHING2D_SNAP.md), [MESHING2D_HULL_GRID.md](../design/MESHING2D_HULL_GRID.md),
+  [MESHING2D_PLAN.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_PLAN.md), [MESHING2D_DECISIONS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_DECISIONS.md),
+  [MESHING2D_SNAP.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_SNAP.md), [MESHING2D_HULL_GRID.md](../design/MESHING2D_HULL_GRID.md),
   [MESHING2D_FAST_ORACLE.md](../design/MESHING2D_FAST_ORACLE.md), [MESHING2D_GRADING.md](../design/MESHING2D_GRADING.md),
   [MESHING2D_SMALL_ANGLES.md](../design/MESHING2D_SMALL_ANGLES.md),
-  [MESHING2D_REFERENCE_COMPARISON.md](../design/MESHING2D_REFERENCE_COMPARISON.md),
+  [MESHING2D_REFERENCE_COMPARISON.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_REFERENCE_COMPARISON.md),
   [MESHING2D_PROVENANCE.md](../design/MESHING2D_PROVENANCE.md),
-  [MESHING2D_PROVENANCE_CHECK.md](../design/MESHING2D_PROVENANCE_CHECK.md),
+  [MESHING2D_PROVENANCE_CHECK.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_PROVENANCE_CHECK.md),
   [ACCEPTANCE_STRATEGY.md](../design/ACCEPTANCE_STRATEGY.md).
 
 ### Open
@@ -82,7 +82,7 @@ Research or not scheduled (not built without a new decision):
 - **Shewchuk's Terminator** together with a region-based oracle excuse; a spec change that lowers the guarantee near small
   input angles ([ROADMAP](../ROADMAP.md) "Open decisions").
 - **Matched shells** for T-junction wedges in the default mode (O(log 1/θ), option B of owner decision D, 2026-11-10;
-  [MESHING2D_WEDGE_COST.md](../design/MESHING2D_WEDGE_COST.md)): today's behaviour is documented, the constrained quality
+  [MESHING2D_WEDGE_COST.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_WEDGE_COST.md)): today's behaviour is documented, the constrained quality
   mode is the answer for such inputs (stmlf/1461: 6.8x the reference relative to the LFS yardstick, 325 662 triangles at q30
   after #394).
 - **Grading placement strategy:** f-11 1.8-2.0x the reference stays open (owner 2026-11-04: stop, #380 is the grading result;
@@ -90,7 +90,7 @@ Research or not scheduled (not built without a new decision):
   strategy. Further options (a size function, one point per ring, quadtree meshing, smoothing) recorded, not scheduled
   (off-centres, Üngör 2004, are already the default split point; Erten / Üngör 2007's candidates are grading step 2).
   **Reopened 2026-11-30 (owner priority):** step 0 benchmark `angles` (#1980), design note with three routes (#1984,
-  [MESHING2D_GRADED_SEEDING.md](../design/MESHING2D_GRADED_SEEDING.md)); route (c) built as the opt-in `QualityMesh2.CoarseningRounds`
+  [MESHING2D_GRADED_SEEDING.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_GRADED_SEEDING.md)); route (c) built as the opt-in `QualityMesh2.CoarseningRounds`
   (removal, the (2,1) move, ODT smoothing): f-11/a 1.12x, f-11/b 0.95x, f-40 1.12x the reference rows, 0.2-0.4x master at 30/33°.
   Open: corpus sample and Herne times for the stop rule; a default change is an owner decision in its own PR.
   MaxAngle (Q3): two phases with relocation (#2014); the wide relocation rule when the bound binds, globally or within k rings, was
@@ -163,7 +163,7 @@ Research or not scheduled (not built without a new decision):
 - **Provenance delta after `d9006aa` (stage 6b-4, #677, merged 2026-11-12):** on master `01a7e71` against `triangle.c` 1.6
   and Triangle.NET `fa6f2fdb`, by a dirty-side session (owner exception 2026-11-12, as in stage 6b): **no (A) finding**,
   every changed routine (B) or (C), no rewrite needed
-  ([MESHING2D_PROVENANCE_CHECK.md](../design/MESHING2D_PROVENANCE_CHECK.md#stage-6b-4-delta-after-d9006aa)).
+  ([MESHING2D_PROVENANCE_CHECK.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_PROVENANCE_CHECK.md#stage-6b-4-delta-after-d9006aa)).
 - **SplitSegment upper-bound check (#822, merged 2026-11-13):** deferred, not dropped; it joins the SplitTriangle
   measurement (see Open).
 
@@ -269,7 +269,7 @@ Moved from Open; checked against git history and GitHub on 2026-11-12.
 - **Near-contact inputs: measured** 2026-11-10 (QA 2.0 T5, #546, procedural): near misses and close ends grow linearly in k,
   oracle ok; a T-junction wedge is constant (38 triangles) in the constrained quality mode and doubles per octave in the
   default mode (rule C revocations). Owner decision D (2026-11-10): documented as today's behaviour
-  ([MESHING2D_WEDGE_COST.md](../design/MESHING2D_WEDGE_COST.md), #544); matched shells stay research (Open). CsCheck family
+  ([MESHING2D_WEDGE_COST.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_WEDGE_COST.md), #544); matched shells stay research (Open). CsCheck family
   `nearcontact`: 2 500 strict samples, no failing seed.
 - **Pair keys on snap-grid parcels:** a quadratic run became linear (#553). **Oracle, vanishing domain parts:** a part below the
   vanishing bound may be dropped with its points and segments (#582, 2026-11-11).
@@ -298,7 +298,7 @@ After M3, once: a separate comparison session (the dirty side, the only one that
 
 Tier: M. Parallel: 1 session, after M3
 
-Stages 4 and 6 are prepared in [MESHING2D_PLAN.md](../design/MESHING2D_PLAN.md): the gates exist as commands; the verdict on #200 and the questions on #201 are there.
+Stages 4 and 6 are prepared in [MESHING2D_PLAN.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_PLAN.md): the gates exist as commands; the verdict on #200 and the questions on #201 are there.
 
 #### Phase 4 item: public exact 2D meshing
 
@@ -377,7 +377,7 @@ Run A finding (reference session, 2026-11-05): m1/subnormal-32 at M3 (q20/25/30,
 
 Oracle side: #389 (merged 2026-11-05 as 05f078da; owner 2026-11-05: AutoTolerance floored at one subnormal step 2^-1074, D3 updated; changes verdicts only below about 2^-1034; O11 keeps the mesher's relative tolerance).
 
-**Run A done (2026-11-05 21:49 UTC, 6000 cases on d9006aad; report merged in #390, `MESHING2D_REFERENCE_COMPARISON.md` section 6):**
+**Run A done (2026-11-05 21:49 UTC, 6000 cases on d9006aad; report merged in #390, [MESHING2D_REFERENCE_COMPARISON.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_REFERENCE_COMPARISON.md) section 6):**
 
 - cases as they are: 4862 VALID / 6 NO-OUTPUT (TestValid, invalid inputs) / 1 INVALID (f-17/b, CannotJudge for all);
 - 8 verdicts better than on 2026-11-03, none worse, none with more than 10 % more triangles;
@@ -386,7 +386,7 @@ Oracle side: #389 (merged 2026-11-05 as 05f078da; owner 2026-11-05: AutoToleranc
 - 84 own outputs ORACLE-TIMEOUT at the 120 s cap (angle variants at the Steiner limit, f-12/b, two buffer cases); a sample re-judge with the e2a0bb99 oracle follows below (12 of 84 VALID, the other 72 closed, owner 2026-11-16);
 - 170 outputs above 1.5x the reference's triangles, 75 with a reference of at least 100 triangles; the largest are stmlf/1461 cq 14.0x at q30 and ext/cdt/island 9.6x. This is the input for coarsening (week of 2026-11-09).
 
-**Targeted QA follow-up (2026-11-08, #402):** a separate constrained M3 golden suite adds 52 independently judged CI rows, including quality-enabled F-38 cases, while retaining the previous mode baselines. Re-meshing all 79 historical AngleBelowBound operations and all 84 oracle timeouts on a482d490 gives 57 VALID (33 at the Steiner limit), 81 INVALID, 24 oracle timeouts and one mesher timeout. These are bounded results on selected exceptions, not a whole-corpus no-regression claim. Remaining failures and the current Conformity bottleneck are recorded with per-operation evidence in [the follow-up report](../design/MESHING2D_REFERENCE_COMPARISON.md#7-targeted-qa-recheck-2026-11-08). An isolated STRtree oracle pilot rechecks the 24 current oracle timeouts separately; no mesher or oracle quality rules are relaxed.
+**Targeted QA follow-up (2026-11-08, #402):** a separate constrained M3 golden suite adds 52 independently judged CI rows, including quality-enabled F-38 cases, while retaining the previous mode baselines. Re-meshing all 79 historical AngleBelowBound operations and all 84 oracle timeouts on a482d490 gives 57 VALID (33 at the Steiner limit), 81 INVALID, 24 oracle timeouts and one mesher timeout. These are bounded results on selected exceptions, not a whole-corpus no-regression claim. Remaining failures and the current Conformity bottleneck are recorded with per-operation evidence in [the follow-up report](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_REFERENCE_COMPARISON.md#7-targeted-qa-recheck-2026-11-08). An isolated STRtree oracle pilot rechecks the 24 current oracle timeouts separately; no mesher or oracle quality rules are relaxed.
 
 **Sample re-judge (2026-11-05, oracle e2a0bb99, 1800 s per call, 3 in parallel):** all 12 sampled own outputs that were ORACLE-TIMEOUT in run A are VALID (f-12/b, two buffer cases, 9 GEOS overlay variants at the Steiner limit; 141-1296 s each). The conformity phase is 90-98 % of every call; Delaunay and quality take under a second each. The other 72 own timeouts were not judged. **So `Conformity` (the `OverlapPairs` sweep) became a real item; done in #392 (2026-11-06: box pairs by a sweep with two segment trees over y, O((n + pairs) log n); conformity 10.5 s -> 0.32 s on 32k needle triangles; verdicts and counts unchanged, examples in index order)** for the week of 2026-11-09, next to coarsening: our own large outputs take 2-20 min in it. This is an oracle-only change. A faster pair order changes which example violations an INVALID report names, golden rows included, so the report change is deliberate and needs owner sign-off. Measure first: the active-list length, a y-index, and the upper bound of about 4x. On the two Herne q20 fork outputs (338k / 398k triangles, most below the bound) the quality phase is still the slow one even after #387: 1171 s, INVALID NotDelaunayLocal(200), on one, and no result within 1800 s on the other (conformity 36-45 s, Delaunay 118-233 s). This only affects judging other producers' huge outputs, so it has lower priority than conformity: profile the quality phase on such an output first. **Closed (owner 2026-11-16), see Open.**
 
@@ -428,7 +428,7 @@ Then (2026-11-04): SplitSegment for the <= 2x fork speed target (cq 373600 q30 3
 
 Complexity check (mesher, 2026-11-04): everything per insertion is local (cavity, about 10 candidates, grid checks constant; queue O(log n); 1-2 grid re-sweeps); the one non-optimal part, point location walking from the last insertion (about sqrt(n) steps each, O(n^1.5) in total under worst-first), is fixed in the speed PR by handing the kernel the triangle the refiner's walk found (time-optimal reference: Har-Peled and Üngör 2005).
 
-**Further options for the triangle count (and so speed), not scheduled** (owner asked for an assessment; recorded 2026-11-04), by expected gain for effort: (1) **coarsening after refinement** (measured and closed 2026-11-09, not built): delete free Steiner vertices while every affected triangle keeps the angle bound and all Q17/grid guarantees, with the kernel's exact Delaunay vertex deletion (T15); aims straight at the diagnosis (5 vs 2.7 vertices per octave, median smallest angle 31° at 20°); literature first (Delaunay coarsening, e.g. Miller, Talmor, Teng), risk: chain and pinch rules on the grid; a time-boxed probe behind a switch (f-11, f-40, Herne, corpus on triangles, time, verdicts) would settle it; (2) an explicit size function h = c·LFS with a growth parameter (termination with both criteria to show; geogram's `delaunay/LFS` does not serve it: it is a 3D medial-axis LFS from Delaunay poles of surface samples, which in 2D goes to 0 at every polygon corner, so the size function needs Ruppert's lfs of the PSLG, [GEOGRAM_SURVEY_2026-11.md](../research/GEOGRAM_SURVEY_2026-11.md) section 2b); (3) one point per ring of bad triangles instead of per triangle (the conceptually right fix for f-11, a research project); (4) quadtree meshing (Bern, Eppstein, Gilbert: size-optimal but worse angles, a step back); (5) smoothing (Lloyd/CVT/ODT: better quality, not fewer triangles; only with (1)). Yardstick for 'fewer': triangles per unit of ∫ 1/lfs² (Ruppert's lfs; `Meshing2Benchmark lfs`, measured 2026-11-17 in [GEOGRAM_MEASUREMENTS_2026-11.md](../research/GEOGRAM_MEASUREMENTS_2026-11.md): ours 1.94-2.69, the reference 1.24-1.43 on f-11/a, f-11/b, f-40; a normalisation, not a lower bound in triangles, since the constant is not known), not the reference alone; fewer is not better by itself, our extra angle margin helps FEM and interpolation.
+**Further options for the triangle count (and so speed), not scheduled** (owner asked for an assessment; recorded 2026-11-04), by expected gain for effort: (1) **coarsening after refinement** (measured and closed 2026-11-09, not built): delete free Steiner vertices while every affected triangle keeps the angle bound and all Q17/grid guarantees, with the kernel's exact Delaunay vertex deletion (T15); aims straight at the diagnosis (5 vs 2.7 vertices per octave, median smallest angle 31° at 20°); literature first (Delaunay coarsening, e.g. Miller, Talmor, Teng), risk: chain and pinch rules on the grid; a time-boxed probe behind a switch (f-11, f-40, Herne, corpus on triangles, time, verdicts) would settle it; (2) an explicit size function h = c·LFS with a growth parameter (termination with both criteria to show; geogram's `delaunay/LFS` does not serve it: it is a 3D medial-axis LFS from Delaunay poles of surface samples, which in 2D goes to 0 at every polygon corner, so the size function needs Ruppert's lfs of the PSLG, [GEOGRAM_SURVEY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/GEOGRAM_SURVEY_2026-11.md) section 2b); (3) one point per ring of bad triangles instead of per triangle (the conceptually right fix for f-11, a research project); (4) quadtree meshing (Bern, Eppstein, Gilbert: size-optimal but worse angles, a step back); (5) smoothing (Lloyd/CVT/ODT: better quality, not fewer triangles; only with (1)). Yardstick for 'fewer': triangles per unit of ∫ 1/lfs² (Ruppert's lfs; `Meshing2Benchmark lfs`, measured 2026-11-17 in [GEOGRAM_MEASUREMENTS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/GEOGRAM_MEASUREMENTS_2026-11.md): ours 1.94-2.69, the reference 1.24-1.43 on f-11/a, f-11/b, f-40; a normalisation, not a lower bound in triangles, since the constant is not known), not the reference alone; fewer is not better by itself, our extra angle margin helps FEM and interpolation.
 
 Speed PR merged in #384 (2026-11-04: allocations, then point location from the triangle the refiner found; Herne mesher 21.4 -> 19.3 s, cq 373600 q30 2.7x / q20 3.6x the fork; 21 golden M3 rows changed through the slot order of on-edge insertions, all oracle-valid).
 
@@ -452,13 +452,13 @@ Off-centres (Üngör 2004) go ahead: corpus vertices −0.9/−0.8/−0.6 % at 2
 
 Reference comparisons (owner 2026-11-02): a small control run (set D, Herne, debug2) once the Herne and debug2 fixes are merged; the big run with the new inputs (CDT rest, Natural Earth polygons, GEOS XML, DGM1, CGAL data) after off-centres (#322), with Shewchuk's `triangle.c` 1.6 as a second black-box reference (owner 2026-11-02; with and without -D; in the control inputs it crashes on every Herne -q run and aborts on f-14/b, f-14/c, sketchup).
 
-Reference comparison analysed in [design/MESHING2D_REFERENCE_COMPARISON.md](../design/MESHING2D_REFERENCE_COMPARISON.md) (#293): one real defect (CDT issue-211 at M3 20°, bugfix next).
+Reference comparison analysed in [design/MESHING2D_REFERENCE_COMPARISON.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_REFERENCE_COMPARISON.md) (#293): one real defect (CDT issue-211 at M3 20°, bugfix next).
 
 Owner 2026-11-02: refinement with diametral lenses plus off-centres (Chew 1989, Shewchuk 2002, Üngör 2004), its own PR after the bugfix, measured before/after. Stage 6b done: no copied expression against Triangle.NET (#295) nor against `triangle.c` 1.6 directly (#296); dirty evidence in `g3-meshing-references`, branch `claude/provenance-6b`.
 
 The **stage 6b provenance check** (medium, report only; started 2026-11-02 after #277, session "Stage 6b: meshing provenance check"; clean report as docs PR, dirty evidence in `g3-meshing-references`) ran once after `m2.snap` (with refinement on the grid) was merged (done: #295, #296, delta 6b-3 and 6b-4 #677), so that one pass covers the whole 2D mesher (owner 2026-11-01); its own session, not the reference session, which must stay independent of our code.
 
-Also a small **snap-rounding Q&A** session (owner decision 2026-11-01): the dirty side reads the owner's own commits in his Triangle.NET fork (written privately with Claude, owner's rights) and answers the meshing session's written questions in spec terms only (behaviour, edge cases, failures, parameters, test inputs as descriptions; no code, structure or names). The coordinator checks the report before the meshing session gets it; it is logged in the provenance log and SOURCES.md. The meshing session never reads the fork. Starts once the question list is in MESHING2D_SNAP.md.
+Also a small **snap-rounding Q&A** session (owner decision 2026-11-01): the dirty side reads the owner's own commits in his Triangle.NET fork (written privately with Claude, owner's rights) and answers the meshing session's written questions in spec terms only (behaviour, edge cases, failures, parameters, test inputs as descriptions; no code, structure or names). The coordinator checks the report before the meshing session gets it; it is logged in the provenance log and SOURCES.md. The meshing session never reads the fork. Starts once the question list is in [MESHING2D_SNAP.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_SNAP.md).
 
 ### Open for the future (2026-11-15)
 
@@ -492,4 +492,4 @@ else waits for a concrete use case or is closed with its measurement.
 5. Research, parked until a concrete use case ([plan #1262](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/meshing2d-research-items.md); HP 6 small-angle cascade study, plan #1282): Shewchuk's Terminator with a region-based oracle excuse (until a real
    input fails the current small-angle rule); matched shells (the constrained quality mode is the answer); grading
    placement strategy (if fewer triangles matter, eg FE meshes); Chew-2 (no issues). Spike of 2026-11-22 on HP 6 and HP 7
-   (plans #1282, #1283): [MESHING2D_HP6_HP7_SPIKE_2026-11.md](../research/MESHING2D_HP6_HP7_SPIKE_2026-11.md), options with the owner.
+   (plans #1282, #1283): [MESHING2D_HP6_HP7_SPIKE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/MESHING2D_HP6_HP7_SPIKE_2026-11.md), options with the owner.

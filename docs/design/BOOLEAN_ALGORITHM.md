@@ -222,7 +222,7 @@ point), so identity is by value (P3).
 
 - Implicit points with filtered exact predicates follow the indirect-predicate approach (Attene 2020; Cherchi et al. 2020); expansion arithmetic is implemented from Shewchuk 1997, not copied (`docs/SOURCES.md`).
 - The exact files forbid FMA, `float` and unreviewed parallel loops (build errors, analyzers G3E0001 to G3E0003; `CLAUDE.md`).
-- Chaining booleans in exact coordinates: the lazy `ExactMesh` (a CSG expression, one exact pass at `Round()`) is built, opt-in (#1107). A materialized exact intermediate is a no-go (owner 2026-12-06, `EXACT_CHAINING_SPIKE.md`): the stage 0 analysis bounds the bit length to `7B+14` (numerator) only under four conditions, and on contact chains of 5 or more steps exact intermediates made 21 of 108 results unclean and fixed none (`EXACT_BOOLEAN_40_DESIGN.md`, procedural runs).
+- Chaining booleans in exact coordinates: the lazy `ExactMesh` (a CSG expression, one exact pass at `Round()`) is built, opt-in (#1107). A materialized exact intermediate is a no-go (owner 2026-12-06, `[EXACT_CHAINING_SPIKE.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/EXACT_CHAINING_SPIKE.md)`): the stage 0 analysis bounds the bit length to `7B+14` (numerator) only under four conditions, and on contact chains of 5 or more steps exact intermediates made 21 of 108 results unclean and fixed none ([EXACT_BOOLEAN_40_DESIGN.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/EXACT_BOOLEAN_40_DESIGN.md), procedural runs).
 
 ---
 
@@ -491,7 +491,7 @@ Open inputs (`AllowOpenMeshes`). An open mesh `M` gets the generalized winding n
 
 - Classification by winding vectors with the operation as a predicate follows Zhou et al. 2016 and Cherchi et al. 2022 (`docs/SOURCES.md`); n-ary and any `chi` come from this form.
 - Open inputs are refused by default; with the option the result is open by design and not exact near a half-integer (guide).
-- #2409 levers, each its own bit-identical PR: lever 3 (skip `patch_winding` when no mesh uses exact closed winding, #2420), 1 (strict same-patch carry, #2426), 2 (strict early exit of the 20-ray retry, #2449), 4 (#2471) merged; lever 5 (`AntipodalTreeMinSegments` 1000 to 64..128) was measured and dropped (55928 3.5 % slower, `EXACT_BOOLEAN_TAIL_55928.md` section 7). Levers 6 to 8 (limb `InCircle`, `LocalFrame` filter in `front_crossings`, `MeshRoundingRepair`) are discussed in the first comments of #2409; lever 8 went through #2478, #2500, #2509, #2516.
+- #2409 levers, each its own bit-identical PR: lever 3 (skip `patch_winding` when no mesh uses exact closed winding, #2420), 1 (strict same-patch carry, #2426), 2 (strict early exit of the 20-ray retry, #2449), 4 (#2471) merged; lever 5 (`AntipodalTreeMinSegments` 1000 to 64..128) was measured and dropped (55928 3.5 % slower, [EXACT_BOOLEAN_TAIL_55928.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/EXACT_BOOLEAN_TAIL_55928.md) section 7). Levers 6 to 8 (limb `InCircle`, `LocalFrame` filter in `front_crossings`, `MeshRoundingRepair`) are discussed in the first comments of #2409; lever 8 went through #2478, #2500, #2509, #2516.
 - The cell graph replaces one ray per patch only above the stated thresholds because it needs conforming, unculled pieces; with culling the pieces are classified by ray. Where those rays cost more than the run without the cull (more than `CullDropSidesPerPiece` = 100 plane sides per piece plus `CullLeftOutSides` = 20 per triangle and box pair the cull left out; the sides estimated from 64 patches; eg an n-ary intersection of cones, not a large assembly beside the body), `Compute()` drops the cull and runs again with the cell graph (#3507): same result, counts only decide, not with `MaxPieces`, a sheet, an open mesh or `CoverMesh`.
 
 ---
@@ -560,7 +560,7 @@ helper point survives is not proved (OPEN).
 - One vertex per fan so that touching solids stay manifold; positions are rounded from the exact value, never from an earlier rounded one (the split midpoint is the exception and is computed from rounded ends).
 - Input points are never removed by the simplification: SafeRounding and callers rely on them (code comment). With `TrackFaceProvenance` or `PreserveTriangleGroups` points are removed only inside one source triangle or group.
 - Canonical order of the kept pieces before numbering (#1464): the exact result did not depend on the input order, the repair did.
-- Exact chaining would need the contact split to add no midpoints to the exact result (condition C4 of `EXACT_BOOLEAN_40_DESIGN.md`); it adds them today.
+- Exact chaining would need the contact split to add no midpoints to the exact result (condition C4 of `[EXACT_BOOLEAN_40_DESIGN.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/EXACT_BOOLEAN_40_DESIGN.md)`); it adds them today.
 
 ---
 
@@ -783,7 +783,7 @@ runner's 4 cores (ideal scaling, which keeps the floor low). Probe: branch `clau
 
 Reading: by the pre-registered rule (median gap of 10 % of T or more) the lever candidates are rounding, the self-join (only with a
 certified input: the result is bit-identical without it on all 72 rows), assembly, and on the size class input setup. The rounding gap
-is pair tests per box hit, not triangle count ([BOOLEAN_ROUNDING_SPEED.md](BOOLEAN_ROUNDING_SPEED.md), #2751 comment 7892741800).
+is pair tests per box hit, not triangle count ([BOOLEAN_ROUNDING_SPEED.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/BOOLEAN_ROUNDING_SPEED.md), #2751 comment 7892741800).
 
 **The self-check for unknown inputs** (owner 2026-12-20: skip it only for inputs with a clean certificate). A reference
 self-check traverses each input's own LBVH and gives box-overlapping pairs the exact test; a lower bound counts pairs with a shared

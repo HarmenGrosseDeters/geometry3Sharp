@@ -1,6 +1,6 @@
 # Rules for benchmarks and real-data runs
 
-One page. Each rule comes from a mistake we made; where a workflow can check it, the check is in `tools/dispatch_guard.py` (first step of the `plan` job of 13 measurement workflows, a `guard` job in 26 more) or in the summary script, and the text is only the reason. Measured basis: [perf/WORKFLOW_INVENTORY_2026-12.md](../perf/WORKFLOW_INVENTORY_2026-12.md).
+One page. Each rule comes from a mistake we made; where a workflow can check it, the check is in `tools/dispatch_guard.py` (first step of the `plan` job of 13 measurement workflows, a `guard` job in 26 more) or in the summary script, and the text is only the reason. Measured basis: [perf/WORKFLOW_INVENTORY_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/WORKFLOW_INVENTORY_2026-12.md).
 
 | # | Rule | Mistake behind it | Enforced by |
 |---|---|---|---|
@@ -89,4 +89,4 @@ GPL and AGPL tools run only as black boxes on GitHub runners; no source is read.
 
 **No reference set up:** `MeshMiteredOffset` (Manifold's union of the face prisms alone gives a lower bound), the solidify step of the repair (OpenVDB covers only the contouring), swept volume, sweep collision, hole fill, ARAP and biharmonic deformation, 2D meshing, terrain operations, medial axis. For these, the estimate or the same case in an easy position (another direction, not rotated) has to do. A new reference tool needs its licence checked first.
 
-Two worked examples: the floor of the exact boolean ([BOOLEAN_ALGORITHM.md](../design/BOOLEAN_ALGORITHM.md) section 12: each phase against its unavoidable work), and the audit of closed cases ([RUNTIME_FACTOR_AUDIT_2026-12.md](../perf/RUNTIME_FACTOR_AUDIT_2026-12.md)).
+Two worked examples: the floor of the exact boolean ([BOOLEAN_ALGORITHM.md](../design/BOOLEAN_ALGORITHM.md) section 12: each phase against its unavoidable work), and the audit of closed cases ([RUNTIME_FACTOR_AUDIT_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/RUNTIME_FACTOR_AUDIT_2026-12.md)).

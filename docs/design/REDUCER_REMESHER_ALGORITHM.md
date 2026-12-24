@@ -154,7 +154,7 @@ Zero-area triangles (needles) in results `[run 50082927503]`: on the 86 small mo
 Hypotheses, not findings: `MinCollapseTriangleQuality` is 0 by default and the benchmark driver leaves it at 0 `[code]`, so a collapse that keeps the normal's direction can still create a needle; and `collapse_creates_intersection` does not test degenerate new triangles `[per review, unverified]`, which would explain why the guarded results are not cleaner. The births have not been traced to a collapse. Related: #621/#640 rim folds, #1975 valence limit.
 
 **Decisions and dropped ideas**
-The flip and fold tests are fused to share the ring walk. About 10 microseconds per collapse; the flip and fold test is 14 % of plain time at 50 % `[run 50082922689]`. A Thingi10K probe of `MinCollapseTriangleQuality` 0.1 and 0.3 is in `REDUCER_REMESHER_20.md` section 8; read it before repeating it.
+The flip and fold tests are fused to share the ring walk. About 10 microseconds per collapse; the flip and fold test is 14 % of plain time at 50 % `[run 50082922689]`. A Thingi10K probe of `MinCollapseTriangleQuality` 0.1 and 0.3 is in [REDUCER_REMESHER_20.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REDUCER_REMESHER_20.md) section 8; read it before repeating it.
 
 ## 6. R4b The SI guard in the Reducer
 
@@ -182,7 +182,7 @@ for each candidate c not in the ring (si_candidate):
 Cost. Plain Reducer against guarded on the 20 large models at ratio 0.5 `[run 50117574386]`: guarded time is 3.4 times plain time as the median of per-model ratios (4.1 as the ratio of the summed times). Split of the guarded time, per-model medians from runs with the profile timers off (they do not sum to 100 %): plain work 29 %, setup and grid upkeep 28 %, grid traversal 11 %, per-candidate callbacks 34 %, float filter plus exact test together 15 %. Splits taken with the timers on overstated the callbacks, because a timer costs about as much as the cheap calls.
 
 **Decisions and dropped ideas**
-PR #3029 (open): in-place grid update, a per-version candidate cache and an array for the ring mark; 5 to 7 % of guarded time with identical result hashes on 106 models at two ratios `[runs 50127712997, 50127719024]`. `REDUCER_SPECULATIVE_CERTIFICATION.md` is about `MaxDeviation` (parallel top-K pre-certification), not this guard, and was built, measured slower and dropped `[doc]`.
+PR #3029 (open): in-place grid update, a per-version candidate cache and an array for the ring mark; 5 to 7 % of guarded time with identical result hashes on 106 models at two ratios `[runs 50127712997, 50127719024]`. [REDUCER_SPECULATIVE_CERTIFICATION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REDUCER_SPECULATIVE_CERTIFICATION.md) is about `MaxDeviation` (parallel top-K pre-certification), not this guard, and was built, measured slower and dropped `[doc]`.
 
 ## 7. R5 Collapse and R6 neighbour update
 
@@ -214,7 +214,7 @@ Shares of plain time at 50 % of the triangles `[run 50082922689]`, medians on th
 Out: the reduced mesh, with vertices optionally moved back onto the reference surface by `Reproject`.
 
 **Variants**
-`FastCollapsePass` (edges in index order, no queue, no boundary collapses, several rounds); `PartitionedReducer` (T3 of `REDUCER_REMESHER_20.md`, shipped as an opt-in API in PR #470 `[doc]`); `ReduceToMaxQuadricErrorWithLocalizedReplay` (collapse log, `MarkAncestorRegion`, replay inside a mask).
+`FastCollapsePass` (edges in index order, no queue, no boundary collapses, several rounds); `PartitionedReducer` (T3 of [REDUCER_REMESHER_20.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REDUCER_REMESHER_20.md), shipped as an opt-in API in PR #470 `[doc]`); `ReduceToMaxQuadricErrorWithLocalizedReplay` (collapse log, `MarkAncestorRegion`, replay inside a mask).
 
 **Names**: `FastCollapsePass`, `PartitionedReducer`, `ReduceToMaxQuadricErrorWithLocalizedReplay`, `Reproject`, `MarkAncestorRegion`.
 
@@ -222,7 +222,7 @@ Out: the reduced mesh, with vertices optionally moved back onto the reference su
 The quadric-error termination is relative to the quadric scale; use `MaxDeviation` for a distance bound. `Reproject` is not guarded against SI.
 
 **Decisions and dropped ideas**
-`MaxDeviation` and its certificate: `BOUNDED_SIMPLIFICATION.md` (`PolyhedralEnvelope` was stopped there `[doc]`).
+`MaxDeviation` and its certificate: [BOUNDED_SIMPLIFICATION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/BOUNDED_SIMPLIFICATION.md) (`PolyhedralEnvelope` was stopped there `[doc]`).
 
 ## 9. M0 Remesher setup and M1 edge loop
 
@@ -267,7 +267,7 @@ Default `MinTriangleQuality` 0.2 (#2671/#2710); the safe preset as default was h
 
 On Thingi10K the folds fell by 15 % at 4.7 times the time `[run 49387138812]`; stopped, cause not understood.
 
-Dropped or not built, with their documents: `ScaleAwareCorners` (#2286), crease resampling (`REMESHER_CREASE_SLIVERS.md`), sliver overshoot R1 to R4 (`REMESH_SLIVER_OVERSHOOT.md`), the T4 speed levers (`REDUCER_REMESHER_20.md`), Verlet neighbour lists for the guard (#2669), slab partitioning (T3).
+Dropped or not built, with their documents: `ScaleAwareCorners` (#2286), crease resampling (`[REMESHER_CREASE_SLIVERS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REMESHER_CREASE_SLIVERS.md)`), sliver overshoot R1 to R4 (`[REMESH_SLIVER_OVERSHOOT.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REMESH_SLIVER_OVERSHOOT.md)`), the T4 speed levers (`[REDUCER_REMESHER_20.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REDUCER_REMESHER_20.md)`), Verlet neighbour lists for the guard (#2669), slab partitioning (T3).
 
 ## 10. M2 smoothing, M3 projection, M4 inversion guard
 
@@ -352,7 +352,7 @@ Results on the 86 small models at ratio 0.5 / 0.1 `[run 50032961206]`: not clean
 **Open questions**
 1. Speed gap. Phases R2 to R6 are the whole loop and none is above 35 % at ratio 0.5; the shares sum to a bound of 30 to 40 % by tuning, not to the 2x target. Anything beyond that changes the algorithm (and therefore the output), which is an owner decision.
 2. Needles. Which collapse creates them, and whether `MinCollapseTriangleQuality` removes them at an acceptable change in the result (section 5).
-3. Remesher slivers. Where they are born in M1 and why flips fix so few (section 9, `REMESHER_CREASE_SLIVERS.md`).
+3. Remesher slivers. Where they are born in M1 and why flips fix so few (section 9, `[REMESHER_CREASE_SLIVERS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REMESHER_CREASE_SLIVERS.md)`).
 
 ## 13. Tests and oracles
 
