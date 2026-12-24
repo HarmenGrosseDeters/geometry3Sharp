@@ -848,7 +848,7 @@ namespace gs
             var opened = new DMesh3(inner);
             open_faces(opened, result);
             // (two walls of a group are never in each other: put_back finds that not clean. So the hollow space of a body in the space is in hollows, or is cut out after this one)
-            var cut = new ExactMeshBoolean(new[] { result, opened, joined(bodies), joined(hollows) }, w => (w[0] > 0 && w[1] <= 0) || w[2] > w[3]) { SafeRounding = true };
+            var cut = new ExactMeshBoolean(new[] { result, opened, joined(bodies), joined(hollows) }, w => (w[0] > 0 && w[1] <= 0) || w[2] > w[3]) { ReadOneSide = false, SafeRounding = true };
             return cut.Compute() && cut.Result.TriangleCount > 0 && MeshRobustRepair.NotCleanReason(cut.Result, checkSelfIntersections) == "" ? cut.Result : null;
         }
 

@@ -332,6 +332,14 @@ namespace g3
         /// the inputs are MeshA and MeshB. Mesh i is entry i of the winding number vector of WindingPredicate.
         /// </summary>
         public List<DMesh3> Meshes;
+        /// <summary>
+        /// solid parts that an input stores with both sides of every triangle (files made for renderers have them, #3729) cancel to nothing in the winding number. true (default): the operation uses a
+        /// copy with the side that faces out of each such part, as gs.SolidBooleanPipeline.DoubledPartsMode does. Triangles keep their ids. false: the inputs as given, eg for meshes of which the
+        /// caller knows that opposite triangles have to cancel. Sheets (Roles) are always used as given
+        /// </summary>
+        public bool ReadOneSide = true;
+        /// <summary> the inputs with parts that are stored with both sides, or null if there are none or ReadOneSide is false. With UnclearSides look at the result: it was a guess what is solid there </summary>
+        public IReadOnlyList<gs.SolidBooleanDoubledInput> DoubledInputs { get; private set; }
         /// <summary> the operation computed by Compute() (unless WindingPredicate is set) </summary>
         public Operations Operation;
         /// <summary>
@@ -990,6 +998,8 @@ namespace g3
             var results = new DMesh3[bodies.Count];
             var errors = new Exception[bodies.Count];
             PreparedInput first = a == null ? null : prepare_input(a);
+            if (first != null)
+                first.NotDoubled = gs.DoubledParts.NoRepeats(a);
             Action<int> one = (i) => {
                 try {
                     var b = new ExactMeshBoolean(a, bodies[i], op) { PreparedFirst = first };
@@ -1314,6 +1324,7 @@ namespace g3
             TracedMismatchMargins = null;
             antipodalExact.Clear();
             OpenBoundarySegments = null;
+            DoubledInputs = null;
             List<DMesh3> inputs = Meshes ?? new List<DMesh3>() { MeshA, MeshB };
             if (inputs.Count == 0)
                 return fail(BooleanStatus.InvalidInput, "no input meshes");
@@ -1357,6 +1368,8 @@ namespace g3
                     if (inputs[0].IsTriangle(t) && TriangleWeights[t] < 1)
                         return fail(BooleanStatus.InvalidInput, "a triangle weight is below 1");
             }
+            if (ReadOneSide && TriangleWeights == null)
+                inputs = read_one_side(inputs, sheet);
             // inconsistently oriented inputs (flipped triangles, as from broken files) are oriented consistently per
             // component first, on copies: their winding numbers are not meaningful otherwise (the generalized
             // winding number jumps the wrong way across a flipped triangle, so next to it the inside reads as outside)

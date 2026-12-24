@@ -16,6 +16,8 @@ namespace g3
         {
             public DMesh3 Source, Input;
             public bool Finite, Closed;
+            // no triangle of Source is there twice, so it has no part with both sides (read_one_side)
+            public bool NotDoubled;
             public int Reoriented;
             // of Reoriented, the triangles of components that are closed by themselves (oriented)
             public int ReorientedInClosed;
@@ -295,7 +297,7 @@ namespace g3
                 if (begun)
                     return;
                 begun = true;
-                one = new ExactMeshBoolean(new List<DMesh3> { mesh }, Operations.Union) {
+                one = new ExactMeshBoolean(new List<DMesh3> { mesh }, Operations.Union) { ReadOneSide = false,
                     Seed = owner.Seed, DisableFilters = owner.DisableFilters, CandidateBatchSize = owner.CandidateBatchSize,
                     FixedWidthPoints = owner.FixedWidthPoints, LocalTriangulationFilters = owner.LocalTriangulationFilters,
                     ArrangementHashSalt = owner.ArrangementHashSalt, ArrangementSingleShard = owner.ArrangementSingleShard,
@@ -448,6 +450,25 @@ namespace g3
             return chosen;
         }
 
+        // the inputs with one side of the parts that they store with both sides (ReadOneSide); the same list if there are none
+        List<DMesh3> read_one_side(List<DMesh3> inputs, bool[] sheet)
+        {
+            List<DMesh3> read = null;
+            List<gs.SolidBooleanDoubledInput> doubled = null;
+            for (int m = 0; m < inputs.Count; ++m) {
+                if ((sheet != null && sheet[m]) || (m == 0 && PreparedFirst != null && PreparedFirst.Source == inputs[0] && PreparedFirst.NotDoubled))
+                    continue;
+                var reading = new gs.DoubledPartsReading(inputs[m], true, m);
+                if (reading.Doubled == null)
+                    continue;
+                (doubled ?? (doubled = new List<gs.SolidBooleanDoubledInput>())).Add(reading.Doubled);
+                if (reading.Mesh != inputs[m])
+                    (read ?? (read = new List<DMesh3>(inputs)))[m] = reading.Mesh;
+            }
+            DoubledInputs = doubled;
+            return read ?? inputs;
+        }
+
         // prepare_input of every mesh (the first one from PreparedFirst where given); the meshes are independent and only
         // read, so they are prepared in parallel, each result into its own slot
         [MethodImpl(JitHints.Optimize)]
@@ -576,7 +597,7 @@ namespace g3
         public static DMesh3 Resolve(DMesh3 mesh, bool safeRounding)
         {
             // (a repair of one mesh: an inconsistently oriented one is oriented by area, as before #1210)
-            var op = new ExactMeshBoolean(mesh, new DMesh3(), Operations.Union) { SafeRounding = safeRounding, Orientation = OrientationModes.AreaMajority, AllowOpenMeshes = true };
+            var op = new ExactMeshBoolean(mesh, new DMesh3(), Operations.Union) { ReadOneSide = false, SafeRounding = safeRounding, Orientation = OrientationModes.AreaMajority, AllowOpenMeshes = true };
             return op.Compute() ? op.Result : null;
         }
 

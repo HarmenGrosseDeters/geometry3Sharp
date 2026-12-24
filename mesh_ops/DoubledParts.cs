@@ -218,6 +218,51 @@ namespace gs
             return found.Any || found.Unclear ? found : null;
         }
 
+        /// <summary>
+        /// no triangle of the mesh is there twice by the positions of its corners, in either orientation, so Find finds nothing. A quick test for the many meshes like that (a false "no" is possible, a false
+        /// "yes" is not: equal corners have equal keys)
+        /// </summary>
+        public static bool NoRepeats(DMesh3 mesh)
+        {
+            int size = 16;
+            while (size < 2 * mesh.TriangleCount)
+                size *= 2;
+            var keys = new ulong[size];
+            var corner = new ulong[mesh.MaxVertexID];
+            foreach (int vid in mesh.VertexIndices())
+                corner[vid] = Key(mesh.GetVertex(vid));
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i t = mesh.GetTriangle(tid);
+                // (a sum: the same for every order of the corners)
+                ulong key = corner[t.a] + corner[t.b] + corner[t.c];
+                if (key == 0)
+                    return false;
+                int at = (int)((key ^ (key >> 32)) & (ulong)(size - 1));
+                for (; keys[at] != 0; at = (at + 1) & (size - 1))
+                    if (keys[at] == key)
+                        return false;
+                keys[at] = key;
+            }
+            return true;
+        }
+
+        static ulong Key(Vector3d p)
+        {
+            // (+ 0.0: -0 is the same place as 0)
+            ulong h = Mix((ulong)BitConverter.DoubleToInt64Bits(p.x + 0.0));
+            h = Mix(h ^ (ulong)BitConverter.DoubleToInt64Bits(p.y + 0.0));
+            return Mix(h ^ (ulong)BitConverter.DoubleToInt64Bits(p.z + 0.0));
+        }
+
+        // (the last step of splitmix64)
+        static ulong Mix(ulong h)
+        {
+            h += 0x9E3779B97F4A7C15UL;
+            h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9UL;
+            h = (h ^ (h >> 27)) * 0x94D049BB133111EBUL;
+            return h ^ (h >> 31);
+        }
+
         /// <summary> a copy of the mesh with one side of every part that was read. The triangles that stay keep their ids </summary>
         public DMesh3 OneSide(DMesh3 mesh)
         {

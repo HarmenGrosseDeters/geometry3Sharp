@@ -16,7 +16,7 @@ namespace gs
         /// <summary> oneSide false: the parts are named only </summary>
         public DoubledPartsReading(DMesh3 mesh, bool oneSide, int index = 0)
         {
-            DoubledParts parts = mesh == null ? null : DoubledParts.Find(mesh, SolidBooleanPipeline.DoubledMaxOpenShare);
+            DoubledParts parts = mesh == null || DoubledParts.NoRepeats(mesh) ? null : DoubledParts.Find(mesh, SolidBooleanPipeline.DoubledMaxOpenShare);
             Doubled = parts == null ? null : SolidBooleanPipeline.DoubledEntry(index, parts, oneSide && parts.Any);
             Mesh = Doubled != null && Doubled.ReadOneSide ? parts.OneSide(mesh) : mesh;
         }
