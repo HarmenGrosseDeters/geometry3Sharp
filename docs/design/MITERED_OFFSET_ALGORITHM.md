@@ -214,7 +214,7 @@ non-manifold edges: one wedge per material sector under pi (Outward), per interi
 corners:     per (vertex, umbrella) with at least two convex edges: strictly convex Tier-1 vertices -> Voronoi-cone cell with exact end-cap matching (C1, falls back to legacy);
              other corners -> emit_vertex_corner_clipped (clipped by the planes of the incident faces, back stop plane, bevel cap)
              a corner at a blade (an edge whose miter is longer than MiterLimit) is cut at the miter limit instead of dropped (#2062, MITERED_BLADE_JOINS.md)
-             exactly one convex edge and a face that is off its offset plane -> append_flat_vertex_cells (#2363, below)
+             one convex edge, or only two offset planes, and a face that is off its offset plane -> append_flat_vertex_cells (#2363, below)
 octree drop: buried prisms, wedges and corners were skipped where the octree proves them dead; the filler cuboids are emitted after the corners.
              Two fallbacks re-run the whole phase without the drop: OctreeFellBackThinRim (a rim corner was lost) and, Outward only,
              OctreeFellBackNoBenefit (fewer than OctreeMinDropsPerFiller = 10 drops per filler box)
@@ -227,7 +227,8 @@ octree drop: buried prisms, wedges and corners were skipped where the octree pro
 - They are added only at a closed umbrella where some `|n . e| > 1e-12`. All their points are at most `(1 + 1e-6) d` from `v` (a shifted plane: as far as its prisms), so they stay in the ball around `v` that the offset contains anyway.
 - An open sheet (`DoubleSided`) ends flat at its rim, so near the rim the offset does not contain that ball. A vertex with a rim nearer than `1.002 d` gets no cells; a hole there is still refused.
 - The exact orientation of each cell is tested, not `is_strictly_positive_polyhedron`: the rounded centroid of so thin a cell can lie outside it.
-- Tests: `MeshMiteredOffsetNarrowFanTests`, `MeshMiteredOffsetFlatVertexCellTests`.
+- A vertex on a straight crease of two planes (real model 42882) has two convex edges but no corner polyhedron, because that needs three planes. The same hole stayed between the ends of the two wedges. The polygon then has the wedge points of both edges. They are used up to the farther of the two corners at the edge, which a shifted plane puts a few `1e-6 d` farther out than `d`.
+- Tests: `MeshMiteredOffsetNarrowFanTests`, `MeshMiteredOffsetFlatVertexCellTests`, `MeshMiteredOffsetFlatCreaseTests`.
 
 **Where a region of bisector-cap cells ends** (`find_mixed_border_verts`, #2363). The cell of a face ends at the bisector planes to its neighbours around a vertex, and behind such a plane the neighbour's cell goes on. At the border of the region the neighbour can be an ordinary face, whose prism ends at its own edges.
 
