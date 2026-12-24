@@ -31,13 +31,14 @@ namespace geometry3Sharp.Tests
             return r;
         }
 
-        // a body [0, 4]^3 with a foot of 0.75, of which 0.25 is in the body: together 64.5
-        static DMesh3 Foot() => Box(3, 3, 3, 6, 3.5, 3.5);
+        // a body [0, 4]^3 with a foot of 0.625, of which 0.25 is in the body: together 64.375. The triangle by which the boolean counts inside-out parts has its middle in the body, where
+        // the foot's -1 and the body's 1 add up to 0, so the reversed foot is not seen
+        static DMesh3 Foot() => Box(3, 3, 3, 5.5, 3.5, 3.5);
         static DMesh3 BodyWithFoot(bool mirrored) => Join(Box(0, 0, 0, 4, 4, 4), mirrored ? Reversed(Foot()) : Foot());
-        // cuts 1 off the end of the foot (0.25), and nothing else
+        // cuts the end off the foot (0.125), and nothing else
         static DMesh3 Tool() => Box(5, 3, 2, 7, 4, 4);
         static readonly Ops[] AllOps = { Ops.Union, Ops.Intersection, Ops.Difference };
-        static double Expected(Ops op) => op == Ops.Union ? 64.5 + 4 - 0.25 : op == Ops.Intersection ? 0.25 : 64.25;
+        static double Expected(Ops op) => op == Ops.Union ? 64.375 + 4 - 0.125 : op == Ops.Intersection ? 0.125 : 64.25;
 
         static SolidBooleanPipeline Run(DMesh3 a, DMesh3 b, Ops op, bool repair)
         {
@@ -70,9 +71,9 @@ namespace geometry3Sharp.Tests
                 Assert.Same(a, p.Inputs[0]);
                 SolidBooleanTurnedInput u = Assert.Single(p.Report.TurnedInputs);
                 Assert.Equal((0, 1, 12), (u.Index, u.Parts, u.Triangles));
-                Assert.Equal(0.75, u.Volume, 12);
+                Assert.Equal(0.625, u.Volume, 12);
                 Assert.Equal(new[] { "TurnParts" }, p.Report.Route.Select(s => s.Name));
-                // without the option nothing changes: the smallest corner of the foot is in the body, so the count of inside-out parts does not see it, and the foot is lost
+                // without the option nothing changes: the foot is lost
                 SolidBooleanPipeline off = Run(a, Tool(), op, false);
                 Assert.Empty(off.Report.TurnedInputs);
                 // (0.25 of the body is gone with it: there the two add up to 0)
@@ -112,6 +113,18 @@ namespace geometry3Sharp.Tests
             Assert.Null(Turned.Find(BodyWithFoot(false), out _));
             Assert.Null(Turned.Find(Reversed(Foot()), out _));
             Assert.Null(Turned.Find(new DMesh3(), out _));
+        }
+
+        [Fact]
+        public void AThinDiagonalPart_IsTurned()
+        {
+            // a rod of 0.01 x 0.01 x 10 along a diagonal: a hundred-thousandth of its box
+            DMesh3 rod = Box(-0.005, -0.005, 0, 0.005, 0.005, 10);
+            MeshTransforms.Rotate(rod, Vector3d.Zero, new Quaterniond(new Vector3d(1, -1, 0).Normalized, 54.7));
+            MeshTransforms.Translate(rod, new Vector3d(5, 5, 5));
+            List<int> part = Assert.Single(Turned.Find(Join(Box(0, 0, 0, 4, 4, 4), Reversed(rod)), out double volume));
+            Assert.Equal(12, part.Count);
+            Assert.Equal(0.001, volume, 9);
         }
 
         [Fact]
@@ -161,7 +174,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 a = Join(BodyWithFoot(true), Reversed(Box(1, 1, 1, 2, 2, 2)));
             List<int> first = Assert.Single(Turned.Find(a, out double volume));
-            Assert.Equal(0.75, volume, 12);
+            Assert.Equal(0.625, volume, 12);
             foreach (Similarity s in Similarity.All())
                 Assert.Equal(first, Assert.Single(Turned.Find(Invariance.Transformed(a, s), out _)));
             foreach (Similarity s in new[] { Similarity.Pow2Small, Similarity.Pow2Large }) {

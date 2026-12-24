@@ -14,7 +14,7 @@ namespace gs
         /// </summary>
         internal static class TurnedParts
         {
-            /// <summary> the points taken in the box of a part, and how many of them have to be inside it for a decision </summary>
+            /// <summary> the points taken in the box of a part and between points of its surface, and how many of them have to be inside it for a decision </summary>
             internal const int Samples = 256, EnoughInside = 8;
 
             /// <summary> the triangles of the parts to turn (each part one list), null if there are none; volume: what they enclose </summary>
@@ -109,7 +109,10 @@ namespace gs
                 var rng = new Random(31337);
                 int inside = 0, negative = 0;
                 for (int i = 0; i < Samples; ++i) {
-                    Vector3d p = new Vector3d(box.Min.x + rng.NextDouble() * box.Width, box.Min.y + rng.NextDouble() * box.Height, box.Min.z + rng.NextDouble() * box.Depth);
+                    // (in the box, and in turn between two points of the surface: a thin part fills little of its box)
+                    Vector3d p = i % 2 == 0
+                        ? new Vector3d(box.Min.x + rng.NextDouble() * box.Width, box.Min.y + rng.NextDouble() * box.Height, box.Min.z + rng.NextDouble() * box.Depth)
+                        : Vector3d.Lerp(OnSurface(m, part, rng), OnSurface(m, part, rng), rng.NextDouble());
                     if (Math.Abs(WindingOf(m, part, p)) < 0.5)
                         continue;
                     inside++;
@@ -117,6 +120,17 @@ namespace gs
                         negative++;
                 }
                 return inside >= EnoughInside && 2 * negative > inside;
+            }
+
+            static Vector3d OnSurface(DMesh3 m, List<int> part, Random rng)
+            {
+                Index3i i = m.GetTriangle(part[rng.Next(part.Count)]);
+                double a = rng.NextDouble(), b = rng.NextDouble();
+                if (a + b > 1) {
+                    a = 1 - a;
+                    b = 1 - b;
+                }
+                return m.GetVertex(i.a) * (1 - a - b) + m.GetVertex(i.b) * a + m.GetVertex(i.c) * b;
             }
 
             static double WindingOf(DMesh3 m, List<int> part, Vector3d p)
