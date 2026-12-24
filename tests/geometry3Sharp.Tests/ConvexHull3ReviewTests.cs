@@ -289,5 +289,78 @@ namespace geometry3Sharp.Tests
             Assert.Equal(hull.HullTriangles, repeated.HullTriangles);
             Assert.Equal(hull.HullVertexIndices, repeated.HullVertexIndices);
         }
+
+        // Points of which all have the same place in the table of removeRepeated (its multipliers, solved for z).
+        static List<Vector3d> Colliding(int n, Random r)
+        {
+            const ulong A = 0x9E3779B97F4A7C15UL, B = 0xC2B2AE3D27D4EB4FUL;
+            ulong inverse = A;
+            for (int i = 0; i < 6; ++i)
+                inverse = unchecked(inverse * (2 - A * inverse));
+            var pts = new List<Vector3d>();
+            while (pts.Count < n) {
+                double x = r.NextDouble(), y = r.NextDouble();
+                ulong h = unchecked((ulong)BitConverter.DoubleToInt64Bits(x) * A);
+                h = unchecked((h ^ (h >> 32) ^ (ulong)BitConverter.DoubleToInt64Bits(y)) * B);
+                ulong place = (77UL << 33) | ((ulong)r.Next() << 2);
+                ulong w = unchecked(place * inverse) ^ h ^ (h >> 32);
+                double z = BitConverter.Int64BitsToDouble((long)(w ^ (w >> 32)));
+                if (Math.Abs(z) > 1e-3 && Math.Abs(z) < 1e3)
+                    pts.Add(new Vector3d(x, y, z));
+            }
+            return pts;
+        }
+
+        [Fact]
+        public void RepeatedPoints_MadeToCollide_StopAtTheLimit_WithTheSameResult()
+        {
+            for (int seed = 0; seed < 4; ++seed) {
+                var r = new Random(seed);
+                List<Vector3d> pts = Colliding(1000, r);
+                var once = new ConvexHull3(pts.ToArray());
+                Assert.True(once.Compute());
+                pts.AddRange(pts.ToArray());
+                for (int i = pts.Count - 1; i > 0; --i) {
+                    int j = r.Next(i + 1);
+                    Vector3d t = pts[i]; pts[i] = pts[j]; pts[j] = t;
+                }
+                var mesh = new DMesh3();
+                foreach (Vector3d p in pts)
+                    mesh.AppendVertex(p);
+                for (int i = pts.Count - 1; i >= 2; i -= 3)
+                    mesh.AppendTriangle(i, i - 1, i - 2);
+                mesh.AppendTriangle(0, 1, 2);
+                foreach (ConvexHull3 twice in new[] { new ConvexHull3(pts), new ConvexHull3(mesh) }) {
+                    Assert.True(twice.Compute());
+                    // the limit was reached: repeated points that stayed cost tests
+                    Assert.True(twice.Orient3dCalls > once.Orient3dCalls, twice.Orient3dCalls + " tests, once " + once.Orient3dCalls);
+                    Assert.Equal(once.HullVertices, twice.HullVertices);
+                    Assert.Equal(once.HullTriangles, twice.HullTriangles);
+                    Assert.Equal(twice.HullVertices.Select(v => pts.IndexOf(v)), twice.HullVertexIndices);
+                }
+            }
+        }
+
+        [Fact]
+        public void RepeatedPoints_OnTallGrids_DoNotReachTheLimit()
+        {
+            // whole numbers have only high bits set, so a table place that ignores high bits of a coordinate puts each column on one place
+            for (int axis = 0; axis < 3; ++axis) {
+                var pts = new List<Vector3d>();
+                for (int i = 0; i < 4 * 4 * 512; ++i) {
+                    var p = Vector3d.Zero;
+                    p[axis] = i / 16;
+                    p[(axis + 1) % 3] = i % 4;
+                    p[(axis + 2) % 3] = i / 4 % 4;
+                    pts.Add(p);
+                }
+                var once = new ConvexHull3(pts.ToArray()) { BuildMesh = false };
+                Assert.True(once.Compute());
+                pts.AddRange(pts.ToArray());
+                var twice = new ConvexHull3(pts) { BuildMesh = false };
+                Assert.True(twice.Compute());
+                Assert.Equal(once.Orient3dCalls, twice.Orient3dCalls);
+            }
+        }
     }
 }

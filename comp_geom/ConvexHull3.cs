@@ -1023,6 +1023,8 @@ namespace g3
 
         // Removes repeated points in place and keeps the smallest original index of each, so that they cost no orientation tests.
         // The order of the others stays. Returns the number of points left.
+        // The steps through the table are limited: on points made to collide the rest is kept as it is. A repeated point that
+        // stays costs orientation tests (which MaxOrient3dCalls and Cancellation bound) but changes no result.
         static int removeRepeated(HullScratch scratch, int n, ref bool hasOrigIdx)
         {
             Vector3d[] pts = scratch.Pts;
@@ -1032,22 +1034,25 @@ namespace g3
             while (mask + 1 < 2L * n && mask + 1 < (1 << 30))
                 mask = 2 * mask + 1;
             bool given = hasOrigIdx;
+            long stepsLeft = 1024 + 16L * n;
             int u = 0;
             for (int i = 0; i < n; ++i) {
                 Vector3d p = pts[i];
-                ulong h;
+                ulong h, zBits = (ulong)BitConverter.DoubleToInt64Bits(p.z);
                 unchecked {
                     h = (ulong)BitConverter.DoubleToInt64Bits(p.x) * 0x9E3779B97F4A7C15UL;
                     h = (h ^ (h >> 32) ^ (ulong)BitConverter.DoubleToInt64Bits(p.y)) * 0xC2B2AE3D27D4EB4FUL;
-                    h = (h ^ (h >> 32) ^ (ulong)BitConverter.DoubleToInt64Bits(p.z)) * 0x9E3779B97F4A7C15UL;
+                    h = (h ^ (h >> 32) ^ zBits ^ (zBits >> 32)) * 0x9E3779B97F4A7C15UL;     // (short z values have only high bits)
                 }
                 int slot = (int)(h >> 33) & mask;
-                int q;
-                while ((q = table[slot]) != 0) {
+                int q = 0;
+                while (stepsLeft > 0 && (q = table[slot]) != 0) {
                     Vector3d o = pts[q - 1];
                     if (o.x == p.x && o.y == p.y && o.z == p.z)
                         break;
                     slot = (slot + 1) & mask;
+                    if (--stepsLeft == 0)
+                        q = 0;
                 }
                 if (q != 0) {
                     if (!hasOrigIdx) {
@@ -1060,7 +1065,8 @@ namespace g3
                         idx[q - 1] = idx[i];
                     continue;
                 }
-                table[slot] = u + 1;
+                if (stepsLeft > 0)
+                    table[slot] = u + 1;
                 if (u != i)
                     pts[u] = p;
                 if (hasOrigIdx)

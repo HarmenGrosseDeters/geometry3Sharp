@@ -53,8 +53,10 @@ over `where TKernel : struct, IHullKernel`:
    repeated points in place with a pooled open-addressed hash table (keeping the smallest original index or
    mesh `vid`) so duplicates cost zero orientation tests, then skip full `O(N log N)` input sorting and
    preserve identical canonical order by breaking all ties (initial simplex extremes, cached farthest apex,
-   and horizon cycle start) via `kernel.IsBefore`. Adversarial hash collisions can degrade deduplication to
-   quadratic (matching Quickhull's own worst case), while outputs never depend on hash-table order.
+   and horizon cycle start) via `kernel.IsBefore`. Total probe steps in the hash table are capped at
+   `1,024 + 16N`; if adversarial collisions reach the limit, remaining points pass through unchanged (keeping
+   deduplication strictly `O(N)` worst-case, while any surviving duplicates are bounded by `MaxOrient3dCalls`
+   and `Cancellation` without changing any output).
 2. **Initial simplex selection:** For `N <= 64`, `i0 = 0` and `i1 = n - 1` after sorting; for `N > 64`,
    exact lexicographic min `i0` and max `i1` are fused into the `DoubleKernel` scaling pass. `i2` maximizes heuristic cross-product area squared subject to exact
    non-collinearity (one exact check on the global maximum with exact fallback on collinear/underflow ties);
