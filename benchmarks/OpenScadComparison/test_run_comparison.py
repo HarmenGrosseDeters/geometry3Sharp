@@ -80,16 +80,17 @@ class RunComparisonTests(unittest.TestCase):
         self.assertEqual([x[0] for x in leaves], ["cube", "cylinder"])
         self.assertEqual(unsup, [])
 
-    def test_find_includes_ignores_comments_and_matches_after_semicolon(self):
+    def test_find_includes_ignores_comments_and_preserves_strings(self):
         txt = """
         // include <Fake1/a.scad>
         /*
         include <Fake2/b.scad>
         */
-        x = 1; include <BOSL2/std.scad>
+        s = "http://example.com"; include <BOSL2/std.scad>
+        a = "/*"; include <BOSL/constants.scad> b = "*/";
         use <local.scad>
         """
-        self.assertEqual(RC.find_includes(txt), ["BOSL2/std.scad", "local.scad"])
+        self.assertEqual(RC.find_includes(txt), ["BOSL2/std.scad", "BOSL/constants.scad", "local.scad"])
 
     def test_repo_cache_key_avoids_collision(self):
         k1 = RC.repo_cache_key("a/b", "111111111111aaaa")
@@ -102,15 +103,19 @@ class RunComparisonTests(unittest.TestCase):
             with mock.patch.object(RC.subprocess, "run", return_value=fake):
                 self.assertFalse(RC.fetch_github_scad("o/r", "abc", "a.scad", pathlib.Path(td) / "a.scad"))
 
-    def test_validate_resume_state_rejects_failed_canary_and_mismatch(self):
+    def test_validate_resume_state_rejects_failed_canary_mismatch_and_duplicates(self):
         with self.assertRaises(ValueError):
             RC.validate_resume_state({"canary_ok": False}, [], "sha1", "v1", 32, 120)
         ok_canary = {"canary_ok": True, "git_sha": "sha1", "openscad_version": "v1", "fn": 32, "timeout_s": 120}
-        RC.validate_resume_state(ok_canary, [{"id": "m1", "git_sha": "sha1", "openscad_version": "v1"}], "sha1", "v1", 32, 120)
+        RC.validate_resume_state(ok_canary, [{"id": "m1", "git_sha": "sha1", "openscad_version": "v1", "fn": 32, "timeout_s": 120}], "sha1", "v1", 32, 120)
         with self.assertRaises(ValueError):
             RC.validate_resume_state(ok_canary, [], "sha2", "v1", 32, 120)
         with self.assertRaises(ValueError):
             RC.validate_resume_state(ok_canary, [], "sha1", "v1", 64, 120)
+        with self.assertRaises(ValueError):
+            RC.validate_resume_state({"canary_ok": True}, [{"id": "m1", "fn": 64, "timeout_s": 99}], "sha1", "v1", 32, 120)
+        with self.assertRaises(ValueError):
+            RC.validate_resume_state(ok_canary, [{"id": "m1"}, {"id": "m1"}], "sha1", "v1", 32, 120)
 
     def test_compute_summary_filters_nonfinite_negative_bool_and_counts_all_wasted_ms(self):
         canary = {"kind": "canary", "id": "canary", "canary_ok": True, "canary_returncode": 0, "canary_wall_ms": 100, "canary_summary": "PASS ```"}

@@ -43,7 +43,7 @@ PINNED_LIB_ALIASES = {
     "Round-Anything-1.0.4": ("Irev-Dev/Round-Anything", "061fef7c429628808e847696bb345a9b0ec6e279"),
 }
 INC_RE = re.compile(r'(?:^|;)\s*(?:include|use)\s*<([^>]+)>', re.M)
-COMMENT_RE = re.compile(r'//[^\n]*|/\*.*?\*/', re.S)
+COMMENT_OR_STR_RE = re.compile(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/', re.S)
 
 
 def get_git_sha(repo_root: pathlib.Path) -> str:
@@ -120,8 +120,8 @@ def build_leaf_openscad_args(openscad_fn: int, loff: pathlib.Path, lscad: pathli
 
 
 def find_includes(scad_text: str) -> list:
-    # Strip // and /* ... */ comments before matching include/use directives (including after ';').
-    stripped = COMMENT_RE.sub("", scad_text)
+    # Strip // and /* ... */ comments while keeping double-quoted string literals intact.
+    stripped = COMMENT_OR_STR_RE.sub(lambda m: m.group(1) if m.group(1) is not None else "", scad_text)
     return INC_RE.findall(stripped)
 
 
@@ -534,22 +534,28 @@ def load_existing_jsonl(out_jsonl: str):
 
 
 def validate_resume_state(canary: dict, prev_results: list, sha: str, scad_ver: str, fn: int, timeout_s: int):
+    checks = (
+        ("git_sha", sha),
+        ("openscad_version", scad_ver),
+        ("fn", fn),
+        ("timeout_s", timeout_s),
+    )
     if canary is not None:
         if not canary.get("canary_ok"):
             raise ValueError("Cannot --resume from a JSONL whose canary failed; rerun without --resume.")
-        checks = (
-            ("git_sha", sha),
-            ("openscad_version", scad_ver),
-            ("fn", fn),
-            ("timeout_s", timeout_s),
-        )
         for key, expected in checks:
             if key in canary and canary[key] != expected:
                 raise ValueError(f"--resume metadata mismatch for {key}: existing={canary[key]!r}, current={expected!r}")
+    seen_ids = set()
     for r in prev_results:
-        for key, expected in (("git_sha", sha), ("openscad_version", scad_ver)):
+        rid = r.get("id")
+        if rid:
+            if rid in seen_ids:
+                raise ValueError(f"--resume JSONL contains duplicate model id {rid!r}")
+            seen_ids.add(rid)
+        for key, expected in checks:
             if key in r and r[key] != expected:
-                raise ValueError(f"--resume row {r.get('id')} mismatch for {key}: existing={r[key]!r}, current={expected!r}")
+                raise ValueError(f"--resume row {rid} mismatch for {key}: existing={r[key]!r}, current={expected!r}")
 
 
 def write_outputs(out_jsonl: str, out_md: str, sha: str, scad_ver: str, fn: int, timeout_s: int, canary: dict, results: list):
@@ -760,7 +766,7 @@ def main():
             rec["leaf_export_ms"] = leaf_export_ms
             rec["missing_leaves"] = len(missing_leaves)
             if missing_leaves:
-                timed_out = any(m["error"] == "leaf_budget_timeout" for m in missing_leaves)
+                timed_out = any(m["error"] in ("leaf_budget_timeout", "timeout") for m in missing_leaves)
                 rec["g3_status"] = "leaf_export_timeout" if timed_out else "leaf_export_failed"
                 rec["missing_leaf_details"] = missing_leaves[:10]
                 record_and_flush(rec)

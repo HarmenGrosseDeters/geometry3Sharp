@@ -99,8 +99,9 @@ jobs:
               v = os.environ[name]
               if not re.fullmatch(r"[0-9]+", v) or not lo <= int(v) <= hi:
                   raise SystemExit(f"input {name}={v!r} outside {lo}..{hi}")
-          if not re.fullmatch(r"[A-Za-z0-9._/-]+", os.environ["LIB_REF"]):
-              raise SystemExit(f"invalid library_ref={os.environ['LIB_REF']!r}")
+          lib_ref = os.environ["LIB_REF"]
+          if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", lib_ref) or ".." in lib_ref:
+              raise SystemExit(f"invalid library_ref={lib_ref!r}")
           ids = os.environ["IDS"]
           if ids and not [x.strip() for x in ids.replace(" ", ",").split(",") if x.strip()]:
               raise SystemExit("ids contains no valid model IDs")
