@@ -40,7 +40,7 @@ Decided by the owner on 2026-12-22. The list covers all 28 module groups of the 
 
 ## Robustness and speed per group (2026-12-24)
 
-A second view beside the decisions above; it changes none of them. **Factor** is time today over achievable time ([rule](../qa/benchmark-rules.md#how-fast-should-it-be-time-against-expected-time)); "unknown" means there is no estimate. **Passed** means passed on real models with no known silent error. It is not yet "robust": that also needs an independent search for silent errors, see "Which passed groups are robust" below, whose findings came after this table. Booleans are outside the speed phase (owner, 2026-12-23).
+A second view beside the decisions above; it changes none of them. **Factor** is time today over achievable time ([rule](../qa/benchmark-rules.md#how-fast-should-it-be-time-against-expected-time)); "unknown" means there is no estimate. **Passed** means passed on real models with no known silent error. It is not yet "robust": that also needs an independent search for silent errors, see "Which groups are robust" below, whose findings came after this table. Booleans are outside the speed phase (owner, 2026-12-23).
 
 | Group | Robustness | Factor | Speed source |
 |---|---|---|---|
@@ -73,12 +73,14 @@ A second view beside the decisions above; it changes none of them. **Factor** is
 | Point cloud to surface | Experiment: a very thin sparse wall goes unnoticed (documented) | about 2.4 | #3412 |
 | Partition, tolerance band, cells, loft, fit, wraps | Experiment | unknown | - |
 
-### Which passed groups are robust (2026-12-24)
+### Which groups are robust (2026-12-24)
 
 **Robust** means passed on real models that were not used to build it, and a dedicated search for silently wrong results, by someone other than the author and with its own inputs, left none open. Code reviews do not count, even with their own inputs: most look mainly at the changed code.
 
 | Group | Verdict | Evidence so far | What is missing or limited |
 |---|---|---|---|
+| `SolidBooleanPipeline` | Not yet: final run on unseen web pairs running | known web pairs, which the cures were made on: 2.9 % no answer; 19 % of right answers carry a mark, target 10 % (#1786) | the result on the 210 reserved web pairs (run 51552100484) |
+| `MeshRobustRepair` | Not yet | 41.0 % of 300 web models printable after repair alone, 93.2 % of 9,997 Thingi10K (#3248) | open findings where a damaged result counts as clean (#3654, #3513, #3413) or a success (#3494); slow on large web pairs |
 | Winding numbers | Robust | brute force on 10 models and random soups (#3369); 600 models (WindingAgreementThingi) | on self-intersecting models the fast number can pick the other side of 0.5: clear mismatches only within 1e-5 diagonals of the surface, farther out up to 0.029 % of points per class (one class 0.29 %) |
 | Plane cut with caps (`SolidPlaneCut`) | Passed with an open finding (labels only) | 0 wrong on 265 closed models and no wrong shape in the dedicated search, 12,000 generated cuts and 400 on 10 real models (#3366) | cut faces can carry the outer surface's group when a corner layer lies a hair beside the plane (#3699); files up to 100,000 triangles |
 | Convex decomposition | Robust | 150 of 150 models not used before (#3639); dedicated search: 1,502 generated successes and 10 real models, then 4 of 5 larger ones (up to 80,474 triangles), no wrong result (#3555) | robust is not solving everything: 213 of 303 runs with a corner limit (`MaxVerticesPerHull`) and `PreventHullOverlap` refuse, honestly; 4 refusals and 17 above 20 s in 600 models; the model of 124,874 triangles was cancelled after 490 s |
@@ -86,7 +88,7 @@ A second view beside the decisions above; it changes none of them. **Factor** is
 | Reducer (guarded) | Passed with an open finding | 0 of 548 not clean (#3174); dedicated search, 4,948 generated and 567 real reductions, none torn, self-crossing or beyond `MaxDeviation` (#2229) | a small hollow space or part can jump to the other side of the surface, nearly always at strong reduction (#3698, fix in draft PR 3705); the 548 models are not shown to be held out |
 | 2D triangulation and polygons | Passed with an open finding (colours only; fix in PR 3703) | bug hunt (#3358, findings fixed); metamorphic hunt 2; dedicated search of `Arrangement2d`: places, edges and groups right in 6,000 cases (#3555) | a split vertex gets the middle colour of its edge (#3696); the 2D audit models were also the ones the modules were fixed on; the dedicated search had no real models and covers `Arrangement2d` only |
 
-Of the groups marked "Limits", none qualifies now. The exact boolean had its own hunt (#1786) and its wrong shapes are fixed or reported as not clean (#3379, still open; inside-out input giving a wrong solid with `Success` is documented), but triangle groups and provenance can be those of the wrong input (#3699). The others lack a dedicated search, an unseen sample, or have an open finding.
+Of the other groups marked "Limits", none qualifies now. The exact boolean had its own hunt (#1786) and its wrong shapes are fixed or reported as not clean (#3379, still open; inside-out input giving a wrong solid with `Success` is documented), but triangle groups and provenance can be those of the wrong input (#3699). The others lack a dedicated search, an unseen sample, or have an open finding.
 
 Order of the speed phase, by gap and by how often the slow case occurs:
 
