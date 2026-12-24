@@ -206,7 +206,7 @@ namespace geometry3Sharp.Tests
                 DMesh3 large = Box(Vector3d.Zero, new Vector3d(.5, .5, .5));
                 var input = new DMesh3(large);
                 MeshEditor.Append(input, Box(new Vector3d(1, 0, 0), new Vector3d(side / 2, side / 2, side / 2)));
-                var r = new MeshRobustRepair(input) { MarkLostSurface = true, RepairF = m => new DMesh3(large) };
+                var r = new MeshRobustRepair(input) { MarkLostSurface = true, RepairF = m => new DMesh3(large), NoCompletion = true };
                 r.PassThroughCleanParts = false;
                 Assert.False(r.Apply());        // (a lost part; the mark is measured all the same)
                 Assert.Equal(12, r.Mesh.TriangleCount);
@@ -347,7 +347,7 @@ namespace geometry3Sharp.Tests
             MeshTransforms.Translate(small, new Vector3d(3, 0, 0));
             var input = new DMesh3(large);
             MeshEditor.Append(input, small);
-            var r = new MeshRobustRepair(input) { RepairF = m => new DMesh3(large), MarkLostSurface = true };
+            var r = new MeshRobustRepair(input) { RepairF = m => new DMesh3(large), MarkLostSurface = true, NoCompletion = true };
             Assert.False(r.Apply());
             Assert.Equal(MeshRobustRepair.LostSeparatePart, r.ResultReason);
             Assert.NotEqual(MeshRobustRepair.ResultPaths.None, r.ResultPath);

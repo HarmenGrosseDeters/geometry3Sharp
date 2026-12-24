@@ -15,7 +15,7 @@ namespace gs
         /// not suit it (open, too large, or no mesh with good angles), the wrap runs as if this were 0: SurfaceToleranceRefusal says why, and
         /// Counts["surface_tolerance_fallback"] is 1; else Counts["surface_tolerance"] is 1. So the option never gives a worse status than without it.
         /// No point of the result is farther from the input than the tolerance, and no vertex of the input that lies on the outside farther than twice the tolerance from the result. Size, wrap and
-        /// crease options are used by the wrap only. Hollow spaces stay empty unless FillEnclosedCavities. CancelF is asked in every step but the exact joining of parts that cross and the exact volumes. Not used with KeepInputSurface, which is stricter.
+        /// crease options are used by the wrap only. Hollow spaces stay empty unless FillEnclosedCavities. CancelF is asked in every step. Not used with KeepInputSurface, which is stricter.
         /// 0 (default), a negative value, NaN or infinity: off, the output as before bit for bit.
         /// </summary>
         public double SurfaceTolerance = 0;
@@ -33,8 +33,8 @@ namespace gs
         internal DMesh3 Envelope; internal double EnvelopeDistance;
 
         // edges that are not used equally often in both directions, with the vertices at equal positions taken as one (as the exact mesher counts them): the
-        // simplified copy would be open too, and that would show only after the slow part
-        static int OpenEdges(DMesh3 m)
+        // simplified copy would be open too, and that would show only after the slow part. turned: a triangle may be turned over, an edge only needs an even number of triangles
+        static int OpenEdges(DMesh3 m, bool turned = false)
         {
             var ids = new Dictionary<Vector3d, int>(); var count = new Dictionary<Index2i, int>();
             int id(int v) { Vector3d p = m.GetVertex(v) + Vector3d.Zero; if (!ids.TryGetValue(p, out int i)) ids[p] = i = ids.Count; return i; }
@@ -43,15 +43,15 @@ namespace gs
                 if (a == b || b == c || a == c) continue;
                 foreach (var (x, y) in new[] { (a, b), (b, c), (c, a) }) { var k = new Index2i(Math.Min(x, y), Math.Max(x, y)); count.TryGetValue(k, out int n); count[k] = n + (x < y ? 1 : -1); }
             }
-            return count.Values.Count(n => n != 0);
+            return count.Values.Count(n => turned ? n % 2 != 0 : n != 0);
         }
 
         // the joining keeps what has a positive winding number and drops what has a negative one: the same joining of the reversed surface gives exactly that.
-        // true if a triangle of it is not certified to lie within d of the joined surface (rounding and small folds leave such rests, thinner than any real part)
-        static bool loses_inside_out(DMesh3 crossing, DMesh3 joined, double d)
+        // true if a triangle of it is not certified to lie within d of the joined surface (rounding and small folds leave such rests, thinner than any real part); null: cancelled
+        static bool? loses_inside_out(DMesh3 crossing, DMesh3 joined, double d, Func<bool> cancel)
         {
             var reversed = new DMesh3(crossing, true); reversed.ReverseOrientation();
-            DMesh3 lost = ExactMeshBoolean.Resolve(reversed);
+            if (!TetMeshFidelity.ResolveCancellable(reversed, cancel, out DMesh3 lost)) return null;
             if (lost == null) return true;
             if (lost.TriangleCount == 0) return false;
             if (joined.TriangleCount == 0) return true;
@@ -94,9 +94,11 @@ namespace gs
             if (CancelF()) return cancelled();
             double d = SurfaceTolerance * ExactPoint3.ScaleB(diagonal, -exponent);
             if (MeshRepairMetrics.HasSelfIntersections(m)) {
-                DMesh3 joined = ExactMeshBoolean.Resolve(m);
+                if (!TetMeshFidelity.ResolveCancellable(m, cancel_or_null(), out DMesh3 joined)) return cancelled();
                 if (joined == null) return refuse("the crossing faces of the input could not be resolved");
-                if (loses_inside_out(m, joined, d)) return refuse("a part of the input that is inside out crosses another part, and joining them would lose it");
+                bool? loses = loses_inside_out(m, joined, d, cancel_or_null());
+                if (loses == null) return cancelled();
+                if (loses.Value) return refuse("a part of the input that is inside out crosses another part, and joining them would lose it");
                 m = new DMesh3(joined, true);
             }
             if (CancelF()) return cancelled();
@@ -124,15 +126,16 @@ namespace gs
             if (inner.Status == TetStatus.Cancelled) return cancelled();
             if (inner.Status != TetStatus.Success) return refuse(inner.Error);
             if (Improve && !inner.keep_surface_target_met(inner.Result)) return refuse("more than 1 % of the tets stay below " + KeepSurfacePercentileDegrees.ToString(System.Globalization.CultureInfo.InvariantCulture) + " degrees");
-            var volumes = new TetMeshFidelity(); volumes.MeasureVolumesExactly(inner.Result, solid);
-            if (CancelF()) return cancelled();
+            var volumes = new TetMeshFidelity();
+            if (!volumes.MeasureVolumesExactly(inner.Result, solid, cancel_or_null()) || CancelF()) return cancelled();
             Result = inner.Result; Targets = inner.Targets; Counts = inner.Counts;
             for (int i = 0; i < Result.Vertices.Count; ++i) {
                 Vector3d p = Result.Vertices[i];
                 Result.Vertices[i] = new Vector3d(ExactPoint3.ScaleB(p.x, exponent), ExactPoint3.ScaleB(p.y, exponent), ExactPoint3.ScaleB(p.z, exponent));
             }
             Fidelity = TetMeshFidelity.Measure(Result, Mesh);
-            Judge(); Fidelity.TakeVolumes(volumes);
+            if (!Judge()) return cancelled();
+            Fidelity.TakeVolumes(volumes);
             List<string> misses = Misses(Fidelity);
             if (misses.Count > 0) return refuse("the tets do not follow the input: " + string.Join("; ", misses));
             // always, whatever limits are set: the steps before are checked against the joined surface, this against the input as given

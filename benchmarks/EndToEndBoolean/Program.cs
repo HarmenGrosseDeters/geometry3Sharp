@@ -141,6 +141,7 @@ static class Program
                 try { ok = rep.Apply(); } catch (Exception e) { row["exception"] = e.GetType().Name; }
                 row["repair_" + "AB"[i]] = ok ? rep.ResultPath.ToString() : "refused: " + rep.ResultReason;
                 if (ok) r[i] = rep.Mesh;
+                if (rep.ResultLosses != MeshRobustRepair.Losses.None) row["losses_" + "AB"[i]] = rep.ResultLosses.ToString();      // (what the repair says it lost)
                 if (ok && !double.IsNaN(rep.ResultVolumeIoU)) row["iou_" + "AB"[i]] = Math.Round(rep.ResultVolumeIoU, 5);      // (what the repair itself could say about its result)
             }
             row["repair_ms"] = sw.ElapsedMilliseconds;

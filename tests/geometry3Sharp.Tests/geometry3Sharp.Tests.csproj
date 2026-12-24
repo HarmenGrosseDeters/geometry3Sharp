@@ -68,6 +68,7 @@
     <Compile Remove="TunnelChallengeTests.cs" />
     <Compile Remove="TunnelShareTests.cs" />
     <Compile Remove="DemoCultureTests.cs" />
+    <Compile Remove="LigniteDriveRouteTests.cs" />
   </ItemGroup>
 
   <!-- the examples of docs/OPERATIONS.md are compiled into the tests and run by DocExamplesTests -->
@@ -184,6 +185,7 @@
     <Compile Include="..\..\demos\LigniteDesktop\MachineAvailability.cs" Link="LigniteDesktop\MachineAvailability.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\MiningPlan.cs" Link="LigniteDesktop\MiningPlan.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\TerrainPlanner.cs" Link="LigniteDesktop\TerrainPlanner.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\TerrainRouteGrid.cs" Link="LigniteDesktop\TerrainRouteGrid.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\AutoMineCoordinator.cs" Link="LigniteDesktop\AutoMineCoordinator.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ManualExcavatorController.cs" Link="LigniteDesktop\ManualExcavatorController.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ExcavatorWheelKinematics.cs" Link="LigniteDesktop\ExcavatorWheelKinematics.cs" />
