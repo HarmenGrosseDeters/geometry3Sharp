@@ -17,6 +17,7 @@ namespace gs
             public double[] CoarseDev;       // the deviation of each of its triangles
             public bool CoarseFree;
             public bool Finest;              // the coarse contour is that of the finest round (refine_tips): only its small part is contoured, the whole is no way out
+            public MissingRound Previous;    // the coarse contour is that of an earlier round at the same factor: only what the new cells change is contoured, with the finer cells of both
             public List<Vector3i> Cells;
             public Func<List<Vector3i>, DualContouring> Contour;
             public bool Reversed;            // DualContouring turned it over: a part of it is open, so its volume does not tell
@@ -29,11 +30,14 @@ namespace gs
         // of the replaced rings: patches farther than that from the region (in cells) are covered as before
         internal static double covered_reach(double h, double h0, double tol) { return (Math.Max(h0, 1.5 * tol) + tol) / h + LocalReplace + 1; }
         internal bool LocalRefinement = true;      // (tests: false gives the contour of the whole grid)
+        internal bool ReuseRounds = true;          // (tests: false contours a repeated round from the beginning)
         internal int LocalRounds { get; private set; }
+        internal int ReusedRounds { get; private set; }        // of these, the ones that started from the round before
         internal int LocalTriangles { get; private set; }      // (tests) of the last contour of a part
 
+        // cells: the refined cells that b does not have yet, allCells: all of them, fineCells: those of allCells
         // null: rejected, with the reason in RefineRejectReason, or without one not possible (the contour of the whole grid is used)
-        DMesh3 refine_local(LocalBase b, Vector3d origin, double h, DMeshAABBTree3 tree, DMesh3 input, DMesh3 first, List<Vector3i> cells, List<Vector3i> fineCells, Func<Vector3i, double> fine,
+        DMesh3 refine_local(LocalBase b, Vector3d origin, double h, DMeshAABBTree3 tree, DMesh3 input, DMesh3 first, List<Vector3i> cells, List<Vector3i> allCells, List<Vector3i> fineCells, Func<Vector3i, double> fine,
             double d, double tol, int F, ref double dev, ref int unc, List<Vector3d> badCorners, out Func<Vector3d, bool> nearby, MissingRound round)
         {
             nearby = null;
@@ -69,7 +73,11 @@ namespace gs
             DualContouring dc = b.Contour(part);
             dc.ReverseResult = b.Reversed;
             dc.SearchWithinF = contoured;
-            dc.SetRefinement(F, cells, fineCells, fine);
+            if (b.Previous != null) {     // (the finer cells of the round before that reach into the part)
+                allCells = allCells.FindAll(c => contoured(c));
+                fineCells = fineCells.FindAll(c => contoured(new Vector3i(c.x / F, c.y / F, c.z / F)));
+            }
+            dc.SetRefinement(F, allCells, fineCells, fine);
             dc.Generate();
             if (CancelF() || dc.Mesh == null || dc.NonManifoldTriangles != 0 || !dc.SelfIntersectionFree) return null;
             DMesh3 fresh = dc.Mesh;
@@ -176,8 +184,12 @@ namespace gs
                             if (o.x >= 0 && o.y >= 0 && o.z >= 0) around.Add(pack(o.x, o.y, o.z));
                         }
                 nearby = (y) => { Vector3i c = cell_at(y, origin, h * FinestRound); return c.x >= 0 && c.y >= 0 && c.z >= 0 && around.Contains(pack(c.x, c.y, c.z)); };
-            } else
+            } else if (b.Previous == null)
                 nearby = (y) => within(y, covered);
+            else if (b.Previous.Nearby != null) {
+                Func<Vector3d, bool> before = b.Previous.Nearby;
+                nearby = (y) => before(y) || within(y, covered);
+            }
             ++LocalRounds;
             return result;
         }

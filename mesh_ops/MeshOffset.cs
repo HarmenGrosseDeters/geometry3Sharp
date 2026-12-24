@@ -416,7 +416,7 @@ namespace gs
         {
             ResultStatus = Status.Failed;   // until a check below says otherwise (also if a call throws)
             Result = null; SelfIntersectionFree = false; BandCertified = false; BandDeviation = double.PositiveInfinity;
-            UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; EmptyByCubes = false; EmptyProofEvaluations = 0; EarlyRefusedVolThickness = false; OffsetPointsChecked = 0; MissingPoints = 0; MissingThinPoints = 0; MissingThinDistance = 0; MissingDistance = 0; MissingRefineFactor = 1; MissingBound = double.PositiveInfinity; SurfaceComplete = false; bandWithin = false; OpenPatches = 0; VolumetricThickness = 0; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; LocalRounds = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
+            UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; EmptyByCubes = false; EmptyProofEvaluations = 0; EarlyRefusedVolThickness = false; OffsetPointsChecked = 0; MissingPoints = 0; MissingThinPoints = 0; MissingThinDistance = 0; MissingDistance = 0; MissingRefineFactor = 1; MissingBound = double.PositiveInfinity; SurfaceComplete = false; bandWithin = false; OpenPatches = 0; VolumetricThickness = 0; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; LocalRounds = 0; ReusedRounds = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
         }
 
         bool compute_once()
@@ -860,12 +860,14 @@ namespace gs
                     repairing = cover.Bound > near;
                     var badCells = new List<Vector3i>();
                     var again = new RejectedCells(cell_at(mesh.CachedBounds.Max + ad * Vector3d.One, originLast, hLast));
+                    MissingRound last = null;        // (the round before)
                     MissingRound finest = null;      // (the round at the finest cells, if it is kept)
                     for (int F = Math.Max(2, 1 << RefineRounds); F <= FinestRound && cover.Bound > near && !CancelF(); F *= 2) {
                         List<Vector3i> region2 = region; double dev2 = dev; int unc2 = unc;
                         Func<Vector3d, bool> nearby = null; bool free2 = SelfIntersectionFree;
                         var round = new MissingRound();
-                        DMesh3 refined = refine_missing(dcLast, localBase, nodeValueLast, originLast, hLast, tree, mesh, result, cover.Missing.Concat(cover.Open).ToList(), badCells, d, tol, F, ref region2, ref dev2, ref unc2, ref free2, out nearby, round);
+                        DMesh3 refined = refine_missing(dcLast, localBase, nodeValueLast, originLast, hLast, tree, mesh, result, cover.Missing.Concat(cover.Open).ToList(), badCells, d, tol, F, ref region2, ref dev2, ref unc2, ref free2, out nearby, round, last);
+                        last = round;
                         if (refined == null) {
                             if (RefineRejectReason == "node limit") break;
                             // (a few triangles, mostly at the border of the finer cells, are not certified: the same round once more with their cells among the finer ones)

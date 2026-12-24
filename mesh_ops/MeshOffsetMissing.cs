@@ -525,9 +525,10 @@ namespace gs
         int rejectedUnc; double rejectedDev;      // of the last round rejected as "bound not lower"
 
         // One contour with the cells around the missing points (and those of prior) at h / F; null: rejected. The region grows through every coarse face that the
-        // finer surface crosses where the coarse grid sees no crossing, so that the transition to the coarse cells joins the same surface on both sides
+        // finer surface crosses where the coarse grid sees no crossing, so that the transition to the coarse cells joins the same surface on both sides.
+        // previous: a round at the same factor on the same grid whose cells are all among those of this one (kept or rejected): only what the new cells change is contoured
         DMesh3 refine_missing(DualContouring dc, LocalBase local, Func<Vector3i, double> nodeValue, Vector3d origin, double h, DMeshAABBTree3 tree, DMesh3 input, DMesh3 first,
-            List<Vector3d> missing, List<Vector3i> badCells, double d, double tol, int F, ref List<Vector3i> region, ref double dev, ref int unc, ref bool free, out Func<Vector3d, bool> nearby, MissingRound round)
+            List<Vector3d> missing, List<Vector3i> badCells, double d, double tol, int F, ref List<Vector3i> region, ref double dev, ref int unc, ref bool free, out Func<Vector3d, bool> nearby, MissingRound round, MissingRound previous = null)
         {
             nearby = null;
             double ad = Math.Abs(d), hf = h / F;
@@ -539,6 +540,9 @@ namespace gs
                 if (i < 0 || j < 0 || l < 0) return;
                 if (keys.Add(pack(i, j, l))) cells.Add(new Vector3i(i, j, l));
             };
+            bool repeated = previous != null && previous.Mesh != null && previous.F == F, redo = repeated && ReuseRounds;
+            if (repeated) foreach (Vector3i c in previous.Cells) add(c.x, c.y, c.z);
+            int known = redo ? cells.Count : 0;
             if (region != null) foreach (Vector3i c in region) add(c.x, c.y, c.z);
             foreach (Vector3d y in missing) {
                 Vector3i c = cell_at(y, origin, h);
@@ -551,7 +555,9 @@ namespace gs
             if (round.OnlyCells && cells.Count > LargeGap && !worthwhile(round, cells, missing, tree, fine, origin, h, ad, F)) return null;
             // the cells in layers: each layer in parallel, its finds and the cells it adds in the order of its cells (cells grows)
             long evaluations = 0;
-            for (int from = round.FineCells != null ? cells.Count : 0; from < cells.Count; ) {
+            if (redo) fineCells.AddRange(previous.FineCells);
+            int knownFine = redo ? fineCells.Count : 0;
+            for (int from = round.FineCells != null ? cells.Count : known; from < cells.Count; ) {
                 if (CancelF()) return null;
                 int start = from, n = Math.Min(cells.Count - from, 4096);
                 from += n;
@@ -586,9 +592,9 @@ namespace gs
             round.Cells = cells; round.FineCells = fineCells; round.Fine = fine;
             if (round.OnlyCells) return null;
             // no fine cell crossed at any missing point: still too coarse for the part, and the contour would be the one before
+            bool any = round.Always || redo;
             var crossed = new HashSet<long>(EdgeKeyComparer.Instance);
-            foreach (Vector3i c in fineCells) crossed.Add(pack(c.x, c.y, c.z));
-            bool any = round.Always;
+            if (!any) foreach (Vector3i c in fineCells) crossed.Add(pack(c.x, c.y, c.z));
             for (int i = 0; i < missing.Count && !any; ++i) {
                 Vector3d y = missing[i];
                 int fi = (int)Math.Floor((y.x - origin.x) / hf), fj = (int)Math.Floor((y.y - origin.y) / hf), fl = (int)Math.Floor((y.z - origin.z) / hf);
@@ -599,16 +605,28 @@ namespace gs
             }
             if (!any) return null;
             Comparison<Vector3i> order = (a, b) => a.z != b.z ? a.z.CompareTo(b.z) : (a.y != b.y ? a.y.CompareTo(b.y) : a.x.CompareTo(b.x));
-            cells.Sort(order); fineCells.Sort(order);
+            List<Vector3i> newCells = redo ? cells.GetRange(known, cells.Count - known) : null;
+            sort_from(cells, known, order); sort_from(fineCells, knownFine, order);
             int unc2 = 0; double dev2 = 0;
             var bad = new List<Vector3d>();
             RefineRejectReason = "";
-            DMesh3 joined = refine_local(local, origin, h, tree, input, first, cells, fineCells, fine, d, tol, F, ref dev2, ref unc2, bad, out nearby, round);
+            round.F = F;
+            DMesh3 joined = null;
+            bool free2 = local != null && local.CoarseFree;
+            if (redo && local != null) {
+                var from = new LocalBase { Coarse = previous.Mesh, CoarseBad = previous.Bad, CoarseDev = previous.Dev, CoarseFree = previous.Free, Previous = previous, Cells = local.Cells, Contour = local.Contour, Reversed = local.Reversed };
+                joined = refine_local(from, origin, h, tree, input, first, newCells, cells, fineCells, fine, d, tol, F, ref dev2, ref unc2, bad, out nearby, round);
+                if (CancelF()) return null;
+                if (joined != null) { free2 = true; ++ReusedRounds; }
+                else { RefineRejectReason = ""; bad.Clear(); dev2 = 0; unc2 = 0; }      // (the parts do not fit, or a triangle is flat: as without the round before)
+            }
+            if (joined == null) joined = refine_local(local, origin, h, tree, input, first, cells, cells, fineCells, fine, d, tol, F, ref dev2, ref unc2, bad, out nearby, round);
             if (CancelF() || RefineRejectReason != "") return null;
             if (joined != null) {
+                round.Mesh = joined; round.Free = free2; round.Nearby = nearby;
                 next_cells(bad, origin, h, badCells);
                 if (!(dev2 <= Math.Max(tol, dev))) { RefineRejectReason = "bound not lower"; rejectedUnc = unc2; rejectedDev = dev2; return null; }
-                dev = dev2; unc = unc2; region = cells; free = local.CoarseFree;
+                dev = dev2; unc = unc2; region = cells; free = free2;
                 return joined;
             }
             if (dc == null) { RefineRejectReason = "seam"; return null; }      // (the finest cells: only as a part)
@@ -621,12 +639,23 @@ namespace gs
             if (reject != "") { RefineRejectReason = reject; return null; }
             var badTids = new List<int>();
             dev2 = band_deviation(input, tree, second, d, tol, MaxBandSplitDepth, UseParallel, out unc2, badTids, ExtraCertifyDepth, CancelF, round.Dev = new double[second.MaxTriangleID]);
-            round.Bad = badTids;
+            round.Bad = badTids; round.Mesh = second; round.Free = dc.SelfIntersectionFree;
             add_corners(second, badTids, bad);
             next_cells(bad, origin, h, badCells);
             if (!(dev2 <= Math.Max(tol, dev))) { RefineRejectReason = "bound not lower"; rejectedUnc = unc2; rejectedDev = dev2; return null; }
             dev = dev2; unc = unc2; region = cells; free = dc.SelfIntersectionFree;
             return second;
+        }
+
+        // the part of list from there on, sorted into the sorted part before it
+        static void sort_from(List<Vector3i> list, int from, Comparison<Vector3i> order)
+        {
+            if (from == 0) { list.Sort(order); return; }
+            if (from == list.Count) return;
+            List<Vector3i> added = list.GetRange(from, list.Count - from);
+            added.Sort(order);
+            for (int i = from - 1, j = added.Count - 1, to = list.Count - 1; j >= 0; --to)
+                list[to] = i >= 0 && order(list[i], added[j]) > 0 ? list[i--] : added[j--];
         }
 
         // A flat triangle (below twice the area that NotCleanReason calls degenerate) with a short edge: one or two in a million of the finest ones, and small groups at the edge of a

@@ -21,6 +21,10 @@ namespace gs
             public Func<Vector3i, double> Fine;
             public List<int> Bad;            // the uncertified triangles of the mesh, and the deviation of each triangle
             public double[] Dev;
+            public int F;                    // of its mesh, kept or rejected (null: none), for the round that repeats it with more cells
+            public DMesh3 Mesh;
+            public bool Free;
+            public Func<Vector3d, bool> Nearby;      // (null: everywhere)
         }
 
         const int FinestRound = 8, FinestTips = 8;
@@ -113,10 +117,12 @@ namespace gs
                     MissingRound wider; DMesh3 mesh;
                     var repeat = new RejectedCells(cell_at(input.CachedBounds.Max + Math.Abs(d) * Vector3d.One, origin, h));
                     var asked = new List<Vector3i>(more);
+                    MissingRound last = finest;
                     for (;;) {
                         region2 = region; dev1 = dev; unc1 = unc; free1 = coarseFree;
                         wider = new MissingRound { Always = true };
-                        mesh = refine_missing(dc, grid, nodeValue, origin, h, tree, input, coarse ?? result, missing, asked, d, tol, FinestRound, ref region2, ref dev1, ref unc1, ref free1, out nearby, wider);
+                        mesh = refine_missing(dc, grid, nodeValue, origin, h, tree, input, coarse ?? result, missing, asked, d, tol, FinestRound, ref region2, ref dev1, ref unc1, ref free1, out nearby, wider, last);
+                        last = wider;
                         // (rejected for a few triangles that are not certified: once more with their cells, as the rounds before)
                         if (mesh != null || RefineRejectReason != "bound not lower" || !repeat.Add(asked, FinestRound, rejectedUnc, rejectedDev)) break;
                         asked.AddRange(more);
