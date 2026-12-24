@@ -246,7 +246,7 @@ namespace g3
                 use_vid = splitInfo.vNew;
                 new_eid = splitInfo.eNewBN;
                 Vector2d pt = seg.PointAt(t);
-                Graph.SetVertex(use_vid, pt);
+                Graph.SetSplitVertex(use_vid, pt, ev);
                 PointHash.InsertPointUnsafe(splitInfo.vNew, pt);
             }
             return new Index2i(use_vid, new_eid);
