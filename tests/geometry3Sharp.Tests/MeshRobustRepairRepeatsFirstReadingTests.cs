@@ -109,6 +109,71 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, MeshRobustRepairRepeats.Drop(m, true));
         }
 
+        // boxes from (-1, -1, low) to (1, 1, 1): all have the face z = 1
+        static DMesh3 BoxesWithOneCommonFace(int cells, params double[] low)
+        {
+            var m = new DMesh3();
+            foreach (double z in low) {
+                DMesh3 box = new GridBox3Generator() { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(-1, -1, z), new Vector3d(1, 1, 1))), EdgeVertices = cells + 1, NoSharedVertices = false }.Generate().MakeDMesh();
+                MeshEditor.Append(m, box);
+            }
+            return m;
+        }
+
+        /// <summary> solids with a common face store its triangles as often, and each needs its own: nothing is dropped, and none of them loses solid </summary>
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void SolidsWithACommonFace_KeepTheirTriangles(string frame)
+        {
+            foreach (int cells in new[] { 1, 3 }) {
+                DMesh3 boxes = BoxesWithOneCommonFace(cells, -1, -3, -2), m = Invariance.Transformed(boxes, Similarity.ByName(frame));
+                double size = Invariance.Volume(m) / Invariance.Volume(boxes);
+                Assert.Equal(0, MeshRobustRepairRepeats.Drop(new DMesh3(m), true));
+                var repair = new MeshRobustRepair(m);
+                Assert.True(repair.Apply(), repair.ResultReason);
+                Assert.Equal(0, repair.RepeatedTrianglesDropped);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
+                Assert.Equal(MeshRobustRepair.Losses.None, repair.ResultLosses);
+                Assert.Equal(16.0, Invariance.Volume(repair.Mesh) / size, 6);
+            }
+        }
+
+        /// <summary> two boxes with a common face of 32 triangles, some copies more by mistake: only those go, also in the common face, and copies that face the other way stay </summary>
+        [Theory]
+        [InlineData(1, 0)]
+        [InlineData(2, 0)]
+        [InlineData(1, 1)]
+        public void CopiesByMistake_GoFromTheCommonFaceToo(int more, int turned)
+        {
+            DMesh3 boxes = BoxesWithOneCommonFace(4, -1, -3), m = new DMesh3(boxes);
+            var top = boxes.TriangleIndices().Where(t => boxes.GetTriCentroid(t).z == 1).Take(32).ToList();
+            var side = boxes.TriangleIndices().Where(t => boxes.GetTriCentroid(t).x == 1).ToList();
+            Assert.Equal(32, top.Count);
+            // (a block of triangles side by side, one alone, and some of a side that is no common face)
+            var copied = top.Take(9).Concat(top.Skip(20).Take(1)).Concat(side.Take(3)).ToList();
+            foreach (int t in copied)
+                for (int k = 0; k < more + turned; ++k) {
+                    int a = m.AppendVertex(boxes.GetTriVertex(t, 0)), b = m.AppendVertex(boxes.GetTriVertex(t, 1)), c = m.AppendVertex(boxes.GetTriVertex(t, 2));
+                    m.AppendTriangle(k < more ? a : b, k < more ? b : a, c);
+                }
+            Assert.Equal(more * copied.Count, MeshRobustRepairRepeats.Drop(m, true));
+            Assert.Equal(boxes.TriangleCount + turned * copied.Count, m.TriangleCount);
+        }
+
+        /// <summary> nearly all triangles stored twice, some three times and some once: the copies next to a triangle with one more look needed until that one is gone </summary>
+        [Fact]
+        public void NearlyAllStoredTwice_SomeThreeTimes_OneOfEachIsLeft()
+        {
+            DMesh3 box = BoxesWithOneCommonFace(6, -1), m = new DMesh3(box);
+            var rnd = new Random(3);
+            foreach (int t in box.TriangleIndices())
+                for (int k = rnd.Next(100) < 8 ? 0 : rnd.Next(5) == 0 ? 2 : 1; k > 0; --k)
+                    m.AppendTriangle(m.AppendVertex(box.GetTriVertex(t, 0)), m.AppendVertex(box.GetTriVertex(t, 1)), m.AppendVertex(box.GetTriVertex(t, 2)));
+            int extra = m.TriangleCount - box.TriangleCount;
+            Assert.Equal(extra, MeshRobustRepairRepeats.Drop(m, true));
+            Assert.Equal(box.TriangleCount, m.TriangleCount);
+        }
+
         /// <summary> the caller's mesh stays as given where the repair refuses it </summary>
         [Fact]
         public void ARefusedInput_KeepsItsCopies()

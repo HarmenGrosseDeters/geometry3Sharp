@@ -513,4 +513,4 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
   - New public: `RepairLostSurface`, `LostSurfaceAttempts`, `LostSurfaceAttempt`, `Losses.NarrowSpace`.
 - `MeshRobustRepair` (fork-only; #3248): opt-in `MeasureAddedSurface` (default `false`) reports the share of the result's area that is far from the input. No output changes.
   - New public: `MeasureAddedSurface`, `AddedSurfaceShare`, `AddedSurfaceTolerance` (0.005 of the diagonal).
-- `MeshRobustRepair` (fork-only; #3654): of triangles that a file stores more than once, facing the same way, only one is read, also in the first reading. Before, the copies could make a square of the surface come back with its other diagonal, reported as clean. Copies that face both ways are treated as before.
+- `MeshRobustRepair` (fork-only; #3654): of triangles that a file stores more than once, facing the same way, copies stored by mistake are not read, also in the first reading. Before, the copies could make a square of the surface come back with its other diagonal, reported as clean. Solids that share a face keep the copies they need. Copies that face both ways are treated as before.

@@ -9,7 +9,7 @@ namespace gs
     /// the edges of the first one: welding the triangles then leaves out the real neighbours (an edge has room for two), and a copy that faces the other way
     /// cancels the winding number of the face it lies on. MeshRobustRepair drops the copies before it reads the input.
     ///
-    /// - Copies that face the same way: all but one are dropped.
+    /// - Copies that face the same way: all but one are dropped. With sameWayOnly those stay that solids with a common face need (KeepNeeded).
     /// - Copies that face both ways: they can be a sheet without thickness, or the face where two solids touch, and then stay. They are dropped to one only
     ///   where the surface around them needs exactly one: over a connected group of such triangles every edge has two different triangles, and the group ends
     ///   at triangles that are stored once.
@@ -65,6 +65,8 @@ namespace gs
             }
             if (bothWays && sameWayOnly == false)
                 repeated |= DropOpposite(mesh, groups);
+            if (repeated && sameWayOnly)
+                KeepNeeded(mesh, pos, groups);
             if (repeated == false)
                 return 0;
             int dropped = 0;
@@ -81,6 +83,120 @@ namespace gs
             public Index3i Corners;
             public int Even, Odd;         // the copy kept for each way it faces, -1: none
             public List<int> Drop;
+        }
+
+        // Solids that share a face have its triangles twice as well, facing the same way, and each needs its own. Along an edge of closed surfaces as many triangles run
+        // one way as the other, and copies stored by mistake break that at the border of the area they cover. So the repeated triangles are split into areas at the
+        // edges where the count is not balanced, and each area loses as many of its copies as leave the count along its border closest to balance (the most, if several
+        // do). Again until no area loses any: with the copies of its neighbours an area can look needed
+        static void KeepNeeded(DMesh3 mesh, int[] pos, List<Group> groups)
+        {
+            // for every edge the triangles that run it from the smaller id to the larger one, minus those that run it the other way
+            var balance = new Dictionary<Index2i, int>();
+            void add(Dictionary<Index2i, int> sum, int tid, int by) {
+                Index3i t = mesh.GetTriangle(tid);
+                for (int j = 0; j < 3; ++j) {
+                    int a = pos[t[j]], b = pos[t[(j + 1) % 3]];
+                    if (a == b)
+                        continue;
+                    var e = new Index2i(Math.Min(a, b), Math.Max(a, b));
+                    sum.TryGetValue(e, out int n);
+                    sum[e] = n + (a < b ? by : -by);
+                }
+            }
+            bool faces_even(int tid) {
+                Index3i t = mesh.GetTriangle(tid);
+                Sorted(pos[t.a], pos[t.b], pos[t.c], out bool even);
+                return even;
+            }
+            foreach (int tid in mesh.TriangleIndices())
+                add(balance, tid, 1);
+            // (where more copies face one way than the other, those that face the other way are taken for mistakes and do not count)
+            var fewer = new HashSet<int>();
+            foreach (Group g in groups)
+                if (g.Drop != null && g.Even >= 0 && g.Odd >= 0) {
+                    var even = new List<int>() { g.Even };
+                    var odd = new List<int>() { g.Odd };
+                    foreach (int tid in g.Drop)
+                        (faces_even(tid) ? even : odd).Add(tid);
+                    if (even.Count != odd.Count)
+                        fewer.UnionWith(even.Count < odd.Count ? even : odd);
+                }
+            foreach (int tid in fewer)
+                add(balance, tid, -1);
+
+            // (left[i]: the copies of group i that can still go, those with the fewest neighbours first)
+            var left = new List<int>[groups.Count];
+            for (int i = 0; i < groups.Count; ++i)
+                if (groups[i].Drop != null) {
+                    left[i] = groups[i].Drop;
+                    left[i].Sort((x, y) => { int d = Neighbours(mesh, x).CompareTo(Neighbours(mesh, y)); return d != 0 ? d : y.CompareTo(x); });
+                    Group g = groups[i];
+                    g.Drop = left[i].FindAll(fewer.Contains);
+                    left[i].RemoveAll(fewer.Contains);
+                    groups[i] = g;
+                }
+            var edges = new Dictionary<Index2i, List<int>>();
+            var area = new List<int>();
+            for (bool again = true; again; ) {
+                again = false;
+                edges.Clear();
+                for (int i = 0; i < groups.Count; ++i)
+                    if (left[i] != null && left[i].Count > 0)
+                        for (int j = 0; j < 3; ++j) {
+                            Index2i e = Edge(groups[i].Corners, j);
+                            if (balance[e] != 0)
+                                continue;
+                            if (edges.TryGetValue(e, out List<int> on) == false)
+                                edges[e] = on = new List<int>(2);
+                            on.Add(i);
+                        }
+                var gone = new List<int>();
+                var seen = new bool[groups.Count];
+                for (int s = 0; s < groups.Count; ++s) {
+                    if (seen[s] || left[s] == null || left[s].Count == 0)
+                        continue;
+                    area.Clear();
+                    area.Add(s);
+                    seen[s] = true;
+                    int most = 0;
+                    for (int k = 0; k < area.Count; ++k) {
+                        most = Math.Max(most, left[area[k]].Count);
+                        for (int j = 0; j < 3; ++j)
+                            if (edges.TryGetValue(Edge(groups[area[k]].Corners, j), out List<int> on))
+                                foreach (int o in on)
+                                    if (seen[o] == false) {
+                                        seen[o] = true;
+                                        area.Add(o);
+                                    }
+                    }
+                    // (change: how much closer to balance the edges of the area are with n copies less)
+                    var without = new Dictionary<Index2i, int>();
+                    int best = 0;
+                    long bestChange = 0;
+                    for (int n = 1; n <= most; ++n) {
+                        foreach (int i in area)
+                            if (left[i].Count >= n)
+                                add(without, left[i][n - 1], 1);
+                        long change = 0;
+                        foreach (KeyValuePair<Index2i, int> e in without)
+                            change += Math.Abs(balance[e.Key]) - Math.Abs(balance[e.Key] - e.Value);
+                        if (change >= bestChange) {
+                            best = n;
+                            bestChange = change;
+                        }
+                    }
+                    foreach (int i in area) {
+                        int n = Math.Min(best, left[i].Count);
+                        gone.AddRange(left[i].GetRange(0, n));
+                        groups[i].Drop.AddRange(left[i].GetRange(0, n));
+                        left[i].RemoveRange(0, n);
+                    }
+                }
+                foreach (int tid in gone)
+                    add(balance, tid, -1);
+                again = gone.Count > 0;
+            }
         }
 
         // the groups that face both ways: see the class comment
