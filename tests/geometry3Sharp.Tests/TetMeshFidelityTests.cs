@@ -741,6 +741,20 @@ namespace geometry3Sharp.Tests
             Assert.True(t.Fidelity.VolumeBySamples); Assert.Equal(16 * TetMeshFidelity.VolumeSamples, t.Fidelity.SamplesTaken); Assert.Equal(follows, t.Fidelity.VolumeError <= limit);
         }
 
+        // a turned box without one triangle, and tets that lack a share of it at one end
+        static (TetMesh3 Tets, DMesh3 Input) OpenBoxWithoutAnEnd(double l, double w, double h, double gone, Quaterniond turn)
+        {
+            DMesh3 grid(Box3d b, int n)
+            {
+                DMesh3 g = new GridBox3Generator { Box = b, EdgeVertices = n }.Generate().MakeDMesh(); new MergeCoincidentEdges(g).Apply(); g = new DMesh3(g, true);
+                foreach (int v in g.VertexIndices()) g.SetVertex(v, turn * g.GetVertex(v));
+                return g;
+            }
+            DMesh3 input = grid(new Box3d(Vector3d.Zero, new Vector3d(l, w, h)), 25), kept = grid(new Box3d(new Vector3d(-l * gone, 0, 0), new Vector3d(l * (1 - gone), w * (1 - 1e-9), h * (1 - 1e-9))), 2);
+            input.RemoveTriangle(3, true, false);
+            return (Run(kept, 0, t => t.KeepInputSurface = true).Result, input);
+        }
+
         // a turned box without one triangle, and tets that lack an end of it (4.5 %): the points of the first set lie in planes along the cut and say 5.7 to 5.9 %, and so do more points of the same kind
         [Theory]
         [InlineData(25, true)]
@@ -752,10 +766,7 @@ namespace geometry3Sharp.Tests
             var r = new Random(seed); double l = 1 + r.NextDouble(), w = 0.3 + 0.5 * r.NextDouble(), h = 0.3 + 0.5 * r.NextDouble();
             double gone = 0.05 + (r.Next(2) == 0 ? 1 : -1) * (0.002 + 0.006 * r.NextDouble());
             var turn = new Quaterniond(new Vector3d(r.NextDouble(), r.NextDouble(), 1).Normalized, 360 * r.NextDouble());
-            DMesh3 grid(Box3d b, int n) { var g = new GridBox3Generator { Box = b, EdgeVertices = n }.Generate().MakeDMesh(); new MergeCoincidentEdges(g).Apply(); g = new DMesh3(g, true); foreach (int v in g.VertexIndices()) g.SetVertex(v, turn * g.GetVertex(v)); return g; }
-            DMesh3 input = grid(new Box3d(Vector3d.Zero, new Vector3d(l, w, h)), 25), kept = grid(new Box3d(new Vector3d(-l * gone, 0, 0), new Vector3d(l * (1 - gone), w * (1 - 1e-9), h * (1 - 1e-9))), 2);
-            input.RemoveTriangle(3, true, false);
-            TetMesh3 tets = Run(kept, 0, t => t.KeepInputSurface = true).Result;
+            (TetMesh3 tets, DMesh3 input) = OpenBoxWithoutAnEnd(l, w, h, gone, turn);
 
             var shared = new TetInputStructures(); TetMeshFidelity f = TetMeshFidelity.Measure(tets, input, shared); f.Judge(tets, input, shared);
             if (alongThePlanes) Assert.InRange(f.VolumeError - gone, 0.01, 0.02);
@@ -765,6 +776,25 @@ namespace geometry3Sharp.Tests
                 Assert.InRange(f.VolumeError - gone, -TetMeshFidelity.SampleScatter(gone, f.SamplesTaken), TetMeshFidelity.SampleScatter(gone, f.SamplesTaken));
             }
             if (alongThePlanes) Assert.False(f.VolumeError > 0.05);
+        }
+
+        // a thin plate across its box: of 16,000 points for the missing volume 2,396 are inside, and they say 4.0 % where 4.7 % are missing. Only the points inside count for the scatter
+        [Fact]
+        public void SamplesNearTheLimit_ThinOpenPlate()
+        {
+            var r = new Random(2); double l = 1 + r.NextDouble(), w = 0.3 + 0.5 * r.NextDouble(), h = 0.004 + 0.02 * r.NextDouble();
+            double gone = 0.05 + (r.Next(2) == 0 ? 1 : -1) * (0.002 + 0.012 * r.NextDouble());
+            var turn = new Quaterniond(new Vector3d(r.NextDouble(), r.NextDouble(), 0.3).Normalized, 360 * r.NextDouble());
+            (TetMesh3 tets, DMesh3 input) = OpenBoxWithoutAnEnd(l, w, h, gone, turn);
+
+            var shared = new TetInputStructures(); TetMeshFidelity f = TetMeshFidelity.Measure(tets, input, shared); f.Judge(tets, input, shared);
+            Assert.InRange(f.SamplesSeen, 500, 700); Assert.True(f.VolumeInDoubt(0.05));
+            f.SampleVolume(tets, input, shared, 4);
+            Assert.InRange(f.SamplesSeen, 2000, 3000); Assert.Equal(16000, f.SamplesTaken);
+            Assert.True(Math.Abs(f.VolumeError - 0.05) > TetMeshFidelity.SampleScatter(f.VolumeError, f.SamplesTaken)); Assert.True(f.VolumeInDoubt(0.05));
+            var copy = new TetMeshFidelity(); copy.TakeVolumes(f); Assert.True(copy.VolumeInDoubt(0.05));
+            f.SampleVolume(tets, input, shared, 16);
+            Assert.InRange(f.SamplesSeen, 9000, 10000); Assert.InRange(f.VolumeError - gone, -0.002, 0.002);
         }
 
         [Fact]
