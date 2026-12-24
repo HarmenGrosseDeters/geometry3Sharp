@@ -23,6 +23,7 @@ namespace g3
             begin_setup();
             ensure_deviation_reference();
             ensure_triangle_grid();
+            ensure_parts();
             ensure_obstacle_deg_cache();
             Precompute();
             ensure_reference_normals();
@@ -188,6 +189,7 @@ namespace g3
             double min_sqr = MinEdgeLength * MinEdgeLength;
             ensure_deviation_reference();
             ensure_triangle_grid();
+            ensure_parts();
             ensure_obstacle_deg_cache();
 
             // we don't collapse on the boundary

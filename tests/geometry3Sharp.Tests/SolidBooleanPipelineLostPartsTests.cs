@@ -68,6 +68,74 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the six walls of a box, each a sheet of eight triangles of its own, drawn in by gap at its edges: no wall touches another
+        static DMesh3 Walls(Vector3d centre, double half, double gap, int walls = 6)
+        {
+            var m = new DMesh3();
+            for (int w = 0; w < walls; ++w) {
+                int axis = w / 2, u = (axis + 1) % 3, v = (axis + 2) % 3;
+                double side = w % 2 == 0 ? -half : half, h = half - gap;
+                var id = new int[9];
+                for (int k = 0; k < 9; ++k) {
+                    Vector3d p = centre;
+                    p[axis] += side;
+                    p[u] += (k % 3 - 1) * h;
+                    p[v] += (k / 3 - 1) * h;
+                    id[k] = m.AppendVertex(p);
+                }
+                for (int k = 0; k < 4; ++k) {
+                    int a = id[k / 2 * 3 + k % 2], b = id[k / 2 * 3 + k % 2 + 1], c = id[k / 2 * 3 + k % 2 + 3], d = id[k / 2 * 3 + k % 2 + 4];
+                    if (side > 0) {
+                        m.AppendTriangle(a, b, d);
+                        m.AppendTriangle(a, d, c);
+                    } else {
+                        m.AppendTriangle(a, d, b);
+                        m.AppendTriangle(a, c, d);
+                    }
+                }
+            }
+            return m;
+        }
+
+        // a small box stored as six walls that do not touch is a solid: lost it is seen, kept it is no fault, in every frame. One wall alone encloses nothing
+        [Fact]
+        public void ALostBoxOfWallsWithGaps_IsSeen_OneWallIsNot()
+        {
+            var at = new Vector3d(12, 5, 5);
+            DMesh3 big = Box(0, 10), kept = Join(Box(0, 10), Box(at - 0.5 * Vector3d.One, at + 0.5 * Vector3d.One));
+            foreach (double gap in new[] { 0.001, 0.03, 0.06 }) {
+                DMesh3 given = Join(Box(0, 10), Walls(at, 0.5, gap));
+                foreach (Similarity s in Similarity.All()) {
+                    DMesh3 g = Invariance.Transformed(given, s), t = Invariance.Transformed(Tool(), s);
+                    Assert.True(Run(g, Invariance.Transformed(big, s), Ops.Intersection, t).LostParts > 0, "gap " + gap + " " + s);
+                    Assert.Equal(0, Run(g, Invariance.Transformed(kept, s), Ops.Intersection, t).LostParts);
+                }
+                Assert.Equal(Run(given, big, Ops.Intersection).LostParts, Run(given, big, Ops.Intersection, null, true).LostParts);
+            }
+            Assert.Equal(0, Run(Join(Box(0, 10), Walls(at, 0.5, 0.1, 1)), big, Ops.Intersection).LostParts);
+            // beside a body with a hole, which the walls touch: with the body in one group a box this small does not count
+            DMesh3 body = Box(0, 10);
+            body.RemoveTriangle(3);
+            var by = new Vector3d(10.5, 5, 5);
+            foreach (double gap in new[] { 0.001, 0.03 }) {
+                Assert.Equal(1, Run(Join(body, Walls(by, 0.5, gap)), big, Ops.Intersection).LostParts);
+                Assert.Equal(0, Run(Join(body, Walls(by, 0.5, gap)), Join(Box(0, 10), Box(by - 0.5 * Vector3d.One, by + 0.5 * Vector3d.One)), Ops.Intersection).LostParts);
+            }
+        }
+
+        // the walls by themselves and once together, whether they are close or not; other open parts are not joined across such a gap
+        [Fact]
+        public void Groups_JoinSeparateWallsOnce()
+        {
+            foreach (double gap in new[] { 0.001, 0.06 }) {
+                List<Check.Group> g = Check.Groups(Walls(Vector3d.Zero, 0.5, gap), true);
+                Assert.Equal(7, g.Count);
+                Assert.Single(g, x => x.Parts.Count == 6);
+            }
+            Assert.Single(Check.Groups(Walls(Vector3d.Zero, 0.5, 0.06, 1), true));
+            Assert.Equal(2, Check.Groups(Join(Open(Box(0, 1)), Open(Box(new Vector3d(1.2, 0, 0), new Vector3d(2.2, 1, 1)))), true).Count);
+        }
+
         // a small solid beside a large one, and one that the operation does not show: inside other material, or cut away
         [Fact]
         public void ALostSolid_IsSeen_WhereItDecides()

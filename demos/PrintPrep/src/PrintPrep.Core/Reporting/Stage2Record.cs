@@ -278,12 +278,23 @@ public sealed class Stage2Record
     [JsonPropertyName("printable_flat_cap")]
     public bool? PrintableFlatCap { get; set; }
 
+    // refused only for lost surface, and all of that was hidden inside (WrapCorrection.OnlyHiddenIsGone); absent for every other reason
+    [JsonPropertyName("printable_hidden_gone")]
+    public bool? PrintableHiddenGone { get; set; }
+
     // how much of the file's solid is empty in the skin (LostVolume); only for a skin that passed, no part of its verdict
     [JsonPropertyName("wrapped_volume")]
     public LostVolumeRow? WrappedVolume { get; set; }
 
     [JsonPropertyName("scaled_wrapped_volume")]
     public LostVolumeRow? ScaledWrappedVolume { get; set; }
+
+    // whether that skin could count as a thin-walled shell of an open file (OpenShell); only where the verdict above is not "kept". No part of any rate but its own
+    [JsonPropertyName("wrapped_open_shell")]
+    public OpenShellRow? WrappedOpenShell { get; set; }
+
+    [JsonPropertyName("scaled_wrapped_open_shell")]
+    public OpenShellRow? ScaledWrappedOpenShell { get; set; }
 
     [JsonPropertyName("wrap_seconds")]
     public double? WrapSeconds { get; set; }
@@ -378,3 +389,10 @@ public sealed record LostVolumeRow(
     [property: JsonPropertyName("by_rays")] double ByRays,
     [property: JsonPropertyName("solid_points")] int SolidPoints,
     [property: JsonPropertyName("open_to_part")] double OpenToPart);
+
+/// <summary>The numbers of an OpenShell.Result; verdict: kept (a shell of an open file), hollow or unclear.</summary>
+public sealed record OpenShellRow(
+    [property: JsonPropertyName("verdict")] string Verdict,
+    [property: JsonPropertyName("emptied")] double Emptied,
+    [property: JsonPropertyName("of_possible")] double? OfPossible,
+    [property: JsonPropertyName("possible_to_part")] double? PossibleToPart);

@@ -29,7 +29,7 @@ Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `
    |
  M5a RefineUncertified    (opt-in) local finer cells, inside one attempt, before the way back
    |
- M5d missing surface      cover of the offset surface against the result (`CheckMissingSurface`, on), finer cells around what is missing (opt-in `RefineMissingSurface`), inside one attempt
+ M5d missing surface      cover of the offset surface against the result (`CheckMissingSurface`, on), finer cells around what is missing (`RefineMissingSurface`, on), inside one attempt
    |
  M6 way back              translate and unscale; if the way back broke self-intersection freedom or left a degenerate triangle, repeat M0 to M6 (`compute_once`) with another grid shift
    |
@@ -55,7 +55,7 @@ Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `
 | Closed and manifold | Every `Success` result is closed and 2-manifold (checked, else `Failed`). |
 | `SelfIntersectionFree` | Decided exactly by the contouring stage; false if its repair could not remove every intersection or a degenerate triangle is left. True promises a clean solid as far as `MeshRobustRepair.NotCleanReason` checks. |
 | `BandDeviation` | A proven upper bound of `|sd(x) - d|` over every point of every result triangle (one-sided: result near surface). |
-| `BandCertified` | `BandDeviation <= tol` and `SurfaceComplete` (`MissingBound <= tol`). By default `tol` is half a cell, an owner decision (#2623). |
+| `BandCertified` | `BandDeviation <= tol`, `SurfaceComplete` (`MissingBound <= tol`) and `SelfIntersectionFree`. By default `tol` is half a cell, an owner decision (#2623). |
 | `UncertifiedTriangles` | The triangles whose own bound exceeds `tol` after the allowed splitting. |
 
 Not promised: triangle quality (a degenerate triangle is avoided, a `Success` result is not guaranteed free of them, M6); features narrower than about a cell (they can be lost or merged); exactness of any value (the band is a bound, not an equality). A far result is the near-origin result translated: the translation back rounds each coordinate once and `BandDeviation` includes it.
@@ -347,6 +347,16 @@ band_deviation(mesh, tree, result, d, tol, depth):
 
 The numbers are those of the tree bit for bit. For several triangles at exactly the same distance (above an edge or a corner) `DMeshAABBTree3.NearestOrder` names the one the search visits first. The result triangles are taken in groups of 4 x 4 x 4 blocks, so a list is made about once. Measured on 11 real models (4-core cloud machine): 1.2 to 3.5 times faster (107 to 30 s on the largest, 8.0 M triangles), no different bit in any triangle's bound. A list of more than 384 triangles (the distance is large against the input's triangles) is no faster than the tree, and the tree is asked there: on wavy balls and gridded boxes with such inputs the certificate takes 0.9 to 1.2 times as long as with the tree alone.
 
+**Bounds in ten more directions** (`DMeshAABBTreeDirections.cs`, #3147). A long thin triangle that runs diagonally has a nearly empty axis-parallel box, so on a mesh of
+many of them a search tests hundreds of boxes and triangles that are far away. The tree then also keeps, for each box and triangle, the smallest and largest value along the six face
+diagonals and four space diagonals of a cube, and leaves out what is farther along one of them. Compared with a margin above the rounding of the values and of the squared distances, so
+the nearest triangle and the side of a point are those of the search without them, bit for bit. In the walk for the lower bound the margin is 0.1 %: the bound computed for a needle can
+lie some 1e-4 below its distance, and leaving the needle out would give another number. That margin is measured, not proven: for extremely thin
+needles the certificate can differ slightly (0.014 % of 2.9 million bounds on needles made for it), nearly always tighter, and it stays valid.
+
+On ordinary meshes the comparisons cost more than they save (up to 1.9 times the time per question). `Compute()` therefore counts, at 256 points at the offset distance, the boxes and
+triangles that a search visits, and uses the bounds only from 100 visits on and if they halve them. They help only where the triangles run near one of the directions.
+
 Counts: on real data each output triangle costs exactly 5 evaluations at first sight (the top always fails the first level and splits once into 4); one nearest-triangle query per evaluation; the queries are about a third of the phase CPU, the rest is interval arithmetic (#2724 probes). The phase runs at 3.9 of 4 cores (run 49678809570, core counts) [run].
 
 **The bound of one (sub-)triangle** (`triangle_deviation`; the corners are barycentric triples `l0, l1, l2` of `(v0, v1, v2)`, exact dyadic numbers):
@@ -463,6 +473,8 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
       (one or two in a million of the finest triangles, and small groups at the edge of a tip; before, one of them rejected the round)
     contour, accept if as clean as before, band bound <= max(tolerance, bound before), and MissingBound lower (or about the same with fewer patches left)
     band bound larger: the round again with the cells of the triangles that were not certified, and the 26 around each, among the region (`RejectedCells`; at most 3 times, while cells are new)
+      the same number of them with the same deviation as the time before: the border only moved along an edge or a thin part that looks the same everywhere (a prismatic solid), and would at every
+      repeat. Then once all cells along that way, up to the end of the grid; if that changes nothing either, no more repeats
   still MissingBound > tol after F = 8 (the edge of a wedge of slope s misses a strip of about h / (8 s)): refine_tips (MeshOffsetTips.cs), F = 16, 32, 64
     the contour with the cells h/8 is the coarse one now, its cells of h/8 the grid, and a round as above runs on them at F/8, only as a part (never on the whole grid)
     region of a round = the h/8 cells of all patches that this coarse contour or the kept result still misses, and 2 around each. Patches farther than `covered_reach`
@@ -475,7 +487,18 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
     more than 100,000 such cells (a wide flat gap): 512 of them tell before anything is contoured whether these cells see a quarter of the gap (else the next factor) and whether the fine cells
       would exceed the limit (else stop); two plates with a gap of 0.05 h between their offsets are given up after 5 s instead of 66 s
     the repeat of a rejected round can keep a coarser round that was dropped before, and then need one factor more in the end (review of PR 3491: 1 of 120 solids, 103,018 triangles instead of 22,798)
-  no attempt of M6 free with the finer cells: the first grid without them, if that is free
+  - a round repeated at the same factor starts from the round before (`ReuseRounds`, `LocalBase.Previous`): its cells are all among the new ones, so only the rings around
+      the added cells are contoured, joined to its mesh and certified, with its finer cells that reach into them. Where the parts do not fit (a quad at the seam split along its
+      other diagonal, where triangles were moved apart), once more with the cells there, then from the beginning. The triangles are those of the round from the beginning
+  - `MaxMissingRefineCells` limits the work: the finer cells of each round (of a repeated one: the added ones) and a sixteenth of the result's triangles, summed over the rounds.
+      It is asked while the cells of a round are counted, before its contour. Over it: "work limit", and the result of the rounds before stays, as with "node limit".
+      A round after a kept one of twice the cell size is not searched where 3 times the finer cells of that one are over the limit, and a sample of every 16th of its cells says so
+      too (a surface has 4 times the cells at half the size, a thread thinner than a cell only 2 times). It is a forecast: the search of a round that is then thrown away took 14 to
+      22 % of the time on three slow real models
+  an attempt of M6 that is not free with the finer cells also checks its contour without them (`unrepaired`). After two such attempts (or all) the first grid whose contour
+    without finer cells is free is the result, bit for bit that with the option off (`RefineRejectReason` "self-intersecting"); else the first attempt
+  CancelF during the repair or a later attempt: the last round that was kept, or a contour without finer cells that is free (`Success`, "cancelled"); `Cancelled` if there is no
+    result free of crossings yet
 ```
 
 **Names**: `refine_uncertified`, `RefineUncertified`, `RefineRounds`, `RefineRejectReason`, `finer_cell_fallback`, `FallbackToFinerCell`, `FinerCellTried`, `FinerCellUsed`, `FinerCellStatus`, `AllowCoarserCell`, `CoarserCellUsed`, `CoarserCellTried`, `CoarserCellStatus`, `coarser_cell_retry`, `Snapshot` (the results of one attempt; `compute_attempts` restores the first attempt's snapshot when no later attempt is free of self-intersection; `finer_cell_fallback` copies the state into it on acceptance; carries the grid fields since PR 2995).
@@ -515,7 +538,7 @@ compute_once():   # the last part of one attempt, after M5 (and the refine of M5
   result = s^-1 * result                                                                    # exact
   if recentred and SelfIntersectionFree:  SelfIntersectionFree = not HasSelfIntersections(result);  wayBackBroke = not SelfIntersectionFree
   if SelfIntersectionFree and HasDegenerateTriangles(result):  SelfIntersectionFree = false;  wayBackBroke = true
-  BandDeviation = dev * s^-1;   MissingBound = (cover bound + way-back term) * s^-1;   BandCertified = dev <= tol and cover bound + way-back term <= tol
+  BandDeviation = dev * s^-1;   MissingBound = (cover bound + way-back term) * s^-1;   BandCertified = dev <= tol and cover bound + way-back term <= tol and SelfIntersectionFree
   status = Success iff NonManifoldTriangles == 0, finite, closed and no bowtie vertex, else Failed;  return status == Success
 
 compute_attempts():   # the loop around compute_once (M0 to M6) with GridShifts[attempt]

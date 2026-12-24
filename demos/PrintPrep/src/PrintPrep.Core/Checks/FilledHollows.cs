@@ -70,11 +70,19 @@ public static class FilledHollows
 
     /// <summary>
     /// Is more than MaxFilled of the part empty in the file? The check of the surface alone takes a block for a hollow box with walls under 0.4 mm. True also if too little
-    /// of the part was met to tell.
+    /// of the part was met to tell. outward: a point is empty only if it is also empty once every piece of the file faces outward (a piece that is inside out
+    /// cancels the solid around it). A hollow space whose wall has a hole is not seen then: its open wall is turned too, and the space reads as solid.
     /// </summary>
-    public static bool TooMuch(DMesh3 file, DMesh3 part)
+    public static bool TooMuch(DMesh3 file, DMesh3 part, bool outward = false)
     {
-        DMeshAABBTree3 before = Tree(Single(file)), after = Tree(part);
+        DMesh3 single = Single(file);
+        DMeshAABBTree3 before = Tree(single), after = Tree(part);
+        DMeshAABBTree3? turned = null;
+        if (outward)
+        {
+            new MeshRepairOrientation(single = new DMesh3(single)).OrientComponents();
+            turned = Tree(LostVolume.Outward(single));
+        }
         AxisAlignedBox3d box = part.GetBounds();
         long solid = 0, empty = 0;
         for (int batch = 0; batch < MaxBatches && solid < SolidPoints; batch++)
@@ -84,7 +92,7 @@ public static class FilledHollows
             {
                 if (Math.Abs(after.FastWindingNumber(at[i])) < 0.5) return;
                 Interlocked.Increment(ref solid);
-                if (Math.Abs(before.FastWindingNumber(at[i])) < 0.5) Interlocked.Increment(ref empty);
+                if (Math.Abs(before.FastWindingNumber(at[i])) < 0.5 && !(turned != null && Math.Abs(turned.FastWindingNumber(at[i])) >= 0.5)) Interlocked.Increment(ref empty);
             });
         }
         return solid < SolidPoints / 10 || empty > MaxFilled * solid;

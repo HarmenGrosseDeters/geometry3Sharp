@@ -1014,6 +1014,8 @@ namespace geometry3Sharp.Tests
             int vd = mesh.AppendVertex(new Vector3d(0.5, 1.0, 0.0));
             mesh.AppendTriangle(va, vc, vb);
             mesh.AppendTriangle(va, vb, vd);
+            // t0 goes on over (c, b), facing +Z again: the surface runs forth, back and forth, else (a, b) is the sharp edge of a wedge and stays
+            mesh.AppendTriangle(vb, vc, mesh.AppendVertex(new Vector3d(0.7, -0.5, 0.06)));
             // Closed tetrahedron at y in [0.42, 0.72], z in [0.003, 0.50] (large enough to survive RemoveSplinters):
             // strictly above t1 (z=0) and past t0 (y <= 0.2) => SI == 0 before flip; pierced by flipped edge (c, d)
             // (which passes through (0.5, 0.5, 0.00625)) after flip!

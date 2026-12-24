@@ -45,7 +45,8 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Glued(which, out int source, out int vertex, out double right);
             var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(Ok, g.Compute(new[] { source }));
-            Assert.InRange(g.Distance[vertex], right - g.MaxErrorBound - 1e-15, right + g.MaxErrorBound + 1e-15); Assert.InRange(g.MaxErrorBound, 1e-16, 1e-8);
+            Assert.InRange(g.Distance[vertex], right - g.MaxErrorBound - 1e-15, right + g.MaxErrorBound + 1e-15); Assert.InRange(g.MaxErrorBound, 1e-16, 1e-5);        // (1e-8 without what is counted after the run, #3626)
+            var own = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, CountLost = false }; own.Compute(new[] { source }); Assert.InRange(own.MaxErrorBound, 1e-16, 1e-8); Assert.Equal(own.Distance, g.Distance);
         }
 
         // the first run finds 1.57 and can only state an error of 1.69: it is refused, and the proven distances take its place

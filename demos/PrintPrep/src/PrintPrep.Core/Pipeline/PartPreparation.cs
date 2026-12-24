@@ -19,8 +19,9 @@ public static class PartPreparation
         public Vector3d Moved { get; init; }
     }
 
-    /// <summary>sizeMm: the largest extent of the written part, 5 to 300; 0 takes the size of the file (read as mm, or 100 mm if that is an unlikely size).</summary>
-    public static Result Prepare(DMesh3 input, double sizeMm = 0)
+    /// <summary>sizeMm: the largest extent of the written part, 5 to 300; 0 takes the size of the file (read as mm, or 100 mm if that is an unlikely size).
+    /// openShells: a file whose surface is open, such as a scan without a bottom, may become a thin-walled shell; one that is closed but for a hole may not (<see cref="OpenShell"/>).</summary>
+    public static Result Prepare(DMesh3 input, double sizeMm = 0, bool openShells = false)
     {
         if (sizeMm != 0 && !(sizeMm >= PrintableCheck.MinSizeMm && sizeMm <= PrintableCheck.MaxSizeMm))
             throw new ArgumentOutOfRangeException(nameof(sizeMm), $"The size has to be {PrintableCheck.MinSizeMm} to {PrintableCheck.MaxSizeMm} mm.");
@@ -50,6 +51,8 @@ public static class PartPreparation
             asIs = Judge(file, part);
             if (asIs.Printable) return Repaired(file, part, "Printable without a correction.");
             if (FlatCap.IsAllThatIsWrong(file, part, asIs)) return Repaired(file, part, "One flat side, the bottom, was missing in the file. It was closed, so the part is solid.");
+            if (WrapCorrection.OnlyHiddenIsGone(file, part, asIs, mmPerUnit: 1))
+                return Repaired(file, part, "Printable without a correction. Surface that was hidden inside the model is gone, and small spaces behind it may be filled. Nothing that can be seen from outside is missing.");
             problem = Explain(asIs.Reason);
             if (Thicken(file, part, asIs) is { Part: { } thick } t)
             {
@@ -75,7 +78,7 @@ public static class PartPreparation
         // (a closer skin, for walls that need less, would miss the size)
         if (Wrap(inside, sizeMm == 0 ? asIs?.ThinWallMm ?? double.NaN : double.NaN) is { Part: { } skin } w && (sizeMm == 0 || Extent(skin) <= sizeMm + SizeSlackMm))
         {
-            if (Hollow(inside, skin) is not { } hollow) return At(inside, skin, Wrapped(w));
+            if (Hollow(inside, skin, openShells, out bool shell) is not { } hollow) return At(inside, skin, Wrapped(w) + (shell ? Shell : ""));
             problem = hollow;
             wentInside = true;   // (at a larger size the opening is wider still)
         }
@@ -98,7 +101,7 @@ public static class PartPreparation
             DMesh3 at100 = SizeCorrection.Scaled(file, WrapCorrection.SmallMm / size);
             if (Wrap(at100) is { Part: { } large } l)
             {
-                if (Hollow(at100, large) is not { } hollow) return At(at100, large, $"{ScaledUp(size, WrapCorrection.SmallMm)}. {Wrapped(l)}");
+                if (Hollow(at100, large, openShells, out bool shell) is not { } hollow) return At(at100, large, $"{ScaledUp(size, WrapCorrection.SmallMm)}. {Wrapped(l)}{(shell ? Shell : "")}");
                 problem = hollow;
             }
         }
@@ -126,16 +129,20 @@ public static class PartPreparation
     private static ThinWallCorrection.Result? Thicken(DMesh3 file, DMesh3 part, PrintableCheck.Result asIs) => ThinWallCorrection.Try(file, part, asIs, mmPerUnit: 1);
     private static WrapCorrection.Result Wrap(DMesh3 file, double thinWallMm = double.NaN) => WrapCorrection.Try(file, thinWallMm, mmPerUnit: 1);
 
-    // The skin goes in through a missing side and lines the inside, which no check of the surface sees. null: the solid is in it
-    private static string? Hollow(DMesh3 file, DMesh3 skin)
+    // The skin goes in through a missing side and lines the inside, which no check of the surface sees. null: the solid is in it, or (shell) the file is open there
+    private static string? Hollow(DMesh3 file, DMesh3 skin, bool openShells, out bool shell)
     {
         LostVolume.Result lost = LostVolume.Measure(file, skin, verdictOnly: true);
-        return lost.TooMuch ? $"The part would be hollow instead of solid: {Text(Math.Round(100 * lost.OfSolid))} % of the volume inside the surface would be empty, because a part of the surface is missing in the file. Close it and try again."
+        shell = openShells && lost.Verdict != "kept" && OpenShell.Measure(file, skin).Verdict == "kept";
+        return shell ? null
+            : lost.TooMuch ? $"The part would be hollow instead of solid: {Text(Math.Round(100 * lost.OfSolid))} % of the volume inside the surface would be empty, because a part of the surface is missing in the file. Close it and try again."
             : lost.Unclear ? "It is not clear whether the model is meant as solid: its surface has a large opening, and the part would be a thin shell. Close the opening, or give the walls a thickness, and try again."
             : null;
     }
 
-    private static string Wrapped(WrapCorrection.Result w) => $"The model got a closed skin {Text(WrapCorrection.DistanceMm)} mm outside its surface, because it has open surfaces, thin walls or parts that the repair cannot keep. An open surface becomes a wall {Text(2 * WrapCorrection.DistanceMm)} mm thick."
+    internal const string Shell = " The surface of the file is open, so its open parts are thin-walled shells and not solid. Bodies that are closed but for a hole are solid.";
+
+    internal static string Wrapped(WrapCorrection.Result w) => $"The model got a closed skin {Text(WrapCorrection.DistanceMm)} mm outside its surface, because it has open surfaces, thin walls or parts that the repair cannot keep. An open surface becomes a wall {Text(2 * WrapCorrection.DistanceMm)} mm thick."
         + (w.Reason == "" ? "" : " What was hidden inside is gone: hollow spaces and inner surfaces are filled.");
 
     // centred over the origin, lowest point at z = 0. repair: SizeCorrection.Clean, or a stand-in for the tests
