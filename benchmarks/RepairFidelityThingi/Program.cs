@@ -90,7 +90,7 @@ static class Program
             return 0;
         }
         try {
-            var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
+            var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, MeasureFilledSpace = true };     // (#3759, this branch only)
             var sw = Stopwatch.StartNew();
             bool ok = repair.Apply();
             row["apply_ms"] = sw.ElapsedMilliseconds;
@@ -123,7 +123,18 @@ static class Program
             string notClean = result == null || result.TriangleCount == 0 ? "empty" : MeshRobustRepair.NotCleanReason(result, true);
             if (!string.IsNullOrEmpty(notClean)) row["not_clean"] = Head(notClean);
             if (!ok || result == null || result.TriangleCount == 0) { Emit(row, ok ? "not clean" : "failed"); return 0; }
-            Measure(row, mesh, result, diag, budget);
+            // (#3759, this branch only: no measures, but the same repair with the wrap where the grid filled a space)
+            row["filled_space"] = double.IsNaN(repair.FilledSpaceShare) ? -1 : repair.FilledSpaceShare; row["losses"] = repair.ResultLosses.ToString();
+            bool asked = repair.ResultPath == MeshRobustRepair.ResultPaths.Solidify && repair.FilledSpaceShare > MeshRobustRepair.FilledSpaceLimit;
+            row["asked"] = asked;
+            if (asked) {
+                var cured = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, MeasureFilledSpace = true, WrapInput = MeshRobustRepair.InputWraps.GridFilledSpaces };
+                var sw2 = Stopwatch.StartNew();
+                bool okCured = cured.Apply();
+                row["c_ms"] = sw2.ElapsedMilliseconds; row["c_apply"] = okCured; row["c_why"] = cured.InputWrapReason; row["c_path"] = cured.ResultPath.ToString(); row["c_losses"] = cured.ResultLosses.ToString();
+                row["c_filled"] = double.IsNaN(cured.FilledSpaceShare) ? -1 : cured.FilledSpaceShare; row["c_tris"] = cured.Mesh.TriangleCount;
+                row["c_not_clean"] = okCured ? Head(MeshRobustRepair.NotCleanReason(cured.Mesh, true)) : "";
+            }
             Emit(row, string.IsNullOrEmpty(notClean) ? "clean" : "not clean");
         } catch (Exception e) {
             row["error"] = Head(e.GetType().Name + ": " + e.Message);
