@@ -114,7 +114,7 @@ Literature (full references in [SOURCES.md](../SOURCES.md), section 2D meshing):
 
 ## `m2.snap`: `comp_geom/SnapRounding2.cs` and `SnapTolerance` on both meshers (#277)
 
-Implemented from the papers, after decision D14 (owner, 2026-11-01; [`MESHING2D_SNAP.md`](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_SNAP.md)):
+Implemented from the papers, after decision D14 (owner, 2026-11-01; `MESHING2D_SNAP.md`):
 - **Snap rounding** on a grid of pixel width tol anchored at the origin, half-open pixels (closed left and bottom), hot pixels at input
   points and proper crossings, every segment routed through the centres of the hot pixels it touches in order along it: J. D. Hobby,
   *Practical segment intersection with finite precision output*, CGTA 1999; the properties (half a pixel per axis, topology up to
@@ -135,7 +135,7 @@ Implemented from the papers, after decision D14 (owner, 2026-11-01; [`MESHING2D_
   answer 6, [MESHING2D_SNAP_QA.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_SNAP_QA.md); no code from it), each reported in the diagnostics.
 - The snapped input is meshed by the unchanged mesher; the points added for crossing and restore pixels become vertices made by the
   mesher (`ConstrainedMesh2.WithInputCount`).
-- **Refinement on the grid** (`QualityMesh2.Refiner` with a `SnapGrid`; owner decision 2026-11-01, [MESHING2D_SNAP.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_SNAP.md) section 3g):
+- **Refinement on the grid** (`QualityMesh2.Refiner` with a `SnapGrid`; owner decision 2026-11-01, `MESHING2D_SNAP.md` section 3g):
   Ruppert's refinement (J. Ruppert, *A Delaunay refinement algorithm for quality 2-dimensional mesh generation*, J. Algorithms 1995;
   J. R. Shewchuk, *Delaunay refinement algorithms for triangular mesh generation*, CGTA 2002) with every new vertex at a pixel centre:
   the exact circumcentre rounded to its pixel, refused when the pixel holds a vertex or a constraint crosses it; subsegments split at a

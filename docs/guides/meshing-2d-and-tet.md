@@ -243,6 +243,6 @@ In `g3cli tetmesh`, pass `--curvature-sizing-factor`, `--target-tet-count`, and 
 - **Guarantees & limits:** Uses exact power-of-two working normalization and cross-platform `CoreMath` arithmetic (`Pow2Small`/`Pow2Large` scale invariance and `EnableParallel` vs serial are bit-identical). `Success` is returned only when every restored vertex is finite and every element passes exact `ExactPredicates.Orient3d` checks (plus Verdict's 9th principal-axes subtet via filter + `BigInteger` fallback and `ScaledJacobian > 0` for hexahedra); otherwise returns `InvertedElements`, `NonFiniteResult`, `InvalidInput`, `InvalidOptions`, or `Cancelled`. `IsHexValid` conservatively requires float `ScaledJacobian > 0`, so extreme slivers or overflowing-edge hexes report invalid.
 
 <!-- Removed documents, at an earlier commit -->
-[o1]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_GRADED_SEEDING.md
+[o1]: ../design/MESHING2D_GRADED_SEEDING.md
 
 [o2]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/TET_RADIUS_EDGE_AT_SURFACE_2026-11.md

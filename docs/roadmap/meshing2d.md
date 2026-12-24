@@ -16,7 +16,7 @@ Part of the [roadmap](../ROADMAP.md).
 is actionable: what is left is blocked on inputs, or research (owner decision rule 2026-11-16, see the end of this file).
 - **Related:** [design/MESHING2D_SPEC.md](../design/MESHING2D_SPEC.md),
   [MESHING2D_PLAN.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_PLAN.md), [MESHING2D_DECISIONS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_DECISIONS.md),
-  [MESHING2D_SNAP.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_SNAP.md), [MESHING2D_HULL_GRID.md](../design/MESHING2D_HULL_GRID.md),
+  [MESHING2D_SNAP.md](../design/MESHING2D_SNAP.md), [MESHING2D_HULL_GRID.md](../design/MESHING2D_HULL_GRID.md),
   [MESHING2D_FAST_ORACLE.md](../design/MESHING2D_FAST_ORACLE.md), [MESHING2D_GRADING.md](../design/MESHING2D_GRADING.md),
   [MESHING2D_SMALL_ANGLES.md](../design/MESHING2D_SMALL_ANGLES.md),
   [MESHING2D_REFERENCE_COMPARISON.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_REFERENCE_COMPARISON.md),
@@ -90,7 +90,7 @@ Research or not scheduled (not built without a new decision):
   strategy. Further options (a size function, one point per ring, quadtree meshing, smoothing) recorded, not scheduled
   (off-centres, Üngör 2004, are already the default split point; Erten / Üngör 2007's candidates are grading step 2).
   **Reopened 2026-11-30 (owner priority):** step 0 benchmark `angles` (#1980), design note with three routes (#1984,
-  [MESHING2D_GRADED_SEEDING.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_GRADED_SEEDING.md)); route (c) built as the opt-in `QualityMesh2.CoarseningRounds`
+  [MESHING2D_GRADED_SEEDING.md](../design/MESHING2D_GRADED_SEEDING.md)); route (c) built as the opt-in `QualityMesh2.CoarseningRounds`
   (removal, the (2,1) move, ODT smoothing): f-11/a 1.12x, f-11/b 0.95x, f-40 1.12x the reference rows, 0.2-0.4x master at 30/33°.
   Open: corpus sample and Herne times for the stop rule; a default change is an owner decision in its own PR.
   MaxAngle (Q3): two phases with relocation (#2014); the wide relocation rule when the bound binds, globally or within k rings, was
@@ -458,7 +458,7 @@ Owner 2026-11-02: refinement with diametral lenses plus off-centres (Chew 1989, 
 
 The **stage 6b provenance check** (medium, report only; started 2026-11-02 after #277, session "Stage 6b: meshing provenance check"; clean report as docs PR, dirty evidence in `g3-meshing-references`) ran once after `m2.snap` (with refinement on the grid) was merged (done: #295, #296, delta 6b-3 and 6b-4 #677), so that one pass covers the whole 2D mesher (owner 2026-11-01); its own session, not the reference session, which must stay independent of our code.
 
-Also a small **snap-rounding Q&A** session (owner decision 2026-11-01): the dirty side reads the owner's own commits in his Triangle.NET fork (written privately with Claude, owner's rights) and answers the meshing session's written questions in spec terms only (behaviour, edge cases, failures, parameters, test inputs as descriptions; no code, structure or names). The coordinator checks the report before the meshing session gets it; it is logged in the provenance log and SOURCES.md. The meshing session never reads the fork. Starts once the question list is in [MESHING2D_SNAP.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_SNAP.md).
+Also a small **snap-rounding Q&A** session (owner decision 2026-11-01): the dirty side reads the owner's own commits in his Triangle.NET fork (written privately with Claude, owner's rights) and answers the meshing session's written questions in spec terms only (behaviour, edge cases, failures, parameters, test inputs as descriptions; no code, structure or names). The coordinator checks the report before the meshing session gets it; it is logged in the provenance log and SOURCES.md. The meshing session never reads the fork. Starts once the question list is in MESHING2D_SNAP.md.
 
 ### Open for the future (2026-11-15)
 

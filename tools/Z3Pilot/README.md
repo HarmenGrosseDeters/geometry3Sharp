@@ -443,7 +443,7 @@ and the existing absolute coordinate envelope. This removes the old
 `|sample| <= 1` and `sample gap >= 2^-20` conditions. There is no replacement
 sample-magnitude ceiling or positive gap floor. Samples and level must be finite;
 a sorted crossing still has a strictly positive exact gap, by definition.
-The [relative-error design](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/CONSERVATIVE_MC_RELATIVE_ERROR.md)
+The [relative-error design](../../docs/design/CONSERVATIVE_MC_RELATIVE_ERROR.md)
 gives the complete algebraic bridge and the scope of the independent bounds review.
 
 Let `u = 2^-53`, exact `n = sigma-fa`, `d = fb-fa > 0`, and `T = n/d` in [0,1].

@@ -1,7 +1,7 @@
 # Meshing2: hull edges on the grid (design note for the owner)
 
 Status: **decided (owner, 2026-11-02; section 7), built (section 8).** Written after the reference comparison found OffGrid vertices on the Herne tiles at snap
-0.01 (ALKIS parcels and buildings, three tiles, not committed). Refinement on the grid ([MESHING2D_SNAP.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_SNAP.md) section 3g, #277) was
+0.01 (ALKIS parcels and buildings, three tiles, not committed). Refinement on the grid (`MESHING2D_SNAP.md` section 3g, #277) was
 designed and fuzz-tested with outer rings only. A **hull domain** has no outer ring (D13: the convex hull of the input is the
 boundary). With a hull domain, refinement on the grid has not been specified, and it does not work. This note collects what was found,
 the options, and the questions for the owner. It proposes the acceptance test that the change must pass.
@@ -308,7 +308,7 @@ collapsed where snap rounding leaves it without area, decided on the snap-rounde
   fixed below (`QualityMesh2KeepsChainsApartTests`). Basing the input-only state on the library's `SnapRounding2` (b) is out: the
   oracle must not trust the code it checks.
 - **The oracle's own restore step (a), replacing (c):** the input-only state now holds the input's points, its crossings and SRR's
-  restore pixels, which the oracle computes itself (`RestorePixels`, from Belussi et al. 2016 and section 3b of [MESHING2D_SNAP.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_SNAP.md), not
+  restore pixels, which the oracle computes itself (`RestorePixels`, from Belussi et al. 2016 and section 3b of MESHING2D_SNAP.md, not
   from the library): rounds that route every input edge through the hot pixels it contacts (Hobby's half-open pixels), take as critical
   every hot pixel whose open interior a link crosses, and choose for each critical pixel and link, among its eight neighbours that are
   not hot, lie in the open envelope of the link's input segment and keep both new links off the critical pixel, the nearest to the
