@@ -37,6 +37,7 @@ static partial class Program
         row["exact_reason"] = Head(repair.ExactResolveReason);
         row["used_input"] = repair.UsedInput;
         row["repair_iou"] = repair.RepairVolumeIoU;
+        row["filled_space"] = double.IsNaN(repair.FilledSpaceShare) ? -1 : repair.FilledSpaceShare; row["losses"] = repair.ResultLosses.ToString(); row["wrap_why"] = repair.InputWrapReason;     // (#3759, this branch only)
         foreach (var kv in repair.PhaseMilliseconds) row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
         DMesh3 result = repair.Mesh;
         row["tris_out"] = result?.TriangleCount ?? 0;
