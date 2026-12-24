@@ -1155,42 +1155,25 @@ namespace gs
             }
         }
 
-        // An input with triangles stored more than once, facing the same way, by mistake (#3654): welded, the copies take the edges of their real neighbours, a square of the surface falls out and
-        // comes back with its other diagonal. So the input is repaired without them first, by the steps that keep its triangles (not by the grid or the wrap, which make new ones anyway). The
-        // result counts only if it lacks nothing of the input as given; else the input is repaired with them as if this had not run: where more is wrong with it, the file does not say well
-        // enough which copies are mistakes
+        // An input whose only fault is triangles stored more than once is repaired without the copies (#3654): welded, they take the edges of their real neighbours, a square of the surface falls out
+        // and comes back with its other diagonal. Dropped from a copy: where the input stays in Mesh, it stays as given
         bool apply_readings()
         {
-            if (FullReading || plainReadingOnly || KeepRepeatsForTests || MeshRobustRepairRepeats.HasRepeats(Mesh) == false)
+            DMesh3 given = Mesh;
+            if (FullReading || plainReadingOnly || KeepRepeatsForTests || MeshRobustRepairRepeats.HasRepeats(given) == false)
                 return apply_two_readings();
-            DMesh3 given = new DMesh3(Mesh);
-            if (MeshRobustRepairRepeats.Drop(new DMesh3(given), true) == 0)
+            var reduced = new DMesh3(given);
+            int dropped = MeshRobustRepairRepeats.DropMistakes(reduced);
+            if (dropped == 0)
                 return apply_two_readings();
-            MeshRobustRepair c = cluster_instance(new DMesh3(given));
-            c.MeasureResultVolumeIoU = MeasureResultVolumeIoU;
-            c.MeasureLostArea = MeasureLostArea;
-            c.MarkLostSurface = MarkLostSurface;
-            c.MeasureAddedSurface = MeasureAddedSurface;
-            c.RepairLostSurface = RepairLostSurface;
-            c.dropSameWay = c.plainReadingOnly = c.stopBeforeSolidify = true;
-            bool good = c.apply_one_reading() && c.result_loss(given) <= MeshRobustRepairLoss.MaxShare;
-            c.end_phase("loss");
-            if (CancelF())
-                return false;
-            foreach (var kv in c.PhaseMilliseconds)
-                add_phase((good ? "" : "no_copies_") + kv.Key, kv.Value);
-            if (good == false) {
-                bool ok = apply_two_readings();
-                RetryCountedWork += c.counted_work();
-                return ok;
-            }
-            c.dropSameWay = c.plainReadingOnly = c.stopBeforeSolidify = false;
-            take_over(c);
-            return true;
+            Mesh = reduced;
+            int stamp = reduced.ShapeTimestamp;
+            bool ok = apply_two_readings();
+            if (ok == false && (CancelF() || (ReferenceEquals(Mesh, reduced) && reduced.ShapeTimestamp == stamp)))
+                Mesh = given;
+            RepeatedTrianglesDropped += dropped;
+            return ok;
         }
-
-        // (the plain reading leaves out the copies that face the same way and are not needed)
-        bool dropSameWay;
 
         bool apply_two_readings()
         {
@@ -1331,7 +1314,7 @@ namespace gs
         /// <summary> (tests, benchmarks) result_loss without MeshRobustRepairLoss.Layer, as before </summary>
         internal bool LayersCountAsLost;
 
-        /// <summary> (tests, benchmarks) no reading without the copies of repeated triangles first, as before #3654 </summary>
+        /// <summary> (tests, benchmarks) the copies of repeated triangles stay for the readings, as before #3654 </summary>
         internal bool KeepRepeatsForTests;
 
         bool apply_one_reading()
@@ -1340,9 +1323,9 @@ namespace gs
             inputTouching = lacksInsideOut = false;
             // (a triangle stored twice takes the edges of its real neighbours when the input is welded. Dropped from a copy: where the input stays in Mesh, it stays as given)
             DMesh3 given = Mesh, reduced = given;
-            if ((FullReading || dropSameWay) && MeshRobustRepairRepeats.HasRepeats(given)) {
+            if (FullReading && MeshRobustRepairRepeats.HasRepeats(given)) {
                 reduced = new DMesh3(given);
-                RepeatedTrianglesDropped = MeshRobustRepairRepeats.Drop(reduced, FullReading == false);
+                RepeatedTrianglesDropped = MeshRobustRepairRepeats.Drop(reduced);
                 if (RepeatedTrianglesDropped > 0)
                     Mesh = reduced;
             }
@@ -3251,7 +3234,7 @@ namespace gs
 
         /// <summary>
         /// the triangles the last Apply() dropped from its input before it read it, because the file stores them more than once (the same three corner
-        /// positions, bit for bit). Copies that face the same way are dropped to one; copies that face opposite ways only in the second reading (UsedFullReading), where the closed surface
+        /// positions, bit for bit). Copies that face the same way are dropped to one; copies that face opposite ways only where the closed surface
         /// around them needs exactly one (a sheet without thickness and the face where two solids touch stay)
         /// </summary>
         public int RepeatedTrianglesDropped { get; private set; }

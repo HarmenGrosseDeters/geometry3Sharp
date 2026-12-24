@@ -12,7 +12,7 @@ namespace gs
     /// Mesh Auto Repair top-level driver: tries to turn a broken triangle mesh (cracks, holes, inconsistent
     /// orientation, bowties, tiny edges) into a closed, consistently and outward oriented mesh while keeping
     /// the input triangles where possible. Steps: optional removal of interior/occluded triangles (RemoveMode),
-    /// removal of repeated triangles (the same corners bit for bit, facing the same way),
+    /// removal of repeated triangles (the same corners bit for bit, facing the same way) if they are the only fault,
     /// component orientation (MeshRepairOrientation), crack closing (MergeCoincidentEdges), collapse of tiny
     /// boundary edges, hole filling (SimpleHoleFiller / MinimalHoleFill / SmoothedHoleFill), bowtie
     /// disconnection, and as a last resort repeated erosion of boundary triangles (ErosionIterations) before
@@ -267,8 +267,8 @@ namespace gs
 
 			if ( do_checks ) Mesh.CheckValidity();
 
-            // a copy of a triangle that faces the same way, bit for bit, adds nothing; joined to the mesh it would take the edges of the triangle's real neighbours (#3654)
-            MeshRobustRepairRepeats.Drop(Mesh, true);
+            // (joined to the mesh, a copy of a triangle takes the edges of the triangle's real neighbours, #3654)
+            MeshRobustRepairRepeats.DropMistakes(Mesh);
 
             // (from the input, before anything is removed: the same tolerances for all rounds)
             compute_tolerances();
