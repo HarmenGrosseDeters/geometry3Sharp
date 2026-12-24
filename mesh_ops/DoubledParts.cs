@@ -439,6 +439,22 @@ namespace gs
                 // (two hollow cells never have a wall between them that is there more than twice: at least on one side of such a wall is a solid. So it says nothing about the rooms around a chamber)
                 var single = new List<Index2i>();
                 var thin = new bool[n];
+                // chambers with a wall that is not there with both sides
+                var plain = new bool[n];
+                for (int k = 0; k < body.Count; ++k)
+                    if (chambers.Behind[k] != chambers.InFront[k] && body[k].Triangles.Exists(i => groups[i].Both == false))
+                        plain[chambers.Behind[k]] = plain[chambers.InFront[k]] = true;
+                // chambers with a wall that is there three times before a full chamber with such a plain wall: two of the three are their own
+                var own = new bool[n];
+                for (int k = 0; k < body.Count; ++k) {
+                    int b = chambers.Behind[k], f = chambers.InFront[k];
+                    if (b != f)
+                        foreach (int i in body[k].Triangles)
+                            if (groups[i].Both && groups[i].Net != 0) {
+                                bool front = groups[i].Net * face[i] * with < 0;       // (the full side)
+                                own[front ? b : f] |= plain[front ? f : b] || chambers.IsSolid(front ? f : b, Flat) == false;
+                            }
+                }
                 for (int k = 0; k < body.Count; ++k) {
                     int b = chambers.Behind[k], f = chambers.InFront[k];
                     if (b == f)
@@ -460,16 +476,19 @@ namespace gs
                         Index3i t = groups[i].Corners;
                         double area = (points[t.b] - points[t.a]).Cross(points[t.c] - points[t.a]).Length / 2;
                         bool both = groups[i].Both;
-                        if (both && groups[i].Net != 0) {
-                            thrice[b] += area;
-                            thrice[f] += area;
-                        }
-                        doubled[b] += both ? area : 0;
-                        doubled[f] += both ? area : 0;
                         // (behind: on the side that the face of the patch looks away from)
                         int net = groups[i].Net * face[i] * with;
-                        solid[b] += both || net > 0 ? area : 0;
-                        solid[f] += both || net < 0 ? area : 0;
+                        // (a wall that is there three times, with a chamber on its full side that has both sides everywhere: the two sides are those of that chamber, a body that fills a hollow space
+                        // exactly. On the empty side the wall counts like one that is stored once, unless that side has another wall that shows it to be a solid)
+                        bool bothB = both && !(net < 0 && own[b] == false), bothF = both && !(net > 0 && own[f] == false);
+                        if (groups[i].Net != 0) {
+                            thrice[b] += bothB ? area : 0;
+                            thrice[f] += bothF ? area : 0;
+                        }
+                        doubled[b] += bothB ? area : 0;
+                        doubled[f] += bothF ? area : 0;
+                        solid[b] += bothB || net > 0 ? area : 0;
+                        solid[f] += bothF || net < 0 ? area : 0;
                         walls[b] += area;
                         walls[f] += area;
                     }
