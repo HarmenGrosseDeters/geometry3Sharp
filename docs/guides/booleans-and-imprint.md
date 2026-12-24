@@ -686,7 +686,7 @@ Files made for renderers that draw front faces only store a surface twice: every
 - **Hollow cells side by side:** the walls that they share have both sides too. Such partitions say nothing; the walls at the outside of the cells decide, so cells inside a body stay hollow. Cells right behind the skin of a body, with walls that lie in the skin, consist of the same triangles as solids with both sides: they are read as solids and `UnclearSides` is set.
 - **`UnclearSides`** is also set if a body with an opening has walls that meet in edges of more than two triangles: the side of each wall is a guess then. Where one side is read, a result with `UnclearSides` is marked with `RepairVolumeNotConfirmed`.
 - **A part inside another one**, or shut in between others, can be a solid or the wall of a hollow space; the file does not say. It is read as a solid, and `NestedParts` counts it. The volume of the result is a guess then, but `RepairVolumeNotConfirmed` stays false: look at `NestedParts` too.
-- **Other operations** (`ExactMeshBoolean`, `SolidPlaneCut`, `MeshOffset`, `ExactMeshMinkowskiSum`, `SolidFracture`) do not read one side of such parts. `MeshRobustRepair` reads them as solids.
+- **Other operations:** `SolidPlaneCut` reads one side too (`ReadOneSide`, `DoubledInput`). `ExactMeshBoolean`, `MeshOffset`, `ExactMeshMinkowskiSum` and `SolidFracture` do not read one side of such parts. `MeshRobustRepair` reads them as solids.
 
 ### Defective Solids: Repair Only on a Refusal (`RepairOnRefusal`)
 

@@ -184,16 +184,6 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void SolidPlaneCut_UsesTheMeshAsGiven()
-        {
-            // its checks compare with the mesh as given, where the doubled box is nothing
-            var cut = new SolidPlaneCut(Join(Workpiece(), BothSides(Box(10, 0, 0, 12, 1, 4))), new Vector3d(0, 0, 2), Vector3d.AxisZ) { SkipFastPath = true };
-            Assert.True(cut.Compute(), cut.Status + ": " + cut.Error);
-            Assert.Equal(32, Invariance.Volume(cut.Kept), 9);
-            Assert.Equal(32, Invariance.Volume(cut.Removed), 9);
-        }
-
-        [Fact]
         public void Refuse_FailsWithItsOwnStatus_AlsoOnAReusedInstance()
         {
             var p = new SolidBooleanPipeline(Workpiece(), Tool(), Ops.Union) { DoubledPartsMode = Modes.Refuse };
