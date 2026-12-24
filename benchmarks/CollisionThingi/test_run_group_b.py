@@ -498,6 +498,76 @@ class FullSelfCheckTests(unittest.TestCase):
             vf_a_pairs = {(int(r[0]), int(r[1])) for r in cands["vf_a"]}
             self.assertIn((0, 0), vf_a_pairs)
 
+    def test_judge_sweep_exact_ee_only_and_b_vertex_into_a_face_bvh_vs_bruteforce(self):
+        # Kills J2 (dropping EE stream) and J3 (dropping B-vertex/A-triangle stream) through judge_sweep_exact.
+        import numpy as np
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. Pure EE-only contact at exact t* = 1/2 (zero VF contacts on either mesh):
+            #    Mesh A edge (0,0.5,0.5-t)-(1,0.5,0.5-t) crosses Mesh B edge (0.5,0,0)-(0.5,1,0) at (0.5,0.5,0).
+            a_s = np.array([[0.0, 0.5, 0.5], [1.0, 0.5, 0.5], [0.5, 0.5, 1.5]], dtype=np.float64)
+            a_e = np.array([[0.0, 0.5, -0.5], [1.0, 0.5, -0.5], [0.5, 0.5, 0.5]], dtype=np.float64)
+            b_s = np.array([[0.5, 0.0, 0.0], [0.5, 1.0, 0.0], [0.5, 0.5, -1.0]], dtype=np.float64)
+            b_e = b_s.copy()
+            tris = np.array([[0, 1, 2]], dtype=np.int32)
+            edges = np.array([[0, 1], [1, 2], [2, 0]], dtype=np.int32)
+            g_ee = os.path.join(tmp, "ee_only.g3cc")
+            rgb.write_g3cc(g_ee, a_s, a_e, tris, edges, b_s, b_e, tris, edges)
+
+            j_ee_bvh = rgb.judge_sweep_exact(g_ee, a_s, a_e, tris, edges, b_s, b_e, tris, edges, brute_force=False, timeout_s=20.0)
+            j_ee_bf = rgb.judge_sweep_exact(g_ee, a_s, a_e, tris, edges, b_s, b_e, tris, edges, brute_force=True, timeout_s=20.0)
+            for j in (j_ee_bvh, j_ee_bf):
+                self.assertEqual(j["true_state"], "hit")
+                self.assertEqual(j["t_star"].compare_to_fraction(Fraction(1, 2)), 0)
+                self.assertEqual(j["best_pair"][0], "ee")
+
+            # 2. Pure B-vertex-into-A-face contact at exact t* = 1/2 (zero A-vertex/B-face and zero EE contacts):
+            #    Static large triangle A in z=0; moving triangle B apex (1,1,0.5-t) pierces interior of A at (1,1,0).
+            a2_s = np.array([[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 4.0, 0.0]], dtype=np.float64)
+            a2_e = a2_s.copy()
+            b2_s = np.array([[1.0, 1.0, 0.5], [0.9, 1.0, 2.0], [1.1, 1.0, 2.0]], dtype=np.float64)
+            b2_e = np.array([[1.0, 1.0, -0.5], [0.9, 1.0, 1.0], [1.1, 1.0, 1.0]], dtype=np.float64)
+            g_vfb = os.path.join(tmp, "vfb_only.g3cc")
+            rgb.write_g3cc(g_vfb, a2_s, a2_e, tris, edges, b2_s, b2_e, tris, edges)
+
+            j_vfb_bvh = rgb.judge_sweep_exact(g_vfb, a2_s, a2_e, tris, edges, b2_s, b2_e, tris, edges, brute_force=False, timeout_s=20.0)
+            j_vfb_bf = rgb.judge_sweep_exact(g_vfb, a2_s, a2_e, tris, edges, b2_s, b2_e, tris, edges, brute_force=True, timeout_s=20.0)
+            for j in (j_vfb_bvh, j_vfb_bf):
+                self.assertEqual(j["true_state"], "hit")
+                self.assertEqual(j["t_star"].compare_to_fraction(Fraction(1, 2)), 0)
+                self.assertEqual(j["best_pair"][:2], ("vf", False))
+
+    def test_judge_sweep_exact_dyadic_boundary_rounding_bounds(self):
+        # Exact VF hit at dyadic boundary t* = 1/16 where IEEE-754 fl(0.9375*x0 + 0.0625*x1) rounds
+        # +1 ULP above x_star while fl(0.9375*z0 + 0.0625*z1) rounds -1 ULP below z_star.
+        # Kills J5 (SAT rounding tolerance = 0) and J6 (outward time-box margin = 0) in judge_ccd.cpp.
+        import numpy as np
+
+        x0, x1, x_star = -11.999999999999996, 196.0, 1.0000000000000033
+        z0, z1, z_star = -5.999999999999989, 106.00000000000001, 1.0000000000000109
+        self.assertEqual(Fraction(15, 16) * Fraction.from_float(x0) + Fraction(1, 16) * Fraction.from_float(x1), Fraction.from_float(x_star))
+        self.assertEqual(Fraction(15, 16) * Fraction.from_float(z0) + Fraction(1, 16) * Fraction.from_float(z1), Fraction.from_float(z_star))
+        self.assertGreater(0.9375 * x0 + 0.0625 * x1, x_star)
+        self.assertLess(0.9375 * z0 + 0.0625 * z1, z_star)
+
+        # Moving vertex 0 of A hits static thin vertical-ribbon triangle B lying along x = x_star, z = z_star at t* = 1/16.
+        # Keep vertices 1,2 of A at x >= x0 and z <= z0 - 20 so neither edges nor other vertices bridge k=0/k=1.
+        a_s = np.array([[x0, 0.5, z0], [x0 + 1.0, 0.5, z0 - 20.0], [x0 + 1.0, 1.5, z0 - 20.0]], dtype=np.float64)
+        a_e = np.array([[x1, 0.5, z1], [x1 + 1.0, 0.5, z1 - 20.0], [x1 + 1.0, 1.5, z1 - 20.0]], dtype=np.float64)
+        b_s = np.array([[x_star, 0.0, z_star], [x_star, 1.0, z_star], [x_star, 0.5, z_star]], dtype=np.float64)
+        b_e = b_s.copy()
+        tris = np.array([[0, 1, 2]], dtype=np.int32)
+        edges = np.array([[0, 1], [1, 2], [2, 0]], dtype=np.int32)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            g_bnd = os.path.join(tmp, "dyadic_bnd.g3cc")
+            rgb.write_g3cc(g_bnd, a_s, a_e, tris, edges, b_s, b_e, tris, edges)
+            j_bvh = rgb.judge_sweep_exact(g_bnd, a_s, a_e, tris, edges, b_s, b_e, tris, edges, brute_force=False, timeout_s=20.0)
+            j_bf = rgb.judge_sweep_exact(g_bnd, a_s, a_e, tris, edges, b_s, b_e, tris, edges, brute_force=True, timeout_s=20.0)
+            for j in (j_bvh, j_bf):
+                self.assertEqual(j["true_state"], "hit")
+                self.assertEqual(j["t_star"].compare_to_fraction(Fraction(1, 16)), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
