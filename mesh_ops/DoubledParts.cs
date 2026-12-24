@@ -360,20 +360,21 @@ namespace gs
         }
 
         // is the part missing from the file as given? Its two sides cancel, but other surfaces of the file can go around it: then it is solid (or a hollow space of the winding number 0, which a
-        // boolean cannot see). By points just behind some of its triangles
+        // boolean cannot see). By points beside its triangles
         static bool IsEmpty(Patch part, List<Group> groups, List<Vector3d> points, SolidBooleanPipeline.ResultCheck.WindingNumber given)
         {
-            // (one place that is empty is enough: a part that lies in another one for the most part, but looks out of it, is missing there)
-            const int Most = 32;
-            List<int> walls = part.Triangles.FindAll(i => groups[i].Net == 0);
-            int n = Math.Min(Most, walls.Count);
-            for (int k = 0; k < n; ++k) {
-                Index3i t = groups[walls[(int)((long)k * walls.Count / n)]].Corners;
+            // (one place that is empty is enough: a part that lies in another one for the most part, but looks out of it, is missing there. Every wall is asked, because a sample goes by the number
+            // of triangles, and the end that looks out can be the one with few of them. Only a part that is full all over pays for all of its walls)
+            bool any = false;
+            foreach (int i in part.Triangles) {
+                if (groups[i].Net != 0)
+                    continue;
+                any = true;
                 // (either side will do: the two copies between them cancel)
-                if (Math.Abs(given.At(Beside(t, points, 1))) <= 0.5)
+                if (Math.Abs(given.At(Beside(groups[i].Corners, points, 1))) <= 0.5)
                     return true;
             }
-            return n == 0;
+            return any == false;
         }
 
         // the patches that hang together over the edges where they end
