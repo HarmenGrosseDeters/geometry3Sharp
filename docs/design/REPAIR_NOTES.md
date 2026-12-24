@@ -23,10 +23,29 @@ Traps and dead ends that the code does not show, for [REPAIR_ALGORITHM.md](REPAI
 | Judging against the raw input by default | soups cancel their own winding number (#1548, #2429) |
 | Parallel repair of clusters (#2142) | closed: the full repair takes seconds after #2425 |
 | Speed levers: volume sample cells for open meshes, flip retry of `OrientedCopy` | each under 10 % of the time (#2427, #2431) |
-| Snapping `alpha` to a coarse lattice against size jumps | the jump between neighbouring values stays (#3027, not built) |
+| Snapping `alpha` to a coarse lattice against size jumps | not built; the cause was the carving through narrow gaps, fixed by the guard (#3027, #2965, PR 3274) |
+| `WrapTwoPassBudget` by default | costs up to about 10 times as much (#3015) |
+| `WrapLostPartRetry` by default | its result is coarse (0.0142 of the diagonal on 170991) |
 
-## Open
+## Documented limits
 
-- Wrap size jumps with `alpha` (#3027) and with translation (#2965): cause not understood.
-- Model 170991 (763 components) loses a part in the wrap; its padded boxes form one cluster, so it gets one global `alpha` (#3019). The opt-in `WrapLostPartRetry` passes it.
-- Model 85538 is refused as a thin shell; the refusal is correct (#3019).
+- Model 170991 (763 components) loses a part in the wrap: its padded boxes form one cluster, so it gets one global `alpha` (#3019, closed). The opt-in `WrapLostPartRetry` passes it.
+- Model 85538 is refused as a thin shell, correctly (#3019).
+- An opening between `alpha` and `alpha + offset` from the input still depends on the inserted points (model 77168, 6.4 % size difference, PR 3274).
+
+## Symptom to place
+
+| Symptom | Look at |
+|---|---|
+| a part of the input is lost | the check after the wrap; the cluster split |
+| "nesting ambiguous" | the two readings of nested shells (#2609) |
+| surface far from a closed input | needle flips, seam fills (#2889) |
+| "volume differs" | the reference the resolve is judged against |
+| over 20 s | the grid and the reduction (#2429), the wrap's size (#2430), rounding (#2431) |
+
+## Decisions
+
+- Nested shells follow the nonzero rule: 16 of 17 inward shells in the test set were real hollow spaces (#2609).
+- The workflow `repair-fidelity-thingi.yml` is the real-data check behind the "Measured" table.
+
+The earlier reasoning is in [the reflection report](../research/REPAIR_REFLECTION.md), which uses old phase names: R0 reading, R1 pass-through, R2 cluster split, R3 repair, R4 exact resolve, R5 solidify, R6 wrap, R7 final checks, R9 result.

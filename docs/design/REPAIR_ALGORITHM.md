@@ -26,19 +26,21 @@ check       lost parts, filled hollows, nesting
 
 `ResultPath` says which step gave the result: `PassThrough`, `Repair`, `ExactResolve`, `Solidify` or `AlphaWrap`. All work happens in a frame scaled by a power of two, so scaling an input by 2^k scales the result and changes nothing else.
 
-**1. Reading.** A reference copy of the input is made with cracks welded and orientation made consistent; the later volume checks compare with it. Nested closed shells follow the nonzero rule: an outward shell inside an outward one merges with it, an inward one inside it is a hollow space. A file with duplicate triangles or edges with three triangles is read a second way if the first reading loses more than 1 % of it.
+**1. Reading.** A reference copy of the input is made with cracks welded and orientation made consistent; the later volume checks compare with it. Nested closed shells follow the nonzero rule: an outward shell inside an outward one merges with it, an inward one inside it is a hollow space. A file with duplicate triangles or edges with three triangles is read a second way if the first reading is refused or loses more than 1 % of it; the second is taken only if it is clearly better.
 
 **2. Pass-through.** A wholly clean input is returned as it is. In a scene of 2 to 64 parts, closed clean parts whose boxes meet no other are set aside and returned bit for bit; only the rest is repaired. If the repaired rest then meets one of them, everything is repaired together.
 
 **3. Topology-preserving repair** (`MeshAutoRepair`, `MeshPostRepairCleanup`). Keeps the input's triangles where it can: welds cracks, fixes orientation, fills holes, splits pinched vertices, and removes needles and folds. All lengths are shares of the model's size.
 
-**4. Exact resolve.** A mesh that only crosses itself is cut exactly along all crossings by the [boolean engine](BOOLEAN_ALGORITHM.md) (a union with nothing). The result is rounded to doubles with `SafeRounding`, which repairs locally what rounding breaks. It is tried on the repaired mesh and, if needed, on the input itself. With more than 200,000 crossing pairs it gives up (`ExactResolveMaxPairs`). If all exact attempts fail against the reference, a result that agrees with the input as given is accepted (`AcceptInputAsGiven`).
+**4. Exact resolve.** A mesh that only crosses itself is cut exactly along all crossings by the [boolean engine](BOOLEAN_ALGORITHM.md) (a union with nothing). The result is rounded to doubles with `SafeRounding`, which repairs locally what rounding breaks. It is tried on the repaired mesh and, if needed, on the input itself. With more than 200,000 crossing pairs it gives up (`ExactResolveMaxPairs`). A result marked as having lost surface is compared with a second resolve, which is taken if it lacks at most half as much (`ResolveLostParts`, on by default). If all exact attempts fail against the reference, a result that agrees with the input as given is accepted (`AcceptInputAsGiven`).
 
 **5. Solidify.** The surface where the winding number is one half is contoured on an adaptive grid (128 cells across the diagonal), refined around thin gaps and walls, then reduced. The result is a new surface. Parts smaller than about 16 cells are checked; if one is merged with another or changes volume by more than a quarter, the result is refused.
 
-**6. Alpha wrap** (`MeshAlphaWrap`, after Portaneri et al. 2022), when the solidify fails. First, small holes are filled so that the wrap does not leak through them. Then a box around the input is filled with tetrahedra and carved from outside, as if a ball of radius `alpha` rolled in: it cannot pass openings narrower than the ball's diameter, `2 alpha`. Points are inserted at distance `offset` from the input until the surface wraps it. Defaults are `alpha` = diagonal / 300 and `offset` = diagonal / 3000 (chosen differently for inputs under 64 triangles). The carving runs in parallel rounds with the same result for any thread count (the internal setting `RoundWindow = 0` selects the serial loop). The wrap is then simplified within half the offset. Guards refuse a wrap that is too coarse for small parts, that merges them, or that is only a thin shell around both sides of an open surface.
+**6. Alpha wrap** (`MeshAlphaWrap`, after Portaneri et al. 2022), when the solidify fails. If the wrap fails too and the solidify stopped early because it crossed itself, the solidify result is finished after all and taken if clean. First, small holes are filled so that the wrap does not leak through them. Then a box around the input is filled with tetrahedra and carved from outside, as if a ball of radius `alpha` rolled in: it does not pass openings narrower than the ball's diameter, `2 alpha`. That holds because of a guard (`WrapGuardNarrowPassages`, on by default): without it the carving slips through, since the ball is measured against the points inserted so far. Points are inserted at distance `offset` from the input until the surface wraps it. Defaults are `alpha` = diagonal / 300 and `offset` = diagonal / 3000 (chosen differently for inputs under 64 triangles). The carving runs in parallel rounds with the same result for any thread count (the internal setting `RoundWindow = 0` selects the serial loop). The wrap is then simplified within half the offset. Guards refuse a wrap that is too coarse for small parts, that merges them, or that is only a thin shell around both sides of an open surface.
 
-**7. Final checks.** A success can still be turned into a refusal:
+**7. Final checks.** With several parts in one file, lengths that may move surface are taken from the largest part. If a part then loses more than 5 % of its solid, all steps run again with the limits of the whole scene and the better outcome counts; such files cost twice.
+
+A success can still be turned into a refusal:
 
 - a separate part of the input is missing;
 - a hollow space is filled (`RefuseFilledHollows`); the walls are put back first where possible;
@@ -50,7 +52,7 @@ After a grid or wrap result, small bodies that the grid lost are put back where 
 
 ## What is guaranteed and what is not
 
-**Guaranteed.** If `Apply()` returns true, `Mesh` is clean by `MeshRobustRepair.NotCleanReason` (self-intersections included, unless `CheckSelfIntersections` is turned off). If it returns false, `ResultReason` says why. Parts passed through are unchanged.
+**Guaranteed.** If `Apply()` returns true, `Mesh` is clean by `MeshRobustRepair.NotCleanReason` (self-intersections included, unless `CheckSelfIntersections` is turned off). If it returns false, `ResultReason` says why. With `MinVolumeIoU` at 0 or below the volume and part checks are off. Parts passed through are unchanged.
 
 **Not guaranteed.**
 
@@ -62,8 +64,8 @@ After a grid or wrap result, small bodies that the grid lost are put back where 
 ## Limits
 
 - A hole wider than `2 alpha` lets the wrap inside; an open surface then comes out as a shell or is refused.
-- Features below one grid cell are lost by the solidify.
-- The wrap's size can jump when `alpha` or the model's position changes very slightly.
+- Features much finer than a grid cell are lost by the solidify. Thin gaps and walls are refined by up to two levels, down to a quarter of a cell, where there are not too many.
+- An opening whose centre line stays between `alpha` and `alpha + offset` from the input is passed or not depending on the points, so the wrap's size can still change with `alpha` or the position.
 - Where a file stores triangles facing at random, or a body twice, whether a space is solid is not in the file.
 
 ## Measured
