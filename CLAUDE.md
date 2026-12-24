@@ -66,7 +66,9 @@ f=$(git diff --name-only origin/master...HEAD | python3 tools/ci_scope.py --quic
 [ -n "$f" ] && dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --filter "$f"
 ```
 
-Add by name a calling class it missed (it follows callers one level, and not for a type that many files use). A change to
+Add by name a calling class it missed (it follows callers one level, and not for a type that many files use). If `ci_scope.py --quick`
+prints `broad=true` (run it without the `sed` to see), the selection misses callers: add the direct callers' test classes by
+name, not the whole suite. A change to
 `tools/g3cli`, an add-on or a tool also runs the tests of that project or tool. Also run `python3 tools/check_docs.py`, the
 builds of all targets (net10.0, netstandard2.0, the net48 test projects), `dotnet pack` (API validation) and the builds of
 the benchmarks whose code changed (net48 with `-p:BenchNet48=true` or `-p:OS=Windows_NT`). The complete suite runs in

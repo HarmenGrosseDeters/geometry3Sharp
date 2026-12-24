@@ -22,7 +22,7 @@ help: specification vs implementation, and implementation vs review and acceptan
 
 | Tier | Examples | Process |
 |---|---|---|
-| **S** | docs, comments, a one-line fix, benchmark README | One session. The author re-reads the diff. No extra review. Code changes run the local CI steps; docs-only changes (only `*.md`) run no CI, locally or on GitHub, except `docs/design/FIXED_WIDTH_EXACT_POINTS.md` (its bound table is a test input: CI and the generator tests run). |
+| **S** | docs, comments, a one-line fix, benchmark README | One session. The author re-reads the diff. No extra review. Code changes run the checks of CLAUDE.md, "Before every push"; docs-only changes (only `*.md`) run no CI, locally or on GitHub, except `docs/design/FIXED_WIDTH_EXACT_POINTS.md` (its bound table is a test input: CI and the generator tests run). |
 | **M** | a bug fix or small feature outside exact code | All of S, plus: tests that fail on the old code (mutation check), the CLAUDE.md tests (invariance / reuse / determinism) and **one** independent review agent. |
 | **L** | exact arithmetic, error bounds, `ExactMesh*`, a new module, spec-driven work | All of M, plus: a design doc or spec first, reviewed by the owner; **acceptance against references** ([strategy](design/ACCEPTANCE_STRATEGY.md): oracle, differential, golden master); a bounds review; mutation runs; benchmark A/B numbers. |
 
