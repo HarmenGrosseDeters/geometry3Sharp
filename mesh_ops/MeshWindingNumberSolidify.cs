@@ -24,7 +24,7 @@ namespace gs
     /// Behaviour: the input mesh is not modified (an oriented copy is used, with inside-out parts flipped so
     /// inverted inputs still give their solid; WindingContouring.OrientedCopy reads the nesting of closed shells by the nonzero rule, #2609: the solid is where the winding number
     /// is not 0, so an outward shell inside another, eg an insert in a housing, merges and an inward shell inside an outward one is a cavity;
-    /// ComponentsFlippedByNesting counts the shells that the parity reading would reverse differently and MinVolumeIoU refuses an input where the two readings differ by more than half, #1609).
+    /// ComponentsFlippedByNesting counts the shells that the parity reading would reverse differently and MinVolumeIoU refuses an input where the two readings differ by more than half).
     /// Compute() writes a new mesh to Result; the input triangulation
     /// and attributes are not kept. Cost grows with the resolution: a full grid for Adaptive = false, about
     /// the surface area in cells for Adaptive = true (much cheaper at fine resolutions).
@@ -49,7 +49,7 @@ namespace gs
         public int GridResolution = 128;
 
         /// <summary>
-        /// The input's solid is its oriented copy (WindingContouring.OrientedCopy), which reads the nesting of closed shells by the nonzero rule (#2609). If the parity reading differs
+        /// The input's solid is its oriented copy (WindingContouring.OrientedCopy), which reads the nesting of closed shells by the nonzero rule. If the parity reading differs
         /// (ComponentsFlippedByNesting above 0) in volume from it by more than 1 - MinVolumeIoU (and more than half: the bound is min(MinVolumeIoU, 0.5)) and an
         /// outward shell lies inside an outward one, Compute() is false with ResultReason NestingAmbiguous (an insert in a housing, or a cavity modelled with the wrong orientation: the result
         /// would be hollow where the union is solid); below that difference it only reports the count. 0 or less: no refusal (the count is still
@@ -81,15 +81,15 @@ namespace gs
 
         /// <summary>
         /// ResultReason of a Compute() that is false because the input is a closed mesh with a volume (its enclosed volume is above 1e-9 of the volume of its bounding box)
-        /// but the result is empty: the input is thinner than CellSize (a foil, a thin wall) and was lost (#1831). Use a smaller CellSize / a larger GridResolution
+        /// but the result is empty: the input is thinner than CellSize (a foil, a thin wall) and was lost. Use a smaller CellSize / a larger GridResolution
         /// </summary>
         public const string EmptyResult = "result empty: input thinner than the cell size";
 
-        /// <summary> ResultReason when the result self-intersects at the cell size and at half of it (#2665): a wall thinner than about a cell; Result is null </summary>
+        /// <summary> ResultReason when the result self-intersects at the cell size and at half of it: a wall thinner than about a cell; Result is null </summary>
         public const string SelfIntersectingResult = "result self-intersects: walls thinner than the cell size";
 
         /// <summary>
-        /// "" or NestingAmbiguous, EmptyResult or SelfIntersectingResult after the last Compute(): the reason of a refusal because of the nesting of the input, of an empty result of an input with volume, or of a result that self-intersects at the cell and at half of it (#2665); the other failures (see Compute()) leave it empty
+        /// "" or NestingAmbiguous, EmptyResult or SelfIntersectingResult after the last Compute(): the reason of a refusal because of the nesting of the input, of an empty result of an input with volume, or of a result that self-intersects at the cell and at half of it; the other failures (see Compute()) leave it empty
         /// </summary>
         public string ResultReason { get; private set; } = "";
 
@@ -157,7 +157,7 @@ namespace gs
         public bool StopIfSelfIntersecting = false;
 
         /// <summary>
-        /// (#2665) If true (default), a contour that is not known to be free of self-intersections (the plain grid path, an adaptive contour that
+        /// If true (default), a contour that is not known to be free of self-intersections (the plain grid path, an adaptive contour that
         /// its own check did not clear) is checked exactly; a self-intersecting one (walls thinner than about a cell) is computed again at half
         /// the cell (8 times the nodes, within the grid limits) once, and if that one self-intersects too, or does not fit, Compute() returns
         /// false with ResultReason SelfIntersectingResult and no Result. False: the contour is not checked (the earlier behaviour, bit for bit).
@@ -265,7 +265,7 @@ namespace gs
 
         /// <summary>
         /// milliseconds per phase of the last Compute(), eg "winding", "contour", "selfint" (the check for
-        /// StopIfSelfIntersecting), "cleanup", "reduce"; "nesting" (#1609) only if the check found an outward shell inside another shell
+        /// StopIfSelfIntersecting), "cleanup", "reduce"; "nesting" only if the check found an outward shell inside another shell
         /// </summary>
         public Dictionary<string, long> PhaseMilliseconds = new Dictionary<string, long>();
 
@@ -287,7 +287,7 @@ namespace gs
         /// <returns>
         /// false if the input is empty, CellSize is NaN or infinite, the cell size is not positive, the grid (or
         /// octree depth) would be too large for the cell size, the nesting of the input is ambiguous (MinVolumeIoU, ResultReason
-        /// NestingAmbiguous), the result self-intersects at the cell and at half of it (SelfIntersectingResult, #2665), or the computation was cancelled, with Result null
+        /// NestingAmbiguous), the result self-intersects at the cell and at half of it (SelfIntersectingResult), or the computation was cancelled, with Result null
         /// (also after an earlier success); true otherwise.
         /// </returns>
         public bool Compute()

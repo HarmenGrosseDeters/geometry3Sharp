@@ -79,7 +79,7 @@ namespace g3
         internal bool LegacyPartLocks = false;
         /// <summary> for tests: without it the final stage accepts only contractions that remove a defect (as before #1489, see MeshRoundingRepair.AcceptNeutralContractionsInStage) </summary>
         internal bool NeutralContractions = true;
-        /// <summary> the evaluations per defect once the final stage starts (MeshRoundingRepair.StageMaxEvaluationsPerDefect, #1489); for tests, 0 keeps the repair's own 50 </summary>
+        /// <summary> the evaluations per defect once the final stage starts (MeshRoundingRepair.StageMaxEvaluationsPerDefect); for tests, 0 keeps the repair's own 50 </summary>
         internal int StageEvaluationsPerDefect = 400;
         /// <summary> SafeRounding within the relative bound only; if its result is not clean, Compute() fails with RoundingNotClean (Result null) </summary>
         public bool StrictRounding = false;
