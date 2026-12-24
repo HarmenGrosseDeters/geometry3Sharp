@@ -1909,6 +1909,9 @@ namespace g3
 
         static int clamped(long count) { return count < int.MaxValue ? (int)count : int.MaxValue; }
 
+        // the box of the exact input coordinates of triangle ti, as Trees holds it
+        internal AxisAlignedBox3d InputBox(int ti) { return triangle_box(Triangles[ti]); }
+
         [MethodImpl(JitHints.Optimize)]
         static AxisAlignedBox3d triangle_box(InputTriangle t)
         {
