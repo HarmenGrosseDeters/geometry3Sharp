@@ -18,9 +18,22 @@ namespace g3
             public MovingBoxTree Vertices, Edges, Triangles;
         }
 
-        MovingParts moving_parts(DMesh3 m, Vector3d[] end, bool vertices, bool parallel)
+        static int primitives(MovingParts p) { return p.Triangles.Count + p.Edges.Count + (p.Vertices == null ? 0 : p.Vertices.Count); }
+
+        // The moving boxes of the vertices (if asked for), edges and triangles of m; with other (a box that holds every
+        // primitive of the other mesh over the step) without those whose box over the whole step, widened by half on both
+        // sides, misses it. That is the test of StepBoxesMeet with a box that holds the other primitive, and all its roundings
+        // are monotone: such a primitive meets none of the others in StepBoxesMeet, nor in the closed boxes at t = 0, so the
+        // search would find its pairs and leave them out (docs/design/CCD.md 10.17).
+        MovingParts moving_parts(DMesh3 m, Vector3d[] end, bool vertices, AxisAlignedBox3d? other, double half, bool parallel)
         {
-            var p = new MovingParts { Mesh = m, EdgeIds = ids(m.EdgeIndices()), TriangleIds = ids(m.TriangleIndices()) };
+            var p = new MovingParts { Mesh = m };
+            if (other == null) {
+                p.EdgeIds = ids(m.EdgeIndices());
+                p.TriangleIds = ids(m.TriangleIndices());
+                if (vertices) p.VertexIds = ids(m.VertexIndices());
+            } else
+                near_ids(p, end, vertices, other.Value, half);
             p.EdgeVertices = new Index2i[p.EdgeIds.Length];
             p.TriangleVertices = new Index3i[p.TriangleIds.Length];
             p.Edges = moving_tree(p.EdgeIds.Length, parallel, (i, b, o) => {
@@ -34,7 +47,6 @@ namespace g3
                 put(b, o + 6, box(0, end[t.a], end[t.b], end[t.c], Vector3d.Zero, Vector3d.Zero, Vector3d.Zero, 3));
             });
             if (vertices) {
-                p.VertexIds = ids(m.VertexIndices());
                 p.Vertices = moving_tree(p.VertexIds.Length, parallel, (i, b, o) => {
                     Vector3d s = m.GetVertex(p.VertexIds[i]), e = end[p.VertexIds[i]];
                     put(b, o, new AxisAlignedBox3d(s, s));
@@ -42,6 +54,93 @@ namespace g3
                 });
             }
             return p;
+        }
+
+        // the ids of the vertices, edges and triangles of p.Mesh whose step boxes meet the box other (moving_parts)
+        static void near_ids(MovingParts p, Vector3d[] end, bool vertices, AxisAlignedBox3d other, double half)
+        {
+            DMesh3 m = p.Mesh;
+            if (half > 0)
+                for (int c = 0; c < 3; ++c) {      // (an empty box stays empty: nothing meets it)
+                    other.Min[c] = ExactInterval.Down(other.Min[c] - half);
+                    other.Max[c] = ExactInterval.Up(other.Max[c] + half);
+                }
+            // by vertex, the sides of the box on which its two positions lie: a primitive's step box is beyond a side
+            // exactly if all its vertices are
+            var sides = new byte[m.MaxVertexID];
+            var near = new List<int>();
+            for (int vid = 0; vid < sides.Length; ++vid) {
+                if (m.IsVertex(vid) == false)
+                    continue;
+                Vector3d s = m.GetVertex(vid), e = end[vid];
+                int k = side(s.x, e.x, other.Min.x, other.Max.x, half) | side(s.y, e.y, other.Min.y, other.Max.y, half) << 2 | side(s.z, e.z, other.Min.z, other.Max.z, half) << 4;
+                sides[vid] = (byte)k;
+                if (k == 0 && vertices)
+                    near.Add(vid);
+            }
+            if (vertices) p.VertexIds = near.ToArray();
+            near.Clear();
+            var edges = new List<int>();
+            for (int tid = 0, n = m.MaxTriangleID; tid < n; ++tid) {
+                if (m.IsTriangle(tid) == false)
+                    continue;
+                Index3i t = m.GetTriangle(tid);
+                if ((sides[t.a] & sides[t.b] & sides[t.c]) != 0)
+                    continue;
+                near.Add(tid);
+                // (an edge's box lies in those of its triangles, so an edge that meets it is found here, at its first triangle)
+                Index3i te = m.GetTriEdges(tid);
+                for (int j = 0; j < 3; ++j) {
+                    Index2i ev = m.GetEdgeV(te[j]);
+                    if (m.GetEdgeT(te[j]).a == tid && (sides[ev.a] & sides[ev.b]) == 0)
+                        edges.Add(te[j]);
+                }
+            }
+            p.TriangleIds = near.ToArray();
+            p.EdgeIds = edges.ToArray();
+        }
+
+        // 1 if a coordinate that moves from s to e, widened by half with outward rounding, stays above hi; 2 below lo; else 0
+        static int side(double s, double e, double lo, double hi, double half)
+        {
+            double min = Math.Min(s, e), max = Math.Max(s, e);
+            if (half > 0) {
+                min = ExactInterval.Down(min - half);
+                max = ExactInterval.Up(max + half);
+            }
+            return min > hi ? 1 : max < lo ? 2 : 0;
+        }
+
+        // a box that holds every primitive of p over the step (an edge lies in its triangles)
+        static AxisAlignedBox3d step_bounds(MovingParts p)
+        {
+            AxisAlignedBox3d b = AxisAlignedBox3d.Empty;
+            p.Triangles.StepBounds(ref b);
+            if (p.Vertices != null) p.Vertices.StepBounds(ref b);
+            return b;
+        }
+
+        // The bounds of the start and end positions of m's vertices; false if one is not finite or
+        // outside the solver's range (a NaN box would drop its pairs silently)
+        static bool step_bounds(DMesh3 m, Vector3d[] end, out AxisAlignedBox3d bounds)
+        {
+            Vector3d lo = new Vector3d(double.PositiveInfinity), hi = new Vector3d(double.NegativeInfinity);
+            bounds = AxisAlignedBox3d.Empty;
+            double r = CcdSolver.InputRange;
+            for (int vid = 0, n = m.MaxVertexID; vid < n; ++vid) {
+                if (m.IsVertex(vid) == false)
+                    continue;
+                Vector3d p = m.GetVertex(vid), q = end[vid];
+                if ((Math.Abs(p.x) <= r && Math.Abs(p.y) <= r && Math.Abs(p.z) <= r
+                     && Math.Abs(q.x) <= r && Math.Abs(q.y) <= r && Math.Abs(q.z) <= r) == false)
+                    return false;
+                lo.x = Math.Min(lo.x, Math.Min(p.x, q.x)); hi.x = Math.Max(hi.x, Math.Max(p.x, q.x));
+                lo.y = Math.Min(lo.y, Math.Min(p.y, q.y)); hi.y = Math.Max(hi.y, Math.Max(p.y, q.y));
+                lo.z = Math.Min(lo.z, Math.Min(p.z, q.z)); hi.z = Math.Max(hi.z, Math.Max(p.z, q.z));
+            }
+            bounds.Min = lo;
+            bounds.Max = hi;
+            return true;
         }
 
         MovingBoxTree moving_tree(int n, bool parallel, Action<int, double[], int> fill)
@@ -201,15 +300,15 @@ namespace g3
         // Every pair whose boxes meet at some time up to the earliest near contact is solved; the result is the reduction of
         // these pairs, so it depends neither on the order nor on the pairs that were solved without need. bound: no pair
         // whose boxes first meet after it is needed (the start's contacts: 0).
-        void compute_time_ordered(MovingParts a, MovingParts b, List<SweepContact> atStart, bool parallel)
+        void compute_time_ordered(MovingParts a, MovingParts b, double pad, double half, List<SweepContact> atStart, bool parallel)
         {
             searchFirst = self ? new[] { a.Vertices, null, a.Edges } : new[] { a.Vertices, b.Vertices, a.Edges };
             searchSecond = self ? new[] { a.Triangles, null, a.Edges } : new[] { b.Triangles, a.Triangles, b.Edges };
             searchFirstParts = new[] { a, b, a };
             searchSecondParts = new[] { b, a, b };
             try {
-                searchPad = search_pad();
-                searchHalf = Options.MinSeparation > 0 ? ExactInterval.Up(0.5 * Options.MinSeparation) : 0;
+                searchPad = pad;
+                searchHalf = half;
                 double bound = atStart.Count > 0 ? 0 : double.PositiveInfinity;
                 var results = new List<TimedResult>();
                 List<NodePair> rest = search_serially(ref bound, results);
@@ -226,20 +325,11 @@ namespace g3
         // tolerance of each other in every coordinate (guarantee G3), so a pair with a near contact is never left out before that
         // time and the results stay those of the search over all pairs. The tolerance is at most RelativeTolerance times the
         // extent of all points, or e; a box that cannot be split any more is at most a rounding unit of the motion wide.
-        double search_pad()
+        double search_pad(AxisAlignedBox3d boundsA, AxisAlignedBox3d boundsB)
         {
             double m = 0, extent = 0;
             for (int c = 0; c < 3; ++c) {
-                double lo = double.PositiveInfinity, hi = double.NegativeInfinity;
-                for (int k = 0; k < (self ? 1 : 2); ++k) {
-                    DMesh3 mesh = k == 0 ? meshA : meshB;
-                    Vector3d[] end = k == 0 ? endA : endB;
-                    foreach (int vid in mesh.VertexIndices()) {
-                        double s = mesh.GetVertex(vid)[c], e = end[vid][c];
-                        lo = Math.Min(lo, Math.Min(s, e));
-                        hi = Math.Max(hi, Math.Max(s, e));
-                    }
-                }
+                double lo = Math.Min(boundsA.Min[c], boundsB.Min[c]), hi = Math.Max(boundsA.Max[c], boundsB.Max[c]);
                 if (lo > hi) return 0;      // no vertices
                 m = Math.Max(m, Math.Max(Math.Abs(lo), Math.Abs(hi)));
                 extent = Math.Max(extent, hi - lo);
