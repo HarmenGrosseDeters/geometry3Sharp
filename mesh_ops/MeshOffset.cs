@@ -181,6 +181,7 @@ namespace gs
         /// of before #1802), so that a test can compare both paths in one process. Thread-local: other threads are not affected
         /// </summary>
         [ThreadStatic] internal static double RecentreExtentsForTests;
+        /// <summary> asked during Compute(), also from several threads at once. The first true ends the run; later answers do not count </summary>
         public Func<bool> CancelF = () => false;
 
         /// <summary> the offset surface (a new mesh), null unless Success or Failed </summary>
@@ -281,6 +282,17 @@ namespace gs
         internal int RefineFineCells;
 
         public bool Compute()
+        {
+            // a yes of CancelF counts for the whole run, whatever it answers later: a phase that it ended leaves an unfinished state, and the next one must not go on from there
+            Func<bool> asked = CancelF;
+            bool yes = false;
+            Func<bool> kept = () => { if (!yes && asked()) yes = true; return yes; };
+            CancelF = kept;
+            try { return compute_all(); }
+            finally { if (CancelF == kept) CancelF = asked; }
+        }
+
+        bool compute_all()
         {
             FinerCellUsed = false; FinerCellTried = false; FinerCellStatus = Status.Success;
             CoarserCellUsed = false; CoarserCellTried = false; CoarserCellStatus = Status.Success;
@@ -799,10 +811,9 @@ namespace gs
             var badTriangles = (RefineUncertified && !suppressRefine) ? new List<int>() : null;
             var coarseBad = badTriangles ?? (RefineMissingSurface ? new List<int>() : null);
             double[] coarseDev = RefineMissingSurface ? new double[result.MaxTriangleID] : null;
-            bool cut = false;      // (CancelF ended the certificate, whatever it answers later)
             double dev = band_deviation(mesh, tree, result, d, tol, MaxBandSplitDepth, UseParallel, out unc, coarseBad,
-                ExtraCertifyDepth, () => { if (!cut && CancelF()) cut = true; return cut; }, coarseDev);
-            if (cut) return fail(Status.Cancelled);
+                ExtraCertifyDepth, CancelF, coarseDev);
+            if (CancelF()) return fail(Status.Cancelled);
             LocalBase localBase = RefineMissingSurface && dcLast != null ? new LocalBase { Coarse = result, CoarseBad = coarseBad, CoarseDev = coarseDev, CoarseFree = SelfIntersectionFree, Cells = cellsLast, Contour = (part) => contourLast(hLast, nodeValueLast, 1, part), Reversed = dcLast.ResultReversed } : null;
             phase("band");
             List<Vector3i> region = null;

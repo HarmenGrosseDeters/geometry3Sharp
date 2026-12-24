@@ -1250,5 +1250,28 @@ namespace geometry3Sharp.Tests
             Assert.Null(o.Result);
             Assert.Equal(0, o.MissingPoints);
         }
+
+        // CancelF that says yes once and no afterwards, at every stage of the repair: the run ends, no phase goes on from the unfinished one before
+        [Fact]
+        public void ACancelSeenOnce_EndsTheRun_InEveryPhaseOfTheRepair()
+        {
+            DMesh3 m = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 0.3)) }.Generate().MakeDMesh();
+            MeshEditor.Append(m, new TrivialBox3Generator { Box = new Box3d(new Vector3d(0, 0, 1), new Vector3d(1, 1, 0.3)) }.Generate().MakeDMesh());
+            int total = 0, before = 0;
+            var o = new MeshOffset(m, 0.33) { RefineMissingSurface = true, UseParallel = false };
+            o.CancelF = () => { ++total; if (!o.PhaseMilliseconds.ContainsKey("band")) before = total; return false; };
+            Assert.True(o.Compute());
+            Assert.True(total > before + 10, $"{total} {before}");
+            for (int i = 0; i < 12; ++i) {
+                int at = before + 1 + (int)((long)i * (total - before - 1) / 11), n = 0, late = 0;
+                Func<bool> once = () => { ++n; if (n > at) ++late; return n == at; };
+                o.CancelF = once;
+                bool ok = o.Compute();
+                Assert.Same(once, o.CancelF);
+                Assert.Equal(0, late);      // (not asked again after the yes)
+                if (ok) Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result) ?? "");
+                else Assert.Equal(MeshOffset.Status.Cancelled, o.ResultStatus);
+            }
+        }
     }
 }
