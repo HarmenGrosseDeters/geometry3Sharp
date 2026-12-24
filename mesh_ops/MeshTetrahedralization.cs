@@ -645,7 +645,8 @@ namespace gs
                     Judge();
                     List<string> now = Misses(Fidelity);
                     // the best try misses the fewest limits, then has the smallest volume error; the first of equals (fewer tets)
-                    if (Better(now.Count, Fidelity.VolumeError, misses.Count, best.Fidelity.VolumeError)) { best = new Attempt(this) { Ran = ran }; misses = now; }
+                    // (the third try is there for the volume alone: one that misses another limit instead, eg by a false handle, does not take the place of the second)
+                    if (!MissesAnother(ran, now.Count, Fidelity.VolumeError, MaxVolumeError) && Better(now.Count, Fidelity.VolumeError, misses.Count, best.Fidelity.VolumeError)) { best = new Attempt(this) { Ran = ran }; misses = now; }
                 }
             }
             finally { RelativeAlpha = alpha; RelativeOffset = offset; stopFinerTry = null; firstAlpha = 0; }
@@ -672,6 +673,7 @@ namespace gs
             return left <= 0.8 * limit && finer <= 20 ? finer : double.NaN;
         }
 
+        internal static bool MissesAnother(int ran, int misses, double error, double limit) { return ran == 3 && misses > 0 && error <= limit; }
         internal static bool Better(int misses, double error, int bestMisses, double bestError) { return misses < bestMisses || (misses == bestMisses && error < bestError); }
 
         // everything a finished run leaves, to keep the best of several

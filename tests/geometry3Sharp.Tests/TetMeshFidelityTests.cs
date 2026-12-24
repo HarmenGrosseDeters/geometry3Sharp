@@ -347,6 +347,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, tm.Counts["fidelity_retries"]); Assert.True(tm.Fidelity.VolumeError > 0.05); Assert.Equal(TetMeshFidelity.TopologyResult.Different, tm.Fidelity.Topology);
         }
 
+        // a third try that is closer and still too far off takes the place of the second, as the tries before it do
+        [Theory, InlineData(3, 1, 0.06, false), InlineData(3, 1, 0.05, true), InlineData(3, 0, 0.04, false), InlineData(2, 1, 0.04, false), InlineData(3, 1, double.NaN, false)]
+        public void AFinerOffsetIsLeftOutForAnotherMissOnly(int ran, int misses, double error, bool leftOut)
+        {
+            Assert.Equal(leftOut, MeshTetrahedralization.MissesAnother(ran, misses, error, 0.05));
+        }
+
+        [Fact]
+        public void AFinerOffsetThatAddsAFalseHandle_DoesNotReplaceTheSecondTry()
+        {
+            // a thin ball shell with an opening: the third try has the right volume and a handle the input has not (found by the review)
+            DMesh3 ball(double r) { return new Sphere3Generator_NormalizedCube { Radius = r, EdgeVertices = 8 }.Generate().MakeDMesh(); }
+            DMesh3 cut(DMesh3 a, DMesh3 b) { var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Difference); Assert.True(op.Compute()); return op.Result; }
+            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(new Vector3d(0, 0, 1), new Vector3d(0.3, 0.3, 1)) }.Generate().MakeDMesh(), shell = cut(cut(ball(0.7), ball(0.7 - 0.024746809350787102)), box);
+            MeshTetrahedralization run(int retries) { return Run(shell, 0.05, t => { t.RelativeAlpha = 10; t.RelativeOffset = 240; t.Improve = false; t.RequireSameTopology = true; t.FidelityRetries = retries; }); }
+            MeshTetrahedralization second = run(2), tm = run(3);
+            Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status); Assert.Equal(3, tm.Counts["fidelity_retries"]);
+            Assert.Equal(TetMeshFidelity.TopologyResult.Same, tm.Fidelity.Topology); Assert.True(tm.Fidelity.VolumeError > 0.05); AssertSameTets(second.Result, tm.Result); Assert.Contains("volume", tm.Error);
+        }
+
         // a plate with a through hole, narrower than the default alpha, whose volume is small
         static DMesh3 Drilled(double hole, double shift = 0)
         {
