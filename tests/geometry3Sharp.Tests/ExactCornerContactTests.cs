@@ -114,6 +114,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal(first, (arr.IntersectingPairs, arr.CandidatePairs, arr.CornerContactPairs, arr.Output.Count));
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void WithCoversEveryPairIsKept(bool linear)
+        {
+            // the choice whether covers pay counts the crossings from the list of pairs, so it must see the pairs at the common corner too
+            Func<bool, ExactMeshArrangement> arrange = drop => {
+                var cover = Cone(8, 1);
+                foreach (int v in cover.VertexIndices())
+                    cover.SetVertex(v, 0.25 * cover.GetVertex(v) + new Vector3d(0, 0.5, 0));
+                var arr = new ExactMeshArrangement(new List<DMesh3> { Cone(40, 1), Cone(40, -1) }) { LinearCoplanarPairs = linear, DropCornerContactPairs = drop, CoverMesh = cover };
+                arr.Compute();
+                return arr;
+            };
+            ExactMeshArrangement kept = arrange(false), arr = arrange(true);
+            Assert.Equal(0, arr.CornerContactPairs);
+            Assert.True(kept.CoverCrossings > 10, kept.CoverCrossings.ToString());
+            Assert.Equal((kept.CoverCrossings, kept.CoversDoNotPay, kept.CandidatePairs), (arr.CoverCrossings, arr.CoversDoNotPay, arr.CandidatePairs));
+        }
+
         [Fact]
         public void SerialEqualsParallel()
         {

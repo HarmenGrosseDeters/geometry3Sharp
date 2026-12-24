@@ -1564,7 +1564,7 @@ namespace g3
                     foreach (Index2i ep in extraPoints)
                         Triangles[ep.a].AddPoint(ep.b);
                 if (extraIntersecting != 0)
-                    IntersectingPairs += extraIntersecting;
+                    IntersectingPairs = clamped((long)IntersectingPairs + extraIntersecting);
                 if (linearState != null)
                     run_active_coplanar_passes(linearState);
                 if (crossMask != null) {
