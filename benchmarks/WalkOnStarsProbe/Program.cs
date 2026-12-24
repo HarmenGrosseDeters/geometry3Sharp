@@ -32,7 +32,7 @@ namespace WalkOnStarsProbe
                     return 0;
                 }
                 case "raw-file": RawFile(args[1], args[2]); return 0;
-                case "wos": WalkOnSpheres(args[1], walks, threads); return 0;
+                case "wos": WalkOnSpheres(args[1], walks, threads, args.Contains("sources")); return 0;
                 case "model": Model(args[1], walks, threads); return 0;
                 default: Console.Error.WriteLine("known [walks] | model <file> [walks]"); return 1;
             }
@@ -207,7 +207,7 @@ namespace WalkOnStarsProbe
         /// the surface and points of a problem file with a fixed value on the whole surface (walk on stars is then walk on
         /// spheres), from the harmonic function u = (d.x - min) / range; writes the same as <file>.all for the other solver
         /// </summary>
-        static void WalkOnSpheres(string file, int walks, int threads)
+        static void WalkOnSpheres(string file, int walks, int threads, bool sources)
         {
             var lines = File.ReadAllLines(file);
             var head = lines[0].Split(' ').Select(int.Parse).ToArray();
@@ -219,9 +219,26 @@ namespace WalkOnStarsProbe
             var box = mesh.GetBounds();
             double min = d.Dot(box.Center) - 0.5 * d.Dot(box.Diagonal), range = d.Dot(box.Diagonal);
             Func<Vector3d, double> u = q => (d.Dot(q) - min) / range;
+            if (sources) {
+                // six point sources of alternating sign, 3 % of the diagonal outside the surface: exact inside, steep near them
+                var tree = new DMeshAABBTree3(mesh, true);
+                var random = new SplitMix(3);
+                var at = new List<Vector3d>();
+                for (int tries = 0; at.Count < 6 && tries < 10000; ++tries) {
+                    int t = (int)(random.Next() * head[1]);
+                    Vector3d q = mesh.GetTriCentroid(t) + 0.03 * box.Diagonal.Length * mesh.GetTriNormal(t);
+                    if (Math.Abs(tree.WindingNumber(q)) < 0.5 && Math.Sqrt(distance2(tree, mesh, q)) > 0.02 * box.Diagonal.Length) at.Add(q);
+                }
+                if (at.Count < 6) throw new Exception("no sources");
+                Func<Vector3d, double> sum = q => at.Select((a, i) => (i % 2 == 0 ? 1 : -1) / q.Distance(a)).Sum();
+                var onSurface = mesh.Vertices().Select(sum).ToArray();
+                min = onSurface.Min(); range = onSurface.Max() - min;
+                u = q => (sum(q) - min) / range;
+                File.WriteAllLines(file + ".src", at.Select(a => $"{a.x:R} {a.y:R} {a.z:R}").Prepend($"{min:R} {range:R}"));
+            }
             var points = Enumerable.Range(0, head[2]).Select(i => { var r = Row(1 + head[0] + head[1] + i); return new Vector3d(r[0], r[1], r[2]); }).ToArray();
             var exact = points.Select(u).ToArray();
-            using (var w = new StreamWriter(file + ".all")) {
+            using (var w = new StreamWriter(file + (sources ? ".srcall" : ".all"))) {
                 w.WriteLine(lines[0]);
                 for (int i = 0; i < head[0]; ++i) w.WriteLine(lines[1 + i]);
                 for (int i = 0; i < head[1]; ++i) { var r = Row(1 + head[0] + i); w.WriteLine($"{(int)r[0]} {(int)r[1]} {(int)r[2]} 0"); }
@@ -229,6 +246,12 @@ namespace WalkOnStarsProbe
             }
             Console.WriteLine($"linear {min:R} {range:R}");
             Run($"{Path.GetFileNameWithoutExtension(file)} walk on spheres", () => new Domain(mesh, (q, t) => u(q), t => true), points, exact, walks, threads);
+        }
+
+        static double distance2(DMeshAABBTree3 tree, DMesh3 mesh, Vector3d q)
+        {
+            tree.FindNearestTriangle(q, out double d2);
+            return d2;
         }
 
         // ----- a model file -----

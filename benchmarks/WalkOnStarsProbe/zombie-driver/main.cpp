@@ -17,6 +17,8 @@ int main(int argc, char** argv)
     int walks = std::atoi(argv[2]), threads = std::atoi(argv[3]); bool profile = std::atoi(argv[4]) != 0;
     bool sphere = false, flip = false, linear = false; float lmin = 0, lrange = 1; for (int i = 5; i < argc; i++) { std::string a = argv[i]; sphere |= a == "sphere"; flip |= a == "flip"; if (a == "linear") { linear = true; lmin = std::atof(argv[i + 1]); lrange = std::atof(argv[i + 2]); } }
     const zombie::Vector<3> dir = zombie::Vector<3>(1, 1, 1).normalized();
+    std::vector<zombie::Vector<3>> src; double smin = 0, srange = 1;     // point sources of alternating sign (file in SOURCES)
+    if (const char* f = std::getenv("SOURCES")) { std::ifstream s(f); s >> smin >> srange; double x, y, z; while (s >> x >> y >> z) src.emplace_back(x, y, z); }
     oneapi::tbb::global_control limit(oneapi::tbb::global_control::max_allowed_parallelism, threads);
     std::ifstream in(argv[1]);
     int nv, nt, np; in >> nv >> nt >> np;
@@ -67,6 +69,7 @@ int main(int argc, char** argv)
     float fsign = std::getenv("NEGFLUX") ? -1.0f : 1.0f;
     pde.source = [](const zombie::Vector<3>&) { return 0.0f; };
     pde.dirichlet = [&](const zombie::Vector<3>& x, bool) -> float {
+        if (!src.empty()) { double u = 0; for (size_t i = 0; i < src.size(); i++) u += (i % 2 ? -1.0 : 1.0) / (x - src[i]).norm(); return (u - smin) / srange; }
         if (linear) return (dir.dot(x) - lmin) / lrange;
         if (sphere) { float r = x.norm(); return (x[0] * (1 + 0.5f / (r * r * r)) + 2.125f) / 4.25f; }
         return (x - c0).dot(c1 - c0) > 0.5f * (c1 - c0).squaredNorm() ? 1.0f : 0.0f;

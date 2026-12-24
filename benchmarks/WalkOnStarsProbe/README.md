@@ -56,8 +56,23 @@ The same surfaces and points with a fixed value everywhere (u linear, exact):
 | 1005281 | 14 | 0.51 s, 0.10 % | 1.7 s, 0.10 % |
 | 100282 (refused by the tet mesher, input file) | 5 | 0.27 s, 0.01 % | - |
 
-A linear function is an easy case for the noise (not for the time per walk): 0 and 1 boundary values give up to 1.1 %
-standard deviation per point at 2,000 walks.
+A linear function is an easy case for the noise. With six point sources of alternating sign 3 % of the box diagonal
+outside the surface (`wos m.wost 2000 sources`, then `SOURCES=m.wost.src zdriver m.wost.srcall 2000 4 0`), same times:
+
+| Thingi10K | rms, max (both solvers within 0.04 % of each other) | spread of the values at the 100 points |
+|---|---|---|
+| 1004825 | 0.08 %, 0.37 % | 9.4 % of the surface range (standard deviation) |
+| 100643 | 0.09 %, 0.48 % | 10.1 % |
+| 1005281 | 0.06 %, 0.28 % | 4.1 % |
+
+The peaks next to the sources set the range, so measured against the variation inside, the rms is about 1 to 1.5 %.
+Whatever the values, one point's standard deviation at 2,000 walks is at most 1.1 % of the surface range.
+
+## When to open this again
+
+A real need for single values in files without a tet mesh, with the value known on the whole surface; or for insulated
+walls, a GPU solver ([WoSX](https://github.com/nv-tlabs/wosx), licence not checked) that changes the time by 10 times.
+Otherwise do not repeat the trial.
 
 ## Insulated walls on a model with no tet mesh
 
