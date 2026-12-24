@@ -154,16 +154,9 @@ For longer trajectories (`SegmentCount > BatchSegments`, default `BatchSegments 
 
 ## 6. Open / Gated Design — 6-DOF Rigid Rotation (PR 2, UNPROVEN)
 
-> **Status: UNPROVEN / GATED.** Do **not** write rotation code until an independent Opus exact cross-check of the rotation proof passes, the declared side is pre-registered, and the empirical halving test is recorded.
+> **Status: Design fixes R1–R8, F1–F5, and Opus `368860dd` pts 1–8 applied (incl. per-operation §6.4 budgets); pre-registration `#3128` synced.** Do **not** write rotation code until PR #3093 is signed off and merged; see [SWEPT_VOLUME_ROTATION.md](SWEPT_VOLUME_ROTATION.md) §8.
 
-The proof in §3.4 holds **strictly for pure translations**. For rigid motions $T(t) = (R(t), p(t)) \in SE(3)$ with $R(t_k) \neq R(t_{k+1})$, two properties remain unproven and require the pre-PR 2 cross-check:
-
-1. **Pose containment ($M_{k+1} \subseteq S_k$):** Under rotation, a face $f$ can graze (change sign of `Orient3d(a0, b0, c0, p1)` across $f$) or twist into a ruled patch where the straight-line chord between $v_k$ and $v_{k+1}$ does not contain the continuous arc $T(t)(v)$. Including $[M_{k+1}]$ on grazing steps and splitting faces along the zero-flux crossing plus using exact 6-vertex hulls (`ConvexHull3`) at grazing strips must be proved watertight with $w_{\partial C} \ge 0$ everywhere—never negative winding.
-2. **Declared side (owner feedback 2026-12-18):** Chord prisms between sampled poses cut *inside* the outward-bulging circular arc of a rotating point, so an uninflated chord sweep can **miss material**—unacceptable for CNC gouge checking, dig accounting, and collision clearance. Before PR 2, pre-register whether v1 rotation is:
-   - a **conservative outer bound** (inflated by the exact sagitta bound $R_{\max}(1 - \cos(\Delta\theta / 2))$ + AABB midpoint deviation bound), or
-   - a **chord approximation** with a stated, measured two-sided error bound.
-3. **Convergence rate:** Measure the claimed $O(\Delta\theta^2)$ convergence with an empirical halving test before PR 2 rather than asserting it.
-4. **Kinematics note (owner feedback 2026-12-18):** `Screw` (ScLERP) is the planned default interpolation for `FromFrames`, because a single revolute hinge is an exact screw motion. However, the lignite bucket wheel on a slewing **and** pitching boom is a composition of multiple articulated rotations, **not** a single screw motion, so it must be supplied through `FromCurve(Func<double, Frame3d>)`.
+The full PR 2 design note, Theorem A (`ChordApprox` exact 3-tet identity and grazing-strip containment, with no bound on missing material), Theorem B (`OuterBound` conservative inflated `ConvexHull3` enclosure with directed outward rounding, time-matched screw bound, and Bagger 288 full-wheel `FromCurve` Taylor bound), cost estimate, measurements, pre-registration plan, and cross-check status live in [SWEPT_VOLUME_ROTATION.md](SWEPT_VOLUME_ROTATION.md).
 
 ---
 

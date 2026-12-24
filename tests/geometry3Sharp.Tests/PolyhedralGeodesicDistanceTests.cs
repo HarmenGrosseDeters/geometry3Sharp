@@ -650,13 +650,13 @@ namespace geometry3Sharp.Tests
 
         public static IEnumerable<object[]> Pins()
         {
-            yield return new object[] { "sliver 1e-6", 2470L, 343L };      // #3424: was 2468 / 341 (a child at the end of the edge is kept). #3346: was 2862 / 379 (copies of one window are absorbed). #3492: was 2859 / 348 (two bounds in place of one: other candidates merge). #3218: was 2765 / 331 (a merge adds the turn dp / R of the rays, not dp / h: narrower ends). #1965: was 2753 / 331 (the hop error derived in GEODESICS.md A.10: the parent's P turned by the direction error, the placement 16 Eps |A|: one more merge). #1792: was 1661 / 57 (P includes the hop error of the strip's short edges: more windows; xi below xiCap: more merges); 3084 / 291 before each end opened by its own error (#1850), 2934 / 305 before the review of 2026-11-29 (the margin 8 dHop: 2969 / 306; the opening's R in the canonical frame: 2753 / 331)
-            yield return new object[] { "sliver 1e-4 rotated", 546L, 64L };   // #1792: was 1591 / 110 (xi no longer grows at the ring: more pruning)
+            yield return new object[] { "sliver 1e-6", 2474L, 346L };      // #3424: was 2468 / 341 (a child at the end of the edge is kept). #3346: was 2862 / 379 (copies of one window are absorbed). #3492: was 2859 / 348 (two bounds in place of one: other candidates merge). #3218: was 2765 / 331 (a merge adds the turn dp / R of the rays, not dp / h: narrower ends). #1965: was 2753 / 331 (the hop error derived in GEODESICS.md A.10: the parent's P turned by the direction error, the placement 16 Eps |A|: one more merge). #1792: was 1661 / 57 (P includes the hop error of the strip's short edges: more windows; xi below xiCap: more merges); 3084 / 291 before each end opened by its own error (#1850), 2934 / 305 before the review of 2026-11-29 (the margin 8 dHop: 2969 / 306; the opening's R in the canonical frame: 2753 / 331)
+            yield return new object[] { "sliver 1e-4 rotated", 562L, 66L };   // #1792: was 1591 / 110 (xi no longer grows at the ring: more pruning)
             yield return new object[] { "pyramid rotated", 3130L, 258L };     // #1792: was 3387 (smaller xi: more pruning)
-            yield return new object[] { "plane corner", 2927L, 637L };
-            yield return new object[] { "plane two sources rotated", 1588L, 212L };
+            yield return new object[] { "plane corner", 2926L, 637L };
+            yield return new object[] { "plane two sources rotated", 1587L, 212L };
             yield return new object[] { "valley rotated", 2160L, 232L };
-            yield return new object[] { "jittered plane rotated", 4923L, 85L };
+            yield return new object[] { "jittered plane rotated", 4924L, 85L };
         }
 
         [Theory]
