@@ -19,7 +19,7 @@ namespace LigniteDesktop
     /// World frame: x = east, y = north (metres from the south-west corner of the block), z = metres NHN.
     /// Texel (gx, gy) is centred at (gx + 0.5, gy + 0.5); inside a tile row 0 is the northern row (GeoTIFF layout).
     /// </summary>
-    public sealed class DgmTileStore
+    public sealed partial class DgmTileStore
     {
         public const int TileSize = 1000;
 
@@ -343,6 +343,7 @@ namespace LigniteDesktop
             if (ExactWorld != null) c.ExactWorld = ExactWorld.CloneFor(c);
             Array.Copy(RemovedByClass, c.RemovedByClass, RemovedByClass.Length);
             _shared = new bool[Tiles.Length]; Array.Fill(_shared, true);
+            ShareLowestWith(c);
             c._shared = new bool[Tiles.Length]; Array.Fill(c._shared, true);
             return c;
         }
@@ -1354,6 +1355,7 @@ namespace LigniteDesktop
                     if (nh <= cur) continue;
                     int q = Math.Clamp((int)Math.Round((nh - ZMin) / span * 32767.0), 0, 32767);
                     placedLooseM3 += ZMin + q * (span / 32767.0) - cur;
+                    NoteFill(tileIdx, cell, tile[cell], q);
                     tile[cell] = (ushort)((q << 1) | 1);
                     touched.Add(tileIdx);
                 }
@@ -1561,6 +1563,7 @@ namespace LigniteDesktop
                 ushort[] tile = WritableTile(tileIdx);
                 int row = TileSize - 1 - (y - ty * TileSize);
                 placed += stored - cur;
+                NoteFill(tileIdx, row * TileSize + (x - tx * TileSize), tile[row * TileSize + (x - tx * TileSize)], q);
                 tile[row * TileSize + (x - tx * TileSize)] = (ushort)((q << 1) | 1);
                 touched.Add(tileIdx);
             }
@@ -1661,6 +1664,7 @@ namespace LigniteDesktop
                 ushort[] tile = WritableTile(tileIdx);
                 _recording?.Add(tileIdx, cell, tile[cell]);
                 if (stored < cur) cutM3 += cur - stored; else fillM3 += stored - cur;
+                NoteFill(tileIdx, cell, tile[cell], q);
                 tile[cell] = (ushort)((q << 1) | 1);
                 touched.Add(tileIdx);
             }
@@ -1730,6 +1734,7 @@ namespace LigniteDesktop
             for (int i = e.CellCount - 1; i >= 0; --i) {
                 ushort[] t = WritableTile(e.Tile[i]);
                 t[e.Cell[i]] = e.Old[i];
+                if (LowestRaw(e.Tile[i], e.Cell[i]) != e.OldLowest[i]) SetLowest(e.Tile[i], e.Cell[i], e.OldLowest[i]);
                 touched.Add(e.Tile[i]);
             }
             ExcavatedM3 -= e.ExcavatedDelta;
@@ -1800,6 +1805,7 @@ namespace LigniteDesktop
                     ushort[] tile = WritableTile(tileIdx);
                     _recording?.Add(tileIdx, cell, tile[cell]);
                     if (zq < cur) { removedM3 += cur - zq; AddToClasses(px, py, cur, zq); } else filledM3 += zq - cur;
+                    NoteFill(tileIdx, cell, tile[cell], q >> 1);
                     tile[cell] = q;
                     touched.Add(tileIdx);
                 }
@@ -1899,7 +1905,9 @@ namespace LigniteDesktop
                     } else {
                         filledM3 += nh - cur;
                     }
-                    tile[cell] = (ushort)((Math.Clamp((int)Math.Round((nh - ZMin) / span * 32767.0), 0, 32767) << 1) | 1);
+                    int stored = Math.Clamp((int)Math.Round((nh - ZMin) / span * 32767.0), 0, 32767);
+                    NoteFill(tileIdx, cell, tile[cell], stored);
+                    tile[cell] = (ushort)((stored << 1) | 1);
                     touched.Add(tileIdx);
                 }
             }
@@ -2101,6 +2109,7 @@ namespace LigniteDesktop
         internal int[] Tile = new int[1024];
         internal int[] Cell = new int[1024];
         internal ushort[] Old = new ushort[1024];
+        internal ushort[] OldLowest = new ushort[1024];
         public int CellCount { get; private set; }
         public bool Undone { get; internal set; }
         internal double ExcavatedBefore, SpoilBefore, ExcavatedDelta, SpoilDelta;
@@ -2114,8 +2123,9 @@ namespace LigniteDesktop
                 Array.Resize(ref Tile, CellCount * 2);
                 Array.Resize(ref Cell, CellCount * 2);
                 Array.Resize(ref Old, CellCount * 2);
+                Array.Resize(ref OldLowest, CellCount * 2);
             }
-            Tile[CellCount] = tile; Cell[CellCount] = cell; Old[CellCount] = old;
+            Tile[CellCount] = tile; Cell[CellCount] = cell; Old[CellCount] = old; OldLowest[CellCount] = Store.LowestRaw(tile, cell);
             ++CellCount;
         }
     }
@@ -2229,6 +2239,72 @@ namespace LigniteDesktop
                 if (res.AppendTriangle(rmap[tv.a], rmap[tv.b], rmap[tv.c]) < 0) return null;
             }
             return res;
+        }
+    }
+
+    /// <summary>
+    /// The lowest the ground has been, so that material filled back into a dug hole can be told from the ground that was never moved.
+    /// Kept per cell, and only where ground was raised: digging needs no record, the current height says it.
+    /// </summary>
+    public sealed partial class DgmTileStore
+    {
+        const ushort NoLowest = ushort.MaxValue;
+        ushort[][] _lowest;        // per tile, in quantisation steps; null = no cell of the tile was ever raised
+        bool[] _lowestShared;      // copy on write, as for the heights
+
+        /// <summary> call where a cell is raised from <paramref name="old"/> (a tile value) to <paramref name="q"/> steps </summary>
+        void NoteFill(int tileIdx, int cell, ushort old, int q)
+        {
+            int before = old >> 1;
+            if (q > before && before < LowestRaw(tileIdx, cell)) SetLowest(tileIdx, cell, (ushort)before);
+        }
+
+        internal ushort LowestRaw(int tileIdx, int cell) => _lowest?[tileIdx] is ushort[] t ? t[cell] : NoLowest;
+
+        void SetLowest(int tileIdx, int cell, ushort value)
+        {
+            if (_lowest == null) { _lowest = new ushort[Tiles.Length][]; _lowestShared = new bool[Tiles.Length]; }
+            if (_lowest[tileIdx] == null) {
+                _lowest[tileIdx] = new ushort[TileSize * TileSize];
+                Array.Fill(_lowest[tileIdx], NoLowest);
+                _lowestShared[tileIdx] = false;
+            } else if (_lowestShared[tileIdx]) {
+                _lowest[tileIdx] = (ushort[])_lowest[tileIdx].Clone();
+                _lowestShared[tileIdx] = false;
+            }
+            _lowest[tileIdx][cell] = value;
+        }
+
+        /// <summary> gives <paramref name="copy"/> the same records; both copy a tile before they next write it </summary>
+        void ShareLowestWith(DgmTileStore copy)
+        {
+            if (_lowest == null) return;
+            copy._lowest = (ushort[][])_lowest.Clone();
+            Array.Fill(_lowestShared, true);
+            copy._lowestShared = (bool[])_lowestShared.Clone();
+        }
+
+        /// <summary>
+        /// Height up to which the ground at x, y was never moved: per cell the lowest of the ground now, of the ground before anything was filled on it, and of
+        /// <paramref name="original"/> (the terrain as loaded, may be null); bilinear like <see cref="SampleHeight"/>. Everything above is fill.
+        /// </summary>
+        public float SampleUnmovedHeight(double x, double y, DgmTileStore original)
+        {
+            if (Tiles == null || TilesX == 0) return 0f;
+            double fx = x - 0.5, fy = y - 0.5;
+            int ix = (int)Math.Floor(fx), iy = (int)Math.Floor(fy);
+            double tx = fx - ix, ty = fy - iy;
+            double Unmoved(int gx, int gy)
+            {
+                gx = Math.Clamp(gx, 0, TilesX * TileSize - 1);
+                gy = Math.Clamp(gy, 0, TilesY * TileSize - 1);
+                int tile = gy / TileSize * TilesX + gx / TileSize, cell = (TileSize - 1 - gy % TileSize) * TileSize + gx % TileSize;
+                int q = Math.Min(Tiles[tile][cell] >> 1, LowestRaw(tile, cell));
+                double z = ZMin + q * ((ZMax - ZMin) / 32767.0);
+                return original != null ? Math.Min(z, original.Texel(gx, gy)) : z;
+            }
+            double a = Unmoved(ix, iy), b = Unmoved(ix + 1, iy), c = Unmoved(ix, iy + 1), d = Unmoved(ix + 1, iy + 1);
+            return (float)((a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty);
         }
     }
 }

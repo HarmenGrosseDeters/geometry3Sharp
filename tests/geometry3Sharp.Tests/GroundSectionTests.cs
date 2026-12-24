@@ -44,7 +44,8 @@ namespace geometry3Sharp.Tests
         /// Points of the plane against the store: below the ground every point is in exactly one face of its material class, above the ground in none.
         /// Points within <c>margin</c> of a horizon or the ground are not judged (the faces are straight between two samples).
         /// </summary>
-        static (int judged, Dictionary<int, int> byClass) Judge(GroundSection section, DgmTileStore store, Vector2 a, Vector2 b)
+        /// <param name="unmoved">a store whose heights are the ground that was never moved; null = the store's original</param>
+        static (int judged, Dictionary<int, int> byClass) Judge(GroundSection section, DgmTileStore store, Vector2 a, Vector2 b, DgmTileStore unmoved = null)
         {
             var tris = new List<(int cls, (double s, double z) p, (double s, double z) q, (double s, double z) r)>();
             foreach (var f in section.Faces)
@@ -54,7 +55,7 @@ namespace geometry3Sharp.Tests
                     tris.Add((f.Class, InPlane(p, a, b), InPlane(q, a, b), InPlane(r, a, b)));
                 }
             double Side((double s, double z) p, (double s, double z) q, double s, double z) => (q.s - p.s) * (z - p.z) - (q.z - p.z) * (s - p.s);
-            var original = store.Original;
+            var original = unmoved ?? store.Original;
             var random = new Random(7);
             double length = Vector2.Distance(a, b);
             int judged = 0;
@@ -135,8 +136,8 @@ namespace geometry3Sharp.Tests
             var (judged, byClass) = Judge(section, store, a, b);
             Assert.True(judged > 4000);
             foreach (int cls in new[] { 1, 3, 4 }) Assert.True(byClass.GetValueOrDefault(cls) > 5, "class " + cls + " is missing");
-            // without the original ground nothing counts as dumped
-            Assert.DoesNotContain(GroundSection.Compute(store, null, a, b, Step, Depth).Faces, f => f.Class == 4);
+            // the raised cells are recorded, so the heap shows also without the original ground
+            Assert.Contains(GroundSection.Compute(store, null, a, b, Step, Depth).Faces, f => f.Class == 4);
         }
 
         /// <summary> rough ground around a horizon: the piece above it pinches out along one diagonal of a cell and not the other, which must not open its solid </summary>
@@ -190,6 +191,105 @@ namespace geometry3Sharp.Tests
                 worst = Math.Max(worst, Math.Abs(top - store.SampleHeight(a.X + s, 500)));
             }
             Assert.True(worst < 0.4, $"the face is {worst:F2} m off the ground");
+        }
+
+        static readonly Vector2 PitA = new Vector2(300, 500), PitB = new Vector2(700, 500);
+        static readonly Vector2[] PitArea = { new Vector2(450, 450), new Vector2(550, 450), new Vector2(550, 550), new Vector2(450, 550) };
+
+        /// <summary> flat ground at 50 m over the seam, a pit dug into it; the original captured before </summary>
+        static DgmTileStore Pit()
+        {
+            var store = DgmTileStore.CreateFlatForTest(-600, 150, 50, tiles: 1);
+            store.GeologyHorizonShiftM = 320.0;
+            store.CaptureOriginal();
+            store.Carve(500, 500, 0.0, Math.PI, Math.PI, 0.0, 60.0, 0.0, 70.0, 1.0, out double removed);
+            Assert.True(removed > 0);
+            return store;
+        }
+
+        static bool HasFill(DgmTileStore store)
+            => GroundSection.Compute(store, store.Original, PitA, PitB, Step, Depth).Faces.Any(f => f.Class == 4);
+
+        // the five ways the store raises the ground
+        static void Fill(DgmTileStore store, string how)
+        {
+            switch (how) {
+                case "platform": store.ApplyPlatform(PitArea, 45.0, 0, out _, out _); break;
+                case "heap": store.DumpHeap(500, 500, 8000, 0.6, out _); break;
+                case "terrace": store.DumpTerrace(500, 500, 45.0, 60_000, 0.7, out _); break;
+                case "corridor":
+                    var road = new List<Vector2> { new Vector2(440, 500), new Vector2(560, 500) };
+                    store.GradeCorridorsJointly(new[] { ((IReadOnlyList<Vector2>)road, (IReadOnlyList<double>)new[] { 40.0, 40.0 }) },
+                        15.0, 1.0, 0.7, out _, out _);
+                    break;
+                default:
+                    var tin = new DMesh3();
+                    foreach (var p in PitArea) tin.AppendVertex(new Vector3d(p.X, p.Y, 45.0));
+                    tin.AppendTriangle(0, 1, 2); tin.AppendTriangle(0, 2, 3);
+                    store.ApplyCertifiedTin(tin, out _, out _, isCut: false);
+                    break;
+            }
+        }
+
+        [Theory]
+        [InlineData("platform")]
+        [InlineData("heap")]
+        [InlineData("terrace")]
+        [InlineData("corridor")]
+        [InlineData("tin")]
+        public void APitFilledAgain_ShowsFillFromItsFloorUp(string how)
+        {
+            var store = Pit();
+            var dug = store.Clone();
+            Assert.False(HasFill(store));
+            Fill(store, how);
+            Assert.True(store.SampleHeight(500, 500) > dug.SampleHeight(500, 500) + 5);
+            var copy = store.Clone();   // the app cuts a copy of the terrain
+            var section = GroundSection.Compute(copy, store.Original, PitA, PitB, Step, Depth);
+            Assert.True(section.Refused == 0, section.Error);
+            var (judged, byClass) = Judge(section, store, PitA, PitB, dug);
+            Assert.True(judged > 4000);
+            Assert.True(byClass.GetValueOrDefault(4) > 5, "no point in the fill was judged");
+        }
+
+        [Fact]
+        public void FillUndone_AndACutUndone_LeaveNoFill()
+        {
+            var store = Pit();
+            double floor = store.SampleHeight(500, 500);
+            store.BeginEdit("fill");
+            store.ApplyPlatform(PitArea, 45.0, 0, out _, out double filled);
+            var fill = store.EndEdit();
+            Assert.True(filled > 0 && HasFill(store));
+            store.Undo(fill);
+            Assert.Equal(floor, store.SampleHeight(500, 500), 3);
+            Assert.False(HasFill(store));
+            Assert.Equal(store.SampleHeight(500, 500), store.SampleUnmovedHeight(500, 500, store.Original), 3);
+
+            // cut deeper, fill, undo both: the ground is back and was never moved below it
+            store.BeginEdit("cut");
+            store.ApplyPlatform(PitArea, -20.0, 0, out double cut, out _);
+            var deeper = store.EndEdit();
+            store.BeginEdit("fill");
+            store.ApplyPlatform(PitArea, 45.0, 0, out _, out _);
+            var again = store.EndEdit();
+            Assert.True(cut > 0 && HasFill(store));
+            store.Undo(again);
+            store.Undo(deeper);
+            Assert.False(HasFill(store));
+        }
+
+        [Fact]
+        public void FillInACopy_DoesNotChangeTheRecordOfTheTerrain()
+        {
+            var store = Pit();
+            store.ApplyPlatform(PitArea, 45.0, 0, out _, out _);   // the tile has a record now
+            double unmoved = store.SampleUnmovedHeight(500, 500, store.Original);
+            var copy = store.Clone();
+            copy.ApplyPlatform(PitArea, -20.0, 0, out _, out _);
+            copy.ApplyPlatform(PitArea, 45.0, 0, out _, out _);
+            Assert.True(copy.SampleUnmovedHeight(500, 500, copy.Original) < unmoved - 5);
+            Assert.Equal(unmoved, store.SampleUnmovedHeight(500, 500, store.Original), 3);
         }
 
         [Fact]

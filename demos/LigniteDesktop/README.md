@@ -43,7 +43,7 @@ Measured with this command (24 simulated hours, seed 1, about 13 minutes):
 
 Both runs keep every mine invariant and leave no overhang. A refused cut is one that would undercut a belt or leave an overhang; it is skipped, not repaired.
 
-**Cut the ground open at the section line** (under *Vertical section*; a 10 km line takes about 1 to 3 s, in the background) hides the ground between the camera and the line and shows the layers in the cut face. The face comes from `SolidPlaneCut` on solids built from the layers (`GroundSection.cs`, no display code). Machines, belts and clicks ignore the cut. Only material above the loaded terrain shows as dumped: a mined-out part that was filled again shows the original layers.
+**Cut the ground open at the section line** (under *Vertical section*; a 10 km line takes about 1 to 3 s, in the background) hides the ground between the camera and the line and shows the layers in the cut face. The face comes from `SolidPlaneCut` on solids built from the layers (`GroundSection.cs`, no display code). Machines, belts and clicks ignore the cut. Fill shows in rust orange, whether it lies above the loaded terrain or in a hole that was dug and filled again.
 
 ## What is real and what is assumed
 
