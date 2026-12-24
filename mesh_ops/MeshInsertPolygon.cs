@@ -22,10 +22,34 @@ namespace g3
         public HashSet<int> InsertedPolygonEdges;
         public MeshFaceSelection InteriorTriangles;
 
+        // Vertices closer than the insertion's merge distance (1e-6 of the ring's size) become one mesh vertex.
+        static bool is_ring(Polygon2d polygon)
+        {
+            AxisAlignedBox2d bounds = polygon.VertexCount > 0 ? polygon.GetBounds() : AxisAlignedBox2d.Zero;
+            double size = bounds.MaxDim > 0 && !double.IsInfinity(bounds.MaxDim) ? bounds.MaxDim : 1;
+            double merge = 100 * MathUtil.ZeroTolerance * size;
+            // a NaN is never "apart" from anything: such a ring is not one without area, the insertion refuses it
+            for (int i = 0; i < polygon.VertexCount; ++i)
+                if (polygon[i].IsFinite == false)
+                    return true;
+            var different = new List<Vector2d>(3);
+            for (int i = 0; i < polygon.VertexCount && different.Count < 3; ++i) {
+                Vector2d v = polygon[i];
+                if (different.TrueForAll(w => v.Distance(w) > merge))
+                    different.Add(v);
+            }
+            return different.Count >= 3;
+        }
+
         public bool Insert()
         {
+            // before the mesh is touched
+            if (is_ring(Polygon.Outer) == false)
+                throw new Exception("MeshInsertPolygon: the outer ring has fewer than three different vertices");
+
             OuterInsert = new MeshInsertUVPolyCurve(Mesh, Polygon.Outer);
-            Util.gDevAssert(OuterInsert.Validate() == ValidationStatus.Ok);
+            // (a repeated vertex reports NearDenegerateInputGeometry, and Apply() takes it)
+            Util.gDevAssert(OuterInsert.Validate() != ValidationStatus.NearDegenerateMeshEdges);
             bool outerApplyOK = OuterInsert.Apply();
             if (outerApplyOK == false || OuterInsert.Loops.Count == 0)
                 return false;
@@ -35,11 +59,17 @@ namespace g3
             HoleInserts = new List<MeshInsertUVPolyCurve>(Polygon.Holes.Count);
             for (int hi = 0; hi < Polygon.Holes.Count; ++hi) {
                 MeshInsertUVPolyCurve insert = new MeshInsertUVPolyCurve(Mesh, Polygon.Holes[hi]);
-                Util.gDevAssert(insert.Validate() == ValidationStatus.Ok);
+                HoleInserts.Add(insert);
+                // such a hole has no area: it is left out of the mesh, and its entry has no loops
+                if (is_ring(Polygon.Holes[hi]) == false) {
+                    insert.Loops = new List<EdgeLoop>();
+                    insert.Spans = new List<EdgeSpan>();
+                    continue;
+                }
+                Util.gDevAssert(insert.Validate() != ValidationStatus.NearDegenerateMeshEdges);
                 insert.Apply();
                 if (SimplifyInsertion)
                     insert.Simplify();
-                HoleInserts.Add(insert);
             }
 
 
@@ -70,8 +100,10 @@ namespace g3
 
             // make list of all outer & hole edges
             InsertedPolygonEdges = new HashSet<int>(outer_loop.Edges);
-            foreach (var insertion in HoleInserts) {
-                foreach (int eid in insertion.Loops[0].Edges)
+            for (int hi = 0; hi < HoleInserts.Count; ++hi) {
+                if (is_ring(Polygon.Holes[hi]) == false)
+                    continue;
+                foreach (int eid in HoleInserts[hi].Loops[0].Edges)
                     InsertedPolygonEdges.Add(eid);
             }
 
@@ -80,6 +112,71 @@ namespace g3
             InteriorTriangles.FloodFill(seed_tri, null, (eid) => { return InsertedPolygonEdges.Contains(eid) == false; });
 
             return true;
+        }
+
+
+        // The rules for repeated and merged vertices let insertions finish that stopped with an error before them, and
+        // some of those come out wrong. TriangulatedPolygonGenerator checks the result of such an insertion.
+        internal bool UsedRepeatRule
+        {
+            get {
+                if (OuterInsert.UsedRepeatRule)
+                    return true;
+                for (int hi = 0; hi < HoleInserts.Count; ++hi) {
+                    if (HoleInserts[hi].UsedRepeatRule || is_ring(Polygon.Holes[hi]) == false)
+                        return true;
+                }
+                return false;
+            }
+        }
+
+
+        // Area of InteriorTriangles against that of the exact triangulation of the same rings (which also reads a hole in
+        // a hole, a hole listed twice or one outside the outer ring right), within 1e-4 of the outer ring's area.
+        // Only for a Mesh that covers the whole Polygon and lies in the plane z = 0.
+        internal bool CoversPolygonArea()
+        {
+            var input = new ConstrainedMesh2Input();
+            add_ring(input, Polygon.Outer, false);
+            for (int hi = 0; hi < Polygon.Holes.Count; ++hi) {
+                if (is_ring(Polygon.Holes[hi]))
+                    add_ring(input, Polygon.Holes[hi], true);
+            }
+            ConstrainedTriangulation2Result exact = new ConstrainedDelaunayMesh2().Compute(input);
+            if (exact.Status == Triangulation2Status.Failed)
+                return false;
+
+            double expected = 0;
+            if (exact.Mesh != null) {
+                foreach (Index3i t in exact.Mesh.Triangles) {
+                    Vector2d a = exact.Mesh.Vertices[t.a];
+                    expected += 0.5 * (exact.Mesh.Vertices[t.b] - a).Cross(exact.Mesh.Vertices[t.c] - a);
+                }
+            }
+            double area = 0;
+            foreach (int tid in InteriorTriangles)
+                area += Mesh.GetTriArea(tid);
+            // written so that a NaN does not pass
+            return Math.Abs(area - expected) <= 1e-4 * unsigned_area(Polygon.Outer);
+        }
+
+        static void add_ring(ConstrainedMesh2Input input, Polygon2d ring, bool hole)
+        {
+            var indices = new int[ring.VertexCount];
+            for (int i = 0; i < indices.Length; ++i) {
+                indices[i] = input.Points.Count;
+                input.Points.Add(ring[i]);
+            }
+            input.Rings.Add(new Mesh2Ring(indices, hole));
+        }
+
+        // (relative to the first vertex: Polygon2d.SignedArea loses the digits of a small ring far from the origin)
+        static double unsigned_area(Polygon2d ring)
+        {
+            double doubled = 0;
+            for (int i = 1; i + 1 < ring.VertexCount; ++i)
+                doubled += (ring[i] - ring[0]).Cross(ring[i + 1] - ring[0]);
+            return 0.5 * Math.Abs(doubled);
         }
 
     }
