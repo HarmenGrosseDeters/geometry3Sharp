@@ -184,6 +184,12 @@ namespace geometry3Sharp.Tests
             Assert.True(r.Apply());
             Assert.Equal(1, r.BodiesPutBack);
             AssertSame(first, r.Mesh, 1);
+            // (a clean mesh does not reach the grid: nothing of the last run is left)
+            r.RepairF = null;
+            r.Mesh = Box(Vector3d.Zero, Vector3d.One, 2);
+            Assert.True(r.Apply());
+            Assert.False(r.UsedSolidify);
+            Assert.Equal(0, r.BodiesPutBack);
         }
 
         /// <summary> in every frame the body is back; the step itself gives the same mesh at every scale 2^k, bit for bit, for the same result of the grid </summary>
