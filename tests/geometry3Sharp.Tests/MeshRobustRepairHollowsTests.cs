@@ -59,6 +59,50 @@ namespace geometry3Sharp.Tests
             return Joined(Box(0, 5, 6), Ball(2.5, 2, false), Ball(-2.5, 0.05, false), Box(5, 1, 3));
         }
 
+        // (#3248) an open hollow space with thin needles that hang on edges of its wall: the wall is repaired with its needles, whose walls were repaired with theirs, which
+        // are the same pieces again, and so on. A web model ran out of 15 GB in this
+        static DMesh3 NeedlesInAnOpenHollow()
+        {
+            var rnd = new Random(25);
+            var m = new DMesh3();
+            Action<Vector3d, Vector3d, Vector3d> tri = (a, b, c) => m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(b), m.AppendVertex(c));
+            DMesh3 box = Box(0, 5, 3), wall = Box(0, 0.1, 4);
+            wall.ReverseOrientation();
+            foreach (int t in box.TriangleIndices()) tri(box.GetTriVertex(t, 0), box.GetTriVertex(t, 1), box.GetTriVertex(t, 2));
+            foreach (int t in wall.TriangleIndices())
+                if (rnd.NextDouble() > 0.2) tri(wall.GetTriVertex(t, 0), wall.GetTriVertex(t, 1), wall.GetTriVertex(t, 2));
+            for (int i = 0; i < 4; ++i) {
+                int e;
+                do e = rnd.Next(wall.MaxEdgeID); while (wall.IsEdge(e) == false);
+                Index2i ev = wall.GetEdgeV(e);
+                Vector3d p = wall.GetVertex(ev.a), q = wall.GetVertex(ev.b), into = -0.5 * (p + q).Normalized;
+                double size = 0.1 * Math.Pow(10, -2 * rnd.NextDouble());
+                Func<Vector3d> tip = () => 0.5 * (p + q) + size * (into + 0.4 * new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5));
+                Vector3d r = tip(), s = tip();
+                tri(p, q, r);
+                tri(p, r, s);
+                tri(q, s, r);
+                if (rnd.Next(2) == 0) tri(p, s, q);
+            }
+            return m;
+        }
+        [Fact]
+        public void TheRepairOfAWall_StartsNoRepairsOfItsOwnWalls()
+        {
+            int calls = 0, repairs = 0;
+            var r = new MeshRobustRepair(NeedlesInAnOpenHollow()) { ExactResolve = false, SolidifyResolution = 48, AlphaWrapFallback = false };
+            r.CancelF = () => {
+                if (System.Threading.Interlocked.Increment(ref calls) % 20 == 1) {
+                    int inside = new System.Diagnostics.StackTrace(false).GetFrames().Count(f => f.GetMethod()?.DeclaringType == typeof(MeshRobustRepair) && f.GetMethod().Name == nameof(r.Apply));
+                    lock (r) repairs = Math.Max(repairs, inside);
+                }
+                return false;
+            };
+            Assert.False(r.Apply());
+            Assert.Contains("a hollow space of the input is filled", r.ResultReason);
+            Assert.Equal(2, repairs);       // (the model and one wall; three before)
+        }
+
         [Fact]
         public void AHollowSpaceBelowTheCells_FilledByTheSolidify_IsPutBack()
         {

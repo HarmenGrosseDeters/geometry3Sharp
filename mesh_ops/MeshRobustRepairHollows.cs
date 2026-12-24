@@ -736,7 +736,8 @@ namespace gs
         {
             // (no wrap: it lies outside the wall. A solidify keeps it within a cell, better than no hollow space. The volume of an open wall is not known within 1 %: how
             // its holes are closed is a guess, and the result is asked again whether the space is empty)
-            var repair = new MeshRobustRepair(part) { AlphaWrapFallback = false, SolidifyResolution = 48, MinVolumeIoU = 0.9, CancelF = cancelF };
+            // (it puts back no walls itself: with its loose pieces a wall can be the whole input again, and each repair would start the next one without an end, #3248)
+            var repair = new MeshRobustRepair(part) { AlphaWrapFallback = false, SolidifyResolution = 48, MinVolumeIoU = 0.9, CancelF = cancelF, NoHollowsPutBack = true };
             return part.TriangleCount > 0 && repair.Apply() ? repair.Mesh : null;
         }
 
