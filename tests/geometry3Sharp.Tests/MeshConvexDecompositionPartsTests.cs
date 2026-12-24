@@ -153,6 +153,209 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, d.Hulls.Count);
         }
 
+        // A plate with 16 separate L-shaped walls on it. The cut along the top of the plate separates all of them; moved by a rounding step into the
+        // plate it leaves them joined by a film, and the score preferred that.
+        [Theory]
+        [InlineData(0)]
+        [InlineData(30)]
+        public void WallsOnAPlate_AreSeparatedByOneCut(double degrees)
+        {
+            var parts = new List<DMesh3> { MeshConvexDecompositionTests.MakeBox(0, 0, 0, 8, 8, 1) };
+            for (int i = 0; i < 16; ++i) {
+                double x = 2 * (i % 4) + 0.3, y = 2 * (i / 4) + 0.3;
+                parts.Add(MeshConvexDecompositionTests.MakeBox(x, y, 0.5, x + 1.4, y + 0.3, 2.5));
+                parts.Add(MeshConvexDecompositionTests.MakeBox(x, y, 0.5, x + 0.3, y + 1.4, 2.5));
+            }
+            var union = new ExactMeshBoolean(parts.ToArray(), ExactMeshBoolean.Operations.Union) { SafeRounding = true, StrictRounding = true };
+            Assert.True(union.Compute(), union.Error);
+            DMesh3 plate = MeshConvexDecompositionReliabilityTests.Rotated(union.Result, degrees);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(plate, true));
+            List<MeshConvexDecomposition.CuttingPlane> top = MeshConvexDecomposition.ExtractConcaveEdgePlanes(plate, 8).GetRange(0, 1);
+            Vector3d corner = plate.GetVertex(0);
+            Assert.Equal(1.0, Math.Abs(top[0].Offset - corner.Dot(top[0].Normal)), 9);
+            long attempts = 0;
+            Assert.True(MeshConvexDecomposition.TryCommitExactCut(plate, top, 0.3, out var below, out var above, out _, out string error, ref attempts), error);
+            Assert.Equal(17, below.Count + above.Count);
+        }
+
+        // A step whose far corner lies a little above the plane of the rest: a cut along the step took off a film there (6e-6 of the volume and less).
+        // The cut goes past it, except where the corner is too high for that.
+        [Theory]
+        [InlineData(5e-5, 0, 2)]
+        [InlineData(5e-5, 37, 2)]
+        [InlineData(2e-5, 0, 2)]
+        [InlineData(5e-5, 0, 2, -1)]     // (plane turned round: the film is on its other side)
+        [InlineData(-1.0, 0, 3)]     // (a thin spike instead of a bent step: higher than a hundredth of the size, it stays a part)
+        public void BentStep_CutLeavesNoFilm(double raise, double degrees, int parts, int side = 1)
+        {
+            DMesh3 l = MeshConvexDecompositionTests.BuildLBracket();     // (step at y = 0.5 from x = 0.5 to 2)
+            if (raise > 0) {
+                int corner = l.VertexIndices().Single(v => l.GetVertex(v) == new Vector3d(2, 0.5, 1));
+                l.SetVertex(corner, new Vector3d(2, 0.5 + raise, 1));
+            } else {
+                var u = new ExactMeshBoolean(l, MeshConvexDecompositionTests.MakeBox(1.5, 0.25, 0.5, 1.505, 0.6, 0.505), ExactMeshBoolean.Operations.Union);
+                Assert.True(u.Compute(), u.Error);
+                l = u.Result;
+            }
+            l = MeshConvexDecompositionReliabilityTests.Rotated(l, degrees);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(l, true));
+            // the plane of the step's flat part, from the inner edge and the corner that stays
+            Matrix3d rot = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, degrees);
+            Vector3d n = side * (rot * Vector3d.AxisY);
+            var step = new List<MeshConvexDecomposition.CuttingPlane> { new MeshConvexDecomposition.CuttingPlane(n, n.Dot(rot * new Vector3d(0.5, 0.5, 0)), 0.1, true, 1) };
+            long attempts = 0;
+            Assert.True(MeshConvexDecomposition.TryCommitExactCut(l, step, 0.3, out var below, out var above, out _, out string error, ref attempts, pastFilms: true), error);
+            double volume = MeshConvexDecomposition.SignedVolume(l);
+            Assert.Equal(parts, below.Count + above.Count);
+        }
+
+        // Cuts past films only after a run that ended in CutFailed and left a film. The hook refuses films (or every part), as an overlap of their hulls would.
+        [Theory]
+        [InlineData(5e-5, false, 1.0, 2, 5)]            // second run: two clean parts (parts seen: 3, then 2)
+        [InlineData(5e-5, false, 0.0078125, 2, 5)]
+        [InlineData(5e-5, true, 1.0, 3, 5)]             // both runs fail: the result of the first one stays
+        [InlineData(0.0, true, 1.0, 2, 2)]              // no film: no second run
+        public void BentStep_SecondRunOnlyAfterAFilmFailed(double raise, bool refuseAll, double scale, int parts, int partsSeen)
+        {
+            DMesh3 l = BentBracket(raise);
+            MeshTransforms.Scale(l, scale);
+            double film = 1e-5 * MeshConvexDecomposition.SignedVolume(l);
+            int seen = 0;
+            MeshConvexDecomposition d = AlongTheStep(l, scale, part => {
+                seen++;
+                if (!refuseAll && MeshConvexDecomposition.SignedVolume(part) > film) return part;
+                var open = new DMesh3(part);
+                open.RemoveTriangle(open.TriangleIndices().First());
+                return open;
+            });
+            for (int run = 0; run < 2; ++run) {
+                seen = 0;
+                Assert.Equal(!refuseAll, d.Compute());
+                Assert.Equal(refuseAll ? ConvexDecompositionStatus.CutFailed : ConvexDecompositionStatus.Success, d.Status);
+                Assert.Equal(refuseAll, d.Error != "");
+                Assert.Equal(parts, d.Hulls.Count);
+                Assert.Equal(parts, d.Pieces.Count);
+                Assert.Equal(parts, (int)d.Counts["hull_count"]);
+                Assert.Equal(partsSeen, seen);
+            }
+            if (!refuseAll)
+                MeshConvexDecompositionOracleTests.AssertValidDecomposition(l, d, checkCertifiedConcavity: false);
+        }
+
+        [Fact]
+        public void BentStep_CancelInTheSecondRun_LeavesNoResult()
+        {
+            int seen = 0;
+            MeshConvexDecomposition d = AlongTheStep(BentBracket(5e-5), 1.0, part => {
+                seen++;
+                var open = new DMesh3(part);
+                open.RemoveTriangle(open.TriangleIndices().First());
+                return open;
+            });
+            d.CancelF = () => seen >= 3;
+            Assert.False(d.Compute());
+            Assert.Equal(ConvexDecompositionStatus.Cancelled, d.Status);
+            Assert.Empty(d.Hulls);
+            Assert.Empty(d.Pieces);
+        }
+
+        [Fact]
+        public void BentStep_NoSecondRunAfterABudget()
+        {
+            int seen = 0;
+            MeshConvexDecomposition d = AlongTheStep(BentBracket(5e-5), 1.0, part => { seen++; return part; });
+            d.MaxHulls = 2;     // (two parts and the film)
+            Assert.False(d.Compute());
+            Assert.Equal(ConvexDecompositionStatus.BudgetExceeded, d.Status);
+            Assert.Equal(1, seen);
+        }
+
+        // A box just above the low side of the step: only the overlap step cuts, along the bottom of the box.
+        [Fact]
+        public void BentStep_FilmOfTheOverlapStep_GetsASecondRun()
+        {
+            DMesh3 l = BentBracket(5e-5);
+            MeshEditor.Append(l, MeshConvexDecompositionTests.MakeBox(0.75, 0.5 + 1.0 / (1 << 17), 0.03125, 1.875, 0.75, 0.125));
+            double film = 1e-5 * MeshConvexDecomposition.SignedVolume(l);
+            int seen = 0, films = 0;
+            MeshConvexDecomposition d = AlongTheStep(l, 1.0, part => {
+                seen++;
+                if (MeshConvexDecomposition.SignedVolume(part) > film) return part;
+                films++;
+                var open = new DMesh3(part);
+                open.RemoveTriangle(open.TriangleIndices().First());
+                return open;
+            });
+            d.PreventHullOverlap = true;
+            d.ConcavityThreshold = 0.9;
+            bool ok = d.Compute();
+            Assert.True(ok, d.Error);
+            Assert.Equal(1, films);
+            Assert.Equal(3, d.Hulls.Count);
+        }
+
+        static DMesh3 BentBracket(double raise)
+        {
+            DMesh3 l = MeshConvexDecompositionTests.BuildLBracket();
+            int corner = l.VertexIndices().Single(v => l.GetVertex(v) == new Vector3d(2, 0.5, 1));
+            l.SetVertex(corner, new Vector3d(2, 0.5 + raise, 1));
+            return l;
+        }
+
+        // Every split is the cut along the step. (working frame: centred, scaled by a power of two)
+        static MeshConvexDecomposition AlongTheStep(DMesh3 l, double scale, Func<DMesh3, DMesh3> partHook)
+        {
+            AxisAlignedBox3d b = l.CachedBounds;
+            double offset = (0.5 * scale - b.Center.y) / Math.Pow(2, MeshConvexDecomposition.BinaryExponent(b.MaxDim));
+            return new MeshConvexDecomposition(l) {
+                MergeHulls = false,
+                PreventHullOverlap = false,
+                MctsIterations = 0,
+                RankedPlanesTestHook = _ => new List<MeshConvexDecomposition.CuttingPlane> { new MeshConvexDecomposition.CuttingPlane(Vector3d.AxisY, offset, 0.1, true, 1) },
+                CallerPartTestHook = partHook
+            };
+        }
+
+        // The cut past the film may not make things worse: it would shave a new film off a tooth that ends just above the step, or join a foot to the
+        // rest by the lowest layer of an arm. The cut along the step stays then, with its film.
+        [Theory]
+        [InlineData(false, 1)]
+        [InlineData(true, 2)]
+        public void BentStep_CutPastTheFilmWouldHarm_IsNotTaken(bool foot, int partsBelow)
+        {
+            DMesh3 l = MeshConvexDecompositionTests.BuildLBracket();
+            int corner = l.VertexIndices().Single(v => l.GetVertex(v) == new Vector3d(2, 0.5, 1));
+            l.SetVertex(corner, new Vector3d(2, 0.5 + 5e-5, 1));
+            const double justAbove = 0.5 + 3e-5;
+            foreach (DMesh3 box in new[] {
+                MeshConvexDecompositionTests.MakeBox(-1, foot ? justAbove : 0.8, 0.1, 0.2, 0.9, 0.9),
+                MeshConvexDecompositionTests.MakeBox(-1, foot ? 0.1 : justAbove, 0.2, foot ? -0.8 : -0.9, 0.85, 0.8) }) {
+                var u = new ExactMeshBoolean(l, box, ExactMeshBoolean.Operations.Union);
+                Assert.True(u.Compute(), u.Error);
+                l = u.Result;
+            }
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(l, true));
+            var step = new List<MeshConvexDecomposition.CuttingPlane> { new MeshConvexDecomposition.CuttingPlane(Vector3d.AxisY, 0.5, 0.1, true, 1) };
+            long attempts = 0;
+            Assert.True(MeshConvexDecomposition.TryCommitExactCut(l, step, 0.3, out var below, out var above, out _, out string error, ref attempts, pastFilms: true), error);
+            Assert.Equal(partsBelow, below.Count);
+            Assert.Equal(2, above.Count);
+        }
+
+        // The rule for a moved cut by itself: each side counts alone, only a loss counts, and only parts above 1e-5 of the volume.
+        [Fact]
+        public void JoinsParts_CountsEachSide_WithoutFilms()
+        {
+            List<DMesh3> Parts(params double[] volumes) => new List<double>(volumes).ConvertAll(v => MeshConvexDecompositionTests.MakeBox(0, 0, 0, 1, 1, v));
+            Assert.True(MeshConvexDecomposition.JoinsParts(Parts(0.4), Parts(0.6), Parts(0.2, 0.2), Parts(0.6), 1));
+            Assert.True(MeshConvexDecomposition.JoinsParts(Parts(0.4), Parts(0.6), Parts(0.4), Parts(0.3, 0.3), 1));
+            Assert.True(MeshConvexDecomposition.JoinsParts(Parts(0.4), Parts(0.3, 0.3), Parts(0.2, 0.2), Parts(0.6), 1));    // a gain on the other side does not make up for it
+            Assert.True(MeshConvexDecomposition.JoinsParts(Parts(0.4), Parts(0.6), Parts(0.4, 2e-5), Parts(0.6), 1));         // a small part is a part
+            Assert.False(MeshConvexDecomposition.JoinsParts(Parts(0.4), Parts(0.6), Parts(0.4), Parts(0.6), 1));
+            Assert.False(MeshConvexDecomposition.JoinsParts(Parts(0.2, 0.2), Parts(0.6), Parts(0.4), Parts(0.6), 1));
+            Assert.False(MeshConvexDecomposition.JoinsParts(Parts(0.4), Parts(0.6), Parts(0.4, 5e-6), Parts(5e-6, 0.6), 1)); // without the films of the cut at the plane
+        }
+
         // A block with three cavities, a loose block in one of them, and a cavity in that block. The second cavity of a solid used to throw.
         [Theory]
         [InlineData(false)]

@@ -35,6 +35,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [EndToEndBoolean](EndToEndBoolean/README.md) | Random Thingi10K pairs as they are in the file, defective ones included: import, repair, boolean, judged by libigl's winding number; ours vs. Manifold and MeshFix + Manifold |
 | [OpenScadComparison](OpenScadComparison/README.md) | clean-room `.csg` evaluator (`ExactMeshBoolean`, `ConvexHull3`) and black-box OpenSCAD (Manifold/CGAL) comparison with identical leaf tessellation |
 | [BooleanInputOrder](BooleanInputOrder/README.md) | `ExactMeshBoolean` and `SolidBooleanPipeline` under reorderings of the input triangles and vertex ids, stage by stage, on procedural near-coincident plates |
+| [BooleanBreeder](BooleanBreeder/README.md) | evolutionary search (MAP-Elites) for wrong results of `ExactMeshBoolean` and its rounding repair, against random scenes and the generators of the tests (#3569) |
 | [BooleanVolumeGradient](BooleanVolumeGradient/README.md) | `BooleanVolumeGradient`: its cost against the boolean, `RetainClassification`, and the default path before / after the change |
 | [Boolean30Prestudy](Boolean30Prestudy/README.md) | Stage profiling and measurement probes for Exact Boolean 3.0 |
 | [ExactHotspotsStudy](ExactHotspotsStudy/README.md) | Research probes of docs/research/EXACT_HOTSPOTS_STUDY_2026-11.md: the exact `orient3d` stage histogram, the repetition of the rounding repair's tri-tri tests, and a pair-cache spike (temporary library patch, not committed) |
@@ -95,6 +96,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [Meshing2Benchmark](Meshing2Benchmark/README.md) | Acceptance gates, golden rows, and ALKIS/Herne corpora for `DelaunayMesh2` / `ConstrainedDelaunayMesh2` / `QualityMesh2` |
 | [SnapRoundingIncrementalBenchmark](SnapRoundingIncrementalBenchmark/README.md) | Procedural before/after wall-time and allocation benchmark for `SnapRounding2` incremental SRR rounds (`r >= 2`) and 1-step adjacency skip (#2852) |
 | [RealData2DBenchmark](RealData2DBenchmark/README.md) | Stratified Thingi10K 2D real-data harness (slices, silhouettes, offsets) and exact `BigInteger` oracles for `DelaunayMesh2`, `ConstrainedDelaunayMesh2`, `SnapRounding2`, and `Clipper2` |
+| [StraightSkeletonBenchmark](StraightSkeletonBenchmark/README.md) | `StraightSkeleton2d` and `PolygonRoofGenerator` (`FullRoof` and `Bevel`) on 200 Thingi10K plane sections judged independently by `StraightSkeletonJudge` (J1–J5, `2^k` bit-identity, right/refused/wrong breakdown, and time per vertex count) |
 | [OracleIndexPilot](OracleIndexPilot/README.md) | Certified STRtree spatial index performance for the independent 2D meshing oracle |
 | [HigherMathStudy](HigherMathStudy/README.md) | Research probes of docs/research/HIGHER_MATH_STUDY_2026-11.md: valuation identity on exact Boolean results, the BigInteger profile workload, triangle-soup orientation (Z2 synchronization vs the library) |
 | [Meshing2HardProblems](Meshing2HardProblems/README.md) | Research spike prototypes: reference small-angle refinement rules (HP 6) and a certifying checker against the 2D meshing oracle (HP 7) |

@@ -131,6 +131,22 @@ code. Each rule below removes one cause; `MeshConvexDecompositionReliabilityTest
     holds. Only this one plane per axis is measured. Without the second measure one of 41 real models was refused at `MaxHulls`; no
     generated shape shows that need, and a set of 240 had 661 hulls without it and 681 with it. The measure uses samples and the final
     check is certified, so a cut can count as enough here and its halves can still be cut again: a few notched shapes get more hulls.
+13. **A moved cut may not join parts.** A cut along a face is also tried a rounding step (`1e-6` of the diagonal) to either side, against films. The
+    score adds up the parts, so a cut that divided 14 bars on a plate (520644) lost to one moved into the plate, which left them joined by a film.
+    A moved cut now needs at least as many parts above `1e-5` of the volume on each side as the cut at the plane. One of 150 random models
+    (44950) gets 10 hulls instead of 23, 7 of which were films; one that ran out of budget (500101) is solved.
+14. **A film stays on its part, in a second run.** The corners of a slightly bent or tilted face lie further from its plane than the moved cuts of
+    rule 13 reach. The cut along the plane then takes off a film or a flat wedge below `1e-5` of the volume, and the rounded hulls of two such
+    films can overlap at the end (238618, refused as `CutFailed`). After a run that ends in `CutFailed` and left a film, a second run tries each
+    such cut once more just past the film, up to `0.01` of the diagonal, and takes it only if no film is left on either side and no parts are
+    joined. If the second run fails too, the result of the first one stays. In every run the rule would cost as much as it gives: of 989
+    generated shapes with bent faces 21 got fewer hulls, 12 more, and one was lost. On about 2,745 other such shapes 10 end in `CutFailed`,
+    and the second run solves 4 of them.
+15. **A second attempt at overlaps.** The overlap step cuts a piece along the facets of the other hull. Around a round pin each facet shaves the link
+    once more, and a snake with pin hinges (85152) needed 89 pieces. When the splits need more than `MaxHulls` pieces and the fallback of rule 5
+    fails too, the overlap step runs again from the state at the limit. It then also tries planes at the piece's own concave edges and takes
+    the cut that separates the hulls and leaves the least hull volume outside the pieces: 43 hulls. Used for every model such cuts gave
+    linked chains 46 % more hulls, so they stay a last attempt, and a solved model does not change.
 
 Cost: the parts and concavities of a probe piece are kept while its search runs, since the tree and the rollouts evaluate the same
 planes many times; the exact hull uses a plane filter ([CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) section 4) and its exact volume is
@@ -169,6 +185,9 @@ Two more runs with 150 unseen models each, bars fixed before (#3130). Every resu
 | Models with more hulls | 5 of 102 | 3 of 115 |
 
 
+Rules 14 and 15 on 150 further unseen models (#3130): 150 succeed (149 before), the refused one (574283) by rule 15 with 53 hulls. No model solved
+before changes. With `MaxHulls` 16 the same models give no change: 43 are refused before and after, and all of them need at least 17 hulls.
+
 Rule 11 comes from generated chains of two to four frames. Of 390 such chains and 100 with other limits, rules 1 to 10 refused 8 that rules 1 to 8
 solved, and 15 of the results had a hull below `1e-7` of the volume. With rule 11 none of 662 generated inputs is lost and one result has such a hull;
 of 515 further chains all succeed, without such hulls.
@@ -177,11 +196,15 @@ of 515 further chains all succeed, without such hulls.
 writing them back rounds each coordinate by up to 5e-10 m, more than the contact tolerance (`1e-8` of the diameter). A plate with a hole is refused at
 about half of the rotations with a size of 1 mm, at a third with 3 mm and at one in twenty with 30 mm; an L of 2 mm at one in twenty. Nearly all of
 these overlaps are at most half a unit in the last place of the coordinates. Move such parts to the origin first.
-A flat face whose corners lie at two heights a rounding step of the file apart (single precision, `1e-8` of the size) can leave a layer of that
-thickness, which later cuts split: 7 of the 23 hulls of one of 150 random models (44950). The result is valid, these hulls are not needed.
 The search can take thin strips off the edge first when none of its plans of three cuts solves the piece: the rule against slivers looks at
-solved plans only. One of the last 150 models (227616) gets 11 hulls that way, 4 before; the owner accepted this, a fix follows (#3130).
+solved plans only. One of the last 150 models (227616) gets 11 hulls that way, 4 before. Applying the rule to every plan gave that model 5 hulls,
+but of 300 random models 5 others got more hulls, 7 fewer, and one was no longer solved (#3130), so the rule stays as it is.
 A chain of 42 linked parts (one of 153 random Thingi10K models) needs about 190 hulls and is refused with the default `MaxHulls` of 64.
+Chain mail of 32 frames (90980) is refused for the same reason: it succeeds with `MaxHulls` 400 (331 hulls), but not with 256. A tank track of 48 links
+(91013) is refused with 256 too. The overlap step looks at one pair at a time, and each cut of a link makes new overlaps with its other neighbours:
+512 pieces still have about 80 overlapping pairs. Choosing the cut with the fewest overlaps over all neighbours did not solve it and lost 85152 (#3130).
+Two wheels with spokes (178226, 702414) are refused for another reason: the search finds 67 and 104 hulls with a larger limit, where cuts by hand
+suggest about 25 to 40 for the first. Cuts through the axis at fixed angles helped or hurt depending on the number of angles (#3130).
 
 ---
 

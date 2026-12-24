@@ -41,7 +41,7 @@ namespace gs
         /// <summary> remesh mesh m in place </summary>
         public RemesherPro(DMesh3 m) : base(m)
         {
-            SeparateSweeps = false;         // (as before #2229: not measured with it)
+            SeparateSweeps = KeepNarrowGaps = false;         // (as before #2229: not measured with it)
         }
 
 
@@ -416,6 +416,12 @@ namespace gs
             if (has_non_finite_vertices())
                 return;
 
+            while (remesh_iteration()) { }      // (RejectInvertingPasses: again without the parts that it turned inside out)
+        }
+
+        // one attempt of RemeshIteration; true: it was undone and has to be repeated
+        bool remesh_iteration()
+        {
             begin_pass();
             object inversionGuard = begin_inversion_guard();
 
@@ -443,7 +449,7 @@ namespace gs
             int processedLastPass = 0;
             foreach (int cur_eid in edgesItr) {
                 if (Cancelled())
-                    return;
+                    return false;
 
                 if (mesh.IsEdge(cur_eid)) {
                     Index2i ev = mesh.GetEdgeV(cur_eid);
@@ -479,7 +485,7 @@ namespace gs
             //System.Console.WriteLine("   flips {0}  splits {1}  collapses {2}", flips, splits, collapes);
 
             if (Cancelled())
-                return;
+                return false;
 
             beforeSmoothing = null;
             begin_smooth();
@@ -490,7 +496,7 @@ namespace gs
             end_smooth();
 
             if (Cancelled())
-                return;
+                return false;
 
             begin_project();
             if (ProjectionTarget != null && ProjectionMode == TargetProjectionMode.AfterRefinement) {
@@ -508,6 +514,7 @@ namespace gs
 
             end_inversion_guard(inversionGuard);
             end_pass();
+            return repeatPass;
         }
 
 

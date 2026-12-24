@@ -343,16 +343,25 @@ namespace geometry3Sharp.Tests
             Assert.True(with * 3 < without, $"the join with hubs did {with} against {without}");
         }
 
-        // a fan of 20000 triangles around one hub (200 million pairs; the all-pairs loop takes about 4 s) is checked in a fraction of a
-        // second (the mesh itself takes longer to build: DMesh3 appends to a hub in time proportional to its degree)
-        [Fact]
-        public void FanOf20kTriangles_IsCheckedInAFractionOfASecond()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+MeshRepairMetricsStarTests.`) still select them
+        public class WallClock
         {
-            Matrix3d r = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37);
-            DMesh3 fan = Fan(20000, 0, r, false);
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            Assert.False(MeshRepairMetrics.HasSelfIntersections(fan));
-            Assert.True(sw.ElapsedMilliseconds < 3000, "the check took " + sw.ElapsedMilliseconds + " ms");
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class MeshRepairMetricsStarTests
+            {
+                // a fan of 20000 triangles around one hub (200 million pairs; the all-pairs loop takes about 4 s) is checked in a fraction of a
+                // second (the mesh itself takes longer to build: DMesh3 appends to a hub in time proportional to its degree)
+                [Fact]
+                public void FanOf20kTriangles_IsCheckedInAFractionOfASecond()
+                {
+                    Matrix3d r = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37);
+                    DMesh3 fan = Fan(20000, 0, r, false);
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    Assert.False(MeshRepairMetrics.HasSelfIntersections(fan));
+                    Assert.True(sw.ElapsedMilliseconds < 3000, "the check took " + sw.ElapsedMilliseconds + " ms");
+                }
+            }
         }
 
         // a star that the prefilter gives up on: 100 nested cones with the same apex and the same azimuths (every triangle has the

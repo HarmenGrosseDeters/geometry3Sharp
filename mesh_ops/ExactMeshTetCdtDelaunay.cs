@@ -21,11 +21,12 @@ namespace gs
         readonly List<int[]> list = new List<int[]>(); readonly Dictionary<int[], int> place = new Dictionary<int[], int>();
         readonly Dictionary<(int, int, int), int[][]> adjacent = new Dictionary<(int, int, int), int[][]>();
         readonly Dictionary<(int, int), int> edges = new Dictionary<(int, int), int>();
-        int[] last;
+        int[] last; readonly Action<long> visited;
 
-        /// <summary> the points (integers) in the given order; point i of the list is Points[i + Far] </summary>
-        public TetCdtDelaunay(IReadOnlyList<TetCdtPoint> pts, bool reversed)
+        /// <summary> the points (integers) in the given order; point i of the list is Points[i + Far]. visited: told the number of cells an insertion looks at, may throw </summary>
+        public TetCdtDelaunay(IReadOnlyList<TetCdtPoint> pts, bool reversed, Action<long> visited = null)
         {
+            this.visited = visited;
             BigInteger lo = pts[0].P.X, hi = lo;
             foreach (TetCdtPoint p in pts) for (int k = 0; k < 3; ++k) { if (p.P[k] < lo) lo = p.P[k]; if (p.P[k] > hi) hi = p.P[k]; }
             BigInteger span = BigInteger.Max(1, hi - lo) * 1000000, c = BigInteger.Divide(lo + hi, 2);
@@ -91,7 +92,7 @@ namespace gs
         {
             int[] c = last;
             for (int step = 0, max = place.Count + 8; step < max && c != null; ++step) {
-                int[] next = null; bool outside = false;
+                int[] next = null; bool outside = false; visited?.Invoke(1);
                 for (int i = 0; i < 4 && !outside; ++i) {
                     var f = key_opposite(c, i);
                     int sp = TetCdtPoint.Orient(Points[f.Item1], Points[f.Item2], Points[f.Item3], Points[p]);
@@ -101,6 +102,7 @@ namespace gs
                 if (!outside) { if (in_sphere(c, p)) return c; break; }
                 c = next;
             }
+            visited?.Invoke(place.Count);
             foreach (int[] t in list) if (t != null && in_sphere(t, p)) return t;
             throw new TetCdtException(TetCdtFailure.Internal, "a point outside the far tetrahedron or a repeated point");
         }
@@ -118,6 +120,7 @@ namespace gs
                     if (in_sphere(n, p)) { cavity.Add(n); queue.Enqueue(n); } else outside.Add(n);
                 }
             }
+            visited?.Invoke(cavity.Count + outside.Count);
             // the cavity's border in the order of the cell list, so the new cells do not depend on the search order
             var count = new Dictionary<(int, int, int), int>(); var order = new List<(int, int, int)>();
             foreach (int[] c in cavity.OrderBy(c => place[c])) {

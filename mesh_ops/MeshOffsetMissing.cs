@@ -33,16 +33,25 @@ namespace gs
         public int MissingPoints { get; private set; }
         /// <summary> with CheckMissingSurface: largest distance of such a point from Result, in mesh units, if above the band tolerance, else 0 </summary>
         public double MissingDistance { get; private set; }
-        /// <summary> with CheckMissingSurface: proven, every point of the offset surface is within MissingBound of Result, in mesh units (parts thinner than about 0.02 cells left out); infinite if not checked </summary>
+        /// <summary> with CheckMissingSurface: proven, every point of the offset surface is within MissingBound of Result, in mesh units (left out: the end of a part where it is thinner than about 0.02 cells, up to a cell long, see MissingThinDistance); infinite if not checked </summary>
         public double MissingBound { get; private set; } = double.PositiveInfinity;
-        /// <summary> with CheckMissingSurface: MissingBound is within the band tolerance, so no part of the offset surface is missing in Result </summary>
+        /// <summary> with CheckMissingSurface: MissingBound is within the band tolerance, so no part of the offset surface is missing in Result (except as MissingThinPoints says) </summary>
         public bool SurfaceComplete { get; private set; }
+        /// <summary> with CheckMissingSurface: points of parts (or gaps) of the offset thinner than about 0.02 cells that are farther than the band tolerance from Result, some per
+        /// cell, not counted in MissingPoints. No refinement finds such a part, only a much smaller cell. Mostly it is the last bit of the tip of a wedge, up to a cell long,
+        /// and SurfaceComplete stays true. A part that is farther than that (MissingThinDistance), such as a thin sheet, makes it false. Parts thinner than 0.0001 cells
+        /// count as no part: a wall of exactly 2 |Distance| leaves a sheet without volume </summary>
+        public int MissingThinPoints { get; private set; }
+        /// <summary> with CheckMissingSurface: largest distance of the MissingThinPoints from Result, in mesh units (0: none). MissingBound holds for these parts too if it is more than a cell above the band tolerance </summary>
+        public double MissingThinDistance { get; private set; }
         internal int OpenPatches { get; private set; }
         /// <summary> with RefineMissingSurface: how many times finer than UsedCellSize the cells around the missing surface are in Result (1: not refined, up to 64) </summary>
         public int MissingRefineFactor { get; private set; } = 1;
 
         // a part (or gap) counts from this depth on (in cells): a wall of exactly 2 |d| leaves a sheet without volume, which no solid can have
         const double MissingMinDepth = 0.02;
+        // a thinner part is not refined for, but it is reported (MissingThinPoints), from this depth on (in cells): below it is the rounding of the input's coordinates
+        const double ThinMinDepth = 1e-4;
         // the smallest patch (in cells), below half that depth so that a sheet without volume is proven empty; and that of a patch nearer to the result than the
         // tolerance, which smaller ones can still prove
         const double MissingMinRadius = 1.0 / 128, NearMinRadius = MissingMinRadius / 8;
@@ -67,6 +76,7 @@ namespace gs
             public double Largest, Bound;       // the largest distance of a point known to be missing; every point of the offset surface is within Bound of the result
             public List<Vector3d> Open = new List<Vector3d>();
             public long Patches;
+            public List<ThinPatch> Thin = new List<ThinPatch>();        // points of parts thinner than MissingMinDepth that are not in this result
             // a lower bound, or (the farthest part still missing) about the same with fewer patches left
             public bool BetterThan(Cover o, double h)
             {
@@ -74,6 +84,12 @@ namespace gs
                 return Math.Abs(less) > 0.01 * h ? less > 0 : Missing.Count + Open.Count < o.Missing.Count + o.Open.Count;
             }
         }
+
+        internal struct ThinPatch { public Vector3d At; public double Radius; }
+
+        // what is known of a patch from the larger one that it is a piece of
+        [Flags]
+        internal enum Known { Nothing = 0, Side = 1, Thin = 2 }      // Side: its side of the input is the asked one; Thin: no part of depth step is behind it
 
         internal sealed class PatchSearch
         {
@@ -84,23 +100,28 @@ namespace gs
             public double Largest, Bound;
             public readonly List<Vector3d> Open = new List<Vector3d>();
             public long Patches;
+            public readonly List<ThinPatch> Thin = new List<ThinPatch>();
+            long thinPatches;
             public Func<Vector3d, bool> Nearby;      // (if set: only the patches there are searched, the others are known to be covered)
             public bool Cancelled;
             readonly long limit;
+            public long ThinLimit;                   // patches of thin_open; what is not decided then counts as missing
             readonly Func<bool> cancelF;
 
             public PatchSearch(DMeshAABBTree3 input, DMeshAABBTree3 result, double d, double h, double tol, long limit, Func<bool> cancelF)
             {
-                this.limit = limit; this.cancelF = cancelF;
+                this.limit = ThinLimit = limit; this.cancelF = cancelF;
                 this.input = input; this.result = result; this.d = d; this.h = h; this.tol = tol;
                 ad = Math.Abs(d); step = MissingMinDepth * h; slack = 1e-11 * (1 + ad); side = d < 0; Bound = tol;
             }
 
-            // the ball of radius size + error at y = p + ad n; onPatch: p is a point of the element; sided: the ball lies in one tested before. true: split
+            // the ball of radius size + error at y = p + ad n; onPatch: p is a point of the element; known: from the ball it lies in, tested before. true: split
             // (splitting makes only size smaller: the stops are for size, the bounds for the whole radius)
-            bool open(Vector3d p, Vector3d n, double size, double error, bool onPatch, ref bool sided)
+            bool open(Vector3d p, Vector3d n, double size, double error, bool onPatch, ref Known known)
             {
                 if (Cancelled) return false;
+                if ((known & Known.Thin) != 0) return thin_open(p, n, size, error, onPatch, ref known);
+                bool sided = (known & Known.Side) != 0;
                 Vector3d y = p + ad * n;
                 if (Nearby != null && !sided && !Nearby(y)) return false;
                 if ((++Patches & 1023) == 0 && cancelF()) { Cancelled = true; return false; }
@@ -109,30 +130,32 @@ namespace gs
                 if (r < tol && result.FindNearestTriangle(y, tol - r) != DMesh3.InvalidID) return false;
                 double deep = ad + 0.5 * step, r2 = r * (1 + step / ad);
                 Vector3d y2 = p + (ad + step) * n;
-                if (deep > r2 && input.FindNearestTriangle(y2, deep - r2) != DMesh3.InvalidID) return false;
+                // (no part of that depth. A thinner one can be there only for r < 1.5 step: a large face shows it to all_near below on a much larger patch, a small one starts here)
+                if (deep > r2 && input.FindNearestTriangle(y2, deep - r2) != DMesh3.InvalidID)
+                    return r < 1.5 * step && thin_open(p, n, size, error, onPatch, ref known);
                 // (also over a face the point can be on the other side: where a part touches or comes very near this one, inside that part)
                 // (that the input is not nearer to y2 than deep - r2 leaves the ball of a patch below a quarter of |d| free of it: its parts are on the side of its centre)
                 if (!sided && r < 0.25 * ad) {
                     if (input.IsInside(y) != side) return false;
-                    sided = true;
+                    sided = true; known |= Known.Side;
                 }
                 bool last = size <= (capped ? CappedMinRadius * h : Math.Min(MissingMinRadius * h, tol / 16));
                 // the whole patch is too near to one triangle: y2 (no depth behind the offset surface), or y (nothing of it is on that surface)
                 int at2 = input.FindNearestTriangle(y2, deep);
-                if (at2 != DMesh3.InvalidID && all_near(at2, step, deep, error)) return false;
+                if (at2 != DMesh3.InvalidID && all_near(at2, step, deep, error)) return thin_open(p, n, size, error, onPatch, ref known);
                 int at = input.FindNearestTriangle(y, ad * (1 - 1e-9));
                 if (at != DMesh3.InvalidID && all_near(at, 0, ad, error)) return false;
-                bool known = onPatch && sided && at == DMesh3.InvalidID && at2 == DMesh3.InvalidID;
+                bool real = onPatch && sided && at == DMesh3.InvalidID && at2 == DMesh3.InvalidID;
                 // (small and beside a larger gap: what it is changes neither the bound nor the answer)
-                bool settled = !known && !last && size <= h / 16 && Largest > 0;
-                if (!known && !last && !settled) return true;
+                bool settled = !real && !last && size <= h / 16 && Largest > 0;
+                if (!real && !last && !settled) return true;
                 double sq;
                 result.FindNearestTriangle(y, out sq);
                 double away = Math.Sqrt(sq);
                 if (settled && away + r > Largest) return true;
                 // (nearer than the tolerance, but not by r: smaller patches can still prove it)
                 if (last && !capped && away < tol && size > NearMinRadius * h) return true;
-                if (known && away > tol * (1 + 1e-9)) {
+                if (real && away > tol * (1 + 1e-9)) {
                     // (the rest of a large patch may be farther or nearer: it is split down to half a cell first, so that a missing part has about one point per cell)
                     if (size > 0.75 * h) return true;
                     Missing.Add(y); Largest = Math.Max(Largest, away); Bound = Math.Max(Bound, away + r);
@@ -142,6 +165,37 @@ namespace gs
                 if (Open.Count < KeptOpen || y.DistanceSquared(Open[Open.Count - 1]) > 0.0625 * h * h) Open.Add(y);
                 Bound = Math.Max(Bound, away + r);
                 return false;
+            }
+
+            // A patch without a part of depth step behind it. A thinner part is no reason to refine the cells (it has no node in them either), but it is offset surface, and it is
+            // reported where it is not in the result (a sheet of 4 m and 0.004 cells went unseen, #2623). A sheet without volume (ThinMinDepth) is none
+            bool thin_open(Vector3d p, Vector3d n, double size, double error, bool onPatch, ref Known known)
+            {
+                known |= Known.Thin;
+                Vector3d y = p + ad * n;
+                double r = size + error + slack, tiny = ThinMinDepth * h;
+                double sq;
+                if (input.FindNearestTriangle(y, out sq, ad) != DMesh3.InvalidID && Math.Sqrt(sq) < ad - r) return false;
+                if (r < tol && result.FindNearestTriangle(y, tol - r) != DMesh3.InvalidID) return false;
+                if ((++thinPatches & 1023) == 0 && cancelF()) { Cancelled = true; return false; }
+                int at = input.FindNearestTriangle(y, ad * (1 - 1e-9));
+                if (at != DMesh3.InvalidID && all_near(at, 0, ad, error)) return false;
+                int behind = input.FindNearestTriangle(p + (ad + tiny) * n, ad + 0.5 * tiny);
+                if (behind != DMesh3.InvalidID && all_near(behind, tiny, ad + 0.5 * tiny, error)) return false;
+                bool last = size <= MissingMinRadius * h, capped = thinPatches > ThinLimit;
+                if (capped || (onPatch && at == DMesh3.InvalidID && behind == DMesh3.InvalidID && (last || size <= 0.75 * h))) {
+                    // (y is no nearer to the input than ad - r, so the ball is free of it: as in open)
+                    if ((known & Known.Side) == 0 && r < 0.25 * ad) {
+                        if (input.IsInside(y) != side) return false;
+                        known |= Known.Side;
+                    }
+                    // (out of work: a patch that is not decided counts as missing where it is far from the result)
+                    if (capped || (known & Known.Side) != 0) {
+                        result.FindNearestTriangle(y, out sq);
+                        if (Math.Sqrt(sq) > tol * (1 + 1e-9)) { Thin.Add(new ThinPatch { At = y, Radius = r }); return false; }
+                    }
+                }
+                return !last && !capped;       // (the last: narrower than about a 32nd of a cell)
             }
 
             // The patch in work: the points of the input under its corners, the directions there, and how far it bulges out of the hull of the corners at |d|.
@@ -161,7 +215,7 @@ namespace gs
             }
 
             // the triangle a b c with ab its longest side; u, v: the axes along ab and to c; the rectangle x0 .. x1, y0 .. y1 in them
-            public void Face(Vector3d a, Vector3d u, Vector3d v, Vector3d n, double lab, double foot, double height, double x0, double x1, double y0, double y1, double error, bool sided = false)
+            public void Face(Vector3d a, Vector3d u, Vector3d v, Vector3d n, double lab, double foot, double height, double x0, double x1, double y0, double y1, double error, Known known = Known.Nothing)
             {
                 // the triangle is widest at the rectangle's lower side
                 double w0 = y0 / height, left = w0 * foot, right = lab - w0 * (lab - foot);
@@ -172,26 +226,26 @@ namespace gs
                 bool on = x >= wx * foot && x <= lab - wx * (lab - foot);
                 double dx = x1 - x0, dy = y1 - y0;
                 corners(a + x0 * u + y0 * v, a + x1 * u + y0 * v, a + x0 * u + y1 * v, a + x1 * u + y1 * v, n, n, n, n, 0);
-                if (!open(a + x * u + y * v, n, 0.5 * Math.Sqrt(dx * dx + dy * dy), error, on, ref sided)) return;
-                if (dx >= 2 * dy) { Face(a, u, v, n, lab, foot, height, x0, x, y0, y1, error, sided); Face(a, u, v, n, lab, foot, height, x, x1, y0, y1, error, sided); return; }
-                if (dy >= 2 * dx) { Face(a, u, v, n, lab, foot, height, x0, x1, y0, y, error, sided); Face(a, u, v, n, lab, foot, height, x0, x1, y, y1, error, sided); return; }
-                Face(a, u, v, n, lab, foot, height, x0, x, y0, y, error, sided); Face(a, u, v, n, lab, foot, height, x, x1, y0, y, error, sided);
-                Face(a, u, v, n, lab, foot, height, x0, x, y, y1, error, sided); Face(a, u, v, n, lab, foot, height, x, x1, y, y1, error, sided);
+                if (!open(a + x * u + y * v, n, 0.5 * Math.Sqrt(dx * dx + dy * dy), error, on, ref known)) return;
+                if (dx >= 2 * dy) { Face(a, u, v, n, lab, foot, height, x0, x, y0, y1, error, known); Face(a, u, v, n, lab, foot, height, x, x1, y0, y1, error, known); return; }
+                if (dy >= 2 * dx) { Face(a, u, v, n, lab, foot, height, x0, x1, y0, y, error, known); Face(a, u, v, n, lab, foot, height, x0, x1, y, y1, error, known); return; }
+                Face(a, u, v, n, lab, foot, height, x0, x, y0, y, error, known); Face(a, u, v, n, lab, foot, height, x, x1, y0, y, error, known);
+                Face(a, u, v, n, lab, foot, height, x0, x, y, y1, error, known); Face(a, u, v, n, lab, foot, height, x, x1, y, y1, error, known);
             }
 
             // the arc from n towards b (both unit, normal to the edge), t0 .. t1 in angle, along the edge a + s e, s0 .. s1
-            public void Edge(Vector3d a, Vector3d e, Vector3d n, Vector3d b, double s0, double s1, double t0, double t1, double error, bool sided = false)
+            public void Edge(Vector3d a, Vector3d e, Vector3d n, Vector3d b, double s0, double s1, double t0, double t1, double error, Known known = Known.Nothing)
             {
                 double s = 0.5 * (s0 + s1), t = 0.5 * (t0 + t1), ds = s1 - s0, dt = ad * (t1 - t0);
                 Vector3d p0 = a + s0 * e, p1 = a + s1 * e, d0 = Math.Cos(t0) * n + Math.Sin(t0) * b, d1 = Math.Cos(t1) * n + Math.Sin(t1) * b;
                 corners(p0, p1, p0, p1, d0, d0, d1, d1, arc_bulge(ad, t1 - t0));
-                if (!open(a + s * e, Math.Cos(t) * n + Math.Sin(t) * b, 0.5 * Math.Sqrt(ds * ds + dt * dt), error, true, ref sided)) return;
-                if (ds >= dt) { Edge(a, e, n, b, s0, s, t0, t1, error, sided); Edge(a, e, n, b, s, s1, t0, t1, error, sided); }
-                else { Edge(a, e, n, b, s0, s1, t0, t, error, sided); Edge(a, e, n, b, s0, s1, t, t1, error, sided); }
+                if (!open(a + s * e, Math.Cos(t) * n + Math.Sin(t) * b, 0.5 * Math.Sqrt(ds * ds + dt * dt), error, true, ref known)) return;
+                if (ds >= dt) { Edge(a, e, n, b, s0, s, t0, t1, error, known); Edge(a, e, n, b, s, s1, t0, t1, error, known); }
+                else { Edge(a, e, n, b, s0, s1, t0, t, error, known); Edge(a, e, n, b, s0, s1, t, t1, error, known); }
             }
 
             // the spherical triangle p q r of the directions at vertex c; spokes: the unit directions of its edges. v is nearest only for directions with no positive part along a spoke
-            public void Vertex(Vector3d c, List<Vector3d> spokes, Vector3d p, Vector3d q, Vector3d r, bool sided = false)
+            public void Vertex(Vector3d c, List<Vector3d> spokes, Vector3d p, Vector3d q, Vector3d r, Known known = Known.Nothing)
             {
                 Vector3d m = (p + q + r).Normalized;
                 double radius = Math.Sqrt(Math.Max(m.DistanceSquared(p), Math.Max(m.DistanceSquared(q), m.DistanceSquared(r))));   // (of a spherical triangle smaller than an octant, in chords: its corners are its farthest points)
@@ -203,10 +257,10 @@ namespace gs
                 }
                 if (ad * radius <= 1.5 * tol || ad * radius <= h) {
                     corners(c, c, c, c, p, q, r, r, cap_bulge(ad, radius));
-                    if (!open(c, m, ad * radius, 0, on, ref sided)) return;
+                    if (!open(c, m, ad * radius, 0, on, ref known)) return;
                 }
                 Vector3d pq = (p + q).Normalized, qr = (q + r).Normalized, rp = (r + p).Normalized;
-                Vertex(c, spokes, p, pq, rp, sided); Vertex(c, spokes, pq, q, qr, sided); Vertex(c, spokes, rp, qr, r, sided); Vertex(c, spokes, pq, qr, rp, sided);
+                Vertex(c, spokes, p, pq, rp, known); Vertex(c, spokes, pq, q, qr, known); Vertex(c, spokes, rp, qr, r, known); Vertex(c, spokes, pq, qr, rp, known);
             }
         }
 
@@ -245,7 +299,7 @@ namespace gs
         static double face_error(double error, double ad, double longest) { return 3 * error * (ad + 2 * longest) + 1e-15 * longest + 1e-14 * ad; }
         const double NeedleError = 1.0 / 2048;      // (in cells: small against the smallest patch)
 
-        internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, Func<Vector3d, bool> nearby = null, double block = 512)
+        internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, Func<Vector3d, bool> nearby = null, double block = 512, long thinLimit = -1)
         {
             double ad = Math.Abs(d), sign = d < 0 ? -1 : 1;
             var resultTree = new DMeshAABBTree3(result, true);
@@ -276,6 +330,7 @@ namespace gs
             Action<int> one = (blk) => {
                 if (cancelF()) return;
                 var s = new PatchSearch(tree, resultTree, d, h, tol, limit, cancelF) { Nearby = nearby };
+                if (thinLimit >= 0) s.ThinLimit = thinLimit;
                 for (int k = starts[blk]; k < starts[blk + 1]; ++k) {
                     PatchRows w = items[k];
                     if (w.Element < nt) cover_face(input, tids[w.Element], sign, ad, h, w.From, w.To, s);
@@ -290,9 +345,29 @@ namespace gs
             foreach (PatchSearch s in done) {
                 if (s == null) { all.Bound = double.PositiveInfinity; continue; }      // (cancelled)
                 all.Missing.AddRange(s.Missing); all.Largest = Math.Max(all.Largest, s.Largest); all.Bound = Math.Max(all.Bound, s.Bound);
-                all.Open.AddRange(s.Open); all.Patches += s.Patches;
+                all.Open.AddRange(s.Open); all.Patches += s.Patches; all.Thin.AddRange(s.Thin);
             }
             return all;
+        }
+
+        // those of the points that are farther than tol from the result (a refined one can hold more of the surface than the one they were found with); largest: how far.
+        // bound: raised if one is more than a cell farther, so it is not only the end of a tip
+        static int thin_missing(List<ThinPatch> thin, DMesh3 result, double tol, double h, out double largest, ref double bound)
+        {
+            largest = 0;
+            if (thin.Count == 0) return 0;
+            var tree = new DMeshAABBTree3(result, true);
+            int n = 0;
+            double reach = 0;
+            foreach (ThinPatch t in thin) {
+                double sq;
+                tree.FindNearestTriangle(t.At, out sq);
+                double away = Math.Sqrt(sq);
+                if (!(away > tol * (1 + 1e-9))) continue;
+                n++; largest = Math.Max(largest, away); reach = Math.Max(reach, away + t.Radius);
+            }
+            if (largest > tol + h) bound = Math.Max(bound, reach);
+            return n;
         }
 
         struct PatchRows { public int Element; public double From, To; }

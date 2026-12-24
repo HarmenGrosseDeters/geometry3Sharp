@@ -32,7 +32,8 @@ public static class LostVolume
         public string Verdict => TooMuch ? "hollow" : Unclear ? "unclear" : "kept";
     }
 
-    public static Result Measure(DMesh3 input, DMesh3 skin)
+    /// <summary>verdictOnly: it stops as soon as more points could not change the verdict (six standard deviations), which was 3 to 13 times faster on 7 of 9 web models. The shares are rougher then, and ByRays is not measured.</summary>
+    public static Result Measure(DMesh3 input, DMesh3 skin, bool verdictOnly = false)
     {
         DMesh3 welded = VisibleSurface.Weld(input);
         new MeshRepairOrientation(welded).OrientComponents();
@@ -77,9 +78,10 @@ public static class LostVolume
                 else if (rays >= MinHits || w >= Solid && rays >= SomeHits) Interlocked.Increment(ref possible);
                 else if (w >= 0.5 && rays >= FewHits) Interlocked.Increment(ref open);
             });
+            if (verdictOnly && IsSure(lost, possible, solid, points * own / box.Volume)) break;
         }
         long rayInside = 0, rayLost = 0;
-        Vector3d[] few = Points(box, (int)Math.Cbrt(RayPoints), seed: 99);
+        Vector3d[] few = verdictOnly ? [] : Points(box, (int)Math.Cbrt(RayPoints), seed: 99);
         Parallel.For(0, few.Length, i =>
         {
             if (Hits(few[i], MinHits) < MinHits) return;
@@ -88,6 +90,20 @@ public static class LostVolume
         });
         double each = box.Volume / points;
         return new Result(Share(lost, solid), lost * each / own, Share(lost + possible, solid + possible), (lost + possible) * each / own, solid * each / own, Share(rayLost, rayInside), (int)solid, open * each / own);
+    }
+
+    // ofPart: how many of the points a part of that volume has
+    internal static bool IsSure(long lost, long possible, long solid, double ofPart)
+    {
+        // 1: surely more than MaxLost of all, -1: surely less, 0: open
+        static int Side(long count, double all)
+        {
+            double limit = MaxLost * all, spread = 6 * Math.Sqrt(limit);
+            return count > limit + spread ? 1 : count < limit - spread ? -1 : 0;
+        }
+        static int Both(int a, int b) => a < 0 || b < 0 ? -1 : Math.Min(a, b);
+        int hollow = Both(Side(lost, solid), Side(lost, ofPart)), unclear = Both(Side(lost + possible, solid + possible), Side(lost + possible, ofPart));
+        return hollow > 0 || hollow < 0 && unclear != 0;
     }
 
     // Every piece outward, but a closed piece inside a closed one of the opposite direction is a hollow space of the file and stays inward.
@@ -144,7 +160,7 @@ public static class LostVolume
         return tree;
     }
 
-    private static Vector3d[] Points(AxisAlignedBox3d box, int side, int seed)
+    internal static Vector3d[] Points(AxisAlignedBox3d box, int side, int seed)
     {
         var rnd = new Random(seed);
         var at = new Vector3d[side * side * side];

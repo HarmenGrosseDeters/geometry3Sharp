@@ -244,6 +244,31 @@ namespace geometry3Sharp.Tests
             AssertRight(again, 128);
         }
 
+        // the option RepairLostSurface beside the two readings: the boxes need the full one, and the block beside them loses its sheet in both. The attempts run on the reading that was taken, and
+        // the caller's settings are still set after Apply()
+        [Fact]
+        public void WithRepairLostSurface_TheSheetComesBack_AndTheOptionStaysOn()
+        {
+            DMesh3 block = MeshRobustRepairLostSurfaceTests.BlockWithSheet();
+            MeshTransforms.Scale(block, 4.5);         // (more surface than the face at which the boxes touch, which reads as buried in every result)
+            MeshTransforms.Translate(block, 8 * Vector3d.AxisY);
+            DMesh3 input = Joined(Soup(TouchingBoxes(), 0, turned: t => t % 5 == 0), block);
+            var without = new MeshRobustRepair(new DMesh3(input)) { MarkLostSurface = true, WrapRelativeAlpha = 80, WrapRelativeOffset = 1200 };
+            Assert.True(without.Apply(), without.ResultReason);
+            Assert.True(without.UsedFullReading);
+            Assert.NotEqual(MeshRobustRepair.Losses.None, without.ResultLosses);
+            var r = new MeshRobustRepair(new DMesh3(input)) { RepairLostSurface = true, MeasureAddedSurface = true, WrapRelativeAlpha = 80, WrapRelativeOffset = 1200 };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.True(r.RepairLostSurface);
+            Assert.True(r.MeasureAddedSurface);
+            Assert.False(double.IsNaN(r.AddedSurfaceShare));
+            Assert.NotEqual(MeshRobustRepair.LostSurfaceAttempts.None, r.LostSurfaceAttempt);
+            Assert.Equal(r.LostSurfaceAttempt == MeshRobustRepair.LostSurfaceAttempts.WithoutVolumeCheck, r.UsedFullReading);
+            Assert.True(r.LostSurfaceShare <= 0.5 * without.LostSurfaceShare, r.LostSurfaceShare + " of " + without.LostSurfaceShare);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            Assert.True(Invariance.Volume(r.Mesh) > 0.99 * Invariance.Volume(without.Mesh));
+        }
+
         // cancelled in the first reading, between them, in the second: false, whatever was there before
         [Fact]
         public void Cancelled_AtAnyCall_IsFalse()

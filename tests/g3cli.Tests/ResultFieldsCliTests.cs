@@ -436,6 +436,8 @@ namespace g3cli.Tests
             Assert.Equal(1, (int)r["hollow_spaces_filled"]);
             Assert.Equal(0, (int)r["thin_hollow_spaces_filled"]);
             Assert.Equal(0, (int)r["unclear_shells_filled"]);
+            Assert.Equal(0, (int)r["lost_parts_put_back"]);
+            Assert.False((bool)r["solidify_resolved"]);
             Assert.False((bool)r["hollow_spaces_put_back"]);
         }
 
@@ -455,6 +457,26 @@ namespace g3cli.Tests
             Assert.Equal(MeshRobustRepair.ThinShellWrap, S(r["result_reason"]));
         }
 
+        /// <summary> a bowl and a solid box: at the given alpha the wrap is a skin around both, refused. With the option it is tried with a larger alpha, which keeps the solid </summary>
+        [Fact]
+        public void Repair_RefuseWrapMissingVolume_TriesALargerAlpha()
+        {
+            DMesh3 open = Bowl(), solid = TestMeshes.CubeMesh(Vector3d.Zero);
+            MeshTransforms.Scale(open, 6.0, 1.0, 1.0);
+            MeshTransforms.Scale(solid, 0.8);
+            MeshTransforms.Translate(solid, new Vector3d(0, 0, 4));
+            MeshEditor.Append(open, solid);
+            string input = Write("bowl_and_box.obj", open);
+            string[] options = { "--wrap-relative-alpha", "50", "--wrap-relative-offset", "500", "--solidify-resolution", "8", "--compact" };
+            var (exit, r) = Run(new[] { "repair", input, m.Path_("open_off.obj") }.Concat(options).ToArray());
+            Assert.Equal(ResultCodes.ExitCode("operation_failed"), exit);
+            Assert.Equal("thin_shell_wrap", S(r["result_code"]));
+            var (exit2, r2) = Run(new[] { "repair", input, m.Path_("open_on.obj"), "--refuse-wrap-missing-volume" }.Concat(options).ToArray());
+            Assert.Equal(0, exit2);
+            Assert.Equal("AlphaWrap", S(r2["result_path"]));
+            Assert.InRange((double)r2["wrap_missing_volume_share"], 0.001, 0.05);
+        }
+
         [Fact]
         public void Repair_EveryResultReasonOfMeshRobustRepair_HasACode()
         {
@@ -472,6 +494,7 @@ namespace g3cli.Tests
             Assert.Equal("solidify_too_coarse", S(Commands.ReasonCode(MeshRobustRepair.SolidifyTooCoarse)));
             Assert.Equal("solidify_too_coarse", S(Commands.ReasonCode(MeshRobustRepair.SolidifyTooCoarse + "; self-intersections")));
             Assert.Equal("wrap_part_not_kept", S(Commands.ReasonCode(MeshRobustRepair.WrapPartNotKept)));
+            Assert.Equal("wrap_missing_volume", S(Commands.ReasonCode(MeshRobustRepair.WrapMissingVolume)));
         }
 
         [Fact]

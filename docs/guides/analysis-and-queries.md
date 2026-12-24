@@ -70,7 +70,7 @@ bool found = tree.TryGetHeight(new Vector2d(10, 10), out double height, toleranc
 | Discrete vertex curvature | `gs.MeshCurvature` | Mean (`H`) and Gaussian (`K`) curvature per vertex (Meyer et al. 2003: mixed Voronoi areas, cotan normal, angle deficit); no NaN/Inf output | — |
 | Triangle quality & topology summary | `gs.TriangleQualityStatistics`, `gs.MeshTopologySummary` | Verdict quality percentiles (min/max angle, aspect ratio, scaled Jacobian, condition), genus, Euler characteristic, components | [FidelityMetricsExample.cs](../examples/FidelityMetricsExample.cs) |
 | Wall thickness | `gs.MeshWallThickness` | Per-vertex / per-triangle thickness via inward watertight ray, shape diameter function (SDF), or largest inscribed ball | [AnalysisBuildingBlocksExample.cs](../examples/AnalysisBuildingBlocksExample.cs) |
-| Geometric primitive fitting | `g3.PrimitiveFit3` | Fits plane, sphere, cylinder, or cone to 3D points (optional normals) via deterministic RANSAC + Levenberg-Marquardt | [AnalysisBuildingBlocksExample.cs](../examples/AnalysisBuildingBlocksExample.cs) |
+| Geometric primitive fitting | `g3.PrimitiveFit3` | Fits plane, sphere, cylinder, or cone to 3D points (optional normals) via deterministic RANSAC + Levenberg-Marquardt. Cylinders and cones run RANSAC twice and keep the closer shape; if the other one fits nearly as well, the `Success` has `Ambiguous` set and it in `Alternative` (often two shapes) | [AnalysisBuildingBlocksExample.cs](../examples/AnalysisBuildingBlocksExample.cs) |
 
 ### Notes on Key Metrics
 
@@ -89,6 +89,8 @@ bool found = tree.TryGetHeight(new Vector2d(10, 10), out double height, toleranc
 - **Namespace & classes:** `g3.ContinuousCollision`, `g3.ExactContinuousCollision`, `g3.MeshSweepCollision`
 - **Purpose:** Conservative (`ContinuousCollision`, supports `MinSeparation >= 0`) and exact-predicate (`ExactContinuousCollision`, zero false positives at `MinSeparation == 0`, exact algebraic `ExactCcdTime`) continuous collision queries for linearly moving triangles, edges, and meshes (`MeshSweepCollision.ExactCertification`).
 - **Example:** [BatchQueriesAndCcdExample.cs](../examples/BatchQueriesAndCcdExample.cs)
+- **Overlapping start (`MeshSweepCollision`):** surfaces that cross at `t = 0` are a `Collision` at time 0, decided exactly. `Contacts` lists the crossing edges as `SweepContactKind.EdgeTriangle`, in a self sweep too. A part wholly inside the other mesh's solid touches no surface: set `SolidParts = true` (closed, oriented meshes) to report it as `VertexInSolid`.
+- **First contact or all pairs:** the default (`CollectAll = false`) stops at the first contact and stays fast for motions of many times the mesh size. `CollectAll = true` returns every candidate pair of the whole step, and their number can grow with the product of the triangle counts. `SubSteps` applies to `CollectAll = true` only.
 - **Benchmark note:** On synthetic and sphere-sweep benchmarks (`benchmarks/CcdBenchmark`), `ExactCertification` removed `0` false positives at roughly `4-9x` the cost of conservative `ContinuousCollision`. On the real-data ToI sample `n-body-simulation/18ee` (41,036 EE queries vs `mma_bool`, independent review, 2026-12-20), conservative CCD had `1` false positive (`q7669`) and exact CCD had `0` FP / `0` FN (`177 ms` max; cost ratio not measured on `18ee`) — worth it only where a single false positive matters.
 - **Further reading:** [CCD.md](../design/CCD.md), [EXACT_CCD.md](../design/EXACT_CCD.md)
 

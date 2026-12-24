@@ -302,6 +302,7 @@ namespace g3
             var pts = new List<SurfacePathPoint>(); var fcs = new List<int>();
             foreach (int v in large) {
                 double most = xiV[v] > PathLimit * extent ? PathToNextVertex(v, pts, fcs) : double.PositiveInfinity, least = 0;
+                if (AbsorbCopies) most = Math.Min(most, upper[v] * (1 + 4 * Eps));        // (another window's bound can be smaller than that of the one whose value stayed)
                 foreach (int e in Mesh.VtxEdgesItr(v)) {        // (an edge is a path too: next to a needle the neighbour is close)
                     Index2i ev = Mesh.GetEdgeV(e); int u = ev.a == v ? ev.b : ev.a;
                     if (!(dist[u] <= maxDistU && dist[u] < double.PositiveInfinity)) continue;

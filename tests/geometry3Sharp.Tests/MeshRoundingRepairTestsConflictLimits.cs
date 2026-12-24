@@ -342,6 +342,7 @@ namespace geometry3Sharp.Tests
                 { "ExactMeshSweptVolume.Builder.cs", 2 },   // an unclean union is the failure of the call
                 { "MeshRobustRepairHollows.cs", 1 },        // an unclean cut is dropped, and the repair goes on with the result before it
                 { "SolidBooleanPipeline.Batch.cs", 2 },     // set after ConfigureBoolean
+                { "TetMeshFidelity.cs", 2 },                // only its volume is used; an unclean intersection gives NaN, and the wrap runs. The other is ExactMeshBoolean.Resolve with a cancel, a direct call too
             };
             var found = new SortedDictionary<string, int>(StringComparer.Ordinal);
             var off = new List<string>();
@@ -361,7 +362,7 @@ namespace geometry3Sharp.Tests
             }
             Assert.Equal(byDefault, found);
             off.Sort(StringComparer.Ordinal);
-            Assert.Equal(new[] { "ExactMeshMinkowskiSum.PatchSweep.cs", "MeshConvexDecomposition.Merge.cs", "MeshRobustRepair.cs", "MeshSheetExtension.cs" }, off);
+            Assert.Equal(new[] { "ExactMeshMinkowskiSum.PatchSweep.cs", "MeshConvexDecomposition.Merge.cs", "MeshRobustRepair.cs", "MeshRobustRepairCompletion.cs", "MeshSheetExtension.cs" }, off);
         }
 #endif
 
@@ -428,6 +429,27 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, op.ConflictRuns);
             Assert.False(cleanBefore);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
+        }
+
+        // a contact was left, not only degenerate triangles: the last run keeps the retry orders of the caller
+        [Fact]
+        public void MiteredOffset_AContactLeft_TheLastRunKeepsTheRetryOrders()
+        {
+            MeshMiteredOffset op = Offset(true);
+            op.SkipConflictRun = false;
+            op.RepairRetryOrders = 3;
+            var last = new HashSet<int>();
+            op.BooleanCreatedHook = b => { if (op.ConflictRuns > 0) last.Add(b.RoundingRetryOrders); };
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(new[] { 3 }, last);
+            // the next offset of the same instance has only a degenerate triangle left: what the one before left does not count
+            last.Clear();
+            op.Mesh = MeshMiteredOffsetDegenerateLeftTests.Block(22300);
+            op.Mode = MeshMiteredOffset.OffsetModes.Inward;
+            op.Distance = 0.005 * op.Mesh.CachedBounds.DiagonalLength;
+            op.BooleanCreatedHook = b => { if (op.ConflictRuns > 0) last.Add(b.RoundingRetryOrders); else b.RoundingRetryOrders = 0; };
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(new[] { 0 }, last);
         }
 
         [Fact]

@@ -487,7 +487,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = new DMesh3(big);
             MeshEditor.Append(input, small);
             double bigArea = MeshMeasurements.AreaT(big, big.TriangleIndices()), smallArea = MeshMeasurements.AreaT(small, small.TriangleIndices());
-            var r = new MeshRobustRepair(input) { RepairF = (m) => new DMesh3(big), MeasureLostArea = true };
+            var r = new MeshRobustRepair(input) { RepairF = (m) => new DMesh3(big), MeasureLostArea = true, NoCompletion = true };
             Assert.False(r.Apply());
             Assert.Equal(MeshRobustRepair.LostSeparatePart, r.ResultReason);
             Assert.NotEqual(MeshRobustRepair.ResultPaths.None, r.ResultPath);

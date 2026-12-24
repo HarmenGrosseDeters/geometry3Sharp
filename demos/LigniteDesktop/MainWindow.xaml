@@ -230,6 +230,8 @@
                         <CheckBox x:Name="SectionCheck" Content="Vertical section through the deposit" Click="Section_Changed" />
                         <CheckBox x:Name="SectionAlongYCheck" Content="Section runs north-south (otherwise west-east)" Click="Section_Changed" />
                         <Slider x:Name="SectionSlider" Minimum="0" Maximum="100" Value="50" ValueChanged="Section_SliderChanged" />
+                        <CheckBox x:Name="CutOpenCheck" Content="Cut the ground open at the section line" Click="CutOpen_Clicked"
+                                  ToolTip="Hides the ground between you and the section line and shows the layers in the cut face." />
                         <TextBlock x:Name="StatusText" TextWrapping="Wrap" Text="Ready. Load the terrain first." FontSize="12" Foreground="#94A3B8" />
                     </StackPanel>
                 </Expander>

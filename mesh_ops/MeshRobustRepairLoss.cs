@@ -6,7 +6,8 @@ namespace gs
     /// <summary>
     /// What is wrong with a repair result against its input as given, without a reading of the input that could be wrong itself (MeshRobustRepair.apply_reported decides by it which of two readings gave the
     /// better result): the larger of two shares.
-    /// - Surface: the area of the input farther than the tolerance from the result and outside its solid (MeshRobustRepairLostArea).
+    /// - Surface: the area of the input farther than the tolerance from the result and outside its solid (MeshRobustRepairLostArea). Not within Layer of the result where nothing is gone: a surface
+    ///   that moved while its solid is still there, and an open sheet on top of another surface. A thin wall that is gone counts however near another surface is.
     /// - Solid: of the points at random in the input's box with a winding number above 0.9 in size, those outside the result. The size, because an input can be inside out. A point outside
     ///   the result counts only if at least half of 32 rays from it cross the input an odd number of times: between walls that run in mixed directions the winding number can be 1 where no
     ///   solid is. Added to them the points inside the result with a winding number below 0.1 in size and at most a quarter of such rays: space that the result fills, eg a hollow.
@@ -18,6 +19,8 @@ namespace gs
     {
         /// <summary> a result with more than this share is not good enough </summary>
         internal const double MaxShare = 0.01;
+        /// <summary> how near the result a surface may lie, as a share of the largest part's diagonal, for the question whether anything is gone there </summary>
+        internal const double Layer = 1e-4;
         /// <summary> of two results that are both successes the second is taken if it has at most this part of the first one's share </summary>
         internal const double ClearlyBetter = 0.75;
         /// <summary> a success that lacks more than this share of the solid is refused where the other reading shows that a part is missing </summary>
@@ -69,8 +72,8 @@ namespace gs
             return inward >= MinPoints && 9 * outward < inward;
         }
 
-        /// <summary> the share (0 to 1). NaN counts as nothing measured, so as no loss: an input without area or box. Cancelled: 0 </summary>
-        internal static double Share(DMesh3 given, DMesh3 result, double tolerance, Func<bool> cancelF, bool parallel = true, Func<Vector3d, bool> nestedSolid = null)
+        /// <summary> the share (0 to 1). layer: Layer as a length (0: every surface farther than the tolerance counts). NaN counts as nothing measured, so as no loss: an input without area or box. Cancelled: 0 </summary>
+        internal static double Share(DMesh3 given, DMesh3 result, double tolerance, Func<bool> cancelF, bool parallel = true, Func<Vector3d, bool> nestedSolid = null, double layer = 0)
         {
             if (given.TriangleCount == 0)
                 return 0;
@@ -83,6 +86,13 @@ namespace gs
                     return 0;
                 if (rep.InputArea > 0 && rep.InputArea < double.PositiveInfinity)
                     surface = rep.LostOutsideArea / rep.InputArea;
+                // (asked only where it can matter: it takes longer)
+                if (surface > MaxShare && layer > tolerance) {
+                    rep = MeshRobustRepairLostArea.Measure(given, result, tolerance, parallel, cancelF, true, layer);
+                    if (rep == null)
+                        return 0;
+                    surface = (rep.LostOutsideArea - rep.MovedArea - rep.LayerArea) / rep.InputArea;
+                }
             }
             // (of the first result only: is it good enough? Of the second one the solid counts too, where the surface alone would already say no)
             return surface > MaxShare && nestedSolid == null ? surface : Math.Max(surface, Solid(given, result, parallel, true, nestedSolid));
@@ -98,7 +108,7 @@ namespace gs
             tree.FastWindingNumber(box.Center);       // (builds its cache before the parallel queries)
             Func<Vector3d, bool> solid = MeshRepairMetrics.SolidInside(result);
             solid(box.Center);
-            Vector3d[] rays = directions();
+            Vector3d[] rays = Directions();
             var wrong = new int[Points / Block];
             var all = new int[Points / Block];
             var emptied = new int[Points / Block];
@@ -148,7 +158,7 @@ namespace gs
         }
 
         // evenly spread directions (Fibonacci sphere), none along an axis
-        static Vector3d[] directions()
+        internal static Vector3d[] Directions()
         {
             var d = new Vector3d[Rays];
             for (int i = 0; i < d.Length; ++i) {

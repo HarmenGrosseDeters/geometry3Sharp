@@ -1,6 +1,8 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using g3;
 
 namespace gs
@@ -25,7 +27,7 @@ namespace gs
         /// <summary>
         /// the volume error for a limit (MeshTetrahedralization.MaxVolumeError), 0.05 for 5 %: the volume of the tets outside the input plus the volume of the input without
         /// tets, over the volume of the input. |VolumeDrift| where that is the same (closed, consistently oriented, one component that does not cross itself), else from
-        /// ExcessVolume and MissingVolume. NaN until Judge ran (Compute() calls it with a limit only: it costs a winding number tree)
+        /// ExcessVolume and MissingVolume, which exact booleans measure before samples refuse a closed input. NaN until Judge ran (Compute() calls it with a limit only: it costs a winding number tree)
         /// </summary>
         public double VolumeError { get; private set; } = double.NaN;
         /// <summary>
@@ -47,6 +49,8 @@ namespace gs
         bool crosses(DMesh3 input) { return (InputCrosses = InputCrosses ?? MeshRepairMetrics.HasSelfIntersections(input)).Value; }
         // the input's volume by the samples; NaN for an input that is closed
         internal double SampledInputVolume = double.NaN;
+        // VolumeError comes from samples: it scatters, and near triangles that are turned over it is wrong
+        internal bool VolumeBySamples { get; private set; }
         /// <summary>
         /// the distance for a limit (MeshTetrahedralization.MaxRelativeDistance), in the input's units: the larger of the two vertex distances, without input vertices inside the
         /// solid (a part that lies in another one is not on its surface). NaN until Judge ran
@@ -104,7 +108,10 @@ namespace gs
             return fidelity;
         }
 
-        /// <summary> sets VolumeError, ExcessVolume, MissingVolume, SurfaceDistance and Topology; result and input as given to Measure </summary>
+        /// <summary>
+        /// sets VolumeError, ExcessVolume, MissingVolume, SurfaceDistance and Topology; result and input as given to Measure. For tets that cover a closed input or have its surface, as the wrap and
+        /// KeepInputSurface give: with SurfaceTolerance the volumes that Compute() measured are right, and these are too low
+        /// </summary>
         public void Judge(TetMesh3 result, DMesh3 input)
         {
             if (result == null) throw new ArgumentNullException(nameof(result));
@@ -117,20 +124,79 @@ namespace gs
             // (a wrap covers a closed input, so there the samples are needed only for other tets, or where a part crosses itself: the signed volume is above the solid)
             double gone = closed && !(VolumeDrift < -0.015) ? 0 : missing_volume(boundary, input, parts, within);
             MissingVolume = gone > 0 ? gone / (within + gone) : gone;
-            VolumeError = ExcessVolume * (1 - MissingVolume) + MissingVolume;
+            VolumeError = ExcessVolume * (1 - MissingVolume) + MissingVolume; VolumeBySamples = true;
             SampledInputVolume = closed ? double.NaN : within + gone;
             // the signed volume is exact where it is the volume of the solid; a part that crosses itself counts some of it twice or as negative
-            if (parts.Count == 1 && !double.IsNaN(drift) && !crosses(input)) VolumeError = drift;
+            if (parts.Count == 1 && !double.IsNaN(drift) && !crosses(input)) { VolumeError = drift; VolumeBySamples = false; }
             if (input.TriangleCount == 0 || boundary.TriangleCount == 0) return;
             SurfaceDistance = Math.Max(MaxBoundaryVertexToInput, exposed_distance(input, boundary));
             Topology = compare_topology(input, parts, boundary);
         }
 
+        // VolumeError, ExcessVolume and MissingVolume by exact booleans, for tets whose surface may lie inside the input as well as outside of it (SurfaceTolerance): there Judge is
+        // too low, because it takes a closed input as covered and extra and missing volume cancel in the drift. solid is closed; the frame of both is free (ratios only).
+        // As in Judge a part that is inside out counts as solid. NaN if a boolean does not finish; false if cancel gave true (then NaN too)
+        internal bool MeasureVolumesExactly(TetMesh3 result, DMesh3 solid, Func<bool> cancel = null)
+        {
+            VolumeError = ExcessVolume = MissingVolume = SampledInputVolume = double.NaN; VolumeBySamples = false;
+            DMesh3 boundary = result.ToSurfaceMesh(); double input = 0, covered = 0;
+            if (boundary.TriangleCount != result.BoundaryTriangles.Count) return true;       // (an edge used more than twice)
+            for (int side = 0; side < 2; ++side) {
+                var turned = new DMesh3(solid, true); if (side == 1) turned.ReverseOrientation();
+                if (!ResolveCancellable(turned, cancel, out DMesh3 part)) return false;       // (where the winding number is positive)
+                if (part == null) return true;
+                if (part.TriangleCount == 0) continue;
+                var both = new ExactMeshBoolean(boundary, part, ExactMeshBoolean.Operations.Intersection);
+                if (!ComputeCancellable(both, cancel, out bool done)) return false;
+                if (!done) return true;       // (OpenInput too: an open input has no volume of its own)
+                input += SignedVolume(part); covered += SignedVolume(both.Result);
+            }
+            if (!(input > 0) || !(covered > 0)) return true;
+            double extra = Math.Max(0, SignedVolume(boundary) - covered), missing = Math.Max(0, input - covered);
+            VolumeError = (extra + missing) / input; ExcessVolume = extra / covered; MissingVolume = missing / input;
+            return true;
+        }
+
+        // ExactMeshBoolean.Resolve with a cancel function; false: cancelled. part is null if the boolean fails
+        internal static bool ResolveCancellable(DMesh3 mesh, Func<bool> cancel, out DMesh3 part)
+        {
+            var op = new ExactMeshBoolean(mesh, new DMesh3(), ExactMeshBoolean.Operations.Union) { Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowOpenMeshes = true };
+            bool finished = ComputeCancellable(op, cancel, out bool done);
+            part = done ? op.Result : null;
+            return finished;
+        }
+
+        // op.Compute() that stops when cancel gives true; false: cancelled. A boolean knows a token only, and a cancel function may belong to the caller's thread: the boolean
+        // runs on a thread of its own and this one asks. No other thread without a cancel function. The result is the same either way
+        internal static bool ComputeCancellable(ExactMeshBoolean op, Func<bool> cancel, out bool done)
+        {
+            done = false;
+            if (cancel == null) { done = op.Compute(); return true; }
+            if (cancel()) return false;
+            using (var source = new CancellationTokenSource()) {
+                op.Cancellation = source.Token; bool serial = gParallel.SerialOnThisThread, stopped = false;
+                Task<bool> run = Task.Factory.StartNew(() => { gParallel.SerialOnThisThread = serial; return op.Compute(); }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                try {
+                    while (!stopped && !((IAsyncResult)run).AsyncWaitHandle.WaitOne(CancelPollMilliseconds)) stopped = cancel();
+                }
+                finally {
+                    // (also if cancel throws: the boolean must not go on reading the meshes)
+                    if (!run.IsCompleted) source.Cancel();
+                    ((IAsyncResult)run).AsyncWaitHandle.WaitOne();
+                }
+                done = run.GetAwaiter().GetResult() && !stopped;
+                return !stopped;
+            }
+        }
+        const int CancelPollMilliseconds = 20;
+
+        internal void TakeVolumes(TetMeshFidelity f) { VolumeError = f.VolumeError; ExcessVolume = f.ExcessVolume; MissingVolume = f.MissingVolume; SampledInputVolume = f.SampledInputVolume; VolumeBySamples = f.VolumeBySamples; }
+
         // Judge against another solid than the input (FillEnclosedCavities: the input without its cavities)
         internal void JudgeAgainst(TetMesh3 result, DMesh3 solid)
         {
             TetMeshFidelity f = Measure(result, solid); f.Judge(result, solid);
-            VolumeError = f.VolumeError; ExcessVolume = f.ExcessVolume; MissingVolume = f.MissingVolume; SampledInputVolume = f.SampledInputVolume; SurfaceDistance = f.SurfaceDistance; Topology = f.Topology;
+            TakeVolumes(f); SurfaceDistance = f.SurfaceDistance; Topology = f.Topology;
         }
 
         // MaxInputVertexToBoundary over the vertices with the outside of the input on one side at least
@@ -149,10 +215,13 @@ namespace gs
                 Vector3d n = Vector3d.Zero, p = input.GetVertex(v);
                 foreach (int t in input.VtxTrianglesItr(v)) { Index3i i = input.GetTriangle(t); n += (input.GetVertex(i.b) - input.GetVertex(i.a)).Cross(input.GetVertex(i.c) - input.GetVertex(i.a)); }
                 double l = n.Length;
-                if (!(l > 0)) return d;
                 own = own ?? new DMeshAABBTree3(input, autoBuild: true);
-                n *= step / l;
-                if (Math.Abs(own.FastWindingNumber(p + n)) < 0.5 || Math.Abs(own.FastWindingNumber(p - n)) < 0.5) return d;
+                if (l > 0) n *= step / l;
+                // no normal (a sheet folded onto itself, triangles without area): the three axes instead, so that such a sheet inside the solid does not count as surface
+                for (int k = 0; k < (l > 0 ? 1 : 3); ++k) {
+                    if (!(l > 0)) n = step * (k == 0 ? Vector3d.AxisX : k == 1 ? Vector3d.AxisY : Vector3d.AxisZ);
+                    if (!(Math.Abs(own.FastWindingNumber(p + n)) >= 0.5 && Math.Abs(own.FastWindingNumber(p - n)) >= 0.5)) return d;
+                }
             }
             return 0;
         }

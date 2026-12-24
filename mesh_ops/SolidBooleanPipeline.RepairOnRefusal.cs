@@ -397,7 +397,7 @@ namespace gs
             bool differs = decides ? check.Exceeds(RepairOnRefusalMaxResultError) : !sheets || !repairs.TrueForAll(r => r.VolumeIoU >= RepairOnRefusalMinVolumeIoU);
             // (an input that encloses nothing, VolumeIoU NaN, has no solid that the result could be compared with)
             // (a tool closed although it may be a cutting surface, ClosedSurface, is open by more than that too)
-            return Report.RepairVolumeNotConfirmed |= differs || Report.RepairLostParts > 0 || !repairs.TrueForAll(r => r.OpenShare <= RepairOnRefusalMarkOpenShare && !double.IsNaN(r.VolumeIoU));
+            return Report.RepairVolumeNotConfirmed |= differs || Report.RepairLostParts > 0 || !repairs.TrueForAll(r => r.OpenShare <= RepairOnRefusalMarkOpenShare && !double.IsNaN(r.VolumeIoU) && r.OpenPartsLost == 0);
         }
 
         // the route with the copies in place of the inputs. destroyed: it gave an empty result that is not taken (as in the other retries: the first run had a boolean
@@ -495,13 +495,20 @@ namespace gs
                 bool ok = robust.Apply();
                 if (Cancellation.IsCancellationRequested)
                     return false;
-                if (!ok || robust.Mesh.TriangleCount == 0)
+                bool sheetsLost = !ok && lostOnlySheets(robust, given[i]);
+                if ((!ok && !sheetsLost) || robust.Mesh.TriangleCount == 0)
                     e.Refused = robust.ResultReason != "" ? robust.ResultReason : "no triangles left";
                 else {
                     e.Repaired = robust.Mesh;
                     e.RepairedTimestamp = robust.Mesh.Timestamp;
                     e.Path = robust.ResultPath;
                     e.VolumeIoU = robust.ResultVolumeIoU;
+                    e.UnclearShellsFilled = robust.UnclearShellsFilled;
+                    e.HollowSpacesPutBack = robust.HollowSpacesPutBack;
+                    foreach (MeshRobustRepair.LostPart part in robust.LostParts) {
+                        e.OpenPartsLost++;
+                        e.OpenPartsLostAreaShare += part.AreaShare;
+                    }
                 }
                 RepairOnRefusalCache?.Add(e);
             }
@@ -511,7 +518,7 @@ namespace gs
             }
             if (e.Path == MeshRobustRepair.ResultPaths.PassThrough)
                 return true;
-            var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = e.Path, VolumeIoU = e.VolumeIoU, ClosedSurface = surface, OpenShare = OpenShare(given[i]), Reused = reused, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = e.Repaired.TriangleCount };
+            var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = e.Path, VolumeIoU = e.VolumeIoU, UnclearShellsFilled = e.UnclearShellsFilled, HollowSpacesPutBack = e.HollowSpacesPutBack, OpenPartsLost = e.OpenPartsLost, OpenPartsLostAreaShare = e.OpenPartsLostAreaShare, ClosedSurface = surface, OpenShare = OpenShare(given[i]), Reused = reused, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = e.Repaired.TriangleCount };
             MeasureInput(given[i], out r.VolumeBefore, out r.AreaBefore);
             MeasureInput(e.Repaired, out r.VolumeAfter, out r.AreaAfter);
             r.Milliseconds = clock.ElapsedMilliseconds;
@@ -520,14 +527,34 @@ namespace gs
             return true;
         }
 
+        // The repair is refused only because loose sheets of the input are missing in its clean result: every lost part it names is open, and neither alone nor with what is around them do they
+        // bound a solid that the result lacks (a solid with a hole, a box stored as separate walls). A sheet adds nothing to a solid, so the copy can be used (always marked, markRepaired)
+        static bool lostOnlySheets(MeshRobustRepair robust, DMesh3 input)
+        {
+            if (robust.ResultReason != MeshRobustRepair.LostFarOpenPart || !robust.LostPartsSearched || robust.LostParts.Count == 0)
+                return false;
+            foreach (MeshRobustRepair.LostPart part in robust.LostParts)
+                if (!part.Open)
+                    return false;
+            return !MeshRobustRepairLostSheets.BoundASolid(input, robust.Mesh, robust.LostParts, robust.CancelF);
+        }
+
         static string repairsText(List<SolidBooleanInputRepair> repairs)
         {
             var parts = new List<string>();
             foreach (SolidBooleanInputRepair r in repairs)
                 parts.Add("input " + r.Index + " by " + r.RepairPath + ", " + r.TrianglesBefore + " -> " + r.TrianglesAfter + " triangles, volume "
                     + r.VolumeBefore.ToString("G6", CultureInfo.InvariantCulture) + " -> " + r.VolumeAfter.ToString("G6", CultureInfo.InvariantCulture) + ", volume IoU " + r.VolumeIoU.ToString("G4", CultureInfo.InvariantCulture)
-                    + (r.ClosedSurface ? ", an open tool that may be a cutting surface, closed into a solid" : ""));
+                    + (r.ClosedSurface ? ", an open tool that may be a cutting surface, closed into a solid" : "")
+                    + (r.OpenPartsLost > 0 ? ", loose open parts left out: " + r.OpenPartsLost : "")
+                    + innerShellsText(r));
             return string.Join("; ", parts);
+        }
+
+        // what the repair did with shells inside the solid, "" if nothing
+        static string innerShellsText(SolidBooleanInputRepair r)
+        {
+            return (r.HollowSpacesPutBack ? ", hollow spaces put back" : "") + (r.UnclearShellsFilled > 0 ? ", inner shells of the same orientation taken for solid: " + r.UnclearShellsFilled : "");
         }
     }
 }

@@ -102,6 +102,21 @@ namespace gs
         /// say what they were. They are filled, and Report.RepairVolumeNotConfirmed is set
         /// </summary>
         public int UnclearHollowSpaces;
+        /// <summary>
+        /// with MeshRobustRepair: the shells inside the solid of the input that run the same way as it (MeshRobustRepair.UnclearShellsFilled), eg the wall of a hollow space with the wrong
+        /// orientation. The input does not say which it is; they are taken for solid (nonzero rule), so a cut does not open them. For an input that needs no repair see
+        /// SolidBooleanReport.InputsWithWindingOutsideZeroOne. Not a fault by itself
+        /// </summary>
+        public int UnclearShellsFilled;
+        /// <summary> with MeshRobustRepair: the repair had filled a hollow space and its wall was put back (MeshRobustRepair.HollowSpacesPutBack) </summary>
+        public bool HollowSpacesPutBack;
+        /// <summary>
+        /// with RepairOnRefusal: separate open parts of the input that enclose nothing (loose sheets) and are not in the repaired copy, and their share of the input's area. MeshRobustRepair refuses such a copy
+        /// (LostFarOpenPart); for a boolean of solids it is used, and Report.RepairVolumeNotConfirmed is always set. 0 for a copy that the repair did not refuse
+        /// </summary>
+        public int OpenPartsLost;
+        /// <summary> see OpenPartsLost </summary>
+        public double OpenPartsLostAreaShare;
         /// <summary> with RepairOnRefusal: the copy was taken from RepairOnRefusalCache, no repair ran </summary>
         public bool Reused;
     }

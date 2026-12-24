@@ -1025,6 +1025,7 @@ namespace LigniteDesktop
             if (_store == null) return;
             if (SubsurfaceCheck.IsChecked == true && !ReferenceEquals(_subsurfaceFor, _store)) Subsurface_Changed(null, null); // new terrain loaded while the x-ray view is on
             if (SectionCheck.IsChecked == true && !ReferenceEquals(_sectionFor, _store)) Section_Changed(null, null);       // same for the section curtain
+            RefreshGroundCut();
 
             float baseScale = MathF.Max(1f, Viewport.TimeScale);
             float timeScale = Viewport.EgoControlActive ? MathF.Max(1f, _egoFunSpeedScale) : baseScale;
@@ -1459,6 +1460,7 @@ namespace LigniteDesktop
             if (SubsurfaceCheck != null) SubsurfaceCheck.Content = UiStrings.Get("SubsurfaceCheck");
             if (SectionCheck != null) SectionCheck.Content = UiStrings.Get("SectionCheck");
             if (SectionAlongYCheck != null) SectionAlongYCheck.Content = UiStrings.Get("SectionYCheck");
+            if (CutOpenCheck != null) CutOpenCheck.Content = UiStrings.Get("CutOpenCheck");
             if (_store == null && StatusText != null) StatusText.Text = UiStrings.Get("StatusReady");
 
             if (PlansExpander != null) PlansExpander.Header = UiStrings.Get("PlansExpander");
@@ -1765,8 +1767,9 @@ namespace LigniteDesktop
         void Section_Changed(object sender, RoutedEventArgs e)
         {
             using (AcquireSimExclusive()) {
+                UpdateGroundCut();
                 bool on = SectionCheck.IsChecked == true;
-                Viewport.ShowSection = on && _store != null;
+                Viewport.ShowSection = on && _store != null && !CutOpen;   // the see-through curtain would cover the cut face
                 if (!on || _store == null) return;
                 float f = (float)(SectionSlider.Value / 100.0);
                 float w = (float)_store.WidthMetres, h = (float)_store.HeightMetres;

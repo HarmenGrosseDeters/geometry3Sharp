@@ -43,6 +43,8 @@ Measured with this command (24 simulated hours, seed 1, about 13 minutes):
 
 Both runs keep every mine invariant and leave no overhang. A refused cut is one that would undercut a belt or leave an overhang; it is skipped, not repaired.
 
+**Cut the ground open at the section line** (under *Vertical section*) hides the ground between the camera and the line and shows the layers in the cut face. The face comes from `SolidPlaneCut` on solids built from the layers (`GroundSection.cs`, no display code). Machines, belts and clicks ignore the cut. Only material above the loaded terrain shows as dumped: a mined-out part that was filled again shows the original layers.
+
 ## What is real and what is assumed
 
 - **Real:** the terrain (DGM1 2022, 1 m), the older Copernicus surface, aerial photos, groundwater levels, and the exact geometry of every cut.

@@ -87,7 +87,7 @@ namespace g3
         // the items per block of the parallel build (fixed, so the blocks depend only on the input; tests set smaller
         // values to build small trees in parallel)
         internal static volatile int BuildBlock = 1024;
-        static void for_blocks(int n, bool parallel, Action<int> f)
+        internal static void for_blocks(int n, bool parallel, Action<int> f)
         {
             int size = BuildBlock;
             int blocks = (n + size - 1) / size;
@@ -135,7 +135,7 @@ namespace g3
         // Stryker disable all: the order only decides which boxes share a node (performance, not the pairs)
         // the primitives sorted by the Morton code of their whole-step box centres over the box of all centres (21 bits
         // per axis), ties by index (a total order: the same on every runtime)
-        static int[] morton_order(double[] whole, int n)
+        internal static int[] morton_order(double[] whole, int n)
         {
             var ord = new int[n];
             var codes = new long[n];
