@@ -16,7 +16,7 @@ Read both before you change anything. If anything below conflicts with them, the
   - Success-path tests check the result (closed, manifold, finite), not only the status.
 - **No claim without output.** Every performance or quality number names the command that produced it and comes
   with before/after values (`benchmarks/`).
-- Before every push, run the local CI steps listed in CLAUDE.md. Every push gets a PR, and red CI is fixed right
+- Before every push, run the checks of CLAUDE.md, "Before every push" (affected tests only, not the whole suite). Every push gets a PR, and red CI is fixed right
   away.
 - Before a merge, the PR gets an independent review (a different agent or model, given the diff but not the
   author's reasoning) with the matching classes of [docs/REVIEW_CHECKLIST.md](docs/REVIEW_CHECKLIST.md) (diff triggers; the review names the classes it checked).

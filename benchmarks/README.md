@@ -24,6 +24,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [MeshMiteredOffsetProvenance](MeshMiteredOffsetProvenance/README.md) | `MeshMiteredOffset` Step 0 (#2459, #2464): sampled fast-winding/AABB containment oracle, `ConvexPolyhedron` exact reference, and arrangement piece provenance counters by primitive-pair type (`WorkMesh`, `Prism`, `Wedge`, `CornerOuter`, `CornerSlab`) |
 | [MeshMiteredOffsetBisectorCaps](MeshMiteredOffsetBisectorCaps/README.md) | `MeshMiteredOffset` closed `DoubleSided` (#2299, #2464): shared-wall bisector-cap cells with bit-exact wall cancellation, interleaved off vs. on across `CubeSphere` (`ev=8..16`), intersecting spheres (`ev=4..12`), icosphere, torus, and open `WaveSheet` (`8x8..24x24`) no-regression checks |
 | [SweptVolumeBenchmark](SweptVolumeBenchmark/README.md) | `ExactMeshSweptVolume` PR 1 procedural parity baseline: naive sequential union vs. single-arrangement 2-cycle vs. batched merge tree (`Box`, `Cylinder24`, `L-Bracket` loop), plus direct unrounded `ToExactMesh` subtraction vs. two-stage |
+| [PointCloudInterpolatingBenchmark](PointCloudInterpolatingBenchmark/README.md) | Point cloud to surface (#887): a Co3Ne prototype and geogram against `PointCloudSurface`, the alpha wrap and free tools, on procedural scenes, Thingi10K samplings and airborne LiDAR |
 | [LigniteFeatureProbes](LigniteFeatureProbes/README.md) | swept volume, Minkowski sum, exact collision, convex proxies and mitered offset on real Hambach terrain (#3204), each against an oracle that shares no code with it (random lines through unions of convex sets; exact clearance in fractions) |
 | [MeshMiteredOffsetThingi](MeshMiteredOffsetThingi/README.md) | `MeshMiteredOffset` Outward and Inward on a seeded sample of clean Thingi10K solids, judged by `MiteredOffsetOracle` and the cleanliness checks; failure rates by mode, distance and class (manual workflow `mitered-offset-thingi.yml`) |
 | [MeshOffsetThingi](MeshOffsetThingi/README.md) | `MeshOffset` (SDF + dual contouring) Outward and Inward on the same Thingi10K sample: status, closed / clean, `SelfIntersectionFree`, `BandCertified`, runtime, refusals with a repaired second column, Hausdorff to the mitered result (manual workflow `mesh-offset-thingi.yml`) |
@@ -186,6 +187,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [GridIndexerBenchmark](GridIndexerBenchmark/README.md) | Throughput probe for `ShiftGridIndexer3.ToGrid` |
 | [LongHashAudit](LongHashAudit/README.md) | Hash collision and distribution audit for `long`-keyed tables outside booleans |
 | [TextFormatBenchmark](TextFormatBenchmark/README.md) | Coordinate formatting throughput of `MeshIOUtil.FormatDouble` / `FormatFloat` (`ShortestDecimal`) |
+| [FileWritersAnd3mfImport](FileWritersAnd3mfImport/README.md) | Real-data success rates (Group A, #3423): all 9 `StandardMeshWriter` formats on 100 unseen Thingi10K models + 20×4 far/small stress group, and `ThreeMFReader` on 100 unseen permissive `.3mf` files, judged independently via `trimesh` (MIT) and `lib3mf` (BSD-2-Clause) |
 
 ## Cross-Runtime, Verification & Shared Helpers
 

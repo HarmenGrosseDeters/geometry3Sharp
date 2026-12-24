@@ -97,6 +97,86 @@ namespace geometry3Sharp.Tests
             Assert.True(fast > 0.9 * all, $"{fast} of {all}");
         }
 
+        static int SideOf(double w, double low, double high) { return w > high ? 1 : w < low ? -1 : 0; }
+
+        // the corners and centres of some triangles, points beside them, and points anywhere
+        static IEnumerable<Vector3d> PointsOnAndAround(DMesh3 m, double size)
+        {
+            foreach (int t in m.TriangleIndices()) {
+                if (t % 41 != 0)
+                    continue;
+                yield return m.GetVertex(m.GetTriangle(t).a);
+                yield return m.GetTriCentroid(t);
+                yield return m.GetTriCentroid(t) + 1e-3 * size * m.GetTriNormal(t);
+                yield return m.GetTriCentroid(t) - 1e-3 * size * m.GetTriNormal(t);
+            }
+            foreach (Vector3d p in Points(m, 400))
+                yield return p;
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void SideIsTheOneOfTheFullSum_LooseTrianglesAndAnOpenSurface(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 open = Ball(Vector3d.Zero, 2, 24);
+            // (a checkerboard of holes in the lower half: a long boundary, but fewer open edges than triangles)
+            foreach (int t in new List<int>(open.TriangleIndices()))
+                if (open.GetTriCentroid(t).z < 0 && t % 5 == 0)
+                    open.RemoveTriangle(t);
+            foreach (DMesh3 scene in new[] { Nested(), Cup(Vector3d.Zero), open }) {
+                DMesh3 m = Invariance.Transformed(scene, s);
+                var w = new Number(m);
+                Assert.Equal(scene != open, w.Fast);
+                Assert.Equal(scene != open, new DMeshAABBTree3(m, true).GetExactWindingCache().UseDirectSum);
+                var seen = new HashSet<int>();
+                int all = 0;
+                Number.FullSumsOfSide = 0;
+                foreach (Vector3d p in PointsOnAndAround(m, m.CachedBounds.MaxDim)) {
+                    int side = SideOf(w.Exact(p), 0.25, 0.75);
+                    Assert.Equal(side, w.Side(p, 0.25, 0.75));
+                    seen.Add(side);
+                    ++all;
+                }
+                Assert.True(seen.Contains(-1) && seen.Contains(0) && seen.Contains(1), name);
+                // (else it is as slow as the full sum)
+                Assert.True(Number.FullSumsOfSide < 0.35 * all, $"{Number.FullSumsOfSide} of {all}");
+            }
+        }
+
+        [Fact]
+        public void SideNextToALimit_IsTheOneOfTheFullSum()
+        {
+            var w = new Number(Cup(Vector3d.Zero));
+            int found = 0;
+            foreach ((Vector3d a, Vector3d b) in Across(40))
+                foreach (double limit in new[] { 0.25, 0.75 })
+                    if (Border(a, b, x => w.Exact(x) > limit, out Vector3d p, out Vector3d q)) {
+                        ++found;
+                        foreach (Vector3d x in new[] { p, q, p + 1e-6 * (a - b), q - 1e-6 * (a - b), p + 1e-3 * (a - b), q - 1e-3 * (a - b) })
+                            Assert.Equal(SideOf(w.Exact(x), 0.25, 0.75), w.Side(x, 0.25, 0.75));
+                    }
+            Assert.True(found > 40, $"{found}");
+        }
+
+        [Fact]
+        public void AtTheLimitItself_NeitherAboveNorBelow()
+        {
+            DMesh3 m = Ball(Vector3d.Zero, 1, 6);
+            var w = new Number(m);
+            Vector3d inside = new Vector3d(0.01, 0.02, 0.03);
+            Assert.Equal(1.0, w.Exact(inside));
+            Assert.Equal(0, w.Side(inside, 1.0, 1.0));
+            Assert.Equal(1, w.Side(inside, 0.5, 0.75));
+            Assert.Equal(-1, w.Side(new Vector3d(5, 0, 0), 0.25, 0.75));
+            Assert.Equal(-1, new Number(new DMesh3()).Side(inside, 0.25, 0.75));
+            // (the same where every triangle has a term)
+            var loose = new Number(Loose(Ball(Vector3d.Zero, 1, 6)));
+            double at = loose.Exact(inside);
+            Assert.InRange(at, 0.9, 1.0);
+            Assert.Equal(0, loose.Side(inside, at, at));
+        }
+
         // a big ball of loose triangles without its top: the winding number falls from 1 to 0 across the opening without a jump
         static DMesh3 Cup(Vector3d center, double radius = 2)
         {
