@@ -664,6 +664,30 @@ namespace geometry3Sharp.Tests
             Assert.Equal((1, true, true), (q.Report.DoubledInputs[0].Parts, q.Report.DoubledInputs[0].UnclearSides, q.Report.DoubledInputs[0].ReadOneSide));
         }
 
+        // a box of 4 x 4 x 4 cubes, some of them cut out as cubes inside out, and some of those filled again with a cube. A cut cube beside a filled one has walls that are there three times: two of the
+        // three are the two sides of the filled cube, not of a solid in the cut one
+        [Theory]
+        [InlineData(3, 63, 1)] [InlineData(1, 61, 1)] [InlineData(3, 63, -1)] [InlineData(1, 61, -1)]
+        public void ACutCubeBesideFilledOnes_StaysEmpty(int filled, double volume, int sign)
+        {
+            DMesh3 file = Cells(Block(4, 4, 4));
+            var cut = new[] { new Vector3i(3, 3, 2), new Vector3i(2, 3, 3), new Vector3i(3, 2, 3), new Vector3i(3, 3, 3) };
+            for (int i = 0; i < cut.Length; ++i) {
+                DMesh3 cube = Cells(new[] { cut[i] });
+                file = i < filled ? Join(file, cube, Reversed(cube)) : Join(file, Reversed(cube));
+            }
+            if (sign < 0)
+                file = Reversed(file);
+            DoubledParts d = DoubledParts.Find(file, 0.45);
+            Assert.Equal(sign * volume, Invariance.Volume(d.OneSide(file)), 9);
+            Assert.True(d.Unclear);
+            if (sign > 0) {
+                SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide);
+                AssertSolid(p, volume + 1, 1e-9);
+                Assert.True(p.Report.RepairVolumeNotConfirmed);
+            }
+        }
+
         [Theory]
         [InlineData(1, 1, false)] [InlineData(-1, 1, false)] [InlineData(1, -1, false)] [InlineData(-1, -1, false)] [InlineData(1, 1, true)] [InlineData(-1, 1, true)] [InlineData(1, -1, true)] [InlineData(-1, -1, true)]
         public void ABoxWithTwoWallsStoredOnce_IsRead(int x, int y, bool onceLast)
