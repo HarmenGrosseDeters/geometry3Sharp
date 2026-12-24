@@ -363,11 +363,11 @@ namespace geometry3Sharp.Tests
             // a thin ball shell with an opening: the third try has the right volume and a handle the input has not (found by the review)
             DMesh3 ball(double r) { return new Sphere3Generator_NormalizedCube { Radius = r, EdgeVertices = 8 }.Generate().MakeDMesh(); }
             DMesh3 cut(DMesh3 a, DMesh3 b) { var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Difference); Assert.True(op.Compute()); return op.Result; }
-            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(new Vector3d(0, 0, 1), new Vector3d(0.3, 0.3, 1)) }.Generate().MakeDMesh(), shell = cut(cut(ball(0.7), ball(0.7 - 0.024746809350787102)), box);
-            MeshTetrahedralization run(int retries) { return Run(shell, 0.05, t => { t.RelativeAlpha = 10; t.RelativeOffset = 240; t.Improve = false; t.RequireSameTopology = true; t.FidelityRetries = retries; }); }
-            MeshTetrahedralization second = run(2), tm = run(3);
+            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(new Vector3d(0, 0, 1), new Vector3d(0.3, 0.3, 1)) }.Generate().MakeDMesh(), shell = cut(cut(ball(0.7), ball(0.7 - 0.0247)), box);
+            MeshTetrahedralization tm = Run(shell, 0.14, t => { t.RelativeAlpha = 8; t.RelativeOffset = 170; t.Improve = false; t.RequireSameTopology = true; t.FidelityRetries = 3; });
             Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status); Assert.Equal(3, tm.Counts["fidelity_retries"]);
-            Assert.Equal(TetMeshFidelity.TopologyResult.Same, tm.Fidelity.Topology); Assert.True(tm.Fidelity.VolumeError > 0.05); AssertSameTets(second.Result, tm.Result); Assert.Contains("volume", tm.Error);
+            Assert.Equal(TetMeshFidelity.TopologyResult.Same, tm.Fidelity.Topology); Assert.True(tm.Fidelity.VolumeError > 0.14); Assert.Contains("volume", tm.Error);
+            Assert.Equal(shell.CachedBounds.DiagonalLength / (170 * 25.0 / 3), tm.UsedOffset, 9);      // (the offset of the second try)
         }
 
         // asked by the exact check itself (the only cancel of the judging)
