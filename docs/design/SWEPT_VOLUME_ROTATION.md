@@ -10,7 +10,7 @@ Reproducible scripts (stdlib only): [`swept_volume_rotation_checks.py`](swept_vo
 
 ## 1. Scope, API & Kinematics
 
-**Exact 2-cycle only (owner decision 2026-12-18):** No implicit SDF or spacetime-continuation mode (patent avoidance; see [SWEPT_VOLUME.md](SWEPT_VOLUME.md) §2).
+**Exact 2-cycle only (owner decision 2026-12-18):** No implicit SDF or spacetime-continuation mode.
 
 Planned API extensions on `g3.ExactMeshSweptVolume`:
 
@@ -430,7 +430,7 @@ How published swept-volume papers keep cost down (papers only; no GPL code):
 - **Kaul & Rossignac (1992); Barki et al. (2009):** cull non-supporting / non-horizon tentative faces.
 - **Hachenberger (2007):** convex decomposition + pairwise sums + Boolean union (slow under exact Nef polyhedra).
 - **Abrams & Allen (2000):** emit ruled patches only from silhouette / grazing edges (non-conservative approximation).
-- **Sellán et al. (2021):** avoid explicit arrangements via spacetime continuation + implicit SDF (excluded here due to patent).
+- **Sellán et al. (2021):** avoid explicit arrangements via spacetime continuation + implicit SDF (not used here).
 
 ---
 
