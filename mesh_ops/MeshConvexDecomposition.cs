@@ -289,6 +289,47 @@ namespace gs
         /// </summary>
         public bool Compute()
         {
+            cutPastFilms = filmsCut = false;
+            if (Decompose())
+                return true;
+            if (Status != ConvexDecompositionStatus.CutFailed || !filmsCut)
+                return false;
+            // The cuts left films, whose rounded hulls may be what overlaps: once more with cuts past them. That can also cost hulls, so it is not the default.
+            var first = (MeshConvexDecomposition)MemberwiseClone();
+            cutPastFilms = true;
+            bool ok = Decompose();
+            var times = new Dictionary<string, long>(PhaseMilliseconds);
+            foreach (var phase in first.PhaseMilliseconds)
+                times[phase.Key] = phase.Value + (times.TryGetValue(phase.Key, out long ms) ? ms : 0);
+            if (!ok && Status != ConvexDecompositionStatus.Cancelled)
+                CopyResult(first);
+            PhaseMilliseconds = times;
+            return ok;
+        }
+
+        // cutPastFilms: this run cuts past films (see TryCommitExactCutAnyCrossing); filmsCut: a cut of this run left a film.
+        bool cutPastFilms, filmsCut;
+
+        void CopyResult(MeshConvexDecomposition from)
+        {
+            Status = from.Status;
+            Error = from.Error;
+            Pieces = from.Pieces;
+            Hulls = from.Hulls;
+            Parts = from.Parts;
+            ReferenceScale = from.ReferenceScale;
+            MaxConcavity = from.MaxConcavity;
+            InputVolume = from.InputVolume;
+            TotalPartVolume = from.TotalPartVolume;
+            TotalHullVolume = from.TotalHullVolume;
+            AllPartsClean = from.AllPartsClean;
+            AllHullsConvexAndClean = from.AllHullsConvexAndClean;
+            Counts = from.Counts;
+            PhaseMilliseconds = from.PhaseMilliseconds;
+        }
+
+        bool Decompose()
+        {
             ResetState();
             var swTotal = Stopwatch.StartNew();
 
@@ -396,6 +437,7 @@ namespace gs
                     return false;
                 if (second != null && (!atLimitDone || run.BudgetHit || run.OverlapBudgetHit)) {
                     second.ExactCutAttempts = run.ExactCutAttempts;
+                    // (the check of the budget flags is a safeguard: no input is known where a run with one of them ends within MaxHulls)
                     if (SplitResolveMerge(second, tauWork, rootDiamWork) && !second.BudgetHit && !second.OverlapBudgetHit
                         && second.Leaves.FindAll(wp => wp.Alive).Count <= MaxHulls)
                         run = second;
@@ -846,7 +888,8 @@ namespace gs
                     bool cutOk = TryCommitExactCut(
                         pieceMesh, ranked, VolumeWeight,
                         out List<DMesh3> negComps, out List<DMesh3> posComps,
-                        out int fallbackIdx, out string cutErr, ref run.ExactCutAttempts);
+                        out int fallbackIdx, out string cutErr, ref run.ExactCutAttempts, cutPastFilms);
+                    filmsCut |= cutOk && LeavesFilm(pieceMesh, negComps, posComps);
                     swCut.Stop();
                     run.CutMs += swCut.ElapsedMilliseconds;
                     if (!cutOk)
@@ -1248,9 +1291,10 @@ namespace gs
                 singlePlane.Clear();
                 singlePlane.Add(candidates[ci]);
                 if (!TryCommitExactCut(target.Part, singlePlane, VolumeWeight,
-                    out List<DMesh3> negComps, out List<DMesh3> posComps, out _, out _, ref exactCutAttempts)) {
+                    out List<DMesh3> negComps, out List<DMesh3> posComps, out _, out _, ref exactCutAttempts, cutPastFilms)) {
                     continue;
                 }
+                filmsCut |= LeavesFilm(target.Part, negComps, posComps);
 
                 int childCount = negComps.Count + posComps.Count;
                 if (liveCount - 1 + childCount > pieceLimit) {
@@ -1438,7 +1482,8 @@ namespace gs
             out List<DMesh3> posComps,
             out int usedIndex,
             out string lastError,
-            ref long exactCutAttempts)
+            ref long exactCutAttempts,
+            bool pastFilms = false)
         {
             // The first plane that cuts with both halves within their hulls (MaxCutCrossing); if none of the first planes does, the
             // first that cuts at all.
@@ -1451,7 +1496,7 @@ namespace gs
             for (int k = 0, first = 0; k < maxPlanes && (k == 0 || first < ranked.Count); ++k) {
                 List<CuttingPlane> rest = k == 0 ? ranked : ranked.GetRange(first, ranked.Count - first);
                 if (!TryCommitExactCutAnyCrossing(piece, rest, volumeWeight, out var nc, out var pc, out int index, out string err,
-                        out double crossing, ref localAttempts, ref exactCutAttempts)) {
+                        out double crossing, ref localAttempts, ref exactCutAttempts, pastFilms)) {
                     if (k == 0)
                         lastError = err;
                     break;
@@ -1480,10 +1525,13 @@ namespace gs
             out string lastError,
             out double crossing,
             ref int localAttempts,
-            ref long exactCutAttempts)
+            ref long exactCutAttempts,
+            bool pastFilms)
         {
             if (!TryCommitExactCutAtPlane(piece, ranked, volumeWeight, out negComps, out posComps, out usedIndex, out lastError, out crossing, ref localAttempts, ref exactCutAttempts))
                 return false;
+            if (!pastFilms)
+                return true;
             // The corners of a face can lie further from its plane than the moved cuts reach (a slightly twisted or tilted face). Then a cut along it takes off
             // a film or a flat wedge, whose rounded corners make hulls overlap later. A cut just past the film leaves it on its part.
             double pieceVol = SignedVolume(piece);
@@ -1498,6 +1546,7 @@ namespace gs
                 }
                 if (height <= 0.0 || height > MaxFilmHeight * diag || localAttempts >= MaxExactCutsPerSplit)
                     continue;
+                // (the limit on moved is a safeguard: no input is known where a cut past a film crosses further)
                 if (TryNudgedCut(piece, cp.Normal, cp.Offset + side * (height + 1e-6 * diag), 1e-7 * pieceVol, out var nc, out var pc, out _, out double moved, ref localAttempts, ref exactCutAttempts)
                     && moved <= Math.Max(crossing, MaxCutCrossing * diag) && !HasFilm(nc, pieceVol) && !HasFilm(pc, pieceVol) && !JoinsParts(nc, pc, negComps, posComps, pieceVol)) {
                     negComps = nc;
@@ -1513,6 +1562,12 @@ namespace gs
         // piece: well below the default threshold of 0.05).
         const double FilmShare = 1e-5;
         const double MaxFilmHeight = 0.01;
+
+        static bool LeavesFilm(DMesh3 piece, List<DMesh3> nc, List<DMesh3> pc)
+        {
+            double pieceVol = SignedVolume(piece);
+            return HasFilm(nc, pieceVol) || HasFilm(pc, pieceVol);
+        }
 
         static bool HasFilm(List<DMesh3> parts, double pieceVol) => parts.Exists(m => SignedVolume(m) <= FilmShare * pieceVol);
 
@@ -1869,7 +1924,7 @@ namespace gs
         }
 
         // Exact IEEE-754 base-2 exponent (netstandard2.0 compatible replacement for Math.ILogB).
-        static int BinaryExponent(double x)
+        internal static int BinaryExponent(double x)
         {
             double ax = Math.Abs(x);
             long bits = BitConverter.DoubleToInt64Bits(ax);
