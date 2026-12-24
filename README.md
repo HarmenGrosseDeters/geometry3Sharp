@@ -69,7 +69,7 @@ Hole filling, `MeshOffset` (slow at small distances), `Remesher` and `Reducer` (
 
 ### Experimental
 
-`MeshMiteredOffset`, `QuadRemesher` (can report success on a folded result), hex meshing, point cloud to surface, rotational sweep, and every other new class without a rate on real data.
+`MeshMiteredOffset`, `QuadRemesher` (can report success on a folded result), hex meshing, point cloud to surface, rotational sweep, `MeshSkinWeights` (can put vertices on a wrong limb), and every other new class without a rate on real data.
 
 ---
 

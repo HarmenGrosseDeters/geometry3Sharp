@@ -330,7 +330,18 @@ Three settings carry what the segments alone do not say:
 
 `Deform(rotations, translations)` moves a copy of the mesh by one rigid motion per bone. `Blending.DualQuaternion` (default; Kavan et al. 2008) keeps the thickness of a joint, `Blending.Linear` is what most game engines do. On six free figures a forearm twisted by 120 degrees keeps 100 % of its thickness at the elbow with dual quaternions and 65 to 71 % with linear blending; an elbow bent by 130 degrees keeps 92 to 99 % and 76 to 82 % (mean distance of the shared vertices from the nearer bone).
 
-Limits: a gap or a limb thinner than a cell of the solid is not seen, so raise `SolidResolution` for small parts (time and memory grow with its square). A vertex buried where two parts touch can take the weights of the other part. `Deform` has no contact term: the inside of a sharp bend crosses itself. On ten figures from four makers, posed with their own bones over a recorded walk, 95 % of the vertices of each ended within 3 % of the figure's height of where its own weights put them ([#3714](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3714)).
+**Experimental:** the class may change. The weights can put a vertex on the wrong limb without saying so; look at the bent mesh. Known cases and what to do:
+
+| Case | What happens | What to do |
+|---|---|---|
+| Limbs that touch (inner thighs) | A vertex on the line of contact can follow the other limb | Set `BoneGroups`; a few vertices on that line can still go to the wrong side. `AllowedBones` decides them |
+| Held or worn objects (sword, bag) | No bone runs through a sword, so its tip follows the body part it comes near | Keep the object a separate piece and allow it only the bone that holds it (`AllowedBones`) |
+| Loose plates (armour, thigh plates) | A plate beside another limb can follow that limb | The same: `AllowedBones` with the bone the plate is fixed to |
+| A large body around thin limbs | The body near the limbs follows them | `AllowedBones` with the trunk bones for the body |
+| Gaps and limbs thinner than a cell of the solid | They are not seen | Raise `SolidResolution` (time and memory grow with its square) |
+| Two parts buried in each other | A hidden vertex can take the weights of the other part | Mostly invisible; otherwise `AllowedBones` |
+
+`Deform` has no contact term: the inside of a sharp bend crosses itself. Measured on 20 figures from six makers, posed over a recorded walk with their own bones: on 18 of them 95 % of the vertices end within 4 % of the figure's height of where its own weights put them. The other two are a fruit with thin limbs (13 %) and a robot in a fighting pose (4.3 %). Six of the 20 have some vertices on a wrong limb ([#3714](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3714)).
 
 ---
 

@@ -45,8 +45,16 @@ name; in a recorded walk 95 % of the vertices within 4 % of the height of where 
 |---|---|
 | Five figures, 2026-12-24 | 4 passed; the fifth had its neck 21 % too far forward. The shoulders give that depth since then |
 | Ten figures of four makers, 2026-12-24 | Missed: 8 passed, but not one of every maker. An orc with one foot back failed the joints and the walk, a knight whose sleeves hide the wrists the joints; 180 vertices followed a wrong limb |
+| Ten unseen figures of four makers, 2026-12-24 | Missed: 6 passed. All five of human build passed (walk 0.4 to 0.9 %). A toy with a large head, a block figure, a fruit with thin limbs and a robot in a fighting pose failed; 58 vertices followed a wrong limb |
 
 What the second test led to: each side measures its own depth, the hand bone reaches the fingertips, and the weight rules now in
 `MeshSkinWeights`. With them the walk holds on all ten (worst 2.9 %), no vertex follows a wrong limb, and the knight's wrists stay the only miss.
 That is a result on known figures, not a fair test. With the figures' own joints instead of the marks the walk holds too (worst 2.8 %), and 7
 vertices of two figures follow a wrong limb.
+
+The third test is the verdict: marking works for upright figures of human build and stays a tool here, not library API. Two figures failed because
+a mark missed the body: one lay in the gap between head and trunk, one beside a leg 1 % of the height thick.
+
+A count of vertices on a wrong limb is not part of the result, because the cheap check does not find them. Comparing the strongest weight with the
+nearest limb bone seen through the inside, on 19 rigs of 16 figures, flagged 441 vertices, 81 of them rightly, and found 81 of 297 wrong ones. The
+nearest bone by plain distance: 135 of 925 right, 135 of 297 found.

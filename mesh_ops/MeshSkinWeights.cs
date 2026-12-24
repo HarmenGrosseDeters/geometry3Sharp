@@ -15,7 +15,8 @@ namespace g3
     /// The mesh can be open, in many pieces and self-intersecting: the closed surface is a remeshed solid of it (<see cref="SolidResolution"/>),
     /// unless <see cref="ClosedMesh"/> is given. Bones are segments in the mesh's coordinates, joints inside the body (a bone outside moves nothing); nothing is searched or
     /// moved. Bones of different <see cref="BoneGroups"/> (left leg, right leg) never move the same vertex.
-    /// The mesh is not modified. See docs/guides/remeshing-and-deformation.md.
+    /// The mesh is not modified. Experimental: where limbs touch, and on held objects and loose plates, a vertex can follow the wrong limb;
+    /// the guide says what to do: docs/guides/remeshing-and-deformation.md.
     /// </summary>
     public class MeshSkinWeights
     {
