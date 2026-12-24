@@ -46,3 +46,21 @@ names. A run whose canary says `INVALID RUN` does not count.
 Verdicts (right or wrong, clean or not) count like a runner's. Times do not: the CPU mixes fast and slow cores, WSL cannot
 pin a process to the fast ones, and a laptop throttles. `--jobs 1` with two arms (run alternately, model by model) gives a
 rough comparison of two versions; speed numbers come from GitHub runners.
+
+## Web pairs, also in Windows PowerShell
+
+`tools/local_pairs.py` runs the repair and boolean measurement of [EndToEndBoolean](../benchmarks/EndToEndBoolean/README.md)
+on random web pairs without WSL. It needs git, Python 3.12 or newer and the .NET 10 SDK, and runs from a checkout of the commit to
+measure. Its docstring holds the command; the same command continues after an interruption.
+
+Pick any folder on a drive with room. In PowerShell, with `E:\bench` as an example:
+
+```
+git clone https://github.com/HarmenGrosseDeters/geometry3Sharp.git E:\bench\src
+git -C E:\bench\src checkout --detach <commit>
+python -I E:\bench\src\tools\local_pairs.py --work E:\bench\run --jobs 3 --push
+```
+
+The work folder holds the models, the temporary files and the package caches; the clone holds the build output. The .NET SDK
+and the settings of git stay where they are installed. A script of another run that does not set this itself needs `TEMP`,
+`TMP`, `NUGET_PACKAGES`, `NUGET_HTTP_CACHE_PATH` and `DOTNET_CLI_HOME` set to folders on that drive first.
