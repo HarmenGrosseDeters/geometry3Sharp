@@ -27,6 +27,7 @@ public static class HoledBodies
             var rnd = new Random(1);
             Vector3d[] places = [.. Enumerable.Range(0, Points).Select(_ => box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth))];
             int empty = 0;
+            // (inside as well: just below a hole the lid still encloses a place that the file does not, and there a skin may be empty)
             Parallel.ForEach(places, p => { if (Math.Abs(tree.FastWindingNumber(p)) > 0.5 && inside(p) && isEmpty(p)) Interlocked.Increment(ref empty); });
             sum += empty * box.Volume / Points;
         }

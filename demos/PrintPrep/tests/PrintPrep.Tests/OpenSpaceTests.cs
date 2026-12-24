@@ -76,6 +76,10 @@ public class OpenSpaceTests
                 DMesh3 shelves = Box(Vector3d.Zero, new Vector3d(40, 40, 10), 40, (c, n) => n.z < -0.9);
                 MeshEditor.Append(shelves, Box(new Vector3d(3, 2, -4), new Vector3d(10, 10, 1.5), 20, (_, _) => false));
                 return shelves;
+            case "tiny box with a hole in an open box":    // 0.6 % of the part
+                DMesh3 wide = Box(Vector3d.Zero, new Vector3d(35, 35, 10), 35, (c, n) => n.z < -0.9);
+                MeshEditor.Append(wide, Box(new Vector3d(3, 2, -4), new Vector3d(1.5, 1.5, 1.5), 12, (c, n) => n.z < -0.9 && Math.Abs(c.x - 3) < 0.8 && Math.Abs(c.y - 2) < 0.8));
+                return wide;
             default: throw new ArgumentException(name);
         }
     }
@@ -109,6 +113,7 @@ public class OpenSpaceTests
     [InlineData("flat box with a hole in an open box", "hollow")]
     [InlineData("small box in an open box, its hole to the opening", "hollow")]
     [InlineData("open box with a shelf", "kept")]
+    [InlineData("tiny box with a hole in an open box", "hollow")]
     [InlineData("no bottom", "kept")]
     [InlineData("tube", "kept")]
     [InlineData("hole", "hollow")]
@@ -119,7 +124,7 @@ public class OpenSpaceTests
         DMesh3 file = Shape(shape);
         var wrap = new MeshAlphaWrap(file) { Alpha = shape == "slit" ? 0.4 : 0.5, Offset = 0.21 };
         Assert.True(wrap.Compute());
-        if (shape is not ("flat box with a hole in an open box" or "small box in an open box, its hole to the opening" or "open box with a shelf"))     // (unclear without the rule, after a long count)
+        if (shape is not ("flat box with a hole in an open box" or "small box in an open box, its hole to the opening" or "open box with a shelf" or "tiny box with a hole in an open box"))     // (unclear without the rule, after a long count)
             Assert.Equal("hollow", LostVolume.Measure(file, wrap.Result, verdictOnly: true).Verdict);      // without the rule all of them are refused
         OpenShell.Result r = OpenShell.Measure(file, wrap.Result);
         Assert.True(verdict == r.Verdict, r.ToString());
