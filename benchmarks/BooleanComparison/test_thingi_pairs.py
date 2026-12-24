@@ -498,12 +498,14 @@ class DefectClustersTests(unittest.TestCase):
         self.assertEqual(r["intersecting_pairs"], 0)            # (the fans leave degenerate triangles only)
         self.assertEqual(r["defect_triangles"], r["degenerate_triangles"])
         self.assertEqual(r["degenerate_triangles"], r["remaining_degenerate"])
-        # (the four cap fans, two per cylinder, each one cluster of about 55 vertices, and one small cluster: the rounding is deterministic)
+        # (the four cap fans, two per cylinder, each one cluster of about 50 vertices, and one small cluster: the rounding is deterministic)
         self.assertEqual(r["clusters"], 5)
-        self.assertEqual([(b["max_vertices"], b["clusters"]) for b in r["bins"] if b["clusters"]], [(10, 1), (100, 4)])
+        self.assertEqual([(b["max_vertices"], b["clusters"]) for b in r["bins"] if b["clusters"]], [(10, 1), (50, 2), (100, 2)])
         # (56 before #2509 (#2478 lever 2, the canonical budget charge): the same 2000 pair tests now buy 20 evaluations, not 17, so
-        # the run stops later, with 214 degenerate triangles left, not 220, and the largest cap fan cluster has 54 vertices)
-        self.assertEqual(r["cluster_vertices_max"], 54)
+        # the run stops later, with 214 degenerate triangles left, not 220, and the largest cap fan cluster has 54 vertices. Since #2764
+        # a pair that a separating axis proves apart is charged as a neighbour, 1/16: 25 evaluations, 204 triangles left, 52 vertices)
+        self.assertEqual((r["evaluations"], r["remaining_degenerate"]), (25, 204))
+        self.assertEqual(r["cluster_vertices_max"], 52)
         # (the counters of the evaluations rejected on the count: none on the fans, whose rejections are the degenerate and
         # orientation checks; six bins)
         self.assertEqual((r["count_rejections"], r["count_rejection_tests"], r["count_rejection_fewest"]), (0, 0, 0))

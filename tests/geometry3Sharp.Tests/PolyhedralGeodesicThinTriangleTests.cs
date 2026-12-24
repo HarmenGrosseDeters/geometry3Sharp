@@ -138,7 +138,7 @@ namespace geometry3Sharp.Tests
         {
             double gap = f * 16 * System.Math.Pow(2, -53) * 2;
             DMesh3 m = Grid(new[] { 0.0, 1, 1 + gap, 2 }, new[] { 0.0, 1, 2 });
-            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, UseReserve = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 4 }));
             Assert.Equal(windows4, g.Windows);
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 8 }));
@@ -151,7 +151,7 @@ namespace geometry3Sharp.Tests
         [InlineData(1.1, 21)]
         public void NarrowHeight_IsOneBillionthOfTheExtent(double f, long windows)
         {
-            var g = new PolyhedralGeodesicDistance(Grid(new[] { 0.0, 1, 1 + f * 2e-9, 2 }, new[] { 0.0, 1, 2 })) { SecondAttempt = false };
+            var g = new PolyhedralGeodesicDistance(Grid(new[] { 0.0, 1, 1 + f * 2e-9, 2 }, new[] { 0.0, 1, 2 })) { SecondAttempt = false, UseReserve = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 4 }));
             Assert.Equal(windows, g.Windows);
         }
@@ -161,7 +161,7 @@ namespace geometry3Sharp.Tests
         public void NarrowMesh_ThenWidened_ReuseEqualsANewInstance()
         {
             DMesh3 m = Grid(new[] { 0.0, 1, 1 + 0.9 * 2e-9, 2 }, new[] { 0.0, 1, 2 }), wide = Grid(new[] { 0.0, 1, 1 + 1.1 * 2e-9, 2 }, new[] { 0.0, 1, 2 });
-            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, UseReserve = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 4 }));
             Assert.Equal(28, g.Windows);
             foreach (int v in m.VertexIndices()) m.SetVertex(v, wide.GetVertex(v));

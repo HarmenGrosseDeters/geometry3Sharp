@@ -73,7 +73,7 @@ namespace geometry3Sharp.Tests
             Assert.True(check.MissingDistance > 4 * Ad);
             Assert.Equal(1, check.MissingRefineFactor);
 
-            MeshOffset refined = Run(m, -Ad, false, true);
+            MeshOffset refined = Run(m, -Ad, true, true);
             Assert.Equal(0, refined.MissingPoints);
             Assert.Equal(0, refined.MissingDistance);
             Assert.True(refined.SurfaceComplete && refined.MissingBound <= 0.5 * H);
@@ -87,7 +87,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = BlockWithPlate(0.06);
             // (h / 32 would find it, with more cells than a tip may have)
-            MeshOffset check = Run(m, -Ad, true, false), refined = Run(m, -Ad, false, true);
+            MeshOffset check = Run(m, -Ad, true, false), refined = Run(m, -Ad, true, true);
             Assert.Equal("node limit", refined.RefineRejectReason);
             Assert.True(check.MissingPoints > 100);
             // (the finer cells show the wider rim where the sheet meets the block, not the sheet)
@@ -118,9 +118,9 @@ namespace geometry3Sharp.Tests
         }
 
         // #2623: a cube with a flange of 2 m + t: its inset by 1 has a sheet of the thickness t that reaches 4 out (cell 0.25). Too thin to be found, so it must be reported
-        static DMesh3 CubeWithFlange(double t)
+        static DMesh3 CubeWithFlange(double t, double end = 13)
         {
-            var u = new ExactMeshBoolean(Box(0, 0, 0, 8, 8, 8), Box(7, 0, 3, 13, 8, 5 + t), ExactMeshBoolean.Operations.Union) { SafeRounding = true };
+            var u = new ExactMeshBoolean(Box(0, 0, 0, 8, 8, 8), Box(7, 0, 3, end, 8, 5 + t), ExactMeshBoolean.Operations.Union) { SafeRounding = true };
             Assert.True(u.Compute());
             return u.Result;
         }
@@ -140,6 +140,43 @@ namespace geometry3Sharp.Tests
             Assert.True(end > 3);
             Assert.InRange(o.MissingThinDistance, end - 0.25, end + 1e-9);
             Assert.True(o.MissingBound >= end, $"{o.MissingBound} {end}");
+        }
+
+        // the limit of one cell from both sides: the sheet reaches 0.2 or 0.6 past the cube's inset (tolerance 0.125, cell 0.25)
+        [Theory]
+        [InlineData(9.2, true)]
+        [InlineData(9.6, false)]
+        public void SheetTooThinToRefine_OnlyNamedUpToACell(double end, bool complete)
+        {
+            MeshOffset o = Run(CubeWithFlange(0.001, end), -1, true, true);
+            Assert.True(o.MissingThinPoints > 0);
+            Assert.True(complete ? o.MissingThinDistance < 0.375 : o.MissingThinDistance > 0.375 && o.MissingThinDistance < 0.875, $"{o.MissingThinDistance}");
+            Assert.Equal(complete, o.SurfaceComplete);
+            Assert.Equal(complete, o.BandCertified);
+        }
+
+        // the run at a coarser cell, which replaces the one that was refused, brings its numbers along
+        [Fact]
+        public void SheetTooThinToRefine_AtACoarserCell_IsReported()
+        {
+            DMesh3 m = CubeWithFlange(0.001);
+            MeshOffset one = Run(new DMesh3(m), -1, true, true, set: x => x.CellSize = 0.5);
+            var o = new MeshOffset(m, -1) { CellSize = 0.01, MaxGridNodes = 100000, MaxStoredNodes = 100000, AllowCoarserCell = true, RefineMissingSurface = true };
+            Assert.True(o.Compute());
+            Assert.True(o.CoarserCellUsed && o.Result.IsSameMesh(one.Result, true));
+            Assert.True(one.MissingThinPoints > 0);
+            Assert.Equal((one.MissingThinPoints, one.MissingThinDistance, one.SurfaceComplete), (o.MissingThinPoints, o.MissingThinDistance, o.SurfaceComplete));
+        }
+
+        // a sheet 0.08 cells wide and 4 long: the patches are split until their centres lie in it (244 points if they are not)
+        [Fact]
+        public void SheetTooThinToRefine_AndNarrow_IsFoundAllAlong()
+        {
+            DMesh3 m = Box(0, 0, 0, 2.02, 6, 2.001);
+            new MeshEditor(m).AppendMesh(Box(5, 0, 0, 8, 6, 3));
+            MeshOffset o = Run(m, -1, true, true);
+            Assert.False(o.SurfaceComplete);
+            Assert.True(o.MissingThinPoints > 600, $"{o.MissingThinPoints}");
         }
 
         // the same with walls of strips 0.01 wide (0.04 cells): each patch lies in front of several triangles
@@ -310,7 +347,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void TheCheckAlone_AndTheDefault_GiveTheSameMesh()
+        public void TheCheckAlone_DoesNotChangeTheMesh()
         {
             DMesh3 m = BlockWithPlate(0.4);
             MeshOffset off = Run(m, -Ad, false, false), check = Run(m, -Ad, true, false);
@@ -322,8 +359,28 @@ namespace geometry3Sharp.Tests
             Assert.True(double.IsPositiveInfinity(off.MissingBound));
             var defaults = new MeshOffset(m, -Ad);
             Assert.True(defaults.CheckMissingSurface);
-            Assert.False(defaults.RefineMissingSurface);
+            Assert.True(defaults.RefineMissingSurface);
             Assert.False(off.PhaseMilliseconds.ContainsKey("missing"));
+        }
+
+        // (Harmen 2026-12-23: repair by default, and mark what stays)
+        [Fact]
+        public void ByDefault_MissingSurfaceIsRepaired_AndWithoutTheCheckNothingIs()
+        {
+            DMesh3 m = BlockWithPlate(0.4);
+            MeshOffset plain = Run(m, -Ad, true, false), repaired = Run(m, -Ad, true, true), unchecked_ = Run(m, -Ad, false, true);
+            var defaults = new MeshOffset(m, -Ad);
+            Assert.True(defaults.Compute());
+            Assert.False(plain.SurfaceComplete);
+            Assert.True(defaults.SurfaceComplete && defaults.BandCertified && defaults.MissingRefineFactor > 1);
+            Assert.Equal("", Invariance.Difference(repaired.Result, defaults.Result));
+            Assert.Equal("", Invariance.Difference(plain.Result, unchecked_.Result));
+            Assert.False(unchecked_.BandCertified || unchecked_.SurfaceComplete);
+            // nothing missing: the mesh is the one without the option
+            DMesh3 whole = Box(0, 0, 0, 2, 2, 2);
+            var same = new MeshOffset(whole, -Ad);
+            Assert.True(same.Compute());
+            Assert.Equal("", Invariance.Difference(Run(whole, -Ad, true, false).Result, same.Result));
         }
 
         [Fact]
@@ -449,6 +506,122 @@ namespace geometry3Sharp.Tests
             Assert.Equal(8, o.MissingRefineFactor);
             Assert.True(o.SelfIntersectionFree);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
+        }
+
+        // a long triangular prism along z with a box at its lower end, which leaves a sheet thinner than a cell there
+        static DMesh3 PrismWithBox(double angle, double a, double b, double turn, Vector3d lo, Vector3d hi)
+        {
+            double r = angle * MathUtil.Deg2Rad;
+            var p = new DMesh3();
+            foreach (double z in new[] { 0.0, 4.0 }) {
+                p.AppendVertex(new Vector3d(0, 0, z)); p.AppendVertex(new Vector3d(a, 0, z)); p.AppendVertex(new Vector3d(b * Math.Cos(r), b * Math.Sin(r), z));
+            }
+            p.AppendTriangle(0, 2, 1); p.AppendTriangle(3, 4, 5);
+            for (int i = 0; i < 3; ++i) { int j = (i + 1) % 3; p.AppendTriangle(i, j, 3 + j); p.AppendTriangle(i, 3 + j, 3 + i); }
+            var u = new ExactMeshBoolean(p, Box(lo.x, lo.y, lo.z, hi.x, hi.y, hi.z), ExactMeshBoolean.Operations.Union);
+            Assert.True(u.Compute());
+            MeshTransforms.Rotate(u.Result, Vector3d.Zero, Quaterniond.AxisAngleD(Vector3d.AxisZ, turn));
+            return u.Result;
+        }
+        static DMesh3 LongEdge(int shape) => shape == 0 ? PrismWithBox(74, 1.28, 1.2, 163, new Vector3d(0.345, 0.0725, -0.6), new Vector3d(0.7711, 0.771, 0.393))
+            : PrismWithBox(73.3, 1.358, 1.08, 143, new Vector3d(0.112, -0.193, -0.6), new Vector3d(0.7016, 0.3805, 0.151));
+
+        // the finer cells end on an edge that looks the same all along z, where the border leaves the same uncertified triangles wherever it is: a repeat with one more row of cells
+        // changes nothing. The cells along the edge up to its end do
+        [Theory]
+        [InlineData(0, 2)] [InlineData(1, 4)]
+        public void ABorderOnALongEdge_IsMovedToItsEnd(int shape, int factor)
+        {
+            DMesh3 m = LongEdge(shape);
+            Action<MeshOffset> cell = x => x.CellSize = 0.125;
+            Assert.False(Run(m, -0.25, true, false, set: cell).SurfaceComplete);
+            MeshOffset o = Run(m, -0.25, true, true, set: cell);
+            Assert.True(o.SurfaceComplete, o.RefineRejectReason);
+            Assert.Equal(factor, o.MissingRefineFactor);
+            AssertClean(o);
+            Assert.Equal("", Invariance.Difference(o.Result, Run(m, -0.25, true, true, parallel: false, set: cell).Result));
+            var first = TriangleSet(o.Result);
+            Assert.True(o.Compute());
+            Assert.Equal(first, TriangleSet(o.Result));
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ABorderOnALongEdge_IsMovedToItsEnd_AtEveryPosition(string name)
+        {
+            DMesh3 m = LongEdge(0);
+            Similarity s = Similarity.ByName(name);
+            MeshOffset at1 = Run(m, -0.25, true, true, set: x => x.CellSize = 0.125);
+            MeshOffset o = Run(Invariance.Transformed(m, s), -0.25 * s.Scale, true, true, set: x => x.CellSize = 0.125 * s.Scale);
+            Assert.True(o.SurfaceComplete && o.BandDeviation <= 0.0625 * s.Scale, $"{o.RefineRejectReason} {o.SurfaceComplete} {o.BandDeviation}");
+            // (at 5e9 times its size from the origin the rounding on the way back makes triangles degenerate or cross: no certificate then)
+            Assert.Equal(o.SelfIntersectionFree, o.BandCertified);
+            Assert.Equal(o.SelfIntersectionFree, MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) == "");
+            Assert.True(o.SelfIntersectionFree || name == "rotated, scale 1e-3, utm", MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true));
+            if (s == Similarity.Pow2Small || s == Similarity.Pow2Large) Assert.Equal("", Invariance.Difference(at1.Result, Invariance.MappedBack(o.Result, s)));
+        }
+
+        // the cells of a rejected round: the same number and deviation twice means that the bad ones only moved, and the way they went is followed to the end of the grid, once
+        [Fact]
+        public void RejectedCells_FollowTheWayOfABorderThatChangesNothing()
+        {
+            Func<MeshOffset.RejectedCells, int, double, Vector3i[], (bool, List<Vector3i>)> add = (r, unc, dev, cells) => { var bad = cells.ToList(); bool again = r.Add(bad, 2, unc, dev); return (again, bad); };
+            foreach (int sign in new[] { 1, -1 })
+                for (int axis = 0; axis < 3; ++axis)
+                    foreach (var (unc, dev, follows) in new[] { (5, 0.5, true), (4, 0.5, false), (5, 0.4999, false), (5, 0.5 + 1e-9, true) }) {
+                        var end = new Vector3i(40, 41, 42);
+                        var cells = new MeshOffset.RejectedCells(end);
+                        Vector3i c = new Vector3i(20, 20, 20), far = c;
+                        Assert.True(add(cells, 5, 0.5, new[] { c }).Item1);
+                        c[axis] += 2 * sign;
+                        var (again, all) = add(cells, unc, dev, new[] { c });
+                        Assert.True(again);
+                        far[axis] = sign > 0 ? end[axis] : 0;
+                        Assert.Equal(follows, all.Contains(far));
+                        for (Vector3i on = c; follows && on[axis] >= 0 && on[axis] <= end[axis]; on[axis] += sign) Assert.Contains(on, all);
+                        Assert.True(all.All(v => v.x >= 0 && v.y >= 0 && v.z >= 0 && v[axis] <= end[axis] + 2));
+                        // (elsewhere, so that there are new cells: the same number and deviation after the way was followed is the end of the repeats)
+                        c[(axis + 1) % 3] = 90;
+                        Assert.Equal(!follows, add(cells, 5, 0.5, new[] { c }).Item1);
+                    }
+        }
+
+        [Fact]
+        public void RejectedCells_FollowTheLastStep_AgainAtTheNextFactor_AndDropAWayThatDidNotHelp()
+        {
+            var end = new Vector3i(60, 60, 60);
+            var cells = new MeshOffset.RejectedCells(end);
+            Func<int, int, Vector3i, (bool, List<Vector3i>)> add = (F, unc, c) => { var bad = new List<Vector3i> { c }; bool again = cells.Add(bad, F, unc, 0.5); return (again, bad); };
+            // a turn: the way of the last step (y) counts, not that from the first cell
+            add(2, 6, new Vector3i(20, 20, 20));
+            add(2, 5, new Vector3i(22, 20, 20));
+            var (again, all) = add(2, 5, new Vector3i(22, 22, 20));
+            Assert.True(again);
+            Assert.Contains(new Vector3i(22, 60, 20), all);
+            Assert.DoesNotContain(new Vector3i(40, 38, 20), all);
+            // no help: the way's cells are dropped, those of the bad triangles stay
+            var (stopped, left) = add(2, 5, new Vector3i(22, 24, 20));
+            Assert.False(stopped);
+            Assert.DoesNotContain(new Vector3i(22, 60, 20), left);
+            foreach (var c in new[] { new Vector3i(20, 20, 20), new Vector3i(22, 22, 20), new Vector3i(22, 24, 20) }) Assert.Contains(c, left);
+            Assert.Equal(left.Count, left.Distinct().Count());
+            // the next factor starts anew, and a dropped cell can come back
+            add(4, 5, new Vector3i(22, 30, 20));
+            var (more, next) = add(4, 5, new Vector3i(22, 32, 20));
+            Assert.True(more);
+            Assert.Contains(new Vector3i(22, 60, 20), next);
+        }
+
+        [Fact]
+        public void RejectedCells_TheWayHasALimit()
+        {
+            var cells = new MeshOffset.RejectedCells(new Vector3i(1000, 1000, 1000));
+            var first = Enumerable.Range(0, 2000).Select(i => new Vector3i(500, 4 * (i % 50), 4 * (i / 50))).ToList();
+            var bad = first.ToList();
+            Assert.True(cells.Add(bad, 2, 9, 0.5));
+            bad = first.Select(c => new Vector3i(c.x + 3, c.y, c.z)).ToList();
+            Assert.True(cells.Add(bad, 2, 9, 0.5));
+            Assert.InRange(bad.Count, MeshOffset.RejectedCells.MaxWayCells, MeshOffset.RejectedCells.MaxWayCells + 2 * 27 * first.Count + 27);
         }
 
         // the finer contour has one flat triangle (the second box, far off, makes the limit larger): before, it rejected the round, and the surface stayed incomplete
@@ -581,6 +754,109 @@ namespace geometry3Sharp.Tests
             Assert.True(MeshOffset.collapse_flat(m, 0) > 1);
             Assert.False(MeshRepairMetrics.HasSelfIntersections(m));
             Assert.True(m.IsClosed() && m.CheckValidity(eFailMode: FailMode.ReturnOnly));
+        }
+
+        static DMesh3 FarBlockWithPlate(int seed)
+        {
+            var r = new Random(seed);
+            double thick = 0.5 + 0.0625 * (0.05 + 0.8 * r.NextDouble());
+            var u = new ExactMeshBoolean(Box(0, 0, 0, 1.2, 1.2, 1.2), Box(1, 0.1, 0.3, 1.7, 1, 0.3 + thick), ExactMeshBoolean.Operations.Union);
+            Assert.True(u.Compute());
+            DMesh3 m = u.Result;
+            MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5).Normalized, 60 * r.NextDouble()));
+            MeshTransforms.Translate(m, new Vector3d(3e7 * (1 + r.NextDouble()), 5e7 * (1 + r.NextDouble()), 100 * r.NextDouble()));
+            return m;
+        }
+
+        // Far from the origin the finer cells can cross after the way back on every grid, where a later grid is free without them (the second in 1890, the fourth in 11518, after
+        // the two attempts with finer cells): the repair must not make the result worse than with the option off
+        [Theory]
+        [InlineData(1890, 2)] [InlineData(11518, 4)]
+        public void FarFromTheOrigin_TheRepairLeavesTheResultFreeOfCrossings(int seed, int freeGrid)
+        {
+            DMesh3 m = FarBlockWithPlate(seed);
+            MeshOffset off = Run(new DMesh3(m), -0.25, true, false, set: o => o.CellSize = 0.125), on = Run(m, -0.25, true, true, set: o => o.CellSize = 0.125);
+            Assert.True(off.SelfIntersectionFree && off.Attempts == freeGrid && !off.SurfaceComplete);
+            Assert.True(on.SelfIntersectionFree);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Result, true) ?? "");
+            Assert.Equal(2, on.Attempts);       // (with finer cells)
+        }
+
+        // the result without the finer cells says of itself what the run with the option off says, also when computed again on the same instance.
+        // 706 and 357: from the attempt with finer cells; 1890: from a later grid
+        [Theory]
+        [InlineData(706)] [InlineData(357)] [InlineData(1890)]
+        public void FarFromTheOrigin_TheResultWithoutFinerCells_ReportsWhatIsMissing(int seed)
+        {
+            DMesh3 m = FarBlockWithPlate(seed);
+            MeshOffset off = Run(new DMesh3(m), -0.25, true, false, set: o => o.CellSize = 0.125), on = Run(m, -0.25, true, true, set: o => { o.CellSize = 0.125; o.MaxAttempts = seed == 1890 ? 4 : 1; });
+            for (int round = 0; round < 2; ++round) {
+                Assert.Equal("self-intersecting", on.RefineRejectReason);
+                Assert.Equal(1, on.MissingRefineFactor);
+                Assert.True(on.Result.IsSameMesh(off.Result, true));
+                Assert.Equal((off.SurfaceComplete, off.BandCertified, off.MissingBound, off.MissingPoints, off.BandDeviation, off.UncertifiedTriangles, off.MissingThinPoints, off.MissingThinDistance),
+                    (on.SurfaceComplete, on.BandCertified, on.MissingBound, on.MissingPoints, on.BandDeviation, on.UncertifiedTriangles, on.MissingThinPoints, on.MissingThinDistance));
+                on.Compute();
+            }
+            Assert.False(off.SurfaceComplete);
+            Assert.True(off.MissingThinPoints > 0 && off.MissingThinDistance > 0, $"thin {off.MissingThinPoints}");
+        }
+
+        // Far from the origin a time limit can end in any attempt: a Success is always free of crossings, and where the limit was enough for the run with the option off there is
+        // a result. 706: the first grid is free without the finer cells only; 884: not even that, the second grid is
+        [Theory]
+        [InlineData(706, true)] [InlineData(884, false)]
+        public void FarFromTheOrigin_ACancelNeverGivesAResultWithCrossings(int seed, bool firstIsFree)
+        {
+            DMesh3 m = FarBlockWithPlate(seed);
+            Func<bool, long, (MeshOffset, long)> run = (refine, stop) => {
+                long polls = 0;
+                var o = new MeshOffset(new DMesh3(m), -0.25) { CellSize = 0.125, UseParallel = false, RefineMissingSurface = refine };
+                o.CancelF = () => ++polls > stop;
+                o.Compute();
+                return (o, polls);
+            };
+            var (on, all) = run(true, long.MaxValue);
+            var (off, before) = run(false, long.MaxValue);
+            Assert.True(on.Attempts == 2 && on.SelfIntersectionFree && off.SelfIntersectionFree && off.Attempts == (firstIsFree ? 1 : 2));
+            int cut = 0;
+            for (long stop = before; stop < all; stop += Math.Max(1, (all - before) / 12)) {
+                MeshOffset o = run(true, stop).Item1;
+                if (o.ResultStatus == MeshOffset.Status.Success) {
+                    Assert.True(o.SelfIntersectionFree, $"{stop} of {all}");
+                    if (o.RefineRejectReason == "cancelled") ++cut;
+                } else {
+                    Assert.True(!firstIsFree && o.ResultStatus == MeshOffset.Status.Cancelled && o.Result == null, $"{stop} of {all}: {o.ResultStatus}");
+                }
+            }
+            Assert.True(cut > 3, $"{cut} results");
+        }
+
+        // a time limit that ends during the repair gives the result reached so far, not Cancelled: a caller that had enough time without the repair still gets a result
+        [Fact]
+        public void ACancelDuringTheRepair_GivesTheResultSoFar()
+        {
+            DMesh3 m = BlockWithPlate(0.4);
+            MeshOffset off = Run(new DMesh3(m), -Ad, true, false), on = Run(new DMesh3(m), -Ad, true, true);
+            Assert.True(on.SurfaceComplete && !off.SurfaceComplete);
+            int partial = 0;
+            foreach (int calls in new[] { 1, 2, 4, 8, 16, 32, 64, 128 }) {
+                int seen = 0;
+                MeshOffset o = Run(new DMesh3(m), -Ad, true, true, false, x => x.CancelF = () => x.PhaseMilliseconds.ContainsKey("missing") && ++seen >= calls);
+                if (o.RefineRejectReason == "cancelled") ++partial;
+                Assert.True(o.SelfIntersectionFree && o.Result.IsClosed());
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result, true) ?? "");
+                if (o.MissingRefineFactor == 1) {
+                    Assert.False(o.SurfaceComplete || o.BandCertified);
+                    Assert.True(o.Result.IsSameMesh(off.Result, true));
+                    Assert.Equal(off.MissingBound, o.MissingBound);
+                }
+            }
+            Assert.True(partial > 2, $"{partial}");
+            // before the repair starts it is still Cancelled
+            var early = new MeshOffset(new DMesh3(m), -Ad) { CancelF = () => true };
+            Assert.False(early.Compute());
+            Assert.Equal(MeshOffset.Status.Cancelled, early.ResultStatus);
         }
 
         // a slab about 2 |d| thick with a wavy top: the inset is a wavy sheet around zero thickness
@@ -1127,7 +1403,7 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Compute());
             return p.Result;
         }
-        static List<string> TriangleSet(DMesh3 m)
+        internal static List<string> TriangleSet(DMesh3 m)
         {
             var all = new List<string>();
             foreach (Index3i t in m.Triangles()) {
@@ -1244,11 +1520,34 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = BlockWithPlate(0.4);
             var o = new MeshOffset(m, -Ad) { RefineMissingSurface = true };
-            o.CancelF = () => o.PhaseMilliseconds.ContainsKey("missing");
+            o.CancelF = () => o.PhaseMilliseconds.ContainsKey("band");
             Assert.False(o.Compute());
             Assert.Equal(MeshOffset.Status.Cancelled, o.ResultStatus);
             Assert.Null(o.Result);
             Assert.Equal(0, o.MissingPoints);
+        }
+
+        // CancelF that says yes once and no afterwards, at every stage of the repair: the run ends, no phase goes on from the unfinished one before
+        [Fact]
+        public void ACancelSeenOnce_EndsTheRun_InEveryPhaseOfTheRepair()
+        {
+            DMesh3 m = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 0.3)) }.Generate().MakeDMesh();
+            MeshEditor.Append(m, new TrivialBox3Generator { Box = new Box3d(new Vector3d(0, 0, 1), new Vector3d(1, 1, 0.3)) }.Generate().MakeDMesh());
+            int total = 0, before = 0;
+            var o = new MeshOffset(m, 0.33) { RefineMissingSurface = true, UseParallel = false };
+            o.CancelF = () => { ++total; if (!o.PhaseMilliseconds.ContainsKey("band")) before = total; return false; };
+            Assert.True(o.Compute());
+            Assert.True(total > before + 10, $"{total} {before}");
+            for (int i = 0; i < 12; ++i) {
+                int at = before + 1 + (int)((long)i * (total - before - 1) / 11), n = 0, late = 0;
+                Func<bool> once = () => { ++n; if (n > at) ++late; return n == at; };
+                o.CancelF = once;
+                bool ok = o.Compute();
+                Assert.Same(once, o.CancelF);
+                Assert.Equal(0, late);      // (not asked again after the yes)
+                if (ok) Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result) ?? "");
+                else Assert.Equal(MeshOffset.Status.Cancelled, o.ResultStatus);
+            }
         }
     }
 }

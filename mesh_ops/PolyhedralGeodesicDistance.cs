@@ -66,9 +66,9 @@ namespace g3
         /// <summary> optional, polled between steps; returning true ends Compute with Cancelled and NaN arrays </summary>
         public Func<bool> CancelRequested;
         public PolyhedralGeodesicStatus Status { get; private set; }
-        /// <summary> after Ok or PartiallyReached: every reported distance is within this of the true one (GEODESICS.md A.7 and A.15, with the gap named there; proven where <see cref="Proven"/> is true), NaN otherwise.
+        /// <summary> after Ok or PartiallyReached: every reported distance is within this of the true one (GEODESICS.md A.7, A.15 and A.18), NaN otherwise.
         /// About 1e-8 of the extent or less on ordinary meshes. Never above 1e-4 of the extent: a run that cannot state less, next to needle triangles, gets the
-        /// distances of <see cref="SecondAttempt"/> or ends with DegenerateTriangles (#3492) </summary>
+        /// distances of <see cref="SecondAttempt"/> or ends with DegenerateTriangles (#3492). A value of exactly 1e-4 of the extent is not proven: neither the run nor the second attempt showed a smaller one </summary>
         public double MaxErrorBound { get; private set; } = double.NaN;
         /// <summary> per vertex id: the distance to the nearest source; NaN for unused ids, unreached vertices, every vertex unless Status is Ok, PartiallyReached or WindowLimit, and at WindowLimit every vertex where the keep test of GEODESICS.md A.11 fails </summary>
         public double[] Distance { get; private set; }
@@ -182,18 +182,17 @@ namespace g3
         {
             if (double.IsNaN(MaxDistance) || MaxDistance < 0) throw new ArgumentOutOfRangeException(nameof(MaxDistance));
             int n = Mesh.MaxVertexID;
-            Status = PolyhedralGeodesicStatus.NotComputed;
-            Distance = new double[n]; NearestSource = new int[n];
-            for (int v = 0; v < n; ++v) { Distance[v] = double.NaN; NearestSource[v] = -1; }
-            Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0; Absorbed = 0; MaxErrorBound = double.NaN;
-            StopKey = StopMaxXi = StopWindowsXi = StopXiSeen = StopChordSlack = double.NaN; ReachedAtStop = XiAtStop = CovAtStop = FanAtStop = ChordAtStop = null;
+            var given = sourceVertices == null ? null : new List<int>(sourceVertices);
+            ForgetRun(n); RepeatedRuns = 0; lossBefore = null;
             try {
-                Proven = FirstRunReplaced = false; LastCheck = null; SecondWork = 0; kind = null; flat = null;
-                Status = Run(sourceVertices);
+                Proven = FirstRunReplaced = false; LastCheck = null; SecondWork = 0; lost = 0; proofError = double.PositiveInfinity; kind = null; flat = null;
+                Status = Run(given);
+                CloseReserve(given);
                 if (SecondAttempt && !SecondOnlyChecks && (Status == PolyhedralGeodesicStatus.DegenerateTriangles || Status == PolyhedralGeodesicStatus.WindowLimit || Status == PolyhedralGeodesicStatus.PartiallyReached))
                     Status = TrySecond(Status);
-                else if (SecondAttempt && Status == PolyhedralGeodesicStatus.Ok && hasNarrow)
+                else if (SecondAttempt && Status == PolyhedralGeodesicStatus.Ok && (hasNarrow || FirstRunIsUncertain))
                     Status = CheckFirst();
+                if (!Proven && !double.IsNaN(MaxErrorBound)) MaxErrorBound = Up(StatedError(Down(MaxErrorBound), OpenLosses > 0 ? double.PositiveInfinity : lost, proofError, BoundLimit * extent));
             } finally {
                 edgeA = edgeB = sideOpp = sideLeftE = sideRightE = sideLeftS = sideRightS = null;
                 sideCx = sideCy = null;
@@ -202,7 +201,16 @@ namespace g3
             return Status;
         }
 
-        PolyhedralGeodesicStatus Run(IEnumerable<int> sourceVertices)
+        void ForgetRun(int n)
+        {
+            Status = PolyhedralGeodesicStatus.NotComputed;
+            Distance = new double[n]; NearestSource = new int[n];
+            for (int v = 0; v < n; ++v) { Distance[v] = double.NaN; NearestSource[v] = -1; }
+            Windows = 0; Merges = 0; OpenLosses = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0; Absorbed = 0; MaxErrorBound = double.NaN;
+            StopKey = StopMaxXi = StopWindowsXi = StopXiSeen = StopChordSlack = double.NaN; ReachedAtStop = XiAtStop = CovAtStop = FanAtStop = ChordAtStop = null;
+        }
+
+        PolyhedralGeodesicStatus Run(List<int> sourceVertices)
         {
             int n = Mesh.MaxVertexID;
             var src = new List<int>();
@@ -237,7 +245,7 @@ namespace g3
             foreach (int e in Mesh.EdgeIndices()) { Index2i ev = Mesh.GetEdgeV(e); elen[e] = Len(ev.a, ev.b); }
             foreach (int e in Mesh.EdgeIndices()) { Index2i ev = Mesh.GetEdgeV(e); bool vanished = elen[e] == 0 && (vx[ev.a] != vx[ev.b] || vy[ev.a] != vy[ev.b] || vz[ev.a] != vz[ev.b]); if (vanished || (elen[e] > 0 && elen[e] < DisparityLimit)) return PolyhedralGeodesicStatus.DegenerateTriangles; }     // edge lengths more than 2^200 apart
             vrec = new VRec[n];
-            dist = new double[n]; xiV = new double[n]; cov = new double[n]; fan = new double[n]; upper = new double[n]; sent = new double[n]; xiSeen = 0; emitted = new double[n]; root = new int[n]; kind = new byte[n]; vpos = new int[n];
+            dist = new double[n]; xiV = new double[n]; cov = new double[n]; fan = new double[n]; upper = new double[n]; sent = new double[n]; StartReserve(n); xiSeen = 0; emitted = new double[n]; root = new int[n]; kind = new byte[n]; vpos = new int[n];
             for (int v = 0; v < n; ++v) { dist[v] = emitted[v] = upper[v] = double.PositiveInfinity; root[v] = -1; vpos[v] = -1; }
             var oracle = new ExactMeshGeodesicDistance(Mesh);
             flat = new bool[n];
@@ -314,6 +322,7 @@ namespace g3
             // nothing reads: WindowLimit's kept distances are read before it returns, and TracePath needs Ok)
             CompactWindowLists();
             AroundLimit?.Invoke(false, dist, xiV, cov);
+            lost = CountLost ? FindLost() : 0;        // (before cov is lowered: what holds for the neighbours' cov plus this holds for a cov derived from them)
             LimitByPaths();
             AroundLimit?.Invoke(true, dist, xiV, cov);
             double worst = WorstBound();
@@ -576,6 +585,7 @@ namespace g3
 
         void SetDist(int v, double d, int rootSource, double xi, double cover, byte how = 0, int e = -1, int side = -1, int origin = -1, double ox = 0, double oy = 0)
         {
+            double offered = d; if (PlantedError != null) d += PlantedError[v] * extent;
             // (by R d + xi is an upper bound of the true distance, whichever candidate stays: the smallest one bounds the error at the end, A.16)
             upper[v] = Math.Min(upper[v], d + xi);
             // (A.11: X must bound the xi of whichever candidate covers v, accepted or not; a candidate can cover only if d - xi <= d(v) <= dist + xiV, by R;
@@ -588,7 +598,7 @@ namespace g3
                 ref VRec vr = ref vrec[v]; vr.Kind = how; vr.E = e; vr.Side = side; vr.Org = origin; vr.X = ox; vr.Y = oy;
                 if (lower && kind[v] == 1 && d <= maxDistU) Push(~v, d);
             }
-            // (a covering candidate rejected because a lower, non-covering value came first is not tracked: the gap of A.7 that #2228 leaves open, #2244)
+            NoteLoss(v, offered, cover, origin);     // (a covering candidate rejected because a lower value came first loses its Cover here: the reserve holds it, FindLost counts it after the run, #3626)
         }
 
         // the overshoot bound after accepting d below distOld (A.7, #2228): the covering candidate's bound xi_k - (d_k - dist) shrinks by
@@ -763,17 +773,17 @@ namespace g3
             // w certainly worse than b over a piece: drop it (the margins make a near tie stay)
             {
                 var rem = remM; rem.Clear();
-                foreach (var sg in segs) { double l = Math.Max(sg.l, b.B0), r = Math.Min(sg.r, b.B1); if (r > l) Dominated(in win, in b, l, r, rem, win.Cover + b.Xi + margin); }
-                if (rem.Count > 0) { var res = segB; Minus(segs, rem, res); segB = segs; segA = res; segs = res; if (segs.Count == 0) return false; }
+                foreach (var sg in segs) { double l = Math.Max(sg.l, b.B0), r = Math.Min(sg.r, b.B1); if (r > l) Dominated(in win, in b, l, r, rem, win.Cover + b.Xi + margin + Reserve(win.Origin)); }
+                if (rem.Count > 0) { NoteCut(win.Origin); var res = segB; Minus(segs, rem, res); segB = segs; segA = res; segs = res; if (segs.Count == 0) return false; }
             }
             // b certainly worse than w over a piece: cut b's ends (a piece in the middle of b stays: splitting b makes more windows than it saves)
             {
                 var rb = remM; rb.Clear();
-                foreach (var sg in segs) { double l = Math.Max(sg.l, b.B0), r = Math.Min(sg.r, b.B1); if (r > l) Dominated(in b, in win, l, r, rb, b.Cover + win.Xi + margin); }
+                foreach (var sg in segs) { double l = Math.Max(sg.l, b.B0), r = Math.Min(sg.r, b.B1); if (r > l) Dominated(in b, in win, l, r, rb, b.Cover + win.Xi + margin + Reserve(b.Origin)); }
                 if (rb.Count > 0) {
                     CutEnds(rb, b.B0, b.B1, out double lo, out double hi);
                     if (lo == b.B0 && hi == b.B1) return false;
-                    b.B0 = lo; b.B1 = hi;
+                    NoteCut(b.Origin); b.B0 = lo; b.B1 = hi;
                     return true;
                 }
             }
@@ -789,8 +799,8 @@ namespace g3
         // half their own error P, so that nothing tells them apart. Every column of needles splits a window into two of them, so left alone they double from column to column. b takes the piece of
         // win in and carries win's Cover, E and P; its Xi only if its interval grows, since realisability speaks of b alone where it does not. Only windows known about equally
         // well join: the joined Xi and P are at most CopyErrorFactor times the smaller one (or delta). Else a good window arrives as one that is a little too
-        // long with a large Cover, a vertex with a slightly smaller value rejects it, and that Cover is lost there. This keeps the loss rare and small, it does not exclude it: the gap #2244 of
-        // SetDist stays open for joined windows too, with a Cover of up to xiCap (A.16).
+        // long with a large Cover, a vertex with a slightly smaller value rejects it, and that Cover is lost there. This keeps the loss rare and small, it does not exclude it:
+        // FindLost counts it after the run (A.18).
         // No join either that an end of the edge would have to pass on by emitting again: through a close neighbour that comes back to it, a little larger each time, until nothing joins.
         // A propagated b takes a piece inside its interval, and only if it already carries as much (its children are made).
         // Returns whether b changed
@@ -1072,17 +1082,20 @@ namespace g3
 
         void TrimByVertex(in Window w, List<(double l, double r)> segs, double vx0, double vy0, int v, double margin)
         {
+            margin += Reserve(w.Origin); bool cut = false;
             for (int k = 0; k < segs.Count; ++k) {
                 var (l, r) = segs[k];
-                if (VertexBeats(in w, vx0, vy0, v, l, r, margin)) { segs[k] = (r, r); continue; }
+                if (VertexBeats(in w, vx0, vy0, v, l, r, margin)) { segs[k] = (r, r); cut = true; continue; }
                 double a = l, b = r;
                 for (int it = 0; it < 8; ++it) { double m = 0.5 * a + 0.5 * b; if (VertexBeats(in w, vx0, vy0, v, l, m, margin)) a = m; else b = m; }
                 if (a > l) l = a;
                 a = l; b = r;
                 for (int it = 0; it < 8; ++it) { double m = 0.5 * a + 0.5 * b; if (VertexBeats(in w, vx0, vy0, v, m, r, margin)) b = m; else a = m; }
                 if (b < r) r = b;
+                cut |= l != segs[k].l || r != segs[k].r;
                 segs[k] = (l, r);
             }
+            if (cut) NoteCut(w.Origin);
         }
 
         // The part of [l, r] where a is certainly worse than b: FAt(a, x) > FAt(b, x) + m (A.7, "Exact trimming"). The difference of the two
@@ -1169,6 +1182,8 @@ namespace g3
 
         // ------------------------------------------------------------------ propagation
 
+        static double CrossingToCorner(double sx, double sy, double cx, double cy) => cy - sy > 0 ? sx + (cx - sx) * (-sy) / (cy - sy) : sx;
+
         void Propagate(int id, int side)
         {
             Window w = W(id);
@@ -1179,7 +1194,7 @@ namespace g3
             double sx = w.Sx, sy = Math.Min(w.Sy, 0);
             // (the origin and c can both be rounded onto the line of the edge, heights below 1e-16 of the extent: then every crossing between them is as good, and the ends' errors hold it.
             // 0 / 0 gave no child at all, and with it the origin's straight view across c's face was lost, #3492)
-            double xc = cy - sy > 0 ? sx + (cx - sx) * (-sy) / (cy - sy) : sx;
+            double xc = CrossingToCorner(sx, sy, cx, cy);
             double E = EP(w, xc, L);
             int r = root[w.Origin];
             if (xc >= w.B0 - E && xc <= w.B1 + E) {
