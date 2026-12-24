@@ -27,7 +27,7 @@ static partial class Program
             Vector3d v = mesh.GetVertex(vid);
             if (double.IsNaN(v.x + v.y + v.z) || double.IsInfinity(v.x + v.y + v.z)) { refused = "input has non-finite coordinates"; skipped = true; return; }   // (a status of the input, not a repair defect)
         }
-        var repair = new MeshRobustRepair(new DMesh3(mesh));
+        var repair = new MeshRobustRepair(new DMesh3(mesh)) { MeasureFilledSpace = true };     // (#3733, this branch only)
         var sw = Stopwatch.StartNew();
         bool ok = repair.Apply();
         double s = sw.Elapsed.TotalSeconds;
@@ -37,6 +37,7 @@ static partial class Program
         row["exact_reason"] = Head(repair.ExactResolveReason);
         row["used_input"] = repair.UsedInput;
         row["repair_iou"] = repair.RepairVolumeIoU;
+        row["filled_space"] = double.IsNaN(repair.FilledSpaceShare) ? -1 : repair.FilledSpaceShare; row["losses"] = repair.ResultLosses.ToString();
         foreach (var kv in repair.PhaseMilliseconds) row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
         DMesh3 result = repair.Mesh;
         row["tris_out"] = result?.TriangleCount ?? 0;
