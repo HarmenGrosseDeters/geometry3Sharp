@@ -384,7 +384,7 @@ static class Program
     // (#3838, this branch only) the share of the result's area that is plate thinner than 1 % of the diagonal, and of that the part whose middle lies in no solid of the input: a measure that looks from the result
     static (double plate, double noSolid) Plates(DMesh3 given, DMesh3 result)
     {
-        var made = new DMeshAABBTree3(result, true); var from = new DMeshAABBTree3(given, true); double diag = given.CachedBounds.DiagonalLength, all = 0, plate = 0, none = 0;
+        var made = new DMeshAABBTree3(result, true); var from = new DMeshAABBTree3(Oriented(given), true); double diag = given.CachedBounds.DiagonalLength, all = 0, plate = 0, none = 0;
         int stride = Math.Max(1, result.TriangleCount / 20000), k = 0;
         from.FastWindingNumber(given.CachedBounds.Center);
         foreach (int t in result.TriangleIndices()) {
@@ -399,5 +399,21 @@ static class Program
             if (Math.Max(Math.Abs(from.FastWindingNumber(c - 0.4 * d * n)), Math.Abs(from.FastWindingNumber(c - 0.6 * d * n))) < 0.75) none += a;
         }
         return all > 0 ? (plate / all, none / all) : (0, 0);
+    }
+
+    // (#3838, this branch only) corners joined by position, repeated triangles once, parts oriented: else the winding number of a file with mixed faces says nothing
+    static DMesh3 Oriented(DMesh3 given)
+    {
+        var m = new DMesh3(); var at = new Dictionary<Vector3d, int>(); var known = new HashSet<(int, int, int)>();
+        int V(Vector3d p) { if (!at.TryGetValue(p, out int v)) at[p] = v = m.AppendVertex(p); return v; }
+        foreach (int t in given.TriangleIndices()) {
+            Vector3d a = Vector3d.Zero, b = a, c = a; given.GetTriVertices(t, ref a, ref b, ref c);
+            if (a == b || b == c || c == a) continue;
+            int i = V(a), j = V(b), k = V(c); var s = new[] { i, j, k }; Array.Sort(s);
+            if (!known.Add((s[0], s[1], s[2]))) continue;
+            if (m.AppendTriangle(i, j, k) < 0) m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(b), m.AppendVertex(c));
+        }
+        new MeshRepairOrientation(m).OrientComponents();
+        return m;
     }
 }
