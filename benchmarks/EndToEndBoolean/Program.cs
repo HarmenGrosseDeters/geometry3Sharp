@@ -81,6 +81,23 @@ static class Program
     //   random: rotated by q, moved by t
     //   flush:  no rotation, lowest points in one plane (two parts on one build plate), moved by t in x and y
     //   near:   as flush, then tilted by 1e-7 rad about x and y: nearly coplanar faces
+    // (run branch only) what the library reads in a file: parts with both sides, parts that are turned. By reflection, because both classes are internal
+    static string Reads(DMesh3 m)
+    {
+        const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance;
+        Type P = typeof(SolidBooleanPipeline), D = P.GetNestedType("DoubledParts", all) ?? P.Assembly.GetType("gs.DoubledParts"), T = P.GetNestedType("TurnedParts", all);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        object d = D.GetMethod("Find", all).Invoke(null, new object[] { m, 0.45 });
+        string text = "";
+        if (d != null)
+            foreach (string f in new[] { "Parts", "Open", "Nested", "Unclear", "Volume" })
+                text += f + " " + (D.GetField(f, all)?.GetValue(d) ?? D.GetProperty(f, all)?.GetValue(d)) + " ";
+        var args = new object[] { d == null ? m : D.GetMethod("OneSide", all).Invoke(d, new object[] { m }), 0.0 };
+        if (T.GetMethod("Find", all).Invoke(null, args) is List<List<int>> t)
+            text += "turned " + t.Count + " triangles " + t.Sum(x => x.Count) + " volume " + ((double)args[1]).ToString("G4") + " ";
+        return text + watch.ElapsedMilliseconds + " ms";
+    }
+
     static int Prepare(string[] a)
     {
         string pose = a[4];
@@ -120,6 +137,7 @@ static class Program
             info["tris_" + n] = m[i].TriangleCount;
             info["defects_" + n] = MeshRobustRepair.NotCleanReasons(m[i]);
         }
+        for (int i = 0; i < 2; ++i) info["reads_" + "AB"[i]] = Reads(m[i]);
         Console.WriteLine(JsonSerializer.Serialize(info));
         return 0;
     }
@@ -179,7 +197,7 @@ static class Program
                         var step = p.Report.Route.LastOrDefault(r => r.Name == "RepairOnRefusal");
                         if (step != null) { o["step"] = step.Reason.Split(':')[0]; if (!ok) { string sf = NoCoordinates(step.Change); o["step_failed"] = sf.Length > 300 ? sf.Substring(0, 300) : sf; } }
                         o["steps"] = p.Report.Route.Select(r => r.Name);
-                        o["doubled"] = p.Report.DoubledInputs.Select(d => "AB"[d.Index] + " parts " + d.Parts + " open " + d.OpenParts + " nested " + d.NestedParts + " triangles " + d.Triangles + " v " + d.Volume.ToString("G4"));
+                        o["doubled"] = p.Report.DoubledInputs.Select(d => "AB"[d.Index] + " parts " + d.Parts + " open " + d.OpenParts + " nested " + d.NestedParts + " triangles " + d.Triangles + " v " + d.Volume.ToString("G4") + (d.UnclearSides ? " unclear" : ""));
                         o["turned"] = p.Report.TurnedInputs.Select(d => "AB"[d.Index] + " parts " + d.Parts + " triangles " + d.Triangles + " v " + d.Volume.ToString("G4"));
                         o["lost_parts"] = p.Report.RepairLostParts;
                         o["open_lost"] = p.Report.RepairedInputs.Select(r => r.OpenPartsLost).ToArray();
