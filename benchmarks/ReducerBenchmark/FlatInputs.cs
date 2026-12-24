@@ -4,6 +4,10 @@
 // Flat cases (a welded cube, a tilted plate with a boundary) and the curved cases of the other modes.
 //
 //   dotnet run -c Release --project benchmarks/ReducerBenchmark -- flat [rounds] [case filter]
+//
+// flat-regions (issue 3738): the same cases and two box grids, straight and turned, without (before) and with the flat regions of the
+// reference (Reducer.DeviationFlatRegions, the default); the patch bound is on in both. flat runs without them, as it was measured
+//   dotnet run -c Release --project benchmarks/ReducerBenchmark -- flat-regions [rounds] [case filter]
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -38,8 +42,20 @@ static class FlatInputs
         return m;
     }
 
+    // (issue 3738) a box grid with its seams merged; turned: by 37 degrees about (1, 2, 3)
+    static DMesh3 Box(int cells, bool turned)
+    {
+        var g = new GridBox3Generator() { EdgeVertices = cells + 1 };
+        g.Generate();
+        DMesh3 m = g.MakeDMesh();
+        new MergeCoincidentEdges(m).Apply();
+        if (turned) MeshTransforms.Rotate(m, Vector3d.Zero, new Quaterniond(new Vector3d(1, 2, 3).Normalized, 37));
+        return new DMesh3(m, true);
+    }
+
     internal static void Run(Func<int, DMesh3> bumpy, Func<int, DMesh3> terrain, string[] args)
     {
+        bool regions = args[0] == "flat-regions";
         int rounds = args.Length > 1 && int.TryParse(args[1], out int r) ? r : 3;
         string filter = args.Length > 2 ? args[2] : "";
         // (name, mesh, tolerances, rounds without the patch bound: the slow flat cases run it once)
@@ -48,8 +64,12 @@ static class FlatInputs
             ("plate 16", Plate(16), new[] { 1e-3, 1e-2 }, false), ("plate 32", Plate(32), new[] { 1e-3 }, true),
             ("bumpy sphere 40", bumpy(40), new[] { 1e-3, 3e-3, 1e-2 }, false), ("terrain 80", terrain(80), new[] { 1e-3, 3e-3, 1e-2 }, false),
             ("bumpy sphere 130", bumpy(130), new[] { 1e-3, 3e-3, 1e-2 }, false), ("terrain 300", terrain(300), new[] { 1e-3, 3e-3, 1e-2 }, false) };
+        if (regions) {
+            cases = cases.Select(c => (c.name, c.mesh, c.rel, false)).ToList();
+            cases.InsertRange(0, new (string, DMesh3, double[], bool)[] { ("box 45", Box(45, false), new[] { 1e-3 }, true), ("box 45 turned", Box(45, true), new[] { 1e-3 }, true) });
+        }
         Console.WriteLine($"rounds: {rounds}, processors: {Environment.ProcessorCount}");
-        Console.WriteLine("| mesh | triangles | tolerance | result | before (ms) | with the patch bound (ms) | speedup | meshes |");
+        Console.WriteLine($"| mesh | triangles | tolerance | result | before (ms) | with the {(regions ? "flat regions" : "patch bound")} (ms) | speedup | meshes |");
         Console.WriteLine("|---|---|---|---|---|---|---|---|");
         foreach (var (name, input, rels, once) in cases.Where(c => c.name.Contains(filter)))
             foreach (double rel in rels) {
@@ -64,7 +84,7 @@ static class FlatInputs
                         GC.Collect();
                         var m = new DMesh3(input);
                         var sw = Stopwatch.StartNew();
-                        new Reducer(m) { MaxDeviation = eps, DeviationPatchBound = v == 1 }.ReduceToTriangleCount(4);
+                        new Reducer(m) { MaxDeviation = eps, DeviationPatchBound = regions || v == 1, DeviationFlatRegions = regions && v == 1 }.ReduceToTriangleCount(4);
                         t[v].Add(sw.Elapsed.TotalMilliseconds);
                         res[v] = m;
                     }

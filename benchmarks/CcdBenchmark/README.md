@@ -313,3 +313,28 @@ with 0.8 s has 1.6 million overlapping pairs of long thin triangles.
 
 (cloth-funnel in five alternating runs: no difference beyond the noise.) The crossings of all scenes but puffer-ball were confirmed by an
 independent integer test of every edge against every triangle. "Same" means the same times, contacts and iteration counts, bit for bit.
+
+## A small sweeper against a large part (2026-12-24, CCD.md 10.17, #3756)
+
+Machine: 4-core cloud container, .NET 10, one thread (`blade`: median of 1,000 calls, each with a new object). Before: master `2572ec6b`.
+After: only what the other mesh can meet is prepared.
+
+| part triangles | case | total before | after | preparation before | after | pair queries after | memory per call before | after |
+|---|---|---|---|---|---|---|---|---|
+| 192 | hit | 501 us | 454 us | 111 us | 27 us | 426 us | 234 KB | 57 KB |
+| 588 | hit | 830 us | 568 us | 301 us | 54 us | 512 us | 622 KB | 101 KB |
+| 2,352 | hit | 2,526 us | 690 us | 1,756 us | 124 us | 552 us | 2,341 KB | 212 KB |
+| 9,408 | hit | 9,223 us | 1,089 us | 8,246 us | 414 us | 630 us | 9,196 KB | 580 KB |
+| 192 | miss | 123 us | 8 us | 115 us | 5 us | 1 us | 226 KB | 15 KB |
+| 588 | miss | 360 us | 15 us | 341 us | 10 us | 2 us | 610 KB | 15 KB |
+| 2,352 | miss | 1,865 us | 45 us | 1,781 us | 32 us | 2 us | 2,324 KB | 16 KB |
+| 9,408 | miss | 8,027 us | 164 us | 7,788 us | 118 us | 2 us | 9,187 KB | 19 KB |
+
+Eight Thingi10K models (2,376 to 13,340 triangles), after a warm-up: a blade that hits 9.7 to 10.6 ms before and 2.0 to 2.3 ms after; a blade that
+misses 8.0 to 8.7 and 0.35 to 0.44 ms; two models that miss 16 to 18 and 0.6 to 0.8 ms. All 1,152 sweeps give the same results bit for bit.
+
+How fast it should be: one pass over the vertices and triangles, about 0.05 to 0.15 ms at 9,408 triangles. A miss takes 0.16 ms, a factor of 1 to
+3. A hit is now mostly the pair queries: 26 to 51 pairs with 500 to 900 boxes of the solver, about 0.7 us each.
+
+Large pairs, both ways in one process: nested spheres, where everything is near, take 0.95 to 1.02 of the time (192 to 10,092 triangles each), spheres
+that overlap by half their size 0.74 to 0.84. `passing` is unchanged within the noise.
