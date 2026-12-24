@@ -98,6 +98,22 @@ namespace geometry3Sharp.Tests
             AssertSame(a.Mesh, b.Mesh);
         }
 
+        /// <summary>
+        /// a tolerance at which the subdivision gives up on many large triangles that are within it (the regions alone accept them, and the
+        /// result was another mesh): the same moves are refused with and without the regions
+        /// </summary>
+        [Theory]
+        [InlineData("turned", 12, 5, 0.002)]
+        [InlineData("box", 14, 6, 0.001)]
+        public void SameWhereTheSubdivisionGivesUp(string shape, int cells, double edge, double eps)
+        {
+            DMesh3 input = Input(shape, cells);
+            Remesher without = Remeshed(input, edge, eps, false), with = Remeshed(input, edge, eps, true);
+            Assert.True(with.DeviationFlatCertified > 500 && without.DeviationRejected > 0, $"{with.DeviationFlatCertified} {without.DeviationRejected}");
+            Assert.Equal(without.DeviationRejected, with.DeviationRejected);
+            AssertSame(without.Mesh, with.Mesh);
+        }
+
         /// <summary> the similarity images of a box: the scales 2^k give the same mesh bit for bit, all use the regions and stay closed </summary>
         [Fact]
         public void Similarities()

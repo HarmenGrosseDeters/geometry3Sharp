@@ -48,12 +48,15 @@ namespace g3 {
             return true;
         }
 
+        // levels of subdivision of IsWithin
+        const int BandDepth = 10;
+
         // MaxDeviation: IsWithin of one triangle (thread-safe: the buffered moves test in parallel). (A cache of the answers by
         // the corners was measured and dropped: 3 % hits on the 20 Thingi10K meshes, slower than certifying again)
         bool triangle_within_band(Vector3d a, Vector3d b, Vector3d c)
         {
-            return (deviationFlat && deviationBounds.CoveredByFlatRegion(deviationTree, a, b, c, MaxDeviation, null))
-                || deviationBounds.IsWithin(deviationTree, a, b, c, MaxDeviation);
+            return (deviationFlat && deviationBounds.CoveredByFlatRegion(deviationTree, a, b, c, MaxDeviation, BandDepth, null))
+                || deviationBounds.IsWithin(deviationTree, a, b, c, MaxDeviation, BandDepth);
         }
 
         List<Triangle3d> bandTrisList;
