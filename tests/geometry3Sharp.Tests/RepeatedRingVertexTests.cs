@@ -87,6 +87,25 @@ namespace geometry3Sharp.Tests
             Assert.True(Math.Abs(Area(Mesh(ring)) - area) < 1e-4, $"{Area(Mesh(ring))} vs {area}");
         }
 
+        // the repeated first vertex must not count as one the mesh had before, or it lies "on" other segments
+        [Fact]
+        public void ClosingRepeatOnAnotherSegmentsLine_RightArea()
+        {
+            Vector2d[] ring = Ring(6, 0, 1, 7, -2, 2, -6, -4, 0, -2, 3, -4);
+            double area = Math.Abs(new Polygon2d(ring).SignedArea);
+            Assert.Equal(area, Area(Mesh(ring)), 7);
+            Assert.Equal(area, Area(Mesh(Repeat(ring, ring.Length))), 7);
+        }
+
+        [Fact]
+        public void HoleWithACoordinateThatIsNotFinite_IsNotLeftOut()
+        {
+            foreach (double bad in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity }) {
+                Assert.ThrowsAny<Exception>(() => Mesh(Square, Ring(1, 1, 1, bad, 2, 2)));
+                Assert.ThrowsAny<Exception>(() => Mesh(Square, Ring(bad, bad, bad, bad)));
+            }
+        }
+
         // far thinner than the ring, but above the merge distance: it is cut, not left out
         [Fact]
         public void ThinHole_IsCut()

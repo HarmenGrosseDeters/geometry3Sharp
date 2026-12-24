@@ -231,7 +231,7 @@ namespace g3
                     if (vid >= 0) {
                         CurveVertices[i] = vid;
                         // a ring's repeated vertex is no vertex the mesh had before, and must not count as one
-                        bool repeats = IsLoop && i > 0 && vid == CurveVertices[i - 1];
+                        bool repeats = IsLoop && i > 0 && (vid == CurveVertices[i - 1] || (i == Curve.VertexCount - 1 && vid == CurveVertices[0]));
                         if (is_existing_v && !repeats)
                             MeshVertsOnCurve.Add(vid);
                         inserted = true;

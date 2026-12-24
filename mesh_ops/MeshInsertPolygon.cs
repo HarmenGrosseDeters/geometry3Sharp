@@ -28,6 +28,10 @@ namespace g3
             AxisAlignedBox2d bounds = polygon.VertexCount > 0 ? polygon.GetBounds() : AxisAlignedBox2d.Zero;
             double size = bounds.MaxDim > 0 && !double.IsInfinity(bounds.MaxDim) ? bounds.MaxDim : 1;
             double merge = 100 * MathUtil.ZeroTolerance * size;
+            // a NaN is never "apart" from anything: such a ring is not one without area, the insertion refuses it
+            for (int i = 0; i < polygon.VertexCount; ++i)
+                if (polygon[i].IsFinite == false)
+                    return true;
             var different = new List<Vector2d>(3);
             for (int i = 0; i < polygon.VertexCount && different.Count < 3; ++i) {
                 Vector2d v = polygon[i];
